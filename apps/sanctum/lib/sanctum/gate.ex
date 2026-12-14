@@ -6,12 +6,14 @@ defmodule Sanctum.Gate do
   The gate's admission entries: the one way an operation is dispatched or
   a stream opened from outside the gate, and nothing else.
 
-  Two entries dispatch, one per plane — `call_external/4` for a person,
-  a key or the console, `call_in_chain/5` for a running chain under its
-  authority — and every refusal either makes before a handler runs is a
+  Three entries dispatch — `call_external/4` for a person, a key or the
+  console on the external plane, and on the in-chain plane
+  `call_in_chain/5` for a running chain under its authority and
+  `call_in_turn/4` for a running turn under its person's rights — and
+  every refusal any of them makes before a handler runs is a
   `%Prima.Refusal{stage: :admission}`. Streams have one entry of their
   own, `open_stream/3`, which admits a declared stream once and answers a
-  bounded grant (`Sanctum.Streams`). Every call either entry decides is
+  bounded grant (`Sanctum.Streams`). Every call an entry decides is
   recorded as one admission decision (`Sanctum.Decisions`). These are the
   gate's rows on the host's admission roster, and this module defines no
   other function.
@@ -43,6 +45,11 @@ defmodule Sanctum.Gate do
   @spec call_in_chain(String.t(), Sanctum.Context.t(), term(), Prima.Authority.t(), keyword()) ::
           {:ok, term()} | {:error, term()}
   defdelegate call_in_chain(name, ctx, args, authority, opts \\ []), to: Dispatch
+
+  @doc "Call a tool from inside a running turn (`Sanctum.Dispatch.call_in_turn/4`)."
+  @spec call_in_turn(String.t(), Sanctum.Context.t(), term(), keyword()) ::
+          {:ok, term()} | {:error, term()}
+  defdelegate call_in_turn(name, ctx, args, opts \\ []), to: Dispatch
 
   @doc """
   Open a declared stream (`Sanctum.Streams.open/3`): one decision, and a

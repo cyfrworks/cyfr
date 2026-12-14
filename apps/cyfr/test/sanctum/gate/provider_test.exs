@@ -29,7 +29,7 @@ defmodule Sanctum.Gate.ProviderTest.ChainPort do
   def resolve(_name, _ctx, _plane, _opts), do: {:error, :not_external}
 
   @impl true
-  def dispatch(_target, _ctx, _args, _plane, _opts), do: {:error, :not_external}
+  def dispatch(_target, _ctx, _args, _plane), do: {:error, :not_external}
 
   @impl true
   def list_external_tools(_ctx),
@@ -645,30 +645,13 @@ defmodule Sanctum.Gate.ProviderTest do
       :ok
     end
 
-    defp tool_server(name, patterns) do
-      row = ChainPort.row(name)
-      {:ok, digest} = Sanctum.ToolServerDigest.from_server(row)
-      {:ok, record} = Sanctum.ToolServerDigest.recorded(row)
-
-      %{
-        "server_digest" => digest,
-        "server_name" => name,
-        "tool_patterns" => patterns,
-        "record" => record
-      }
-    end
-
-    # The fixture graph, its caller's ingress edge granting `tools.list`,
-    # one action of a tool of many (`aqua.list`), and two servers' tools:
-    # `granted`'s `read`, and every tool of `theirs`, whose row the
-    # caller's athanor does not hold.
+    # The fixture graph, its caller's ingress edge granting `tools.list` and
+    # one action of a tool of many (`aqua.list`). No edge grants an outside
+    # server's tool.
     defp chain_authority do
       alias Prima.Test.AuthorityFixtures
 
-      ingress = %{
-        "tools" => ["tools.list", "aqua.list"],
-        "tool_servers" => [tool_server("granted", ["read"]), tool_server("theirs", ["*"])]
-      }
+      ingress = %{"tools" => ["tools.list", "aqua.list"]}
 
       graph =
         put_in(
@@ -688,7 +671,7 @@ defmodule Sanctum.Gate.ProviderTest do
     # Of a tool of many actions it holds one of, a chain is shown that one
     # alone: its action, its arguments and its annotation, none of
     # another's.
-    test "a restricted chain lists what its grant names, and no other server's tools or words" do
+    test "a restricted chain lists what its grant names, and no outside server's tools or words" do
       ctx = Sanctum.Context.enter_guest(%{Sanctum.TestContext.local() | origin: :programmatic})
       authority = chain_authority()
 
@@ -697,7 +680,7 @@ defmodule Sanctum.Gate.ProviderTest do
                  lineage: Cyfr.Test.AttemptFixtures.lineage!(ctx, %{authority: authority})
                )
 
-      assert Enum.map(tools, & &1["name"]) == ["aqua", "tools", "granted:read"]
+      assert Enum.map(tools, & &1["name"]) == ["aqua", "tools"]
 
       {:ok, aqua} = Sanctum.Catalog.get_tool("aqua")
       [list] = for %{action: "list"} = op <- aqua.operations, do: op
@@ -715,13 +698,10 @@ defmodule Sanctum.Gate.ProviderTest do
       assert shown["annotations"].actions["list"] == Prima.Operation.annotations(list)
       for name <- hidden, do: refute(Map.has_key?(shown["inputSchema"]["properties"], name))
 
-      assert %{"description" => "GRANTED-WORDS read", "inputSchema" => %{"type" => "object"}} =
-               List.last(tools)
-
       words = Jason.encode!(answer)
-      refute words =~ "UNGRANTED-WORDS"
+      refute words =~ "GRANTED-WORDS"
       refute words =~ "THEIRS-WORDS"
-      refute words =~ "granted:write"
+      refute words =~ "granted:"
     end
   end
 end

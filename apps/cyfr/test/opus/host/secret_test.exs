@@ -92,7 +92,7 @@ defmodule Opus.Host.SecretTest do
   # A reagent declaring `@needs`, shipped into the person's athanor, and a
   # watched run of it under the authority its manifest grants: each need
   # unbound, as `Sanctum.Authority.Manifest` offers it. With `:visitor_id`
-  # a visit's root, and with `:parent_execution_id` and
+  # a visit's root, and with `:parent_execution_id`, `:parent_attempt` and
   # `:root_execution_id` that root's child (`AttemptFixtures.attached!/1`).
   defp run!(ctx, opts \\ []) do
     name = "secret-#{System.unique_integer([:positive])}"
@@ -140,7 +140,13 @@ defmodule Opus.Host.SecretTest do
           },
           entry_ref: Prima.EntryRef.build("r", "local", name, "1.0.0"),
           release_digest: reagent.release_digest
-        ] ++ Keyword.take(opts, [:visitor_id, :parent_execution_id, :root_execution_id])
+        ] ++
+          Keyword.take(opts, [
+            :visitor_id,
+            :parent_execution_id,
+            :parent_attempt,
+            :root_execution_id
+          ])
       )
     )
     |> Map.put(:reagent, reagent)
@@ -427,7 +433,11 @@ defmodule Opus.Host.SecretTest do
     parent = run!(ctx, visitor_id: visitor.user_id)
 
     child =
-      run!(ctx, parent_execution_id: parent.execution_id, root_execution_id: parent.execution_id)
+      run!(ctx,
+        parent_execution_id: parent.execution_id,
+        parent_attempt: parent.attempt,
+        root_execution_id: parent.execution_id
+      )
 
     for fixture <- [root, child], line <- ["secret api", "credential gh google"] do
       {:ok, caller} = Opus.Record.caller(fixture.record)

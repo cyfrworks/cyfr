@@ -836,8 +836,6 @@ defmodule Opus.Providers.FeedTest do
 
       assert {:ok, items} = Feed.recent_runs(ctx, nil)
       assert Enum.map(items, & &1.execution_id) == [ran, run.id]
-      assert {:ok, listed} = Opus.Record.list(ctx)
-      assert Enum.all?(listed, &(&1.kind == "reagent"))
     end
 
     test "the runs' carries a failed run's error as the live failure carried it: a class and its cause",

@@ -18,7 +18,7 @@ defmodule Sanctum.Gate.ProxyTest.Stub do
   def resolve(_name, _ctx, _plane, _opts), do: {:error, :not_external}
 
   @impl true
-  def dispatch({:stub, tool}, _ctx, _args, plane, _opts),
+  def dispatch({:stub, tool}, _ctx, _args, plane),
     do: {:ok, %{"answered_by" => "stub", "tool" => tool, "plane" => Atom.to_string(plane)}}
 
   @impl true

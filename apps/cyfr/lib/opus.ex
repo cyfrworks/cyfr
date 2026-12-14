@@ -371,11 +371,12 @@ defmodule Opus do
   authority, with the chain's execution as its lineage, never as a fresh
   root.
 
-  Required options: `:ctx`. `:parent_execution_id`, `:attempt` (the
+  Required options: `:ctx`, `:parent_execution_id` and `:attempt` (the
   parent's attempt, which a child is admitted under, and which the store
-  checks owns its running parent and the reservation the child charges),
-  `:declared_needs` and `:activation_digest` are host-threaded by the
-  caller. `:connection`
+  checks owns its running parent and the reservation the child charges):
+  a child that names no parent's attempt raises `ArgumentError`, and
+  nothing is admitted. `:declared_needs` and `:activation_digest` are
+  host-threaded by the caller. `:connection`
   is the vault entry the child's run uses (`t:Prima.HostAPI.connection/0`),
   by name: one that is none of the person's own entries is refused
   `{:invoke_denied, :connection_not_granted}` at the step
@@ -471,6 +472,7 @@ defmodule Opus do
           {:ok, admitted_child()} | {:error, term()}
   def admit_child(%Authority{} = authority, reference, need, input, opts) when is_list(opts) do
     opts = accepted!(opts, @admit_child_opts)
+    _named = named!(opts)
 
     case child_under_key(opts) do
       :none -> admit_keyed_child(authority, reference, need, input, opts)
@@ -566,14 +568,27 @@ defmodule Opus do
   # The options an entry accepts, and only those: any other is refused.
   defp accepted!(opts, accepted), do: Keyword.validate!(opts, accepted)
 
-  # A child's execution id is minted here, and under a known attempt it
-  # holds the charge Sanctum mints for the child
+  # A child's execution id is minted here, and it holds the charge
+  # Sanctum mints for it under its parent's attempt
   # (`Sanctum.Authority.charge_identity/2`), so admission's hold barrier
-  # can name it. A child under no attempt holds the slot alone.
+  # can name it.
   defp identify(opts) do
+    {_parent, attempt} = named!(opts)
+
     opts
     |> Keyword.put(:execution_id, Record.generate_id())
-    |> Sanctum.Authority.charge_identity(Keyword.get(opts, :attempt))
+    |> Sanctum.Authority.charge_identity(attempt)
+  end
+
+  # Every child names its parent and that parent's attempt, or nothing is
+  # admitted.
+  defp named!(opts) do
+    with parent when is_binary(parent) <- Keyword.get(opts, :parent_execution_id),
+         attempt when is_binary(attempt) <- Keyword.get(opts, :attempt) do
+      {parent, attempt}
+    else
+      _unnamed -> raise ArgumentError, "a child names its parent and the parent's attempt"
+    end
   end
 
   # The step took the slot guarded, so this process holds it from that
@@ -789,32 +804,6 @@ defmodule Opus do
   end
 
   @doc """
-  Keep the lease of `attempt` of `instance`'s execution `execution_id`,
-  held outside the engine by the calling process, exiting that process
-  when the lease is lost (`Opus.LeaseWatch.start/4`).
-  """
-  @spec start_lease_watch(Prima.Instance.t(), String.t(), String.t(), keyword()) :: {:ok, pid()}
-  defdelegate start_lease_watch(instance, execution_id, attempt, opts \\ []),
-    to: Opus.LeaseWatch,
-    as: :start
-
-  @doc """
-  Suspend a lease keeper before its holder moves the attempt out of
-  `running`, a terminal write included; answers once the keeper will renew
-  nothing more (`Opus.LeaseWatch.suspend/1`).
-  """
-  @spec suspend_lease_watch(pid()) :: :ok
-  defdelegate suspend_lease_watch(keeper), to: Opus.LeaseWatch, as: :suspend
-
-  @doc "Resume a suspended lease keeper whose move did not happen (`Opus.LeaseWatch.resume/1`)."
-  @spec resume_lease_watch(pid()) :: :ok
-  defdelegate resume_lease_watch(keeper), to: Opus.LeaseWatch, as: :resume
-
-  @doc "Stop a lease keeper; a keeper that is gone answers `:ok` (`Opus.LeaseWatch.stop/1`)."
-  @spec stop_lease_watch(pid()) :: :ok
-  defdelegate stop_lease_watch(keeper), to: Opus.LeaseWatch, as: :stop
-
-  @doc """
   Whether a program row's driver loads the athanor's packs as its
   program's own skills, from its driver word
   (`Opus.Programs.Definition.loads_packs?/1`).
@@ -826,7 +815,7 @@ defmodule Opus do
   Opus's modules that hold work for an opening of a CYFR between requests
   or have work due for it (`Prima.InstanceParticipant`), for the owner of
   the openings: runs and their attempts, handed-over and admitted runs,
-  their leases, event buffers and sequences, the sweeps, the
+  event buffers and sequences, the sweeps, the
   worker and archive watches, usage reads, brain-row cleanup, browsers,
   terminals, programs and their MCP clients, the connections' processes
   and their reconciler, and schedules.
@@ -836,7 +825,6 @@ defmodule Opus do
     [
       Opus.Attempt,
       Opus.Dispatch,
-      Opus.LeaseWatch,
       Opus.Events,
       Opus.Events.Sequence,
       Opus.Sweeper,

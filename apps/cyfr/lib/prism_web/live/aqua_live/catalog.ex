@@ -294,7 +294,7 @@ defmodule PrismWeb.AquaLive.Catalog do
   def not_handed(:unlisted, server), do: "Not handed: #{server} does not offer this now."
 
   def not_handed(:ungranted, server),
-    do: "Not handed until you grant it again: #{server} changed since you granted it."
+    do: "Not handed: #{server}'s saved settings could not be read. Save it again."
 
   def not_handed(:name, _server),
     do:

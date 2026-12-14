@@ -43,11 +43,17 @@ defmodule Arca.ExecutionReadThreadsTest do
           },
           attrs
         ),
-        Arca.Test.Actor.standing(@athanor)
+        parent_attempt(attrs) ++ Arca.Test.Actor.standing(@athanor)
       )
 
     row
   end
+
+  # A child is admitted under its parent's current attempt.
+  defp parent_attempt(%{parent_execution_id: parent}),
+    do: [parent_attempt: Arca.Repo.get!(Row, parent).current_attempt]
+
+  defp parent_attempt(_root), do: []
 
   defp read_threads!(id) do
     {:ok, threads} = Execution.read_threads(actor(), id)
@@ -80,16 +86,14 @@ defmodule Arca.ExecutionReadThreadsTest do
     child = admit!(%{parent_execution_id: root.id, root_execution_id: root.id})
     assert read_threads!(child.id) == ["thr_a"]
 
-    proxy =
+    grandchild =
       admit!(%{
         parent_execution_id: child.id,
         root_execution_id: root.id,
-        kind: "tool_call",
-        function: nil,
         read_threads: ["thr_b"]
       })
 
-    assert read_threads!(proxy.id) == ["thr_a", "thr_b"]
+    assert read_threads!(grandchild.id) == ["thr_a", "thr_b"]
     assert read_threads!(child.id) == ["thr_a", "thr_b"]
     assert read_threads!(root.id) == ["thr_a", "thr_b"]
   end

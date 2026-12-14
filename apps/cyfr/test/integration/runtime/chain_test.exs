@@ -245,13 +245,17 @@ defmodule Cyfr.ChainTest do
       auth
     end
 
-    # A child inherits the grant its parent's attempt stores: the parent is
-    # a real row.
-    defp child_opts(ctx, overrides \\ []) do
+    # A child inherits the grant its parent's attempt stores, and is
+    # admitted under that attempt: the parent is a real row, a root holding
+    # `auth`'s reservation.
+    defp child_opts(ctx, auth, overrides \\ []) do
+      parent = Cyfr.Test.AttemptFixtures.lineage!(ctx, %{authority: auth})
+
       Keyword.merge(
         [
           ctx: Context.enter_guest(ctx),
-          parent_execution_id: Cyfr.Test.AttemptFixtures.lineage!(ctx).parent_execution_id,
+          parent_execution_id: parent.parent_execution_id,
+          attempt: parent.attempt,
           activation_digest: @root_activation
         ],
         overrides
@@ -266,7 +270,7 @@ defmodule Cyfr.ChainTest do
 
       {_result, execution_id} =
         TwoServices.with_child_id(fn ->
-          Opus.run_child(auth, "#{@target_node}:0.1.0", nil, @run, child_opts(ctx))
+          Opus.run_child(auth, "#{@target_node}:0.1.0", nil, @run, child_opts(ctx, auth))
         end)
 
       authority = entered!(execution_id)
@@ -286,7 +290,7 @@ defmodule Cyfr.ChainTest do
       ctx: ctx
     } do
       auth = authority_with_edges(%{})
-      opts = child_opts(ctx)
+      opts = child_opts(ctx, auth)
 
       assert {:error, {:invoke_denied, :edge_only}} =
                Opus.run_child(auth, "#{@target_node}:0.1.0", nil, @run, opts)
@@ -304,7 +308,7 @@ defmodule Cyfr.ChainTest do
       auth = authority_with_edges(%{"r:local.gone" => %{}})
 
       assert {:error, {:not_found, {:entry, "r:local.gone:1.0.0"}}} =
-               Opus.run_child(auth, "r:local.gone:1.0.0", nil, @run, child_opts(ctx))
+               Opus.run_child(auth, "r:local.gone:1.0.0", nil, @run, child_opts(ctx, auth))
 
       assert Sanctum.TestContext.invoke_budget(auth).in_flight == 0
     end
@@ -454,7 +458,7 @@ defmodule Cyfr.ChainTest do
           "#{@target_node}:0.1.0",
           nil,
           @run,
-          child_opts(ctx)
+          child_opts(ctx, auth)
         )
 
       assert Sanctum.TestContext.invoke_budget(auth).in_flight == 0
@@ -491,7 +495,7 @@ defmodule Cyfr.ChainTest do
           "#{@target_node}:0.1.0",
           nil,
           @run,
-          child_opts(ctx, under_root)
+          child_opts(ctx, auth, under_root)
         )
 
       assert Sanctum.TestContext.invoke_budget(auth).in_flight == 0
@@ -517,7 +521,7 @@ defmodule Cyfr.ChainTest do
                  "#{@target_node}:0.1.0",
                  nil,
                  @run,
-                 child_opts(ctx, under_root)
+                 child_opts(ctx, auth, under_root)
                )
 
       assert Sanctum.TestContext.invoke_budget(auth).in_flight == 0
@@ -550,7 +554,7 @@ defmodule Cyfr.ChainTest do
                  "#{@target_node}:0.1.0",
                  nil,
                  @run,
-                 child_opts(ctx,
+                 child_opts(ctx, auth,
                    parent_execution_id: root.id,
                    attempt: root_attempt.attempt
                  )

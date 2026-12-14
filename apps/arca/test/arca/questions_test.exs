@@ -63,11 +63,16 @@ defmodule Arca.QuestionsTest do
       end)
 
     {:ok, %{attempt: attempt}} =
-      Execution.admit(Arca.Test.Actor.instance(), attrs,
-        boot_id: "node@test",
-        lease_until: DateTime.add(DateTime.utc_now(), 120, :second),
-        grant: Arca.Test.Actor.grant(athanor),
-        verify: &Arca.Test.Actor.admits/1
+      Execution.admit(
+        Arca.Test.Actor.instance(),
+        attrs,
+        if(parent, do: [parent_attempt: parent.attempt], else: []) ++
+          [
+            boot_id: "node@test",
+            lease_until: DateTime.add(DateTime.utc_now(), 120, :second),
+            grant: Arca.Test.Actor.grant(athanor),
+            verify: &Arca.Test.Actor.admits/1
+          ]
       )
 
     %{id: id, root: attrs.root_execution_id, attempt: attempt.attempt, athanor: athanor}

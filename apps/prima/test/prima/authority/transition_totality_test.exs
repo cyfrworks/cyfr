@@ -19,9 +19,9 @@ defmodule Prima.Authority.TransitionTotalityTest do
       end
 
     assert MapSet.new(Map.keys(Transition.relation())) == expected
-    assert map_size(Transition.relation()) == 2 * 2 * 4
+    assert map_size(Transition.relation()) == 2 * 2 * 3
     assert Transition.guest_functions() == [:call, :emit]
-    assert Transition.target_tags() == [:invoke, :tool, :external_tool, :event]
+    assert Transition.target_tags() == [:invoke, :tool, :event]
   end
 
   test "every combination steps to an outcome in the closed union" do
@@ -32,7 +32,6 @@ defmodule Prima.Authority.TransitionTotalityTest do
           declared_needs: ["source", "dest"]
         ),
       tool: {:tool, %{tool: "storage", action: "read"}},
-      external_tool: {:external_tool, %{server_digest: "sha256:x", tool: "issues_list"}},
       event: {:event, %{"msg" => "hi"}}
     }
 
@@ -79,10 +78,8 @@ defmodule Prima.Authority.TransitionTotalityTest do
   defp valid_outcome?({:deny, :edge_only}), do: true
   defp valid_outcome?({:deny, {:need, kind}}), do: kind in [:required, :undeclared]
   defp valid_outcome?({:deny, :tool_not_granted}), do: true
-  defp valid_outcome?({:deny, :tool_server_not_granted}), do: true
   defp valid_outcome?({:deny, :unbound_control_plane}), do: true
   defp valid_outcome?({:allow_tool, {:tools, action}}), do: is_binary(action)
-  defp valid_outcome?({:allow_tool, {:tool_server, digest}}), do: is_binary(digest)
 
   defp valid_outcome?({:allow_emit, {:attributed, node}}), do: is_binary(node)
   defp valid_outcome?({:allow_emit, :untrusted}), do: true

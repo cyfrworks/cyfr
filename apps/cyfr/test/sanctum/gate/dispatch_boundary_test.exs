@@ -49,7 +49,8 @@ defmodule Sanctum.Gate.DispatchBoundaryTest do
 
     assert Enum.sort(reaches(gate)) == [
              {@dispatch, :call_external, 4},
-             {@dispatch, :call_in_chain, 5}
+             {@dispatch, :call_in_chain, 5},
+             {@dispatch, :call_in_turn, 4}
            ]
   end
 
@@ -71,7 +72,7 @@ defmodule Sanctum.Gate.DispatchBoundaryTest do
   # with, and only tests name it (the reagent guide's drift check,
   # `Cyfr.DocsDriftTest`). The beam scan above, which lets no production
   # module but `Sanctum.Gate` name `Sanctum.Dispatch`, is unchanged.
-  test "the dispatch exports the two entries and the uncertain sentence, nothing else" do
+  test "the dispatch exports the three entries and the uncertain sentence, nothing else" do
     assert {:module, @dispatch} = Code.ensure_loaded(@dispatch)
 
     assert Enum.sort(@dispatch.__info__(:functions)) == [
@@ -79,6 +80,8 @@ defmodule Sanctum.Gate.DispatchBoundaryTest do
              call_external: 4,
              call_in_chain: 4,
              call_in_chain: 5,
+             call_in_turn: 3,
+             call_in_turn: 4,
              uncertain_message: 2
            ]
   end

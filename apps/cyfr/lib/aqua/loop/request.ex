@@ -153,8 +153,8 @@ defmodule Aqua.Loop.Request do
 
   @typedoc """
   Why an outside entry of the offered set (`server:tool`) is not handed:
-  its server does not list it now (`:unlisted`), the turn's authority
-  does not cover it under its server's current digest (`:ungranted`), its name
+  its server does not list it now (`:unlisted`), its server answered with
+  no revision for its call to stand on (`:ungranted`), its name
   spells no one key (`:name`, `Aqua.Loop.Binding.outside_name/1`), some
   harness would not carry its definition whole (`:uncarried`,
   `Opus.Brain.carried?/1`, or a property no proxied call carries to
@@ -359,30 +359,15 @@ defmodule Aqua.Loop.Request do
   end
 
   @doc """
-  Whether a turn asks the provider for its own search: the member is
-  offered `native_search` and the turn's authority carries it
-  (`Prima.Authority.turn/4`, which names it only when the soul's list
-  does). An authority that lacks it never searches, whatever the member
-  is offered.
+  Whether a turn's request offers the provider's own search: the member
+  is offered `native_search`, which the soul's list names
+  (`Aqua.Offered`), and the model has the tool. What the request's
+  `provider_tools` follow (`build/1`).
   """
-  @spec native_search?(map(), Prima.Authority.t()) :: boolean()
-  def native_search?(offered, %Prima.Authority{
-        resources: %Prima.Authority.Blob.Edge{tools: tools}
-      })
-      when is_map(offered) and is_list(tools),
-      do: Aqua.Offered.offered?(offered, "native_search") and "native_search" in tools
-
-  def native_search?(_offered, _authority), do: false
-
-  @doc """
-  Whether a turn's request offers the provider's own search: the turn may
-  search (`native_search?/2`) and the model has the tool. What the
-  request's `provider_tools` follow (`build/1`).
-  """
-  @spec offers_search?(map(), Prima.Authority.t(), map() | nil) :: boolean()
-  def offers_search?(offered, authority, capabilities),
+  @spec offers_search?(map(), map() | nil) :: boolean()
+  def offers_search?(offered, capabilities) when is_map(offered),
     do:
-      native_search?(offered, authority) and
+      Aqua.Offered.offered?(offered, "native_search") and
         "web_search" in (Map.get(capabilities || %{}, :provider_tools) || [])
 
   @doc """
@@ -535,6 +520,23 @@ defmodule Aqua.Loop.Request do
         "required" => schema["required"],
         "properties" =>
           Map.put(schema["properties"], "action", %{"type" => "string", "enum" => actions})
+      }
+    }
+  end
+
+  # A member's listing is answered by Aqua from the tools the member is
+  # handed (`Aqua.Loop`), never by the catalog's handler, so it is handed
+  # as Aqua answers it, as a hand is: its action and no argument.
+  defp catalog_tool("tools", actions) do
+    %{
+      "name" => "tools",
+      "description" =>
+        "List the tools you are offered, each with its description and arguments. " <>
+          "It takes no argument.",
+      "parameters" => %{
+        "type" => "object",
+        "required" => ["action"],
+        "properties" => %{"action" => %{"type" => "string", "enum" => actions}}
       }
     }
   end

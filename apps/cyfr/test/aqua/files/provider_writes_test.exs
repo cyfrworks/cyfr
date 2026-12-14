@@ -83,18 +83,16 @@ defmodule Aqua.Files.ProviderWritesTest do
   # schedule or a key started is refused before the tool, whatever its
   # member is offered, and writes nothing.
   test "a turn a schedule or a key started cannot write a scroll from its chain; the person's can" do
-    auth = turn_authority(["aqua.skill_create"])
     # The turn's root, as the person's session admitted it; the surface a
     # call is refused on is the one its context names.
     ctx = Sanctum.TestContext.local(:prism)
     lineage = turn!(ctx)
 
     create = fn ctx, name ->
-      Sanctum.Gate.call_in_chain(
+      Sanctum.Gate.call_in_turn(
         "aqua",
         Sanctum.Context.enter_guest(ctx),
         %{"action" => "skill_create", "name" => name, "description" => "d", "content" => "c"},
-        auth,
         lineage: lineage
       )
     end
@@ -119,14 +117,11 @@ defmodule Aqua.Files.ProviderWritesTest do
   # person, the next turn's index lists it, and a change to it is written
   # over the scroll as it is at the write.
   test "a chain writes a scroll and a change to it at once" do
-    auth = turn_authority(["aqua.skill_create", "aqua.skill_update"])
     ctx = Sanctum.TestContext.local(:prism)
     lineage = turn!(ctx)
 
     in_chain = fn args ->
-      Sanctum.Gate.call_in_chain("aqua", Sanctum.Context.enter_guest(ctx), args, auth,
-        lineage: lineage
-      )
+      Sanctum.Gate.call_in_turn("aqua", Sanctum.Context.enter_guest(ctx), args, lineage: lineage)
     end
 
     create = %{
@@ -170,7 +165,6 @@ defmodule Aqua.Files.ProviderWritesTest do
   # one, under the rules a file beside a scroll meets
   # (`Aqua.Files.Packs.put_file/4`): only beside a scroll that is stored.
   test "a chain writes a file beside a scroll at once" do
-    auth = turn_authority(["aqua.skill_file"])
     ctx = Sanctum.TestContext.local(:prism)
     actor = Sanctum.Context.actor(ctx)
     lineage = turn!(ctx)
@@ -183,9 +177,7 @@ defmodule Aqua.Files.ProviderWritesTest do
       )
 
     in_chain = fn args ->
-      Sanctum.Gate.call_in_chain("aqua", Sanctum.Context.enter_guest(ctx), args, auth,
-        lineage: lineage
-      )
+      Sanctum.Gate.call_in_turn("aqua", Sanctum.Context.enter_guest(ctx), args, lineage: lineage)
     end
 
     script = "#!/bin/sh\necho water\n"
@@ -235,7 +227,13 @@ defmodule Aqua.Files.ProviderWritesTest do
 
     writes!(ctx, in_chain.(auth, lineage), "root")
 
-    {:ok, decision} = Opus.Admission.step_invoke(auth, @child <> ":0.1.0", nil, ctx: ctx)
+    {:ok, decision} =
+      Opus.Admission.step_invoke(
+        auth,
+        @child <> ":0.1.0",
+        nil,
+        Sanctum.Authority.charge_identity([ctx: ctx], lineage.attempt)
+      )
 
     try do
       assert decision.authority.depth == 1
@@ -250,7 +248,8 @@ defmodule Aqua.Files.ProviderWritesTest do
           function: "api#run"
         )
 
-      {:ok, _} = Opus.Record.write_started(ctx, child, grant: standing)
+      {:ok, _} =
+        Opus.Record.write_started(ctx, child, parent_attempt: lineage.attempt, grant: standing)
 
       writes!(
         ctx,
@@ -277,7 +276,6 @@ defmodule Aqua.Files.ProviderWritesTest do
   # sentence, a file's and a scroll's alike, never that storage is
   # unavailable.
   test "a chain's write past the athanor's storage cap says the storage is at its limit" do
-    auth = turn_authority(["aqua.skill_create", "aqua.skill_file"])
     ctx = Sanctum.TestContext.local(:prism)
     actor = Sanctum.Context.actor(ctx)
     lineage = turn!(ctx)
@@ -303,7 +301,7 @@ defmodule Aqua.Files.ProviderWritesTest do
 
     for args <- writes do
       assert {:error, reason} =
-               Sanctum.Gate.call_in_chain("aqua", Sanctum.Context.enter_guest(ctx), args, auth,
+               Sanctum.Gate.call_in_turn("aqua", Sanctum.Context.enter_guest(ctx), args,
                  lineage: lineage
                ),
              args["action"]
@@ -360,7 +358,6 @@ defmodule Aqua.Files.ProviderWritesTest do
   # change it. Files keeps no check of its own for it.
   test "a scroll replaced through Files past the bound is carried by no harness and read from outside",
        %{ctx: ctx} do
-    auth = turn_authority(["aqua.skill_get", "aqua.skill_list"])
     session = Sanctum.TestContext.local(:prism)
     lineage = turn!(session)
     body = String.duplicate("a", 131_072)
@@ -381,7 +378,7 @@ defmodule Aqua.Files.ProviderWritesTest do
              )
 
     in_chain = fn args ->
-      Sanctum.Gate.call_in_chain("aqua", Sanctum.Context.enter_guest(session), args, auth,
+      Sanctum.Gate.call_in_turn("aqua", Sanctum.Context.enter_guest(session), args,
         lineage: lineage
       )
     end
@@ -514,11 +511,6 @@ defmodule Aqua.Files.ProviderWritesTest do
     prompt = Aqua.Prompt.compose(ctx, agent: %{"prompt" => ""})
     assert prompt.text =~ "- mine:zz-usable — the one that works"
   end
-
-  # A turn's authority reaching exactly `tools` (`Prima.Authority.turn/4`),
-  # what the soul's tool list names.
-  defp turn_authority(tools),
-    do: Prima.Authority.turn(Prima.AgentRef.ref("aqua"), tools, [], :automatic)
 
   # A reagent's run's own authority reaching exactly `tools`, the shape a
   # manifest's `caps.tools` builds (`Sanctum.Authority.Manifest`), with an

@@ -10,7 +10,15 @@ defmodule Prima.TurnStep do
   resume, and the recovery table, deciding whether a launch may be
   replayed. A step's stored row is the only input, so the answer is the
   same wherever it is asked.
+
+  How many of a turn's calls run at once is defined here too
+  (`in_flight/0`): the gate counts a turn's calls under it, and the loop
+  runs no more of them beside each other.
   """
+
+  # How many catalog and outside calls of one turn, at one fence, are in
+  # flight at once.
+  @in_flight 10
 
   @typedoc """
   A step's row, as the rule reads it. A stored step struct is one of
@@ -22,6 +30,15 @@ defmodule Prima.TurnStep do
           optional(:purpose) => String.t() | nil,
           optional(any()) => any()
         }
+
+  @doc """
+  How many of one turn's calls through the gate are in flight at once,
+  at the fence the turn runs at: the gate refuses one more
+  (`Sanctum.Gate.call_in_turn/4`), and the loop runs no more of its reads
+  beside each other.
+  """
+  @spec in_flight() :: pos_integer()
+  def in_flight, do: @in_flight
 
   @doc """
   What becomes of a step that was dispatched and never closed:

@@ -6,8 +6,8 @@ defmodule Sanctum.Dispatch do
   The gate's dispatch: the two entries `Sanctum.Gate` delegates to, the
   admission each call passes, and the run of the admitted handler.
 
-  `call_external/4` and `call_in_chain/5` are reached only through
-  `Sanctum.Gate`, the one admission entry; this module is not on
+  `call_external/4`, `call_in_chain/5` and `call_in_turn/4` are reached
+  only through `Sanctum.Gate`, the one admission entry; this module is not on
   Sanctum's exports, and nothing outside Sanctum names it. It reads the
   operation table through `Sanctum.Catalog`, which holds the table, its
   load, its lookups and its boot audits and dispatches nothing.
@@ -19,17 +19,19 @@ defmodule Sanctum.Dispatch do
   ## The gate, as it is
 
   Who may run an operation is decided once, here, and the answer has
-  three arms. A guest-planed context with no Authority is denied every
-  operation: a reagent reaches nothing by itself. A guest-planed
-  context with an Authority reaches the in-chain set — the actions whose
-  annotation names the `:in_chain` plane, derived from the declarations
-  and nothing else — and only through `Sanctum.Authority.step/4`, the
-  transition relation with the call's budget charged, which answers for the
-  chain's grants; the identity conjunct is then the caller's own
-  permission. An external-plane caller, a person or a
-  key, is judged by the annotations alone: plane, auth, permission,
-  consent class, scope. There is no rule that depends on which runner is
-  asking.
+  three arms. A guest-planed context reaches the in-chain set — the
+  actions whose annotation names the `:in_chain` plane, derived from the
+  declarations and nothing else — under the caller's own permission, and
+  only as one of two callers. A running chain's call is admitted under
+  its attempt and through `Sanctum.Authority.step/4`, the transition
+  relation with the call's budget charged, which answers for the chain's
+  grants. A turn's call is admitted under the turn running at its fence,
+  by the person's own rights alone, holding one of its turn's places
+  (`Sanctum.Authority.take_turn_place/4`): what a turn's member is
+  offered is its assistant's to choose and refuse, never the gate's. An
+  external-plane caller, a person or a key, is judged by the annotations
+  alone: plane, auth, permission, consent class, scope. There is no rule
+  that depends on which runner is asking.
 
   ## What a handler is given
 
@@ -90,7 +92,6 @@ defmodule Sanctum.Dispatch do
 
   require Logger
 
-  alias Prima.Authority.Transition
   alias Sanctum.Annotations
   alias Sanctum.Catalog
   alias Sanctum.Refusals
@@ -110,10 +111,20 @@ defmodule Sanctum.Dispatch do
 
   # What each entry accepts of its caller, checked at its head: any other
   # option is refused with an `ArgumentError` before anything is decided
-  # or recorded. What says whose a place is (a charge, a slot, a hold, an
-  # outbound call's execution id, the chain's root) is derived inside.
+  # or recorded. What says whose a place is (a charge, a slot, a hold, the
+  # chain's root) is derived inside.
   @external_opts [:call_id, :cancel_handle, :runner]
   @in_chain_opts [:call_id, :cancel_handle, :holder_window_ms, :lineage, :runner]
+  @in_turn_opts [:call_id, :cancel_handle, :lineage, :runner, :server_digest]
+
+  # What a chain's and a turn's lineage name, and nothing else: the
+  # calling execution and its attempt, or the turn, its fence and its
+  # step. Any other key of a lineage is dropped at the entry's head.
+  @chain_lineage [:parent_execution_id, :attempt, :call_id]
+  @turn_lineage [:turn_id, :fence, :step_id, :thread_id, :called_by_page]
+
+  # A lineage that names no caller of its entry's kind.
+  @unnamed_caller {:invalid_argument, "An in-chain call names the execution that makes it"}
 
   @doc """
   Call a tool from the **external plane** — an ingress outside any running
@@ -143,7 +154,7 @@ defmodule Sanctum.Dispatch do
   any other is refused with an `ArgumentError`. The plane is this
   function's name, never an option: a caller cannot reach the in-chain
   arm (its consent-class and proxied-tool rules, its authority) by
-  passing what `call_in_chain/5` passes.
+  passing what `call_in_chain/5` or `call_in_turn/4` passes.
   """
   def call_external(name, ctx, args, opts \\ []),
     do: external(name, ctx, args, Keyword.validate!(opts, @external_opts))
@@ -167,30 +178,29 @@ defmodule Sanctum.Dispatch do
   stand; the action must be annotated in-chain-reachable; the caller's
   own authorization applies through the guest-plane permission branch;
   the arguments must cast; and the chain's authority must grant the tool
-  (or the matching tool server) through the transition relation. All of
+  through the transition relation; no authority grants an outside
+  server's tool, so a chain's call of one is refused
+  `{:invoke_denied, :tool_not_granted}`. All of
   it runs inside the control-plane fence, so a member that lost its slot
   takes no budget, and every in-chain call is recorded as one admission
   decision, a refusal included, whose parent call is `opts[:lineage]`'s
-  `call_id` — the call that admitted the calling execution; a turn's call
-  has none. Each refusal it makes carries `stage: :admission`.
-  Guest-supplied lineage and call keys are discarded before dispatch. No
-  person is asked at the call: an action the chain's grant names runs
-  unattended once the conjunction admits it, an external action included.
+  `call_id` — the call that admitted the calling execution. Each refusal
+  it makes carries `stage: :admission`. Guest-supplied lineage and call
+  keys are discarded before dispatch. No person is asked at the call: an
+  action the chain's grant names runs unattended once the conjunction
+  admits it, an external action included.
 
   The grant is the one the calling execution's attempt stores, found by
   the host-stamped `opts[:lineage]`: its `attempt` must be an open attempt
   of its `parent_execution_id` in the caller's athanor, and the grant it
-  stores must stand (`Sanctum.ExecutionStanding.verify/2`). A turn's
-  lineage names its `turn_id` and `fence` instead: the turn must be
-  running at that fence in the caller's athanor, and the stamp it stored
-  when it started must stand (`Arca.TurnStorage.standing?/4`). Absent or
-  mismatched lineage, a turn that ended or whose fence moved, or a grant
-  whose athanor was archived, admits nothing; nothing in `args` can supply
-  it. The discovery predicates (`Sanctum.Catalog.in_chain_view/1`,
+  stores must stand (`Sanctum.ExecutionStanding.verify/2`). A lineage
+  that names no attempt, a mismatched one, or a grant whose athanor was
+  archived admits nothing; nothing in `args` can supply it. The
+  discovery predicates (`Sanctum.Catalog.in_chain_view/1`,
   `Sanctum.Catalog.chain_reachable?/2`) read no lineage and admit no call.
 
-  The call charges the root invoke budget inside the transition step and
-  releases it when the synchronous dispatch returns.
+  The call holds a charge of the root invoke budget, taken inside the
+  transition step and given back when the synchronous dispatch returns.
 
   Options: `:lineage`; `:cancel_handle`
   (a caller-owned name for this call, by which `Sanctum.RunningTasks.cancel_handle/2`
@@ -213,56 +223,136 @@ defmodule Sanctum.Dispatch do
 
   defp in_chain(name, %Context{} = ctx, args, %Prima.Authority{} = authority, opts)
        when is_map(args) do
-    # An outbound call under a chain's attempt is an execution of its own:
-    # its id is minted here, before the charge, so the hold names it as its
-    # holder and admission can stamp the hold admitted. A catalog call is
-    # no execution, and a turn's call writes no row (`Sanctum.Proxy`): its
-    # charge, or its slot, has no holder.
-    opts =
-      if String.contains?(name, ":") and is_binary(get_in(opts, [:lineage, :attempt])),
-        do: Keyword.put(opts, :execution_id, Prima.UUID7.execution_id()),
-        else: opts
+    case chain_lineage(ctx, Keyword.get(opts, :lineage)) do
+      {:ok, %{attempt: attempt} = lineage} ->
+        opts =
+          opts
+          |> Keyword.put(:lineage, lineage)
+          |> Keyword.put(:arm, :chain)
+          |> Keyword.put_new(:runner, :supervised)
+          # The call holds a charge Sanctum mints, held by its window, and
+          # its slot is held under the charge's id.
+          |> Sanctum.Authority.charge_identity(attempt)
+          |> then(&Keyword.put(&1, :slot, &1[:charge].id))
+          # The authority is conjoined at the gate (`route/5`), after the
+          # caller's own authorization and the arguments' cast: one
+          # decision.
+          |> Keyword.put(:authority, authority)
 
-    opts =
-      opts
-      |> Keyword.update(:lineage, nil, &rooted(ctx, &1))
-      |> Keyword.put_new(:runner, :supervised)
-      # A call under the chain's attempt, its attempt on the host-stamped
-      # lineage, is given a charge Sanctum mints, held by its outbound
-      # execution or else by its window. Under no attempt, a turn's call
-      # among them, the slot alone is the hold.
-      |> Sanctum.Authority.charge_identity(get_in(opts, [:lineage, :attempt]))
-      |> with_slot()
-      # The authority is conjoined at the gate (`route/5`), after the
-      # caller's own authorization and the arguments' cast: one decision.
-      |> Keyword.put(:authority, authority)
+        do_call(name, ctx, Map.drop(args, Prima.Operation.host_stamped()), opts)
 
-    args = Map.drop(args, Prima.Operation.host_stamped())
-
-    do_call(name, ctx, args, opts)
+      :error ->
+        head_refused(name, ctx, opts, :in_chain, Refusals.admission(@unnamed_caller))
+    end
   end
 
   defp in_chain(name, %Context{} = ctx, _args, %Prima.Authority{}, opts),
     do: head_refused(name, ctx, opts, :in_chain, not_an_object())
 
-  # A chain's lineage carries its run's root as the calling execution's
+  # A chain's lineage: the calling execution and its attempt, and the call
+  # that admitted it, carrying its run's root as the calling execution's
   # stored row names it, read in the caller's own athanor; one the store
   # cannot read is none, and the call is refused with its lineage
-  # (`lineage_standing/2`) or seen outside every chain by its provider.
-  # A turn's lineage names no root.
-  defp rooted(%Context{athanor_id: athanor_id} = ctx, %{parent_execution_id: parent} = lineage)
-       when is_binary(athanor_id) and is_binary(parent) do
-    root =
-      case Arca.Execution.get_tenant(Context.actor(ctx), parent) do
-        %{root_execution_id: root} -> root
-        _none_or_unread -> nil
-      end
+  # (`chain_standing/2`) or seen outside every chain by its provider.
+  defp chain_lineage(%Context{athanor_id: athanor_id} = ctx, %{} = lineage) do
+    case Map.take(lineage, @chain_lineage) do
+      %{parent_execution_id: parent, attempt: attempt} = named
+      when is_binary(parent) and is_binary(attempt) ->
+        root =
+          with true <- is_binary(athanor_id),
+               %{root_execution_id: root} <- Arca.Execution.get_tenant(Context.actor(ctx), parent) do
+            root
+          else
+            _none_or_unread -> nil
+          end
 
-    Map.put(lineage, :root_execution_id, root)
+        {:ok, Map.put(named, :root_execution_id, root)}
+
+      _unnamed ->
+        :error
+    end
   end
 
-  defp rooted(_ctx, %{} = lineage), do: Map.delete(lineage, :root_execution_id)
-  defp rooted(_ctx, lineage), do: lineage
+  defp chain_lineage(_ctx, _lineage), do: :error
+
+  @doc """
+  Call a tool from **inside a running turn**: a member's catalog or
+  outside call, which its assistant chose to offer and to run.
+
+  Authorization is a conjunction, decided once, at the gate
+  (`do_call/4`), in order: the turn must be the caller's own, running at
+  the lineage's fence in the caller's athanor, under the stamp it stored
+  when it started (`Arca.TurnStorage.standing?/4`); the action must be annotated
+  in-chain-reachable; the caller's own authorization applies through the
+  guest-plane permission branch, which is the person's rights; and the
+  arguments must cast. What the member was offered and whether its person
+  is asked first are its assistant's, decided before the call reaches
+  here, and nothing here reads them. Each refusal carries `stage:
+  :admission`, and every call is recorded as one admission decision with
+  no parent call: a turn has no admitting call.
+
+  An admitted call holds one of its turn's places while it runs
+  (`Sanctum.Authority.take_turn_place/4`), counted under the turn and the
+  fence verified here, to the one limit `Prima.TurnStep.in_flight/0`
+  defines; one more is refused `{:invoke_denied, :invoke_budget_exhausted}`.
+  The place is given back when the dispatch returns, and at its holder's
+  death.
+
+  `opts[:lineage]` is host-stamped: the turn's `turn_id` and `fence`, the
+  `step_id` that made the call, the `thread_id` it runs in and
+  `called_by_page`, true for a page's call through the turn; any other
+  key is dropped, so a turn's call names no run, parent or root. A
+  lineage naming no turn admits nothing. The provider is handed these
+  keys and never a guest's copy of them.
+
+  An outside tool (`server:tool`) is called under the condition
+  `opts[:server_digest]`, the digest of the server's revision the call
+  was offered under: the server's owner refuses the call
+  `{:server_moved, server}`, class conflict, when the server it reads now
+  is of another revision, or when the call names none
+  (`c:Sanctum.Proxy.resolve/4`). The condition can only refuse: the call
+  it lets through is decided as one without it.
+
+  Options: `:lineage`, `:server_digest`, and `call_in_chain/5`'s
+  `:call_id`, `:cancel_handle` and `:runner` (supervised by default); any
+  other is refused with an `ArgumentError`.
+  """
+  def call_in_turn(name, ctx, args, opts \\ []),
+    do: in_turn(name, ctx, args, Keyword.validate!(opts, @in_turn_opts))
+
+  defp in_turn(name, %Context{} = ctx, args, opts) when is_map(args) do
+    case turn_lineage(Keyword.get(opts, :lineage)) do
+      {:ok, lineage} ->
+        opts =
+          opts
+          |> Keyword.put(:lineage, lineage)
+          |> Keyword.put(:arm, :turn)
+          |> Keyword.put_new(:runner, :supervised)
+          # An outside call stands on the revision it was offered under,
+          # and one naming none on no revision at all.
+          |> Keyword.put_new(:server_digest, nil)
+
+        do_call(name, ctx, Map.drop(args, Prima.Operation.host_stamped()), opts)
+
+      :error ->
+        head_refused(name, ctx, opts, :in_chain, Refusals.admission(@unnamed_caller))
+    end
+  end
+
+  defp in_turn(name, %Context{} = ctx, _args, opts),
+    do: head_refused(name, ctx, opts, :in_chain, not_an_object())
+
+  defp turn_lineage(%{} = lineage) do
+    case Map.take(lineage, @turn_lineage) do
+      %{turn_id: turn_id, fence: fence} = named when is_binary(turn_id) and is_integer(fence) ->
+        {:ok, named}
+
+      _unnamed ->
+        :error
+    end
+  end
+
+  defp turn_lineage(_lineage), do: :error
 
   defp not_an_object, do: Refusals.admission({:invalid_argument, "Arguments must be an object"})
 
@@ -291,8 +381,7 @@ defmodule Sanctum.Dispatch do
   # The calling execution's grant, found by the host's lineage: an open
   # attempt of the parent execution, in the caller's own athanor, storing
   # a grant that stands.
-  defp lineage_standing(%Context{} = ctx, %{attempt: attempt, parent_execution_id: parent})
-       when is_binary(attempt) and is_binary(parent) do
+  defp chain_standing(%Context{} = ctx, %{attempt: attempt, parent_execution_id: parent}) do
     case Arca.ExecutionAttempts.standing?(Context.actor(ctx), attempt, parent,
            grant: :stored,
            verify: &Sanctum.ExecutionStanding.verify(ctx.instance, &1)
@@ -308,11 +397,11 @@ defmodule Sanctum.Dispatch do
     end
   end
 
-  # A turn's call: the turn running at the lineage's fence in the
-  # caller's own athanor, its stored stamp standing. A turn that ended,
-  # or whose fence moved, admits nothing.
-  defp lineage_standing(%Context{} = ctx, %{turn_id: turn_id, fence: fence})
-       when is_binary(turn_id) and is_integer(fence) do
+  # A turn's call: the caller's own turn, running at the lineage's fence
+  # in the caller's own athanor, its stored stamp standing. A turn that
+  # ended, whose fence moved, or that another person asked, admits
+  # nothing.
+  defp turn_standing(%Context{} = ctx, %{turn_id: turn_id, fence: fence}) do
     case Arca.TurnStorage.standing?(Context.actor(ctx), turn_id, fence,
            grant: :stored,
            verify: &Sanctum.ExecutionStanding.verify(ctx.instance, &1)
@@ -328,32 +417,10 @@ defmodule Sanctum.Dispatch do
     end
   end
 
-  defp lineage_standing(_ctx, _lineage),
-    do: {:error, {:invalid_argument, "An in-chain call names the execution that makes it"}}
-
-  # The key the call's budget slot is held under: its charge's id, so the
-  # settlement that gives back the charge gives back the slot, or a key of
-  # its own for a call under no attempt.
-  defp with_slot(opts) do
-    case Keyword.get(opts, :charge) do
-      %{id: id} -> Keyword.put(opts, :slot, id)
-      nil -> Keyword.put(opts, :slot, Prima.UUID7.generate_id("slot"))
-    end
-  end
-
-  # The hold an outbound execution's admission stamps: the reservation the
-  # chain's authority was minted with and the charge row taken at the gate.
-  defp hold_of(%Prima.Authority{budget: %{id: reservation_id}}, %{id: id}),
-    do: %{reservation_id: reservation_id, id: id}
-
-  defp hold_of(_authority, _charge), do: nil
-
   defp release_row(%Context{athanor_id: athanor_id} = ctx, authority, opts)
        when is_binary(athanor_id) do
-    case Keyword.get(opts, :charge) do
-      %{id: id} -> Sanctum.Authority.give_back_charge(Context.actor(ctx), authority.budget.id, id)
-      _ -> :ok
-    end
+    %{id: id} = Keyword.fetch!(opts, :charge)
+    Sanctum.Authority.give_back_charge(Context.actor(ctx), authority.budget.id, id)
   end
 
   defp release_row(_ctx, _authority, _opts), do: :ok
@@ -395,46 +462,39 @@ defmodule Sanctum.Dispatch do
   # (`Prima.MCP.Message.tool/1`), the shape the operation's callers read.
   # The chain keeps internal actions through the same two questions
   # `call_in_chain/5` asks per call (the :in_chain plane and the chain
-  # authority's tool grants), and external `server:tool` entries only when
-  # the authority's tool_servers grants cover them. Per-call enforcement
-  # stays with the transition relation; this keeps the catalogue from
-  # advertising what a call would be denied, and the untrusted upstream
-  # descriptions from reaching an agent that holds no grant.
+  # authority's tool grants), and no outside `server:tool` entry, which no
+  # authority grants. Per-call enforcement stays with the gate; this keeps
+  # the catalogue from advertising what a call would be denied, and a
+  # chain's listing from carrying an outside server's untrusted
+  # descriptions. A turn's entry takes no listing (`turn_takes/2`).
   defp discovered(
          {:admitted, {:ok, %{tools: tools} = listing}, meta, elapsed},
          "tools",
          %{"action" => "list"},
-         ctx,
-         authority
+         scope
        )
        when is_list(tools) do
     listing =
-      case authority do
+      case scope do
         nil -> listing
-        %Prima.Authority{} -> %{tools: granted_tools(tools, ctx, authority)}
+        %Prima.Authority{} = authority -> %{tools: granted_tools(tools, authority)}
       end
 
     projected = Enum.map(listing.tools, &Prima.MCP.Message.tool/1)
     {:admitted, {:ok, %{listing | tools: projected}}, meta, elapsed}
   end
 
-  defp discovered(outcome, _name, _args, _ctx, _authority), do: outcome
+  defp discovered(outcome, _name, _args, _scope), do: outcome
 
-  defp granted_tools(tools, ctx, authority) do
-    {internal, external} = Enum.split_with(tools, &(not String.contains?(&1.name, ":")))
+  # The plane question `Sanctum.Catalog.in_chain_view/1` asks, conjoined
+  # with the authority's tool grants — mirroring dispatch, where
+  # check_in_chain_reachable runs before the transition's tool_bound. No
+  # resources, no catalogue: fail closed.
+  defp granted_tools(_tools, %{resources: :none}), do: []
 
-    granted_internal_tools(internal, authority) ++
-      granted_external_tools(ctx, authority, external)
-  end
-
-  # The internal half: the plane question `Sanctum.Catalog.in_chain_view/1`
-  # asks, conjoined with the authority's tool grants — mirroring dispatch,
-  # where check_in_chain_reachable runs before the transition's tool_bound.
-  # No resources, no catalogue: fail closed like the external arm.
-  defp granted_internal_tools(_internal, %{resources: :none}), do: []
-
-  defp granted_internal_tools(internal, authority) do
-    internal
+  defp granted_tools(tools, authority) do
+    tools
+    |> Enum.reject(&String.contains?(&1.name, ":"))
     |> Enum.map(&prune_to_granted(&1, authority))
     |> Enum.reject(&is_nil/1)
   end
@@ -449,73 +509,20 @@ defmodule Sanctum.Dispatch do
     Operation.restrict(tool, granted)
   end
 
-  defp granted_external_tools(_ctx, _authority, []), do: []
+  # The transition's target: a catalog action. An outside server's tool
+  # is granted by no authority, and refused before the transition.
+  defp in_chain_target(name, args) do
+    cond do
+      String.contains?(name, ":") ->
+        {:error, {:invoke_denied, :tool_not_granted}}
 
-  defp granted_external_tools(ctx, authority, external) do
-    case authority.resources do
-      %{tool_servers: [_ | _]} ->
-        external
-        |> Enum.group_by(fn %{name: name} -> name |> String.split(":", parts: 2) |> hd() end)
-        |> Enum.flat_map(fn {server_name, tools} ->
-          digest = resolve_server_digest(ctx, server_name)
+      is_binary(args["action"]) and args["action"] != "" ->
+        {:ok, {:tool, %{tool: name, action: args["action"]}}}
 
-          Enum.filter(tools, fn %{name: name} ->
-            case String.split(name, ":", parts: 2) do
-              [_, remote] ->
-                Prima.Authority.Transition.external_tool_granted?(authority, digest, remote)
-
-              _ ->
-                false
-            end
-          end)
-        end)
-        |> Enum.sort_by(& &1.name)
-
-      _ ->
-        []
+      true ->
+        {:error, "In-chain call to '#{name}' requires an action"}
     end
   end
-
-  # The transition's target, and — for a proxied tool — the server row
-  # its digest was derived from, so dispatch speaks to that revision.
-  defp in_chain_target(ctx, name, args) do
-    case String.split(name, ":", parts: 2) do
-      [server_name, remote_tool] ->
-        # The edge names the server by digest, so patterns match the
-        # REMOTE tool name — the server prefix would make every pattern
-        # server-qualified twice.
-        {server, digest} = resolve_server(ctx, server_name)
-        {:ok, {:external_tool, %{server_digest: digest, tool: remote_tool}}, server}
-
-      _ ->
-        case args["action"] do
-          action when is_binary(action) and action != "" ->
-            {:ok, {:tool, %{tool: name, action: action}}, nil}
-
-          _ ->
-            {:error, "In-chain call to '#{name}' requires an action"}
-        end
-    end
-  end
-
-  # The named server's row and its consent identity, derived from the
-  # row's stored configuration at every read: a cached digest is the copy
-  # someone forgets to drop when the row changes, and the row itself is
-  # handed on to dispatch so both see one revision. A missing or
-  # unreadable server resolves to no row and a digest no edge can name —
-  # fail closed, not fail absent. The row is read under the caller's actor,
-  # so a chain reaches only a server its own athanor holds, and it is read
-  # before the authority's step and any handler.
-  defp resolve_server(ctx, server_name) do
-    with {:ok, server} <- Sanctum.Proxy.impl!().server_row(ctx, server_name),
-         {:ok, digest} <- Sanctum.ToolServerDigest.from_server(server) do
-      {server, digest}
-    else
-      _ -> {nil, "sha256:unresolved-server"}
-    end
-  end
-
-  defp resolve_server_digest(ctx, server_name), do: elem(resolve_server(ctx, server_name), 1)
 
   # A declared action is authorized before its remaining fields are
   # validated. Missing or unknown action identity stays a cast error so
@@ -564,7 +571,8 @@ defmodule Sanctum.Dispatch do
     call_id = call_id!(Keyword.get(opts, :call_id))
     inserted_at = DateTime.utc_now()
 
-    in_chain? = match?(%Prima.Authority{}, Keyword.get(opts, :authority))
+    arm = Keyword.get(opts, :arm, :external)
+    in_chain? = arm != :external
     opts = Keyword.put(opts, :in_chain, in_chain?)
 
     # Every call belongs to an ingress request. One that arrived over a
@@ -609,7 +617,7 @@ defmodule Sanctum.Dispatch do
     # running chain's next call all arrive here without passing it.
     outcome =
       if Arca.ControlPlane.held?(ctx.instance),
-        do: route(name, ctx, args, opts, in_chain?),
+        do: route(name, ctx, args, opts, arm),
         else: refused(opts, args, Refusals.admission(:control_plane_lost))
 
     settle(audit, outcome)
@@ -620,9 +628,8 @@ defmodule Sanctum.Dispatch do
   defp call_id!(call_id), do: Sanctum.Decisions.call_id!(call_id)
 
   # The call that admitted the calling execution, as the host stamped it
-  # on the lineage — never anything the guest's arguments carry. A turn
-  # has no admitting call.
-  defp parent_call_id(%{turn_id: _}), do: nil
+  # on the lineage — never anything the guest's arguments carry. A turn's
+  # lineage names none: a turn has no admitting call.
   defp parent_call_id(%{call_id: "call_" <> _ = call_id}), do: call_id
   defp parent_call_id(_lineage), do: nil
 
@@ -742,35 +749,49 @@ defmodule Sanctum.Dispatch do
   # the caller's own authorization, the cast, and then the authority's
   # step on the target the cast arguments name — in that order, so a
   # refusal of any earlier conjunct takes no budget.
-  defp route(name, ctx, args, opts, true = _in_chain?) do
+  defp route(name, ctx, args, opts, :chain) do
     authority = Keyword.fetch!(opts, :authority)
 
-    with :ok <- lineage_standing(ctx, Keyword.get(opts, :lineage)),
+    with :ok <- chain_standing(ctx, Keyword.fetch!(opts, :lineage)),
          :ok <- Catalog.in_chain_reachability(name, args),
          :ok <- authorize_declared_action(name, ctx, args, true),
          {:ok, cast} <- validate_chain_arguments(name, args),
-         {:ok, target, server} <- in_chain_target(ctx, name, cast),
-         :ok <- asked_first(ctx, authority, Keyword.get(opts, :lineage), {name, target}),
+         {:ok, target} <- in_chain_target(name, cast),
          {:ok, _resource} <-
            authority_step(ctx.instance, authority, target, hold(ctx, authority, opts)) do
-      # The server row the transition was judged on is the one dispatch
-      # speaks to — one revision per call, never a second read that a
-      # change in between could answer.
-      charged(name, ctx, cast, authority, Keyword.put(opts, :server, server))
+      charged(name, ctx, cast, authority, opts)
     else
       # Recorded with the arguments as the caller sent them.
       {:error, reason} -> refused(opts, args, Refusals.admission(reason))
     end
   end
 
-  defp route(name, ctx, args, opts, false = _in_chain?) do
+  # A turn's call: the turn's standing at its fence, the in-chain plane,
+  # the person's own authorization and the cast, in that order, and then
+  # one of the turn's places, so a refusal of any of them takes none. An
+  # outside server's row is read once, by its owner, which judges the call
+  # on it and speaks to that revision.
+  defp route(name, ctx, args, opts, :turn) do
+    with :ok <- turn_standing(ctx, Keyword.fetch!(opts, :lineage)),
+         :ok <- Catalog.in_chain_reachability(name, args),
+         :ok <- turn_takes(name, args),
+         :ok <- authorize_declared_action(name, ctx, args, true),
+         {:ok, cast} <- validate_chain_arguments(name, args) do
+      placed(name, ctx, cast, opts)
+    else
+      # Recorded with the arguments as the caller sent them.
+      {:error, reason} -> refused(opts, args, Refusals.admission(reason))
+    end
+  end
+
+  defp route(name, ctx, args, opts, :external) do
     case Catalog.lookup(name) do
       {:ok, {_module, meta}} ->
         with :ok <- authorize_declared_action(name, ctx, args, false),
              {:ok, cast} <- Operation.cast(meta, args) do
           name
           |> dispatch(ctx, cast, opts)
-          |> discovered(name, cast, ctx, nil)
+          |> discovered(name, cast, nil)
         else
           # Recorded with the arguments as the caller sent them.
           {:error, reason} -> refused(opts, args, Refusals.admission(reason))
@@ -786,107 +807,10 @@ defmodule Sanctum.Dispatch do
     end
   end
 
-  # A turn whose soul's tools ask first (`Prima.Authority`'s `ask`, its
-  # tools_mode manual) runs a call of a tool its list names only once its
-  # person said so (Q1), whatever the loop decided: a standing "always"
-  # for the call's `tool <key>` line, asked by the soul with the person's
-  # Aqua as its exact caller, or an allowed question of the call's own
-  # step, which admits that step's one call while the next step asks
-  # again. Decided before the transition charges
-  # anything. The turn's own start of its program brain, its admission
-  # step, is no call of the turn's and asks nothing; a tool the list does
-  # not name is the transition's to refuse.
-  defp asked_first(
-         %Context{} = ctx,
-         %Prima.Authority{ask: true} = authority,
-         %{turn_id: turn_id, step_id: step_id},
-         {name, target}
-       )
-       when is_binary(turn_id) and is_binary(step_id) do
-    with {:ok, key} <- listed(authority, name, target),
-         false <- admission_step?(ctx, turn_id, step_id),
-         false <- standing_always?(ctx, Prima.Question.Line.encode({:tool, key})),
-         false <- allowed_at_step?(ctx, turn_id, step_id) do
-      {:error, {:tool_unanswered, key}}
-    else
-      :unlisted -> :ok
-      true -> :ok
-      {:error, _} = unanswered -> unanswered
-    end
-  end
-
-  defp asked_first(_ctx, _authority, _lineage, _call), do: :ok
-
-  # The key a call is listed under, as the turn's offered set holds it: a
-  # catalog action as `tool.action`, an outside tool as `server:tool`.
-  defp listed(authority, _name, {:tool, %{tool: tool, action: action}}) do
-    if Transition.tool_granted?(authority, tool, action),
-      do: {:ok, "#{tool}.#{action}"},
-      else: :unlisted
-  end
-
-  defp listed(authority, name, {:external_tool, %{server_digest: digest, tool: tool}}) do
-    if Transition.external_tool_granted?(authority, digest, tool),
-      do: {:ok, name},
-      else: :unlisted
-  end
-
-  defp listed(_authority, _name, _target), do: :unlisted
-
-  # Whether `step_id` is the turn's admission: the step its harness's own
-  # start is recorded as (`Arca.TurnStorage.admission_key/1`).
-  defp admission_step?(ctx, turn_id, step_id) do
-    case Arca.TurnStorage.step(Context.actor(ctx), step_id) do
-      {:ok, %{turn_id: ^turn_id, idempotency_key: key}} ->
-        key == Arca.TurnStorage.admission_key(turn_id)
-
-      {:ok, _another_turns} ->
-        false
-
-      {:error, reason} when reason in [:unavailable, :database_error] ->
-        {:error, {:unavailable, "The calling turn's steps"}}
-
-      {:error, _absent} ->
-        false
-    end
-  end
-
-  # Whether the step's own question was answered allow, this time only or
-  # always (`Sanctum.Questions.step_decision/3`).
-  defp allowed_at_step?(ctx, turn_id, step_id) do
-    case Sanctum.Questions.step_decision(ctx, turn_id, step_id) do
-      {:answer, :allowed} -> true
-      {:answer, {:none, :unavailable}} -> {:error, {:unavailable, "The calling turn's questions"}}
-      _pending_denied_or_none -> false
-    end
-  end
-
-  # A standing "always" of the context's person for `line`, asked by the
-  # soul, whose exact caller is the person's Aqua: an allow with no end.
-  defp standing_always?(ctx, line) do
-    {:ok, soul} = Prima.EntryRef.parse(Prima.AgentRef.soul_ref())
-    caller = Prima.Question.Caller.encode({:agent, Prima.AgentRef.soul_name()})
-
-    case Arca.Questions.standing(
-           Context.actor(ctx),
-           ctx.user_id,
-           soul.namespace,
-           soul.kind,
-           soul.name
-         ) do
-      {:ok, rows} ->
-        Enum.any?(rows, fn row ->
-          Map.get(row, :line) == line and row.caller == caller and row.effect == "allow" and
-            is_nil(row.until)
-        end)
-
-      {:error, reason} when reason in [:unavailable, :database_error] ->
-        {:error, {:unavailable, "The person's answers"}}
-
-      {:error, _no_person} ->
-        false
-    end
-  end
+  # A member's listing is its assistant's to answer, from the tools it
+  # handed the member (`tools.list`): a turn's entry takes no call of it.
+  defp turn_takes("tools", %{"action" => "list"}), do: {:error, {:unknown_action, "tools.list"}}
+  defp turn_takes(_name, _args), do: :ok
 
   defp authority_step(instance, authority, target, hold) do
     # Taken guarded: the slot's holder, this process, is watched from the
@@ -944,14 +868,13 @@ defmodule Sanctum.Dispatch do
       :ok ->
         dispatch_opts =
           opts
-          |> Keyword.put(:hold, hold_of(authority, Keyword.get(opts, :charge)))
           |> held_until(window_ms && started + window_ms - @give_back_margin_ms)
           |> Keyword.drop([:charge, :slot, :authority, :holder_window_ms])
 
         try do
           name
           |> dispatch(ctx, args, dispatch_opts)
-          |> discovered(name, args, ctx, authority)
+          |> discovered(name, args, authority)
         after
           Sanctum.Authority.release_invoke(
             ctx.instance,
@@ -969,6 +892,26 @@ defmodule Sanctum.Dispatch do
     end
   end
 
+  # A turn's admitted call, holding one of its turn's places under a key
+  # of its own while it runs: given back when the dispatch returns, and at
+  # this process's death by the place's guard.
+  defp placed(name, ctx, args, opts) do
+    %{turn_id: turn_id, fence: fence} = Keyword.fetch!(opts, :lineage)
+    key = Prima.UUID7.generate_id("slot")
+
+    case Sanctum.Authority.take_turn_place(ctx.instance, turn_id, fence, key) do
+      :ok ->
+        try do
+          dispatch(name, ctx, args, opts)
+        after
+          Sanctum.Authority.give_back_turn_place(ctx.instance, turn_id, fence, key)
+        end
+
+      {:error, reason} ->
+        refused(opts, args, Refusals.admission({:invoke_denied, reason}))
+    end
+  end
+
   # A call's window: none for a call that waits (`Sanctum.Catalog.waits?/2`),
   # else the one given or the default timeout.
   defp window(opts) do
@@ -977,17 +920,10 @@ defmodule Sanctum.Dispatch do
       else: Keyword.get(opts, :holder_window_ms, @tool_timeout_ms)
   end
 
-  # A call holding a charge row runs until its window's deadline, on this
-  # member's monotonic clock; any other runs for the default timeout, and
-  # one that waits has neither.
+  # A chain's call runs until its charge's window's deadline, on this
+  # member's monotonic clock; one that waits has none.
   defp held_until(opts, nil), do: opts
-
-  defp held_until(opts, deadline) do
-    case Keyword.get(opts, :charge) do
-      %{id: _} -> Keyword.put(opts, :deadline, deadline)
-      _ -> opts
-    end
-  end
+  defp held_until(opts, deadline), do: Keyword.put(opts, :deadline, deadline)
 
   # The admitted call, run: a catalogued tool's handler, or — on a miss —
   # the proxy port for a `server:tool` name, once it has resolved the name
@@ -1027,15 +963,16 @@ defmodule Sanctum.Dispatch do
     plane = if in_chain?, do: :in_chain, else: :external
     proxy = Sanctum.Proxy.impl!()
 
-    case proxy.resolve(name, ctx, plane, server: Keyword.get(opts, :server)) do
+    # A turn's call stands on the server revision it was offered under: the
+    # condition its entry carries, which the server's owner checks.
+    condition = for {:server_digest, digest} <- opts, do: {:digest, digest}
+
+    case proxy.resolve(name, ctx, plane, condition) do
       {:ok, target} ->
         admitted(opts, args, fn ->
           result =
             execute_tool_call(name, ctx, opts, fn ->
-              proxy.dispatch(target, ctx, args, plane,
-                execution_id: Keyword.get(opts, :execution_id),
-                hold: Keyword.get(opts, :hold)
-              )
+              proxy.dispatch(target, ctx, args, plane)
             end)
 
           {result, %{routed_to: "external:#{name}"}}

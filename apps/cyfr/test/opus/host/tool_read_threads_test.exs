@@ -5,19 +5,16 @@ defmodule Opus.Host.ToolReadThreadsTest do
   @moduledoc """
   A guest's tool calls and the run's read threads.
 
-  A tool server's call is decided by the edge's declared tools alone,
-  whatever the run has read, and its answer joins no thread. A catalog
+  An outside server's tool is granted by no edge: a run's call of one is
+  refused and reaches nothing, whatever the run has read. A catalog
   action whose answer carries a thread's posts names those threads
   (`Prima.Operation`'s `threads`), and the run and every ancestor hold
   them before the answer reaches the guest; an answer whose threads
-  cannot be joined is refused. A call's record, read through
-  `execution.logs`, carries the call's read threads. A child's read is
+  cannot be joined is refused. A child's read is
   its parent's before the read returns, and outlives the child.
   """
 
   use ExUnit.Case, async: false
-
-  require Ecto.Query
 
   alias Cyfr.Test.{AttemptFixtures, ScriptedWorker}
   alias Prima.Authority
@@ -154,23 +151,11 @@ defmodule Opus.Host.ToolReadThreadsTest do
   defp answers!(fake, server, answer),
     do: Cyfr.Test.ScriptedBackends.set(fake, :calls, %{server.id => answer})
 
-  # The edge a run calls the server and reads executions under: the
-  # server's tool, `execution.logs`, the thread probe, data/ storage and
-  # egress to one host.
-  defp edge(server) do
-    {:ok, digest} = Sanctum.ToolServerDigest.from_server(server)
-    {:ok, record} = Sanctum.ToolServerDigest.recorded(server)
-
+  # The edge a run reads executions under: `execution.logs`, the thread
+  # probe, data/ storage and egress to one host.
+  defp edge(_server) do
     %{
       "tools" => ["execution.logs", "thread_probe.read"],
-      "tool_servers" => [
-        %{
-          "server_digest" => digest,
-          "server_name" => @server,
-          "tool_patterns" => ["echo"],
-          "record" => record
-        }
-      ],
       "storage" => %{"paths" => ["data/"], "actions" => ["read"]},
       "egress" => %{
         "domains" => ["api.example.test"],
@@ -270,23 +255,8 @@ defmodule Opus.Host.ToolReadThreadsTest do
     threads
   end
 
-  defp join!(fixture, threads) do
-    :ok =
-      Arca.Execution.join_threads(
-        Prima.Actor.in_athanor(instance(), fixture.athanor_id),
-        fixture.execution_id,
-        threads
-      )
-  end
-
-  defp denials(fixture) do
-    {:ok, rows} =
-      Arca.PolicyLog.list(Prima.Actor.in_athanor(instance(), fixture.athanor_id), limit: 100)
-
-    Enum.filter(rows, &(&1.entry_ref == fixture.entry_ref))
-  end
-
-  test "a run that read a thread calls the server, nothing of what it read is checked, and the server's answer joins nothing",
+  test "a run that read a thread calls an outside server's tool: refused, nothing reaches the " <>
+         "server, and nothing is joined",
        %{ctx: ctx, server: server, fake: fake} do
     answers!(fake, server, {:ok, %{"content" => []}})
     fixture = caller!(ctx, authority(server))
@@ -298,67 +268,14 @@ defmodule Opus.Host.ToolReadThreadsTest do
       )
 
     assert %{"ok" => _} = read(fixture, "data/secret.txt")
-
     assert read_threads(fixture) == ["thr_secret"]
-    assert %{"ok" => _} = tool(fixture, @tool, %{"q" => "restricted"})
-    assert_received {:called, "echo", %{"q" => "restricted"}}
-    assert denials(fixture) == []
+
+    assert %{"error" => "guest_error", "message" => message} =
+             tool(fixture, @tool, %{"q" => "restricted"})
+
+    assert message =~ Prima.Authority.Transition.deny_message(:tool_not_granted)
+    refute_received {:called, "echo", _args}
     assert read_threads(fixture) == ["thr_secret"]
-  end
-
-  test "a server call's record carries the call's read threads to the one that reads it",
-       %{ctx: ctx, server: server, fake: fake} do
-    answers!(
-      fake,
-      server,
-      {:error, %{"code" => -32_000, "message" => "upstream says sentinel-9d2e"}}
-    )
-
-    fixture = caller!(ctx, authority(server))
-
-    # The reader is admitted before the caller reads a thread, so it
-    # inherits nothing of it.
-    reader = admit_child!(fixture)
-    caller = admit_child!(fixture)
-    join!(caller, ["thr_caller"])
-
-    assert %{"error" => "guest_error", "message" => message} = tool(caller, @tool, %{"q" => "x"})
-    assert message =~ "sentinel-9d2e"
-    assert_received {:called, "echo", _args}
-    assert read_threads(caller) == ["thr_caller"]
-    assert read_threads(reader) == []
-
-    [call_row] =
-      Arca.Repo.all(
-        Ecto.Query.from(e in Arca.Schemas.Execution,
-          where: e.parent_execution_id == ^caller.execution_id and e.kind == "tool_call"
-        )
-      )
-
-    # What the record carries, read as the in-chain plane reads it: the
-    # call's own read threads, its caller's from its admission.
-    {:ok, logs} = Sanctum.Catalog.lookup("execution")
-    {_module, %{operations: operations}} = logs
-    op = Enum.find(operations, &(&1.action == "logs"))
-
-    {:ok, answer} =
-      Opus.Provider.handle("execution", ctx, %{
-        "action" => "logs",
-        "execution_id" => call_row.id,
-        "root_execution_id" => fixture.execution_id
-      })
-
-    assert answer.error =~ "sentinel-9d2e"
-
-    assert Prima.Operation.read_threads(op, Sanctum.Context.actor(ctx), {:ok, answer}) ==
-             ["thr_caller"]
-
-    # A guest reads no execution record (the guest plane is refused the
-    # read), and the refusal joins nothing.
-    assert %{"error" => "guest_error"} =
-             tool(reader, "execution", %{"action" => "logs", "execution_id" => call_row.id})
-
-    assert read_threads(reader) == []
   end
 
   test "a catalog read's answer reaches the guest once the run and its ancestors hold the threads it names",

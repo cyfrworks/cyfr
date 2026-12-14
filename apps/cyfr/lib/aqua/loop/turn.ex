@@ -19,8 +19,9 @@ defmodule Aqua.Loop.Turn do
   the soul's brain is its member's), the tool
   surface (with the accounts its launches may name,
   read once here for every request the spec makes,
-  `Aqua.Hands.launch_accounts/1`), its whole authority (`authority/2`)
-  and the shared thread its question was asked beside, as one sentence
+  `Aqua.Hands.launch_accounts/1`), the revision of each outside server
+  it read, which its calls of that server stand on (`servers`), and the
+  shared thread its question was asked beside, as one sentence
   apart from any message (`beside`, `Aqua.Tape.asked_beside/1`).
   A turn has no time limit of its own: each answer of its brain is held
   to the timeout its manifest asks for, each call to its own.
@@ -33,8 +34,6 @@ defmodule Aqua.Loop.Turn do
 
   alias Aqua.Loop.Request
   alias Aqua.Tape
-  alias Prima.Authority
-  alias Prima.Authority.Transition
   alias Sanctum.Context
 
   # A person's rooms, which hold a crew's waiting requests.
@@ -56,7 +55,12 @@ defmodule Aqua.Loop.Turn do
     # What the turn may call (`Aqua.Offered`), decided call by call
     # (`Aqua.Loop.Policy`).
     :offered,
-    :authority,
+    # The digest of each outside server's revision the turn read, by name
+    # (`read_servers/2`): a call of that server stands on it, and the
+    # server's owner refuses it once the server moved
+    # (`Sanctum.Gate.call_in_turn/4`). A server that did not answer, or
+    # answered with no revision, is absent and reaches nothing.
+    :servers,
     # The release a reagent brain runs on (`Aqua.Models.release/2`), or
     # nil for a program brain. Only a turn whose row pins it asks it
     # (`asks_model?/1`).
@@ -89,10 +93,9 @@ defmodule Aqua.Loop.Turn do
   `opts`: `:reading` (the list's servers as the turn's start read them,
   `read_servers/2`).
 
-  The turn's authority is its whole one (`authority/2`), built from the
-  soul's list as the pinned agent holds it, every member's turn under the
-  soul's, and one reading of the list's servers: what it reaches and what
-  it hands are of that one reading. A turn's start reads them before it
+  What the turn hands and the server revisions its calls stand on
+  (`servers`) are of the soul's list as the pinned agent holds it, every
+  member's turn under the soul's, and one reading of the list's servers. A turn's start reads them before it
   pins the agent, so an edit made while they are read is refused here
   (`:agent_moved`); a turn taken over or recovered is built without
   `:reading` and reads them again here.
@@ -126,7 +129,6 @@ defmodule Aqua.Loop.Turn do
          {:ok, agent} <- agent(ctx, turn),
          :ok <- held(agent),
          reading = Keyword.get_lazy(opts, :reading, fn -> read_servers(ctx, agent["tools"]) end),
-         authority = authority(agent["tools"], reading, agent["tools_mode"]),
          soul? = Prima.AgentRef.soul?(agent["name"]),
          options = decode(turn.options),
          brain_options = Map.merge(agent["options"] || %{}, options["brain_options"] || %{}),
@@ -146,7 +148,7 @@ defmodule Aqua.Loop.Turn do
         agent: agent,
         roster: roster,
         offered: offered,
-        authority: authority,
+        servers: revisions(reading),
         brain_ref: brain_ref,
         program: program,
         model: model,
@@ -154,7 +156,7 @@ defmodule Aqua.Loop.Turn do
         request_cap: if(asks?, do: request_cap(ctx, brain_ref)),
         tools:
           ctx
-          |> tools(offered, authority, reading, Aqua.Reader.mark(ctx.instance, thread.id))
+          |> tools(offered, reading, Aqua.Reader.mark(ctx.instance, thread.id))
           |> elem(0),
         options: options,
         brain_options: brain_options,
@@ -172,8 +174,7 @@ defmodule Aqua.Loop.Turn do
           agent: agent,
           own_tools?: harness.own_tools?,
           loader?: harness.loader?,
-          search?: Request.offers_search?(offered, authority, capabilities),
-          authority: authority,
+          search?: Request.offers_search?(offered, capabilities),
           crew: crew(ctx, roster, offered, soul?),
           requests: requests(ctx, thread),
           cards: cards(ctx, thread, offered, soul?),
@@ -185,40 +186,13 @@ defmodule Aqua.Loop.Turn do
     end
   end
 
-  @doc """
-  A turn's whole authority (`Prima.Authority.turn/4`), bound to the soul:
-  the catalog actions `tools`, the soul's list, names, and for its
-  outside entries (`server:tool`) each server `reading` read, under the
-  digest of the revision it was read at, for exactly the tools named of it
-  that the server exposes now, asking first for each tool call under the
-  soul's `tools_mode` `:manual` (`authority.ask`). A server that did not
-  answer, or answered with no revision to pin, reaches nothing.
-  """
-  @spec authority([String.t()], [Sanctum.Proxy.server_listing()], Authority.tools_mode()) ::
-          Authority.t()
-  def authority(tools, reading, tools_mode \\ :automatic) do
-    exposing =
-      for %{server_digest: digest} = listing <- reading,
-          is_binary(digest),
-          into: %{},
-          do: {listing.server_name, listing}
-
-    servers =
-      for {server, named} <- outside_entries(tools),
-          {:ok, listing} <- [Map.fetch(exposing, server)],
-          do: %{
-            server_digest: listing.server_digest,
-            server_name: server,
-            tool_patterns: exposed(listing.tool_patterns, named),
-            record: %{}
-          }
-
-    Authority.turn(
-      Prima.AgentRef.soul_ref(),
-      Enum.reject(tools, &String.contains?(&1, ":")),
-      servers,
-      tools_mode
-    )
+  # The digest of each server's revision `reading` read, by name: only a
+  # server that answered with one.
+  defp revisions(reading) do
+    for %{server_name: server, server_digest: digest} <- reading,
+        is_binary(digest),
+        into: %{},
+        do: {server, digest}
   end
 
   # The list's outside entries by server, each with the tools named of it.
@@ -632,35 +606,32 @@ defmodule Aqua.Loop.Turn do
   end
 
   @doc """
-  The tools a turn of `offered` is handed under `authority`, its whole
-  authority (`authority/2`), and each of its outside entries (`server:tool`) not handed with
-  why (`t:Aqua.Loop.Request.unhanded/0`). An outside entry is handed as
-  the person's own servers list it now, read under `ctx`, the turn's own
-  context, asking only the servers its entries name (`Sanctum.Proxy`'s
-  `list_external_tools/2`), when the authority
-  covers it under the digest of the server's revision it was read from,
-  as the gate decides its call (`Prima.Authority.Transition.external_tool_granted?/3`), and every
-  harness carries it (`Aqua.Loop.Request.tools/2`), under a name that
-  holds neither `mark`, the turn's thread's, nor the frames' stand-in. A
-  turn offered none reads no server. `reading` is that listing as the
-  turn's start already read it, which it is handed from in place of a
-  second read.
+  The tools a turn of `offered` is handed, and each of its outside entries
+  (`server:tool`) not handed with why (`t:Aqua.Loop.Request.unhanded/0`).
+  An outside entry is handed as the person's own servers list it now,
+  read under `ctx`, the turn's own context, asking only the servers its
+  entries name (`Sanctum.Proxy`'s `list_external_tools/2`), when its
+  server answered with the revision it was read at, which the call then
+  stands on, and every harness carries it (`Aqua.Loop.Request.tools/2`),
+  under a name that holds neither `mark`, the turn's thread's, nor the
+  frames' stand-in. A turn offered none reads no server. `reading` is
+  that listing as the turn's start already read it, which it is handed
+  from in place of a second read.
   """
   @spec tools(
           Context.t(),
           Aqua.Offered.t(),
-          Authority.t(),
           [Sanctum.Proxy.server_listing()] | nil,
           String.t() | nil
         ) :: {[Request.tool()], %{String.t() => Request.unhanded()}}
-  def tools(%Context{} = ctx, offered, %Authority{} = authority, reading \\ nil, mark \\ nil),
-    do: hand(ctx, offered, granted_by(authority), reading, mark)
+  def tools(%Context{} = ctx, offered, reading \\ nil, mark \\ nil),
+    do: hand(ctx, offered, reading, mark)
 
   # What a turn hands and why each outside entry is not: one reckoning for
-  # a turn (`tools/5`) and for the Aqua page (`offerings/3`), from the same
+  # a turn (`tools/4`) and for the Aqua page (`offerings/3`), from the same
   # inputs, the launches' accounts among them.
-  defp hand(ctx, offered, granted?, reading, mark) do
-    {external, unhanded} = external_tools(ctx, offered, granted?, reading)
+  defp hand(ctx, offered, reading, mark) do
+    {external, unhanded} = external_tools(ctx, offered, reading)
 
     {tools, refused} =
       Request.tools(offered,
@@ -688,13 +659,6 @@ defmodule Aqua.Loop.Turn do
   def again(%{origin: "interactive", sent_by: "person"}), do: :message
   def again(_turn), do: :none
 
-  defp exposed(patterns, tools) do
-    tools
-    |> Enum.filter(fn tool -> Enum.any?(patterns, &Prima.ToolPattern.matches?(&1, tool)) end)
-    |> Enum.uniq()
-    |> Enum.sort()
-  end
-
   @typedoc """
   What the Aqua page shows of the person's MCP servers: the listing of
   each server asked that answered (`t:Sanctum.Proxy.server_listing/0`),
@@ -712,9 +676,8 @@ defmodule Aqua.Loop.Turn do
   `list_external_tools/2`: only a server whose row is enabled is asked,
   one not running is started, and one silent past the listing's bound is
   absent), and each outside entry of `tools`, the soul's list, not handed
-  with the reason the next turn would give, reckoned as `tools/5`
-  reckons it under the authority that turn would hold (`authority/2`),
-  the launches' accounts among its inputs. A handed name that holds what
+  with the reason the next turn would give, reckoned as `tools/4`
+  reckons it, the launches' accounts among its inputs. A handed name that holds what
   reads as a thread's mark (`Aqua.Reader.mark/2`) is the turn's to decide,
   by the thread it runs in (`:per_thread`). It writes nothing.
   """
@@ -725,8 +688,7 @@ defmodule Aqua.Loop.Turn do
 
     offered = Aqua.Offered.resolve(tools, Aqua.BrowserSetting.allowed?(ctx))
 
-    {handed, unhanded} =
-      hand(ctx, offered, granted_by(authority(tools, reading)), reading, nil)
+    {handed, unhanded} = hand(ctx, offered, reading, nil)
 
     %{listings: reading, unhanded: Map.merge(unhanded, per_thread(handed))}
   end
@@ -744,19 +706,12 @@ defmodule Aqua.Loop.Turn do
 
   # The outside entries the turn may hand, as the person's servers list
   # them now, and why each other is not.
-  defp external_tools(ctx, offered, granted?, reading) do
+  defp external_tools(ctx, offered, reading) do
     case for({key, "offered"} <- offered, String.contains?(key, ":"), do: key) do
       [] -> {[], %{}}
-      keys -> listed(keys, reading || read(ctx, keys), granted?)
+      keys -> listed(keys, reading || read(ctx, keys))
     end
   end
-
-  # Whether the grant covers a server's tool under the digest of the
-  # revision it was read from, as the gate decides its call.
-  defp granted_by(authority),
-    do: fn _server, digest, remote ->
-      Transition.external_tool_granted?(authority, digest, remote)
-    end
 
   # Only the servers the list names are asked.
   defp read(ctx, keys) do
@@ -764,9 +719,9 @@ defmodule Aqua.Loop.Turn do
     Sanctum.Proxy.impl!().list_external_tools(ctx, servers)
   end
 
-  # Each definition is judged under the digest of the revision it was read
-  # from.
-  defp listed(keys, reading, granted?) do
+  # Each definition is handed only with the revision it was read from: a
+  # server that answered with none gives its call nothing to stand on.
+  defp listed(keys, reading) do
     listing =
       for %{server_digest: digest, tools: tools} <- reading,
           tool <- tools,
@@ -774,11 +729,9 @@ defmodule Aqua.Loop.Turn do
           do: {tool.name, {digest, tool}}
 
     Enum.reduce(keys, {[], %{}}, fn key, {handed, unhanded} ->
-      [server, remote] = String.split(key, ":", parts: 2)
-
       case listing do
         %{^key => {digest, tool}} ->
-          if granted?.(server, digest, remote),
+          if is_binary(digest),
             do: {[external(key, tool) | handed], unhanded},
             else: {handed, Map.put(unhanded, key, :ungranted)}
 

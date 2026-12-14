@@ -50,7 +50,7 @@ defmodule Opus.Admission do
   @typedoc """
   The decision produced for one in-chain invocation. `slot` is the key
   its step took a slot of the root's budget under, which the caller holds
-  and must release (`Sanctum.Authority.release_invoke/2`), or nil: a root
+  and must release (`Sanctum.Authority.release_invoke/3`), or nil: a root
   edge's step takes none. `connection` is the vault entry the child's run
   uses, by name, or nil.
   """
@@ -191,9 +191,9 @@ defmodule Opus.Admission do
   (`connection/2`), and any other rides on the decision. A step that
   starts a child charges the root's invoke budget
   under the key its decision names as `slot`: the child's charge id
-  (`opts[:charge]`) where it has one, so the settlement that gives back the
-  charge gives back the slot, else a key of its own; the caller releases it
-  (`Sanctum.Authority.release_invoke/2`). A denial charges nothing, and so
+  (`opts[:charge]`), so the settlement that gives back the charge gives
+  back the slot; the caller releases it
+  (`Sanctum.Authority.release_invoke/3`). A denial charges nothing, and so
   does `:as_root` (`root_edge/3`), whose decision's `slot` is nil: its
   child runs as the root, which holds no slot of its own budget.
   """
@@ -254,14 +254,8 @@ defmodule Opus.Admission do
     end
   end
 
-  # The key a child's slot is held under: its charge's id, else one of its
-  # own for a child under no attempt.
-  defp slot_key(opts) do
-    case Keyword.get(opts, :charge) do
-      %{id: id} -> id
-      nil -> Prima.UUID7.generate_id("slot")
-    end
-  end
+  # The key a child's slot is held under: its charge's id.
+  defp slot_key(opts), do: Keyword.fetch!(opts, :charge).id
 
   # The storage root the entry registry projects (`Prima.EntryPath`).
   @entries_root hd(Prima.EntryPath.base_prefix())

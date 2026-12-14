@@ -91,7 +91,7 @@ The order describes dependencies, not a request's path. Codex shares no code wit
 
 - A person's daily, workspace and crew threads, each driven by one runner, and notes (`Aqua.Notes`).
 - The crew: the soul and a person's members, each on a model reagent or a program Opus holds, and their files (`Aqua.Files`).
-- A turn is Aqua's: admitted under its athanor's standing, slotted apart from reagents (`Aqua.Slots`) and reaching what the soul's tool list names; each reagent it runs is its own run.
+- A turn is Aqua's: admitted under its athanor's standing, slotted apart from reagents (`Aqua.Slots`), offered what the soul's tool list names and run by its person's rights; each reagent it runs is its own run.
 - Opus never calls Aqua: schedules, page calls and canvas sends reach it as events, and a program session takes Aqua's packs through a port.
 
 ### Opus: execution
@@ -204,7 +204,7 @@ The screen, the command line, the wire and the assistant share one operation dec
 
 ### 5.4 Lines
 
-A run reaches only what its manifest declares; a call outside it is refused unasked. At each guarded host call (an address, a credential and its address, a storage path and act, a secret), each its own numbered call, the host asks the person the run is answered by, on a card, unless they answered always for that exact caller; this time only passes that one call and stores nothing; a credential is the entry the answer names, checked again at each use. A run nobody watches stops at a line no answer covers; its card outlasts the run until answered. Who may answer follows how the caller authenticated, never what it holds. An answer lets a declared call through and grants nothing more; a turn reaches only what its soul's tool list names, and a harness's access setting grants nothing; a card put away decides nothing: the host decides every guarded call under the manifest and the answers standing when it is made. A fresh confirmation is a held key's: the person's passkey at the account pages or their unlocked protected device, signing the home's request naming the stored record.
+A run reaches only what its manifest declares; a call outside it is refused unasked. At each guarded host call (an address, a credential and its address, a storage path and act, a secret), each its own numbered call, the host asks the person the run is answered by, on a card, unless they answered always for that exact caller; this time only passes that one call and stores nothing; a credential is the entry the answer names, checked again at each use. A run nobody watches stops at a line no answer covers; its card outlasts the run until answered. Who may answer follows how the caller authenticated, never what it holds. An answer lets a declared call through and grants nothing more; a turn's tool list and a harness's access setting grant nothing; a card put away decides nothing: the host decides every guarded call under the manifest and the answers standing when it is made. A fresh confirmation is a held key's: the person's passkey at the account pages or their unlocked protected device, signing the home's request naming the stored record.
 
 ### 5.5 Credentials
 

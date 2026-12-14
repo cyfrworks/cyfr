@@ -138,4 +138,11 @@ defmodule PrismWeb.AquaLive.CatalogTest do
     assert Catalog.switch(["a:x", "a:y"], []) == :off
     assert Catalog.switch([], ["a:x"]) == :off
   end
+
+  # A server whose saved settings do not read answers with no revision a
+  # call could stand on, and its tools are not handed.
+  test "a tool not handed for a server whose settings do not read says so" do
+    assert Catalog.not_handed(:ungranted, "gh") ==
+             "Not handed: gh's saved settings could not be read. Save it again."
+  end
 end

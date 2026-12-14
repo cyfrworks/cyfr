@@ -50,18 +50,7 @@ defmodule Prima.Authority.BlobTest do
                 "private_ips" => []
               },
               "storage" => %{"paths" => [], "actions" => []},
-              "tools" => ["storage.read"],
-              "tool_servers" => [
-                %{
-                  "server_digest" => "sha256:srv",
-                  "server_name" => "github",
-                  "tool_patterns" => ["github.*"],
-                  "record" => %{
-                    "address" => "https://api.github.example/mcp",
-                    "headers" => [%{"name" => "authorization", "entry" => "github"}]
-                  }
-                }
-              ]
+              "tools" => ["storage.read"]
             },
             "#{@callee}|dest" => %{
               "needs" => %{
@@ -116,15 +105,7 @@ defmodule Prima.Authority.BlobTest do
                },
                egress: %{domains: ["prod.supabase.co"], methods: ["GET", "POST"]},
                storage: %{paths: [], actions: []},
-               tools: ["storage.read"],
-               tool_servers: [
-                 %{
-                   server_digest: "sha256:srv",
-                   server_name: "github",
-                   tool_patterns: ["github.*"],
-                   record: %{"address" => "https://api.github.example/mcp"}
-                 }
-               ]
+               tools: ["storage.read"]
              } = source
 
       {:ok, dest} = Blob.lookup_edge(blob, @caller, @callee, "dest")
@@ -145,7 +126,7 @@ defmodule Prima.Authority.BlobTest do
     test "the ingress edge is an ordinary empty Edge" do
       blob = parse!(golden())
 
-      assert {:ok, %Edge{egress: nil, storage: nil, tools: [], tool_servers: [], needs: %{}}} =
+      assert {:ok, %Edge{egress: nil, storage: nil, tools: [], needs: %{}}} =
                Blob.ingress(blob, @caller)
     end
   end
@@ -426,101 +407,11 @@ defmodule Prima.Authority.BlobTest do
                ])
                |> Blob.parse()
 
-      assert {:error, {:invalid_resource, @caller, _, :tool_servers, _}} =
+      # No edge grants an outside server's tools.
+      assert {:error, {:unknown_field, "nodes[#{@caller}].edges[#{@callee}|source].tool_servers"}} =
                golden()
-               |> put_in(["nodes", @caller, "edges", "#{@callee}|source", "tool_servers"], [
-                 %{"tool_patterns" => ["a.*"]}
-               ])
+               |> put_in(["nodes", @caller, "edges", "#{@callee}|source", "tool_servers"], [])
                |> Blob.parse()
-    end
-
-    test "a tool server carrying a description baseline is refused as an unknown key" do
-      assert {:error,
-              {:invalid_resource, @caller, _, :tool_servers,
-               "unknown key \"descriptions_digest\""}} =
-               golden()
-               |> put_in(["nodes", @caller, "edges", "#{@callee}|source", "tool_servers"], [
-                 %{
-                   "server_digest" => "sha256:srv",
-                   "server_name" => "github",
-                   "tool_patterns" => ["github.*"],
-                   "descriptions_digest" => "sha256:descriptions",
-                   "record" => %{"address" => "https://api.github.example/mcp"}
-                 }
-               ])
-               |> Blob.parse()
-    end
-
-    test "a tool server's record names its address, each value by name and a program's " <>
-           "settings, never a literal's value" do
-      server = fn record ->
-        golden()
-        |> put_in(["nodes", @caller, "edges", "#{@callee}|source", "tool_servers"], [
-          %{
-            "server_digest" => "sha256:srv",
-            "server_name" => "github",
-            "tool_patterns" => ["github.*"],
-            "record" => record
-          }
-        ])
-        |> Blob.parse()
-      end
-
-      held = %{
-        "address" => "npx -y server-github",
-        "env" => [
-          %{"name" => "GITHUB_TOKEN", "entry" => "personal"},
-          %{"name" => "NODE_ENV", "literal" => true}
-        ],
-        "folder" => "kept",
-        "hosts" => ["api.github.com", "github.com"],
-        "home_max_bytes" => 1_073_741_824
-      }
-
-      # Each setting but the folder is absent when unset; no host at all is
-      # a list of its own.
-      bare = Map.take(held, ["address", "env", "folder"])
-      http = %{"address" => "https://mcp.example/v1", "headers" => []}
-
-      for record <- [
-            held,
-            bare,
-            %{bare | "folder" => "scratch"},
-            Map.put(bare, "hosts", []),
-            http
-          ] do
-        assert {:ok, blob} = server.(record)
-
-        assert %Edge{tool_servers: [%{record: ^record}]} =
-                 blob.nodes[@caller].edges["#{@callee}|source"]
-      end
-
-      for refused <- [
-            nil,
-            Map.delete(held, "address"),
-            Map.put(held, "headers", []),
-            put_in(held, ["env", Access.at(1), "value"], "production"),
-            put_in(held, ["env", Access.at(0), "literal"], true),
-            Map.update!(held, "env", &Enum.reverse/1),
-            Map.update!(held, "env", &(&1 ++ [%{"name" => "NODE_ENV", "entry" => "x"}])),
-            Map.delete(held, "folder"),
-            %{held | "folder" => "shared"},
-            %{held | "hosts" => nil},
-            %{held | "hosts" => ["github.com", "api.github.com"]},
-            %{held | "hosts" => ["github.com", "github.com"]},
-            %{held | "hosts" => [""]},
-            %{held | "home_max_bytes" => nil},
-            %{held | "home_max_bytes" => 0},
-            %{held | "home_max_bytes" => "1 GiB"},
-            # A record written while a program could name its memory bound.
-            Map.put(held, "memory_bytes", 268_435_456),
-            Map.put(held, "sign_in_command", "gh auth login"),
-            Map.put(http, "folder", "kept"),
-            Map.put(http, "hosts", ["mcp.example"])
-          ] do
-        assert {:error, {:invalid_resource, @caller, _, :tool_servers, _}} = server.(refused),
-               inspect(refused)
-      end
     end
   end
 

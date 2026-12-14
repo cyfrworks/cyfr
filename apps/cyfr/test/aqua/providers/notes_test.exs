@@ -118,17 +118,10 @@ defmodule Aqua.Providers.NotesTest do
     )
   end
 
-  # A turn's call: under the turn's authority, the soul's list naming
-  # `tools`, with the turn's lineage, which the gate admits only while the
-  # turn runs at its fence.
-  defp in_turn(ctx, lineage, args, tools) do
-    Sanctum.Gate.call_in_chain(
-      "notes",
-      Context.enter_guest(ctx),
-      args,
-      Authority.turn(Prima.AgentRef.soul_ref(), tools, [], :automatic),
-      lineage: lineage
-    )
+  # A turn's call, with the turn's lineage, which the gate admits only
+  # while the turn runs at its fence.
+  defp in_turn(ctx, lineage, args) do
+    Sanctum.Gate.call_in_turn("notes", Context.enter_guest(ctx), args, lineage: lineage)
   end
 
   # The lineage the host stamps on a call the turn makes.
@@ -297,8 +290,6 @@ defmodule Aqua.Providers.NotesTest do
        %{ctx: ctx, mine: mine} do
     auth = granting([{"notes", "keep"}, {"notes", "read"}])
 
-    tools = ["notes.keep", "notes.read"]
-
     # What the model wrote as provenance — ignored in a chain: the host
     # stamps the turn and its thread as lineage, and those are the only
     # provenance the tool records there. The guest's own lineage keys are
@@ -319,7 +310,7 @@ defmodule Aqua.Providers.NotesTest do
     # The person's own session, now guest-planed by the turn: the plane is
     # not asked again, the surface is.
     assert {:ok, %{kept: "decided", athanor_id: id}} =
-             in_turn(ctx, lineage_of(turn), args, tools)
+             in_turn(ctx, lineage_of(turn), args)
 
     assert id == mine.id
 
@@ -336,7 +327,7 @@ defmodule Aqua.Providers.NotesTest do
     unheld = %{lineage_of(turn) | thread_id: "thread_1"}
 
     assert {:error, :not_in_a_turn} =
-             in_turn(ctx, unheld, %{args | "name" => "unheld"}, tools)
+             in_turn(ctx, unheld, %{args | "name" => "unheld"})
 
     assert {:error, {:not_found, "note", "unheld"}} = Aqua.Notes.read(ctx, "unheld")
 
@@ -587,8 +578,7 @@ defmodule Aqua.Providers.NotesTest do
             "name" => "about-you",
             "content" => "stale owner's page",
             "revision" => 0
-          },
-          ["notes.pin"]
+          }
         )
 
       assert_received :superseded_before_publication
@@ -651,7 +641,7 @@ defmodule Aqua.Providers.NotesTest do
       assert {:ok, _} = Aqua.Tape.finish(ctx, turn, "cancelled")
 
       assert {:error, _} =
-               in_turn(ctx, lineage_of(turn), pin_args("after ending", 0), ["notes.pin"])
+               in_turn(ctx, lineage_of(turn), pin_args("after ending", 0))
 
       assert :none = Aqua.Notes.pinned(ctx)
     end
@@ -662,7 +652,7 @@ defmodule Aqua.Providers.NotesTest do
       ended_on_admission!(ctx, turn, "pin")
 
       assert {:error, _} =
-               in_turn(ctx, lineage_of(turn), pin_args("after ending", 0), ["notes.pin"])
+               in_turn(ctx, lineage_of(turn), pin_args("after ending", 0))
 
       assert_received :ended_on_admission
       assert :none = Aqua.Notes.pinned(ctx)
@@ -676,7 +666,7 @@ defmodule Aqua.Providers.NotesTest do
       ended_on_admission!(ctx, turn, "pin")
 
       assert {:error, _} =
-               in_turn(ctx, lineage_of(turn), pin_args("", revision), ["notes.pin"])
+               in_turn(ctx, lineage_of(turn), pin_args("", revision))
 
       assert_received :ended_on_admission
       assert {:ok, %{content: "Keep this page"}} = Aqua.Notes.pinned(ctx)
@@ -689,11 +679,11 @@ defmodule Aqua.Providers.NotesTest do
 
       turn = running!(ctx, daily)
       assert {:ok, _} = Aqua.Tape.finish(ctx, turn, "cancelled")
-      assert {:error, _} = in_turn(ctx, lineage_of(turn), args, ["notes.keep"])
+      assert {:error, _} = in_turn(ctx, lineage_of(turn), args)
 
       turn = running!(ctx, daily)
       ended_on_admission!(ctx, turn, "keep")
-      assert {:error, _} = in_turn(ctx, lineage_of(turn), args, ["notes.keep"])
+      assert {:error, _} = in_turn(ctx, lineage_of(turn), args)
       assert_received :ended_on_admission
 
       assert {:error, {:not_found, "note", "late"}} = Aqua.Notes.read(ctx, "late")
@@ -709,10 +699,10 @@ defmodule Aqua.Providers.NotesTest do
   end
 
   test "the shipped soul's list grants its turn the notes actions it names" do
-    # A turn's authority is exact `tool.action` membership in the soul's
-    # list as written (`Aqua.Loop.Turn.authority/2`), so this pins that
-    # every notes action the turn needs is one the shipped list names.
-    granted = Aqua.Loop.Turn.authority(shipped_soul().tools, []).resources.tools
+    # A turn is offered exact `tool.action` members of the soul's list as
+    # written, so this pins that every notes action the turn needs is one
+    # the shipped list names.
+    granted = shipped_soul().tools
 
     for action <- ~w(keep pin forget list read search) do
       assert "notes.#{action}" in granted, "notes.#{action} is not in the shipped caps"

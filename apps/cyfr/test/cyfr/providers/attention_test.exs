@@ -723,6 +723,7 @@ defmodule Cyfr.Providers.AttentionTest do
       root_execution_id: parent || id,
       parent_execution_id: parent,
       reference: reference,
+      function: "api#run",
       user_id: user_id,
       athanor_id: actor.athanor_id,
       request_id: Prima.UUID7.request_id(),

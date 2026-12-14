@@ -283,6 +283,7 @@ defmodule Opus.EventsTest do
           parent_execution_id: parent.execution_id,
           root_execution_id: parent.execution_id
         },
+        parent_attempt: parent.attempt,
         grant: parent.grant,
         verify: &Sanctum.ExecutionStanding.verify(instance(), &1)
       )

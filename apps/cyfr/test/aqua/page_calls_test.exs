@@ -731,6 +731,35 @@ defmodule Aqua.PageCallsTest do
   # Aqua's tools
   # ---------------------------------------------------------------------------
 
+  test "a page's call of the listing with an argument is the caller's mistake, refused as one",
+       %{ctx: ctx, driver: driver} do
+    worker!([])
+    room = workspace!(ctx)
+    _put = put!(ctx, room, @html)
+
+    assert {:ok, %{"updated" => "aqua"}} =
+             Cyfr.Test.AquaTool.call(ctx, %{
+               "action" => "update",
+               "name" => "aqua",
+               "tools_add" => ["tools.list"]
+             })
+
+    action(driver, room, 1, "tools.list", %{"entry_ref" => "r:local.x:1.0.0"})
+
+    assert {400,
+            %{
+              "ok" => false,
+              "error" => %{"class" => "invalid_argument", "message" => message}
+            }} = answered!(1)
+
+    assert message =~ "tools.list takes no arguments"
+    settled!(ctx, room)
+
+    action(driver, room, 2, "tools.list")
+    assert {200, %{"ok" => true}} = answered!(2)
+    settled!(ctx, room)
+  end
+
   test "a call Aqua is not offered is refused, a launch among them, and nothing of it runs",
        %{ctx: ctx, driver: driver} do
     app = app!(ctx)

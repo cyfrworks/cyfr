@@ -36,6 +36,7 @@ defmodule Arca.ExecutionPayloadsTest do
           athanor_id: actor.athanor_id,
           user_id: actor.user_id,
           reference: "r:local.pay:0.1.0",
+          function: "api#run",
           status: "completed",
           started_at: now,
           current_attempt: "att_#{id}"

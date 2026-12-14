@@ -424,9 +424,9 @@ defmodule Cyfr.Boundaries do
           "`Sanctum.Proxy` is the port a turn reads the person's own servers through, " <>
           "under the turn's context and asking only the servers its list names: their " <>
           "tools with the digest of the revision each was read from " <>
-          "(`list_external_tools/2`), so a turn hands one only while the grant covers " <>
-          "it as the gate will decide its call (`Aqua.Loop.Turn.tools/4`), and what each " <>
-          "exposes, which a turn's start holds the grant to from the same reading; and " <>
+          "(`list_external_tools/2`), so a turn hands one with the revision its call " <>
+          "stands on (`Aqua.Loop.Turn.tools/4`), and what each exposes, from the same " <>
+          "reading; and " <>
           "the names a proxied call never carries to its server (`host_stamped/0`), " <>
           "which no tool it hands may name. " <>
           "Boundary's exports are global, and `Sanctum` exports more than this roster to " <>
@@ -2069,6 +2069,7 @@ defmodule Cyfr.Boundaries do
       call_external: 3,
       call_external: 4,
       call_in_chain: 5,
+      call_in_turn: 4,
       open_stream: 2,
       open_stream: 3
     ],
@@ -2879,6 +2880,7 @@ defmodule Cyfr.Boundaries do
     # The external head takes the context its surface built.
     %{module: Sanctum.Gate, site: :call_external, plane: :external, origin: :none},
     %{module: Sanctum.Gate, site: :call_in_chain, plane: :in_chain, origin: :inherits},
+    %{module: Sanctum.Gate, site: :call_in_turn, plane: :in_chain, origin: :inherits},
     # The gate's stream entry: an open is decided and recorded there, and
     # MCP `subscriptions/listen` admits through it.
     %{module: Sanctum.Gate, site: :open_stream, plane: :external, origin: :none},

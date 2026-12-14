@@ -25,7 +25,7 @@ defmodule Aqua.ToolSeamTest do
 
   @seam Aqua.Ops
   @gate [Sanctum.Gate, Sanctum.Dispatch]
-  @dispatch [:call_external, :call_in_chain]
+  @dispatch [:call_external, :call_in_chain, :call_in_turn]
 
   test "the assistant dispatches through the gate only at its seam" do
     beams = assistant_beams()

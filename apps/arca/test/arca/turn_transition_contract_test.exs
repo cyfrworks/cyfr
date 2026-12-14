@@ -626,11 +626,12 @@ defmodule Arca.TurnTransitionContractTest do
   end
 
   describe "admission holds the barriers the row's own columns call for" do
-    test "a child that declares no parent attempt is held against the parent's current one",
+    test "a child that names no parent attempt is refused, and one that names it is held " <>
+           "against it",
          %{actor: actor} do
       root = run!(actor)
 
-      child = fn ->
+      child = fn named ->
         Arca.Execution.admit(
           Arca.Test.Actor.instance(),
           %{
@@ -642,12 +643,16 @@ defmodule Arca.TurnTransitionContractTest do
             parent_execution_id: root.execution.id,
             root_execution_id: root.execution.id
           },
-          grant: Arca.ExecutionStanding.stored(actor, root.attempt.attempt),
-          verify: &Arca.Test.Actor.admits/1
+          named ++
+            [
+              grant: Arca.ExecutionStanding.stored(actor, root.attempt.attempt),
+              verify: &Arca.Test.Actor.admits/1
+            ]
         )
       end
 
-      assert {:ok, _} = child.()
+      assert {:error, :parent_ended} = child.([])
+      assert {:ok, _} = child.(parent_attempt: root.attempt.attempt)
 
       {1, _} =
         Arca.Repo.update_all(
@@ -655,7 +660,7 @@ defmodule Arca.TurnTransitionContractTest do
           set: [state: "lapsed"]
         )
 
-      assert {:error, :parent_ended} = child.()
+      assert {:error, :parent_ended} = child.(parent_attempt: root.attempt.attempt)
     end
 
     test "a scheduled root is admitted only against its occurrence", %{actor: actor} do

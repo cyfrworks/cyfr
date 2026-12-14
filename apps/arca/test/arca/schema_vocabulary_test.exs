@@ -966,6 +966,7 @@ defmodule Arca.SchemaVocabularyTest do
       id: id,
       root_execution_id: id,
       reference: "r:local.vocab",
+      function: "api#run",
       user_id: "user_vocab",
       started_at: now(),
       status: status,

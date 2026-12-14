@@ -46,7 +46,6 @@ defmodule Sanctum.Authority.SchemaFreezeTest do
   test "the Authority struct has exactly the supported fields" do
     frozen = [
       :activation,
-      :ask,
       :budget,
       :chain,
       :cursor,
@@ -62,7 +61,7 @@ defmodule Sanctum.Authority.SchemaFreezeTest do
   test "the transition vocabulary is frozen" do
     assert Transition.guest_functions() == [:call, :emit]
 
-    assert Transition.target_tags() == [:invoke, :tool, :external_tool, :event]
+    assert Transition.target_tags() == [:invoke, :tool, :event]
     assert Transition.cursor_tags() == [:bound, :unbound]
 
     assert Transition.outcome_tags() == [
@@ -73,7 +72,7 @@ defmodule Sanctum.Authority.SchemaFreezeTest do
              :invalid
            ]
 
-    assert map_size(Transition.relation()) == 16
+    assert map_size(Transition.relation()) == 12
   end
 
   test "the ZeroAuthority constants and depth cap are frozen" do
@@ -132,8 +131,7 @@ defmodule Sanctum.Authority.SchemaFreezeTest do
                      },
                      egress: egress.("prod.supabase.co"),
                      storage: %{paths: [], actions: []},
-                     tools: [],
-                     tool_servers: []
+                     tools: []
                    },
                    "r:supabase.com.database|dest" => %Edge{
                      needs: %{

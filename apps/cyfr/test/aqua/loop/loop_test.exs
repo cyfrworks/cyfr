@@ -789,9 +789,9 @@ defmodule Aqua.LoopTest do
     assert_receive %ThreadEvent{kind: :tool_activity, data: %{entries: [_ | _]}}, 5_000
   end
 
-  # A turn's authority is its whole one (`Prima.Authority.turn/4`), whose
-  # budget caps the calls that run beside each other at ten: an eleventh
-  # read waits for one of the ten to end, then runs.
+  # A turn's calls that run beside each other are as many as the gate
+  # admits at once (`Prima.TurnStep.in_flight/0`), ten: an eleventh read
+  # waits for one of the ten to end, then runs.
   test "eleven reads beside each other all run at the turn's cap of ten, the eleventh once " <>
          "one of the ten ends",
        %{ctx: ctx, thread: thread} do
@@ -839,10 +839,8 @@ defmodule Aqua.LoopTest do
     assert for(%{kind: "tool"} = step <- steps, do: {step.dispatch_state, step.outcome}) ==
              List.duplicate({"closed", "ok"}, 11)
 
-    # Ten is the cap of the turn's own authority.
-    {:ok, pinned} = Tape.turn(ctx, turn.id)
-    {:ok, spec} = Aqua.Loop.Turn.build(ctx, pinned)
-    assert spec.authority.budget.cap == 10
+    # Ten is as many of a turn's calls as the gate admits at once.
+    assert Prima.TurnStep.in_flight() == 10
   end
 
   # The next scripted run that holds: its player and its execution's id.
@@ -2721,8 +2719,7 @@ defmodule Aqua.LoopTest do
        ref: @model, script: [reply("searched"), reply("kept")], provider_tools: ["web_search"]}
     )
 
-    # The shipped soul's list names the search, so the turn's authority
-    # carries it.
+    # The shipped soul's list names the search, so the turn is offered it.
     searched = accept!(ctx, thread, "@aqua look it up")
     assert :completed = Task.await(run(ctx, searched), 30_000)
     assert chat_provider_tools() == [["web_search"]]

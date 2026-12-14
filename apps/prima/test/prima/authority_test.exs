@@ -15,7 +15,6 @@ defmodule Prima.AuthorityTest do
   alias Prima.Authority
   alias Prima.Authority.Blob
   alias Prima.Authority.Blob.Edge
-  alias Prima.Authority.Transition
 
   @caller "r:local.daily-report"
   @callee "r:supabase.com.database"
@@ -143,52 +142,6 @@ defmodule Prima.AuthorityTest do
   end
 
   # ============================================================================
-  # A turn's authority
-  # ============================================================================
-
-  describe "turn/4" do
-    test "reaches exactly the soul's list, with no source or policy behind it" do
-      servers = [%{server_digest: "sha256:a", tool_patterns: ["lookup"]}]
-
-      turn =
-        Authority.turn("agent:local.aqua", ["notes.keep", "native_search"], servers, :automatic)
-
-      assert Transition.tool_granted?(turn, "notes", "keep")
-      refute Transition.tool_granted?(turn, "notes", "forget")
-      assert Transition.external_tool_granted?(turn, "sha256:a", "lookup")
-      refute Transition.external_tool_granted?(turn, "sha256:b", "lookup")
-      assert "native_search" in turn.resources.tools
-
-      assert turn.cursor == {:bound, "agent:local.aqua"}
-      assert turn.policy == :none
-      assert turn.source_ref == nil
-      assert turn.budget.cap == 10
-
-      plain = Authority.turn("agent:local.aqua", ["notes.keep"], [], :automatic)
-      refute "native_search" in plain.resources.tools
-    end
-
-    test "carries ask when the soul's tools_mode is manual, and only then" do
-      manual = Authority.turn("agent:local.aqua", ["notes.keep"], [], :manual)
-      automatic = Authority.turn("agent:local.aqua", ["notes.keep"], [], :automatic)
-
-      assert manual.ask
-      refute automatic.ask
-      # A fresh budget each, and nothing else apart.
-      assert %{manual | ask: false, budget: nil} == %{automatic | budget: nil}
-
-      # Every other authority asks nothing of its person for a tool call.
-      refute Authority.zero().ask
-      refute Prima.Test.AuthorityFixtures.root!().ask
-
-      # apply/3 keeps the deliberately-invalid mode out of the type checker.
-      assert_raise FunctionClauseError, fn ->
-        apply(Authority, :turn, ["agent:local.aqua", [], [], :sometimes])
-      end
-    end
-  end
-
-  # ============================================================================
   # Child construction
   # ============================================================================
 
@@ -234,8 +187,7 @@ defmodule Prima.AuthorityTest do
     end
 
     test "a bound Authority without limits of its own is refused on the wire" do
-      # Fail-closed: only a turn's authority pairs a bound cursor with no
-      # policy, and a turn is no execution, so no assignment carries one.
+      # Fail-closed: no constructor pairs a bound cursor with no policy.
       # The wire is where such a pairing can still arrive, and `limits/1` — which the boundary promises a
       # refusal from, never a raise — has no clause for it, so the decoder
       # refuses both shapes: no policy at all, and one without the node.

@@ -309,7 +309,7 @@ defmodule Opus.Host.QuestionTest do
     on_exit(fn -> :telemetry.detach({__MODULE__, test}) end)
 
     # A root, and a reagent child of it running and asking.
-    %{parent_execution_id: parent} = AttemptFixtures.lineage!(ctx)
+    %{parent_execution_id: parent, attempt: parent_attempt} = AttemptFixtures.lineage!(ctx)
     child = Prima.UUID7.execution_id()
     {:ok, grant} = Sanctum.ExecutionStanding.capture(ctx)
 
@@ -326,6 +326,7 @@ defmodule Opus.Host.QuestionTest do
           function: "api#run",
           origin: :interactive
         },
+        parent_attempt: parent_attempt,
         boot_id: Arca.Test.SuiteBoot.activation(),
         lease_until: DateTime.add(DateTime.utc_now(), 120, :second),
         grant: grant,

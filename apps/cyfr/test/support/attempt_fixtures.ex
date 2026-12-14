@@ -68,8 +68,9 @@ defmodule Cyfr.Test.AttemptFixtures do
   - `:release_digest` — the release admission selected the artifact from,
     which the run's questions are bound to (default none);
   - `:visitor_id` — the person a visit's root runs for (`Opus.Tincture`);
-  - `:parent_execution_id` — a child's parent, admitted already
-    (`lineage!/2`): the row is that child's, its root its parent's;
+  - `:parent_execution_id` and `:parent_attempt` — a child's parent,
+    admitted already (`lineage!/2`), and the parent's attempt it is
+    admitted under: the row is that child's, its root its parent's;
   - `:reservation` — `true` to admit the row with the invocation
     reservation its authority's budget names, as a root is admitted;
   - `:attach` — `false` to stop before attaching.
@@ -106,6 +107,7 @@ defmodule Cyfr.Test.AttemptFixtures do
     {:ok, record} =
       Record.write_started(ctx, record,
         grant: grant,
+        parent_attempt: Keyword.get(opts, :parent_attempt),
         reservation: reservation(authority, opts),
         service_id: service_id,
         boot_id: boot_id

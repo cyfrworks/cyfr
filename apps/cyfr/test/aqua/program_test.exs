@@ -8137,6 +8137,47 @@ defmodule Aqua.ProgramTest do
       end
     end
 
+    # A turn's call of an outside tool stands on the server's revision the
+    # turn read: once the server changed, the call is refused before
+    # anything reaches it, and its step closes as a refusal in the table's
+    # sentence, never as the server's own failure.
+    @tag harness: :api
+    test "a call of a server changed since the turn read it is refused, and closes as a " <>
+           "refusal in its own words",
+         %{ctx: ctx, thread: thread} do
+      stub = HTTPStub.open()
+      served!(ctx, stub, "gh", [search_tool("Search my code")], path: "/a")
+      offer!(ctx, ["gh:search"])
+
+      turn =
+        api_turn!(ctx, thread, "search for it", [
+          {:probe, self()},
+          asking([{"ask-1", "gh__search", %{"q" => "cyfr"}}]),
+          answer("Done.")
+        ])
+
+      loop = run(ctx, turn)
+      assert_receive {:scripted_probe, model, _child}, 30_000
+
+      {:ok, _} =
+        Arca.ConnectionStorage.update(Sanctum.Context.actor(ctx), "gh", %{
+          url: "http://127.0.0.1:#{stub.port}/b"
+        })
+
+      send(model, :continue)
+      assert :completed = Task.await(loop, 60_000)
+
+      {:ok, steps} = Tape.steps(ctx, turn)
+      step = Enum.find(steps, &(&1.tool == "gh:search"))
+      said = Prima.Refusal.message({:server_moved, "gh"})
+
+      assert {step.tool, step.dispatch_state, step.outcome, step.error} ==
+               {"gh:search", "closed", "denied", said}
+
+      assert %Prima.Refusal{class: :conflict} = Prima.Refusal.classify({:server_moved, "gh"})
+      refute_received {:called, _path, %{"name" => "search"}}
+    end
+
     # A member's settings moved while a start discovers its servers: the
     # turn's start finds its pinned settings gone and says so from the
     # refusal table, never as the reason's name.
@@ -8205,47 +8246,6 @@ defmodule Aqua.ProgramTest do
       assert :completed = Task.await(run(ctx, turn), 60_000)
       assert handed_offerings(chat_tools()) == ["docs__prompts", "docs__resources"]
       assert offered_reads() == [{"resources/list", %{}}, {"resources/templates/list", %{}}]
-    end
-
-    # A server's definitions are handed under the digest of the revision
-    # they were read from: one read from a revision the turn's authority
-    # does not cover is not handed, whatever the server's row says by the
-    # time the turn compares.
-    test "a server's definitions read from a revision the turn's authority does not cover are " <>
-           "not handed",
-         %{ctx: ctx} do
-      stub = HTTPStub.open()
-      {:ok, hold} = Agent.start_link(fn -> false end)
-      served!(ctx, stub, "gh", [search_tool("Revision A's search")], path: "/a")
-      route!(stub, "/b", [search_tool("Revision B's search")])
-      served!(ctx, stub, "slow", [%{search_tool() | "name" => "probe"}], hold: hold)
-      offer!(ctx, ["gh:search", "slow:probe"])
-      actor = Sanctum.Context.actor(ctx)
-
-      # The turn's authority, from the list's servers as its start read
-      # them: gh at revision A.
-      reading = Sanctum.Proxy.impl!().list_external_tools(ctx, ["gh", "slow"])
-      authority = Aqua.Loop.Turn.authority(["gh:search", "slow:probe"], reading)
-
-      # gh serves revision B, and slow is read again, its answer held.
-      {:ok, _} =
-        Arca.ConnectionStorage.update(actor, "gh", %{url: "http://127.0.0.1:#{stub.port}/b"})
-
-      :ok = Opus.ToolServers.ServerSupervisor.stop(Instances.a(), "slow", ctx.athanor_id)
-      Agent.update(hold, fn _ -> true end)
-      offered = Aqua.Offered.resolve(["gh:search", "slow:probe"], {:ok, false})
-      handing = Task.async(fn -> Aqua.Loop.Turn.tools(ctx, offered, authority) end)
-      assert_receive {:holding, slow}, 10_000
-
-      # Revision A again, the authority's, before the turn compares.
-      {:ok, _} =
-        Arca.ConnectionStorage.update(actor, "gh", %{url: "http://127.0.0.1:#{stub.port}/a"})
-
-      send(slow, :go)
-
-      {tools, unhanded} = Task.await(handing, 30_000)
-      refute Enum.any?(tools, &(&1["name"] == "gh__search"))
-      assert unhanded == %{"gh:search" => :ungranted}
     end
   end
 
@@ -8628,7 +8628,7 @@ defmodule Aqua.ProgramTest do
   # it is held, `{:holding, pid}`, and answers once sent `:go`. With
   # `says`, a call answers those words; with `fails`, a call of the tool
   # `fail` answers a JSON-RPC error of those words.
-  defp route!(stub, path, tools, hold \\ nil, answers \\ []) do
+  defp route!(stub, path, tools, hold, answers) do
     test = self()
 
     HTTPStub.stub(stub, "POST", path, fn conn ->
@@ -8912,7 +8912,6 @@ defmodule Aqua.ProgramTest do
       Aqua.Loop.Turn.tools(
         ctx,
         spec.offered,
-        spec.authority,
         nil,
         Aqua.Reader.mark(Instances.a(), turn.thread_id)
       )

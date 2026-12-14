@@ -97,10 +97,6 @@ defmodule Arca.ExecutionStandingTest do
       )
 
     down = [grant: :stored, verify: unavailable()]
-    later = DateTime.add(DateTime.utc_now(), 300, :second)
-
-    assert :unavailable =
-             ExecutionAttempts.renew(Arca.Test.Actor.instance(), attempt.attempt, later, down)
 
     assert {:error, :unavailable} = ExecutionAttempts.claim(actor, attempt.attempt, 1, "r", down)
     assert :ok = ExecutionAttempts.claim(actor, attempt.attempt, 1, "r", Actor.stored())
@@ -144,7 +140,7 @@ defmodule Arca.ExecutionStandingTest do
 
     assert %{status: "running"} = Arca.Repo.get!(Arca.Schemas.Execution, execution.id)
     assert %{lease_until: lease} = ExecutionAttempts.get(actor, attempt.attempt)
-    assert DateTime.compare(lease, later) != :eq
+    refute DateTime.compare(lease, attempt.lease_until) == :gt
   end
 
   test "a stamp that is not the attempt's own writes nothing", %{actor: actor} do
@@ -157,10 +153,12 @@ defmodule Arca.ExecutionStandingTest do
 
     grant = Actor.grant(actor.athanor_id)
     stale = [grant: %{grant | generation: grant.generation + 1}, verify: &Actor.admits/1]
-    later = DateTime.add(DateTime.utc_now(), 300, :second)
 
-    assert :lost =
-             ExecutionAttempts.renew(Arca.Test.Actor.instance(), attempt.attempt, later, stale)
+    # Claimed under its own stamp, so a renewal refused is refused for the
+    # stale one.
+    assert :ok = ExecutionAttempts.claim(actor, attempt.attempt, 1, "r", Actor.stored())
+    holder = %{service_id: attempt.service_id, boot_id: attempt.boot_id, runner: "r"}
+    assert :lost = ExecutionAttempts.renew_held(actor, attempt.attempt, holder, stale)
 
     assert {:error, :lost} = ExecutionAttempts.claim(actor, attempt.attempt, 1, "r", stale)
     assert false == ExecutionAttempts.held?(actor, attempt.attempt, 1, "r", stale)
@@ -400,13 +398,22 @@ defmodule Arca.ExecutionStandingLockTest do
     assert {:ok, %{attempt: attempt}} = Task.await(admitter, 25_000)
     assert {:ok, %{archived_athanor_ids: [^athanor_id]}} = Task.await(archiver, 25_000)
 
-    # The work it admitted is retired: nothing renews it, and the scan
-    # finds it.
-    later = DateTime.add(DateTime.utc_now(), 300, :second)
-
+    # The work it admitted is retired: nothing renews it, not even the
+    # runner that held it, and the scan finds it.
     unboxed(fn ->
+      {1, _} =
+        Arca.Repo.update_all(
+          from(a in ExecutionAttempt, where: a.attempt == ^attempt.attempt),
+          set: [claimed_by: "r"]
+        )
+
+      holder = %{service_id: attempt.service_id, boot_id: attempt.boot_id, runner: "r"}
+
       assert :lost =
-               Arca.ExecutionAttempts.renew(Arca.Test.Actor.instance(), attempt.attempt, later,
+               Arca.ExecutionAttempts.renew_held(
+                 Arca.Test.Actor.in_athanor(athanor_id),
+                 attempt.attempt,
+                 holder,
                  grant: :stored,
                  verify: &Actor.verify/1
                )

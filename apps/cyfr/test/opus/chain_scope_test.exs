@@ -16,8 +16,8 @@ defmodule Opus.ChainScopeTest do
     {:ok, ctx: Sanctum.TestContext.local(:api)}
   end
 
-  # A child is admitted under the stamp its parent's attempt stores, as
-  # admission names it (`Opus.Record.inherited_grant/3`).
+  # A child is admitted under its parent's attempt and the stamp that
+  # attempt stores, as admission names them (`Opus.Record.inherited_grant/3`).
   # `opts[:authority]` is the authority a root's chain calls under: the
   # root holds its budget's reservation, as every root does.
   defp record!(ctx, opts \\ []) do
@@ -40,7 +40,8 @@ defmodule Opus.ChainScopeTest do
 
   defp inherited(ctx, %Record{parent_execution_id: parent}) do
     {:ok, grant} = Record.inherited_grant(ctx.instance, ctx.athanor_id, parent)
-    [grant: grant]
+    attempt = Arca.Repo.get!(Arca.Schemas.Execution, parent).current_attempt
+    [parent_attempt: attempt, grant: grant]
   end
 
   describe "root_execution_id stamping" do
