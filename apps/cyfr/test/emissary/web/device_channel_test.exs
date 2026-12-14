@@ -614,9 +614,12 @@ defmodule Emissary.Web.DeviceChannelTest do
     end
 
     # A completed renewal is read by what its entry requires: handed the
-    # least answer `pairing.renew` declares, the channel reads the
-    # certificate it names and, as with any replacement it cannot verify,
-    # refuses it under its own decision rather than standing on it.
+    # least answer `pairing.renew` declares, the channel refuses the
+    # replacement under its own decision rather than standing on it or
+    # failing. The least answer's certificate is null, which is what a
+    # read of an absent field gets too, so this test cannot tell the
+    # field the channel reads; the renewal above, which stands on the
+    # certificate the handler answers, fails when it reads another.
     test "a renewal answered its least answer refuses a replacement it cannot verify",
          %{session_ctx: session_ctx} do
       device = pair!(session_ctx)

@@ -681,7 +681,12 @@ defmodule Sanctum.SignInTest do
       # As the person's devices read it, over the pairing tool.
       asked_at = waiting.asked_at |> DateTime.from_unix!(:millisecond) |> DateTime.to_iso8601()
 
-      assert Sanctum.Providers.Pairing.handle(ctx, %{"action" => "waiting", "ref" => ref}) ==
+      offered = Sanctum.Providers.Pairing.handle(ctx, %{"action" => "waiting", "ref" => ref})
+
+      # A waiting passkey is held to the entry `pairing.waiting` declares.
+      Prima.Test.Answers.assert_answer(Sanctum.Provider, "pairing", "waiting", "waiting", offered)
+
+      assert offered ==
                {:ok,
                 %{
                   waiting: [
