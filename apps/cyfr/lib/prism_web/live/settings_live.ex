@@ -1235,10 +1235,13 @@ defmodule PrismWeb.SettingsLive do
         <%!-- System Status --%>
         <.card>
           <h3 class="text-sm font-medium text-gray-400 mb-4">System Status</h3>
-          <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
+          <%!-- Two to a row at every width: the page opens in a window narrower
+                than the screen, and a version such as 0.6.0-alpha.19 is shown
+                whole on one line. --%>
+          <div class="grid grid-cols-2 gap-4">
             <div>
               <dt class="text-xs text-gray-500 uppercase">Version</dt>
-              <dd class="text-2xl font-bold text-white mt-1">
+              <dd data-test="version" class="text-sm text-white mt-1 font-mono whitespace-nowrap">
                 {f(@system_status, :version) || "-"}
               </dd>
             </div>
@@ -1627,6 +1630,13 @@ defmodule PrismWeb.SettingsLive do
                 Create an invitation link
               </.button>
             </form>
+            <p
+              :if={@context.platform_admin}
+              class="mt-2 text-xs text-gray-500"
+              data-test="invitation-name-words"
+            >
+              The name only fills in their new account page, and they may change it. It does not tie the link to them.
+            </p>
             <.request_check
               :if={@context.platform_admin}
               request={@invitation_typed["request"]}
@@ -2158,7 +2168,8 @@ defmodule PrismWeb.SettingsLive do
               on the machine that runs CYFR: it takes a snapshot of the
               database, the files stored on that machine, the keyring and the configuration, which
               <code>cyfr restore</code>
-              puts back. Files kept in S3 storage are not in it, and a
+              puts back. A running CYFR stops for the snapshot and starts again afterwards.
+              Files kept in S3 storage are not in it, and a
               snapshot holds the keyring, so keep it as safe as CYFR itself.
             </p>
           </li>

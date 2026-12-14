@@ -120,6 +120,16 @@ defmodule PrismWeb.SettingsLiveTest do
              )
 
       assert has_element?(view, "#invitation-name-0")
+
+      # The name only fills in the newcomer's account page; it ties the
+      # link to no one (`Sanctum.Invitations`: it reserves nothing).
+      assert has_element?(
+               view,
+               ~s([data-test="invitation-name-words"]),
+               "The name only fills in their new account page, and they may change it. " <>
+                 "It does not tie the link to them."
+             )
+
       view |> form("#invitation-form", %{"name" => "uj-wren"}) |> render_submit()
 
       # The form's boxes are new ones once the link is made, so the browser
@@ -1590,6 +1600,10 @@ defmodule PrismWeb.SettingsLiveTest do
       assert reach =~ "A browser needs a browser address"
       assert administrators =~ "second administrator"
       assert administrators =~ "cyfr backup"
+
+      assert administrators =~
+               "A running CYFR stops for the snapshot and starts again afterwards."
+
       assert administrators =~ "the database, the files stored on that machine"
       assert administrators =~ "Files kept in S3 storage are not in it"
       refute administrators =~ "everything"

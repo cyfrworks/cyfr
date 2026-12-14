@@ -771,7 +771,8 @@ defmodule Sanctum.Vault do
   # An entry's shares, each by who it is offered to
   # (`Sanctum.Shares.audience_named/2`), in the order they were made; two
   # that read alike, chats the owner has left, are told apart by the day
-  # each was made and then by their order, from the share rows alone.
+  # each was made and then by their order (`Sanctum.Shares.made_order/1`),
+  # from the share rows alone.
   defp shared(ctx, shares) do
     named =
       shares
@@ -794,8 +795,11 @@ defmodule Sanctum.Vault do
         told = "#{words}, shared on #{made}"
 
         case same do
-          [_one] -> told
-          _ -> "#{told} (#{Enum.find_index(same, &(&1.id == share.id)) + 1} of #{length(same)})"
+          [_one] ->
+            told
+
+          _ ->
+            "#{told} (#{Sanctum.Shares.made_order(Enum.find_index(same, &(&1.id == share.id)) + 1)})"
         end
     end
   end

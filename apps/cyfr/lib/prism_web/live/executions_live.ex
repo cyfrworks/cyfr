@@ -440,7 +440,10 @@ defmodule PrismWeb.ExecutionsLive do
         :if={!@loading && !@error && @groups != []}
         class="overflow-x-auto rounded-lg border border-gray-800 bg-gray-900"
       >
-        <table class="min-w-full table-fixed">
+        <%!-- Fixed to the card's width: each column keeps its share, a long
+              reference or function is cut with its whole text on hover, and
+              the rest wraps, so no row runs past the card. --%>
+        <table class="w-full table-fixed">
           <thead class="border-b border-gray-800 bg-gray-900/60">
             <tr>
               <th class="w-[32%] px-4 py-2 text-left text-[10px] font-medium uppercase tracking-wider text-gray-500">
@@ -533,7 +536,7 @@ defmodule PrismWeb.ExecutionsLive do
                     >
                       {f(exec, :function) || "—"}
                     </td>
-                    <td class="px-4 py-2 text-sm whitespace-nowrap">
+                    <td class="px-4 py-2 text-sm break-words">
                       <.status_indicator status={to_string(f(exec, :status) || "unknown")} />
                       <button
                         :if={to_string(f(exec, :status)) == "running"}
@@ -545,13 +548,13 @@ defmodule PrismWeb.ExecutionsLive do
                         cancel
                       </button>
                     </td>
-                    <td class="px-4 py-2 text-sm text-gray-300 whitespace-nowrap">
+                    <td class="px-4 py-2 text-sm text-gray-300 break-words">
                       {format_duration(f(exec, :duration_ms))}
                     </td>
-                    <td class="px-4 py-2 text-sm whitespace-nowrap">
+                    <td class="px-4 py-2 text-sm break-words">
                       <span class="text-blue-400 font-mono text-xs" title={eid}>{short(eid)}</span>
                     </td>
-                    <td class="px-4 py-2 text-sm whitespace-nowrap">
+                    <td class="px-4 py-2 text-sm break-words">
                       <span class="text-xs text-gray-400">
                         <.ago at={f(exec, :started_at)} />
                       </span>

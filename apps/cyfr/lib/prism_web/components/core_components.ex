@@ -594,7 +594,10 @@ defmodule PrismWeb.CoreComponents do
   attr :row_click, :any, default: nil
 
   # A column's `class` is added to its header and its cells, such as
-  # `hidden sm:table-cell` for one a phone leaves out.
+  # `hidden sm:table-cell` for one a phone leaves out. A cell's text wraps,
+  # so the table fits its card at every desk width and a row's last
+  # column, its actions, stays in view with no sideways scroll; a long
+  # token such as an id breaks where its own markup lets it.
   slot :col, required: true do
     attr :label, :string, required: true
     attr :class, :string
@@ -626,7 +629,7 @@ defmodule PrismWeb.CoreComponents do
             <td
               :for={col <- @col}
               class={[
-                "px-4 py-3 text-sm text-gray-300 whitespace-nowrap",
+                "px-4 py-3 text-sm text-gray-300 break-words",
                 col[:class]
               ]}
             >

@@ -166,7 +166,7 @@ defmodule PrismWeb.EntryLive do
     with {:ok, %{namespace: publisher, name: name}} <-
            Prima.EntryRef.parse(socket.assigns.ref),
          {:ok, manifest} <- Prima.Manifest.decode_strict(entry["manifest"]),
-         {:answers, {:ok, %{answers: answers, callers: callers}}} <-
+         {:answers, {:ok, %{answers: answers, callers: callers, names: names}}} <-
            {:answers,
             call_tool(socket, "question/answers", %{"publisher" => publisher, "name" => name})} do
       declared = Asks.from_manifest(manifest)
@@ -180,6 +180,7 @@ defmodule PrismWeb.EntryLive do
             declared: declared,
             answers: answers,
             callers: Enum.reject(callers, &(&1 == Prima.Question.Caller.encode(:unknown))),
+            names: names,
             entries: entry_names(socket, answers)
           }
 
@@ -651,6 +652,7 @@ defmodule PrismWeb.EntryLive do
           answers={for a <- @permissions.answers, a.line == ask_line(action), do: a}
           declared={action}
           entries={@permissions.entries}
+          names={@permissions.names}
         />
         <form
           phx-submit="set_permission"
@@ -666,7 +668,7 @@ defmodule PrismWeb.EntryLive do
           <select name="caller" class="rounded bg-gray-800 px-2 py-1 text-white">
             <option value="any">when anyone starts it</option>
             <option :for={caller <- @permissions.callers} value={caller}>
-              {when_words(caller)}
+              {when_words(caller, @permissions.names)}
             </option>
           </select>
           <select name="lasts" class="rounded bg-gray-800 px-2 py-1 text-white">
@@ -684,14 +686,25 @@ defmodule PrismWeb.EntryLive do
         data-line={line}
       >
         <p class="text-sm text-white">{@permissions.name} wants to {reach_words(line)}</p>
-        <.answers answers={answers} declared={nil} entries={@permissions.entries} />
+        <.answers
+          answers={answers}
+          declared={nil}
+          entries={@permissions.entries}
+          names={@permissions.names}
+        />
       </div>
 
       <div :if={@retired != []} class="space-y-2" data-test="permissions-retired">
         <p class="text-sm text-gray-400">
           {@permissions.name} no longer asks about these, so these answers cover nothing.
         </p>
-        <.answers answers={@retired} declared={nil} entries={@permissions.entries} named />
+        <.answers
+          answers={@retired}
+          declared={nil}
+          entries={@permissions.entries}
+          names={@permissions.names}
+          named
+        />
       </div>
     </section>
     """
@@ -700,6 +713,7 @@ defmodule PrismWeb.EntryLive do
   attr :answers, :list, required: true
   attr :declared, :any, default: nil
   attr :entries, :map, required: true
+  attr :names, :map, required: true
   attr :named, :boolean, default: false
 
   defp answers(assigns) do
@@ -721,7 +735,7 @@ defmodule PrismWeb.EntryLive do
         <span :if={@named} class="font-mono text-xs text-gray-400" data-test="permission-action">
           {retired_words(answer.line)}:
         </span>
-        <span><.answer_words answer={answer} /></span>
+        <span><.answer_words answer={answer} names={@names} /></span>
         <span :if={answer_entry(answer)} data-test="permission-entry">
           with {entry_words(answer_entry(answer), @entries)}
         </span>
@@ -751,9 +765,10 @@ defmodule PrismWeb.EntryLive do
   # lasts until is shown in the person's own time zone (`local_time/1`,
   # which the section's hook rewrites).
   attr :answer, :map, required: true
+  attr :names, :map, required: true
 
   defp answer_words(%{answer: %{effect: "deny", until: nil}} = assigns) do
-    ~H"Never allowed {when_words(@answer.caller)}"
+    ~H"Never allowed {when_words(@answer.caller, @names)}"
   end
 
   defp answer_words(assigns) do
@@ -761,15 +776,18 @@ defmodule PrismWeb.EntryLive do
       assign(assigns, :verb, if(assigns.answer.effect == "allow", do: "Allowed", else: "Denied"))
 
     ~H"""
-    {@verb} {when_words(@answer.caller)}, {if @answer.until, do: "until", else: "always"}
+    {@verb} {when_words(@answer.caller, @names)}, {if @answer.until, do: "until", else: "always"}
     <.local_time at={@answer.until} data-test="permission-until" />
     """
   end
 
   # Who an answer is for, as a clause: "when you start it", "when the
-  # assistant Aqua starts it".
-  defp when_words("person"), do: "when you start it"
-  defp when_words(caller), do: "when #{Question.caller_words(caller)} starts it"
+  # assistant Aqua starts it"; a schedule, webhook or API key by the name
+  # the person reads for it, as a question card names it.
+  defp when_words("person", _names), do: "when you start it"
+
+  defp when_words(caller, names),
+    do: "when #{Question.caller_words(caller, Map.get(names, caller))} starts it"
 
   # A declared action's line: `ask <name>`.
   defp ask_line(%{name: name}), do: Line.encode({:ask, name})

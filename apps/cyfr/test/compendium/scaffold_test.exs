@@ -177,7 +177,9 @@ defmodule Compendium.ScaffoldTest do
 
       assert %{text: text, is_error: false} = Aqua.Loop.Binding.render(call, result)
       refute text =~ "never changes it"
-      assert text =~ "written like any other file of the entry with source"
+
+      assert text =~
+               "written like any other file of the entry; Aqua writes it with its source tool"
     end
 
     test "creates the one reagent template", %{ctx: ctx} do
@@ -188,7 +190,9 @@ defmodule Compendium.ScaffoldTest do
 
       assert Enum.any?(
                result.next_steps,
-               &(&1 =~ "cyfr-manifest.json, written like any other file of the entry with source")
+               &(&1 =~
+                   "cyfr-manifest.json, written like any other file of the entry; Aqua writes " <>
+                     "it with its source tool")
              )
 
       refute Enum.any?(result.next_steps, &(&1 =~ "never changes it"))
@@ -289,8 +293,8 @@ defmodule Compendium.ScaffoldTest do
 
       assert [
                "The files are under entries/local/r/steps-transform/0.1.0/ in the " <>
-                 "athanor's storage: edit them through Files, the console's Files page or " <>
-                 "the files tool",
+                 "athanor's storage: edit them on the console's Files page or at a terminal with " <>
+                 "cyfr call file; Aqua edits them with its files tool",
                "Describe what the reagent exports in src/wit/world.wit — each function's doc " <>
                  "comment is the description its callers read — and implement it in " <>
                  "src/src/lib.rs",

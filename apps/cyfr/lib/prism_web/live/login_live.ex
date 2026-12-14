@@ -76,7 +76,9 @@ defmodule PrismWeb.LoginLive do
   (`session_caller/1`); a session ended meanwhile records nothing and
   goes to the sign-in.
 
-  A CYFR with no person yet offers nothing but the way to set up.
+  A CYFR with no person yet offers nothing but the way to set up. A
+  browser whose session stands (`session_caller/4`, read at mount) is told
+  it is signed in, with the way on to CYFR, and offered no sign-in.
 
   **The directory it names.** The page's root carries this CYFR's
   directory URL whole, base path included (`data-account-directory`,
@@ -122,6 +124,9 @@ defmodule PrismWeb.LoginLive do
     # The CYFR the route admitted: read here, where `connect_info` is
     # readable, and carried for the page's events and tasks.
     instance = CyfrWeb.Ingress.instance!(socket)
+    bindings = bindings(session, instance)
+    entry = CyfrWeb.ContextGuard.entry(socket)
+    peer = CyfrWeb.ContextGuard.peer(socket)
 
     {:ok,
      socket
@@ -130,12 +135,15 @@ defmodule PrismWeb.LoginLive do
      # it: the session's CSRF token is the handle this origin already has
      # on that browser, and a person's session the one their requests for
      # a confirmation are bound to.
-     |> assign(:bindings, bindings(session, instance))
+     |> assign(:bindings, bindings)
      |> assign(:browser_binding, session["_csrf_token"])
      # The listener this page came in by: a request is minted, and its
      # answer taken, at that entry's address alone.
-     |> assign(:entry, CyfrWeb.ContextGuard.entry(socket))
-     |> assign(:peer, CyfrWeb.ContextGuard.peer(socket))
+     |> assign(:entry, entry)
+     |> assign(:peer, peer)
+     # A browser whose session stands is told so in place of the sign-in,
+     # with the way on; an answer handed here is still taken under it.
+     |> assign(:signed_in, match?({:ok, _}, session_caller(instance, bindings, entry, peer)))
      # `connect_info` is readable only here, so the address a request is
      # charged to is captured at mount and carried.
      |> assign(:client_ip, PrismWeb.AuthHelpers.socket_client_ip(socket))
@@ -673,7 +681,25 @@ defmodule PrismWeb.LoginLive do
             </p>
           </div>
 
-          <div :if={@set_up and !@checking and !@confirmed and !@terms_changed} class="space-y-4">
+          <div
+            :if={@signed_in and @set_up and !@checking and !@confirmed and !@terms_changed}
+            role="status"
+            data-test="signed-in"
+            class="space-y-4 text-center"
+          >
+            <p class="text-sm text-gray-200">This browser is signed in to this CYFR.</p>
+            <.link
+              navigate={~p"/"}
+              class="block w-full px-4 py-3 bg-indigo-900/60 hover:bg-indigo-900 text-white rounded-lg border border-indigo-700 transition-colors"
+            >
+              Go to CYFR
+            </.link>
+          </div>
+
+          <div
+            :if={!@signed_in and @set_up and !@checking and !@confirmed and !@terms_changed}
+            class="space-y-4"
+          >
             <p
               :if={@notice}
               role="status"

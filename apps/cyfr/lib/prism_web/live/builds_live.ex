@@ -219,6 +219,25 @@ defmodule PrismWeb.BuildsLive do
     end
   end
 
+  # Validate's answer as the command line prints it: a component by its
+  # size and digest, and an invalid binary by the refusal's sentence, or
+  # its tag where the refusal table has none.
+  defp validate_words(%{valid: true, size: size, digest: digest} = answer) do
+    exports =
+      case answer[:exports] do
+        [_ | _] = names -> " Its exports: #{Enum.join(names, ", ")}."
+        _none -> ""
+      end
+
+    "Valid: a WebAssembly component of #{size} bytes, digest #{digest}." <> exports
+  end
+
+  defp validate_words(%{valid: false, message: message}) when is_binary(message),
+    do: "Not valid: " <> message
+
+  defp validate_words(%{valid: false, reason: reason}),
+    do: "Not valid: " <> String.replace(to_string(reason), "_", " ")
+
   defp build_phase_color(:preparing), do: "bg-yellow-400"
   defp build_phase_color(:compiling), do: "bg-blue-400"
   defp build_phase_color(:validating), do: "bg-purple-400"
@@ -305,6 +324,16 @@ defmodule PrismWeb.BuildsLive do
               class="text-xs font-mono text-red-400 break-words pt-1"
             >
               Build failed: {error_message(@build_output.error)}
+            </p>
+            <p
+              :if={match?(%{valid: _}, @build_output)}
+              data-test="validate-answer"
+              class={[
+                "text-xs font-mono break-words pt-1",
+                if(@build_output[:valid], do: "text-green-400", else: "text-red-400")
+              ]}
+            >
+              {validate_words(@build_output)}
             </p>
             <div :if={@building} class="flex items-center gap-2 text-xs text-blue-400 pt-1">
               <span class="inline-block w-2 h-2 rounded-full bg-blue-400 animate-pulse" /> Building...

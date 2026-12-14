@@ -27,10 +27,10 @@ defmodule PrismWeb.InviteLiveTest do
     {admin, user} = Sanctum.TestContext.person!(Sanctum.TestContext.local())
     {:ok, _row} = Sanctum.TestContext.ensure_platform(user.id)
 
-    {:ok, %{code: code}} =
-      Sanctum.Invitations.create(%{admin | platform_admin: true}, nil, "mira")
+    admin = %{admin | platform_admin: true}
+    {:ok, %{code: code}} = Sanctum.Invitations.create(admin, nil, "mira")
 
-    %{code: code}
+    %{code: code, admin: admin}
   end
 
   test "names the invitation, and sends the browser to the account pages with its hash", %{
@@ -191,5 +191,27 @@ defmodule PrismWeb.InviteLiveTest do
 
     assert has_element?(view, ~s([data-test="invite-refused"]))
     assert render(view) =~ Prima.Refusal.message(:invitation_invalid)
+  end
+
+  # The heading is true for whatever the link turns out to be: an
+  # invitation that still admits says you are invited, a revoked one
+  # never does.
+  test "a revoked invitation's page is not headed as an invitation that admits",
+       %{conn: conn, admin: admin} do
+    {:ok, %{code: code, invitation: %{id: id}}} = Sanctum.Invitations.create(admin, nil, "vic")
+    {:ok, view, _html} = live(conn, ~p"/invite")
+    render_hook(view, "account_token", %{"token" => code})
+
+    assert view |> element(~s([data-test="invite-heading"])) |> render() =~
+             "You are invited to CYFR"
+
+    {:ok, _revoked} = Sanctum.Invitations.revoke(admin, id)
+    {:ok, view, _html} = live(conn, ~p"/invite")
+    render_hook(view, "account_token", %{"token" => code})
+
+    assert has_element?(view, ~s([data-test="invite-refused"]))
+    heading = view |> element(~s([data-test="invite-heading"])) |> render()
+    assert heading =~ "An invitation to CYFR"
+    refute render(view) =~ "invited to CYFR"
   end
 end
