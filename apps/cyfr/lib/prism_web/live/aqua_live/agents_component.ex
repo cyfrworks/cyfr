@@ -654,8 +654,11 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
     CyfrWeb.ContextGuard.guard(socket, fn socket ->
       case call_aqua(socket.assigns.context, %{"action" => "get", "name" => name}) do
         {:ok, agent} ->
+          # "Prompt saved." speaks of the save before: an editor opened
+          # again is a new one.
           {:noreply,
            socket
+           |> update(:said, &Map.delete(&1, :prompt_saved))
            |> assign(:editor_editing_prompt, name)
            |> assign(:editor_prompt_content, agent.content)
            |> assign(:editor_prompt_digest, agent[:content_digest])}

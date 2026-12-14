@@ -5029,6 +5029,32 @@ defmodule PrismWeb.AquaLiveTest do
       refute has_element?(view, "#prompt-editor")
     end
 
+    # N19: "Prompt saved." speaks of its own save: opened again, the
+    # editor says nothing of the last one, and a save lost to a change
+    # made elsewhere leaves no success behind.
+    test "no stale success after an edit loses a conflict", %{conn: conn, ctx: ctx} do
+      {view, _} = mount_athanor(conn, "/aqua")
+      agents = with_target(view, "#aqua-agents")
+      render_click(agents, "editor_edit_prompt", %{"name" => "aqua"})
+      view |> form("#prompt-editor form", %{"content" => "# Mine"}) |> render_submit()
+      assert has_element?(view, "#aqua-header", "Prompt saved.")
+      render_click(agents, "editor_edit_prompt", %{"name" => "aqua"})
+      {:ok, %{"content_digest" => read}} = get_agent(ctx, "aqua")
+
+      {:ok, _} =
+        Cyfr.Test.AquaTool.call(ctx, %{
+          "action" => "update",
+          "name" => "aqua",
+          "content" => "# Theirs",
+          "expected_digest" => read
+        })
+
+      html = view |> form("#prompt-editor form", %{"content" => "# Again"}) |> render_submit()
+      assert html =~ "The prompt changed since you opened it"
+      render_click(agents, "editor_cancel_prompt", %{})
+      refute has_element?(view, "#aqua-header", "Prompt saved.")
+    end
+
     test "the prompt editor saves the soul's prompt it opened, and refuses to save over another " <>
            "member's edit made since",
          %{conn: conn, ctx: ctx} do
@@ -6760,6 +6786,50 @@ defmodule PrismWeb.AquaLiveTest do
 
       :ok = Agent.update(hold, fn _ -> false end)
       for {:holding, "held", stub} <- drain_holding(), do: send(stub, :go)
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "a single refresh on each kind of server notice", %{conn: conn, ctx: ctx} do
+      {view, _html} = mount_athanor(conn, "/aqua")
+      assert has_element?(view, "#aqua-header")
+      pid = view.pid
+
+      session = :trace.session_create(:review_counts, self(), [])
+      on_exit(fn -> :trace.session_destroy(session) end)
+      :trace.process(session, pid, true, [:call])
+      :trace.function(session, {PrismWeb.Ops, :call_tool, 3}, true, [])
+      :trace.function(session, {Aqua, :model_status, 2}, true, [])
+      agent = Sanctum.Context.actor(ctx)
+
+      for {topic, notice, expected} <- [
+            {Cyfr.Bus.connections(agent), Cyfr.Bus.Connections.new(agent, :changed),
+             ["connections/list", "programs/list"]},
+            {Cyfr.Bus.program_rows(agent), Cyfr.Bus.ProgramRows.new(agent, :changed),
+             ["connections/list", "programs/list"]}
+          ] do
+        :ok = Cyfr.Bus.broadcast(agent, topic, notice)
+        render(view)
+        render(view)
+        marker = :trace.delivered(session, pid)
+        assert_receive {:trace_delivered, ^pid, ^marker}, 2_000
+
+        calls =
+          for {:trace, ^pid, :call, {mod, fun, [context, op | _]}} <-
+                elem(Process.info(self(), :messages), 1) do
+            assert context.athanor_id == ctx.athanor_id
+            assert context.user_id == ctx.user_id
+            assert context.instance.id == ctx.instance.id
+            if {mod, fun} == {Aqua, :model_status}, do: :model_status, else: op
+          end
+
+        IO.inspect({notice.__struct__, calls}, label: "one notice")
+        assert calls == expected
+
+        for _ <- calls do
+          assert_receive {:trace, ^pid, :call, _}, 1_000
+        end
+      end
+
       Cyfr.Test.Sandbox.end_views()
     end
 
