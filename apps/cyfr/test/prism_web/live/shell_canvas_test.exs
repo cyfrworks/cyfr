@@ -2741,7 +2741,7 @@ defmodule PrismWeb.ShellCanvasTest do
       render(view)
       assert Frames.get(frames(view), {:full, share.id}) == nil
       refute Enum.any?(opened(view), &(&1.share != nil))
-      assert flash(view) == "This tincture is no longer shared with you."
+      assert flash(view) == "The tincture keeper is no longer shared with you."
     end
 
     test "an open visit closes at once when its person is removed from the thread it names",
@@ -2760,7 +2760,67 @@ defmodule PrismWeb.ShellCanvasTest do
       render(view)
       assert Frames.get(frames(view), {:full, share.id}) == nil
       refute Enum.any?(opened(view), &(&1.share != nil))
-      assert flash(view) == "This tincture is no longer shared with you."
+      assert flash(view) == "The tincture keeper is no longer shared with you."
+    end
+
+    test "visits that end together are told once, by how many and their names",
+         %{conn: conn, user: user, ada: ada, ada_person: ada_person} do
+      instance = Arca.Test.SuiteBoot.instance()
+      third = test_user()
+      thread = Cyfr.Test.ShareFixtures.thread!([ada.user_id, user.user_id, third.user_id], "Trio")
+      keeper = tincture_share!(ada_person, "keeper", %{audience: "thread", thread_id: thread.id})
+      tincture!(%{Sanctum.TestContext.local() | athanor_id: ada_person.athanor_id}, "ledger")
+      ledger = tincture_share!(ada_person, "ledger", %{audience: "thread", thread_id: thread.id})
+
+      view = shell!(conn)
+      render_hook(view, "open_visit", %{"share" => keeper.id})
+      render_hook(view, "open_visit", %{"share" => ledger.id})
+      # Both held: the first hidden behind the second, which is shown.
+      assert %{state: :frozen} = Frames.get(frames(view), {:full, keeper.id})
+      assert %{state: :live} = Frames.get(frames(view), {:full, ledger.id})
+
+      :ok = Sanctum.SharedThreads.remove(instance, ada.user_id, thread.id, user_id: user.user_id)
+
+      render(view)
+      assert Frames.get(frames(view), {:full, keeper.id}) == nil
+      assert Frames.get(frames(view), {:full, ledger.id}) == nil
+      assert flash(view) == "2 tinctures are no longer shared with you: keeper and ledger."
+    end
+
+    test "two visits of tinctures of one name, two people's, are told as two by whose they are",
+         %{conn: conn, user: user, ada: ada, ada_person: ada_person} do
+      instance = Arca.Test.SuiteBoot.instance()
+      ben = test_user(%{name: "Ben"})
+      _ben_conn = log_in_user(Phoenix.ConnTest.build_conn(), ben)
+      home = seated_athanor()
+      tincture!(%{Sanctum.TestContext.local() | athanor_id: home.id}, "keeper")
+      ben_person = person(ben, home)
+      thread = Cyfr.Test.ShareFixtures.thread!([ada.user_id, user.user_id, ben.user_id], "Trio")
+      first = tincture_share!(ada_person, "keeper", %{audience: "thread", thread_id: thread.id})
+      second = tincture_share!(ben_person, "keeper", %{audience: "thread", thread_id: thread.id})
+
+      view = shell!(conn)
+      for share <- [first, second], do: render_hook(view, "open_visit", %{"share" => share.id})
+      assert %{state: :frozen} = Frames.get(frames(view), {:full, first.id})
+      assert %{state: :live} = Frames.get(frames(view), {:full, second.id})
+
+      :ok = Sanctum.SharedThreads.remove(instance, ada.user_id, thread.id, user_id: user.user_id)
+
+      render(view)
+      assert Frames.get(frames(view), {:full, first.id}) == nil
+      assert Frames.get(frames(view), {:full, second.id}) == nil
+      named = &Sanctum.Tenancy.Users.public_name(instance, &1)
+
+      assert flash(view) ==
+               "2 tinctures are no longer shared with you: " <>
+                 Enum.join(
+                   Enum.sort([
+                     "#{named.(ada.user_id)}'s keeper",
+                     "#{named.(ben.user_id)}'s keeper"
+                   ]),
+                   " and "
+                 ) <>
+                 "."
     end
 
     test "a Close pressed on a visit and reaching the shell after its revocation closes no " <>
@@ -2839,7 +2899,7 @@ defmodule PrismWeb.ShellCanvasTest do
       render(view)
       assert Frames.get(frames(view), {:full, share.id}) == nil
       assert %{state: :live, share: nil} = Frames.active(frames(view))
-      assert flash(view) == "This tincture is no longer shared with you."
+      assert flash(view) == "The tincture keeper is no longer shared with you."
     end
 
     test "a paused identity's shell is given nothing, its own visit's revocation included",
@@ -2936,7 +2996,7 @@ defmodule PrismWeb.ShellCanvasTest do
       stale_identity.(false)
       render_hook(view, "focus_named", %{"publisher" => "local", "name" => "clock"})
       assert Frames.get(frames(view), {:full, share.id}) == nil
-      assert flash(view) == "This tincture is no longer shared with you."
+      assert flash(view) == "The tincture keeper is no longer shared with you."
       assert %{state: :live, id: ^clock_id} = Frames.get(frames(view), clock_key)
     end
 
@@ -2951,7 +3011,7 @@ defmodule PrismWeb.ShellCanvasTest do
       render_hook(view, "focus_named", %{"publisher" => "local", "name" => "clock"})
       assert Frames.get(frames(view), {:full, share.id}) == nil
       refute Map.has_key?(assigns(view).renewals, visit_id)
-      assert flash(view) == "This tincture is no longer shared with you."
+      assert flash(view) == "The tincture keeper is no longer shared with you."
       assert %{state: :live, share: nil} = Frames.active(frames(view))
 
       # Its news, late, says nothing more.
@@ -2973,7 +3033,7 @@ defmodule PrismWeb.ShellCanvasTest do
       revoke!(visit_id)
       close_active!(view)
       assert Frames.get(frames(view), {:full, share.id}) == nil
-      assert flash(view) == "This tincture is no longer shared with you."
+      assert flash(view) == "The tincture keeper is no longer shared with you."
     end
 
     test "a visit whose credential was revoked unannounced ends, and says the words, when its " <>
@@ -2988,7 +3048,7 @@ defmodule PrismWeb.ShellCanvasTest do
       send(view.pid, {:frame_renewal, visit_id, deadline, token})
       render(view)
       assert Frames.get(frames(view), {:full, share.id}) == nil
-      assert flash(view) == "This tincture is no longer shared with you."
+      assert flash(view) == "The tincture keeper is no longer shared with you."
     end
 
     test "Escape pressed on a visit and reaching the shell after its revocation closes no " <>

@@ -173,6 +173,15 @@ defmodule Cyfr.Providers.AttentionTest do
       refute inspect(item) =~ @private
     end
 
+    test "lists no confirmation the person has proven: it waits for its asker alone",
+         %{ctx: ctx} do
+      ref = confirmation!(ctx)
+      assert [%{"id" => ^ref}] = refreshed(ctx)
+
+      Sanctum.TestContext.prove!(ctx, ref)
+      assert refreshed(ctx) == []
+    end
+
     test "lists an open question by its ref and its words, and none of what it asks", %{ctx: ctx} do
       ref = question!(ctx)
 
@@ -383,7 +392,7 @@ defmodule Cyfr.Providers.AttentionTest do
   # The bridge tells from the process that emits the event, this test's:
   # once the call that emits it returns, what it told is in this mailbox.
   describe "live" do
-    test "a confirmation enters on its opening and leaves on each end, never on its proof", %{
+    test "a confirmation enters on its opening and leaves on its proof and on each end", %{
       ctx: ctx,
       actor: actor
     } do
@@ -400,18 +409,9 @@ defmodule Cyfr.Providers.AttentionTest do
         expires_at: DateTime.utc_now()
       }
 
-      :ok =
-        Sanctum.Telemetry.confirmation(
-          actor.instance,
-          :confirmed,
-          actor.athanor_id,
-          ctx.user_id,
-          fields
-        )
-
-      refute_received %Attention{}
-
+      # Proven, it waits for its asker alone, not for the person.
       for {stage, outcome} <- [
+            confirmed: "resolved",
             consumed: "resolved",
             cancelled: "resolved",
             voided: "withdrawn",

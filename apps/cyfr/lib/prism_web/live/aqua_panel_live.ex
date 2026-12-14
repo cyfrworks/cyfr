@@ -14,7 +14,8 @@ defmodule PrismWeb.AquaPanelLive do
   (`Aqua.threads/2` with `kind: :workspace` and `archived: false`, which
   no window cuts): each by its title, its state
   (`PrismWeb.DisplayHelpers.work_state/1`) and how many posts are new.
-  External holds the threads they share with people and did not archive
+  Chats (its heading; the code calls them External threads) holds the
+  threads they share with people and did not archive
   (`Sanctum.SharedThreads.listed/2`): each by its one name, a pair's its
   other person's, marked DM, pairs first, each with its unread count, or
   "No active chats" and the whole list's way in; the people admitted to
@@ -71,8 +72,9 @@ defmodule PrismWeb.AquaPanelLive do
   pane on today's daily thread. A pick shows the chat. A tab pressed turns
   the whole panel, its colour (`data-to`) and its box; the other view stays
   mounted, hidden, keeping its draft. The one button (`#aqua-panel-button`)
-  opens and closes the panel and names whom the box sends to now, with the
-  sum of today's new posts and the External threads holding unread lines.
+  opens and closes the panel and names whom the box sends to now, with
+  today's new posts, labelled as the daily thread's whatever thread it
+  names, and the sum of the External threads' unread lines.
 
   The pane is told the External thread picked and the threads it can paste
   into, `{:room, room, paste_to}`, at mount in its session and whenever
@@ -1683,8 +1685,8 @@ defmodule PrismWeb.AquaPanelLive do
           :if={@unread > 0}
           id="aqua-panel-unread"
           class="shelf-end-count"
-          aria-label={"#{@unread} new from Aqua"}
-          title={"#{@unread} new from Aqua"}
+          aria-label={"#{@unread} new in your daily thread"}
+          title={"#{@unread} new in your daily thread"}
         >
           {@unread}
         </span>
@@ -1925,7 +1927,7 @@ defmodule PrismWeb.AquaPanelLive do
 
             <section id="aqua-panel-external" aria-labelledby="aqua-panel-external-heading">
               <div class="flex items-center justify-between pr-2">
-                <p id="aqua-panel-external-heading" class={heading_class()}>External</p>
+                <p id="aqua-panel-external-heading" class={heading_class()}>Chats</p>
                 <button
                   type="button"
                   id="new-with-people"

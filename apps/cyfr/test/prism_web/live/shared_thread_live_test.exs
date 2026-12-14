@@ -406,7 +406,9 @@ defmodule PrismWeb.SharedThreadLiveTest do
 
     assert ask_card(panel, "system-layer-panel") == %{
              title: "Add #{carol.namespace} to this chat?",
-             sentence: "Someone you add can open the tinctures shared with this chat.",
+             sentence:
+               "Someone you add reads the whole chat, its earlier messages too, and can open " <>
+                 "the tinctures shared with it.",
              label: "Add to chat"
            }
 
@@ -789,7 +791,20 @@ defmodule PrismWeb.SharedThreadLiveTest do
        %{conn: conn, alice: alice, bob: bob, thread: thread} do
     pane = open!(conn, alice, thread.id)
     words = "Write to " <> thread.title
-    assert has_element?(pane, ~s(#shared-input[aria-label="#{words}"][placeholder="#{words}"]))
+    # Its placeholder is short enough for one line at a phone's width: the
+    # chat's name stands in its header and in the box's label.
+    assert has_element?(
+             pane,
+             ~s(#shared-input[aria-label="#{words}"][placeholder="Write a message"])
+           )
+
+    # Its keys are said on the send control.
+    hint = "Send (Enter). Shift+Enter makes a new line."
+
+    assert has_element?(
+             pane,
+             ~s(#shared-composer button[type="submit"][title="#{hint}"][aria-label="#{hint}"])
+           )
 
     # The composer's hook, as Aqua's box has it: Enter sends, Shift+Enter
     # breaks the line, and the draft is kept as this person's, for this
@@ -814,6 +829,59 @@ defmodule PrismWeb.SharedThreadLiveTest do
 
     assert {:ok, %{status: "active"}} =
              SharedThreads.get(Arca.Test.SuiteBoot.instance(), bob.user_id, thread.id)
+
+    Cyfr.Test.Sandbox.end_views()
+  end
+
+  # The refusal of a post too long says how long it was and the way that
+  # works, a file.
+  test "a post over 32 KiB is refused with its size and the way to send it",
+       %{conn: conn, alice: alice, thread: thread} do
+    pane = open!(conn, alice, thread.id)
+    long = String.duplicate("a", 32 * 1024 + 1)
+
+    pane |> form("#shared-composer", %{"content" => long}) |> render_submit()
+
+    assert has_element?(
+             pane,
+             "#shared-flash-error",
+             "This message is 33 KiB, and a message's words are at most 32 KiB. " <>
+               "Send the text as a file instead."
+           )
+
+    Cyfr.Test.Sandbox.end_views()
+  end
+
+  # A refusal is of the post it follows: the next post that goes through
+  # takes it away.
+  test "a post that goes through clears the refusal of the one before it",
+       %{conn: conn, alice: alice, thread: thread} do
+    pane = open!(conn, alice, thread.id)
+    long = String.duplicate("a", 32 * 1024 + 1)
+
+    pane |> form("#shared-composer", %{"content" => long}) |> render_submit()
+    assert has_element?(pane, "#shared-flash-error")
+
+    html = pane |> form("#shared-composer", %{"content" => "a shorter one"}) |> render_submit()
+    assert html =~ "a shorter one"
+    refute has_element?(pane, "#shared-flash-error")
+
+    Cyfr.Test.Sandbox.end_views()
+  end
+
+  # A post that goes through takes away a refusal of a post and nothing
+  # else: an invitation refused stands beside the name it refused.
+  test "a post that goes through leaves the refusal of another act standing",
+       %{conn: conn, alice: alice, thread: thread} do
+    pane = open!(conn, alice, thread.id)
+    pane |> element("#shared-invite") |> render_click()
+    pane |> form("#shared-invite-form", %{"name" => "bad name!"}) |> render_submit()
+    assert has_element?(pane, "#shared-flash-error", "No link was made")
+
+    pane |> form("#shared-composer", %{"content" => "hello again"}) |> render_submit()
+    assert has_element?(pane, "#shared-messages", "hello again")
+    assert has_element?(pane, ~s(#shared-invite-form input[name="name"][value="bad name!"]))
+    assert has_element?(pane, "#shared-flash-error", "No link was made")
 
     Cyfr.Test.Sandbox.end_views()
   end
