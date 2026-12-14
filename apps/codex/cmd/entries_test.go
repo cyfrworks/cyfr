@@ -5,6 +5,7 @@ package cmd
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"reflect"
 	"slices"
@@ -29,6 +30,33 @@ func forgetFlags(t *testing.T, names ...string) {
 	}
 	reset()
 	t.Cleanup(reset)
+}
+
+// contractRows is the least answer of operation's entry with its list
+// field holding one row per given set: the full example's row with the
+// set's fields put over it, as a server answers it.
+func contractRows(t *testing.T, operation, entry, field string, rows ...map[string]any) string {
+	t.Helper()
+	var full map[string]any
+	if err := json.Unmarshal([]byte(contractAnswer(t, operation, entry, "full", nil)), &full); err != nil {
+		t.Fatal(err)
+	}
+	example, _ := full[field].([]any)
+	if len(example) != 1 {
+		t.Fatalf("%s's full %s answer holds no %s row", operation, entry, field)
+	}
+	listed := make([]any, 0, len(rows))
+	for _, set := range rows {
+		row := map[string]any{}
+		for key, value := range example[0].(map[string]any) {
+			row[key] = value
+		}
+		for key, value := range set {
+			row[key] = value
+		}
+		listed = append(listed, row)
+	}
+	return contractAnswer(t, operation, entry, "least", map[string]any{field: listed})
 }
 
 // The root help's Entries group says what the Compendium, an entry, a
@@ -91,7 +119,8 @@ func TestNew_AsksForTheKindsLetter(t *testing.T) {
 // --kind narrows list and search to one kind, and each row reads its kind
 // as a word beside its reference.
 func TestListAndSearch_ByKind(t *testing.T) {
-	rows := `{"entries":[{"entry_ref":"r:local.http:2.0.1","kind":"r","description":"Fetch pages"}],"total":1}`
+	rows := contractRows(t, "entry.list", "rows", "entries",
+		map[string]any{"entry_ref": "r:local.http:2.0.1", "kind": "r", "description": "Fetch pages"})
 
 	forgetFlags(t, "list")
 	srv := newCLIServer(t, "", rows)
@@ -190,7 +219,8 @@ func TestSearch_SaysWhatTheRegistryAnswered(t *testing.T) {
 // TestListAndSearch_Embeddable: --embeddable asks the entry tool for the
 // reagents another may embed, and says nothing of it when not given.
 func TestListAndSearch_Embeddable(t *testing.T) {
-	rows := `{"entries":[{"entry_ref":"r:local.indicators:0.1.0","kind":"r","description":"Averages"}],"total":1}`
+	rows := contractRows(t, "entry.list", "rows", "entries",
+		map[string]any{"entry_ref": "r:local.indicators:0.1.0", "kind": "r", "description": "Averages"})
 
 	forgetFlags(t, "list")
 	srv := newCLIServer(t, "", rows)
@@ -243,7 +273,8 @@ func TestList_EmptySaysWhetherAFilterNarrowedIt(t *testing.T) {
 // a library at, from the entry tool's answer.
 func TestInspect_PrintsTheDigest(t *testing.T) {
 	forgetFlags(t, "inspect")
-	answer := `{"entry_ref":"r:local.indicators:0.1.0","kind":"r","digest":"sha256:716b"}`
+	answer := contractAnswer(t, "entry.inspect", "entry", "least",
+		map[string]any{"entry_ref": "r:local.indicators:0.1.0", "kind": "r", "digest": "sha256:716b"})
 	out, err := runCLI(t, newCLIServer(t, "", answer), "inspect", "r:local.indicators:0.1.0")
 	if err != nil {
 		t.Fatalf("cyfr inspect: %v", err)

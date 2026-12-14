@@ -4,6 +4,7 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 	"github.com/cyfr/codex/internal/ops"
 
@@ -49,8 +50,11 @@ var listCmd = &cobra.Command{
 			return nil
 		}
 
-		entries, ok := result["entries"].([]any)
-		if !ok || len(entries) == 0 {
+		var listed ops.EntryListAnswer
+		if err := ops.ReadAnswer(result, &listed); err != nil {
+			return errors.New("CYFR's answer to entry.list is not the shape this command line reads.")
+		}
+		if len(listed.Entries) == 0 {
 			if filtered {
 				fmt.Println("Nothing installed matches the filter.")
 				return nil
@@ -61,29 +65,20 @@ var listCmd = &cobra.Command{
 		}
 
 		headers := []string{"REFERENCE", "KIND", "DESCRIPTION"}
-		rows := make([]map[string]string, 0, len(entries))
-		for _, c := range entries {
-			entry, ok := c.(map[string]any)
-			if !ok {
-				continue
+		rows := make([]map[string]string, 0, len(listed.Entries))
+		for _, entry := range listed.Entries {
+			description := ""
+			if entry.Description != nil {
+				description = *entry.Description
 			}
 			rows = append(rows, map[string]string{
-				"REFERENCE":   strVal(entry, "entry_ref"),
-				"KIND":        ref.KindWord(strVal(entry, "kind")),
-				"DESCRIPTION": strVal(entry, "description"),
+				"REFERENCE":   entry.EntryRef,
+				"KIND":        ref.KindWord(string(entry.Kind)),
+				"DESCRIPTION": description,
 			})
 		}
 		output.Table(headers, rows)
 		fmt.Fprintf(cmd.ErrOrStderr(), "\n%d installed.\n", len(rows))
 		return nil
 	},
-}
-
-func strVal(m map[string]any, key string) string {
-	if v, ok := m[key]; ok {
-		if s, ok := v.(string); ok {
-			return s
-		}
-	}
-	return ""
 }

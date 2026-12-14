@@ -5,9 +5,9 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
-	"strconv"
 	"strings"
 
 	"github.com/cyfr/codex/internal/ops"
@@ -87,8 +87,11 @@ var removeCmd = &cobra.Command{
 		}
 		if flagJSON {
 			output.JSON(result)
-		} else {
-			fmt.Println(removedSentence(normalized, result))
+			return nil
+		}
+		var removed ops.EntryDeleteAnswer
+		if answered("entry.delete", result, &removed) {
+			fmt.Println(removedSentence(normalized, removed))
 		}
 		return nil
 	},
@@ -96,36 +99,22 @@ var removeCmd = &cobra.Command{
 
 // removalShown reads entry.removal's answer: the registrations it named,
 // by id, whether it said the standing answers are forgotten, the digest
-// of the shares it named, and its sentences.
-func removalShown(preview map[string]any) (ops.EntryDeleteArgsShown, []string, error) {
-	last, ok := preview["last"].(bool)
-	related, okRelated := preview["related"].([]any)
-	said, okSaid := preview["sentences"].([]any)
-	if !ok || !okRelated || !okSaid {
-		return ops.EntryDeleteArgsShown{}, nil, fmt.Errorf("CYFR's answer to what removing it takes is unreadable")
+// of the shares it named, and its sentences. A preview it cannot read
+// stops the remove before the delete is sent.
+func removalShown(result map[string]any) (ops.EntryDeleteArgsShown, []string, error) {
+	var preview ops.EntryRemovalAnswer
+	if err := ops.ReadAnswer(result, &preview); err != nil {
+		return ops.EntryDeleteArgsShown{}, nil, errors.New("CYFR's answer to entry.removal is not the shape this command line reads; nothing was removed.")
 	}
-	shown := ops.EntryDeleteArgsShown{Registrations: make([]string, 0, len(related)), Answers: last}
+	shown := ops.EntryDeleteArgsShown{Registrations: make([]string, 0, len(preview.Related)), Answers: preview.Last}
 	// The shares' digest binds the delete to the shares it named.
-	if digest, ok := preview["shares"].(string); ok {
-		shown.Shares = ops.Value(digest)
+	if preview.Shares != nil {
+		shown.Shares = ops.Value(*preview.Shares)
 	}
-	for _, item := range related {
-		row, _ := item.(map[string]any)
-		id, ok := row["id"].(string)
-		if !ok {
-			return ops.EntryDeleteArgsShown{}, nil, fmt.Errorf("CYFR's answer to what removing it takes is unreadable")
-		}
-		shown.Registrations = append(shown.Registrations, id)
+	for _, row := range preview.Related {
+		shown.Registrations = append(shown.Registrations, row.Id)
 	}
-	sentences := make([]string, 0, len(said))
-	for _, item := range said {
-		sentence, ok := item.(string)
-		if !ok {
-			return ops.EntryDeleteArgsShown{}, nil, fmt.Errorf("CYFR's answer to what removing it takes is unreadable")
-		}
-		sentences = append(sentences, sentence)
-	}
-	return shown, sentences, nil
+	return shown, preview.Sentences, nil
 }
 
 // showRemoval prints what goes, one sentence a line: on stdout, or on
@@ -148,22 +137,16 @@ func showRemoval(sentences []string) error {
 // removedSentence says what the delete took, as its answer names it: the
 // registrations it took with the entry and how many standing answers it
 // forgot.
-func removedSentence(reference string, result map[string]any) string {
-	went := []string{}
-	if rows, ok := result["removed_with"].([]any); ok {
-		for _, item := range rows {
-			row, _ := item.(map[string]any)
-			kind, _ := row["kind"].(string)
-			name, _ := row["name"].(string)
-			went = append(went, kind+" "+name)
-		}
+func removedSentence(reference string, removed ops.EntryDeleteAnswer) string {
+	went := make([]string, 0, len(removed.RemovedWith))
+	for _, row := range removed.RemovedWith {
+		went = append(went, string(row.Kind)+" "+row.Name)
 	}
 	said := fmt.Sprintf("Removed '%s'.", reference)
 	if len(went) > 0 {
 		said = fmt.Sprintf("Removed '%s' with its %s.", reference, strings.Join(went, ", "))
 	}
-	forgotten, _ := strconv.Atoi(fmt.Sprint(result["answers_forgotten"]))
-	switch {
+	switch forgotten := int(removed.AnswersForgotten); {
 	case forgotten == 1:
 		said += " 1 standing answer given for it was forgotten."
 	case forgotten > 1:
