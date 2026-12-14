@@ -724,7 +724,7 @@
 {"args":{"embeddable":null},"canonical":{"class":"invalid_argument","message":"entry.list: the argument embeddable is null; leave it out to keep it as it stands, or give it a value. An argument that can be cleared names the value that clears it in its description"},"name":"embeddable null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'embeddable' must be a boolean"}}},
 {"args":{"embeddable":false},"name":"embeddable false","outcome":{"passed":{"embeddable":false}}},
 {"args":{"limit":null},"canonical":{"class":"invalid_argument","message":"entry.list: the argument limit is null; leave it out to keep it as it stands, or give it a value. An argument that can be cleared names the value that clears it in its description"},"name":"limit null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'limit' must be an integer"}}},
-{"args":{"limit":0},"name":"limit 0","outcome":{"passed":{"limit":0}}}
+{"args":{"limit":0},"name":"limit 0","outcome":{"refused":{"class":"invalid_argument","message":"Field 'limit' must be at least 1"}},"type_holds":"the generated type carries no min check; the cast refuses it"}
 ]},
 {"action":"pull","planes":["external","in_chain"],"tool":"entry","examples":[
 {"args":{"reference":"x"},"name":"base","outcome":{"passed":{"reference":"x"}}},
@@ -777,7 +777,7 @@
 {"args":{"license":null},"canonical":{"class":"invalid_argument","message":"entry.search: the argument license is null; leave it out to keep it as it stands, or give it a value. An argument that can be cleared names the value that clears it in its description"},"name":"license null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'license' must be a string"}}},
 {"args":{"license":""},"name":"license \"\"","outcome":{"passed":{"license":""}}},
 {"args":{"limit":null},"canonical":{"class":"invalid_argument","message":"entry.search: the argument limit is null; leave it out to keep it as it stands, or give it a value. An argument that can be cleared names the value that clears it in its description"},"name":"limit null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'limit' must be an integer"}}},
-{"args":{"limit":0},"name":"limit 0","outcome":{"passed":{"limit":0}}},
+{"args":{"limit":0},"name":"limit 0","outcome":{"refused":{"class":"invalid_argument","message":"Field 'limit' must be at least 1"}},"type_holds":"the generated type carries no min check; the cast refuses it"},
 {"args":{"source":null},"canonical":{"class":"invalid_argument","message":"entry.search: the argument source is null; leave it out to keep it as it stands, or give it a value. An argument that can be cleared names the value that clears it in its description"},"name":"source null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'source' must be a string"}}},
 {"args":{"source":""},"name":"source \"\"","outcome":{"refused":{"class":"invalid_argument","message":"Field 'source' is not an allowed value"}},"type_holds":"the generated type carries no enum check; the cast refuses it"}
 ]},

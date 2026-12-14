@@ -520,6 +520,101 @@ defmodule Compendium.ProviderTest do
       assert length(Enum.filter(rows, &is_nil(&1.local_version))) == 2
     end
 
+    # A versionless reference means the newest version held, as
+    # `entry.inspect` resolves it.
+    test "a versionless row of a held entry is resolved to the newest held", %{ctx: ctx} do
+      hold!(ctx, "zephyr", "1.0.0")
+      hold!(ctx, "zephyr", "1.1.0")
+      registry!([{"zephyr", nil, "forecast"}, {"gust", nil}])
+
+      rows = search!(ctx, "forecast")
+
+      assert %{
+               version: "1.1.0",
+               entry_ref: "r:alice.zephyr:1.1.0",
+               resolved_from: "r:alice.zephyr",
+               held_versions: ["1.1.0"]
+             } = Enum.find(rows, &(&1.name == "zephyr"))
+
+      assert %{version: nil, entry_ref: "r:alice.gust", held_versions: []} =
+               Enum.find(rows, &(&1.name == "gust"))
+    end
+
+    test "a versionless registry row beside the local rows names no version of its own", %{
+      ctx: ctx
+    } do
+      hold!(ctx, "zephyr", "1.0.0")
+      registry!([{"zephyr", nil}])
+
+      assert [%{version: "1.0.0", remote_versions: [], held_versions: ["1.0.0"]}] =
+               search!(ctx, "zephyr")
+    end
+
+    test "a registry row whose reference the Compendium would refuse is left out", %{ctx: ctx} do
+      registry!([{"gust", "not-a-version"}, {"breeze", "1.0.0"}])
+
+      assert ["breeze"] = Enum.map(search!(ctx, "wind"), & &1.name)
+    end
+
+    # What is held is read after both halves answered, and nothing else
+    # stands in for it: a version removed while the registry answers is
+    # neither held nor an update to itself.
+    test "a version removed while the registry answers is not held", %{ctx: ctx} do
+      hold!(ctx, "zephyr", "0.9.0")
+      hold!(ctx, "zephyr", "1.0.0")
+      test = self()
+      stub = HTTPStub.open()
+      Prima.Test.Env.put_app_env(:cyfr, :registry_url, "127.0.0.1:#{stub.port}")
+
+      HTTPStub.expect(stub, "GET", "/v1/entries", fn conn ->
+        send(test, {:asked, self()})
+        assert_receive :answer, 30_000
+
+        row = %{
+          "name" => "zephyr",
+          "version" => "1.0.0",
+          "kind" => "r",
+          "namespace_slug" => "alice"
+        }
+
+        conn
+        |> Plug.Conn.put_resp_header("content-type", "application/json")
+        |> Plug.Conn.resp(200, Jason.encode!(%{"entries" => [row], "total" => 1}))
+      end)
+
+      searching = Task.async(fn -> search!(ctx, "zephyr") end)
+      assert_receive {:asked, registry}, 30_000
+
+      assert {:ok, _} =
+               Provider.handle("entry", ctx, %{
+                 "action" => "delete",
+                 "reference" => "r:alice.zephyr:1.0.0",
+                 "shown" => %{"registrations" => [], "answers" => false}
+               })
+
+      send(registry, :answer)
+      rows = Task.await(searching, 30_000)
+
+      for row <- rows do
+        assert %{held_versions: ["0.9.0"], update_available: true} = row
+      end
+    end
+
+    # A thousand held versions of one entry are compared once, not once per
+    # row: the search answers in well under the ten seconds it took when
+    # each row sorted them.
+    @tag timeout: 300_000
+    test "a thousand held versions of one entry are read and compared once", %{ctx: ctx} do
+      for n <- 1..1000, do: hold!(ctx, "zephyr", "1.0.#{n}")
+      registry!([{"zephyr", "2.0.0"}])
+
+      {took, rows} = :timer.tc(fn -> search!(ctx, "zephyr", %{"limit" => 1000}) end)
+
+      assert length(rows) == 1000
+      assert Enum.all?(rows, &(&1.update_available and hd(&1.held_versions) == "1.0.1000"))
+      assert took < 2_000_000, "the search took #{div(took, 1000)} ms"
+    end
+
     test "when the registry cannot be searched, each local row is held", %{ctx: ctx} do
       hold!(ctx, "zephyr", "1.0.0")
 
