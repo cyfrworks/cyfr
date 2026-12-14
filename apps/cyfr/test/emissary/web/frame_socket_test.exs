@@ -1855,6 +1855,25 @@ defmodule Emissary.Web.FrameSocketTest do
       assert %{"value" => %{"size" => _, "digest" => "sha256:" <> _}} = Jason.decode!(row.input)
     end
 
+    # The save reads only what state.put's declaration requires: handed
+    # its least answer (`Cyfr.Test.LeastAnswers`), the frame is told saved
+    # at the revision it answered.
+    test "a put answered its least answer is told saved at that revision", %{source: source} do
+      fresh_for_the_case!()
+      mine = screen!(state_frame!(source, state_canvas!(source), "daily"), ["frame.state"])
+
+      [tool] = Cyfr.Providers.FrameState.tools()
+      [put] = tool.operations
+      %{revision: revision} = Prima.Operation.example_answer(put, "saved", :least)
+
+      answered =
+        Cyfr.Test.LeastAnswers.serve(Cyfr.Providers.FrameState, fn ->
+          put!(mine, 1, "draft", %{"days" => 5}, 0)
+        end)
+
+      assert %{"type" => "saved", "revision" => ^revision} = answered
+    end
+
     test "a put on an old base, or on a key another screen removed, answers stale; an empty key is refused",
          %{source: source} do
       fresh_for_the_case!()
