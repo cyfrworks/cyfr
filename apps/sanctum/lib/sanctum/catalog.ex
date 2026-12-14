@@ -135,9 +135,8 @@ defmodule Sanctum.Catalog do
       replaced = Keyword.get(opts, :replacing, [])
       configured = loadable_roster!(configured_providers())
 
-      for provider <- replaced, provider not in configured do
-        raise ArgumentError, "#{inspect(provider)} is not a configured provider"
-      end
+      unless Enum.all?(replaced, &(&1 in configured)),
+        do: raise(ArgumentError, "replacing: names a provider the catalog does not configure")
 
       saved = saved_table()
 

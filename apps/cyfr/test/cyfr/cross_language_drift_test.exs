@@ -389,6 +389,7 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"apps/cyfr/test/cyfr/providers/cards_test.exs", ~w(stream envelope bindings)}
     ],
     "operation_contract.json" => [
+      {"apps/codex/cmd/answer_test.go", ~w(operations)},
       {"apps/codex/cmd/call_test.go", ~w(operations)},
       {"apps/codex/internal/ops/contract_test.go", ~w(operations)},
       {"apps/cyfr/test/emissary/operation_contract_test.exs", ~w(operations)}

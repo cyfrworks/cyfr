@@ -23,13 +23,9 @@ defmodule Cyfr.Test.LeastAnswers do
   @spec serve(module(), %{optional(String.t()) => String.t()}, (-> result)) :: result
         when result: term()
   def serve(provider, entries \\ %{}, fun) when is_map(entries) and is_function(fun, 0) do
-    :persistent_term.put(@served, {provider, entries})
-
-    try do
+    Prima.Test.Env.with_persistent_term(@served, {provider, entries}, fn ->
       Sanctum.Catalog.with_providers([__MODULE__], [replacing: [provider]], fun)
-    after
-      :persistent_term.erase(@served)
-    end
+    end)
   end
 
   @impl true
