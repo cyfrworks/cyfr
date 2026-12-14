@@ -1128,8 +1128,8 @@ defmodule Opus.ToolServers.ServerEraTest do
       end
     end
 
-    test "a marked type of one permitted type beside null is mirrored, its null omitted, and " <>
-           "any other union mirrors nothing",
+    test "a marked type of one permitted type, alone in a list or beside null, is mirrored, its " <>
+           "null omitted, and any other union mirrors nothing",
          %{stub: stub, url: url} do
       typed = fn name, type ->
         %{search(%{"region" => %{"type" => type, "x-mcp-header" => "Region"}}) | "name" => name}
@@ -1137,6 +1137,7 @@ defmodule Opus.ToolServers.ServerEraTest do
 
       listing = [
         typed.("nullable", ["string", "null"]),
+        typed.("single", ["boolean"]),
         typed.("null-first", ["null", "integer"]),
         typed.("either", ["string", "integer"]),
         typed.("either-or-null", ["string", "integer", "null"]),
@@ -1152,6 +1153,8 @@ defmodule Opus.ToolServers.ServerEraTest do
       assert_received {:mirrored, [{"mcp-param-region", "west"}]}
       assert {:ok, _} = Server.call_tool(pid, "null-first", %{"region" => 7})
       assert_received {:mirrored, [{"mcp-param-region", "7"}]}
+      assert {:ok, _} = Server.call_tool(pid, "single", %{"region" => true})
+      assert_received {:mirrored, [{"mcp-param-region", "true"}]}
 
       for name <- ["either", "either-or-null", "only-null"] do
         assert {:ok, _} = Server.call_tool(pid, name, %{"region" => "west"})

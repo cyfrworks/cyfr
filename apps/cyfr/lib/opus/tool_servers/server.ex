@@ -1111,13 +1111,15 @@ defmodule Opus.ToolServers.Server do
   defp argument(%{} = value, name, place) when place != :off_path, do: Map.get(value, name)
   defp argument(_value, _name, _place), do: nil
 
-  # A marked property's type: one of MCP's three, or one of them beside
-  # `null`. MCP names the three types and separately says a null value
-  # omits the header, which presumes a marked argument may be null; any
-  # other union is not a type MCP lets a header carry.
+  # A marked property's type: one of MCP's three, alone (`[type]` is JSON
+  # Schema's spelling of exactly that type) or beside `null`. MCP names the
+  # three types and separately says a null value omits the header, which
+  # presumes a marked argument may be null; any other union is not a type
+  # MCP lets a header carry.
   @primitives ["string", "integer", "boolean"]
 
   defp primitive?(type) when type in @primitives, do: true
+  defp primitive?([type]) when type in @primitives, do: true
   defp primitive?([type, "null"]) when type in @primitives, do: true
   defp primitive?(["null", type]) when type in @primitives, do: true
   defp primitive?(_type), do: false
