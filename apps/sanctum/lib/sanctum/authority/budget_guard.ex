@@ -196,18 +196,14 @@ defmodule Sanctum.Authority.BudgetGuard do
   defdelegate charge_written?(instance, budget_id, key), to: BudgetCounter
 
   @doc """
-  Name the calling process the table's heir when it is the process
-  registered as `Sanctum.Authority.BudgetCounter`: a keeper that started
-  again while this guard owns the table (`Sanctum.Authority.BudgetCounter`).
-  Any other caller is refused `{:error, :not_the_keeper}`, and a guard
-  that does not answer `{:error, :no_guard}`.
+  Ask the guard, without waiting, to name the calling process the table's
+  heir: a keeper that started again while this guard owns the table
+  (`Sanctum.Authority.BudgetCounter`). The guard names it when it reads
+  the request, if it is then the process registered as the keeper, and
+  nothing otherwise; a request no guard reads is dropped.
   """
-  @spec adopt_keeper() :: :ok | {:error, :not_the_keeper | :no_guard}
-  def adopt_keeper do
-    GenServer.call(__MODULE__, :adopt_keeper, @call_timeout_ms)
-  catch
-    :exit, _ -> {:error, :no_guard}
-  end
+  @spec adopt_keeper() :: :ok
+  def adopt_keeper, do: GenServer.cast(__MODULE__, {:adopt_keeper, self()})
 
   @doc """
   What a `release/3` call the guard did not answer means for the slot.
@@ -280,12 +276,6 @@ defmodule Sanctum.Authority.BudgetGuard do
     end
   end
 
-  def handle_call(:adopt_keeper, {pid, _tag}, state) do
-    if pid == Process.whereis(BudgetCounter),
-      do: {:reply, BudgetCounter.name_heir(pid), state},
-      else: {:reply, {:error, :not_the_keeper}, state}
-  end
-
   def handle_call({:charge_written, instance, budget_id, key, pid}, _from, state) do
     case BudgetCounter.lookup(instance, budget_id, key) do
       {^pid, _charge, _ref} ->
@@ -308,6 +298,12 @@ defmodule Sanctum.Authority.BudgetGuard do
       {^pid, _charge, ref} -> {:reply, :ok, released(state, instance, budget_id, key, ref)}
       _another_holders_or_none -> {:reply, :ok, state}
     end
+  end
+
+  @impl true
+  def handle_cast({:adopt_keeper, keeper}, state) do
+    if keeper == Process.whereis(BudgetCounter), do: BudgetCounter.name_heir(keeper)
+    {:noreply, state}
   end
 
   @impl true
