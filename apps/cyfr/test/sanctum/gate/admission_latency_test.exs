@@ -44,11 +44,10 @@ defmodule Sanctum.Gate.AdmissionLatencyTest do
   temporary directory for a direct Mix run (`ADMISSION_LATENCY_PHASE`,
   default `current`). The summary printed at the end names the file.
 
-  Six scenarios. Four enter as a wire client does, through the MCP
+  Five scenarios. Three enter as a wire client does, through the MCP
   endpoint in-process (`Phoenix.ConnTest`, no network), so every plug in
-  front of the gate is inside the number: an anonymous caller refused, a
-  session established afresh, a session whose established context is
-  memoized, and a session that no longer exists. Two enter the gate from
+  front of the gate is inside the number: an anonymous caller refused, an
+  API key admitted, and a key that was revoked. Two enter the gate from
   inside a running chain (`Sanctum.Gate.call_in_chain/5`): an admitted call,
   and a call to a proxied tool on a server that is not there.
 
@@ -56,11 +55,9 @@ defmodule Sanctum.Gate.AdmissionLatencyTest do
   cold (every idle pool connection closed before each sample), one at a time
   and sixteen at once, and once more, one at a time and warm, while a
   separate process holds the write lock (`BEGIN IMMEDIATE`). The
-  throughput is admissions per second of the memoized session, sixteen at
-  once.
+  throughput is admissions per second of the key, sixteen at once.
 
-  The established-context memo, which the suite turns off, is on, long
-  enough that every memoized sample hits it. The write-behind stays as the
+  The write-behind stays as the
   suite configures it, inline: run asynchronously, the sink would be a
   process that owns a connection for good under `:auto` ownership, and
   the ownership timeout takes it back from under it. A sample that answers
@@ -99,12 +96,11 @@ defmodule Sanctum.Gate.AdmissionLatencyTest do
   @moduletag :benchmark
   @moduletag timeout: :infinity
 
-  @scenarios ~w(anonymous_refusal fresh_session memo_hit invalid_session in_chain proxy_refusal)a
+  @scenarios ~w(anonymous_refusal key revoked_key in_chain proxy_refusal)a
   @expected %{
     anonymous_refusal: :refused,
-    fresh_session: :admitted,
-    memo_hit: :admitted,
-    invalid_session: :refused,
+    key: :admitted,
+    revoked_key: :refused,
     in_chain: :admitted,
     proxy_refusal: :refused
   }
@@ -130,7 +126,7 @@ defmodule Sanctum.Gate.AdmissionLatencyTest do
   # waiting until it is released.
   @stall_bound_ms 750
   @admitted_stall_bound_ms 1_250
-  @stall_bounded ~w(anonymous_refusal invalid_session)
+  @stall_bounded ~w(anonymous_refusal revoked_key)
   # The request ids the run stamped or the transport minted, for the rows
   # it deletes and the one-row-per-request check.
   @ids :admission_bench_request_ids
@@ -144,10 +140,6 @@ defmodule Sanctum.Gate.AdmissionLatencyTest do
     restore_busy = production_busy_timeout!()
     # Every process takes a connection of its own, as a deployment's does.
     Ecto.Adapters.SQL.Sandbox.mode(pool!(), :auto)
-    # The suite turns the established-context memo off; a memo hit is one
-    # of the scenarios, so it is on, long enough that every memoized sample
-    # hits it.
-    restore = put_env(:sanctum, :caller_memo_ttl_ms, 60_000)
     # Every sample comes from one client address; what is measured is
     # admission, so the machine's per-address limit is out of its way.
     Prima.Test.Env.put_app_env(:cyfr, :mcp_rate_limit_max, 1_000_000)
@@ -167,7 +159,6 @@ defmodule Sanctum.Gate.AdmissionLatencyTest do
       isolated(&assert_one_decision_per_request!/0)
     after
       await_stragglers!()
-      restore.()
       isolated(fn -> cleanup!(fixture) end)
       isolated(&delete_bench_decisions!/0)
       :ets.delete(@ids)
@@ -258,18 +249,6 @@ defmodule Sanctum.Gate.AdmissionLatencyTest do
     :ok
   end
 
-  defp put_env(app, key, value) do
-    previous = Application.fetch_env(app, key)
-    Application.put_env(app, key, value)
-
-    fn ->
-      case previous do
-        {:ok, value} -> Application.put_env(app, key, value)
-        :error -> Application.delete_env(app, key)
-      end
-    end
-  end
-
   # ---------------------------------------------------------------------------
   # The matrix
   # ---------------------------------------------------------------------------
@@ -316,7 +295,7 @@ defmodule Sanctum.Gate.AdmissionLatencyTest do
          }}
       end)
 
-    %{warm_c16_wall_us: wall_us} = results.memo_hit
+    %{warm_c16_wall_us: wall_us} = results.key
     throughput = Float.round(@concurrency * @warm_per_worker / (wall_us / 1_000_000), 1)
 
     report = %{
@@ -342,7 +321,7 @@ defmodule Sanctum.Gate.AdmissionLatencyTest do
       },
       "scenarios" =>
         Map.new(results, fn {scenario, %{conditions: c}} -> {Atom.to_string(scenario), c} end),
-      "throughput" => %{"memo_hit_warm_c16_admissions_per_s" => throughput}
+      "throughput" => %{"key_warm_c16_admissions_per_s" => throughput}
     }
 
     root = report_root()
@@ -541,17 +520,9 @@ defmodule Sanctum.Gate.AdmissionLatencyTest do
 
   defp scenario_fun(:anonymous_refusal, _fixture), do: {&noop/0, fn -> mcp(nil) end}
 
-  defp scenario_fun(:fresh_session, %{token: token}) do
-    hash = Sanctum.Session.token_hash(token)
+  defp scenario_fun(:key, %{key: key}), do: {&noop/0, fn -> mcp(key) end}
 
-    {fn -> Sanctum.Caller.drop_memo(Arca.Test.SuiteBoot.instance(), hash) end,
-     fn -> mcp(token) end}
-  end
-
-  defp scenario_fun(:memo_hit, %{token: token}), do: {&noop/0, fn -> mcp(token) end}
-
-  defp scenario_fun(:invalid_session, %{dead_token: token}),
-    do: {&noop/0, fn -> mcp(token) end}
+  defp scenario_fun(:revoked_key, %{revoked_key: key}), do: {&noop/0, fn -> mcp(key) end}
 
   defp scenario_fun(:in_chain, fixture) do
     {&noop/0,
@@ -634,8 +605,8 @@ defmodule Sanctum.Gate.AdmissionLatencyTest do
   end
 
   # ---------------------------------------------------------------------------
-  # The fixture: a person with their own athanor, a live and a destroyed
-  # session, and a running chain's lineage and authority.
+  # The fixture: a person with their own athanor, a live and a revoked API
+  # key, and a running chain's lineage and authority.
   # ---------------------------------------------------------------------------
 
   defp fixture! do
@@ -651,17 +622,9 @@ defmodule Sanctum.Gate.AdmissionLatencyTest do
     athanor = Sanctum.Test.People.athanor!(user)
     ctx = Sanctum.TestContext.issuer!(%{person | athanor_id: athanor.id})
 
-    {:ok, session} =
-      Sanctum.Session.create(ctx,
-        address: Sanctum.private_address(Arca.Test.SuiteBoot.instance())
-      )
-
-    {:ok, dead} =
-      Sanctum.Session.create(ctx,
-        address: Sanctum.private_address(Arca.Test.SuiteBoot.instance())
-      )
-
-    Sanctum.Session.destroy(Arca.Test.SuiteBoot.instance(), dead.token, :loopback)
+    {:ok, %{api_key: key}} = Sanctum.TestContext.create_key(ctx, %{name: "bench"})
+    {:ok, %{api_key: revoked}} = Sanctum.TestContext.create_key(ctx, %{name: "bench-revoked"})
+    :ok = Sanctum.TestContext.revoke_key(ctx, "bench-revoked")
 
     guest = Sanctum.Context.enter_guest(ctx)
     # The chain's root is a console admission, so it carries the origin
@@ -682,8 +645,8 @@ defmodule Sanctum.Gate.AdmissionLatencyTest do
     %{
       athanor_id: athanor.id,
       user_id: ctx.user_id,
-      token: session.token,
-      dead_token: dead.token,
+      key: key,
+      revoked_key: revoked,
       guest: guest,
       lineage: lineage,
       authority: authority
@@ -866,8 +829,8 @@ defmodule Sanctum.Gate.AdmissionLatencyTest do
     Enum.join(
       [header | rows] ++
         [
-          "  throughput memo_hit warm c16: " <>
-            "#{report["throughput"]["memo_hit_warm_c16_admissions_per_s"]} admissions/s",
+          "  throughput key warm c16: " <>
+            "#{report["throughput"]["key_warm_c16_admissions_per_s"]} admissions/s",
           "  blocker: #{report["blocker"]["kind"]}, written to #{path}"
         ],
       "\n"
