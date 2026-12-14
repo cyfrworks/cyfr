@@ -153,12 +153,6 @@ func TestSearch_SaysWhatTheRegistryAnswered(t *testing.T) {
 			never:  []string{empty},
 		},
 		{
-			name:   "the registry answered a row of a version held here",
-			answer: `{"entries":[{"entry_ref":"r:alice.weather:2.0.0","kind":"r","description":"Forecasts","local_version":null,"remote_latest":"2.0.0","remote_versions":["2.0.0","1.0.0"],"held_versions":["1.0.0"],"update_available":true}],"total":1,"local_count":0,"remote_count":1}`,
-			want:   []string{"r:alice.weather:2.0.0", "1.0.0 → 2.0.0"},
-			never:  []string{empty, "(remote)"},
-		},
-		{
 			name:   "the registry answered a row with no version",
 			answer: `{"entries":[{"kind":"r","name":"weather","publisher":"alice","namespace_slug":"alice","remote_latest":null,"local_version":null,"remote_versions":[null],"entry_ref":"r:alice.weather","update_available":false}],"total":1,"local_count":0,"remote_count":1}`,
 			want:   []string{"r:alice.weather"},

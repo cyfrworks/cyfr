@@ -88,13 +88,8 @@ var searchCmd = &cobra.Command{
 				continue
 			}
 
-			// Build version display from server-provided fields. A row
-			// the local half did not return still names the versions the
-			// person holds (held_versions, newest first).
+			// Build version display from server-provided fields
 			localVersion := strVal(entry, "local_version")
-			if held, _ := entry["held_versions"].([]any); localVersion == "" && len(held) > 0 {
-				localVersion, _ = held[0].(string)
-			}
 			remoteLatest := strVal(entry, "remote_latest")
 			updateAvailable := false
 			if ua, ok := entry["update_available"].(bool); ok {

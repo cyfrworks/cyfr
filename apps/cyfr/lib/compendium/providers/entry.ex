@@ -1019,22 +1019,24 @@ defmodule Compendium.Providers.Entry do
   # The local rows beside cyfr.run's, as `source` asks. The registry's
   # half is held to the limit asked, whatever it answers, and a row whose
   # reference the Compendium would refuse (`nameable?/1`) is left out:
-  # nothing could inspect or pull it.
+  # nothing could inspect or pull it (`held_row/2`, line 6).
   defp search_with(filters, source, local_result) do
     if source != "local" do
       case Compendium.Registry.Client.search(filters) do
         {:ok, remote} ->
-          remote_rows =
+          {remote_rows, refused} =
             (remote[:entries] || [])
             |> Enum.take(filters.limit)
-            |> Enum.map(&ensure_entry_ref/1)
-            |> Enum.filter(&nameable?/1)
+            |> Enum.split_with(&nameable?/1)
 
-          if local_result do
-            merge_search_results(local_result, remote_rows)
-          else
-            {:ok, %{entries: remote_rows, total: remote[:total] || 0}}
-          end
+          answer =
+            if local_result do
+              merge_search_results(local_result, remote_rows)
+            else
+              {:ok, %{entries: remote_rows, total: remote[:total] || 0}}
+            end
+
+          with {:ok, answer} <- answer, do: {:ok, unnamed(answer, length(refused))}
 
         {:error, reason} ->
           error_msg = remote_search_refusal(reason).message
@@ -1066,6 +1068,21 @@ defmodule Compendium.Providers.Entry do
     else
       local_result || {:ok, %{entries: [], total: 0}}
     end
+  end
+
+  # Registry rows left out because the Compendium cannot name them make the
+  # answer incomplete, said in its note.
+  defp unnamed(answer, 0), do: answer
+
+  defp unnamed(answer, count) do
+    answer
+    |> Map.put(:incomplete, true)
+    |> Map.put(
+      :note,
+      "INCOMPLETE RESULTS — #{Compendium.RegistryHost.canonical_rest_host()} answered " <>
+        "#{count} #{if count == 1, do: "entry", else: "entries"} whose reference CYFR " <>
+        "cannot read; #{if count == 1, do: "it is", else: "they are"} not shown."
+    )
   end
 
   # Why the registry's half of a search is missing: the registry's refusal.
@@ -1389,20 +1406,9 @@ defmodule Compendium.Providers.Entry do
   # Search Result Merging (single-user: local + cyfr.run)
   # ============================================================================
 
-  # What the person holds of every entry an answer names, from one read of
-  # the person's own store taken after both halves answered
-  # (`Registry.held_versions/2`), and everything derived from that read
-  # alone, once per entry: no row of the local half stands in for it.
-  #
-  # - `held_versions`, on every row: the versions of its entry the answer
-  #   names (any row's own and the `remote_versions`) that the person
-  #   holds, newest first, the same on each row of one entry.
-  # - `update_available`, on a row that carries the registry's latest: the
-  #   registry has a version newer than the newest the person holds.
-  # - A versionless row of an entry the person holds is resolved to the
-  #   version it means, as `entry.inspect` resolves it: its newest held,
-  #   its `entry_ref` pinned and the reference asked for in
-  #   `resolved_from`.
+  # Every row of a search answer through `held_row/2`, with what the person
+  # holds of each entry the answer names, read from the person's own store
+  # after both halves answered (`Registry.holdings/2`), once per entry.
   defp with_holdings(ctx, %{entries: rows} = answer) do
     entries =
       rows
@@ -1410,68 +1416,66 @@ defmodule Compendium.Providers.Entry do
       |> Enum.filter(fn {name, _publisher, kind} -> is_binary(name) and is_binary(kind) end)
       |> Enum.uniq()
 
-    with {:ok, held} <- Registry.held_versions(ctx, entries) do
-      # The versions each entry's rows name: every row's own, and the
-      # registry's `remote_versions`, which each row of one entry shares.
-      named =
-        Enum.reduce(rows, %{}, fn row, acc ->
-          Map.update(
-            acc,
-            entry_identity_key(row),
-            {[row[:version]], row[:remote_versions] || []},
-            fn {own, remote} -> {[row[:version] | own], remote} end
-          )
+    with {:ok, holdings} <- Registry.holdings(ctx, entries) do
+      none = %{versions: MapSet.new(), newest: nil}
+
+      held =
+        Map.new(holdings, fn {entry, %{versions: versions, newest: newest}} ->
+          {entry, %{versions: MapSet.new(versions), newest: newest}}
         end)
 
-      facts =
-        Map.new(named, fn {entry, {own, remote}} ->
-          holds = MapSet.new(Map.get(held, entry, []))
-          newest = newest(holds)
-          # A versionless row names the version it resolves to.
-          own = if nil in own, do: [newest | own], else: own
-
-          {entry,
-           %{
-             held:
-               (own ++ remote)
-               |> Enum.filter(&MapSet.member?(holds, &1))
-               |> Enum.uniq()
-               |> Compendium.Semver.sort_desc(),
-             newest: newest
-           }}
-        end)
-
-      {:ok, %{answer | entries: Enum.map(rows, &held_row(&1, facts[entry_identity_key(&1)]))}}
+      {:ok,
+       %{
+         answer
+         | entries: Enum.map(rows, &held_row(&1, Map.get(held, entry_identity_key(&1), none)))
+       }}
     end
   end
 
-  defp newest(holds) do
-    Enum.reduce(holds, nil, fn version, newest ->
-      if newest == nil or Compendium.Semver.gt?(version, newest), do: version, else: newest
-    end)
-  end
+  # A search answer's row. Everything a row carries keeps the meaning the
+  # half that returned it gave it, except:
+  #
+  # 1. `version` and `entry_ref` are never rewritten: they are what that
+  #    half said, so a Pull of the row's reference pulls what it offers.
+  #    An absent version and a null one are the same: none.
+  # 2. `held_versions`: of the versions this row offers (its own version,
+  #    when it has one, and its `remote_versions`), those the person holds,
+  #    newest first. A row that offers no version carries the newest
+  #    version the person holds of its entry, if any, so a consumer can
+  #    say "you hold this".
+  # 3. The newest version held of an entry is chosen as `entry.inspect`
+  #    chooses it (`Prima.EntryRow.latest_of/1`, `Registry.holdings/2`).
+  # 4. `local_version`, on a row that carries one: the newest version the
+  #    person holds of the entry by that same read, or nil.
+  # 5. `update_available`, on a row that carries one: the registry names a
+  #    version (`remote_latest`) newer than the newest held; false when the
+  #    person holds none or the registry names no version.
+  # 6. A registry row whose reference the Compendium would refuse is left
+  #    out, and the answer's note of incomplete results says so
+  #    (`search_with/3`).
+  defp held_row(row, %{versions: holds, newest: newest}) do
+    offered =
+      [row[:version] | row[:remote_versions] || []]
+      |> Enum.filter(&is_binary/1)
+      |> Enum.uniq()
 
-  defp held_row(row, %{held: held, newest: newest}) do
+    held_versions =
+      case offered do
+        [] ->
+          List.wrap(newest)
+
+        offered ->
+          offered |> Enum.filter(&MapSet.member?(holds, &1)) |> Compendium.Semver.sort_desc()
+      end
+
     row
-    |> resolved(newest)
-    |> Map.put(:held_versions, held)
-    |> then(fn row ->
-      if Map.has_key?(row, :remote_latest),
-        do: Map.put(row, :update_available, newer?(row[:remote_latest], newest)),
-        else: row
-    end)
+    |> Map.put(:held_versions, held_versions)
+    |> put_present(:local_version, newest)
+    |> put_present(:update_available, newer?(row[:remote_latest], newest))
   end
 
-  defp resolved(%{version: nil} = row, newest) when is_binary(newest) do
-    {name, publisher, kind} = entry_identity_key(row)
-
-    row
-    |> Map.put(:version, newest)
-    |> Map.put(:entry_ref, Prima.EntryRef.build(kind, publisher, name, newest))
-    |> Map.put(:resolved_from, Prima.EntryRef.build(kind, publisher, name, nil))
-  end
-
-  defp resolved(row, _newest), do: row
+  defp put_present(row, key, value),
+    do: if(Map.has_key?(row, key), do: Map.put(row, key, value), else: row)
 
   defp newer?(remote, newest) when is_binary(remote) and is_binary(newest),
     do: Compendium.Semver.gt?(remote, newest)
@@ -1480,10 +1484,15 @@ defmodule Compendium.Providers.Entry do
 
   # A registry row the Compendium can name: its reference parses in the
   # one grammar `entry.inspect` reads (`Prima.EntryRef.normalize_flexible/1`).
-  defp nameable?(%{entry_ref: ref}) when is_binary(ref),
-    do: match?({:ok, _ref}, Prima.EntryRef.normalize_flexible(ref))
+  defp nameable?(row) do
+    case ensure_entry_ref(row) do
+      %{entry_ref: ref} when is_binary(ref) ->
+        match?({:ok, _ref}, Prima.EntryRef.normalize_flexible(ref))
 
-  defp nameable?(_row), do: false
+      _unnamed ->
+        false
+    end
+  end
 
   defp merge_search_results({:ok, local}, remote_entries) do
     local_entries = local[:entries] || []
@@ -1507,16 +1516,12 @@ defmodule Compendium.Providers.Entry do
         end
       end)
 
-    # Collect all remote versions per identity for version discovery; a
-    # versionless row names none.
+    # Collect all remote versions per identity for version discovery
     remote_all_versions =
       Enum.reduce(remote_entries, %{}, fn entry, acc ->
         key = entry_identity_key(entry)
-
-        case entry[:version] do
-          nil -> Map.put_new(acc, key, [])
-          version -> Map.update(acc, key, [version], fn vs -> [version | vs] end)
-        end
+        version = entry[:version]
+        Map.update(acc, key, [version], fn vs -> [version | vs] end)
       end)
 
     # Build set of local identity keys
@@ -1533,12 +1538,14 @@ defmodule Compendium.Providers.Entry do
             entry
             |> Map.put(:local_version, local_version)
             |> Map.put(:remote_latest, remote_version)
+            |> Map.put(:update_available, false)
             |> Map.put(:remote_versions, Map.get(remote_all_versions, key, []))
 
           nil ->
             entry
             |> Map.put(:local_version, local_version)
             |> Map.put(:remote_latest, nil)
+            |> Map.put(:update_available, false)
             |> Map.put(:remote_versions, [])
         end
       end)
@@ -1551,7 +1558,9 @@ defmodule Compendium.Providers.Entry do
         entry
         |> Map.put(:local_version, nil)
         |> Map.put(:remote_latest, version)
+        |> Map.put(:update_available, false)
         |> Map.put(:remote_versions, Map.get(remote_all_versions, key, []))
+        |> ensure_entry_ref()
       end)
 
     merged = annotated_local ++ remote_only

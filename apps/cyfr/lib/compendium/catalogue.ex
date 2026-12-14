@@ -50,9 +50,10 @@ defmodule Compendium.Catalogue do
       remote_vs = latest[:remote_versions] || []
       local_vs = MapSet.new(sorted, & &1[:version])
 
+      # A versionless registry row names no version of its own to offer.
       remote_only =
         remote_vs
-        |> Enum.reject(&MapSet.member?(local_vs, &1))
+        |> Enum.reject(&(is_nil(&1) or MapSet.member?(local_vs, &1)))
         |> Enum.map(fn v ->
           %{version: v, entry_ref: build_ref(kind, publisher, name, v), remote_only: true}
         end)

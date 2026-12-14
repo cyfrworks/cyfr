@@ -826,19 +826,26 @@ defmodule Compendium.Registry do
   end
 
   @doc """
-  The versions this athanor holds of each entry named as `{name,
-  publisher, kind}` (`local` when the publisher is `nil`), after one wait
-  on the index: one read of each entry's rows, the read `latest_row/4`
-  picks from. An entry with no version held maps to `[]`.
+  What this athanor holds of each entry named as `{name, publisher,
+  kind}` (`local` when the publisher is `nil`), after one wait on the
+  index: every version held, and the newest, picked as `latest_row/4`
+  picks it (`latest_of/1`), from one read of the entry's rows. An entry
+  with no version held maps to no versions and no newest.
   """
-  @spec held_versions(Context.t(), [{String.t(), String.t() | nil, String.t()}]) ::
-          {:ok, %{optional(tuple()) => [String.t()]}} | {:error, term()}
-  def held_versions(%Context{} = ctx, entries) when is_list(entries) do
+  @spec holdings(Context.t(), [{String.t(), String.t() | nil, String.t()}]) ::
+          {:ok, %{optional(tuple()) => %{versions: [String.t()], newest: String.t() | nil}}}
+          | {:error, term()}
+  def holdings(%Context{} = ctx, entries) when is_list(entries) do
     with :ok <- ProjectionReconciler.await(ctx, @root) do
       Enum.reduce_while(entries, {:ok, %{}}, fn {name, publisher, kind} = entry, {:ok, held} ->
         case entry_rows(ctx, name, publisher, kind) do
-          {:ok, rows} -> {:cont, {:ok, Map.put(held, entry, Enum.map(rows, & &1.version))}}
-          {:error, _} = refused -> {:halt, refused}
+          {:ok, rows} ->
+            newest = if rows == [], do: nil, else: latest_of(rows).version
+            holding = %{versions: Enum.map(rows, & &1.version), newest: newest}
+            {:cont, {:ok, Map.put(held, entry, holding)}}
+
+          {:error, _} = refused ->
+            {:halt, refused}
         end
       end)
     end
