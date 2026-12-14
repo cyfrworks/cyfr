@@ -5,7 +5,8 @@ defmodule CyfrWeb.Plugs.AuthenticateTest do
   @moduledoc """
   Tests for the credential-resolution plug.
 
-  Verifies bearer handling and context propagation.
+  Verifies that a key is the one bearer it admits, and context
+  propagation.
   The MCP endpoint's own conformance rules are a separate plug and are
   exercised end-to-end through the pipeline in
   `Emissary.Web.MCPControllerTest`.
@@ -32,22 +33,21 @@ defmodule CyfrWeb.Plugs.AuthenticateTest do
   end
 
   # A person admitted by their account, their head cached here
-  # (`Sanctum.TestContext.account!/1`) at the suite's directory, which this
-  # CYFR cannot reach, on a public CYFR, which pauses a head it cannot
-  # refresh past its bound, and a session of theirs. Answers its token.
-  defp remote_session! do
+  # (`Sanctum.TestContext.account!/1`), and a session of theirs: what a
+  # signed-in browser holds. Answers its token.
+  defp signed_in! do
     n = System.unique_integer([:positive])
-    Cyfr.Test.SanctumValues.exposure!(instance(), :public)
 
     {:ok, user} =
       Sanctum.Test.People.linked(%{
-        id: "github|https://github.com|remote-bearer-#{n}",
+        id: "github|https://github.com|bearer-#{n}",
         provider: "github",
-        email: "remote-bearer#{n}@example.com",
+        email: "bearer#{n}@example.com",
         verified: true
       })
 
     athanor = Sanctum.Test.People.athanor!(user)
+    _account = Sanctum.TestContext.account!(user.id)
 
     {:ok, session} =
       Sanctum.TestContext.create_session(
@@ -63,202 +63,101 @@ defmodule CyfrWeb.Plugs.AuthenticateTest do
         )
       )
 
-    %{
-      user_id: user.id,
-      identifier: Sanctum.TestContext.account!(user.id).identifier,
-      token: session.token
-    }
+    # It stands on the screen, where a person acts.
+    assert {:ok, %{user_id: user_id}} =
+             Sanctum.Caller.establish(instance(), session.token,
+               refresh: false,
+               entry: :loopback,
+               via: :screen
+             )
+
+    assert user_id == user.id
+    %{token: session.token, athanor_id: athanor.id}
   end
 
-  # Authenticate session tokens through the Authorization header.
-  describe "call/2 — a session token as a bearer credential" do
-    test "authenticates and resolves the stored context", %{conn: conn} do
-      {:ok, user} =
-        Sanctum.Test.People.linked(%{
-          id: "test|https://test.example|hydrate_user",
-          provider: "test",
-          email: "hydrate@example.com",
-          verified: true
-        })
-
-      {:ok, _} = Sanctum.Tenancy.Users.set_namespace(instance(), user, "testns")
-
-      # From admission on the person is named by their own id, and a
-      # restored session is revalidated against their own athanor.
-      ctx =
-        Sanctum.Context.build(
-          instance: instance(),
-          user_id: user.id,
-          email: "hydrate@example.com",
-          provider: "test",
-          permissions: [:read],
-          athanor_id: Sanctum.Test.People.athanor!(user.id).id,
-          namespace: "testns",
-          authenticated: true,
-          via: :screen
-        )
-
-      {:ok, session} = Sanctum.TestContext.create_session(ctx)
-
-      conn =
+  # What the plug answers `authorization` with: its status, body and
+  # challenge, under both renderers a pipeline mounts it with, `/mcp`'s
+  # through its door and the run event route's through its own.
+  defp answer(conn, authorization) do
+    for {via, errors} <- [mcp: Emissary.Web.MCPError, api: CyfrWeb.ApiError] do
+      refused =
         conn
-        |> put_req_header("authorization", "Bearer " <> session.token)
-        |> authenticate()
-
-      refute conn.halted
-      assert conn.assigns[:context].user_id == user.id
-      assert conn.assigns[:context].auth_method == :session
-
-      Sanctum.Session.destroy(instance(), session.token, :loopback)
-    end
-
-    # The establish memo bounds establishing, not validating: a context it
-    # answers is revalidated against the stored session before admission.
-    defp warm_memo! do
-      original = Application.fetch_env(:sanctum, :caller_memo_ttl_ms)
-      Application.put_env(:sanctum, :caller_memo_ttl_ms, 60_000)
-
-      on_exit(fn ->
-        Arca.Cache.delete_match(Arca.Cache.Keys.match_established(instance(), :_))
-
-        case original do
-          {:ok, value} -> Application.put_env(:sanctum, :caller_memo_ttl_ms, value)
-          :error -> Application.delete_env(:sanctum, :caller_memo_ttl_ms)
-        end
-      end)
-
-      ctx = Sanctum.TestContext.issuer!(Sanctum.TestContext.local())
-      {:ok, session} = Sanctum.Session.create(ctx, address: Sanctum.private_address(instance()))
-
-      assert {:ok, _} =
-               Sanctum.Caller.establish(instance(), session.token,
-                 refresh: false,
-                 entry: :loopback,
-                 via: :screen
-               )
-
-      session
-    end
-
-    test "a session revoked behind a warm memo is refused, not admitted from the memo", %{
-      conn: conn
-    } do
-      session = warm_memo!()
-
-      # Revoked with nobody told: the memo still holds the context.
-      hash = Sanctum.Session.token_hash(session.token)
-      Arca.Repo.delete_all(from(s in Arca.Schemas.Session, where: s.token_hash == ^hash))
-
-      assert {:ok, _} =
-               Sanctum.Caller.establish(instance(), session.token,
-                 refresh: false,
-                 entry: :loopback,
-                 via: :screen
-               )
-
-      conn =
-        conn
-        |> put_req_header("authorization", "Bearer " <> session.token)
+        |> recycle()
+        |> Sanctum.ClientIp.put_ingress(:loopback)
+        |> put_req_header("authorization", authorization)
         |> Map.put(:body_params, %{"method" => "tools/call"})
-        |> authenticate()
+        |> authenticate(via: via, errors: errors)
 
-      assert conn.halted
-      assert conn.status == 401
+      assert refused.halted
 
-      # Nothing is left to say what ended it: the sentence names every
-      # case, never "expired" alone.
-      assert Jason.decode!(conn.resp_body) == %{
-               "code" => "unauthenticated",
-               "message" =>
-                 "This sign-in no longer stands: it expired or was signed out, or this device " <>
-                   "or your access was removed. Sign in again; if you are refused, ask the " <>
-                   "person who runs this CYFR."
-             }
+      {refused.status, Jason.decode!(refused.resp_body),
+       get_resp_header(refused, "www-authenticate")}
     end
+  end
 
-    test "a session bearer the store cannot revalidate is a 503, never an admission", %{
-      conn: conn
-    } do
-      session = warm_memo!()
-      Arca.Repo.query!("ALTER TABLE sessions RENAME TO sessions_unavailable")
-
-      # The memo still answers establish; the revalidation cannot be answered.
-      assert {:ok, _} =
-               Sanctum.Caller.establish(instance(), session.token,
-                 refresh: false,
-                 entry: :loopback,
-                 via: :screen
-               )
-
-      conn =
-        conn
-        |> put_req_header("authorization", "Bearer " <> session.token)
-        |> authenticate()
-
-      assert conn.halted
-      assert conn.status == 503
-    end
-
-    test "an account's session stands on its fresh head", %{conn: conn} do
-      remote = remote_session!()
-
-      conn =
-        conn
-        |> put_req_header("authorization", "Bearer " <> remote.token)
-        |> authenticate()
-
-      refute conn.halted
-      assert conn.assigns[:context].user_id == remote.user_id
-    end
-
-    test "an account that could not be confirmed fresh is a 503 with its sentence",
+  # A key is the one credential at this plug: a person's session token is
+  # refused there as a wrong key is, in the same status, words and
+  # challenge, whatever became of the session, so the answer says nothing
+  # of which kind it was.
+  describe "call/2 — a session token as the bearer" do
+    test "is refused as a wrong key is, standing, ended, expired or of another athanor",
          %{conn: conn} do
-      remote = remote_session!()
+      wrong_key = answer(conn, "Bearer cyfr_sk_invalid123456789012345678")
 
-      Arca.Repo.update_all(
-        from(h in Arca.Schemas.DirectoryHead, where: h.identifier == ^remote.identifier),
-        set: [verified_at: DateTime.add(DateTime.utc_now(), -400, :second)]
+      assert [
+               {401, %{"error" => %{"message" => "Invalid API key"}}, ["Bearer"]},
+               {401, %{"code" => "unauthenticated", "message" => "Invalid API key"}, ["Bearer"]}
+             ] = wrong_key
+
+      standing = signed_in!()
+
+      ended = signed_in!()
+      {:ok, :removed} = Sanctum.Session.destroy(instance(), ended.token, :loopback)
+
+      expired = signed_in!()
+      hash = Sanctum.Session.token_hash(expired.token)
+
+      Arca.Repo.update_all(from(s in Arca.Schemas.Session, where: s.token_hash == ^hash),
+        set: [expires_at: DateTime.add(DateTime.utc_now(), -60, :second)]
       )
 
-      {conn, log} =
-        ExUnit.CaptureLog.with_log(fn ->
-          conn
-          |> put_req_header("authorization", "Bearer " <> remote.token)
-          |> Map.put(:body_params, %{"method" => "tools/call"})
-          |> authenticate()
-        end)
+      archived = signed_in!()
+      Sanctum.TestContext.archive!(archived.athanor_id)
 
-      assert log =~ "freshness bound"
-      assert conn.halted
-      assert conn.status == 503
-
-      assert Jason.decode!(conn.resp_body) == %{
-               "code" => "unavailable",
-               "message" => Prima.Refusal.message(:identity_stale)
-             }
-
-      # A pause, never a dead credential: no challenge to sign in again, and
-      # the session stands.
-      assert get_resp_header(conn, "www-authenticate") == []
-      hash = Sanctum.Session.token_hash(remote.token)
-      assert Arca.Repo.exists?(from(s in Arca.Schemas.Session, where: s.token_hash == ^hash))
+      for {why, token} <- [
+            standing: standing.token,
+            ended: ended.token,
+            expired: expired.token,
+            archived: archived.token,
+            no_session: "not-a-real-session-token"
+          ] do
+        assert answer(conn, "Bearer " <> token) == wrong_key, "#{why} session"
+      end
     end
 
-    # A bearer no credential matches is refused, never served as an
-    # anonymous caller.
-    test "a bearer that is no session this server issued is refused", %{conn: conn} do
-      conn =
-        conn
-        |> put_req_header("authorization", "Bearer not-a-real-session-token")
-        |> Map.put(:body_params, %{"method" => "tools/call"})
-        |> authenticate()
+    test "is refused as a wrong key is through the proxy, where its browser holds it",
+         %{conn: conn} do
+      standing = signed_in!()
 
-      assert conn.halted
-      assert conn.status == 401
+      proxied =
+        conn
+        |> Sanctum.ClientIp.put_ingress(:proxy)
+        |> put_req_header("authorization", "Bearer " <> standing.token)
+        |> authenticate(errors: Emissary.Web.MCPError)
+
+      wrong_key =
+        conn
+        |> recycle()
+        |> Sanctum.ClientIp.put_ingress(:proxy)
+        |> put_req_header("authorization", "Bearer cyfr_sk_invalid123456789012345678")
+        |> authenticate(errors: Emissary.Web.MCPError)
+
+      assert {proxied.status, proxied.resp_body} == {wrong_key.status, wrong_key.resp_body}
+      assert proxied.status == 401
     end
   end
 
-  describe "call/2 — the ConnCase's signed-in person" do
+  describe "call/2 — the ConnCase's key" do
     test "a request with no credential gets an unauthenticated context", %{conn: conn} do
       conn = authenticate(conn)
 
@@ -269,28 +168,29 @@ defmodule CyfrWeb.Plugs.AuthenticateTest do
       assert ctx.authenticated == false
     end
 
-    test "the person is the test athanor's, by a session, with the person permissions" do
-      conn = conn_for(%{async: false}) |> authenticate_as() |> authenticate()
+    test "the key is the test athanor person's, holding every permission a key may hold" do
+      conn = conn_for(%{async: false}) |> with_key() |> authenticate()
 
       refute conn.halted
       ctx = conn.assigns.context
       assert ctx.user_id == Arca.Test.Actor.owner_id()
       assert ctx.athanor_id == Sanctum.TestContext.athanor_id()
-      assert ctx.auth_method == :session
-      assert is_binary(ctx.session_token_hash)
-      assert Enum.sort(ctx.permissions) == Enum.sort(Sanctum.Context.person_permissions())
+      assert ctx.auth_method == :api_key
+      assert is_binary(ctx.api_key_id)
+
+      assert Enum.sort(ctx.permissions) ==
+               Enum.sort(
+                 for {name, _} <- Sanctum.ApiKey.permissions(),
+                     do: Sanctum.Atoms.safe_to_permission_atom(name)
+               )
     end
 
-    @tag auth: :person
-    test "the case's conn carries a session's bearer only under `auth: :person`", %{conn: conn} do
-      assert ["Bearer " <> token] = get_req_header(conn, "authorization")
+    @tag auth: :key
+    test "the case's conn carries a key's bearer only under `auth: :key`", %{conn: conn} do
+      assert ["Bearer " <> key] = get_req_header(conn, "authorization")
 
       assert {:ok, ctx} =
-               Sanctum.Caller.establish(instance(), token,
-                 refresh: false,
-                 entry: :loopback,
-                 via: :screen
-               )
+               Sanctum.Caller.establish(instance(), {:api_key, key}, entry: :loopback, via: :api)
 
       assert ctx.user_id == Arca.Test.Actor.owner_id()
 
@@ -300,7 +200,7 @@ defmodule CyfrWeb.Plugs.AuthenticateTest do
 
     test "`auth` tagged on an async test raises" do
       assert_raise ArgumentError, ~r/async test/, fn ->
-        conn_for(%{async: true, auth: :person})
+        conn_for(%{async: true, auth: :key})
       end
     end
 
@@ -390,41 +290,7 @@ defmodule CyfrWeb.Plugs.AuthenticateTest do
       end
     end
 
-    test "a Sanctum session token authenticates as a bearer credential", %{conn: conn} do
-      # Stateless auth: the credential travels on the request itself, so no
-      # server-side MCP session is created and nothing is cached.
-      ctx = Sanctum.TestContext.issuer!(Sanctum.TestContext.local())
-      {:ok, session} = Sanctum.Session.create(ctx, address: Sanctum.private_address(instance()))
-
-      conn =
-        conn
-        |> put_req_header("authorization", "Bearer #{session.token}")
-        |> authenticate()
-
-      refute conn.halted
-      assert conn.assigns[:context].auth_method == :session
-      assert conn.assigns[:context].user_id == ctx.user_id
-      assert conn.assigns[:context].authenticated
-    end
-
-    test "a destroyed session token stops authenticating immediately", %{conn: conn} do
-      # The bearer path reads the row on every request, so revocation takes
-      # effect on the next call rather than when a cache entry expires.
-      ctx = Sanctum.TestContext.issuer!(Sanctum.TestContext.local())
-      {:ok, session} = Sanctum.Session.create(ctx, address: Sanctum.private_address(instance()))
-      {:ok, :removed} = Sanctum.Session.destroy(instance(), session.token, :loopback)
-
-      conn =
-        conn
-        |> put_req_header("authorization", "Bearer #{session.token}")
-        |> authenticate()
-
-      resolved = conn.assigns[:context]
-      refute resolved && resolved.user_id == ctx.user_id && resolved.authenticated
-    end
-
-    test "API key auth bypasses session requirement", %{conn: conn, api_key: api_key} do
-      # API keys should work without any session
+    test "a key authenticates with no session", %{conn: conn, api_key: api_key} do
       conn =
         conn
         |> put_req_header("authorization", "Bearer #{api_key}")
@@ -443,45 +309,6 @@ defmodule CyfrWeb.Plugs.AuthenticateTest do
       refute conn.halted
       ctx = conn.assigns[:context]
       assert ctx.authenticated == true
-    end
-  end
-
-  describe "call/2 - auth enforcement" do
-    test "rejects a person whose session has no athanor to work in with 403", %{conn: conn} do
-      # A person this server knows, whose own athanor is archived since
-      # their session was minted: nowhere to work.
-      {:ok, person} =
-        Sanctum.Test.People.linked(%{
-          id: "github|https://github.com|no-athanor-#{System.unique_integer([:positive])}",
-          provider: "github"
-        })
-
-      athanor = Sanctum.Test.People.athanor!(person)
-
-      {:ok, session} =
-        Sanctum.TestContext.create_session(
-          Sanctum.Context.build(
-            instance: instance(),
-            user_id: person.id,
-            provider: "github",
-            athanor_id: athanor.id,
-            permissions: Sanctum.Context.person_permissions(),
-            auth_method: :session,
-            via: :screen
-          )
-        )
-
-      Sanctum.TestContext.archive!(athanor.id)
-
-      conn =
-        conn
-        |> put_req_header("authorization", "Bearer " <> session.token)
-        |> authenticate(errors: Emissary.Web.MCPError)
-
-      assert conn.halted
-      assert conn.status == 403
-      body = Jason.decode!(conn.resp_body)
-      assert body["error"]["message"] =~ "no athanor"
     end
   end
 

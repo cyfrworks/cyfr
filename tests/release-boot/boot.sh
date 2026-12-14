@@ -77,8 +77,9 @@
 #            set: its file is not fresh, so the boot checks it. The copy
 #            must pass the schema fingerprint
 #            (`Arca.SchemaFingerprint.verify!/0`) and the keyring
-#            fingerprint its boot checks, and serve the tincture and the
-#            thread to the person's session, which the copy still honours:
+#            fingerprint its boot checks, and serve the tincture to the
+#            person's session and the thread to their API key over /mcp,
+#            which the copy still honours:
 #            an undeclared restore keeps the backup's authority, the stated
 #            limit. Before the stop, the person's namespace, once recorded,
 #            is cached for its shipped lifetime with the test seam's key set
@@ -88,8 +89,8 @@
 #            `cyfr restore` declares one (`bin/cyfr eval` of
 #            `Cyfr.Release.mark_restore/0`, its one CYFR's line and the
 #            count 1), then booted: the boot consumes
-#            the marker before its gate opens, so the pre-backup session is
-#            refused, the person's vault entry answers `entry_unavailable`
+#            the marker before its gate opens, so the pre-backup key is
+#            suspended and refused at /mcp, the person's vault entry answers `entry_unavailable`
 #            to a host-side read, and the standing allow the person gave
 #            before the backup is gone.
 #            The copy, handed at start-up the switch the sandboxed suite
@@ -690,6 +691,11 @@ thread_id="$(field "$(server_fixture "$ORIGIN" thread "$user_id" "the backup pro
 server_fixture "$ORIGIN" vault "$token" restore-proof api_key backup-proof-value >/dev/null ||
   fail "the fixture wrote no vault entry"
 LOG_SECRETS+=("backup-proof-value")
+# The person's API key, made on the API Keys page's path: what their client
+# presents to /mcp.
+key="$(field "$(server_fixture "$ORIGIN" key "$token" release-boot)" key)"
+[ -n "$key" ] || fail "the fixture made no API key"
+LOG_SECRETS+=("$key")
 # A standing allow of the person's, for the marked restore to delete: the
 # shipped OpenAI reagent may reach its host for the person's own runs, as
 # the line card's "Always" leaves it, through the console's own path.
@@ -716,7 +722,7 @@ echo "the CYFR holds backup-proof, $thread_id, the vault entry restore-proof and
 
 # The tincture page as the person's session opens it, under an asset
 # credential minted from that session on the cell `$2`, and the thread's
-# events over /mcp, as the person's client replays them.
+# events over /mcp, as the person's client replays them under their key.
 serves() {
   local what="$1" cell="$2"
   local page status tincture_path
@@ -738,7 +744,7 @@ serves() {
   local body answer
   body="$(printf '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"thread","arguments":{"action":"events","thread":"%s"},"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"release-boot","version":"0"},"io.modelcontextprotocol/clientCapabilities":{}}}}' "$thread_id")"
   answer="$(curl -fsS -m 30 -X POST "http://127.0.0.1:$PORT/mcp" \
-    -H "authorization: Bearer $token" -H 'content-type: application/json' \
+    -H "authorization: Bearer $key" -H 'content-type: application/json' \
     -H 'accept: application/json, text/event-stream' -H 'mcp-protocol-version: 2026-07-28' \
     -H 'mcp-method: tools/call' -H 'mcp-name: thread' -d "$body")" ||
     fail "$what: the thread was not served over /mcp"
@@ -816,13 +822,13 @@ server_stop
 # Case 5: the same backup, declared restored
 # ---------------------------------------------------------------------------
 
-# What `$1` answers to the person's pre-backup session over /mcp: the HTTP
+# What `$1` answers to the person's pre-backup key over /mcp: the HTTP
 # status of a `thread.events` call.
 mcp_status() {
   local body
   body="$(printf '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"thread","arguments":{"action":"events","thread":"%s"},"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"release-boot","version":"0"},"io.modelcontextprotocol/clientCapabilities":{}}}}' "$thread_id")"
   curl -sS -m 30 -o "$WORK/mcp" -w '%{http_code}' -X POST "http://127.0.0.1:$PORT/mcp" \
-    -H "authorization: Bearer $token" -H 'content-type: application/json' \
+    -H "authorization: Bearer $key" -H 'content-type: application/json' \
     -H 'accept: application/json, text/event-stream' -H 'mcp-protocol-version: 2026-07-28' \
     -H 'mcp-method: tools/call' -H 'mcp-name: thread' -d "$body"
 }
@@ -850,8 +856,8 @@ echo "GET /api/health/ready -> 200 $(cat "$COPY/ready.json")"
 
 status="$(mcp_status)" || fail "/mcp did not answer"
 [ "$status" = 401 ] ||
-  fail "the pre-backup session was not refused after a declared restore: $status $(head -c 300 "$WORK/mcp")"
-echo "the pre-backup session: POST /mcp -> 401"
+  fail "the pre-backup key was not refused after a declared restore: $status $(head -c 300 "$WORK/mcp")"
+echo "the pre-backup key, suspended: POST /mcp -> 401"
 
 read_entry="$(cell_cyfr "$COPY" rpc \
   "[instance] = Cyfr.Instances.open_instances()

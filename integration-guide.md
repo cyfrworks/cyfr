@@ -321,12 +321,10 @@ Every request authenticates itself and declares its own version, so:
 - There is no `initialize` call to make. Sending one returns `404` with
   `-32601`.
 - The server never mints or echoes a session id. Do not look for one.
-- `Authorization: Bearer ...` goes on **every** request. Both an API key and a
-  Sanctum session token are accepted in that header, and both are checked
-  against the database on each call: revoking either takes effect on the very
-  next call. A session token is accepted only at the address it was
-  signed in at: one from the browser address is refused on this machine's
-  loopback, and one from the private address is refused through the proxy.
+- `Authorization: Bearer cyfr_sk_...` goes on **every** request. An API key is
+  the one credential accepted there, checked against the database on each
+  call, so revoking it takes effect on the very next call. Any other bearer,
+  a browser's sign-in among them, is refused exactly as a wrong key is.
 
 ### Discovering What A Server Speaks
 

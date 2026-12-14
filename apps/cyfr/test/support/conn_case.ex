@@ -13,12 +13,11 @@ defmodule CyfrWeb.ConnCase do
   ## Authentication
 
   A request is authenticated only when it carries a credential the
-  product issued. A sync test or module tagged `auth: :person` gets a
-  `conn` that carries a session of the test athanor's person
-  (`authenticate_as/1`); `auth: :none` or no tag gives a bare `conn`,
-  which reaches the plug as an anonymous caller. `auth` on an async test
-  raises: the person is one row, which concurrent sandboxes would contend
-  for.
+  product issued. A sync test or module tagged `auth: :key` gets a `conn`
+  that carries an API key of the test athanor's person (`with_key/1`);
+  `auth: :none` or no tag gives a bare `conn`, which reaches the plug as an
+  anonymous caller. `auth` on an async test raises: the person is one row,
+  which concurrent sandboxes would contend for.
 
   The `conn` carries the endpoint's `secret_key_base`, as the endpoint
   sets it on every request it serves, so a test that calls a plug or a
@@ -53,19 +52,21 @@ defmodule CyfrWeb.ConnCase do
   end
 
   @doc """
-  Puts the bearer of a new session on `conn`: a session of the person who
-  owns the test athanor (`Sanctum.TestContext.owner!/0`), focused there,
-  minted by `Sanctum.Session.create/2` as a sign-in mints one, so the
-  fixtures a test writes through `Sanctum.TestContext.local/0` are the
-  signed-in person's athanor's. It replaces any Authorization header, and
-  `recycle/1` carries it to the next request.
+  Puts the bearer of a new API key on `conn`: a key of the person who owns
+  the test athanor (`Sanctum.TestContext.owner!/0`), holding every
+  permission a key may hold (`Sanctum.ApiKey.permissions/0`), made as the
+  API Keys page makes one, signed in on the screen and confirmed by the
+  person (`Sanctum.TestContext.create_key/2`), so the fixtures a test
+  writes through `Sanctum.TestContext.local/0` are the key's athanor's. It
+  replaces any Authorization header, and `recycle/1` carries it to the next
+  request.
   """
-  @spec authenticate_as(Plug.Conn.t(), Prima.Instance.t()) :: Plug.Conn.t()
-  def authenticate_as(%Plug.Conn{} = conn, instance \\ Arca.Test.SuiteBoot.instance()) do
+  @spec with_key(Plug.Conn.t(), Prima.Instance.t()) :: Plug.Conn.t()
+  def with_key(%Plug.Conn{} = conn, instance \\ Arca.Test.SuiteBoot.instance()) do
     person = Sanctum.TestContext.owner!()
 
-    {:ok, %{token: token}} =
-      Sanctum.TestContext.create_session(
+    {:ok, %{api_key: key}} =
+      Sanctum.TestContext.create_key(
         Sanctum.Context.build(
           instance: instance,
           user_id: person.id,
@@ -73,11 +74,16 @@ defmodule CyfrWeb.ConnCase do
           athanor_id: Sanctum.TestContext.athanor_id(),
           permissions: Sanctum.Context.person_permissions(),
           auth_method: :session,
+          authenticated: true,
           via: :screen
-        )
+        ),
+        %{
+          name: "conn-case-#{System.unique_integer([:positive])}",
+          scope: Enum.map(Sanctum.ApiKey.permissions(), &elem(&1, 0))
+        }
       )
 
-    Plug.Conn.put_req_header(conn, "authorization", "Bearer " <> token)
+    Plug.Conn.put_req_header(conn, "authorization", "Bearer " <> key)
   end
 
   @doc """
@@ -109,9 +115,8 @@ defmodule CyfrWeb.ConnCase do
     do: CyfrWeb.Ingress.put_instance(conn, instance)
 
   @doc """
-  The `conn` a test's tags ask for: a session's bearer under
-  `auth: :person` (`authenticate_as/1`), a bare conn under `auth: :none`
-  or no tag. It raises for `auth` on an async test and for any other
+  The `conn` a test's tags ask for: a key's bearer under `auth: :key`
+  (`with_key/1`), a bare conn under `auth: :none` or no tag. It raises for `auth` on an async test and for any other
   `auth` value, before the setup touches the sandbox.
   """
   @spec conn_for(map()) :: Plug.Conn.t()
@@ -119,13 +124,13 @@ defmodule CyfrWeb.ConnCase do
     if tags[:async] == true and Map.has_key?(tags, :auth) do
       raise ArgumentError,
             "`auth` is tagged on an async test: the test athanor's person is one " <>
-              "row, so only a sync test may sign in as them"
+              "row, so only a sync test may act as them"
     end
 
     case tags[:auth] do
-      :person -> :ok
+      :key -> :ok
       none when none in [nil, :none] -> :ok
-      other -> raise ArgumentError, "unknown `auth` tag #{inspect(other)}: use :person or :none"
+      other -> raise ArgumentError, "unknown `auth` tag #{inspect(other)}: use :key or :none"
     end
 
     # Through the loopback listener, as a request on the server's own
@@ -143,9 +148,9 @@ defmodule CyfrWeb.ConnCase do
     conn = conn_for(tags)
     Cyfr.Test.Sandbox.setup!(tags)
 
-    # The session is minted inside the sandbox the case just started, so
-    # its rows go when the test does.
-    conn = if tags[:auth] == :person, do: authenticate_as(conn), else: conn
+    # The key is minted inside the sandbox the case just started, so its
+    # rows go when the test does.
+    conn = if tags[:auth] == :key, do: with_key(conn), else: conn
 
     {:ok, conn: conn}
   end

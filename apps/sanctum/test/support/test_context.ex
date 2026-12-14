@@ -1099,6 +1099,36 @@ defmodule Sanctum.TestContext do
     token
   end
 
+  @doc """
+  A new API key of a new person (`Sanctum.Test.People.linked/1`), in their
+  own athanor, holding every permission a key may hold
+  (`Sanctum.ApiKey.permissions/0`), made as the API Keys page makes one
+  (`create_key/2`): what a client presents to `/mcp` as its bearer.
+  """
+  def key! do
+    {:ok, user} =
+      Sanctum.Test.People.linked(%{
+        id: "local|local|key-#{System.unique_integer([:positive])}",
+        provider: "local"
+      })
+
+    ctx =
+      Context.build(
+        instance: SuiteBoot.instance(),
+        user_id: user.id,
+        provider: "local",
+        athanor_id: Sanctum.Test.People.athanor!(user).id,
+        permissions: Context.person_permissions(),
+        auth_method: :session,
+        authenticated: true,
+        via: :screen
+      )
+
+    scope = Enum.map(Sanctum.ApiKey.permissions(), &elem(&1, 0))
+    {:ok, %{api_key: key}} = create_key(ctx, %{name: "client", scope: scope})
+    key
+  end
+
   defmodule Authenticator do
     @moduledoc """
     A software WebAuthn authenticator for the suite: an ES256 key pair and

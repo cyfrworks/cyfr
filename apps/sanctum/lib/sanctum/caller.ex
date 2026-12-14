@@ -183,7 +183,7 @@ defmodule Sanctum.Caller do
     credential(instance, credential, opts)
   end
 
-  # A bare token is a session token: what the browser cookie and the CLI carry.
+  # A bare token is a session token: what the browser cookie carries.
   defp credential(instance, token, opts) when is_binary(token) or is_nil(token),
     do: credential(instance, {:session, token}, opts)
 
