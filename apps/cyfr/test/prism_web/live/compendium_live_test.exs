@@ -292,6 +292,53 @@ defmodule PrismWeb.CompendiumLiveTest do
 
       Cyfr.Test.Sandbox.end_views()
     end
+
+    # A change announced on the bus keeps the list while it is read, and a
+    # row the person opens meanwhile stays open when its line comes back
+    # as it was.
+    test "a row opened while the list is read again stays open when its line is unchanged",
+         %{conn: conn, ctx: ctx} do
+      {view, _html} = listed_page(conn)
+      hold_reads(view.pid)
+
+      send(view.pid, Cyfr.Bus.Entries.new(Sanctum.Context.actor(ctx), :changed))
+      reader = held_read(view)
+
+      view
+      |> element(~s(tr[phx-click="toggle_expand"][phx-value-ref="r:local.shelf-tool"]))
+      |> render_click()
+
+      assert has_element?(view, @reset)
+
+      release_read(reader)
+      listed(view)
+      assert has_element?(view, @reset)
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "a row opened while the list is read again closes when the read changed its line",
+         %{conn: conn, ctx: ctx} do
+      {view, _html} = listed_page(conn)
+      hold_reads(view.pid)
+      own_reagent!(ctx, "shelf-tool", "1.2.0")
+
+      send(view.pid, Cyfr.Bus.Entries.new(Sanctum.Context.actor(ctx), :changed))
+      reader = held_read(view)
+
+      view
+      |> element(~s(tr[phx-click="toggle_expand"][phx-value-ref="r:local.shelf-tool"]))
+      |> render_click()
+
+      assert has_element?(view, @reset)
+
+      release_read(reader)
+      listed(view)
+      assert has_element?(view, ~s(tr[phx-value-ref="r:local.shelf-tool"]), "2v")
+      refute has_element?(view, @reset)
+
+      Cyfr.Test.Sandbox.end_views()
+    end
   end
 
   test "the tinctures are grouped under Tinctures", %{conn: conn, ctx: ctx} do

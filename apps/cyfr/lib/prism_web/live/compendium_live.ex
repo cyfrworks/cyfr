@@ -334,14 +334,12 @@ defmodule PrismWeb.CompendiumLive do
       {:ok, result} ->
         {:noreply,
          socket
-         |> collapse()
          |> fetch_entries(:written)
          |> put_flash(:info, removed(ref, result))}
 
       {:error, {:not_found, _what, ^ref}} ->
         {:noreply,
          socket
-         |> collapse()
          |> fetch_entries(:written)
          |> put_flash(:info, "#{named(ref)} was already removed.")}
 
@@ -360,7 +358,6 @@ defmodule PrismWeb.CompendiumLive do
       {:ok, %{replaced: replaced}} ->
         {:noreply,
          socket
-         |> collapse()
          |> fetch_entries(:written)
          |> put_flash(:info, "Reset #{named(ref)}: replaced #{replaced}.")}
 
@@ -604,7 +601,9 @@ defmodule PrismWeb.CompendiumLive do
   # that follows the person's own write (`:written`: a remove, a reset, a
   # pull) knows the list shown is out of date, so the list gives way to
   # Loading... until the read lands; any other (the first read, a filter,
-  # a change announced on the bus) keeps the list until then.
+  # a change announced on the bus) keeps the list until then. Each closes
+  # the open row, as every refresh always has; a row opened while the read
+  # is out is kept or closed when it lands (`kept_open/2`).
   defp fetch_entries(socket, cause \\ :shown) do
     ctx = socket.assigns.context
     tag = CyfrWeb.ContextGuard.capture(ctx)
@@ -614,6 +613,7 @@ defmodule PrismWeb.CompendiumLive do
       if kind = socket.assigns.kind_filter, do: Map.put(args, "kind", kind), else: args
 
     socket
+    |> collapse()
     |> assign(:loading, socket.assigns.loading or cause == :written)
     |> cancel_async(:entries)
     |> start_async(:entries, fn -> {tag, call_tool(ctx, "entry", args)} end,
@@ -645,6 +645,7 @@ defmodule PrismWeb.CompendiumLive do
     installed_refs = all_entries |> Enum.map(&entry_ref/1) |> MapSet.new()
 
     installed_digests = Map.new(all_entries, &{entry_ref(&1), entry_field(&1, :digest)})
+    shown_groups = socket.assigns.entry_groups
 
     socket
     |> assign(:loading, false)
@@ -653,8 +654,22 @@ defmodule PrismWeb.CompendiumLive do
     |> assign(:installed_refs, installed_refs)
     |> assign(:installed_digests, installed_digests)
     |> assign(:entry_groups, groups)
-    |> collapse()
+    |> kept_open(shown_groups)
     |> apply_filter()
+  end
+
+  # A row the person opened while the read was out stays open when the
+  # read leaves its line as it was shown; otherwise it closes.
+  defp kept_open(%{assigns: %{expanded_ref: nil}} = socket, _shown_groups), do: socket
+
+  defp kept_open(socket, shown_groups) do
+    ref = socket.assigns.expanded_ref
+    line = fn groups -> Enum.find(groups, &(&1.name_ref == ref)) end
+    shown = line.(shown_groups)
+
+    if shown != nil and shown == line.(socket.assigns.entry_groups),
+      do: socket,
+      else: collapse(socket)
   end
 
   defp apply_filter(socket) do
