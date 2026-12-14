@@ -679,9 +679,13 @@ defmodule Emissary.OperationContractTest do
 
   defp delivered(
          :wire,
-         {:ok, %{"result" => %{"isError" => false, "content" => [content]} = result}}
+         {:ok,
+          %{
+            "result" =>
+              %{"isError" => false, "content" => [%{"type" => "text", "text" => text}]} = result
+          }}
        ),
-       do: {Jason.decode!(content["text"]), Map.get(result, "structuredContent", :absent)}
+       do: {Jason.decode!(text), Map.get(result, "structuredContent", :absent)}
 
   defp delivered(:request, {:answer, {"decided", %{"outcome" => "approved"} = decided}}),
     do: {:approved, Map.keys(decided)}
