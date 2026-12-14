@@ -108,6 +108,9 @@ defmodule PrismWeb.SharedThreadLive do
       |> assign(:names, %{})
       |> assign(:last_seq, 0)
       |> assign(:input, "")
+      # The refusal of a post standing as the pane's error, which the next
+      # post that goes through takes away (`sent/1`).
+      |> assign(:post_refused, nil)
       # The insert's list of the person's own tinctures while it is open,
       # read when it opens.
       |> assign(:inserts, nil)
@@ -162,15 +165,15 @@ defmodule PrismWeb.SharedThreadLive do
         {:noreply, socket}
 
       {:ok, []} ->
-        tool(socket, "shared_thread/post", %{"content" => content}, &sent/2)
+        post(socket, "shared_thread/post", %{"content" => content})
 
       {:ok, files} ->
         args = %{"files" => files}
         args = if content == "", do: args, else: Map.put(args, "content", content)
-        tool(socket, "shared_thread/attach", args, &sent/2)
+        post(socket, "shared_thread/attach", args)
 
       {:error, sentence} ->
-        {:noreply, put_flash(socket, :error, sentence)}
+        {:noreply, post_refused(socket, sentence)}
     end
   end
 
@@ -652,10 +655,29 @@ defmodule PrismWeb.SharedThreadLive do
     end
   end
 
-  # A post that went through takes away the refusal of the one before it.
-  defp sent(socket, _message) do
+  # A post, and what its answer does: a refusal stands as the pane's error
+  # until dismissed or until a later post goes through, which takes away
+  # that refusal and no error about another act.
+  defp post(socket, tool, args) do
+    case call(socket, tool, args) do
+      {:ok, _message} -> {:noreply, sent(socket)}
+      {:error, reason} -> {:noreply, post_refused(socket, error_message(reason))}
+    end
+  end
+
+  defp post_refused(socket, sentence),
+    do: socket |> assign(:post_refused, sentence) |> put_flash(:error, sentence)
+
+  defp sent(socket) do
+    refused = socket.assigns.post_refused
+
+    socket =
+      if refused != nil and Phoenix.Flash.get(socket.assigns.flash, :error) == refused,
+        do: clear_flash(socket, :error),
+        else: socket
+
     socket
-    |> clear_flash(:error)
+    |> assign(:post_refused, nil)
     |> assign(:input, "")
     |> load_messages()
     |> push_event("scroll:bottom", %{id: "shared-messages"})
@@ -1170,6 +1192,8 @@ defmodule PrismWeb.SharedThreadLive do
           >{@input}</textarea>
           <button
             type="submit"
+            title="Send (Enter). Shift+Enter makes a new line."
+            aria-label="Send (Enter). Shift+Enter makes a new line."
             class="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-500"
           >
             Send

@@ -1593,6 +1593,14 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     pane = open_pane(conn, athanor, thread)
     assert has_element?(pane, ~s(#{box}[aria-label="#{ask}"][placeholder="#{ask}"]))
 
+    # Its keys are said on the send control, not in the box.
+    hint = "Send (Enter). Shift+Enter makes a new line."
+
+    assert has_element?(
+             pane,
+             ~s(form button[type="submit"][title="#{hint}"][aria-label="#{hint}"])
+           )
+
     # No member at all: every agent gone.
     assert :ok =
              Arca.Overlay.with_internal_writes(fn -> Arca.delete_tree(actor, ["aqua"]) end)

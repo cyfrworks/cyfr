@@ -2787,6 +2787,42 @@ defmodule PrismWeb.ShellCanvasTest do
       assert flash(view) == "2 tinctures are no longer shared with you: keeper and ledger."
     end
 
+    test "two visits of tinctures of one name, two people's, are told as two by whose they are",
+         %{conn: conn, user: user, ada: ada, ada_person: ada_person} do
+      instance = Arca.Test.SuiteBoot.instance()
+      ben = test_user(%{name: "Ben"})
+      _ben_conn = log_in_user(Phoenix.ConnTest.build_conn(), ben)
+      home = seated_athanor()
+      tincture!(%{Sanctum.TestContext.local() | athanor_id: home.id}, "keeper")
+      ben_person = person(ben, home)
+      thread = Cyfr.Test.ShareFixtures.thread!([ada.user_id, user.user_id, ben.user_id], "Trio")
+      first = tincture_share!(ada_person, "keeper", %{audience: "thread", thread_id: thread.id})
+      second = tincture_share!(ben_person, "keeper", %{audience: "thread", thread_id: thread.id})
+
+      view = shell!(conn)
+      for share <- [first, second], do: render_hook(view, "open_visit", %{"share" => share.id})
+      assert %{state: :frozen} = Frames.get(frames(view), {:full, first.id})
+      assert %{state: :live} = Frames.get(frames(view), {:full, second.id})
+
+      :ok = Sanctum.SharedThreads.remove(instance, ada.user_id, thread.id, user_id: user.user_id)
+
+      render(view)
+      assert Frames.get(frames(view), {:full, first.id}) == nil
+      assert Frames.get(frames(view), {:full, second.id}) == nil
+      named = &Sanctum.Tenancy.Users.public_name(instance, &1)
+
+      assert flash(view) ==
+               "2 tinctures are no longer shared with you: " <>
+                 Enum.join(
+                   Enum.sort([
+                     "#{named.(ada.user_id)}'s keeper",
+                     "#{named.(ben.user_id)}'s keeper"
+                   ]),
+                   " and "
+                 ) <>
+                 "."
+    end
+
     test "a Close pressed on a visit and reaching the shell after its revocation closes no " <>
            "other window",
          %{conn: conn, everyone: share, ada_person: ada_person} do

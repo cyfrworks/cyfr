@@ -595,8 +595,9 @@ defmodule PrismWeb.ShellLive do
       |> assign(:page_title, "Canvas")
       |> assign(:active_nav, "canvas")
       |> assign(:frames, Frames.new())
-      # The tinctures the standing notice says ended (`visits_ended/3`).
-      |> assign(:ended_visits, [])
+      # The visits the standing notice says ended, and its words
+      # (`visits_ended/3`).
+      |> assign(:ended_visits, {[], nil})
       |> assign(:renewals, %{})
       |> assign(:posture, "desk")
       |> assign(:arrangement, nil)
@@ -1814,38 +1815,59 @@ defmodule PrismWeb.ShellLive do
     |> put_flash(:error, @no_longer_shared)
   end
 
-  # The notice of visits that ended: the one tincture by name, or how many
-  # and their names. Each revocation reaches the shell on its own news, so
-  # a notice still standing that told earlier ends is told again with
-  # these added. A visit's frame is named by the frames as they stood
-  # before the change that ended it.
+  # The notice of visits that ended: one visit by its tincture's name,
+  # several by how many and their names, two of one name told apart by
+  # whose they are. Each revocation reaches the shell on its own news, so a
+  # notice still standing that told earlier ends is told again with these
+  # added. A visit's frame is read as the frames stood before the change
+  # that ended it; it keeps whose the visit is (`owner`).
   defp visits_ended(socket, before, ended) do
-    told = socket.assigns.ended_visits
+    {told, said} = socket.assigns.ended_visits
 
     earlier =
-      if told != [] and Phoenix.Flash.get(socket.assigns.flash, :error) == ended_sentence(told),
+      if said != nil and Phoenix.Flash.get(socket.assigns.flash, :error) == said,
         do: told,
         else: []
 
-    names =
+    visits =
       ended
       |> Enum.map(&Frames.get(before, &1))
       |> Enum.flat_map(fn
-        %{reference: %{name: name}} -> [name]
-        _gone -> []
+        %{key: key, reference: %{name: name}, owner: owner} ->
+          [%{key: key, name: name, owner: owner}]
+
+        _gone ->
+          []
       end)
       |> Enum.concat(earlier)
-      |> Enum.uniq()
-      |> Enum.sort()
+      |> Enum.uniq_by(& &1.key)
 
-    socket |> assign(:ended_visits, names) |> put_flash(:error, ended_sentence(names))
+    sentence = ended_sentence(visits, socket.assigns.context)
+
+    socket
+    |> assign(:ended_visits, {visits, sentence})
+    |> put_flash(:error, sentence)
   end
 
-  defp ended_sentence([]), do: @no_longer_shared
-  defp ended_sentence([name]), do: "The tincture #{name} is no longer shared with you."
+  defp ended_sentence([], _ctx), do: @no_longer_shared
 
-  defp ended_sentence(names),
-    do: "#{length(names)} tinctures are no longer shared with you: #{and_list(names)}."
+  defp ended_sentence([%{name: name}], _ctx),
+    do: "The tincture #{name} is no longer shared with you."
+
+  defp ended_sentence(visits, ctx) do
+    alike = visits |> Enum.frequencies_by(& &1.name) |> Map.filter(fn {_, n} -> n > 1 end)
+
+    named =
+      visits
+      |> Enum.map(fn %{name: name, owner: owner} ->
+        if Map.has_key?(alike, name) and is_binary(owner),
+          do: "#{PrismWeb.People.label(owner, ctx)}'s #{name}",
+          else: name
+      end)
+      |> Enum.sort()
+
+    "#{length(visits)} tinctures are no longer shared with you: #{and_list(named)}."
+  end
 
   defp and_list(names) do
     {init, [last]} = Enum.split(names, -1)

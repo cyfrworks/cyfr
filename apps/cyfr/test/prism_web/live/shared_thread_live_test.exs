@@ -798,6 +798,14 @@ defmodule PrismWeb.SharedThreadLiveTest do
              ~s(#shared-input[aria-label="#{words}"][placeholder="Write a message"])
            )
 
+    # Its keys are said on the send control.
+    hint = "Send (Enter). Shift+Enter makes a new line."
+
+    assert has_element?(
+             pane,
+             ~s(#shared-composer button[type="submit"][title="#{hint}"][aria-label="#{hint}"])
+           )
+
     # The composer's hook, as Aqua's box has it: Enter sends, Shift+Enter
     # breaks the line, and the draft is kept as this person's, for this
     # thread.
@@ -857,6 +865,23 @@ defmodule PrismWeb.SharedThreadLiveTest do
     html = pane |> form("#shared-composer", %{"content" => "a shorter one"}) |> render_submit()
     assert html =~ "a shorter one"
     refute has_element?(pane, "#shared-flash-error")
+
+    Cyfr.Test.Sandbox.end_views()
+  end
+
+  # A post that goes through takes away a refusal of a post and nothing
+  # else: an invitation refused stands beside the name it refused.
+  test "a post that goes through leaves the refusal of another act standing",
+       %{conn: conn, alice: alice, thread: thread} do
+    pane = open!(conn, alice, thread.id)
+    pane |> element("#shared-invite") |> render_click()
+    pane |> form("#shared-invite-form", %{"name" => "bad name!"}) |> render_submit()
+    assert has_element?(pane, "#shared-flash-error", "No link was made")
+
+    pane |> form("#shared-composer", %{"content" => "hello again"}) |> render_submit()
+    assert has_element?(pane, "#shared-messages", "hello again")
+    assert has_element?(pane, ~s(#shared-invite-form input[name="name"][value="bad name!"]))
+    assert has_element?(pane, "#shared-flash-error", "No link was made")
 
     Cyfr.Test.Sandbox.end_views()
   end

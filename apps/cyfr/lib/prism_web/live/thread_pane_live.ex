@@ -1762,6 +1762,7 @@ defmodule PrismWeb.ThreadPaneLive do
   # Every message addresses the agent, so the box's words name it: its
   # placeholder and its label, short enough for the box's one line at a
   # phone's width; a longer name is cut there (`placeholder:truncate`).
+  # Its keys are said on the send control's title and label.
   defp composer_placeholder({_handle, label}), do: "Ask #{label}…"
   defp composer_placeholder(nil), do: "Say something…"
 
@@ -2289,6 +2290,8 @@ defmodule PrismWeb.ThreadPaneLive do
               (@roster == [] and not @preparing?) or
                 (@input == "" and @uploads.attachments.entries == [])
             }
+            title="Send (Enter). Shift+Enter makes a new line."
+            aria-label="Send (Enter). Shift+Enter makes a new line."
             class="h-9 self-end rounded-[10px] bg-accent-primary px-3.5 text-sm font-semibold text-white hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-40"
           >
             Send
