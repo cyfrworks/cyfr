@@ -8,10 +8,13 @@ defmodule Emissary.OperationContractTest do
   (`tests/fixtures/operation_contract.json`, which `mix ops.gen.cli` writes
   from the catalog) goes through every caller of the gate to the owner,
   here the mirror (`Cyfr.Test.OperationContractMirror`), which declares
-  every operation's arguments under its own tool names. Each arrives with
-  exactly the arguments the cast passed, or is refused with the cast's
-  class and sentence, and the gate's decision and call rows record it
-  alike, under the caller's door.
+  every operation's arguments, planes and answers under its own tool
+  names. Each arrives with exactly the arguments the cast passed, or is
+  refused with the cast's class and sentence, and the gate's decision and
+  call rows record it alike, under the caller's door. Each answer an
+  operation declares, every entry's `full`, `least` and `whole` example
+  of the vector, reaches the caller exactly as the owner gave it, and
+  `/mcp` lists each tool's output schema as its declaration derives it.
 
   A caller is every production module that calls
   `Sanctum.Gate.call_external/4` or `call_in_chain/5`, read from the
@@ -168,7 +171,8 @@ defmodule Emissary.OperationContractTest do
       example = hd(operation["examples"])
       planted = fn tool, args -> drive(fixture, :screen, tool, Map.put(args, "limit", 20)) end
 
-      assert check(fixture, {:screen, :external, planted}, operation, example) =~ "limit"
+      assert check(fixture, {:screen, :external, {:screen, planted}}, operation, example) =~
+               "limit"
     end)
   end
 
@@ -183,7 +187,7 @@ defmodule Emissary.OperationContractTest do
       failures =
         for operation <- vector["operations"],
             # A driver sends what its plane reaches, as the catalog declares
-            # it: the mirror declares both planes for every action.
+            # it and the mirror keeps it.
             Atom.to_string(plane) in operation["planes"],
             reaches?(driver, operation),
             example <- operation["examples"],
@@ -214,8 +218,8 @@ defmodule Emissary.OperationContractTest do
           drive(fixture, :assistant, tool, Map.put(args, "document", changed))
         end
 
-        assert (check(fixture, {:assistant, :external, planted}, operation, given) || "") =~
-                 "the owner received"
+        assert (check(fixture, {:assistant, :external, {:assistant, planted}}, operation, given) ||
+                  "") =~ "the owner received"
       end
     end)
   end
@@ -230,6 +234,286 @@ defmodule Emissary.OperationContractTest do
   end
 
   # ---------------------------------------------------------------------------
+  # The answers
+  # ---------------------------------------------------------------------------
+
+  # Every declared answer through each driver its operation's planes
+  # reach, but two: a request's frame is told nothing of an answer, and a
+  # frame's put reaches the real owner, `state.put`, so no answer can be
+  # queued for it. Not held here yet: `state.put`'s answer against its
+  # declaration, which it does not make yet.
+  for {module, drivers} <- @drivers,
+      {door, plane, driver} <- drivers,
+      driver not in [:request, :frame_state] do
+    @tag driver: driver
+    test "every declared answer reaches the caller through #{inspect(module)} (#{driver}) as the owner gave it" do
+      check_answers!({unquote(door), unquote(plane), unquote(driver)})
+    end
+  end
+
+  # Each entry's full, least and whole example, queued in turn for an
+  # example the cast passes on the driver's plane.
+  defp check_answers!({_door, plane, driver} = through) do
+    vector = vector!()
+    :ok = Mirror.start()
+
+    Sanctum.Catalog.with_providers([Mirror, Mirror.Asked], fn ->
+      fixture = fixture!()
+
+      sent =
+        for operation <- vector["operations"],
+            operation["answers"] != nil,
+            Atom.to_string(plane) in operation["planes"],
+            example = answered_example!(operation, plane, driver),
+            {entry, sizes} <- Enum.sort(operation["answers"]),
+            size <- ~w(full least whole),
+            do: {operation, example, "#{entry} #{size}", Map.fetch!(sizes, size)}
+
+      failures =
+        for {operation, example, which, answer} <- sent,
+            failure = check(fixture, through, operation, example, answer),
+            do: "#{failure} (#{which})"
+
+      assert sent != [], "no declared answer reaches #{driver}"
+
+      assert failures == [],
+             "#{length(failures)} failed\n  " <> Enum.join(Enum.take(failures, 5), "\n  ")
+    end)
+  end
+
+  # The first example of `operation` the cast passes on `plane` and the
+  # driver carries to the gate.
+  defp answered_example!(operation, plane, driver) do
+    Enum.find(operation["examples"], fn example ->
+      outcome = (plane == :in_chain && example["in_chain"]) || example["outcome"]
+      outcome["passed"] != nil and not (driver == :turn and example["canonical"] != nil)
+    end) ||
+      flunk("no example of #{operation["tool"]}.#{operation["action"]} passes on #{plane}")
+  end
+
+  # A field dropped from the text block or from structuredContent alone.
+  test "a door that drops a field of an answer fails the check" do
+    vector = vector!()
+    :ok = Mirror.start()
+
+    Sanctum.Catalog.with_providers([Mirror, Mirror.Asked], fn ->
+      fixture = fixture!()
+
+      operation =
+        Enum.find(vector["operations"], &(&1["tool"] == "schedule" and &1["action"] == "list"))
+
+      example = answered_example!(operation, :external, :wire)
+      answer = operation["answers"]["page"]["least"]
+
+      dropped = %{
+        "text" => fn result ->
+          update_in(result, ["content", Access.at(0), "text"], fn text ->
+            text |> Jason.decode!() |> Map.delete("next_offset") |> Jason.encode!()
+          end)
+        end,
+        "structuredContent" =>
+          &update_in(&1, ["structuredContent"], fn s -> Map.delete(s, "next_offset") end)
+      }
+
+      for {where, drop} <- dropped do
+        planted = fn tool, args ->
+          {:ok, response} = drive(fixture, :wire, tool, args)
+          {:ok, update_in(response, ["result"], drop)}
+        end
+
+        assert (check(fixture, {:mcp, :external, {:wire, planted}}, operation, example, answer) ||
+                  "") =~ "answered {:ok",
+               "a door dropping next_offset from #{where} passed"
+      end
+    end)
+  end
+
+  # The check reads what the owner answered from the mirror's record, and
+  # holds it to the answer queued.
+  test "an owner that answers other than the queued answer fails the check" do
+    vector = vector!()
+    :ok = Mirror.start()
+
+    Sanctum.Catalog.with_providers([Mirror, Mirror.Asked], fn ->
+      fixture = fixture!()
+
+      operation =
+        Enum.find(vector["operations"], &(&1["tool"] == "schedule" and &1["action"] == "list"))
+
+      example = answered_example!(operation, :external, :screen)
+      %{"full" => full, "least" => least} = operation["answers"]["page"]
+
+      planted = fn tool, args ->
+        Mirror.queue_answer(tool, "list", least)
+        drive(fixture, :screen, tool, args)
+      end
+
+      assert (check(fixture, {:screen, :external, {:screen, planted}}, operation, example, full) ||
+                "") =~ "not the queued"
+    end)
+  end
+
+  # An unqueued call answers the least answer of the first entry its
+  # action declares, whatever it is: null and false are answers, not the
+  # absence of one.
+  test "an unqueued call answers its first declared entry's least answer, null and false included" do
+    output = fn type -> [answers: [Prima.Arg.new("output", type)]] end
+    declared = &Prima.Operation.new("t", "a", "d", [], [kind: :read, planes: [:external]] ++ &1)
+
+    assert Mirror.unqueued(declared.(output.(:json)), %{"x" => 1}) == nil
+    assert Mirror.unqueued(declared.(output.(:boolean)), %{"x" => 1}) == false
+    assert Mirror.unqueued(declared.([]), %{"x" => 1}) == %{"received" => %{"x" => 1}}
+    assert Mirror.unqueued(nil, %{"x" => 1}) == %{"received" => %{"x" => 1}}
+
+    vector = vector!()
+    :ok = Mirror.start()
+
+    Sanctum.Catalog.with_providers([Mirror, Mirror.Asked], fn ->
+      fixture = fixture!()
+
+      declared =
+        for operation <- vector["operations"],
+            operation["answers"] != nil,
+            "external" in operation["planes"],
+            do: operation
+
+      assert declared != []
+
+      for operation <- declared do
+        example = answered_example!(operation, :external, :screen)
+        tool = Mirror.tool(operation["tool"])
+        args = Map.put(example["args"], "action", operation["action"])
+        {:ok, answer} = drive(fixture, :screen, tool, args)
+        least = for {_entry, %{"least" => least}} <- operation["answers"], do: least
+        assert [{^tool, _args, ^answer}] = Mirror.received()
+        assert answer in least, "#{tool}.#{operation["action"]} answered #{inspect(answer)}"
+        receipt(tool)
+      end
+    end)
+  end
+
+  # Each action is driven through exactly the doors its own planes name:
+  # through every other a call of it is refused and reaches no owner.
+  for {module, drivers} <- @drivers,
+      {door, plane, driver} <- drivers,
+      driver in [:screen, :assistant, :wire, :device, :chain, :turn] do
+    @tag driver: driver
+    test "every action whose planes leave out #{plane} is refused through #{inspect(module)} (#{driver})" do
+      check_planes!({unquote(door), unquote(plane), unquote(driver)})
+    end
+  end
+
+  defp check_planes!({_door, plane, driver}) do
+    vector = vector!()
+    :ok = Mirror.start()
+
+    Sanctum.Catalog.with_providers([Mirror, Mirror.Asked], fn ->
+      fixture = fixture!()
+      outside = Enum.reject(vector["operations"], &(Atom.to_string(plane) in &1["planes"]))
+
+      failures =
+        for operation <- outside,
+            failure = outside_planes(fixture, driver, operation),
+            do: failure
+
+      assert outside != [], "every action reaches #{plane}"
+
+      assert failures == [],
+             "#{length(failures)} failed\n  " <> Enum.join(Enum.take(failures, 5), "\n  ")
+    end)
+  end
+
+  # nil when the call was refused before any owner, or the failure.
+  defp outside_planes(fixture, driver, operation) do
+    tool = Mirror.tool(operation["tool"])
+    action = operation["action"]
+    args = Map.put(hd(operation["examples"])["args"], "action", action)
+    answer = drive(fixture, driver, tool, args)
+    received = Mirror.received()
+    receipt(tool)
+
+    cond do
+      received != [] ->
+        "#{inspect(driver)} #{tool}.#{action}: reached the owner outside its planes"
+
+      refusal(answer) == nil ->
+        "#{inspect(driver)} #{tool}.#{action}: answered #{inspect(answer)} outside its planes"
+
+      true ->
+        nil
+    end
+  end
+
+  # `/mcp`'s listing serves each mirrored tool's output schema as
+  # `Prima.Operation.output_schema/1` derives it from the actions the
+  # caller is shown, and none where it derives none.
+  # Each mirrored tool shows the actions the catalog declares on the
+  # external plane, no more: the mirror keeps each operation's own planes.
+  test "the wire lists each tool's output schema as its shown actions' answers derive it" do
+    vector = vector!()
+    :ok = Mirror.start()
+
+    Sanctum.Catalog.with_providers([Mirror, Mirror.Asked], fn ->
+      fixture = fixture!()
+      listed = fixture |> list_tools() |> Map.new(&{&1["name"], &1})
+
+      external_actions =
+        vector["operations"]
+        |> Enum.filter(&("external" in &1["planes"]))
+        |> Enum.group_by(&Mirror.tool(&1["tool"]), & &1["action"])
+
+      external =
+        for tool <- Mirror.tools(),
+            Enum.any?(tool.operations, &(:external in &1.planes)),
+            do: tool
+
+      assert external != []
+
+      for tool <- external do
+        shown = Map.fetch!(listed, tool.name)
+        actions = shown["inputSchema"]["properties"]["action"]["enum"]
+        assert Enum.sort(actions) == Enum.sort(Map.fetch!(external_actions, tool.name))
+
+        schema =
+          tool.operations
+          |> Enum.filter(&(&1.action in actions))
+          |> Prima.Operation.output_schema()
+
+        want = schema && schema |> Jason.encode!() |> Jason.decode!()
+
+        # No schema is no key at all, never an explicit null.
+        assert Map.fetch(shown, "outputSchema") == if(want, do: {:ok, want}, else: :error),
+               "#{tool.name} lists #{inspect(Map.fetch(shown, "outputSchema"))}"
+      end
+
+      assert listed[Mirror.tool("schedule")]["outputSchema"] != nil
+    end)
+  end
+
+  # Every tool `/mcp` lists to the fixture's person's API key, page by page.
+  defp list_tools(fixture, cursor \\ nil) do
+    body = %{
+      "jsonrpc" => "2.0",
+      "id" => 1,
+      "method" => "tools/list",
+      "params" => if(cursor, do: %{"cursor" => cursor}, else: %{})
+    }
+
+    %{"result" => result} =
+      build_conn()
+      |> Map.put(:remote_ip, client_address())
+      |> put_req_header("authorization", "Bearer " <> fixture.key)
+      |> mcp_post(body)
+      |> Map.fetch!(:resp_body)
+      |> Jason.decode!()
+
+    case result["nextCursor"] do
+      nil -> result["tools"]
+      next -> result["tools"] ++ list_tools(fixture, next)
+    end
+  end
+
+  # ---------------------------------------------------------------------------
   # One example through one driver
   # ---------------------------------------------------------------------------
 
@@ -238,8 +522,17 @@ defmodule Emissary.OperationContractTest do
 
   defp reaches?(_driver, _operation), do: true
 
-  # nil when the example arrived as the vector says, or the failure.
-  defp check(fixture, {door, plane, driver}, operation, example) do
+  # nil when the example arrived as the vector says, or the failure. A
+  # planted driver is `{driver, fun}`: sent by `fun`, read as `driver`'s
+  # caller reads. With `queued`, the mirror is queued that answer and the
+  # caller must receive exactly it.
+  defp check(fixture, {door, plane, through}, operation, example, queued \\ :none) do
+    {driver, send} =
+      case through do
+        {driver, fun} when is_function(fun, 2) -> {driver, fun}
+        driver -> {driver, &drive(fixture, driver, &1, &2)}
+      end
+
     # The frame's stream connection reaches the real owner; every other
     # driver the mirror's tool.
     tool =
@@ -251,21 +544,18 @@ defmodule Emissary.OperationContractTest do
 
     action = operation["action"]
     args = example["args"]
-
-    answer =
-      if is_function(driver, 2),
-        do: driver.(tool, Map.put(args, "action", action)),
-        else: drive(fixture, driver, tool, Map.put(args, "action", action))
-
+    if queued != :none, do: Mirror.queue_answer(tool, action, queued)
+    answer = send.(tool, Map.put(args, "action", action))
     mirrored = Mirror.received()
     {calls, answers} = traced()
 
     got = %{
       answer: answer,
-      received: mirrored ++ calls,
-      # What the owner answered: the mirror what it received, the frame
-      # state's owner what it returned.
-      answered: Enum.map(mirrored, &Mirror.answer(elem(&1, 1))) ++ answers,
+      received: Enum.map(mirrored, fn {tool, args, _answered} -> {tool, args} end) ++ calls,
+      # What the owner answered: the mirror what it recorded answering,
+      # the frame state's owner what it returned.
+      answered: Enum.map(mirrored, &elem(&1, 2)) ++ answers,
+      queued: queued,
       receipt: receipt(tool)
     }
 
@@ -414,6 +704,10 @@ defmodule Emissary.OperationContractTest do
       got.received !== [{elem(hd(got.received ++ [{nil, nil}]), 0), arrived}] ->
         {:error, "the owner received #{inspect(got.received)}, not #{inspect(arrived)}"}
 
+      got.queued != :none and got.answered !== [got.queued] ->
+        {:error,
+         "the owner answered #{inspect(got.answered)}, not the queued #{inspect(got.queued)}"}
+
       # What the owner answered reaches the caller, in the caller's form.
       delivered(driver, got.answer) !== owned(driver, hd(got.answered)) ->
         {:error,
@@ -428,15 +722,23 @@ defmodule Emissary.OperationContractTest do
   end
 
   # The owner's answer as the driver's caller receives it: the result
-  # itself, the wire's as its text content, a frame's put as the revision
-  # saved or the word it was refused with, and a request only as approved:
-  # its frame is told nothing more.
+  # itself, the wire's as its text content and its structuredContent
+  # (absent for an answer that is no object), a frame's put as the
+  # revision saved or the word it was refused with, and a request only as
+  # approved: its frame is told nothing more.
   defp delivered(driver, {:ok, result})
        when driver in [:screen, :assistant, :frame_action, :chain, :turn, :device],
        do: result
 
-  defp delivered(:wire, {:ok, %{"result" => %{"isError" => false, "content" => [content]}}}),
-    do: Jason.decode!(content["text"])
+  defp delivered(
+         :wire,
+         {:ok,
+          %{
+            "result" =>
+              %{"isError" => false, "content" => [%{"type" => "text", "text" => text}]} = result
+          }}
+       ),
+       do: {Jason.decode!(text), Map.get(result, "structuredContent", :absent)}
 
   defp delivered(:request, {:answer, {"decided", %{"outcome" => "approved"} = decided}}),
     do: {:approved, Map.keys(decided)}
@@ -449,6 +751,8 @@ defmodule Emissary.OperationContractTest do
 
   # The owner's answer in the driver's form.
   defp owned(:request, _answer), do: {:approved, ["call", "outcome"]}
+  defp owned(:wire, answer) when is_map(answer), do: {answer, answer}
+  defp owned(:wire, answer), do: {answer, :absent}
   defp owned(:frame_state, {:ok, %{revision: revision}}), do: {:saved, revision}
   # A frame's put is refused by a word, its class's (`Prima.TinctureWire`):
   # its protocol carries no sentence.

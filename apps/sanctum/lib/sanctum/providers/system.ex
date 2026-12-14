@@ -67,7 +67,8 @@ defmodule Sanctum.Providers.System do
             auth: :anonymous,
             kind: :read,
             recorded: false,
-            planes: [:external, :in_chain]
+            planes: [:external, :in_chain],
+            answers: status_answers()
           ),
           Operation.new(
             "system",
@@ -88,7 +89,8 @@ defmodule Sanctum.Providers.System do
             ],
             kind: :write,
             planes: [:external],
-            permission: :admin
+            permission: :admin,
+            answers: [delivered_answer()]
           )
         ],
         description: "System health checks and notifications",
@@ -108,7 +110,8 @@ defmodule Sanctum.Providers.System do
             ],
             kind: :read,
             recorded: false,
-            planes: [:external, :in_chain]
+            planes: [:external, :in_chain],
+            answers: tools_answers()
           )
         ],
         description:
@@ -131,7 +134,8 @@ defmodule Sanctum.Providers.System do
             planes: [:external],
             permission: :storage_read,
             recovery: :replay_safe,
-            resource_schemes: ["arca"]
+            resource_schemes: ["arca"],
+            answers: [resource_answer()]
           )
         ],
         description:
@@ -140,6 +144,109 @@ defmodule Sanctum.Providers.System do
       )
     ]
   end
+
+  # What system's actions answer: the health of every service or of one,
+  # and a delivered notification. No word of an entry names an action.
+  defp status_answers do
+    head = [
+      Prima.Arg.new("status", :string, required: true, enum: ["ok", "degraded"]),
+      Prima.Arg.new("version", :string, required: true),
+      Prima.Arg.new("uptime_seconds", :integer, required: true),
+      Prima.Arg.new("services", {:map, Prima.Arg.new(nil, :string)},
+        required: true,
+        description: "Each service's state, and the states its providers report, by name"
+      )
+    ]
+
+    mcp =
+      Prima.Arg.new(
+        "mcp",
+        {:record,
+         [
+           Prima.Arg.new("protocol_version", :string, required: true),
+           Prima.Arg.new("tools_count", :integer, required: true),
+           Prima.Arg.new("resources_count", :integer, required: true)
+         ]},
+        required: true
+      )
+
+    [
+      Prima.Arg.new("all", {:record, head ++ [mcp]},
+        description: "With scope all or none: every service, and the MCP surface"
+      ),
+      Prima.Arg.new("service", {:record, head}, description: "With a service's scope: that one")
+    ]
+  end
+
+  defp delivered_answer,
+    do:
+      Prima.Arg.new(
+        "delivered",
+        {:record,
+         [
+           Prima.Arg.new("delivered", :boolean, required: true),
+           Prima.Arg.new("target", :string, required: true),
+           Prima.Arg.new("event", :string, required: true),
+           Prima.Arg.new("status_code", :integer, required: true)
+         ]},
+        description: "The notification the target took, and the HTTP code it answered"
+      )
+
+  # What `tools.list` answers once the gate has projected its handler's
+  # declarations into MCP's Tool objects (`Sanctum.Dispatch`): the
+  # listing, or with entry_ref the preview of that reagent's view.
+  defp tools_answers do
+    listed = Prima.Arg.new("tools", {:array, Prima.Arg.new(nil, mcp_tool())}, required: true)
+
+    [
+      Prima.Arg.new("listing", {:record, [listed]},
+        description: "Without entry_ref, or inside a running chain: the tools the caller may call"
+      ),
+      Prima.Arg.new(
+        "preview",
+        {:record,
+         [
+           listed,
+           Prima.Arg.new("entry_ref", :string, required: true),
+           Prima.Arg.new("filtered", :boolean,
+             required: true,
+             description: "True when the reagent sees its in-chain plane"
+           )
+         ]},
+        description: "With entry_ref outside a running chain: the tools as that reagent sees them"
+      )
+    ]
+  end
+
+  # MCP's Tool object (`Prima.MCP.Message.tool/1`). An outside server's
+  # tool carries no output schema.
+  defp mcp_tool,
+    do:
+      {:record,
+       [
+         Prima.Arg.new("name", :string, required: true),
+         Prima.Arg.new("description", :string, required: true),
+         Prima.Arg.new("inputSchema", :json, required: true),
+         Prima.Arg.new("title", :string),
+         Prima.Arg.new("icons", :json),
+         Prima.Arg.new("outputSchema", :json),
+         Prima.Arg.new("annotations", :json)
+       ]}
+
+  defp resource_answer,
+    do:
+      Prima.Arg.new(
+        "resource",
+        {:record,
+         [
+           Prima.Arg.new("content", :string,
+             required: true,
+             description: "The file's bytes, base64"
+           ),
+           Prima.Arg.new("mimeType", :string, required: true)
+         ]},
+        description: "The file the URI names"
+      )
 
   @impl true
   def resources, do: []
