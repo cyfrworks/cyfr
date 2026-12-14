@@ -26,6 +26,17 @@ defmodule PrismWeb.AnswersKeysTest do
   defp assigns(%Phoenix.LiveViewTest.View{pid: pid}), do: :sys.get_state(pid).socket.assigns
 
   # The secret the page's card shows to copy, as the code block holds it.
+  defp clipboard(view) do
+    [data] =
+      render(view)
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query("button[phx-click*='phx:clipboard']")
+      |> LazyHTML.attribute("phx-click")
+
+    [["dispatch", %{"detail" => %{"text" => value}}]] = Jason.decode!(data)
+    value
+  end
+
   defp shown_secret(view) do
     [shown] =
       Regex.run(~r/text-green-400 font-mono break-all">\s*([^<]*?)\s*<\/code>/, render(view),
@@ -46,6 +57,7 @@ defmodule PrismWeb.AnswersKeysTest do
       %{api_key: made} = least("key", "create", "created")
       serve(fn -> render_click(view, "create", %{"name" => "least", "tools" => ""}) end)
       assert shown_secret(view) == made
+      assert clipboard(view) == made
     end
 
     # On a page that made no key, so only the rotation can show a secret.
@@ -55,12 +67,13 @@ defmodule PrismWeb.AnswersKeysTest do
       %{api_key: rotated} = least("key", "rotate", "rotated")
       serve(fn -> render_click(view, "rotate", %{"id" => "least"}) end)
       assert shown_secret(view) == rotated
+      assert clipboard(view) == rotated
     end
 
     test "a key revoked, answered its least receipt, says what went", %{view: view} do
       %{message: message} = least("key", "revoke", "receipt")
       serve(fn -> render_click(view, "revoke", %{"id" => "least", "key_id" => "key_least"}) end)
-      assert assigns(view).flash["info"] == message
+      assert has_element?(view, "#flash-info span", message)
     end
   end
 
@@ -85,6 +98,7 @@ defmodule PrismWeb.AnswersKeysTest do
       end)
 
       assert %{name: ^name} = assigns(view).new_secret
+      assert has_element?(view, "code.text-blue-300", least("webhook", "create", "created").url)
       assert shown_secret(view) == secret
     end
 
@@ -93,6 +107,9 @@ defmodule PrismWeb.AnswersKeysTest do
       %{secret: secret, url: url} = least("webhook", "rotate", "rotated")
       serve(fn -> render_click(view, "rotate", %{"id" => "least"}) end)
       assert shown_secret(view) == secret
+
+      assert has_element?(view, ~s([data-test="old-secret"]))
+      assert clipboard(view) == secret
 
       assert [^url] =
                Regex.run(
@@ -105,7 +122,7 @@ defmodule PrismWeb.AnswersKeysTest do
     test "a webhook revoked, answered its least receipt, says what went", %{view: view} do
       %{message: message} = least("webhook", "revoke", "receipt")
       serve(fn -> render_click(view, "revoke", %{"id" => "least"}) end)
-      assert assigns(view).flash["info"] == message
+      assert has_element?(view, "#flash-info span", message)
     end
   end
 
@@ -135,6 +152,7 @@ defmodule PrismWeb.AnswersKeysTest do
       %{name: name} = least("session", "name", "name")
       serve(fn -> render_click(view, "identity_name", %{"name" => "least"}) end)
       assert view |> element(~s([data-test="identity-name"])) |> render() =~ ">@#{name}</p>"
+      refute has_element?(view, ~s([data-test="identity-name-error"]))
     end
   end
 

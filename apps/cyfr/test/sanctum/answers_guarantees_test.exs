@@ -281,4 +281,61 @@ defmodule Sanctum.AnswersGuaranteesTest do
              )
     end
   end
+
+  test "oauth.list answers exactly the preset providers" do
+    expected = Sanctum.Vault.OAuth.preset_providers()
+    refute accepts("oauth.list", %{example("oauth.list", :full) | presets: expected ++ expected})
+  end
+
+  for {name, possible} <- [
+        {"pairing.approve", ["active"]},
+        {"pairing.allow_again", ["revoked"]},
+        {"pairing.remove", ["revoked", "removed"]}
+      ] do
+    test "#{name} answers only the standing its act leaves" do
+      refute accepts(unquote(name), %{example(unquote(name), :full) | standing: "suspended"})
+
+      for size <- [:least, :full],
+          do: assert(example(unquote(name), size).standing in unquote(possible))
+    end
+  end
+
+  for name <- ~w(vault.revoke vault.delete) do
+    test "#{name}'s examples answer a list of affected answers" do
+      for size <- [:least, :full], do: assert(is_list(example(unquote(name), size).affected))
+    end
+  end
+
+  for name <- ~w(vault.create vault.list) do
+    test "#{name}'s examples carry a destination its own grammar admits" do
+      for size <- [:full, :least] do
+        answer = example(unquote(name), size)
+
+        for entry <- Map.get(answer, :entries, [answer[:entry]]) do
+          destination = entry.destination |> Jason.encode!() |> Jason.decode!()
+          assert {:ok, _} = Prima.Destination.from_map(destination)
+        end
+      end
+    end
+  end
+
+  for {field, bad} <- [
+        port: 0,
+        port: 65_536,
+        hosts: Enum.map(0..Prima.Destination.max_entries(), &"h#{&1}.example.org"),
+        paths: Enum.map(0..Prima.Destination.max_entries(), &"/p#{&1}")
+      ] do
+    test "vault.create refuses a destination its grammar refuses (#{field} #{inspect(bad, limit: 1)})" do
+      destination =
+        Map.put(%{hosts: ["example.org"], scheme: "https"}, unquote(field), unquote(bad))
+
+      assert {:error, _} =
+               destination |> Jason.encode!() |> Jason.decode!() |> Prima.Destination.from_map()
+
+      refute accepts(
+               "vault.create",
+               put_in(example("vault.create", :full), [:entry, :destination], destination)
+             )
+    end
+  end
 end
