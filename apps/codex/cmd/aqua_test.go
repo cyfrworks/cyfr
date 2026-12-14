@@ -165,6 +165,25 @@ func TestRenderAquaAgent(t *testing.T) {
 	}
 }
 
+// A crew member's read shows what its declared answer carries: its line,
+// what to avoid, its program or reagent, its model, whether it is off and
+// what it may use.
+func TestRenderAquaAgent_CrewShowsItsBrainAndTools(t *testing.T) {
+	program, model := "codex-cli", "gpt-5"
+	member := ops.AquaGetAnswer{
+		Name: "helper", Title: ops.Value("Helper"), Type: "crew",
+		Description: ops.Value("Writes"), Avoid: ops.Value(""),
+		Program: ops.Value(&program), Model: ops.Value(&model),
+		Disabled: ops.Value(true), Tools: ops.Value([]string{"notes.keep", "thread.post"}),
+	}
+	out := captureStdout(t, func() { renderAquaAgent(member) })
+	for _, want := range []string{"helper  Helper — Writes", "Program: codex-cli", "Model: gpt-5", "Off: set aside", "May use: notes.keep, thread.post"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("expected %q in output, got:\n%s", want, out)
+		}
+	}
+}
+
 func TestRenderAquaList_NoScrolls(t *testing.T) {
 	listed := roster(guide("aqua", "Aqua", "soul", "The athanor's assistant"))
 

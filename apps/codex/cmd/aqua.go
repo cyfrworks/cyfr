@@ -328,8 +328,9 @@ func renderAquaList(roster ops.AquaListAnswer, index *ops.AquaSkillListAnswer, s
 }
 
 // renderAquaAgent prints what get answered: the soul's prompt or a
-// guide's text, or, for a crew member, which has no prompt, its line and
-// what not to hand it.
+// guide's text, or, for a crew member, which has no prompt, its line,
+// what not to hand it, its brain and model, whether it is off and what it
+// may use.
 func renderAquaAgent(agent ops.AquaGetAnswer) {
 	if content, ok := agent.Content.Get(); ok {
 		fmt.Println(content)
@@ -340,6 +341,21 @@ func renderAquaAgent(agent ops.AquaGetAnswer) {
 	printAquaRow(len(agent.Name), aquaRow{agent.Name, title, description})
 	if avoid, _ := agent.Avoid.Get(); avoid != "" {
 		fmt.Printf("  Avoid: %s\n", avoid)
+	}
+	if program, _ := agent.Program.Get(); program != nil {
+		fmt.Printf("  Program: %s\n", *program)
+	}
+	if brain, _ := agent.BrainRef.Get(); brain != nil {
+		fmt.Printf("  Reagent: %s\n", *brain)
+	}
+	if model, _ := agent.Model.Get(); model != nil {
+		fmt.Printf("  Model: %s\n", *model)
+	}
+	if off, _ := agent.Disabled.Get(); off {
+		fmt.Println("  Off: set aside")
+	}
+	if tools, _ := agent.Tools.Get(); len(tools) > 0 {
+		fmt.Printf("  May use: %s\n", strings.Join(tools, ", "))
 	}
 }
 
