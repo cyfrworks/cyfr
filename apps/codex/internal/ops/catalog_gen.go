@@ -1245,6 +1245,8 @@ type AquaSkillUpdateArgs struct {
 	Description Field[string] `json:"description,omitzero"`
 	// The soul's prompt in markdown (update; a crew member has none: how it does a kind of job is a scroll), the scroll's body (skill_create/skill_update), or the file's text (skill_file)
 	Content Field[string] `json:"content,omitzero"`
+	// The content_digest the read answered for what is being changed: get's for the soul's prompt (update, required with content), skill_get's for the scroll (skill_update, required). The change is refused as a conflict when it has changed since, so one edit never writes over another.
+	ExpectedDigest string `json:"expected_digest"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.
@@ -1325,7 +1327,7 @@ type AquaUpdateArgs struct {
 	Disabled Field[*bool] `json:"disabled,omitzero"`
 	// update only, the soul ('aqua'): the crew member Aqua runs on, whose brain, model and options it takes; null names none. The soul has no brain of its own.
 	Member Field[*string] `json:"member,omitzero"`
-	// update only, required with content: the content_digest that get answered for the soul's prompt being edited. The update is refused as a conflict when the prompt has changed since, so one edit never writes over another.
+	// The content_digest the read answered for what is being changed: get's for the soul's prompt (update, required with content), skill_get's for the scroll (skill_update, required). The change is refused as a conflict when it has changed since, so one edit never writes over another.
 	ExpectedDigest Field[string] `json:"expected_digest,omitzero"`
 }
 

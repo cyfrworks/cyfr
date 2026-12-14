@@ -42,7 +42,8 @@ defmodule Aqua.Files.ProviderWritesTest do
 
     calls = [
       {"skill_create", %{"name" => "mine:sneak", "description" => "d", "content" => "c"}},
-      {"skill_update", %{"name" => "cyfr:capability-acquisition", "content" => "c"}},
+      {"skill_update",
+       %{"name" => "cyfr:capability-acquisition", "content" => "c", "expected_digest" => "d"}},
       {"skill_file", %{"name" => "mine:sneak", "path" => "skills/sneak/a.txt", "content" => "c"}},
       {"reset", %{"all" => true}},
       {"update", %{"name" => "aqua", "content" => "x"}},
@@ -139,11 +140,14 @@ defmodule Aqua.Files.ProviderWritesTest do
     assert "mine:kept-way" in Enum.map(index, & &1.name)
 
     # A change that names only a description keeps the body as stored.
+    {:ok, %{content_digest: read}} = Aqua.Files.Packs.skill(ctx, "mine:kept-way")
+
     assert {:ok, %{updated: "mine:kept-way"}} =
              in_chain.(%{
                "action" => "skill_update",
                "name" => "mine:kept-way",
-               "description" => "How the fern stays green"
+               "description" => "How the fern stays green",
+               "expected_digest" => read
              })
 
     assert {:ok, %{description: "How the fern stays green", body: "Water it weekly."}} =
@@ -561,8 +565,15 @@ defmodule Aqua.Files.ProviderWritesTest do
                "content" => "First."
              })
 
+    {:ok, %{content_digest: read}} = Aqua.Files.Packs.skill(ctx, name)
+
     assert {:ok, %{updated: ^name}} =
-             call.(%{"action" => "skill_update", "name" => name, "content" => "Second."})
+             call.(%{
+               "action" => "skill_update",
+               "name" => name,
+               "content" => "Second.",
+               "expected_digest" => read
+             })
 
     assert {:ok, %{written: ^name}} =
              call.(%{

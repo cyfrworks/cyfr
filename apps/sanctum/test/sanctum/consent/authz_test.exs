@@ -117,6 +117,15 @@ defmodule Sanctum.Consent.AuthzTest do
       assert Authz.message(:identity_gone) == Prima.Refusal.message(:identity_gone)
       refute Authz.message(:identity_gone) =~ "try again"
     end
+
+    # One sentence answers a key for every act only a person makes, so it
+    # names no act's page: it gave a vault entry's value on the Vault
+    # page for a crew member's delete too (the walk's S66).
+    test "a key's refusal names no one act's example, as it answers every act" do
+      assert Authz.message({:surface_not_permitted, :api_key}) ==
+               "Consent needs an interactive sign-in, which an API key cannot give: " <>
+                 "make this change in CYFR signed in."
+    end
   end
 
   describe "a revalidation's refusal" do

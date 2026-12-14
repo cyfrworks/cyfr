@@ -121,14 +121,17 @@
 {"args":{"folder":"x","name":"","owner":"x","ref":"x","repo":"x"},"name":"name \"\"","outcome":{"passed":{"folder":"x","name":"","owner":"x","ref":"x","repo":"x"}}}
 ]},
 {"action":"skill_update","planes":["external","in_chain"],"tool":"aqua","examples":[
-{"args":{"name":"x"},"name":"base","outcome":{"passed":{"name":"x"}}},
-{"args":{},"name":"name absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: name"}}},
-{"args":{"name":null},"canonical":{"class":"invalid_argument","message":"aqua.skill_update: the argument name is null; leave it out to keep it as it stands, or give it a value. An argument that can be cleared names the value that clears it in its description"},"name":"name null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'name' must be a string"}}},
-{"args":{"name":""},"name":"name \"\"","outcome":{"passed":{"name":""}}},
-{"args":{"description":null,"name":"x"},"canonical":{"class":"invalid_argument","message":"aqua.skill_update: the argument description is null; leave it out to keep it as it stands, or give it a value. An argument that can be cleared names the value that clears it in its description"},"name":"description null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'description' must be a string"}}},
-{"args":{"description":"","name":"x"},"name":"description \"\"","outcome":{"passed":{"description":"","name":"x"}}},
-{"args":{"content":null,"name":"x"},"canonical":{"class":"invalid_argument","message":"aqua.skill_update: the argument content is null; leave it out to keep it as it stands, or give it a value. An argument that can be cleared names the value that clears it in its description"},"name":"content null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'content' must be a string"}}},
-{"args":{"content":"","name":"x"},"logged":{"content":{"digest":"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","size":0},"name":"x"},"name":"content \"\"","outcome":{"passed":{"content":"","name":"x"}}}
+{"args":{"expected_digest":"x","name":"x"},"name":"base","outcome":{"passed":{"expected_digest":"x","name":"x"}}},
+{"args":{"expected_digest":"x"},"name":"name absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: name"}}},
+{"args":{"expected_digest":"x","name":null},"canonical":{"class":"invalid_argument","message":"aqua.skill_update: the argument name is null; leave it out to keep it as it stands, or give it a value. An argument that can be cleared names the value that clears it in its description"},"name":"name null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'name' must be a string"}}},
+{"args":{"expected_digest":"x","name":""},"name":"name \"\"","outcome":{"passed":{"expected_digest":"x","name":""}}},
+{"args":{"description":null,"expected_digest":"x","name":"x"},"canonical":{"class":"invalid_argument","message":"aqua.skill_update: the argument description is null; leave it out to keep it as it stands, or give it a value. An argument that can be cleared names the value that clears it in its description"},"name":"description null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'description' must be a string"}}},
+{"args":{"description":"","expected_digest":"x","name":"x"},"name":"description \"\"","outcome":{"passed":{"description":"","expected_digest":"x","name":"x"}}},
+{"args":{"content":null,"expected_digest":"x","name":"x"},"canonical":{"class":"invalid_argument","message":"aqua.skill_update: the argument content is null; leave it out to keep it as it stands, or give it a value. An argument that can be cleared names the value that clears it in its description"},"name":"content null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'content' must be a string"}}},
+{"args":{"content":"","expected_digest":"x","name":"x"},"logged":{"content":{"digest":"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","size":0},"expected_digest":"x","name":"x"},"name":"content \"\"","outcome":{"passed":{"content":"","expected_digest":"x","name":"x"}}},
+{"args":{"name":"x"},"name":"expected_digest absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: expected_digest"}}},
+{"args":{"expected_digest":null,"name":"x"},"canonical":{"class":"invalid_argument","message":"aqua.skill_update: the argument expected_digest is null; leave it out to keep it as it stands, or give it a value. An argument that can be cleared names the value that clears it in its description"},"name":"expected_digest null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'expected_digest' must be a string"}}},
+{"args":{"expected_digest":"","name":"x"},"name":"expected_digest \"\"","outcome":{"passed":{"expected_digest":"","name":"x"}}}
 ]},
 {"action":"status","planes":["external","in_chain"],"tool":"aqua","examples":[
 {"args":{},"name":"base","outcome":{"passed":{}}}

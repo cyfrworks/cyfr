@@ -159,11 +159,15 @@ defmodule Aqua.Files.ProviderTest do
       assert sentence =~ "copy the scroll into a pack of your own"
     end
 
+    {:ok, %{content_digest: read}} =
+      Tool.handle(ctx, %{"action" => "skill_get", "name" => "#{name}:x"})
+
     assert {:error, {:invalid_argument, _}} =
              Tool.handle(ctx, %{
                "action" => "skill_update",
                "name" => "#{name}:x",
-               "content" => "c"
+               "content" => "c",
+               "expected_digest" => read
              })
 
     assert {:error, {:invalid_argument, _}} =
@@ -1177,11 +1181,15 @@ defmodule Aqua.Files.ProviderToolTest do
           "field tables"
         )
 
+      {:ok, %{content_digest: read}} =
+        Tool.handle("aqua", ctx, %{"action" => "skill_get", "name" => "mine:pdf"})
+
       {:ok, %{updated: "mine:pdf"}} =
         Tool.handle("aqua", ctx, %{
           "action" => "skill_update",
           "name" => "mine:pdf",
-          "content" => "Read it twice."
+          "content" => "Read it twice.",
+          "expected_digest" => read
         })
 
       {:ok, skill} =
@@ -1195,8 +1203,59 @@ defmodule Aqua.Files.ProviderToolTest do
                Tool.handle("aqua", ctx, %{
                  "action" => "skill_update",
                  "name" => "mine:nope",
-                 "content" => "x"
+                 "content" => "x",
+                 "expected_digest" => read
                })
+    end
+
+    # Two editors of one scroll: the second save wrote over the first with
+    # no word (the walk's S29). A change carries the revision its writer
+    # read; one made since refuses it, and a change that names none is
+    # refused, never read as whatever stands.
+    test "a scroll's change carries the revision read: a scroll changed since, or none named, is refused",
+         %{ctx: ctx} do
+      {:ok, _} =
+        Tool.handle("aqua", ctx, %{
+          "action" => "skill_create",
+          "name" => "mine:ivy",
+          "description" => "Climbs walls",
+          "content" => "Water it."
+        })
+
+      {:ok, %{content_digest: read}} =
+        Tool.handle("aqua", ctx, %{"action" => "skill_get", "name" => "mine:ivy"})
+
+      assert {:ok, %{updated: "mine:ivy"}} =
+               Tool.handle("aqua", ctx, %{
+                 "action" => "skill_update",
+                 "name" => "mine:ivy",
+                 "content" => "First window.",
+                 "expected_digest" => read
+               })
+
+      assert {:error, {:conflict, said}} =
+               Tool.handle("aqua", ctx, %{
+                 "action" => "skill_update",
+                 "name" => "mine:ivy",
+                 "content" => "Second window.",
+                 "expected_digest" => read
+               })
+
+      assert said =~ "changed since you read it"
+
+      assert {:error, {:invalid_argument, said}} =
+               Tool.handle("aqua", ctx, %{
+                 "action" => "skill_update",
+                 "name" => "mine:ivy",
+                 "description" => "Blind"
+               })
+
+      assert said =~ "expected_digest"
+
+      assert {:ok, %{content: "First window.", description: "Climbs walls", content_digest: now}} =
+               Tool.handle("aqua", ctx, %{"action" => "skill_get", "name" => "mine:ivy"})
+
+      assert now != read
     end
 
     test "a scroll needs a line and a body, and a name nobody holds", %{ctx: ctx} do
@@ -1236,12 +1295,19 @@ defmodule Aqua.Files.ProviderToolTest do
     end
 
     test "CYFR's own scroll is never edited or deleted; the person's own goes", %{ctx: ctx} do
+      {:ok, %{content_digest: read}} =
+        Tool.handle("aqua", ctx, %{
+          "action" => "skill_get",
+          "name" => "cyfr:capability-acquisition"
+        })
+
       for args <- [
             %{"action" => "skill_delete", "name" => "cyfr:capability-acquisition"},
             %{
               "action" => "skill_update",
               "name" => "cyfr:capability-acquisition",
-              "content" => "Shortened."
+              "content" => "Shortened.",
+              "expected_digest" => read
             },
             %{
               "action" => "skill_create",
