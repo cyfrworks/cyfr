@@ -112,7 +112,7 @@ defmodule Aqua.SeedContractTest do
              soul.tools
   end
 
-  test "every action the seed may call is in a turn's authority and reachable in-chain" do
+  test "every action the seed may call is offered to a turn and reachable in-chain" do
     granted = MapSet.new(granted())
 
     failures =
@@ -124,7 +124,7 @@ defmodule Aqua.SeedContractTest do
     assert failures == [], Enum.join(failures, "\n")
   end
 
-  test "a turn's authority names nothing the registry cannot serve" do
+  test "what a turn is offered names nothing the registry cannot serve" do
     caps = caps()
     granted = granted()
 
@@ -143,7 +143,7 @@ defmodule Aqua.SeedContractTest do
     assert refused == [], "caps grant actions a chain cannot reach: #{inspect(refused)}"
   end
 
-  test "a turn's authority names nothing the seed does not ask for" do
+  test "what a turn is offered names nothing the seed does not ask for" do
     asked = seed_keys() |> Enum.map(&elem(&1, 1)) |> MapSet.new()
     unasked = Enum.reject(caps(), &MapSet.member?(asked, &1))
     assert unasked == [], "caps grant actions no shipped file names: #{inspect(unasked)}"
@@ -436,8 +436,8 @@ defmodule Aqua.SeedContractTest do
 
   # The layout is the person's arrangement: the soul is offered its read
   # and its edit. The layout's write is an agent's alone and only by its
-  # exact name, so a turn's authority names both.
-  test "the soul is offered the layout's read and edit, and a turn's authority names both" do
+  # exact name, so the soul's list names both.
+  test "the soul is offered the layout's read and edit" do
     {:ok, soul} = Aqua.Files.Agent.parse("aqua", File.read!(soul_file()))
 
     assert ~w(layout.edit layout.get) -- soul.tools == []
@@ -455,7 +455,7 @@ defmodule Aqua.SeedContractTest do
     key = "#{tool}.#{action}"
 
     [
-      if(not MapSet.member?(granted, key), do: "is not in a turn's authority"),
+      if(not MapSet.member?(granted, key), do: "is not offered to a turn"),
       if(
         match?({:ok, _}, Sanctum.Catalog.get_tool(tool)) and
           not Aqua.turn_reachable?(tool, action),
