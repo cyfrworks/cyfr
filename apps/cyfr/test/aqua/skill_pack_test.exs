@@ -182,6 +182,18 @@ defmodule Aqua.SkillPackTest do
     assert {:ok, %{offered: "superpowers"}} = offer(ctx, @offer, lineage)
   end
 
+  # The offer is held to the entry it declares (`Prima.Operation`'s
+  # `answers`), required fields and all.
+  test "an offer is its declared entry", %{ctx: ctx} do
+    Prima.Test.Answers.assert_answer(
+      Aqua.Providers.Aqua,
+      "aqua",
+      "skill_pack",
+      "offered",
+      offer(ctx, @offer, turn!(ctx))
+    )
+  end
+
   test "skill_list names each pack's origin, source, folder, version and switch, in both of " <>
          "its answers",
        %{ctx: ctx} do

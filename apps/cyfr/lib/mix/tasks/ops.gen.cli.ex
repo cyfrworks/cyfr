@@ -341,7 +341,11 @@ defmodule Mix.Tasks.Ops.Gen.Cli do
   An operation that declares what it answers carries `answers`: for
   each entry by name, its `full` and `least` examples
   (`Prima.Operation.example_answer/3`), as the wire carries them, and
-  `whole`, the full one with every integer written with a zero fraction.
+  `whole`, the full one with every integer written with a zero fraction;
+  and `answer_schemas`, each entry's value schema (`Prima.Arg.value_schema/1`)
+  without its descriptions: the declaration's own account of which fields
+  are required, which nullable and which enums, which a reader's test
+  holds a generated reader to.
   """
   @spec vector([Prima.Operation.t()]) :: String.t()
   def vector(operations \\ all_operations()) do
@@ -381,6 +385,7 @@ defmodule Mix.Tasks.Ops.Gen.Cli do
     head =
       %{"tool" => operation.tool, "action" => operation.action, "planes" => operation.planes}
       |> put_if(is_list(operation.answers), "answers", fn -> answers(operation) end)
+      |> put_if(is_list(operation.answers), "answer_schemas", fn -> answer_schemas(operation) end)
       |> json()
 
     String.trim_trailing(head, "}") <> ~s(,"examples":[\n) <> examples <> "\n]}"
@@ -396,6 +401,29 @@ defmodule Mix.Tasks.Ops.Gen.Cli do
          "least" => Prima.Operation.example_answer(operation, entry, :least),
          "whole" => whole(declared, full)
        }}
+    end)
+  end
+
+  defp answer_schemas(operation) do
+    Map.new(Prima.Operation.entries(operation), fn %Prima.Arg{name: entry} = declared ->
+      {entry, declared |> Prima.Arg.value_schema() |> undescribed()}
+    end)
+  end
+
+  # A value schema without its words: only a schema's own description goes,
+  # never a property that is named description.
+  defp undescribed(schema) when is_map(schema) do
+    schema
+    |> Map.delete("description")
+    |> Map.new(fn
+      {"properties", properties} ->
+        {"properties", Map.new(properties, fn {name, value} -> {name, undescribed(value)} end)}
+
+      {key, value} when key in ["items", "additionalProperties"] and is_map(value) ->
+        {key, undescribed(value)}
+
+      pair ->
+        pair
     end)
   end
 

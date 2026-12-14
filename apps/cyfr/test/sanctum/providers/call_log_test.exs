@@ -213,6 +213,67 @@ defmodule Sanctum.Providers.CallLogTest do
   # handler denies an unprivileged context. Pins authorization on all current
   # actions and fails when a future action ships without an authorize call
   # (an unauthorized probe must never fall through to a data-bearing path).
+  # Each success is held to the entry its action declares
+  # (`Prima.Operation`'s `answers`), required fields and all.
+  describe "what each action answers" do
+    test "every action of call_log declares what it answers, whose answers name no other action" do
+      [tool] = MCP.tools()
+      assert Enum.all?(tool.operations, &match?([_ | _], Prima.Operation.entries(&1)))
+      assert tool.output_schema
+      assert_views_name_no_other_action(tool)
+    end
+
+    test "each success is its declared entry", %{ctx: ctx} do
+      decision =
+        Prima.Decision.new(
+          call_id: Prima.UUID7.generate_id("call"),
+          request_id: Prima.UUID7.request_id(),
+          user_id: ctx.user_id,
+          athanor_id: ctx.athanor_id,
+          plane: :external,
+          tool: "storage",
+          action: "get",
+          inserted_at: DateTime.utc_now(),
+          admission: :admitted
+        )
+
+      :ok = Sanctum.Decisions.open(ctx, decision, %{input: %{"path" => "data/x"}})
+      held = &Prima.Test.Answers.assert_answer(MCP, "call_log", &1, &2, &3)
+
+      call = fn action, args ->
+        MCP.handle("call_log", actor(ctx), Map.put(args, "action", action))
+      end
+
+      assert %{logs: [_]} =
+               held.("list", "logs", call.("list", %{"request_id" => decision.request_id}))
+
+      held.("get", "call", call.("get", %{"id" => decision.call_id}))
+
+      assert %{call_logs: [_], decisions: [_]} =
+               held.(
+                 "correlate",
+                 "correlation",
+                 call.("correlate", %{"request_id" => decision.request_id})
+               )
+
+      assert %{total: total} = held.("stats", "stats", call.("stats", %{}))
+      assert total >= 1
+    end
+
+    # A row's door, status and refusal class are each one of their
+    # vocabulary's values (`Prima.Via`, `Arca.CallLog`, `Prima.Refusal`).
+    test "a row's via, status and refusal class are declared with their vocabularies" do
+      [tool] = MCP.tools()
+      get = Enum.find(tool.operations, &(&1.action == "get"))
+      row = Prima.Operation.example_answer(get, "call", :full)
+
+      for field <- [:via, :status, :refusal_class] do
+        refute Prima.Operation.answer_error(get, "call", %{row | field => "__unknown__"}) == nil,
+               "#{field}"
+      end
+    end
+  end
+
   describe "declared tool actions all authorize" do
     test "every declared action denies a context without permissions" do
       no_perm_ctx = %Context{
@@ -350,6 +411,24 @@ defmodule Sanctum.Providers.CallLogTest do
   end
 
   defp actor(ctx), do: Sanctum.Context.actor(ctx)
+
+  # A caller shown one action of the tool learns of no other from what it
+  # answers: no word of an entry or a field names another action.
+  defp assert_views_name_no_other_action(tool) do
+    actions = Enum.map(tool.operations, & &1.action)
+
+    for action <- actions do
+      view = Prima.Operation.restrict(tool, [action])
+
+      words =
+        view.output_schema
+        |> Jason.encode!()
+        |> String.downcase()
+        |> String.split(~r/[^a-z_]+/)
+
+      assert Enum.filter(actions -- [action], &(&1 in words)) == [], action
+    end
+  end
 
   defp instance, do: Arca.Test.SuiteBoot.instance()
 

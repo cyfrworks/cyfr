@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cyfr/codex/internal/ops"
 	"github.com/cyfr/codex/internal/output"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -101,19 +102,26 @@ func TestAquaGetExamplesNameWhatShips(t *testing.T) {
 	}
 }
 
-func TestRenderAquaList(t *testing.T) {
-	result := map[string]any{
-		"guides": []any{
-			map[string]any{"name": "aqua", "title": "Aqua", "type": "soul", "description": "The athanor's assistant"},
-			map[string]any{"name": "explorer", "title": "Explorer", "type": "crew", "description": "Researches the web"},
-			map[string]any{"name": "reagent-guide", "title": "Reagent Guide", "type": "doc", "description": "Building reagents"},
-		},
-		"skills": []any{
-			map[string]any{"name": "release-notes", "title": "release-notes", "description": "How to write release notes"},
-		},
-	}
+// The roster and the index as the command reads them, typed.
+func roster(guides ...ops.AquaListAnswerGuidesItem) ops.AquaListAnswer {
+	return ops.AquaListAnswer{Guides: guides, Count: ops.Int(len(guides))}
+}
 
-	out := captureStdout(t, func() { renderAquaList(result) })
+func guide(name, title string, kind ops.AquaListAnswerGuidesItemType, description string) ops.AquaListAnswerGuidesItem {
+	return ops.AquaListAnswerGuidesItem{Name: name, Title: title, Type: kind, Description: description}
+}
+
+func TestRenderAquaList(t *testing.T) {
+	listed := roster(
+		guide("aqua", "Aqua", "soul", "The athanor's assistant"),
+		guide("explorer", "Explorer", "crew", "Researches the web"),
+		guide("reagent-guide", "Reagent Guide", "doc", "Building reagents"),
+	)
+	index := &ops.AquaSkillListAnswer{Skills: []ops.AquaSkillListAnswerSkillsItem{
+		{Name: "release-notes", Title: "release-notes", Description: "How to write release notes"},
+	}}
+
+	out := captureStdout(t, func() { renderAquaList(listed, index, nil) })
 
 	// Sections in the server's order, each entry under its own heading.
 	ordered := []string{
@@ -142,30 +150,44 @@ func TestRenderAquaList(t *testing.T) {
 // A crew member has no prompt: get shows its line and what to avoid, never
 // an empty prompt; the soul's prompt prints as it is.
 func TestRenderAquaAgent(t *testing.T) {
-	member := map[string]any{
-		"name": "explorer", "title": "Explorer", "type": "crew",
-		"description": "Deep web research", "avoid": "Changing files",
+	member := ops.AquaGetAnswer{
+		Name: "explorer", Title: ops.Value("Explorer"), Type: "crew",
+		Description: ops.Value("Deep web research"), Avoid: ops.Value("Changing files"),
 	}
 	if out := captureStdout(t, func() { renderAquaAgent(member) }); out !=
 		"  explorer  Explorer — Deep web research\n  Avoid: Changing files\n" {
 		t.Errorf("a crew member should print its line and what to avoid, got:\n%q", out)
 	}
 
-	soul := map[string]any{"name": "aqua", "type": "soul", "content": "# Aqua\n\nYou are Aqua."}
+	soul := ops.AquaGetAnswer{Name: "aqua", Type: "soul", Content: ops.Value("# Aqua\n\nYou are Aqua.")}
 	if out := captureStdout(t, func() { renderAquaAgent(soul) }); out != "# Aqua\n\nYou are Aqua.\n" {
 		t.Errorf("the soul should print its prompt, got:\n%q", out)
 	}
 }
 
-func TestRenderAquaList_NoScrolls(t *testing.T) {
-	result := map[string]any{
-		"guides": []any{
-			map[string]any{"name": "aqua", "title": "Aqua", "type": "soul", "description": "The athanor's assistant"},
-		},
-		"skills": []any{},
+// A crew member's read shows what its declared answer carries: its line,
+// what to avoid, its program or reagent, its model, whether it is off and
+// what it may use.
+func TestRenderAquaAgent_CrewShowsItsBrainAndTools(t *testing.T) {
+	program, model := "codex-cli", "gpt-5"
+	member := ops.AquaGetAnswer{
+		Name: "helper", Title: ops.Value("Helper"), Type: "crew",
+		Description: ops.Value("Writes"), Avoid: ops.Value(""),
+		Program: ops.Value(&program), Model: ops.Value(&model),
+		Disabled: ops.Value(true), Tools: ops.Value([]string{"notes.keep", "thread.post"}),
 	}
+	out := captureStdout(t, func() { renderAquaAgent(member) })
+	for _, want := range []string{"helper  Helper — Writes", "Program: codex-cli", "Model: gpt-5", "Off: set aside", "May use: notes.keep, thread.post"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("expected %q in output, got:\n%s", want, out)
+		}
+	}
+}
 
-	out := captureStdout(t, func() { renderAquaList(result) })
+func TestRenderAquaList_NoScrolls(t *testing.T) {
+	listed := roster(guide("aqua", "Aqua", "soul", "The athanor's assistant"))
+
+	out := captureStdout(t, func() { renderAquaList(listed, &ops.AquaSkillListAnswer{}, nil) })
 
 	for _, want := range []string{"Scrolls\n  none yet", "Crew\n  none"} {
 		if !strings.Contains(out, want) {
@@ -178,15 +200,12 @@ func TestRenderAquaList_NoScrolls(t *testing.T) {
 // be fetched the first three sections still print, and the scrolls say
 // why they are missing instead of the whole listing failing.
 func TestRenderAquaList_ScrollsUnavailable(t *testing.T) {
-	result := map[string]any{
-		"guides": []any{
-			map[string]any{"name": "aqua", "title": "Aqua", "type": "soul", "description": "The athanor's assistant"},
-			map[string]any{"name": "explorer", "title": "Explorer", "type": "crew", "description": "Researches the web"},
-		},
-		"skills_error": "connection reset",
-	}
+	listed := roster(
+		guide("aqua", "Aqua", "soul", "The athanor's assistant"),
+		guide("explorer", "Explorer", "crew", "Researches the web"),
+	)
 
-	out := captureStdout(t, func() { renderAquaList(result) })
+	out := captureStdout(t, func() { renderAquaList(listed, nil, errors.New("connection reset")) })
 
 	for _, want := range []string{"Soul", "aqua ", "Crew", "explorer", "Guides\n  none", "Scrolls: unavailable (connection reset)"} {
 		if !strings.Contains(out, want) {
@@ -212,7 +231,7 @@ func TestWithScrolls(t *testing.T) {
 	if _, ok := merged["skills_error"]; ok {
 		t.Errorf("a successful fetch should carry no skills_error, got %v", merged)
 	}
-	if got := mapsOf(merged["skills"]); len(got) != 1 || str(got[0]["name"]) != "triage" {
+	if got, _ := merged["skills"].([]any); len(got) != 1 || str(got[0].(map[string]any)["name"]) != "triage" {
 		t.Errorf("expected the scrolls under skills, got %v", merged["skills"])
 	}
 
@@ -220,7 +239,7 @@ func TestWithScrolls(t *testing.T) {
 	if _, ok := failed["skills"]; ok {
 		t.Errorf("a failed fetch should carry no skills key, got %v", failed)
 	}
-	if str(failed["skills_error"]) != "boom" || len(mapsOf(failed["guides"])) != 1 {
+	if guides, _ := failed["guides"].([]any); str(failed["skills_error"]) != "boom" || len(guides) != 1 {
 		t.Errorf("expected the listing kept with skills_error, got %v", failed)
 	}
 }
@@ -245,7 +264,7 @@ func TestAquaList_JSONCarriesSkillsError(t *testing.T) {
 	if _, ok := decoded["skills"]; ok {
 		t.Errorf("expected no skills key, got %v", decoded["skills"])
 	}
-	if len(mapsOf(decoded["guides"])) != 1 {
+	if guides, _ := decoded["guides"].([]any); len(guides) != 1 {
 		t.Errorf("expected the guides kept, got %v", decoded["guides"])
 	}
 	if strings.Contains(out, "Soul") {
@@ -254,16 +273,16 @@ func TestAquaList_JSONCarriesSkillsError(t *testing.T) {
 }
 
 func TestRenderAquaStatus(t *testing.T) {
-	result := map[string]any{
-		"files": []any{
-			map[string]any{"path": "aqua/aqua.md", "state": "bundled_modified"},
-			map[string]any{"path": "aqua/crew/explorer.md", "state": "bundled"},
-			map[string]any{"path": "aqua/skills/release-notes", "state": "user"},
+	status := ops.AquaStatusAnswer{
+		Files: []ops.AquaStatusAnswerFilesItem{
+			{Path: "aqua/aqua.md", State: "bundled_modified"},
+			{Path: "aqua/crew/explorer.md", State: "bundled"},
+			{Path: "aqua/skills/release-notes", State: "user"},
 		},
-		"count": float64(3),
+		Count: 3,
 	}
 
-	out := captureStdout(t, func() { renderAquaStatus(result) })
+	out := captureStdout(t, func() { renderAquaStatus(status) })
 
 	for _, want := range []string{"PATH", "STATE", "aqua/aqua.md", "edited", "aqua/crew/explorer.md", "bundled", "aqua/skills/release-notes", "yours"} {
 		if !strings.Contains(out, want) {
@@ -278,22 +297,22 @@ func TestRenderAquaStatus(t *testing.T) {
 }
 
 func TestRenderAquaStatus_Empty(t *testing.T) {
-	out := captureStdout(t, func() { renderAquaStatus(map[string]any{"files": []any{}}) })
+	out := captureStdout(t, func() { renderAquaStatus(ops.AquaStatusAnswer{}) })
 	if !strings.Contains(out, "No files.") {
 		t.Errorf("expected empty-state message, got:\n%s", out)
 	}
 }
 
 func TestRenderScrollList(t *testing.T) {
-	result := map[string]any{
-		"skills": []any{
-			map[string]any{"name": "release-notes", "description": "How to write release notes"},
-			map[string]any{"name": "triage", "description": "How to triage a report"},
+	index := ops.AquaSkillListAnswer{
+		Skills: []ops.AquaSkillListAnswerSkillsItem{
+			{Name: "release-notes", Description: "How to write release notes"},
+			{Name: "triage", Description: "How to triage a report"},
 		},
-		"count": float64(2),
+		Count: 2,
 	}
 
-	out := captureStdout(t, func() { renderScrollList(result) })
+	out := captureStdout(t, func() { renderScrollList(index) })
 
 	for _, want := range []string{"NAME", "DESCRIPTION", "release-notes", "How to write release notes", "triage"} {
 		if !strings.Contains(out, want) {
@@ -303,22 +322,22 @@ func TestRenderScrollList(t *testing.T) {
 }
 
 func TestRenderScrollList_Empty(t *testing.T) {
-	out := captureStdout(t, func() { renderScrollList(map[string]any{"skills": []any{}, "count": float64(0)}) })
+	out := captureStdout(t, func() { renderScrollList(ops.AquaSkillListAnswer{}) })
 	if !strings.Contains(out, "No scrolls in the packs switched on") {
 		t.Errorf("expected empty-state message, got:\n%s", out)
 	}
 }
 
 func TestRenderScroll(t *testing.T) {
-	result := map[string]any{
-		"name":        "release-notes",
-		"description": "How to write release notes",
-		"format":      "markdown",
-		"content":     "# Release notes\n\nLead with what changed for the reader.",
-		"resources":   []any{"template.md", "examples/good.md"},
+	scroll := ops.AquaSkillGetAnswer{
+		Name:        "release-notes",
+		Description: ops.Value("How to write release notes"),
+		Format:      "markdown",
+		Content:     ops.Value("# Release notes\n\nLead with what changed for the reader."),
+		Resources:   ops.Value([]string{"template.md", "examples/good.md"}),
 	}
 
-	out := captureStdout(t, func() { renderScroll(result) })
+	out := captureStdout(t, func() { renderScroll(scroll) })
 
 	for _, want := range []string{
 		"release-notes — How to write release notes",
@@ -332,15 +351,117 @@ func TestRenderScroll(t *testing.T) {
 }
 
 func TestRenderScroll_NoDescriptionNoResources(t *testing.T) {
-	result := map[string]any{"name": "bare", "content": "body", "resources": []any{}}
+	scroll := ops.AquaSkillGetAnswer{Name: "bare", Content: ops.Value("body"), Resources: ops.Value([]string{})}
 
-	out := captureStdout(t, func() { renderScroll(result) })
+	out := captureStdout(t, func() { renderScroll(scroll) })
 
 	if !strings.HasPrefix(out, "bare\n\nbody\n") {
 		t.Errorf("expected the bare name, a blank line and the body, got:\n%q", out)
 	}
 	if strings.Contains(out, "Resources") {
 		t.Errorf("no resources should print no line, got:\n%s", out)
+	}
+}
+
+// Each read of cyfr aqua prints what its declaration's least answer
+// carries, without an error: the command reads only what the answer must
+// hold.
+func TestAquaCommands_ReadTheirLeastAnswers(t *testing.T) {
+	for _, c := range []struct {
+		argv    []string
+		answers []string
+	}{
+		{[]string{"aqua", "list"}, []string{
+			contractAnswer(t, "aqua.list", "roster", "least", nil),
+			contractAnswer(t, "aqua.skill_list", "index", "least", nil),
+		}},
+		{[]string{"aqua", "get", "aqua"}, []string{contractAnswer(t, "aqua.get", "soul", "least", nil)}},
+		{[]string{"aqua", "get", "explorer"}, []string{contractAnswer(t, "aqua.get", "crew", "least", nil)}},
+		{[]string{"aqua", "get", "reagent-guide"}, []string{contractAnswer(t, "aqua.get", "guide", "least", nil)}},
+		{[]string{"aqua", "status"}, []string{contractAnswer(t, "aqua.status", "status", "least", nil)}},
+		{[]string{"aqua", "skills"}, []string{contractAnswer(t, "aqua.skill_list", "index", "least", nil)}},
+		{[]string{"aqua", "skills", "get", "mine:ivy"}, []string{contractAnswer(t, "aqua.skill_get", "scroll", "least", nil)}},
+	} {
+		srv := newCLIServer(t, "", c.answers...)
+		if out, err := runCLI(t, srv, c.argv...); err != nil {
+			t.Errorf("%v on its least answer: %v\n%s", c.argv, err, out)
+		}
+	}
+}
+
+// A read cyfr aqua cannot hold as its declaration says is the command's
+// error, never a listing or a scroll printed blank.
+func TestAquaCommands_AnAnswerTheyCannotReadIsAnError(t *testing.T) {
+	for _, c := range []struct {
+		argv    []string
+		answers []string
+	}{
+		// A roster with no guides, a soul's read with no name, files with no
+		// state, an index with no packs, and a scroll with no name.
+		{[]string{"aqua", "list"}, []string{`{"count":0,"refused":[]}`, `{"skills":[],"count":0,"packs":[]}`}},
+		{[]string{"aqua", "get", "aqua"}, []string{`{"format":"markdown","type":"soul","content":"You are Aqua."}`}},
+		{[]string{"aqua", "status"}, []string{`{"files":[{"path":"aqua/aqua.md"}],"count":1}`}},
+		{[]string{"aqua", "skills"}, []string{`{"skills":[],"count":0}`}},
+		{[]string{"aqua", "skills", "get", "mine:ivy"}, []string{`{"format":"markdown","content":"Climb walls."}`}},
+	} {
+		srv := newCLIServer(t, "", c.answers...)
+		out, err := runCLI(t, srv, c.argv...)
+		if err == nil || !strings.Contains(err.Error(), "is not the shape this command line reads") {
+			t.Errorf("%v read an answer it cannot hold: err = %v\n%s", c.argv, err, out)
+		}
+	}
+}
+
+// A read without what its own entry requires is unreadable whatever its
+// shape shares with another entry's: a soul, a guide or a scroll with no
+// body is the command's error, under --json too, never a page printed short.
+func TestAquaCommands_AReadWithoutItsEntrysFieldsIsAnError(t *testing.T) {
+	without := func(operation, entry string, set map[string]any, drop ...string) string {
+		var answer map[string]any
+		if err := json.Unmarshal([]byte(contractAnswer(t, operation, entry, "least", set)), &answer); err != nil {
+			t.Fatal(err)
+		}
+		for _, field := range drop {
+			delete(answer, field)
+		}
+		raw, _ := json.Marshal(answer)
+		return string(raw)
+	}
+	for _, c := range []struct {
+		argv   []string
+		answer string
+	}{
+		{[]string{"aqua", "get", "aqua"}, without("aqua.get", "soul", nil, "content")},
+		{[]string{"aqua", "get", "aqua"}, without("aqua.get", "soul", nil, "content_digest")},
+		{[]string{"aqua", "get", "reagent-guide"}, without("aqua.get", "guide", nil, "content")},
+		{[]string{"aqua", "skills", "get", "mine:ivy"}, without("aqua.skill_get", "scroll", nil, "content")},
+		{[]string{"aqua", "skills", "get", "mine:ivy"}, without("aqua.skill_get", "scroll", nil, "resources")},
+	} {
+		for _, mode := range [][]string{nil, {"--json"}} {
+			argv := append(append([]string{}, c.argv...), mode...)
+			out, err := runCLI(t, newCLIServer(t, "", c.answer), argv...)
+			if err == nil || !strings.Contains(err.Error(), "is not the shape this command line reads") {
+				t.Errorf("%v read %s: err = %v\n%s", argv, c.answer, err, out)
+			}
+		}
+	}
+}
+
+// Under --json a read is held to its declaration as without it: an answer
+// a command cannot read is its error, and nothing of it is printed.
+func TestAquaCommands_UnderJSONAnAnswerTheyCannotReadIsAnError(t *testing.T) {
+	for _, argv := range [][]string{
+		{"aqua", "list", "--json"},
+		{"aqua", "get", "aqua", "--json"},
+		{"aqua", "status", "--json"},
+		{"aqua", "skills", "--json"},
+		{"aqua", "skills", "get", "mine:ivy", "--json"},
+	} {
+		srv := newCLIServer(t, "", `{"unexpected":"kept"}`, `{"skills":[]}`)
+		out, err := runCLI(t, srv, argv...)
+		if err == nil || strings.Contains(out, "kept") {
+			t.Errorf("%v printed an answer it cannot read: err = %v\n%s", argv, err, out)
+		}
 	}
 }
 

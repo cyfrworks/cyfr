@@ -72,7 +72,8 @@ defmodule Arca.Providers.Records do
             kind: :read,
             recorded: false,
             planes: [:external],
-            permission: :storage_read
+            permission: :storage_read,
+            answers: [execution_answer()]
           ),
           Operation.new(
             "record",
@@ -93,7 +94,8 @@ defmodule Arca.Providers.Records do
             kind: :read,
             recorded: false,
             planes: [:external],
-            permission: :storage_read
+            permission: :storage_read,
+            answers: [executions_answer()]
           ),
           Operation.new(
             "record",
@@ -113,7 +115,8 @@ defmodule Arca.Providers.Records do
             kind: :read,
             recorded: false,
             planes: [:external, :in_chain],
-            permission: :storage_read
+            permission: :storage_read,
+            answers: [payload_answer()]
           )
         ],
         description: "Query execution records - get or list executions",
@@ -133,7 +136,8 @@ defmodule Arca.Providers.Records do
         Operation.new("retention", "get", "Get retention", [],
           kind: :read,
           planes: [:external],
-          permission: :storage_read
+          permission: :storage_read,
+          answers: [settings_answer()]
         ),
         Operation.new(
           "retention",
@@ -152,7 +156,8 @@ defmodule Arca.Providers.Records do
           ],
           kind: :write,
           planes: [:external],
-          permission: :storage_write
+          permission: :storage_write,
+          answers: [updated_answer()]
         ),
         Operation.new(
           "retention",
@@ -172,13 +177,153 @@ defmodule Arca.Providers.Records do
           ],
           kind: :destructive,
           planes: [:external],
-          permission: :admin
+          permission: :admin,
+          answers: cleanup_answers()
         )
       ],
       description: "Manage data retention policies - get settings, set settings, or run cleanup",
       title: "Retention"
     )
   end
+
+  # What record's actions answer: an execution as `execution_to_map/1`
+  # writes it, a list of them, and a retained payload. No word of an
+  # entry names an action.
+  defp execution_answer,
+    do: Prima.Arg.new("execution", {:record, execution_fields()}, description: "One execution")
+
+  defp executions_answer,
+    do:
+      Prima.Arg.new(
+        "executions",
+        {:record,
+         [
+           Prima.Arg.new(
+             "executions",
+             {:array, Prima.Arg.new(nil, {:record, execution_fields()})},
+             required: true
+           )
+         ]},
+        description: "The executions the filters match"
+      )
+
+  defp payload_answer do
+    text = fn name, opts -> Prima.Arg.new(name, :string, [required: true] ++ opts) end
+
+    Prima.Arg.new(
+      "payload",
+      {:record,
+       [
+         text.("execution_id", []),
+         text.("kind", enum: ["input", "result"]),
+         text.("digest", []),
+         Prima.Arg.new("bytes", :integer, required: true),
+         text.("retention_class", []),
+         text.("content", description: "The payload's bytes, base64"),
+         text.("mimeType", [])
+       ]},
+      description: "One retained payload"
+    )
+  end
+
+  @doc false
+  # One execution's fields as `execution_to_map/1` writes them. The call
+  # log's correlation declares its executions leg with them.
+  @spec execution_fields() :: [Prima.Arg.t()]
+  def execution_fields do
+    text = fn name, opts -> Prima.Arg.new(name, :string, [required: true] ++ opts) end
+    # The execution's own, as stored; null when none was kept.
+    json = fn name -> Prima.Arg.new(name, :json, required: true, nullable: true) end
+
+    [
+      text.("id", []),
+      text.("request_id", nullable: true),
+      text.("reference", []),
+      text.("input_hash", nullable: true),
+      text.("user_id", []),
+      text.("function", []),
+      text.("reference_digest", nullable: true),
+      text.("started_at", description: "ISO 8601"),
+      text.("completed_at", nullable: true, description: "ISO 8601"),
+      Prima.Arg.new("duration_ms", :integer, required: true, nullable: true),
+      text.("status", enum: Prima.ExecutionState.statuses()),
+      text.("error_message", nullable: true),
+      json.("input"),
+      json.("output"),
+      json.("host_policy"),
+      text.("parent_execution_id", nullable: true)
+    ]
+  end
+
+  # What retention's actions answer: the settings as they stand, the
+  # same after a change, and what a cleanup did or would do. No word of
+  # an entry names an action.
+  defp settings_answer,
+    do:
+      Prima.Arg.new("settings", {:record, [action_echo("get"), settings_field()]},
+        description: "The athanor's retention settings"
+      )
+
+  defp updated_answer,
+    do:
+      Prima.Arg.new(
+        "updated",
+        {:record,
+         [
+           action_echo("set"),
+           Prima.Arg.new("updated", :boolean, required: true),
+           settings_field()
+         ]},
+        description: "The settings as they now stand, every key included"
+      )
+
+  defp cleanup_answers do
+    kind =
+      Prima.Arg.new("cleanup_type", :string,
+        required: true,
+        enum: Enum.map(Arca.Retention.kinds(), & &1.key())
+      )
+
+    dry_run = Prima.Arg.new("dry_run", :boolean, required: true)
+    count = fn name -> Prima.Arg.new(name, :integer, required: true) end
+
+    [
+      Prima.Arg.new("deleted", {:record, [action_echo("cleanup"), kind, count.("deleted")]},
+        description: "With dry_run false, for a kind that deletes: how many records went"
+      ),
+      Prima.Arg.new(
+        "would_delete",
+        {:record, [action_echo("cleanup"), kind, dry_run, count.("would_delete")]},
+        description: "With dry_run true, for a kind that deletes: how many records would go"
+      ),
+      Prima.Arg.new("archived", {:record, [action_echo("cleanup"), kind, count.("archived")]},
+        description: "With dry_run false, for archive_days: how many threads were archived"
+      ),
+      Prima.Arg.new(
+        "would_archive",
+        {:record, [action_echo("cleanup"), kind, dry_run, count.("would_archive")]},
+        description: "With dry_run true, for archive_days: how many threads would be archived"
+      )
+    ]
+  end
+
+  # The handler's echo of the action called: each operation answers its
+  # own name.
+  defp action_echo(action), do: Prima.Arg.new("action", :string, required: true, enum: [action])
+
+  defp settings_field,
+    do:
+      Prima.Arg.new(
+        "settings",
+        {:record,
+         Enum.map(Arca.Retention.kinds(), fn kind ->
+           Prima.Arg.new(kind.key(), :integer,
+             required: true,
+             description: setting_description(kind)
+           )
+         end)},
+        required: true
+      )
 
   # The wire description of one retention setting, from its unit — no
   # per-kind prose to keep in step with the roster.
