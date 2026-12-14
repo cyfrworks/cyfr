@@ -45,8 +45,8 @@ defmodule Opus.Programs.Operations do
   (`Prima.Sanitizer`), and nothing keeps them. Each is a person's act:
   interactive, admin. `test` of a brain's row sends the program one short
   message (`Opus.Brain.check/3`) and answers `ready`, for a person at a
-  screen alone: a key's is refused, saying where the check is made, and
-  `list` and `get` say a brain's program as its last check answered
+  screen alone: any other caller's is refused, saying so, and `list` and
+  `get` say an enabled brain's program as its last check answered
   (`ready`, `check failed`, `not checked`), asking it nothing; `test` and
   `refresh` of an `mcp` program connect it again, and no other is tested
   or refreshed. A test whose program refused or did not answer is a
@@ -1823,14 +1823,14 @@ defmodule Opus.Programs.Operations do
     do: {:conflict, "#{name}'s own account answer does not say it signed in; sign in again."}
 
   # A brain's program is checked only for a person at a screen
-  # (`Opus.Brain.check/3`); a key's test is told where the check is and
-  # where its answer is read.
+  # (`Opus.Brain.check/3`), whatever the row's state: turned off, a brain
+  # the Aqua page does not list, never checked. The sentence names no
+  # control, since none is offered for every such row.
   defp brain_refusal(:not_interactive, name, :check),
     do:
       {:conflict,
-       "CYFR checks #{name} only for a person signed in at a screen, and a key is not one: " <>
-         "press Check again under Programs and keys on the Aqua page. " <>
-         "cyfr programs list then says what it answered."}
+       "CYFR checks #{name} only when a person signed in at a screen asks, and this call " <>
+         "is not from one."}
 
   defp brain_refusal(:busy, name, :check),
     do: {:conflict, "A check of #{name} is under way; wait for its answer."}

@@ -50,7 +50,8 @@ func TestGroupCommandOrderCoversEveryCommand(t *testing.T) {
 
 // TestRootHelpPromisesOnlyWhatExists checks the root help's one sentence
 // of what cyfr manages: there is no vault command, so the vault is reached
-// by cyfr call, which exists.
+// by cyfr call, which takes a registered tool by name, as its own help
+// says, and no other name.
 func TestRootHelpPromisesOnlyWhatExists(t *testing.T) {
 	if found, _, err := rootCmd.Find([]string{"vault"}); err == nil && found != rootCmd {
 		t.Fatalf("a vault command exists; the root help's sentence names it as cyfr call's")
@@ -58,7 +59,7 @@ func TestRootHelpPromisesOnlyWhatExists(t *testing.T) {
 	if strings.Contains(rootCmd.Long, "vault entries") {
 		t.Errorf("the root help promises vault entries, which no command manages:\n%s", rootCmd.Long)
 	}
-	want := "and cyfr call for any other\noperation, the vault's among them."
+	want := "and cyfr call to invoke a\nregistered MCP tool by name with a JSON object of arguments, the vault among\nthem."
 	if !strings.Contains(rootCmd.Long, want) {
 		t.Errorf("the root help does not point to cyfr call for the vault:\n%s", rootCmd.Long)
 	}

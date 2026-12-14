@@ -106,18 +106,45 @@ defmodule Opus.ToolServers.ProxyTest do
       assert {:error, {:invalid_argument, msg}} =
                call("chain-only:tool", ctx, %{}, :external)
 
-      assert msg =~ "only from inside a chain"
-
-      # It names the box the way the server's page shows it, never a field
-      # of its stored config.
-      assert msg =~ ~s(tick the server's box "#{console_box_words()}".)
-      refute msg =~ ~s("console")
+      # It says the server's setting alone, naming the box the way the
+      # server's page shows it, never a field of its stored config.
+      assert msg ==
+               ~s(Server 'chain-only' takes no calls from outside a chain: its box ) <>
+                 ~s("#{console_box_words()}" is not ticked.)
 
       Opus.ToolServers.ServerSupervisor.stop(
         Arca.Test.SuiteBoot.instance(),
         "chain-only",
         ctx.athanor_id
       )
+    end
+
+    # The setting is judged before the tool's patterns, so the sentence
+    # says nothing of the tool: one the server does not expose is refused
+    # inside a chain too, and once the box is ticked.
+    test "a tool the server does not expose is refused outside a chain by the server's setting alone",
+         %{ctx: ctx} do
+      actor = Sanctum.Context.actor(ctx)
+
+      {:ok, _} =
+        Arca.ConnectionStorage.insert(actor, %{
+          cap: 0,
+          name: "narrow",
+          url: "https://example.com/mcp",
+          tool_patterns: ["hello"]
+        })
+
+      unexposed = {:error, {:invalid_argument, "Tool 'bye' is not exposed by server 'narrow'"}}
+      assert Proxy.resolve("narrow:bye", ctx, :in_chain) == unexposed
+
+      assert Proxy.resolve("narrow:bye", ctx, :external) ==
+               {:error,
+                {:invalid_argument,
+                 ~s(Server 'narrow' takes no calls from outside a chain: its box ) <>
+                   ~s("#{console_box_words()}" is not ticked.)}}
+
+      {:ok, _} = Arca.ConnectionStorage.update(actor, "narrow", %{console: true})
+      assert Proxy.resolve("narrow:bye", ctx, :external) == unexposed
     end
 
     test "console opt-in admits the external plane", %{ctx: ctx} do
@@ -132,7 +159,7 @@ defmodule Opus.ToolServers.ProxyTest do
       # never the plane sentence.
       assert {:error, reason} = call("console-ok:tool", ctx, %{}, :external)
       refute reason == :not_external
-      refute Sanctum.Refusals.render(reason) =~ "only from inside a chain"
+      refute Sanctum.Refusals.render(reason) =~ "takes no calls from outside a chain"
 
       Opus.ToolServers.ServerSupervisor.stop(
         Arca.Test.SuiteBoot.instance(),
@@ -182,7 +209,7 @@ defmodule Opus.ToolServers.ProxyTest do
                 reason: {:invalid_argument, msg}
               }} = Sanctum.Gate.call_external("plane-pin:sometool", ctx, %{})
 
-      assert msg =~ "only from inside a chain"
+      assert msg =~ "takes no calls from outside a chain"
 
       Opus.ToolServers.ServerSupervisor.stop(
         Arca.Test.SuiteBoot.instance(),
@@ -909,7 +936,7 @@ defmodule Opus.ToolServers.ProxyTest do
       assert {:error, {:invalid_argument, sentence}} =
                Proxy.resolve("docs:@resources", ctx, :external)
 
-      assert sentence =~ "reachable only from inside a chain"
+      assert sentence =~ "takes no calls from outside a chain"
 
       assert Registry.lookup(
                Opus.ToolServers.ServerRegistry,

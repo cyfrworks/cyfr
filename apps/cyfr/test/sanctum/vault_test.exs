@@ -209,8 +209,7 @@ defmodule Sanctum.VaultTest do
                  "expected_payload_rev" => 0
                })
 
-      assert message =~ "an API key cannot give"
-      assert message =~ "make this change in CYFR signed in."
+      assert message == "Only a person signed in to CYFR can do this; an API key cannot."
       refute message =~ "this surface"
       refute message =~ "paired device"
     end

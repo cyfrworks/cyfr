@@ -208,6 +208,14 @@ defmodule Cyfr.DocsDriftTest do
 
     assert run =~ "**Always**", "README's first run does not name the card's answer"
     refute run =~ "run at once", "README says a key's first run runs straight through"
+
+    # The gear opens Settings; API Keys is in the top bar's menu and is
+    # a link on Settings.
+    assert run =~
+             "on the **API Keys** page, in the menu at the top left or by the link on **Settings**",
+           "README's first run does not say where the API Keys page is"
+
+    refute run =~ "behind the gear", "README sends a person to the gear for API Keys"
   end
 
   # What a client of a key's stopped run receives, its answer and its

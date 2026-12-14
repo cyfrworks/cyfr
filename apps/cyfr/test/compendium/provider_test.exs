@@ -1764,18 +1764,15 @@ defmodule Compendium.ProviderTest do
   # ============================================================================
 
   describe "permission gates" do
-    # A person signed in holding only :entry_read: the gate asks consent
-    # first, so a key at a person's act is told it needs a sign-in (the
-    # key's test below), and the permission is what refuses this one.
     setup do
       restricted_ctx = %Context{
         instance: SuiteBoot.instance(),
-        via: :screen,
+        via: :mcp,
         user_id: "restricted_user",
         athanor_id: "ath_test",
         permissions: MapSet.new([:entry_read]),
         scope: :athanor,
-        auth_method: :session,
+        auth_method: :api_key,
         authenticated: true
       }
 
@@ -1792,9 +1789,16 @@ defmodule Compendium.ProviderTest do
                })
     end
 
-    test "entry.push denied without :entry_manage", %{restricted_ctx: restricted_ctx} do
+    # A push is a person's act, and the gate asks consent before the
+    # permission: the key is told it needs a person signed in, which no
+    # scope would change.
+    test "entry.push by a key without :entry_manage is told it needs a person signed in",
+         %{restricted_ctx: restricted_ctx} do
       assert {:error,
-              %Prima.Refusal{stage: :admission, reason: {:missing_permission, :entry_manage}}} =
+              %Prima.Refusal{
+                stage: :admission,
+                reason: {:consent_class_required, {:surface_not_permitted, :api_key}}
+              }} =
                Sanctum.Gate.call_external("entry", restricted_ctx, %{
                  "action" => "push",
                  "reference" => "r:local.test:0.1.0"
@@ -1826,7 +1830,8 @@ defmodule Compendium.ProviderTest do
                  "reference" => "r:local.test:0.1.0"
                })
 
-      assert Sanctum.Refusals.render(refusal) =~ "interactive sign-in"
+      assert Sanctum.Refusals.render(refusal) ==
+               "Only a person signed in to CYFR can do this; an API key cannot."
 
       # Discovery agrees with dispatch: the key is not shown the push.
       refute "push" in visible_entry_actions(key_ctx)

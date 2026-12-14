@@ -123,8 +123,7 @@ defmodule Sanctum.Consent.AuthzTest do
     # page for a crew member's delete too (the walk's S66).
     test "a key's refusal names no one act's example, as it answers every act" do
       assert Authz.message({:surface_not_permitted, :api_key}) ==
-               "Consent needs an interactive sign-in, which an API key cannot give: " <>
-                 "make this change in CYFR signed in."
+               "Only a person signed in to CYFR can do this; an API key cannot."
     end
   end
 
@@ -359,7 +358,7 @@ defmodule Sanctum.Consent.AuthzTest do
         Authz.authorize_interactive_in_chain(ctx(auth_method: :api_key, plane: :guest))
 
       message = Authz.message(refusal)
-      assert message =~ "make this change in CYFR signed in"
+      assert message == "Only a person signed in to CYFR can do this; an API key cannot."
       refute message =~ "device"
 
       assert Authz.authorize_interactive_in_chain(ctx(auth_method: :device, plane: :guest)) ==

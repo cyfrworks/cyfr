@@ -301,24 +301,46 @@ defmodule Opus.Programs.SignInTest do
     end
 
     status = fn ->
-      {:ok, %{programs: [listed]} = answer} =
+      {:ok, %{programs: programs} = answer} =
         Sanctum.Gate.call_external("programs", key.(), %{"action" => "list"})
 
       held("list", "programs", {:ok, answer})
-      listed.status
+      Enum.find_value(programs, &(&1.name == row.name && &1.status))
     end
 
     assert status.() == "not checked"
 
-    assert Sanctum.Gate.call_external("programs", key.(), %{
-             "action" => "test",
-             "name" => row.name
-           }) ==
-             {:error,
-              {:conflict,
-               "CYFR checks claude-code only for a person signed in at a screen, and a key is " <>
-                 "not one: press Check again under Programs and keys on the Aqua page. " <>
-                 "cyfr programs list then says what it answered."}}
+    # The sentence names no control: a row turned off, or a brain the Aqua
+    # page does not list, has no Check there, and one never checked has no
+    # answer to read.
+    {:ok, custom} =
+      Arca.ProgramStorage.insert(Sanctum.Context.actor(ctx), %{
+        cap: 0,
+        name: "personal",
+        talk: "brain",
+        home: "kept",
+        command: "cyfr-opencode ~/.opencode/bin/opencode",
+        env: %{}
+      })
+
+    {:ok, off} =
+      Arca.ProgramStorage.insert(Sanctum.Context.actor(ctx), %{
+        cap: 0,
+        name: "opencode",
+        talk: "brain",
+        home: "kept",
+        command: "cyfr-opencode ~/.opencode/bin/opencode",
+        enabled: false,
+        env: %{}
+      })
+
+    for name <- [row.name, custom.name, off.name] do
+      assert Sanctum.Gate.call_external("programs", key.(), %{"action" => "test", "name" => name}) ==
+               {:error,
+                {:conflict,
+                 "CYFR checks #{name} only when a person signed in at a screen asks, and this " <>
+                   "call is not from one."}}
+    end
 
     refute_received {:session, "open", _open, _fields}
 

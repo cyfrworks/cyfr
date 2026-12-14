@@ -89,7 +89,7 @@ var programsGetCmd = &cobra.Command{
 var programsTestCmd = &cobra.Command{
 	Use:     "test <name>",
 	Short:   "Test a program",
-	Long:    "Test a program and report what it answers: a brain's sign-in, or the tools of a program that talks MCP.",
+	Long:    "Test a program that talks MCP: start it again and report its tools. CYFR checks a brain's program only when a person signed in at a screen asks, so a key's test of one is refused.",
 	Example: "  cyfr programs test gh",
 	Args:    cobra.RangeArgs(0, 1),
 	RunE: func(cmd *cobra.Command, args []string) error {

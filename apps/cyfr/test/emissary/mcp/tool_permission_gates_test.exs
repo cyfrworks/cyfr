@@ -58,8 +58,21 @@ defmodule Emissary.MCP.ToolPermissionGatesTest do
       assert reason == {:consent_class_required, {:surface_not_permitted, :api_key}}
 
       assert Sanctum.Refusals.classify(reason, :api_key).message ==
-               "Consent needs an interactive sign-in, which an API key cannot give: " <>
-                 "make this change in CYFR signed in."
+               "Only a person signed in to CYFR can do this; an API key cannot."
+    end
+
+    # One sentence answers a key at every act only a person makes, a read
+    # among them: it promises no change.
+    test "a key reading what the files tool offers is told the read needs a person signed in" do
+      key = %{execute_only_ctx() | auth_method: :api_key}
+
+      assert {:error, %Prima.Refusal{stage: :admission, reason: reason}} =
+               Sanctum.Gate.call_external("file", key, %{"action" => "offers"})
+
+      assert reason == {:consent_class_required, {:surface_not_permitted, :api_key}}
+
+      assert Sanctum.Refusals.classify(reason, :api_key).message ==
+               "Only a person signed in to CYFR can do this; an API key cannot."
     end
 
     test "the listing stays open to authenticated callers" do
