@@ -329,6 +329,11 @@ defmodule PrismWeb.SchedulesLive do
       {:ok, %{feed: name}} ->
         {:noreply, fetch_feeds(socket) |> put_flash(:info, "Removed the feed #{name}")}
 
+      {:error, {:not_found, "Feed", ^id}} ->
+        {:noreply,
+         fetch_feeds(socket)
+         |> put_flash(:error, "The feed this card was drawn for is gone, so nothing was removed.")}
+
       {:error, reason} ->
         {:noreply, put_flash(socket, :error, "Failed: #{error_message(reason)}")}
     end

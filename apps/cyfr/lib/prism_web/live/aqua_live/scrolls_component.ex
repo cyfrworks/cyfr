@@ -446,26 +446,29 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
     do: %{
       pack: scroll.pack,
       scroll: scroll.scroll,
-      folder: scroll.folder,
       description: scroll.description,
       content: scroll.body,
       revision: scroll.content_digest
     }
 
-  # The scroll changed after the editor opened: the editor shows it as it
-  # is now and says so, or, when it can no longer be read, says why.
+  # The scroll changed after the editor opened: the editor shows the
+  # scroll its save names, as that name now resolves (an earlier scroll of
+  # the name may have been added since), and says so; one that can no
+  # longer be read is said.
   defp reopen(socket, editor) do
-    case Aqua.scroll_view(socket.assigns.context, editor.pack, editor.folder) do
-      {:ok, now} ->
-        socket
-        |> assign(:scroll_open, now)
-        |> assign(:editor, editing(now))
-        |> put_flash(
-          :error,
-          "This scroll changed since you opened it. The form now shows it as it is; " <>
-            "make your change again."
-        )
+    ctx = socket.assigns.context
 
+    with {:ok, named} <- Aqua.skill(ctx, editor.pack <> ":" <> editor.scroll),
+         {:ok, now} <- Aqua.scroll_view(ctx, named.pack, named.folder) do
+      socket
+      |> assign(:scroll_open, now)
+      |> assign(:editor, editing(now))
+      |> put_flash(
+        :error,
+        "This scroll changed since you opened it. The form now shows it as it is; " <>
+          "make your change again."
+      )
+    else
       {:error, reason} ->
         socket
         |> assign(:editor, nil)

@@ -974,8 +974,8 @@ defmodule Aqua.Providers.Aqua do
   def handle(%Context{} = ctx, %{"action" => "skill_update", "name" => name} = args) do
     with {:ok, _pack, scroll} <- scroll_name(ctx, name),
          {:ok, read} <- scroll_read(args) do
-      rewrite = fn current ->
-        with :ok <- scroll_unchanged(current, read),
+      rewrite = fn current, revision ->
+        with :ok <- scroll_unchanged(revision, read),
              {:ok, meta, body} <- AquaAgent.parse_frontmatter(current) do
           skill_manifest_bytes(
             scroll,
@@ -1574,8 +1574,8 @@ defmodule Aqua.Providers.Aqua do
         "aqua.skill_update names expected_digest, the content_digest aqua.skill_get " <>
           "answered for the scroll being changed"}}
 
-  defp scroll_unchanged(current, read) do
-    if content_digest(current) == read,
+  defp scroll_unchanged(revision, read) do
+    if revision == read,
       do: :ok,
       else:
         {:error,

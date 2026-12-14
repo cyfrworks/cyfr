@@ -950,8 +950,9 @@ defmodule Compendium.RegistryRemoveCascadeTest do
     assert Enum.sort(Enum.map(related, & &1.id)) ==
              Enum.sort([row.id, hook_id(ctx, "on-push"), hook_id(ctx, "on-pull")])
 
-    [deleted, revoked, answers] = sentences
+    [deleted, files, revoked, answers] = sentences
     assert deleted == "It is deleted from this athanor with its schedule nightly."
+    assert files == "Its files leave the disk with it, and CYFR keeps no other copy."
 
     assert revoked =~
              ~r/^Its webhook on-p[a-z]+ and webhook on-p[a-z]+ are revoked, and their names are not used again\.$/
@@ -965,6 +966,7 @@ defmodule Compendium.RegistryRemoveCascadeTest do
             %{
               sentences: [
                 _deleted,
+                _files,
                 "Its webhook lone is revoked, and its name is not used again.",
                 _
               ]

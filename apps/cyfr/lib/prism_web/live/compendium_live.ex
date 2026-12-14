@@ -774,19 +774,24 @@ defmodule PrismWeb.CompendiumLive do
   defp removal_failed(socket, reason),
     do: put_flash(socket, :error, "Failed to remove: " <> error_message(reason))
 
-  # A removal's receipt: the entry, and what the delete answered it took
-  # with it (`removed_with`), each by its kind and its name.
-  defp removed(ref, %{removed_with: [_ | _] = went}) do
-    listed =
-      case Enum.map(went, &"#{&1.kind} #{&1.name}") do
-        [one] -> one
-        many -> Enum.join(Enum.drop(many, -1), ", ") <> " and " <> List.last(many)
+  # A removal's receipt: the entry, what the delete answered it took with
+  # it (`removed_with`), each by its kind and its name, and how many
+  # standing answers it forgot (`answers_forgotten`), as `cyfr remove`
+  # says it.
+  defp removed(ref, result) do
+    went =
+      case Enum.map(Map.get(result, :removed_with, []), &"#{&1.kind} #{&1.name}") do
+        [] -> "Removed #{named(ref)}."
+        [one] -> "Removed #{named(ref)} with its #{one}."
+        many -> "Removed #{named(ref)} with its #{Enum.join(many, ", ")}."
       end
 
-    "Removed #{named(ref)} with its #{listed}."
+    case Map.get(result, :answers_forgotten, 0) do
+      0 -> went
+      1 -> went <> " 1 standing answer given for it was forgotten."
+      n -> went <> " #{n} standing answers given for it were forgotten."
+    end
   end
-
-  defp removed(ref, _result), do: "Removed #{named(ref)}."
 
   defp named(ref) when is_binary(ref) do
     case Prima.EntryRef.parse(ref) do
