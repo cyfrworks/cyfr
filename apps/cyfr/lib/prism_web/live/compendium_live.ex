@@ -65,10 +65,20 @@ defmodule PrismWeb.CompendiumLive do
     {:ok, socket}
   end
 
+  # A search is a person waiting at the box, so it has the bound the
+  # registry client gives a slow answer (`Compendium.Registry.Transport`'s
+  # receive timeout), applied here to the whole search: a registry that
+  # trickles bytes restarts the client's at each packet. Every other task
+  # has the page's two minutes.
+  @search_deadline_ms 30_000
+
+  defp deadline_ms(:search), do: @search_deadline_ms
+  defp deadline_ms(_kind), do: 120_000
+
   # Tag deadlines by operation generation so stale timers cannot clear a later run.
   defp arm_task_timeout(socket, kind) do
     token = make_ref()
-    Process.send_after(self(), {:task_timeout, kind, token}, 120_000)
+    Process.send_after(self(), {:task_timeout, kind, token}, deadline_ms(kind))
     assign(socket, :task_timeouts, Map.put(socket.assigns.task_timeouts, kind, token))
   end
 
@@ -95,16 +105,28 @@ defmodule PrismWeb.CompendiumLive do
   # A read with no answer within the page's deadline for its tasks is said
   # as one that could not be read, and the one waiting starts; the call is
   # not stopped, and its answer is dropped if it ever lands (`settle/3`).
+  # A search's notice stays while the one waiting runs, until a search
+  # answers.
   defp handle_task_timeout(read, socket) when read in [:entries, :search] do
-    Logger.warning("[CompendiumLive] #{read} read had no answer after 120s")
-    unanswered = {:error, "No answer came within two minutes."}
+    Logger.warning("[CompendiumLive] #{read} read had no answer after #{deadline_ms(read)} ms")
 
-    land =
-      if read == :entries,
-        do: &entries_read(&1, unanswered),
-        else: &landed(&1, unanswered)
+    socket =
+      case read do
+        :entries ->
+          ended(
+            socket,
+            :entries,
+            &entries_read(&1, {:error, "No answer came within two minutes."})
+          )
 
-    socket = ended(socket, read, land)
+        :search ->
+          sentence = "No answer came within thirty seconds."
+          socket = ended(socket, :search, &landed(&1, {:error, sentence}))
+
+          if socket.assigns.search_query == "",
+            do: socket,
+            else: assign(socket, :search_note, "Could not search: " <> error_message(sentence))
+      end
 
     if MapSet.member?(socket.assigns.reads_out, read),
       do: {:noreply, socket},
@@ -1087,7 +1109,7 @@ defmodule PrismWeb.CompendiumLive do
       </div>
 
       <div
-        :if={@search_note && !@search_searching}
+        :if={@search_note}
         data-test="search-note"
         class="-mb-3 rounded-lg bg-yellow-900/30 border border-yellow-800/50 px-4 py-2 text-sm text-yellow-300"
       >

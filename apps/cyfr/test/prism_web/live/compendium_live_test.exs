@@ -1527,6 +1527,15 @@ defmodule PrismWeb.CompendiumLiveTest do
     }
     @remote_pull ~s(button[phx-click="pull"][phx-value-ref^="r:alice.shelf-remote"])
 
+    @search_note ~s([data-test="search-note"])
+    @unanswered "No answer came within thirty seconds."
+
+    # The search's deadline passing, as its timer would send it.
+    defp search_deadline!(view) do
+      token = :sys.get_state(view.pid).socket.assigns.task_timeouts[:search]
+      send(view.pid, {:task_timeout, :search, token})
+    end
+
     # The searches the gate has recorded.
     defp searches do
       %{rows: [[count]]} =
@@ -1619,11 +1628,12 @@ defmodule PrismWeb.CompendiumLiveTest do
       view |> form(~s(form[phx-submit="search"]), %{"query" => "weather"}) |> render_submit()
       assert {:ok, [^first]} = Phoenix.LiveView.Channel.async_pids(view.pid)
 
-      # The page's deadline passes (`arm_task_timeout/2`'s message).
-      token = :sys.get_state(view.pid).socket.assigns.task_timeouts[:search]
-      send(view.pid, {:task_timeout, :search, token})
+      # The search's deadline passes (`arm_task_timeout/2`'s message), and
+      # its notice stays while the waiting one runs.
+      search_deadline!(view)
       second = held_read(view)
       assert Process.alive?(first)
+      assert has_element?(view, @search_note, @unanswered)
 
       release_read(second)
       watch = Process.monitor(first)
@@ -1633,6 +1643,33 @@ defmodule PrismWeb.CompendiumLiveTest do
 
       assert has_element?(view, ~s(button[phx-click="pull"][phx-value-ref="r:alice.weather"]))
       refute has_element?(view, @row, "shelf-tool")
+      refute has_element?(view, @search_note, @unanswered)
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # The same with a change on the bus asking the same search again.
+    test "a search with no answer in time keeps its notice while the bus's retry runs", %{
+      conn: conn,
+      ctx: ctx
+    } do
+      registry!([])
+      {view, _html} = listed_page(conn)
+      hold_reads(view.pid)
+
+      view |> form(~s(form[phx-submit="search"]), %{"query" => "shelf"}) |> render_submit()
+      first = held_read(view)
+      send(view.pid, Cyfr.Bus.Entries.new(Sanctum.Context.actor(ctx), :changed))
+      {:ok, out} = Phoenix.LiveView.Channel.async_pids(view.pid)
+      [listing] = out -- [first]
+      assert_receive {:read_held, ^listing}, @listed_ms
+
+      search_deadline!(view)
+      assert has_element?(view, @search_note, @unanswered)
+
+      listed(view)
+      refute has_element?(view, @search_note, @unanswered)
+      assert has_element?(view, @row, "Installed")
 
       Cyfr.Test.Sandbox.end_views()
     end
@@ -1646,14 +1683,9 @@ defmodule PrismWeb.CompendiumLiveTest do
 
       view |> form(~s(form[phx-submit="search"]), %{"query" => "shelf"}) |> render_submit()
       first = held_read(view)
-      token = :sys.get_state(view.pid).socket.assigns.task_timeouts[:search]
-      send(view.pid, {:task_timeout, :search, token})
+      search_deadline!(view)
 
-      assert has_element?(
-               view,
-               ~s([data-test="search-note"]),
-               "Could not search: No answer came within two minutes."
-             )
+      assert has_element?(view, @search_note, "Could not search: " <> @unanswered)
 
       watch = Process.monitor(first)
       release_read(first)
@@ -1662,11 +1694,7 @@ defmodule PrismWeb.CompendiumLiveTest do
 
       refute has_element?(view, @row, "shelf-tool")
 
-      assert has_element?(
-               view,
-               ~s([data-test="search-note"]),
-               "No answer came within two minutes."
-             )
+      assert has_element?(view, @search_note, @unanswered)
 
       Cyfr.Test.Sandbox.end_views()
     end
