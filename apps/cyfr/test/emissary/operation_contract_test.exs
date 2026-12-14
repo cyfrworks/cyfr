@@ -187,7 +187,7 @@ defmodule Emissary.OperationContractTest do
       failures =
         for operation <- vector["operations"],
             # A driver sends what its plane reaches, as the catalog declares
-            # it: the mirror declares both planes for every action.
+            # it and the mirror keeps it.
             Atom.to_string(plane) in operation["planes"],
             reaches?(driver, operation),
             example <- operation["examples"],
@@ -390,6 +390,58 @@ defmodule Emissary.OperationContractTest do
         receipt(tool)
       end
     end)
+  end
+
+  # Each action is driven through exactly the doors its own planes name:
+  # through every other a call of it is refused and reaches no owner.
+  for {module, drivers} <- @drivers,
+      {door, plane, driver} <- drivers,
+      driver in [:screen, :assistant, :wire, :device, :chain, :turn] do
+    @tag driver: driver
+    test "every action whose planes leave out #{plane} is refused through #{inspect(module)} (#{driver})" do
+      check_planes!({unquote(door), unquote(plane), unquote(driver)})
+    end
+  end
+
+  defp check_planes!({_door, plane, driver}) do
+    vector = vector!()
+    :ok = Mirror.start()
+
+    Sanctum.Catalog.with_providers([Mirror, Mirror.Asked], fn ->
+      fixture = fixture!()
+      outside = Enum.reject(vector["operations"], &(Atom.to_string(plane) in &1["planes"]))
+
+      failures =
+        for operation <- outside,
+            failure = outside_planes(fixture, driver, operation),
+            do: failure
+
+      assert outside != [], "every action reaches #{plane}"
+
+      assert failures == [],
+             "#{length(failures)} failed\n  " <> Enum.join(Enum.take(failures, 5), "\n  ")
+    end)
+  end
+
+  # nil when the call was refused before any owner, or the failure.
+  defp outside_planes(fixture, driver, operation) do
+    tool = Mirror.tool(operation["tool"])
+    action = operation["action"]
+    args = Map.put(hd(operation["examples"])["args"], "action", action)
+    answer = drive(fixture, driver, tool, args)
+    received = Mirror.received()
+    receipt(tool)
+
+    cond do
+      received != [] ->
+        "#{inspect(driver)} #{tool}.#{action}: reached the owner outside its planes"
+
+      refusal(answer) == nil ->
+        "#{inspect(driver)} #{tool}.#{action}: answered #{inspect(answer)} outside its planes"
+
+      true ->
+        nil
+    end
   end
 
   # `/mcp`'s listing serves each mirrored tool's output schema as
