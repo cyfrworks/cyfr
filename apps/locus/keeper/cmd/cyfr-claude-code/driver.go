@@ -224,8 +224,8 @@ func (d *driver) work(id string, raw json.RawMessage) error {
 		if err != nil {
 			return d.c.Refuse(id, fmt.Sprintf("The tool %s cannot be written for cyfr-stub.", t.Name))
 		}
-		if len(arg) > maxToolArgBytes {
-			return d.c.Refuse(id, fmt.Sprintf("The tool %s is %d bytes as cyfr-stub's argument, past the %d one argument carries.", t.Name, len(arg), maxToolArgBytes))
+		if len(arg) > brainwire.MaxStubArgument {
+			return d.c.Refuse(id, fmt.Sprintf("The tool %s is %d bytes as cyfr-stub's argument, past the %d one argument carries.", t.Name, len(arg), brainwire.MaxStubArgument))
 		}
 		args = append(args, arg)
 	}

@@ -46,7 +46,8 @@ const (
 	// What every harness carries of a tool whole (Carried): Claude Code
 	// keeps a description's first MaxDescription characters, counted as
 	// JavaScript counts them, in UTF-16 code units; its stub takes a tool
-	// as one argument of at most MaxStubArgument bytes; and its driver
+	// as one argument of at most MaxStubArgument bytes, the kernel's bound
+	// on one argument with its NUL (MAX_ARG_STRLEN); and its driver
 	// takes the stub's answer members (uncarried) out of every call's
 	// arguments.
 	MaxDescription  = 16384

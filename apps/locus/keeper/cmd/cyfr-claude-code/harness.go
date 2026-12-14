@@ -67,9 +67,6 @@ const (
 	initID     = "cyfr-initialize"
 	statusID   = "cyfr-status"
 	toolsID    = "cyfr-tools"
-	// maxToolArgBytes bounds one tool as the stub's argument: the kernel's
-	// bound on one argument, with its NUL (MAX_ARG_STRLEN).
-	maxToolArgBytes = 131071
 	// maxResultChars is what Claude Code takes from one tool call through
 	// `updatedInput`, measured on 2.1.318 (not measured again on the pinned
 	// 2.1.323): 50,000 characters arrive whole, 50,625 are replaced by its
