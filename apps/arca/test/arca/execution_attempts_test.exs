@@ -44,6 +44,21 @@ defmodule Arca.ExecutionAttemptsTest do
 
   defp reload(id), do: Arca.Repo.get!(Arca.Schemas.Execution, id)
 
+  # The attempt claimed by a runner, and the holder that renews it
+  # (`ExecutionAttempts.renew_held/4`): its service and boot, and the runner.
+  defp holder!(actor, attempt) do
+    :ok =
+      ExecutionAttempts.claim(
+        actor,
+        attempt.attempt,
+        attempt.fence,
+        "r",
+        Arca.Test.Actor.stored()
+      )
+
+    %{service_id: attempt.service_id, boot_id: attempt.boot_id, runner: "r"}
+  end
+
   test "admission opens the first attempt and points the row at it", %{actor: actor} do
     {execution, attempt} = admit!(actor)
 
@@ -77,13 +92,13 @@ defmodule Arca.ExecutionAttemptsTest do
 
   test "renewal answers only the owner", %{actor: actor} do
     {_execution, attempt} = admit!(actor)
-    until = DateTime.add(DateTime.utc_now(), 300, :second)
+    holder = holder!(actor, attempt)
 
-    assert {:ok, ^until} =
-             ExecutionAttempts.renew(
-               Arca.Test.Actor.instance(),
+    assert {:ok, %DateTime{}} =
+             ExecutionAttempts.renew_held(
+               actor,
                attempt.attempt,
-               until,
+               holder,
                Arca.Test.Actor.stored()
              )
 
@@ -97,10 +112,10 @@ defmodule Arca.ExecutionAttemptsTest do
              )
 
     assert :lost =
-             ExecutionAttempts.renew(
-               Arca.Test.Actor.instance(),
+             ExecutionAttempts.renew_held(
+               actor,
                attempt.attempt,
-               until,
+               holder,
                Arca.Test.Actor.stored()
              )
 
@@ -150,6 +165,7 @@ defmodule Arca.ExecutionAttemptsTest do
   test "the sweeper retires an attempt on the lease it observed, and the lapsed attempt renews nothing",
        %{actor: actor} do
     {_execution, attempt} = admit!(actor)
+    holder = holder!(actor, attempt)
     lapsed = DateTime.add(DateTime.utc_now(), -10, :second)
 
     {1, _} =
@@ -197,10 +213,10 @@ defmodule Arca.ExecutionAttemptsTest do
              )
 
     assert :lost =
-             ExecutionAttempts.renew(
-               Arca.Test.Actor.instance(),
+             ExecutionAttempts.renew_held(
+               actor,
                attempt.attempt,
-               later,
+               holder,
                Arca.Test.Actor.stored()
              )
   end

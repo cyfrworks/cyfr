@@ -1062,6 +1062,30 @@ defmodule Arca.ExecutionTest do
       {id, attempt.attempt}
     end
 
+    # The attempt claimed by a runner, and the holder that renews it
+    # (`Arca.ExecutionAttempts.renew_held/4`).
+    defp held!(attempt) do
+      :ok =
+        Arca.ExecutionAttempts.claim(
+          Arca.Test.Actor.in_athanor(@athanor),
+          attempt,
+          1,
+          "r",
+          Arca.Test.Actor.stored()
+        )
+
+      %{service_id: nil, boot_id: "node@test", runner: "r"}
+    end
+
+    defp renew(attempt, holder) do
+      Arca.ExecutionAttempts.renew_held(
+        Arca.Test.Actor.in_athanor(@athanor),
+        attempt,
+        holder,
+        Arca.Test.Actor.stored()
+      )
+    end
+
     test "returns running executions whose lease has lapsed, with the attempt beside the row" do
       {id, attempt} = running!(DateTime.add(DateTime.utc_now(), -60, :second))
 
@@ -1098,15 +1122,8 @@ defmodule Arca.ExecutionTest do
 
       assert observed.attempt == live
 
-      renewed_until = DateTime.add(DateTime.utc_now(), 180, :second)
-
-      assert {:ok, ^renewed_until} =
-               Arca.ExecutionAttempts.renew(
-                 Arca.Test.Actor.instance(),
-                 live,
-                 renewed_until,
-                 Arca.Test.Actor.stored()
-               )
+      holder = held!(live)
+      assert {:ok, %DateTime{}} = renew(live, holder)
 
       assert {0, _, _, []} =
                Execution.mark_failed_if_running(
@@ -1120,13 +1137,7 @@ defmodule Arca.ExecutionTest do
                )
 
       # A stale attempt can neither renew nor finish the row…
-      assert :lost =
-               Arca.ExecutionAttempts.renew(
-                 Arca.Test.Actor.instance(),
-                 "att_stale",
-                 renewed_until,
-                 Arca.Test.Actor.stored()
-               )
+      assert :lost = renew("att_stale", holder)
 
       assert {:error, :not_running} =
                Execution.record_end(
@@ -1155,14 +1166,9 @@ defmodule Arca.ExecutionTest do
 
     test "a renewed lease takes an execution out of the sweep" do
       {id, attempt} = running!(DateTime.add(DateTime.utc_now(), -60, :second))
+      holder = held!(attempt)
 
-      assert {:ok, _} =
-               Arca.ExecutionAttempts.renew(
-                 Arca.Test.Actor.instance(),
-                 attempt,
-                 DateTime.add(DateTime.utc_now(), 180, :second),
-                 Arca.Test.Actor.stored()
-               )
+      assert {:ok, _} = renew(attempt, holder)
 
       stale_ids =
         Execution.list_stale_running(Arca.Test.Actor.instance(), DateTime.utc_now())
@@ -1181,13 +1187,7 @@ defmodule Arca.ExecutionTest do
           Arca.Test.Actor.stored()
         )
 
-      assert :lost =
-               Arca.ExecutionAttempts.renew(
-                 Arca.Test.Actor.instance(),
-                 attempt,
-                 DateTime.add(DateTime.utc_now(), 180, :second),
-                 Arca.Test.Actor.stored()
-               )
+      assert :lost = renew(attempt, holder)
     end
 
     test "a sweep fails the lapsed attempt's row and retires the attempt" do

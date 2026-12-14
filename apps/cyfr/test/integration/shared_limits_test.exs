@@ -27,6 +27,7 @@ defmodule Cyfr.SharedLimitsTest do
   use ExUnit.Case, async: false
 
   import Cyfr.Test.TwoServices
+  import Ecto.Query, only: [where: 2]
   import Prima.Test.Wait
 
   alias Prima.Authority
@@ -355,13 +356,11 @@ defmodule Cyfr.SharedLimitsTest do
     assert %{state: "running", attempt: lapsing} = attempt(ctx, on_runtime.id)
     past = DateTime.add(DateTime.utc_now(), -1, :second)
 
-    assert {:ok, ^past} =
-             Arca.ExecutionAttempts.renew(
-               ctx.instance,
-               lapsing,
-               past,
-               Cyfr.Test.AttemptFixtures.stored()
-             )
+    {1, _} =
+      Arca.Repo.update_all(
+        where(Arca.Schemas.ExecutionAttempt, attempt: ^lapsing),
+        set: [lease_until: past]
+      )
 
     :ok = Sweeper.sweep()
 
