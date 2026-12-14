@@ -550,6 +550,7 @@ defmodule Sanctum.Providers.Vault do
          ),
          Prima.Arg.new("affected", :json,
            required: true,
+           example: [],
            description:
              "The reagents whose standing answers no longer serve, by their " <>
                "references, or the sentence \"#{@unread}\" when they cannot be read"
