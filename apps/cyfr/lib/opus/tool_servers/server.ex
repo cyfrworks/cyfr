@@ -426,12 +426,13 @@ defmodule Opus.ToolServers.Server do
   # to their full call timeout, and a call ends with this process. The task
   # gets a snapshot of state (resolved headers, masking material) and
   # replies directly; config (re)resolution stays serialized in the
-  # GenServer above. The tool catalogue is dropped from the snapshot — the
-  # call doesn't read it, and it would otherwise be copied into every task
-  # heap. What the server answers is masked before it is handed back
-  # (`mask_credentials/2`).
+  # GenServer above. Of the tool catalogue the snapshot keeps only the
+  # called tool's entry, whose schema names the arguments the server asked
+  # to have mirrored into headers (`param_headers/2`); the rest would be
+  # copied into every task heap for nothing. What the server answers is
+  # masked before it is handed back (`mask_credentials/2`).
   defp start_call(state, from, {asked, _attempt} = call) do
-    snapshot = %{state | tools: [], in_flight: %{}, calls: %{}}
+    snapshot = %{state | tools: called_tool(state.tools, asked), in_flight: %{}, calls: %{}}
     exchange = fn request, wait_ms -> http_post(%{snapshot | timeout_ms: wait_ms}, request) end
 
     run = fn ids ->
@@ -945,6 +946,13 @@ defmodule Opus.ToolServers.Server do
       name -> [{Protocol.name_header(), Protocol.encode_header_value(name)} | base]
     end ++ param_headers(body, tools)
   end
+
+  # The listing's entry for the tool a call names, none for a read of
+  # resources or prompts.
+  defp called_tool(tools, {:tool, name, _arguments}),
+    do: Enum.filter(tools, &(&1["name"] == name))
+
+  defp called_tool(_tools, _offering), do: []
 
   # `x-mcp-header` lets a server ask for specific tool arguments to be mirrored
   # into `Mcp-Param-*`. Supporting it is required of clients, and the value is

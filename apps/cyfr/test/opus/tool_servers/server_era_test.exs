@@ -863,4 +863,94 @@ defmodule Opus.ToolServers.ServerEraTest do
       assert reason =~ "not the response to this request"
     end
   end
+
+  # A tool's `x-mcp-header` asks a client to mirror that argument's value
+  # into `Mcp-Param-<name>` on `tools/call`, encoded as the other mirrored
+  # headers are; the older era has no such headers.
+  describe "the arguments a server asks to have mirrored" do
+    @mirrored %{
+      "name" => "search",
+      "inputSchema" => %{
+        "type" => "object",
+        "properties" => %{
+          "region" => %{"type" => "string", "x-mcp-header" => "Region"},
+          "count" => %{"type" => "integer", "x-mcp-header" => "Count"},
+          "tag" => %{"type" => "string", "x-mcp-header" => "Tag"},
+          "note" => %{"type" => "string", "x-mcp-header" => "Note"},
+          "query" => %{"type" => "string"}
+        }
+      }
+    }
+
+    @arguments %{"region" => "Zürich", "count" => 3, "tag" => nil, "query" => "lakes"}
+
+    # A peer of `era` listing `@mirrored`, which sends the test the
+    # `mcp-param-*` headers each `tools/call` carries.
+    defp mirroring_peer(stub, test_pid, era) do
+      HTTPStub.expect(stub, "POST", "/mcp", fn conn ->
+        {body, conn} = read_body(conn)
+
+        case {era, body["method"]} do
+          {:modern, "server/discover"} ->
+            discovered(conn, body, %{"tools" => %{}})
+
+          {:legacy, "server/discover"} ->
+            Plug.Conn.resp(conn, 400, "Bad Request")
+
+          {:legacy, "initialize"} ->
+            json(conn, %{
+              "jsonrpc" => "2.0",
+              "id" => body["id"],
+              "result" => %{"capabilities" => %{"tools" => %{}}}
+            })
+
+          {:legacy, "notifications/initialized"} ->
+            Plug.Conn.resp(conn, 202, "")
+
+          {_era, "tools/list"} ->
+            json(conn, %{
+              "jsonrpc" => "2.0",
+              "id" => body["id"],
+              "result" => %{"tools" => [@mirrored]}
+            })
+
+          {_era, "tools/call"} ->
+            mirrored =
+              for {name, value} <- conn.req_headers,
+                  String.starts_with?(name, Protocol.param_header_prefix()),
+                  do: {name, value}
+
+            send(test_pid, {:mirrored, Enum.sort(mirrored)})
+            json(conn, %{"jsonrpc" => "2.0", "id" => body["id"], "result" => %{"found" => 1}})
+        end
+      end)
+    end
+
+    test "a modern peer receives each marked argument the call carries, and none it leaves out " <>
+           "or sends as null",
+         %{stub: stub, url: url} do
+      mirroring_peer(stub, self(), :modern)
+
+      {pid, {:ok, [%{"name" => "search"}]}} = connect(url, "mirroring-peer")
+      assert {:ok, %{"found" => 1}} = Server.call_tool(pid, "search", @arguments)
+
+      assert_received {:mirrored, mirrored}
+
+      assert mirrored == [
+               {"mcp-param-count", "3"},
+               {"mcp-param-region", Protocol.encode_header_value("Zürich")}
+             ]
+
+      assert Protocol.encode_header_value("Zürich") =~ "=?base64?"
+    end
+
+    test "a peer of the older era receives no mirrored argument", %{stub: stub, url: url} do
+      mirroring_peer(stub, self(), :legacy)
+
+      {pid, {:ok, [%{"name" => "search"}]}} = connect(url, "mirroring-legacy-peer")
+      assert {:ok, %{"found" => 1}} = Server.call_tool(pid, "search", @arguments)
+
+      assert_received {:mirrored, []}
+    end
+  end
 end
