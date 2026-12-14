@@ -399,6 +399,38 @@ defmodule Sanctum.Authority.BudgetGuardTest do
     :ok = BudgetGuard.release(SuiteBoot.instance(), budget.id, "chg_next")
   end
 
+  # The table is the guard's to write: its keeper hands it to the process
+  # registered as the guard and to no other, whether a guard runs or not.
+  test "the keeper hands its table to the registered guard alone: a stray's claim is refused, " <>
+         "with a guard running and with none" do
+    keeper = Process.whereis(BudgetCounter)
+    guard = Process.whereis(BudgetGuard)
+    assert :ets.info(BudgetCounter, :owner) == guard
+    assert stray_claim() == {{:error, :not_the_guard}, false}
+    assert :ets.info(BudgetCounter, :owner) == guard
+
+    stop_guard!()
+    assert :ets.info(BudgetCounter, :owner) == keeper
+    assert stray_claim() == {{:error, :not_the_guard}, false}
+    assert :ets.info(BudgetCounter, :owner) == keeper
+
+    start_guard!()
+    assert :ets.info(BudgetCounter, :owner) == Process.whereis(BudgetGuard)
+  end
+
+  # A process that is not the guard asks the keeper for the table: what it
+  # was answered, and whether it then owned the table.
+  defp stray_claim do
+    test = self()
+
+    spawn(fn ->
+      send(test, {:claimed, BudgetCounter.claim(), :ets.info(BudgetCounter, :owner) == self()})
+    end)
+
+    assert_receive {:claimed, answer, owned}, 1_000
+    {answer, owned}
+  end
+
   test "a release with no guard running releases directly", %{budget: budget} do
     holder = holding!(budget, ["chg_a"])
     assert held(budget) == %{in_flight: 1, slots: [{"chg_a", holder, nil, true}]}

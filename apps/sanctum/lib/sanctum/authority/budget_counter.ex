@@ -26,7 +26,8 @@ defmodule Sanctum.Authority.BudgetCounter do
 
   The table is protected: every process reads it, and only the process
   that owns it writes. The guard owns it while it runs, taking it at its
-  start (`claim/0`), so no code but the guard takes, watches, marks or
+  start (`claim/0`, which hands it to the registered guard and no other
+  process), so no code but the guard takes, watches, marks or
   gives back a slot, one call at a time, and a count and the insert it
   admits are never interleaved with another take. This module's process
   creates the table and is its heir: it holds the table while no guard
@@ -72,12 +73,14 @@ defmodule Sanctum.Authority.BudgetCounter do
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: __MODULE__)
 
   @doc """
-  Hand the table to the calling process, the guard as it starts, which
-  then owns it and alone writes it. Called once per guard, from its
-  `init/1`. A guard that ended and has not yet handed the table back is
-  waited for: the call answers once the table is the caller's.
+  Hand the table to the calling process when it is the process registered
+  as `Sanctum.Authority.BudgetGuard`, the guard as it starts, which then
+  owns it and alone writes it. Called once per guard, from its `init/1`,
+  where its name is already registered. Any other caller is refused
+  `{:error, :not_the_guard}` and the table stays here. A guard's name is
+  free only once its table has come back here.
   """
-  @spec claim() :: :ok
+  @spec claim() :: :ok | {:error, :not_the_guard}
   def claim, do: GenServer.call(__MODULE__, :claim)
 
   @doc """
@@ -98,15 +101,16 @@ defmodule Sanctum.Authority.BudgetCounter do
   @impl true
   def init(_opts) do
     :ets.new(@table, [:named_table, :protected, :ordered_set, {:heir, self(), @gift}])
-    {:ok, %{claimant: nil}}
+    {:ok, nil}
   end
 
   @impl true
-  def handle_call(:claim, from, state) do
-    if held?() do
-      {:reply, hand_to(from), state}
+  def handle_call(:claim, {pid, _tag}, state) do
+    if held?() and pid == Process.whereis(Sanctum.Authority.BudgetGuard) do
+      true = :ets.give_away(@table, pid, @gift)
+      {:reply, :ok, state}
     else
-      {:noreply, %{state | claimant: from}}
+      {:reply, {:error, :not_the_guard}, state}
     end
   end
 
@@ -116,16 +120,9 @@ defmodule Sanctum.Authority.BudgetCounter do
       else: {:reply, :guarded, state}
   end
 
-  # A guard ended and the table came back here: it waits for the next
-  # guard, which may already have asked.
+  # A guard ended and the table came back here, for the next guard.
   @impl true
-  def handle_info({:"ETS-TRANSFER", _table, _from, @gift}, %{claimant: nil} = state),
-    do: {:noreply, state}
-
-  def handle_info({:"ETS-TRANSFER", _table, _from, @gift}, %{claimant: claimant} = state) do
-    GenServer.reply(claimant, hand_to(claimant))
-    {:noreply, %{state | claimant: nil}}
-  end
+  def handle_info({:"ETS-TRANSFER", _table, _from, @gift}, state), do: {:noreply, state}
 
   def handle_info(msg, state) do
     Prima.LoggerContext.unexpected(__MODULE__, msg)
@@ -133,15 +130,6 @@ defmodule Sanctum.Authority.BudgetCounter do
   end
 
   defp held?, do: :ets.info(@table, :owner) == self()
-
-  # A guard that ended before its claim was answered takes nothing: the
-  # table stays here for the next.
-  defp hand_to({pid, _tag}) do
-    :ets.give_away(@table, pid, @gift)
-    :ok
-  rescue
-    ArgumentError -> :ok
-  end
 
   @doc """
   Take one slot of `instance`'s `budget` under `key` for `holder`, with
