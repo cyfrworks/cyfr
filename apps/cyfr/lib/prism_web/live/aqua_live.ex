@@ -465,13 +465,8 @@ defmodule PrismWeb.AquaLive do
   # them: the servers' groups of what Aqua may use read the rows again,
   # one read per notice, so a removed server's group says it is no longer
   # here without a reload.
-  def handle_info(%struct{}, socket)
-      when struct in [Cyfr.Bus.Connections, Cyfr.Bus.ProgramRows] do
-    unless socket.assigns.loading,
-      do: send_update(AgentsComponent, id: "aqua-agents", servers_moved: true)
-
-    {:noreply, socket}
-  end
+  def handle_info(%Cyfr.Bus.Connections{}, socket), do: servers_moved(socket)
+  def handle_info(%Cyfr.Bus.ProgramRows{}, socket), do: servers_moved(socket)
 
   def handle_info({:refresh, section}, socket) when section in @sections do
     {:noreply, load_section(socket, section)}
@@ -489,6 +484,13 @@ defmodule PrismWeb.AquaLive do
   end
 
   def handle_info(msg, socket), do: unexpected(msg, socket)
+
+  defp servers_moved(socket) do
+    unless socket.assigns.loading,
+      do: send_update(AgentsComponent, id: "aqua-agents", servers_moved: true)
+
+    {:noreply, socket}
+  end
 
   defp unexpected(msg, socket) do
     Prima.LoggerContext.unexpected(__MODULE__, msg, :debug)
