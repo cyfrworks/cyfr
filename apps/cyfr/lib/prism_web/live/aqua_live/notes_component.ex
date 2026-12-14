@@ -35,6 +35,7 @@ defmodule PrismWeb.AquaLive.NotesComponent do
      |> assign(:pin_max_bytes, Aqua.pin_max_bytes())
      |> assign(:about, "")
      |> assign(:about_note, nil)
+     |> assign(:about_base, nil)
      |> assign(:about_draft, "")
      |> assign(:about_editing?, false)
      |> assign(:about_unread, nil)
@@ -66,9 +67,15 @@ defmodule PrismWeb.AquaLive.NotesComponent do
   # keyboard and Aqua in a thread go through one gate. The cap is bytes,
   # since the page is read into every turn; the counter here reads the
   # same number the tool refuses over.
+  # The draft is saved against the page it opened with (`about_base`): a
+  # refresh while it is open never moves it, so a save over a page written
+  # since is refused as changed.
   def handle_event("about_edit", _params, socket) do
     {:noreply,
-     socket |> assign(:about_editing?, true) |> assign(:about_draft, socket.assigns.about)}
+     socket
+     |> assign(:about_editing?, true)
+     |> assign(:about_base, socket.assigns.about_note)
+     |> assign(:about_draft, socket.assigns.about)}
   end
 
   def handle_event("about_cancel", _params, socket),
@@ -79,7 +86,7 @@ defmodule PrismWeb.AquaLive.NotesComponent do
 
   def handle_event("about_save", %{"content" => content}, socket) do
     CyfrWeb.ContextGuard.guard(socket, fn socket ->
-      case pin(socket, content) do
+      case pin(socket, socket.assigns.about_base, content) do
         {:ok, result} ->
           {:noreply,
            socket
@@ -123,7 +130,7 @@ defmodule PrismWeb.AquaLive.NotesComponent do
 
   def handle_event("about_remove", _params, socket) do
     CyfrWeb.ContextGuard.guard(socket, fn socket ->
-      case pin(socket, "") do
+      case pin(socket, socket.assigns.about_note, "") do
         {:ok, _result} ->
           {:noreply, socket |> load() |> put_flash(:info, "Removed.")}
 
@@ -166,11 +173,11 @@ defmodule PrismWeb.AquaLive.NotesComponent do
     end)
   end
 
-  # The page written over the revision this section read, or over none
-  # when it read no page.
-  defp pin(socket, content) do
+  # The page written over the revision of `read`, the page this section
+  # read, or over none when it read no page.
+  defp pin(socket, read, content) do
     revision =
-      case socket.assigns.about_note do
+      case read do
         %{revision: revision} -> revision
         nil -> 0
       end
