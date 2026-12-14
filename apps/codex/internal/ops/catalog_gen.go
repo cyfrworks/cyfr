@@ -2009,7 +2009,7 @@ type CardActArgsActsItem struct {
 	Picked Field[[]int] `json:"picked,omitzero"`
 	// answer: the answer's words, at most 4,096 code points
 	Words Field[string] `json:"words,omitzero"`
-	// change: the card's revision the page had when the edit began
+	// change: the card's revision the page read when the edit began
 	Base Field[int] `json:"base,omitzero"`
 	// change: the card's new title, text or params, each whole; {} clears the params
 	Set Field[CardActArgsActsItemSet] `json:"set,omitzero"`
@@ -6716,9 +6716,9 @@ func (args *SettingsListArgs) UnmarshalJSON(data []byte) error {
 
 // SettingsResetArgs carries arguments for settings.reset.
 type SettingsResetArgs struct {
-	// The setting's key
+	// The setting, as list names it
 	Key string `json:"key"`
-	// The store revision the change is made against, as it was read; a write made since refuses the change
+	// The store revision the change is made against, as list answered it; a write made since refuses the change
 	Revision int `json:"revision"`
 }
 
@@ -6744,11 +6744,11 @@ func (args *SettingsResetArgs) UnmarshalJSON(data []byte) error {
 
 // SettingsSetArgs carries arguments for settings.set.
 type SettingsSetArgs struct {
-	// The setting's key
+	// The setting, as list names it
 	Key string `json:"key"`
 	// The value, written as the setting's variable takes it
 	Value string `json:"value"`
-	// The store revision the change is made against, as it was read; a write made since refuses the change
+	// The store revision the change is made against, as list answered it; a write made since refuses the change
 	Revision int `json:"revision"`
 }
 
@@ -7583,13 +7583,13 @@ func (args *SystemStatusArgs) UnmarshalJSON(data []byte) error {
 
 // ThreadAloudArgs carries arguments for thread.aloud.
 type ThreadAloudArgs struct {
-	// The thread's id
+	// Thread id (all actions except today and list)
 	Thread string `json:"thread"`
-	// Your own messages to copy, in any order — or your assistant's replies to you in your own athanor
+	// aloud: your own messages to copy, in any order — or your assistant's replies to you in your own athanor
 	MessageIds []string `json:"message_ids"`
-	// The shared thread (sth_…) to say them in, which you sit in
+	// aloud: the shared thread (sth_…) to say them in, which you sit in
 	TargetThread string `json:"target_thread"`
-	// The caller's own id for this paste, kept for every retry of it, so a retry says no line twice; a new paste carries a new one
+	// aloud: the caller's own id for this paste, kept for every retry of it, so a retry posts no line twice; a new paste carries a new one
 	ClientId string `json:"client_id"`
 }
 
@@ -7615,7 +7615,7 @@ func (args *ThreadAloudArgs) UnmarshalJSON(data []byte) error {
 
 // ThreadArchiveArgs carries arguments for thread.archive.
 type ThreadArchiveArgs struct {
-	// The thread's id
+	// Thread id (all actions except today and list)
 	Thread string `json:"thread"`
 }
 
@@ -7641,11 +7641,11 @@ func (args *ThreadArchiveArgs) UnmarshalJSON(data []byte) error {
 
 // ThreadAttachArgs carries arguments for thread.attach.
 type ThreadAttachArgs struct {
-	// The thread's id
+	// Thread id (all actions except today and list)
 	Thread string `json:"thread"`
-	// The message the files belong to
+	// attach: the message the files belong to
 	MessageId string `json:"message_id"`
-	// The files as {filename, media_type, data} with base64 data
+	// attach: the files as {filename, media_type, data} with base64 data
 	Files []ThreadAttachArgsFilesItem `json:"files"`
 }
 
@@ -7688,13 +7688,13 @@ func (args *ThreadAttachArgsFilesItem) UnmarshalJSON(data []byte) error {
 
 // ThreadDeleteArgs carries arguments for thread.delete.
 type ThreadDeleteArgs struct {
-	// The thread's id
+	// Thread id (all actions except today and list)
 	Thread string `json:"thread"`
-	// The ids of the threads that go, as shown before; refused when they moved
+	// delete: the ids of the threads that go, as thread.deletion answers them; the delete is refused when they moved
 	ShownThreads []string `json:"shown_threads"`
-	// The ids of the threads that read them, as shown before; refused when they moved
+	// delete: the ids of the threads that read them, as thread.deletion answers them; the delete is refused when they moved
 	ShownReaders []string `json:"shown_readers"`
-	// The ids of the work it ends, as shown before (working); refused when it would end work not among them
+	// delete: the ids of the work it ends, as thread.deletion answers them (working); the delete is refused when it would end work not among them
 	ShownWorking []string `json:"shown_working"`
 }
 
@@ -7720,7 +7720,7 @@ func (args *ThreadDeleteArgs) UnmarshalJSON(data []byte) error {
 
 // ThreadDeletionArgs carries arguments for thread.deletion.
 type ThreadDeletionArgs struct {
-	// The thread's id
+	// Thread id (all actions except today and list)
 	Thread string `json:"thread"`
 }
 
@@ -7746,9 +7746,9 @@ func (args *ThreadDeletionArgs) UnmarshalJSON(data []byte) error {
 
 // ThreadDiscardArgs carries arguments for thread.discard.
 type ThreadDiscardArgs struct {
-	// The thread's id
+	// Thread id (all actions except today and list)
 	Thread string `json:"thread"`
-	// The unsent message whose files this session stored, which go
+	// discard: the unsent message whose files this session attached, which go
 	MessageId string `json:"message_id"`
 }
 
@@ -7774,11 +7774,11 @@ func (args *ThreadDiscardArgs) UnmarshalJSON(data []byte) error {
 
 // ThreadEventsArgs carries arguments for thread.events.
 type ThreadEventsArgs struct {
-	// The thread's id
+	// Thread id (all actions except today and list)
 	Thread string `json:"thread"`
-	// Replay messages after this seq. Omit to start from the beginning.
+	// events: replay messages after this seq. Omit to start from the beginning.
 	AfterSeq Field[int] `json:"after_seq,omitzero"`
-	// Rows per page (default and ceiling 500; in a turn, posts only, at most 50). Page by passing the answered cursor as after_seq.
+	// events: rows per page (default and ceiling 500; in a turn, posts only, at most 50). Page by passing the returned cursor as after_seq.
 	Limit Field[int] `json:"limit,omitzero"`
 }
 
@@ -7804,7 +7804,7 @@ func (args *ThreadEventsArgs) UnmarshalJSON(data []byte) error {
 
 // ThreadGetArgs carries arguments for thread.get.
 type ThreadGetArgs struct {
-	// The thread's id
+	// Thread id (all actions except today and list)
 	Thread string `json:"thread"`
 }
 
@@ -7854,11 +7854,11 @@ func (args *ThreadListArgs) UnmarshalJSON(data []byte) error {
 
 // ThreadSearchArgs carries arguments for thread.search.
 type ThreadSearchArgs struct {
-	// The words to find in past posts and cards of the daily and workspace threads, matched as written, case ignored (at most 200 bytes)
+	// search: the words to find in past posts and cards of the daily and workspace threads, matched as written, case ignored (at most 200 bytes)
 	Q string `json:"q"`
-	// How many posts to answer at most (default and ceiling 20)
+	// search: how many posts to answer at most (default and ceiling 20)
 	Limit Field[int] `json:"limit,omitzero"`
-	// The next a previous answer gave, for older posts
+	// search: the next a previous answer gave, for older posts
 	Before Field[string] `json:"before,omitzero"`
 }
 
@@ -7884,15 +7884,15 @@ func (args *ThreadSearchArgs) UnmarshalJSON(data []byte) error {
 
 // ThreadSendArgs carries arguments for thread.send.
 type ThreadSendArgs struct {
-	// send: a workspace thread; with none, or a daily thread, the message joins the daily thread of the day it is accepted
+	// send: a workspace thread; with none, or a daily thread, the send joins today's daily thread
 	Thread Field[string] `json:"thread,omitzero"`
 	// send: the text to say (at most 32 KiB of text); a send says a line or carries files
 	Message Field[string] `json:"message,omitzero"`
-	// send: the refs the files stored under this message id were answered with
+	// send: the refs `attach` answered for this message id
 	Attachments Field[[]ThreadSendArgsAttachmentsItem] `json:"attachments,omitzero"`
 	// send: the sender's own id for this send, kept for every retry of it, so a retry answers the same message; a second message carries a new one
 	ClientId string `json:"client_id"`
-	// send: a pre-minted message id, under which its files were stored first
+	// send: a pre-minted message id (mint one, attach the files under it, then send)
 	Id Field[string] `json:"id,omitzero"`
 	// send: a model override for this turn
 	Model Field[string] `json:"model,omitzero"`
@@ -7956,7 +7956,7 @@ func (args *ThreadSendArgsRoom) UnmarshalJSON(data []byte) error {
 
 // ThreadStopArgs carries arguments for thread.stop.
 type ThreadStopArgs struct {
-	// The thread's id
+	// Thread id (all actions except today and list)
 	Thread string `json:"thread"`
 }
 
@@ -7982,9 +7982,9 @@ func (args *ThreadStopArgs) UnmarshalJSON(data []byte) error {
 
 // ThreadTagsArgs carries arguments for thread.tags.
 type ThreadTagsArgs struct {
-	// The thread's id
+	// Thread id (all actions except today and list)
 	Thread string `json:"thread"`
-	// A workspace thread's tags, all of them, at most 8 of at most 32 characters each, on one line with no comma; none clears them
+	// tags: a workspace thread's tags, its whole new list, at most 8 of at most 32 characters each, on one line with no comma; an empty list clears them
 	Tags []string `json:"tags"`
 }
 
@@ -9358,11 +9358,12 @@ type SettingsListAnswerSettingsItem struct {
 	// How work in flight takes a change
 	Stale string `json:"stale"`
 	// The environment variable that pins it
-	Variable string                               `json:"variable"`
-	Doc      *string                              `json:"doc"`
-	Value    json.RawMessage                      `json:"value"`
-	Default  json.RawMessage                      `json:"default"`
-	Source   SettingsListAnswerSettingsItemSource `json:"source"`
+	Variable string          `json:"variable"`
+	Doc      *string         `json:"doc"`
+	Value    json.RawMessage `json:"value"`
+	Default  json.RawMessage `json:"default"`
+	// environment, administrator or default
+	Source string `json:"source"`
 	// The stored row's, null for none
 	Revision *Int    `json:"revision"`
 	SetBy    *string `json:"set_by"`
@@ -9379,14 +9380,6 @@ func (answer *SettingsListAnswerSettingsItem) UnmarshalJSON(data []byte) error {
 	}
 	*answer = SettingsListAnswerSettingsItem(value)
 	return nil
-}
-
-// SettingsListAnswerSettingsItemSource is one of "environment", "administrator", "default".
-type SettingsListAnswerSettingsItemSource string
-
-// UnmarshalJSON reads only the values the declaration lists.
-func (value *SettingsListAnswerSettingsItemSource) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "environment", "administrator", "default")
 }
 
 // SettingsResetAnswer is what settings.reset answers.
@@ -9536,7 +9529,7 @@ func (answer *ThreadAttachAnswerAttachmentsItem) UnmarshalJSON(data []byte) erro
 // ThreadDeleteAnswer is what thread.delete answers.
 type ThreadDeleteAnswer struct {
 	Thread string `json:"thread"`
-	// The threads that went
+	// The threads that went, the thread among them
 	Deleted []string `json:"deleted"`
 	// The threads that forgot them
 	Readers []string `json:"readers"`
@@ -9560,7 +9553,7 @@ func (answer *ThreadDeleteAnswer) UnmarshalJSON(data []byte) error {
 // ThreadDeletionAnswer is what thread.deletion answers.
 type ThreadDeletionAnswer struct {
 	Thread string `json:"thread"`
-	// The threads that go
+	// The threads that go, the thread among them
 	Threads []ThreadDeletionAnswerThreadsItem `json:"threads"`
 	// The threads that forget them
 	Readers []ThreadDeletionAnswerReadersItem `json:"readers"`
@@ -9667,16 +9660,16 @@ func (answer *ThreadEventsAnswer) UnmarshalJSON(data []byte) error {
 }
 
 type ThreadEventsAnswerMessagesItem struct {
-	Id        string  `json:"id"`
-	Seq       Int     `json:"seq"`
-	Author    string  `json:"author"`
-	Kind      string  `json:"kind"`
-	Content   string  `json:"content"`
-	Status    *string `json:"status"`
-	SentBy    string  `json:"sent_by"`
-	ReplyTo   *string `json:"reply_to"`
-	Outcome   *string `json:"outcome"`
-	Workspace *string `json:"workspace"`
+	Id        string                                 `json:"id"`
+	Seq       Int                                    `json:"seq"`
+	Author    string                                 `json:"author"`
+	Kind      string                                 `json:"kind"`
+	Content   string                                 `json:"content"`
+	Status    *string                                `json:"status"`
+	SentBy    string                                 `json:"sent_by"`
+	ReplyTo   *string                                `json:"reply_to"`
+	Outcome   *ThreadEventsAnswerMessagesItemOutcome `json:"outcome"`
+	Workspace *string                                `json:"workspace"`
 	// ISO 8601
 	At string `json:"at"`
 }
@@ -9690,6 +9683,14 @@ func (answer *ThreadEventsAnswerMessagesItem) UnmarshalJSON(data []byte) error {
 	}
 	*answer = ThreadEventsAnswerMessagesItem(value)
 	return nil
+}
+
+// ThreadEventsAnswerMessagesItemOutcome is one of "done", "failed", "cancelled", "uncertain".
+type ThreadEventsAnswerMessagesItemOutcome string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *ThreadEventsAnswerMessagesItemOutcome) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "done", "failed", "cancelled", "uncertain")
 }
 
 // ThreadGetAnswer is what thread.get answers.
@@ -9833,7 +9834,7 @@ type ThreadSendAnswer struct {
 	// Whether its client id was accepted before
 	Replayed bool `json:"replayed"`
 	// How it was taken: a turn of its own, a steer of the running one, or content
-	Admitted ThreadSendAnswerAdmitted `json:"admitted"`
+	Admitted string `json:"admitted"`
 	// The thread it joined
 	Thread  string `json:"thread"`
 	Sent    bool   `json:"sent"`
@@ -9850,14 +9851,6 @@ func (answer *ThreadSendAnswer) UnmarshalJSON(data []byte) error {
 	}
 	*answer = ThreadSendAnswer(value)
 	return nil
-}
-
-// ThreadSendAnswerAdmitted is one of "turn", "steer", "content".
-type ThreadSendAnswerAdmitted string
-
-// UnmarshalJSON reads only the values the declaration lists.
-func (value *ThreadSendAnswerAdmitted) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "turn", "steer", "content")
 }
 
 // ThreadStopAnswer is what thread.stop answers.
@@ -9916,7 +9909,7 @@ type ThreadTodayAnswer struct {
 	Kind  string   `json:"kind"`
 	Tags  []string `json:"tags"`
 	// A daily thread's date, ISO 8601
-	Day      *string `json:"day"`
+	Day      string  `json:"day"`
 	ParentId *string `json:"parent_id"`
 	// A crew member's thread's member
 	Agent *string `json:"agent"`
