@@ -576,9 +576,9 @@ defmodule Aqua.PromptTest do
     shipped = File.read!(Path.expand("../../../../seed/aqua/aqua.md", __DIR__))
 
     now =
-      "the new thread. When a workspace thread already covers the ask, send it\n" <>
-        "there instead, with `workspace.open(workspace, ask)`; `workspace.list`\n" <>
-        "names the ones at work.\n"
+      "the new thread. When a workspace thread already covers the ask, send it " <>
+        "there instead, with `workspace.open(workspace, ask)`; `workspace.list` " <>
+        "names the ones at work. "
 
     before =
       "the new thread: tell the person you opened it, in a line, and go on.\n" <>
