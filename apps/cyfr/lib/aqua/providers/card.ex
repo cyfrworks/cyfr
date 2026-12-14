@@ -216,6 +216,7 @@ defmodule Aqua.Providers.Card do
                 "put: one entry a card, written in order and all together: a key changes that card, none makes one"
             )
           ],
+          answers: [put_cards_answer()],
           kind: :write,
           planes: [:in_chain]
         ),
@@ -230,6 +231,15 @@ defmodule Aqua.Providers.Card do
               description: "read: list the closed and the hidden cards in place of the open ones"
             ),
             Arg.new("cursor", :string, description: "read: the next a previous list answered")
+          ],
+          answers: [
+            card_answer(),
+            page_answer("page", "A page of the thread's cards", []),
+            page_answer(
+              "shared_page",
+              "A page of a shared thread's cards, with what its page reads of a card",
+              [json("params")]
+            )
           ],
           kind: :read,
           threads: {__MODULE__, :read_threads},
@@ -247,6 +257,7 @@ defmodule Aqua.Providers.Card do
               description: "act: each an answer, a dismissal or a change of one card, in order"
             )
           ],
+          answers: [acts_answer()],
           kind: :write,
           planes: [:external],
           consent: :interactive
@@ -255,6 +266,175 @@ defmodule Aqua.Providers.Card do
       description:
         "A thread's cards: put writes and changes cards, a group and the cards inside it among them; read lists the open cards, the waiting ones first, or answers one card whole. With thread, put and read reach a shared thread's cards, each field named with the member who set it, by their page or by their Aqua; a card there asks nobody, and an edit there names its base. Put cards in a shared thread only when the person asks. act is a thread's canvas's answer, dismissal or change of a card. In the person's own thread Aqua is told of each, but of a change of params alone, which Aqua reads with the card; in a shared thread Aqua is told of a canvas's change, whoever made it, only while the person's \"Tell my Aqua when a card or the canvas changes\" is on, off until the person turns it on.",
       title: "Cards"
+    )
+  end
+
+  # What card's actions answer, as their handlers build it below. A card
+  # of the person's own thread and one of a shared thread answer one
+  # record each, read by the same field names: a field one of them
+  # answers alone is optional. No word of an entry names an action.
+  defp text(name, opts \\ []), do: Prima.Arg.new(name, :string, [required: true] ++ opts)
+  defp maybe(name), do: Prima.Arg.new(name, :string, required: true, nullable: true)
+  defp count(name), do: Prima.Arg.new(name, :integer, required: true)
+  defp json(name), do: Prima.Arg.new(name, :json, required: true, nullable: true)
+  defp record(name, fields, opts \\ []), do: Prima.Arg.new(name, {:record, fields}, opts)
+  defp array(name, item, opts), do: Prima.Arg.new(name, {:array, item}, opts)
+  defp strings(name, opts), do: array(name, Prima.Arg.new(nil, :string), opts)
+
+  defp read_threads_field,
+    do:
+      strings("read_threads",
+        required: true,
+        description: "Every thread that holds a row of a card answered"
+      )
+
+  # Who set each field, by field name (`field_by/1`): a shared thread's.
+  defp by_field do
+    Prima.Arg.new(
+      "by",
+      {:map,
+       Prima.Arg.new(
+         nil,
+         {:record, [maybe("by"), text("via")]}
+       )},
+      description: "A shared thread's: the member who set each field, and how"
+    )
+  end
+
+  defp params_by_field do
+    record("params_by", [maybe("canvas"), text("at", description: "ISO 8601")],
+      nullable: true,
+      description: "The person's own thread's: who last set the params"
+    )
+  end
+
+  # A card whole, as `whole/2` and `shared_whole/2` answer it.
+  defp card_record do
+    job =
+      record(nil, [
+        text("request"),
+        text("member"),
+        text("state"),
+        text("asked_at", description: "ISO 8601"),
+        maybe("delivered_at"),
+        maybe("ended_at")
+      ])
+
+    file =
+      record(nil, [
+        text("post"),
+        maybe("name"),
+        maybe("media_type"),
+        Prima.Arg.new("size", :integer, required: true, nullable: true),
+        text("at", description: "ISO 8601")
+      ])
+
+    record(
+      "card",
+      [
+        text("key"),
+        maybe("kind"),
+        maybe("mark"),
+        text("stands"),
+        text("title"),
+        maybe("text"),
+        maybe("inside"),
+        strings("after", required: true),
+        json("params"),
+        Prima.Arg.new("hidden", :boolean, required: true),
+        count("revision"),
+        text("made_at", description: "ISO 8601"),
+        text("changed_at", description: "ISO 8601"),
+        maybe("dismissed_at"),
+        record("tasks", [count("done"), count("of")],
+          description: "A group's: how many of the cards inside it are done"
+        ),
+        Prima.Arg.new("asks", :string, nullable: true, enum: Prima.Card.asks()),
+        strings("choices", nullable: true),
+        params_by_field(),
+        Prima.Arg.new("waits", :boolean),
+        record(
+          "answer",
+          [
+            array("picked", Prima.Arg.new(nil, :integer), required: true),
+            strings("labels", required: true),
+            maybe("words"),
+            text("at", description: "ISO 8601")
+          ],
+          nullable: true
+        ),
+        array("jobs", job, description: "The newest jobs on it"),
+        Prima.Arg.new("jobs_more", :integer),
+        array("files", file, description: "The newest files on it"),
+        Prima.Arg.new("files_more", :integer),
+        by_field()
+      ],
+      required: true
+    )
+  end
+
+  defp card_answer do
+    record("card", [card_record(), read_threads_field()],
+      description: "One card whole, given its key"
+    )
+  end
+
+  # A listed card, as `item/2` and `shared_item/2` answer it; a closed
+  # list's carries how it stands and whether it is hidden.
+  defp page_answer(name, description, more) do
+    item =
+      record(nil, [
+        text("key"),
+        maybe("kind"),
+        maybe("mark"),
+        text("title"),
+        json("params"),
+        params_by_field(),
+        Prima.Arg.new("waits", :boolean),
+        strings("on", description: "The members whose jobs on it are asked or at work"),
+        by_field(),
+        Prima.Arg.new("revision", :integer),
+        Prima.Arg.new("stands", :string),
+        Prima.Arg.new("hidden", :boolean)
+      ])
+
+    record(
+      name,
+      [
+        array("cards", item, required: true),
+        maybe("next"),
+        maybe("canvas"),
+        read_threads_field()
+      ] ++ more,
+      description: description
+    )
+  end
+
+  defp put_cards_answer do
+    record(
+      "cards",
+      [
+        array("cards", record(nil, [text("key"), text("stands"), count("revision")]),
+          required: true,
+          min: 1,
+          description: "Each entry's card, in order"
+        )
+      ],
+      description: "The cards written"
+    )
+  end
+
+  defp acts_answer do
+    record(
+      "acts",
+      [
+        array("acts", record(nil, [text("card"), text("message")]),
+          required: true,
+          min: 1,
+          description: "Each act's card and the row that records it"
+        )
+      ],
+      description: "The acts taken"
     )
   end
 
