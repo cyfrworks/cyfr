@@ -152,7 +152,9 @@ defmodule PrismWeb.AnswersKeysTest do
       %{name: name} = least("session", "name", "name")
       serve(fn -> render_click(view, "identity_name", %{"name" => "least"}) end)
       assert view |> element(~s([data-test="identity-name"])) |> render() =~ ">@#{name}</p>"
-      refute has_element?(view, ~s([data-test="identity-name-error"]))
+      # A recorded name hides the form its error is shown in, so the error is
+      # held where the page keeps it.
+      assert assigns(view).name_error == nil
     end
   end
 
