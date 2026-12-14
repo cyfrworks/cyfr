@@ -126,10 +126,8 @@ defmodule CyfrWeb.Plugs.Authenticate do
   # The bearer: an API key
   # ============================================================================
 
-  # Every bearer is judged as a key, whatever it looks like, so a session
-  # token is refused in a wrong key's words and timing
-  # (`Sanctum.ApiKey.validate/3` equalizes a malformed key's path with the
-  # store's). Returns {:ok, context}, :no_key when no bearer is present, or
+  # Every bearer is checked as a key, and nothing branches on its kind.
+  # Returns {:ok, context}, :no_key when no bearer is present, or
   # {:error, reason}.
   defp resolve_bearer_credential(conn, via) do
     case Sanctum.BearerToken.read(conn) do
