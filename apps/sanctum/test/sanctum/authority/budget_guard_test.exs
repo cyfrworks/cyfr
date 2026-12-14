@@ -540,14 +540,14 @@ defmodule Sanctum.Authority.BudgetGuardTest do
 
     wait_until(
       fn ->
-        match?({:message_queue_len, n} when n > 0, Process.info(guard, :message_queue_len))
+        {:messages, messages} = Process.info(guard, :messages)
+        {:"$gen_cast", {:adopt_keeper, keeper}} in messages
       end,
       5_000,
       "the new keeper's request"
     )
 
-    end_now!(guard)
-    replaced!(BudgetGuard, guard)
+    end_one!(:guard)
 
     refute_received {:DOWN, ^watch, :process, ^tree, _reason}
     assert Process.whereis(BudgetCounter) == keeper
@@ -579,8 +579,17 @@ defmodule Sanctum.Authority.BudgetGuardTest do
 
     keeper = Process.whereis(BudgetCounter)
     guard = Process.whereis(BudgetGuard)
-    end_now!(keeper)
-    end_now!(guard)
+
+    # Both end before the supervisor restarts either.
+    :ok = :sys.suspend(tree)
+
+    try do
+      end_now!(keeper)
+      end_now!(guard)
+    after
+      :ok = :sys.resume(tree)
+    end
+
     replaced!(BudgetCounter, keeper)
     replaced!(BudgetGuard, guard)
     wait_until(fn -> :ets.info(BudgetCounter, :owner) == Process.whereis(BudgetGuard) end)
