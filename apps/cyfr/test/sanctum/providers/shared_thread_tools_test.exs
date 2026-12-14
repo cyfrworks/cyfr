@@ -406,4 +406,89 @@ defmodule Sanctum.Providers.SharedThreadToolsTest do
     assert Refusals.render(reason) ==
              "This thread has been archived — no one can talk or add people in it"
   end
+
+  # Each success is held to the entry its action declares
+  # (`Prima.Operation`'s `answers`), required fields and all.
+  describe "what each action answers" do
+    test "every action of shared_thread declares what it answers" do
+      assert Enum.all?(tool().operations, &match?([_ | _], &1.answers))
+    end
+
+    # A caller shown one action learns of no other from the words of its
+    # arguments and answers.
+    test "a view of one action names no other action in an argument's or answer's description" do
+      tool = tool()
+      actions = Enum.map(tool.operations, & &1.action)
+
+      for action <- actions do
+        view = Prima.Operation.restrict(tool, [action])
+
+        words =
+          [view.input_schema, Map.get(view, :output_schema)]
+          |> descriptions()
+          |> Enum.join(" ")
+          |> String.downcase()
+          |> String.split(~r/[^a-z_]+/)
+
+        assert Enum.filter(actions -- [action], &(&1 in words)) == [], action
+      end
+    end
+
+    test "each success is its declared entry", %{alice: alice, bob: bob, carol: carol} do
+      a = ctx(alice)
+      b = ctx(bob)
+
+      held = fn by, action, entry, args ->
+        Prima.Test.Answers.assert_answer(
+          Sanctum.Provider,
+          "shared_thread",
+          action,
+          entry,
+          call(by, Map.put(args, "action", action))
+        )
+      end
+
+      %{id: id} = held.(a, "create", "thread", %{"title" => "Answers"})
+      thread = %{"thread" => id}
+      held.(a, "get", "named", thread)
+      held.(a, "add", "added", Map.put(thread, "user_id", bob))
+      invited = identifier()
+      held.(a, "add", "added", Map.put(thread, "identifier", invited))
+      held.(a, "list", "threads", %{})
+      held.(a, "rename", "thread", Map.put(thread, "title", "Answered"))
+      held.(a, "tell_aqua", "switch", Map.put(thread, "on", true))
+
+      # A seat, the reader's own with its switch, and an invitation.
+      assert %{people: [_, _, _]} = held.(a, "people", "seats", thread)
+      held.(a, "people_here", "names", %{})
+
+      held.(a, "post", "message", Map.put(thread, "content", "hello"))
+
+      files = [
+        %{"filename" => "a.txt", "media_type" => "text/plain", "data" => Base.encode64("a")}
+      ]
+
+      assert %{attachments: [_]} = held.(b, "attach", "message", Map.put(thread, "files", files))
+      held.(a, "messages", "lines", thread)
+      held.(a, "withdraw", "withdrawn", Map.put(thread, "identifier", invited))
+      {:ok, _} = call(a, %{"action" => "add", "thread" => id, "user_id" => carol})
+      held.(a, "remove", "removed", Map.put(thread, "user_id", carol))
+      held.(a, "archive", "thread", thread)
+      held.(a, "unarchive", "thread", thread)
+      assert %{with: %{user_id: ^bob}} = held.(a, "pair", "thread", %{"user" => bob})
+      held.(a, "leave", "left", Map.put(thread, "last", false))
+    end
+  end
+
+  defp tool, do: Enum.find(Sanctum.Provider.tools(), &(&1.name == "shared_thread"))
+
+  defp descriptions(%{} = schema),
+    do:
+      Enum.flat_map(schema, fn
+        {"description", text} when is_binary(text) -> [text]
+        {_key, value} -> descriptions(value)
+      end)
+
+  defp descriptions(list) when is_list(list), do: Enum.flat_map(list, &descriptions/1)
+  defp descriptions(_value), do: []
 end

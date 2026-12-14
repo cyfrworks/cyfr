@@ -60,12 +60,24 @@ defmodule Sanctum.Providers.Question do
           "List the questions runs are waiting on you to answer",
           [
             Arg.new("ref", :string,
-              description: "pending: one question's ref, to read that question alone"
+              description: "One question's ref, to read that question alone"
             )
           ],
           kind: :read,
           planes: [:external],
-          consent: :interactive
+          consent: :interactive,
+          answers: [
+            Arg.new(
+              "waiting",
+              {:record,
+               [
+                 Arg.new("questions", {:array, Arg.new(nil, {:record, question_fields()})},
+                   required: true
+                 )
+               ]},
+              description: "The questions waiting on you"
+            )
+          ]
         ),
         Operation.new(
           "question",
@@ -76,7 +88,7 @@ defmodule Sanctum.Providers.Question do
             Arg.new("answer", :json,
               required: true,
               description:
-                "answer: {effect: allow or deny, lasts: once, always or {until: a UTC time}, " <>
+                "{effect: allow or deny, lasts: once, always or {until: a UTC time}, " <>
                   "covers: any_caller or this_caller}"
             ),
             entry()
@@ -84,7 +96,18 @@ defmodule Sanctum.Providers.Question do
           kind: :write,
           planes: [:external],
           consent: :interactive,
-          words: @always_any_words
+          words: @always_any_words,
+          answers: [
+            Arg.new(
+              "settled",
+              {:record,
+               [
+                 Arg.new("ref", :string, required: true),
+                 Arg.new("state", :string, required: true, enum: ["allowed", "denied"])
+               ]},
+              description: "The question, settled"
+            )
+          ]
         ),
         Operation.new(
           "question",
@@ -93,7 +116,27 @@ defmodule Sanctum.Providers.Question do
           [publisher(), name()],
           kind: :read,
           planes: [:external],
-          consent: :interactive
+          consent: :interactive,
+          answers: [
+            Arg.new(
+              "permissions",
+              {:record,
+               [
+                 Arg.new("answers", {:array, Arg.new(nil, {:record, permission_fields()})},
+                   required: true
+                 ),
+                 Arg.new("callers", {:array, Arg.new(nil, :string)},
+                   required: true,
+                   description: "The callers' texts"
+                 ),
+                 Arg.new("names", {:map, Arg.new(nil, :string)},
+                   required: true,
+                   description: "A name for each caller's text whose name could be read"
+                 )
+               ]},
+              description: "Your permissions for the reagent's lines"
+            )
+          ]
         ),
         Operation.new(
           "question",
@@ -105,20 +148,20 @@ defmodule Sanctum.Providers.Question do
             Arg.new("line", :string,
               required: true,
               description:
-                "set: the line, as http <host>, credential <need> <host or provider>, " <>
+                "The line, as http <host>, credential <need> <host or provider>, " <>
                   "storage <act> <declared path>, secret <need> or ask <action>"
             ),
             Arg.new("declaration_digest", :string,
               required: true,
               description:
-                "set: for an ask line, the digest of the action's name and title as you were " <>
+                "For an ask line, the digest of the action's name and title as you were " <>
                   "shown them; for any other line, the SHA-256 of the line's text " <>
                   "(64 lowercase hexadecimal characters)"
             ),
             Arg.new("standing", :json,
               required: true,
               description:
-                "set: {effect: allow or deny, until: null or a UTC time, caller: any or a " <>
+                "{effect: allow or deny, until: null or a UTC time, caller: any or a " <>
                   "caller; any only for an ask line}"
             ),
             entry()
@@ -126,7 +169,12 @@ defmodule Sanctum.Providers.Question do
           kind: :write,
           planes: [:external],
           consent: :interactive,
-          words: @always_any_words
+          words: @always_any_words,
+          answers: [
+            Arg.new("permission", {:record, permission_fields()},
+              description: "The permission as it stands"
+            )
+          ]
         ),
         Operation.new(
           "question",
@@ -135,12 +183,13 @@ defmodule Sanctum.Providers.Question do
           [
             Arg.new("id", :string,
               required: true,
-              description: "forget: the permission's id, as question.answers lists it"
+              description: "The permission's id"
             )
           ],
           kind: :write,
           planes: [:external],
-          consent: :interactive
+          consent: :interactive,
+          answers: [Arg.new("gone", {:record, []}, description: "Nothing: the permission went")]
         )
       ],
       description:
@@ -155,9 +204,97 @@ defmodule Sanctum.Providers.Question do
     do:
       Arg.new("ref", :string,
         required: true,
-        description:
-          "The question's ref, as question.pending and the prompt.changes stream name it"
+        description: "The question's ref, as the prompt.changes stream names it"
       )
+
+  # What question's actions answer: a waiting question as a surface draws
+  # it (`Prima.Question.Preview`'s JSON, the entries a credential or
+  # secret line may use), a question settled, and a permission as its
+  # person reads it (`standing/1` below). Times are ISO 8601. No word of
+  # an entry names an action: a view of the tool shows these to a caller
+  # shown only some of its actions.
+  defp question_fields do
+    text = fn name, opts -> Arg.new(name, :string, [required: true] ++ opts) end
+
+    [
+      text.("ref", []),
+      text.("state", enum: ["open", "left"]),
+      Arg.new(
+        "preview",
+        {:record,
+         [
+           text.("publisher", []),
+           text.("name", []),
+           text.("release_digest", nullable: true),
+           text.("line", []),
+           text.("title", []),
+           text.("summary", []),
+           text.("operation", []),
+           text.("caller", description: "The caller's text"),
+           text.("deadline", description: "ISO 8601"),
+           Arg.new("masked", :boolean, required: true),
+           text.("visitor",
+             nullable: true,
+             description:
+               "The person whose visit of a shared tincture ran; null for any other run"
+           ),
+           Arg.new("shared", :boolean, required: true)
+         ]},
+        required: true
+      ),
+      Arg.new("entries", {:array, Arg.new(nil, {:record, entry_fields()})},
+        required: true,
+        description: "The entries a credential or secret line may use; empty for any other"
+      ),
+      text.("caller_name", nullable: true, description: "A name for the caller, when one is read")
+    ]
+  end
+
+  # An own entry (source own, with its vault_entry_id) or a share given to
+  # the person (source share, with its share_id, owner and use).
+  defp entry_fields do
+    flag = fn name -> Arg.new(name, :boolean, required: true) end
+
+    [
+      Arg.new("source", :string, required: true, enum: ["own", "share"]),
+      Arg.new("name", :string, required: true),
+      Arg.new("provider", :string, required: true),
+      Arg.new("fit", :string, required: true, enum: ["exact", "wildcard"]),
+      flag.("allowed"),
+      flag.("named"),
+      flag.("suggested"),
+      Arg.new("vault_entry_id", :string, description: "An own entry's id"),
+      Arg.new("share_id", :string, description: "A share's id"),
+      Arg.new("owner", :string, description: "A share's owner"),
+      Arg.new("used_today", :integer, description: "Your requests through a share today"),
+      Arg.new("person_daily", :integer,
+        nullable: true,
+        description: "The most you may make through a share in a day; null for no limit"
+      )
+    ]
+  end
+
+  defp permission_fields do
+    text = fn name, opts -> Arg.new(name, :string, [required: true] ++ opts) end
+
+    [
+      text.("id", []),
+      text.("publisher", []),
+      text.("name", []),
+      text.("line", []),
+      text.("vault_entry_id", nullable: true),
+      text.("share_id", nullable: true),
+      text.("declaration_digest", []),
+      text.("caller", description: "any, or a caller's text"),
+      text.("effect", enum: ["allow", "deny"]),
+      text.("until", nullable: true, description: "ISO 8601; null for always"),
+      text.("answered_at", description: "ISO 8601"),
+      text.("question_ref",
+        nullable: true,
+        description: "The question it settled; null for one given beforehand"
+      )
+    ]
+  end
 
   defp entry,
     do:

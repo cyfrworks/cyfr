@@ -528,4 +528,115 @@ defmodule Sanctum.Providers.ShareTest do
       assert stored(alice) == []
     end
   end
+
+  # Each success is held to the entry its action declares
+  # (`Prima.Operation`'s `answers`), required fields and all.
+  describe "what each action of share answers" do
+    test "every action of share declares what it answers" do
+      assert Enum.all?(declared_tool().operations, &match?([_ | _], &1.answers))
+    end
+
+    # A caller shown one action learns of no other from the words of its
+    # arguments and answers.
+    test "a view of one action names no other action in an argument's or answer's description" do
+      tool = declared_tool()
+      actions = Enum.map(tool.operations, & &1.action)
+
+      for action <- actions do
+        view = Prima.Operation.restrict(tool, [action])
+
+        words =
+          [view.input_schema, Map.get(view, :output_schema)]
+          |> descriptions()
+          |> Enum.join(" ")
+          |> String.downcase()
+          |> String.split(~r/[^a-z_]+/)
+
+        assert Enum.filter(actions -- [action], &(&1 in words)) == [], action
+      end
+    end
+
+    test "each success is its declared entry",
+         %{terry: terry, alice: alice, traders: traders, entry: entry} do
+      held = fn action, entry, result ->
+        Prima.Test.Answers.assert_answer(Sanctum.Provider, "share", action, entry, result)
+      end
+
+      create = %{
+        "action" => "create",
+        "entry_id" => entry.id,
+        "audience" => "thread",
+        "thread_id" => traders.id
+      }
+
+      %{share: share} =
+        held.("create", "made", TestContext.confirming(terry.ctx, &call(&1, create)))
+
+      held.("list", "shares", call(terry.ctx, %{"action" => "list"}))
+
+      caps = %{
+        "action" => "set_caps",
+        "share_id" => share.id,
+        "person_daily" => nil,
+        "total_daily" => 10
+      }
+
+      held.("set_caps", "capped", call(terry.ctx, caps))
+
+      assert %{shares: [_]} =
+               held.("offered", "offers", call(alice.ctx, %{"action" => "offered"}))
+
+      {:ok, _} =
+        Arca.ShareUsage.claim(Sanctum.Context.actor(terry.ctx), share.id, alice.user.id, %{
+          audience: "thread",
+          thread_id: traders.id
+        })
+
+      usage = %{"action" => "usage", "share_id" => share.id, "days" => 1}
+      assert %{people: [_], totals: [_]} = held.("usage", "use", call(terry.ctx, usage))
+
+      widen = %{
+        "action" => "set_audience",
+        "share_id" => share.id,
+        "audience" => "everyone",
+        "expected" => %{"audience" => "thread", "thread_id" => traders.id}
+      }
+
+      held.("set_audience", "moved", TestContext.confirming(terry.ctx, &call(&1, widen)))
+
+      revoke = %{
+        "action" => "revoke",
+        "share_id" => share.id,
+        "expected" => %{"audience" => "everyone"}
+      }
+
+      held.("revoke", "ended", call(terry.ctx, revoke))
+    end
+
+    # A receipt reads only what its entry requires: handed the least
+    # answer, each still says what the change took.
+    test "the receipts of an audience changed and a share revoked read their least answers",
+         %{terry: terry} do
+      for {action, entry, receipt} <- [
+            {"set_audience", "moved", &Sanctum.Providers.Share.described_audience/3},
+            {"revoke", "ended", &Sanctum.Providers.Share.described_revoke/3}
+          ] do
+        least = Prima.Operation.example_answer(operation(action), entry, :least)
+        assert {:ok, %{details: %{} = details}} = receipt.(terry.ctx, %{}, least), action
+        assert details != %{}, action
+      end
+    end
+  end
+
+  defp declared_tool, do: Enum.find(Sanctum.Provider.tools(), &(&1.name == "share"))
+
+  defp descriptions(%{} = schema),
+    do:
+      Enum.flat_map(schema, fn
+        {"description", text} when is_binary(text) -> [text]
+        {_key, value} -> descriptions(value)
+      end)
+
+  defp descriptions(list) when is_list(list), do: Enum.flat_map(list, &descriptions/1)
+  defp descriptions(_value), do: []
 end

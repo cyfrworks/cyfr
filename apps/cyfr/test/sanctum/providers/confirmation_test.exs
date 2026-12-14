@@ -577,4 +577,64 @@ defmodule Sanctum.Providers.ConfirmationTest do
     {origin, _path} = Encoding.directory_origin(Sanctum.directory_url())
     origin
   end
+
+  # Each success is held to the entry its action declares
+  # (`Prima.Operation`'s `answers`), required fields and all.
+  describe "what each action of confirmation answers" do
+    test "every action of confirmation declares what it answers" do
+      assert Enum.all?(declared_tool().operations, &match?([_ | _], &1.answers))
+    end
+
+    # A caller shown one action learns of no other from the words of its
+    # arguments and answers.
+    test "a view of one action names no other action in an argument's or answer's description" do
+      tool = declared_tool()
+      actions = Enum.map(tool.operations, & &1.action)
+
+      for action <- actions do
+        view = Prima.Operation.restrict(tool, [action])
+
+        words =
+          [view.input_schema, Map.get(view, :output_schema)]
+          |> descriptions()
+          |> Enum.join(" ")
+          |> String.downcase()
+          |> String.split(~r/[^a-z_]+/)
+
+        assert Enum.filter(actions -- [action], &(&1 in words)) == [], action
+      end
+    end
+
+    test "each success is its declared entry", %{session_ctx: ctx, user: user} do
+      held = fn action, entry, args ->
+        Prima.Test.Answers.assert_answer(
+          Sanctum.Provider,
+          "confirmation",
+          action,
+          entry,
+          call(ctx, action, args)
+        )
+      end
+
+      id = asked!(ctx)
+      assert %{confirmations: [_ | _]} = held.("pending", "open", %{})
+      assert %{confirmations: [_]} = held.("pending", "open", %{"request" => ref(id)})
+      %{request: encoded} = held.("request", "minted", %{"ref" => ref(id)})
+      {:ok, request} = Prima.SignIn.decode(encoded)
+      held.("confirm", "proven", %{"ref" => ref(id), "answer" => answered(request, user.id)})
+      held.("cancel", "ended", %{"ref" => ref(asked!(ctx, "ended-key"))})
+    end
+  end
+
+  defp declared_tool, do: Enum.find(Sanctum.Provider.tools(), &(&1.name == "confirmation"))
+
+  defp descriptions(%{} = schema),
+    do:
+      Enum.flat_map(schema, fn
+        {"description", text} when is_binary(text) -> [text]
+        {_key, value} -> descriptions(value)
+      end)
+
+  defp descriptions(list) when is_list(list), do: Enum.flat_map(list, &descriptions/1)
+  defp descriptions(_value), do: []
 end

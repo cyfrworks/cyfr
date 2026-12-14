@@ -58,6 +58,7 @@ defmodule Sanctum.Providers.Door do
 
   @not_restored "denied people were not restored and stay denied"
 
+  alias Prima.{Arg, Operation}
   alias Sanctum.Consent.Authz
   alias Sanctum.Context
   alias Sanctum.Door
@@ -68,19 +69,62 @@ defmodule Sanctum.Providers.Door do
   # The tool's wire definition — schema and access annotations beside the
   # handler they gate; Sanctum.Provider assembles its roster from these.
   def definition do
-    alias Prima.{Arg, Operation}
-
     Operation.tool(
       [
         Operation.new("door", "list", "List sign-in allowlist entries", [],
           scope: :platform,
           kind: :read,
-          planes: [:external]
+          planes: [:external],
+          answers: [
+            Arg.new(
+              "allowlist",
+              {:record,
+               [
+                 Arg.new("entries", {:array, Arg.new(nil, {:record, entry_fields()})},
+                   required: true,
+                   description: "Newest first, asked-for ones among them"
+                 ),
+                 Arg.new("count", :integer, required: true),
+                 Arg.new(
+                   "admins",
+                   {:array,
+                    Arg.new(
+                      nil,
+                      {:record,
+                       [
+                         Arg.new("user_id", :string, required: true),
+                         Arg.new("shown", :string,
+                           required: true,
+                           description: "@name, or the account's identifier"
+                         )
+                       ]}
+                    )},
+                   required: true,
+                   description: "The platform administrators, oldest mark first"
+                 )
+               ]},
+              description: "Every entry of the allowlist, and the administrators"
+            )
+          ]
         ),
         Operation.new("door", "requests", "List sign-in requests", [],
           scope: :platform,
           kind: :read,
-          planes: [:external]
+          planes: [:external],
+          answers: [
+            Arg.new(
+              "asked",
+              {:record,
+               [
+                 Arg.new("requests", {:array, Arg.new(nil, {:record, entry_fields()})},
+                   required: true,
+                   description: "Oldest first"
+                 ),
+                 Arg.new("count", :integer, required: true)
+               ]},
+              description: "The identifiers waiting to be let in"
+            )
+          ]
         ),
         Operation.new(
           "door",
@@ -90,12 +134,12 @@ defmodule Sanctum.Providers.Door do
             Arg.new("value", :string,
               required: true,
               description:
-                "A person identifier (per_…), a handle (@name) or * to allow; a person's id (usr_…), a person identifier or a handle to deny. A handle is resolved at the registry and its identifier written, labelled with the handle (allow, deny)"
+                "A person identifier (per_…), a handle (@name) or *. A handle is resolved at the registry and its identifier written, labelled with the handle"
             ),
-            Arg.new("note", :string, nullable: true, description: "Why (allow, deny)"),
+            Arg.new("note", :string, nullable: true, description: "Why"),
             Arg.new("resolved", :string,
               description:
-                "What value named when the change was asked about: the identifier a handle named, else value itself. A value that names something else now is refused and nothing is written (allow, deny)"
+                "What value named when the change was asked about: the identifier a handle named, else value itself. A value that names something else now is refused and nothing is written"
             )
           ],
           scope: :platform,
@@ -106,7 +150,23 @@ defmodule Sanctum.Providers.Door do
             sentence:
               "They may sign in here. A person denied before gets their own athanor back; " <>
                 "the thread seats the deny removed are not restored."
-          }
+          },
+          answers: [
+            Arg.new(
+              "entry",
+              {:record,
+               entry_fields() ++
+                 [
+                   said(),
+                   Arg.new("restored", :integer,
+                     description:
+                       "Present when a person kept out before got their own athanor back; " <>
+                         "note then says so"
+                   )
+                 ]},
+              description: "The entry written, and what it did"
+            )
+          ]
         ),
         Operation.new(
           "door",
@@ -116,12 +176,12 @@ defmodule Sanctum.Providers.Door do
             Arg.new("value", :string,
               required: true,
               description:
-                "A person identifier (per_…), a handle (@name) or * to allow; a person's id (usr_…), a person identifier or a handle to deny. A handle is resolved at the registry and its identifier written, labelled with the handle (allow, deny)"
+                "A person's id (usr_…), a person identifier (per_…) or a handle (@name). A handle is resolved at the registry and its identifier written, labelled with the handle"
             ),
-            Arg.new("note", :string, nullable: true, description: "Why (allow, deny)"),
+            Arg.new("note", :string, nullable: true, description: "Why"),
             Arg.new("resolved", :string,
               description:
-                "What value named when the change was asked about: the identifier a handle named, else value itself. A value that names something else now is refused and nothing is written (allow, deny)"
+                "What value named when the change was asked about: the identifier a handle named, else value itself. A value that names something else now is refused and nothing is written"
             )
           ],
           scope: :platform,
@@ -133,18 +193,37 @@ defmodule Sanctum.Providers.Door do
             sentence:
               "Their sessions and API keys here end and their athanor is archived; their seats " <>
                 "in shared threads are removed for good and the invitations they hold are withdrawn."
-          }
+          },
+          answers: [
+            Arg.new(
+              "entry",
+              {:record,
+               entry_fields() ++
+                 [
+                   Arg.new("ejected", :integer,
+                     required: true,
+                     description: "How many people were signed out"
+                   ),
+                   Arg.new("invites_withdrawn", :integer,
+                     required: true,
+                     description: "How many invitations they held went"
+                   ),
+                   said()
+                 ]},
+              description: "The entry written, and what it did"
+            )
+          ]
         ),
         Operation.new(
           "door",
           "remove",
           "Remove a sign-in allowlist entry",
           [
-            Arg.new("id", :string, required: true, description: "Entry id (remove, resolve)"),
+            Arg.new("id", :string, required: true, description: "Entry id"),
             Arg.new("effect", :string,
               required: true,
               description:
-                "The entry's effect as door.list shows it: only an entry still of that effect is removed (remove)",
+                "The entry's effect as the allowlist shows it: only an entry still of that effect is removed",
               enum: ["allow", "deny"]
             )
           ],
@@ -157,23 +236,59 @@ defmodule Sanctum.Providers.Door do
               "Removing an allow signs out everyone the door no longer admits, ending their " <>
                 "sessions and API keys here. Removing a deny lets the person sign in again " <>
                 "wherever * or an allow admits them; the thread seats it removed are not restored."
-          }
+          },
+          answers: [
+            Arg.new(
+              "gone",
+              {:record,
+               [
+                 Arg.new("id", :string, required: true),
+                 Arg.new("removed", :boolean, required: true),
+                 Arg.new("ejected", :integer,
+                   required: true,
+                   description: "How many people the door no longer admits were signed out"
+                 ),
+                 said(),
+                 Arg.new("restored", :integer,
+                   description:
+                     "Present when a person kept out before got their own athanor back; " <>
+                       "note then says so"
+                 ),
+                 Arg.new("note", :string, description: "Present beside restored")
+               ]},
+              description: "The entry taken away, and what it did"
+            )
+          ]
         ),
         Operation.new(
           "door",
           "resolve",
           "Resolve a sign-in request",
           [
-            Arg.new("id", :string, required: true, description: "Entry id (remove, resolve)"),
+            Arg.new("id", :string, required: true, description: "Entry id"),
             Arg.new("decision", :string,
               required: true,
-              description: "For resolve",
+              description: "Whether the identifier is let in or its ask dropped",
               enum: ["allow", "reject"]
             )
           ],
           scope: :platform,
           kind: :write,
-          planes: [:external]
+          planes: [:external],
+          answers: [
+            Arg.new("entry", {:record, entry_fields()},
+              description: "The identifier let in, by that decision: its entry"
+            ),
+            Arg.new(
+              "rejected",
+              {:record,
+               [
+                 Arg.new("id", :string, required: true),
+                 Arg.new("rejected", :boolean, required: true)
+               ]},
+              description: "The ask dropped, by that decision"
+            )
+          ]
         ),
         Operation.new(
           "door",
@@ -183,7 +298,7 @@ defmodule Sanctum.Providers.Door do
             Arg.new("person", :string,
               required: true,
               description:
-                "A person of this CYFR: their id (usr_…), their account's identifier (per_…) or the name they hold here (@name) (mark_admin, clear_admin)"
+                "A person of this CYFR: their id (usr_…), their account's identifier (per_…) or the name they hold here (@name)"
             )
           ],
           scope: :platform,
@@ -192,7 +307,8 @@ defmodule Sanctum.Providers.Door do
           words: %{
             title: "Give administrator rights to",
             sentence: "They may change this CYFR's settings for everyone on it."
-          }
+          },
+          answers: [admin_answer()]
         ),
         Operation.new(
           "door",
@@ -202,7 +318,7 @@ defmodule Sanctum.Providers.Door do
             Arg.new("person", :string,
               required: true,
               description:
-                "A person of this CYFR: their id (usr_…), their account's identifier (per_…) or the name they hold here (@name) (mark_admin, clear_admin)"
+                "A person of this CYFR: their id (usr_…), their account's identifier (per_…) or the name they hold here (@name)"
             )
           ],
           scope: :platform,
@@ -215,7 +331,8 @@ defmodule Sanctum.Providers.Door do
             sentence:
               "They no longer change this CYFR's settings for everyone on it, and keep their " <>
                 "account here."
-          }
+          },
+          answers: [admin_answer()]
         )
       ],
       description:
@@ -223,6 +340,54 @@ defmodule Sanctum.Providers.Door do
       title: "Server Allowlist"
     )
   end
+
+  # What door's actions answer: an entry as `render/2` shows it (times
+  # ISO 8601; a key it has no value for is absent, not null, but for the
+  # three always written), the sentence a change says, and an
+  # administrator's mark. No word of an entry names an action: a view of
+  # the tool shows these to a caller shown only some of its actions.
+  defp entry_fields do
+    text = fn name, opts -> Arg.new(name, :string, opts) end
+
+    [
+      text.("id", required: true),
+      text.("kind", required: true, enum: ["identifier", "wildcard", "person"]),
+      text.("value",
+        required: true,
+        description: "*, an identifier (per_…) or a user id (usr_…)"
+      ),
+      text.("effect", required: true, enum: ["allow", "deny"]),
+      text.("status", required: true, enum: ["allowed", "requested"]),
+      text.("requested_by",
+        required: true,
+        nullable: true,
+        description: "Who asked to be let in"
+      ),
+      text.("added_by", required: true, nullable: true),
+      text.("note", required: true, nullable: true),
+      text.("created_at", required: true, description: "ISO 8601"),
+      text.("label", description: "The handle it was written by, without its @"),
+      text.("name", description: "The name it is shown by, without its @"),
+      text.("person", description: "The user id of the person it keeps out, when one is here"),
+      text.("asked_by_name", description: "The name of the person who asked, when one did")
+    ]
+  end
+
+  defp said,
+    do: Arg.new("message", :string, required: true, description: "The sentence of what it did")
+
+  defp admin_answer,
+    do:
+      Arg.new(
+        "mark",
+        {:record,
+         [
+           Arg.new("user_id", :string, required: true),
+           Arg.new("platform_admin", :boolean, required: true),
+           said()
+         ]},
+        description: "The person's administrator mark as it now stands"
+      )
 
   def handle(%Context{instance: instance}, %{"action" => "list"}) do
     with {:ok, entries} <- stored(Store.list(instance)),

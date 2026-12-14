@@ -38,8 +38,7 @@ defmodule Sanctum.Providers.Share do
       Arg.new("audience", :string,
         required: true,
         enum: Arca.Shares.audiences(),
-        description:
-          "Who it is offered to: everyone on this CYFR, or the people of one shared thread"
+        description: "Who may use it: everyone on this CYFR, or the people of one shared thread"
       )
 
     thread_id =
@@ -83,14 +82,14 @@ defmodule Sanctum.Providers.Share do
       cap.(
         "person_daily",
         "Requests one person may make through it each day; 0 admits none; null, or " <>
-          "omitted at create, is no limit"
+          "leaving it out when sharing, is no limit"
       )
 
     total_daily =
       cap.(
         "total_daily",
         "Requests everyone together may make through it each day; 0 admits none; null, " <>
-          "or omitted at create, is no limit"
+          "or leaving it out when sharing, is no limit"
       )
 
     owner = [planes: [:external], consent: :interactive]
@@ -134,7 +133,14 @@ defmodule Sanctum.Providers.Share do
                   "total_daily" => "Daily cap for everyone",
                   "warnings" => "Before you share"
                 })
-            }
+            },
+            answers: [
+              Arg.new(
+                "made",
+                {:record, [Arg.new("share", {:record, share_fields()}, required: true)]},
+                description: "The share as it stands"
+              )
+            ]
           ] ++ owner
         ),
         Operation.new(
@@ -144,7 +150,22 @@ defmodule Sanctum.Providers.Share do
             "tincture, a tincture's share its link, its audience and its caps, with " <>
             "today's total use (used_today)",
           [],
-          read
+          read ++
+            [
+              answers: [
+                Arg.new(
+                  "shares",
+                  {:record,
+                   [
+                     Arg.new("shares", {:array, Arg.new(nil, {:record, share_fields()})},
+                       required: true,
+                       description: "Oldest first, revoked ones among them"
+                     )
+                   ]},
+                  description: "Your shares"
+                )
+              ]
+            ]
         ),
         Operation.new(
           "share",
@@ -173,7 +194,37 @@ defmodule Sanctum.Providers.Share do
                   "visits" => "Visits that end",
                   "visits_more" => "More visits that end"
                 })
-            }
+            },
+            answers: [
+              Arg.new(
+                "moved",
+                {:record,
+                 [
+                   status("updated"),
+                   Arg.new("share_id", :string, required: true),
+                   Arg.new("direction", :string,
+                     required: true,
+                     enum: ["unchanged", "wider", "moved", "narrower"]
+                   ),
+                   Arg.new("from", :string,
+                     required: true,
+                     description: "Who it was shared with"
+                   ),
+                   Arg.new("to", :string,
+                     required: true,
+                     description: "Who it is shared with from now on"
+                   ),
+                   Arg.new("line", :string,
+                     required: true,
+                     nullable: true,
+                     description:
+                       "The chat a tincture's link is now posted in; null when none is posted"
+                   ),
+                   visits("The people whose visits ended")
+                 ]},
+                description: "The audience changed, and what the change ended"
+              )
+            ]
           ] ++ owner
         ),
         Operation.new(
@@ -182,7 +233,24 @@ defmodule Sanctum.Providers.Share do
           "Set a share's two daily caps: both are named and written, a number the limit, " <>
             "0 none and null no limit",
           [share_id, Arg.required(person_daily), Arg.required(total_daily)],
-          [kind: :write] ++ owner
+          [
+            kind: :write,
+            answers: [
+              Arg.new(
+                "capped",
+                {:record,
+                 [
+                   status("updated"),
+                   Arg.new("share_id", :string, required: true),
+                   Arg.new("changed", :boolean,
+                     required: true,
+                     description: "False when both caps already stood as given"
+                   )
+                 ]},
+                description: "The caps written"
+              )
+            ]
+          ] ++ owner
         ),
         Operation.new(
           "share",
@@ -209,7 +277,24 @@ defmodule Sanctum.Providers.Share do
                 "offered_to" => "Offered to",
                 "visits" => "Visits ended"
               }
-            }
+            },
+            answers: [
+              Arg.new(
+                "ended",
+                {:record,
+                 [
+                   status("revoked"),
+                   Arg.new("share_id", :string, required: true),
+                   Arg.new("shared", :string,
+                     required: true,
+                     description: "The key's name, or the tincture's publisher.name"
+                   ),
+                   Arg.new("offered_to", :string, required: true),
+                   visits("The people whose visits ended")
+                 ]},
+                description: "The share ended"
+              )
+            ]
           ] ++ owner
         ),
         Operation.new(
@@ -226,7 +311,45 @@ defmodule Sanctum.Providers.Share do
               description: "Days of use to read, today included"
             )
           ],
-          read
+          read ++
+            [
+              answers: [
+                Arg.new(
+                  "use",
+                  {:record,
+                   [
+                     Arg.new("share_id", :string, required: true),
+                     Arg.new(
+                       "people",
+                       {:array,
+                        Arg.new(
+                          nil,
+                          {:record,
+                           [
+                             Arg.new("user_id", :string, required: true),
+                             day(),
+                             Arg.new("count", :integer, required: true),
+                             Arg.new("display_name", :string, required: true)
+                           ]}
+                        )},
+                       required: true,
+                       description: "Each person's count by day"
+                     ),
+                     Arg.new(
+                       "totals",
+                       {:array,
+                        Arg.new(
+                          nil,
+                          {:record, [day(), Arg.new("count", :integer, required: true)]}
+                        )},
+                       required: true,
+                       description: "The share's count by day"
+                     )
+                   ]},
+                  description: "The share's use, by day"
+                )
+              ]
+            ]
         ),
         Operation.new(
           "share",
@@ -236,7 +359,21 @@ defmodule Sanctum.Providers.Share do
             "(used_today) and the most you may make in a day (person_daily, null for no " <>
             "limit); never another person's use",
           [],
-          read
+          read ++
+            [
+              answers: [
+                Arg.new(
+                  "offers",
+                  {:record,
+                   [
+                     Arg.new("shares", {:array, Arg.new(nil, {:record, offered_fields()})},
+                       required: true
+                     )
+                   ]},
+                  description: "The keys offered to you"
+                )
+              ]
+            ]
         )
       ],
       description:
@@ -244,6 +381,74 @@ defmodule Sanctum.Providers.Share do
       title: "Shares"
     )
   end
+
+  # What share's actions answer: a share as its owner sees it
+  # (`Sanctum.Shares`' owner view), one offered to the caller, a change's
+  # receipt and a day's use. Times are ISO 8601, a day YYYY-MM-DD. No word
+  # of an entry names an action: a view of the tool shows these to a
+  # caller shown only some of its actions.
+  defp share_fields do
+    alias Prima.Arg
+    text = fn name, opts -> Arg.new(name, :string, [required: true] ++ opts) end
+    cap = fn name -> Arg.new(name, :integer, required: true, nullable: true) end
+
+    [
+      text.("id", []),
+      text.("entry_id", nullable: true, description: "The key's entry; null for a tincture"),
+      text.("tincture", nullable: true, description: "t:<publisher>.<name>; null for a key"),
+      text.("link", nullable: true, description: "A tincture's link; null for a key"),
+      text.("audience", enum: Arca.Shares.audiences()),
+      text.("thread_id", nullable: true, description: "Null for everyone"),
+      cap.("person_daily"),
+      cap.("total_daily"),
+      text.("status", enum: ["active", "revoked"]),
+      Arg.new("used_today", :integer, required: true),
+      text.("created_at", description: "ISO 8601")
+    ]
+  end
+
+  defp offered_fields do
+    alias Prima.Arg
+    text = fn name, opts -> Arg.new(name, :string, [required: true] ++ opts) end
+
+    [
+      text.("id", []),
+      text.("owner", description: "The owner's name"),
+      text.("audience", enum: Arca.Shares.audiences()),
+      text.("thread_id", nullable: true),
+      text.("kind", enum: Prima.CredentialKinds.shareable()),
+      text.("provider_hint", description: "Empty when none"),
+      Arg.new("field_names", {:array, Arg.new(nil, :string)}, required: true),
+      Arg.new("destination", {:map, Arg.new(nil, :json)},
+        required: true,
+        nullable: true,
+        description: "Where the key may go; null when it cannot be read"
+      ),
+      text.("binding_digest", []),
+      text.("status", enum: ["active"]),
+      Arg.new("attach_only", :boolean, required: true),
+      Arg.new("used_today", :integer,
+        required: true,
+        description: "Your requests through it today"
+      ),
+      Arg.new("person_daily", :integer,
+        required: true,
+        nullable: true,
+        description: "The most you may make in a day; null for no limit"
+      )
+    ]
+  end
+
+  defp status(value), do: Prima.Arg.new("status", :string, required: true, enum: [value])
+
+  defp visits(description),
+    do:
+      Prima.Arg.new("visits", {:array, Prima.Arg.new(nil, :string)},
+        required: true,
+        description: description
+      )
+
+  defp day, do: Prima.Arg.new("day", :string, required: true, description: "YYYY-MM-DD")
 
   def handle(%Context{} = ctx, %{"action" => "create"} = args) do
     params = %{
