@@ -122,4 +122,22 @@ defmodule PrismWeb.BuildsLiveTest do
     assert invalid =~ "Not valid: The binary is a core WebAssembly module, not a component"
     refute invalid =~ "Valid: a WebAssembly component"
   end
+
+  # A refused validate is drawn in Output as the refusal it was, in place
+  # of any earlier answer.
+  test "Validate replaces the last success with the owner's refusal", %{view: view} do
+    Prima.Test.RateLimiter.reset!()
+    render_submit(view, "validate", %{"wasm_base64" => "AGFzbQ0AAQA="})
+    assert has_element?(view, "#build-log", "Valid: a WebAssembly component")
+    render_submit(view, "validate", %{"wasm_base64" => "!"})
+    refute has_element?(view, "#build-log", "Valid: a WebAssembly component")
+    assert has_element?(view, "#build-log", "Invalid base64 encoding")
+  end
+
+  test "Validate shows the first refusal in Output", %{view: view} do
+    Prima.Test.RateLimiter.reset!()
+    render_submit(view, "validate", %{"wasm_base64" => "!"})
+    refute render(view) =~ "No build output yet"
+    assert has_element?(view, "#build-log", "Invalid base64 encoding")
+  end
 end

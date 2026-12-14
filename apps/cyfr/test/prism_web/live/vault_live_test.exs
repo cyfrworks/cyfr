@@ -2296,6 +2296,46 @@ defmodule PrismWeb.VaultLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    # A share's label is its own whatever was revoked since: the page and
+    # the delete's card name the same two active shares alike.
+    test "the delete card names the same two active shares as Shared by you after a revoke" do
+      %{terry: terry, traders: traders, alice: alice} = traders!()
+      instance = Arca.Test.SuiteBoot.instance()
+      owner = terry.user.user_id
+      market = key!(terry, "market key", @market)
+      first = share!(terry, market, %{"audience" => "thread", "thread_id" => traders.id})
+      {:ok, %{ended: false}} = Sanctum.SharedThreads.leave(instance, owner, traders.id, false)
+      {view, _} = vault!(terry)
+      view |> element(by_you(first) <> ~s( [data-test="share-revoke"])) |> render_click()
+      answer_ask(view)
+      assert has_element?(view, by_you(first) <> ~s([data-status="revoked"]))
+
+      [second, third] =
+        for name <- ["Buyers", "Sellers"] do
+          {:ok, chat} = Sanctum.SharedThreads.create(instance, owner, name)
+
+          {:ok, :added} =
+            Sanctum.SharedThreads.add(instance, owner, chat.id, user_id: alice.user.user_id)
+
+          share = share!(terry, market, %{"audience" => "thread", "thread_id" => chat.id})
+          {:ok, %{ended: false}} = Sanctum.SharedThreads.leave(instance, owner, chat.id, false)
+          share
+        end
+
+      {view, _} = vault!(terry)
+
+      for {share, nth} <- [{second, "second"}, {third, "third"}] do
+        assert has_element?(view, by_you(share), "made #{nth}")
+      end
+
+      render_click(view, "ask_delete", %{"id" => market.id})
+      sentence = ask_card(view).sentence
+      refute sentence =~ "made first"
+      assert sentence =~ "made second"
+      assert sentence =~ "made third"
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     # A key shared with two threads its owner has since left, others still
     # in them: the owner reads neither thread, so each share is named by
     # what it recorded when made, and the two never read alike.

@@ -104,6 +104,10 @@ defmodule PrismWeb.ExecutionsLiveTest do
       |> LazyHTML.query("time[data-local][data-seconds]")
       |> LazyHTML.attribute("datetime")
 
+    # Its id and duration are read in its detail too, whatever columns a
+    # narrow page leaves out of the table.
+    assert has_element?(view, detail, run.execution_id)
+    assert has_element?(view, detail, "1ms")
     assert [started, completed] = times
     assert {:ok, _at, 0} = DateTime.from_iso8601(started)
     assert {:ok, _at, 0} = DateTime.from_iso8601(completed)
