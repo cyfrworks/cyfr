@@ -201,7 +201,6 @@ defmodule Arca.ExecutionTest do
           call_id: "call_admitting"
         })
 
-      assert :call_id in Execution.start_fields()
       assert %{call_id: "call_admitting"} = Execution.get_tenant(actor, id)
     end
   end

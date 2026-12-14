@@ -221,7 +221,7 @@ defmodule Opus.ArchiveFenceTest do
 
   defp intents(fixture),
     do:
-      Arca.ExecutionAttempts.write_intents(
+      Arca.Test.StorageJournal.intents(
         Prima.Actor.in_athanor(Instances.a(), fixture.athanor_id),
         fixture.attempt
       )

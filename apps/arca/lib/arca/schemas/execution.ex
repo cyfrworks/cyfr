@@ -155,9 +155,6 @@ defmodule Arca.Schemas.Execution do
     :caller
   ]
 
-  @doc "The columns `start_changeset/1` casts, for the write path to pin against."
-  def start_fields, do: @start_fields
-
   @doc """
   Creates a changeset for inserting a new execution record when starting.
   """

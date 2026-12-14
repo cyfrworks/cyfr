@@ -94,7 +94,7 @@ defmodule Arca.ExecutionAttemptsWriteTest do
   defp put(%{actor: actor}), do: fn -> Arca.put(actor, @path, "bytes", mark: mark()) end
 
   defp intents(%{actor: actor, attempt: attempt}),
-    do: ExecutionAttempts.write_intents(actor, attempt)
+    do: Arca.Test.StorageJournal.intents(actor, attempt)
 
   defp states(test), do: for(i <- intents(test), do: {i.state, i.reason})
 
@@ -507,14 +507,8 @@ defmodule Arca.ExecutionAttemptsWriteTest do
     end
   end
 
-  test "an intent is another athanor's to neither read nor settle", test do
+  test "an intent is not another athanor's to settle", test do
     assert {:ok, {:confirmed, :ok}} = write(test, put(test))
-
-    assert [] =
-             ExecutionAttempts.write_intents(
-               Arca.Test.Actor.in_athanor("ath_gamma"),
-               test.attempt
-             )
 
     assert {:error, :lost} =
              ExecutionAttempts.while_held(

@@ -397,7 +397,7 @@ defmodule Cyfr.Integration.Runtime.UncertainPostsTest do
                Map.take(row, [:status, :error_message, :error_class, :output, :uncertain_posts]),
              intents:
                for(
-                 intent <- Arca.ExecutionAttempts.write_intents(actor, row.current_attempt),
+                 intent <- Arca.Test.StorageJournal.intents(actor, row.current_attempt),
                  do: Map.take(intent, [:op, :path, :state, :reason])
                )
            } == %{

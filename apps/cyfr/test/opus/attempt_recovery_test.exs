@@ -77,9 +77,6 @@ defmodule Opus.AttemptRecoveryTest do
                     2_000
 
     # A lease that stands on the cell's clock is not takeable...
-    assert ExecutionAttempts.list_stale(instance(), Arca.ServerMetaStorage.now!())
-           |> Enum.find(&(&1.attempt == record.attempt)) == nil
-
     assert Arca.Execution.list_stale_running(instance(), Arca.ServerMetaStorage.now!())
            |> Enum.find(&(&1.id == record.id)) == nil
 
@@ -93,7 +90,7 @@ defmodule Opus.AttemptRecoveryTest do
 
     assert %{attempt: _} =
              Enum.find(
-               ExecutionAttempts.list_stale(instance(), skewed),
+               Arca.Execution.list_stale_running(instance(), skewed),
                &(&1.attempt == record.attempt)
              )
 
@@ -106,7 +103,7 @@ defmodule Opus.AttemptRecoveryTest do
 
     assert %{attempt: _} =
              Enum.find(
-               ExecutionAttempts.list_stale(instance(), Arca.ServerMetaStorage.now!()),
+               Arca.Execution.list_stale_running(instance(), Arca.ServerMetaStorage.now!()),
                &(&1.attempt == record.attempt)
              )
 

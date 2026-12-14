@@ -45,10 +45,6 @@ defmodule Arca.Execution do
   @spec terminal_statuses() :: [String.t()]
   def terminal_statuses, do: @terminal_statuses
 
-  @doc "The columns a start writes, for the write path to pin its attrs against."
-  @spec start_fields() :: [atom()]
-  def start_fields, do: Row.start_fields()
-
   @doc "Every column of an execution row, in the plain map a reader answers."
   @spec fields() :: [atom()]
   def fields, do: @fields
