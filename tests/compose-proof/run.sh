@@ -59,8 +59,10 @@
 #          proxy listener from an untrusted peer, and the client the proxy
 #          names through it, each listener's probes carrying the person's
 #          API key; the private address's session cookie, which opens the
-#          home's page (200) at the loopback listener, sent to /login at
-#          the proxy listener, with forged identity headers as without; and
+#          person's desktop at the private address on the loopback
+#          listener (and / sends to /login there without it), sent to
+#          /login at the proxy listener, with forged identity headers as
+#          without; and
 #          through the proxy an
 #          anonymous MCP request is refused 401 with the auth error and a
 #          page request
@@ -1690,21 +1692,25 @@ probe_serve() {
 # The forged-header checks of kind `$1`, on both listeners and through its
 # proxy.
 forged_checks() {
-  local kind="$1" answer plain forged_answer why
+  local kind="$1" private unsigned signed plain forged_answer why
   probe_attach
   PROBE_PORT="$(proxy_port)"
   browser_sign_in
-  # A session is good only at the address it was made at: the private
-  # address's cookie opens the home's page at the loopback listener, so
-  # it is live, and no page at the proxy listener.
-  answer="$(publication_answer -H @"$WORK/cookie.headers" "http://$(published)/")"
-  [ "$(jget "$answer" status)" = 200 ] ||
-    fail "$kind, the private address's session cookie opens no page at the loopback listener: $answer"
+  # A session is good only at the address it was made at: at the loopback
+  # listener under the private address, / is the person's desktop with the
+  # private address's cookie and sends to /login without it, so the cookie
+  # is live; at the proxy listener it opens no page.
+  private="$(cyfr_rpc '[instance] = Cyfr.Instances.open_instances(); IO.puts("PRIVATE=" <> Sanctum.private_address(instance))' | sed -n 's/^PRIVATE=//p' | tail -1)"
+  [ -n "$private" ] || fail "$kind: cyfr named no private address (Sanctum.private_address/1)"
+  unsigned="$(private_page "$private")"
+  signed="$(private_page "$private" -H @"$WORK/cookie.headers")"
+  why="$(cookie_holds "$unsigned" "$signed" "$SEGMENT")" ||
+    fail "$kind, the private address's session cookie at the loopback listener, at $private: $why"
   plain="$(private_cookie_at_proxy page "")"
   forged_answer="$(private_cookie_at_proxy page "" "${FORGED_IDENTITY[@]}")"
   why="$(anonymous_refused page "$plain" "$forged_answer")" ||
     fail "$kind, the private address's session cookie at the proxy listener: $why"
-  ok "$kind: the private address's session cookie opens the page at the loopback listener and is sent to /login at the proxy listener"
+  ok "$kind: the private address's session cookie opens $SEGMENT's desktop at $private on the loopback listener and is sent to /login at the proxy listener"
   forged "$kind, the loopback listener" probe_loopback
   # Each probe from a container runs a container of its own, whose address
   # its answer names (IP=).
@@ -1751,6 +1757,27 @@ anonymous_pairs() {
     why="$(anonymous_refused "$kind" "$plain" "$forged_answer" "$request")" || fail "$what, an anonymous $kind request: $why"
   done
   ok "$what: an anonymous MCP request is refused 401 with the auth error and a page request sent to /login, with forged identity headers as without"
+}
+# The home's root page at the loopback listener from the host, asked for
+# at the private address `$1` (a page asked for under any other name is
+# sent there first, CyfrWeb.Plugs.PrivateName), with curl options
+# `$2...`, as predicates.sh `cookie_holds` reads an answer: `standin
+# fetch` JSON of its status, Location and body.
+private_page() {
+  local private="$1" authority
+  shift
+  authority="${private#http://}"
+  case "$authority" in *:*) ;; *) authority="$authority:80" ;; esac
+  curl -sS -m 10 -o "$WORK/page.body" -D "$WORK/page.head" -w '%{http_code}' \
+    --connect-to "$authority:$(published)" "$@" "$private/" >"$WORK/page.status" 2>/dev/null || true
+  python3 -I - "$WORK/page.status" "$WORK/page.head" "$WORK/page.body" <<'PY'
+import json, sys
+status, head, body = (open(path, errors="replace").read() for path in sys.argv[1:4])
+if not status.isdigit() or status == "000":
+    sys.exit(print(json.dumps({"error": status})))
+location = [l.split(":", 1)[1].strip() for l in head.splitlines() if l.lower().startswith("location:")]
+print(json.dumps({"status": int(status), "headers": {"Location": location} if location else {}, "body": body}))
+PY
 }
 # The home's root page at the proxy listener from the edge network, with
 # the private address's session cookie (sign_in's) and headers `$3...`,
