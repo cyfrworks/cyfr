@@ -479,6 +479,49 @@ defmodule Sanctum.Authority.BudgetGuardTest do
     assert held(budget) == %{in_flight: 0, slots: []}
   end
 
+  # A keeper that starts while the guard owns the table and is too busy to
+  # answer within a call's timeout starts all the same, creating no table
+  # of its own, and is named the table's heir once the guard answers: a
+  # keeper that failed its start there would be restarted against
+  # `Sanctum.Supervisor`'s restart limit for as long as the guard is busy.
+  # It is started under the test's own supervisor, so that limit is never
+  # spent here.
+  test "a keeper that starts while the guard is too busy to answer starts, and is named heir once it answers",
+       %{budget: budget} do
+    holder = holding!(budget, ["chg_a"])
+    guard = Process.whereis(BudgetGuard)
+
+    on_exit(fn ->
+      if Process.alive?(guard), do: :sys.resume(guard)
+      Supervisor.restart_child(Sanctum.Supervisor, BudgetCounter)
+    end)
+
+    :ok = Supervisor.terminate_child(Sanctum.Supervisor, BudgetCounter)
+    :ok = :sys.suspend(guard)
+    keeper = start_supervised!(BudgetCounter)
+    assert :ets.info(BudgetCounter, :owner) == guard
+    :ok = :sys.resume(guard)
+
+    wait_until(
+      fn -> :ets.info(BudgetCounter, :heir) == keeper end,
+      15_000,
+      "the keeper named the table's heir"
+    )
+
+    assert held(budget) == %{in_flight: 1, slots: [{"chg_a", holder, nil, true}]}
+
+    # The guard's end after that passes the table to this keeper, and the
+    # guard that starts again takes it back with its slot.
+    ref = Process.monitor(guard)
+    Process.exit(guard, :kill)
+    assert_receive {:DOWN, ^ref, :process, ^guard, :killed}, 1_000
+    wait_until(fn -> Process.whereis(BudgetGuard) not in [nil, guard] end, 5_000, "a guard")
+    assert held(budget) == %{in_flight: 1, slots: [{"chg_a", holder, nil, true}]}
+
+    kill!(holder)
+    assert held(budget) == %{in_flight: 0, slots: []}
+  end
+
   # A process that is not the guard asks the keeper for the table: what it
   # was answered, and whether it then owned the table.
   defp stray_claim do

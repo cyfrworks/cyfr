@@ -37,7 +37,8 @@ defmodule Sanctum.Authority.BudgetCounter do
   mark. It starts before the guard, and each is restarted on its own
   (`Sanctum.Supervisor`). A keeper that starts while the guard owns the
   table is named its heir again by the guard
-  (`Sanctum.Authority.BudgetGuard.adopt_keeper/0`), and one that finds no
+  (`Sanctum.Authority.BudgetGuard.adopt_keeper/0`), asked again each
+  second while the guard is too busy to answer, and one that finds no
   table creates an empty one. So the table, and with it every slot, is
   lost only when the guard and its keeper end together; nothing rebuilds
   it then. Each budget's count then reads 0 while its holders live: a
@@ -55,6 +56,9 @@ defmodule Sanctum.Authority.BudgetCounter do
   # The gift every hand-over of the table carries, so its new owner tells
   # it from any other table's.
   @gift __MODULE__
+
+  # How long a keeper waits to ask a guard too busy to answer again.
+  @adopt_again_ms 1_000
 
   @typedoc """
   What a count of slots is kept under: a run's budget, by its id
@@ -116,17 +120,37 @@ defmodule Sanctum.Authority.BudgetCounter do
   end
 
   # A table that outlived the keeper before this one is the guard's: the
-  # guard names this keeper its heir. With none, or no guard to adopt it
-  # (the table then ended with that guard), the table starts empty here.
+  # guard names this keeper its heir, after this keeper has started, so a
+  # guard too busy to answer delays no start and fails none. With none, the
+  # table starts empty here.
   @impl true
   def init(_opts) do
-    if :ets.whereis(@table) == :undefined or
-         Sanctum.Authority.BudgetGuard.adopt_keeper() != :ok do
-      :ets.new(@table, [:named_table, :protected, :ordered_set, {:heir, self(), @gift}])
+    if :ets.whereis(@table) == :undefined do
+      new_table()
+      {:ok, nil}
+    else
+      {:ok, nil, {:continue, :adopt}}
+    end
+  end
+
+  # A guard that did not answer in time is asked again. A table gone
+  # meanwhile ended with its guard, its heir being the keeper before this
+  # one: it starts empty here.
+  @impl true
+  def handle_continue(:adopt, state), do: adopt(state)
+
+  defp adopt(state) do
+    cond do
+      :ets.whereis(@table) == :undefined -> new_table()
+      Sanctum.Authority.BudgetGuard.adopt_keeper() == :ok -> :ok
+      true -> Process.send_after(self(), :adopt, @adopt_again_ms)
     end
 
-    {:ok, nil}
+    {:noreply, state}
   end
+
+  defp new_table,
+    do: :ets.new(@table, [:named_table, :protected, :ordered_set, {:heir, self(), @gift}])
 
   @impl true
   def handle_call(:claim, {pid, _tag}, state) do
@@ -147,6 +171,8 @@ defmodule Sanctum.Authority.BudgetCounter do
   # A guard ended and the table came back here, for the next guard.
   @impl true
   def handle_info({:"ETS-TRANSFER", _table, _from, @gift}, state), do: {:noreply, state}
+
+  def handle_info(:adopt, state), do: adopt(state)
 
   def handle_info(msg, state) do
     Prima.LoggerContext.unexpected(__MODULE__, msg)
