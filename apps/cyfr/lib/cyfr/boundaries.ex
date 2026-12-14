@@ -652,8 +652,7 @@ defmodule Cyfr.Boundaries do
         Sanctum.Newcomer Sanctum.Pairing Sanctum.PolicyLog
         Sanctum.Refusals Sanctum.CallLog Sanctum.Session
         Sanctum.Shares Sanctum.SharedThreads Sanctum.SignIn
-        Sanctum.Tenancy Sanctum.TinctureAccess Sanctum.TinctureAuth Sanctum.Unauthorized
-        Sanctum.Webhook
+        Sanctum.Tenancy Sanctum.TinctureAccess Sanctum.TinctureAuth Sanctum.Webhook
       ),
       reason:
         "the console, its browser sign-in (`PrismWeb.LoginLive`, which mints a request " <>
@@ -2279,7 +2278,7 @@ defmodule Cyfr.Boundaries do
       recorded: 1,
       tool_patterns: 1
     ],
-    "Sanctum.Unauthorized" => [message: 1, reason?: 1],
+    "Sanctum.Unauthorized" => [reason?: 1],
     "Sanctum.Vault" => [destination_matches?: 3, disclosed?: 2, list: 1],
     "Sanctum.Vault.OAuthGrant" => [complete: 4, redirect_uri: 1],
     "Sanctum.VaultReader" => [
