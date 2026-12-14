@@ -398,7 +398,7 @@ defmodule Emissary.OperationContractTest do
     end)
   end
 
-  # Every tool `/mcp` lists for the fixture's person, page by page.
+  # Every tool `/mcp` lists to the fixture's person's API key, page by page.
   defp list_tools(fixture, cursor \\ nil) do
     body = %{
       "jsonrpc" => "2.0",
@@ -410,7 +410,7 @@ defmodule Emissary.OperationContractTest do
     %{"result" => result} =
       build_conn()
       |> Map.put(:remote_ip, client_address())
-      |> put_req_header("authorization", "Bearer " <> fixture.token)
+      |> put_req_header("authorization", "Bearer " <> fixture.key)
       |> mcp_post(body)
       |> Map.fetch!(:resp_body)
       |> Jason.decode!()
