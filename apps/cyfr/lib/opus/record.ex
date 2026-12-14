@@ -23,7 +23,7 @@ defmodule Opus.Record do
 
       # Create and write started record BEFORE execution
       record = Record.new(ctx, reference, input)
-      :ok = Record.write_started(ctx, record, retention_class: class)
+      {:ok, record} = Record.write_started(ctx, record, retention_class: class)
 
       # Execute...
 
@@ -190,8 +190,6 @@ defmodule Opus.Record do
   - `:parent_execution_id` - The parent run of a child.
   - `:child_key` - The key the parent's runner minted for this child, which
     the row carries so a repeated admission under it answers this child.
-  - `:root_execution_id` - The chain's root execution ID. A root stamps
-    itself, so every row in a chain carries the same value.
   - `:visitor_id` - The person a visit's root runs for, in its owner's
     athanor (`Opus.Tincture`); a child names none.
 
@@ -226,8 +224,9 @@ defmodule Opus.Record do
     parent_execution_id = supplied!(opts, :parent_execution_id)
     id = supplied!(opts, :execution_id) || generate_id()
     # A root execution is its own root: one comparison answers "is this
-    # row in my chain" without walking parents.
-    root_execution_id = supplied!(opts, :root_execution_id) || id
+    # row in my chain" without walking parents. A child's is its parent's,
+    # which the store derives as it admits the row (`write_started/3`).
+    root_execution_id = if is_nil(parent_execution_id), do: id
 
     %__MODULE__{
       id: id,
@@ -498,8 +497,12 @@ defmodule Opus.Record do
   transaction (`Sanctum.ExecutionStanding.verify/2`): a grant that does
   not stand admits nothing and is refused `{:error, :not_standing}`, a
   barrier's refusal (`Arca.Execution.barrier_refusal?/1`).
+
+  Answers `{:ok, record}`, the record as admitted: its
+  `root_execution_id` the one the store derived (a root's its own id, a
+  child's its parent's), which no caller names.
   """
-  @spec write_started(Context.t(), t(), keyword()) :: :ok | {:error, term()}
+  @spec write_started(Context.t(), t(), keyword()) :: {:ok, t()} | {:error, term()}
   def write_started(%Context{} = admitted_ctx, %__MODULE__{} = record, opts \\ []) do
     ctx = record_to_ctx(record)
 
@@ -511,8 +514,8 @@ defmodule Opus.Record do
     with {:ok, grant} <- admission_grant(record, opts),
          {:ok, staged} <- stage_input(ctx, record, input, class) do
       case admit(record, record.admitted.origin, grant, opts, [staged]) do
-        :ok ->
-          :ok
+        {:ok, record} ->
+          {:ok, record}
 
         {:error, reason} ->
           _ = Arca.ExecutionPayloads.discard(staged)
@@ -583,7 +586,6 @@ defmodule Opus.Record do
              host_policy: encode_json(record.host_policy),
              parent_execution_id: record.parent_execution_id,
              child_key: record.child_key,
-             root_execution_id: record.root_execution_id,
              resolver_digest: record.resolver_digest,
              activation_digest: record.activation_digest,
              activation_graph: record.activation_graph,
@@ -617,10 +619,15 @@ defmodule Opus.Record do
            )
          ) do
       {:ok, %{execution: execution}} ->
-        publish(record, "execution.started", execution.event_seq, %{
-          "attempt" => record.attempt,
-          "reference" => record.reference
-        })
+        record = %{record | root_execution_id: execution.root_execution_id}
+
+        :ok =
+          publish(record, "execution.started", execution.event_seq, %{
+            "attempt" => record.attempt,
+            "reference" => record.reference
+          })
+
+        {:ok, record}
 
       {:error, reason} ->
         {:error, reason}

@@ -581,11 +581,10 @@ defmodule Opus.ToolServers.Proxy do
 
     with {:ok, parent} <- parent_of(args),
          {:ok, grant} <- Record.inherited_grant(ctx.instance, ctx.athanor_id, parent),
-         record = tool_call(ctx, server, server_name, remote_tool, args, opts, parent),
-         :ok <-
+         {:ok, record} <-
            Record.write_started(
              ctx,
-             record,
+             tool_call(ctx, server, server_name, remote_tool, args, opts, parent),
              [grant: grant, retention_class: class]
              |> maybe_put(:charge, Keyword.get(opts, :hold))
              |> maybe_put(:step, Keyword.get(opts, :step))
@@ -620,16 +619,16 @@ defmodule Opus.ToolServers.Proxy do
   defp parent_of(%{"parent_execution_id" => parent}) when is_binary(parent), do: {:ok, parent}
   defp parent_of(_args), do: {:error, :missing_grant}
 
-  # The call's row: under the id the caller allocated when it did, its
-  # root the lineage's, else its parent, and its digest that of the server
-  # row the call was resolved on.
+  # The call's row: under the id the gate minted for it, a child of the
+  # calling execution, its root the one the store derives from that parent
+  # (`Opus.Record.write_started/3`), and its digest that of the server row
+  # the call was resolved on.
   defp tool_call(ctx, server, server_name, remote_tool, args, opts, parent) do
     record =
       Record.new(ctx, "#{server_name}:#{remote_tool}", upstream_args(args),
         kind: "tool_call",
         execution_id: Keyword.get(opts, :execution_id),
-        parent_execution_id: parent,
-        root_execution_id: args["root_execution_id"] || parent
+        parent_execution_id: parent
       )
 
     %{record | reference_digest: row_digest(server)}

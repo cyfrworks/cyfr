@@ -453,6 +453,80 @@ defmodule Sanctum.Gate.CatalogChargeRowTest do
     assert %{charged: 0} = Arca.BudgetReservations.lookup(actor, auth.budget.id)
   end
 
+  # A run's root is the store's to derive: a root admitted naming another
+  # root as its own is its own root, and a child naming one is its
+  # parent's tree's, so neither's chain is let charge the other root's
+  # reservation, which is left as it was.
+  test "a root admitted naming another root as its own is refused that root's reservation",
+       %{auth: auth, ctx: ctx, lineage: first} do
+    actor = Context.actor(ctx)
+    named = other_root!(%{root_execution_id: first.parent_execution_id})
+    stored = Arca.Repo.get!(Arca.Schemas.Execution, named.parent_execution_id).root_execution_id
+    answer = call(ctx, auth, named)
+
+    assert {true, {:error, %Prima.Refusal{reason: {:invoke_denied, :foreign_reservation}}},
+            {0, 0}} = {stored == named.parent_execution_id, answer, held(actor, auth)}
+  end
+
+  test "a child admitted naming another root as its own is refused that root's reservation",
+       %{auth: auth, ctx: ctx, lineage: first} do
+    actor = Context.actor(ctx)
+    second = other_root!(%{})
+
+    {:ok, %{execution: child, attempt: child_attempt}} =
+      Arca.Execution.admit(
+        ctx.instance,
+        %{
+          id: Prima.UUID7.execution_id(),
+          reference: "#{@node}:1.0.0",
+          user_id: @user,
+          athanor_id: @athanor,
+          function: "api#run",
+          parent_execution_id: second.parent_execution_id,
+          root_execution_id: first.parent_execution_id
+        },
+        grant: Cyfr.Test.AttemptFixtures.grant(@athanor),
+        verify: &Sanctum.ExecutionStanding.verify(ctx.instance, &1)
+      )
+
+    answer = call(ctx, auth, %{parent_execution_id: child.id, attempt: child_attempt.attempt})
+
+    assert {true, {:error, %Prima.Refusal{reason: {:invoke_denied, :foreign_reservation}}},
+            {0, 0}} =
+             {child.root_execution_id == second.parent_execution_id, answer, held(actor, auth)}
+  end
+
+  # Another root of the athanor, admitted with `attrs` and a reservation of
+  # its own, answered as the lineage its chain's calls carry.
+  defp other_root!(attrs) do
+    {:ok, %{execution: root, attempt: root_attempt}} =
+      Arca.Execution.admit(
+        Arca.Test.SuiteBoot.instance(),
+        Map.merge(
+          %{
+            id: "exec_charge_row_#{System.unique_integer([:positive])}",
+            reference: "#{@node}:1.0.0",
+            user_id: @user,
+            athanor_id: @athanor,
+            function: "api#run",
+            origin: :programmatic
+          },
+          attrs
+        ),
+        reservation: %{budget_id: Prima.Authority.Budget.new(1).id, cap: 1},
+        grant: Cyfr.Test.AttemptFixtures.grant(@athanor),
+        verify: &Sanctum.ExecutionStanding.verify(Arca.Test.SuiteBoot.instance(), &1)
+      )
+
+    %{parent_execution_id: root.id, attempt: root_attempt.attempt}
+  end
+
+  # What `auth`'s reservation holds: its charged count and its slots in flight.
+  defp held(actor, auth),
+    do:
+      {Arca.BudgetReservations.lookup(actor, auth.budget.id).charged,
+       Sanctum.TestContext.invoke_budget(auth).in_flight}
+
   # No caller names the charge a call is held under: Sanctum mints one per
   # dispatch and discards any the caller passes, so a second dispatch can
   # neither take another's charge nor, at its end, give it back.
@@ -641,8 +715,7 @@ defmodule Sanctum.Gate.CatalogChargeRowTest do
           user_id: ctx.user_id,
           athanor_id: ctx.athanor_id,
           function: "api#run",
-          parent_execution_id: other.parent_execution_id,
-          root_execution_id: other.root_execution_id
+          parent_execution_id: other.parent_execution_id
         },
         grant: Cyfr.Test.AttemptFixtures.grant(ctx.athanor_id),
         verify: &Sanctum.ExecutionStanding.verify(ctx.instance, &1)

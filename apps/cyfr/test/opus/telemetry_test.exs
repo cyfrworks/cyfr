@@ -329,12 +329,11 @@ defmodule Opus.TelemetryTest do
       child =
         Record.new(ctx, "r:local.settled-child:1.0.0", %{"function" => @function, "args" => %{}},
           function: @function,
-          parent_execution_id: root.execution_id,
-          root_execution_id: root.execution_id
+          parent_execution_id: root.execution_id
         )
 
       {:ok, grant} = Record.inherited_grant(ctx.instance, ctx.athanor_id, root.execution_id)
-      :ok = Record.write_started(ctx, child, parent_attempt: root.attempt, grant: grant)
+      {:ok, child} = Record.write_started(ctx, child, parent_attempt: root.attempt, grant: grant)
 
       {:ok, root: root, child: child}
     end

@@ -603,10 +603,8 @@ defmodule Opus.AttemptSlotWaitTest do
     Opus.run_child(authority, @ref, nil, input(),
       ctx: ctx,
       parent_execution_id: root.id,
-      root_execution_id: root.id,
       attempt: root.attempt,
       declared_needs: [],
-      retention_class: "chat_step",
       parent_deadline: System.system_time(:millisecond) + ms
     )
   end

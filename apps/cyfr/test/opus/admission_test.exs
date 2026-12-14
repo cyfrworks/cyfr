@@ -523,17 +523,17 @@ defmodule Opus.AdmissionTest do
 
       assert children_of(root) == intact
 
-      # Its alarm names the child's executions, in its athanor.
+      # Its alarm names the child's parent, in its athanor: the child's
+      # root is the store's to derive, at an admission it never reached.
       assert_receive {^alarm, %{count: 1},
                       %{
                         nodes: ["r:local.stream-plain:0.1.0"],
                         athanor_id: athanor_id,
-                        root_execution_id: root_execution_id,
                         parent_execution_id: parent_execution_id
                       } = metadata}
 
-      assert {map_size(metadata), athanor_id, root_execution_id, parent_execution_id} ==
-               {4, api.athanor_id, root.execution_id, root.execution_id}
+      assert {map_size(metadata), athanor_id, parent_execution_id} ==
+               {3, api.athanor_id, root.execution_id}
 
       refute_received {^alarm, _measurements, _metadata}
 

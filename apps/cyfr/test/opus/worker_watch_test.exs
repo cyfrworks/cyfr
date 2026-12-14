@@ -356,7 +356,7 @@ defmodule Opus.WorkerWatchTest do
     a = instance()
     x = attached!(ctx, "boot_1")
     y = %{execution_id: Prima.UUID7.execution_id(), attempt: Arca.ExecutionAttempts.generate_id()}
-    :ok = running!(ctx, a, y)
+    {:ok, _} = running!(ctx, a, y)
     heard = status("boot_1", [x.attempt])
     endpoint = serve!([heard, heard, {:hold, next}, next])
     _watch = watch!(endpoint)
@@ -366,8 +366,8 @@ defmodule Opus.WorkerWatchTest do
     assert_receive {:status_held, handler}, @heard_ms
 
     b = open_b!()
-    :ok = running!(ctx, b, x)
-    :ok = running!(ctx, b, y)
+    {:ok, _} = running!(ctx, b, x)
+    {:ok, _} = running!(ctx, b, y)
     stopper = stopper!(b, y.attempt)
     send(handler, :answer)
     %{a: a, b: b, x: x, y: y, stopper: stopper}
@@ -665,7 +665,7 @@ defmodule Opus.WorkerWatchTest do
       a = instance()
       b = open_b!()
       x = attached!(ctx, "boot_1")
-      :ok = running!(ctx, b, x)
+      {:ok, _} = running!(ctx, b, x)
       before = {job_claims(a), job_claims(b)}
 
       # The status names `x` of each CYFR, as the worker names them.

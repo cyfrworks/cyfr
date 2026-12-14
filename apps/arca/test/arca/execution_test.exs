@@ -246,8 +246,7 @@ defmodule Arca.ExecutionTest do
             function: "api#run"
           },
           attrs
-        )
-        |> then(&Map.put_new(&1, :root_execution_id, &1[:parent_execution_id])),
+        ),
         grant: Arca.Test.Actor.grant(@athanor),
         verify: &Arca.Test.Actor.admits/1
       )
@@ -477,28 +476,35 @@ defmodule Arca.ExecutionTest do
                start!(%{id: "exec_r_#{System.unique_integer([:positive])}"})
     end
 
-    test "a root is its own tree's root, and a child naming no root is refused, writing nothing" do
-      parent = admitted!(%{id: "exec_p_#{System.unique_integer([:positive])}"})
+    test "a row's root is derived: a root is its own, a child's is its parent's, whatever the attrs name" do
+      other = admitted!(%{id: "exec_o_#{System.unique_integer([:positive])}"})
+
+      parent =
+        admitted!(%{
+          id: "exec_p_#{System.unique_integer([:positive])}",
+          root_execution_id: other.id
+        })
+
       assert Arca.Repo.get!(Row, parent.id).root_execution_id == parent.id
 
-      orphan = "exec_c_#{System.unique_integer([:positive])}"
+      child = "exec_c_#{System.unique_integer([:positive])}"
 
-      assert {:error, {:invalid, %{root_execution_id: _}}} =
-               Execution.admit(
-                 Arca.Test.Actor.instance(),
-                 %{
-                   id: orphan,
-                   reference: "r:local.child:1.0.0",
-                   user_id: "user_test",
-                   athanor_id: @athanor,
-                   function: "api#run",
-                   parent_execution_id: parent.id,
-                   child_key: "ck_rootless"
-                 },
-                 Arca.Test.Actor.standing(@athanor)
-               )
+      assert {:ok, %{execution: %{root_execution_id: root}}} =
+               admit_child(%{
+                 id: child,
+                 parent_execution_id: parent.id,
+                 root_execution_id: other.id,
+                 child_key: "ck_named_root"
+               })
 
-      refute Arca.Repo.get(Row, orphan)
+      assert root == parent.id
+
+      grandchild = "exec_g_#{System.unique_integer([:positive])}"
+
+      assert {:ok, _} =
+               admit_child(%{id: grandchild, parent_execution_id: child, child_key: "ck_deep"})
+
+      assert Arca.Repo.get!(Row, grandchild).root_execution_id == parent.id
     end
 
     test "a malformed key, or a key without a parent, is refused before any write" do
@@ -540,8 +546,7 @@ defmodule Arca.ExecutionTest do
             function: "api#run"
           },
           attrs
-        )
-        |> then(&Map.put_new(&1, :root_execution_id, &1[:parent_execution_id])),
+        ),
         Arca.Test.Actor.standing(@athanor)
       )
     end

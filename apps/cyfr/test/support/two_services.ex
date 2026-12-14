@@ -862,10 +862,8 @@ defmodule Cyfr.Test.TwoServices do
         Opus.run_child(authority, reference, nil, call,
           ctx: ctx,
           parent_execution_id: root.id,
-          root_execution_id: root.id,
           attempt: root.attempt,
-          declared_needs: [],
-          retention_class: "chat_step"
+          declared_needs: []
         )
       end,
       Keyword.get(opts, :notify)

@@ -252,7 +252,6 @@ defmodule Cyfr.ChainTest do
         [
           ctx: Context.enter_guest(ctx),
           parent_execution_id: Cyfr.Test.AttemptFixtures.lineage!(ctx).parent_execution_id,
-          root_execution_id: "exec_root_ref",
           activation_digest: @root_activation
         ],
         overrides
@@ -483,7 +482,6 @@ defmodule Cyfr.ChainTest do
 
       under_root = [
         parent_execution_id: root.id,
-        root_execution_id: root.id,
         attempt: root_attempt.attempt
       ]
 
@@ -554,7 +552,6 @@ defmodule Cyfr.ChainTest do
                  @run,
                  child_opts(ctx,
                    parent_execution_id: root.id,
-                   root_execution_id: root.id,
                    attempt: root_attempt.attempt
                  )
                )

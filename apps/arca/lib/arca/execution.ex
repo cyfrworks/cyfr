@@ -183,10 +183,10 @@ defmodule Arca.Execution do
   A root's `:visitor_id` attr names the person who visited the share its
   run was admitted through (`:share_use`); no other row names one.
 
-  A row that names no parent is a root, and its tree's root is itself
-  unless it names one; a child names its tree's root
-  (`root_execution_id`), and a child that names none is refused
-  `{:error, {:invalid, %{root_execution_id: _}}}` with nothing written.
+  A row's tree's root (`root_execution_id`) is derived here and never
+  named by the caller, whatever the attrs carry: a row that names no
+  parent is its own root, and a child's root is its parent's, as the
+  parent's row stands in the admission's transaction.
 
   The row's read threads (`read_threads/2`) are seeded in the same
   transaction. A root's are the `:read_threads` attr its admission path
@@ -283,7 +283,6 @@ defmodule Arca.Execution do
 
     attrs =
       attrs
-      |> rooted()
       |> Map.put(:started_at, started_at)
       |> Map.put(:status, "running")
       |> Map.put(:current_attempt, attempt_id)
@@ -777,23 +776,27 @@ defmodule Arca.Execution do
   # A row's read threads: its stored list.
   defp threads!(%Row{read_threads: stored}), do: Arca.ThreadStorage.threads_of(stored)
 
-  # The seed `admit/3` writes (see its doc): a root's read threads and
-  # turn as named; a child's its parent's read threads joined by what its
-  # admission names, which joins its ancestors first, their execution rows
-  # locked before any attempt row is, and its parent's turn.
+  # The seed `admit/3` writes (see its doc): a root is its own tree's
+  # root, with its read threads and turn as named; a child takes its
+  # parent's root and turn, and its parent's read threads joined by what
+  # its admission names, which joins its ancestors first, their execution
+  # rows locked before any attempt row is.
   # arca:db-raise-ok inside the caller's transaction
   defp seed!(%Prima.Actor{athanor_id: athanor_id}, attrs) do
     named = named_threads!(Map.get(attrs, :read_threads))
 
     case Map.get(attrs, :parent_execution_id) do
       nil ->
-        Map.put(attrs, :read_threads, Arca.ThreadStorage.threads_text(named))
+        attrs
+        |> Map.put(:root_execution_id, Map.get(attrs, :id))
+        |> Map.put(:read_threads, Arca.ThreadStorage.threads_text(named))
 
       parent_id ->
         %Row{} = parent = parent!(athanor_id, parent_id)
         if named != [], do: join_chain!(athanor_id, parent_id, named)
 
         attrs
+        |> Map.put(:root_execution_id, parent.root_execution_id)
         |> Map.put(:read_threads, Arca.ThreadStorage.threads_text(threads!(parent) ++ named))
         |> Map.put(:turn_id, parent.turn_id)
     end
@@ -815,15 +818,6 @@ defmodule Arca.Execution do
   defp parent!(athanor_id, parent_id) do
     Arca.Repo.one(from(e in Row, where: e.athanor_id == ^athanor_id and e.id == ^parent_id)) ||
       Arca.Repo.rollback(:parent_ended)
-  end
-
-  # A root is its own tree's root; a child's root is the one it names.
-  defp rooted(%{parent_execution_id: parent} = attrs) when is_binary(parent), do: attrs
-
-  defp rooted(attrs) do
-    if Map.get(attrs, :root_execution_id),
-      do: attrs,
-      else: Map.put(attrs, :root_execution_id, Map.get(attrs, :id))
   end
 
   # The row itself, for the writers here that act on it inside their own

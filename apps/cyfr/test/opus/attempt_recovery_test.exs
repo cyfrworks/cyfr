@@ -32,7 +32,7 @@ defmodule Opus.AttemptRecoveryTest do
 
   test "a lapsed attempt under a foreign runner is swept, refused, and succeeded", %{ctx: ctx} do
     record = Record.new(ctx, @ref, @call, function: "api#run")
-    :ok = Record.write_started(ctx, record)
+    {:ok, _} = Record.write_started(ctx, record)
 
     {1, _} =
       Arca.Repo.update_all(
@@ -64,7 +64,7 @@ defmodule Opus.AttemptRecoveryTest do
     ctx: ctx
   } do
     record = Record.new(ctx, @ref, @call, function: "api#run")
-    :ok = Record.write_started(ctx, record)
+    {:ok, _} = Record.write_started(ctx, record)
 
     # The lease a member writes is `lease_seconds` past the CELL's clock.
     # A member reading its own would fold its drift from the database into
@@ -117,7 +117,7 @@ defmodule Opus.AttemptRecoveryTest do
 
   test "the sweep tick of a boot that does not own the control plane marks nothing", %{ctx: ctx} do
     record = Record.new(ctx, @ref, @call, function: "api#run")
-    :ok = Record.write_started(ctx, record)
+    {:ok, _} = Record.write_started(ctx, record)
 
     {1, _} =
       Arca.Repo.update_all(
@@ -142,7 +142,7 @@ defmodule Opus.AttemptRecoveryTest do
   test "a reopening not yet declared open lapses nothing, by its sweep tick or a lapse asked directly",
        %{ctx: ctx} do
     record = Record.new(ctx, @ref, @call, function: "api#run")
-    :ok = Record.write_started(ctx, record)
+    {:ok, _} = Record.write_started(ctx, record)
 
     {1, _} =
       Arca.Repo.update_all(
@@ -170,7 +170,7 @@ defmodule Opus.AttemptRecoveryTest do
   test "a completion closes the attempt with the row, and a cancel from a read-back record closes the current one",
        %{ctx: ctx} do
     record = Record.new(ctx, @ref, @call, function: "api#run")
-    :ok = Record.write_started(ctx, record)
+    {:ok, _} = Record.write_started(ctx, record)
 
     assert {:ok, _read_threads} =
              Record.write_completed(Record.complete(record, %{"ok" => true}),
@@ -181,7 +181,7 @@ defmodule Opus.AttemptRecoveryTest do
              ExecutionAttempts.get(Sanctum.Context.actor(ctx), record.attempt)
 
     other = Record.new(ctx, @ref, @call, function: "api#run")
-    :ok = Record.write_started(ctx, other)
+    {:ok, _} = Record.write_started(ctx, other)
     {:ok, read_back} = Record.get(ctx, other.id)
     assert read_back.attempt == other.attempt
     assert {:ok, %{status: :cancelled}} = Record.cancel(ctx, other.id)

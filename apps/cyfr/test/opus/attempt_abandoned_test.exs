@@ -191,14 +191,13 @@ defmodule Opus.AttemptAbandonedTest do
     child =
       Opus.Record.new(parent.ctx, "r:local.abandoned-child:1.0.0", @call,
         function: "api#run",
-        parent_execution_id: parent.execution_id,
-        root_execution_id: parent.execution_id
+        parent_execution_id: parent.execution_id
       )
 
     {:ok, grant} =
       Opus.Record.inherited_grant(instance(), parent.ctx.athanor_id, parent.execution_id)
 
-    :ok =
+    {:ok, child} =
       Opus.Record.write_started(parent.ctx, child, parent_attempt: parent.attempt, grant: grant)
 
     child

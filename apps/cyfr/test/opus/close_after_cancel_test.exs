@@ -97,7 +97,7 @@ defmodule Opus.CloseAfterCancelTest do
   # A reagent's run of `@ref`, admitted.
   defp started!(ctx) do
     record = Record.new(ctx, @ref, @call, function: @function)
-    :ok = Record.write_started(ctx, record)
+    {:ok, _} = Record.write_started(ctx, record)
     record
   end
 

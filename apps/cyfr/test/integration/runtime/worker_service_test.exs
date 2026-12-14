@@ -449,7 +449,6 @@ defmodule Cyfr.WorkerServiceWireTest do
       ctx: Sanctum.Context.enter_guest(ctx),
       attempt: attempt,
       parent_execution_id: root_id,
-      root_execution_id: root_id,
       declared_needs: []
     )
   end

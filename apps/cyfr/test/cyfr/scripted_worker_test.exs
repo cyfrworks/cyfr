@@ -157,10 +157,8 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
             [
               ctx: ctx,
               parent_execution_id: root_id,
-              root_execution_id: root_id,
               attempt: attempt,
-              declared_needs: [],
-              retention_class: "chat_step"
+              declared_needs: []
             ],
             opts
           )
@@ -419,6 +417,83 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
     assert {false, {:ok, [%{holder_execution_id: ^child_id}]}, 1} = held
   end
 
+  # A run's root is the store's to derive (`Arca.Execution.admit/3`): a
+  # root is its own and a child's is its parent's, whatever its caller
+  # names, so a charge under its attempt against another root's
+  # reservation is refused as another chain's, leaving that reservation as
+  # it was.
+  test "a root naming another root as its own stands in its own tree, its attempt charging no other root's reservation",
+       %{ctx: ctx, auth: auth, root_id: root_id} do
+    start_supervised!(
+      {ScriptedWorker, ref: @scripted, script: [{:hold, self()}, %{"content" => []}]}
+    )
+
+    actor = Sanctum.Context.actor(ctx)
+
+    task =
+      Task.async(fn ->
+        Opus.run_root(ctx, "#{@scripted}:1.0.0", @call, root_execution_id: root_id)
+      end)
+
+    assert_receive {:scripted_probe, runner, execution_id}, 10_000
+    stored = Arca.Repo.get!(Arca.Schemas.Execution, execution_id).root_execution_id
+    %{attempt: attempt} = Arca.ExecutionAttempts.current(actor, execution_id)
+    taken = take(ctx, auth, attempt, "chg_own_root")
+    send(runner, :continue)
+    assert {:ok, %{status: :completed}} = Task.await(task, 15_000)
+
+    assert {^execution_id, {:error, {:invoke_denied, :foreign_reservation}}, {0, 0}} =
+             {stored, taken, reservation(actor, auth)}
+  end
+
+  test "a child naming another root as its own stands in its parent's tree, its attempt charging no other root's reservation",
+       fx do
+    %{ctx: ctx, root_id: root_id} = fx
+
+    start_supervised!(
+      {ScriptedWorker, ref: @scripted, script: [{:hold, self()}, %{"content" => []}]}
+    )
+
+    actor = Sanctum.Context.actor(ctx)
+    other_auth = AuthorityFixtures.root!()
+    other = AttemptFixtures.lineage!(ctx, %{authority: other_auth})
+    task = Task.async(fn -> run(fx, root_execution_id: other.root_execution_id) end)
+    assert_receive {:scripted_probe, runner, child_id}, 10_000
+    stored = Arca.Repo.get!(Arca.Schemas.Execution, child_id).root_execution_id
+    %{attempt: attempt} = Arca.ExecutionAttempts.current(actor, child_id)
+    taken = take(ctx, other_auth, attempt, "chg_child_root")
+    send(runner, :continue)
+    assert {{:ok, %{status: :completed}}, ^child_id} = Task.await(task, 15_000)
+
+    assert {^root_id, {:error, {:invoke_denied, :foreign_reservation}}, {0, 0}} =
+             {stored, taken, reservation(actor, other_auth)}
+  end
+
+  # A charge taken under `attempt` against `auth`'s reservation, as the
+  # gate takes one for a call of that attempt's chain, given back at once
+  # when it was taken.
+  defp take(ctx, auth, attempt, key) do
+    actor = Sanctum.Context.actor(ctx)
+    :ok = Sanctum.Authority.guarded_acquire_invoke(ctx.instance, auth, key)
+    charge = %{id: key, attempt: attempt, holder_execution_id: nil}
+
+    case Sanctum.Authority.take_charge(actor, auth, charge, key, 60_000) do
+      :ok ->
+        Sanctum.Authority.release_invoke(ctx.instance, auth.budget.id, key)
+        Sanctum.Authority.give_back_charge(actor, auth.budget.id, key)
+        :ok
+
+      refused ->
+        refused
+    end
+  end
+
+  # What `auth`'s reservation holds: its charged count and its slots in flight.
+  defp reservation(actor, auth),
+    do:
+      {Arca.BudgetReservations.lookup(actor, auth.budget.id).charged,
+       Sanctum.TestContext.invoke_budget(auth).in_flight}
+
   # A slot-only hold writes no charge row, so no settlement gives it back:
   # another root's settlement naming a running slot-only child's key, read
   # from the counter, leaves that child's slot held while its attempt runs.
@@ -471,8 +546,7 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
           user_id: ctx.user_id,
           athanor_id: ctx.athanor_id,
           function: "api#run",
-          parent_execution_id: other.parent_execution_id,
-          root_execution_id: other.root_execution_id
+          parent_execution_id: other.parent_execution_id
         },
         grant: AttemptFixtures.grant(ctx.athanor_id),
         verify: &Sanctum.ExecutionStanding.verify(ctx.instance, &1)

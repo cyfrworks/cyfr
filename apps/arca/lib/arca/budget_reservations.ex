@@ -513,7 +513,9 @@ defmodule Arca.BudgetReservations do
   end
 
   # The attempt's execution is the reservation's root or one of its
-  # descendants, each of which names that root (`root_execution_id`).
+  # descendants, each of which carries that root (`root_execution_id`),
+  # derived at its admission from its parent's row
+  # (`Arca.Execution.admit/3`), never named by its caller.
   # arca:db-raise-ok inside the caller's transaction
   defp of_root?(athanor_id, attempt, reservation_id) do
     Arca.Repo.exists?(

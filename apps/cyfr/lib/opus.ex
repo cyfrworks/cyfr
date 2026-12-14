@@ -337,10 +337,11 @@ defmodule Opus do
   authority, with the chain's execution as its lineage, never as a fresh
   root.
 
-  Required options: `:ctx`. `:parent_execution_id`,
-  `:root_execution_id`, `:attempt` (the parent's attempt, which a child is
-  admitted under), `:declared_needs` and `:activation_digest` are
-  host-threaded by the caller. `:connection`
+  Required options: `:ctx`. `:parent_execution_id`, `:attempt` (the
+  parent's attempt, which a child is admitted under, and which the store
+  checks owns its running parent and the reservation the child charges),
+  `:declared_needs` and `:activation_digest` are host-threaded by the
+  caller. `:connection`
   is the vault entry the child's run uses (`t:Prima.HostAPI.connection/0`),
   by name: one that is none of the person's own entries is refused
   `{:invoke_denied, :connection_not_granted}` at the step
@@ -351,7 +352,10 @@ defmodule Opus do
   transient content; the row's `input_hash` and envelope still describe
   `input`. The child's execution id is minted here and its charge by
   Sanctum: an `:execution_id` or a `:charge` the caller passes is
-  discarded, so no caller names the execution that holds a place.
+  discarded, so no caller names the execution that holds a place. Its
+  root is its parent's, derived by the store as it admits the row
+  (`Arca.Execution.admit/3`), so no caller names the tree it holds a
+  place in.
 
   Answers `{:ok, result}` for a run that completed, `result.output` the
   reagent's result in its JSON form (an `err` case is a result, never a
@@ -399,8 +403,8 @@ defmodule Opus do
 
   A child charges the root invoke budget and takes its
   charge row, both held by the child's attempt until its terminal write. A
-  refusal charges nothing and admits nothing. Its execution id and its
-  charge are minted as `run_child/5`'s are.
+  refusal charges nothing and admits nothing. Its execution id, its
+  charge and its root are derived as `run_child/5`'s are.
 
   `:child_key` (required) is the key the runner minted for this child
   (`t:Prima.HostAPI.child_key/0`), which the child's row carries under its
@@ -421,8 +425,8 @@ defmodule Opus do
   the winner's child, under the same rule.
 
   Other options as `run_child/5`'s host-threaded ones (`:ctx`,
-  `:parent_execution_id`, `:root_execution_id`, `:attempt`,
-  `:declared_needs`, `:activation_digest`, `:connection`), and the runner the child is
+  `:parent_execution_id`, `:attempt`, `:declared_needs`,
+  `:activation_digest`, `:connection`), and the runner the child is
   claimed for: `:runner`, with `:service_id`, `:boot_id` and `:worker`
   naming its worker service, that service's boot and its `Prima.WorkerAPI`
   module, and `:parent_deadline` (Unix ms), which caps the child's
@@ -559,7 +563,6 @@ defmodule Opus do
   defp dispatch_opts(decision, opts) do
     [authority: decision.authority]
     |> put(:parent_execution_id, Keyword.get(opts, :parent_execution_id))
-    |> put(:root_execution_id, Keyword.get(opts, :root_execution_id))
     |> put(:parent_attempt, parent_attempt(opts))
     |> put(:child_key, Keyword.get(opts, :child_key))
     |> put(:activation_digest, Keyword.get(opts, :activation_digest))

@@ -123,7 +123,6 @@ defmodule Opus.CallDocumentTest do
              Opus.run_child(authority, @echo, nil, sent,
                ctx: Context.enter_guest(ctx),
                parent_execution_id: lineage.parent_execution_id,
-               root_execution_id: lineage.root_execution_id,
                retained_input: kept
              )
 

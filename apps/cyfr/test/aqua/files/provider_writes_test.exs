@@ -243,11 +243,10 @@ defmodule Aqua.Files.ProviderWritesTest do
       child =
         Opus.Record.new(ctx, @child <> ":0.1.0", %{"function" => "api#run", "args" => %{}},
           parent_execution_id: lineage.parent_execution_id,
-          root_execution_id: lineage.root_execution_id,
           function: "api#run"
         )
 
-      :ok = Opus.Record.write_started(ctx, child, grant: standing)
+      {:ok, _} = Opus.Record.write_started(ctx, child, grant: standing)
 
       writes!(
         ctx,

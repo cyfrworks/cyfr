@@ -68,8 +68,8 @@ defmodule Cyfr.Test.AttemptFixtures do
   - `:release_digest` — the release admission selected the artifact from,
     which the run's questions are bound to (default none);
   - `:visitor_id` — the person a visit's root runs for (`Opus.Tincture`);
-  - `:parent_execution_id` and `:root_execution_id` — a child's parent and
-    root, both admitted already (`lineage!/2`): the row is that child's;
+  - `:parent_execution_id` — a child's parent, admitted already
+    (`lineage!/2`): the row is that child's, its root its parent's;
   - `:reservation` — `true` to admit the row with the invocation
     reservation its authority's budget names, as a root is admitted;
   - `:attach` — `false` to stop before attaching.
@@ -94,7 +94,7 @@ defmodule Cyfr.Test.AttemptFixtures do
     input = Keyword.get(opts, :input, %{"function" => "api#run", "args" => %{}})
     {:ok, grant} = Sanctum.ExecutionStanding.capture(ctx)
 
-    lineage = Keyword.take(opts, [:visitor_id, :parent_execution_id, :root_execution_id])
+    lineage = Keyword.take(opts, [:visitor_id, :parent_execution_id])
     record = Record.new(ctx, entry_ref, input, [function: input["function"]] ++ lineage)
 
     service_id = Keyword.get(opts, :service_id, "wrk_fixture")
@@ -103,7 +103,7 @@ defmodule Cyfr.Test.AttemptFixtures do
     deadline = System.system_time(:millisecond) + timeout_ms
     admission = [grant: grant, retention_class: Record.default_retention_class(ctx)]
 
-    :ok =
+    {:ok, record} =
       Record.write_started(ctx, record,
         grant: grant,
         reservation: reservation(authority, opts),
@@ -281,7 +281,7 @@ defmodule Cyfr.Test.AttemptFixtures do
       with %Authority{budget: %Authority.Budget{id: id, cap: cap}} <- authority,
            do: %{budget_id: id, cap: cap}
 
-    :ok = Record.write_started(ctx, record, reservation: reservation)
+    {:ok, _} = Record.write_started(ctx, record, reservation: reservation)
     %{parent_execution_id: record.id, root_execution_id: record.id, attempt: record.attempt}
   end
 

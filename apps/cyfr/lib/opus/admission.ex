@@ -348,7 +348,7 @@ defmodule Opus.Admission do
   Options: `:authority` (required — admitting without one raises, and the
   raise closes the row failed), `:verify`, `:execution_id`,
   `:parent_execution_id`, `:child_key` (the key the parent's runner minted
-  for this child, which the row carries), `:root_execution_id`,
+  for this child, which the row carries),
   `:connection` (the vault entry the run uses, by name, which its attempt
   applies at a credential line and a child's key keeps),
   `:retention_class`, `:retained_input`, `:schedule_id`,
@@ -525,7 +525,6 @@ defmodule Opus.Admission do
         :ok =
           integrity_alarm([entry_ref], %{
             athanor_id: ctx.athanor_id,
-            root_execution_id: opts[:root_execution_id],
             parent_execution_id: opts[:parent_execution_id]
           })
 
@@ -577,7 +576,6 @@ defmodule Opus.Admission do
         function: call["function"],
         parent_execution_id: opts[:parent_execution_id],
         child_key: opts[:child_key],
-        root_execution_id: opts[:root_execution_id],
         schedule_id: opts[:schedule_id],
         # A root a turn started names its turn and is seeded with the
         # turn's read threads; a child is given its parent's where it is
@@ -600,8 +598,7 @@ defmodule Opus.Admission do
 
   # A root mints its invocation reservation at admission, from the budget
   # its authority was minted with; a child charges its root's. A root is a
-  # run with no parent, whether or not its caller named it its own root (a
-  # stream does, so its events are its own).
+  # run with no parent.
   defp reservation(opts) do
     case {opts[:parent_execution_id], opts[:authority]} do
       {nil, %Authority{budget: %Authority.Budget{id: id, cap: cap}}} -> %{budget_id: id, cap: cap}
@@ -982,16 +979,19 @@ defmodule Opus.Admission do
   # slot, with nothing written.
   defp admit_row(run) do
     with {:ok, activation} <- acting(run.ctx.instance),
-         :ok <-
+         {:ok, record} <-
            Record.write_started(
              run.ctx,
              run.close.record,
              held_by(run.close.admission, activation)
            ) do
-      Telemetry.execute_start(run.close.record)
+      Telemetry.execute_start(record)
 
       {:ok,
-       run |> put_in([:close, Access.key!(:started)], true) |> Map.put(:activation, activation)}
+       run
+       |> put_in([:close, Access.key!(:record)], record)
+       |> put_in([:close, Access.key!(:started)], true)
+       |> Map.put(:activation, activation)}
     end
   end
 
@@ -1011,7 +1011,8 @@ defmodule Opus.Admission do
   # The attempt opens last, once nothing after it can refuse the run.
   defp open_attempt(run, input) do
     record = run.close.record
-    root_execution_id = run.opts[:root_execution_id] || record.id
+    # The admitted row's root, as the store derived it.
+    root_execution_id = record.root_execution_id
 
     opened =
       Attempt.open(

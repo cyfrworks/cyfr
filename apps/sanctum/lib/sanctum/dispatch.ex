@@ -190,6 +190,11 @@ defmodule Sanctum.Dispatch do
   chain's host process with it. A handler that does not answer is
   answered as on the external plane (the moduledoc's "A handler that
   does not answer").
+
+  A chain's lineage names its run's root as the store holds it for the
+  calling execution (`parent_execution_id`), never as the caller names
+  it: the root the call is logged under and its provider reads
+  (`Opus.Provider` scopes a chain's reads and cancels to it).
   """
   def call_in_chain(name, ctx, args, authority, opts \\ [])
 
@@ -215,6 +220,7 @@ defmodule Sanctum.Dispatch do
 
     opts =
       opts
+      |> Keyword.update(:lineage, nil, &rooted(ctx, &1))
       |> Keyword.put_new(:runner, :supervised)
       # A call under the chain's attempt, its attempt on the host-stamped
       # lineage, is given a charge Sanctum mints, held by its outbound
@@ -246,6 +252,25 @@ defmodule Sanctum.Dispatch do
 
   def call_in_chain(name, %Context{} = ctx, _args, %Prima.Authority{}, opts),
     do: head_refused(name, ctx, opts, :in_chain, not_an_object())
+
+  # A chain's lineage carries its run's root as the calling execution's
+  # stored row names it, read in the caller's own athanor; one the store
+  # cannot read is none, and the call is refused with its lineage
+  # (`lineage_standing/2`) or seen outside every chain by its provider.
+  # A turn's lineage names no root.
+  defp rooted(%Context{athanor_id: athanor_id} = ctx, %{parent_execution_id: parent} = lineage)
+       when is_binary(athanor_id) and is_binary(parent) do
+    root =
+      case Arca.Execution.get_tenant(Context.actor(ctx), parent) do
+        %{root_execution_id: root} -> root
+        _none_or_unread -> nil
+      end
+
+    Map.put(lineage, :root_execution_id, root)
+  end
+
+  defp rooted(_ctx, %{} = lineage), do: Map.delete(lineage, :root_execution_id)
+  defp rooted(_ctx, lineage), do: lineage
 
   defp not_an_object, do: Refusals.admission({:invalid_argument, "Arguments must be an object"})
 
