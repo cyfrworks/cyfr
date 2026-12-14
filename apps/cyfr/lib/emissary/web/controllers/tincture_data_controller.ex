@@ -295,9 +295,13 @@ defmodule Emissary.Web.TinctureDataController do
     })
   end
 
+  # An action's arguments name no action: its operation does
+  # (`Prima.OperationName.call/2`), refused before the gate.
   defp dispatch(conn, :action, %{operation: operation, args: args}, caller) do
-    [tool, action] = String.split(operation, ".", parts: 2)
-    call(conn, caller.ctx, tool, Map.put(args, "action", action))
+    case Prima.OperationName.call(operation, args) do
+      {:ok, {tool, args}} -> call(conn, caller.ctx, tool, args)
+      {:error, reason} -> refuse(conn, Prima.Refusal.classify(reason))
+    end
   end
 
   # The gate authorizes, casts and records the call under the request's

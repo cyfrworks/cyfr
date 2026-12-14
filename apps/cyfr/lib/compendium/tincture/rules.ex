@@ -638,7 +638,7 @@ defmodule Compendium.Tincture.Rules do
   def invokes?(_manifest, _ref), do: false
 
   defp catalogued(operation) do
-    with [tool, action] <- String.split(operation, ".", parts: 2),
+    with {:ok, {tool, action}} <- Prima.OperationName.parse(operation),
          {_provider, %{operations: operations}} <- Map.get(Sanctum.Catalog.operations(), tool) do
       Enum.find(operations, &(&1.action == action))
     else

@@ -1161,6 +1161,45 @@ defmodule Emissary.Web.DeviceChannelTest do
       assert length(refused) == 3
     end
 
+    test "an intent whose arguments name an action is refused with the one sentence, before anything else",
+         %{session_ctx: session_ctx} do
+      state = proven(pair!(session_ctx))
+
+      state =
+        for {id, operation, args} <- [
+              {"a1", "streams.open", %{"stream" => "prompt.changes", "action" => "open"}},
+              {"a2", "streams.open", %{"stream" => "prompt.changes", "action" => "close"}},
+              {"a3", "streams.open", %{"stream" => "prompt.changes", "action" => nil}},
+              {"a4", "confirmation.pending", %{"action" => "pending"}}
+            ],
+            reduce: state do
+          state ->
+            {error, state} = answer_error!(state, intent_message(id, operation, args))
+
+            assert error == %{
+                     "class" => "invalid_argument",
+                     "message" => "An operation's arguments name no action: its name does."
+                   },
+                   id
+
+            state
+        end
+
+      refute state.closed
+      assert state.grants == %{}
+
+      # Each is recorded once, as a refusal before the gate, and nothing
+      # reached the gate.
+      decisions = decisions_of(state.ctx.request_id)
+      assert Enum.all?(decisions, &(&1.admission == "refused"))
+
+      assert Enum.sort(Enum.map(decisions, &{&1.tool, &1.action, &1.refusal_class})) ==
+               [
+                 {"confirmation", "pending", "invalid_argument"}
+                 | List.duplicate({"streams", "open", "invalid_argument"}, 3)
+               ]
+    end
+
     test "a connection holds at most 16 grants", %{session_ctx: session_ctx} do
       state = proven(pair!(session_ctx))
 

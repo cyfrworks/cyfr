@@ -431,7 +431,7 @@ defmodule Sanctum.Consent.Authz do
 
   defp change(instance, %{operation: operation, arguments: arguments} = change)
        when is_binary(operation) and is_map(arguments) do
-    with true <- Prima.Manifest.Tincture.operation_name?(operation),
+    with {:ok, _named} <- Prima.OperationName.parse(operation),
          [] <- Map.keys(change) -- [:operation, :arguments, :resource, :details],
          {:ok, digest} <- args_digest(instance, arguments) do
       {:ok, Map.put(change, :args_digest, digest)}

@@ -772,11 +772,26 @@ defmodule Emissary.Web.DeviceChannel do
     end
   end
 
-  defp dispatch(%{operation: @open_stream} = intent, state), do: open_stream(intent, state)
-
+  # An intent's arguments name no action: its operation does
+  # (`Prima.OperationName.call/2`), refused before anything else, as a
+  # refusal before the gate: recorded, answered, the channel kept.
   defp dispatch(%{id: id, operation: operation, args: args} = intent, state) do
-    {tool, action} = names(operation)
+    case Prima.OperationName.call(operation, args) do
+      {:ok, _call} when operation == @open_stream ->
+        open_stream(intent, state)
 
+      {:ok, {tool, args}} ->
+        act(%{intent | args: args}, tool, state)
+
+      {:error, reason} ->
+        refusal = %{Sanctum.Refusals.classify(reason) | stage: :admission}
+        {tool, action} = names(operation)
+        record(state, refusal, tool, action)
+        {:reply, :ok, answer_refused(id, refusal), state}
+    end
+  end
+
+  defp act(%{id: id, operation: operation, args: args} = intent, tool, state) do
     ctx = %{
       state.client
       | request_id: state.ctx.request_id,
@@ -786,9 +801,7 @@ defmodule Emissary.Web.DeviceChannel do
     }
 
     {answer, state} =
-      case Sanctum.Gate.call_external(tool, ctx, Map.put(args, "action", action),
-             call_id: state.call_id
-           ) do
+      case Sanctum.Gate.call_external(tool, ctx, args, call_id: state.call_id) do
         {:ok, result} -> {%{id: id, result: result}, unlocked(operation, result, state)}
         {:error, reason} -> {%{id: id, error: error(reason)}, state}
       end
@@ -1264,11 +1277,11 @@ defmodule Emissary.Web.DeviceChannel do
   defp bounded(_frame), do: :malformed
 
   # `tool.action`, as the decision and the gate name it.
-  defp names(nil), do: {nil, nil}
-
   defp names(operation) do
-    [tool, action] = String.split(operation, ".", parts: 2)
-    {tool, action}
+    case Prima.OperationName.parse(operation) do
+      {:ok, names} -> names
+      :error -> {nil, nil}
+    end
   end
 
   # A timer message decided on its own, not on a frame: its own call id,

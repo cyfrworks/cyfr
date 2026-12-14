@@ -363,7 +363,7 @@ defmodule Prima.Device do
   defp get(:certificate, value), do: DeviceCert.decode(value)
   defp get(:challenge, value), do: Challenge.decode(value)
   defp get(:proof, value), do: Proof.decode(value)
-  defp get(:operation, value), do: ok_if(Tincture.operation_name?(value), value)
+  defp get(:operation, value), do: ok_if(Prima.OperationName.parse(value) != :error, value)
   defp get(:stream, value), do: ok_if(Tincture.stream_name?(value), value)
   defp get(:subject, value), do: ok_if(Tincture.literal_subject?(value), value)
   defp get(:object, value), do: ok_if(is_map(value) and not is_struct(value), value)

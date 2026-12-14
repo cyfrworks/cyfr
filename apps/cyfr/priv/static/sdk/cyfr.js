@@ -67,7 +67,12 @@
   var ENTRY_REF = /^(r|t):\S+$/;
   var MAX_TITLE = 120;
   var SUBJECT_ID = /^[A-Za-z0-9][A-Za-z0-9_.:@/-]{0,255}$/;
-  var OPERATION = /^[a-z][a-z0-9_-]{0,62}\.[a-z][a-z0-9_-]{0,62}$/;
+  var OPERATION = /^([a-z][a-z0-9]*(?:_[a-z0-9]+)*)\.([a-z][a-z0-9]*(?:_[a-z0-9]+)*)$/;
+  var MAX_PART = 63;
+  var isOperation = (name) => {
+    const parts = typeof name === "string" && OPERATION.exec(name);
+    return Boolean(parts) && parts[1].length <= MAX_PART && parts[2].length <= MAX_PART;
+  };
   var REQUEST_ID = /^req_[A-Za-z0-9_-]{16,64}$/;
   var MAX_CALL = 2147483647;
   var ACCENT = /^#[0-9a-f]{6}$/;
@@ -127,7 +132,7 @@
   };
   var isActs = (acts) => Array.isArray(acts) && acts.length > 0 && [...acts].every(isAct) && new Set(acts.map(({ card }) => card)).size === acts.length;
   var isLinkOpen = (args) => isObject(args) && sameKeys(args, ["card", "revision", "url", "call"]) && isItemId(args.card) && isRevision(args.revision) && isText(args.url) && args.url !== "" && isCall(args.call);
-  var isRequest = (operation, args) => typeof operation === "string" && OPERATION.test(operation) && isObject(args);
+  var isRequest = (operation, args) => isOperation(operation) && isObject(args);
   var isSubject = (subject) => isObject(subject) && sameKeys(subject, ["kind", "id"]) && SUBJECT_KINDS.includes(subject.kind) && typeof subject.id === "string" && SUBJECT_ID.test(subject.id);
   function isFrameId(id) {
     return typeof id === "string" && FRAME_ID.test(id);

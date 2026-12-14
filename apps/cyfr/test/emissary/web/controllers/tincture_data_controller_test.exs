@@ -380,6 +380,40 @@ defmodule Emissary.Web.TinctureDataControllerTest do
                Arca.Repo.all(Arca.Schemas.DecisionLog)
     end
 
+    test "an action whose arguments name an action, equal, another or null, is refused before dispatch",
+         %{source: source} do
+      frame = frame!(source, "twice-dash", declared!(source, "twice-dash"))
+
+      for action <- ["status", "list", nil] do
+        body =
+          TinctureWire.request(:action, %{operation: "system.status", args: %{"action" => action}})
+
+        conn = data(:action, body, bearer: frame.bearer)
+
+        assert conn.status == 400
+
+        assert %{
+                 class: "invalid_argument",
+                 stage: "admission",
+                 message: "An operation's arguments name no action: its name does."
+               } = refused(conn, :action)
+      end
+
+      # Each decision is this route's refusal: the gate never saw one.
+      rows = Arca.Repo.all(Arca.Schemas.DecisionLog)
+      assert length(rows) == 3
+
+      assert Enum.all?(
+               rows,
+               &match?(
+                 %{tool: "tincture", action: "system_action", refusal_class: "invalid_argument"},
+                 &1
+               )
+             )
+
+      assert decisions("system") == []
+    end
+
     # A stored version whose declaration names a tool only an agent asks
     # for never reached its row through publish; read at the request, its
     # declaration does not read, and nothing of it is dispatched.

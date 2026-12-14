@@ -41,6 +41,7 @@ defmodule Emissary.OperationContractTest do
   alias Sanctum.Context
 
   @vector "tests/fixtures/operation_contract.json"
+  @second_action "An operation's arguments name no action: its name does."
 
   # Each caller of the gate, by module, with the drivers that send an
   # example through it: `{door, plane, driver}`.
@@ -169,7 +170,10 @@ defmodule Emissary.OperationContractTest do
         Enum.find(vector["operations"], &(&1["tool"] == "entry" and &1["action"] == "search"))
 
       example = hd(operation["examples"])
-      planted = fn tool, args -> drive(fixture, :screen, tool, Map.put(args, "limit", 20)) end
+
+      planted = fn tool, action, args ->
+        drive(fixture, :screen, tool, action, Map.put(args, "limit", 20))
+      end
 
       assert check(fixture, {:screen, :external, {:screen, planted}}, operation, example) =~
                "limit"
@@ -191,6 +195,7 @@ defmodule Emissary.OperationContractTest do
             Atom.to_string(plane) in operation["planes"],
             reaches?(driver, operation),
             example <- operation["examples"],
+            names?(driver, example),
             failure = check(fixture, through, operation, example),
             do: failure
 
@@ -214,8 +219,8 @@ defmodule Emissary.OperationContractTest do
       example = Enum.find(operation["examples"], &(&1["name"] == "document 0"))
 
       for {changed, given} <- [{0.0, example}, {9_007_199_254_740_992, wide(example)}] do
-        planted = fn tool, args ->
-          drive(fixture, :assistant, tool, Map.put(args, "document", changed))
+        planted = fn tool, action, args ->
+          drive(fixture, :assistant, tool, action, Map.put(args, "document", changed))
         end
 
         assert (check(fixture, {:assistant, :external, {:assistant, planted}}, operation, given) ||
@@ -324,8 +329,8 @@ defmodule Emissary.OperationContractTest do
       }
 
       for {where, drop} <- dropped do
-        planted = fn tool, args ->
-          {:ok, response} = drive(fixture, :wire, tool, args)
+        planted = fn tool, action, args ->
+          {:ok, response} = drive(fixture, :wire, tool, action, args)
           {:ok, update_in(response, ["result"], drop)}
         end
 
@@ -351,9 +356,9 @@ defmodule Emissary.OperationContractTest do
       example = answered_example!(operation, :external, :screen)
       %{"full" => full, "least" => least} = operation["answers"]["page"]
 
-      planted = fn tool, args ->
-        Mirror.queue_answer(tool, "list", least)
-        drive(fixture, :screen, tool, args)
+      planted = fn tool, action, args ->
+        Mirror.queue_answer(tool, action, least)
+        drive(fixture, :screen, tool, action, args)
       end
 
       assert (check(fixture, {:screen, :external, {:screen, planted}}, operation, example, full) ||
@@ -388,8 +393,7 @@ defmodule Emissary.OperationContractTest do
       for operation <- declared do
         example = answered_example!(operation, :external, :screen)
         tool = Mirror.tool(operation["tool"])
-        args = Map.put(example["args"], "action", operation["action"])
-        {:ok, answer} = drive(fixture, :screen, tool, args)
+        {:ok, answer} = drive(fixture, :screen, tool, operation["action"], example["args"])
         least = for {_entry, %{"least" => least}} <- operation["answers"], do: least
         assert [{^tool, _args, ^answer}] = Mirror.received()
         assert answer in least, "#{tool}.#{operation["action"]} answered #{inspect(answer)}"
@@ -433,8 +437,7 @@ defmodule Emissary.OperationContractTest do
   defp outside_planes(fixture, driver, operation) do
     tool = Mirror.tool(operation["tool"])
     action = operation["action"]
-    args = Map.put(hd(operation["examples"])["args"], "action", action)
-    answer = drive(fixture, driver, tool, args)
+    answer = drive(fixture, driver, tool, action, hd(operation["examples"])["args"])
     received = Mirror.received()
     receipt(tool)
 
@@ -528,6 +531,18 @@ defmodule Emissary.OperationContractTest do
 
   defp reaches?(_driver, _operation), do: true
 
+  # The second action, the operation's own action among its arguments as
+  # well, is sent where a door takes the name apart from the arguments.
+  # MCP's form names the action among its arguments, so it holds no
+  # second one (the wire, the assistant), and a frame's put names no
+  # operation.
+  defp names?(driver, %{"named" => true}) when driver in [:wire, :assistant, :frame_state],
+    do: false
+
+  # The screen, a turn and a chain do not refuse it yet.
+  defp names?(driver, %{"named" => true}) when driver in [:screen, :turn, :chain], do: false
+  defp names?(_driver, _example), do: true
+
   # nil when the example arrived as the vector says, or the failure. A
   # planted driver is `{driver, fun}`: sent by `fun`, read as `driver`'s
   # caller reads. With `queued`, the mirror is queued that answer and the
@@ -535,8 +550,8 @@ defmodule Emissary.OperationContractTest do
   defp check(fixture, {door, plane, through}, operation, example, queued \\ :none) do
     {driver, send} =
       case through do
-        {driver, fun} when is_function(fun, 2) -> {driver, fun}
-        driver -> {driver, &drive(fixture, driver, &1, &2)}
+        {driver, fun} when is_function(fun, 3) -> {driver, fun}
+        driver -> {driver, &drive(fixture, driver, &1, &2, &3)}
       end
 
     # The frame's stream connection reaches the real owner; every other
@@ -551,7 +566,7 @@ defmodule Emissary.OperationContractTest do
     action = operation["action"]
     args = example["args"]
     if queued != :none, do: Mirror.queue_answer(tool, action, queued)
-    answer = send.(tool, Map.put(args, "action", action))
+    answer = send.(tool, action, args)
     mirrored = Mirror.received()
     {calls, answers} = traced()
 
@@ -600,7 +615,7 @@ defmodule Emissary.OperationContractTest do
     case TinctureWire.decode_message(frame_put(example["args"])) do
       # The close carries its reason's word, as the protocol defines it.
       {:error, _sentence} ->
-        {:before_gate, {:close, TinctureWire.close_code(:unreadable)}, "unreadable"}
+        {:before_gate, {:close, TinctureWire.close_code(:unreadable)}, "unreadable", []}
 
       {:ok, {:put, fields}} ->
         reached = %{
@@ -631,13 +646,26 @@ defmodule Emissary.OperationContractTest do
       (driver == :request and outcome["passed"]) && unpreviewable(fixture, action, example)
 
     cond do
+      # A door that takes the name apart from the arguments refuses a
+      # second action before anything else (`Prima.OperationName.call/2`):
+      # a request's frame learns the class alone, and a device records it
+      # as it records every refusal it makes before the gate.
+      example["named"] == true and driver == :request ->
+        {:refused, :before_gate, {:unasked, "invalid_argument"}, nil, door, plane}
+
+      example["named"] == true ->
+        recorded =
+          if driver == :device, do: [{"refused", "invalid_argument", "external", "device"}]
+
+        {:before_gate, "invalid_argument", @second_action, List.wrap(recorded)}
+
       # The turn names the call as the model called it, the mirror's tool.
       driver == :turn and example["canonical"] != nil ->
         %{"class" => class, "message" => message} = example["canonical"]
         named = example["tool"] <> "." <> action
 
         {:before_gate, class,
-         Mirror.tool(example["tool"]) <> "." <> action <> String.trim_leading(message, named)}
+         Mirror.tool(example["tool"]) <> "." <> action <> String.trim_leading(message, named), []}
 
       # A request refused before the person is asked answers its frame
       # one class whatever the cause, and no sentence (`PrismWeb.ShellLive`):
@@ -664,7 +692,9 @@ defmodule Emissary.OperationContractTest do
     end
   end
 
-  defp compare({:before_gate, class, message}, %{
+  # `recorded` is what the door itself records of a refusal it makes
+  # before the gate, never an admission.
+  defp compare({:before_gate, class, message, recorded}, %{
          answer: answer,
          received: received,
          receipt: receipt
@@ -673,7 +703,7 @@ defmodule Emissary.OperationContractTest do
       refusal(answer) == nil -> {:error, "was answered #{inspect(answer)}, not refused"}
       refusal(answer) !== {class, message} -> {:error, "was refused #{inspect(refusal(answer))}"}
       received != [] -> {:error, "reached the owner: #{inspect(received)}"}
-      receipt != [] -> {:error, "the gate recorded #{inspect(receipt)}"}
+      receipt != recorded -> {:error, "the gate recorded #{inspect(receipt)}"}
       true -> :ok
     end
   end
@@ -850,8 +880,14 @@ defmodule Emissary.OperationContractTest do
   # The drivers
   # ---------------------------------------------------------------------------
 
+  # Each driver is handed the operation's tool and action apart from its
+  # arguments. The drivers of MCP's form put the action among the
+  # arguments themselves; the dotted ones send `tool.action` and the
+  # arguments untouched.
+
   # The console's call (`PrismWeb.Ops.call_tool/4`).
-  defp drive(fixture, :screen, tool, args), do: PrismWeb.Ops.call_tool(fixture.ctx, tool, args)
+  defp drive(fixture, :screen, tool, action, args),
+    do: PrismWeb.Ops.call_tool(fixture.ctx, tool, Map.put(args, "action", action))
 
   # A tincture's request as the person meets it: the canvas frame's
   # `request` verb on the person's desktop (`PrismWeb.ShellLive`), which
@@ -859,8 +895,7 @@ defmodule Emissary.OperationContractTest do
   # the card's approve, which calls the act the request named as the
   # person approved it (`PrismWeb.SystemLayer`). The asked act is the asked
   # mirror's, declared confirmed: confirmation is the mirror's to simplify.
-  defp drive(fixture, :request, "mirror_ask_" <> catalog_tool, args) do
-    {action, args} = Map.pop!(args, "action")
+  defp drive(fixture, :request, "mirror_ask_" <> catalog_tool, action, args) do
     %{view: view, frame: frame} = fixture.desk
     call = System.unique_integer([:positive, :monotonic])
 
@@ -893,13 +928,12 @@ defmodule Emissary.OperationContractTest do
   end
 
   # Aqua's own call (`Aqua.Ops.call_tool/3`).
-  defp drive(fixture, :assistant, tool, args), do: Aqua.Ops.call_tool(tool, fixture.ctx, args)
+  defp drive(fixture, :assistant, tool, action, args),
+    do: Aqua.Ops.call_tool(tool, fixture.ctx, Map.put(args, "action", action))
 
   # A turn's model call: read as the loop reads one (`Aqua.Loop.Binding`),
   # then dispatched through the gate's turn entry under the turn's lineage.
-  defp drive(fixture, :turn, tool, args) do
-    {action, args} = Map.pop!(args, "action")
-
+  defp drive(fixture, :turn, tool, action, args) do
     with {:ok, call} <- Aqua.Loop.Binding.resolve(tool <> "." <> action, args) do
       Aqua.Loop.Binding.dispatch(call, %{
         ctx: fixture.guest,
@@ -914,10 +948,10 @@ defmodule Emissary.OperationContractTest do
   # (`Opus.Host.Children`) under the chain's authority and the lineage it
   # reads off the calling execution. This driver is the one place the
   # check drives `Sanctum.Gate.call_in_chain/5`, through the host.
-  defp drive(fixture, :chain, tool, args) do
+  defp drive(fixture, :chain, tool, action, args) do
     case Cyfr.Test.AttemptFixtures.call(fixture.chain, "tool_call", %{
            "name" => tool,
-           "args" => args
+           "args" => Map.put(args, "action", action)
          }) do
       %{"ok" => result} ->
         {:ok, result}
@@ -931,12 +965,12 @@ defmodule Emissary.OperationContractTest do
 
   # The wire: a `tools/call` to `/mcp`, from an address of its own so the
   # transport's rate limit counts no other call.
-  defp drive(fixture, :wire, tool, args) do
+  defp drive(fixture, :wire, tool, action, args) do
     body = %{
       "jsonrpc" => "2.0",
       "id" => 1,
       "method" => "tools/call",
-      "params" => %{"name" => tool, "arguments" => args}
+      "params" => %{"name" => tool, "arguments" => Map.put(args, "action", action)}
     }
 
     response =
@@ -963,9 +997,7 @@ defmodule Emissary.OperationContractTest do
   # A device's intent on a channel whose proof verified
   # (`Emissary.Web.DeviceChannel`), as `apps/cyfr/test/cyfr/admission_entries_seam_test.exs`
   # drives the channel: the answer it frames by the intent's id.
-  defp drive(fixture, :device, tool, args) do
-    {action, args} = Map.pop!(args, "action")
-
+  defp drive(fixture, :device, tool, action, args) do
     intent =
       Prima.Device.encode(
         {:intent, %{id: "int_contract", operation: tool <> "." <> action, args: args}}
@@ -988,8 +1020,7 @@ defmodule Emissary.OperationContractTest do
 
   # A frame's action (`POST /_f/v1/action`) under the credential of the
   # tincture that declares it.
-  defp drive(fixture, :frame_action, tool, args) do
-    {action, args} = Map.pop!(args, "action")
+  defp drive(fixture, :frame_action, tool, action, args) do
     operation = tool <> "." <> action
     # A frame's calls are charged to it: the check's thousands are counted
     # one at a time.
@@ -1019,8 +1050,7 @@ defmodule Emissary.OperationContractTest do
   # own each time since a message the frame's protocol cannot read closes
   # it. What the owner receives is traced on the connection's process,
   # where the gate runs the handler.
-  defp drive(fixture, :frame_state, "state", args) do
-    {"put", args} = Map.pop!(args, "action")
+  defp drive(fixture, :frame_state, "state", "put", args) do
     Prima.Test.RateLimiter.reset!()
     socket = Socket.connect({:canvas, fixture.state_frame.frame_id})
     Socket.subscribe(socket, 1, fixture.state_frame.bearer, "frame.state")

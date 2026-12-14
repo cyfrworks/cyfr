@@ -535,7 +535,8 @@ defmodule Sanctum.Catalog do
               :ok
 
             true ->
-              {:error, "Tool action '#{name}.#{action}' is not reachable from a running chain"}
+              {:error,
+               "Tool action '#{Prima.OperationName.name(name, action)}' is not reachable from a running chain"}
           end
 
         :miss ->
@@ -575,7 +576,7 @@ defmodule Sanctum.Catalog do
 
       not in_chain? and :external not in Annotations.planes(meta, action) ->
         # An action a running chain alone may call is not served outside one.
-        {:error, {:unknown_action, "#{name}.#{action}"}}
+        {:error, {:unknown_action, Prima.OperationName.name(name, action)}}
 
       true ->
         with :ok <- Sanctum.Visibility.authorize(name, annotation, ctx, in_chain?),
@@ -688,7 +689,7 @@ defmodule Sanctum.Catalog do
   """
   @spec reduces_authority?(String.t()) :: boolean()
   def reduces_authority?(name) when is_binary(name) do
-    with {tool, action} <- split_action(name),
+    with {:ok, {tool, action}} <- Prima.OperationName.parse(name),
          {:ok, {_module, meta}} <- lookup(tool),
          %Operation{reduces_authority: true} <- declared_operation(meta, action) do
       true
@@ -705,7 +706,7 @@ defmodule Sanctum.Catalog do
   """
   @spec words(String.t()) :: Operation.words() | nil
   def words(name) when is_binary(name) do
-    with {tool, action} <- split_action(name),
+    with {:ok, {tool, action}} <- Prima.OperationName.parse(name),
          {:ok, {_module, meta}} <- lookup(tool),
          %Operation{words: words} <- declared_operation(meta, action) do
       words
@@ -860,7 +861,7 @@ defmodule Sanctum.Catalog do
   end
 
   defp described(name) do
-    with {tool, action} <- split_action(name),
+    with {:ok, {tool, action}} <- Prima.OperationName.parse(name),
          {:ok, {module, meta}} <- lookup(tool),
          %Operation{describe: {_owner, _function}} = operation <-
            declared_operation(meta, action) do
@@ -963,18 +964,6 @@ defmodule Sanctum.Catalog do
   end
 
   def waits?(_tool, _action), do: false
-
-  # An action name holds no dot, so a pair splits at the last one.
-  defp split_action(name) do
-    case String.split(name, ".") do
-      [_, _ | _] = parts ->
-        {tool, [action]} = Enum.split(parts, -1)
-        {Enum.join(tool, "."), action}
-
-      _ ->
-        :error
-    end
-  end
 
   @doc "Validate a registered operation's arguments through its canonical declaration."
   @spec validate_arguments(String.t(), term()) :: {:ok, map()} | {:error, term()}
@@ -1122,7 +1111,7 @@ defmodule Sanctum.Catalog do
       for {module, tool} <- tools,
           %Operation{} = operation <- Map.get(tool, :operations, []),
           scheme <- operation.resource_schemes,
-          do: {scheme, module, "#{operation.tool}.#{operation.action}"}
+          do: {scheme, module, Prima.OperationName.name(operation.tool, operation.action)}
 
     {advertised, malformed} = advertised_schemes(providers)
     owned = MapSet.new(declared, fn {scheme, module, _} -> {scheme, module} end)
@@ -1219,7 +1208,7 @@ defmodule Sanctum.Catalog do
 
     for tool <- declared_tools(),
         {action, _annotation} <- Annotations.actions_of(tool),
-        do: "#{tool.name}.#{action}"
+        do: Prima.OperationName.name(tool.name, action)
   end
 
   @doc """
@@ -1242,27 +1231,19 @@ defmodule Sanctum.Catalog do
   def follows_setting?(_tool, _action), do: false
 
   @doc """
-  One `tool.action` by its name, classified as `tool_kind/2` classifies
-  it: a virtual hand from its table, an upstream `server:tool` as
-  external (it names no resource), a catalogued action from its
-  operation. An action name holds
-  no dot, so the pair splits at the last one, and a server's tool name
-  keeps any dot of its own. `{:error, :not_found}` for a pair nothing
-  declares.
+  One operation by its name (`Prima.OperationName`), classified as
+  `tool_kind/2` classifies it: a virtual hand from its table, a
+  catalogued action from its operation. `{:error, :not_found}` for what
+  is not an operation's name, without reading the table, and for a name
+  nothing declares.
   """
   @spec action_declaration(String.t()) :: {:ok, action_declaration()} | {:error, :not_found}
   def action_declaration(name) when is_binary(name) do
-    case String.split(name, ".") do
-      [_, _ | _] = parts ->
-        {tool, [action]} = Enum.split(parts, -1)
-        declaration(Enum.join(tool, "."), action)
-
-      _ ->
-        {:error, :not_found}
+    case Prima.OperationName.parse(name) do
+      {:ok, {tool, action}} -> declaration(tool, action)
+      :error -> {:error, :not_found}
     end
   end
-
-  defp declaration(tool, action) when tool == "" or action == "", do: {:error, :not_found}
 
   defp declaration(tool, action) do
     cond do
@@ -1274,9 +1255,6 @@ defmodule Sanctum.Catalog do
           nil ->
             {:error, :not_found}
         end
-
-      String.contains?(tool, ":") ->
-        {:ok, %{kind: :external, resource: nil}}
 
       true ->
         with {:ok, {_module, %{operations: operations}}} <- lookup(tool),

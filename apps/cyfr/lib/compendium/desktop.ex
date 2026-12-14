@@ -277,18 +277,21 @@ defmodule Compendium.Desktop do
   @doc """
   What an app's request of `operation` with `args` asks the person for:
   `{:asks, ask}`, one of the person's own acts, run once they approve it
-  on `ask`'s preview. Refused `{:invalid_argument, sentence}` for an
-  operation the request rule does not admit, arguments its declaration
-  does not take (an `action` among them: the operation names its action)
-  or a call the preview cannot show in full; refused as its owner refuses
-  a call it describes.
+  on `ask`'s preview. Refused `{:invalid_argument, sentence}` first for
+  what `Prima.OperationName.call/2` refuses (an `action` among the
+  arguments: the operation names its action), then for an operation the
+  request rule does not admit, arguments its declaration does not take
+  or a call the preview cannot show in full; refused as its owner
+  refuses a call it describes.
   """
   @spec request(Context.t(), String.t(), map()) :: {:ok, {:asks, ask()}} | {:error, term()}
   def request(%Context{} = ctx, operation, args)
       when is_binary(operation) and is_map(args) and not is_struct(args) do
-    case Compendium.tincture_request_operation(operation) do
-      :ok -> asking(ctx, operation, args)
-      {:error, {:invalid_tincture, sentence}} -> {:error, {:invalid_argument, sentence}}
+    with {:ok, {tool, args}} <- Prima.OperationName.call(operation, args) do
+      case Compendium.tincture_request_operation(operation) do
+        :ok -> asking(ctx, operation, tool, args)
+        {:error, {:invalid_tincture, sentence}} -> {:error, {:invalid_argument, sentence}}
+      end
     end
   end
 
@@ -300,12 +303,15 @@ defmodule Compendium.Desktop do
   # details beside it.
   # The arguments are the declaration's cast of them, as the gate makes
   # it at the act: the owner describes, and the person is shown, the call
-  # that runs, so a request means what the act means.
-  defp asking(ctx, operation, args) do
-    with {:ok, args} <- takes(operation, args),
+  # that runs, so a request means what the act means. A cast holds the
+  # action, as the gate's form does; the owner's values are the
+  # declaration's own arguments, never an action.
+  defp asking(ctx, operation, tool, call) do
+    with {:ok, cast} <- takes(operation, tool, call),
          {:ok, %{details: details, takes: owned}} <-
-           Sanctum.Catalog.describe(ctx, operation, args),
-         {:ok, args} <- takes(operation, Map.merge(args, owned)),
+           Sanctum.Catalog.describe(ctx, operation, Map.delete(cast, "action")),
+         {:ok, cast} <- takes(operation, tool, Map.merge(cast, owned)),
+         args = Map.delete(cast, "action"),
          {:ok, preview} <-
            Sanctum.Consent.request_preview(ctx, operation, args, resource(operation, args)) do
       {:ok,
@@ -321,15 +327,10 @@ defmodule Compendium.Desktop do
     end
   end
 
-  defp takes(_operation, %{"action" => _}),
-    do: {:error, {:invalid_argument, "A request's arguments name no action: its operation does."}}
-
-  defp takes(operation, args) do
-    [tool, action] = String.split(operation, ".", parts: 2)
-
-    case Sanctum.Catalog.validate_arguments(tool, Map.put(args, "action", action)) do
+  defp takes(operation, tool, call) do
+    case Sanctum.Catalog.validate_arguments(tool, call) do
       {:ok, cast} ->
-        {:ok, Map.delete(cast, "action")}
+        {:ok, cast}
 
       {:error, {:invalid_argument, sentence}} ->
         {:error, {:invalid_argument, sentence}}

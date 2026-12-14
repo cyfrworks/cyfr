@@ -425,10 +425,16 @@ var Destroys = map[string]Destroy{
 	"webhook.revoke":          {Arg: "name", Person: false, Sentence: "Its address stops accepting POSTs now, whichever secret signs them, and a revoked webhook is never turned on again.", Labels: map[string]string{}},
 }
 
+// Name is the name of tool's action, tool.action (Prima.OperationName):
+// what the catalog's tables are keyed by.
+func Name(tool, action string) string {
+	return tool + "." + action
+}
+
 // ArgsFor answers a new value of the argument type of tool's action, nil
 // for an action the catalog does not serve.
 func ArgsFor(tool, action string) any {
-	switch tool + "." + action {
+	switch Name(tool, action) {
 	case "aqua.create":
 		return &AquaCreateArgs{}
 	case "aqua.delete":
@@ -950,7 +956,7 @@ func ArgsFor(tool, action string) any {
 // AnswerFor answers a new value of the answer type of tool's action, nil
 // for an action the catalog does not serve.
 func AnswerFor(tool, action string) any {
-	switch tool + "." + action {
+	switch Name(tool, action) {
 	case "aqua.create":
 		return &AquaCreateAnswer{}
 	case "aqua.delete":

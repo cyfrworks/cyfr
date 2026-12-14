@@ -38,7 +38,7 @@ func (a *destroyAsk) around(ctx context.Context, name string, args json.RawMessa
 		return call()
 	}
 	action, _ := fields["action"].(string)
-	operation := name + "." + action
+	operation := ops.Name(name, action)
 	mark, marked := ops.Destroys[operation]
 	if !marked {
 		return call()
