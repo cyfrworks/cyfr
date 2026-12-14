@@ -68,7 +68,7 @@ defmodule Compendium.Providers.Source do
     path =
       Arg.new("path", :string,
         required: true,
-        description: "#{@grammar}… — a file, or a folder for tree"
+        description: "#{@grammar}… — a file, or a folder to list"
       )
 
     Operation.tool(
@@ -84,7 +84,8 @@ defmodule Compendium.Providers.Source do
           planes: [:in_chain],
           permission: :storage_read,
           recovery: :replay_safe,
-          resource: {"path", :storage_path}
+          resource: {"path", :storage_path},
+          answers: [listing_answer()]
         ),
         Operation.new(
           "source",
@@ -97,7 +98,8 @@ defmodule Compendium.Providers.Source do
           planes: [:in_chain],
           permission: :storage_read,
           recovery: :replay_safe,
-          resource: {"path", :storage_path}
+          resource: {"path", :storage_path},
+          answers: [file_answer()]
         ),
         Operation.new(
           "source",
@@ -107,17 +109,18 @@ defmodule Compendium.Providers.Source do
             path,
             Arg.new("pattern", :string,
               required: true,
-              description: "grep: a regular expression"
+              description: "A regular expression"
             ),
             Arg.new("include", :string,
-              description: "grep: only files whose name ends with this, e.g. .rs"
+              description: "Only files whose name ends with this, e.g. .rs"
             )
           ],
           kind: :read,
           planes: [:in_chain],
           permission: :storage_read,
           recovery: :replay_safe,
-          resource: {"path", :storage_path}
+          resource: {"path", :storage_path},
+          answers: [matches_answer()]
         ),
         Operation.new(
           "source",
@@ -128,13 +131,14 @@ defmodule Compendium.Providers.Source do
             Arg.new("content", :string,
               required: true,
               bulk: true,
-              description: "write: the file's new content"
+              description: "The file's new content"
             )
           ],
           kind: :write,
           planes: [:in_chain],
           permission: :storage_write,
-          resource: {"path", :storage_path}
+          resource: {"path", :storage_path},
+          answers: [written_answer()]
         ),
         Operation.new(
           "source",
@@ -160,14 +164,17 @@ defmodule Compendium.Providers.Source do
                )},
               required: true,
               description:
-                "edit: line operations applied together, highest line first; each is {action: replace|insert|delete, start, end, content}",
+                "Line operations applied together, highest line first; each is {action, start, " <>
+                  "end, content}: a replacement takes start, end and content, a removal start " <>
+                  "and end, an insertion start and content",
               min: 1
             )
           ],
           kind: :write,
           planes: [:in_chain],
           permission: :storage_write,
-          resource: {"path", :storage_path}
+          resource: {"path", :storage_path},
+          answers: [edited_answer()]
         ),
         Operation.new(
           "source",
@@ -179,7 +186,8 @@ defmodule Compendium.Providers.Source do
           kind: :destructive,
           planes: [:in_chain],
           permission: :storage_write,
-          resource: {"path", :storage_path}
+          resource: {"path", :storage_path},
+          answers: [deleted_answer()]
         )
       ],
       description:
@@ -187,6 +195,82 @@ defmodule Compendium.Providers.Source do
       title: "Entry source"
     )
   end
+
+  # What source's actions answer, as `dispatch/4` and `Arca.Files` build
+  # each success. No word of an entry names an action: a view of the tool
+  # shows these to a caller shown only some of its actions.
+  defp listing_answer do
+    answer("listing", "The files under the folder, by their paths below it", [
+      Prima.Arg.new("path", :string, required: true),
+      Prima.Arg.new("files", {:array, Prima.Arg.new(nil, :string)},
+        required: true,
+        description: "At most #{@max_tree_entries}, sorted"
+      ),
+      Prima.Arg.new("truncated", :boolean,
+        required: true,
+        description: "True when more files are there than are listed"
+      )
+    ])
+  end
+
+  defp file_answer do
+    answer("file", "The file's bytes", [
+      Prima.Arg.new("path", :string, required: true),
+      Prima.Arg.new("size", :integer, required: true, description: "In bytes"),
+      Prima.Arg.new("content", :string,
+        required: true,
+        description: "The text, or the bytes in base64 when they are no UTF-8 text"
+      ),
+      Prima.Arg.new("encoding", :string, required: true, enum: ["utf8", "base64"])
+    ])
+  end
+
+  defp matches_answer do
+    match =
+      Prima.Arg.new(
+        nil,
+        {:record,
+         [
+           Prima.Arg.new("file", :string,
+             required: true,
+             description: "Its path below the folder"
+           ),
+           Prima.Arg.new("line", :integer, required: true, description: "From 1"),
+           Prima.Arg.new("text", :string, required: true)
+         ]}
+      )
+
+    answer("matches", "The lines that match, in the folder's text files", [
+      Prima.Arg.new("path", :string, required: true),
+      Prima.Arg.new("matches", {:array, match},
+        required: true,
+        description: "At most #{@max_grep_matches}"
+      ),
+      Prima.Arg.new("count", :integer, required: true)
+    ])
+  end
+
+  defp written_answer do
+    answer("written", "The file as it was put", [
+      Prima.Arg.new("written", :string, required: true, description: "The file's path"),
+      Prima.Arg.new("size", :integer, required: true, description: "In bytes")
+    ])
+  end
+
+  defp edited_answer do
+    answer("edited", "The file changed", [
+      Prima.Arg.new("written", :string, required: true, description: "The file's path")
+    ])
+  end
+
+  defp deleted_answer do
+    answer("deleted", "The file or folder removed", [
+      Prima.Arg.new("deleted", :string, required: true, description: "Its path")
+    ])
+  end
+
+  defp answer(name, description, fields),
+    do: Prima.Arg.new(name, {:record, fields}, description: description)
 
   @impl true
   def handle("source", %Context{} = ctx, %{"action" => action} = args) do

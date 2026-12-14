@@ -651,8 +651,18 @@ defmodule Compendium.Providers.RegistryTest do
       end)
 
       args = @appeal
-      assert {:ok, %{request: map, url: url}} = RegistryProvider.handle(ctx, args)
+      asked = RegistryProvider.handle(ctx, args)
+      assert {:ok, %{request: map, url: url}} = asked
       assert url =~ dir.url <> "/account/sign#"
+
+      Prima.Test.Answers.assert_answer(
+        Compendium.Provider,
+        "registry",
+        "appeal",
+        "request",
+        asked
+      )
+
       {:ok, request} = Prima.SignIn.decode(map)
 
       fragment =
@@ -1090,4 +1100,258 @@ defmodule Compendium.Providers.RegistryTest do
 
     refute_received {:registry_request, _}
   end
+
+  # Each success is held to the entry its action declares
+  # (`Prima.Operation`'s `answers`), required fields and all, as the
+  # tool's provider answers it (`Compendium.Provider`).
+  describe "what each action answers" do
+    test "every action of registry declares what it answers" do
+      tool = RegistryProvider.definition()
+      assert Enum.all?(tool.operations, &match?([_ | _], Prima.Operation.entries(&1)))
+    end
+
+    # A caller shown one action of registry learns of no other from the
+    # words of its arguments and answers. Only descriptions are read: a
+    # field's name may be an action's word. The tool's own description
+    # is the tool's, shown whole to every view.
+    test "a view of one action names no other action in any description" do
+      tool = RegistryProvider.definition()
+      actions = Enum.map(tool.operations, & &1.action)
+
+      for action <- actions do
+        view = Prima.Operation.restrict(tool, [action])
+
+        answers =
+          for operation <- view.operations,
+              entry <- Prima.Operation.entries(operation),
+              do: Prima.Arg.value_schema(entry)
+
+        words =
+          [view.input_schema | answers]
+          |> Enum.flat_map(&descriptions/1)
+          |> Enum.join(" ")
+          |> String.downcase()
+          |> String.split(~r/[^a-z_]+/)
+
+        assert Enum.filter(actions -- [action], &(&1 in words)) == [], action
+      end
+    end
+
+    test "each read and change of the registry is its declared entry", %{ctx: ctx} do
+      RegistryStub.start!(fn
+        %{method: "GET", path: "/v1/namespaces/alice"} ->
+          {200, RegistryStub.answer(%{"slug" => "alice", "kind" => "personal"})}
+
+        %{method: "GET", path: "/v1/namespaces/alice/tokens"} ->
+          {200, RegistryStub.answer(%{"tokens" => [%{"id" => "tok_1", "label" => "laptop"}]})}
+
+        %{method: "POST", path: "/v1/namespaces/alice/tokens"} ->
+          {201, RegistryStub.answer(%{"id" => "tok_2", "token" => "cyfr_pt_issued"})}
+
+        %{method: "DELETE", path: "/v1/namespaces/alice/tokens/tok_1"} ->
+          {204, ""}
+
+        %{method: "GET", path: "/v1/namespaces/alice/members"} ->
+          {200, RegistryStub.answer(%{"members" => [%{"slug" => "bob", "role" => "member"}]})}
+
+        %{method: "POST", path: "/v1/namespaces/alice/members"} ->
+          {201, RegistryStub.answer(%{"slug" => "bob", "role" => "member"})}
+
+        %{method: "PATCH", path: "/v1/namespaces/alice/members/bob"} ->
+          {200, RegistryStub.answer(%{"slug" => "bob", "role" => "admin"})}
+
+        %{method: "DELETE", path: "/v1/namespaces/alice/members/bob"} ->
+          {204, ""}
+
+        %{method: "POST", path: "/v1/abuse-reports"} ->
+          {201, RegistryStub.answer(%{"id" => "rep_1"})}
+
+        %{method: "GET", path: "/v1/abuse-reports/mine" <> _query} ->
+          {200, RegistryStub.answer(%{"reports" => [%{"id" => "rep_1"}]})}
+
+        %{method: "GET", path: "/v1/legal/version"} ->
+          {200, RegistryStub.answer(%{"policy_version" => "2026-01-01", "policies" => []})}
+
+        %{method: "GET", path: "/v1/legal/terms"} ->
+          {200,
+           RegistryStub.answer(%{
+             "name" => "terms",
+             "title" => "Terms",
+             "content_markdown" => "# Terms"
+           })}
+
+        %{method: "GET", path: "/v1/legal/unwritten"} ->
+          {200, RegistryStub.answer(%{"name" => "unwritten"})}
+      end)
+
+      :ok =
+        CredentialStore.put_push_token(
+          ctx,
+          Compendium.RegistryHost.canonical_host(),
+          "alice",
+          "cyfr_pt_alice",
+          "personal"
+        )
+
+      call = fn ctx, action, args ->
+        Compendium.Provider.handle("registry", ctx, Map.put(args, "action", action))
+      end
+
+      held = &Prima.Test.Answers.assert_answer(Compendium.Provider, "registry", &1, &2, &3)
+      alice = %{"slug" => "alice"}
+      bob = Map.put(alice, "target_personal_slug", "bob")
+
+      held.("get_namespace", "namespace", call.(ctx, "get_namespace", alice))
+      held.("tokens_list", "tokens", call.(ctx, "tokens_list", alice))
+      held.("members_list", "members", call.(ctx, "members_list", alice))
+
+      {person, _user} = Sanctum.TestContext.person!(Sanctum.TestContext.local(:prism))
+
+      :ok =
+        CredentialStore.put_push_token(
+          person,
+          Compendium.RegistryHost.canonical_host(),
+          "alice",
+          "cyfr_pt_person",
+          "personal"
+        )
+
+      issue =Map.merge(alice, %{"action" => "tokens_issue", "label" => "ci-runner"})
+
+      assert %{"token" => "cyfr_pt_issued"} =
+               held.(
+                 "tokens_issue",
+                 "issued",
+                 Sanctum.TestContext.confirming(
+                   person,
+                   &Compendium.Provider.handle("registry", &1, issue)
+                 )
+               )
+
+      revoke = Map.put(alice, "token_id", "tok_1")
+
+      assert %{revoked: "tok_1", namespace: "alice"} =
+               held.("tokens_revoke", "revoked", call.(ctx, "tokens_revoke", revoke))
+
+      held.("members_add", "member", call.(ctx, "members_add", Map.put(bob, "role", "member")))
+
+      held.(
+        "members_update",
+        "member",
+        call.(ctx, "members_update", Map.put(bob, "role", "admin"))
+      )
+
+      assert %{removed: "bob", namespace: "alice"} =
+               held.("members_remove", "removed", call.(ctx, "members_remove", bob))
+
+      held.(
+        "report",
+        "filed",
+        call.(ctx, "report", %{
+          "category" => "spam",
+          "target_namespace" => "alice",
+          "details" => "Floods the search."
+        })
+      )
+
+      held.("list_my_reports", "filed", call.(ctx, "list_my_reports", %{}))
+      held.("legal_version", "version", call.(ctx, "legal_version", %{}))
+
+      assert %{"registry" => _, "base_url" => _} =
+               held.("legal_page", "page", call.(ctx, "legal_page", %{"name" => "terms"}))
+
+      held.("legal_page", "other", call.(ctx, "legal_page", %{"name" => "unwritten"}))
+    end
+
+    @tag :capture_log
+    test "whoami is what this CYFR holds, a row that does not open among it", %{ctx: ctx} do
+      registry = Compendium.RegistryHost.canonical_host()
+      :ok = CredentialStore.put_push_token(ctx, registry, "alice", "cyfr_pt_alice", "personal")
+      aad = Sanctum.CipherAAD.registry_token(ctx.user_id, registry, "damagedslug")
+      {:ok, ciphertext} = Sanctum.Cipher.encrypt(Arca.Test.SuiteBoot.instance(), "not json", aad)
+
+      :ok =
+        Arca.RegistryTokenStorage.put(Arca.Test.SuiteBoot.instance(), %{
+          user_id: ctx.user_id,
+          registry: registry,
+          namespace_slug: "damagedslug",
+          credential_ciphertext: ciphertext
+        })
+
+      assert %{push_tokens: [%{namespace: "alice"}], damaged_credentials: [%{status: :corrupt}]} =
+               Prima.Test.Answers.assert_answer(
+                 Compendium.Provider,
+                 "registry",
+                 "whoami",
+                 "held",
+                 Compendium.Provider.handle("registry", ctx, %{"action" => "whoami"})
+               )
+    end
+
+    # A device's request, and its signed answer completing it.
+    test "each signed action is its request, then what its completion answers" do
+      user = RegistryStub.person!()
+      device = Sanctum.Test.Devices.paired!(user.id)
+      {:ok, ctx} = Sanctum.DeviceCerts.verify_request(device.certificate, device.ctx)
+
+      registry(device, fn %{path: path} ->
+        case path do
+          "/v1/tokens/mint" ->
+            {200,
+             RegistryStub.answer(%{
+               "personal_namespace" => %{"slug" => "held-person", "token" => "cyfr_pt_personal"},
+               "memberships" => [
+                 %{"slug" => "acme.com", "role" => "admin", "token" => "cyfr_pt_acme"}
+               ]
+             })}
+
+          "/v1/namespaces/publisher/claim" ->
+            {201, RegistryStub.answer(%{"slug" => "acme.com", "txt_value" => "cyfr-verify=x"})}
+
+          "/v1/namespaces/publisher/verify" ->
+            {200, RegistryStub.answer(%{"slug" => "acme.com", "token" => "cyfr_pt_founder"})}
+
+          "/v1/appeals" ->
+            {201, RegistryStub.answer(%{"id" => "apl_1"})}
+        end
+      end)
+
+      held = &Prima.Test.Answers.assert_answer(Compendium.Provider, "registry", &1, &2, &3)
+
+      for {action, args, completed} <- [
+            {"sync", %{}, "synced"},
+            {"claim_publisher", %{"slug" => "acme.com"}, "claimed"},
+            {"verify_publisher", %{"slug" => "acme.com"}, "verified"},
+            {"appeal",
+             %{"action_type" => "takedown", "action_ref" => "cmp_1", "argument" => "not mine"},
+             "filed"}
+          ] do
+        args = Map.put(args, "action", action)
+        asked = Compendium.Provider.handle("registry", ctx, args)
+        held.(action, "request", asked)
+
+        answer = signs(device, asked)
+
+        held.(
+          action,
+          completed,
+          Compendium.Provider.handle("registry", ctx, Map.put(args, "answer", answer))
+        )
+      end
+    end
+  end
+
+  # Every description in a schema, at any depth.
+  defp descriptions(%{} = schema) do
+    own =
+      case schema do
+        %{"description" => text} when is_binary(text) -> [text]
+        _other -> []
+      end
+
+    own ++ Enum.flat_map(Map.values(schema), &descriptions/1)
+  end
+
+  defp descriptions(list) when is_list(list), do: Enum.flat_map(list, &descriptions/1)
+  defp descriptions(_value), do: []
 end

@@ -239,4 +239,139 @@ defmodule Compendium.Builds.ProviderTest do
     Sanctum.Refusals.render(reason) ||
       flunk("unrenderable refusal: #{inspect(reason)}")
   end
+
+  # Each success is held to the entry its action declares
+  # (`Prima.Operation`'s `answers`), required fields and all.
+  describe "what each action answers" do
+    test "every action of build declares what it answers" do
+      [tool] = Provider.tools()
+      assert Enum.all?(tool.operations, &match?([_ | _], Prima.Operation.entries(&1)))
+    end
+
+    # A caller shown one action of build learns of no other from the
+    # words of its arguments and answers. Field names are no description,
+    # and the tool's own description is not one of them.
+    test "a view of one action names no other action in any description" do
+      [tool] = Provider.tools()
+      actions = Enum.map(tool.operations, & &1.action)
+
+      for action <- actions do
+        words = described(Prima.Operation.restrict(tool, [action]))
+        assert Enum.filter(actions -- [action], &(&1 in words)) == [], action
+      end
+
+      # The answers' words are among those read: a word only an answer of
+      # toolchains says.
+      assert "language" in described(Prima.Operation.restrict(tool, ["toolchains"]))
+    end
+
+    test "each success is its declared entry" do
+      held = &Prima.Test.Answers.assert_answer(Provider, "build", &1, &2, &3)
+      call = &Provider.handle("build", local_ctx(), Map.put(&1, "action", &2))
+
+      held.("toolchains", "toolchains", call.(%{}, "toolchains"))
+
+      held.(
+        "validate",
+        "valid",
+        call.(%{"wasm_base64" => Base.encode64(@valid_wasm)}, "validate")
+      )
+
+      core_module = <<0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00>>
+
+      held.(
+        "validate",
+        "invalid",
+        call.(%{"wasm_base64" => Base.encode64(core_module)}, "validate")
+      )
+
+      over = Prima.Test.PaddedComponent.pad(@valid_wasm, Prima.HostAPI.max_artifact_bytes() + 1)
+
+      assert %{message: _} =
+               held.(
+                 "validate",
+                 "invalid",
+                 call.(%{"wasm_base64" => Base.encode64(over)}, "validate")
+               )
+    end
+
+    # A build runs against the scripted builder, on a unit of its own.
+    test "a build, a started build and its row are their declared entries" do
+      dir = Path.join(System.tmp_dir!(), "build_answers_#{System.unique_integer([:positive])}")
+      Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, dir})
+      on_exit(fn -> File.rm_rf!(dir) end)
+      # Registered after the restore, so it runs before it: a build's tasks
+      # stop while the tree they write is still theirs.
+      Cyfr.Test.Sandbox.stop_work_on_exit()
+
+      ctx = local_ctx()
+      :ok = Arca.ensure_roots(Sanctum.Context.actor(ctx))
+      {:ok, _} = Compendium.Scaffold.create(ctx, "adder", "r", "0.1.0")
+
+      result = %{
+        language: :rust,
+        target_type: :reagent,
+        outputs:
+          Map.new(Cyfr.Test.Guests.unit_files(:reagent), fn {path, bytes} ->
+            {Path.join(path), bytes}
+          end)
+          |> Map.put("reagent.wasm", @valid_wasm),
+        diagnostics: []
+      }
+
+      test = self()
+
+      ScriptedBuilder.script([
+        {:stream, [{:result, result}]},
+        {:stream, [{:hold, test}, {:result, result}]}
+      ])
+
+      held = &Prima.Test.Answers.assert_answer(Provider, "build", &1, &2, &3)
+
+      compile =
+        &Provider.handle(
+          "build",
+          ctx,
+          Map.merge(%{"action" => "compile", "reference" => "r:local.adder:0.1.0"}, &1)
+        )
+
+      row = fn ->
+        Provider.handle("build", ctx, %{"action" => "status", "build_id" => "answers"})
+      end
+
+      held.("compile", "compiled", compile.(%{}))
+      held.("compile", "started", compile.(%{"async" => true, "build_id" => "answers"}))
+
+      assert_receive {:scripted_builder, :holding, handler}, 5_000
+      assert %{"status" => "started"} = held.("status", "build", row.())
+      send(handler, :continue)
+
+      Prima.Test.Wait.wait_until(
+        fn -> match?({:ok, %{"status" => "compiled"}}, row.()) end,
+        10_000,
+        "the build's row to carry its result"
+      )
+
+      assert %{"result" => %{}} = held.("status", "build", row.())
+      ScriptedBuilder.await_builds()
+    end
+  end
+
+  defp described(view) do
+    [view.input_schema, Map.get(view, :output_schema)]
+    |> descriptions()
+    |> Enum.join(" ")
+    |> String.downcase()
+    |> String.split(~r/[^a-z_]+/)
+  end
+
+  defp descriptions(%{} = schema) do
+    Enum.flat_map(schema, fn
+      {"description", text} when is_binary(text) -> [text]
+      {_key, value} -> descriptions(value)
+    end)
+  end
+
+  defp descriptions(list) when is_list(list), do: Enum.flat_map(list, &descriptions/1)
+  defp descriptions(_value), do: []
 end

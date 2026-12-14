@@ -13,6 +13,8 @@ defmodule Compendium.Providers.EntryToolTest do
 
   use ExUnit.Case, async: false
 
+  import ExUnit.CaptureLog, only: [with_log: 1]
+
   alias Compendium.Provider
 
   # The members a listed entry and an inspected one carry, exactly: the
@@ -126,4 +128,341 @@ defmodule Compendium.Providers.EntryToolTest do
                Sanctum.Gate.call_external("entry", ctx, %{"action" => "list", "kind" => kind})
     end
   end
+
+  # Each success is held to the entry its action declares
+  # (`Prima.Operation`'s `answers`), required fields and all.
+  describe "what each action answers" do
+    test "every action of entry declares what it answers" do
+      assert Enum.all?(tool().operations, &match?([_ | _], Prima.Operation.entries(&1)))
+    end
+
+    # A caller shown one action of entry learns of no other from the
+    # tool's words: no description, of the tool, an argument or an answer,
+    # names another action. Field names are not words of this kind: a
+    # row's `status` or `kind` names a value, not an action.
+    test "a view of one action names no other action in any description" do
+      actions = Enum.map(tool().operations, & &1.action)
+
+      for action <- actions do
+        view = Prima.Operation.restrict(tool(), [action])
+
+        words =
+          [view.description]
+          |> Enum.concat(schema_descriptions(view.input_schema))
+          |> Enum.concat(schema_descriptions(Map.get(view, :output_schema)))
+          |> Enum.concat(Enum.flat_map(view.operations, &answer_descriptions/1))
+          |> Enum.reject(&is_nil/1)
+          |> Enum.join(" ")
+          |> String.downcase()
+          |> String.split(~r/[^a-z_]+/)
+
+        assert Enum.filter(actions -- [action], &(&1 in words)) == [], action
+      end
+    end
+
+    test "each success is its declared entry", %{ctx: ctx} do
+      call = fn action, args -> entry(ctx, Map.put(args, "action", action)) end
+      held = &Prima.Test.Answers.assert_answer(Provider, "entry", &1, &2, &3)
+
+      held.("search", "results", call.("search", %{"source" => "local"}))
+      held.("search", "results", call.("search", %{"embeddable" => true}))
+
+      # The suite's registry is a loopback port nothing answers at.
+      {searched, _log} = with_log(fn -> call.("search", %{"query" => "weather"}) end)
+      assert %{incomplete: true, entries: [_ | _]} = held.("search", "incomplete", searched)
+
+      {searched, _log} = with_log(fn -> call.("search", %{"source" => "remote"}) end)
+      assert %{entries: []} = held.("search", "incomplete", searched)
+
+      reagent = %{"reference" => "r:local.weather:0.1.0"}
+      tincture = %{"reference" => "t:local.weather:0.1.0"}
+
+      held.("inspect", "entry", call.("inspect", reagent))
+      held.("inspect", "entry", call.("inspect", tincture))
+
+      assert %{"resolved_from" => "r:local.weather"} =
+               held.("inspect", "entry", call.("inspect", %{"reference" => "r:local.weather"}))
+
+      assert %{"readme" => nil} =
+               held.(
+                 "inspect",
+                 "entry",
+                 call.("inspect", Map.put(reagent, "include_readme", true))
+               )
+
+      dependent =
+        Arca.Test.UnitFixtures.tenant_entry!(ctx, "r", "local", "almanac", "0.1.0",
+          manifest: %{
+            "name" => "almanac",
+            "version" => "0.1.0",
+            "description" => "Reads the forecast",
+            "dependencies" => %{
+              "static" => [
+                "r:local.weather:0.1.0",
+                %{"ref" => "r:local.tides:1.0.0", "optional" => true, "reason" => "Tides"}
+              ]
+            }
+          },
+          wasm: Cyfr.Test.Guests.wasm(:reagent)
+        )
+
+      {:ok, _} = Compendium.Registry.register_from_arca(ctx, dependent)
+
+      assert %{"dependencies" => [_, _], "optional_missing" => ["r:local.tides:1.0.0"]} =
+               held.(
+                 "inspect",
+                 "with_dependencies",
+                 call.("inspect", %{"reference" => "r:local.almanac:0.1.0"})
+               )
+
+      held.("list", "rows", call.("list", %{}))
+      held.("status", "entry", call.("status", reagent))
+      held.("status", "overview", call.("status", %{}))
+      held.("categories", "roster", call.("categories", %{}))
+
+      {:ok, row} = Compendium.Registry.get(ctx, "weather", "0.1.0", "local", "r")
+      held.("get_blob", "blob", call.("get_blob", %{"digest" => row.digest}))
+
+      held.(
+        "read_resource",
+        "metadata",
+        call.("read_resource", %{"uri" => "compendium://entries/r:local.weather:0.1.0"})
+      )
+
+      held.(
+        "read_resource",
+        "asset",
+        call.("read_resource", %{
+          "uri" => "compendium://assets/t:local.weather:0.1.0/index.html"
+        })
+      )
+
+      held.("create", "entry", call.("create", %{"name" => "answers-new", "kind" => "r"}))
+
+      Arca.Test.UnitFixtures.tenant_entry!(ctx, "r", "acme", "upstream", "1.0.0",
+        manifest: %{"name" => "upstream", "version" => "1.0.0", "publisher" => "acme"},
+        wasm: false,
+        files: [{"src/Cargo.toml", "[package]\nname = \"upstream\""}]
+      )
+
+      held.("fork", "entry", call.("fork", %{"reference" => "r:acme.upstream:1.0.0"}))
+
+      preview = held.("removal", "preview", call.("removal", tincture))
+
+      shown = %{
+        "registrations" => Enum.map(preview.related, & &1.id),
+        "answers" => preview.last
+      }
+
+      held.("delete", "receipt", call.("delete", Map.put(tincture, "shown", shown)))
+    end
+  end
+
+  # What a version CYFR ships answers: its drift, its reset and the copy
+  # of a newer shipped version.
+  describe "what each action answers of a shipped entry" do
+    setup %{ctx: ctx} do
+      Arca.Cache.init()
+      seed = Path.join(System.tmp_dir!(), "entry_seed_#{System.unique_integer([:positive])}")
+      previous = Application.fetch_env!(:arca, :seed_path)
+      Application.put_env(:arca, :seed_path, seed)
+
+      on_exit(fn ->
+        Application.put_env(:arca, :seed_path, previous)
+        File.rm_rf!(seed)
+      end)
+
+      {:ok, _} =
+        Arca.Test.UnitFixtures.ship_and_register!(ctx, "r", "local", "almanac", "1.0.0",
+          manifest: %{"version" => "1.0.0", "description" => "shipped"},
+          wasm: Cyfr.Test.Guests.wasm(:reagent)
+        )
+
+      :ok
+    end
+
+    test "each success is its declared entry", %{ctx: ctx} do
+      call = fn action, args -> entry(ctx, Map.put(args, "action", action)) end
+      held = &Prima.Test.Answers.assert_answer(Provider, "entry", &1, &2, &3)
+      shipped = %{"reference" => "r:local.almanac:1.0.0"}
+
+      unit = Compendium.EntryPath.version_dir("r", "local", "almanac", "1.0.0")
+      Arca.Test.UnitFixtures.unit_write!(ctx, unit, "notes.txt", "edited")
+
+      assert %{drift: "modified", diff: %{added: ["notes.txt"]}} =
+               held.("status", "entry", call.("status", shipped))
+
+      held.("reset", "receipt", call.("reset", shipped))
+
+      Arca.Test.UnitFixtures.seed_entry!("r", "local", "almanac", "1.1.0",
+        manifest: %{"version" => "1.1.0", "description" => "shipped"},
+        wasm: Cyfr.Test.Guests.wasm(:reagent)
+      )
+
+      held.("pull", "shipped", call.("pull", %{"reference" => "r:local.almanac:1.1.0"}))
+    end
+  end
+
+  # What the configured registry's REST answers become: a search of it, a
+  # listing of it, and a release's deprecation and yank.
+  describe "what each action answers of the registry's REST" do
+    setup do
+      stub = Cyfr.Test.HTTPStub.open()
+      Prima.Test.Env.put_app_env(:cyfr, :registry_url, "127.0.0.1:#{stub.port}")
+      {:ok, stub: stub}
+    end
+
+    test "each success is its declared entry", %{ctx: ctx, stub: stub} do
+      call = fn ctx, action, args -> entry(ctx, Map.put(args, "action", action)) end
+      held = &Prima.Test.Answers.assert_answer(Provider, "entry", &1, &2, &3)
+
+      rows = [
+        %{
+          "id" => "ent_1",
+          "name" => "weather",
+          "version" => "0.2.0",
+          "kind" => "r",
+          "namespace_slug" => "local",
+          "description" => "Forecasts",
+          "tags" => [],
+          "status" => "active"
+        },
+        %{"name" => "tides", "version" => "1.0.0", "kind" => "r", "namespace_slug" => "alice"}
+      ]
+
+      Cyfr.Test.HTTPStub.expect(stub, "GET", "/v1/entries", fn conn ->
+        conn
+        |> Plug.Conn.put_resp_header("content-type", "application/json")
+        |> Plug.Conn.resp(200, Jason.encode!(%{"entries" => rows, "total" => 2}))
+      end)
+
+      assert %{entries: [_, _]} =
+               held.("search", "results", call.(ctx, "search", %{"source" => "remote"}))
+
+      assert %{local_count: 2, remote_count: 1} =
+               held.("search", "merged", call.(ctx, "search", %{"query" => "weather"}))
+
+      assert %{total: 2} = held.("discover", "listing", call.(ctx, "discover", %{}))
+
+      publisher = Cyfr.Test.RegistryStub.caller("entry_answers")
+      registry = Compendium.RegistryHost.canonical_host()
+
+      :ok =
+        Compendium.Registry.CredentialStore.put_push_token(
+          publisher,
+          registry,
+          "alice",
+          "tok_answers",
+          "personal"
+        )
+
+      for action <- ~w(deprecate yank) do
+        Cyfr.Test.HTTPStub.expect_once(
+          stub,
+          "POST",
+          "/v1/entries/alice/r/tides/1.0.0/#{action}",
+          fn conn ->
+            conn
+            |> Plug.Conn.put_resp_header("content-type", "application/json")
+            |> Plug.Conn.resp(200, Jason.encode!(%{"status" => action, "reason" => "v2"}))
+          end
+        )
+
+        held.(
+          action,
+          "registry",
+          call.(publisher, action, %{"reference" => "r:alice.tides:1.0.0", "reason" => "v2"})
+        )
+      end
+    end
+  end
+
+  # What a registry's OCI store answers become: a pull, with and without
+  # what its manifest depends on, and a push.
+  describe "what each action answers of the registry's store" do
+    setup {Cyfr.Test.RegistryStub, :start}
+
+    @tag :capture_log
+    test "each success is its declared entry", stub do
+      held = &Prima.Test.Answers.assert_answer(Provider, "entry", &1, &2, &3)
+      pull = fn reference -> entry(stub.a, %{"action" => "pull", "reference" => reference}) end
+
+      # r:alice.forecast:1.0.0 declares the stub's own release, which the
+      # caller does not hold yet.
+      Cyfr.Test.RegistryStub.publish(stub.agent, "1.0.0",
+        name: "forecast",
+        config: %{"dependencies" => %{"static" => ["r:alice.pinned:1.0.0"]}}
+      )
+
+      assert %{failed_pulls: [], pulled_dependencies: ["r:alice.pinned:1.0.0"]} =
+               held.("pull", "with_dependencies", pull.("r:alice.forecast:1.0.0"))
+
+      Cyfr.Test.RegistryStub.publish(stub.agent, "1.0.0", name: "barometer")
+      held.("pull", "registry", pull.("#{stub.registry}/alice/r/barometer:1.0.0"))
+
+      {pusher, user} = Sanctum.TestContext.person!(stub.a, %{email: "answers@example.com"})
+
+      {:ok, _} =
+        Sanctum.Tenancy.Users.set_namespace(Arca.Test.SuiteBoot.instance(), user, "alice")
+
+      :ok =
+        Compendium.Registry.CredentialStore.put_push_token(
+          pusher,
+          stub.registry,
+          "alice",
+          "tok_a",
+          "personal"
+        )
+
+      Cyfr.Test.RegistryStub.allow(stub.agent, ["Bearer tok_a"])
+
+      # A push reads its component by digest, and the module's weather
+      # reagent holds the same bytes: its unit is laid in the stub's
+      # storage too, where the read finds it whichever row answers.
+      Arca.Test.UnitFixtures.tenant_entry!(stub.ctx, "r", "local", "weather", "0.1.0",
+        manifest: %{"name" => "weather", "version" => "0.1.0", "description" => "Forecasts"},
+        wasm: stub.wasm
+      )
+
+      unit =
+        Arca.Test.UnitFixtures.tenant_entry!(pusher, "r", "local", "answers-tool", "1.0.0",
+          manifest: %{"name" => "answers-tool", "version" => "1.0.0", "description" => "Pushed"},
+          wasm: stub.wasm
+        )
+
+      {:ok, _} = Compendium.Registry.register_from_arca(pusher, unit)
+
+      held.(
+        "push",
+        "receipt",
+        entry(pusher, %{"action" => "push", "reference" => "r:local.answers-tool:1.0.0"})
+      )
+    end
+  end
+
+  defp tool, do: Compendium.Providers.Entry.definition()
+
+  # Every description a JSON Schema carries, at any depth.
+  defp schema_descriptions(%{} = schema) do
+    Enum.flat_map(schema, fn
+      {key, text} when key in ["description", :description] and is_binary(text) -> [text]
+      {_key, value} -> schema_descriptions(value)
+    end)
+  end
+
+  defp schema_descriptions(list) when is_list(list),
+    do: Enum.flat_map(list, &schema_descriptions/1)
+
+  defp schema_descriptions(_value), do: []
+
+  # Every description of an action's answers, their fields' at any depth.
+  defp answer_descriptions(operation),
+    do: Enum.flat_map(Prima.Operation.entries(operation), &arg_descriptions/1)
+
+  defp arg_descriptions(%Prima.Arg{description: text, type: type}),
+    do: [text | type_descriptions(type)]
+
+  defp type_descriptions({:record, fields}), do: Enum.flat_map(fields, &arg_descriptions/1)
+  defp type_descriptions({kind, item}) when kind in [:array, :map], do: arg_descriptions(item)
+  defp type_descriptions(_scalar), do: []
 end

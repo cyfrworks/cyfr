@@ -73,17 +73,18 @@ defmodule Compendium.Providers.Layout do
           "Get your layout",
           [
             Arg.new("posture", :string,
-              description: "get: also answer this posture's arrangement",
+              description: "Also answer this posture's arrangement",
               enum: Prima.Layout.postures()
             ),
             Arg.new("thread", :string,
               description:
-                "get: answer this workspace thread's arrangement and its revision in the " <>
+                "Answer this workspace thread's arrangement and its revision in the " <>
                   "layout's place"
             )
           ],
           kind: :read,
-          planes: [:external, :in_chain]
+          planes: [:external, :in_chain],
+          answers: [layout_answer(), thread_answer()]
         ),
         Operation.new(
           "layout",
@@ -93,7 +94,7 @@ defmodule Compendium.Providers.Layout do
             Arg.new("document", :json,
               required: true,
               description:
-                "edit: the whole layout document — {version: 4, daily: the daily thread's " <>
+                "The whole layout document — {version: 4, daily: the daily thread's " <>
                   "canvas, workspace: the canvas of a workspace thread that names none, " <>
                   "postures: {hand|desk: {tinctures: [{tincture, placement: window|tile|full, " <>
                   "order, minimised, and for a window geometry: {x, y, w, h}, for a tile " <>
@@ -106,11 +107,12 @@ defmodule Compendium.Providers.Layout do
               required: true,
               min: 0,
               description:
-                "edit: the revision get answered; a layout published since refuses the edit"
+                "The revision the layout was read at; a layout published since refuses this one"
             )
           ],
           kind: :write,
-          planes: [:external, :in_chain]
+          planes: [:external, :in_chain],
+          answers: [published_answer()]
         ),
         Operation.new(
           "layout",
@@ -119,12 +121,12 @@ defmodule Compendium.Providers.Layout do
           [
             Arg.new("thread", :string,
               required: true,
-              description: "arrange: the workspace thread whose arrangement this is"
+              description: "The workspace thread whose arrangement this is"
             ),
             Arg.new("arrangement", :json,
               required: true,
               description:
-                "arrange: the thread's whole arrangement — {postures: {hand|desk: {tinctures: " <>
+                "The thread's whole arrangement — {postures: {hand|desk: {tinctures: " <>
                   "[{tincture, placement: window|tile|full, order, minimised, and for a window " <>
                   "geometry: {x, y, w, h}, for a tile side: left|right and share}]}}, browser " <>
                   "and playground: the thread's browser view and playground window, each " <>
@@ -134,12 +136,13 @@ defmodule Compendium.Providers.Layout do
               required: true,
               min: 0,
               description:
-                "arrange: the revision get answered for the thread; an arrangement written " <>
+                "The revision the thread's arrangement was read at; an arrangement written " <>
                   "since refuses this one"
             )
           ],
           kind: :write,
-          planes: [:external, :in_chain]
+          planes: [:external, :in_chain],
+          answers: [arranged_answer()]
         )
       ],
       description:
@@ -148,6 +151,112 @@ defmodule Compendium.Providers.Layout do
           "daily thread and where each stands; and each workspace thread's own tinctures. An " <>
           "edit can only arrange; it names no operation, stream or grant.",
       title: "Layout"
+    )
+  end
+
+  # What layout's actions answer, as each handler below builds it. A
+  # document is the layout's or a thread's JSON form, two shapes under one
+  # name, so it is JSON here; a posture's arrangement is typed. No word of
+  # an entry names an action: a view of the tool shows these to a caller
+  # shown only some of its actions.
+  defp layout_answer do
+    Prima.Arg.new(
+      "layout",
+      {:record,
+       [
+         Prima.Arg.new("document", :json,
+           required: true,
+           description: "The layout document, as its argument is written"
+         ),
+         Prima.Arg.new("revision", :integer, required: true),
+         Prima.Arg.new("digest", :string, required: true),
+         Prima.Arg.new("shipped_default", :boolean,
+           required: true,
+           description: "True when the document is the shipped default, none being stored"
+         )
+         | posture_fields()
+       ]},
+      description:
+        "The caller's layout, with no thread named; with a posture, its arrangement too"
+    )
+  end
+
+  defp thread_answer do
+    Prima.Arg.new(
+      "thread",
+      {:record,
+       [
+         Prima.Arg.new("thread", :string, required: true),
+         Prima.Arg.new("document", :json,
+           required: true,
+           description: "The thread's arrangement, as its argument is written"
+         ),
+         Prima.Arg.new("revision", :integer,
+           required: true,
+           description: "0 for a thread never arranged"
+         )
+         | posture_fields()
+       ]},
+      description:
+        "A workspace thread's arrangement, with a thread named; with a posture, the " <>
+          "tinctures that posture places on it too"
+    )
+  end
+
+  defp posture_fields do
+    [
+      Prima.Arg.new("posture", :string, enum: Prima.Layout.postures()),
+      Prima.Arg.new("arrangement", {:array, Prima.Arg.new(nil, {:record, placed_fields()})},
+        description:
+          "The tinctures the posture places, none for a posture the document leaves out"
+      )
+    ]
+  end
+
+  # One tincture as a document places it (`Prima.Layout`'s JSON form):
+  # geometry for a window, side and share for a tile.
+  defp placed_fields do
+    whole = fn name -> Prima.Arg.new(name, :integer, required: true) end
+
+    [
+      Prima.Arg.new("tincture", :string, required: true),
+      Prima.Arg.new("placement", :string,
+        required: true,
+        enum: Enum.map(Prima.Layout.placements(), &Atom.to_string/1)
+      ),
+      whole.("order"),
+      Prima.Arg.new("minimised", :boolean, required: true),
+      Prima.Arg.new(
+        "geometry",
+        {:record, [whole.("x"), whole.("y"), whole.("w"), whole.("h")]},
+        description: "A window's, in hundredths of a percent of the viewport"
+      ),
+      Prima.Arg.new("side", :string, enum: Enum.map(Prima.Layout.sides(), &Atom.to_string/1)),
+      Prima.Arg.new("share", :integer)
+    ]
+  end
+
+  defp published_answer do
+    Prima.Arg.new(
+      "published",
+      {:record,
+       [
+         Prima.Arg.new("revision", :integer, required: true),
+         Prima.Arg.new("digest", :string, required: true)
+       ]},
+      description: "The revision the layout was published at, and its digest"
+    )
+  end
+
+  defp arranged_answer do
+    Prima.Arg.new(
+      "arranged",
+      {:record,
+       [
+         Prima.Arg.new("thread", :string, required: true),
+         Prima.Arg.new("revision", :integer, required: true)
+       ]},
+      description: "The revision the thread's arrangement was written at"
     )
   end
 
