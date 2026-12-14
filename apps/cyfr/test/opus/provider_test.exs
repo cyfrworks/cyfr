@@ -641,7 +641,6 @@ defmodule Opus.ProviderTest do
 
     case Emissary.MCP.Router.dispatch(ctx, message) do
       {:ok, result} -> Prima.MCP.Message.encode_result(1, result)
-      {:error, code, text} -> Prima.MCP.Message.encode_error(1, code, text)
       {:error, code, text, data} -> Prima.MCP.Message.encode_error(1, code, text, data)
     end
   end
@@ -927,14 +926,15 @@ defmodule Opus.ProviderTest do
       end
 
       # What an outside caller reads: the gate answers the refusal as a
-      # JSON-RPC error in the permission's words.
+      # JSON-RPC error in the permission's words, its class in data.
       for id <- ids do
         answer = over_mcp(execute_only, %{"action" => "logs", "execution_id" => id})
 
         assert {answer["error"], answer["result"]} ==
                  {%{
                     "code" => -33004,
-                    "message" => "Unauthorized: missing required permission 'storage_read'"
+                    "message" => "Unauthorized: missing required permission 'storage_read'",
+                    "data" => %{"cyfr/refusalClass" => "forbidden"}
                   }, nil},
                id
       end
