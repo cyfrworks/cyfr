@@ -131,7 +131,9 @@ defmodule Sanctum.Providers.Invitation do
                     Arg.new(
                       nil,
                       {:record, invitation_fields(["pending", "expired", "redeemed", "revoked"])}
-                    )}, required: true),
+                    )},
+                   required: true
+                 ),
                  Arg.new("count", :integer, required: true)
                ]},
               description: "The invitations the caller may see, newest first"
