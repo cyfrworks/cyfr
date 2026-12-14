@@ -67,3 +67,23 @@ func TestRootHelpPromisesOnlyWhatExists(t *testing.T) {
 		t.Errorf("the root help points to cyfr call, which is not a command: %v", err)
 	}
 }
+
+// TestProgramsTestHelpSaysWhatItAnswers checks cyfr programs test's help
+// against what the test of a program that talks MCP answers: its status,
+// how many tools it offers and what it says of itself, starting it only
+// when it is not running; cyfr programs get is what lists the tools.
+func TestProgramsTestHelpSaysWhatItAnswers(t *testing.T) {
+	long := programsTestCmd.Long
+	for _, want := range []string{
+		"report its status, how many tools it offers and what it says of itself",
+		"starting it when it is not running",
+		"cyfr programs get lists its tools",
+	} {
+		if !strings.Contains(long, want) {
+			t.Errorf("cyfr programs test's help does not say %q:\n%s", want, long)
+		}
+	}
+	if strings.Contains(long, "start it again and report its tools") {
+		t.Errorf("cyfr programs test's help promises a restart and its tools:\n%s", long)
+	}
+}

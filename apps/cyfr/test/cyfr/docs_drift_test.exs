@@ -218,6 +218,23 @@ defmodule Cyfr.DocsDriftTest do
     refute run =~ "behind the gear", "README sends a person to the gear for API Keys"
   end
 
+  # The top bar's menu holds the pages of the person's Mode
+  # (`PrismWeb.Nav.items/1`), which differ: Lite's menu has no entry for
+  # some pages that still open at their address.
+  test "README says the menu opens the pages of the person's Mode, never every page" do
+    doc = SourceTree.read(@readme)
+
+    [prism] =
+      Regex.run(~r/^## Prism\n(.*?)(?=^## )/ms, doc, capture: :all_but_first) ||
+        flunk("README.md has no ## Prism section")
+
+    assert prism =~ "The menu at the top left opens the pages your **Mode** offers",
+           "README's Prism section does not say the menu follows the Mode"
+
+    refute prism =~ "opens every page", "README says the menu opens every page"
+    assert PrismWeb.Nav.items("lite") != PrismWeb.Nav.items("dev")
+  end
+
   # What a client of a key's stopped run receives, its answer and its
   # stream's terminal event, is that one sentence: the integration guide
   # quotes it once and points there from every other mention.
