@@ -128,7 +128,8 @@ defmodule Cyfr.BudgetChargeTest do
           test,
           {:stepped,
            Opus.Admission.step_invoke(authority, Probe.probe_ref(), nil,
-             ctx: Sanctum.Context.enter_guest(ctx)
+             ctx: Sanctum.Context.enter_guest(ctx),
+             charge: %{id: Prima.UUID7.generate_id("chg")}
            )}
         )
 
@@ -203,7 +204,8 @@ defmodule Cyfr.BudgetChargeTest do
        %{ctx: ctx, authority: authority} do
     assert {:ok, %{slot: slot}} =
              Opus.Admission.step_invoke(authority, Probe.probe_ref(), nil,
-               ctx: Sanctum.Context.enter_guest(ctx)
+               ctx: Sanctum.Context.enter_guest(ctx),
+               charge: %{id: Prima.UUID7.generate_id("chg")}
              )
 
     assert in_flight(authority) == 1

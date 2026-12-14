@@ -516,42 +516,26 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
       {Arca.BudgetReservations.lookup(actor, auth.budget.id).charged,
        Sanctum.TestContext.invoke_budget(auth).in_flight}
 
-  # A slot-only hold writes no charge row, so no settlement gives it back:
-  # another root's settlement naming a running slot-only child's key, read
-  # from the counter, leaves that child's slot held while its attempt runs.
-  test "a settlement naming a running slot-only child's key leaves its slot held", fx do
-    %{ctx: ctx, auth: auth} = fx
-    actor = Sanctum.Context.actor(ctx)
-    {other, _named} = other_child!(ctx)
+  # Every child names its parent's attempt: one that names none is refused
+  # before anything is stepped, charged or admitted, so no child holds a
+  # place without the charge row a settlement gives back.
+  test "a child that names no parent's attempt is refused and holds nothing", fx do
+    %{ctx: ctx, auth: auth, root_id: root_id} = fx
 
-    start_supervised!(
-      {ScriptedWorker, ref: @scripted, script: [{:probe, self()}, %{"content" => []}]}
-    )
+    assert_raise ArgumentError, ~r/names its parent and the parent's attempt/, fn ->
+      run(fx, attempt: nil)
+    end
 
-    task = Task.async(fn -> run(fx, attempt: nil) end)
-    assert_receive {:scripted_probe, runner, child_id}, 5_000
+    assert Sanctum.TestContext.invoke_budget(auth).in_flight == 0
+    import Ecto.Query, only: [from: 2]
 
-    [key] =
-      for {instance_id, budget_id, key, _holder, _charge, _ref} <-
-            Sanctum.Authority.BudgetCounter.held(),
-          instance_id == ctx.instance.id and budget_id == auth.budget.id,
-          do: key
-
-    {:ok, [settled]} =
-      Arca.Repo.transaction(fn ->
-        Arca.Execution.settle_descendants!(actor, other.root_execution_id)
-      end)
-
-    forged = %{settled | charges: [%{reservation_id: auth.budget.id, id: key}]}
-    :ok = Opus.descendants_settled(ctx.instance, [forged])
-
-    held =
-      {Sanctum.TestContext.invoke_budget(auth).in_flight,
-       Arca.ExecutionAttempts.current(actor, child_id).state}
-
-    send(runner, :continue)
-    assert {{:ok, %{status: :completed}}, ^child_id} = Task.await(task)
-    assert {1, "running"} = held
+    assert [] =
+             Arca.Repo.all(
+               from(e in Arca.Schemas.Execution,
+                 where: e.parent_execution_id == ^root_id and e.athanor_id == ^ctx.athanor_id,
+                 select: e.id
+               )
+             )
   end
 
   # Another root of the athanor, with a reservation of its own, and a live

@@ -15,7 +15,6 @@ defmodule OpusTest do
 
   alias Opus.{Dispatch, Keys}
   alias Cyfr.Test.{ScriptedWorker, ScriptedWorkerListener}
-  alias Prima.Test.AuthorityFixtures
 
   # A worker service that answers as a service other than the one it is
   # configured as.
@@ -52,18 +51,8 @@ defmodule OpusTest do
     {:ok, ctx: Sanctum.TestContext.local(), configured: previous}
   end
 
-  # A child along an edge its caller's manifest declares, so the step
-  # admits it and only the worker service can refuse it.
-  defp run(ctx) do
-    Opus.run_child(
-      AuthorityFixtures.root!(),
-      AuthorityFixtures.callee_ref() <> ":1.0.0",
-      "source",
-      %{},
-      ctx: ctx,
-      declared_needs: ["source"]
-    )
-  end
+  # A root run, which only the worker service can refuse here.
+  defp run(ctx), do: Opus.run_root(ctx, "r:local.off-graph:1.0.0", %{}, [])
 
   test "with no worker service configured, execution is unavailable and a run is refused", %{
     ctx: ctx

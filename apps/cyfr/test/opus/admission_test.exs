@@ -178,8 +178,13 @@ defmodule Opus.AdmissionTest do
 
   defp authority_with_edges(edges), do: authority_at(@root_node, "sha256:act-root", edges)
 
+  # A child's step holds its slot under its charge's id, which Opus mints
+  # under the parent's attempt; here, one of its own.
   defp child_opts(ctx, overrides \\ []) do
-    Keyword.merge([ctx: Context.enter_guest(ctx)], overrides)
+    Keyword.merge(
+      [ctx: Context.enter_guest(ctx), charge: %{id: Prima.UUID7.generate_id("chg")}],
+      overrides
+    )
   end
 
   # An entry of the person's own vault, in the test's athanor, entered as
