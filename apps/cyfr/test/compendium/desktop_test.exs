@@ -64,6 +64,17 @@ defmodule Compendium.DesktopTest do
       end
     end
 
+    # The sentence reaches the card the person reads, and the frame chose
+    # the name: nothing it sent is in it.
+    test "refuses what is not an operation's name with one fixed sentence", %{ctx: ctx} do
+      for name <- ["marker-name.text", "marker_.text", "marker.a.b", "Marker.create"] do
+        assert Compendium.desktop_request(ctx, name, %{}) ==
+                 {:error,
+                  {:invalid_argument, "What was sent is not an operation's name, tool.action."}},
+               name
+      end
+    end
+
     test "refuses arguments that name an action, equal, another or null, before anything else",
          %{ctx: ctx} do
       for {operation, action} <- [

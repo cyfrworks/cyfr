@@ -417,7 +417,8 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"apps/prima/test/prima/confirmation_test.exs",
        ~w(digest protocol record ref refusals variations)},
       {"apps/prima/test/prima/consent_signal_test.exs", ~w(record ref signal)},
-      {"apps/prima/test/prima/mcp/message_test.exs", ~w(signal)}
+      {"apps/prima/test/prima/mcp/message_test.exs", ~w(signal)},
+      {"apps/prima/test/prima/operation_name_test.exs", ~w(record)}
     ],
     "confirmation_pending.json" => [
       {"apps/codex/internal/shell/shell_test.go", ~w(cases)},

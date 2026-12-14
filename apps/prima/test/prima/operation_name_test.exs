@@ -14,6 +14,7 @@ defmodule Prima.OperationNameTest do
 
   @vector Path.expand("../../../../tests/fixtures/operation_contract.json", __DIR__)
   @second_action "An operation's arguments name no action: its name does."
+  @not_a_name "What was sent is not an operation's name, tool.action."
 
   test "a name of one dot between two parts is read as its tool and action" do
     assert OperationName.parse("vault.create") == {:ok, {"vault", "create"}}
@@ -80,19 +81,84 @@ defmodule Prima.OperationNameTest do
                {:error, {:invalid_argument, @second_action}}
     end
 
-    test "what is not a name is refused, never raised" do
-      for {sent, shown} <- [
-            {"vault/create", "vault/create"},
-            {"srv:x", "srv:x"},
-            {"a.b.c", "a.b.c"},
-            {{"a.b", "c"}, "a.b.c"},
-            {{"a", 1}, "What was sent"},
-            {nil, "What was sent"}
-          ] do
-        assert OperationName.call(sent, %{}) ==
-                 {:error,
-                  {:invalid_argument, "#{shown} is not an operation's name, tool.action."}}
+    test "what is not a name is refused with one fixed sentence, never raised" do
+      for sent <- ["vault/create", "srv:x", "a.b.c", {"a.b", "c"}, {"a", 1}, nil] do
+        assert OperationName.call(sent, %{}) == {:error, {:invalid_argument, @not_a_name}}
       end
     end
+
+    test "nothing a caller sent comes back in the sentence" do
+      for sent <- ["marker-name.text", {"marker-name", "text"}, "marker_.text"] do
+        assert {:error, {:invalid_argument, sentence}} = OperationName.call(sent, %{})
+        refute sentence =~ "marker"
+      end
+    end
+  end
+
+  # Each Prima reader of a name reads the one grammar: a part with a
+  # hyphen, a double underscore or a trailing underscore, which the
+  # tincture grammar these readers used admitted, is refused at each, and
+  # a name of the grammar passes.
+  describe "the readers of a name" do
+    @old_only ~w(a-b.c a__b.c a_.c)
+
+    test "a tincture manifest's actions" do
+      for name <- @old_only do
+        assert {:error, {:invalid_tincture, _}} =
+                 Prima.Manifest.Tincture.from_manifest(%{"tincture" => %{"actions" => [name]}}),
+               name
+      end
+
+      assert {:ok, %{actions: ["vault.create"]}} =
+               Prima.Manifest.Tincture.from_manifest(%{
+                 "tincture" => %{"actions" => ["vault.create"]}
+               })
+    end
+
+    test "a confirmation's record and its preview" do
+      record = confirmation_record()
+      assert {:ok, _} = Prima.Confirmation.decode(record)
+      assert {:ok, _} = Prima.Confirmation.Preview.decode(record["preview"])
+
+      for name <- @old_only do
+        named = record |> Map.put("operation", name) |> put_in(["preview", "operation"], name)
+        assert {:error, {:invalid_field, "operation"}} = Prima.Confirmation.decode(named), name
+
+        assert {:error, {:invalid_field, "operation"}} =
+                 Prima.Confirmation.Preview.decode(named["preview"]),
+               name
+      end
+    end
+
+    test "a device's intent" do
+      intent = &Prima.Device.encode({:intent, %{id: "int_names", operation: &1, args: %{}}})
+      assert {:ok, {:intent, _}} = Prima.Device.decode(intent.("vault.create"), :glass)
+
+      for name <- @old_only do
+        assert {:error, {:invalid_field, "operation"}} =
+                 Prima.Device.decode(intent.(name), :glass),
+               name
+      end
+    end
+
+    test "a frame's request and its action" do
+      action = &Prima.TinctureWire.request(:action, %{operation: &1, args: %{}})
+      assert Prima.TinctureWire.request_operation?("vault.create")
+      assert {:ok, _} = Prima.TinctureWire.decode_request(:action, action.("vault.create"))
+
+      for name <- @old_only do
+        refute Prima.TinctureWire.request_operation?(name), name
+        assert {:error, _} = Prima.TinctureWire.decode_request(:action, action.(name)), name
+      end
+    end
+  end
+
+  defp confirmation_record do
+    @vector
+    |> Path.dirname()
+    |> Path.join("confirmation.json")
+    |> File.read!()
+    |> Jason.decode!()
+    |> Map.fetch!("record")
   end
 end

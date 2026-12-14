@@ -179,16 +179,19 @@ defmodule Emissary.Web.TinctureDataController do
     end
   end
 
-  # In order: the body, who is asking, where it may ask, the charge, then
-  # the declaration. The charge follows the caller, so a frame's undeclared
-  # attempts count against it too.
+  # In order: the body, who is asking, an action's name taken apart from
+  # its arguments (`Prima.OperationName.call/2`), where it may ask, the
+  # charge, then the declaration. A second action is refused before
+  # anything is charged or checked; the charge follows the caller, so a
+  # frame's undeclared attempts count against it too.
   defp admit(conn, kind) do
     with {:ok, request} <- decode(conn, kind),
          conn = names_run(conn, kind),
          {:ok, caller} <- caller(conn) do
       conn = assign(conn, :context, caller.ctx)
 
-      with :ok <- placed(caller),
+      with {:ok, request} <- named(kind, request),
+           :ok <- placed(caller),
            :ok <- FrameAdmission.charge(caller),
            :ok <- declared(kind, request, caller) do
         {:ok, conn, request, caller}
@@ -252,6 +255,15 @@ defmodule Emissary.Web.TinctureDataController do
   end
 
   # A canvas invokes and runs nothing: its frame reaches no route here.
+  defp named(:action, %{operation: operation, args: args} = request) do
+    case Prima.OperationName.call(operation, args) do
+      {:ok, call} -> {:ok, Map.put(request, :call, call)}
+      {:error, reason} -> {:error, Prima.Refusal.classify(reason)}
+    end
+  end
+
+  defp named(_kind, request), do: {:ok, request}
+
   defp placed(%{declaration: declaration}) do
     if FrameAdmission.canvas?(declaration),
       do: {:error, FrameAdmission.canvas_path_required()},
@@ -295,14 +307,8 @@ defmodule Emissary.Web.TinctureDataController do
     })
   end
 
-  # An action's arguments name no action: its operation does
-  # (`Prima.OperationName.call/2`), refused before the gate.
-  defp dispatch(conn, :action, %{operation: operation, args: args}, caller) do
-    case Prima.OperationName.call(operation, args) do
-      {:ok, {tool, args}} -> call(conn, caller.ctx, tool, args)
-      {:error, reason} -> refuse(conn, Prima.Refusal.classify(reason))
-    end
-  end
+  defp dispatch(conn, :action, %{call: {tool, args}}, caller),
+    do: call(conn, caller.ctx, tool, args)
 
   # The gate authorizes, casts and records the call under the request's
   # own call id; its refusal is its row.

@@ -158,6 +158,15 @@ defmodule Aqua.Loop.PolicyTest do
            }
   end
 
+  # A dotted key is an operation's name (`Prima.OperationName`): one with a
+  # hyphen, a double underscore or a trailing underscore names none and
+  # offers nothing, whatever its tool; an outside tool's key keeps its own
+  # reader.
+  test "a dotted key that is no operation's name offers nothing, and an outside key passes" do
+    assert Aqua.Offered.resolve(~w(a-b.c a__b.c a_.c notes.keep srv:x.y), {:ok, true}) ==
+             %{"notes.keep" => "offered", "srv:x.y" => "offered"}
+  end
+
   test "the browser's own actions are offered with the person's setting on, and off with it " <>
          "off or with a setting store that could not answer; the setting's own actions stay " <>
          "offered" do

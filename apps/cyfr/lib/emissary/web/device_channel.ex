@@ -747,19 +747,38 @@ defmodule Emissary.Web.DeviceChannel do
         peer: state.ctx.peer
     }
 
-  # An intent is dispatched only under a certificate and a standing read
-  # now; a client whose certificate or standing no longer holds is
+  # An intent's arguments name no action: its operation does
+  # (`Prima.OperationName.call/2`). That is decided first, before the
+  # channel subscribes, re-reads or checks anything for the intent, and
+  # refused as a refusal before the gate: recorded, answered, the channel
+  # kept. The channel knows who is calling from the proof it holds.
+  #
+  # An intent is then dispatched only under a certificate and a standing
+  # read now; a client whose certificate or standing no longer holds is
   # answered, then closed. A stream's open hears the person's standing
   # announcements before that read: one that lands after the read, while
   # the gate admits the stream or before its grant is delivered, waits in
   # the mailbox and closes the channel once the grant is out, rather than
   # passing unheard until the next ping.
-  defp admit(%{id: id, operation: operation} = intent, state) do
+  defp admit(%{id: id, operation: operation, args: args} = intent, state) do
+    case Prima.OperationName.call(operation, args) do
+      {:ok, {tool, args}} ->
+        verified(%{intent | args: args}, tool, state)
+
+      {:error, reason} ->
+        refusal = %{Sanctum.Refusals.classify(reason) | stage: :admission}
+        {tool, action} = names(operation)
+        record(state, refusal, tool, action)
+        {:reply, :ok, answer_refused(id, refusal), state}
+    end
+  end
+
+  defp verified(%{id: id, operation: operation} = intent, tool, state) do
     state = if operation == @open_stream, do: hear_standing(state), else: state
 
     case Sanctum.DeviceCerts.verify_request(state.cert, state.client) do
       {:ok, client} ->
-        dispatch(intent, %{state | client: carried(client, state)})
+        dispatch(intent, tool, %{state | client: carried(client, state)})
 
       {:error, reason} ->
         refusal = refusal(reason)
@@ -772,24 +791,12 @@ defmodule Emissary.Web.DeviceChannel do
     end
   end
 
-  # An intent's arguments name no action: its operation does
-  # (`Prima.OperationName.call/2`), refused before anything else, as a
-  # refusal before the gate: recorded, answered, the channel kept.
-  defp dispatch(%{id: id, operation: operation, args: args} = intent, state) do
-    case Prima.OperationName.call(operation, args) do
-      {:ok, _call} when operation == @open_stream ->
-        open_stream(intent, state)
+  # `streams.open` takes its arguments as the frame sent them, the action
+  # the conversion added taken away again.
+  defp dispatch(%{operation: @open_stream, args: args} = intent, _tool, state),
+    do: open_stream(%{intent | args: Map.delete(args, "action")}, state)
 
-      {:ok, {tool, args}} ->
-        act(%{intent | args: args}, tool, state)
-
-      {:error, reason} ->
-        refusal = %{Sanctum.Refusals.classify(reason) | stage: :admission}
-        {tool, action} = names(operation)
-        record(state, refusal, tool, action)
-        {:reply, :ok, answer_refused(id, refusal), state}
-    end
-  end
+  defp dispatch(intent, tool, state), do: act(intent, tool, state)
 
   defp act(%{id: id, operation: operation, args: args} = intent, tool, state) do
     ctx = %{

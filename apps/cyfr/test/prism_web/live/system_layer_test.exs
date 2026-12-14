@@ -535,6 +535,20 @@ defmodule PrismWeb.SystemLayerTest do
   # Confirmations
   # ---------------------------------------------------------------------------
 
+  # A waiting confirmation names its operation by the one name
+  # (`Prima.OperationName`): a record whose operation has a hyphen, a
+  # double underscore or a trailing underscore is not drawn.
+  test "a confirmation naming what is not an operation's name is not drawn" do
+    ref = Prima.Confirmation.ref("cnf_" <> String.duplicate("a", 43))
+    entry = %{ref: ref, operation: "vault.create", expires_at: DateTime.utc_now()}
+    assert {:ok, _prompt} = Prompt.confirmation(entry, false)
+
+    for name <- ~w(a-b.c a__b.c a_.c) do
+      assert Prompt.confirmation(%{entry | operation: name}, false) == {:error, :invalid_prompt},
+             name
+    end
+  end
+
   describe "a confirmation the operation refuses" do
     setup :signed_in
 

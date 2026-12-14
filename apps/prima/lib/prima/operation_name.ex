@@ -27,6 +27,9 @@ defmodule Prima.OperationName do
   @part ~r/\A[a-z][a-z0-9]*(?:_[a-z0-9]+)*\z/
 
   @second_action "An operation's arguments name no action: its name does."
+  # Nothing a caller sent: a frame chooses the name it sends, and the
+  # sentence reaches a card a person reads.
+  @not_a_name "What was sent is not an operation's name, tool.action."
 
   @doc "Whether `part` is a tool or an action: a lowercase identifier of at most 63 characters."
   @spec part?(term()) :: boolean()
@@ -70,7 +73,7 @@ defmodule Prima.OperationName do
   def call(name, args) when is_map(args) and not is_struct(args) do
     case pair(name) do
       :error ->
-        {:error, {:invalid_argument, "#{shown(name)} is not an operation's name, tool.action."}}
+        {:error, {:invalid_argument, @not_a_name}}
 
       {:ok, _pair} when is_map_key(args, "action") ->
         {:error, {:invalid_argument, @second_action}}
@@ -85,8 +88,4 @@ defmodule Prima.OperationName do
   end
 
   defp pair(name), do: parse(name)
-
-  defp shown(name) when is_binary(name), do: name
-  defp shown({tool, action}) when is_binary(tool) and is_binary(action), do: tool <> "." <> action
-  defp shown(_other), do: "What was sent"
 end

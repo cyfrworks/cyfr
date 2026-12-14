@@ -467,6 +467,24 @@ defmodule Sanctum.Consent.AuthzTest do
       end
     end
 
+    # The change names an operation by its one name (`Prima.OperationName`):
+    # a part with a hyphen, a double underscore or a trailing underscore,
+    # which the tincture grammar the check once read admitted, names none,
+    # so nothing is decided for it, at the session's own actions or a
+    # sensitive one.
+    test "a change naming what is not an operation's name is refused", %{
+      session_ctx: session_ctx
+    } do
+      for name <- ~w(a-b.c a__b.c a_.c a.b.c Vault.create),
+          action <- [:approval, :grant, :credential_entry] do
+        assert Authz.confirm(session_ctx, action, change(name)) == {:error, :invalid_request},
+               "#{action} #{name}"
+
+        assert Authz.check(session_ctx, action, change(name)) == {:error, :invalid_request}
+        assert Authz.consume(session_ctx, {action, change(name)}) == {:error, :invalid_request}
+      end
+    end
+
     test "a thief holding the asking session's own token, asking first, never takes the person's change",
          %{session: session, athanor: athanor} do
       # Two contexts built from one session token: the thief's, which asks

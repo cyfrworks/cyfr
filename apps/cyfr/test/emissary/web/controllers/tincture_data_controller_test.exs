@@ -19,6 +19,8 @@ defmodule Emissary.Web.TinctureDataControllerTest do
   # meters rates, all of them process-wide.
   use CyfrWeb.ConnCase, async: false
 
+  @second_action "An operation's arguments name no action: its name does."
+
   import Ecto.Query, only: [from: 2]
 
   alias Cyfr.Test.FrameSocket, as: Socket
@@ -412,6 +414,40 @@ defmodule Emissary.Web.TinctureDataControllerTest do
              )
 
       assert decisions("system") == []
+    end
+
+    # The name is taken apart from the arguments before anything is
+    # charged or checked (`Prima.OperationName.call/2`).
+    test "a second action costs the frame none of its invocation allowance", %{source: source} do
+      Cyfr.Test.Settings.put("frame_invocation_max", 1)
+      Cyfr.Test.Settings.put("frame_invocation_window_ms", 60_000)
+      frame = frame!(source, "allowance-dash", declared!(source, "allowance-dash"))
+
+      body =
+        TinctureWire.request(:action, %{operation: "system.status", args: %{"action" => "status"}})
+
+      assert %{class: "invalid_argument", message: @second_action} =
+               refused(data(:action, body, bearer: frame.bearer), :action)
+
+      assert action(frame.bearer, "system.status").status == 200
+    end
+
+    test "a second action is refused whether or not the frame declares the operation",
+         %{source: source} do
+      frame = frame!(source, "undeclared-dash", declared!(source, "undeclared-dash"))
+
+      for action <- ["list", "status", nil] do
+        body =
+          TinctureWire.request(:action, %{
+            operation: "execution.list",
+            args: %{"action" => action}
+          })
+
+        assert %{class: "invalid_argument", stage: "admission", message: @second_action} =
+                 refused(data(:action, body, bearer: frame.bearer), :action)
+      end
+
+      assert decisions("execution") == []
     end
 
     # A stored version whose declaration names a tool only an agent asks

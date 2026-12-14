@@ -316,6 +316,9 @@ defmodule Aqua.Files.AgentTest do
           {"tools:\n  files.read: auto", :tools_not_a_list},
           {"tools:\n  - files", {:tools_invalid_entry, "files"}},
           {"tools:\n  - a.b.c", {:tools_invalid_entry, "a.b.c"}},
+          {"tools:\n  - a-b.c", {:tools_invalid_entry, "a-b.c"}},
+          {"tools:\n  - a__b.c", {:tools_invalid_entry, "a__b.c"}},
+          {"tools:\n  - a_.c", {:tools_invalid_entry, "a_.c"}},
           {"tools:\n  - 1", {:tools_invalid_entry, 1}},
           {"tools:\n  - \"srv:a:b\"", {:tools_invalid_entry, "srv:a:b"}}
         ] do

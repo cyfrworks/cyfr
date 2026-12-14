@@ -1164,6 +1164,7 @@ defmodule Emissary.Web.DeviceChannelTest do
     test "an intent whose arguments name an action is refused with the one sentence, before anything else",
          %{session_ctx: session_ctx} do
       state = proven(pair!(session_ctx))
+      refute state.standing
 
       state =
         for {id, operation, args} <- [
@@ -1187,6 +1188,18 @@ defmodule Emissary.Web.DeviceChannelTest do
 
       refute state.closed
       assert state.grants == %{}
+      # Refused before the channel subscribes to the person's standing,
+      # which a stream's open with its name whole does, its arguments
+      # refused or not.
+      refute state.standing
+
+      {_error, opened} =
+        answer_error!(
+          state,
+          intent_message("a5", "streams.open", %{"stream" => "prompt.changes", "extra" => 1})
+        )
+
+      assert opened.standing
 
       # Each is recorded once, as a refusal before the gate, and nothing
       # reached the gate.
@@ -1196,7 +1209,7 @@ defmodule Emissary.Web.DeviceChannelTest do
       assert Enum.sort(Enum.map(decisions, &{&1.tool, &1.action, &1.refusal_class})) ==
                [
                  {"confirmation", "pending", "invalid_argument"}
-                 | List.duplicate({"streams", "open", "invalid_argument"}, 3)
+                 | List.duplicate({"streams", "open", "invalid_argument"}, 4)
                ]
     end
 
