@@ -6,12 +6,12 @@ This document outlines CYFR's architecture in the present tense of its end state
 
 ### 1.1 What CYFR is for
 
-CYFR is a home for a person's work with AI and a place to talk with other people: an assistant, the reagents it builds and runs, files, schedules and credentials, on infrastructure the person controls. It rests on one idea: **a model proposes, and CYFR decides.** Only a declared operation admitted by one gate carries an action out, and a run's guarded call only within what its manifest declares and, where a line asks, its person's answer. No model sees a credential.
+CYFR is a home for a person's work with AI and a place to talk with other people: an assistant, the reagents it builds and runs, files, schedules and credentials, on infrastructure the person controls. **A model proposes, and CYFR decides.** Only a declared operation admitted by one gate carries an action out, and a run's guarded call only within what its manifest declares and, where a line asks, its person's answer. No model sees a credential.
 
 ### 1.2 Principles
 
 - **One owner per fact.** Each schema, policy, operation, topic, protocol shape and setting has one authoritative module, and everything else is derived from and checked against it.
-- **One contract per operation.** An operation means the same through every caller, and its owner decides what a call takes: a missing argument never widens a change; the owner describes a change's effect before it and returns what it took; a refusal or a failed read never shows as empty; and one check, driven by the operation catalog, runs the same examples through every caller to the owner. *Not built yet:* every change described and returned by its owner, every refusal and failed read shown as one, and the catalog-driven check.
+- **One contract per operation.** An operation means the same through every caller, and its owner decides what a call takes: a missing argument never widens a change; the owner describes a change's effect before it and returns what it took; a refusal or a failed read never shows as empty; and one check, driven by the operation catalog, runs the same examples through every caller to the owner. *Not built yet:* every change described and returned by its owner, and every refusal and failed read shown as one.
 - **Downward calls are direct; upward needs are ports; reactions are events** (§4).
 - **Three guards, each with one owner.** Sanctum's gate admits operations, Arca scopes rows by the actor, and security rows have one reader (§6.2).
 - **Fail closed.** Identity, standing, ownership and catalog completeness are settled before work is admitted, and a guarded call before its effect; a control that cannot answer refuses.
@@ -20,7 +20,7 @@ CYFR is a home for a person's work with AI and a place to talk with other people
 
 ### 1.3 What CYFR trusts
 
-- **Trusted:** the home's own code, with the system layer and the command line that runs its machine; the machine's operator; the platform administrator; the home's store; a person's passkey or a protected device's local unlock (§9.3); and the directory, for consistently ordered logs alone, with its account pages, trusted browser code like any site a passkey lives on.
+- **Trusted:** the home's own code, with the system layer and the command line that runs its machine; the machine's operator; the platform administrator; the home's store; a person's passkey or a protected device's local unlock (§9.3); and the directory, for consistently ordered logs alone, with its account pages, trusted browser code.
 - **Not trusted:** models and their output, reagents and tinctures, untrusted processes, another person's session, another home's word, and anything a guest hands back.
 - **Stated limits.** Fresh confirmation protects against a stolen session, not a compromised administrator. A recovery code, a backup or a session is authority to whoever holds it, and malware on an unlocked device can use its key until it is removed from the account. A private server that cannot reach the directory admits its people on the keys it last read, so a removed key works until it reconnects. The gate decides CYFR's operations: a program harness's own tools run inside its box, bounded by its isolation (§5.7), not by the gate.
 - **The trusted computing base** is the control plane, which holds the decrypted credentials; Locus is the process boundary for untrusted code.
@@ -143,7 +143,7 @@ Two releases: `cyfr` (`prima`, `arca`, `sanctum`, `cyfr`) and `cyfr_enterprise`,
 | Two domains | Calls into exported modules, in one direction only |
 | Two owners, one commit | One Arca transaction with the higher owner's closure (§4.4) |
 | After a commit | An event on the bus, which never grants authority |
-| A surface acting | A declared operation through the gate, or a call that decides for itself, as sign-in does (§5.3) |
+| A surface acting | A declared operation through the gate, or a call that decides for itself (§5.3) |
 | A surface reading | Domain facades under the caller's context, never a security row |
 | Link service and endpoint | `cyfr-link-control/v1` |
 | The trust island and the control plane | A signed, versioned protocol whose shapes live in Prima; to a program's driver, Opus's own brain wire or browser framing |
@@ -156,7 +156,7 @@ Telemetry becomes a bus message only through Host's bridge.
 |---|---|---|
 | The storage and counted cap decision (`Prima.Caps`) | Prima | Sanctum |
 | Entry facts for the gate's stream admission and a new shared thread's canvas, and filling an athanor (`Sanctum.Consent.Entries`) | Sanctum | Compendium |
-| Proxied tool resolution (`Sanctum.Proxy`) | Sanctum | Opus's outside tool servers: connections and programs that talk MCP |
+| Proxied tool resolution (`Sanctum.Proxy`) | Sanctum | Opus's outside tool servers |
 | Where a storage unit's bytes live (`Arca.Storage.UnitLocator`) | Arca | Compendium's entry grammar and Aqua's path grammar |
 | The packs a program session mounts (`Opus.Packs`) | Opus | Aqua |
 | Which CYFR a route reaches, and whether the machine is ready (`Cyfr.Instances.Resolver`) | Host | `Cyfr.Instances.Configured` or `Enterprise.Hosting.Resolver` |
@@ -314,6 +314,6 @@ Work runs unattended on what its manifest declares and what its person answered 
 
 ## 12. How the architecture is held
 
-Edges between applications are Mix dependencies. Edges inside `arca`, `sanctum` and `cyfr` are Boundary declarations, which the compiler checks in every build but the test build. What no compiler can express is a roster of `Cyfr.Boundaries`, each row with its reason, held by scans of the source and the compiled modules. Seam tests hold actor-first arguments, the markers and the security-read seam. Drift tests hold every derived view to its owner. One vector file per protocol two languages implement is read by a test on every side, and containment suites run the shipped image in each role.
+Edges between applications are Mix dependencies. Edges inside `arca`, `sanctum` and `cyfr` are Boundary declarations, which the compiler checks in every build but the test build. The rest is a roster of `Cyfr.Boundaries`, each row with its reason, held by scans of the source and the compiled modules. Seam tests hold actor-first arguments, the markers and the security-read seam. Drift tests hold every derived view to its owner. One set of examples generated from the operation catalog runs through every caller to its owner, comparing what arrived, where it was refused and what it returned. One vector file per protocol two languages implement is read by a test on every side, and containment suites run the shipped image in each role.
 
 A change to a principle, a layer edge, a port, a channel or an invariant two or more parts keep changes this document in the same change. A change to one part's behaviour changes that part's documentation and leaves this document alone.

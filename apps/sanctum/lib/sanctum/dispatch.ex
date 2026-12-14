@@ -211,19 +211,7 @@ defmodule Sanctum.Dispatch do
       # caller's own authorization and the arguments' cast: one decision.
       |> Keyword.put(:authority, authority)
 
-    args =
-      Map.drop(args, [
-        "parent_execution_id",
-        "root_execution_id",
-        "thread_id",
-        "called_by_page",
-        "attempt",
-        "call_id",
-        "parent_call_id",
-        "turn_id",
-        "fence",
-        "step_id"
-      ])
+    args = Map.drop(args, Prima.Operation.host_stamped())
 
     do_call(name, ctx, args, opts)
   end
