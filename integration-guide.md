@@ -13,7 +13,7 @@ CYFR exposes a single HTTP endpoint that speaks [MCP](https://modelcontextprotoc
 ```
 Your App                         CYFR Server                    Sandbox
 ───────                         ───────────                    ───────
-POST /mcp  ──────────────────>  Authenticate (API key / session)
+POST /mcp  ──────────────────>  Authenticate (API key)
   Authorization: Bearer            │
   cyfr_sk_...                      ├── Resolve entry reference
                                    ├── Load its manifest's ceiling (domains, rate limits)
@@ -321,12 +321,10 @@ Every request authenticates itself and declares its own version, so:
 - There is no `initialize` call to make. Sending one returns `404` with
   `-32601`.
 - The server never mints or echoes a session id. Do not look for one.
-- `Authorization: Bearer ...` goes on **every** request. Both an API key and a
-  Sanctum session token are accepted in that header, and both are checked
-  against the database on each call: revoking either takes effect on the very
-  next call. A session token is accepted only at the address it was
-  signed in at: one from the browser address is refused on this machine's
-  loopback, and one from the private address is refused through the proxy.
+- `Authorization: Bearer cyfr_sk_...` goes on **every** request. An API key is
+  the one credential accepted there, checked against the database on each
+  call, so revoking it takes effect on the very next call. Any other bearer,
+  a browser's sign-in among them, is refused exactly as a wrong key is.
 
 ### Discovering What A Server Speaks
 
@@ -395,13 +393,21 @@ cannot answer is `-33103`, never a missing resource.
 A call refused before its tool ran is a JSON-RPC error by the class of its
 refusal: a failed validation of the arguments, an unknown tool or a missing
 `name` is `-32602` at HTTP 400. An authentication, permission or confirmation
-refusal keeps its code wherever it was raised. Everything else a tool refuses
+refusal keeps its code wherever it was raised. Every JSON-RPC error `/mcp`
+answers names its refusal's class in `error.data["cyfr/refusalClass"]` too: a
+credential refused before the call was read, a request that could not be read
+(`invalid_argument`) and an unknown method (`not_found`) among them, on the
+listen stream as on any other answer; a pending confirmation's `error.data` is
+its signal, whose tag is its class. Everything else a tool refuses
 once it ran arrives as a **successful** JSON-RPC response whose
 `result.isError` is `true`, whose content carries the sentence, and whose
 `result._meta["cyfr/refusalClass"]` names the refusal's class, such as
 `invalid_argument`, `not_found` or `unavailable` — including an entry that
 does not resolve and a registry that is unreachable. Branch on
-`result.isError` and that class for those, not on a code.
+`result.isError` and that class for those, not on a code. Under `--json` the
+command line prints either kind of refusal on standard error as one object,
+`{"class": "unavailable", "message": "..."}`, and exits 1 as it does without;
+a refusal `cyfr shell` meets on its device channel prints the same way.
 
 **Standard codes.** JSON-RPC's own, and the ones MCP reserves:
 
@@ -414,7 +420,7 @@ does not resolve and a registry that is unreachable. Branch on
 | -32603 | `internal_error` | 500 | The request's handler failed before it could answer |
 | -32002 | `resource_not_found` | 400 | `resources/read` of a resource that does not exist |
 | -32020 | `header_mismatch` | 400 | A required MCP header is missing or disagrees with the body ([Required Headers](#required-headers)) |
-| -32022 | `unsupported_protocol_version` | 400 | `error.data.supported` lists the revisions the server speaks |
+| -32022 | `unsupported_protocol_version` | 400 | The message lists the revisions the server speaks |
 
 > **MCP Tool Reference**: For a complete mapping of CLI commands to MCP tool/action pairs (useful when building HTTP integrations), see [CLI → MCP Tool Reference](reagent-guide.md#cli--mcp-tool-reference) in the Reagent Guide.
 
@@ -427,14 +433,13 @@ one annotation. It is short:
 
 | Tool | Actions | Why Public |
 |------|---------|------------|
-| `session` | `logout`, `read_resource` | `logout` ends only the caller's own session; `read_resource` tells a caller only its own identity and permissions. A protected device introduces itself on its own channel and spends its unlock's ticket at its own HTTP entry, never through these ([devices-guide.md](devices-guide.md)) |
+| `session` | `logout`, `read_resource` | `logout` ends only the caller's own session, which a caller of `/mcp` never holds: a key's call is told so; `read_resource` tells a caller only its own identity and permissions. A protected device introduces itself on its own channel and spends its unlock's ticket at its own HTTP entry, never through these ([devices-guide.md](devices-guide.md)) |
 | `system` | `status` | Health checks |
 
 That is the whole list, and it does **not** widen on a server without an
 auth provider: a request with no credential is an unauthenticated context
 either way. In particular `entry.search`/`inspect`/`categories`,
-`aqua.list`/`get`, and the `registry` identity actions all need a session
-or an API key.
+`aqua.list`/`get`, and the `registry` identity actions all need an API key.
 
 MCP resources follow the same rule. `resources/list` and
 `resources/templates/list` are open metadata, but a `resources/read` is
@@ -450,12 +455,12 @@ an unknown scheme or a path outside the caller's roots `-32602` (invalid
 params); and any other refusal the code of its class in the table above.
 
 A second tier sits between public and fully authenticated: actions
-annotated `auth: :signed_in` serve a caller holding a live session that
+annotated `auth: :signed_in` serve an authenticated caller whose person
 has not yet claimed a namespace: the registry's policy reads
 (`registry.legal_version`, `registry.legal_page`). Those are not public —
-they need the session — but they do not need a claimed identity.
+they need a key — but they do not need a claimed identity.
 
-Everything else — `execution.*`, `build.*`, `schedule.*`, `vault.*`, `oauth.*`, `key.*`, `webhook.*`, `question.*`, `record.*`, `call_log.*`, `policy_log.*`, `decision.*`, `retention.*`, `entry.push`, `entry.pull`, `entry.create`, `entry.delete`, `entry.get_blob`, `entry.discover`, `entry.read_resource`, `resource.read`, `system.notify` — returns error code `-33001` (`auth_required`) if the session is not authenticated.
+Everything else — `execution.*`, `build.*`, `schedule.*`, `vault.*`, `oauth.*`, `key.*`, `webhook.*`, `question.*`, `record.*`, `call_log.*`, `policy_log.*`, `decision.*`, `retention.*`, `entry.push`, `entry.pull`, `entry.create`, `entry.delete`, `entry.get_blob`, `entry.discover`, `entry.read_resource`, `resource.read`, `system.notify` — returns error code `-33001` (`auth_required`) to a call that carries no API key.
 
 ---
 

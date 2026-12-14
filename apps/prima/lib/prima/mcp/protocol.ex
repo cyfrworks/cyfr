@@ -37,8 +37,10 @@ defmodule Prima.MCP.Protocol do
   @meta_confirmation_id "cyfr/confirmationId"
   @meta_confirmation_withdraw "cyfr/confirmationWithdraw"
 
-  # CYFR's own `_meta` key on a `tools/call` result its handler refused
-  # (`isError: true`): the refusal's class (`Prima.Refusal`), as its string.
+  # CYFR's own key for a refusal's class (`Prima.Refusal`), as its string:
+  # in the `_meta` of a `tools/call` result its handler refused
+  # (`isError: true`), and in the `data` of a JSON-RPC error that answers
+  # a refusal (`Prima.MCP.Message.refusal_data/1`).
   @meta_refusal_class "cyfr/refusalClass"
 
   # Every result declares its type so a client can tell a finished answer from
@@ -73,7 +75,10 @@ defmodule Prima.MCP.Protocol do
   @spec meta_confirmation_withdraw_key() :: String.t()
   def meta_confirmation_withdraw_key, do: @meta_confirmation_withdraw
 
-  @doc "The `_meta` key carrying the class of the refusal a failed tool result answers."
+  @doc """
+  The key carrying a refusal's class: in a failed tool result's `_meta`,
+  and in the `data` of a JSON-RPC error that answers a refusal.
+  """
   @spec meta_refusal_class_key() :: String.t()
   def meta_refusal_class_key, do: @meta_refusal_class
 

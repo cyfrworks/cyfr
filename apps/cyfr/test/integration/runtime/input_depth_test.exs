@@ -16,7 +16,7 @@ defmodule Opus.InputDepthTest do
 
   use Emissary.Web.ConnCase, async: false
 
-  @moduletag auth: :person
+  @moduletag auth: :key
   @moduletag timeout: 120_000
 
   alias Opus.Provider

@@ -96,7 +96,10 @@ defmodule Sanctum.Gate.TypedDispatchTest do
                  PrismWeb.Ops.call_tool(ctx, "typed_probe", args)
 
         assert {:error, ^reason} = chain(ctx, args, authority)
-        assert {:error, :invalid_params, message} = wire(ctx, args)
+
+        assert {:error, :invalid_params, message, %{"cyfr/refusalClass" => "invalid_argument"}} =
+                 wire(ctx, args)
+
         assert message == Prima.Refusal.message(reason)
       end
     end)
@@ -125,7 +128,10 @@ defmodule Sanctum.Gate.TypedDispatchTest do
                 refusal} = PrismWeb.Ops.call_tool(ctx, "typed_probe", args)
 
       assert {:error, ^refusal} = chain(ctx, args, authority)
-      assert {:error, :insufficient_permissions, message} = wire(ctx, args)
+
+      assert {:error, :insufficient_permissions, message, %{"cyfr/refusalClass" => "forbidden"}} =
+               wire(ctx, args)
+
       assert message == Sanctum.Unauthorized.message(reason, ctx.auth_method)
     end)
   end

@@ -57,9 +57,13 @@
 #          resolves (Sanctum.ClientIp, read from a probe in the running
 #          node), which is the peer on the loopback listener and on the
 #          proxy listener from an untrusted peer, and the client the proxy
-#          names through it, each listener's probes carrying a session
-#          made at its own address, and the private address's session
-#          refused 401 at the proxy listener; and through the proxy an
+#          names through it, each listener's probes carrying the person's
+#          API key; the private address's session cookie, which opens the
+#          person's desktop at the private address on the loopback
+#          listener (and / sends to /login there without it), sent to
+#          /login at the proxy listener, with forged identity headers as
+#          without; and
+#          through the proxy an
 #          anonymous MCP request is refused 401 with the auth error and a
 #          page request
 #          sent to /login, with every forged forwarding and identity
@@ -119,11 +123,12 @@
 #          `docker compose stop cyfr` ends within the stop_grace_period
 #          the shipped file gives cyfr, and cyfr exits on its own, never by
 #          the SIGKILL that ends the grace, while it holds an SSE stream and
-#          a running task. The stream is a signed-in person's MCP
-#          `subscriptions/listen`, held open through the published loopback
-#          port. The task is a tool call the console makes for that person
-#          through the gate (tests/release-boot/fixture.exs `console`) to an
-#          HTTP MCP server the person created over /mcp, its upstream round
+#          a running task. The stream is a person's MCP
+#          `subscriptions/listen` under their API key, held open through the
+#          published loopback port. The task is a tool call the console makes
+#          for that person through the gate (tests/release-boot/fixture.exs
+#          `console`) to an HTTP MCP server the person created on the
+#          console, its upstream round
 #          trip a task under the tool servers' task supervisor. The run serves that
 #          server from a container of the app image on the project's
 #          default network, and it holds every `tools/call` unanswered, so
@@ -680,13 +685,13 @@ print(json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
 }
 
 # POST the body `$3` to /mcp at `$1` as the method `$2` (and, for a
-# tools/call, the tool `$4`), with the person's session from the run's
-# header file, so the session rides no command line; further arguments go
-# to curl.
+# tools/call, the tool `$4`), with the person's API key from the run's
+# header file, so the key rides no command line; further arguments go to
+# curl.
 mcp_post() {
   local base="$1" method="$2" body="$3" name="${4:-}"
   shift 4
-  local headers=(-H @"$WORK/session.headers" -H 'content-type: application/json'
+  local headers=(-H @"$WORK/key.headers" -H 'content-type: application/json'
     -H 'accept: application/json, text/event-stream'
     -H "mcp-protocol-version: $MCP_VERSION" -H "mcp-method: $method")
   [ -z "$name" ] || headers+=(-H "mcp-name: $name")
@@ -1565,16 +1570,19 @@ bind_case() {
 # modes
 # ---------------------------------------------------------------------------
 
-# The person modes signs in, and the MCP protocol version /mcp speaks.
+# The person modes signs in, the API key they make on the API Keys page's
+# path for /mcp, and the MCP protocol version /mcp speaks.
 sign_in() {
-  local signed_in token
+  local signed_in token key
   signed_in="$(cyfr_fixture person compose-proof-modes)"
   token="$(jget "$signed_in" token)"
   [ -n "$token" ] && [ "$token" != null ] || fail "the release fixture signed nobody in: '$signed_in'"
   # The person's athanor, by the route segment its pages are under.
   SEGMENT="$(jget "$signed_in" segment)"
   [ -n "$SEGMENT" ] && [ "$SEGMENT" != null ] || fail "the release fixture named no athanor for the person: '$signed_in'"
-  (umask 077 && printf '%s\n' "$token" >"$WORK/session.token" && printf 'authorization: Bearer %s\n' "$token" >"$WORK/session.headers")
+  key="$(jget "$(cyfr_fixture key "$token" compose-proof-modes)" key)"
+  [ -n "$key" ] && [ "$key" != null ] || fail "the release fixture made no API key for the person"
+  (umask 077 && printf '%s\n' "$key" >"$WORK/key" && printf 'authorization: Bearer %s\n' "$key" >"$WORK/key.headers")
   MCP_VERSION="$(cyfr_rpc 'IO.puts("VERSION=" <> Prima.MCP.Protocol.version())' | sed -n 's/^VERSION=//p')"
   [ -n "$MCP_VERSION" ] || fail "cyfr named no MCP protocol version"
   docker cp "$ROOT/tests/browser/session.exs" "$cyfr_id:/tmp/session.exs" >/dev/null
@@ -1585,14 +1593,13 @@ sign_in() {
 }
 
 # The person modes signs in again at the browser address the last switch
-# gave: the session the proxy listener's probes carry, as sign_in's is the
-# private address's, which the loopback listener's alone carry.
+# gave: the session cookie the browser address's page checks carry, as
+# sign_in's is the private address's.
 browser_sign_in() {
   local signed_in token
   signed_in="$(cyfr_fixture person compose-proof-modes proxy)"
   token="$(jget "$signed_in" token)"
   [ -n "$token" ] && [ "$token" != null ] || fail "the release fixture signed nobody in at the browser address: '$signed_in'"
-  (umask 077 && printf '%s\n' "$token" >"$WORK/browser.token")
   docker cp "$ROOT/tests/browser/session.exs" "$cyfr_id:/tmp/session.exs" >/dev/null
   BROWSER_COOKIE="$(cyfr_rpc "{answer, _} = Code.eval_file(\"/tmp/session.exs\"); IO.puts(answer.([\"$token\"]))" | sed -n 's/^COOKIE=//p' | tail -1)"
   [ -n "$BROWSER_COOKIE" ] || fail "the release minted no session cookie at the browser address"
@@ -1651,7 +1658,7 @@ probe_loopback() {
   shift
   for h in "$@"; do args+=(-H "$h"); done
   curl -sS -o "$WORK/probe.body" -D "$WORK/probe.head" -w 'STATUS=%{http_code}' -m 10 \
-    -H "x-proof-mark: $m" -H @"$WORK/session.headers" -H 'content-type: application/json' \
+    -H "x-proof-mark: $m" -H @"$WORK/key.headers" -H 'content-type: application/json' \
     -H 'accept: application/json, text/event-stream' -H "mcp-protocol-version: $MCP_VERSION" -H 'mcp-method: tools/list' \
     ${args[@]+"${args[@]}"} --data-binary "$(mcp_list_body)" "http://$(published)/mcp" >"$WORK/probe.status" || true
   printf '%s\n\n%s\n%s\n' "$(cat "$WORK/probe.head")" "$(cat "$WORK/probe.body")" "$(cat "$WORK/probe.status")"
@@ -1660,7 +1667,7 @@ probe_edge() {
   local m="$1" args=() h
   shift
   for h in "$@"; do args+=(-H "$h"); done
-  from_network edge -H "x-proof-mark: $m" -H "host: $(env_value CYFR_HOST)" -H "authorization: Bearer $(cat "${PROBE_TOKEN:-$WORK/browser.token}")" -H 'content-type: application/json' \
+  from_network edge -H "x-proof-mark: $m" -H "host: $(env_value CYFR_HOST)" -H "authorization: Bearer $(cat "$WORK/key")" -H 'content-type: application/json' \
     -H 'accept: application/json, text/event-stream' -H "mcp-protocol-version: $MCP_VERSION" -H 'mcp-method: tools/list' \
     ${args[@]+"${args[@]}"} --data-binary "$(mcp_list_body)" "http://cyfr:$PROBE_PORT/mcp"
 }
@@ -1668,7 +1675,7 @@ probe_caddy() {
   local m="$1" args=() h
   shift
   for h in "$@"; do args+=(-H "$h"); done
-  from_network edge -H "x-proof-mark: $m" -H "host: $(env_value CYFR_HOST)" -H "authorization: Bearer $(cat "$WORK/browser.token")" \
+  from_network edge -H "x-proof-mark: $m" -H "host: $(env_value CYFR_HOST)" -H "authorization: Bearer $(cat "$WORK/key")" \
     -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' -H "mcp-protocol-version: $MCP_VERSION" \
     -H 'mcp-method: tools/list' ${args[@]+"${args[@]}"} --data-binary "$(mcp_list_body)" "http://caddy:80/mcp"
 }
@@ -1676,7 +1683,7 @@ probe_serve() {
   local m="$1" args=() h
   shift
   for h in "$@"; do args+=(--header "$h"); done
-  tailnet_fetch --method POST --header "x-proof-mark: $m" --header "authorization: Bearer $(cat "$WORK/browser.token")" \
+  tailnet_fetch --method POST --header "x-proof-mark: $m" --header "authorization: Bearer $(cat "$WORK/key")" \
     --header 'content-type: application/json' --header 'accept: application/json, text/event-stream' \
     --header "mcp-protocol-version: $MCP_VERSION" --header 'mcp-method: tools/list' --body "$(mcp_list_body)" \
     ${args[@]+"${args[@]}"} "https://$(env_value CYFR_HOST)/mcp"
@@ -1685,14 +1692,25 @@ probe_serve() {
 # The forged-header checks of kind `$1`, on both listeners and through its
 # proxy.
 forged_checks() {
-  local kind="$1" answer
+  local kind="$1" private unsigned signed plain forged_answer why
   probe_attach
   PROBE_PORT="$(proxy_port)"
   browser_sign_in
-  answer="$(PROBE_TOKEN="$WORK/session.token" probe_edge "$(mark)")"
-  [ "$(status_of "$answer")" = 401 ] ||
-    fail "$kind, the proxy listener answered the private address's session $(status_of "$answer"), not 401"
-  ok "$kind: the private address's session is refused 401 at the proxy listener"
+  # A session is good only at the address it was made at: at the loopback
+  # listener under the private address, / is the person's desktop with the
+  # private address's cookie and sends to /login without it, so the cookie
+  # is live; at the proxy listener it opens no page.
+  private="$(cyfr_rpc '[instance] = Cyfr.Instances.open_instances(); IO.puts("PRIVATE=" <> Sanctum.private_address(instance))' | sed -n 's/^PRIVATE=//p' | tail -1)"
+  [ -n "$private" ] || fail "$kind: cyfr named no private address (Sanctum.private_address/1)"
+  unsigned="$(private_page "$private")"
+  signed="$(private_page "$private" -H @"$WORK/cookie.headers")"
+  why="$(cookie_holds "$unsigned" "$signed" "$SEGMENT")" ||
+    fail "$kind, the private address's session cookie at the loopback listener, at $private: $why"
+  plain="$(private_cookie_at_proxy page "")"
+  forged_answer="$(private_cookie_at_proxy page "" "${FORGED_IDENTITY[@]}")"
+  why="$(anonymous_refused page "$plain" "$forged_answer")" ||
+    fail "$kind, the private address's session cookie at the proxy listener: $why"
+  ok "$kind: the private address's session cookie opens $SEGMENT's desktop at $private on the loopback listener and is sent to /login at the proxy listener"
   forged "$kind, the loopback listener" probe_loopback
   # Each probe from a container runs a container of its own, whose address
   # its answer names (IP=).
@@ -1739,6 +1757,37 @@ anonymous_pairs() {
     why="$(anonymous_refused "$kind" "$plain" "$forged_answer" "$request")" || fail "$what, an anonymous $kind request: $why"
   done
   ok "$what: an anonymous MCP request is refused 401 with the auth error and a page request sent to /login, with forged identity headers as without"
+}
+# The home's root page at the loopback listener from the host, asked for
+# at the private address `$1` (a page asked for under any other name is
+# sent there first, CyfrWeb.Plugs.PrivateName), with curl options
+# `$2...`, as predicates.sh `cookie_holds` reads an answer: `standin
+# fetch` JSON of its status, Location and body.
+private_page() {
+  local private="$1" authority
+  shift
+  authority="${private#http://}"
+  case "$authority" in *:*) ;; *) authority="$authority:80" ;; esac
+  curl -sS -m 10 -o "$WORK/page.body" -D "$WORK/page.head" -w '%{http_code}' \
+    --connect-to "$authority:$(published)" "$@" "$private/" >"$WORK/page.status" 2>/dev/null || true
+  python3 -I - "$WORK/page.status" "$WORK/page.head" "$WORK/page.body" <<'PY'
+import json, sys
+status, head, body = (open(path, errors="replace").read() for path in sys.argv[1:4])
+if not status.isdigit() or status == "000":
+    sys.exit(print(json.dumps({"error": status})))
+location = [l.split(":", 1)[1].strip() for l in head.splitlines() if l.lower().startswith("location:")]
+print(json.dumps({"status": int(status), "headers": {"Location": location} if location else {}, "body": body}))
+PY
+}
+# The home's root page at the proxy listener from the edge network, with
+# the private address's session cookie (sign_in's) and headers `$3...`,
+# in anonymous_pairs' probe form.
+private_cookie_at_proxy() {
+  local args=() h
+  shift 2
+  for h in "$@"; do args+=(-H "$h"); done
+  from_network edge -H "host: $(env_value CYFR_HOST)" -H "cookie: _cyfr_key=$COOKIE" \
+    ${args[@]+"${args[@]}"} "http://cyfr:$PROBE_PORT/"
 }
 anonymous_caddy() {
   local kind="$1" request="$2" args=() h
@@ -2393,11 +2442,13 @@ assert parts and "".join(n + u for n, u in parts) == period, period
 print(f"{sum(float(n) * units[u] for n, u in parts):g}")')"
   ok "cyfr's stop_grace_period is ${grace} s"
 
-  step "a person signed in on cyfr, as the release proofs sign one in"
+  step "a person signed in on cyfr, as the release proofs sign one in, with an API key for /mcp"
   signed_in="$(cyfr_fixture person compose-proof-shutdown)"
   token="$(printf '%s' "$signed_in" | python3 -I -c 'import json, sys; print(json.load(sys.stdin)["token"])')" ||
     fail "the release fixture signed nobody in: '$signed_in'"
-  (umask 077 && printf 'authorization: Bearer %s\n' "$token" >"$WORK/session.headers")
+  key="$(jget "$(cyfr_fixture key "$token" compose-proof-shutdown)" key)"
+  [ -n "$key" ] && [ "$key" != null ] || fail "the release fixture made no API key for the person"
+  (umask 077 && printf 'authorization: Bearer %s\n' "$key" >"$WORK/key.headers")
   MCP_VERSION="$(cyfr_rpc 'IO.puts("VERSION=" <> Prima.MCP.Protocol.version())' | sed -n 's/^VERSION=//p')"
   [ -n "$MCP_VERSION" ] || fail "cyfr named no MCP protocol version"
   ok "compose-proof-modes is signed in; /mcp speaks $MCP_VERSION"
@@ -2434,16 +2485,10 @@ print(f"{sum(float(n) * units[u] for n, u in parts):g}")')"
     fail "the stream was not acknowledged: $(head -c 600 "$WORK/stream.out" 2>/dev/null) $(cat "$WORK/stream.err" 2>/dev/null)"
   ok "the stream is open and acknowledged"
 
-  step "the person adds the upstream as a connection, over /mcp"
-  answer="$(mcp_post "$base" tools/call "$(mcp_body tools/call "{\"name\": \"connections\", \"arguments\": {
-      \"action\": \"create\", \"name\": \"$UPSTREAM_SERVER\", \"config\": {
-      \"url\": \"http://$UPSTREAM_HOST:8080/mcp\", \"console\": true, \"timeout_ms\": 110000}}}" "$MCP_VERSION")" \
-    connections --max-time 60)"
-  printf '%s' "$answer" | python3 -I -c '
-import json, sys
-text = json.load(sys.stdin)["result"]["content"][0]["text"]
-created = json.loads(text)
-assert created["status"] == "ready" and created["tool_names"] == ["hold"], created' ||
+  step "the person adds the upstream as a connection, on the console"
+  answer="$(cyfr_fixture console "$token" connections/create "{\"name\": \"$UPSTREAM_SERVER\", \"config\": {
+      \"url\": \"http://$UPSTREAM_HOST:8080/mcp\", \"console\": true, \"timeout_ms\": 110000}}")"
+  [ "$(jget "$answer" ok status)" = ready ] && [ "$(jget "$answer" ok tool_names)" = '["hold"]' ] ||
     fail "connections create did not answer a ready connection with the tool hold: ${answer:0:600}"
   ok "the server $UPSTREAM_SERVER is ready with its one tool, hold"
 

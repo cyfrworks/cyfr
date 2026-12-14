@@ -21,7 +21,7 @@ defmodule Cyfr.AdmissionEntriesSeamTest do
   # Flips rate limits, ownership standing and scheduler configuration.
   use Emissary.Web.ConnCase, async: false
 
-  @moduletag auth: :person
+  @moduletag auth: :key
 
   import Ecto.Query, only: [from: 2]
   import Prima.Test.Wait
@@ -739,10 +739,10 @@ defmodule Cyfr.AdmissionEntriesSeamTest do
       token = Sanctum.TestContext.session_token!()
       instance = Arca.Test.SuiteBoot.instance()
 
-      assert {:ok, %{via: :mcp} = held} =
-               Sanctum.Caller.establish(instance, token, entry: :loopback, via: :mcp)
+      assert {:ok, %{via: :screen} = held} =
+               Sanctum.Caller.establish(instance, token, entry: :loopback, via: :screen)
 
-      assert {:ok, %{via: :mcp} = fresh} = Sanctum.Caller.revalidate_session(held)
+      assert {:ok, %{via: :screen} = fresh} = Sanctum.Caller.revalidate_session(held)
 
       request_id = Prima.UUID7.request_id()
 
@@ -755,7 +755,7 @@ defmodule Cyfr.AdmissionEntriesSeamTest do
       assert decision.admission == "admitted"
       assert [row] = mcp_rows({:request, request_id})
       assert row.id == decision.call_id
-      assert row.via == "mcp"
+      assert row.via == "screen"
     end
   end
 end
