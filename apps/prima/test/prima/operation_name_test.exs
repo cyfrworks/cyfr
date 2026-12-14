@@ -120,12 +120,15 @@ defmodule Prima.OperationNameTest do
       assert {:ok, _} = Prima.Confirmation.decode(record)
       assert {:ok, _} = Prima.Confirmation.Preview.decode(record["preview"])
 
+      # The record's own operation is read before its preview's is
+      # compared with it, so each reader is held apart.
       for name <- @old_only do
-        named = record |> Map.put("operation", name) |> put_in(["preview", "operation"], name)
-        assert {:error, {:invalid_field, "operation"}} = Prima.Confirmation.decode(named), name
+        assert {:error, {:invalid_field, "operation"}} =
+                 Prima.Confirmation.decode(Map.put(record, "operation", name)),
+               name
 
         assert {:error, {:invalid_field, "operation"}} =
-                 Prima.Confirmation.Preview.decode(named["preview"]),
+                 Prima.Confirmation.Preview.decode(Map.put(record["preview"], "operation", name)),
                name
       end
     end
