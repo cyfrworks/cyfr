@@ -69,6 +69,31 @@ defmodule Opus.ChargeTest do
     end
   end
 
+  test "a child that names no parent, or no parent's attempt, is refused alike and admits nothing",
+       %{ctx: ctx, auth: auth, root_id: root_id, attempt: attempt} do
+    for unnamed <- [[attempt: attempt], [parent_execution_id: root_id]] do
+      assert_raise ArgumentError, "a child names its parent and the parent's attempt", fn ->
+        Opus.run_child(auth, @child, nil, @call, [ctx: ctx, declared_needs: []] ++ unnamed)
+      end
+
+      assert_raise ArgumentError, "a child names its parent and the parent's attempt", fn ->
+        Opus.admit_child(
+          auth,
+          @child,
+          nil,
+          @call,
+          [ctx: ctx, declared_needs: [], child_key: "key_unnamed"] ++ unnamed
+        )
+      end
+    end
+
+    assert [] =
+             Arca.Repo.all(Arca.Schemas.ExecutionAttempt)
+             |> Enum.reject(&(&1.execution_id == root_id))
+
+    assert Sanctum.TestContext.invoke_budget(auth).in_flight == 0
+  end
+
   test "a full reservation refuses an unnamed child before anything runs", %{
     ctx: ctx,
     auth: auth,

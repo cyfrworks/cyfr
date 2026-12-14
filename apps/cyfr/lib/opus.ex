@@ -472,6 +472,7 @@ defmodule Opus do
           {:ok, admitted_child()} | {:error, term()}
   def admit_child(%Authority{} = authority, reference, need, input, opts) when is_list(opts) do
     opts = accepted!(opts, @admit_child_opts)
+    _named = named!(opts)
 
     case child_under_key(opts) do
       :none -> admit_keyed_child(authority, reference, need, input, opts)
@@ -570,13 +571,21 @@ defmodule Opus do
   # A child's execution id is minted here, and it holds the charge
   # Sanctum mints for it under its parent's attempt
   # (`Sanctum.Authority.charge_identity/2`), so admission's hold barrier
-  # can name it. Every child names its parent and that parent's attempt.
+  # can name it.
   defp identify(opts) do
+    {_parent, attempt} = named!(opts)
+
+    opts
+    |> Keyword.put(:execution_id, Record.generate_id())
+    |> Sanctum.Authority.charge_identity(attempt)
+  end
+
+  # Every child names its parent and that parent's attempt, or nothing is
+  # admitted.
+  defp named!(opts) do
     with parent when is_binary(parent) <- Keyword.get(opts, :parent_execution_id),
          attempt when is_binary(attempt) <- Keyword.get(opts, :attempt) do
-      opts
-      |> Keyword.put(:execution_id, Record.generate_id())
-      |> Sanctum.Authority.charge_identity(attempt)
+      {parent, attempt}
     else
       _unnamed -> raise ArgumentError, "a child names its parent and the parent's attempt"
     end
