@@ -186,6 +186,40 @@ defmodule Emissary.OperationContractTest do
     end)
   end
 
+  # A number is compared as written: 0 is not 0.0, and an integer past
+  # 2^53 is compared digit for digit.
+  test "a driver that changes a number's kind or digits fails the check" do
+    vector = vector!()
+    :ok = Mirror.start()
+
+    Sanctum.Catalog.with_providers([Mirror, Mirror.Asked], fn ->
+      fixture = fixture!()
+
+      operation =
+        Enum.find(vector["operations"], &(&1["tool"] == "layout" and &1["action"] == "edit"))
+
+      example = Enum.find(operation["examples"], &(&1["name"] == "document 0"))
+
+      for {changed, given} <- [{0.0, example}, {9_007_199_254_740_992, wide(example)}] do
+        planted = fn tool, args ->
+          drive(fixture, :assistant, tool, Map.put(args, "document", changed))
+        end
+
+        assert (check(fixture, {:assistant, :external, planted}, operation, given) || "") =~
+                 "the owner received"
+      end
+    end)
+  end
+
+  # The example with `document` an integer past 2^53, as the cast passes it.
+  defp wide(example) do
+    wide = 9_007_199_254_740_993
+
+    example
+    |> put_in(["args", "document"], wide)
+    |> put_in(["outcome", "passed", "document"], wide)
+  end
+
   # ---------------------------------------------------------------------------
   # One example through one driver
   # ---------------------------------------------------------------------------
@@ -330,6 +364,7 @@ defmodule Emissary.OperationContractTest do
     end
   end
 
+  # Compared exactly (`!==`): a number keeps its kind and digits.
   # Once the owner received what the cast passed, its answer is its own:
   # a real owner's refusal (a stale revision, its key's grammar) is no
   # adapter's.
@@ -338,10 +373,10 @@ defmodule Emissary.OperationContractTest do
       got.received == [] and refusal(got.answer) != nil ->
         {:error, "was refused #{inspect(got.answer)}"}
 
-      got.received != [{elem(hd(got.received ++ [{nil, nil}]), 0), arrived}] ->
+      got.received !== [{elem(hd(got.received ++ [{nil, nil}]), 0), arrived}] ->
         {:error, "the owner received #{inspect(got.received)}, not #{inspect(arrived)}"}
 
-      got.receipt != [{"admitted", nil, plane_name(plane), door_name(door), logged}] ->
+      got.receipt !== [{"admitted", nil, plane_name(plane), door_name(door), logged}] ->
         {:error, "the gate recorded #{inspect(got.receipt)}, not #{inspect(logged)}"}
 
       true ->
