@@ -190,6 +190,20 @@ defmodule Sanctum.Authority.BudgetGuard do
   defdelegate charge_written?(instance, budget_id, key), to: BudgetCounter
 
   @doc """
+  Name the calling process the table's heir when it is the process
+  registered as `Sanctum.Authority.BudgetCounter`: a keeper that started
+  again while this guard owns the table (`Sanctum.Authority.BudgetCounter`).
+  Any other caller is refused `{:error, :not_the_keeper}`, and a guard
+  that does not answer `{:error, :no_guard}`.
+  """
+  @spec adopt_keeper() :: :ok | {:error, :not_the_keeper | :no_guard}
+  def adopt_keeper do
+    GenServer.call(__MODULE__, :adopt_keeper, @call_timeout_ms)
+  catch
+    :exit, _ -> {:error, :no_guard}
+  end
+
+  @doc """
   What a `release/3` call the guard did not answer means for the slot.
 
   A timeout is not a failed release: the call gave up on the reply, but
@@ -258,6 +272,12 @@ defmodule Sanctum.Authority.BudgetGuard do
       _not_held_by_from ->
         {:reply, :released, state}
     end
+  end
+
+  def handle_call(:adopt_keeper, {pid, _tag}, state) do
+    if pid == Process.whereis(BudgetCounter),
+      do: {:reply, BudgetCounter.name_heir(pid), state},
+      else: {:reply, {:error, :not_the_keeper}, state}
   end
 
   def handle_call({:charge_written, instance, budget_id, key}, _from, state),

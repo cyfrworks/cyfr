@@ -359,14 +359,14 @@ defmodule Sanctum.Gate.WaitingCallTest do
       assert_receive {:holding, "hold", handler}, 10_000
 
       on_exit(fn ->
-        Supervisor.restart_child(Sanctum.Authority.BudgetTree, Sanctum.Authority.BudgetGuard)
+        Supervisor.restart_child(Sanctum.Supervisor, Sanctum.Authority.BudgetGuard)
       end)
 
       :ok =
-        Supervisor.terminate_child(Sanctum.Authority.BudgetTree, Sanctum.Authority.BudgetGuard)
+        Supervisor.terminate_child(Sanctum.Supervisor, Sanctum.Authority.BudgetGuard)
 
       {:ok, _} =
-        Supervisor.restart_child(Sanctum.Authority.BudgetTree, Sanctum.Authority.BudgetGuard)
+        Supervisor.restart_child(Sanctum.Supervisor, Sanctum.Authority.BudgetGuard)
 
       assert Sanctum.TestContext.invoke_budget(auth).in_flight == 1
 

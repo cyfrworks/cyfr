@@ -34,9 +34,16 @@ defmodule Sanctum.Authority.BudgetCounter do
   runs and hands it to the guard that starts next. While it holds the
   table it writes one thing, the give-back of a slot whose holder let it
   go while no guard ran (`release_unguarded/3`), and never a take or a
-  mark. It starts before the guard, in one group that restarts the guard
-  after it (`Sanctum.Supervisor`): its own end takes the table with it,
-  and it starts again with an empty one.
+  mark. It starts before the guard, and each is restarted on its own
+  (`Sanctum.Supervisor`). A keeper that starts while the guard owns the
+  table is named its heir again by the guard
+  (`Sanctum.Authority.BudgetGuard.adopt_keeper/0`), and one that finds no
+  table creates an empty one. So the table, and with it every slot, is
+  lost only when the guard and its keeper end together; nothing rebuilds
+  it then. Each budget's count then reads 0 while its holders live: a
+  run's children are still held to their reservation's cap by its charge
+  rows (`Sanctum.Authority.take_charge/5`), and a turn's places, which
+  hold no row, are free again until their calls end.
   """
 
   use GenServer
@@ -98,9 +105,26 @@ defmodule Sanctum.Authority.BudgetCounter do
     :exit, _ -> :ok
   end
 
+  @doc """
+  Name `keeper` the table's heir, from the process that owns it: the
+  guard, adopting a keeper that started while it held the table.
+  """
+  @spec name_heir(pid()) :: :ok
+  def name_heir(keeper) when is_pid(keeper) do
+    true = :ets.setopts(@table, {:heir, keeper, @gift})
+    :ok
+  end
+
+  # A table that outlived the keeper before this one is the guard's: the
+  # guard names this keeper its heir. With none, or no guard to adopt it
+  # (the table then ended with that guard), the table starts empty here.
   @impl true
   def init(_opts) do
-    :ets.new(@table, [:named_table, :protected, :ordered_set, {:heir, self(), @gift}])
+    if :ets.whereis(@table) == :undefined or
+         Sanctum.Authority.BudgetGuard.adopt_keeper() != :ok do
+      :ets.new(@table, [:named_table, :protected, :ordered_set, {:heir, self(), @gift}])
+    end
+
     {:ok, nil}
   end
 

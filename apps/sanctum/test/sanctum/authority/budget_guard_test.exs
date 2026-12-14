@@ -96,12 +96,12 @@ defmodule Sanctum.Authority.BudgetGuardTest do
 
   # The guard stopped, put back however the test ends.
   defp stop_guard! do
-    on_exit(fn -> Supervisor.restart_child(Sanctum.Authority.BudgetTree, BudgetGuard) end)
-    :ok = Supervisor.terminate_child(Sanctum.Authority.BudgetTree, BudgetGuard)
+    on_exit(fn -> Supervisor.restart_child(Sanctum.Supervisor, BudgetGuard) end)
+    :ok = Supervisor.terminate_child(Sanctum.Supervisor, BudgetGuard)
   end
 
   defp start_guard!,
-    do: {:ok, _pid} = Supervisor.restart_child(Sanctum.Authority.BudgetTree, BudgetGuard)
+    do: {:ok, _pid} = Supervisor.restart_child(Sanctum.Supervisor, BudgetGuard)
 
   # A holder the test drives, killed when the test ends whether or not it
   # passed: an unlinked holder outlives a failed assertion otherwise. The
@@ -416,6 +416,44 @@ defmodule Sanctum.Authority.BudgetGuardTest do
 
     start_guard!()
     assert :ets.info(BudgetCounter, :owner) == Process.whereis(BudgetGuard)
+  end
+
+  # The keeper and the guard are restarted each on its own: a keeper that
+  # starts again while the guard owns the table is named its heir again,
+  # so neither the keeper's end nor the guard's after it loses a slot.
+  test "the keeper's end loses no slot, and the guard's end after it neither", %{budget: budget} do
+    holder = holding!(budget, ["chg_a", "chg_b"])
+    keeper = Process.whereis(BudgetCounter)
+    guard = Process.whereis(BudgetGuard)
+
+    ref = Process.monitor(keeper)
+    Process.exit(keeper, :kill)
+    assert_receive {:DOWN, ^ref, :process, ^keeper, :killed}, 1_000
+    wait_until(fn -> Process.whereis(BudgetCounter) not in [nil, keeper] end, 5_000, "a keeper")
+
+    assert Process.whereis(BudgetGuard) == guard
+    assert :ets.info(BudgetCounter, :owner) == guard
+
+    assert held(budget) == %{
+             in_flight: 2,
+             slots: [{"chg_a", holder, nil, true}, {"chg_b", holder, nil, true}]
+           }
+
+    assert BudgetGuard.acquire(SuiteBoot.instance(), budget, "chg_c", self()) ==
+             {:error, :invoke_budget_exhausted}
+
+    ref = Process.monitor(guard)
+    Process.exit(guard, :kill)
+    assert_receive {:DOWN, ^ref, :process, ^guard, :killed}, 1_000
+    wait_until(fn -> Process.whereis(BudgetGuard) not in [nil, guard] end, 5_000, "a guard")
+
+    assert held(budget) == %{
+             in_flight: 2,
+             slots: [{"chg_a", holder, nil, true}, {"chg_b", holder, nil, true}]
+           }
+
+    kill!(holder)
+    assert held(budget) == %{in_flight: 0, slots: []}
   end
 
   # A process that is not the guard asks the keeper for the table: what it
