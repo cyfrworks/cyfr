@@ -139,9 +139,9 @@ func startedLocalFor(op, code string, payload map[string]string) access.Receipt 
 // tailnet's HTTPS certificates off.
 func httpsOff() map[string]string { return map[string]string{"name": "cyfr.tail1234.ts.net"} }
 
-// answered is a receipt as the engine's methods return it: with its
+// receiptAnswered is a receipt as the engine's methods return it: with its
 // refusal as the error when it carries a code.
-func answered(r access.Receipt) (access.Receipt, error) {
+func receiptAnswered(r access.Receipt) (access.Receipt, error) {
 	if ref := r.Refusal(); ref != nil {
 		return r, ref
 	}
@@ -551,7 +551,7 @@ func (e *fakeEngine) doSwitch(ctx context.Context, r access.SwitchRequest) (acce
 		return access.Receipt{}, s.switchErr
 	}
 	if s.switchReceipt != nil {
-		return answered(*s.switchReceipt)
+		return receiptAnswered(*s.switchReceipt)
 	}
 	p, err := e.Preview(ctx, r.Target, r.JoinID)
 	if err != nil {
@@ -562,7 +562,7 @@ func (e *fakeEngine) doSwitch(ctx context.Context, r access.SwitchRequest) (acce
 		// validates the machine again and opens Serve.
 		s.logLine("reopen %s", r.ID)
 		if s.reopenReceipt != nil {
-			return answered(*s.reopenReceipt)
+			return receiptAnswered(*s.reopenReceipt)
 		}
 		s.mu.Lock()
 		s.serveClosed = false
@@ -570,10 +570,10 @@ func (e *fakeEngine) doSwitch(ctx context.Context, r access.SwitchRequest) (acce
 		s.mu.Unlock()
 		rec := okReceipt("switch")
 		rec.RequestID, rec.FinalHead = r.ID, &p.New
-		return answered(rec)
+		return receiptAnswered(rec)
 	}
 	if p.OldDigest != r.OldDigest || p.NewDigest != r.NewDigest {
-		return answered(access.Receipt{RequestID: r.ID, Op: "switch", State: "rejected", Code: "access_stale", Payload: map[string]string{"words": strings.Join(p.OldWords.Sentences(), "; ")}})
+		return receiptAnswered(access.Receipt{RequestID: r.ID, Op: "switch", State: "rejected", Code: "access_stale", Payload: map[string]string{"words": strings.Join(p.OldWords.Sentences(), "; ")}})
 	}
 	d, _ := e.derive(r.Target, r.JoinID)
 	if err := access.EditEnvFile(filepath.Join(e.dir, ".env"), d.Assignments, d.Removals); err != nil {
@@ -581,7 +581,7 @@ func (e *fakeEngine) doSwitch(ctx context.Context, r access.SwitchRequest) (acce
 	}
 	rec := okReceipt("switch")
 	rec.RequestID, rec.FinalHead = r.ID, &d.Head
-	return answered(rec)
+	return receiptAnswered(rec)
 }
 
 // fakeJoinImage is the image the fake's join runs.
@@ -612,7 +612,7 @@ func (e *fakeEngine) Join(ctx context.Context, r access.JoinRequest) (access.Rec
 		if err != nil {
 			return rec, err
 		}
-		return answered(rec)
+		return receiptAnswered(rec)
 	}
 	if key == nil {
 		r.OnAuthURL("https://login.tailscale.com/a/approve-test")
@@ -679,7 +679,7 @@ func (e *fakeEngine) StartWithin(ctx context.Context, cause string, health time.
 			rc.FinalHead = &h
 		}
 	}
-	return answered(rc)
+	return receiptAnswered(rc)
 }
 
 func (e *fakeEngine) Stop(ctx context.Context, cause string, all bool) (access.Receipt, error) {
@@ -687,7 +687,7 @@ func (e *fakeEngine) Stop(ctx context.Context, cause string, all bool) (access.R
 	if e.s.stopErr != nil {
 		return access.Receipt{}, e.s.stopErr
 	}
-	return answered(e.s.stopReceipt)
+	return receiptAnswered(e.s.stopReceipt)
 }
 
 // fakeRunner runs the `docker` on PATH as the engine's system runner runs

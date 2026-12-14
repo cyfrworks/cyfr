@@ -121,7 +121,8 @@ func TestScheduleDelete_AsksForTheNameTypedAndSendsTheIdItRead(t *testing.T) {
 	if !marked || mark.Arg != "schedule_id" || mark.Person {
 		t.Fatalf("schedule.delete is not marked as a key's act destroying its schedule_id: %+v", mark)
 	}
-	read := `{"schedule_id":"sched_1","name":"nightly","definition":"DEF"}`
+	read := contractAnswer(t, "schedule.get", "schedule", "least",
+		map[string]any{"schedule_id": "sched_1", "name": "nightly", "definition": "DEF"})
 	answer := `{"deleted":true,"schedule_id":"sched_1","name":"nightly"}`
 
 	term := onDestroyTerminal(t, true)
@@ -192,7 +193,8 @@ func TestScheduleDelete_AsksForTheNameTypedAndSendsTheIdItRead(t *testing.T) {
 // change made since, or a schedule made since under the name, is refused,
 // never overwritten.
 func TestScheduleUpdate_SendsTheDefinitionItRead(t *testing.T) {
-	srv := newCLIServer(t, "", `{"schedule_id":"sched_1","name":"nightly","definition":"DEF-READ"}`)
+	srv := newCLIServer(t, "", contractAnswer(t, "schedule.get", "schedule", "least",
+		map[string]any{"schedule_id": "sched_1", "name": "nightly", "definition": "DEF-READ"}))
 	if _, err := runCLI(t, srv, "schedule", "update", "nightly", "--cron", "0 * * * *"); err != nil {
 		t.Fatalf("schedule update: %v", err)
 	}
@@ -210,12 +212,50 @@ func TestScheduleUpdate_SendsTheDefinitionItRead(t *testing.T) {
 
 // cyfr schedule list says when more schedules remain past the page.
 func TestScheduleList_SaysWhenMoreRemain(t *testing.T) {
-	srv := newCLIServer(t, "", `{"schedules":[{"schedule_id":"sched_1","name":"nightly"}],"more":true,"next_offset":25}`)
+	srv := newCLIServer(t, "", contractAnswer(t, "schedule.list", "page", "least",
+		map[string]any{"more": true, "next_offset": 25}))
 	out, err := runCLI(t, srv, "schedule", "list")
 	if err != nil {
 		t.Fatalf("schedule list: %v", err)
 	}
 	if !strings.Contains(out, "--offset 25") {
 		t.Errorf("list printed %q, saying nothing of the rest", out)
+	}
+}
+
+// A read cyfr schedule update or delete needs before it acts, which the
+// command line cannot read as schedule.get's answer, stops the command
+// before any write: nothing is updated or deleted under an id or a
+// definition it did not read.
+func TestScheduleUpdateAndDelete_StopOnAReadTheyCannotRead(t *testing.T) {
+	onDestroyTerminal(t, false)
+	for _, argv := range [][]string{
+		{"schedule", "update", "nightly", "--cron", "0 * * * *"},
+		{"schedule", "delete", "nightly"},
+	} {
+		// The get's answer without schedule_id, and one without definition.
+		for _, read := range []string{
+			`{"name":"nightly","definition":"DEF"}`,
+			`{"schedule_id":"sched_1","name":"nightly"}`,
+		} {
+			srv := newCLIServer(t, "", read, `{"deleted":true,"schedule_id":"sched_1","name":"nightly"}`)
+			out, err := runCLI(t, srv, argv...)
+			if err == nil || srv.count() != 1 {
+				t.Fatalf("%v after %s: err = %v, %d calls, want the read alone and an error\n%s", argv, read, err, srv.count(), out)
+			}
+			if !strings.Contains(err.Error(), "CYFR's answer to schedule.get is not the shape this command line reads; nothing was changed.") {
+				t.Errorf("%v after %s: %v", argv, read, err)
+			}
+		}
+	}
+}
+
+// A page cyfr schedule list cannot read is the command's error, never a
+// line that offers an offset it did not read.
+func TestScheduleList_APageItCannotReadIsAnError(t *testing.T) {
+	srv := newCLIServer(t, "", `{"schedules":[],"more":true}`)
+	out, err := runCLI(t, srv, "schedule", "list")
+	if err == nil || strings.Contains(out, "--offset") {
+		t.Fatalf("list read a page without next_offset: err = %v\n%s", err, out)
 	}
 }

@@ -250,20 +250,32 @@ defmodule Sanctum.Gate.ProviderContractTest do
   defp block_forms({:__block__, _, forms}), do: forms
   defp block_forms(form), do: [form]
 
-  test "optional tool metadata accompanies derived annotations" do
+  test "optional tool metadata accompanies derived annotations and a derived output schema" do
     [definition] = MockToolProvider.tools()
 
     tool =
       Operation.tool(definition.operations,
         title: "Human Readable Name",
-        icons: [%{src: "icon.png", mimeType: "image/png"}],
-        output_schema: %{"type" => "object"}
+        icons: [%{src: "icon.png", mimeType: "image/png"}]
       )
 
     assert tool.title == "Human Readable Name"
     assert tool.icons == [%{src: "icon.png", mimeType: "image/png"}]
-    assert tool.output_schema == %{"type" => "object"}
     assert tool.annotations == definition.annotations
+
+    # An output schema is never handed in: it derives from what each
+    # operation declares it answers.
+    assert_raise ArgumentError, "unknown tool metadata", fn ->
+      Operation.tool(definition.operations, output_schema: %{"type" => "object"})
+    end
+
+    answering =
+      for op <- definition.operations do
+        %{op | answers: [Prima.Arg.new("done", {:record, [Prima.Arg.new("ok", :boolean)]})]}
+      end
+
+    assert Operation.tool(answering).output_schema == Operation.output_schema(answering)
+    assert Operation.tool(answering).output_schema["properties"]["ok"]
   end
 
   describe "context_kind" do

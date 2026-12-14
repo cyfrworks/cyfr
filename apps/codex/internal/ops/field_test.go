@@ -5,6 +5,7 @@ package ops
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -63,5 +64,100 @@ func TestDecodeRecordRejectsLostPresenceAndUnknownKeys(t *testing.T) {
 	}
 	if target.Enabled.IsZero() {
 		t.Fatal("explicit false was lost")
+	}
+}
+
+// An answer type as the generator writes one: a record decoded by
+// decodeAnswer, an enum field a string type with its values, a JSON value
+// kept whole, a nested record in a list.
+type answerStatus string
+
+func (value *answerStatus) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "active", "paused")
+}
+
+type answerItem struct {
+	Name string `json:"name"`
+}
+
+func (answer *answerItem) UnmarshalJSON(data []byte) error {
+	type fields answerItem
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = answerItem(value)
+	return nil
+}
+
+type answerRecord struct {
+	Id      string                 `json:"id"`
+	Status  answerStatus           `json:"status"`
+	Input   json.RawMessage        `json:"input"`
+	Next    *int                   `json:"next"`
+	Items   []answerItem           `json:"items"`
+	Comment Field[string]          `json:"comment,omitzero"`
+	Extra   Field[json.RawMessage] `json:"extra,omitzero"`
+}
+
+func (answer *answerRecord) UnmarshalJSON(data []byte) error {
+	type fields answerRecord
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = answerRecord(value)
+	return nil
+}
+
+func decoded(t *testing.T, raw string) map[string]any {
+	t.Helper()
+	var result map[string]any
+	decoder := json.NewDecoder(strings.NewReader(raw))
+	decoder.UseNumber()
+	if err := decoder.Decode(&result); err != nil {
+		t.Fatal(err)
+	}
+	return result
+}
+
+func TestReadAnswerHoldsTheDeclaredShape(t *testing.T) {
+	whole := `{"id":"a","status":"active","input":{"n":9007199254740993,"deep":[{"x":null}]},"next":null,"items":[{"name":"x","new":1}],"later":true}`
+	var answer answerRecord
+	if err := ReadAnswer(decoded(t, whole), &answer); err != nil {
+		t.Fatalf("a declared answer with an unknown field: %v", err)
+	}
+	if answer.Id != "a" || answer.Status != "active" || answer.Next != nil || answer.Items[0].Name != "x" {
+		t.Errorf("read %+v", answer)
+	}
+	if string(answer.Input) != `{"deep":[{"x":null}],"n":9007199254740993}` {
+		t.Errorf("the JSON value was not kept whole: %s", answer.Input)
+	}
+	if _, present := answer.Comment.Get(); present {
+		t.Errorf("an absent optional field reads present")
+	}
+
+	for name, raw := range map[string]string{
+		"a required field missing":       `{"status":"active","input":{},"next":1,"items":[]}`,
+		"null in a required field":       `{"id":null,"status":"active","input":{},"next":1,"items":[]}`,
+		"an enum value the type lacks":   `{"id":"a","status":"gone","input":{},"next":1,"items":[]}`,
+		"a nested required field absent": `{"id":"a","status":"active","input":{},"next":1,"items":[{}]}`,
+		"null in a list of records":      `{"id":"a","status":"active","input":{},"next":1,"items":[null]}`,
+	} {
+		var answer answerRecord
+		if err := ReadAnswer(decoded(t, raw), &answer); err == nil {
+			t.Errorf("%s was read: %s", name, raw)
+		}
+	}
+
+	var present answerRecord
+	if err := ReadAnswer(decoded(t, `{"id":"a","status":"paused","input":[],"next":2,"items":[],"comment":"","extra":{"k":[1]}}`), &present); err != nil {
+		t.Fatal(err)
+	}
+	if comment, ok := present.Comment.Get(); !ok || comment != "" {
+		t.Errorf("a present empty optional field read %q, %v", comment, ok)
+	}
+	if extra, ok := present.Extra.Get(); !ok || string(extra) != `{"k":[1]}` {
+		t.Errorf("an optional JSON value read %s, %v", extra, ok)
 	}
 }

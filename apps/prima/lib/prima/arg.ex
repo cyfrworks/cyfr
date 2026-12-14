@@ -224,6 +224,14 @@ defmodule Prima.Arg do
   defp present(map, _key, nil), do: map
   defp present(map, key, value), do: Map.put(map, key, value)
 
+  @doc """
+  Why `value` is not what `arg` declares, or nil when it is: the value
+  check the cast runs, its path `answer`. Unlike `cast/2` it holds a value
+  of any type, and normalizes nothing.
+  """
+  @spec check(t(), term()) :: String.t() | nil
+  def check(%__MODULE__{} = arg, value), do: value_error(arg, value, "answer")
+
   defp cast_record(args, input, parent) when is_map(input) do
     names = Enum.map(args, & &1.name)
     unknown = Map.keys(input) -- names

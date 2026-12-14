@@ -23,6 +23,15 @@ defmodule Mix.Tasks.Ops.Gen.Cli do
   person makes it: the consent the gate reads from the same declaration
   (`Prima.Operation.annotations/1`'s `consent: :interactive`).
 
+  Each external operation that declares what it answers
+  (`Prima.Operation`'s `answers`) gets `<Tool><Action>Answer`, the type
+  the command line reads its answer into (`ops.ReadAnswer`), and
+  `AnswerFor` names it: a record a struct whose fields are required only
+  when every record entry requires them, an optional field a `Field`, a
+  nullable one a pointer, a JSON value a `json.RawMessage` kept whole, a
+  string enum a string type that reads only its values; an answer with
+  any entry not a record is a `json.RawMessage`.
+
   It also writes the operation contract's vector,
   `tests/fixtures/operation_contract.json`, that every caller of the gate
   is held to (`vector/1`).
@@ -285,7 +294,17 @@ defmodule Mix.Tasks.Ops.Gen.Cli do
       return nil
     }
 
+    // AnswerFor answers a new value of the answer type of tool's action, nil
+    // for an action that declares no answer or that the catalog does not serve.
+    func AnswerFor(tool, action string) any {
+      switch tool + "." + action {
+    #{operations |> Enum.filter(& &1.answers) |> Enum.map_join("\n", &answer_for/1)}
+      }
+      return nil
+    }
+
     #{Enum.map_join(operations, "\n", &operation_struct/1)}
+    #{operations |> Enum.filter(& &1.answers) |> Enum.map_join("\n", &answer_type/1)}
     """
   end
 
@@ -317,6 +336,10 @@ defmodule Mix.Tasks.Ops.Gen.Cli do
   depth), why the command line's type holds a value the cast refuses,
   naming the constraints the value breaks. A `describe` is no call and is
   not in the vector.
+
+  An operation that declares what it answers carries `answers`: for
+  each entry by name, its `full` and `least` examples
+  (`Prima.Operation.example_answer/3`), as the wire carries them.
   """
   @spec vector([Prima.Operation.t()]) :: String.t()
   def vector(operations \\ all_operations()) do
@@ -354,13 +377,21 @@ defmodule Mix.Tasks.Ops.Gen.Cli do
       |> Enum.map_join(",\n", fn {name, args} -> json(example(operation, name, args)) end)
 
     head =
-      json(%{
-        "tool" => operation.tool,
-        "action" => operation.action,
-        "planes" => operation.planes
-      })
+      %{"tool" => operation.tool, "action" => operation.action, "planes" => operation.planes}
+      |> put_if(is_list(operation.answers), "answers", fn -> answers(operation) end)
+      |> json()
 
     String.trim_trailing(head, "}") <> ~s(,"examples":[\n) <> examples <> "\n]}"
+  end
+
+  defp answers(operation) do
+    Map.new(operation.answers, fn %Prima.Arg{name: entry} ->
+      {entry,
+       %{
+         "full" => Prima.Operation.example_answer(operation, entry, :full),
+         "least" => Prima.Operation.example_answer(operation, entry, :least)
+       }}
+    end)
   end
 
   defp changes(operation, %Prima.Arg{name: name} = arg, base) do
@@ -540,6 +571,106 @@ defmodule Mix.Tasks.Ops.Gen.Cli do
     #{nested}
     """
   end
+
+  defp answer_for(operation) do
+    name = ident(operation.tool) <> ident(operation.action) <> "Answer"
+    ~s(\tcase "#{operation.tool}.#{operation.action}":\n\t\treturn &#{name}{})
+  end
+
+  defp answer_type(%Prima.Operation{answers: answers} = operation) do
+    name = ident(operation.tool) <> ident(operation.action) <> "Answer"
+    what = "#{operation.tool}.#{operation.action}"
+
+    if Enum.all?(answers, &match?(%Prima.Arg{type: {:record, _}, nullable: false}, &1)) do
+      fields = merged_fields(answers)
+      {definition, nested} = answer_record(name, fields)
+      "// #{name} is what #{what} answers.\n" <> definition <> nested
+    else
+      "// #{name} is what #{what} answers, a JSON value kept whole.\n" <>
+        "type #{name} = json.RawMessage\n"
+    end
+  end
+
+  # One struct for every record entry: each field once, in the order the
+  # entries first name it, required only when every entry requires it.
+  # A field of one name has one type across entries
+  # (`Prima.Operation.validate!/1`).
+  defp merged_fields(answers) do
+    records = Enum.map(answers, fn %Prima.Arg{type: {:record, fields}} -> fields end)
+
+    records
+    |> List.flatten()
+    |> Enum.uniq_by(& &1.name)
+    |> Enum.map(fn field ->
+      required =
+        Enum.all?(records, fn fields ->
+          Enum.any?(fields, &(&1.name == field.name and &1.required))
+        end)
+
+      %{field | required: required}
+    end)
+  end
+
+  defp answer_record(name, fields) do
+    fields =
+      Enum.map(fields, fn arg ->
+        {type, nested} = answer_go_type(arg, name <> ident(arg.name))
+
+        type = if arg.nullable and arg.type != :json, do: "*" <> type, else: type
+
+        type = if arg.required, do: type, else: "Field[#{type}]"
+        tag = arg.name <> if(arg.required, do: "", else: ",omitzero")
+        {"#{comment(arg.description)}  #{ident(arg.name)} #{type} `json:#{Jason.encode!(tag)}`", nested}
+      end)
+
+    definition = """
+    type #{name} struct {
+    #{Enum.map_join(fields, "\n", &elem(&1, 0))}
+    }
+
+    // UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+    func (answer *#{name}) UnmarshalJSON(data []byte) error {
+      type fields #{name}
+      var value fields
+      if err := decodeAnswer(data, &value); err != nil { return err }
+      *answer = #{name}(value)
+      return nil
+    }
+    """
+
+    {definition, Enum.map_join(fields, "\n", &elem(&1, 1))}
+  end
+
+  # The Go type an answer's value reads into, and the types it names.
+  defp answer_go_type(%Prima.Arg{type: :string, enum: [_ | _] = values}, name) do
+    allowed = Enum.map_join(values, ", ", &Jason.encode!/1)
+
+    {name,
+     """
+     // #{name} is one of #{allowed}.
+     type #{name} string
+
+     // UnmarshalJSON reads only the values the declaration lists.
+     func (value *#{name}) UnmarshalJSON(data []byte) error {
+       return decodeEnum(data, (*string)(value), #{allowed})
+     }
+     """}
+  end
+
+  defp answer_go_type(%Prima.Arg{type: :json}, _name), do: {"json.RawMessage", ""}
+  defp answer_go_type(%Prima.Arg{type: {:record, fields}}, name) do
+    {definition, nested} = answer_record(name, fields)
+    {name, definition <> nested}
+  end
+
+  defp answer_go_type(%Prima.Arg{type: {kind, item}}, name) when kind in [:array, :map] do
+    {type, nested} = answer_go_type(item, name <> "Item")
+    type = if item.nullable and item.type != :json, do: "*" <> type, else: type
+    prefix = if kind == :array, do: "[]", else: "map[string]"
+    {prefix <> type, nested}
+  end
+
+  defp answer_go_type(%Prima.Arg{type: type}, name), do: go_type(type, name)
 
   defp record_struct(name, args) do
     fields =

@@ -439,6 +439,7 @@ defmodule Prima.Provider do
           required(:input_schema) => map(),
           optional(:title) => String.t(),
           optional(:icons) => [icon()],
+          # Derived from the operations' `answers` (`Prima.Operation.output_schema/1`).
           optional(:output_schema) => map(),
           required(:annotations) => map()
         }

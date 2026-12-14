@@ -37,6 +37,56 @@ defmodule Emissary.MCP.RouterTest.Confirming do
   end
 end
 
+defmodule Emissary.MCP.RouterTest.Answering do
+  @moduledoc false
+  # A tool whose actions answer what a test asks of `/mcp`'s answer: a
+  # map and a pid no JSON holds, neither declared, so the tool carries no
+  # output schema; and a tool of two records, one per permission, so a
+  # caller may be shown one action's answer and not the other's.
+  @behaviour Prima.Provider
+
+  alias Prima.{Arg, Operation}
+
+  @impl true
+  def service, do: "probe"
+
+  @impl true
+  def tools do
+    [
+      Operation.tool([
+        Operation.new("answering_probe", "plain", "Answer a map", [],
+          kind: :read,
+          planes: [:external]
+        ),
+        Operation.new("answering_probe", "pid", "Answer a pid", [],
+          kind: :read,
+          planes: [:external]
+        )
+      ]),
+      Operation.tool([
+        Operation.new("shown_probe", "shown", "Answer a record any key may call", [],
+          kind: :read,
+          planes: [:external],
+          permission: :execute,
+          answers: [Arg.new("shown", {:record, [Arg.new("seen", :string, required: true)]})]
+        ),
+        Operation.new("shown_probe", "admin_only", "Answer a record only an admin may call", [],
+          kind: :write,
+          planes: [:external],
+          permission: :admin,
+          answers: [Arg.new("secret", {:record, [Arg.new("hidden", :string, required: true)]})]
+        )
+      ])
+    ]
+  end
+
+  @impl true
+  def handle("answering_probe", _ctx, %{"action" => "plain"}), do: {:ok, %{"n" => 1}}
+  def handle("answering_probe", _ctx, %{"action" => "pid"}), do: {:ok, %{ran_on: self()}}
+  def handle("shown_probe", _ctx, %{"action" => "shown"}), do: {:ok, %{seen: "yes"}}
+  def handle("shown_probe", _ctx, %{"action" => "admin_only"}), do: {:ok, %{hidden: "yes"}}
+end
+
 defmodule Emissary.MCP.RouterTest do
   use ExUnit.Case, async: false
 
@@ -374,6 +424,92 @@ defmodule Emissary.MCP.RouterTest do
   # them, `server:tool`, which the catalogue does not hold: the gate
   # resolves the name, and the server's `console` setting decides whether
   # a call from outside a chain reaches it.
+  # What `/mcp` shows of an answer and how it answers one: the output
+  # schema derived from what each operation declares it answers, narrowed
+  # to the actions this caller is shown, and `structuredContent` on every
+  # catalogued tool's object answer whose text encoded.
+  describe "a tool's answer at /mcp" do
+    defp listed_tools(ctx) do
+      {:ok, %{"tools" => tools}} =
+        Router.dispatch(ctx, %Message{type: :request, id: 8, method: "tools/list", params: nil})
+
+      Map.new(tools, &{&1["name"], &1})
+    end
+
+    defp answer(ctx, name, action) do
+      Router.dispatch(ctx, %Message{
+        type: :request,
+        id: 9,
+        method: "tools/call",
+        params: %{"name" => name, "arguments" => %{"action" => action}}
+      })
+    end
+
+    test "schedule's output schema is shown to a key that may call it, naming its three answers",
+         %{context: ctx} do
+      may = %{ctx | auth_method: :api_key, permissions: MapSet.new([:execute])}
+      may_not = %{ctx | auth_method: :api_key, permissions: MapSet.new([:storage_read])}
+
+      %{"outputSchema" => %{"type" => "object", "anyOf" => answers}} =
+        Map.fetch!(listed_tools(may), "schedule")
+
+      assert answers |> Enum.map(&(&1["properties"] |> Map.keys() |> Enum.sort())) |> Enum.sort() ==
+               Enum.sort([
+                 ~w(deleted name schedule_id),
+                 ~w(more next_offset schedules),
+                 ~w(catch_up_limit concurrency created_at cron_expression definition error_count
+                    input last_error last_execution_id last_run_at maker metadata missed_runs name
+                    next_run_at once reference resolved_reference run_count schedule_id status
+                    thread_id updated_at)
+               ])
+
+      refute Map.has_key?(listed_tools(may_not), "schedule")
+    end
+
+    test "a caller is shown the answer of only the actions it is shown", %{context: ctx} do
+      Sanctum.Catalog.with_providers([Emissary.MCP.RouterTest.Answering], fn ->
+        key = %{ctx | auth_method: :api_key, permissions: MapSet.new([:execute])}
+        tool = Map.fetch!(listed_tools(key), "shown_probe")
+
+        assert tool["inputSchema"]["properties"]["action"]["enum"] == ["shown"]
+        assert Map.keys(tool["outputSchema"]["properties"]) == ["seen"]
+        refute inspect(tool) =~ "hidden"
+
+        assert listed_tools(ctx)["shown_probe"]["outputSchema"]["anyOf"]
+               |> Enum.map(&Map.keys(&1["properties"]))
+               |> Enum.sort() == [["hidden"], ["seen"]]
+      end)
+    end
+
+    test "a catalogued tool's object answer carries structuredContent, whether or not it shows a schema",
+         %{context: ctx} do
+      Sanctum.Catalog.with_providers([Emissary.MCP.RouterTest.Answering], fn ->
+        refute Map.has_key?(listed_tools(ctx)["answering_probe"], "outputSchema")
+
+        assert {:ok, %{"isError" => false, "structuredContent" => %{"n" => 1}} = result} =
+                 answer(ctx, "answering_probe", "plain")
+
+        assert [%{"type" => "text", "text" => ~s({"n":1})}] = result["content"]
+      end)
+    end
+
+    test "an answer no JSON holds is the router's sentence, not an error, and the response encodes",
+         %{context: ctx} do
+      Sanctum.Catalog.with_providers([Emissary.MCP.RouterTest.Answering], fn ->
+        assert {:ok, result} = answer(ctx, "answering_probe", "pid")
+
+        assert result == %{
+                 "content" => [
+                   %{"type" => "text", "text" => ~s({"error":"Tool returned non-serializable result"})}
+                 ],
+                 "isError" => false
+               }
+
+        assert {:ok, _encoded} = Jason.encode(result)
+      end)
+    end
+  end
+
   describe "dispatch/2 with tools/call by an outside server's name" do
     setup do
       stub = Cyfr.Test.HTTPStub.open()

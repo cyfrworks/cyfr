@@ -242,6 +242,7 @@ defmodule Opus.Schedules.Provider do
             kind: :write,
             planes: [:external, :in_chain],
             permission: :execute,
+            answers: [schedule_answer()],
             describe: {__MODULE__, :described_create},
             words: %{
               title: "Create the schedule",
@@ -274,7 +275,8 @@ defmodule Opus.Schedules.Provider do
             ],
             kind: :read,
             planes: [:external, :in_chain],
-            permission: :execute
+            permission: :execute,
+            answers: [page_answer()]
           ),
           Operation.new(
             "schedule",
@@ -288,7 +290,8 @@ defmodule Opus.Schedules.Provider do
             ],
             kind: :read,
             planes: [:external, :in_chain],
-            permission: :execute
+            permission: :execute,
+            answers: [schedule_answer()]
           ),
           Operation.new(
             "schedule",
@@ -342,7 +345,8 @@ defmodule Opus.Schedules.Provider do
             ],
             kind: :write,
             planes: [:external, :in_chain],
-            permission: :execute
+            permission: :execute,
+            answers: [schedule_answer()]
           ),
           Operation.new(
             "schedule",
@@ -356,7 +360,8 @@ defmodule Opus.Schedules.Provider do
             ],
             kind: :write,
             planes: [:external, :in_chain],
-            permission: :execute
+            permission: :execute,
+            answers: [schedule_answer()]
           ),
           Operation.new(
             "schedule",
@@ -370,7 +375,8 @@ defmodule Opus.Schedules.Provider do
             ],
             kind: :write,
             planes: [:external, :in_chain],
-            permission: :execute
+            permission: :execute,
+            answers: [schedule_answer()]
           ),
           Operation.new(
             "schedule",
@@ -385,6 +391,7 @@ defmodule Opus.Schedules.Provider do
             kind: :destructive,
             planes: [:external, :in_chain],
             permission: :execute,
+            answers: [receipt_answer()],
             describe: {__MODULE__, :described_delete},
             destroys: "schedule_id",
             words: %{
@@ -405,13 +412,85 @@ defmodule Opus.Schedules.Provider do
             ],
             kind: :write,
             planes: [:external],
-            permission: :execute
+            permission: :execute,
+            answers: [schedule_answer()]
           )
         ],
         description:
           "Manage the athanor's schedules: a run of a reagent's function, or a line for Aqua, at a cron time or once",
         title: "Cron Schedule"
       )
+    ]
+  end
+
+  # What schedule's actions answer: the schedule as `format_schedule/1`
+  # builds it, a page of them, and a delete's receipt.
+  defp schedule_answer,
+    do:
+      Prima.Arg.new("schedule", {:record, schedule_fields()},
+        description: "The schedule as it stands (create, get, update, pause, resume, re_resolve)"
+      )
+
+  defp page_answer do
+    Prima.Arg.new(
+      "page",
+      {:record,
+       [
+         Prima.Arg.new("schedules", {:array, Prima.Arg.new(nil, {:record, schedule_fields()})},
+           required: true
+         ),
+         Prima.Arg.new("more", :boolean, required: true),
+         Prima.Arg.new("next_offset", :integer,
+           required: true,
+           nullable: true,
+           description: "The offset of the next page, null when no more remain"
+         )
+       ]},
+      description: "A page of schedules (list)"
+    )
+  end
+
+  defp receipt_answer do
+    Prima.Arg.new(
+      "receipt",
+      {:record,
+       [
+         Prima.Arg.new("deleted", :boolean, required: true),
+         Prima.Arg.new("schedule_id", :string, required: true),
+         Prima.Arg.new("name", :string, required: true)
+       ]},
+      description: "The schedule a delete took (delete)"
+    )
+  end
+
+  defp schedule_fields do
+    text = fn name, opts -> Prima.Arg.new(name, :string, [required: true] ++ opts) end
+
+    [
+      text.("schedule_id", []),
+      text.("name", []),
+      text.("cron_expression", []),
+      Prima.Arg.new("once", :boolean, required: true),
+      text.("maker", nullable: true),
+      text.("thread_id", nullable: true),
+      text.("reference", []),
+      text.("resolved_reference", []),
+      text.("definition", description: "What an update sends back to be refused if it moved"),
+      # The caller's own, null when the stored value cannot be read.
+      Prima.Arg.new("input", :json, required: true, nullable: true),
+      Prima.Arg.new("metadata", :json, required: true, nullable: true),
+      text.("status", enum: Arca.CronSchedule.statuses() -- ["deleted"]),
+      text.("concurrency", enum: ["forbid", "allow"]),
+      text.("missed_runs", enum: ["skip", "catch_up"]),
+      Prima.Arg.new("catch_up_limit", :integer, required: true, nullable: true),
+      text.("next_run_at", nullable: true, description: "ISO 8601"),
+      text.("last_run_at", nullable: true, description: "ISO 8601"),
+      text.("last_execution_id", nullable: true),
+      Prima.Arg.new("run_count", :integer, required: true),
+      Prima.Arg.new("error_count", :integer, required: true),
+      text.("last_error", nullable: true),
+      text.("created_at", description: "ISO 8601"),
+      text.("updated_at", description: "ISO 8601")
     ]
   end
 

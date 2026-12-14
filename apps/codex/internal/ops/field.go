@@ -23,6 +23,9 @@ func Value[T any](value T) Field[T] { return Field[T]{value: value, present: tru
 // Nullable supplies a non-null value for a nullable argument.
 func Nullable[T any](value T) Field[*T] { return Value(&value) }
 
+// Get answers the value and whether it was present.
+func (field Field[T]) Get() (T, bool) { return field.value, field.present }
+
 // IsZero is used by encoding/json's omitzero field option.
 func (field Field[T]) IsZero() bool { return !field.present }
 
@@ -50,7 +53,43 @@ func (field *Field[T]) UnmarshalJSON(data []byte) error {
 // null scalar into its zero value. Field tags come from generated declarations.
 // A JSON value keeps every number as written (json.Number), so the gate
 // receives 9007199254740993 and 1.0, not their float64 roundings.
-func decodeRecord(data []byte, target any) error {
+func decodeRecord(data []byte, target any) error { return decodeFields(data, target, true) }
+
+// decodeAnswer reads an answer's record as decodeRecord reads arguments, but
+// ignores a field the declaration does not name, so a newer CYFR's addition
+// still reads.
+func decodeAnswer(data []byte, target any) error { return decodeFields(data, target, false) }
+
+// ReadAnswer reads a tool's result, as the client handed it (its numbers
+// kept as written), into target, a generated answer type: a missing or null
+// required field, at any depth, and an enum value the type does not list are
+// errors; a field the type does not name is ignored.
+func ReadAnswer(result map[string]any, target any) error {
+	data, err := json.Marshal(result)
+	if err != nil {
+		return err
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	return decoder.Decode(target)
+}
+
+// decodeEnum reads a string that must be one of values.
+func decodeEnum(data []byte, target *string, values ...string) error {
+	var value string
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	for _, allowed := range values {
+		if value == allowed {
+			*target = value
+			return nil
+		}
+	}
+	return fmt.Errorf("%q is not one of %q", value, values)
+}
+
+func decodeFields(data []byte, target any, strict bool) error {
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return err
@@ -81,20 +120,28 @@ func decodeRecord(data []byte, target any) error {
 			}
 		}
 	}
-	for name := range raw {
-		if !allowed[name] {
-			return fmt.Errorf("unknown argument field: %s", name)
-		}
-	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.DisallowUnknownFields()
 	decoder.UseNumber()
+	if strict {
+		for name := range raw {
+			if !allowed[name] {
+				return fmt.Errorf("unknown argument field: %s", name)
+			}
+		}
+		decoder.DisallowUnknownFields()
+	}
 	return decoder.Decode(target)
 }
 
+var rawMessage = reflect.TypeFor[json.RawMessage]()
+
 // Go's decoder accepts null for scalars, including collection elements. Refuse
 // it before decoding so invalid input cannot silently become an allowed zero.
+// A json.RawMessage is a JSON value kept whole, whatever it holds.
 func checkNulls(data []byte, typ reflect.Type) error {
+	if typ == rawMessage {
+		return nil
+	}
 	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
 		if typ.Kind() != reflect.Pointer && typ.Kind() != reflect.Interface {
 			return fmt.Errorf("null is not allowed for this argument")

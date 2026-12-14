@@ -105,6 +105,18 @@ defmodule Prima.Operation do
   `labels` of `words`. It is metadata for the surfaces, absent from the
   annotation view and from discovery.
 
+  `answers` is what a success of the action answers: a non-empty list of
+  value declarations (`Prima.Arg`), each one shape a success may take,
+  its `name` the variant's, unique within the action, its `description`
+  saying which arguments pick it. Any type may stand at the top; a
+  record is closed. An action that waits gets one more entry from here,
+  never written by its owner: `"woken"`, the string `woken_answer/0`. A
+  tool's output schema derives from it (`output_schema/1`), narrowed as
+  its input schema is, and `answer_error/3` and `example_answer/3` hold
+  an answer to it and build one from it; nothing at the gate checks an
+  answer. An action that declares none is not yet declared, and its
+  tool shows no output schema.
+
   `destroys` names the argument whose value names what a call of the
   action destroys, one of its own required string arguments. The command
   line reads it from the generated catalog and, at a terminal, shows the
@@ -133,6 +145,7 @@ defmodule Prima.Operation do
     :words,
     :describe,
     :destroys,
+    :answers,
     auth: :required,
     resource_schemes: [],
     reduces_authority: false,
@@ -162,7 +175,8 @@ defmodule Prima.Operation do
           threads: {module(), atom()} | nil,
           words: words() | nil,
           describe: {module(), atom()} | nil,
-          destroys: String.t() | nil
+          destroys: String.t() | nil,
+          answers: [Arg.t(), ...] | nil
         }
 
   @typedoc "What a person reads of a change waiting for their confirmation."
@@ -250,7 +264,8 @@ defmodule Prima.Operation do
           :threads,
           :words,
           :describe,
-          :destroys | @annotation_fields
+          :destroys,
+          :answers | @annotation_fields
         ]
 
     if unknown != [], do: raise(ArgumentError, "unknown operation annotations")
@@ -261,9 +276,24 @@ defmodule Prima.Operation do
         Keyword.merge(opts, tool: tool, action: action, description: description, args: args)
       )
 
+    if is_list(op.answers) and Enum.any?(op.answers, &match?(%Arg{name: "woken"}, &1)),
+      do: raise(ArgumentError, "woken is the answer Prima.Operation adds to a wait")
+
+    op =
+      if op.waits == true and is_list(op.answers),
+        do: %{op | answers: op.answers ++ [woken()]},
+        else: op
+
     validate!(op)
     op
   end
+
+  defp woken,
+    do:
+      Arg.new("woken", :string,
+        description: "What the wait answers when a message ended it early",
+        enum: [@woken_answer]
+      )
 
   @doc "Validate a declaration, including structs updated after construction."
   @spec validate!(t()) :: :ok
@@ -311,7 +341,39 @@ defmodule Prima.Operation do
     validate_words!(op)
     validate_describe!(op)
     validate_destroys!(op)
+    validate_answers!(op)
   end
+
+  defp validate_answers!(%__MODULE__{answers: nil}), do: :ok
+
+  defp validate_answers!(%__MODULE__{answers: [_ | _] = answers}) do
+    unless Enum.all?(answers, &is_struct(&1, Arg)),
+      do: raise(ArgumentError, "answers are a non-empty list of value declarations")
+
+    # The record check: unique non-empty names, each a valid declaration.
+    _ = Arg.schema(answers)
+
+    for {name, [_, _ | _] = types} <-
+          answers
+          |> Enum.flat_map(fn
+            %Arg{type: {:record, fields}} -> Enum.map(fields, &{&1.name, field_type(&1)})
+            %Arg{} -> []
+          end)
+          |> Enum.group_by(&elem(&1, 0), &elem(&1, 1)),
+        length(Enum.uniq(types)) > 1 do
+      raise ArgumentError, "answer field #{name} declares different types across answers"
+    end
+
+    :ok
+  end
+
+  defp validate_answers!(%__MODULE__{}),
+    do: raise(ArgumentError, "answers are a non-empty list of value declarations")
+
+  # What one field is across a tool's answers: its type and constraints,
+  # not its presence or its words.
+  defp field_type(%Arg{} = arg),
+    do: Map.take(arg, [:type, :nullable, :enum, :min, :max, :pattern])
 
   defp validate_describe!(%__MODULE__{describe: nil}), do: :ok
 
@@ -452,7 +514,7 @@ defmodule Prima.Operation do
              length(operations) == length(Enum.uniq_by(operations, & &1.action)),
            do: raise(ArgumentError, "a tool must have unique actions sharing its identity")
 
-    unknown = Keyword.keys(opts) -- [:description, :title, :icons, :output_schema]
+    unknown = Keyword.keys(opts) -- [:description, :title, :icons]
     if unknown != [], do: raise(ArgumentError, "unknown tool metadata")
 
     %{
@@ -466,8 +528,107 @@ defmodule Prima.Operation do
         actions: Map.new(operations, &{&1.action, annotations(&1)})
       }
     }
-    |> Map.merge(Map.new(Keyword.take(opts, [:title, :icons, :output_schema])))
+    |> Map.merge(Map.new(Keyword.take(opts, [:title, :icons])))
+    |> Prima.MapUtil.put_present(:output_schema, output_schema(operations))
   end
+
+  @doc """
+  The output schema of `operations`, the actions a caller is shown of one
+  tool: nil unless every one declares what it answers and every entry,
+  a wait's woken one included, is an object (a record or a map, not
+  nullable); one entry in all, its schema; more, an object whose `anyOf`
+  lists each distinct entry's schema. `tool/2` derives it, so every
+  narrowing (`restrict/2`) serves the answers of exactly the actions it
+  keeps.
+  """
+  @spec output_schema([t()]) :: map() | nil
+  def output_schema(operations) when is_list(operations) do
+    entries = Enum.flat_map(operations, &(&1.answers || [nil]))
+
+    if entries != [] and Enum.all?(entries, &object_entry?/1) do
+      case entries |> Enum.map(&Arg.value_schema/1) |> Enum.uniq() do
+        [schema] -> schema
+        schemas -> %{"type" => "object", "anyOf" => schemas}
+      end
+    end
+  end
+
+  defp object_entry?(%Arg{type: {kind, _}, nullable: false}) when kind in [:record, :map],
+    do: true
+
+  defp object_entry?(_entry), do: false
+
+  @doc """
+  Why `answer`, a success of `op`, is not the entry named `entry`, or
+  nil when it is: the answer as the wire carries it (encoded to JSON and
+  read back), held to that one entry by `Prima.Arg.check/2`. An answer
+  JSON cannot hold is its own sentence. It runs in tests and the
+  generator, never at the gate.
+  """
+  @spec answer_error(t(), String.t(), term()) :: String.t() | nil
+  def answer_error(%__MODULE__{} = op, entry, answer) when is_binary(entry) do
+    case Enum.find(op.answers || [], &(&1.name == entry)) do
+      nil ->
+        "#{op.tool}.#{op.action} declares no answer named #{entry}"
+
+      declared ->
+        case Jason.encode(answer) do
+          {:ok, json} -> Arg.check(declared, Jason.decode!(json))
+          {:error, _reason} -> "The answer is not JSON: #{inspect(answer, limit: 5)}"
+        end
+    end
+  end
+
+  # What a JSON value stands for in an example: a number past a double's
+  # exact integers and a float that is whole, which a reader must keep.
+  @example_json %{"n" => 9_007_199_254_740_993, "f" => 1.0}
+
+  @doc """
+  The entry named `entry` of `op`'s answers as its handler answers it, a
+  native term, a record's fields under atom keys. `:full` has every
+  field, optional ones present, nullable ones not null, a list of one
+  item, a map of one key `"k"`, a JSON value `#{inspect(@example_json)}`;
+  `:least` has the required fields alone, nullable ones nil, lists and
+  maps as short as their bounds allow, a JSON value nil. It is the
+  examples' one definition: the vector carries it, encoded.
+  """
+  @spec example_answer(t(), String.t(), :full | :least) :: term()
+  def example_answer(%__MODULE__{} = op, entry, size) when size in [:full, :least] do
+    case Enum.find(op.answers || [], &(&1.name == entry)) do
+      nil -> raise ArgumentError, "#{op.tool}.#{op.action} declares no answer named #{entry}"
+      declared -> example(%{declared | nullable: false}, size)
+    end
+  end
+
+  defp example(%Arg{nullable: true}, :least), do: nil
+  defp example(%Arg{enum: [first | _]}, _size), do: first
+  defp example(%Arg{type: :json}, :least), do: nil
+  defp example(%Arg{type: :json}, :full), do: @example_json
+  defp example(%Arg{type: :string} = arg, _size), do: String.duplicate("x", max(arg.min || 1, 1))
+  defp example(%Arg{type: :integer} = arg, _size), do: arg.min || min(1, arg.max || 1)
+  defp example(%Arg{type: :number} = arg, _size), do: arg.min || min(1.5, arg.max || 1.5)
+  defp example(%Arg{type: :boolean}, :least), do: false
+  defp example(%Arg{type: :boolean}, :full), do: true
+
+  defp example(%Arg{type: {:array, item}} = arg, size),
+    do: List.duplicate(example(item, size), items(arg, size))
+
+  defp example(%Arg{type: {:map, value}} = arg, size) do
+    case items(arg, size) do
+      1 when size == :full -> %{"k" => example(value, size)}
+      count -> Map.new(1..count//1, &{"k#{&1}", example(value, size)})
+    end
+  end
+
+  defp example(%Arg{type: {:record, fields}}, size) do
+    for field <- fields,
+        size == :full or field.required,
+        into: %{},
+        do: {String.to_atom(field.name), example(field, size)}
+  end
+
+  defp items(%Arg{min: min}, :least), do: min || 0
+  defp items(%Arg{min: min}, :full), do: max(min || 1, 1)
 
   @doc "An action's access/effect annotations, with absent optional fields omitted."
   @spec annotations(t()) :: map()
@@ -619,7 +780,7 @@ defmodule Prima.Operation do
       selected ->
         tool(
           selected,
-          Map.to_list(Map.take(definition, [:description, :title, :icons, :output_schema]))
+          Map.to_list(Map.take(definition, [:description, :title, :icons]))
         )
     end
   end

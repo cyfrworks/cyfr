@@ -191,8 +191,8 @@ defmodule Emissary.MCP.Router do
       # resolves it (the server, the tool, its `console` setting) as part
       # of its admission and refuses one no server answers.
       case Sanctum.Catalog.get_tool(name) do
-        {:ok, declared} ->
-          call_tool(ctx, name, arguments, Map.has_key?(declared, :output_schema))
+        {:ok, _declared} ->
+          call_tool(ctx, name, arguments, true)
 
         {:error, :not_found} ->
           if String.contains?(name, ":") do
@@ -338,13 +338,13 @@ defmodule Emissary.MCP.Router do
     end
   end
 
-  defp call_tool(ctx, name, arguments, has_output_schema) do
+  defp call_tool(ctx, name, arguments, catalogued) do
     case Sanctum.Gate.call_external(name, ctx, arguments,
            runner: :supervised,
            call_id: ctx.call_id
          ) do
       {:ok, result} ->
-        {:ok, call_result(name, result, has_output_schema)}
+        {:ok, call_result(name, result, catalogued)}
 
       {:error, reason} ->
         if protocol_refusal?(reason) do
@@ -364,30 +364,37 @@ defmodule Emissary.MCP.Router do
     end
   end
 
-  defp call_result(name, result, has_output_schema) do
-    text =
-      case Jason.encode(result) do
-        {:ok, encoded} ->
-          encoded
+  # A catalogued tool's object answer also answers in structuredContent,
+  # whatever this caller's view of the tool shows, so a client gets the
+  # typed value without re-parsing the text block, and a tool whose view
+  # shows an output schema always does, as MCP requires. An outside
+  # server's tool answers its text alone. An answer JSON cannot hold
+  # carries the router's sentence and no structuredContent, so the
+  # response still encodes.
+  defp call_result(name, result, catalogued) do
+    case Jason.encode(result) do
+      {:ok, encoded} ->
+        call_result = %{
+          "content" => [%{"type" => "text", "text" => encoded}],
+          "isError" => false
+        }
 
-        {:error, encode_error} ->
-          Logger.error(
-            "[MCP.Router] Tool #{name} returned non-JSON-encodable result: #{inspect(encode_error)}"
-          )
+        if catalogued and is_map(result),
+          do: Map.put(call_result, "structuredContent", result),
+          else: call_result
 
-          ~s({"error":"Tool returned non-serializable result"})
-      end
+      {:error, encode_error} ->
+        Logger.error(
+          "[MCP.Router] Tool #{name} returned non-JSON-encodable result: #{inspect(encode_error)}"
+        )
 
-    call_result = %{
-      "content" => [%{"type" => "text", "text" => text}],
-      "isError" => false
-    }
-
-    # A tool that declares an outputSchema also answers in structuredContent,
-    # so a client gets the typed value without re-parsing the text block.
-    if has_output_schema and is_map(result),
-      do: Map.put(call_result, "structuredContent", result),
-      else: call_result
+        %{
+          "content" => [
+            %{"type" => "text", "text" => ~s({"error":"Tool returned non-serializable result"})}
+          ],
+          "isError" => false
+        }
+    end
   end
 
   # Which refusals are protocol errors rather than a failed tool result:

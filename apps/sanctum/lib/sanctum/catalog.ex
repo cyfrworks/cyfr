@@ -116,20 +116,34 @@ defmodule Sanctum.Catalog do
     # probe provider runs it through here, synchronously (`async: false`):
     # the planted providers join the configured roster, pass the same audits
     # as a booted provider, and are gone when the block returns, however it
-    # returns. A table nothing had loaded, as in the Sanctum island's suites,
-    # is unloaded again.
-    @spec with_providers([module()], (-> result)) :: result when result: term()
-    def with_providers(providers, fun) when is_list(providers) and is_function(fun, 0) do
+    # returns. `replacing:` names configured providers taken out for the
+    # block, so a planted one may serve their tools under their own names.
+    # A table nothing had loaded, as in the Sanctum island's suites, is
+    # unloaded again.
+    @spec with_providers([module()], [{:replacing, [module()]}], (-> result)) :: result
+          when result: term()
+    def with_providers(providers, opts \\ [], fun)
+        when is_list(providers) and is_list(opts) and is_function(fun, 0) do
       for provider <- providers, not loadable?(provider) do
         raise ArgumentError,
               "#{inspect(provider)} is not a provider: it does not export tools/0"
       end
 
+      if Keyword.keys(opts) -- [:replacing] != [],
+        do: raise(ArgumentError, "with_providers takes replacing: alone")
+
+      replaced = Keyword.get(opts, :replacing, [])
+      configured = loadable_roster!(configured_providers())
+
+      for provider <- replaced, provider not in configured do
+        raise ArgumentError, "#{inspect(provider)} is not a configured provider"
+      end
+
       saved = saved_table()
 
       try do
-        configured_providers()
-        |> loadable_roster!()
+        configured
+        |> Kernel.--(replaced)
         |> Enum.concat(providers)
         |> Enum.uniq()
         |> install!()
@@ -301,7 +315,7 @@ defmodule Sanctum.Catalog do
     meta =
       Operation.tool(
         Map.fetch!(tool, :operations),
-        Map.to_list(Map.take(tool, [:description, :title, :icons, :output_schema]))
+        Map.to_list(Map.take(tool, [:description, :title, :icons]))
       )
 
     if meta.name != tool.name,

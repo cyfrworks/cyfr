@@ -214,4 +214,23 @@ defmodule Prima.ArgTest do
     assert Arg.schema(args)["properties"]["count"]["type"] == "integer"
     assert_raise ArgumentError, fn -> Arg.new("count", :integer, default: 1.0) end
   end
+
+  test "check/2 holds a value of any type to its declaration, at the path answer" do
+    record =
+      Arg.new(
+        "page",
+        {:record,
+         [
+           Arg.new("items", {:array, Arg.new(nil, :string)}, required: true),
+           Arg.new("next", :integer, required: true, nullable: true)
+         ]}
+      )
+
+    assert Arg.check(record, %{"items" => ["a"], "next" => nil}) == nil
+    assert Arg.check(record, %{"items" => []}) == "Missing required field: answer.next"
+    assert Arg.check(record, %{"items" => [], "next" => 1, "more" => true}) =~ "answer.more"
+    assert Arg.check(record, %{"items" => [1], "next" => 1}) =~ "answer.items[0]"
+    assert Arg.check(Arg.new("any", :json), [1, nil, "x"]) == nil
+    assert Arg.check(Arg.new("text", :string, enum: ["a"]), "b") =~ "not an allowed value"
+  end
 end
