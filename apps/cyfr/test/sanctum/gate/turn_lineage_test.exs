@@ -322,6 +322,29 @@ defmodule Sanctum.Gate.TurnLineageTest do
       assert {:ok, _} = turn(ctx, %{"action" => "empty"}, lineage)
     end
 
+    test "a run's slot functions take a budget's id as text alone, so none names a turn's count",
+         %{ctx: ctx, lineage: lineage} do
+      places = {:turn, lineage.turn_id, lineage.fence}
+      budget = %Prima.Authority.Budget{id: places, cap: Prima.TurnStep.in_flight() * 2}
+      authority = %{run_authority() | budget: budget}
+
+      # Called through apply: the compiler already reads such a call as one
+      # that cannot match.
+      assert_raise FunctionClauseError, fn ->
+        apply(Sanctum.Authority, :guarded_acquire_invoke, [ctx.instance, authority, "chg_term"])
+      end
+
+      assert_raise FunctionClauseError, fn ->
+        apply(Sanctum.Authority, :take_over_invoke, [ctx.instance, authority, "chg_term", self()])
+      end
+
+      assert_raise FunctionClauseError, fn ->
+        apply(Sanctum.Authority, :release_invoke, [ctx.instance, places, "chg_term"])
+      end
+
+      assert Sanctum.Authority.BudgetCounter.in_flight(ctx.instance.id, places) == 0
+    end
+
     test "every end of a call gives its place back: an answer, a refusal at admission and a " <>
            "handler that crashed",
          %{ctx: ctx, lineage: lineage} do

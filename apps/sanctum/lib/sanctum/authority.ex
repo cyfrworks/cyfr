@@ -36,7 +36,10 @@ defmodule Sanctum.Authority do
       the count of a turn's calls in flight, one guarded slot per call,
       held under the turn and the fence the gate verified it running at,
       to the one limit `Prima.TurnStep.in_flight/0` defines. A turn is no
-      execution and holds no reservation, so its places are slots alone.
+      execution and holds no reservation, so its places are slots alone,
+      counted under a term (`t:Sanctum.Authority.BudgetCounter.count/0`).
+      A budget's id is text, which every slot function of a run requires,
+      so only these two name a turn's count.
   """
 
   alias Prima.Authority
@@ -115,10 +118,11 @@ defmodule Sanctum.Authority do
         ) :: :ok | {:error, :invoke_budget_exhausted}
   def guarded_acquire_invoke(
         %Instance{} = instance,
-        %Authority{budget: %Budget{} = budget},
+        %Authority{budget: %Budget{id: id} = budget},
         key,
         charge \\ nil
-      ),
+      )
+      when is_binary(id),
       do: BudgetGuard.acquire(instance, budget, key, self(), charge)
 
   @doc """
@@ -131,11 +135,11 @@ defmodule Sanctum.Authority do
           :ok | :released
   def take_over_invoke(
         %Instance{} = instance,
-        %Authority{budget: %Budget{} = budget},
+        %Authority{budget: %Budget{id: id} = budget},
         key,
         from
       )
-      when is_pid(from),
+      when is_binary(id) and is_pid(from),
       do: BudgetGuard.handover(instance, budget, key, from, self())
 
   @doc """
@@ -144,7 +148,7 @@ defmodule Sanctum.Authority do
   it: a later release of the same key gives back nothing.
   """
   @spec release_invoke(Instance.t(), String.t(), BudgetGuard.key()) :: :ok
-  def release_invoke(%Instance{} = instance, budget_id, key),
+  def release_invoke(%Instance{} = instance, budget_id, key) when is_binary(budget_id),
     do: BudgetGuard.release(instance, budget_id, key)
 
   @doc """
