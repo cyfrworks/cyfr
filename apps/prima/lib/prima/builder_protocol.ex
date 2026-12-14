@@ -478,6 +478,10 @@ defmodule Prima.BuilderProtocol do
   @spec languages() :: [language()]
   def languages, do: @languages
 
+  @doc "The build targets a builder builds."
+  @spec target_types() :: [target_type()]
+  def target_types, do: @target_types
+
   @doc "The stages a progress line names."
   @spec stages() :: [stage()]
   def stages, do: @stages

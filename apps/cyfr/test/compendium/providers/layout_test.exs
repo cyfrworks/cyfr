@@ -582,4 +582,69 @@ defmodule Compendium.Providers.LayoutTest do
     assert {:error, {:invalid_argument, _}} = get(server, %{"thread" => "thread_x"})
     assert {:error, {:invalid_argument, _}} = arrange(server, "thread_x", @arrangement, 0)
   end
+
+  # Each success is held to the entry its action declares
+  # (`Prima.Operation`'s `answers`), required fields and all.
+  describe "what each action answers" do
+    test "every action of layout declares what it answers" do
+      [tool] = Layout.tools()
+      assert Enum.all?(tool.operations, &match?([_ | _], Prima.Operation.entries(&1)))
+    end
+
+    # A caller shown one action of layout learns of no other from the
+    # words of its answers: an entry's and its fields' descriptions. Field
+    # names are no description.
+    test "a view of one action names no other action in an answer's description" do
+      [tool] = Layout.tools()
+      actions = Enum.map(tool.operations, & &1.action)
+
+      for action <- actions do
+        words = described(Prima.Operation.restrict(tool, [action]))
+        assert Enum.filter(actions -- [action], &(&1 in words)) == [], action
+      end
+
+      # The answers' words are among those read: a word only an answer of
+      # get says.
+      assert "shipped" in described(Prima.Operation.restrict(tool, ["get"]))
+    end
+
+    test "each success is its declared entry", %{ctx: ctx} do
+      held = &Prima.Test.Answers.assert_answer(Layout, "layout", &1, &2, &3)
+
+      assert %{shipped_default: true} = held.("get", "layout", get(ctx))
+      held.("edit", "published", edit(ctx, document(), 0))
+
+      assert %{arrangement: [_, _]} =
+               held.("get", "layout_posture", get(ctx, %{"posture" => "desk"}))
+
+      thread = workspace!(Context.actor(ctx)).id
+      held.("get", "thread", get(ctx, %{"thread" => thread}))
+      held.("arrange", "arranged", arrange(ctx, thread, @arrangement, 0))
+
+      assert %{arrangement: [_, _]} =
+               held.(
+                 "get",
+                 "thread_posture",
+                 get(ctx, %{"thread" => thread, "posture" => "desk"})
+               )
+    end
+  end
+
+  defp described(view) do
+    [Map.get(view, :output_schema)]
+    |> descriptions()
+    |> Enum.join(" ")
+    |> String.downcase()
+    |> String.split(~r/[^a-z_]+/)
+  end
+
+  defp descriptions(%{} = schema) do
+    Enum.flat_map(schema, fn
+      {"description", text} when is_binary(text) -> [text]
+      {_key, value} -> descriptions(value)
+    end)
+  end
+
+  defp descriptions(list) when is_list(list), do: Enum.flat_map(list, &descriptions/1)
+  defp descriptions(_value), do: []
 end

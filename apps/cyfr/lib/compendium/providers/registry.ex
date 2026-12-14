@@ -60,7 +60,8 @@ defmodule Compendium.Providers.Registry do
           kind: :external,
           consent: :interactive,
           planes: [:external],
-          permission: :entry_manage
+          permission: :entry_manage,
+          answers: request_answers("tokens.mint") ++ [synced_answer()]
         ),
         Operation.new(
           "registry",
@@ -69,14 +70,17 @@ defmodule Compendium.Providers.Registry do
           [
             Arg.new("slug", :string,
               required: true,
-              description: "Namespace slug (publisher or personal)"
+              description: "Namespace slug. Claim and verification require a publisher domain."
             ),
             answer_arg()
           ],
           kind: :external,
           consent: :interactive,
           planes: [:external],
-          permission: :entry_manage
+          permission: :entry_manage,
+          answers:
+            request_answers("publisher.claim") ++
+              [registry_object("claimed", "With answer: the registry's answer to the claim")]
         ),
         Operation.new(
           "registry",
@@ -85,14 +89,15 @@ defmodule Compendium.Providers.Registry do
           [
             Arg.new("slug", :string,
               required: true,
-              description: "Namespace slug (publisher or personal)"
+              description: "Namespace slug. Claim and verification require a publisher domain."
             ),
             answer_arg()
           ],
           kind: :external,
           consent: :interactive,
           planes: [:external, :in_chain],
-          permission: :entry_manage
+          permission: :entry_manage,
+          answers: request_answers("publisher.verify") ++ [verified_answer()]
         ),
         Operation.new(
           "registry",
@@ -101,11 +106,14 @@ defmodule Compendium.Providers.Registry do
           [
             Arg.new("slug", :string,
               required: true,
-              description: "Namespace slug (publisher or personal)"
+              description: "Namespace slug. Claim and verification require a publisher domain."
             )
           ],
           kind: :read,
-          planes: [:external, :in_chain]
+          planes: [:external, :in_chain],
+          answers: [
+            registry_json("tokens", "The namespace's push tokens, as the registry lists them")
+          ]
         ),
         Operation.new(
           "registry",
@@ -114,7 +122,7 @@ defmodule Compendium.Providers.Registry do
           [
             Arg.new("slug", :string,
               required: true,
-              description: "Namespace slug (publisher or personal)"
+              description: "Namespace slug. Claim and verification require a publisher domain."
             ),
             Arg.new("label", :string,
               description: "Human-readable label for the issued push token"
@@ -124,6 +132,12 @@ defmodule Compendium.Providers.Registry do
           consent: :interactive,
           planes: [:external],
           permission: :entry_manage,
+          answers: [
+            registry_json(
+              "issued",
+              "The push token the registry issued, its secret in token, shown once"
+            )
+          ],
           words: %{
             title: "Issue a token for the registry namespace",
             sentence: "Whoever holds it publishes to this namespace until you revoke it.",
@@ -140,7 +154,7 @@ defmodule Compendium.Providers.Registry do
           [
             Arg.new("slug", :string,
               required: true,
-              description: "Namespace slug (publisher or personal)"
+              description: "Namespace slug. Claim and verification require a publisher domain."
             ),
             Arg.new("token_id", :string,
               required: true,
@@ -152,6 +166,9 @@ defmodule Compendium.Providers.Registry do
           planes: [:external, :in_chain],
           permission: :entry_manage,
           destroys: "token_id",
+          answers: [
+            receipt_answer("revoked", "The push token's id", "The push token revoked")
+          ],
           words: %{
             title: "Revoke the push token",
             sentence:
@@ -167,11 +184,14 @@ defmodule Compendium.Providers.Registry do
           [
             Arg.new("slug", :string,
               required: true,
-              description: "Namespace slug (publisher or personal)"
+              description: "Namespace slug. Claim and verification require a publisher domain."
             )
           ],
           kind: :read,
-          planes: [:external, :in_chain]
+          planes: [:external, :in_chain],
+          answers: [
+            registry_json("members", "The namespace's members, as the registry lists them")
+          ]
         ),
         Operation.new(
           "registry",
@@ -180,7 +200,7 @@ defmodule Compendium.Providers.Registry do
           [
             Arg.new("slug", :string,
               required: true,
-              description: "Namespace slug (publisher or personal)"
+              description: "Namespace slug. Claim and verification require a publisher domain."
             ),
             Arg.new("target_personal_slug", :string,
               required: true,
@@ -195,7 +215,8 @@ defmodule Compendium.Providers.Registry do
           kind: :external,
           consent: :interactive,
           planes: [:external],
-          permission: :entry_manage
+          permission: :entry_manage,
+          answers: [registry_json("member", "The member added, as the registry answers it")]
         ),
         Operation.new(
           "registry",
@@ -204,7 +225,7 @@ defmodule Compendium.Providers.Registry do
           [
             Arg.new("slug", :string,
               required: true,
-              description: "Namespace slug (publisher or personal)"
+              description: "Namespace slug. Claim and verification require a publisher domain."
             ),
             Arg.new("target_personal_slug", :string,
               required: true,
@@ -219,7 +240,8 @@ defmodule Compendium.Providers.Registry do
           kind: :external,
           consent: :interactive,
           planes: [:external],
-          permission: :entry_manage
+          permission: :entry_manage,
+          answers: [registry_json("member", "The member's new role, as the registry answers it")]
         ),
         Operation.new(
           "registry",
@@ -228,7 +250,7 @@ defmodule Compendium.Providers.Registry do
           [
             Arg.new("slug", :string,
               required: true,
-              description: "Namespace slug (publisher or personal)"
+              description: "Namespace slug. Claim and verification require a publisher domain."
             ),
             Arg.new("target_personal_slug", :string,
               required: true,
@@ -240,6 +262,13 @@ defmodule Compendium.Providers.Registry do
           planes: [:external],
           permission: :entry_manage,
           destroys: "target_personal_slug",
+          answers: [
+            receipt_answer(
+              "removed",
+              "The member's personal namespace slug",
+              "The member removed, whose push tokens for the namespace the registry revoked"
+            )
+          ],
           # The registry revokes the removed member's push tokens for the
           # namespace in the removal's own transaction
           # (`Compendium.Registry.Client.remove_member/3`).
@@ -257,7 +286,8 @@ defmodule Compendium.Providers.Registry do
           "List the push tokens this CYFR holds at the registry",
           [],
           kind: :read,
-          planes: [:external, :in_chain]
+          planes: [:external, :in_chain],
+          answers: [held_answer()]
         ),
         Operation.new(
           "registry",
@@ -266,11 +296,12 @@ defmodule Compendium.Providers.Registry do
           [
             Arg.new("slug", :string,
               required: true,
-              description: "Namespace slug (publisher or personal)"
+              description: "Namespace slug. Claim and verification require a publisher domain."
             )
           ],
           kind: :read,
-          planes: [:external, :in_chain]
+          planes: [:external, :in_chain],
+          answers: [registry_json("namespace", "The namespace, as the registry describes it")]
         ),
         Operation.new(
           "registry",
@@ -328,7 +359,8 @@ defmodule Compendium.Providers.Registry do
           # (`Compendium.Tincture.Rules.request_operation/1`).
           kind: :external,
           consent: :interactive,
-          planes: [:external]
+          planes: [:external],
+          answers: [registry_json("filed", "The complaint as the registry filed it")]
         ),
         Operation.new(
           "registry",
@@ -343,7 +375,13 @@ defmodule Compendium.Providers.Registry do
             )
           ],
           kind: :read,
-          planes: [:external, :in_chain]
+          planes: [:external, :in_chain],
+          answers: [
+            registry_json(
+              "filed",
+              "The person's complaints, newest first, as the registry lists them"
+            )
+          ]
         ),
         Operation.new(
           "registry",
@@ -358,12 +396,22 @@ defmodule Compendium.Providers.Registry do
           ],
           auth: :signed_in,
           kind: :read,
-          planes: [:external, :in_chain]
+          planes: [:external, :in_chain],
+          answers: [
+            legal_page_answer(),
+            registry_json("other", "The registry's answer when it carries no page text")
+          ]
         ),
         Operation.new("registry", "legal_version", "Legal version registry", [],
           auth: :signed_in,
           kind: :read,
-          planes: [:external, :in_chain]
+          planes: [:external, :in_chain],
+          answers: [
+            registry_json(
+              "version",
+              "The version of the registry's policies in force, as it gives it"
+            )
+          ]
         ),
         Operation.new(
           "registry",
@@ -388,7 +436,10 @@ defmodule Compendium.Providers.Registry do
           ],
           kind: :external,
           consent: :interactive,
-          planes: [:external, :in_chain]
+          planes: [:external, :in_chain],
+          answers:
+            request_answers("appeal.file") ++
+              [registry_object("filed", "With answer: the registry's answer to the filing")]
         )
       ],
       description:
@@ -407,6 +458,204 @@ defmodule Compendium.Providers.Registry do
             "arguments: your passkey's from the account pages, or the registry request your " <>
             "device signed"
       )
+
+  # What registry's actions answer. A signed action answers, without
+  # `answer`, the request a key of the person's account signs, and with
+  # it what the completed operation answers (`complete/2`). The
+  # registry's own answers are its JSON as it gives it: an object where
+  # `Compendium.Registry.Client.signed/2` reads one, any JSON value where
+  # the client decodes the body as it comes. No word of an entry names
+  # an action: a view of the tool shows these to a caller shown only some
+  # of its actions.
+  #
+  # The request's binding decides whether it names a sign page
+  # (`Sanctum.SignIn.request/4`): a device's channel never does, its
+  # terminal signs; a browser session always does. Each is its own entry.
+  defp request_answers(operation) do
+    text = fn name, opts -> Prima.Arg.new(name, :string, [required: true] ++ opts) end
+    ms = fn name -> Prima.Arg.new(name, :integer, required: true, description: "Unix ms") end
+
+    registry_request =
+      Prima.Arg.new(
+        "registry_request",
+        {:record,
+         [
+           text.("protocol", enum: [Prima.RegistryRequest.protocol()]),
+           text.("registry", []),
+           text.("operation", enum: [operation]),
+           text.("identifier", []),
+           text.("nonce", []),
+           ms.("expires_at"),
+           body(operation)
+         ]},
+        required: true,
+        description: "The registry request to sign, without signer or signature"
+      )
+
+    request =
+      Prima.Arg.new(
+        "request",
+        {:record,
+         [
+           text.("protocol", enum: [Prima.SignIn.protocol()]),
+           text.("purpose", enum: ["registry"]),
+           text.("audience", []),
+           text.("challenge", []),
+           ms.("expires_at"),
+           text.("return", []),
+           registry_request
+         ]},
+        required: true,
+        description: "The sign-in request that carries it (`Prima.SignIn`)"
+      )
+
+    [
+      Prima.Arg.new("request", {:record, [request]},
+        description:
+          "Without answer, asked from a device: the request to sign, which its terminal " <>
+            "signs; nothing is sent"
+      ),
+      Prima.Arg.new(
+        "sign_page",
+        {:record,
+         [
+           request,
+           text.("url", description: "The account pages' sign page, where the passkey signs it")
+         ]},
+        description:
+          "Without answer, asked from a signed-in browser: the request to sign and the page " <>
+            "where the person's passkey signs it; nothing is sent"
+      )
+    ]
+  end
+
+  # A signed body carries the keys its operation requires and may carry
+  # those it allows, each a string (`Prima.RegistryRequest.body_keys/1`).
+  defp body(operation) do
+    {required, optional} = Prima.RegistryRequest.body_keys(operation)
+
+    fields =
+      Enum.map(required, &Prima.Arg.new(&1, :string, required: true)) ++
+        Enum.map(optional, &Prima.Arg.new(&1, :string))
+
+    Prima.Arg.new("body", {:record, fields},
+      required: true,
+      description: "What the operation asks, as the signer sees it"
+    )
+  end
+
+  defp synced_answer do
+    Prima.Arg.new(
+      "synced",
+      {:record,
+       [
+         Prima.Arg.new("personal_namespace", :string,
+           required: true,
+           nullable: true,
+           description: "The personal namespace the registry names, null when it names none"
+         ),
+         Prima.Arg.new(
+           "memberships",
+           {:array,
+            Prima.Arg.new(
+              nil,
+              {:record,
+               [
+                 Prima.Arg.new("slug", :string, required: true),
+                 Prima.Arg.new("role", :string, required: true)
+               ]}
+            )},
+           required: true,
+           description: "Every other namespace a push token was stored for, and the role held"
+         )
+       ]},
+      description: "With answer: the namespaces whose push tokens were stored, naming no token"
+    )
+  end
+
+  defp verified_answer do
+    Prima.Arg.new(
+      "verified",
+      {:record,
+       [
+         Prima.Arg.new("slug", :string, required: true),
+         Prima.Arg.new("token_stored", :boolean,
+           required: true,
+           description: "Whether the founding member's push token was minted and stored"
+         )
+       ]},
+      description: "With answer: the publisher namespace verified"
+    )
+  end
+
+  defp receipt_answer(field, field_description, description) do
+    Prima.Arg.new(
+      field,
+      {:record,
+       [
+         Prima.Arg.new(field, :string, required: true, description: field_description),
+         Prima.Arg.new("namespace", :string, required: true)
+       ]},
+      description: description
+    )
+  end
+
+  defp held_answer do
+    text = fn name, opts -> Prima.Arg.new(name, :string, [required: true] ++ opts) end
+
+    Prima.Arg.new(
+      "held",
+      {:record,
+       [
+         text.("registry", description: "The registry they are held for"),
+         text.("name",
+           nullable: true,
+           description: "The person's name at the registry as recorded here, null when none is"
+         ),
+         Prima.Arg.new(
+           "push_tokens",
+           {:array,
+            Prima.Arg.new(
+              nil,
+              {:record,
+               [
+                 text.("namespace", []),
+                 text.("label", nullable: true, description: "Null when none was given"),
+                 text.("issued_at", description: "ISO 8601")
+               ]}
+            )},
+           required: true,
+           description: "The push tokens held here, by namespace, never their secrets"
+         ),
+         Prima.Arg.new(
+           "damaged_credentials",
+           {:array,
+            Prima.Arg.new(
+              nil,
+              {:record, [text.("id", []), text.("status", enum: ["corrupt"])]}
+            )},
+           required: true,
+           description: "The stored rows that do not open, by id"
+         )
+       ]},
+      description: "What this CYFR holds for the person at its registry"
+    )
+  end
+
+  defp legal_page_answer,
+    do:
+      Prima.Arg.new("page", {:map, Prima.Arg.new(nil, :json)},
+        description:
+          "The policy page as the registry publishes it, its text in content_markdown, with " <>
+            "registry, this CYFR's registry host, and base_url, the address a link naming a " <>
+            "path alone is read against"
+      )
+
+  defp registry_object(name, description),
+    do: Prima.Arg.new(name, {:map, Prima.Arg.new(nil, :json)}, description: description)
+
+  defp registry_json(name, description),
+    do: Prima.Arg.new(name, :json, description: description)
 
   def handle(%Context{} = ctx, %{"action" => action} = args)
       when action in @identity_mutations do

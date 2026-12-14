@@ -24,7 +24,7 @@ func TestRemove_PrintsWhatGoesAndSendsWhatItPrinted(t *testing.T) {
 		"Its webhook on-push is revoked, and its name is not used again.",
 		"The standing answers given for it in this athanor are forgotten.",
 	}
-	preview := mustJSON(t, map[string]any{
+	preview := contractAnswer(t, "entry.removal", "preview", "least", map[string]any{
 		"last": true,
 		"related": []map[string]any{
 			{"id": "sch-1", "kind": "schedule", "name": "nightly"},
@@ -32,7 +32,7 @@ func TestRemove_PrintsWhatGoesAndSendsWhatItPrinted(t *testing.T) {
 		},
 		"sentences": sentences,
 	})
-	deleted := mustJSON(t, map[string]any{
+	deleted := contractAnswer(t, "entry.delete", "receipt", "least", map[string]any{
 		"status":    "deleted",
 		"reference": "r:local.x:0.2.0",
 		"removed_with": []map[string]any{
@@ -81,11 +81,11 @@ func TestRemove_PrintsWhatGoesAndSendsWhatItPrinted(t *testing.T) {
 func TestRemove_OneOfTwoVersionsSendsNothingShown(t *testing.T) {
 	t.Setenv("CYFR_NO_INTERACTIVE", "1")
 	sentence := "It is deleted from this athanor. Its other versions stay, and nothing else goes with it."
-	preview := mustJSON(t, map[string]any{
+	preview := contractAnswer(t, "entry.removal", "preview", "least", map[string]any{
 		"last": false, "related": []any{}, "sentences": []string{sentence},
 	})
-	deleted := mustJSON(t, map[string]any{
-		"status": "deleted", "reference": "r:local.x:0.2.0", "removed_with": []any{},
+	deleted := contractAnswer(t, "entry.delete", "receipt", "least", map[string]any{
+		"status": "deleted", "reference": "r:local.x:0.2.0", "removed_with": []any{}, "answers_forgotten": 0,
 	})
 	srv := newCLIServer(t, "", preview, deleted)
 
@@ -101,15 +101,6 @@ func TestRemove_OneOfTwoVersionsSendsNothingShown(t *testing.T) {
 	if !reflect.DeepEqual(args["shown"], want) {
 		t.Fatalf("delete sent shown %v, want %v", args["shown"], want)
 	}
-}
-
-func mustJSON(t *testing.T, value any) string {
-	t.Helper()
-	raw, err := json.Marshal(value)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(raw)
 }
 
 // runRemoveSplit runs the command line with args against srv and answers
@@ -143,8 +134,8 @@ func runRemoveSplit(t *testing.T, srv *cliServer, args ...string) (string, strin
 // result's JSON; the delete sends what it showed.
 func TestRemove_JSONShowsThePreviewOnStderr(t *testing.T) {
 	t.Setenv("CYFR_NO_INTERACTIVE", "1")
-	preview := `{"last":true,"related":[{"id":"hook-1","kind":"webhook","name":"on-push"}],"sentences":["It is deleted from this athanor.","Its webhook on-push is revoked, and its name is not used again.","The standing answers given for it in this athanor are forgotten."]}`
-	deleted := `{"status":"deleted","reference":"r:local.x:0.2.0","removed_with":[{"kind":"webhook","name":"on-push"}]}`
+	preview := `{"last":true,"related":[{"id":"hook-1","kind":"webhook","name":"on-push"}],"sentences":["It is deleted from this athanor.","Its webhook on-push is revoked, and its name is not used again.","The standing answers given for it in this athanor are forgotten."],"shares":null}`
+	deleted := `{"status":"deleted","reference":"r:local.x:0.2.0","removed_with":[{"kind":"webhook","name":"on-push"}],"answers_forgotten":1}`
 	srv := newCLIServer(t, "", preview, deleted)
 
 	stdout, stderr, err := runRemoveSplit(t, srv, "remove", "r:local.x:0.2.0", "--json")
@@ -167,7 +158,7 @@ func TestRemove_JSONShowsThePreviewOnStderr(t *testing.T) {
 func TestRemove_AnUnwrittenPreviewRefusesTheDelete(t *testing.T) {
 	t.Setenv("CYFR_NO_INTERACTIVE", "1")
 	for _, args := range [][]string{{"remove", "r:local.x:0.2.0"}, {"remove", "r:local.x:0.2.0", "--json"}} {
-		preview := `{"last":true,"related":[{"id":"hook-1","kind":"webhook","name":"on-push"}],"sentences":["It is deleted from this athanor."]}`
+		preview := `{"last":true,"related":[{"id":"hook-1","kind":"webhook","name":"on-push"}],"sentences":["It is deleted from this athanor."],"shares":null}`
 		srv := newCLIServer(t, "", preview, `{"status":"deleted"}`)
 		// A file opened only for reading, handed as the stream: every
 		// write to it fails, on every platform the command line is

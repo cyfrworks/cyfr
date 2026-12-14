@@ -5,6 +5,7 @@ package cmd
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -62,39 +63,28 @@ var searchCmd = &cobra.Command{
 		if err != nil {
 			return handleToolError(err, "Search failed")
 		}
+		var found ops.EntrySearchAnswer
+		if err := ops.ReadAnswer(result, &found); err != nil {
+			return errors.New("CYFR's answer to entry.search is not the shape this command line reads.")
+		}
 		if flagJSON {
 			output.JSON(result)
 			return nil
 		}
-
-		entries, _ := result["entries"].([]any)
-		if len(entries) == 0 {
+		if len(found.Entries) == 0 {
 			fmt.Println("Nothing found.")
 		}
 
-		// Server handles deduplication and version merging.
-		type searchRow struct {
-			reference   string
-			kind        string
-			description string
-			version     string
-		}
-
-		var rows []searchRow
-
-		for _, c := range entries {
-			entry, ok := c.(map[string]any)
-			if !ok {
-				continue
+		// Server handles deduplication and version merging. A row the
+		// registry listed carries the registry's own values, read as text.
+		rows := make([]map[string]string, 0, len(found.Entries))
+		for _, entry := range found.Entries {
+			localVersion := ""
+			if v, ok := entry.LocalVersion.Get(); ok && v != nil {
+				localVersion = *v
 			}
-
-			// Build version display from server-provided fields
-			localVersion := strVal(entry, "local_version")
-			remoteLatest := strVal(entry, "remote_latest")
-			updateAvailable := false
-			if ua, ok := entry["update_available"].(bool); ok {
-				updateAvailable = ua
-			}
+			remoteLatest := rawText(entry.RemoteLatest)
+			updateAvailable, _ := entry.UpdateAvailable.Get()
 
 			versionDisplay := ""
 			switch {
@@ -105,43 +95,30 @@ var searchCmd = &cobra.Command{
 			case remoteLatest != "":
 				versionDisplay = remoteLatest + " (remote)"
 			default:
-				versionDisplay = strVal(entry, "version")
+				versionDisplay = rawText(entry.Version)
 			}
 
-			rows = append(rows, searchRow{
-				reference:   strVal(entry, "entry_ref"),
-				kind:        ref.KindWord(strVal(entry, "kind")),
-				description: strVal(entry, "description"),
-				version:     versionDisplay,
+			reference, _ := entry.EntryRef.Get()
+			rows = append(rows, map[string]string{
+				"REFERENCE":   reference,
+				"KIND":        ref.KindWord(rawText(entry.Kind)),
+				"VERSION":     versionDisplay,
+				"DESCRIPTION": rawText(entry.Description),
 			})
 		}
 
 		if len(rows) > 0 {
-			headers := []string{"REFERENCE", "KIND", "VERSION", "DESCRIPTION"}
-			tableRows := make([]map[string]string, 0, len(rows))
-			for _, r := range rows {
-				tableRows = append(tableRows, map[string]string{
-					"REFERENCE":   r.reference,
-					"KIND":        r.kind,
-					"VERSION":     r.version,
-					"DESCRIPTION": r.description,
-				})
-			}
-			output.Table(headers, tableRows)
+			output.Table([]string{"REFERENCE", "KIND", "VERSION", "DESCRIPTION"}, rows)
 			fmt.Fprintf(cmd.ErrOrStderr(), "\n%d result(s)\n", len(rows))
 		}
 
 		// Show all available versions per entry when --versions flag is set
 		if flagVersions {
 			fmt.Println()
-			for _, c := range entries {
-				entry, ok := c.(map[string]any)
-				if !ok {
-					continue
-				}
-				remoteVersions, _ := entry["remote_versions"].([]any)
+			for _, entry := range found.Entries {
+				remoteVersions, _ := entry.RemoteVersions.Get()
 				if len(remoteVersions) > 1 {
-					label := strVal(entry, "entry_ref")
+					label, _ := entry.EntryRef.Get()
 					if p := ref.ParseRef(label); p.HasVersion {
 						label = strings.TrimSuffix(label, ":"+p.Version)
 					}
@@ -150,7 +127,7 @@ var searchCmd = &cobra.Command{
 						if i > 0 {
 							fmt.Print(", ")
 						}
-						fmt.Print(v)
+						fmt.Print(rawText(ops.Value(v)))
 					}
 					fmt.Println()
 				}
@@ -160,9 +137,9 @@ var searchCmd = &cobra.Command{
 		// The registry's half: its failure is the answer's note; an answer
 		// with no note and no drawn row of the registry's is a registry that
 		// listed nothing. An embeddable search never asks it.
-		if note, ok := result["note"].(string); ok && note != "" {
+		if note, _ := found.Note.Get(); note != "" {
 			fmt.Fprintf(os.Stderr, "\nWarning: %s\n", note)
-		} else if !embeddable && !anyFromRegistry(entries) {
+		} else if !embeddable && !anyFromRegistry(found.Entries) {
 			fmt.Printf("The registry lists nothing matching %q.\n", query)
 		}
 		return nil
@@ -206,15 +183,22 @@ var inspectCmd = &cobra.Command{
 		if err != nil {
 			return handleToolError(err, "Inspect failed")
 		}
-		printResolutionFeedback(result, originalInput)
+		var entry ops.EntryInspectAnswer
+		readErr := ops.ReadAnswer(result, &entry)
 		if flagJSON {
 			output.JSON(result)
 		} else {
 			output.KeyValue(result)
-			printInspectDependencies(result)
-			if readme, ok := result["readme"].(string); ok && readme != "" {
+		}
+		if readErr != nil {
+			return errors.New("CYFR's answer to entry.inspect is not the shape this command line reads; it is shown above as given.")
+		}
+		printResolutionFeedback(entry, originalInput)
+		if !flagJSON {
+			printInspectDependencies(entry)
+			if readme, _ := entry.Readme.Get(); readme != nil && *readme != "" {
 				fmt.Println("\n--- README ---")
-				fmt.Println(readme)
+				fmt.Println(*readme)
 			}
 		}
 		return nil
@@ -242,10 +226,14 @@ var pullCmd = &cobra.Command{
 		if err != nil {
 			return handleToolError(err, "Pull failed")
 		}
+		var pulled ops.EntryPullAnswer
+		if !answered("entry.pull", result, &pulled) {
+			return nil
+		}
 		if flagJSON {
 			output.JSON(result)
 		} else {
-			printPullReceipt(result)
+			printPullReceipt(pulled)
 		}
 		return nil
 	},
@@ -289,30 +277,16 @@ lockfile their build installs from.`,
 		if err != nil {
 			return handleToolError(err, "Scaffold failed")
 		}
+		var created ops.EntryCreateAnswer
+		if !answered("entry.create", result, &created) {
+			return nil
+		}
 		if flagJSON {
 			output.JSON(result)
 			return nil
 		}
-
-		reference := strVal(result, "reference")
-		fmt.Printf("Created %s\n", reference)
-
-		if files, ok := result["files"].([]any); ok {
-			for _, f := range files {
-				if s, ok := f.(string); ok {
-					fmt.Printf("  %s\n", s)
-				}
-			}
-		}
-
-		if steps, ok := result["next_steps"].([]any); ok && len(steps) > 0 {
-			fmt.Println("\nNext steps:")
-			for i, s := range steps {
-				if str, ok := s.(string); ok {
-					fmt.Printf("  %d. %s\n", i+1, str)
-				}
-			}
-		}
+		fmt.Printf("Created %s\n", created.Reference)
+		printMade(created.Files, created.NextSteps)
 		return nil
 	},
 }
@@ -350,31 +324,16 @@ Copies its source, manifest and built files. The entry must carry its source
 		if err != nil {
 			return handleToolError(err, "Fork failed")
 		}
+		var forked ops.EntryForkAnswer
+		if !answered("entry.fork", result, &forked) {
+			return nil
+		}
 		if flagJSON {
 			output.JSON(result)
 			return nil
 		}
-
-		reference := strVal(result, "reference")
-		forkedFrom := strVal(result, "forked_from")
-		fmt.Printf("Forked %s → %s\n", forkedFrom, reference)
-
-		if files, ok := result["files"].([]any); ok {
-			for _, f := range files {
-				if s, ok := f.(string); ok {
-					fmt.Printf("  %s\n", s)
-				}
-			}
-		}
-
-		if steps, ok := result["next_steps"].([]any); ok && len(steps) > 0 {
-			fmt.Println("\nNext steps:")
-			for i, s := range steps {
-				if str, ok := s.(string); ok {
-					fmt.Printf("  %d. %s\n", i+1, str)
-				}
-			}
-		}
+		fmt.Printf("Forked %s → %s\n", forked.ForkedFrom, forked.Reference)
+		printMade(forked.Files, forked.NextSteps)
 		return nil
 	},
 }
@@ -403,8 +362,12 @@ var registryDiscoverCmd = &cobra.Command{
 		if err != nil {
 			return handleToolError(err, "Discover failed")
 		}
-		if entries, _ := result["entries"].([]any); !flagJSON && len(entries) == 0 {
-			fmt.Printf("%s lists nothing under %s.\n", str(result["registry"]), args[0])
+		var listed ops.EntryDiscoverAnswer
+		if err := ops.ReadAnswer(result, &listed); err != nil {
+			return errors.New("CYFR's answer to entry.discover is not the shape this command line reads.")
+		}
+		if !flagJSON && len(listed.Entries) == 0 {
+			fmt.Printf("%s lists nothing under %s.\n", listed.Registry, args[0])
 			return nil
 		}
 		return renderResult(result)
@@ -413,164 +376,170 @@ var registryDiscoverCmd = &cobra.Command{
 
 // anyFromRegistry is whether a drawn search row is the registry's: one
 // this athanor holds no version of, or one naming the registry's latest.
-func anyFromRegistry(entries []any) bool {
-	for _, e := range entries {
-		if entry, ok := e.(map[string]any); ok &&
-			(strVal(entry, "local_version") == "" || strVal(entry, "remote_latest") != "") {
+func anyFromRegistry(entries []ops.EntrySearchAnswerEntriesItem) bool {
+	for _, entry := range entries {
+		local, _ := entry.LocalVersion.Get()
+		if local == nil || *local == "" || rawText(entry.RemoteLatest) != "" {
 			return true
 		}
 	}
 	return false
 }
 
+// rawText is the text of a value the registry gave as its own, or "" when
+// it gave none or no string.
+func rawText(field ops.Field[json.RawMessage]) string {
+	raw, ok := field.Get()
+	if !ok {
+		return ""
+	}
+	var text string
+	if json.Unmarshal(raw, &text) != nil {
+		return ""
+	}
+	return text
+}
+
+// printMade prints the files a new or forked entry was made with and the
+// steps to take next.
+func printMade(files, steps []string) {
+	for _, file := range files {
+		fmt.Printf("  %s\n", file)
+	}
+	if len(steps) > 0 {
+		fmt.Println("\nNext steps:")
+		for i, step := range steps {
+			fmt.Printf("  %d. %s\n", i+1, step)
+		}
+	}
+}
+
 // printPullReceipt prints what a pull pulled, as CYFR answers it: the
 // reference it landed (resolved by CYFR when none was named), the
 // dependencies pulled with it, and as warnings those that could not be
 // pulled, the optional ones missing and CYFR's note.
-func printPullReceipt(result map[string]any) {
-	fmt.Printf("Pulled %s.\n", strVal(result, "entry_ref"))
-	if refs := strList(result["pulled_dependencies"]); len(refs) > 0 {
+func printPullReceipt(pulled ops.EntryPullAnswer) {
+	fmt.Printf("Pulled %s.\n", pulled.EntryRef)
+	if refs, _ := pulled.PulledDependencies.Get(); len(refs) > 0 {
 		fmt.Printf("Pulled %d %s: %s\n", len(refs), pluralize("dependency", len(refs)), strings.Join(refs, ", "))
 	}
-	if refs := strList(result["failed_pulls"]); len(refs) > 0 {
+	if refs, _ := pulled.FailedPulls.Get(); len(refs) > 0 {
 		fmt.Printf("Warning: %d %s could not be pulled: %s\n", len(refs), pluralize("dependency", len(refs)), strings.Join(refs, ", "))
 	}
-	if refs := strList(result["optional_missing"]); len(refs) > 0 {
+	if refs, _ := pulled.OptionalMissing.Get(); len(refs) > 0 {
 		fmt.Printf("Warning: %d optional %s not available: %s\n", len(refs), pluralize("dependency", len(refs)), strings.Join(refs, ", "))
 	}
-	if note := strVal(result, "warning"); note != "" {
+	if note, _ := pulled.Warning.Get(); note != "" {
 		fmt.Printf("Warning: %s\n", note)
 	}
 }
 
-// strList is the strings of a list in an answer.
-func strList(value any) []string {
-	items, _ := value.([]any)
-	refs := make([]string, 0, len(items))
-	for _, item := range items {
-		if s, ok := item.(string); ok {
-			refs = append(refs, s)
-		}
-	}
-	return refs
-}
-
-// printInspectDependencies displays an entry's dependencies.
-// Uses resolved inspect fields when available, otherwise the raw manifest.
-func printInspectDependencies(result map[string]any) {
-	// Check for resolved dependency fields (enriched inspect response)
-	if deps, ok := result["dependencies"]; ok {
+// printInspectDependencies displays an entry's dependencies: the resolved
+// tree when the answer carries one, otherwise the manifest's own list.
+func printInspectDependencies(entry ops.EntryInspectAnswer) {
+	if tree, ok := entry.Dependencies.Get(); ok {
 		fmt.Println("\nDependency Tree:")
-		if tree, ok := deps.([]any); ok {
-			printDepTree(tree, "  ")
+		for _, node := range tree {
+			printDepNode(node.DependencyRef, node.Optional, node.Cycle, "  ")
+			printDepTree(node.Children, "    ")
 		}
 
-		if allSat, ok := result["all_satisfied"].(bool); ok {
+		if allSat, ok := entry.AllSatisfied.Get(); ok {
 			if allSat {
 				fmt.Println("\nAll required dependencies satisfied.")
 			} else {
 				fmt.Println("\nMissing required dependencies:")
-				if missing, ok := result["missing"].([]any); ok {
-					for _, m := range missing {
-						if s, ok := m.(string); ok {
-							fmt.Printf("  - %s\n", s)
-						}
-					}
+				missing, _ := entry.Missing.Get()
+				for _, m := range missing {
+					fmt.Printf("  - %s\n", m)
 				}
 			}
 		}
 
-		if optMissing, ok := result["optional_missing"].([]any); ok && len(optMissing) > 0 {
-			refs := make([]string, 0, len(optMissing))
-			for _, p := range optMissing {
-				if s, ok := p.(string); ok {
-					refs = append(refs, s)
-				}
-			}
-			if len(refs) > 0 {
-				fmt.Fprintf(os.Stderr, "\nOptional dependencies not available: %s\n", strings.Join(refs, ", "))
-			}
+		if refs, _ := entry.OptionalMissing.Get(); len(refs) > 0 {
+			fmt.Fprintf(os.Stderr, "\nOptional dependencies not available: %s\n", strings.Join(refs, ", "))
 		}
 
-		if hasDyn, ok := result["has_dynamic"].(bool); ok && hasDyn {
+		if hasDyn, _ := entry.HasDynamic.Get(); hasDyn {
 			fmt.Println("\nThis reagent discovers additional dependencies at runtime.")
 		}
 
 		return
 	}
 
-	// Fallback: display from raw manifest
-	manifest, ok := result["manifest"]
-	if !ok {
-		return
+	// The manifest is the entry's own document, read as it is written.
+	var manifest struct {
+		Dependencies struct {
+			Static []struct {
+				Ref      any  `json:"ref"`
+				Optional bool `json:"optional"`
+				Reason   any  `json:"reason"`
+			} `json:"static"`
+			Dynamic struct {
+				Description string `json:"description"`
+			} `json:"dynamic"`
+		} `json:"dependencies"`
 	}
-	mMap, ok := manifest.(map[string]any)
-	if !ok {
-		return
-	}
-	deps, ok := mMap["dependencies"]
-	if !ok {
-		return
-	}
-	dMap, ok := deps.(map[string]any)
-	if !ok {
+	if json.Unmarshal(entry.Manifest, &manifest) != nil {
 		return
 	}
 
-	if static, ok := dMap["static"].([]any); ok && len(static) > 0 {
+	if static := manifest.Dependencies.Static; len(static) > 0 {
 		fmt.Println("\nDependencies:")
-		for _, dep := range static {
-			if d, ok := dep.(map[string]any); ok {
-				ref := d["ref"]
-				optional := d["optional"]
-				reason := d["reason"]
-				marker := ""
-				if opt, ok := optional.(bool); ok && opt {
-					marker = " (optional)"
-				}
-				line := fmt.Sprintf("  - %v%s", ref, marker)
-				if reason != nil && reason != "" {
-					line += fmt.Sprintf(" — %v", reason)
-				}
-				fmt.Println(line)
-			}
-		}
-	}
-
-	if dynamic, ok := dMap["dynamic"].(map[string]any); ok {
-		if desc, ok := dynamic["description"].(string); ok {
-			fmt.Printf("\nDynamic: %s\n", desc)
-		}
-	}
-}
-
-// printDepTree recursively prints a dependency tree with indentation.
-func printDepTree(nodes []any, indent string) {
-	for _, node := range nodes {
-		if n, ok := node.(map[string]any); ok {
-			ref := n["dependency_ref"]
+		for _, d := range static {
 			marker := ""
-			if opt, _ := n["optional"].(bool); opt {
+			if d.Optional {
 				marker = " (optional)"
 			}
-			if cycle, ok := n["cycle"].(bool); ok && cycle {
-				marker += " (cycle)"
+			line := fmt.Sprintf("  - %v%s", d.Ref, marker)
+			if d.Reason != nil && d.Reason != "" {
+				line += fmt.Sprintf(" — %v", d.Reason)
 			}
-			fmt.Printf("%s- %v%s\n", indent, ref, marker)
-			if children, ok := n["children"].([]any); ok && len(children) > 0 {
-				printDepTree(children, indent+"  ")
-			}
+			fmt.Println(line)
 		}
+	}
+
+	if desc := manifest.Dependencies.Dynamic.Description; desc != "" {
+		fmt.Printf("\nDynamic: %s\n", desc)
 	}
 }
 
-// printResolutionFeedback prints a message to stderr when the server auto-resolved
-// a version-less ref to a specific version.
-func printResolutionFeedback(result map[string]any, originalInput string) {
-	if resolvedFrom, ok := result["resolved_from"].(string); ok && resolvedFrom != "" {
-		if resolvedTo, ok := result["resolved_to"].(string); ok && resolvedTo != "" {
-			fmt.Fprintf(os.Stderr, "Resolved %s -> %s\n", originalInput, resolvedTo)
+// printDepNode prints one node of the dependency tree.
+func printDepNode(ref any, optional, cycle bool, indent string) {
+	marker := ""
+	if optional {
+		marker = " (optional)"
+	}
+	if cycle {
+		marker += " (cycle)"
+	}
+	fmt.Printf("%s- %v%s\n", indent, ref, marker)
+}
+
+// printDepTree prints the tree below its first level, which the
+// declaration leaves as JSON: a recursive tree has no finite record.
+func printDepTree(nodes []json.RawMessage, indent string) {
+	for _, raw := range nodes {
+		var node struct {
+			DependencyRef any               `json:"dependency_ref"`
+			Optional      bool              `json:"optional"`
+			Cycle         bool              `json:"cycle"`
+			Children      []json.RawMessage `json:"children"`
 		}
+		if json.Unmarshal(raw, &node) != nil {
+			continue
+		}
+		printDepNode(node.DependencyRef, node.Optional, node.Cycle, indent)
+		printDepTree(node.Children, indent+"  ")
+	}
+}
+
+// printResolutionFeedback says on stderr which version CYFR resolved a
+// version-less reference to: the answer names what was asked
+// (resolved_from) beside the entry it read (entry_ref).
+func printResolutionFeedback(entry ops.EntryInspectAnswer, originalInput string) {
+	if from, _ := entry.ResolvedFrom.Get(); from != "" && entry.EntryRef != "" {
+		fmt.Fprintf(os.Stderr, "Resolved %s -> %s\n", originalInput, entry.EntryRef)
 	}
 }
 

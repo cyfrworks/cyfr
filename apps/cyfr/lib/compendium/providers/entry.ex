@@ -77,7 +77,8 @@ defmodule Compendium.Providers.Entry do
             )
           ],
           kind: :read,
-          planes: [:external, :in_chain]
+          planes: [:external, :in_chain],
+          answers: search_answers()
         ),
         Operation.new(
           "entry",
@@ -94,7 +95,8 @@ defmodule Compendium.Providers.Entry do
           ],
           kind: :read,
           planes: [:external, :in_chain],
-          recovery: :replay_safe
+          recovery: :replay_safe,
+          answers: inspect_answers()
         ),
         # Signature verification follows the server's require_signed_pulls
         # setting and is rechecked at execution.
@@ -113,7 +115,8 @@ defmodule Compendium.Providers.Entry do
           ],
           kind: :write,
           planes: [:external, :in_chain],
-          permission: :entry_manage
+          permission: :entry_manage,
+          answers: pull_answers()
         ),
         Operation.new(
           "entry",
@@ -138,11 +141,13 @@ defmodule Compendium.Providers.Entry do
           # is nobody's publisher, so the gate admits a signed-in session
           # alone and discovery shows a key nothing it cannot run.
           consent: :interactive,
-          permission: :entry_manage
+          permission: :entry_manage,
+          answers: [push_answer()]
         ),
         Operation.new("entry", "categories", "Entry categories", [],
           kind: :read,
-          planes: [:external, :in_chain]
+          planes: [:external, :in_chain],
+          answers: [categories_answer()]
         ),
         Operation.new(
           "entry",
@@ -156,7 +161,8 @@ defmodule Compendium.Providers.Entry do
           ],
           kind: :read,
           planes: [:external, :in_chain],
-          permission: :entry_read
+          permission: :entry_read,
+          answers: [blob_answer()]
         ),
         Operation.new(
           "entry",
@@ -170,7 +176,8 @@ defmodule Compendium.Providers.Entry do
           ],
           kind: :read,
           planes: [:external, :in_chain],
-          permission: :entry_read
+          permission: :entry_read,
+          answers: [discover_answer()]
         ),
         Operation.new(
           "entry",
@@ -180,13 +187,14 @@ defmodule Compendium.Providers.Entry do
             Arg.new("kind", :string, description: @kind_doc, enum: Prima.EntryRef.kinds()),
             Arg.new("embeddable", :boolean, description: @embeddable_doc),
             Arg.new("limit", :integer,
-              description: "Maximum results to return (search action)",
-              default: 20
+              description: "Maximum results to return; more than 1000 is taken as 1000",
+              default: 1000
             )
           ],
           kind: :read,
           planes: [:external, :in_chain],
-          recovery: :replay_safe
+          recovery: :replay_safe,
+          answers: [listing_answer()]
         ),
         Operation.new(
           "entry",
@@ -196,7 +204,8 @@ defmodule Compendium.Providers.Entry do
             Arg.new("reference", :string, description: @reference_doc)
           ],
           kind: :read,
-          planes: [:external, :in_chain]
+          planes: [:external, :in_chain],
+          answers: status_answers()
         ),
         Operation.new(
           "entry",
@@ -236,7 +245,8 @@ defmodule Compendium.Providers.Entry do
           ],
           kind: :destructive,
           planes: [:external],
-          permission: :entry_manage
+          permission: :entry_manage,
+          answers: [deleted_answer()]
         ),
         Operation.new(
           "entry",
@@ -250,7 +260,8 @@ defmodule Compendium.Providers.Entry do
           ],
           kind: :read,
           planes: [:external],
-          permission: :entry_manage
+          permission: :entry_manage,
+          answers: [preview_answer()]
         ),
         # Reverts a bundled entry's local edits to exactly what the
         # release shipped — destructive to the edits, mirror of aqua.reset.
@@ -275,7 +286,8 @@ defmodule Compendium.Providers.Entry do
             sentence:
               "Its copy is replaced by the version CYFR ships, and every edit made to it is lost.",
             labels: %{"replaced" => "Replaced"}
-          }
+          },
+          answers: [reset_answer()]
         ),
         Operation.new(
           "entry",
@@ -305,7 +317,8 @@ defmodule Compendium.Providers.Entry do
           ],
           kind: :write,
           planes: [:external, :in_chain],
-          permission: :entry_manage
+          permission: :entry_manage,
+          answers: [created_answer()]
         ),
         Operation.new(
           "entry",
@@ -323,7 +336,8 @@ defmodule Compendium.Providers.Entry do
           ],
           kind: :write,
           planes: [:external, :in_chain],
-          permission: :entry_manage
+          permission: :entry_manage,
+          answers: [forked_answer()]
         ),
         # deprecate and yank carry :entry_manage like every sibling
         # mutation; the handlers' namespace-bearer check is the
@@ -349,7 +363,8 @@ defmodule Compendium.Providers.Entry do
           kind: :destructive,
           consent: :interactive,
           planes: [:external, :in_chain],
-          permission: :entry_manage
+          permission: :entry_manage,
+          answers: [registry_answer()]
         ),
         Operation.new(
           "entry",
@@ -368,7 +383,8 @@ defmodule Compendium.Providers.Entry do
           kind: :destructive,
           consent: :interactive,
           planes: [:external, :in_chain],
-          permission: :entry_manage
+          permission: :entry_manage,
+          answers: [registry_answer()]
         ),
         # The admission of an MCP `resources/read` of a compendium:// URI
         # (`Compendium.Provider.resource_templates/0`): the gate decides it
@@ -388,7 +404,8 @@ defmodule Compendium.Providers.Entry do
           planes: [:external],
           permission: :entry_read,
           recovery: :replay_safe,
-          resource_schemes: ["compendium"]
+          resource_schemes: ["compendium"],
+          answers: resource_answers()
         )
       ],
       description:
@@ -401,6 +418,510 @@ defmodule Compendium.Providers.Entry do
           "reagent's functions, each with the JSON Schemas of its arguments and result.",
       title: "Entry"
     )
+  end
+
+  # ============================================================================
+  # What each action answers
+  # ============================================================================
+
+  # Each success as its handler builds it (`Prima.Operation`'s `answers`).
+  # No word of an entry names an action: a view of the tool shows these to
+  # a caller shown only some of its actions. A manifest, a reagent's
+  # functions document and a registry's own values are theirs, so `:json`.
+
+  # A field always present unless `opts` say otherwise.
+  defp text(name, opts \\ []),
+    do: Prima.Arg.new(name, :string, Keyword.merge([required: true], opts))
+
+  defp strings(name, opts \\ []),
+    do:
+      Prima.Arg.new(
+        name,
+        {:array, Prima.Arg.new(nil, :string)},
+        Keyword.merge([required: true], opts)
+      )
+
+  defp record(name, fields, opts), do: Prima.Arg.new(name, {:record, fields}, opts)
+
+  defp rows(name, fields, opts),
+    do: Prima.Arg.new(name, {:array, Prima.Arg.new(nil, {:record, fields})}, opts)
+
+  # A row of this athanor's registry as `Compendium.Registry` answers it:
+  # every column of `Arca.Schemas.Entry`, its JSON columns decoded, and
+  # its pinned reference.
+  defp row_fields do
+    [
+      text("id"),
+      text("name"),
+      text("version"),
+      text("kind", enum: Prima.EntryRef.kinds(), description: "r a reagent, t a tincture"),
+      text("entry_ref", description: "Its pinned reference, kind:publisher.name:version"),
+      text("description"),
+      Prima.Arg.new("tags", {:array, Prima.Arg.new(nil, :json)},
+        required: true,
+        description: "Its tags, as its manifest gives them"
+      ),
+      text("category", nullable: true),
+      text("license", nullable: true),
+      text("digest"),
+      text("release_digest"),
+      Prima.Arg.new("size", :integer, required: true),
+      Prima.Arg.new("exports", :json, required: true, description: "Null for a tincture"),
+      Prima.Arg.new("functions", :json,
+        required: true,
+        description: "A reagent's functions document, null for a tincture"
+      ),
+      Prima.Arg.new("imports", :json,
+        required: true,
+        description: "A reagent's top-level import names, null for a tincture"
+      ),
+      Prima.Arg.new("manifest", :json,
+        required: true,
+        description: "Its manifest as stored, its text when it does not decode"
+      ),
+      text("publisher"),
+      text("publisher_id", nullable: true),
+      text("source", enum: Prima.EntrySource.values()),
+      Prima.Arg.new("signature_verified", :boolean, required: true),
+      text("signer_identity", nullable: true),
+      text("signer_issuer", nullable: true),
+      text("athanor_id"),
+      text("inserted_at", description: "ISO 8601"),
+      text("updated_at", description: "ISO 8601")
+    ]
+  end
+
+  # The fields a configured registry's row carries, each the registry's own
+  # value and each only when the registry sent it.
+  defp registry_row_fields,
+    do: Enum.map(Compendium.Registry.Client.row_fields(), &Prima.Arg.new(&1, :json))
+
+  # A row of a search: this athanor's row, the registry's, or a merge of
+  # the two annotated with the registry's versions. A field the registry's
+  # row can carry holds its value, so it is `:json`; the rest are this
+  # athanor's alone, each optional since the registry's row lacks them.
+  defp search_row_fields do
+    registry_fields = Compendium.Registry.Client.row_fields()
+
+    local_only =
+      row_fields()
+      |> Enum.reject(&(&1.name in registry_fields))
+      |> Enum.map(&%{&1 | required: false})
+
+    registry_row_fields() ++
+      local_only ++
+      [
+        Prima.Arg.new("local_version", :string,
+          nullable: true,
+          description: "The version installed here, null when none is"
+        ),
+        Prima.Arg.new("remote_latest", :json, description: "The registry's newest version"),
+        Prima.Arg.new("update_available", :boolean,
+          description: "Whether the registry's newest is newer than the version here"
+        ),
+        Prima.Arg.new("remote_versions", {:array, Prima.Arg.new(nil, :json)},
+          description: "Every version the registry answered"
+        )
+      ]
+  end
+
+  defp search_answers do
+    entries = fn -> rows("entries", search_row_fields(), required: true) end
+    total = fn -> Prima.Arg.new("total", :integer, required: true) end
+
+    [
+      record("results", [entries.(), total.()],
+        description:
+          "Rows of one place: this athanor's when source is local or embeddable is true, " <>
+            "the registry's when source is remote"
+      ),
+      record(
+        "merged",
+        [
+          entries.(),
+          total.(),
+          Prima.Arg.new("local_count", :integer, required: true),
+          Prima.Arg.new("remote_count", :integer, required: true)
+        ],
+        description: "Source all, the registry answering: this athanor's rows beside its own"
+      ),
+      record(
+        "incomplete",
+        [
+          entries.(),
+          total.(),
+          Prima.Arg.new("incomplete", :boolean, required: true, example: true),
+          text("registry_error", description: "Why the registry's rows are missing"),
+          text("note")
+        ],
+        description: "The registry did not answer: this athanor's rows alone, or none"
+      )
+    ]
+  end
+
+  # A dependency node of `Compendium.DependencyResolver.resolve_tree/3`,
+  # typed to its first level: its children are nodes of the same shape.
+  defp dependency_fields do
+    [
+      text("dependency_ref"),
+      text("dep_kind", enum: Prima.EntryRef.kinds()),
+      text("dep_namespace"),
+      text("dep_name"),
+      text("dep_version", nullable: true),
+      Prima.Arg.new("optional", :boolean, required: true),
+      Prima.Arg.new("reason", :json, required: true, description: "As its dependent declares it"),
+      Prima.Arg.new("cycle", :boolean, required: true),
+      Prima.Arg.new("children", {:array, Prima.Arg.new(nil, :json)},
+        required: true,
+        description: "Its own dependencies, each a node of this shape"
+      )
+    ]
+  end
+
+  # A success that may carry groups of fields, each group answered on a
+  # branch of its own: one entry per combination of the groups, requiring
+  # what its branches always carry and declaring nothing they never do.
+  # Each group is its choices, `{suffix, sentence, fields}`, the absent
+  # one's suffix "". A combination is named by the base and its suffixes,
+  # the base `entry` giving way to the first suffix.
+  defp variants({name, sentence, fields}, groups) do
+    groups
+    |> Enum.reduce([{name, [sentence], fields}], fn choices, built ->
+      for {name, said, fields} <- built, {suffix, sentence, more} <- choices do
+        {join_name(name, suffix), said ++ [sentence], fields ++ more}
+      end
+    end)
+    |> Enum.map(fn {name, said, fields} ->
+      record(name, fields, description: Enum.join(said, "; "))
+    end)
+  end
+
+  defp join_name(name, ""), do: name
+  defp join_name("entry", suffix), do: suffix
+  defp join_name(name, suffix), do: name <> "_" <> suffix
+
+  defp inspect_answers do
+    resolved = [
+      {"", "asked by its pinned reference", []},
+      {"resolved", "asked by another reference that resolved to it, a versionless one",
+       [
+         text("resolved_from", description: "The reference as asked")
+       ]}
+    ]
+
+    readme = [
+      {"", "include_readme not true", []},
+      {"with_readme", "include_readme true",
+       [
+         text("readme", nullable: true, description: "Its README.md, null when it has none")
+       ]}
+    ]
+
+    dependencies = [
+      rows("dependencies", dependency_fields(), required: true),
+      Prima.Arg.new("has_dynamic", :boolean, required: true),
+      Prima.Arg.new("all_satisfied", :boolean, required: true),
+      strings("missing", description: "Required dependencies not installed here"),
+      strings("optional_missing", description: "Optional dependencies not installed here")
+    ]
+
+    variants(
+      {"entry", "An entry whose manifest declares no dependencies", row_fields()},
+      [resolved, readme]
+    ) ++
+      variants(
+        {"with_dependencies", "An entry whose manifest declares dependencies, with their tree",
+         row_fields() ++ dependencies},
+        [resolved, readme]
+      )
+  end
+
+  defp pull_answers do
+    landed = [text("status", enum: ["pulled"]), text("entry_ref")]
+
+    registry =
+      landed ++
+        [
+          text("digest"),
+          text("manifest_digest"),
+          Prima.Arg.new("size", :integer, required: true),
+          text("kind", enum: Prima.EntryRef.kinds()),
+          text("source", enum: [Compendium.Source.oci()])
+        ]
+
+    stale = [
+      {"", "the registry confirmed its manifest", []},
+      {"stale", "the registry unreachable, a cached manifest answered",
+       [text("warning", description: "That the cached manifest may be stale")]}
+    ]
+
+    [
+      record("shipped", landed,
+        description: "A reference of the local namespace: the version CYFR ships, copied"
+      )
+    ] ++
+      variants(
+        {"registry", "From the registry, its manifest declaring no dependencies", registry},
+        [stale]
+      ) ++
+      variants(
+        {"with_dependencies", "From the registry, with what its manifest's dependencies took",
+         registry ++
+           [
+             strings("pulled_dependencies"),
+             strings("failed_pulls",
+               description: "Missing dependencies that could not be fetched"
+             ),
+             strings("optional_missing")
+           ]},
+        [stale]
+      )
+  end
+
+  defp push_answer do
+    record(
+      "receipt",
+      [
+        text("status", enum: ["pushed"]),
+        text("oci_reference"),
+        text("entry_ref"),
+        text("manifest_digest"),
+        text("registry")
+      ],
+      description: "Where the entry was published"
+    )
+  end
+
+  defp categories_answer do
+    record(
+      "roster",
+      [rows("categories", [text("name"), text("description")], required: true, min: 1)],
+      description: "The suggested values of a manifest's category"
+    )
+  end
+
+  defp blob_answer do
+    record("blob", [text("bytes", description: "Base64"), text("digest")],
+      description: "A reagent's component"
+    )
+  end
+
+  defp discover_answer do
+    record(
+      "listing",
+      [
+        text("registry", description: "The registry asked"),
+        rows("entries", registry_row_fields(), required: true),
+        Prima.Arg.new("total", :integer, required: true)
+      ],
+      description: "The configured registry's rows"
+    )
+  end
+
+  defp listing_answer do
+    listed =
+      row_fields() ++
+        [
+          text("provenance", enum: ["bundled", "user", "remote"]),
+          strings("shipped_versions", description: "Newest first"),
+          Prima.Arg.new("superseded", :boolean, required: true),
+          text("forked_from", nullable: true),
+          Prima.Arg.new("upstream_superseded", :boolean, required: true)
+        ]
+
+    record(
+      "rows",
+      [rows("entries", listed, required: true), Prima.Arg.new("total", :integer, required: true)],
+      description: "What this athanor holds, each with its provenance"
+    )
+  end
+
+  defp status_answers do
+    drift = fn value ->
+      text("drift",
+        enum: ["pristine", "modified"],
+        example: value,
+        description: "How a copy CYFR ships differs from what it shipped"
+      )
+    end
+
+    # Each branch's provenance is one the branch answers.
+    provenance = fn value ->
+      text("provenance",
+        enum: ["bundled", "bundled_modified", "user", "remote"],
+        example: value
+      )
+    end
+
+    drifts = [
+      {"", "nothing CYFR ships backs it (provenance user or remote)", [provenance.("user")]},
+      {"pristine", "a copy CYFR ships, unedited", [provenance.("bundled"), drift.("pristine")]},
+      {"modified", "a copy CYFR ships, edited",
+       [
+         provenance.("bundled_modified"),
+         drift.("modified"),
+         record("diff", [strings("added"), strings("removed"), strings("changed")],
+           required: true,
+           description: "The paths the edits changed"
+         )
+       ]}
+    ]
+
+    lineage = [
+      {"", "its manifest names no entry it was copied from", []},
+      {"lineage", "its manifest names the entry it was copied from",
+       [
+         text("forked_from", description: "The entry it was copied from"),
+         Prima.Arg.new("upstream_superseded", :boolean,
+           required: true,
+           description: "Whether a newer version of that entry is here"
+         )
+       ]}
+    ]
+
+    variants(
+      {"entry", "A reference given: that entry's provenance",
+       [
+         text("reference"),
+         strings("shipped_versions", description: "Newest first")
+       ]},
+      [drifts, lineage]
+    ) ++
+      [
+        record(
+          "overview",
+          [
+            rows(
+              "entries",
+              [
+                text("reference"),
+                text("provenance", enum: ["bundled", "user", "remote"]),
+                strings("shipped_versions"),
+                Prima.Arg.new("superseded", :boolean, required: true),
+                text("forked_from", nullable: true),
+                Prima.Arg.new("upstream_superseded", :boolean, required: true)
+              ],
+              required: true
+            ),
+            record(
+              "counts",
+              [
+                Prima.Arg.new("bundled", :integer, required: true),
+                Prima.Arg.new("user", :integer, required: true),
+                Prima.Arg.new("remote", :integer, required: true)
+              ],
+              required: true
+            )
+          ],
+          description: "No reference: every entry of the athanor"
+        )
+      ]
+  end
+
+  # A registration as `Compendium.Cascade` names it.
+  defp registration_kinds, do: Arca.CronSchedule.kinds() ++ ["webhook", "share"]
+
+  defp deleted_answer do
+    record(
+      "receipt",
+      [
+        text("status", enum: ["deleted"]),
+        text("reference"),
+        rows("removed_with", [text("kind", enum: registration_kinds()), text("name")],
+          required: true,
+          description: "What went with it"
+        ),
+        Prima.Arg.new("answers_forgotten", :integer,
+          required: true,
+          min: 0,
+          example: 1,
+          description: "How many standing answers given for it were forgotten"
+        )
+      ],
+      description: "The entry removed"
+    )
+  end
+
+  defp preview_answer do
+    record(
+      "preview",
+      [
+        Prima.Arg.new("last", :boolean,
+          required: true,
+          description: "Whether no other version of the name remains"
+        ),
+        rows("related", [text("id"), text("kind", enum: registration_kinds()), text("name")],
+          required: true,
+          description: "What would go with it"
+        ),
+        strings("sentences", min: 1, description: "What a person is shown, in order"),
+        text("shares",
+          nullable: true,
+          description: "The digest of a tincture's shares, null when none are bound"
+        )
+      ],
+      description: "What deleting the entry would take"
+    )
+  end
+
+  defp reset_answer do
+    record(
+      "receipt",
+      [text("status", enum: ["reset"]), text("reference"), text("replaced")],
+      description: "The copy replaced"
+    )
+  end
+
+  defp created_answer do
+    record(
+      "entry",
+      [
+        text("status", enum: ["created"]),
+        text("reference"),
+        strings("files", min: 1, description: "In write order"),
+        strings("next_steps", min: 1)
+      ],
+      description: "The entry scaffolded"
+    )
+  end
+
+  defp forked_answer do
+    record(
+      "entry",
+      [
+        text("status", enum: ["forked"]),
+        text("reference"),
+        text("forked_from"),
+        strings("files", min: 1),
+        strings("next_steps", min: 1)
+      ],
+      description: "The copy made under the local namespace"
+    )
+  end
+
+  defp registry_answer,
+    do: Prima.Arg.new("registry", :json, description: "The registry's own answer")
+
+  defp resource_answers do
+    mime = fn example ->
+      text("mimeType", enum: [Prima.MediaType.json(), Prima.MediaType.binary()], example: example)
+    end
+
+    [
+      record(
+        "metadata",
+        [text("content", description: "The entry's row as JSON"), mime.(Prima.MediaType.json())],
+        description: "A compendium://entries/ URI"
+      ),
+      record(
+        "asset",
+        [
+          text("content", description: "The file's bytes, base64"),
+          mime.(Prima.MediaType.binary())
+        ],
+        description: "A compendium://assets/ URI"
+      )
+    ]
   end
 
   # Search action - search for entries. Searches the local registry and,

@@ -190,6 +190,10 @@ defmodule Prima.RegistryRequest do
   @spec operations() :: [operation()]
   def operations, do: @bodies |> Map.keys() |> Enum.sort()
 
+  @doc "An operation's body keys: those it requires and those it may carry."
+  @spec body_keys(operation()) :: {[String.t()], [String.t()]}
+  def body_keys(operation), do: Map.fetch!(@bodies, operation)
+
   @doc "The largest request, in bytes."
   @spec max_bytes() :: pos_integer()
   def max_bytes, do: @max_bytes

@@ -111,6 +111,9 @@ defmodule PrismWeb.RegistryLive do
   end
 
   @unreadable "The registry's answer could not be read."
+  @issued_unread "Push token issued, but its secret could not be read. " <>
+                   "Revoke it and issue another to copy one."
+  @no_sign_page "The request waits for your passkey, but CYFR named no page to sign it on here."
 
   @acts ~w(deprecate yank revoke-token add-member update-member remove-member)
 
@@ -172,21 +175,17 @@ defmodule PrismWeb.RegistryLive do
           "argument" => argument
         }
 
-        case sign(socket, "registry/appeal", args) do
-          {:ok, socket} ->
-            {:noreply,
-             socket
-             |> put_flash(
-               :info,
-               "Sign the appeal for #{entry_id} with your passkey in the new tab."
-             )
-             |> assign_appeal_idle()}
+        asked = "Sign the appeal for #{entry_id} with your passkey in the new tab."
 
+        case sign(socket, "registry/appeal", args, asked) do
           {:error, err} ->
             {:noreply,
              socket
              |> assign(:appeal_argument, argument)
              |> assign(:appeal_error, "Submit failed: #{error_message(err)}")}
+
+          socket ->
+            {:noreply, assign_appeal_idle(socket)}
         end
     end
   end
@@ -483,8 +482,15 @@ defmodule PrismWeb.RegistryLive do
          |> put_flash(:info, "Push token issued. Copy it now — it won't be shown again.")
          |> load_managed()}
 
+      # The registry made the token whatever its answer carried: never a
+      # failure, and the token is listed to revoke.
       {:ok, _no_token, socket} ->
-        {:noreply, put_flash(socket, :error, @unreadable)}
+        socket =
+          if socket.assigns.managing == slug,
+            do: socket,
+            else: socket |> assign(:managing, slug) |> assign_managed_idle()
+
+        {:noreply, socket |> put_flash(:info, @issued_unread) |> load_managed()}
 
       {:asked, socket} ->
         {:noreply, socket}
@@ -495,9 +501,9 @@ defmodule PrismWeb.RegistryLive do
   end
 
   defp sync(socket) do
-    case sign(socket, "registry/sync", %{}) do
-      {:ok, socket} -> put_flash(socket, :info, "Sign the sync with your passkey in the new tab.")
+    case sign(socket, "registry/sync", %{}, "Sign the sync with your passkey in the new tab.") do
       {:error, reason} -> put_flash(socket, :error, "Sync failed: #{error_message(reason)}")
+      socket -> socket
     end
   end
 
@@ -507,29 +513,31 @@ defmodule PrismWeb.RegistryLive do
         put_flash(socket, :error, "Name the domain of the publisher namespace.")
 
       slug ->
-        case sign(socket, tool, %{"slug" => slug}) do
-          {:ok, socket} ->
-            put_flash(
-              socket,
-              :info,
-              "Sign the #{what} of #{slug} with your passkey in the new tab."
-            )
+        asked = "Sign the #{what} of #{slug} with your passkey in the new tab."
 
+        case sign(socket, tool, %{"slug" => slug}, asked) do
           {:error, reason} ->
             put_flash(socket, :error, "The #{what} failed: #{error_message(reason)}")
+
+          socket ->
+            socket
         end
     end
   end
 
   # The request a registry act answers, signed at the account pages in a
-  # new tab through this page's layer.
-  defp sign(socket, tool, args) do
+  # new tab through this page's layer, the sentence `asked` saying so. The
+  # request is made whether or not CYFR names a page to sign it on: one
+  # without `url` says it waits for the passkey, never that it failed.
+  defp sign(socket, tool, args, asked) do
     case call_tool(socket, tool, args) do
       {:ok, %{url: url}} when is_binary(url) ->
-        {:ok, push_event(socket, "system_layer:hop", %{layer: SystemLayer.layer_id(), url: url})}
+        socket
+        |> push_event("system_layer:hop", %{layer: SystemLayer.layer_id(), url: url})
+        |> put_flash(:info, asked)
 
       {:ok, _no_page} ->
-        {:error, :unavailable}
+        put_flash(socket, :info, @no_sign_page)
 
       {:error, reason} ->
         {:error, reason}
