@@ -158,7 +158,7 @@
 {"args":{"name":"x","tools_remove":null},"canonical":false,"name":"tools_remove null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'tools_remove' must be an array"}}},
 {"args":{"name":"x","tools_remove":[]},"name":"tools_remove []","outcome":{"passed":{"name":"x","tools_remove":[]}}},
 {"args":{"name":"x","tools_mode":null},"canonical":false,"name":"tools_mode null","outcome":{"passed":{"name":"x","tools_mode":null}}},
-{"args":{"name":"x","tools_mode":""},"name":"tools_mode \"\"","outcome":{"refused":{"class":"invalid_argument","message":"Field 'tools_mode' is not an allowed value"}}},
+{"args":{"name":"x","tools_mode":""},"name":"tools_mode \"\"","outcome":{"refused":{"class":"invalid_argument","message":"Field 'tools_mode' is not an allowed value"}},"type_holds":"the generated type carries no enum check; the cast refuses it"},
 {"args":{"content":null,"name":"x"},"canonical":false,"name":"content null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'content' must be a string"}}},
 {"args":{"content":"","name":"x"},"logged":{"content":{"digest":"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","size":0},"name":"x"},"name":"content \"\"","outcome":{"passed":{"content":"","name":"x"}}},
 {"args":{"disabled":null,"name":"x"},"canonical":false,"name":"disabled null","outcome":{"passed":{"disabled":null,"name":"x"}}},
@@ -204,7 +204,7 @@
 {"args":{"key":"Enter"},"logged":{"key":"[REDACTED]"},"name":"base","outcome":{"passed":{"key":"Enter"}}},
 {"args":{},"name":"key absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: key"}}},
 {"args":{"key":null},"canonical":false,"logged":{"key":"[REDACTED]"},"name":"key null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'key' must be a string"}}},
-{"args":{"key":""},"logged":{"key":"[REDACTED]"},"name":"key \"\"","outcome":{"refused":{"class":"invalid_argument","message":"Field 'key' is not an allowed value"}}}
+{"args":{"key":""},"logged":{"key":"[REDACTED]"},"name":"key \"\"","outcome":{"refused":{"class":"invalid_argument","message":"Field 'key' is not an allowed value"}},"type_holds":"the generated type carries no enum check; the cast refuses it"}
 ]},
 {"action":"open","planes":["in_chain"],"tool":"browser","examples":[
 {"args":{"url":"x"},"name":"base","outcome":{"passed":{"url":"x"}}},
@@ -217,7 +217,7 @@
 {"args":{"html":null},"canonical":false,"name":"html null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'html' must be a string"}}},
 {"args":{"html":""},"name":"html \"\"","outcome":{"passed":{"html":""}}},
 {"args":{"files":null},"canonical":false,"name":"files null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'files' must be an array"}}},
-{"args":{"files":[]},"name":"files []","outcome":{"refused":{"class":"invalid_argument","message":"Field 'files' must be at least 1"}}},
+{"args":{"files":[]},"name":"files []","outcome":{"refused":{"class":"invalid_argument","message":"Field 'files' must be at least 1"}},"type_holds":"the generated type carries no min check; the cast refuses it"},
 {"args":{"name":null},"canonical":false,"name":"name null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'name' must be a string"}}},
 {"args":{"name":""},"name":"name \"\"","outcome":{"passed":{"name":""}}},
 {"args":{"entry":null},"canonical":false,"name":"entry null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'entry' must be a string"}}},
@@ -258,10 +258,10 @@
 {"args":{"height":16,"thread":"","width":16},"name":"thread \"\"","outcome":{"passed":{"height":16,"thread":"","width":16}}},
 {"args":{"height":16,"thread":"x"},"name":"width absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: width"}}},
 {"args":{"height":16,"thread":"x","width":null},"canonical":false,"name":"width null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'width' must be an integer"}}},
-{"args":{"height":16,"thread":"x","width":0},"name":"width 0","outcome":{"refused":{"class":"invalid_argument","message":"Field 'width' must be at least 16"}}},
+{"args":{"height":16,"thread":"x","width":0},"name":"width 0","outcome":{"refused":{"class":"invalid_argument","message":"Field 'width' must be at least 16"}},"type_holds":"the generated type carries no min check; the cast refuses it"},
 {"args":{"thread":"x","width":16},"name":"height absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: height"}}},
 {"args":{"height":null,"thread":"x","width":16},"canonical":false,"name":"height null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'height' must be an integer"}}},
-{"args":{"height":0,"thread":"x","width":16},"name":"height 0","outcome":{"refused":{"class":"invalid_argument","message":"Field 'height' must be at least 16"}}}
+{"args":{"height":0,"thread":"x","width":16},"name":"height 0","outcome":{"refused":{"class":"invalid_argument","message":"Field 'height' must be at least 16"}},"type_holds":"the generated type carries no min check; the cast refuses it"}
 ]},
 {"action":"compile","planes":["external","in_chain"],"tool":"build","examples":[
 {"args":{"reference":"x"},"name":"base","outcome":{"passed":{"reference":"x"}}},
@@ -335,7 +335,7 @@
 {"args":{"canvas":"x","frame":"","outcome":"ready","version":"x"},"name":"frame \"\"","outcome":{"passed":{"canvas":"x","frame":"","outcome":"ready","version":"x"}}},
 {"args":{"canvas":"x","frame":"x","version":"x"},"name":"outcome absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: outcome"}}},
 {"args":{"canvas":"x","frame":"x","outcome":null,"version":"x"},"canonical":false,"name":"outcome null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'outcome' must be a string"}}},
-{"args":{"canvas":"x","frame":"x","outcome":"","version":"x"},"name":"outcome \"\"","outcome":{"refused":{"class":"invalid_argument","message":"Field 'outcome' is not an allowed value"}}}
+{"args":{"canvas":"x","frame":"x","outcome":"","version":"x"},"name":"outcome \"\"","outcome":{"refused":{"class":"invalid_argument","message":"Field 'outcome' is not an allowed value"}},"type_holds":"the generated type carries no enum check; the cast refuses it"}
 ]},
 {"action":"catalog","planes":["external","in_chain"],"tool":"canvas","examples":[
 {"args":{},"name":"base","outcome":{"passed":{}}}
@@ -359,7 +359,7 @@
 {"args":{"files":{},"name":"","template":"vanilla"},"name":"name \"\"","outcome":{"passed":{"files":{},"name":"","template":"vanilla"}}},
 {"args":{"files":{},"name":"x"},"name":"template absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: template"}}},
 {"args":{"files":{},"name":"x","template":null},"canonical":false,"name":"template null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'template' must be a string"}}},
-{"args":{"files":{},"name":"x","template":""},"name":"template \"\"","outcome":{"refused":{"class":"invalid_argument","message":"Field 'template' is not an allowed value"}}},
+{"args":{"files":{},"name":"x","template":""},"name":"template \"\"","outcome":{"refused":{"class":"invalid_argument","message":"Field 'template' is not an allowed value"}},"type_holds":"the generated type carries no enum check; the cast refuses it"},
 {"args":{"name":"x","template":"vanilla"},"name":"files absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: files"}}},
 {"args":{"files":null,"name":"x","template":"vanilla"},"canonical":false,"name":"files null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'files' must be an object"}}},
 {"args":{"data":null,"files":{},"name":"x","template":"vanilla"},"canonical":false,"name":"data null","outcome":{"passed":{"data":null,"files":{},"name":"x","template":"vanilla"}}},
@@ -405,7 +405,7 @@
 {"args":{"acts":[{"act":"answer","card":"x"}]},"name":"base","outcome":{"passed":{"acts":[{"act":"answer","card":"x"}]}}},
 {"args":{},"name":"acts absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: acts"}}},
 {"args":{"acts":null},"canonical":false,"name":"acts null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'acts' must be an array"}}},
-{"args":{"acts":[]},"name":"acts []","outcome":{"refused":{"class":"invalid_argument","message":"Field 'acts' must be at least 1"}}}
+{"args":{"acts":[]},"name":"acts []","outcome":{"refused":{"class":"invalid_argument","message":"Field 'acts' must be at least 1"}},"type_holds":"the generated type carries no min check; the cast refuses it"}
 ]},
 {"action":"put","planes":["in_chain"],"tool":"card","examples":[
 {"args":{"cards":[{}]},"name":"base","outcome":{"passed":{"cards":[{}]}}},
@@ -413,7 +413,7 @@
 {"args":{"cards":[{}],"thread":""},"name":"thread \"\"","outcome":{"passed":{"cards":[{}],"thread":""}}},
 {"args":{},"name":"cards absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: cards"}}},
 {"args":{"cards":null},"canonical":false,"name":"cards null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'cards' must be an array"}}},
-{"args":{"cards":[]},"name":"cards []","outcome":{"refused":{"class":"invalid_argument","message":"Field 'cards' must be at least 1"}}}
+{"args":{"cards":[]},"name":"cards []","outcome":{"refused":{"class":"invalid_argument","message":"Field 'cards' must be at least 1"}},"type_holds":"the generated type carries no min check; the cast refuses it"}
 ]},
 {"action":"read","planes":["in_chain"],"tool":"card","examples":[
 {"args":{},"name":"base","outcome":{"passed":{}}},
@@ -567,7 +567,7 @@
 {"args":{"tool":null},"canonical":false,"name":"tool null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'tool' must be a string"}}},
 {"args":{"tool":""},"name":"tool \"\"","outcome":{"passed":{"tool":""}}},
 {"args":{"admission":null},"canonical":false,"name":"admission null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'admission' must be a string"}}},
-{"args":{"admission":""},"name":"admission \"\"","outcome":{"refused":{"class":"invalid_argument","message":"Field 'admission' is not an allowed value"}}},
+{"args":{"admission":""},"name":"admission \"\"","outcome":{"refused":{"class":"invalid_argument","message":"Field 'admission' is not an allowed value"}},"type_holds":"the generated type carries no enum check; the cast refuses it"},
 {"args":{"refusal_class":null},"canonical":false,"name":"refusal_class null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'refusal_class' must be a string"}}},
 {"args":{"refusal_class":""},"name":"refusal_class \"\"","outcome":{"passed":{"refusal_class":""}}},
 {"args":{"since":null},"canonical":false,"name":"since null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'since' must be a string"}}},
@@ -582,7 +582,7 @@
 {"args":{"tool":null},"canonical":false,"name":"tool null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'tool' must be a string"}}},
 {"args":{"tool":""},"name":"tool \"\"","outcome":{"passed":{"tool":""}}},
 {"args":{"admission":null},"canonical":false,"name":"admission null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'admission' must be a string"}}},
-{"args":{"admission":""},"name":"admission \"\"","outcome":{"refused":{"class":"invalid_argument","message":"Field 'admission' is not an allowed value"}}},
+{"args":{"admission":""},"name":"admission \"\"","outcome":{"refused":{"class":"invalid_argument","message":"Field 'admission' is not an allowed value"}},"type_holds":"the generated type carries no enum check; the cast refuses it"},
 {"args":{"refusal_class":null},"canonical":false,"name":"refusal_class null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'refusal_class' must be a string"}}},
 {"args":{"refusal_class":""},"name":"refusal_class \"\"","outcome":{"passed":{"refusal_class":""}}},
 {"args":{"since":null},"canonical":false,"name":"since null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'since' must be a string"}}},
@@ -632,7 +632,7 @@
 {"args":{"effect":"allow","id":""},"name":"id \"\"","outcome":{"passed":{"effect":"allow","id":""}}},
 {"args":{"id":"x"},"name":"effect absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: effect"}}},
 {"args":{"effect":null,"id":"x"},"canonical":false,"name":"effect null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'effect' must be a string"}}},
-{"args":{"effect":"","id":"x"},"name":"effect \"\"","outcome":{"refused":{"class":"invalid_argument","message":"Field 'effect' is not an allowed value"}}}
+{"args":{"effect":"","id":"x"},"name":"effect \"\"","outcome":{"refused":{"class":"invalid_argument","message":"Field 'effect' is not an allowed value"}},"type_holds":"the generated type carries no enum check; the cast refuses it"}
 ]},
 {"action":"requests","planes":["external"],"tool":"door","examples":[
 {"args":{},"name":"base","outcome":{"passed":{}}}
@@ -644,7 +644,7 @@
 {"args":{"decision":"allow","id":""},"name":"id \"\"","outcome":{"passed":{"decision":"allow","id":""}}},
 {"args":{"id":"x"},"name":"decision absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: decision"}}},
 {"args":{"decision":null,"id":"x"},"canonical":false,"name":"decision null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'decision' must be a string"}}},
-{"args":{"decision":"","id":"x"},"name":"decision \"\"","outcome":{"refused":{"class":"invalid_argument","message":"Field 'decision' is not an allowed value"}}}
+{"args":{"decision":"","id":"x"},"name":"decision \"\"","outcome":{"refused":{"class":"invalid_argument","message":"Field 'decision' is not an allowed value"}},"type_holds":"the generated type carries no enum check; the cast refuses it"}
 ]},
 {"action":"categories","planes":["external","in_chain"],"tool":"entry","examples":[
 {"args":{},"name":"base","outcome":{"passed":{}}}
@@ -656,11 +656,11 @@
 {"args":{"kind":"r","name":""},"name":"name \"\"","outcome":{"passed":{"kind":"r","name":""}}},
 {"args":{"name":"x"},"name":"kind absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: kind"}}},
 {"args":{"kind":null,"name":"x"},"canonical":false,"name":"kind null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'kind' must be a string"}}},
-{"args":{"kind":"","name":"x"},"name":"kind \"\"","outcome":{"refused":{"class":"invalid_argument","message":"Field 'kind' is not an allowed value"}}},
+{"args":{"kind":"","name":"x"},"name":"kind \"\"","outcome":{"refused":{"class":"invalid_argument","message":"Field 'kind' is not an allowed value"}},"type_holds":"the generated type carries no enum check; the cast refuses it"},
 {"args":{"kind":"r","name":"x","version":null},"canonical":false,"name":"version null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'version' must be a string"}}},
 {"args":{"kind":"r","name":"x","version":""},"name":"version \"\"","outcome":{"passed":{"kind":"r","name":"x","version":""}}},
 {"args":{"kind":"r","name":"x","template":null},"canonical":false,"name":"template null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'template' must be a string"}}},
-{"args":{"kind":"r","name":"x","template":""},"name":"template \"\"","outcome":{"refused":{"class":"invalid_argument","message":"Field 'template' is not an allowed value"}}}
+{"args":{"kind":"r","name":"x","template":""},"name":"template \"\"","outcome":{"refused":{"class":"invalid_argument","message":"Field 'template' is not an allowed value"}},"type_holds":"the generated type carries no enum check; the cast refuses it"}
 ]},
 {"action":"delete","planes":["external"],"tool":"entry","examples":[
 {"args":{"reference":"x","shown":{"answers":false,"registrations":[]}},"name":"base","outcome":{"passed":{"reference":"x","shown":{"answers":false,"registrations":[]}}}},
@@ -685,7 +685,7 @@
 {"args":{"namespace":null},"canonical":false,"name":"namespace null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'namespace' must be a string"}}},
 {"args":{"namespace":""},"name":"namespace \"\"","outcome":{"passed":{"namespace":""}}},
 {"args":{"kind":null},"canonical":false,"name":"kind null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'kind' must be a string"}}},
-{"args":{"kind":""},"name":"kind \"\"","outcome":{"refused":{"class":"invalid_argument","message":"Field 'kind' is not an allowed value"}}}
+{"args":{"kind":""},"name":"kind \"\"","outcome":{"refused":{"class":"invalid_argument","message":"Field 'kind' is not an allowed value"}},"type_holds":"the generated type carries no enum check; the cast refuses it"}
 ]},
 {"action":"fork","planes":["external","in_chain"],"tool":"entry","examples":[
 {"args":{"reference":"x"},"name":"base","outcome":{"passed":{"reference":"x"}}},
@@ -714,7 +714,7 @@
 {"action":"list","planes":["external","in_chain"],"tool":"entry","examples":[
 {"args":{},"name":"base","outcome":{"passed":{}}},
 {"args":{"kind":null},"canonical":false,"name":"kind null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'kind' must be a string"}}},
-{"args":{"kind":""},"name":"kind \"\"","outcome":{"refused":{"class":"invalid_argument","message":"Field 'kind' is not an allowed value"}}},
+{"args":{"kind":""},"name":"kind \"\"","outcome":{"refused":{"class":"invalid_argument","message":"Field 'kind' is not an allowed value"}},"type_holds":"the generated type carries no enum check; the cast refuses it"},
 {"args":{"embeddable":null},"canonical":false,"name":"embeddable null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'embeddable' must be a boolean"}}},
 {"args":{"embeddable":false},"name":"embeddable false","outcome":{"passed":{"embeddable":false}}},
 {"args":{"limit":null},"canonical":false,"name":"limit null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'limit' must be an integer"}}},
@@ -761,7 +761,7 @@
 {"args":{"query":null},"canonical":false,"name":"query null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'query' must be a string"}}},
 {"args":{"query":""},"name":"query \"\"","outcome":{"passed":{"query":""}}},
 {"args":{"kind":null},"canonical":false,"name":"kind null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'kind' must be a string"}}},
-{"args":{"kind":""},"name":"kind \"\"","outcome":{"refused":{"class":"invalid_argument","message":"Field 'kind' is not an allowed value"}}},
+{"args":{"kind":""},"name":"kind \"\"","outcome":{"refused":{"class":"invalid_argument","message":"Field 'kind' is not an allowed value"}},"type_holds":"the generated type carries no enum check; the cast refuses it"},
 {"args":{"embeddable":null},"canonical":false,"name":"embeddable null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'embeddable' must be a boolean"}}},
 {"args":{"embeddable":false},"name":"embeddable false","outcome":{"passed":{"embeddable":false}}},
 {"args":{"category":null},"canonical":false,"name":"category null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'category' must be a string"}}},
@@ -773,7 +773,7 @@
 {"args":{"limit":null},"canonical":false,"name":"limit null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'limit' must be an integer"}}},
 {"args":{"limit":0},"name":"limit 0","outcome":{"passed":{"limit":0}}},
 {"args":{"source":null},"canonical":false,"name":"source null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'source' must be a string"}}},
-{"args":{"source":""},"name":"source \"\"","outcome":{"refused":{"class":"invalid_argument","message":"Field 'source' is not an allowed value"}}}
+{"args":{"source":""},"name":"source \"\"","outcome":{"refused":{"class":"invalid_argument","message":"Field 'source' is not an allowed value"}},"type_holds":"the generated type carries no enum check; the cast refuses it"}
 ]},
 {"action":"status","planes":["external","in_chain"],"tool":"entry","examples":[
 {"args":{},"name":"base","outcome":{"passed":{}}},
@@ -799,7 +799,7 @@
 {"args":{"limit":null},"canonical":false,"name":"limit null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'limit' must be an integer"}}},
 {"args":{"limit":0},"name":"limit 0","outcome":{"passed":{"limit":0}}},
 {"args":{"status":null},"canonical":false,"name":"status null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'status' must be a string"}}},
-{"args":{"status":""},"name":"status \"\"","outcome":{"refused":{"class":"invalid_argument","message":"Field 'status' is not an allowed value"}}}
+{"args":{"status":""},"name":"status \"\"","outcome":{"refused":{"class":"invalid_argument","message":"Field 'status' is not an allowed value"}},"type_holds":"the generated type carries no enum check; the cast refuses it"}
 ]},
 {"action":"logs","planes":["external","in_chain"],"tool":"execution","examples":[
 {"args":{"execution_id":"x"},"name":"base","outcome":{"passed":{"execution_id":"x"}}},
@@ -940,7 +940,7 @@
 {"args":{"paths":["x"],"to":"x"},"name":"base","outcome":{"passed":{"paths":["x"],"to":"x"}}},
 {"args":{"to":"x"},"name":"paths absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: paths"}}},
 {"args":{"paths":null,"to":"x"},"canonical":false,"name":"paths null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'paths' must be an array"}}},
-{"args":{"paths":[],"to":"x"},"name":"paths []","outcome":{"refused":{"class":"invalid_argument","message":"Field 'paths' must be at least 1"}}},
+{"args":{"paths":[],"to":"x"},"name":"paths []","outcome":{"refused":{"class":"invalid_argument","message":"Field 'paths' must be at least 1"}},"type_holds":"the generated type carries no min check; the cast refuses it"},
 {"args":{"paths":["x"]},"name":"to absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: to"}}},
 {"args":{"paths":["x"],"to":null},"canonical":false,"name":"to null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'to' must be a string"}}},
 {"args":{"paths":["x"],"to":""},"name":"to \"\"","outcome":{"passed":{"paths":["x"],"to":""}}},
@@ -973,7 +973,7 @@
 {"args":{"content":null,"path":"x"},"canonical":false,"name":"content null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'content' must be a string"}}},
 {"args":{"content":"","path":"x"},"logged":{"content":{"digest":"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","size":0},"path":"x"},"name":"content \"\"","outcome":{"passed":{"content":"","path":"x"}}},
 {"args":{"content":"x","encoding":null,"path":"x"},"canonical":false,"logged":{"content":{"digest":"sha256:2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881","size":1},"encoding":null,"path":"x"},"name":"encoding null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'encoding' must be a string"}}},
-{"args":{"content":"x","encoding":"","path":"x"},"logged":{"content":{"digest":"sha256:2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881","size":1},"encoding":"","path":"x"},"name":"encoding \"\"","outcome":{"refused":{"class":"invalid_argument","message":"Field 'encoding' is not an allowed value"}}}
+{"args":{"content":"x","encoding":"","path":"x"},"logged":{"content":{"digest":"sha256:2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881","size":1},"encoding":"","path":"x"},"name":"encoding \"\"","outcome":{"refused":{"class":"invalid_argument","message":"Field 'encoding' is not an allowed value"}},"type_holds":"the generated type carries no enum check; the cast refuses it"}
 ]},
 {"action":"create","planes":["external"],"tool":"invitation","examples":[
 {"args":{},"name":"base","outcome":{"passed":{}}},
@@ -1063,7 +1063,7 @@
 {"action":"get","planes":["external","in_chain"],"tool":"layout","examples":[
 {"args":{},"name":"base","outcome":{"passed":{}}},
 {"args":{"posture":null},"canonical":false,"name":"posture null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'posture' must be a string"}}},
-{"args":{"posture":""},"name":"posture \"\"","outcome":{"refused":{"class":"invalid_argument","message":"Field 'posture' is not an allowed value"}}},
+{"args":{"posture":""},"name":"posture \"\"","outcome":{"refused":{"class":"invalid_argument","message":"Field 'posture' is not an allowed value"}},"type_holds":"the generated type carries no enum check; the cast refuses it"},
 {"args":{"thread":null},"canonical":false,"name":"thread null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'thread' must be a string"}}},
 {"args":{"thread":""},"name":"thread \"\"","outcome":{"passed":{"thread":""}}}
 ]},
@@ -1089,7 +1089,7 @@
 {"action":"list","planes":["external","in_chain"],"tool":"notes","examples":[
 {"args":{},"name":"base","outcome":{"passed":{}}},
 {"args":{"limit":null},"canonical":false,"name":"limit null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'limit' must be an integer"}}},
-{"args":{"limit":0},"name":"limit 0","outcome":{"refused":{"class":"invalid_argument","message":"Field 'limit' must be at least 1"}}},
+{"args":{"limit":0},"name":"limit 0","outcome":{"refused":{"class":"invalid_argument","message":"Field 'limit' must be at least 1"}},"type_holds":"the generated type carries no min check; the cast refuses it"},
 {"args":{"after":null},"canonical":false,"name":"after null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'after' must be a string"}}},
 {"args":{"after":""},"name":"after \"\"","outcome":{"passed":{"after":""}}}
 ]},
@@ -1120,7 +1120,7 @@
 {"args":{"query":null},"canonical":false,"name":"query null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'query' must be a string"}}},
 {"args":{"query":""},"name":"query \"\"","outcome":{"passed":{"query":""}}},
 {"args":{"limit":null,"query":"x"},"canonical":false,"name":"limit null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'limit' must be an integer"}}},
-{"args":{"limit":0,"query":"x"},"name":"limit 0","outcome":{"refused":{"class":"invalid_argument","message":"Field 'limit' must be at least 1"}}},
+{"args":{"limit":0,"query":"x"},"name":"limit 0","outcome":{"refused":{"class":"invalid_argument","message":"Field 'limit' must be at least 1"}},"type_holds":"the generated type carries no min check; the cast refuses it"},
 {"args":{"after":null,"query":"x"},"canonical":false,"name":"after null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'after' must be a string"}}},
 {"args":{"after":"","query":"x"},"name":"after \"\"","outcome":{"passed":{"after":"","query":"x"}}}
 ]},
@@ -1249,7 +1249,7 @@
 {"args":{"epoch":1,"program":"y"},"name":"program changed","outcome":{"passed":{"epoch":1,"program":"y"}}},
 {"args":{"program":"x"},"name":"epoch absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: epoch"}}},
 {"args":{"epoch":null,"program":"x"},"canonical":false,"name":"epoch null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'epoch' must be an integer"}}},
-{"args":{"epoch":0,"program":"x"},"name":"epoch 0","outcome":{"refused":{"class":"invalid_argument","message":"Field 'epoch' must be at least 1"}}},
+{"args":{"epoch":0,"program":"x"},"name":"epoch 0","outcome":{"refused":{"class":"invalid_argument","message":"Field 'epoch' must be at least 1"}},"type_holds":"the generated type carries no min check; the cast refuses it"},
 {"args":{"epoch":1,"program":"x","terminal_args":null},"canonical":false,"logged":{"epoch":1,"program":"x","terminal_args":"[REDACTED]"},"name":"terminal_args null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'terminal_args' must be an array"}}},
 {"args":{"epoch":1,"program":"x","terminal_args":[]},"logged":{"epoch":1,"program":"x","terminal_args":"[REDACTED]"},"name":"terminal_args []","outcome":{"passed":{"epoch":1,"program":"x","terminal_args":[]}}},
 {"args":{"epoch":1,"program":"x","wait_ms":null},"canonical":false,"name":"wait_ms null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'wait_ms' must be an integer"}}},
@@ -1494,7 +1494,7 @@
 {"args":{"id":null},"canonical":false,"name":"id null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'id' must be a string"}}},
 {"args":{"id":""},"name":"id \"\"","outcome":{"passed":{"id":""}}},
 {"args":{"id":"x","kind":null},"canonical":false,"name":"kind null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'kind' must be a string"}}},
-{"args":{"id":"x","kind":""},"name":"kind \"\"","outcome":{"refused":{"class":"invalid_argument","message":"Field 'kind' is not an allowed value"}}},
+{"args":{"id":"x","kind":""},"name":"kind \"\"","outcome":{"refused":{"class":"invalid_argument","message":"Field 'kind' is not an allowed value"}},"type_holds":"the generated type carries no enum check; the cast refuses it"},
 {"args":{"attempt":null,"id":"x"},"canonical":false,"in_chain":{"passed":{"id":"x"}},"name":"attempt null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'attempt' must be a string"}}},
 {"args":{"attempt":"","id":"x"},"in_chain":{"passed":{"id":"x"}},"name":"attempt \"\"","outcome":{"passed":{"attempt":"","id":"x"}}}
 ]},
@@ -1502,7 +1502,7 @@
 {"args":{"action_ref":"x","action_type":"takedown","argument":"x"},"name":"base","outcome":{"passed":{"action_ref":"x","action_type":"takedown","argument":"x"}}},
 {"args":{"action_ref":"x","argument":"x"},"name":"action_type absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: action_type"}}},
 {"args":{"action_ref":"x","action_type":null,"argument":"x"},"canonical":false,"name":"action_type null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'action_type' must be a string"}}},
-{"args":{"action_ref":"x","action_type":"","argument":"x"},"name":"action_type \"\"","outcome":{"refused":{"class":"invalid_argument","message":"Field 'action_type' is not an allowed value"}}},
+{"args":{"action_ref":"x","action_type":"","argument":"x"},"name":"action_type \"\"","outcome":{"refused":{"class":"invalid_argument","message":"Field 'action_type' is not an allowed value"}},"type_holds":"the generated type carries no enum check; the cast refuses it"},
 {"args":{"action_type":"takedown","argument":"x"},"name":"action_ref absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: action_ref"}}},
 {"args":{"action_ref":null,"action_type":"takedown","argument":"x"},"canonical":false,"name":"action_ref null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'action_ref' must be a string"}}},
 {"args":{"action_ref":"","action_type":"takedown","argument":"x"},"name":"action_ref \"\"","outcome":{"passed":{"action_ref":"","action_type":"takedown","argument":"x"}}},
@@ -1560,7 +1560,7 @@
 {"args":{"role":"admin","slug":"x","target_personal_slug":""},"name":"target_personal_slug \"\"","outcome":{"passed":{"role":"admin","slug":"x","target_personal_slug":""}}},
 {"args":{"slug":"x","target_personal_slug":"x"},"name":"role absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: role"}}},
 {"args":{"role":null,"slug":"x","target_personal_slug":"x"},"canonical":false,"name":"role null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'role' must be a string"}}},
-{"args":{"role":"","slug":"x","target_personal_slug":"x"},"name":"role \"\"","outcome":{"refused":{"class":"invalid_argument","message":"Field 'role' is not an allowed value"}}}
+{"args":{"role":"","slug":"x","target_personal_slug":"x"},"name":"role \"\"","outcome":{"refused":{"class":"invalid_argument","message":"Field 'role' is not an allowed value"}},"type_holds":"the generated type carries no enum check; the cast refuses it"}
 ]},
 {"action":"members_list","planes":["external","in_chain"],"tool":"registry","examples":[
 {"args":{"slug":"x"},"name":"base","outcome":{"passed":{"slug":"x"}}},
@@ -1587,13 +1587,13 @@
 {"args":{"role":"admin","slug":"x","target_personal_slug":""},"name":"target_personal_slug \"\"","outcome":{"passed":{"role":"admin","slug":"x","target_personal_slug":""}}},
 {"args":{"slug":"x","target_personal_slug":"x"},"name":"role absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: role"}}},
 {"args":{"role":null,"slug":"x","target_personal_slug":"x"},"canonical":false,"name":"role null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'role' must be a string"}}},
-{"args":{"role":"","slug":"x","target_personal_slug":"x"},"name":"role \"\"","outcome":{"refused":{"class":"invalid_argument","message":"Field 'role' is not an allowed value"}}}
+{"args":{"role":"","slug":"x","target_personal_slug":"x"},"name":"role \"\"","outcome":{"refused":{"class":"invalid_argument","message":"Field 'role' is not an allowed value"}},"type_holds":"the generated type carries no enum check; the cast refuses it"}
 ]},
 {"action":"report","planes":["external"],"tool":"registry","examples":[
 {"args":{"category":"impersonation","details":"x"},"logged":{"category":"impersonation","details":{"digest":"sha256:2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881","size":1}},"name":"base","outcome":{"passed":{"category":"impersonation","details":"x"}}},
 {"args":{"details":"x"},"logged":{"details":{"digest":"sha256:2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881","size":1}},"name":"category absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: category"}}},
 {"args":{"category":null,"details":"x"},"canonical":false,"logged":{"category":null,"details":{"digest":"sha256:2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881","size":1}},"name":"category null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'category' must be a string"}}},
-{"args":{"category":"","details":"x"},"logged":{"category":"","details":{"digest":"sha256:2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881","size":1}},"name":"category \"\"","outcome":{"refused":{"class":"invalid_argument","message":"Field 'category' is not an allowed value"}}},
+{"args":{"category":"","details":"x"},"logged":{"category":"","details":{"digest":"sha256:2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881","size":1}},"name":"category \"\"","outcome":{"refused":{"class":"invalid_argument","message":"Field 'category' is not an allowed value"}},"type_holds":"the generated type carries no enum check; the cast refuses it"},
 {"args":{"category":"impersonation"},"name":"details absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: details"}}},
 {"args":{"category":"impersonation","details":null},"canonical":false,"name":"details null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'details' must be a string"}}},
 {"args":{"category":"impersonation","details":""},"logged":{"category":"impersonation","details":{"digest":"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","size":0}},"name":"details \"\"","outcome":{"passed":{"category":"impersonation","details":""}}},
@@ -1661,7 +1661,7 @@
 {"args":{"cleanup_type":"executions","dry_run":false},"name":"base","outcome":{"passed":{"cleanup_type":"executions","dry_run":false}}},
 {"args":{"dry_run":false},"name":"cleanup_type absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: cleanup_type"}}},
 {"args":{"cleanup_type":null,"dry_run":false},"canonical":false,"name":"cleanup_type null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'cleanup_type' must be a string"}}},
-{"args":{"cleanup_type":"","dry_run":false},"name":"cleanup_type \"\"","outcome":{"refused":{"class":"invalid_argument","message":"Field 'cleanup_type' is not an allowed value"}}},
+{"args":{"cleanup_type":"","dry_run":false},"name":"cleanup_type \"\"","outcome":{"refused":{"class":"invalid_argument","message":"Field 'cleanup_type' is not an allowed value"}},"type_holds":"the generated type carries no enum check; the cast refuses it"},
 {"args":{"cleanup_type":"executions"},"name":"dry_run absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: dry_run"}}},
 {"args":{"cleanup_type":"executions","dry_run":null},"canonical":false,"name":"dry_run null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'dry_run' must be a boolean"}}}
 ]},
@@ -1690,9 +1690,9 @@
 {"args":{"input":{},"metadata":null,"name":"x","reference":"x"},"canonical":false,"name":"metadata null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'metadata' must be an object"}}},
 {"args":{"input":{},"metadata":{},"name":"x","reference":"x"},"name":"metadata {}","outcome":{"passed":{"input":{},"metadata":{},"name":"x","reference":"x"}}},
 {"args":{"concurrency":null,"input":{},"name":"x","reference":"x"},"canonical":false,"name":"concurrency null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'concurrency' must be a string"}}},
-{"args":{"concurrency":"","input":{},"name":"x","reference":"x"},"name":"concurrency \"\"","outcome":{"refused":{"class":"invalid_argument","message":"Field 'concurrency' is not an allowed value"}}},
+{"args":{"concurrency":"","input":{},"name":"x","reference":"x"},"name":"concurrency \"\"","outcome":{"refused":{"class":"invalid_argument","message":"Field 'concurrency' is not an allowed value"}},"type_holds":"the generated type carries no enum check; the cast refuses it"},
 {"args":{"input":{},"missed_runs":null,"name":"x","reference":"x"},"canonical":false,"name":"missed_runs null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'missed_runs' must be a string"}}},
-{"args":{"input":{},"missed_runs":"","name":"x","reference":"x"},"name":"missed_runs \"\"","outcome":{"refused":{"class":"invalid_argument","message":"Field 'missed_runs' is not an allowed value"}}},
+{"args":{"input":{},"missed_runs":"","name":"x","reference":"x"},"name":"missed_runs \"\"","outcome":{"refused":{"class":"invalid_argument","message":"Field 'missed_runs' is not an allowed value"}},"type_holds":"the generated type carries no enum check; the cast refuses it"},
 {"args":{"catch_up_limit":null,"input":{},"name":"x","reference":"x"},"canonical":false,"name":"catch_up_limit null","outcome":{"passed":{"catch_up_limit":null,"input":{},"name":"x","reference":"x"}}},
 {"args":{"catch_up_limit":0,"input":{},"name":"x","reference":"x"},"name":"catch_up_limit 0","outcome":{"passed":{"catch_up_limit":0,"input":{},"name":"x","reference":"x"}}}
 ]},
@@ -1711,11 +1711,11 @@
 {"action":"list","planes":["external","in_chain"],"tool":"schedule","examples":[
 {"args":{},"name":"base","outcome":{"passed":{}}},
 {"args":{"limit":null},"canonical":false,"name":"limit null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'limit' must be an integer"}}},
-{"args":{"limit":0},"name":"limit 0","outcome":{"refused":{"class":"invalid_argument","message":"Field 'limit' must be at least 1"}}},
+{"args":{"limit":0},"name":"limit 0","outcome":{"refused":{"class":"invalid_argument","message":"Field 'limit' must be at least 1"}},"type_holds":"the generated type carries no min check; the cast refuses it"},
 {"args":{"offset":null},"canonical":false,"name":"offset null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'offset' must be an integer"}}},
 {"args":{"offset":0},"name":"offset 0","outcome":{"passed":{"offset":0}}},
 {"args":{"order":null},"canonical":false,"name":"order null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'order' must be a string"}}},
-{"args":{"order":""},"name":"order \"\"","outcome":{"refused":{"class":"invalid_argument","message":"Field 'order' is not an allowed value"}}}
+{"args":{"order":""},"name":"order \"\"","outcome":{"refused":{"class":"invalid_argument","message":"Field 'order' is not an allowed value"}},"type_holds":"the generated type carries no enum check; the cast refuses it"}
 ]},
 {"action":"pause","planes":["external","in_chain"],"tool":"schedule","examples":[
 {"args":{"schedule_id":"x"},"name":"base","outcome":{"passed":{"schedule_id":"x"}}},
@@ -1753,9 +1753,9 @@
 {"args":{"definition":"x","metadata":null,"schedule_id":"x"},"canonical":false,"name":"metadata null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'metadata' must be an object"}}},
 {"args":{"definition":"x","metadata":{},"schedule_id":"x"},"name":"metadata {}","outcome":{"passed":{"definition":"x","metadata":{},"schedule_id":"x"}}},
 {"args":{"concurrency":null,"definition":"x","schedule_id":"x"},"canonical":false,"name":"concurrency null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'concurrency' must be a string"}}},
-{"args":{"concurrency":"","definition":"x","schedule_id":"x"},"name":"concurrency \"\"","outcome":{"refused":{"class":"invalid_argument","message":"Field 'concurrency' is not an allowed value"}}},
+{"args":{"concurrency":"","definition":"x","schedule_id":"x"},"name":"concurrency \"\"","outcome":{"refused":{"class":"invalid_argument","message":"Field 'concurrency' is not an allowed value"}},"type_holds":"the generated type carries no enum check; the cast refuses it"},
 {"args":{"definition":"x","missed_runs":null,"schedule_id":"x"},"canonical":false,"name":"missed_runs null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'missed_runs' must be a string"}}},
-{"args":{"definition":"x","missed_runs":"","schedule_id":"x"},"name":"missed_runs \"\"","outcome":{"refused":{"class":"invalid_argument","message":"Field 'missed_runs' is not an allowed value"}}},
+{"args":{"definition":"x","missed_runs":"","schedule_id":"x"},"name":"missed_runs \"\"","outcome":{"refused":{"class":"invalid_argument","message":"Field 'missed_runs' is not an allowed value"}},"type_holds":"the generated type carries no enum check; the cast refuses it"},
 {"args":{"catch_up_limit":null,"definition":"x","schedule_id":"x"},"canonical":false,"name":"catch_up_limit null","outcome":{"passed":{"catch_up_limit":null,"definition":"x","schedule_id":"x"}}},
 {"args":{"catch_up_limit":0,"definition":"x","schedule_id":"x"},"name":"catch_up_limit 0","outcome":{"passed":{"catch_up_limit":0,"definition":"x","schedule_id":"x"}}},
 {"args":{"schedule_id":"x"},"name":"definition absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: definition"}}},
@@ -1837,7 +1837,7 @@
 {"args":{"audience":"everyone","tincture":""},"name":"tincture \"\"","outcome":{"passed":{"audience":"everyone","tincture":""}}},
 {"args":{},"name":"audience absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: audience"}}},
 {"args":{"audience":null},"canonical":false,"name":"audience null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'audience' must be a string"}}},
-{"args":{"audience":""},"name":"audience \"\"","outcome":{"refused":{"class":"invalid_argument","message":"Field 'audience' is not an allowed value"}}},
+{"args":{"audience":""},"name":"audience \"\"","outcome":{"refused":{"class":"invalid_argument","message":"Field 'audience' is not an allowed value"}},"type_holds":"the generated type carries no enum check; the cast refuses it"},
 {"args":{"audience":"everyone","thread_id":null},"canonical":false,"name":"thread_id null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'thread_id' must be a string"}}},
 {"args":{"audience":"everyone","thread_id":""},"name":"thread_id \"\"","outcome":{"passed":{"audience":"everyone","thread_id":""}}},
 {"args":{"audience":"everyone","person_daily":null},"canonical":false,"name":"person_daily null","outcome":{"passed":{"audience":"everyone","person_daily":null}}},
@@ -1867,7 +1867,7 @@
 {"args":{"audience":"everyone","expected":{"audience":"everyone"},"share_id":""},"name":"share_id \"\"","outcome":{"passed":{"audience":"everyone","expected":{"audience":"everyone"},"share_id":""}}},
 {"args":{"expected":{"audience":"everyone"},"share_id":"x"},"name":"audience absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: audience"}}},
 {"args":{"audience":null,"expected":{"audience":"everyone"},"share_id":"x"},"canonical":false,"name":"audience null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'audience' must be a string"}}},
-{"args":{"audience":"","expected":{"audience":"everyone"},"share_id":"x"},"name":"audience \"\"","outcome":{"refused":{"class":"invalid_argument","message":"Field 'audience' is not an allowed value"}}},
+{"args":{"audience":"","expected":{"audience":"everyone"},"share_id":"x"},"name":"audience \"\"","outcome":{"refused":{"class":"invalid_argument","message":"Field 'audience' is not an allowed value"}},"type_holds":"the generated type carries no enum check; the cast refuses it"},
 {"args":{"audience":"everyone","expected":{"audience":"everyone"},"share_id":"x","thread_id":null},"canonical":false,"name":"thread_id null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'thread_id' must be a string"}}},
 {"args":{"audience":"everyone","expected":{"audience":"everyone"},"share_id":"x","thread_id":""},"name":"thread_id \"\"","outcome":{"passed":{"audience":"everyone","expected":{"audience":"everyone"},"share_id":"x","thread_id":""}}},
 {"args":{"audience":"everyone","share_id":"x"},"name":"expected absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: expected"}}},
@@ -1891,7 +1891,7 @@
 {"args":{"days":1,"share_id":""},"name":"share_id \"\"","outcome":{"passed":{"days":1,"share_id":""}}},
 {"args":{"share_id":"x"},"name":"days absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: days"}}},
 {"args":{"days":null,"share_id":"x"},"canonical":false,"name":"days null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'days' must be an integer"}}},
-{"args":{"days":0,"share_id":"x"},"name":"days 0","outcome":{"refused":{"class":"invalid_argument","message":"Field 'days' must be at least 1"}}}
+{"args":{"days":0,"share_id":"x"},"name":"days 0","outcome":{"refused":{"class":"invalid_argument","message":"Field 'days' must be at least 1"}},"type_holds":"the generated type carries no min check; the cast refuses it"}
 ]},
 {"action":"add","planes":["external"],"tool":"shared_thread","examples":[
 {"args":{"thread":"x"},"name":"base","outcome":{"passed":{"thread":"x"}}},
@@ -1952,7 +1952,7 @@
 {"args":{"after_seq":null,"thread":"x"},"canonical":false,"name":"after_seq null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'after_seq' must be an integer"}}},
 {"args":{"after_seq":0,"thread":"x"},"name":"after_seq 0","outcome":{"passed":{"after_seq":0,"thread":"x"}}},
 {"args":{"limit":null,"thread":"x"},"canonical":false,"name":"limit null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'limit' must be an integer"}}},
-{"args":{"limit":0,"thread":"x"},"name":"limit 0","outcome":{"refused":{"class":"invalid_argument","message":"Field 'limit' must be at least 1"}}}
+{"args":{"limit":0,"thread":"x"},"name":"limit 0","outcome":{"refused":{"class":"invalid_argument","message":"Field 'limit' must be at least 1"}},"type_holds":"the generated type carries no min check; the cast refuses it"}
 ]},
 {"action":"pair","planes":["external"],"tool":"shared_thread","examples":[
 {"args":{"user":"x"},"name":"base","outcome":{"passed":{"user":"x"}}},
@@ -2036,7 +2036,7 @@
 {"args":{"edits":[{"action":"replace","start":1}],"path":"y"},"name":"path changed","outcome":{"passed":{"edits":[{"action":"replace","start":1}],"path":"y"}}},
 {"args":{"path":"x"},"name":"edits absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: edits"}}},
 {"args":{"edits":null,"path":"x"},"canonical":false,"name":"edits null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'edits' must be an array"}}},
-{"args":{"edits":[],"path":"x"},"name":"edits []","outcome":{"refused":{"class":"invalid_argument","message":"Field 'edits' must be at least 1"}}}
+{"args":{"edits":[],"path":"x"},"name":"edits []","outcome":{"refused":{"class":"invalid_argument","message":"Field 'edits' must be at least 1"}},"type_holds":"the generated type carries no min check; the cast refuses it"}
 ]},
 {"action":"grep","planes":["in_chain"],"tool":"source","examples":[
 {"args":{"path":"x","pattern":"x"},"name":"base","outcome":{"passed":{"path":"x","pattern":"x"}}},
@@ -2101,7 +2101,7 @@
 {"action":"status","planes":["external","in_chain"],"tool":"system","examples":[
 {"args":{},"name":"base","outcome":{"passed":{}}},
 {"args":{"scope":null},"canonical":false,"name":"scope null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'scope' must be a string"}}},
-{"args":{"scope":""},"name":"scope \"\"","outcome":{"refused":{"class":"invalid_argument","message":"Field 'scope' is not an allowed value"}}}
+{"args":{"scope":""},"name":"scope \"\"","outcome":{"refused":{"class":"invalid_argument","message":"Field 'scope' is not an allowed value"}},"type_holds":"the generated type carries no enum check; the cast refuses it"}
 ]},
 {"action":"aloud","planes":["external"],"tool":"thread","examples":[
 {"args":{"client_id":"x","message_ids":[],"target_thread":"x","thread":"x"},"name":"base","outcome":{"passed":{"client_id":"x","message_ids":[],"target_thread":"x","thread":"x"}}},
@@ -2115,7 +2115,7 @@
 {"args":{"client_id":"x","message_ids":[],"target_thread":"","thread":"x"},"name":"target_thread \"\"","outcome":{"passed":{"client_id":"x","message_ids":[],"target_thread":"","thread":"x"}}},
 {"args":{"message_ids":[],"target_thread":"x","thread":"x"},"name":"client_id absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: client_id"}}},
 {"args":{"client_id":null,"message_ids":[],"target_thread":"x","thread":"x"},"canonical":false,"name":"client_id null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'client_id' must be a string"}}},
-{"args":{"client_id":"","message_ids":[],"target_thread":"x","thread":"x"},"name":"client_id \"\"","outcome":{"refused":{"class":"invalid_argument","message":"Field 'client_id' must be at least 1"}}}
+{"args":{"client_id":"","message_ids":[],"target_thread":"x","thread":"x"},"name":"client_id \"\"","outcome":{"refused":{"class":"invalid_argument","message":"Field 'client_id' must be at least 1"}},"type_holds":"the generated type carries no min or pattern check; the cast refuses it"}
 ]},
 {"action":"archive","planes":["external"],"tool":"thread","examples":[
 {"args":{"thread":"x"},"name":"base","outcome":{"passed":{"thread":"x"}}},
@@ -2199,7 +2199,7 @@
 {"args":{"q":null},"canonical":false,"name":"q null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'q' must be a string"}}},
 {"args":{"q":""},"name":"q \"\"","outcome":{"passed":{"q":""}}},
 {"args":{"limit":null,"q":"x"},"canonical":false,"name":"limit null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'limit' must be an integer"}}},
-{"args":{"limit":0,"q":"x"},"name":"limit 0","outcome":{"refused":{"class":"invalid_argument","message":"Field 'limit' must be at least 1"}}},
+{"args":{"limit":0,"q":"x"},"name":"limit 0","outcome":{"refused":{"class":"invalid_argument","message":"Field 'limit' must be at least 1"}},"type_holds":"the generated type carries no min check; the cast refuses it"},
 {"args":{"before":null,"q":"x"},"canonical":false,"name":"before null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'before' must be a string"}}},
 {"args":{"before":"","q":"x"},"name":"before \"\"","outcome":{"passed":{"before":"","q":"x"}}}
 ]},
@@ -2213,7 +2213,7 @@
 {"args":{"attachments":[],"client_id":"x"},"name":"attachments []","outcome":{"passed":{"attachments":[],"client_id":"x"}}},
 {"args":{},"name":"client_id absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: client_id"}}},
 {"args":{"client_id":null},"canonical":false,"name":"client_id null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'client_id' must be a string"}}},
-{"args":{"client_id":""},"name":"client_id \"\"","outcome":{"refused":{"class":"invalid_argument","message":"Field 'client_id' must be at least 1"}}},
+{"args":{"client_id":""},"name":"client_id \"\"","outcome":{"refused":{"class":"invalid_argument","message":"Field 'client_id' must be at least 1"}},"type_holds":"the generated type carries no min or pattern check; the cast refuses it"},
 {"args":{"client_id":"x","id":null},"canonical":false,"name":"id null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'id' must be a string"}}},
 {"args":{"client_id":"x","id":""},"name":"id \"\"","outcome":{"passed":{"client_id":"x","id":""}}},
 {"args":{"client_id":"x","model":null},"canonical":false,"name":"model null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'model' must be a string"}}},
@@ -2276,7 +2276,7 @@
 {"args":{"q":"x","thread":""},"name":"thread \"\"","outcome":{"passed":{"q":"x","thread":""}}},
 {"args":{"thread":"x"},"name":"q absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: q"}}},
 {"args":{"q":null,"thread":"x"},"canonical":false,"name":"q null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'q' must be a string"}}},
-{"args":{"q":"","thread":"x"},"name":"q \"\"","outcome":{"refused":{"class":"invalid_argument","message":"Field 'q' must be at least 1"}}}
+{"args":{"q":"","thread":"x"},"name":"q \"\"","outcome":{"refused":{"class":"invalid_argument","message":"Field 'q' must be at least 1"}},"type_holds":"the generated type carries no min check; the cast refuses it"}
 ]},
 {"action":"state","planes":["in_chain"],"tool":"threads","examples":[
 {"args":{},"name":"base","outcome":{"passed":{}}},
@@ -2331,7 +2331,7 @@
 {"args":{"kind":"api_key","name":""},"name":"name \"\"","outcome":{"passed":{"kind":"api_key","name":""}}},
 {"args":{"name":"x"},"name":"kind absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: kind"}}},
 {"args":{"kind":null,"name":"x"},"canonical":false,"name":"kind null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'kind' must be a string"}}},
-{"args":{"kind":"","name":"x"},"name":"kind \"\"","outcome":{"refused":{"class":"invalid_argument","message":"Field 'kind' is not an allowed value"}}},
+{"args":{"kind":"","name":"x"},"name":"kind \"\"","outcome":{"refused":{"class":"invalid_argument","message":"Field 'kind' is not an allowed value"}},"type_holds":"the generated type carries no enum check; the cast refuses it"},
 {"args":{"fields":null,"kind":"api_key","name":"x"},"canonical":false,"logged":{"fields":"[REDACTED]","kind":"api_key","name":"x"},"name":"fields null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'fields' must be an object"}}},
 {"args":{"fields":{},"kind":"api_key","name":"x"},"logged":{"fields":"[REDACTED]","kind":"api_key","name":"x"},"name":"fields {}","outcome":{"passed":{"fields":{},"kind":"api_key","name":"x"}}},
 {"args":{"kind":"api_key","name":"x","provider_hint":null},"canonical":false,"name":"provider_hint null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'provider_hint' must be a string"}}},
@@ -2424,7 +2424,7 @@
 {"args":{"function":"x","idempotency_key_header":null,"name":"x","target_ref":"x"},"canonical":false,"name":"idempotency_key_header null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'idempotency_key_header' must be a string"}}},
 {"args":{"function":"x","idempotency_key_header":"","name":"x","target_ref":"x"},"name":"idempotency_key_header \"\"","outcome":{"passed":{"function":"x","idempotency_key_header":"","name":"x","target_ref":"x"}}},
 {"args":{"function":"x","name":"x","replay_protection":null,"target_ref":"x"},"canonical":false,"name":"replay_protection null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'replay_protection' must be a string"}}},
-{"args":{"function":"x","name":"x","replay_protection":"","target_ref":"x"},"name":"replay_protection \"\"","outcome":{"refused":{"class":"invalid_argument","message":"Field 'replay_protection' is not an allowed value"}}},
+{"args":{"function":"x","name":"x","replay_protection":"","target_ref":"x"},"name":"replay_protection \"\"","outcome":{"refused":{"class":"invalid_argument","message":"Field 'replay_protection' is not an allowed value"}},"type_holds":"the generated type carries no enum check; the cast refuses it"},
 {"args":{"description":null,"function":"x","name":"x","target_ref":"x"},"canonical":false,"name":"description null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'description' must be a string"}}},
 {"args":{"description":"","function":"x","name":"x","target_ref":"x"},"name":"description \"\"","outcome":{"passed":{"description":"","function":"x","name":"x","target_ref":"x"}}},
 {"args":{"function":"x","name":"x","rate_limit":null,"target_ref":"x"},"canonical":false,"name":"rate_limit null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'rate_limit' must be a string"}}},
@@ -2475,7 +2475,7 @@
 {"args":{"idempotency_key_header":null,"name":"x"},"canonical":false,"name":"idempotency_key_header null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'idempotency_key_header' must be a string"}}},
 {"args":{"idempotency_key_header":"","name":"x"},"name":"idempotency_key_header \"\"","outcome":{"passed":{"idempotency_key_header":"","name":"x"}}},
 {"args":{"name":"x","replay_protection":null},"canonical":false,"name":"replay_protection null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'replay_protection' must be a string"}}},
-{"args":{"name":"x","replay_protection":""},"name":"replay_protection \"\"","outcome":{"refused":{"class":"invalid_argument","message":"Field 'replay_protection' is not an allowed value"}}},
+{"args":{"name":"x","replay_protection":""},"name":"replay_protection \"\"","outcome":{"refused":{"class":"invalid_argument","message":"Field 'replay_protection' is not an allowed value"}},"type_holds":"the generated type carries no enum check; the cast refuses it"},
 {"args":{"description":null,"name":"x"},"canonical":false,"name":"description null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'description' must be a string"}}},
 {"args":{"description":"","name":"x"},"name":"description \"\"","outcome":{"passed":{"description":"","name":"x"}}},
 {"args":{"name":"x","rate_limit":null},"canonical":false,"name":"rate_limit null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'rate_limit' must be a string"}}},
@@ -2521,7 +2521,7 @@
 {"args":{"outcome":"done","summary":"x"},"name":"base","outcome":{"passed":{"outcome":"done","summary":"x"}}},
 {"args":{"summary":"x"},"name":"outcome absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: outcome"}}},
 {"args":{"outcome":null,"summary":"x"},"canonical":false,"name":"outcome null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'outcome' must be a string"}}},
-{"args":{"outcome":"","summary":"x"},"name":"outcome \"\"","outcome":{"refused":{"class":"invalid_argument","message":"Field 'outcome' is not an allowed value"}}},
+{"args":{"outcome":"","summary":"x"},"name":"outcome \"\"","outcome":{"refused":{"class":"invalid_argument","message":"Field 'outcome' is not an allowed value"}},"type_holds":"the generated type carries no enum check; the cast refuses it"},
 {"args":{"outcome":"done"},"name":"summary absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: summary"}}},
 {"args":{"outcome":"done","summary":null},"canonical":false,"name":"summary null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'summary' must be a string"}}},
 {"args":{"outcome":"done","summary":""},"name":"summary \"\"","outcome":{"passed":{"outcome":"done","summary":""}}},

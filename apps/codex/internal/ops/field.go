@@ -30,12 +30,16 @@ func (field Field[T]) IsZero() bool { return !field.present }
 func (field Field[T]) MarshalJSON() ([]byte, error) { return json.Marshal(field.value) }
 
 // UnmarshalJSON preserves explicit presence when reading typed JSON arguments.
+// A custom unmarshaler does not inherit its caller's UseNumber, so it decodes
+// with its own.
 func (field *Field[T]) UnmarshalJSON(data []byte) error {
 	var value T
 	if err := checkNulls(data, reflect.TypeFor[T]()); err != nil {
 		return err
 	}
-	if err := json.Unmarshal(data, &value); err != nil {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	if err := decoder.Decode(&value); err != nil {
 		return err
 	}
 	*field = Value(value)
@@ -44,6 +48,8 @@ func (field *Field[T]) UnmarshalJSON(data []byte) error {
 
 // decodeRecord checks JSON presence before Go decoding can turn a missing or
 // null scalar into its zero value. Field tags come from generated declarations.
+// A JSON value keeps every number as written (json.Number), so the gate
+// receives 9007199254740993 and 1.0, not their float64 roundings.
 func decodeRecord(data []byte, target any) error {
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(data, &raw); err != nil {
@@ -82,6 +88,7 @@ func decodeRecord(data []byte, target any) error {
 	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
+	decoder.UseNumber()
 	return decoder.Decode(target)
 }
 
