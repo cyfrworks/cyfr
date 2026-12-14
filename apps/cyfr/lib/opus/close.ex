@@ -60,7 +60,7 @@ defmodule Opus.Close do
   `started` whether the row was admitted; `admission` what the run's
   admission settled, which every
   write of its row names (`Opus.Record.write_started/3`): its `:grant`,
-  its payloads' `:retention_class` and `:retained_input`, and the barriers
+  its payloads' `:retention_class`, and the barriers
   (`:charge`, `:step`, `:occurrence_id`) a row admitted only on failure
   passes through.
   """

@@ -42,11 +42,11 @@ defmodule Cyfr.ExecutionProvenanceTest do
 
   defp run(ctx, opts) do
     {:ok, result} =
-      Opus.Dispatch.run(
+      Opus.run_root(
         ctx,
         Probe.probe_ref(),
         %{"function" => "api#echo", "args" => %{"input" => @echoed}},
-        [authority: Prima.Authority.zero()] ++ opts
+        opts
       )
 
     assert result.status == :completed
@@ -54,18 +54,16 @@ defmodule Cyfr.ExecutionProvenanceTest do
     {row, Jason.decode!(row.output)}
   end
 
-  test "a child a turn dispatched keeps its result under chat_step, an envelope on the row", %{
+  # A run a turn starts is a root of its own that names the turn.
+  test "a run a turn started keeps its result under chat_step, an envelope on the row", %{
     ctx: ctx
   } do
-    parent = Cyfr.Test.AttemptFixtures.lineage!(ctx)
-
     {row, output} =
-      run(ctx,
-        parent_execution_id: parent.parent_execution_id,
-        parent_attempt: parent.attempt,
-        retention_class: "chat_step"
-      )
+      run(ctx, turn_id: "turn_provenance", read_threads: [], retention_class: "chat_step")
 
+    assert row.turn_id == "turn_provenance"
+    assert row.parent_execution_id == nil
+    assert row.root_execution_id == row.id
     assert output["envelope"] == "v1"
     assert is_binary(output["output_hash"])
     refute row.output =~ @marker
