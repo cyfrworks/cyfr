@@ -2880,6 +2880,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
                       setting: @browser[:on] == true,
                       event: "browser_set",
                       missing: browser_missing(@browser),
+                      none_added: none_added?(@browser),
                       link: browser_link(@athanor, @browser)
                     }
                   }
@@ -3134,7 +3135,11 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         >
           Ask again
         </button>
+        <%!-- While neither browser the setting governs is added, the
+              header's one control is the link that adds one: a switch
+              beside it would say On for a browser no turn can use. --%>
         <button
+          :if={not (@switch[:none_added] == true)}
           id={"aqua-group-" <> @group.id <> "-switch"}
           type="button"
           role="switch"
@@ -3180,18 +3185,26 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
 
   # What of Aqua's browser is missing for a turn to use it, said on the
   # Browser group's header, and where to put it right.
-  defp browser_missing(%{browser: "not_added"}), do: "not added yet"
-  defp browser_missing(%{browser: "disabled"}), do: "turned off in Programs"
-  defp browser_missing(%{browser: "not_browser"}), do: "its name is another program's"
+  defp browser_missing(%{browser: "not added"}), do: "not added yet"
+  defp browser_missing(%{browser: "turned off in Programs"}), do: "turned off in Programs"
+
+  defp browser_missing(%{browser: "named for another program"}),
+    do: "its name is another program's"
+
   defp browser_missing(_ready), do: nil
+
+  # Whether neither of Aqua's browsers, the person's or the second, is
+  # added: the setting then governs none.
+  defp none_added?(browser), do: browser[:browser] != "added" and browser[:apart] != "added"
 
   defp browser_link(nil, _browser), do: nil
 
-  defp browser_link(athanor, %{browser: "not_added"}),
+  defp browser_link(athanor, %{browser: "not added"}),
     do: %{label: "Add it", to: PrismWeb.Focus.path(athanor, "/programs?add=browser&from=aqua")}
 
-  defp browser_link(athanor, %{browser: state}) when state in ["disabled", "not_browser"],
-    do: %{label: "Programs", to: PrismWeb.Focus.path(athanor, "/programs")}
+  defp browser_link(athanor, %{browser: state})
+       when state in ["turned off in Programs", "named for another program"],
+       do: %{label: "Programs", to: PrismWeb.Focus.path(athanor, "/programs")}
 
   defp browser_link(_athanor, _ready), do: nil
 
@@ -3581,7 +3594,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         Aqua is told never to send, submit, buy or publish on a site without your word; that is its instruction, not a lock. A site you sign in to in this Chrome is open to Aqua too.
       </p>
       <p
-        :if={@browser[:browser] == "not_added"}
+        :if={@browser[:browser] == "not added"}
         class="text-[11px] text-gray-400"
         data-test="aqua-browser-add"
       >
@@ -3594,14 +3607,14 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
           Add Aqua's browser
         </.link>
       </p>
-      <p :if={@browser[:browser] == "disabled"} class="text-[11px] text-amber-300">
+      <p :if={@browser[:browser] == "turned off in Programs"} class="text-[11px] text-amber-300">
         Aqua's browser is disabled on the Programs page; enable it there.
       </p>
-      <p :if={@browser[:browser] == "not_browser"} class="text-[11px] text-amber-300">
+      <p :if={@browser[:browser] == "named for another program"} class="text-[11px] text-amber-300">
         A program named aqua-browser is not Aqua's browser; rename or remove it on the Programs page.
       </p>
       <p
-        :if={@browser[:apart] == "not_added"}
+        :if={@browser[:apart] == "not added"}
         class="text-[11px] text-gray-400"
         data-test="aqua-browser-add-apart"
       >
@@ -3614,10 +3627,10 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
           Add the second browser
         </.link>
       </p>
-      <p :if={@browser[:apart] == "disabled"} class="text-[11px] text-amber-300">
+      <p :if={@browser[:apart] == "turned off in Programs"} class="text-[11px] text-amber-300">
         Aqua's second browser is disabled on the Programs page; enable it there.
       </p>
-      <p :if={@browser[:apart] == "not_browser"} class="text-[11px] text-amber-300">
+      <p :if={@browser[:apart] == "named for another program"} class="text-[11px] text-amber-300">
         A program named aqua-browser-apart is not Aqua's second browser; rename or remove it on the Programs page.
       </p>
     </div>

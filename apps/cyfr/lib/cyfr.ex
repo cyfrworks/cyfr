@@ -42,6 +42,7 @@ defmodule Cyfr do
       Bus.InstanceEvent,
       Bus.LayoutPublished,
       Bus.Notify,
+      Bus.PacksChanged,
       Bus.PageCall,
       Bus.Ping,
       Bus.PolicyDecision,

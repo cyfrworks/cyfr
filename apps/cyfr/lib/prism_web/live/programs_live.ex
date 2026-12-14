@@ -395,16 +395,29 @@ defmodule PrismWeb.ProgramsLive do
   # carries the row it was drawn for, by its id, and its confirm resets
   # that row's folder alone.
   def handle_event("ask_reset_home", %{"name" => name, "id" => id}, socket) do
-    %{title: title, sentence: sentence} = Sanctum.Catalog.words("programs.reset_home")
+    %{title: title, sentence: sentence, labels: labels} =
+      Sanctum.Catalog.words("programs.reset_home")
 
-    {:noreply,
-     SystemLayer.ask(socket, %{
-       title: "#{title} #{name}?",
-       sentence: sentence,
-       label: "Empty folder",
-       event: "reset_home",
-       params: %{"name" => name, "id" => id}
-     })}
+    case Sanctum.Catalog.describe(socket.assigns.context, "programs.reset_home", %{"name" => name}) do
+      {:ok, %{details: details}} ->
+        goes =
+          for lines <- [details["consequences"]],
+              lines,
+              do: "#{labels["consequences"]}: #{lines}."
+
+        {:noreply,
+         SystemLayer.ask(socket, %{
+           title: "#{title} #{name}?",
+           sentence: Enum.join([sentence | goes], " "),
+           label: "Empty folder",
+           event: "reset_home",
+           params: %{"name" => name, "id" => id}
+         })}
+
+      {:error, reason} ->
+        {:noreply,
+         put_flash(socket, :error, "Failed to empty the folder: #{error_message(reason)}")}
+    end
   end
 
   def handle_event("reset_home", %{"name" => name, "id" => id}, socket) do

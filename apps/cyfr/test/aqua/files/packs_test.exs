@@ -48,6 +48,41 @@ defmodule Aqua.Files.PacksTest do
     {:ok, ctx: ctx, other: other, actor: Sanctum.Context.actor(ctx)}
   end
 
+  @tag :astra
+  test "S78 only successful writes notify, once, in the writer's athanor",
+       %{ctx: ctx, other: other, actor: actor} do
+    alias Cyfr.Bus
+    tenant = ctx.athanor_id
+    instance = ctx.instance
+    second = Sanctum.Context.actor(other)
+    assert {:error, :cross_tenant} = Bus.subscribe(second, Bus.packs(actor))
+    assert :ok = Bus.subscribe(actor, Bus.packs(actor))
+    body = "---\nname: ivy\ndescription: climb\n---\n\nClimb.\n"
+    assert :ok = Packs.put_scroll(other, "mine:ivy", body, :create)
+    refute_received %Bus.PacksChanged{}
+
+    for write <- [
+          fn -> Packs.put_scroll(ctx, "mine:ivy", body, :create) end,
+          fn -> Packs.put_file(ctx, "mine:ivy", "skills/ivy/a.txt", "Hello") end,
+          fn -> Packs.copy(ctx, "mine:ivy", "vine") end,
+          fn -> Packs.switch(ctx, "vine", false) end
+        ] do
+      assert :ok = write.()
+
+      assert_receive %Bus.PacksChanged{athanor_id: ^tenant, instance: ^instance, kind: :changed},
+                     1000
+
+      assert {:ok, _} = Packs.skill(ctx, "mine:ivy")
+      refute_received %Bus.PacksChanged{}
+    end
+
+    assert {:error, _} = Packs.put_scroll(ctx, "mine:ivy", body, :create)
+    assert {:error, _} = Packs.put_file(ctx, "mine:ivy", "skills/ivy/SKILL.md", "x")
+    assert {:error, _} = Packs.copy(ctx, "mine:ivy", "vine")
+    assert {:error, _} = Packs.switch(ctx, "missing", true)
+    refute_receive %Bus.PacksChanged{}, 150
+  end
+
   # ---------------------------------------------------------------------------
   # Archives
   # ---------------------------------------------------------------------------

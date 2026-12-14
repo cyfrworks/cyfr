@@ -169,6 +169,7 @@ defmodule PrismWeb.AquaLive do
       actor = Sanctum.Context.actor(socket.assigns.context)
       Cyfr.Bus.subscribe(actor, Cyfr.Bus.notify(actor))
       Cyfr.Bus.subscribe(actor, Cyfr.Bus.vault_changed(actor))
+      Cyfr.Bus.subscribe(actor, Cyfr.Bus.packs(actor))
       user_id = socket.assigns.context.user_id
 
       if is_binary(user_id) and user_id != "",
@@ -446,6 +447,16 @@ defmodule PrismWeb.AquaLive do
        |> assign(:providers, Aqua.providers(socket.assigns.context))
        |> load_section(:agents)}
     end
+  end
+
+  # A pack of scrolls changed, a scroll Aqua wrote among them: the Scrolls
+  # group hears it (`ScrollsComponent`). Packs are no part of `aqua.status`,
+  # so nothing else is read again.
+  def handle_info(%Cyfr.Bus.PacksChanged{}, socket) do
+    unless socket.assigns.loading,
+      do: send_update(ScrollsComponent, id: "aqua-scrolls-section", heard: true)
+
+    {:noreply, socket}
   end
 
   def handle_info({:refresh, section}, socket) when section in @sections do

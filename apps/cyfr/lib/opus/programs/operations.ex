@@ -153,6 +153,11 @@ defmodule Opus.Programs.Operations do
   def handle("programs", %Context{} = ctx, %{"action" => action} = args),
     do: dispatch(action, ctx, args)
 
+  # What goes of an MCP program's tools, which Aqua's list keeps until the
+  # person switches them off there (`PrismWeb.AquaLive.Catalog`).
+  @tools_left_on "its tools: those switched on in Aqua stay listed there as no longer here " <>
+                   "until you switch them off"
+
   # The names a person reads for the details a program definition's
   # confirmation carries (`definition_change/3`).
   @program_labels %{
@@ -341,11 +346,12 @@ defmodule Opus.Programs.Operations do
           consent: :interactive,
           permission: :admin,
           destroys: "name",
+          describe: {__MODULE__, :described_reset_home},
           words: %{
             title: "Empty the folder of",
             sentence:
               "Its sessions end, and its sign-in and everything it kept in its folder are removed for good.",
-            labels: %{"emptied" => "Emptied"}
+            labels: %{"consequences" => "What goes", "emptied" => "Emptied"}
           }
         ),
         Operation.new(
@@ -990,14 +996,17 @@ defmodule Opus.Programs.Operations do
 
       shown = with_tools(shown, row)
 
-      shown = with_consequences(shown, operation, kept?)
+      shown = with_consequences(shown, operation, kept?, row.talk)
 
+      # The arguments bind the exact limit; the card reads it as a size,
+      # with the exact figure beside it, so two limits never read alike.
       {:ok,
        %{
          operation: operation,
          arguments:
            shown
            |> Map.merge(%{"name" => name, "config" => stored_definition(row), "row" => row.id})
+           |> put_present("home_max_bytes", exact(record["home_max_bytes"]))
            |> put_present("epoch", Map.get(row, :epoch)),
          resource: name,
          details: shown
@@ -1017,18 +1026,24 @@ defmodule Opus.Programs.Operations do
 
   # What a removal takes beyond its row, said by the row it removes: its
   # sessions, and a kept program's folder with everything kept there.
-  defp with_consequences(shown, "programs.delete", kept?),
+  defp with_consequences(shown, "programs.delete", kept?, talk),
     do:
       Map.put(
         shown,
         "consequences",
-        if(kept?,
-          do: "its sessions, and its folder with everything kept there",
-          else: "its sessions"
+        Enum.join(
+          [
+            if(kept?,
+              do: "its sessions, and its folder with everything kept there",
+              else: "its sessions"
+            )
+          ] ++
+            if(talk == "mcp", do: [@tools_left_on], else: []),
+          "; "
         )
       )
 
-  defp with_consequences(shown, _operation, _kept?), do: shown
+  defp with_consequences(shown, _operation, _kept?, _talk), do: shown
 
   # The definition as the row stores it, every value with it, a literal's
   # included: what the confirmation binds and does not show.
@@ -1058,8 +1073,16 @@ defmodule Opus.Programs.Operations do
   defp scheme(%{"scheme" => scheme}), do: scheme <> " "
   defp scheme(_variable), do: ""
 
-  defp bound(bytes, _absent) when is_integer(bytes), do: Integer.to_string(bytes)
+  defp bound(bytes, _absent) when is_integer(bytes) and rem(bytes, 1_048_576) == 0,
+    do: "#{Prima.Bytes.format(bytes)} (#{div(bytes, 1_048_576)} MiB)"
+
+  defp bound(bytes, _absent) when is_integer(bytes),
+    do: "#{Prima.Bytes.format(bytes)} (#{bytes} bytes)"
+
   defp bound(nil, absent), do: absent
+
+  defp exact(bytes) when is_integer(bytes), do: Integer.to_string(bytes)
+  defp exact(nil), do: nil
 
   defp put_present(map, _key, nil), do: map
   defp put_present(map, key, value), do: Map.put(map, key, value)
@@ -1190,6 +1213,40 @@ defmodule Opus.Programs.Operations do
   # A call that names the row it was drawn for resets that row's home
   # alone, the home being the row's by its id. Its answer names the
   # folder it emptied, by the program and the row the reset acted on.
+  @doc """
+  What emptying a program's folder takes beyond what the sentence says:
+  the program itself, for a row whose program runs from that folder
+  (`Opus.Programs.Definition.in_folder?/1`), which must be installed
+  again. Nothing more for any other row.
+  """
+  @spec described_reset_home(Context.t(), map()) :: {:ok, map()} | {:error, term()}
+  def described_reset_home(%Context{} = ctx, args) do
+    with {:ok, name} <- name_arg(args),
+         {:ok, row} <- program_row(ctx, name) do
+      details =
+        if Definition.in_folder?(row),
+          do: %{
+            "consequences" =>
+              "#{program_title(row)} itself, which runs from this folder, and must be installed again"
+          },
+          else: %{}
+
+      {:ok, %{details: details, takes: %{}}}
+    end
+  end
+
+  @doc "What a folder reset emptied, read from its answer."
+  @spec described_reset_home(Context.t(), map(), map()) :: {:ok, map()}
+  def described_reset_home(_ctx, _args, %{emptied: emptied}),
+    do: {:ok, %{details: %{"emptied" => emptied}, kept: %{emptied: emptied}}}
+
+  defp program_title(%{name: name}) do
+    case Definition.brain(name) do
+      %{title: title} -> title
+      nil -> name
+    end
+  end
+
   defp handle_reset_home(ctx, args) do
     with {:ok, name} <- name_arg(args),
          {:ok, row} <- program_row(ctx, name),

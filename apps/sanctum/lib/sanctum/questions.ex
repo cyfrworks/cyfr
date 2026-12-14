@@ -805,18 +805,27 @@ defmodule Sanctum.Questions do
 
   @doc """
   The context's person's standing answers for the reagent `publisher`
-  and `name`, and the callers its questions to them have had:
-  `{:ok, %{answers: rows, callers: texts}}`.
+  and `name`, the callers its questions to them have had, and the name
+  the person reads for each schedule, webhook or API key among the
+  answers' callers and those, as a card names it (`pending/2`):
+  `{:ok, %{answers: rows, callers: texts, names: %{text => name}}}`.
   """
   @spec answers(Context.t(), String.t(), String.t()) ::
-          {:ok, %{answers: [map()], callers: [String.t()]}} | {:error, term()}
+          {:ok, %{answers: [map()], callers: [String.t()], names: %{String.t() => String.t()}}}
+          | {:error, term()}
   def answers(%Context{} = ctx, publisher, name) when is_binary(publisher) and is_binary(name) do
     actor = Context.actor(ctx)
 
     with :ok <- answerer(ctx),
          {:ok, answers} <- read(Store.standing(actor, ctx.user_id, publisher, @reagent, name)),
-         {:ok, callers} <- read(Store.callers(actor, ctx.user_id, publisher, @reagent, name)) do
-      {:ok, %{answers: answers, callers: callers}}
+         {:ok, callers} <- read(Store.callers(actor, ctx.user_id, publisher, @reagent, name)),
+         {:ok, names} <- caller_names(ctx, answers ++ Enum.map(callers, &%{caller: &1})) do
+      {:ok,
+       %{
+         answers: answers,
+         callers: callers,
+         names: for({caller, name} <- names, is_binary(name), into: %{}, do: {caller, name})
+       }}
     else
       {:error, reason} -> refusal(reason, nil)
     end

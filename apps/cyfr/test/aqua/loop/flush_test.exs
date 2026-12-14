@@ -248,7 +248,7 @@ defmodule Aqua.Loop.FlushTest do
 
     assert ["error"] = Enum.map(flush_calls, & &1.outcome)
     assert :none = Aqua.Notes.pinned(ctx)
-    assert {:error, _} = Aqua.Notes.read(ctx, "about-you")
+    assert {:ok, %{content: "", revision: 0}} = Aqua.Notes.read(ctx, "about-you")
   end
 
   test "a flush whose answer could not be kept ends the loop unwritten, and nothing after it " <>

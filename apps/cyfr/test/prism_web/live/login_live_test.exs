@@ -190,6 +190,62 @@ defmodule PrismWeb.LoginLiveTest do
     assert "/auth/passkey/complete/" <> _ticket = path
   end
 
+  test "a browser that is signed in is told so on the sign-in page, with the way on, and " <>
+         "offered no sign-in",
+       %{conn: conn, dir: dir} do
+    %{conn: conn} = signed_in!(conn, dir)
+    {:ok, view, html} = live(conn, ~p"/login")
+
+    assert view |> element(~s([data-test="signed-in"])) |> render() =~
+             "This browser is signed in to this CYFR."
+
+    assert has_element?(view, ~s([data-test="signed-in"] a[href="/"]), "Go to CYFR")
+    refute has_element?(view, ~s([data-test="sign-in"]))
+    refute has_element?(view, ~s([data-test="create-account"]))
+    refute_vocabulary(html)
+  end
+
+  # The CYFR's first person, signed in on this browser: their session in
+  # the cookie and its context.
+  defp signed_in!(conn, dir) do
+    %{account: account, user: user} = first!(dir)
+
+    {:ok, %{id: athanor_id}} =
+      Sanctum.Tenancy.Athanors.get_by_owner(Arca.Test.SuiteBoot.instance(), user.id)
+
+    {:ok, session} =
+      Sanctum.TestContext.create_session(
+        Sanctum.Context.build(
+          instance: Arca.Test.SuiteBoot.instance(),
+          user_id: user.id,
+          athanor_id: athanor_id,
+          provider: "passkey",
+          permissions: Sanctum.Context.person_permissions(),
+          auth_method: :session,
+          authenticated: true,
+          via: :screen
+        )
+      )
+
+    {:ok, ctx} =
+      Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token,
+        focus: athanor_id,
+        refresh: false,
+        entry: :loopback,
+        via: :screen
+      )
+
+    %{
+      conn:
+        Plug.Test.init_test_session(conn, %{
+          session_key() => session.token,
+          "instance" => Arca.Test.SuiteBoot.instance_id()
+        }),
+      ctx: ctx,
+      account: account
+    }
+  end
+
   test "a new passkey from a browser that holds none shows its code and the way on, for any account",
        %{conn: conn, dir: dir} do
     %{account: account} = first!(dir)
@@ -417,47 +473,11 @@ defmodule PrismWeb.LoginLiveTest do
     # their session asked for through the registry tool, as the registry
     # page asks: the browser's conn, the request, and the account.
     defp asked!(conn, dir, args) do
-      %{account: account, user: user} = first!(dir)
-
-      {:ok, %{id: athanor_id}} =
-        Sanctum.Tenancy.Athanors.get_by_owner(Arca.Test.SuiteBoot.instance(), user.id)
-
-      {:ok, session} =
-        Sanctum.TestContext.create_session(
-          Sanctum.Context.build(
-            instance: Arca.Test.SuiteBoot.instance(),
-            user_id: user.id,
-            athanor_id: athanor_id,
-            provider: "passkey",
-            permissions: Sanctum.Context.person_permissions(),
-            auth_method: :session,
-            authenticated: true,
-            via: :screen
-          )
-        )
-
-      {:ok, ctx} =
-        Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token,
-          focus: athanor_id,
-          refresh: false,
-          entry: :loopback,
-          via: :screen
-        )
-
+      %{conn: signed_in, ctx: ctx, account: account} = signed_in!(conn, dir)
       {:ok, %{request: map, url: url}} = Compendium.Providers.Registry.handle(ctx, args)
       assert String.starts_with?(url, dir.url <> "/account/sign#")
       {:ok, request} = Prima.SignIn.decode(map)
-
-      %{
-        conn:
-          Plug.Test.init_test_session(conn, %{
-            session_key() => session.token,
-            "instance" => Arca.Test.SuiteBoot.instance_id()
-          }),
-        ctx: ctx,
-        request: request,
-        account: account
-      }
+      %{conn: signed_in, ctx: ctx, request: request, account: account}
     end
 
     defp signed_at_pages(%{request: request, account: account}) do

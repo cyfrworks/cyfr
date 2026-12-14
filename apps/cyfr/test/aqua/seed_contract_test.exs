@@ -84,6 +84,24 @@ defmodule Aqua.SeedContractTest do
     refute text =~ "which waits the same way"
   end
 
+  # Edit prompt shows the soul's prompt in a box that wraps it to its
+  # width: a paragraph or a list item broken into lines would be broken
+  # again there, into ragged lines.
+  test "the shipped soul's prompt holds each paragraph and list item on one line" do
+    broken =
+      soul_body()
+      |> String.split("\n")
+      |> Enum.chunk_every(2, 1, :discard)
+      |> Enum.filter(fn [above, line] ->
+        prose?(above) and line != "" and not String.starts_with?(line, ["#", "|", "- ", "```"])
+      end)
+      |> Enum.map(&List.last/1)
+
+    assert broken == []
+  end
+
+  defp prose?(line), do: line != "" and not String.starts_with?(line, ["#", "|", "```"])
+
   test "the shipped soul is offered exactly its shipped list" do
     {:ok, soul} = Aqua.Files.Agent.parse("aqua", File.read!(soul_file()))
 

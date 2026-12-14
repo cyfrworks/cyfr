@@ -203,9 +203,9 @@ defmodule Sanctum.Providers.Question do
 
   def handle(ctx, %{"action" => "answers", "publisher" => publisher, "name" => name})
       when is_binary(publisher) and is_binary(name) do
-    with {:ok, %{answers: answers, callers: callers}} <-
+    with {:ok, %{answers: answers, callers: callers, names: names}} <-
            Sanctum.Questions.answers(ctx, publisher, name) do
-      {:ok, %{answers: Enum.map(answers, &standing/1), callers: callers}}
+      {:ok, %{answers: Enum.map(answers, &standing/1), callers: callers, names: names}}
     end
   end
 
