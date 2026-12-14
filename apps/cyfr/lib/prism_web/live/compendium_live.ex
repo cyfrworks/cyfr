@@ -686,8 +686,12 @@ defmodule PrismWeb.CompendiumLive do
   end
 
   # A search row is the registry's when this athanor holds no version of
-  # it, or it names the registry's latest.
-  defp from_registry?(entry), do: is_nil(entry[:local_version]) or entry[:remote_latest] != nil
+  # it, it names the registry's latest, or the registry answered versions
+  # of it (a list holding only null among them: a versionless row of its).
+  defp from_registry?(entry),
+    do:
+      is_nil(entry[:local_version]) or entry[:remote_latest] != nil or
+        (entry[:remote_versions] || []) != []
 
   defp group_search_results(entries),
     do: Compendium.group_search_results(entries)

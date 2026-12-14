@@ -1812,6 +1812,21 @@ defmodule PrismWeb.CompendiumLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    # A held entry's versionless row that only the registry returned came
+    # from the registry: the page never says the registry lists nothing.
+    test "a held versionless row from the registry is the registry's answer", %{
+      conn: conn,
+      ctx: ctx
+    } do
+      remote_copy!(ctx, "gust", "1.0.0")
+      view = held_search!(conn, [Map.delete(%{@remote | "name" => "gust"}, "version")])
+
+      assert has_element?(view, ~s(#{@row}[phx-value-name="gust"]), "Installed")
+      refute has_element?(view, ~s([data-test="registry-empty"]))
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     # Several versions held of one entry are each held, and no Update is
     # shown while the newest held is the registry's newest.
     test "several held versions of one entry are each held, with no Update", %{
