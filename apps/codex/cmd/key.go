@@ -120,6 +120,10 @@ var keyGetCmd = &cobra.Command{
 		if err != nil {
 			return handleToolError(err)
 		}
+		var key ops.KeyGetAnswer
+		if err := ops.ReadAnswer(result, &key); err != nil {
+			return errors.New("CYFR's answer to key.get is not the shape this command line reads.")
+		}
 		return renderResult(result)
 	},
 }
@@ -134,6 +138,10 @@ var keyListCmd = &cobra.Command{
 		result, err := client.CallTool(cmd.Context(), ops.Key, ops.KeyListArgs{})
 		if err != nil {
 			return handleToolError(err)
+		}
+		var keys ops.KeyListAnswer
+		if err := ops.ReadAnswer(result, &keys); err != nil {
+			return errors.New("CYFR's answer to key.list is not the shape this command line reads.")
 		}
 		return renderResult(result)
 	},

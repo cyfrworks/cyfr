@@ -55,13 +55,13 @@ func showAthanor(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return handleToolError(err)
 	}
-	if flagJSON {
-		output.JSON(result)
-		return nil
-	}
 	var athanor ops.AthanorGetAnswer
 	if err := ops.ReadAnswer(result, &athanor); err != nil {
 		return errors.New("CYFR's answer to athanor.get is not the shape this command line reads.")
+	}
+	if flagJSON {
+		output.JSON(result)
+		return nil
 	}
 	fmt.Printf("%s (%s) — %s\n", athanor.Name, athanor.Route, athanor.Status)
 	if settings := settingValues(athanor.Settings); len(settings) > 0 {

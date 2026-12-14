@@ -110,7 +110,7 @@ defmodule Sanctum.Providers.Pairing do
           planes: [:external],
           consent: :interactive,
           answers: [
-            standing_answer(["removed", "revoked"], "removed for a device, revoked for a passkey")
+            standing_answer("removed for a device, revoked for a passkey")
           ],
           words: %{
             title: "Remove the device",
@@ -125,7 +125,7 @@ defmodule Sanctum.Providers.Pairing do
           kind: :write,
           planes: [:external],
           consent: :interactive,
-          answers: [standing_answer(["revoked"], "revoked: its next hello pairs it anew")],
+          answers: [standing_answer("revoked: its next hello pairs it anew")],
           words: %{
             title: "Allow the removed device",
             sentence: "It reaches this CYFR again."
@@ -144,7 +144,7 @@ defmodule Sanctum.Providers.Pairing do
           kind: :write,
           planes: [:external],
           consent: :interactive,
-          answers: [standing_answer(["active"], "active: the link serves it from now on")],
+          answers: [standing_answer("active: the link serves it from now on")],
           words: %{
             title: "Allow the device",
             sentence: "It joins this CYFR's devices and reaches what you reach here."
@@ -219,7 +219,7 @@ defmodule Sanctum.Providers.Pairing do
     do:
       Arg.new("client_id", :string,
         required: true,
-        description: "The paired client (pcl_…)"
+        description: "The paired client (pcl_…) (renew, remove, allow_again)"
       )
 
   # What pairing's actions answer. No word of an entry names an action: a
@@ -230,34 +230,37 @@ defmodule Sanctum.Providers.Pairing do
     do:
       text("path",
         nullable: true,
-        enum: ["direct", "relay"],
         description: "The way its connection takes now, null while it is not connected"
       )
 
-  defp standing_answer(standings, description) do
+  defp standing_answer(description) do
     Arg.new(
       "standing",
-      {:record, [text("client_id"), text("standing", enum: standings, description: description)]},
+      {:record,
+       [
+         text("client_id"),
+         text("standing", enum: Arca.Schemas.PairedClient.standings(), description: description)
+       ]},
       description: "The client's standing now"
     )
   end
 
   defp clients_answer do
-    disk = fn name -> text(name, enum: ["encrypted", "unencrypted", "unknown"]) end
+    disk = &text/1
 
     client =
       {:record,
        [
          text("client_id"),
-         text("standing", enum: ["active", "removed"]),
+         text("standing", enum: Arca.Schemas.PairedClient.standings()),
          text("source",
-           enum: ["session", "api_key", "device_cert", "passkey", "install"],
+           enum: Arca.Schemas.PairedClient.source_kinds(),
            description: "The credential it stands on"
          ),
          text("paired_at", description: "ISO 8601"),
          text("certificate_expires_at", nullable: true, description: "ISO 8601"),
          Arg.new("current", :boolean, required: true),
-         text("holder_kind", nullable: true, enum: ["chip", "software"]),
+         text("holder_kind", nullable: true, enum: Prima.Device.holder_kinds()),
          text("display_name", nullable: true),
          Arg.new("storage", {:record, [disk.("root"), disk.("data")]},
            required: true,

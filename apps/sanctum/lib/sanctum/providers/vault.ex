@@ -68,16 +68,16 @@ defmodule Sanctum.Providers.Vault do
              min: 1,
              nullable: true,
              description:
-               "HTTP methods admitted; null for any; an existing entry's is named, and a " <>
-                 "new entry admits any when absent"
+               "HTTP methods admitted; null for any; a rebind names it, a new entry " <>
+                 "admits any when absent"
            ),
            Arg.new("paths", {:array, Arg.new(nil, :string)},
              min: 1,
              max: Prima.Destination.max_entries(),
              nullable: true,
              description:
-               "Path prefixes admitted, each beginning with /; null for any; an existing " <>
-                 "entry's is named, and a new entry admits any when absent"
+               "Path prefixes admitted, each beginning with /; null for any; a rebind " <>
+                 "names it, a new entry admits any when absent"
            )
          ]},
         opts
@@ -230,7 +230,7 @@ defmodule Sanctum.Providers.Vault do
             ),
             Arg.new("expected_payload_rev", :integer,
               required: true,
-              description: "CAS token — the revision the caller last saw"
+              description: "CAS token for rotate — the revision the caller last saw"
             )
           ],
           kind: :write,
@@ -263,7 +263,7 @@ defmodule Sanctum.Providers.Vault do
           [
             Arg.new("id", :string, required: true, description: "Vault entry id (vlt_…)"),
             Arg.new("field_names", {:array, Arg.new(nil, :string)},
-              description: "Binding field: the material's field schema"
+              description: "Binding field: the material's field schema (rebind only)"
             ),
             destination.(description: "Binding field: where the material may go"),
             Arg.new("disclose", :boolean,
@@ -321,7 +321,7 @@ defmodule Sanctum.Providers.Vault do
               description: "Entry label — unique among living entries in the tenant"
             ),
             Arg.new("provider_hint", :string,
-              description: "Immutable provider tag (e.g. 'google'), set when the entry is made"
+              description: "Immutable provider tag (e.g. 'google'); set at create only"
             ),
             Arg.new("oauth_scopes", {:array, Arg.new(nil, :string)},
               description:
@@ -422,7 +422,10 @@ defmodule Sanctum.Providers.Vault do
   defp strings, do: {:array, Prima.Arg.new(nil, :string)}
 
   defp entry_status,
-    do: text("status", enum: ["active", "needs_reauth", "revoked"])
+    do:
+      text("status",
+        enum: Arca.StatusTransitions.statuses(:credentials) -- ["tombstoned"]
+      )
 
   defp kind, do: text("kind", enum: Prima.CredentialKinds.all())
 
@@ -442,11 +445,16 @@ defmodule Sanctum.Providers.Vault do
          "destination",
          {:record,
           [
-            Prima.Arg.new("hosts", strings(), required: true),
-            text("scheme", enum: ["http", "https"]),
+            Prima.Arg.new("hosts", strings(), required: true, min: 1),
+            text("scheme"),
             Prima.Arg.new("port", :integer, description: "Absent, the scheme's default"),
-            Prima.Arg.new("methods", strings(), description: "Absent, any"),
-            Prima.Arg.new("paths", strings(), description: "Absent, any")
+            Prima.Arg.new(
+              "methods",
+              {:array, Prima.Arg.new(nil, :string, enum: Prima.Destination.methods())},
+              min: 1,
+              description: "Absent, any"
+            ),
+            Prima.Arg.new("paths", strings(), min: 1, description: "Absent, any")
           ]},
          required: true,
          nullable: true,

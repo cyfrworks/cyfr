@@ -51,9 +51,11 @@ func TestAthanorGet_AReadItCannotReadIsAnError(t *testing.T) {
 		`{"name":"Me","route":"me","status":"active","settings":{}}`,
 		contractAnswer(t, "athanor.get", "athanor", "least", map[string]any{"provisioned": "yes"}),
 	} {
-		out, err := runCLI(t, newCLIServer(t, "", read), "athanor", "get")
-		if err == nil || !strings.Contains(err.Error(), "athanor.get is not the shape") || strings.Contains(out, "not provisioned") {
-			t.Errorf("read %s printed %q, err = %v; want the command's error", read, out, err)
+		for _, args := range [][]string{{"athanor", "get"}, {"athanor", "get", "--json"}} {
+			out, err := runCLI(t, newCLIServer(t, "", read), args...)
+			if err == nil || !strings.Contains(err.Error(), "athanor.get is not the shape") || strings.Contains(out, "not provisioned") {
+				t.Errorf("cyfr %v read %s printed %q, err = %v; want the command's error", args, read, out, err)
+			}
 		}
 	}
 }

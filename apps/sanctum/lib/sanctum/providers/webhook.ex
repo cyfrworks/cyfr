@@ -57,7 +57,7 @@ defmodule Sanctum.Providers.Webhook do
             ),
             Arg.new("timestamp_header", :string,
               description:
-                "HTTP header carrying a unix-seconds timestamp for replay protection. When set, HMAC payload becomes '<ts>.<raw_body>' (Stripe-style) and requests outside ±5 min are rejected. Without it (and without idempotency_key_header) a captured delivery replays indefinitely — a signature stays valid forever — so a webhook with neither is refused unless you pass replay_protection: 'none'. Set it to whatever the sender emits ('stripe-signature' carries its own; GitHub has no timestamp header). Empty string clears the field."
+                "HTTP header carrying a unix-seconds timestamp for replay protection. When set, HMAC payload becomes '<ts>.<raw_body>' (Stripe-style) and requests outside ±5 min are rejected. Without it (and without idempotency_key_header) a captured delivery replays indefinitely — a signature stays valid forever — so create refuses unless you pass replay_protection: 'none'. Set it to whatever the sender emits ('stripe-signature' carries its own; GitHub has no timestamp header). Empty string clears the field."
             ),
             Arg.new("idempotency_key_header", :string,
               description:
@@ -65,7 +65,7 @@ defmodule Sanctum.Providers.Webhook do
             ),
             Arg.new("replay_protection", :string,
               description:
-                "Required when NEITHER timestamp_header NOR idempotency_key_header would be set: pass 'none' to state that this webhook accepts replayed deliveries. There is no default — the decision has to be made rather than fallen into.",
+                "Required on create when NEITHER timestamp_header NOR idempotency_key_header is set, and on any update that would clear the last one: pass 'none' to state that this webhook accepts replayed deliveries. There is no default — the decision has to be made rather than fallen into.",
               enum: ["none"]
             ),
             Arg.new("description", :string,
@@ -146,7 +146,7 @@ defmodule Sanctum.Providers.Webhook do
             ),
             Arg.new("timestamp_header", :string,
               description:
-                "HTTP header carrying a unix-seconds timestamp for replay protection. When set, HMAC payload becomes '<ts>.<raw_body>' (Stripe-style) and requests outside ±5 min are rejected. Without it (and without idempotency_key_header) a captured delivery replays indefinitely — a signature stays valid forever — so a webhook with neither is refused unless you pass replay_protection: 'none'. Set it to whatever the sender emits ('stripe-signature' carries its own; GitHub has no timestamp header). Empty string clears the field."
+                "HTTP header carrying a unix-seconds timestamp for replay protection. When set, HMAC payload becomes '<ts>.<raw_body>' (Stripe-style) and requests outside ±5 min are rejected. Without it (and without idempotency_key_header) a captured delivery replays indefinitely — a signature stays valid forever — so create refuses unless you pass replay_protection: 'none'. Set it to whatever the sender emits ('stripe-signature' carries its own; GitHub has no timestamp header). Empty string clears the field."
             ),
             Arg.new("idempotency_key_header", :string,
               description:
@@ -154,7 +154,7 @@ defmodule Sanctum.Providers.Webhook do
             ),
             Arg.new("replay_protection", :string,
               description:
-                "Required when NEITHER timestamp_header NOR idempotency_key_header would be set: pass 'none' to state that this webhook accepts replayed deliveries. There is no default — the decision has to be made rather than fallen into.",
+                "Required on create when NEITHER timestamp_header NOR idempotency_key_header is set, and on any update that would clear the last one: pass 'none' to state that this webhook accepts replayed deliveries. There is no default — the decision has to be made rather than fallen into.",
               enum: ["none"]
             ),
             Arg.new("description", :string,
@@ -237,7 +237,7 @@ defmodule Sanctum.Providers.Webhook do
             Arg.new("webhook_id", :string,
               required: true,
               description:
-                "The id of your webhook that restoring this CYFR from a backup suspended"
+                "The id of your webhook that restoring this CYFR from a backup suspended (webhook.list shows it)"
             )
           ],
           kind: :write,
@@ -320,10 +320,7 @@ defmodule Sanctum.Providers.Webhook do
          text("function"),
          template(),
          text("signature_header"),
-         text("replay_protection",
-           enum: ["none", "timestamp", "idempotency_key", "timestamp+idempotency_key"],
-           description: "What refuses a replayed delivery"
-         ),
+         text("replay_protection", description: "What refuses a replayed delivery"),
          iso8601("created_at")
        ]},
       description: "The webhook made, with its secret"

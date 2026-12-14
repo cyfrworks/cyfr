@@ -133,8 +133,8 @@ defmodule Sanctum.Providers.OAuth do
             Arg.new("id", :string,
               required: true,
               description:
-                "The stored client's id (opc_…): a client set over it since is another " <>
-                  "and is not removed"
+                "The stored client's id (opc_…), as list answers it: a client set over " <>
+                  "it since is another and is not removed"
             )
           ],
           kind: :destructive,

@@ -52,6 +52,10 @@ defmodule Sanctum.Providers.Session do
 
   alias Sanctum.Context
 
+  # A person's role here, by the administrator's mark on their row.
+  @administrator "administrator"
+  @person "person"
+
   @doc false
   # The tool's wire definition — schema and access annotations beside the
   # handler they gate; Sanctum.Provider assembles its roster from these.
@@ -113,7 +117,7 @@ defmodule Sanctum.Providers.Session do
           [
             Arg.new("session_id", :string,
               required: true,
-              description: "The session, by its session_id"
+              description: "end: the session, by its session_id from session.list"
             )
           ],
           reduces_authority: true,
@@ -147,7 +151,7 @@ defmodule Sanctum.Providers.Session do
           [
             Arg.new("proof", :json,
               required: true,
-              description: "The device's signed lock of the browser session it reserved"
+              description: "lock: the device's lock proof for the session its unlock reserved"
             )
           ],
           reduces_authority: true,
@@ -229,7 +233,7 @@ defmodule Sanctum.Providers.Session do
            description: "The API key that made the call, null for any other"
          ),
          text("name", description: "The caller as the screen shows them"),
-         text("role", enum: ["administrator", "person"])
+         text("role", enum: [@administrator, @person])
        ]},
       description: "The caller here"
     )
@@ -254,7 +258,7 @@ defmodule Sanctum.Providers.Session do
       {:record,
        [
          text("kid"),
-         text("kind", enum: ["passkey", "device"]),
+         text("kind"),
          text("code", description: "The key's short code"),
          text("added_at", description: "ISO 8601"),
          text("maker", nullable: true),
@@ -577,7 +581,7 @@ defmodule Sanctum.Providers.Session do
   # Settings and the door read it: a key's call never carries the mark on
   # its context (`platform_admin`), whoever made the key.
   defp role(instance, user_id) do
-    if Sanctum.Tenancy.platform_admin?(instance, user_id), do: "administrator", else: "person"
+    if Sanctum.Tenancy.platform_admin?(instance, user_id), do: @administrator, else: @person
   end
 
   defp derive_email(%Context{email: email}) when is_binary(email) and email != "", do: email

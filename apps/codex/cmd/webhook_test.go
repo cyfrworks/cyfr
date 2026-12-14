@@ -160,16 +160,18 @@ func TestWebhookRotate_ShowsTheSecretOfItsLeastAnswer(t *testing.T) {
 func TestWebhookRotate_AnAnswerItCannotReadIsShownWholeOnce(t *testing.T) {
 	answer := `{"name":"ci","slug":"wh_ci","url":null,"signing_secret":"whsec_renamed",` +
 		`"rotated_at":"2026-11-14T06:00:00Z","previous_expires_at":"2026-11-15T06:00:00Z"}`
-	// What the command printed, stdout and stderr together.
-	out, err := runCLI(t, newCLIServer(t, "", answer), "webhook", "rotate", "ci")
-	if err != nil {
-		t.Fatalf("a completed rotation failed the command: %v", err)
-	}
-	if strings.Count(out, "whsec_renamed") != 1 {
-		t.Errorf("the secret is not shown exactly once: %q", out)
-	}
-	if want := "cyfr: CYFR's answer to webhook.rotate is not the shape this command line reads; shown as given."; !strings.Contains(out, want) {
-		t.Errorf("printed %q, want %q in it", out, want)
+	for _, args := range [][]string{{"webhook", "rotate", "ci"}, {"webhook", "rotate", "ci", "--json"}} {
+		// What the command printed, stdout and stderr together.
+		out, err := runCLI(t, newCLIServer(t, "", answer), args...)
+		if err != nil {
+			t.Fatalf("cyfr %v: a completed rotation failed the command: %v", args, err)
+		}
+		if strings.Count(out, "whsec_renamed") != 1 {
+			t.Errorf("cyfr %v: the secret is not shown exactly once: %q", args, out)
+		}
+		if want := "cyfr: CYFR's answer to webhook.rotate is not the shape this command line reads; shown as given."; !strings.Contains(out, want) {
+			t.Errorf("cyfr %v printed %q, want %q in it", args, out, want)
+		}
 	}
 }
 
@@ -190,8 +192,12 @@ func TestWebhookGetAndList_ReadTheirAnswers(t *testing.T) {
 		t.Errorf("list printed %q, err = %v", out, err)
 	}
 
-	for _, args := range [][]string{{"webhook", "get", "ci"}, {"webhook", "list"}} {
-		if _, err := runCLI(t, newCLIServer(t, "", `{"webhooks":[{"name":"ci"}],"name":"ci"}`), args...); err == nil ||
+	// In both output modes.
+	for _, args := range [][]string{
+		{"webhook", "get", "ci"}, {"webhook", "list"}, {"webhook", "get", "ci", "--json"}, {"webhook", "list", "--json"},
+		{"key", "get", "ci"}, {"key", "list"}, {"key", "get", "ci", "--json"}, {"key", "list", "--json"},
+	} {
+		if _, err := runCLI(t, newCLIServer(t, "", `{"webhooks":[{"name":"ci"}],"keys":[{"name":"ci"}],"name":"ci"}`), args...); err == nil ||
 			!strings.Contains(err.Error(), "is not the shape this command line reads") {
 			t.Errorf("cyfr %v read an answer it cannot read: err = %v", args, err)
 		}

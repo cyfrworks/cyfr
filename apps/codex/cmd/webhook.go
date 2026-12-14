@@ -62,15 +62,15 @@ var webhookGetCmd = &cobra.Command{
 		if err != nil {
 			return handleToolError(err)
 		}
-		if flagJSON {
-			output.JSON(result)
-			return nil
-		}
 		var hook ops.WebhookGetAnswer
 		if err := ops.ReadAnswer(result, &hook); err != nil {
 			return errors.New("CYFR's answer to webhook.get is not the shape this command line reads.")
 		}
-		renderWebhookDetail(hook)
+		if flagJSON {
+			output.JSON(result)
+		} else {
+			renderWebhookDetail(hook)
+		}
 		return nil
 	},
 }
@@ -86,15 +86,15 @@ var webhookListCmd = &cobra.Command{
 		if err != nil {
 			return handleToolError(err)
 		}
-		if flagJSON {
-			output.JSON(result)
-			return nil
-		}
 		var listed ops.WebhookListAnswer
 		if err := ops.ReadAnswer(result, &listed); err != nil {
 			return errors.New("CYFR's answer to webhook.list is not the shape this command line reads.")
 		}
-		renderWebhookList(listed.Webhooks)
+		if flagJSON {
+			output.JSON(result)
+		} else {
+			renderWebhookList(listed.Webhooks)
+		}
 		return nil
 	},
 }
@@ -199,14 +199,15 @@ var webhookRotateCmd = &cobra.Command{
 		if err != nil {
 			return handleToolError(err)
 		}
-		if flagJSON {
-			output.JSON(result)
-			return nil
-		}
 		// The rotation is done and its secret is shown this once: an answer
 		// this command line cannot read is printed whole, secret included.
 		var rotated ops.WebhookRotateAnswer
-		if answered("webhook.rotate", result, &rotated) {
+		if !answered("webhook.rotate", result, &rotated) {
+			return nil
+		}
+		if flagJSON {
+			output.JSON(result)
+		} else {
 			renderWebhookRotated(rotated)
 		}
 		return nil

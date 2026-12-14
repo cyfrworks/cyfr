@@ -4095,7 +4095,7 @@ type KeyCreateArgs struct {
 	Scope Field[[]string] `json:"scope,omitzero"`
 	// The only tools the key may run, each an entry named without its version (r:local.my-tool) or an outside server's tool (server:tool), fixed once it is made; omitted, it runs any tool
 	Tools Field[[]string] `json:"tools,omitzero"`
-	// Allowed IPs or CIDRs (e.g., ['192.168.1.0/24', '10.0.0.1'])
+	// List of allowed IPs/CIDRs (e.g., ['192.168.1.0/24', '10.0.0.1'])
 	IpAllowlist Field[[]string] `json:"ip_allowlist,omitzero"`
 }
 
@@ -4171,7 +4171,7 @@ func (args *KeyListArgs) UnmarshalJSON(data []byte) error {
 
 // KeyReenableArgs carries arguments for key.reenable.
 type KeyReenableArgs struct {
-	// The key's id: only the key with this id is acted on, whatever key its name names now
+	// The id of your key that restoring this CYFR from a backup suspended (key.list shows it)
 	KeyId string `json:"key_id"`
 }
 
@@ -4199,7 +4199,7 @@ func (args *KeyReenableArgs) UnmarshalJSON(data []byte) error {
 type KeyRevokeArgs struct {
 	// Human-readable name for the key
 	Name string `json:"name"`
-	// The key's id: only the key with this id is acted on, whatever key its name names now
+	// The key's id, as key.list answers it: only that key is revoked, and nothing when the name now names another key
 	KeyId string `json:"key_id"`
 }
 
@@ -4515,7 +4515,7 @@ func (args *NotesSearchArgs) UnmarshalJSON(data []byte) error {
 type OauthDeleteClientArgs struct {
 	// OAuth provider name (e.g. 'google')
 	Provider string `json:"provider"`
-	// The stored client's id (opc_…): a client set over it since is another and is not removed
+	// The stored client's id (opc_…), as list answers it: a client set over it since is another and is not removed
 	Id string `json:"id"`
 }
 
@@ -4595,7 +4595,7 @@ func (args *OauthSetClientArgs) UnmarshalJSON(data []byte) error {
 
 // PairingAllowAgainArgs carries arguments for pairing.allow_again.
 type PairingAllowAgainArgs struct {
-	// The paired client (pcl_…)
+	// The paired client (pcl_…) (renew, remove, allow_again)
 	ClientId string `json:"client_id"`
 }
 
@@ -4695,7 +4695,7 @@ func (args *PairingListArgs) UnmarshalJSON(data []byte) error {
 
 // PairingRemoveArgs carries arguments for pairing.remove.
 type PairingRemoveArgs struct {
-	// The paired client (pcl_…)
+	// The paired client (pcl_…) (renew, remove, allow_again)
 	ClientId string `json:"client_id"`
 }
 
@@ -4721,7 +4721,7 @@ func (args *PairingRemoveArgs) UnmarshalJSON(data []byte) error {
 
 // PairingRenewArgs carries arguments for pairing.renew.
 type PairingRenewArgs struct {
-	// The paired client (pcl_…)
+	// The paired client (pcl_…) (renew, remove, allow_again)
 	ClientId string `json:"client_id"`
 	// renew: the device's public key, unpadded base64url
 	DeviceKey string `json:"device_key"`
@@ -6538,7 +6538,7 @@ func (args *ScheduleUpdateArgs) UnmarshalJSON(data []byte) error {
 
 // SessionEndArgs carries arguments for session.end.
 type SessionEndArgs struct {
-	// The session, by its session_id
+	// end: the session, by its session_id from session.list
 	SessionId string `json:"session_id"`
 }
 
@@ -6588,7 +6588,7 @@ func (args *SessionListArgs) UnmarshalJSON(data []byte) error {
 
 // SessionLockArgs carries arguments for session.lock.
 type SessionLockArgs struct {
-	// The device's signed lock of the browser session it reserved
+	// lock: the device's lock proof for the session its unlock reserved
 	Proof any `json:"proof"`
 }
 
@@ -8146,7 +8146,7 @@ type VaultAuthorizeArgs struct {
 	Id Field[string] `json:"id,omitzero"`
 	// Entry label — unique among living entries in the tenant
 	Name Field[string] `json:"name,omitzero"`
-	// Immutable provider tag (e.g. 'google'), set when the entry is made
+	// Immutable provider tag (e.g. 'google'); set at create only
 	ProviderHint Field[string] `json:"provider_hint,omitzero"`
 	// Scopes to authorize: a new entry's, or a re-authorization's (the one way an entry's scopes change)
 	OauthScopes Field[[]string] `json:"oauth_scopes,omitzero"`
@@ -8204,9 +8204,9 @@ type VaultAuthorizeArgsDestination struct {
 	Scheme Field[string] `json:"scheme,omitzero"`
 	// The port; the scheme's default when absent
 	Port Field[int] `json:"port,omitzero"`
-	// HTTP methods admitted; null for any; an existing entry's is named, and a new entry admits any when absent
+	// HTTP methods admitted; null for any; a rebind names it, a new entry admits any when absent
 	Methods Field[*[]string] `json:"methods,omitzero"`
-	// Path prefixes admitted, each beginning with /; null for any; an existing entry's is named, and a new entry admits any when absent
+	// Path prefixes admitted, each beginning with /; null for any; a rebind names it, a new entry admits any when absent
 	Paths Field[*[]string] `json:"paths,omitzero"`
 }
 
@@ -8286,9 +8286,9 @@ type VaultCreateArgsDestination struct {
 	Scheme Field[string] `json:"scheme,omitzero"`
 	// The port; the scheme's default when absent
 	Port Field[int] `json:"port,omitzero"`
-	// HTTP methods admitted; null for any; an existing entry's is named, and a new entry admits any when absent
+	// HTTP methods admitted; null for any; a rebind names it, a new entry admits any when absent
 	Methods Field[*[]string] `json:"methods,omitzero"`
-	// Path prefixes admitted, each beginning with /; null for any; an existing entry's is named, and a new entry admits any when absent
+	// Path prefixes admitted, each beginning with /; null for any; a rebind names it, a new entry admits any when absent
 	Paths Field[*[]string] `json:"paths,omitzero"`
 }
 
@@ -8357,7 +8357,7 @@ func (args *VaultListArgs) UnmarshalJSON(data []byte) error {
 type VaultRebindArgs struct {
 	// Vault entry id (vlt_…)
 	Id string `json:"id"`
-	// Binding field: the material's field schema
+	// Binding field: the material's field schema (rebind only)
 	FieldNames Field[[]string] `json:"field_names,omitzero"`
 	// Binding field: where the material may go
 	Destination Field[VaultRebindArgsDestination] `json:"destination,omitzero"`
@@ -8392,9 +8392,9 @@ type VaultRebindArgsDestination struct {
 	Scheme Field[string] `json:"scheme,omitzero"`
 	// The port; the scheme's default when absent
 	Port Field[int] `json:"port,omitzero"`
-	// HTTP methods admitted; null for any; an existing entry's is named, and a new entry admits any when absent
+	// HTTP methods admitted; null for any; a rebind names it, a new entry admits any when absent
 	Methods Field[*[]string] `json:"methods,omitzero"`
-	// Path prefixes admitted, each beginning with /; null for any; an existing entry's is named, and a new entry admits any when absent
+	// Path prefixes admitted, each beginning with /; null for any; a rebind names it, a new entry admits any when absent
 	Paths Field[*[]string] `json:"paths,omitzero"`
 }
 
@@ -8469,7 +8469,7 @@ type VaultRotateArgs struct {
 	Id string `json:"id"`
 	// Secret material as name → value; names mirror field_names
 	Fields map[string]string `json:"fields"`
-	// CAS token — the revision the caller last saw
+	// CAS token for rotate — the revision the caller last saw
 	ExpectedPayloadRev int `json:"expected_payload_rev"`
 }
 
@@ -8557,11 +8557,11 @@ type WebhookCreateArgs struct {
 	ArgsTemplate Field[map[string]any] `json:"args_template,omitzero"`
 	// HTTP header carrying the HMAC signature (default 'x-cyfr-signature'). Use 'x-hub-signature-256' for GitHub, 'stripe-signature' for Stripe, etc.
 	SignatureHeader Field[string] `json:"signature_header,omitzero"`
-	// HTTP header carrying a unix-seconds timestamp for replay protection. When set, HMAC payload becomes '<ts>.<raw_body>' (Stripe-style) and requests outside ±5 min are rejected. Without it (and without idempotency_key_header) a captured delivery replays indefinitely — a signature stays valid forever — so a webhook with neither is refused unless you pass replay_protection: 'none'. Set it to whatever the sender emits ('stripe-signature' carries its own; GitHub has no timestamp header). Empty string clears the field.
+	// HTTP header carrying a unix-seconds timestamp for replay protection. When set, HMAC payload becomes '<ts>.<raw_body>' (Stripe-style) and requests outside ±5 min are rejected. Without it (and without idempotency_key_header) a captured delivery replays indefinitely — a signature stays valid forever — so create refuses unless you pass replay_protection: 'none'. Set it to whatever the sender emits ('stripe-signature' carries its own; GitHub has no timestamp header). Empty string clears the field.
 	TimestampHeader Field[string] `json:"timestamp_header,omitzero"`
 	// HTTP header carrying a unique event id (e.g. 'x-github-delivery' for GitHub, the Stripe event id for Stripe). When set, repeat deliveries with the same id short-circuit to a 200 with status 'duplicate' for as long as the delivery record is retained (the retention scheduler's cadence; unbounded when retention is off), and deliveries MISSING the header are refused with 400. Left unset, a sender's own retries each run the bound reagent again. Empty string clears the field.
 	IdempotencyKeyHeader Field[string] `json:"idempotency_key_header,omitzero"`
-	// Required when NEITHER timestamp_header NOR idempotency_key_header would be set: pass 'none' to state that this webhook accepts replayed deliveries. There is no default — the decision has to be made rather than fallen into.
+	// Required on create when NEITHER timestamp_header NOR idempotency_key_header is set, and on any update that would clear the last one: pass 'none' to state that this webhook accepts replayed deliveries. There is no default — the decision has to be made rather than fallen into.
 	ReplayProtection Field[string] `json:"replay_protection,omitzero"`
 	// Free-form description for operator reference
 	Description Field[string] `json:"description,omitzero"`
@@ -8641,7 +8641,7 @@ func (args *WebhookListArgs) UnmarshalJSON(data []byte) error {
 
 // WebhookReenableArgs carries arguments for webhook.reenable.
 type WebhookReenableArgs struct {
-	// The id of your webhook that restoring this CYFR from a backup suspended
+	// The id of your webhook that restoring this CYFR from a backup suspended (webhook.list shows it)
 	WebhookId string `json:"webhook_id"`
 }
 
@@ -8729,11 +8729,11 @@ type WebhookUpdateArgs struct {
 	ArgsTemplate Field[map[string]any] `json:"args_template,omitzero"`
 	// HTTP header carrying the HMAC signature (default 'x-cyfr-signature'). Use 'x-hub-signature-256' for GitHub, 'stripe-signature' for Stripe, etc.
 	SignatureHeader Field[string] `json:"signature_header,omitzero"`
-	// HTTP header carrying a unix-seconds timestamp for replay protection. When set, HMAC payload becomes '<ts>.<raw_body>' (Stripe-style) and requests outside ±5 min are rejected. Without it (and without idempotency_key_header) a captured delivery replays indefinitely — a signature stays valid forever — so a webhook with neither is refused unless you pass replay_protection: 'none'. Set it to whatever the sender emits ('stripe-signature' carries its own; GitHub has no timestamp header). Empty string clears the field.
+	// HTTP header carrying a unix-seconds timestamp for replay protection. When set, HMAC payload becomes '<ts>.<raw_body>' (Stripe-style) and requests outside ±5 min are rejected. Without it (and without idempotency_key_header) a captured delivery replays indefinitely — a signature stays valid forever — so create refuses unless you pass replay_protection: 'none'. Set it to whatever the sender emits ('stripe-signature' carries its own; GitHub has no timestamp header). Empty string clears the field.
 	TimestampHeader Field[string] `json:"timestamp_header,omitzero"`
 	// HTTP header carrying a unique event id (e.g. 'x-github-delivery' for GitHub, the Stripe event id for Stripe). When set, repeat deliveries with the same id short-circuit to a 200 with status 'duplicate' for as long as the delivery record is retained (the retention scheduler's cadence; unbounded when retention is off), and deliveries MISSING the header are refused with 400. Left unset, a sender's own retries each run the bound reagent again. Empty string clears the field.
 	IdempotencyKeyHeader Field[string] `json:"idempotency_key_header,omitzero"`
-	// Required when NEITHER timestamp_header NOR idempotency_key_header would be set: pass 'none' to state that this webhook accepts replayed deliveries. There is no default — the decision has to be made rather than fallen into.
+	// Required on create when NEITHER timestamp_header NOR idempotency_key_header is set, and on any update that would clear the last one: pass 'none' to state that this webhook accepts replayed deliveries. There is no default — the decision has to be made rather than fallen into.
 	ReplayProtection Field[string] `json:"replay_protection,omitzero"`
 	// Free-form description for operator reference
 	Description Field[string] `json:"description,omitzero"`
@@ -9008,9 +9008,9 @@ func (answer *AthanorSettingsAnswerProvisioningFailure) UnmarshalJSON(data []byt
 // KeyCreateAnswer is what key.create answers.
 type KeyCreateAnswer struct {
 	// The key's secret, answered this once and never again
-	ApiKey string   `json:"api_key"`
-	Name   string   `json:"name"`
-	Scope  []string `json:"scope"`
+	ApiKey string                     `json:"api_key"`
+	Name   string                     `json:"name"`
+	Scope  []KeyCreateAnswerScopeItem `json:"scope"`
 	// The only tools it may run; empty, any
 	Tools     []string `json:"tools"`
 	CreatedAt string   `json:"created_at"`
@@ -9027,6 +9027,14 @@ func (answer *KeyCreateAnswer) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// KeyCreateAnswerScopeItem is one of "execute", "entry_read", "storage_read", "entry_manage", "storage_write", "admin", "vault_read".
+type KeyCreateAnswerScopeItem string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *KeyCreateAnswerScopeItem) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "execute", "entry_read", "storage_read", "entry_manage", "storage_write", "admin", "vault_read")
+}
+
 // KeyGetAnswer is what key.get answers.
 type KeyGetAnswer struct {
 	Id   string `json:"id"`
@@ -9034,8 +9042,8 @@ type KeyGetAnswer struct {
 	// The secret's first characters, to tell keys apart
 	KeyPrefix string `json:"key_prefix"`
 	// Suspended when this CYFR was restored from a backup
-	Suspended bool     `json:"suspended"`
-	Scope     []string `json:"scope"`
+	Suspended bool                    `json:"suspended"`
+	Scope     []KeyGetAnswerScopeItem `json:"scope"`
 	// The only tools it may run; empty, any
 	Tools []string `json:"tools"`
 	// The stored scope cannot be read, so scope and tools are empty
@@ -9056,6 +9064,14 @@ func (answer *KeyGetAnswer) UnmarshalJSON(data []byte) error {
 	}
 	*answer = KeyGetAnswer(value)
 	return nil
+}
+
+// KeyGetAnswerScopeItem is one of "execute", "entry_read", "storage_read", "entry_manage", "storage_write", "admin", "vault_read".
+type KeyGetAnswerScopeItem string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *KeyGetAnswerScopeItem) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "execute", "entry_read", "storage_read", "entry_manage", "storage_write", "admin", "vault_read")
 }
 
 // KeyListAnswer is what key.list answers.
@@ -9082,8 +9098,8 @@ type KeyListAnswerKeysItem struct {
 	// The secret's first characters, to tell keys apart
 	KeyPrefix string `json:"key_prefix"`
 	// Suspended when this CYFR was restored from a backup
-	Suspended bool     `json:"suspended"`
-	Scope     []string `json:"scope"`
+	Suspended bool                             `json:"suspended"`
+	Scope     []KeyListAnswerKeysItemScopeItem `json:"scope"`
 	// The only tools it may run; empty, any
 	Tools []string `json:"tools"`
 	// The stored scope cannot be read, so scope and tools are empty
@@ -9104,6 +9120,14 @@ func (answer *KeyListAnswerKeysItem) UnmarshalJSON(data []byte) error {
 	}
 	*answer = KeyListAnswerKeysItem(value)
 	return nil
+}
+
+// KeyListAnswerKeysItemScopeItem is one of "execute", "entry_read", "storage_read", "entry_manage", "storage_write", "admin", "vault_read".
+type KeyListAnswerKeysItemScopeItem string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *KeyListAnswerKeysItemScopeItem) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "execute", "entry_read", "storage_read", "entry_manage", "storage_write", "admin", "vault_read")
 }
 
 // KeyReenableAnswer is what key.reenable answers.
@@ -9129,8 +9153,8 @@ type KeyReenableAnswerReenabled struct {
 	// The secret's first characters, to tell keys apart
 	KeyPrefix string `json:"key_prefix"`
 	// Suspended when this CYFR was restored from a backup
-	Suspended bool     `json:"suspended"`
-	Scope     []string `json:"scope"`
+	Suspended bool                                  `json:"suspended"`
+	Scope     []KeyReenableAnswerReenabledScopeItem `json:"scope"`
 	// The only tools it may run; empty, any
 	Tools []string `json:"tools"`
 	// The stored scope cannot be read, so scope and tools are empty
@@ -9151,6 +9175,14 @@ func (answer *KeyReenableAnswerReenabled) UnmarshalJSON(data []byte) error {
 	}
 	*answer = KeyReenableAnswerReenabled(value)
 	return nil
+}
+
+// KeyReenableAnswerReenabledScopeItem is one of "execute", "entry_read", "storage_read", "entry_manage", "storage_write", "admin", "vault_read".
+type KeyReenableAnswerReenabledScopeItem string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *KeyReenableAnswerReenabledScopeItem) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "execute", "entry_read", "storage_read", "entry_manage", "storage_write", "admin", "vault_read")
 }
 
 // KeyRevokeAnswer is what key.revoke answers.
@@ -9175,9 +9207,9 @@ func (answer *KeyRevokeAnswer) UnmarshalJSON(data []byte) error {
 // KeyRotateAnswer is what key.rotate answers.
 type KeyRotateAnswer struct {
 	// The key's secret, answered this once and never again
-	ApiKey string   `json:"api_key"`
-	Name   string   `json:"name"`
-	Scope  []string `json:"scope"`
+	ApiKey string                     `json:"api_key"`
+	Name   string                     `json:"name"`
+	Scope  []KeyRotateAnswerScopeItem `json:"scope"`
 	// The only tools it may run; empty, any
 	Tools     []string `json:"tools"`
 	RotatedAt string   `json:"rotated_at"`
@@ -9192,6 +9224,14 @@ func (answer *KeyRotateAnswer) UnmarshalJSON(data []byte) error {
 	}
 	*answer = KeyRotateAnswer(value)
 	return nil
+}
+
+// KeyRotateAnswerScopeItem is one of "execute", "entry_read", "storage_read", "entry_manage", "storage_write", "admin", "vault_read".
+type KeyRotateAnswerScopeItem string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *KeyRotateAnswerScopeItem) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "execute", "entry_read", "storage_read", "entry_manage", "storage_write", "admin", "vault_read")
 }
 
 // OauthDeleteClientAnswer is what oauth.delete_client answers.
@@ -9309,12 +9349,12 @@ func (answer *PairingAllowAgainAnswer) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// PairingAllowAgainAnswerStanding is one of "revoked".
+// PairingAllowAgainAnswerStanding is one of "active", "suspended", "revoked", "removed".
 type PairingAllowAgainAnswerStanding string
 
 // UnmarshalJSON reads only the values the declaration lists.
 func (value *PairingAllowAgainAnswerStanding) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "revoked")
+	return decodeEnum(data, (*string)(value), "active", "suspended", "revoked", "removed")
 }
 
 // PairingApproveAnswer is what pairing.approve answers.
@@ -9335,12 +9375,12 @@ func (answer *PairingApproveAnswer) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// PairingApproveAnswerStanding is one of "active".
+// PairingApproveAnswerStanding is one of "active", "suspended", "revoked", "removed".
 type PairingApproveAnswerStanding string
 
 // UnmarshalJSON reads only the values the declaration lists.
 func (value *PairingApproveAnswerStanding) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "active")
+	return decodeEnum(data, (*string)(value), "active", "suspended", "revoked", "removed")
 }
 
 // PairingInstallsAnswer is what pairing.installs answers.
@@ -9368,7 +9408,7 @@ type PairingInstallsAnswerInstallsItem struct {
 	// ISO 8601
 	PairedAt string `json:"paired_at"`
 	// The way its connection takes now, null while it is not connected
-	Path *PairingInstallsAnswerInstallsItemPath `json:"path"`
+	Path *string `json:"path"`
 }
 
 // UnmarshalJSON reads a required field's presence and ignores a field it does not name.
@@ -9380,14 +9420,6 @@ func (answer *PairingInstallsAnswerInstallsItem) UnmarshalJSON(data []byte) erro
 	}
 	*answer = PairingInstallsAnswerInstallsItem(value)
 	return nil
-}
-
-// PairingInstallsAnswerInstallsItemPath is one of "direct", "relay".
-type PairingInstallsAnswerInstallsItemPath string
-
-// UnmarshalJSON reads only the values the declaration lists.
-func (value *PairingInstallsAnswerInstallsItemPath) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "direct", "relay")
 }
 
 // PairingListAnswer is what pairing.list answers.
@@ -9423,7 +9455,7 @@ type PairingListAnswerClientsItem struct {
 	// An installation's code
 	Code *string `json:"code"`
 	// The way its connection takes now, null while it is not connected
-	Path *PairingListAnswerClientsItemPath `json:"path"`
+	Path *string `json:"path"`
 }
 
 // UnmarshalJSON reads a required field's presence and ignores a field it does not name.
@@ -9437,12 +9469,12 @@ func (answer *PairingListAnswerClientsItem) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// PairingListAnswerClientsItemStanding is one of "active", "removed".
+// PairingListAnswerClientsItemStanding is one of "active", "suspended", "revoked", "removed".
 type PairingListAnswerClientsItemStanding string
 
 // UnmarshalJSON reads only the values the declaration lists.
 func (value *PairingListAnswerClientsItemStanding) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "active", "removed")
+	return decodeEnum(data, (*string)(value), "active", "suspended", "revoked", "removed")
 }
 
 // PairingListAnswerClientsItemSource is one of "session", "api_key", "device_cert", "passkey", "install".
@@ -9462,8 +9494,8 @@ func (value *PairingListAnswerClientsItemHolderKind) UnmarshalJSON(data []byte) 
 }
 
 type PairingListAnswerClientsItemStorage struct {
-	Root PairingListAnswerClientsItemStorageRoot `json:"root"`
-	Data PairingListAnswerClientsItemStorageData `json:"data"`
+	Root string `json:"root"`
+	Data string `json:"data"`
 }
 
 // UnmarshalJSON reads a required field's presence and ignores a field it does not name.
@@ -9475,30 +9507,6 @@ func (answer *PairingListAnswerClientsItemStorage) UnmarshalJSON(data []byte) er
 	}
 	*answer = PairingListAnswerClientsItemStorage(value)
 	return nil
-}
-
-// PairingListAnswerClientsItemStorageRoot is one of "encrypted", "unencrypted", "unknown".
-type PairingListAnswerClientsItemStorageRoot string
-
-// UnmarshalJSON reads only the values the declaration lists.
-func (value *PairingListAnswerClientsItemStorageRoot) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "encrypted", "unencrypted", "unknown")
-}
-
-// PairingListAnswerClientsItemStorageData is one of "encrypted", "unencrypted", "unknown".
-type PairingListAnswerClientsItemStorageData string
-
-// UnmarshalJSON reads only the values the declaration lists.
-func (value *PairingListAnswerClientsItemStorageData) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "encrypted", "unencrypted", "unknown")
-}
-
-// PairingListAnswerClientsItemPath is one of "direct", "relay".
-type PairingListAnswerClientsItemPath string
-
-// UnmarshalJSON reads only the values the declaration lists.
-func (value *PairingListAnswerClientsItemPath) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "direct", "relay")
 }
 
 // PairingRemoveAnswer is what pairing.remove answers.
@@ -9519,12 +9527,12 @@ func (answer *PairingRemoveAnswer) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// PairingRemoveAnswerStanding is one of "removed", "revoked".
+// PairingRemoveAnswerStanding is one of "active", "suspended", "revoked", "removed".
 type PairingRemoveAnswerStanding string
 
 // UnmarshalJSON reads only the values the declaration lists.
 func (value *PairingRemoveAnswerStanding) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "removed", "revoked")
+	return decodeEnum(data, (*string)(value), "active", "suspended", "revoked", "removed")
 }
 
 // PairingRenewAnswer is what pairing.renew answers.
@@ -10143,8 +10151,8 @@ func (answer *SessionListAnswer) UnmarshalJSON(data []byte) error {
 }
 
 type SessionListAnswerKeysItem struct {
-	Kid  string                        `json:"kid"`
-	Kind SessionListAnswerKeysItemKind `json:"kind"`
+	Kid  string `json:"kid"`
+	Kind string `json:"kind"`
 	// The key's short code
 	Code string `json:"code"`
 	// ISO 8601
@@ -10165,14 +10173,6 @@ func (answer *SessionListAnswerKeysItem) UnmarshalJSON(data []byte) error {
 	}
 	*answer = SessionListAnswerKeysItem(value)
 	return nil
-}
-
-// SessionListAnswerKeysItemKind is one of "passkey", "device".
-type SessionListAnswerKeysItemKind string
-
-// UnmarshalJSON reads only the values the declaration lists.
-func (value *SessionListAnswerKeysItemKind) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "passkey", "device")
 }
 
 type SessionListAnswerKeysItemSessionsItem struct {
@@ -10410,12 +10410,12 @@ func (value *VaultCreateAnswerEntryStatus) UnmarshalJSON(data []byte) error {
 }
 
 type VaultCreateAnswerEntryDestination struct {
-	Hosts  []string                                `json:"hosts"`
-	Scheme VaultCreateAnswerEntryDestinationScheme `json:"scheme"`
+	Hosts  []string `json:"hosts"`
+	Scheme string   `json:"scheme"`
 	// Absent, the scheme's default
 	Port Field[Int] `json:"port,omitzero"`
 	// Absent, any
-	Methods Field[[]string] `json:"methods,omitzero"`
+	Methods Field[[]VaultCreateAnswerEntryDestinationMethodsItem] `json:"methods,omitzero"`
 	// Absent, any
 	Paths Field[[]string] `json:"paths,omitzero"`
 }
@@ -10431,12 +10431,12 @@ func (answer *VaultCreateAnswerEntryDestination) UnmarshalJSON(data []byte) erro
 	return nil
 }
 
-// VaultCreateAnswerEntryDestinationScheme is one of "http", "https".
-type VaultCreateAnswerEntryDestinationScheme string
+// VaultCreateAnswerEntryDestinationMethodsItem is one of "DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT".
+type VaultCreateAnswerEntryDestinationMethodsItem string
 
 // UnmarshalJSON reads only the values the declaration lists.
-func (value *VaultCreateAnswerEntryDestinationScheme) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "http", "https")
+func (value *VaultCreateAnswerEntryDestinationMethodsItem) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT")
 }
 
 type VaultCreateAnswerEntryUsedByItem struct {
@@ -10580,12 +10580,12 @@ func (value *VaultListAnswerEntriesItemStatus) UnmarshalJSON(data []byte) error 
 }
 
 type VaultListAnswerEntriesItemDestination struct {
-	Hosts  []string                                    `json:"hosts"`
-	Scheme VaultListAnswerEntriesItemDestinationScheme `json:"scheme"`
+	Hosts  []string `json:"hosts"`
+	Scheme string   `json:"scheme"`
 	// Absent, the scheme's default
 	Port Field[Int] `json:"port,omitzero"`
 	// Absent, any
-	Methods Field[[]string] `json:"methods,omitzero"`
+	Methods Field[[]VaultListAnswerEntriesItemDestinationMethodsItem] `json:"methods,omitzero"`
 	// Absent, any
 	Paths Field[[]string] `json:"paths,omitzero"`
 }
@@ -10601,12 +10601,12 @@ func (answer *VaultListAnswerEntriesItemDestination) UnmarshalJSON(data []byte) 
 	return nil
 }
 
-// VaultListAnswerEntriesItemDestinationScheme is one of "http", "https".
-type VaultListAnswerEntriesItemDestinationScheme string
+// VaultListAnswerEntriesItemDestinationMethodsItem is one of "DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT".
+type VaultListAnswerEntriesItemDestinationMethodsItem string
 
 // UnmarshalJSON reads only the values the declaration lists.
-func (value *VaultListAnswerEntriesItemDestinationScheme) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "http", "https")
+func (value *VaultListAnswerEntriesItemDestinationMethodsItem) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT")
 }
 
 type VaultListAnswerEntriesItemUsedByItem struct {
@@ -10878,7 +10878,7 @@ type WebhookCreateAnswer struct {
 	ArgsTemplate    map[string]json.RawMessage `json:"args_template"`
 	SignatureHeader string                     `json:"signature_header"`
 	// What refuses a replayed delivery
-	ReplayProtection WebhookCreateAnswerReplayProtection `json:"replay_protection"`
+	ReplayProtection string `json:"replay_protection"`
 	// ISO 8601
 	CreatedAt string `json:"created_at"`
 }
@@ -10892,14 +10892,6 @@ func (answer *WebhookCreateAnswer) UnmarshalJSON(data []byte) error {
 	}
 	*answer = WebhookCreateAnswer(value)
 	return nil
-}
-
-// WebhookCreateAnswerReplayProtection is one of "none", "timestamp", "idempotency_key", "timestamp+idempotency_key".
-type WebhookCreateAnswerReplayProtection string
-
-// UnmarshalJSON reads only the values the declaration lists.
-func (value *WebhookCreateAnswerReplayProtection) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "none", "timestamp", "idempotency_key", "timestamp+idempotency_key")
 }
 
 // WebhookGetAnswer is what webhook.get answers.

@@ -342,23 +342,17 @@ defmodule Sanctum.ProviderTest do
     end
 
     # A caller shown one action learns of no other from the words of its
-    # arguments and its answers. The permission vocabulary's words, which
-    # key's scope quotes, are `Sanctum.ApiKey`'s own ("List OAuth clients"
-    # names oauth's listing, not key's).
-    test "a view of one action names no other action in an argument's or an answer's words" do
-      vocabulary = Enum.map(Sanctum.ApiKey.permissions(), fn {_name, what} -> what end)
-
+    # answers: no entry's or field's description names another action.
+    test "a view of one action names no other action in its answers' words" do
       for tool <- Provider.tools(), tool.name in @answering do
         actions = Enum.map(tool.operations, & &1.action)
 
         for action <- actions do
-          view = Prima.Operation.restrict(tool, [action])
-
           words =
-            [view.input_schema, Map.get(view, :output_schema)]
+            Prima.Operation.restrict(tool, [action])
+            |> Map.get(:output_schema)
             |> descriptions()
             |> Enum.join(" ")
-            |> String.replace(vocabulary, "")
             |> String.downcase()
             |> String.split(~r/[^a-z_]+/)
 

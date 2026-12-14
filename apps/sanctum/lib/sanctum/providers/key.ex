@@ -49,14 +49,14 @@ defmodule Sanctum.Providers.Key do
                   "made; omitted, it runs any tool"
             ),
             Arg.new("ip_allowlist", {:array, Arg.new(nil, :string)},
-              description: "Allowed IPs or CIDRs (e.g., ['192.168.1.0/24', '10.0.0.1'])"
+              description: "List of allowed IPs/CIDRs (e.g., ['192.168.1.0/24', '10.0.0.1'])"
             )
           ],
           kind: :write,
           planes: [:external],
           permission: :admin,
           answers: [
-            Arg.new("created", {:record, secret_fields() ++ [text.("created_at", [])]},
+            Arg.new("created", {:record, secret_fields(1) ++ [text.("created_at", [])]},
               description: "The key made, with its secret"
             )
           ],
@@ -117,7 +117,8 @@ defmodule Sanctum.Providers.Key do
             Arg.new("key_id", :string,
               required: true,
               description:
-                "The key's id: only the key with this id is acted on, whatever key its name names now"
+                "The key's id, as key.list answers it: only that key is revoked, and nothing " <>
+                  "when the name now names another key"
             )
           ],
           reduces_authority: true,
@@ -175,7 +176,7 @@ defmodule Sanctum.Providers.Key do
             Arg.new("key_id", :string,
               required: true,
               description:
-                "The key's id: only the key with this id is acted on, whatever key its name names now"
+                "The id of your key that restoring this CYFR from a backup suspended (key.list shows it)"
             )
           ],
           kind: :write,
@@ -215,6 +216,10 @@ defmodule Sanctum.Providers.Key do
   # of the tool shows these to a caller shown only some of its actions.
   defp text(name, opts), do: Prima.Arg.new(name, :string, [required: true] ++ opts)
 
+  # A permission, by the vocabulary a key's scope is written in.
+  defp permission,
+    do: Prima.Arg.new(nil, :string, enum: Enum.map(Sanctum.ApiKey.permissions(), &elem(&1, 0)))
+
   # A key as it is read back (`Sanctum.ApiKey`'s redacted view), never its
   # secret.
   defp key_fields do
@@ -228,7 +233,7 @@ defmodule Sanctum.Providers.Key do
         required: true,
         description: "Suspended when this CYFR was restored from a backup"
       ),
-      Prima.Arg.new("scope", {:array, strings}, required: true),
+      Prima.Arg.new("scope", {:array, permission()}, required: true),
       Prima.Arg.new("tools", {:array, strings},
         required: true,
         description: "The only tools it may run; empty, any"
@@ -243,14 +248,15 @@ defmodule Sanctum.Providers.Key do
     ]
   end
 
-  # A key's secret, answered once, when it is made or rotated.
-  defp secret_fields do
+  # A key's secret, answered once, when it is made or rotated; a key made
+  # names at least one permission.
+  defp secret_fields(scope_min \\ nil) do
     strings = Prima.Arg.new(nil, :string)
 
     [
       text("api_key", description: "The key's secret, answered this once and never again"),
       text("name", []),
-      Prima.Arg.new("scope", {:array, strings}, required: true),
+      Prima.Arg.new("scope", {:array, permission()}, required: true, min: scope_min),
       Prima.Arg.new("tools", {:array, strings},
         required: true,
         description: "The only tools it may run; empty, any"
