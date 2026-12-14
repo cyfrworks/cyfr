@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cyfr/codex/internal/ops"
 	"github.com/spf13/pflag"
 )
 
@@ -71,18 +72,46 @@ func TestDecisionListFlags_NameNoAthanor(t *testing.T) {
 }
 
 func TestDecisionRows_BlankForAbsentFields(t *testing.T) {
-	rows := decisionRows(map[string]any{"decisions": []any{
+	var listed ops.DecisionListAnswer
+	answer := contractAnswer(t, "decision.list", "decisions", "full", map[string]any{"decisions": []any{
 		map[string]any{
-			"call_id": "call_1", "tool": "storage", "action": "get", "admission": "admitted",
-			"refusal_class": nil, "completion": "succeeded", "inserted_at": "2026-09-25T00:00:00Z",
+			"call_id": "call_1", "parent_call_id": nil, "request_id": nil, "user_id": nil, "athanor_id": nil,
+			"plane": "external", "tool": "storage", "action": "get", "admission": "admitted",
+			"refusal_class": nil, "reason": nil, "completion": "succeeded", "completion_class": nil,
+			"inserted_at": "2026-09-25T00:00:00Z", "completed_at": nil, "duration_ms": nil,
 		},
-		"not a decision",
 	}})
+	var result map[string]any
+	if err := json.Unmarshal([]byte(answer), &result); err != nil {
+		t.Fatal(err)
+	}
+	if err := ops.ReadAnswer(result, &listed); err != nil {
+		t.Fatal(err)
+	}
+	rows := decisionRows(listed)
 	if len(rows) != 1 {
 		t.Fatalf("want one row, got %d", len(rows))
 	}
 	if rows[0]["refusal_class"] != "" || rows[0]["completion"] != "succeeded" || rows[0]["call_id"] != "call_1" {
 		t.Errorf("unexpected row %v", rows[0])
+	}
+}
+
+// cyfr decision list reads the least answer decision.list may give, and
+// an answer it cannot read is the command's error, never a table of blanks.
+func TestDecisionList_ReadsItsAnswerTyped(t *testing.T) {
+	srv := newCLIServer(t, "", contractAnswer(t, "decision.list", "decisions", "least", nil))
+	if out, err := runCLI(t, srv, "decision", "list"); err != nil {
+		t.Fatalf("decision list read its least answer as %v:\n%s", err, out)
+	}
+
+	srv = newCLIServer(t, "", `{"decisions":[{"call_id":"call_1","tool":"storage"}]}`)
+	out, err := runCLI(t, srv, "decision", "list")
+	if err == nil || strings.Contains(out, "call_1") {
+		t.Fatalf("decision list printed a decision it could not read: err = %v\n%s", err, out)
+	}
+	if !strings.Contains(err.Error(), "CYFR's answer to decision.list is not the shape this command line reads.") {
+		t.Errorf("unexpected error %v", err)
 	}
 }
 
@@ -111,7 +140,12 @@ func TestDecisionCommandTree(t *testing.T) {
 // cyfr log list shows each row's request id beside its call id: the call id
 // is what log get reads, the request id what correlate reads.
 func TestLogList_ShowsTheRequestIdBesideTheCallId(t *testing.T) {
-	srv := newCLIServer(t, "", `{"logs":[{"id":"call_1","request_id":"req_1","tool":"storage","action":"get","status":"success","duration_ms":3,"timestamp":"2026-12-01T00:00:00Z"}]}`)
+	row := map[string]any{
+		"id": "call_1", "request_id": "req_1", "user_id": "usr_1", "tool": "storage", "action": "get",
+		"via": "api", "status": "success", "duration_ms": 3, "timestamp": "2026-12-01T00:00:00Z",
+		"routed_to": nil, "refusal_class": nil, "input": nil, "output": nil, "error": nil,
+	}
+	srv := newCLIServer(t, "", contractAnswer(t, "call_log.list", "logs", "least", map[string]any{"logs": []any{row}}))
 	out, err := runCLI(t, srv, "log", "list")
 	if err != nil {
 		t.Fatalf("log list answered %v:\n%s", err, out)
@@ -120,8 +154,75 @@ func TestLogList_ShowsTheRequestIdBesideTheCallId(t *testing.T) {
 	if len(lines) != 3 {
 		t.Fatalf("want a header, its rule and one row, got:\n%s", out)
 	}
-	header, row := strings.Fields(lines[0]), strings.Fields(lines[2])
-	if len(header) < 2 || header[0] != "id" || header[1] != "request_id" || len(row) < 2 || row[0] != "call_1" || row[1] != "req_1" {
+	header, fields := strings.Fields(lines[0]), strings.Fields(lines[2])
+	if len(header) < 2 || header[0] != "id" || header[1] != "request_id" || len(fields) < 2 || fields[0] != "call_1" || fields[1] != "req_1" {
 		t.Errorf("want the request id beside the call id, got:\n%s", out)
+	}
+}
+
+// An answer cyfr log list cannot read, one without its logs among them, is
+// the command's error, never an empty table that says no call was made.
+func TestLogList_AnAnswerItCannotReadIsAnError(t *testing.T) {
+	for _, answer := range []string{`{}`, `{"logs":[{"id":"call_1","tool":"storage"}]}`} {
+		srv := newCLIServer(t, "", answer)
+		out, err := runCLI(t, srv, "log", "list")
+		if err == nil {
+			t.Fatalf("log list read %s as a table:\n%s", answer, out)
+		}
+		if !strings.Contains(err.Error(), "CYFR's answer to call_log.list is not the shape this command line reads.") {
+			t.Errorf("%s: unexpected error %v", answer, err)
+		}
+	}
+}
+
+// A read cyfr decision list, log list and status show is held to its
+// declaration in both output modes: --json changes how a readable answer is
+// printed, never whether it is read. An answer it cannot read is the
+// command's error under either.
+func TestRecordsReads_TypedInBothOutputModes(t *testing.T) {
+	for _, c := range []struct {
+		args, answer string
+		ok           bool
+	}{
+		{"decision list", `{"decisions":[]}`, true},
+		{"log list", `{"logs":[]}`, true},
+		{"decision list", `{"decisions":["not a decision"]}`, false},
+		{"log list", `{}`, false},
+		{"status", `{"status":"ok","services":{"registry":"ok"}}`, false},
+		{"status", contractAnswer(t, "system.status", "all", "least", nil), true},
+		{"status --scope arca", contractAnswer(t, "system.status", "service", "least", nil), true},
+	} {
+		for _, mode := range []string{"", " --json"} {
+			t.Run(c.args+mode, func(t *testing.T) {
+				srv := newCLIServer(t, "", c.answer)
+				out, err := runCLI(t, srv, strings.Fields(c.args+mode)...)
+				if (err == nil) != c.ok {
+					t.Fatalf("%s: want success %v, got err = %v\n%s", c.answer, c.ok, err, out)
+				}
+				if c.ok && mode != "" && !json.Valid([]byte(out)) {
+					t.Errorf("--json printed no JSON: %s", out)
+				}
+			})
+		}
+	}
+}
+
+// A call row whose via, status or refusal class is outside its vocabulary is
+// not one cyfr log list reads.
+func TestLogList_RefusesAValueOutsideItsVocabulary(t *testing.T) {
+	for _, key := range []string{"via", "status", "refusal_class"} {
+		t.Run(key, func(t *testing.T) {
+			row := map[string]any{
+				"id": "call_1", "request_id": "req_1", "user_id": "usr_1", "tool": "storage", "action": "get",
+				"via": "api", "status": "success", "duration_ms": 3, "timestamp": "2026-12-01T00:00:00Z",
+				"routed_to": nil, "refusal_class": nil, "input": nil, "output": nil, "error": nil,
+			}
+			row[key] = "__unknown__"
+			srv := newCLIServer(t, "", contractAnswer(t, "call_log.list", "logs", "least", map[string]any{"logs": []any{row}}))
+			out, err := runCLI(t, srv, "log", "list")
+			if err == nil || strings.Contains(out, "call_1") {
+				t.Errorf("log list read an unknown %s: err = %v\n%s", key, err, out)
+			}
+		})
 	}
 }

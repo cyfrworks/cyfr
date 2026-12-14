@@ -66,13 +66,15 @@ defmodule Sanctum.Providers.Decision do
           kind: :read,
           recorded: false,
           planes: [:external],
-          permission: :storage_read
+          permission: :storage_read,
+          answers: [decisions_answer()]
         ),
         Operation.new("decision", "get", "Get decision", call_id,
           kind: :read,
           recorded: false,
           planes: [:external],
-          permission: :storage_read
+          permission: :storage_read,
+          answers: [decision_answer()]
         ),
         Operation.new(
           "decision",
@@ -88,7 +90,8 @@ defmodule Sanctum.Providers.Decision do
           kind: :read,
           recorded: false,
           planes: [:external],
-          permission: :storage_read
+          permission: :storage_read,
+          answers: [CallLog.correlation_answer()]
         ),
         Operation.new(
           "decision",
@@ -99,20 +102,77 @@ defmodule Sanctum.Providers.Decision do
           recorded: false,
           planes: [:external],
           scope: :platform,
-          permission: :storage_read
+          permission: :storage_read,
+          answers: [decisions_answer()]
         ),
         Operation.new("decision", "get_global", "Get global decision", call_id,
           kind: :read,
           recorded: false,
           planes: [:external],
           scope: :platform,
-          permission: :storage_read
+          permission: :storage_read,
+          answers: [decision_answer()]
         )
       ],
       description:
         "Query admission decisions - list, get, or correlate the calls admitted or refused",
       title: "Admission Decisions"
     )
+  end
+
+  # What decision's actions answer: decisions under `decisions`, one
+  # under `decision`, each as `decision_to_map/1` writes it. No word of
+  # an entry names an action.
+  defp decisions_answer,
+    do:
+      Prima.Arg.new(
+        "decisions",
+        {:record,
+         [
+           Prima.Arg.new("decisions", {:array, Prima.Arg.new(nil, {:record, decision_fields()})},
+             required: true,
+             description: "Newest first"
+           )
+         ]},
+        description: "The decisions the filters match"
+      )
+
+  defp decision_answer,
+    do:
+      Prima.Arg.new(
+        "decision",
+        {:record, [Prima.Arg.new("decision", {:record, decision_fields()}, required: true)]},
+        description: "One decision"
+      )
+
+  @doc false
+  # One decision's fields as `decision_to_map/1` writes them: every one
+  # present, null where the decision has none. The call log's correlation
+  # declares its decisions leg with them.
+  @spec decision_fields() :: [Prima.Arg.t()]
+  def decision_fields do
+    text = fn name, opts -> Prima.Arg.new(name, :string, [required: true] ++ opts) end
+    names = fn atoms -> Enum.map(atoms, &Atom.to_string/1) end
+    classes = names.(Prima.Refusal.classes())
+
+    [
+      text.("call_id", []),
+      text.("parent_call_id", nullable: true),
+      text.("request_id", nullable: true),
+      text.("user_id", nullable: true),
+      text.("athanor_id", nullable: true),
+      text.("plane", enum: names.(Prima.Decision.planes())),
+      text.("tool", nullable: true),
+      text.("action", nullable: true),
+      text.("inserted_at", description: "ISO 8601"),
+      text.("admission", enum: names.(Prima.Decision.admissions())),
+      text.("refusal_class", nullable: true, enum: classes),
+      text.("reason", nullable: true),
+      text.("completion", nullable: true, enum: names.(Prima.Decision.completions())),
+      text.("completion_class", nullable: true, enum: classes),
+      text.("completed_at", nullable: true, description: "ISO 8601"),
+      Prima.Arg.new("duration_ms", :integer, required: true, nullable: true)
+    ]
   end
 
   # ============================================================================
