@@ -3615,8 +3615,10 @@ defmodule PrismWeb.AquaPanelLiveTest do
       chat |> element(~s([phx-click="ask_leave"])) |> render_click()
       render(panel)
       answer_ask(panel, "system-layer-panel")
-      render(chat)
 
+      # The yes goes on to the chat, whose leave takes the chat off the
+      # panel: the test waits on the leave and the list, never on the chat
+      # view, which may already be gone.
       wait_until(
         fn ->
           match?({:error, _}, Sanctum.SharedThreads.get(instance(), user.user_id, team.id))
