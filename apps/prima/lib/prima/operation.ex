@@ -620,10 +620,15 @@ defmodule Prima.Operation do
     end
   end
 
+  # A field's atom key is its declared name: a finite set written in
+  # source, read here by tests and the generator alone, never from a
+  # caller's input. A handler not yet loaded has not made the atom, so
+  # String.to_existing_atom/1 would refuse a declared field.
   defp example(%Arg{type: {:record, fields}}, size) do
     for field <- fields,
         size == :full or field.required,
         into: %{},
+        # credo:disable-for-next-line Credo.Check.Warning.UnsafeToAtom
         do: {String.to_atom(field.name), example(field, size)}
   end
 
