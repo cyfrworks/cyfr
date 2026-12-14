@@ -295,6 +295,55 @@ defmodule Opus.BrowserTest do
     end
   end
 
+  # Each success is held to the entry its action declares
+  # (`Prima.Operation`'s `answers`), required fields and all.
+  describe "what each action answers" do
+    test "every action of browser declares what it answers" do
+      assert Enum.all?(Provider.definition().operations, &match?([_ | _], &1.answers))
+    end
+
+    test "each action of a turn is its declared entry", %{ctx: ctx, lineage: lineage} = context do
+      held = &Prima.Test.Answers.assert_answer(Provider, "browser", &1, &2, &3)
+
+      held.("open", "where", call(ctx, lineage, "open", %{"url" => "https://example.com/"}))
+      held.("click", "where", call(ctx, lineage, "click", %{"ref" => "12"}))
+      held.("type", "done", call(ctx, lineage, "type", %{"ref" => "12", "text" => "café"}))
+      held.("key", "done", call(ctx, lineage, "key", %{"key" => "Enter"}))
+      held.("page", "where", call(ctx, lineage, "page", %{"html" => "<p>hi</p>"}))
+
+      answers(
+        context,
+        "read",
+        {:ok, %{"url" => "https://example.com/", "title" => "T", "text" => "Some text."}}
+      )
+
+      held.("read", "text", call(ctx, lineage, "read"))
+
+      answers(
+        context,
+        "screenshot",
+        {:ok, %{"png" => Base.encode64("picture"), "width" => 1280, "height" => 900}}
+      )
+
+      held.("screenshot", "screenshot", call(ctx, lineage, "screenshot"))
+
+      answers(context, "close", {:ok, %{"closed" => true}})
+      held.("close", "closed", call(ctx, lineage, "close"))
+    end
+
+    test "the setting and the watch are their declared entries", %{ctx: ctx} do
+      held = &Prima.Test.Answers.assert_answer(Provider, "browser", &1, &2, &3)
+
+      held.("status", "status", Provider.handle("browser", ctx, %{"action" => "status"}))
+      held.("turn_off", "setting", Provider.handle("browser", ctx, %{"action" => "turn_off"}))
+      held.("turn_on", "setting", Provider.handle("browser", ctx, %{"action" => "turn_on"}))
+
+      work = workspace!(ctx)
+      args = %{"action" => "watch", "thread" => work, "width" => 390, "height" => 390}
+      held.("watch", "watching", Sanctum.Gate.call_external("browser", ctx, args))
+    end
+  end
+
   describe "a turn's actions" do
     test "run in the window of the turn's thread, named from the lineage, in one browser of the person's",
          %{ctx: ctx, lineage: lineage} do

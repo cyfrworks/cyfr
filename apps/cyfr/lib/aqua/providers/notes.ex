@@ -73,25 +73,32 @@ defmodule Aqua.Providers.Notes do
           [
             Arg.new("name", :string,
               required: true,
-              description: "What the note is called (keep, pin, read, forget)"
+              description: "What the note is called"
             ),
             Arg.new("content", :string,
               required: true,
               bulk: true,
-              description: "keep: what to file. pin: the page — empty content clears it"
+              description: "What to file"
             ),
-            Arg.new("thread", :string,
-              description:
-                "keep, pin, at the external entry: provenance — the thread the note was kept from. In a chain the host stamps it and this is ignored."
-            ),
-            Arg.new("execution", :string,
-              description:
-                "keep, pin, at the external entry: provenance — the execution the note was kept from. In a chain the host stamps it and this is ignored."
-            )
+            provenance_arg("thread"),
+            provenance_arg("execution")
           ],
           kind: :write,
           planes: [:external, :in_chain],
-          consent: :interactive
+          consent: :interactive,
+          answers: [
+            answer(
+              "kept",
+              [
+                field("kept", :string, description: "The note's name"),
+                field("athanor_id", :string),
+                field("replaced", :boolean,
+                  description: "Whether a note of the name stood before"
+                )
+              ],
+              "The note filed"
+            )
+          ]
         ),
         Operation.new(
           "notes",
@@ -100,31 +107,43 @@ defmodule Aqua.Providers.Notes do
           [
             Arg.new("name", :string,
               required: true,
-              description: "What the note is called (keep, pin, read, forget)"
+              description: "What the note is called"
             ),
             Arg.new("content", :string,
               required: true,
               bulk: true,
-              description: "keep: what to file. pin: the page — empty content clears it"
+              description: "The page, whole; empty content clears it"
             ),
-            Arg.new("thread", :string,
-              description:
-                "keep, pin, at the external entry: provenance — the thread the note was kept from. In a chain the host stamps it and this is ignored."
-            ),
-            Arg.new("execution", :string,
-              description:
-                "keep, pin, at the external entry: provenance — the execution the note was kept from. In a chain the host stamps it and this is ignored."
-            ),
+            provenance_arg("thread"),
+            provenance_arg("execution"),
             Arg.new("revision", :integer,
               required: true,
               min: 0,
               description:
-                "pin: the revision the page stood at when it was read (read answers it, and a turn's Notes section shows it); a page written since is refused and left as it is."
+                "The revision the page stood at as it was last seen (a note answers its revision, and a turn's Notes section shows it); a page written since is refused and left as it is."
             )
           ],
           kind: :write,
           planes: [:external, :in_chain],
-          consent: :interactive
+          consent: :interactive,
+          answers: [
+            answer(
+              "pinned",
+              [
+                field("pinned", :string, description: "The page's name"),
+                field("athanor_id", :string)
+              ],
+              "The page written, given content"
+            ),
+            answer(
+              "cleared",
+              [
+                field("cleared", :string, description: "The page's name"),
+                field("athanor_id", :string)
+              ],
+              "The page cleared, given empty content"
+            )
+          ]
         ),
         Operation.new(
           "notes",
@@ -132,18 +151,30 @@ defmodule Aqua.Providers.Notes do
           "List notes",
           [
             Arg.new("limit", :integer,
-              description: "list, search: how many to answer at most (default 100).",
+              description: "How many to answer at most (default 100).",
               min: 1,
               max: 500
             ),
-            Arg.new("after", :string,
-              description: "list, search: the `next` cursor a previous page answered."
-            )
+            Arg.new("after", :string, description: "The `next` cursor a previous page answered.")
           ],
           kind: :read,
           planes: [:external, :in_chain],
           consent: :interactive,
-          recovery: :replay_safe
+          recovery: :replay_safe,
+          answers: [
+            answer(
+              "page",
+              [
+                field(
+                  "notes",
+                  {:array, Arg.new(nil, {:record, [field("name", :string)]})},
+                  description: "The filed notes' names, sorted; the pinned page is left out"
+                )
+                | page_fields()
+              ],
+              "A page of the filed notes"
+            )
+          ]
         ),
         Operation.new(
           "notes",
@@ -152,13 +183,43 @@ defmodule Aqua.Providers.Notes do
           [
             Arg.new("name", :string,
               required: true,
-              description: "What the note is called (keep, pin, read, forget)"
+              description: "What the note is called"
             )
           ],
           kind: :read,
           planes: [:external, :in_chain],
           consent: :interactive,
-          recovery: :replay_safe
+          recovery: :replay_safe,
+          answers: [
+            answer(
+              "note",
+              [
+                field("name", :string),
+                field("content", :string,
+                  description: "The note's body; a page never written is empty"
+                ),
+                field("athanor_id", :string),
+                field("kept_by", :string, nullable: true),
+                field("kept_at", :string, nullable: true),
+                field("thread", :string,
+                  nullable: true,
+                  description: "The thread it was kept from"
+                ),
+                field("execution", :string,
+                  nullable: true,
+                  description: "The execution it was kept from"
+                ),
+                field("revision", :integer,
+                  min: 0,
+                  description: "The revision it stands at, 0 for a page never written"
+                ),
+                field("from_deleted_thread", :boolean,
+                  description: "Whether the thread it was kept from has been deleted"
+                )
+              ],
+              "The note with its provenance"
+            )
+          ]
         ),
         Operation.new(
           "notes",
@@ -167,7 +228,7 @@ defmodule Aqua.Providers.Notes do
           [
             Arg.new("name", :string,
               required: true,
-              description: "What the note is called (keep, pin, read, forget)"
+              description: "What the note is called"
             )
           ],
           kind: :destructive,
@@ -179,7 +240,17 @@ defmodule Aqua.Providers.Notes do
             sentence:
               "It is gone for everyone here, and Aqua no longer reads it. It cannot be brought back.",
             labels: %{"forgot" => "Forgot"}
-          }
+          },
+          answers: [
+            answer(
+              "forgot",
+              [
+                field("forgot", :string, description: "The note's name"),
+                field("athanor_id", :string)
+              ],
+              "The note removed"
+            )
+          ]
         ),
         Operation.new(
           "notes",
@@ -188,21 +259,34 @@ defmodule Aqua.Providers.Notes do
           [
             Arg.new("query", :string,
               required: true,
-              description: "search: text to find in a note's name or body"
+              description: "Text to find in a note's name or body"
             ),
             Arg.new("limit", :integer,
-              description: "list, search: how many to answer at most (default 100).",
+              description: "How many to answer at most (default 100).",
               min: 1,
               max: 500
             ),
-            Arg.new("after", :string,
-              description: "list, search: the `next` cursor a previous page answered."
-            )
+            Arg.new("after", :string, description: "The `next` cursor a previous page answered.")
           ],
           kind: :read,
           planes: [:external, :in_chain],
           consent: :interactive,
-          recovery: :replay_safe
+          recovery: :replay_safe,
+          answers: [
+            answer(
+              "matches",
+              [
+                field(
+                  "matches",
+                  {:array,
+                   Arg.new(nil, {:record, [field("name", :string), field("snippet", :string)]})},
+                  description: "Each note found, with the first line that matched"
+                )
+                | page_fields()
+              ],
+              "A page of the notes found"
+            )
+          ]
         )
       ],
       description:
@@ -210,6 +294,30 @@ defmodule Aqua.Providers.Notes do
       title: "Notes"
     )
   end
+
+  # What each action answers (`Prima.Operation`'s `answers`), as
+  # `Aqua.Notes` builds it.
+  defp answer(name, fields, description),
+    do: Prima.Arg.new(name, {:record, fields}, description: description)
+
+  defp field(name, type, opts \\ []), do: Prima.Arg.new(name, type, [required: true] ++ opts)
+
+  # A page, as `Aqua.Notes`' `t:page/1` spells it.
+  defp page_fields,
+    do: [
+      field("more", :boolean, description: "Whether more lie beyond this page"),
+      field("next", :string,
+        nullable: true,
+        description: "The cursor to continue from, null when no more remain"
+      )
+    ]
+
+  defp provenance_arg(name),
+    do:
+      Prima.Arg.new(name, :string,
+        description:
+          "At the external entry: provenance, the #{name} the note was kept from. In a chain the host stamps it and this is ignored."
+      )
 
   # What a turn's pin is told when the page is not the one it read, and
   # what any pin is told when it names no revision at all.

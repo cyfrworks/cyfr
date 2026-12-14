@@ -177,6 +177,64 @@ defmodule Aqua.Providers.NotesTest do
              call(ctx, %{"action" => "forget", "name" => "temp"})
   end
 
+  # Each success is held to the entry its action declares
+  # (`Prima.Operation`'s `answers`), required fields and all.
+  describe "what each action answers" do
+    test "every action of notes declares what it answers" do
+      assert Enum.all?(Tool.definition().operations, &match?([_ | _], &1.answers))
+    end
+
+    # A caller shown one action of notes learns of no other from what an
+    # argument or an answer says of itself.
+    test "a view of one action names no other action in an argument's or an answer's words" do
+      tool = Tool.definition()
+      actions = Enum.map(tool.operations, & &1.action)
+
+      for action <- actions do
+        view = Prima.Operation.restrict(tool, [action])
+
+        words =
+          [view.input_schema, Map.get(view, :output_schema)]
+          |> Jason.encode!()
+          |> String.downcase()
+          |> String.split(~r/[^a-z_]+/)
+
+        assert Enum.filter(actions -- [action], &(&1 in words)) == [], action
+      end
+    end
+
+    test "each success is its declared entry", %{ctx: ctx} do
+      held = &Prima.Test.Answers.assert_answer(Tool, "notes", &1, &2, &3)
+      call = &call(ctx, Map.put(&2, "action", &1))
+
+      held.("keep", "kept", call.("keep", %{"name" => "flight", "content" => "BA117"}))
+      held.("keep", "kept", call.("keep", %{"name" => "flight", "content" => "BA118"}))
+      held.("read", "note", call.("read", %{"name" => "flight"}))
+      held.("read", "note", call.("read", %{"name" => "about-you"}))
+
+      held.(
+        "pin",
+        "pinned",
+        call.("pin", %{"name" => "about-you", "content" => "A trip.", "revision" => 0})
+      )
+
+      {:ok, %{revision: revision}} = call.("read", %{"name" => "about-you"})
+
+      held.(
+        "pin",
+        "cleared",
+        call.("pin", %{"name" => "about-you", "content" => "", "revision" => revision})
+      )
+
+      held.("keep", "kept", call.("keep", %{"name" => "hotel", "content" => "The Ritz"}))
+      assert %{more: true, next: "flight"} = held.("list", "page", call.("list", %{"limit" => 1}))
+      assert %{more: false, next: nil} = held.("list", "page", call.("list", %{}))
+      held.("search", "matches", call.("search", %{"query" => "ritz"}))
+      held.("search", "matches", call.("search", %{"query" => "a", "limit" => 1}))
+      held.("forget", "forgot", call.("forget", %{"name" => "flight"}))
+    end
+  end
+
   test "a pinned page is short, and pinning nothing clears it", %{ctx: ctx} do
     {:ok, %{pinned: "about-you"}} =
       call(ctx, %{

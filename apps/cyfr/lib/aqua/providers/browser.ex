@@ -111,6 +111,10 @@ defmodule Aqua.Providers.Browser do
     "close" => []
   }
 
+  # Whether each of Aqua's browsers is added, in the words `status`
+  # answers (`added/2`).
+  @added ["added", "not added", "turned off in Programs", "named for another program"]
+
   @impl true
   def service, do: "aqua"
 
@@ -123,8 +127,15 @@ defmodule Aqua.Providers.Browser do
       Arg.new("ref", :string,
         required: true,
         max: 32,
-        description: "click, type: the element's ref, as read marks it"
+        description: "The element's ref, as the window's text marks it"
       )
+
+    # What open, click and a shown page answer: where the window stands.
+    where =
+      answer("where", [field("url", :string), field("title", :string)], "Where the window stands")
+
+    done = answer("done", [field("done", :boolean)], "The driver did it")
+    setting_answer = answer("setting", [field("on", :boolean)], "The person's browser setting")
 
     family = [
       kind: :external,
@@ -145,10 +156,10 @@ defmodule Aqua.Providers.Browser do
             Arg.new("url", :string,
               required: true,
               max: @max_url,
-              description: "open: the http or https address to open in this thread's window"
+              description: "The http or https address to open in this thread's window"
             )
           ],
-          family
+          [answers: [where]] ++ family
         ),
         Operation.new(
           "browser",
@@ -158,12 +169,38 @@ defmodule Aqua.Providers.Browser do
             Arg.new("from", :integer,
               min: 0,
               description:
-                "read: the character to read on from, the `next` an earlier answer gave (0 from the start)"
+                "The character to go on from, the `next` an earlier answer gave (0 from the start)"
             )
           ],
-          Keyword.merge(family, kind: :read, recovery: :replay_safe)
+          Keyword.merge(family,
+            kind: :read,
+            recovery: :replay_safe,
+            answers: [
+              answer(
+                "text",
+                [
+                  field("url", :string),
+                  field("title", :string),
+                  field("text", :string,
+                    description:
+                      "The window's text from `from`, each element Aqua can act on marked with its ref"
+                  ),
+                  field("from", :integer, min: 0),
+                  field("next", :integer, min: 0, description: "Where the next part starts"),
+                  field("total", :integer, min: 0, description: "The text's length in characters")
+                ],
+                "A part of the window's text"
+              )
+            ]
+          )
         ),
-        Operation.new("browser", "click", "Click an element", [ref], family),
+        Operation.new(
+          "browser",
+          "click",
+          "Click an element",
+          [ref],
+          [answers: [where]] ++ family
+        ),
         Operation.new(
           "browser",
           "type",
@@ -173,10 +210,10 @@ defmodule Aqua.Providers.Browser do
             Arg.new("text", :string,
               required: true,
               max: @max_text,
-              description: "type: the text to type into the element"
+              description: "The text to type into the element"
             )
           ],
-          family
+          [answers: [done]] ++ family
         ),
         Operation.new(
           "browser",
@@ -186,10 +223,10 @@ defmodule Aqua.Providers.Browser do
             Arg.new("key", :string,
               required: true,
               enum: @keys,
-              description: "key: the key to press"
+              description: "The key to press"
             )
           ],
-          family
+          [answers: [done]] ++ family
         ),
         Operation.new(
           "browser",
@@ -199,7 +236,7 @@ defmodule Aqua.Providers.Browser do
             Arg.new("html", :string,
               max: @max_html,
               description:
-                "for page, a page of one file to show in this thread's window, as html; give exactly one of html, files and tincture"
+                "A page of one file to show in this thread's window, as html; give exactly one of html, files and tincture"
             ),
             Arg.new(
               "files",
@@ -227,35 +264,63 @@ defmodule Aqua.Providers.Browser do
               min: 1,
               max: Opus.Browser.put_bound().files,
               description:
-                "for page, a page of several files to show in this thread's window, each {path, content, encoding}, with name and entry"
+                "A page of several files to show in this thread's window, each {path, content, encoding}, with name and entry"
             ),
             Arg.new("name", :string,
-              description: "page with files: the page's name, the last segment of its address"
+              description: "With files: the page's name, the last segment of its address"
             ),
             Arg.new("entry", :string,
               description:
-                "page with files: the path of the html file it opens at, index.html unless named"
+                "With files: the path of the html file it opens at, index.html unless named"
             ),
             Arg.new("tincture", :string,
               description:
-                "for page, a tincture version of yours to show as it is served, as t:local.<name>:<version>"
+                "A tincture version of yours to show as it is served, as t:local.<name>:<version>"
             )
           ],
-          family
+          [answers: [where]] ++ family
         ),
         Operation.new(
           "browser",
           "screenshot",
           "Take a screenshot",
           [],
-          Keyword.merge(family, kind: :read)
+          Keyword.merge(family,
+            kind: :read,
+            answers: [
+              answer(
+                "screenshot",
+                [
+                  field("message_id", :string,
+                    description:
+                      "The unsent message the image is kept under, which a post shows it by"
+                  ),
+                  field("attachment", {:map, Arg.new(nil, :json)},
+                    description: "The kept image's reference"
+                  ),
+                  field("width", :integer),
+                  field("height", :integer)
+                ],
+                "The image, kept as a draft of the turn's attempt"
+              )
+            ]
+          )
         ),
         Operation.new(
           "browser",
           "close",
           "Close the window",
           [],
-          Keyword.merge(family, kind: :write)
+          Keyword.merge(family,
+            kind: :write,
+            answers: [
+              answer(
+                "closed",
+                [field("closed", :boolean, description: "Whether a window stood to close")],
+                "The window closed"
+              )
+            ]
+          )
         ),
         Operation.new(
           "browser",
@@ -265,31 +330,56 @@ defmodule Aqua.Providers.Browser do
             Arg.new("thread", :string,
               required: true,
               max: 64,
-              description: "watch: the workspace thread whose window the person watches"
+              description: "The workspace thread whose window the person watches"
             ),
             Arg.new("width", :integer,
               required: true,
               min: 16,
               max: 4096,
-              description: "watch: the width, in pixels, the window's images are scaled to fit"
+              description: "The width, in pixels, the window's images are scaled to fit"
             ),
             Arg.new("height", :integer,
               required: true,
               min: 16,
               max: 4096,
-              description: "watch: the height, in pixels, the window's images are scaled to fit"
+              description: "The height, in pixels, the window's images are scaled to fit"
             )
           ],
           kind: :read,
           planes: [:external],
-          consent: :interactive
+          consent: :interactive,
+          answers: [
+            answer(
+              "watching",
+              [field("watching", :string, description: "The workspace thread watched")],
+              "The watch begun"
+            )
+          ]
         ),
         Operation.new(
           "browser",
           "status",
           "Browser setting",
           [],
-          [kind: :read, recovery: :replay_safe] ++ setting
+          [
+            kind: :read,
+            recovery: :replay_safe,
+            answers: [
+              answer(
+                "status",
+                [
+                  field("on", :boolean, description: "The person's browser setting"),
+                  field("browser", :string, enum: @added, description: "The person's browser"),
+                  field("apart", :string,
+                    enum: @added,
+                    description: "The second browser, which a workspace thread opened apart uses"
+                  ),
+                  field("running", :boolean, description: "Whether either runs")
+                ],
+                "The setting and both browsers"
+              )
+            ]
+          ] ++ setting
         ),
         Operation.new(
           "browser",
@@ -298,14 +388,15 @@ defmodule Aqua.Providers.Browser do
           [],
           kind: :write,
           planes: [:external],
-          consent: :interactive
+          consent: :interactive,
+          answers: [setting_answer]
         ),
         Operation.new(
           "browser",
           "turn_off",
           "Stop Aqua using the browser",
           [],
-          [kind: :write, reduces_authority: true] ++ setting
+          [kind: :write, reduces_authority: true, answers: [setting_answer]] ++ setting
         )
       ],
       description:
@@ -313,6 +404,13 @@ defmodule Aqua.Providers.Browser do
       title: "Browser"
     )
   end
+
+  # What each action answers (`Prima.Operation`'s `answers`), as the
+  # handlers below build it.
+  defp answer(name, fields, description),
+    do: Arg.new(name, {:record, fields}, description: description)
+
+  defp field(name, type, opts \\ []), do: Arg.new(name, type, [required: true] ++ opts)
 
   @doc """
   What Aqua and the person read for an action of the browser while the

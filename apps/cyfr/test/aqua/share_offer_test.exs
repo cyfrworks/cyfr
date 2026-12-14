@@ -158,6 +158,19 @@ defmodule Aqua.ShareOfferTest do
     assert thread == plans.id
   end
 
+  # Each offer is held to the entry its arguments pick
+  # (`Prima.Operation`'s `answers`), required fields and all.
+  test "an offer to a thread and one to everyone are each their declared entry", %{
+    ctx: ctx,
+    plans: plans
+  } do
+    held = &Prima.Test.Answers.assert_answer(Aqua.Providers.Aqua, "aqua", "share_offer", &1, &2)
+    lineage = turn!(ctx)
+
+    held.("thread", offer(ctx, "t:local.ledger", plans.id, lineage))
+    held.("everyone", offer(ctx, "t:local.ledger", nil, lineage))
+  end
+
   test "a tincture the person's athanor has not installed is not found, and so is another " <>
          "kind's reference",
        %{ctx: ctx, plans: plans} do

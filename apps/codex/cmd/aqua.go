@@ -5,10 +5,11 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"github.com/cyfr/codex/internal/ops"
 	"strings"
 
+	"github.com/cyfr/codex/internal/ops"
 	"github.com/cyfr/codex/internal/output"
 	"github.com/cyfr/codex/internal/prompt"
 	"github.com/spf13/cobra"
@@ -56,14 +57,24 @@ var aquaListCmd = &cobra.Command{
 		if err != nil {
 			return handleToolError(err)
 		}
-		scrolls, err := client.CallTool(cmd.Context(), ops.Aqua, ops.AquaSkillListArgs{})
-		result = withScrolls(result, scrolls, err)
+		scrolls, scrollsErr := client.CallTool(cmd.Context(), ops.Aqua, ops.AquaSkillListArgs{})
 
 		if flagJSON {
-			output.JSON(result)
+			output.JSON(withScrolls(result, scrolls, scrollsErr))
 			return nil
 		}
-		renderAquaList(result)
+		var roster ops.AquaListAnswer
+		if err := ops.ReadAnswer(result, &roster); err != nil {
+			return unreadAquaAnswer("aqua.list")
+		}
+		var index *ops.AquaSkillListAnswer
+		if scrollsErr == nil {
+			index = &ops.AquaSkillListAnswer{}
+			if err := ops.ReadAnswer(scrolls, index); err != nil {
+				return unreadAquaAnswer("aqua.skill_list")
+			}
+		}
+		renderAquaList(roster, index, scrollsErr)
 		return nil
 	},
 }
@@ -96,9 +107,13 @@ var aquaGetCmd = &cobra.Command{
 		}
 		if flagJSON {
 			output.JSON(result)
-		} else {
-			renderAquaAgent(result)
+			return nil
 		}
+		var agent ops.AquaGetAnswer
+		if err := ops.ReadAnswer(result, &agent); err != nil {
+			return unreadAquaAnswer("aqua.get")
+		}
+		renderAquaAgent(agent)
 		return nil
 	},
 }
@@ -125,7 +140,11 @@ Aqua's page in CYFR restores the shipped set.`,
 			output.JSON(result)
 			return nil
 		}
-		renderAquaStatus(result)
+		var status ops.AquaStatusAnswer
+		if err := ops.ReadAnswer(result, &status); err != nil {
+			return unreadAquaAnswer("aqua.status")
+		}
+		renderAquaStatus(status)
 		return nil
 	},
 }
@@ -159,7 +178,11 @@ func runAquaSkillsList(cmd *cobra.Command, args []string) error {
 		output.JSON(result)
 		return nil
 	}
-	renderScrollList(result)
+	var index ops.AquaSkillListAnswer
+	if err := ops.ReadAnswer(result, &index); err != nil {
+		return unreadAquaAnswer("aqua.skill_list")
+	}
+	renderScrollList(index)
 	return nil
 }
 
@@ -191,13 +214,23 @@ var aquaSkillsGetCmd = &cobra.Command{
 			output.JSON(result)
 			return nil
 		}
-		renderScroll(result)
+		var scroll ops.AquaSkillGetAnswer
+		if err := ops.ReadAnswer(result, &scroll); err != nil {
+			return unreadAquaAnswer("aqua.skill_get")
+		}
+		renderScroll(scroll)
 		return nil
 	},
 }
 
+// unreadAquaAnswer is the error of a read whose answer this command line
+// cannot read as its declaration says: nothing is printed from it.
+func unreadAquaAnswer(operation string) error {
+	return errors.New("CYFR's answer to " + operation + " is not the shape this command line reads.")
+}
+
 // withScrolls folds the second call of a listing into the first so one
-// listing goes out, on the wire too: the scrolls ride the soul/crew/guides
+// listing goes out under --json: the scrolls ride the soul/crew/guides
 // result under their own wire key — or, when that call failed, its error
 // does, so the soul, crew and guides still show and the JSON says what
 // is missing.
@@ -212,23 +245,28 @@ func withScrolls(result, scrolls map[string]any, err error) map[string]any {
 
 // --- rendering ---
 
-// renderAquaList prints the soul, the crew and the guides — the list
-// result's "guides", soul first — in sections, then the scrolls under
-// "skills" (or the one line saying why there are none to show). One name
-// column across every section, so the eye reads it as one listing.
-func renderAquaList(result map[string]any) {
-	guides := mapsOf(result["guides"])
-	scrolls := mapsOf(result["skills"])
+// aquaRow is one named entry of a listing: its name, title and line.
+type aquaRow struct{ name, title, description string }
 
+// renderAquaList prints the soul, the crew and the guides — the roster's
+// guides, soul first — in sections, then the scrolls (or the one line
+// saying why there are none to show). One name column across every
+// section, so the eye reads it as one listing.
+func renderAquaList(roster ops.AquaListAnswer, index *ops.AquaSkillListAnswer, scrollsErr error) {
 	width := 0
-	for _, m := range guides {
-		width = max(width, len(str(m["name"])))
+	for _, g := range roster.Guides {
+		width = max(width, len(g.Name))
 	}
-	for _, m := range scrolls {
-		width = max(width, len(str(m["name"])))
+	if index != nil {
+		for _, s := range index.Skills {
+			width = max(width, len(s.Name))
+		}
 	}
 
-	sections := []struct{ heading, kind string }{
+	sections := []struct {
+		heading string
+		kind    ops.AquaListAnswerGuidesItemType
+	}{
 		{"Soul", "soul"},
 		{"Crew", "crew"},
 		{"Guides", "doc"},
@@ -236,11 +274,11 @@ func renderAquaList(result map[string]any) {
 	for _, s := range sections {
 		fmt.Println(s.heading)
 		n := 0
-		for _, m := range guides {
-			if str(m["type"]) != s.kind {
+		for _, g := range roster.Guides {
+			if g.Type != s.kind {
 				continue
 			}
-			printAquaRow(width, m)
+			printAquaRow(width, aquaRow{g.Name, g.Title, g.Description})
 			n++
 		}
 		if n == 0 {
@@ -248,29 +286,32 @@ func renderAquaList(result map[string]any) {
 		}
 	}
 
-	if reason := str(result["skills_error"]); reason != "" {
-		fmt.Printf("Scrolls: unavailable (%s)\n", reason)
+	if scrollsErr != nil {
+		fmt.Printf("Scrolls: unavailable (%s)\n", scrollsErr.Error())
 		return
 	}
 	fmt.Println("Scrolls")
-	if len(scrolls) == 0 {
+	if index == nil || len(index.Skills) == 0 {
 		fmt.Println("  none yet")
+		return
 	}
-	for _, m := range scrolls {
-		printAquaRow(width, m)
+	for _, s := range index.Skills {
+		printAquaRow(width, aquaRow{s.Name, s.Title, s.Description})
 	}
 }
 
 // renderAquaAgent prints what get answered: the soul's prompt or a
 // guide's text, or, for a crew member, which has no prompt, its line and
 // what not to hand it.
-func renderAquaAgent(result map[string]any) {
-	if content, ok := result["content"]; ok {
+func renderAquaAgent(agent ops.AquaGetAnswer) {
+	if content, ok := agent.Content.Get(); ok {
 		fmt.Println(content)
 		return
 	}
-	printAquaRow(len(str(result["name"])), result)
-	if avoid := str(result["avoid"]); avoid != "" {
+	title, _ := agent.Title.Get()
+	description, _ := agent.Description.Get()
+	printAquaRow(len(agent.Name), aquaRow{agent.Name, title, description})
+	if avoid, _ := agent.Avoid.Get(); avoid != "" {
 		fmt.Printf("  Avoid: %s\n", avoid)
 	}
 }
@@ -278,21 +319,17 @@ func renderAquaAgent(result map[string]any) {
 // printAquaRow prints one named entry: the name, then its title and
 // description joined by a dash — the title left out when it only repeats
 // the name (a scroll's usually does).
-func printAquaRow(width int, m map[string]any) {
-	name := str(m["name"])
-	title := str(m["title"])
-	description := str(m["description"])
-
+func printAquaRow(width int, row aquaRow) {
 	var about string
 	switch {
-	case title != "" && title != name && description != "":
-		about = title + " — " + description
-	case title != "" && title != name:
-		about = title
+	case row.title != "" && row.title != row.name && row.description != "":
+		about = row.title + " — " + row.description
+	case row.title != "" && row.title != row.name:
+		about = row.title
 	default:
-		about = description
+		about = row.description
 	}
-	fmt.Printf("  %-*s  %s\n", width, name, about)
+	fmt.Printf("  %-*s  %s\n", width, row.name, about)
 }
 
 // aquaStateLabel puts the wire provenance into the words the CLI uses:
@@ -308,17 +345,16 @@ func aquaStateLabel(state string) string {
 }
 
 // renderAquaStatus prints one line per file with where it comes from.
-func renderAquaStatus(result map[string]any) {
-	files := mapsOf(result["files"])
-	if len(files) == 0 {
+func renderAquaStatus(status ops.AquaStatusAnswer) {
+	if len(status.Files) == 0 {
 		fmt.Println("No files.")
 		return
 	}
-	rows := make([]map[string]string, 0, len(files))
-	for _, f := range files {
+	rows := make([]map[string]string, 0, len(status.Files))
+	for _, f := range status.Files {
 		rows = append(rows, map[string]string{
-			"PATH":  str(f["path"]),
-			"STATE": aquaStateLabel(str(f["state"])),
+			"PATH":  f.Path,
+			"STATE": aquaStateLabel(string(f.State)),
 		})
 	}
 	output.Table([]string{"PATH", "STATE"}, rows)
@@ -326,17 +362,16 @@ func renderAquaStatus(result map[string]any) {
 
 // renderScrollList prints the scroll index: name and the one line each
 // scroll shows.
-func renderScrollList(result map[string]any) {
-	scrolls := mapsOf(result["skills"])
-	if len(scrolls) == 0 {
+func renderScrollList(index ops.AquaSkillListAnswer) {
+	if len(index.Skills) == 0 {
 		fmt.Println("No scrolls in the packs switched on — keep packs on the Aqua page's Scrolls.")
 		return
 	}
-	rows := make([]map[string]string, 0, len(scrolls))
-	for _, s := range scrolls {
+	rows := make([]map[string]string, 0, len(index.Skills))
+	for _, s := range index.Skills {
 		rows = append(rows, map[string]string{
-			"NAME":        str(s["name"]),
-			"DESCRIPTION": str(s["description"]),
+			"NAME":        s.Name,
+			"DESCRIPTION": s.Description,
 		})
 	}
 	output.Table([]string{"NAME", "DESCRIPTION"}, rows)
@@ -344,40 +379,16 @@ func renderScrollList(result map[string]any) {
 
 // renderScroll prints one scroll: its name and description, the files
 // that ride beside its SKILL.md when there are any, then the body.
-func renderScroll(result map[string]any) {
-	name := str(result["name"])
-	if description := str(result["description"]); description != "" {
-		fmt.Printf("%s — %s\n", name, description)
+func renderScroll(scroll ops.AquaSkillGetAnswer) {
+	if description, _ := scroll.Description.Get(); description != "" {
+		fmt.Printf("%s — %s\n", scroll.Name, description)
 	} else {
-		fmt.Println(name)
+		fmt.Println(scroll.Name)
 	}
-	if resources := stringsOf(result["resources"]); len(resources) > 0 {
+	if resources, _ := scroll.Resources.Get(); len(resources) > 0 {
 		fmt.Printf("Resources: %s\n", strings.Join(resources, ", "))
 	}
 	fmt.Println()
-	fmt.Println(str(result["content"]))
-}
-
-// mapsOf reads a wire array of objects, skipping anything that is not one.
-func mapsOf(value any) []map[string]any {
-	items, _ := value.([]any)
-	out := make([]map[string]any, 0, len(items))
-	for _, item := range items {
-		if m, ok := item.(map[string]any); ok {
-			out = append(out, m)
-		}
-	}
-	return out
-}
-
-// stringsOf reads a wire array of strings, skipping anything that is not one.
-func stringsOf(value any) []string {
-	items, _ := value.([]any)
-	out := make([]string, 0, len(items))
-	for _, item := range items {
-		if s, ok := item.(string); ok {
-			out = append(out, s)
-		}
-	}
-	return out
+	content, _ := scroll.Content.Get()
+	fmt.Println(content)
 }
