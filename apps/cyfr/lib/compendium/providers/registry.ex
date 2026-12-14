@@ -294,15 +294,22 @@ defmodule Compendium.Providers.Registry do
                 "ncii"
               ]
             ),
+            # The complaint's words and whom it names are the person's
+            # alone: the call log keeps each as its size and digest
+            # (`Prima.Arg.logged/2`), and the registry's receipt is what
+            # the call answers.
             Arg.new("details", :string,
               required: true,
+              bulk: true,
               description: "Report details (for report action; max 4096 chars)"
             ),
             Arg.new("target_namespace", :string,
+              bulk: true,
               description:
                 "Namespace being reported (for report action; required if no target_entry_ref)"
             ),
             Arg.new("target_entry_ref", :string,
+              bulk: true,
               description:
                 "The reported entry's reference, r: a reagent or t: a tincture (for report action; required if no target_namespace)"
             ),

@@ -6,8 +6,9 @@ defmodule Sanctum.Gate.BulkArgumentLogTest do
   An argument an operation declares as bulk content (`Prima.Arg`'s
   `bulk: true`) is what a log records as its size and digest, never its
   bytes, and the catalog's bulk positions are exactly the arguments whose
-  content is kept out of the log: file content, and a state value, which
-  reaches the gate declared bulk. The call log's own rows are
+  content is kept out of the log: file content, a state value, which
+  reaches the gate declared bulk, and a registry report's words and the
+  target they name. The call log's own rows are
   `Sanctum.Gate.AttachmentBytesLogTest`'s.
   """
 
@@ -76,7 +77,7 @@ defmodule Sanctum.Gate.BulkArgumentLogTest do
   end
 
   describe "the catalog's bulk positions" do
-    test "are exactly the arguments whose content is kept out of the log: file content and a state value" do
+    test "are exactly the arguments whose content is kept out of the log: file content, a state value and a report" do
       positions =
         for provider <- Sanctum.Catalog.available_providers(),
             tool <- provider.tools(),
@@ -87,7 +88,8 @@ defmodule Sanctum.Gate.BulkArgumentLogTest do
 
       # aqua.create takes no content: only the soul has a prompt, and it is
       # edited with update, never created. A state value, a frame's or
-      # Aqua's, is logged by its size and digest as a file's content is.
+      # Aqua's, is logged by its size and digest as a file's content is, and
+      # so are a registry report's words and whom it names.
       assert Enum.sort(Enum.uniq(positions)) == [
                "aqua.skill_create content",
                "aqua.skill_file content",
@@ -99,6 +101,9 @@ defmodule Sanctum.Gate.BulkArgumentLogTest do
                "file.write content",
                "notes.keep content",
                "notes.pin content",
+               "registry.report details",
+               "registry.report target_entry_ref",
+               "registry.report target_namespace",
                "shared_thread.attach files[].data",
                "source.edit edits[].content",
                "source.write content",
