@@ -396,7 +396,8 @@ defmodule Sanctum.Dispatch do
   # athanor's, or the grant it stored no longer stands (its athanor was
   # archived, archived and reopened, or restored, so the run will never
   # run again). The store asks the grant before the row, so a caller
-  # learns nothing of another athanor's runs from either.
+  # learns nothing of another athanor's runs from either. A store that
+  # cannot answer is unavailable, its CYFR's closing read as the closing.
   defp chain_standing(%Context{} = ctx, %{attempt: attempt, parent_execution_id: parent}) do
     case Arca.ExecutionAttempts.standing?(Context.actor(ctx), attempt, parent,
            grant: :stored,
@@ -404,6 +405,9 @@ defmodule Sanctum.Dispatch do
          ) do
       true ->
         :ok
+
+      {:error, :instance_closed} ->
+        {:error, :closing}
 
       {:error, reason} when reason in [:unavailable, :database_error] ->
         {:error, {:unavailable, "The calling execution's standing"}}
@@ -419,7 +423,8 @@ defmodule Sanctum.Dispatch do
   # or whose stamp no longer stands (its athanor archived, archived and
   # reopened, or restored) admits nothing, under one sentence true of
   # each: the store asks the stamp before the person, so a caller learns
-  # nothing of another person's turns from either.
+  # nothing of another person's turns from either. A store that cannot
+  # answer is unavailable, its CYFR's closing read as the closing.
   defp turn_standing(%Context{} = ctx, %{turn_id: turn_id, fence: fence}) do
     case Arca.TurnStorage.standing?(Context.actor(ctx), turn_id, fence,
            grant: :stored,
@@ -427,6 +432,9 @@ defmodule Sanctum.Dispatch do
          ) do
       true ->
         :ok
+
+      {:error, :instance_closed} ->
+        {:error, :closing}
 
       {:error, reason} when reason in [:unavailable, :database_error] ->
         {:error, {:unavailable, "The calling turn's standing"}}

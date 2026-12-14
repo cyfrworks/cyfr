@@ -479,6 +479,195 @@ defmodule Sanctum.Authority.BudgetGuardTest do
     assert held(budget) == %{in_flight: 0, slots: []}
   end
 
+  # A keeper that starts while the guard owns the table and is too busy to
+  # answer within a call's timeout starts all the same, creating no table
+  # of its own, and is named the table's heir once the guard answers: a
+  # keeper that failed its start there would be restarted against
+  # `Sanctum.Supervisor`'s restart limit for as long as the guard is busy.
+  # It is started under the test's own supervisor, so that limit is never
+  # spent here.
+  test "a keeper that starts while the guard is too busy to answer starts, and is named heir once it answers",
+       %{budget: budget} do
+    holder = holding!(budget, ["chg_a"])
+    guard = Process.whereis(BudgetGuard)
+
+    on_exit(fn ->
+      if Process.alive?(guard), do: :sys.resume(guard)
+      Supervisor.restart_child(Sanctum.Supervisor, BudgetCounter)
+    end)
+
+    :ok = Supervisor.terminate_child(Sanctum.Supervisor, BudgetCounter)
+    :ok = :sys.suspend(guard)
+    keeper = start_supervised!(BudgetCounter)
+    assert :ets.info(BudgetCounter, :owner) == guard
+    :ok = :sys.resume(guard)
+
+    wait_until(
+      fn -> :ets.info(BudgetCounter, :heir) == keeper end,
+      15_000,
+      "the keeper named the table's heir"
+    )
+
+    assert held(budget) == %{in_flight: 1, slots: [{"chg_a", holder, nil, true}]}
+
+    # The guard's end after that passes the table to this keeper, and the
+    # guard that starts again takes it back with its slot.
+    ref = Process.monitor(guard)
+    Process.exit(guard, :kill)
+    assert_receive {:DOWN, ^ref, :process, ^guard, :killed}, 1_000
+    wait_until(fn -> Process.whereis(BudgetGuard) not in [nil, guard] end, 5_000, "a guard")
+    assert held(budget) == %{in_flight: 1, slots: [{"chg_a", holder, nil, true}]}
+
+    kill!(holder)
+    assert held(budget) == %{in_flight: 0, slots: []}
+  end
+
+  # A guard that ends before it reads a new keeper's request takes the
+  # table with it, its heir being the keeper before. The guard that starts
+  # next is handed an empty table, rather than refused one, and the
+  # supervisor stands.
+  test "a guard that ends before it reads a new keeper's request leaves the next guard an empty table, and the supervisor standing",
+       %{budget: budget} do
+    {tree, watch} = own_tree!()
+    holder = holding!(budget, ["chg_a"])
+    guard = Process.whereis(BudgetGuard)
+
+    ended = Process.whereis(BudgetCounter)
+
+    :ok = :sys.suspend(guard)
+    end_now!(ended)
+    keeper = replaced!(BudgetCounter, ended)
+
+    wait_until(
+      fn ->
+        {:messages, messages} = Process.info(guard, :messages)
+        {:"$gen_cast", {:adopt_keeper, keeper}} in messages
+      end,
+      5_000,
+      "the new keeper's request"
+    )
+
+    end_one!(:guard)
+
+    refute_received {:DOWN, ^watch, :process, ^tree, _reason}
+    assert Process.whereis(BudgetCounter) == keeper
+    assert :ets.info(BudgetCounter, :owner) == Process.whereis(BudgetGuard)
+    assert :ets.info(BudgetCounter, :heir) == keeper
+    assert held(budget) == %{in_flight: 0, slots: []}
+
+    kill!(holder)
+    back_to_sanctum!()
+  end
+
+  # The slots are lost only when the guard ends while no living keeper is
+  # its heir: one end at a time, each waited for, loses none, and the two
+  # ended together lose them all. The supervisor stands through every one.
+  test "after any order of single ends a live holder keeps its slots, after both at once none, and the supervisor stands",
+       %{budget: budget} do
+    {tree, watch} = own_tree!()
+    holder = holding!(budget, ["chg_a", "chg_b"])
+    both = %{in_flight: 2, slots: [{"chg_a", holder, nil, true}, {"chg_b", holder, nil, true}]}
+
+    for order <- [
+          [:keeper, :guard],
+          [:guard, :keeper],
+          [:keeper, :keeper, :guard]
+        ] do
+      Enum.each(order, &end_one!/1)
+      assert held(budget) == both, inspect(order)
+    end
+
+    keeper = Process.whereis(BudgetCounter)
+    guard = Process.whereis(BudgetGuard)
+
+    # Both end before the supervisor restarts either.
+    :ok = :sys.suspend(tree)
+
+    try do
+      end_now!(keeper)
+      end_now!(guard)
+    after
+      :ok = :sys.resume(tree)
+    end
+
+    replaced!(BudgetCounter, keeper)
+    replaced!(BudgetGuard, guard)
+    wait_until(fn -> :ets.info(BudgetCounter, :owner) == Process.whereis(BudgetGuard) end)
+    assert held(budget) == %{in_flight: 0, slots: []}
+
+    refute_received {:DOWN, ^watch, :process, ^tree, _reason}
+    kill!(holder)
+    back_to_sanctum!()
+  end
+
+  # The keeper and the guard under a supervisor of this test's, which
+  # restarts them as `Sanctum.Supervisor` does, each on its own and at
+  # most ten times a minute, so a test that ends them several times spends
+  # none of Sanctum's restarts. Sanctum's own are stopped first and started
+  # again by `back_to_sanctum!/0`, or when the test ends. Answers the
+  # supervisor and a monitor on it.
+  defp own_tree! do
+    on_exit(fn ->
+      Supervisor.restart_child(Sanctum.Supervisor, BudgetCounter)
+      Supervisor.restart_child(Sanctum.Supervisor, BudgetGuard)
+    end)
+
+    :ok = Supervisor.terminate_child(Sanctum.Supervisor, BudgetGuard)
+    :ok = Supervisor.terminate_child(Sanctum.Supervisor, BudgetCounter)
+
+    tree =
+      start_supervised!(%{
+        id: :budget_tree,
+        type: :supervisor,
+        restart: :temporary,
+        start:
+          {Supervisor, :start_link,
+           [
+             [BudgetCounter, BudgetGuard],
+             [strategy: :one_for_one, max_restarts: 10, max_seconds: 60]
+           ]}
+      })
+
+    {tree, Process.monitor(tree)}
+  end
+
+  # The test's tree stopped, and Sanctum's keeper and guard started again,
+  # in that order, before the holders' cleanup reads the table.
+  defp back_to_sanctum! do
+    :ok = stop_supervised!(:budget_tree)
+    {:ok, _keeper} = Supervisor.restart_child(Sanctum.Supervisor, BudgetCounter)
+    {:ok, _guard} = Supervisor.restart_child(Sanctum.Supervisor, BudgetGuard)
+    assert Process.alive?(Process.whereis(Sanctum.Supervisor))
+  end
+
+  # One end, waited for until its replacement holds what it holds: a
+  # guard that owns the table, or a keeper that is its heir.
+  defp end_one!(:keeper) do
+    keeper = Process.whereis(BudgetCounter)
+    end_now!(keeper)
+    replaced = replaced!(BudgetCounter, keeper)
+    wait_until(fn -> :ets.info(BudgetCounter, :heir) == replaced end, 5_000, "the keeper heir")
+  end
+
+  defp end_one!(:guard) do
+    guard = Process.whereis(BudgetGuard)
+    end_now!(guard)
+    replaced = replaced!(BudgetGuard, guard)
+    wait_until(fn -> :ets.info(BudgetCounter, :owner) == replaced end, 5_000, "the guard owner")
+  end
+
+  defp end_now!(pid) do
+    ref = Process.monitor(pid)
+    Process.exit(pid, :kill)
+    assert_receive {:DOWN, ^ref, :process, ^pid, :killed}, 1_000
+  end
+
+  # The process registered as `name` once it is another than `ended`.
+  defp replaced!(name, ended) do
+    wait_until(fn -> Process.whereis(name) not in [nil, ended] end, 5_000, inspect(name))
+    Process.whereis(name)
+  end
+
   # A process that is not the guard asks the keeper for the table: what it
   # was answered, and whether it then owned the table.
   defp stray_claim do

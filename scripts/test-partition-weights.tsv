@@ -533,7 +533,6 @@
 7.7	apps/cyfr/test/integration/runtime/reagent_host_calls_test.exs
 0.4	apps/cyfr/test/integration/runtime/reagent_size_test.exs
 0.2	apps/cyfr/test/integration/runtime/resource_limits_test.exs
-1.2	apps/cyfr/test/integration/runtime/retained_input_test.exs
 1.2	apps/cyfr/test/integration/runtime/runner_events_test.exs
 0.5	apps/cyfr/test/integration/runtime/runner_reuse_test.exs
 8.4	apps/cyfr/test/integration/runtime/secret_audit_test.exs
