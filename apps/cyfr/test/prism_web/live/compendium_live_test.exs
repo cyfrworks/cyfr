@@ -1591,6 +1591,44 @@ defmodule PrismWeb.CompendiumLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    # A listing cut at its cap cannot say an entry is absent, and the page
+    # offers it all the same: an offer the person already holds is
+    # answered by the owner, while no offer at all would leave them unable
+    # to pull.
+    @tag timeout: 300_000
+    test "a full listing still offers Pull for an entry not held, and keeps a held one held",
+         %{conn: conn, ctx: ctx} do
+      for n <- 1..999 do
+        {:ok, _} =
+          Compendium.Registry.publish_bytes(
+            ctx,
+            @valid_wasm,
+            %{name: "spacer", publisher: "alice", version: "1.0.#{n}", manifest: "{}"},
+            origin: :remote,
+            unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+          )
+      end
+
+      remote = %{
+        "name" => "shelf-remote",
+        "version" => "1.0.0",
+        "kind" => "r",
+        "namespace_slug" => "alice"
+      }
+
+      view = held_search!(conn, [remote])
+      assert length(:sys.get_state(view.pid).socket.assigns.all_entries) == 1000
+
+      assert has_element?(
+               view,
+               ~s(button[phx-click="pull"][phx-value-ref^="r:alice.shelf-remote"])
+             )
+
+      refute has_element?(view, @held_pull)
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     test "a search that could not be run says why, and can still be cleared", %{
       conn: conn,
       ctx: ctx

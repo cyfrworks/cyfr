@@ -708,22 +708,25 @@ defmodule PrismWeb.CompendiumLive do
   # --- Data helpers ---
 
   # What the person holds, as the page knows it: the versions of the whole
-  # listing, and whether that listing was all of it (a full page of rows
-  # may have left some out). Unknown (nil) while the first read or one
-  # after a write is out, and when a read failed or was kept from the page.
+  # listing. Unknown (nil) while the first read or one after a write is
+  # out, and when a read failed or was kept from the page.
   defp held({:ok, %{entries: rows}}) do
     %{
       refs: MapSet.new(rows, &entry_ref/1),
-      digests: Map.new(rows, &{entry_ref(&1), entry_field(&1, :digest)}),
-      complete?: length(rows) < @listed
+      digests: Map.new(rows, &{entry_ref(&1), entry_field(&1, :digest)})
     }
   end
 
   defp held(_unread), do: nil
 
   # One decision for a search row and each of its versions: held, an
-  # update, not held, or unknown. Only what the page knows the person does
-  # not hold is offered a Pull.
+  # update, not held, or unknown, and only not held is offered a Pull.
+  # A listing cut at its cap cannot say an entry is absent, and an entry
+  # missing from it is taken as not held all the same: a Pull of what the
+  # person already holds is answered by the owner ("a copy of that version
+  # is already yours here"), while withholding Pull would leave a person
+  # who holds a thousand versions unable to pull at all. Unknown is for a
+  # read that is out, failed or kept from the page.
   defp search_install_status(_entry, nil = _held), do: :unknown
 
   defp search_install_status(entry, held) do
@@ -744,11 +747,8 @@ defmodule PrismWeb.CompendiumLive do
       entry_field(entry, :update_available) == true ->
         :update_available
 
-      held.complete? ->
-        :not_installed
-
       true ->
-        :unknown
+        :not_installed
     end
   end
 
