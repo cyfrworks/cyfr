@@ -407,7 +407,8 @@ defmodule Arca.EntryStorage do
   release of its publisher and name is installed
   (`Arca.Shares.revoke_by_tincture!/3`): a share confirmed while the
   uninstall ran never outlives the tincture, and none is made after it.
-  Answers `{:ok, revoked}`, the shares revoked and their visits.
+  Answers `{:ok, revoked}`, the shares revoked and their visits, with
+  `forgotten`, how many standing answers it forgot.
   """
   def delete_entry(actor, name, version, publisher, kind, opts \\ [])
 
@@ -437,14 +438,16 @@ defmodule Arca.EntryStorage do
           ids = Enum.map(removing, & &1.id)
           Arca.Repo.delete_all(from(c in Entry, where: c.id in ^ids) |> where_tenant(actor))
 
-          if forget?,
-            do:
-              forget_answers!(
-                actor,
-                for(p <- locked, do: %{publisher: p, kind: kind, name: name})
-              )
+          forgotten =
+            if forget?,
+              do:
+                forget_answers!(
+                  actor,
+                  for(p <- locked, do: %{publisher: p, kind: kind, name: name})
+                ),
+              else: 0
 
-          unshare_last!(actor, kind, name, locked)
+          Map.put(unshare_last!(actor, kind, name, locked), :forgotten, forgotten)
         end)
 
       {:ok, revoked}
@@ -540,9 +543,10 @@ defmodule Arca.EntryStorage do
     |> Enum.map(&{&1.publisher, &1.kind, &1.name})
     |> Enum.uniq()
     |> Enum.reject(fn {publisher, kind, name} -> installed?(actor, publisher, kind, name) end)
-    |> Enum.each(fn {publisher, kind, name} ->
+    |> Enum.map(fn {publisher, kind, name} ->
       Arca.Questions.delete_entry!(actor, publisher, kind, name)
     end)
+    |> Enum.sum()
   end
 
   # arca:db-raise-ok inside the caller's transaction

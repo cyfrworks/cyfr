@@ -166,15 +166,8 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
       do: {:noreply, socket}
 
   def handle_event("scroll_edit", _params, %{assigns: %{scroll_open: scroll}} = socket)
-      when is_map(scroll) do
-    {:noreply,
-     assign(socket, :editor, %{
-       pack: scroll.pack,
-       scroll: scroll.scroll,
-       description: scroll.description,
-       content: scroll.body
-     })}
-  end
+      when is_map(scroll),
+      do: {:noreply, assign(socket, :editor, editing(scroll))}
 
   def handle_event("editor_cancel", _params, socket), do: {:noreply, assign(socket, :editor, nil)}
 
@@ -423,6 +416,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
       Map.merge(%{"action" => action, "name" => name}, written(editor, params))
 
     args = if kind == :new_pack, do: Map.put(args, "new_pack", true), else: args
+    args = if editor.scroll, do: Map.put(args, "expected_digest", editor.revision), else: args
 
     case call_aqua(socket.assigns.context, args) do
       {:ok, _} ->
@@ -436,9 +430,49 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
          |> load_packs()
          |> put_flash(:info, saved_words(kind, editor.pack, name))}
 
+      {:error, {:conflict, _changed}} when editor.scroll != nil ->
+        {:noreply, reopen(socket, editor)}
+
       {:error, reason} ->
         {:noreply,
          put_flash(socket, :error, "Could not keep that scroll: #{error_message(reason)}")}
+    end
+  end
+
+  # The editor of a scroll as it was read: what it shows, and the version
+  # it saves against (`content_digest`), which only opening the editor
+  # again moves, never a reload of the section under it.
+  defp editing(scroll),
+    do: %{
+      pack: scroll.pack,
+      scroll: scroll.scroll,
+      description: scroll.description,
+      content: scroll.body,
+      revision: scroll.content_digest
+    }
+
+  # The scroll changed after the editor opened: the editor shows the
+  # scroll its save names, as that name now resolves (an earlier scroll of
+  # the name may have been added since), and says so; one that can no
+  # longer be read is said.
+  defp reopen(socket, editor) do
+    ctx = socket.assigns.context
+
+    with {:ok, named} <- Aqua.skill(ctx, editor.pack <> ":" <> editor.scroll),
+         {:ok, now} <- Aqua.scroll_view(ctx, named.pack, named.folder) do
+      socket
+      |> assign(:scroll_open, now)
+      |> assign(:editor, editing(now))
+      |> put_flash(
+        :error,
+        "This scroll changed since you opened it. The form now shows it as it is; " <>
+          "make your change again."
+      )
+    else
+      {:error, reason} ->
+        socket
+        |> assign(:editor, nil)
+        |> put_flash(:error, "Could not keep that scroll: #{error_message(reason)}")
     end
   end
 
@@ -454,10 +488,10 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
   defp reread_open(socket), do: socket
 
   # What a save writes: a new scroll its description and body; an edit
-  # only the fields the person changed since the editor opened, so a field
-  # left as it was keeps what stands, whatever was written there since.
-  # A field is compared as the browser gives it back: a text area answers
-  # its lines ended with LF whatever they were drawn with.
+  # only the fields the person changed since the editor opened, over the
+  # version it opened (a scroll changed since refuses it), so a field left
+  # as it was is not written back as the browser gives it: a text area
+  # answers its lines ended with LF whatever they were drawn with.
   defp written(%{scroll: nil}, params),
     do: %{"description" => params["description"], "content" => params["content"]}
 

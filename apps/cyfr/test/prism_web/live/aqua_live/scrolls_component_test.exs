@@ -323,9 +323,12 @@ defmodule PrismWeb.AquaLive.ScrollsComponentTest do
     assert {:ok, %{name: "cyfr:research"}} = Aqua.skill(ctx, "cyfr:research")
   end
 
-  # The form sent its description and body together, so a description
-  # edit wrote back the body as it opened, over one written since.
-  test "an edit sends only the fields it changed, and keeps a body written since it opened",
+  # A scroll edited in two windows of one person: the second Save wrote
+  # over the first with no word (the walk's S29). Each window saves
+  # against what it opened; the later one is refused, says so and shows
+  # the scroll as it is, and a reload of the section meanwhile does not
+  # move what the open form saves against.
+  test "a scroll saved in two windows refuses the later save and shows the scroll as it is",
        %{conn: conn, ctx: ctx} do
     {:ok, _} =
       Cyfr.Test.AquaTool.call(ctx, %{
@@ -335,23 +338,107 @@ defmodule PrismWeb.AquaLive.ScrollsComponentTest do
         "content" => "Climb."
       })
 
-    {view, _html} = mount_athanor(conn, "/aqua")
-    view |> section() |> render_click("scroll_open", %{"pack" => "mine", "folder" => "ivy"})
-    view |> section() |> render_click("scroll_edit", %{})
+    {one, _html} = mount_athanor(conn, "/aqua")
+    {two, _html} = mount_athanor(conn, "/aqua")
 
-    {:ok, _} =
-      Cyfr.Test.AquaTool.call(ctx, %{
-        "action" => "skill_update",
-        "name" => "mine:ivy",
-        "content" => "Climb higher, written elsewhere."
-      })
+    for view <- [one, two] do
+      open_scroll!(view, "ivy")
+      edit_scroll!(view)
+    end
 
-    view
-    |> form("#aqua-scroll-editor", %{"description" => "New line", "content" => "Climb."})
+    one
+    |> form("#aqua-scroll-editor", %{"description" => "Old line", "content" => "Window one."})
     |> render_submit()
 
-    assert {:ok, %{description: "New line", body: "Climb higher, written elsewhere."}} =
-             Aqua.skill(ctx, "mine:ivy")
+    assert render(one) =~ "Kept the scroll mine:ivy."
+    send(two.pid, {:refresh, :skills})
+
+    two
+    |> form("#aqua-scroll-editor", %{"description" => "Old line", "content" => "Window two."})
+    |> render_submit()
+
+    assert render(two) =~
+             "This scroll changed since you opened it. The form now shows it as it is; " <>
+               "make your change again."
+
+    refute render(two) =~ "Kept the scroll mine:ivy."
+    assert two |> element("#aqua-scroll-editor textarea") |> render() =~ "Window one."
+    assert {:ok, %{body: "Window one."}} = Aqua.skill(ctx, "mine:ivy")
+
+    # Made again on what it now holds, the save lands.
+    two
+    |> form("#aqua-scroll-editor", %{"description" => "Old line", "content" => "Both windows."})
+    |> render_submit()
+
+    assert {:ok, %{body: "Both windows."}} = Aqua.skill(ctx, "mine:ivy")
+  end
+
+  # A save sends only the fields the person changed, with the revision it
+  # opened: a field left as it was is never written back.
+  test "a save sends only the field the person changed, with the revision it opened",
+       %{conn: conn, ctx: ctx} do
+    {:ok, _} =
+      Cyfr.Test.AquaTool.call(ctx, %{
+        "action" => "skill_create",
+        "name" => "mine:ivy",
+        "description" => "Old",
+        "content" => "Climb."
+      })
+
+    {:ok, %{content_digest: read}} = Aqua.skill(ctx, "mine:ivy")
+    {view, _html} = mount_athanor(conn, "/aqua")
+    open_scroll!(view, "ivy")
+    edit_scroll!(view)
+
+    target = {Sanctum.Gate, :call_external, 3}
+    on_exit(fn -> :erlang.trace_pattern(target, false, [:global]) end)
+    1 = :erlang.trace_pattern(target, true, [:global])
+    1 = :erlang.trace(view.pid, true, [:call, {:tracer, self()}])
+
+    view
+    |> form("#aqua-scroll-editor", %{"description" => "Old", "content" => "Up."})
+    |> render_submit()
+
+    assert_receive {:trace, _, :call,
+                    {Sanctum.Gate, :call_external,
+                     ["aqua", _, %{"action" => "skill_update"} = args]}},
+                   3_000
+
+    assert args == %{
+             "action" => "skill_update",
+             "name" => "mine:ivy",
+             "content" => "Up.",
+             "expected_digest" => read
+           }
+  end
+
+  # The save resolved the scroll by its name again: an earlier scroll of
+  # the name added after the editor opened, byte for byte the same, was
+  # written in its place and the save said it was kept. The save is about
+  # the scroll it opened; the form then shows the one its name now names,
+  # and a save made again on it lands there.
+  test "a save after an earlier scroll of its name was added is refused, and lands on that one made again",
+       %{conn: conn, ctx: ctx, actor: actor} do
+    ivy!(actor, "bbb", "Old body")
+    {view, _html} = mount_athanor(conn, "/aqua")
+    open_scroll!(view, "bbb")
+    edit_scroll!(view)
+    ivy!(actor, "aaa", "Old body")
+
+    view
+    |> form("#aqua-scroll-editor", %{"description" => "Old", "content" => "My change"})
+    |> render_submit()
+
+    assert render(view) =~ "This scroll changed since you opened it."
+    assert {:ok, %{body: "Old body"}} = Aqua.scroll_view(ctx, "mine", "aaa")
+    assert {:ok, %{body: "Old body"}} = Aqua.scroll_view(ctx, "mine", "bbb")
+
+    view
+    |> form("#aqua-scroll-editor", %{"description" => "Old", "content" => "My change again"})
+    |> render_submit()
+
+    assert {:ok, %{body: "My change again"}} = Aqua.scroll_view(ctx, "mine", "aaa")
+    assert {:ok, %{body: "Old body"}} = Aqua.scroll_view(ctx, "mine", "bbb")
   end
 
   defp ivy!(actor, folder, body, extra \\ "") do
@@ -421,7 +508,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponentTest do
   end
 
   # The textarea gives a CRLF body back as LF: an untouched body read as
-  # changed and wrote over one written since.
+  # changed and was written back with its line ends changed.
   test "an untouched body the browser sent back with LF line ends is not written",
        %{conn: conn, ctx: ctx} do
     {:ok, _} =
@@ -437,18 +524,12 @@ defmodule PrismWeb.AquaLive.ScrollsComponentTest do
     edit_scroll!(view)
     assert {:ok, %{body: "First.\r\nSecond."}} = Aqua.skill(ctx, "mine:ivy")
 
-    {:ok, _} =
-      Cyfr.Test.AquaTool.call(ctx, %{
-        "action" => "skill_update",
-        "name" => "mine:ivy",
-        "content" => "Newer."
-      })
-
     view
     |> form("#aqua-scroll-editor", %{"description" => "New", "content" => "First.\nSecond."})
     |> render_submit()
 
-    assert {:ok, %{body: "Newer.", description: "New"}} = Aqua.skill(ctx, "mine:ivy")
+    assert {:ok, %{body: "First.\r\nSecond.", description: "New"}} =
+             Aqua.skill(ctx, "mine:ivy")
   end
 
   # Edit after a save opened on the scroll as it was before the save.

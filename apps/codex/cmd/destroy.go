@@ -43,20 +43,27 @@ func (a *destroyAsk) around(ctx context.Context, name string, args json.RawMessa
 	if !marked {
 		return call()
 	}
-	value, _ := fields[mark.Arg].(string)
+	sent, _ := fields[mark.Arg].(string)
+	// What the line names is true of each value: the value sent under the
+	// argument's label, the name the person gave beside it, never under it.
+	value, called, target := sent, "the "+mark.Arg+", "+sent+",", "the "+mark.Arg+" "+sent
+	acted := mark.Arg + " " + sent
 	if shown != "" {
-		value = shown
+		value, called, target = shown, shown, shown
+		if shown != sent {
+			acted += " (" + shown + ")"
+		}
 	}
 
 	if mark.Person || !a.interactive() {
 		result, err := call()
 		if err == nil {
-			destroyed(a.out, operation, mark, value, result)
+			destroyed(a.out, operation, mark, acted, result)
 		}
 		return result, err
 	}
 
-	fmt.Fprintf(a.out, "%s\n  Type the %s, %s, to go on: ", mark.Sentence, mark.Arg, value)
+	fmt.Fprintf(a.out, "%s\n  Type %s to go on: ", mark.Sentence, called)
 	select {
 	case <-ctx.Done():
 		fmt.Fprintln(a.out)
@@ -64,20 +71,22 @@ func (a *destroyAsk) around(ctx context.Context, name string, args json.RawMessa
 	case line, open := <-a.lines():
 		typed := string(line)
 		if !open || typed != value {
-			return nil, fmt.Errorf("Nothing was destroyed: %q is not the %s %s.", typed, mark.Arg, value)
+			return nil, fmt.Errorf("Nothing was destroyed: %q is not %s.", typed, target)
 		}
 	}
 	return call()
 }
 
 // destroyed is the line a call run unasked prints: the operation's own
-// declared sentence of what goes, by the name it acted on, then each field
+// declared sentence of what goes, by what it acted on (the argument's
+// label and the value sent, with the name the person gave beside it when
+// they differ), then each field
 // of the owner's answer the operation's words label, by its label: what
 // the owner says it took. It never says "destroyed" of its own, as an act
 // such as a reset keeps what it names. Any other field of the answer is
 // the command's own output, never copied here.
-func destroyed(out io.Writer, operation string, mark ops.Destroy, value string, result map[string]any) {
-	fmt.Fprintf(out, "%s %s %s: %s\n", operation, mark.Arg, value, mark.Sentence)
+func destroyed(out io.Writer, operation string, mark ops.Destroy, acted string, result map[string]any) {
+	fmt.Fprintf(out, "%s %s: %s\n", operation, acted, mark.Sentence)
 	fields := make([]string, 0, len(mark.Labels))
 	for field := range mark.Labels {
 		if _, ok := result[field]; ok {

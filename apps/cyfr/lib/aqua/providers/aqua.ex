@@ -37,6 +37,13 @@ defmodule Aqua.Providers.Aqua do
   @ref_format ~r/\A[A-Za-z0-9._\/-]+\z/
   @ref_bytes 255
 
+  # One argument of two actions, so one description: the version its
+  # writer read, which the owner compares with what it holds.
+  @expected_digest "The content_digest the read answered for what is being changed: get's for " <>
+                     "the soul's prompt (update, required with content), skill_get's for the " <>
+                     "scroll (skill_update, required). The change is refused as a conflict when " <>
+                     "it has changed since, so one edit never writes over another."
+
   # Agent and skill names become path segments — refused at this boundary
   # with a typed error, where the adapter would raise. The grammar itself
   # is the path's: `Aqua.Files.Path.valid_name?/1`.
@@ -237,10 +244,7 @@ defmodule Aqua.Providers.Aqua do
               description:
                 "update only, the soul ('aqua'): the crew member Aqua runs on, whose brain, model and options it takes; null names none. The soul has no brain of its own."
             ),
-            Arg.new("expected_digest", :string,
-              description:
-                "update only, required with content: the content_digest that get answered for the soul's prompt being edited. The update is refused as a conflict when the prompt has changed since, so one edit never writes over another."
-            )
+            Arg.new("expected_digest", :string, description: @expected_digest)
           ],
           kind: :write,
           planes: [:external],
@@ -383,6 +387,10 @@ defmodule Aqua.Providers.Aqua do
               bulk: true,
               description:
                 "The soul's prompt in markdown (update; a crew member has none: how it does a kind of job is a scroll), the scroll's body (skill_create/skill_update), or the file's text (skill_file)"
+            ),
+            Arg.new("expected_digest", :string,
+              required: true,
+              description: @expected_digest
             )
           ],
           kind: :write,
@@ -907,7 +915,8 @@ defmodule Aqua.Providers.Aqua do
          format: "markdown",
          content: scroll.body,
          resources: scroll.files,
-         kept: scroll.kept
+         kept: scroll.kept,
+         content_digest: scroll.content_digest
        }}
     else
       {:error, :not_found} ->
@@ -954,15 +963,20 @@ defmodule Aqua.Providers.Aqua do
     end
   end
 
-  # Updating rewrites the manifest alone, under the pack's draft: the
-  # fields the call leaves out are read from the manifest as it is at the
-  # moment of the write, so two concurrent updates cannot lose one, and
+  # Updating rewrites the manifest alone, under the pack's draft, over the
+  # version its writer read: `expected_digest`, the `content_digest`
+  # `skill_get` answered, is compared with the manifest as it is at the
+  # moment of the write, so a scroll changed since is refused, never
+  # written over, and a call that names none is refused, never read as
+  # whatever stands. The fields the call leaves out are kept as read, and
   # every other field of the manifest (disable-model-invocation among
-  # them) is kept as read. The scroll's other files stay.
+  # them) too. The scroll's other files stay.
   def handle(%Context{} = ctx, %{"action" => "skill_update", "name" => name} = args) do
-    with {:ok, _pack, scroll} <- scroll_name(ctx, name) do
-      rewrite = fn current ->
-        with {:ok, meta, body} <- AquaAgent.parse_frontmatter(current) do
+    with {:ok, _pack, scroll} <- scroll_name(ctx, name),
+         {:ok, read} <- scroll_read(args) do
+      rewrite = fn current, revision ->
+        with :ok <- scroll_unchanged(revision, read),
+             {:ok, meta, body} <- AquaAgent.parse_frontmatter(current) do
           skill_manifest_bytes(
             scroll,
             Map.get(args, "description", meta["description"]),
@@ -1550,6 +1564,25 @@ defmodule Aqua.Providers.Aqua do
   # `update` compares an `expected_digest` against — so an editor can say
   # which version it edited.
   defp content_digest(content) when is_binary(content), do: Prima.Digest.sha256_hex(content)
+
+  defp scroll_read(%{"expected_digest" => read}) when is_binary(read), do: {:ok, read}
+
+  defp scroll_read(_args),
+    do:
+      {:error,
+       {:invalid_argument,
+        "aqua.skill_update names expected_digest, the content_digest aqua.skill_get " <>
+          "answered for the scroll being changed"}}
+
+  defp scroll_unchanged(revision, read) do
+    if revision == read,
+      do: :ok,
+      else:
+        {:error,
+         {:conflict,
+          "The scroll changed since you read it: read it again with skill_get and make " <>
+            "the change on what it holds now"}}
+  end
 
   defp check_expected_digest(_agent, nil), do: :ok
 

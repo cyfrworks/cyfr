@@ -917,7 +917,9 @@ defmodule Compendium.Registry do
   then its schedules, feeds and webhooks), then the files, then the row,
   whose transaction forgets the standing answers and revokes a share
   confirmed meanwhile, and answers what it took, by kind and name, as
-  `removed_with`; a version removed while another remains takes nothing.
+  `removed_with`, and how many standing answers it forgot, as
+  `answers_forgotten`; a version removed while another remains takes
+  nothing.
 
   Each failure says what went and what stayed, and the entry stays for a
   second press until its files go: a share made, revoked or moved since
@@ -950,7 +952,11 @@ defmodule Compendium.Registry do
             optional(:shares) => String.t() | nil
           }
         ) ::
-          {:ok, %{removed_with: [Compendium.Cascade.registration()]}}
+          {:ok,
+           %{
+             removed_with: [Compendium.Cascade.registration()],
+             answers_forgotten: non_neg_integer()
+           }}
           | {:error,
              :not_found
              | :bundled
@@ -1025,6 +1031,7 @@ defmodule Compendium.Registry do
   defp remove_taken(ctx, entry, shown, taken) do
     with {:files, :ok} <- {:files, cleanup_entry_associations(ctx, entry)},
          {:row, {:ok, revoked}} <- {:row, remove_row(ctx, entry, shown)} do
+      {forgotten, revoked} = Map.pop(revoked, :forgotten, 0)
       {:ok, late} = Sanctum.Shares.revoked_with_tincture(ctx, revoked)
       invalidate_executor_caches(ctx)
 
@@ -1042,7 +1049,11 @@ defmodule Compendium.Registry do
         }
       )
 
-      {:ok, %{removed_with: taken ++ Enum.map(late, &%{kind: "share", name: &1.audience})}}
+      {:ok,
+       %{
+         removed_with: taken ++ Enum.map(late, &%{kind: "share", name: &1.audience}),
+         answers_forgotten: forgotten
+       }}
     else
       # Nothing went yet: the refusal reads as itself.
       {:files, {:error, reason}} when taken == [] ->
@@ -1066,7 +1077,7 @@ defmodule Compendium.Registry do
              kind,
              forget_answers: shown.answers
            ),
-         do: Sanctum.Shares.revoked_with_tincture(ctx, revoked)
+         do: Sanctum.Shares.revoked_with_tincture(ctx, Map.delete(revoked, :forgotten))
   end
 
   # Exactly the row that was dispositioned and whose bytes were just

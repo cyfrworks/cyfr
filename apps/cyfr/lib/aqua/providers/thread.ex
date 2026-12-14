@@ -1138,8 +1138,8 @@ defmodule Aqua.Providers.Thread do
         {:ok,
          %{
            thread: id,
-           threads: Enum.map(threads, &deleted_thread/1),
-           readers: Enum.map(readers, &deleted_thread/1),
+           threads: Enum.map(threads, &%{id: &1.id, name: thread_name(&1)}),
+           readers: Enum.map(readers, &%{id: &1.id, name: reader_name(&1)}),
            working: Enum.map(working, &%{id: &1.id, thread: &1.thread_id})
          }}
 
@@ -1400,9 +1400,9 @@ defmodule Aqua.Providers.Thread do
            details:
              %{
                "goes" => Enum.map(threads, &thread_name/1),
-               "work" => work_line(threads ++ readers, working)
+               "work" => work_line(threads, readers, working)
              }
-             |> put_lines("forgets", Enum.map(readers, &thread_name/1)),
+             |> put_lines("forgets", Enum.map(readers, &reader_name/1)),
            takes: %{
              "shown_threads" => Enum.map(threads, & &1.id),
              "shown_readers" => Enum.map(readers, & &1.id),
@@ -1439,10 +1439,14 @@ defmodule Aqua.Providers.Thread do
   end
 
   # The work a delete ends, by the threads it runs in, each named once.
-  defp work_line(_threads, []), do: "None running"
+  defp work_line(_threads, _readers, []), do: "None running"
 
-  defp work_line(threads, working) do
-    names = Map.new(threads, &{&1.id, thread_name(&1)})
+  defp work_line(threads, readers, working) do
+    names =
+      Map.merge(
+        Map.new(threads, &{&1.id, thread_name(&1)}),
+        Map.new(readers, &{&1.id, reader_name(&1)})
+      )
 
     running =
       working |> Enum.map(&Map.get(names, &1.thread_id, &1.thread_id)) |> Enum.uniq()
@@ -1544,13 +1548,21 @@ defmodule Aqua.Providers.Thread do
     end
   end
 
-  defp deleted_thread(%{id: id} = thread), do: %{id: id, name: thread_name(thread)}
-
   # A thread as a deletion names it: a crew member's by its member, any
   # other by its title, the one name it is listed by.
   defp thread_name(%{kind: "crew", agent: agent}) when is_binary(agent), do: "#{agent}'s thread"
   defp thread_name(%{title: title}) when is_binary(title), do: title
   defp thread_name(%{id: id}), do: id
+
+  # A thread that read the one deleted: a crew member's with its room,
+  # which is never one that goes (`Arca.ThreadStorage.deletion/2`), so a
+  # person reads that what it forgets, and work it ends, is in another
+  # place; any other as a thread that goes is named.
+  defp reader_name(%{kind: "crew", agent: agent, room: room})
+       when is_binary(agent) and is_binary(room),
+       do: "#{agent}'s thread in #{room}"
+
+  defp reader_name(thread), do: thread_name(thread)
 
   # The deletion, then the stop of the work it ended, with the steps it
   # answered, before any thread hears its turn finished, and only then the

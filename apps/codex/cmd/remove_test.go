@@ -39,6 +39,7 @@ func TestRemove_PrintsWhatGoesAndSendsWhatItPrinted(t *testing.T) {
 			{"kind": "schedule", "name": "nightly"},
 			{"kind": "webhook", "name": "on-push"},
 		},
+		"answers_forgotten": 2,
 	})
 	srv := newCLIServer(t, "", preview, deleted)
 
@@ -68,7 +69,9 @@ func TestRemove_PrintsWhatGoesAndSendsWhatItPrinted(t *testing.T) {
 	if !reflect.DeepEqual(args["shown"], want) {
 		t.Fatalf("delete sent shown %v, want %v", args["shown"], want)
 	}
-	if !strings.Contains(out, "Removed 'r:local.x:0.2.0' with its schedule nightly, webhook on-push.") {
+	// What it took, the standing answers it forgot among it.
+	if !strings.Contains(out, "Removed 'r:local.x:0.2.0' with its schedule nightly, webhook on-push. "+
+		"2 standing answers given for it were forgotten.") {
 		t.Fatalf("printed %q, want what the delete took", out)
 	}
 }
