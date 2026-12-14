@@ -1207,7 +1207,7 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :user_id, :string, null: false
       add :reference_digest, :string
       # The canonical name of the function the run calls (`Prima.Call`).
-      add :function, :string
+      add :function, :string, null: false
       add :started_at, :utc_datetime_usec, null: false
       add :completed_at, :utc_datetime_usec
       add :duration_ms, :integer

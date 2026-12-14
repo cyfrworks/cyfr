@@ -1195,6 +1195,7 @@ defmodule Opus.RecordTest do
             athanor_id: ctx.athanor_id,
             user_id: ctx.user_id,
             reference: @ref,
+            function: "api#run",
             started_at: NaiveDateTime.utc_now(),
             status: "running"
           },

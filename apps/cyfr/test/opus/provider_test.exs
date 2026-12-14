@@ -802,6 +802,7 @@ defmodule Opus.ProviderTest do
               athanor_id: athanor,
               user_id: ctx.user_id,
               reference: reference,
+              function: "api#run",
               started_at: now,
               status: status
             }
