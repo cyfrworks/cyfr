@@ -501,8 +501,9 @@ defmodule PrismWeb.ActivitiesLive do
               with its whole text on hover in the wide one; the rest wraps,
               so no row runs past the card. Below the page's
               @3xl width (its main, a size container) Plane, Execs and
-              Request ID are left out, with no width or padding: a row's
-              detail says its request id. --%>
+              Request ID are out of sight, with no width or padding, still
+              cells so an expanded row's span is the columns there are: a
+              row's detail says its request id. --%>
         <table class="w-full table-fixed">
           <thead class="border-b border-gray-800 bg-gray-900/60">
             <tr>
@@ -512,7 +513,7 @@ defmodule PrismWeb.ActivitiesLive do
               <th class="px-4 py-2 text-left text-[10px] font-medium uppercase tracking-wider text-gray-500">
                 Operation
               </th>
-              <th class="hidden w-0 py-2 @3xl:w-24 @3xl:px-4 text-left text-[10px] font-medium uppercase tracking-wider text-gray-500 @3xl:table-cell">
+              <th class="w-0 overflow-hidden p-0 invisible @3xl:visible @3xl:w-24 @3xl:px-4 @3xl:py-2 text-left text-[10px] font-medium uppercase tracking-wider text-gray-500">
                 Plane
               </th>
               <th class="w-28 px-4 py-2 text-left text-[10px] font-medium uppercase tracking-wider text-gray-500">
@@ -521,10 +522,10 @@ defmodule PrismWeb.ActivitiesLive do
               <th class="w-32 px-4 py-2 text-left text-[10px] font-medium uppercase tracking-wider text-gray-500">
                 Completion
               </th>
-              <th class="hidden w-0 py-2 @3xl:w-16 @3xl:px-4 text-left text-[10px] font-medium uppercase tracking-wider text-gray-500 @3xl:table-cell">
+              <th class="w-0 overflow-hidden p-0 invisible @3xl:visible @3xl:w-16 @3xl:px-4 @3xl:py-2 text-left text-[10px] font-medium uppercase tracking-wider text-gray-500">
                 Execs
               </th>
-              <th class="hidden w-0 py-2 @3xl:w-36 @3xl:px-4 text-left text-[10px] font-medium uppercase tracking-wider text-gray-500 @3xl:table-cell">
+              <th class="w-0 overflow-hidden p-0 invisible @3xl:visible @3xl:w-36 @3xl:px-4 @3xl:py-2 text-left text-[10px] font-medium uppercase tracking-wider text-gray-500">
                 Request ID
               </th>
             </tr>
@@ -552,7 +553,7 @@ defmodule PrismWeb.ActivitiesLive do
                 >
                   {operation_label(decision)}
                 </td>
-                <td class="hidden px-4 py-2 text-xs text-gray-400 break-words @3xl:table-cell">
+                <td class="overflow-hidden p-0 invisible @3xl:visible @3xl:px-4 @3xl:py-2 text-xs text-gray-400 break-words">
                   {plane_label(decision.plane)}
                 </td>
                 <td class="px-4 py-2 text-sm max-w-0" title={decision.reason}>
@@ -575,14 +576,14 @@ defmodule PrismWeb.ActivitiesLive do
                     {completion_label(decision)}
                   </.decision_state>
                 </td>
-                <td class="hidden px-4 py-2 text-sm text-gray-400 @3xl:table-cell">
+                <td class="overflow-hidden p-0 invisible @3xl:visible @3xl:px-4 @3xl:py-2 text-sm text-gray-400">
                   <span :if={fan_out > 0} class="inline-flex items-center gap-1">
                     <span class="font-mono">{fan_out}</span>
                     <span class="text-xs">↳</span>
                   </span>
                   <span :if={fan_out == 0} class="text-gray-600">—</span>
                 </td>
-                <td class="hidden px-4 py-2 text-sm break-words @3xl:table-cell">
+                <td class="overflow-hidden p-0 invisible @3xl:visible @3xl:px-4 @3xl:py-2 text-sm break-words">
                   <span class="text-blue-400 font-mono text-xs" title={id}>{truncate(id, 14)}</span>
                 </td>
               </tr>
@@ -732,7 +733,10 @@ defmodule PrismWeb.ActivitiesLive do
               <.decision_state status={admission_status(call)}>
                 {admission_label(call)}
               </.decision_state>
-              <span class="text-gray-300 font-mono text-xs flex-1 min-w-0 truncate">
+              <span
+                class="text-gray-300 font-mono text-xs flex-1 min-w-0 truncate"
+                title={operation_label(call)}
+              >
                 {operation_label(call)}
               </span>
               <span class="text-gray-500 text-xs whitespace-nowrap">{plane_label(call.plane)}</span>

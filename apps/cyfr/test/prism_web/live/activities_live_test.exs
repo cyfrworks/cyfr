@@ -162,7 +162,8 @@ defmodule PrismWeb.ActivitiesLiveTest do
                                           |> hd()
                                           |> String.split())
 
-    assert Enum.count(classes, &("hidden" in &1 and "@3xl:table-cell" in &1)) == 3
+    assert Enum.count(classes, &("invisible" in &1 and "@3xl:visible" in &1)) == 3
+    assert length(cells) == 7
   end
 
   test "a refusal is a row with its class, and a completion shows how the work ended",
