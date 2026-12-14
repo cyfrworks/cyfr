@@ -595,6 +595,22 @@ defmodule PrismWeb.LoginLiveTest do
       )
     end
 
+    # N19: a mint whose answer names no namespace stores no token, and the
+    # page says so rather than promise one.
+    test "a person with no namespace and no memberships is not promised a token",
+         %{conn: conn, dir: dir} do
+      asked = asked!(conn, dir, %{"action" => "sync"})
+
+      registry(asked.account, fn %{path: "/v1/tokens/mint"} ->
+        {200, Sanctum.Test.RegistryStub.answer(%{"memberships" => []})}
+      end)
+
+      {:ok, view, _html} = live(asked.conn, ~p"/login")
+      render_hook(view, "account_answer", %{"answer" => signed_at_pages(asked)})
+      assert {"/", %{"info" => info}} = assert_redirect(view, @answered_ms)
+      assert info =~ "The registry named no namespace of yours, so no push token was stored."
+    end
+
     test "completes the sync the passkey signed, under the session that asked, and says so",
          %{conn: conn, dir: dir} do
       asked = asked!(conn, dir, %{"action" => "sync"})
