@@ -50,9 +50,9 @@ defmodule Sanctum.Dispatch do
   `:runner`).
 
   An in-chain call under its chain's attempt holds a budget charge
-  Sanctum mints for it (`Sanctum.Authority.charge_identity/2`; a charge
-  the caller passes is discarded) for one window, the handler's timeout (`:holder_window_ms`, five
-  minutes by default), and that window is one deadline: it is measured
+  Sanctum mints for it (`Sanctum.Authority.charge_identity/2`) for one
+  window, the handler's timeout (`:holder_window_ms`, five minutes by
+  default), and that window is one deadline: it is measured
   from just before the charge is taken, on this member's monotonic clock,
   and the handler is given what is left of it less a fixed margin for the
   give-back, never a timeout of its own. A call with nothing left is
@@ -108,6 +108,13 @@ defmodule Sanctum.Dispatch do
   # handler never ran.
   @not_started {__MODULE__, :not_started}
 
+  # What each entry accepts of its caller, checked at its head: any other
+  # option is refused with an `ArgumentError` before anything is decided
+  # or recorded. What says whose a place is (a charge, a slot, a hold, an
+  # outbound call's execution id, the chain's root) is derived inside.
+  @external_opts [:call_id, :cancel_handle, :runner]
+  @in_chain_opts [:call_id, :cancel_handle, :holder_window_ms, :lineage, :runner]
+
   @doc """
   Call a tool from the **external plane** — an ingress outside any running
   reagent: the HTTP MCP surface, console LiveViews, the CLI.
@@ -131,21 +138,24 @@ defmodule Sanctum.Dispatch do
   checks — or, without one, an id the gate mints before its first check.
   The call's row names the context's door (`Prima.Via`), never one the
   caller chooses.
-  """
-  def call_external(name, ctx, args, opts \\ [])
 
-  def call_external(name, %Context{plane: :guest} = ctx, _args, opts) do
+  Options: `:call_id`, `:runner` and `:cancel_handle` (`call_in_chain/5`'s);
+  any other is refused with an `ArgumentError`. The plane is this
+  function's name, never an option: a caller cannot reach the in-chain
+  arm (its consent-class and proxied-tool rules, its authority) by
+  passing what `call_in_chain/5` passes.
+  """
+  def call_external(name, ctx, args, opts \\ []),
+    do: external(name, ctx, args, Keyword.validate!(opts, @external_opts))
+
+  defp external(name, %Context{plane: :guest} = ctx, _args, opts) do
     head_refused(name, ctx, opts, :external, Refusals.admission({:guest_plane_call, name}))
   end
 
-  def call_external(name, %Context{} = ctx, args, opts) when is_map(args) do
-    # The plane is this function's name, never an option: a caller cannot
-    # reach the in-chain arm (its consent-class and proxied-tool rules, its
-    # authority) by passing what `call_in_chain/5` passes.
-    do_call(name, ctx, args, Keyword.drop(opts, [:in_chain, :authority]))
-  end
+  defp external(name, %Context{} = ctx, args, opts) when is_map(args),
+    do: do_call(name, ctx, args, opts)
 
-  def call_external(name, %Context{} = ctx, _args, opts),
+  defp external(name, %Context{} = ctx, _args, opts),
     do: head_refused(name, ctx, opts, :external, not_an_object())
 
   @doc """
@@ -182,41 +192,36 @@ defmodule Sanctum.Dispatch do
   The call charges the root invoke budget inside the transition step and
   releases it when the synchronous dispatch returns.
 
-  Options: `:cancel_handle`
+  Options: `:lineage`; `:cancel_handle`
   (a caller-owned name for this call, by which `Sanctum.RunningTasks.cancel_handle/2`
-  stops the supervised handler alone), plus `call_external/4`'s
-  options. The runner defaults to `:supervised` here: the handler runs on
-  a guest's behalf, and a crash or a hang inside it must not take the
-  chain's host process with it. A handler that does not answer is
-  answered as on the external plane (the moduledoc's "A handler that
-  does not answer").
+  stops the supervised handler alone); `:holder_window_ms`, the window
+  of the call's own charge row (the handler's timeout when absent); and
+  `call_external/4`'s `:call_id` and `:runner`. Any other is refused with
+  an `ArgumentError`. The runner defaults to `:supervised` here: the
+  handler runs on a guest's behalf, and a crash or a hang inside it must
+  not take the chain's host process with it. A handler that does not
+  answer is answered as on the external plane (the moduledoc's "A
+  handler that does not answer").
 
   A chain's lineage names its run's root as the store holds it for the
   calling execution (`parent_execution_id`), never as the caller names
   it: the root the call is logged under and its provider reads
   (`Opus.Provider` scopes a chain's reads and cancels to it).
   """
-  def call_in_chain(name, ctx, args, authority, opts \\ [])
+  def call_in_chain(name, ctx, args, authority, opts \\ []),
+    do: in_chain(name, ctx, args, authority, Keyword.validate!(opts, @in_chain_opts))
 
-  def call_in_chain(name, %Context{} = ctx, args, %Prima.Authority{} = authority, opts)
-      when is_map(args) do
-    # An outbound call is an execution of its own: its id exists before
-    # the charge, so the hold names it as its holder and admission can
-    # stamp the hold admitted. Under a chain's attempt the id is minted
-    # here, so a charge's holder is never a caller's; a turn's call, which
-    # takes no charge, keeps the id its step minted for its row. A catalog
-    # call is no execution, and its charge has no holder.
+  defp in_chain(name, %Context{} = ctx, args, %Prima.Authority{} = authority, opts)
+       when is_map(args) do
+    # An outbound call under a chain's attempt is an execution of its own:
+    # its id is minted here, before the charge, so the hold names it as its
+    # holder and admission can stamp the hold admitted. A catalog call is
+    # no execution, and a turn's call writes no row (`Sanctum.Proxy`): its
+    # charge, or its slot, has no holder.
     opts =
-      cond do
-        not String.contains?(name, ":") ->
-          Keyword.delete(opts, :execution_id)
-
-        is_binary(get_in(opts, [:lineage, :attempt])) ->
-          Keyword.put(opts, :execution_id, Prima.UUID7.execution_id())
-
-        true ->
-          Keyword.put_new_lazy(opts, :execution_id, &Prima.UUID7.execution_id/0)
-      end
+      if String.contains?(name, ":") and is_binary(get_in(opts, [:lineage, :attempt])),
+        do: Keyword.put(opts, :execution_id, Prima.UUID7.execution_id()),
+        else: opts
 
     opts =
       opts
@@ -224,9 +229,8 @@ defmodule Sanctum.Dispatch do
       |> Keyword.put_new(:runner, :supervised)
       # A call under the chain's attempt, its attempt on the host-stamped
       # lineage, is given a charge Sanctum mints, held by its outbound
-      # execution or else by its window; a charge the caller passed is
-      # discarded. Under no attempt, a turn's call among them, the slot
-      # alone is the hold.
+      # execution or else by its window. Under no attempt, a turn's call
+      # among them, the slot alone is the hold.
       |> Sanctum.Authority.charge_identity(get_in(opts, [:lineage, :attempt]))
       |> with_slot()
       # The authority is conjoined at the gate (`route/5`), after the
@@ -250,7 +254,7 @@ defmodule Sanctum.Dispatch do
     do_call(name, ctx, args, opts)
   end
 
-  def call_in_chain(name, %Context{} = ctx, _args, %Prima.Authority{}, opts),
+  defp in_chain(name, %Context{} = ctx, _args, %Prima.Authority{}, opts),
     do: head_refused(name, ctx, opts, :in_chain, not_an_object())
 
   # A chain's lineage carries its run's root as the calling execution's
@@ -1042,9 +1046,7 @@ defmodule Sanctum.Dispatch do
             execute_tool_call(name, ctx, opts, fn ->
               proxy.dispatch(target, ctx, args, plane,
                 execution_id: Keyword.get(opts, :execution_id),
-                step: Keyword.get(opts, :step),
-                hold: Keyword.get(opts, :hold),
-                retention_class: Keyword.get(opts, :retention_class)
+                hold: Keyword.get(opts, :hold)
               )
             end)
 

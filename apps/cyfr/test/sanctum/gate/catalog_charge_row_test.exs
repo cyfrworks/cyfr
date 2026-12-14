@@ -528,9 +528,10 @@ defmodule Sanctum.Gate.CatalogChargeRowTest do
        Sanctum.TestContext.invoke_budget(auth).in_flight}
 
   # No caller names the charge a call is held under: Sanctum mints one per
-  # dispatch and discards any the caller passes, so a second dispatch can
-  # neither take another's charge nor, at its end, give it back.
-  test "a call that names another's charge id is charged under one of Sanctum's own, the other's left standing",
+  # dispatch, and a call whose caller names one is refused before anything
+  # is decided, so no dispatch can take another's charge nor, at its end,
+  # give it back.
+  test "a call that names another's charge id is refused, the other's left standing",
        %{auth: auth, ctx: ctx, seed: seed, lineage: lineage} do
     actor = Context.actor(ctx)
     live = %{seed | holder_execution_id: Prima.UUID7.execution_id()}
@@ -539,12 +540,7 @@ defmodule Sanctum.Gate.CatalogChargeRowTest do
     try do
       assert :ok = Sanctum.Authority.take_charge(actor, auth, live, live.id, nil)
 
-      # The reservation's one place is the live charge's: the call, charged
-      # under an id of its own, is refused, and gives back nothing of it.
-      answer = Task.await(Task.async(fn -> call(ctx, auth, lineage, charge: live) end), 10_000)
-
-      assert {:error, %Prima.Refusal{reason: {:invoke_denied, :invoke_budget_exhausted}}} =
-               answer
+      assert_raise ArgumentError, ~r/charge/, fn -> call(ctx, auth, lineage, charge: live) end
 
       assert %{charged: 1} = Arca.BudgetReservations.lookup(actor, auth.budget.id)
       assert {:ok, [%{id: "chg_seed"}]} = Arca.BudgetReservations.charges(actor, auth.budget.id)
@@ -766,13 +762,19 @@ defmodule Sanctum.Gate.CatalogChargeRowTest do
     assert {nil, {:error, _}} = {pending.admitted_at, answer}
   end
 
-  # A catalog call's charge has no holder: an execution id its caller
-  # passes is not its charge's, so another root's end, which settles that
-  # execution's charges, leaves the call's standing.
+  # A catalog call's charge has no holder, and a caller naming an
+  # execution id for it is refused before anything is decided, so another
+  # root's end, which settles its executions' charges, leaves the call's
+  # standing.
   test "an ordinary in-chain call stays charged through another root's settlement",
        %{ctx: ctx, auth: auth, lineage: lineage} do
     actor = Context.actor(ctx)
     {other, sibling, _} = other_with_child!(Sanctum.TestContext.local(:api))
+
+    assert_raise ArgumentError, ~r/execution_id/, fn ->
+      call(ctx, auth, lineage, execution_id: sibling.id)
+    end
+
     id = {__MODULE__, :hold_normal, make_ref()}
     on_exit(fn -> :telemetry.detach(id) end)
 
@@ -794,7 +796,7 @@ defmodule Sanctum.Gate.CatalogChargeRowTest do
         self()
       )
 
-    task = Task.async(fn -> call(ctx, auth, lineage, execution_id: sibling.id) end)
+    task = Task.async(fn -> call(ctx, auth, lineage) end)
     assert_receive {:waiting_for_settlement, holder}, 5_000
     assert {:ok, [charge]} = Arca.BudgetReservations.charges(actor, auth.budget.id)
     assert Sanctum.TestContext.invoke_budget(auth).in_flight == 1
@@ -809,12 +811,11 @@ defmodule Sanctum.Gate.CatalogChargeRowTest do
 
     counts =
       {Arca.BudgetReservations.lookup(actor, auth.budget.id).charged,
-       Sanctum.TestContext.invoke_budget(auth).in_flight,
-       charge.holder_execution_id == sibling.id}
+       Sanctum.TestContext.invoke_budget(auth).in_flight, charge.holder_execution_id}
 
     send(holder, :continue)
     assert {:ok, _} = Task.await(task, 5_000)
-    assert {1, 1, false} = counts
+    assert {1, 1, nil} = counts
   end
 
   # A settlement gives back the slots of the charges it deleted, and only

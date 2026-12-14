@@ -352,9 +352,6 @@ defmodule Aqua.Loop.Binding do
       Map.fetch!(dispatch, :authority),
       lineage: lineage(dispatch),
       cancel_handle: Map.get(dispatch, :cancel_handle),
-      execution_id: Map.get(dispatch, :execution_id),
-      step: Map.get(dispatch, :step),
-      retention_class: "chat_step",
       runner: :supervised
     )
   end

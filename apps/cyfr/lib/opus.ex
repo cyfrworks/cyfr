@@ -82,15 +82,18 @@ defmodule Opus do
 
   alias Sanctum.Context
 
-  # What each root entry accepts of its caller, checked at its head
+  # What each entry accepts of its caller, checked at its head
   # (`accepted!/2`): any other option is refused with an `ArgumentError`
   # before anything is decided. What says whose a run or a place is (a
-  # run's root, a root's parent, a charge, a hold or a slot) is derived
-  # inside, never accepted; what is accepted and names another's (an
-  # execution id, a step, an occurrence, a share's use) is checked by the
-  # store in the admitting transaction.
+  # run's root, a root's parent, a child's execution id, its charge, hold,
+  # slot or holder) is derived inside, never accepted; what is accepted and
+  # names another's (an execution id, a parent and its attempt, a step, an
+  # occurrence, a share's use) is checked by the store in the admitting
+  # transaction.
   @root_opts ~w(aqua caller class connection execution_id occurrence_id read_threads retained_input retention_class schedule_id step turn_id verify visitor_id)a
   @root_edge_opts ~w(caller execution_id share_use visitor_id)a
+  @child_opts ~w(activation_digest attempt connection ctx declared_needs parent_deadline parent_execution_id retained_input)a
+  @admit_child_opts ~w(activation_digest attempt boot_id child_key connection ctx declared_needs parent_deadline parent_execution_id runner service_id worker)a
 
   @typedoc """
   Whose event stream: a context, an actor or any map naming the CYFR
@@ -381,12 +384,11 @@ defmodule Opus do
   `:retained_input` is the call document the payload store keeps as the
   execution's input in place of `input`, for a request that carries
   transient content; the row's `input_hash` and envelope still describe
-  `input`. The child's execution id is minted here and its charge by
-  Sanctum: an `:execution_id` or a `:charge` the caller passes is
-  discarded, so no caller names the execution that holds a place. Its
-  root is its parent's, derived by the store as it admits the row
-  (`Arca.Execution.admit/3`), so no caller names the tree it holds a
-  place in.
+  `input`. `:parent_deadline` caps the child's timeout as
+  `admit_child/5`'s does. Any other option is refused with an `ArgumentError`: the
+  child's execution id is minted here and its charge by Sanctum, and its
+  root is its parent's, derived by the store, so no caller names the
+  execution that holds a place or the tree it holds it in.
 
   Answers `{:ok, result}` for a run that completed, `result.output` the
   reagent's result in its JSON form (an `err` case is a result, never a
@@ -398,7 +400,7 @@ defmodule Opus do
   @spec run_child(Authority.t(), String.t(), String.t() | nil, map(), keyword()) ::
           {:ok, map()} | {:error, term()}
   def run_child(%Authority{} = authority, reference, need, input, opts) when is_list(opts) do
-    opts = identify(opts)
+    opts = opts |> accepted!(@child_opts) |> identify()
     clock = StepSpans.start(reference, input["function"], opts)
 
     try do
@@ -461,12 +463,15 @@ defmodule Opus do
   claimed for: `:runner`, with `:service_id`, `:boot_id` and `:worker`
   naming its worker service, that service's boot and its `Prima.WorkerAPI`
   module, and `:parent_deadline` (Unix ms), which caps the child's
-  timeout at what remains of its parent's. Answers `{:ok, child}`
+  timeout at what remains of its parent's. Any other option is refused
+  with an `ArgumentError`. Answers `{:ok, child}`
   (`t:admitted_child/0`) or `{:error, reason}`.
   """
   @spec admit_child(Authority.t(), String.t(), String.t() | nil, map(), keyword()) ::
           {:ok, admitted_child()} | {:error, term()}
   def admit_child(%Authority{} = authority, reference, need, input, opts) when is_list(opts) do
+    opts = accepted!(opts, @admit_child_opts)
+
     case child_under_key(opts) do
       :none -> admit_keyed_child(authority, reference, need, input, opts)
       {:ok, child} -> admitted_child(authority, child, opts)
@@ -561,8 +566,8 @@ defmodule Opus do
   # The options an entry accepts, and only those: any other is refused.
   defp accepted!(opts, accepted), do: Keyword.validate!(opts, accepted)
 
-  # A child's execution id is minted here, whatever the caller passed, and
-  # under a known attempt it holds the charge Sanctum mints for the child
+  # A child's execution id is minted here, and under a known attempt it
+  # holds the charge Sanctum mints for the child
   # (`Sanctum.Authority.charge_identity/2`), so admission's hold barrier
   # can name it. A child under no attempt holds the slot alone.
   defp identify(opts) do
@@ -611,7 +616,6 @@ defmodule Opus do
     # The edge authorizing this hop, for audit attribution.
     |> put(:dep_ref, decision.reference)
     |> put(:need, decision.need)
-    |> put(:retention_class, Keyword.get(opts, :retention_class))
     |> put(:retained_input, Keyword.get(opts, :retained_input))
     |> put(:charge, hold_of(decision.authority, opts))
     |> put(:step_spans, Keyword.get(opts, :step_spans))
