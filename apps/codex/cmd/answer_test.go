@@ -150,4 +150,3 @@ func TestContractAnswer_KeepsTheVectorsNumbers(t *testing.T) {
 		}
 	}
 }
-
