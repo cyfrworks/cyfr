@@ -262,6 +262,7 @@ defmodule Opus.AttemptSlotWaitTest do
 
       # No worker service was asked anything of the cancelled run, and none
       # started a runner for a task: each runs in its parent's.
+      refute_received {:start, ^queued, _handler}
       refute_received {:kill, ^queued}
       assert ScriptedWorker.calls() == []
     end
@@ -333,6 +334,7 @@ defmodule Opus.AttemptSlotWaitTest do
       assert_slots(%{available: 1, queued: 0})
 
       assert %{state: "cancelled", claimed_by: nil} = attempt(ctx, queued)
+      refute_received {:start, ^queued, _handler}
       refute_received {:kill, ^queued}
     end
 
@@ -384,6 +386,7 @@ defmodule Opus.AttemptSlotWaitTest do
 
       # Only the task that had a runner had it killed.
       assert_received {:kill, ^sibling}
+      refute_received {:start, ^queued, _handler}
       refute_received {:kill, ^queued}
     end
 
@@ -404,6 +407,7 @@ defmodule Opus.AttemptSlotWaitTest do
       assert %{status: "failed", error_message: @lapsed} =
                Arca.Repo.get!(Arca.Schemas.Execution, queued)
 
+      refute_received {:start, ^queued, _handler}
       refute_received {:kill, ^queued}
     end
 
@@ -438,6 +442,7 @@ defmodule Opus.AttemptSlotWaitTest do
       assert %{state: "failed", claimed_by: nil} = attempt(ctx, timed_out)
       assert_accounting(held, [sibling], 1)
       assert_slots(%{available: 0, queued: 0})
+      refute_received {:start, ^timed_out, _handler}
     end
   end
 
