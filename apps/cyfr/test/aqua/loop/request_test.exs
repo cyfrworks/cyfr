@@ -70,6 +70,19 @@ defmodule Aqua.Loop.RequestTest do
     end
   end
 
+  # A member's listing is Aqua's answer from what the member is handed: its
+  # definition declares no argument and says what it lists.
+  test "the listing a member is handed declares no argument and lists the tools it is offered" do
+    tool = sent(~w(tools.list notes.keep), "tools")
+
+    assert tool["parameters"]["properties"] == %{
+             "action" => %{"type" => "string", "enum" => ["list"]}
+           }
+
+    assert tool["description"] =~ "List the tools you are offered"
+    refute inspect(tool) =~ "entry_ref"
+  end
+
   # A brought scroll may live under a folder of another name: the path is
   # promised for the scroll skill_create writes, never for every scroll.
   test "a model offered skill_create is told the path it writes, and no path for every scroll" do

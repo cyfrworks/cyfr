@@ -524,6 +524,23 @@ defmodule Aqua.Loop.Request do
     }
   end
 
+  # A member's listing is answered by Aqua from the tools the member is
+  # handed (`Aqua.Loop`), never by the catalog's handler, so it is handed
+  # as Aqua answers it, as a hand is: its action and no argument.
+  defp catalog_tool("tools", actions) do
+    %{
+      "name" => "tools",
+      "description" =>
+        "List the tools you are offered, each with its description and arguments. " <>
+          "It takes no argument.",
+      "parameters" => %{
+        "type" => "object",
+        "required" => ["action"],
+        "properties" => %{"action" => %{"type" => "string", "enum" => actions}}
+      }
+    }
+  end
+
   # A catalogued tool narrowed to the actions offered of it
   # (`Prima.Operation.restrict/2`): only their arguments, as the model's
   # `parameters`.
