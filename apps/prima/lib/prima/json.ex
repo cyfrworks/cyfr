@@ -95,15 +95,17 @@ defmodule Prima.Json do
   @doc "Encode, or the one failure envelope — never `inspect/1` output."
   @spec safe_encode(term()) :: String.t()
   def safe_encode(value) do
-    case Jason.encode(value) do
+    case encode(value) do
       {:ok, json} -> json
-      {:error, _} -> @encode_failure
+      {:error, :unencodable} -> @encode_failure
     end
   end
 
   @doc """
-  Encodes a value, returning `:invalid_json` for unencodable input.
-  Callers handle this error using the same vocabulary as `decode/1`.
+  Encodes a value, returning `{:error, :unencodable}` for a value JSON
+  cannot hold, whether Jason answers an error or raises: it raises, rather
+  than answering, for a map key with no string form (a tuple) and for an
+  improper list.
   """
   @spec encode(term()) :: {:ok, String.t()} | {:error, :unencodable}
   def encode(value) do
@@ -111,5 +113,7 @@ defmodule Prima.Json do
       {:ok, json} -> {:ok, json}
       {:error, _} -> {:error, :unencodable}
     end
+  rescue
+    _raised -> {:error, :unencodable}
   end
 end

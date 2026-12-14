@@ -401,8 +401,14 @@ defmodule Mix.Tasks.Ops.Gen.Cli do
 
   # The full example with every integer written as a number with a zero
   # fraction (1.0), which every reader reads as that integer, as the
-  # cast does.
-  defp whole(%Prima.Arg{type: :integer}, value) when is_integer(value), do: value * 1.0
+  # cast does: every integer a float holds exactly, those within 2^53.
+  # Past that the integer is written as it is, since its float is another
+  # number.
+  @exact_float 9_007_199_254_740_992
+
+  defp whole(%Prima.Arg{type: :integer}, value)
+       when is_integer(value) and abs(value) <= @exact_float,
+       do: value * 1.0
 
   defp whole(%Prima.Arg{type: {:record, fields}}, %{} = record) do
     Map.new(record, fn {key, value} ->

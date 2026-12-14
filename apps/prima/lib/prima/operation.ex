@@ -369,7 +369,8 @@ defmodule Prima.Operation do
           raise(
             ArgumentError,
             "answer #{name} declares a constraint no #{size} example meets: " <>
-              "an answer's pattern, or bounds a record's fields cannot reach, are not supported"
+              "give a field the generator cannot make one for an example its declaration " <>
+              "accepts; bounds a record's fields cannot reach are not supported"
           )
     end
 
@@ -555,6 +556,12 @@ defmodule Prima.Operation do
     unknown = Keyword.keys(opts) -- [:description, :title, :icons]
     if unknown != [], do: raise(ArgumentError, "unknown tool metadata")
 
+    views(operations, opts)
+  end
+
+  # The views of operations already validated, which `tool/2` built and
+  # `restrict/2` narrows: a narrowed listing validates nothing again.
+  defp views([first | _] = operations, opts) do
     %{
       name: first.tool,
       description: Keyword.get(opts, :description, first.description),
@@ -610,9 +617,9 @@ defmodule Prima.Operation do
         "#{op.tool}.#{op.action} declares no answer named #{entry}"
 
       declared ->
-        case Jason.encode(answer) do
+        case Prima.Json.encode(answer) do
           {:ok, json} -> Arg.check(declared, Jason.decode!(json))
-          {:error, _reason} -> "The answer is not JSON: #{inspect(answer, limit: 5)}"
+          {:error, :unencodable} -> "The answer is not JSON: #{inspect(answer, limit: 5)}"
         end
     end
   end
@@ -640,6 +647,7 @@ defmodule Prima.Operation do
   end
 
   defp example(%Arg{nullable: true}, :least), do: nil
+  defp example(%Arg{example: given}, _size) when not is_nil(given), do: given
   defp example(%Arg{enum: [first | _]}, _size), do: first
   defp example(%Arg{type: :json}, :least), do: nil
   defp example(%Arg{type: :json}, :full), do: @example_json
@@ -710,11 +718,12 @@ defmodule Prima.Operation do
   default only when every declaration agrees. An argument declared by a
   subset of the actions names them in its description. `required` lists
   the arguments every action requires. One name declared with different
-  shapes across a tool's actions is a declaration error.
+  shapes across a tool's actions is a declaration error. The operations
+  are the ones `tool/2` validated: building the schema validates nothing
+  again, so a narrowed listing runs no declaration check.
   """
   @spec schema([t()]) :: map()
   def schema(operations) do
-    Enum.each(operations, &validate!/1)
     actions = Enum.map(operations, & &1.action)
 
     declared =
@@ -829,10 +838,7 @@ defmodule Prima.Operation do
         definition
 
       selected ->
-        tool(
-          selected,
-          Map.to_list(Map.take(definition, [:description, :title, :icons]))
-        )
+        views(selected, Map.to_list(Map.take(definition, [:description, :title, :icons])))
     end
   end
 

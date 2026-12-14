@@ -122,6 +122,58 @@ defmodule Sanctum.Gate.CliGenerationTest do
     refute Map.has_key?(plain, "answers")
   end
 
+  # The whole example writes an integer as a float only where the float
+  # holds it exactly; past 2^53 the integer is written as it is, so the
+  # example still meets its own declaration.
+  test "the whole example keeps an integer a float cannot hold" do
+    big = 9_007_199_254_740_993
+
+    operation =
+      Operation.new("example", "count", "Count example", [],
+        kind: :read,
+        planes: [:external],
+        answers: [
+          Arg.new(
+            "count",
+            {:record,
+             [
+               Arg.new("total", :integer, required: true, min: big),
+               Arg.new("small", :integer, required: true)
+             ]}
+          )
+        ]
+      )
+
+    [vectored] = Jason.decode!(Cli.vector([operation]))["operations"]
+    whole = vectored["answers"]["count"]["whole"]
+
+    assert whole == %{"total" => big, "small" => 1.0}
+    assert Operation.answer_error(operation, "count", whole) == nil
+  end
+
+  # A wait's woken string is one of its entries wherever an entry is read:
+  # the vector carries its examples and its Go answer type is the raw value
+  # a string-or-record answer reads as.
+  test "a wait's woken entry is in its vector and its Go answer type" do
+    done = Arg.new("done", {:record, [Arg.new("id", :string, required: true)]})
+
+    wait =
+      Operation.new("example", "wait", "Wait example", [],
+        kind: :read,
+        planes: [:external],
+        recovery: :replay_safe,
+        waits: true,
+        answers: [done]
+      )
+
+    [vectored] = Jason.decode!(Cli.vector([wait]))["operations"]
+    woken = Operation.woken_answer()
+
+    assert vectored["answers"]["woken"] == %{"full" => woken, "least" => woken, "whole" => woken}
+    assert Map.has_key?(vectored["answers"], "done")
+    assert Cli.render([wait]) =~ "type ExampleWaitAnswer = json.RawMessage"
+  end
+
   test "an operation that declares what it destroys is in Destroys with its argument and sentence" do
     destroying =
       Operation.new(

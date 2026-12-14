@@ -781,5 +781,66 @@ defmodule Prima.OperationTest do
                "#{name} #{size}"
       end
     end
+
+    # Jason raises, rather than answering an error, for a map key that is
+    # no string and for an improper list: such an answer is the check's
+    # sentence like any other it cannot encode.
+    test "answer_error/3 answers its sentence for an answer whose encoding raises" do
+      op = answering("write", [Arg.new("own", :json)], kind: :write)
+
+      for answer <- [%{entry: %{{:key, 1} => 12}}, %{items: [1 | 2]}] do
+        assert Operation.answer_error(op, "own", answer) =~ "not JSON", inspect(answer)
+      end
+    end
+
+    test "a wait's woken entry is checked and built as a declared one is" do
+      wait =
+        answering("wait", [record("done", [text("id")])], recovery: :replay_safe, waits: true)
+
+      woken = Operation.woken_answer()
+      assert Operation.answer_error(wait, "woken", woken) == nil
+      assert Operation.answer_error(wait, "woken", "slept") =~ "answer"
+      assert Operation.example_answer(wait, "woken", :full) == woken
+      assert Operation.example_answer(wait, "woken", :least) == woken
+    end
+
+    # A declaration is validated where it is built; narrowing a listing
+    # rebuilds the views of operations already validated, so it runs no
+    # example and no check. The kept operation here was changed after it
+    # was built into one validate!/1 refuses: restrict/2 serves it as it is.
+    test "restrict/2 validates nothing again" do
+      read = answering("read", [record("item", [text("id")])])
+      list = answering("list", [record("page", [text("next")])])
+      tool = Operation.tool([read, list])
+
+      refused = %{read | answers: [record("item", [text("id", pattern: "^[0-9]+$")])]}
+      assert_raise ArgumentError, fn -> Operation.validate!(refused) end
+
+      narrowed = Operation.restrict(%{tool | operations: [refused, list]}, ["read"])
+      assert narrowed.output_schema["properties"]["id"]["pattern"] == "^[0-9]+$"
+    end
+
+    # The generator makes no string a pattern accepts: such a field carries
+    # its own example, held to the field's declaration like every other.
+    test "a constrained field carries its own example, which its declaration must accept" do
+      hex = "^[a-f0-9]{64}$"
+      digest = String.duplicate("a", 64)
+
+      op =
+        answering("get", [
+          record("soul", [text("content_digest", pattern: hex, example: digest)])
+        ])
+
+      for size <- [:full, :least] do
+        assert Operation.example_answer(op, "soul", size) == %{content_digest: digest}
+
+        assert Operation.answer_error(op, "soul", Operation.example_answer(op, "soul", size)) ==
+                 nil
+      end
+
+      assert_raise ArgumentError, ~r/example/, fn ->
+        answering("get", [record("soul", [text("content_digest", pattern: hex, example: "x")])])
+      end
+    end
   end
 end

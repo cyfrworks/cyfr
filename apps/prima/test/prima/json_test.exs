@@ -30,4 +30,18 @@ defmodule Prima.JsonTest do
       assert_raise Jason.DecodeError, fn -> Prima.Json.decode_strict!(~s({"a":1)) end
     end
   end
+
+  # Jason raises, rather than answering an error, for a map key that is no
+  # string and for an improper list: encoding that raises is encoding that
+  # failed, said so and never raised.
+  describe "encode/1 and safe_encode/1" do
+    test "say so for a value whose encoding raises" do
+      for value <- [%{entry: %{{:key, 1} => 12}}, %{items: [1 | 2]}, self()] do
+        assert Prima.Json.encode(value) == {:error, :unencodable}, inspect(value)
+        assert Prima.Json.safe_encode(value) == ~s({"_encoding_error":"value not encodable"})
+      end
+
+      assert Prima.Json.encode(%{"n" => 1}) == {:ok, ~s({"n":1})}
+    end
+  end
 end

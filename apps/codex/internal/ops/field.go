@@ -76,26 +76,24 @@ func ReadAnswer(result map[string]any, target any) error {
 }
 
 // Int is an answer's integer, read as Prima's cast reads one: a JSON number
-// with no fraction, so 25 and 25.0 are both 25.
+// with no fraction, so 25 and 25.0 are both 25. A quoted number is a string,
+// not an integer.
 type Int int
 
-// UnmarshalJSON reads a number with no fraction that an int holds.
+// UnmarshalJSON reads a JSON number that is exactly an integer an int holds.
+// The token is read as the exact rational it writes, so a fraction past a
+// float's precision (9223372036854775807.25) is still a fraction, and a
+// string token ("25", quotes and all) is no number at all.
 func (value *Int) UnmarshalJSON(data []byte) error {
-	var number json.Number
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.UseNumber()
-	if err := decoder.Decode(&number); err != nil {
-		return err
+	exact, ok := new(big.Rat).SetString(string(data))
+	if !ok || !exact.IsInt() {
+		return fmt.Errorf("%s is not an integer", data)
 	}
-	whole, ok := new(big.Float).SetString(number.String())
-	if !ok || !whole.IsInt() {
-		return fmt.Errorf("%s is not an integer", number)
+	whole := exact.Num()
+	if !whole.IsInt64() || int64(int(whole.Int64())) != whole.Int64() {
+		return fmt.Errorf("%s is out of range", data)
 	}
-	read, accuracy := whole.Int64()
-	if accuracy != big.Exact || int64(int(read)) != read {
-		return fmt.Errorf("%s is out of range", number)
-	}
-	*value = Int(read)
+	*value = Int(whole.Int64())
 	return nil
 }
 

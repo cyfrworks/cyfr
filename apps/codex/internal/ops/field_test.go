@@ -180,6 +180,25 @@ func TestReadAnswerReadsWholeNumbersAndIgnoresUnknownCase(t *testing.T) {
 	}
 }
 
+// An answer's integer is a JSON number with no fraction that an int holds,
+// as exactly as it is written: a quoted number is a string, a fraction past
+// a float's precision is still a fraction, and a number past int64 is out
+// of range.
+func TestReadAnswerReadsOnlyAnIntegralJSONNumber(t *testing.T) {
+	for _, raw := range []string{"25", "25.0", "2.5e1", "-3", "9223372036854775807"} {
+		var page ScheduleListAnswer
+		if err := ReadAnswer(decoded(t, `{"schedules":[],"more":true,"next_offset":`+raw+`}`), &page); err != nil || page.NextOffset == nil {
+			t.Errorf("%s was refused: %v", raw, err)
+		}
+	}
+	for _, raw := range []string{`"25"`, "25.5", "9223372036854775807.25", "25.000000000000000001", "9223372036854775808", "-9223372036854775809", "1e19"} {
+		var page ScheduleListAnswer
+		if err := ReadAnswer(decoded(t, `{"schedules":[],"more":true,"next_offset":`+raw+`}`), &page); err == nil {
+			t.Errorf("%s was read as %v", raw, *page.NextOffset)
+		}
+	}
+}
+
 // Every declared answer example the vector carries reads into its
 // generated type, from the vector's own bytes.
 func TestReadAnswerReadsEveryVectorExample(t *testing.T) {

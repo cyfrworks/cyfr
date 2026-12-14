@@ -260,19 +260,27 @@ func TestScheduleList_APageItCannotReadIsAnError(t *testing.T) {
 	}
 }
 
-// A read whose schedule_id is empty names no schedule: update and delete
-// stop before any write, under either output.
-func TestScheduleUpdateAndDelete_StopOnAnEmptyId(t *testing.T) {
+// A read cyfr schedule update or delete cannot use stops the command before
+// any write, under either output: an empty schedule_id names no schedule, an
+// empty definition is none to send, and a quoted run_count is no integer.
+func TestScheduleUpdateAndDelete_StopOnAReadThatIsNotTheirs(t *testing.T) {
 	onDestroyTerminal(t, false)
-	read := contractAnswer(t, "schedule.get", "schedule", "least", map[string]any{"schedule_id": "", "definition": "DEF"})
-	for _, argv := range [][]string{
-		{"schedule", "update", "nightly", "--cron", "0 * * * *"},
-		{"schedule", "delete", "nightly"},
-		{"schedule", "delete", "nightly", "--json"},
+	for name, set := range map[string]map[string]any{
+		"an empty id":         {"schedule_id": "", "definition": "DEF"},
+		"an empty definition": {"schedule_id": "sched_1", "definition": ""},
+		"a quoted run_count":  {"schedule_id": "sched_1", "definition": "DEF", "run_count": "25"},
 	} {
-		srv := newCLIServer(t, "", read, `{"deleted":true,"schedule_id":"sched_1","name":"nightly"}`)
-		if _, err := runCLI(t, srv, argv...); err == nil || srv.count() != 1 {
-			t.Errorf("%v after an empty id: err = %v, %d calls", argv, err, srv.count())
+		read := contractAnswer(t, "schedule.get", "schedule", "least", set)
+		for _, argv := range [][]string{
+			{"schedule", "update", "nightly", "--cron", "0 * * * *"},
+			{"schedule", "update", "nightly", "--cron", "0 * * * *", "--json"},
+			{"schedule", "delete", "nightly"},
+			{"schedule", "delete", "nightly", "--json"},
+		} {
+			srv := newCLIServer(t, "", read, `{"deleted":true,"schedule_id":"sched_1","name":"nightly"}`)
+			if _, err := runCLI(t, srv, argv...); err == nil || srv.count() != 1 {
+				t.Errorf("%v after %s: err = %v, %d calls", argv, name, err, srv.count())
+			}
 		}
 	}
 }

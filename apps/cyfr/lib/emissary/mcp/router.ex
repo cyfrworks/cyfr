@@ -364,29 +364,29 @@ defmodule Emissary.MCP.Router do
     end
   end
 
-  # A catalogued tool's object answer also answers in structuredContent,
-  # whatever this caller's view of the tool shows, so a client gets the
-  # typed value without re-parsing the text block, and a tool whose view
-  # shows an output schema always does, as MCP requires. An outside
-  # server's tool answers its text alone. An answer JSON cannot hold
+  # A catalogued tool's answer that encodes to a JSON object also answers
+  # in structuredContent, whatever this caller's view of the tool shows, so
+  # a client gets the typed value without re-parsing the text block, and a
+  # tool whose view shows an output schema always does, as MCP requires.
+  # "An object" is read from the encoded text, never the term: a struct
+  # may encode to a string. An outside server's tool answers its text
+  # alone. An answer JSON cannot hold, its encoding failing or raising,
   # carries the router's sentence and no structuredContent, so the
-  # response still encodes.
+  # response still encodes: the call completed.
   defp call_result(name, result, catalogued) do
-    case Jason.encode(result) do
+    case Prima.Json.encode(result) do
       {:ok, encoded} ->
         call_result = %{
           "content" => [%{"type" => "text", "text" => encoded}],
           "isError" => false
         }
 
-        if catalogued and is_map(result),
+        if catalogued and String.starts_with?(encoded, "{"),
           do: Map.put(call_result, "structuredContent", result),
           else: call_result
 
-      {:error, encode_error} ->
-        Logger.error(
-          "[MCP.Router] Tool #{name} returned non-JSON-encodable result: #{inspect(encode_error)}"
-        )
+      {:error, :unencodable} ->
+        Logger.error("[MCP.Router] Tool #{name} returned non-JSON-encodable result")
 
         %{
           "content" => [

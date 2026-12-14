@@ -61,6 +61,18 @@ defmodule Emissary.MCP.RouterTest.Answering do
         Operation.new("answering_probe", "pid", "Answer a pid", [],
           kind: :read,
           planes: [:external]
+        ),
+        Operation.new("answering_probe", "keyed", "Complete, answering a key no JSON holds", [],
+          kind: :write,
+          planes: [:external]
+        ),
+        Operation.new("answering_probe", "improper", "Complete, answering an improper list", [],
+          kind: :write,
+          planes: [:external]
+        ),
+        Operation.new("answering_probe", "date", "Answer a date", [],
+          kind: :read,
+          planes: [:external]
         )
       ]),
       Operation.tool([
@@ -83,6 +95,12 @@ defmodule Emissary.MCP.RouterTest.Answering do
   @impl true
   def handle("answering_probe", _ctx, %{"action" => "plain"}), do: {:ok, %{"n" => 1}}
   def handle("answering_probe", _ctx, %{"action" => "pid"}), do: {:ok, %{ran_on: self()}}
+
+  def handle("answering_probe", _ctx, %{"action" => "keyed"}),
+    do: {:ok, %{entry: %{{:key, 1} => 12}}}
+
+  def handle("answering_probe", _ctx, %{"action" => "improper"}), do: {:ok, %{items: [1 | 2]}}
+  def handle("answering_probe", _ctx, %{"action" => "date"}), do: {:ok, ~D[2026-12-10]}
   def handle("shown_probe", _ctx, %{"action" => "shown"}), do: {:ok, %{seen: "yes"}}
   def handle("shown_probe", _ctx, %{"action" => "admin_only"}), do: {:ok, %{hidden: "yes"}}
 end
@@ -509,6 +527,41 @@ defmodule Emissary.MCP.RouterTest do
                }
 
         assert {:ok, _encoded} = Jason.encode(result)
+      end)
+    end
+
+    # Jason raises, rather than answering an error, for a map key that is no
+    # string and for an improper list. The write completed: its answer is
+    # the router's sentence, not an error, and the response still encodes.
+    test "a completed write whose answer's encoding raises is the router's sentence",
+         %{context: ctx} do
+      Sanctum.Catalog.with_providers([Emissary.MCP.RouterTest.Answering], fn ->
+        for action <- ["keyed", "improper"] do
+          assert {:ok, result} = answer(ctx, "answering_probe", action)
+
+          assert result == %{
+                   "content" => [
+                     %{
+                       "type" => "text",
+                       "text" => ~s({"error":"Tool returned non-serializable result"})
+                     }
+                   ],
+                   "isError" => false
+                 },
+                 action
+
+          assert {:ok, _encoded} = Jason.encode(result)
+        end
+      end)
+    end
+
+    test "an answer that encodes to no JSON object carries no structuredContent",
+         %{context: ctx} do
+      Sanctum.Catalog.with_providers([Emissary.MCP.RouterTest.Answering], fn ->
+        assert {:ok, result} = answer(ctx, "answering_probe", "date")
+        assert result["isError"] == false
+        assert [%{"type" => "text", "text" => ~s("2026-12-10")}] = result["content"]
+        refute Map.has_key?(result, "structuredContent")
       end)
     end
   end

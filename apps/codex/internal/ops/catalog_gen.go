@@ -6200,23 +6200,23 @@ func (args *RetentionSetArgsSettings) UnmarshalJSON(data []byte) error {
 
 // ScheduleCreateArgs carries arguments for schedule.create.
 type ScheduleCreateArgs struct {
-	// Human-readable schedule name, unique within the athanor (create/update)
+	// Human-readable schedule name, unique within the athanor
 	Name string `json:"name"`
-	// Cron expression, read in UTC, e.g. '*/5 * * * *' (create/update): a cron_expression or an at. Minimum 1-minute interval. A time of day a person names is in their own time zone: write it in UTC.
+	// Cron expression, read in UTC, e.g. '*/5 * * * *': a cron_expression or an at. Minimum 1-minute interval. A time of day a person names is in their own time zone: write it in UTC.
 	CronExpression Field[string] `json:"cron_expression,omitzero"`
-	// Instead of cron_expression, the one time it fires, ISO 8601 with its offset, e.g. '2026-11-26T09:00:00+01:00' (create/update): at least a minute and at most a year ahead, rounded up to the minute. It fires once, however late, and is then removed.
+	// Instead of cron_expression, the one time it fires, ISO 8601 with its offset, e.g. '2026-11-26T09:00:00+01:00': at least a minute and at most a year ahead, rounded up to the minute. It fires once, however late, and is then removed.
 	At Field[string] `json:"at,omitzero"`
-	// The reagent's reference (e.g. 'r:local.http'), or agent:local.aqua for a line for Aqua (create/update)
+	// The reagent's reference (e.g. 'r:local.http'), or agent:local.aqua for a line for Aqua
 	Reference string `json:"reference"`
-	// For a reagent, the call each fire runs: {"function": name, "args": {…}}, the function by its canonical name (e.g. 'api#fetch') and its arguments; for a line for Aqua (reference agent:local.aqua), {"line": text} (create/update)
+	// For a reagent, the call each fire runs: {"function": name, "args": {…}}, the function by its canonical name (e.g. 'api#fetch') and its arguments; for a line for Aqua (reference agent:local.aqua), {"line": text}
 	Input map[string]any `json:"input"`
-	// Optional metadata (create/update); an empty object is none, and clears it at update. `keep_outcome: true` files every completed run's output as a note in the schedule's athanor, named by `note_name` or, when unset, by the schedule's id; each run replaces the note before it.
+	// Optional metadata; an empty object is none, and clears what the schedule held. `keep_outcome: true` files every completed run's output as a note in the schedule's athanor, named by `note_name` or, when unset, by the schedule's id; each run replaces the note before it.
 	Metadata Field[map[string]any] `json:"metadata,omitzero"`
 	// Whether a due occurrence runs while another of this schedule is still open (default forbid)
 	Concurrency Field[string] `json:"concurrency,omitzero"`
-	// What becomes of due times the server missed (create/update): skip them (default), or catch_up on up to catch_up_limit of them, oldest first
+	// What becomes of due times the server missed: skip them (default), or catch_up on up to catch_up_limit of them, oldest first
 	MissedRuns Field[string] `json:"missed_runs,omitzero"`
-	// How many missed times one catch-up fires, 1 to 24 (create/update; required with catch_up, refused with skip; null is no limit)
+	// How many missed times one catch-up fires, 1 to 24 (required with catch_up, refused with skip; null is no limit)
 	CatchUpLimit Field[*int] `json:"catch_up_limit,omitzero"`
 }
 
@@ -6242,7 +6242,7 @@ func (args *ScheduleCreateArgs) UnmarshalJSON(data []byte) error {
 
 // ScheduleDeleteArgs carries arguments for schedule.delete.
 type ScheduleDeleteArgs struct {
-	// Schedule ID or name (get/update/pause/resume/delete)
+	// Schedule ID or name
 	ScheduleId string `json:"schedule_id"`
 }
 
@@ -6268,7 +6268,7 @@ func (args *ScheduleDeleteArgs) UnmarshalJSON(data []byte) error {
 
 // ScheduleGetArgs carries arguments for schedule.get.
 type ScheduleGetArgs struct {
-	// Schedule ID or name (get/update/pause/resume/delete)
+	// Schedule ID or name
 	ScheduleId string `json:"schedule_id"`
 }
 
@@ -6294,11 +6294,11 @@ func (args *ScheduleGetArgs) UnmarshalJSON(data []byte) error {
 
 // ScheduleListArgs carries arguments for schedule.list.
 type ScheduleListArgs struct {
-	// Maximum results to return (list), at least 1 and at most 1000
+	// Maximum results to return, at least 1 and at most 1000
 	Limit Field[int] `json:"limit,omitzero"`
-	// How many schedules to pass over before the first one listed (list); a list that has more answers more: true and the next_offset to ask for
+	// How many schedules to pass over before the first one listed; a page that has more answers more: true and the next_offset to ask for
 	Offset Field[int] `json:"offset,omitzero"`
-	// made (default): newest made first; next_run: the active schedules that will run, soonest first (list)
+	// made (default): newest made first; next_run: the active schedules that will run, soonest first
 	Order Field[string] `json:"order,omitzero"`
 }
 
@@ -6324,7 +6324,7 @@ func (args *ScheduleListArgs) UnmarshalJSON(data []byte) error {
 
 // SchedulePauseArgs carries arguments for schedule.pause.
 type SchedulePauseArgs struct {
-	// Schedule ID or name (get/update/pause/resume/delete)
+	// Schedule ID or name
 	ScheduleId string `json:"schedule_id"`
 }
 
@@ -6350,7 +6350,7 @@ func (args *SchedulePauseArgs) UnmarshalJSON(data []byte) error {
 
 // ScheduleReResolveArgs carries arguments for schedule.re_resolve.
 type ScheduleReResolveArgs struct {
-	// Schedule ID or name (get/update/pause/resume/delete)
+	// Schedule ID or name
 	ScheduleId string `json:"schedule_id"`
 }
 
@@ -6376,7 +6376,7 @@ func (args *ScheduleReResolveArgs) UnmarshalJSON(data []byte) error {
 
 // ScheduleResumeArgs carries arguments for schedule.resume.
 type ScheduleResumeArgs struct {
-	// Schedule ID or name (get/update/pause/resume/delete)
+	// Schedule ID or name
 	ScheduleId string `json:"schedule_id"`
 }
 
@@ -6402,27 +6402,27 @@ func (args *ScheduleResumeArgs) UnmarshalJSON(data []byte) error {
 
 // ScheduleUpdateArgs carries arguments for schedule.update.
 type ScheduleUpdateArgs struct {
-	// Schedule ID or name (get/update/pause/resume/delete)
+	// Schedule ID or name
 	ScheduleId string `json:"schedule_id"`
-	// Human-readable schedule name, unique within the athanor (create/update)
+	// Human-readable schedule name, unique within the athanor
 	Name Field[string] `json:"name,omitzero"`
-	// Cron expression, read in UTC, e.g. '*/5 * * * *' (create/update): a cron_expression or an at. Minimum 1-minute interval. A time of day a person names is in their own time zone: write it in UTC.
+	// Cron expression, read in UTC, e.g. '*/5 * * * *': a cron_expression or an at. Minimum 1-minute interval. A time of day a person names is in their own time zone: write it in UTC.
 	CronExpression Field[string] `json:"cron_expression,omitzero"`
-	// Instead of cron_expression, the one time it fires, ISO 8601 with its offset, e.g. '2026-11-26T09:00:00+01:00' (create/update): at least a minute and at most a year ahead, rounded up to the minute. It fires once, however late, and is then removed.
+	// Instead of cron_expression, the one time it fires, ISO 8601 with its offset, e.g. '2026-11-26T09:00:00+01:00': at least a minute and at most a year ahead, rounded up to the minute. It fires once, however late, and is then removed.
 	At Field[string] `json:"at,omitzero"`
 	// The reagent's reference to run, or agent:local.aqua for a line for Aqua
 	Reference Field[string] `json:"reference,omitzero"`
-	// For a reagent, the call each fire runs: {"function": name, "args": {…}}, the function by its canonical name (e.g. 'api#fetch') and its arguments; for a line for Aqua (reference agent:local.aqua), {"line": text} (create/update)
+	// For a reagent, the call each fire runs: {"function": name, "args": {…}}, the function by its canonical name (e.g. 'api#fetch') and its arguments; for a line for Aqua (reference agent:local.aqua), {"line": text}
 	Input Field[map[string]any] `json:"input,omitzero"`
-	// Optional metadata (create/update); an empty object is none, and clears it at update. `keep_outcome: true` files every completed run's output as a note in the schedule's athanor, named by `note_name` or, when unset, by the schedule's id; each run replaces the note before it.
+	// Optional metadata; an empty object is none, and clears what the schedule held. `keep_outcome: true` files every completed run's output as a note in the schedule's athanor, named by `note_name` or, when unset, by the schedule's id; each run replaces the note before it.
 	Metadata Field[map[string]any] `json:"metadata,omitzero"`
 	// Whether a due occurrence runs while another of this schedule is still open (default forbid)
 	Concurrency Field[string] `json:"concurrency,omitzero"`
-	// What becomes of due times the server missed (create/update): skip them (default), or catch_up on up to catch_up_limit of them, oldest first
+	// What becomes of due times the server missed: skip them (default), or catch_up on up to catch_up_limit of them, oldest first
 	MissedRuns Field[string] `json:"missed_runs,omitzero"`
-	// How many missed times one catch-up fires, 1 to 24 (create/update; required with catch_up, refused with skip; null is no limit)
+	// How many missed times one catch-up fires, 1 to 24 (required with catch_up, refused with skip; null is no limit)
 	CatchUpLimit Field[*int] `json:"catch_up_limit,omitzero"`
-	// The schedule's definition as read: get or list it first and send the definition it answers. The update is refused as changed when the schedule it names is another, or anything an update writes moved since: its name, time, reference, input, chat, metadata, overlapping runs or missed-run policy; a fire or a pause does not move it
+	// The schedule's definition as read: read the schedule first and send the definition its answer carries. The update is refused as changed when the schedule it names is another, or anything an update writes moved since: its name, time, reference, input, chat, metadata, overlapping runs or missed-run policy; a fire, or pausing it, does not move it
 	Definition string `json:"definition"`
 }
 
