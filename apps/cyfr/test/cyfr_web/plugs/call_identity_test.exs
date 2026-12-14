@@ -70,7 +70,7 @@ defmodule CyfrWeb.Plugs.CallIdentityTest do
   describe "refused/2" do
     test "records one refused decision under the call id, with no actor when no context exists" do
       conn = conn(:post, "/mcp") |> admitted() |> CallIdentity.call([])
-      refused = CallIdentity.refused(conn, :invalid_bearer)
+      refused = CallIdentity.refused(conn, :invalid_api_key)
 
       assert refused.assigns.decision_recorded
 
@@ -81,7 +81,7 @@ defmodule CyfrWeb.Plugs.CallIdentityTest do
       assert decision.plane == "external"
       assert is_nil(decision.athanor_id)
       assert is_nil(decision.user_id)
-      assert decision.reason == Sanctum.Refusals.render(:invalid_bearer)
+      assert decision.reason == Sanctum.Refusals.render(:invalid_api_key)
       # A null-tenant decision has no call row.
       assert mcp_rows(conn.assigns.request_id) == []
     end
@@ -129,7 +129,7 @@ defmodule CyfrWeb.Plugs.CallIdentityTest do
       conn = conn(:post, "/mcp") |> admitted() |> CallIdentity.call([])
 
       conn
-      |> CallIdentity.refused(:invalid_bearer)
+      |> CallIdentity.refused(:invalid_api_key)
       |> CallIdentity.refused(:origin_rejected)
 
       assert [_one] = decisions(conn.assigns.request_id)
@@ -137,7 +137,7 @@ defmodule CyfrWeb.Plugs.CallIdentityTest do
       decided =
         conn(:post, "/mcp") |> admitted() |> CallIdentity.call([]) |> CallIdentity.decided()
 
-      _ = CallIdentity.refused(decided, :invalid_bearer)
+      _ = CallIdentity.refused(decided, :invalid_api_key)
       assert decisions(decided.assigns.request_id) == []
     end
 

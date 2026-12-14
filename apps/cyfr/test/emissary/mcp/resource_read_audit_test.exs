@@ -68,8 +68,8 @@ defmodule Emissary.MCP.ResourceReadAuditTest do
 
     for %{"uri" => uri} <- resources do
       case read(anonymous(), uri) do
-        {:error, code, _message} ->
-          assert code == :auth_required,
+        {:error, code, _message, data} ->
+          assert {code, data} == {:auth_required, %{"cyfr/refusalClass" => "unauthenticated"}},
                  "anonymous read of #{uri} was refused as #{inspect(code)}, not by the gate"
 
         {:ok, %{"contents" => [%{"text" => text}]}} ->
@@ -93,12 +93,12 @@ defmodule Emissary.MCP.ResourceReadAuditTest do
 
     for %{"uriTemplate" => template} <- templates,
         uri = String.replace(template, ~r/\{[^}]+\}/, "probe"),
-        {label, ctx, code} <- [
-          anonymous: {anonymous(), :auth_required},
-          permissionless: {permissionless(), :insufficient_permissions}
+        {label, {ctx, code, class}} <- [
+          anonymous: {anonymous(), :auth_required, "unauthenticated"},
+          permissionless: {permissionless(), :insufficient_permissions, "forbidden"}
         ] do
       case read(ctx, uri) do
-        {:error, ^code, message} ->
+        {:error, ^code, message, %{"cyfr/refusalClass" => ^class}} ->
           assert message =~ "Unauthorized"
 
         other ->

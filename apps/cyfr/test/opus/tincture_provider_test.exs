@@ -175,7 +175,7 @@ defmodule Opus.Providers.TinctureTest do
   end
 
   describe "over /mcp" do
-    @describetag auth: :person
+    @describetag auth: :key
 
     defp mcp(conn, id, method, params) do
       conn
@@ -193,7 +193,7 @@ defmodule Opus.Providers.TinctureTest do
       # A refusal the handler made is the call's failed result, with its
       # sentence and no term.
       assert %{"result" => %{"isError" => true, "content" => [%{"text" => text}]}} =
-               mcp(authenticate_as(build_conn()), 2, "tools/call", %{
+               mcp(with_key(build_conn()), 2, "tools/call", %{
                  "name" => "tincture",
                  "arguments" => args()
                })
@@ -253,7 +253,7 @@ defmodule Opus.Providers.TinctureTest do
     end
 
     defp call(arguments) do
-      authenticate_as(build_conn())
+      with_key(build_conn())
       |> put_req_header("content-type", "application/json")
       |> mcp_post(%{
         "jsonrpc" => "2.0",

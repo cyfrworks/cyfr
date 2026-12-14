@@ -288,11 +288,9 @@ defmodule Cyfr.AdmissionOriginTest do
         scope: ["execute"]
       })
 
-    {:ok, session} = Sanctum.TestContext.create_session(Sanctum.TestContext.issuer!(ctx))
-
-    # An API key, a session token and no credential at all: the HTTP API
-    # is programmatic whichever proves who is calling.
-    for bearer <- [key.api_key, session.token, nil] do
+    # An API key and no credential at all: the HTTP API is programmatic
+    # either way.
+    for bearer <- [key.api_key, nil] do
       conn =
         build_conn(:get, "/api/v1/whoami?origin=interactive")
         |> put_req_header("x-cyfr-origin", "interactive")
@@ -519,8 +517,8 @@ defmodule Cyfr.AdmissionOriginTest do
   end
 
   describe "the caller a root records" do
-    test "a person's session and a key on the HTTP API, a page and a paired device each name " <>
-           "their starter, and no argument a caller sends names one" do
+    test "a key on the HTTP API, a page and a paired device each name their starter, and no " <>
+           "argument a caller sends names one" do
       %{source: source, user: user, session: session} = seated!()
 
       {:ok, key} =
@@ -529,7 +527,7 @@ defmodule Cyfr.AdmissionOriginTest do
           scope: ["execute", "entry_read", "storage_read"]
         })
 
-      runnable!(source, for(_ <- 1..4, do: %{"ran" => true}))
+      runnable!(source, for(_ <- 1..3, do: %{"ran" => true}))
 
       # The cookie names the CYFR that issued it, as sign-in writes it
       # (`CyfrWeb.SessionCookie.put/3`).
@@ -547,7 +545,7 @@ defmodule Cyfr.AdmissionOriginTest do
       assert is_binary(keyed.api_key_id)
 
       ran =
-        for ctx <- [api!(session.token), keyed, page] do
+        for ctx <- [keyed, page] do
           assert {:ok, %{execution_id: id}} = run(ctx, %{}), inspect(ctx.auth_method)
           caller(id)
         end
@@ -555,7 +553,6 @@ defmodule Cyfr.AdmissionOriginTest do
       {client_id, device_run} = device_run!(user.id)
 
       assert ran ++ [caller(device_run)] == [
-               "person",
                "key:" <> keyed.api_key_id,
                "person",
                "device:" <> client_id

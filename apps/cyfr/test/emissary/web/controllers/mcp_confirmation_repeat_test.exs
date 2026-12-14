@@ -117,7 +117,11 @@ defmodule Emissary.Web.MCPConfirmationRepeatTest do
         via: :screen
       )
 
-    %{user: user, token: session.token, ctx: ctx}
+    # The person's key, which their client presents to `/mcp`: it may ask
+    # for a key of its own, a change that waits for the person's proof.
+    {:ok, %{api_key: key}} = TestContext.create_key(built, %{name: "client", scope: ["admin"]})
+
+    %{user: user, token: key, ctx: ctx}
   end
 
   # ---------------------------------------------------------------------------
@@ -169,14 +173,7 @@ defmodule Emissary.Web.MCPConfirmationRepeatTest do
 
   defp repeat(id), do: %{@key => id}
 
-  defp entry(name),
-    do: %{
-      "action" => "create",
-      "name" => name,
-      "kind" => "api_key",
-      "fields" => %{"KEY" => "sk-repeat-secret"},
-      "destination" => %{"hosts" => ["api.example.com"]}
-    }
+  defp key(name), do: %{"action" => "create", "name" => name, "scope" => ["execute"]}
 
   # The signal as the wire carries it: its secret and its expiry.
   defp signal!(conn) do
@@ -199,9 +196,9 @@ defmodule Emissary.Web.MCPConfirmationRepeatTest do
     rows
   end
 
-  defp entries(ctx, name) do
-    {:ok, entries} = Sanctum.Vault.list(ctx)
-    Enum.filter(entries, &(&1.name == name))
+  defp keys(ctx, name) do
+    {:ok, keys} = Sanctum.ApiKey.list(ctx)
+    Enum.filter(keys, &(&1.name == name))
   end
 
   def handle_telemetry(event, measurements, metadata, pid),
@@ -222,11 +219,11 @@ defmodule Emissary.Web.MCPConfirmationRepeatTest do
   describe "a tools/call repeated under _meta" do
     test "after its record was cancelled is refused saying so, and opens nothing",
          %{token: token, ctx: ctx, user: user} do
-      {id, _expires_at} = signal!(tools_call(token, "vault", entry("cancelled-key")))
+      {id, _expires_at} = signal!(tools_call(token, "key", key("cancelled-key")))
       [%{ref: ref}] = open_records(ctx, user)
       {:ok, _} = Arca.PendingConfirmations.cancel(Context.actor(ctx), ref)
 
-      conn = tools_call(token, "vault", entry("cancelled-key"), repeat(id))
+      conn = tools_call(token, "key", key("cancelled-key"), repeat(id))
 
       assert %{"result" => %{"isError" => true, "content" => [%{"text" => message}]}} =
                json_response(conn, 200)
@@ -235,7 +232,7 @@ defmodule Emissary.Web.MCPConfirmationRepeatTest do
                "The change was cancelled while it waited for confirmation, so nothing was changed"
 
       assert open_records(ctx, user) == []
-      assert entries(ctx, "cancelled-key") == []
+      assert keys(ctx, "cancelled-key") == []
     end
 
     test "waits on its own record before the proof, completes once after it, and the secret is recorded nowhere",
@@ -262,35 +259,35 @@ defmodule Emissary.Web.MCPConfirmationRepeatTest do
       {id, log} =
         with_log([level: :debug], fn ->
           # Asked with no proof: the signal and its secret, one record.
-          {id, expires_at} = signal!(tools_call(token, "vault", entry("repeat-key")))
+          {id, expires_at} = signal!(tools_call(token, "key", key("repeat-key")))
           assert [_one] = open_records(ctx, user)
 
           # Repeated before the proof: the same secret and expiry, still one
           # record, nothing stored.
           assert {^id, ^expires_at} =
-                   signal!(tools_call(token, "vault", entry("repeat-key"), repeat(id)))
+                   signal!(tools_call(token, "key", key("repeat-key"), repeat(id)))
 
           assert [_still_one] = open_records(ctx, user)
-          assert entries(ctx, "repeat-key") == []
+          assert keys(ctx, "repeat-key") == []
 
           # Proven by the person, by its ref; repeated under its secret: done.
           TestContext.prove!(ctx, id, authenticator)
 
-          conn = tools_call(token, "vault", entry("repeat-key"), repeat(id))
+          conn = tools_call(token, "key", key("repeat-key"), repeat(id))
 
           assert %{"result" => %{"content" => [%{"text" => text}]} = result} =
                    json_response(conn, 200)
 
           refute result["isError"]
           assert text =~ "repeat-key"
-          assert [_created] = entries(ctx, "repeat-key")
+          assert [_created] = keys(ctx, "repeat-key")
 
           # Once: the record is spent, so the same secret asks again.
           {again, _expires_at} =
-            signal!(tools_call(token, "vault", entry("repeat-key"), repeat(id)))
+            signal!(tools_call(token, "key", key("repeat-key"), repeat(id)))
 
           refute again == id
-          assert [_still_created] = entries(ctx, "repeat-key")
+          assert [_still_created] = keys(ctx, "repeat-key")
 
           id
         end)
@@ -312,7 +309,7 @@ defmodule Emissary.Web.MCPConfirmationRepeatTest do
       assert {:ok, %{decisions: decisions}} =
                Sanctum.Gate.call_external("decision", ctx, %{"action" => "list", "limit" => 100})
 
-      assert Enum.any?(logs, &(&1.tool == "vault" and &1.status == "success"))
+      assert Enum.any?(logs, &(&1.tool == "key" and &1.status == "success"))
 
       rows = {Arca.Repo.all(Arca.Schemas.CallLog), Arca.Repo.all(Arca.Schemas.DecisionLog)}
 
@@ -449,7 +446,7 @@ defmodule Emissary.Web.MCPConfirmationRepeatTest do
             %{"id" => valid},
             [valid]
           ] do
-        conn = tools_call(token, "vault", entry("malformed-key"), repeat(value))
+        conn = tools_call(token, "key", key("malformed-key"), repeat(value))
 
         assert %{"error" => %{"code" => -32_602, "message" => message}} = json_response(conn, 400),
                "#{inspect(value)} was not refused"
@@ -462,7 +459,7 @@ defmodule Emissary.Web.MCPConfirmationRepeatTest do
 
       # Nothing reached the change: no record was opened, nothing stored.
       assert open_records(ctx, user) == []
-      assert entries(ctx, "malformed-key") == []
+      assert keys(ctx, "malformed-key") == []
 
       # A notification carrying one is refused the same way.
       conn =
@@ -516,9 +513,9 @@ defmodule Emissary.Web.MCPConfirmationRepeatTest do
            "and makes nothing",
          %{token: token, ctx: ctx, user: user} do
       cancels_seen(ctx)
-      {id, _expires_at} = signal!(tools_call(token, "vault", entry("withdrawn-key")))
+      {id, _expires_at} = signal!(tools_call(token, "key", key("withdrawn-key")))
 
-      conn = tools_call(token, "vault", entry("withdrawn-key"), withdraw(id))
+      conn = tools_call(token, "key", key("withdrawn-key"), withdraw(id))
 
       assert %{"error" => %{"code" => -33_101, "message" => message}} = json_response(conn, 400)
 
@@ -528,7 +525,7 @@ defmodule Emissary.Web.MCPConfirmationRepeatTest do
       refute conn.resp_body =~ id
       assert record(ctx, id).state == "cancelled"
       assert open_records(ctx, user) == []
-      assert entries(ctx, "withdrawn-key") == []
+      assert keys(ctx, "withdrawn-key") == []
 
       ref = Prima.Confirmation.ref(id)
 
@@ -536,41 +533,41 @@ defmodule Emissary.Web.MCPConfirmationRepeatTest do
                       %{ref: ^ref}}
 
       # A second withdrawal claims no cancel it did not make.
-      nothing_waited!(tools_call(token, "vault", entry("withdrawn-key"), withdraw(id)), id)
+      nothing_waited!(tools_call(token, "key", key("withdrawn-key"), withdraw(id)), id)
     end
 
     test "of a request the person already confirmed cancels it the same way, and its repeat " <>
            "makes nothing",
          %{token: token, ctx: ctx, user: user} do
       TestContext.passkey!(user.id)
-      {id, _expires_at} = signal!(tools_call(token, "vault", entry("confirmed-key")))
+      {id, _expires_at} = signal!(tools_call(token, "key", key("confirmed-key")))
       TestContext.prove!(ctx, id)
       assert record(ctx, id).state == "confirmed"
 
-      conn = tools_call(token, "vault", entry("confirmed-key"), withdraw(id))
+      conn = tools_call(token, "key", key("confirmed-key"), withdraw(id))
       assert %{"error" => %{"code" => -33_101}} = json_response(conn, 400)
       assert record(ctx, id).state == "cancelled"
 
-      conn = tools_call(token, "vault", entry("confirmed-key"), repeat(id))
+      conn = tools_call(token, "key", key("confirmed-key"), repeat(id))
       assert %{"result" => %{"isError" => true}} = json_response(conn, 200)
-      assert entries(ctx, "confirmed-key") == []
+      assert keys(ctx, "confirmed-key") == []
     end
 
     test "by the right secret under another credential of the same person changes nothing",
          %{token: token, ctx: ctx} do
-      {id, _expires_at} = signal!(tools_call(token, "vault", entry("theirs-key")))
-      {:ok, other} = TestContext.create_session(ctx)
+      {id, _expires_at} = signal!(tools_call(token, "key", key("theirs-key")))
+      {:ok, %{api_key: other}} = TestContext.create_key(ctx, %{name: "other", scope: ["admin"]})
 
-      nothing_waited!(tools_call(other.token, "vault", entry("theirs-key"), withdraw(id)), id)
+      nothing_waited!(tools_call(other, "key", key("theirs-key"), withdraw(id)), id)
       assert record(ctx, id).state == "pending"
     end
 
     test "by the opener with another secret changes nothing", %{token: token, ctx: ctx} do
-      {id, _expires_at} = signal!(tools_call(token, "vault", entry("wrong-secret-key")))
+      {id, _expires_at} = signal!(tools_call(token, "key", key("wrong-secret-key")))
       wrong = Prima.CredentialShape.mint(:confirmation_secret)
 
       nothing_waited!(
-        tools_call(token, "vault", entry("wrong-secret-key"), withdraw(wrong)),
+        tools_call(token, "key", key("wrong-secret-key"), withdraw(wrong)),
         wrong
       )
 
@@ -578,20 +575,20 @@ defmodule Emissary.Web.MCPConfirmationRepeatTest do
     end
 
     test "of a request the person cancelled claims no cancel", %{token: token, ctx: ctx} do
-      {id, _expires_at} = signal!(tools_call(token, "vault", entry("cancelled-first-key")))
+      {id, _expires_at} = signal!(tools_call(token, "key", key("cancelled-first-key")))
       {:ok, _} = Arca.PendingConfirmations.cancel(Context.actor(ctx), Prima.Confirmation.ref(id))
 
-      nothing_waited!(tools_call(token, "vault", entry("cancelled-first-key"), withdraw(id)), id)
+      nothing_waited!(tools_call(token, "key", key("cancelled-first-key"), withdraw(id)), id)
     end
 
     test "with no confirmation named, or a value other than true, is refused -32602 at 400 " <>
            "and runs nothing",
          %{token: token, ctx: ctx, user: user} do
-      {id, _expires_at} = signal!(tools_call(token, "vault", entry("unflagged-key")))
+      {id, _expires_at} = signal!(tools_call(token, "key", key("unflagged-key")))
       key = Protocol.meta_confirmation_withdraw_key()
 
       for meta <- [%{key => true}, %{@key => id, key => "true"}, %{@key => id, key => false}] do
-        conn = tools_call(token, "vault", entry("unflagged-key"), meta)
+        conn = tools_call(token, "key", key("unflagged-key"), meta)
 
         assert %{"error" => %{"code" => -32_602, "message" => message}} =
                  json_response(conn, 400),
@@ -602,7 +599,7 @@ defmodule Emissary.Web.MCPConfirmationRepeatTest do
       end
 
       assert [%{state: "pending"}] = open_records(ctx, user)
-      assert entries(ctx, "unflagged-key") == []
+      assert keys(ctx, "unflagged-key") == []
     end
   end
 end
