@@ -127,9 +127,15 @@ defmodule PrismWeb.AquaLive.NotesComponent do
      )}
   end
 
+  # The next page is asked from where the list ends; a press when no page
+  # lies beyond, a second one after the last page among them, reads nothing.
+  def handle_event("notes_more", _params, %{assigns: %{notes_next: nil}} = socket),
+    do: {:noreply, socket}
+
   def handle_event("notes_more", _params, socket) do
     CyfrWeb.ContextGuard.guard(socket, fn socket ->
-      {:noreply, read_notes(socket, socket.assigns.notes, socket.assigns.notes_next)}
+      shown = socket.assigns.notes
+      {:noreply, read_notes(socket, shown, List.last(shown).name)}
     end)
   end
 
