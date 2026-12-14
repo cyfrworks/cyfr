@@ -6,12 +6,12 @@ package ops
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
 	"sort"
-	"strings"
 	"testing"
 )
 
@@ -24,8 +24,10 @@ type contractVector struct {
 		Action string   `json:"action"`
 		Planes []string `json:"planes"`
 		// Each declared entry by name: its full, least and whole examples.
-		Answers  map[string]map[string]json.RawMessage `json:"answers"`
-		Examples []struct {
+		Answers map[string]map[string]json.RawMessage `json:"answers"`
+		// Each declared entry's value schema: what the declaration requires.
+		AnswerSchemas map[string]json.RawMessage `json:"answer_schemas"`
+		Examples      []struct {
 			Name      string          `json:"name"`
 			Args      json.RawMessage `json:"args"`
 			TypeHolds string          `json:"type_holds"`
@@ -207,66 +209,197 @@ func TestGeneratedAnswersKeepEveryExample(t *testing.T) {
 	}
 }
 
-// Each least answer of a record entry is refused once it lacks a field
-// every entry requires, holds null in a required field that is not
-// nullable, or gives an enum field a value it does not list.
-func TestGeneratedAnswersRefuseABrokenLeastAnswer(t *testing.T) {
+// Every example of a declared answer, full and least, is refused once
+// it breaks what the declaration's own account says (the vector's
+// `answer_schemas`, never the generated type): a required field deleted,
+// null in a field that is not nullable, an enum given a value it does
+// not list, at every depth the example reaches. At an answer's top, where
+// one type reads every entry, a field counts as required only when every
+// entry requires it and as nullable when any entry allows null.
+func TestGeneratedAnswersRefuseWhatTheDeclarationRefuses(t *testing.T) {
 	counts := map[string]int{}
 	for _, operation := range readContract(t).Operations {
 		if !slices.Contains(operation.Planes, "external") || operation.Answers == nil {
 			continue
 		}
 		name := operation.Tool + "." + operation.Action
-		probe := AnswerFor(operation.Tool, operation.Action)
-		if probe == nil {
+		if AnswerFor(operation.Tool, operation.Action) == nil {
+			t.Errorf("%s declares what it answers and has no generated answer type", name)
 			continue
 		}
-		typ := reflect.TypeOf(probe).Elem()
-		if typ.Kind() != reflect.Struct {
-			continue
-		}
+		top := mergedTop(t, operation.AnswerSchemas)
 		for _, entry := range sortedKeys(operation.Answers) {
-			least, ok := exact(t, operation.Answers[entry]["least"]).(map[string]any)
-			if !ok {
-				continue
+			schema := readSchema(t, operation.AnswerSchemas[entry])
+			if schema.Properties != nil {
+				schema = top
 			}
-			for i := 0; i < typ.NumField(); i++ {
-				field := typ.Field(i)
-				key, required := answerKey(field)
-				if !required {
-					continue
-				}
-				changes := map[string]any{"absent": nil}
-				if nullable := field.Type.Kind() == reflect.Pointer || field.Type == rawMessage; !nullable {
-					changes["null"] = nil
-				}
-				if enumType(field.Type) {
-					changes["unlisted"] = "not-a-listed-value"
-				}
-				for _, change := range sortedKeys(changes) {
-					broken := make(map[string]any, len(least))
-					for k, v := range least {
-						broken[k] = v
+			for _, size := range []string{"full", "least"} {
+				example := exact(t, operation.Answers[entry][size])
+				for _, broken := range breaks(t, schema, example, nil) {
+					object, ok := broken.apply(example).(map[string]any)
+					target := AnswerFor(operation.Tool, operation.Action)
+					if ok && ReadAnswer(object, target) == nil {
+						t.Errorf("%s %s %s with %v %s was read", name, entry, size, broken.path, broken.kind)
 					}
-					if change == "absent" {
-						delete(broken, key)
-					} else {
-						broken[key] = changes[change]
+					counts[broken.kind]++
+					if len(broken.path) > 1 {
+						counts["nested"]++
 					}
-					if err := ReadAnswer(broken, AnswerFor(operation.Tool, operation.Action)); err == nil {
-						t.Errorf("%s %s least with %s %s was read", name, entry, key, change)
-					}
-					counts[change]++
 				}
 			}
 		}
 	}
-	t.Logf("broken least answers: %v", counts)
-	for _, change := range []string{"absent", "null", "unlisted"} {
-		if counts[change] == 0 {
-			t.Errorf("no least answer was read with a field %s", change)
+	t.Logf("broken answers: %v", counts)
+	for _, kind := range []string{"absent", "null", "unlisted", "nested"} {
+		if counts[kind] == 0 {
+			t.Errorf("no declared answer was broken by %s", kind)
 		}
 	}
+}
+
+// answerSchema is the part of an answer's value schema a reader's checks
+// follow.
+type answerSchema struct {
+	Type                 any                      `json:"type"`
+	Properties           map[string]*answerSchema `json:"properties"`
+	Required             []string                 `json:"required"`
+	Enum                 []any                    `json:"enum"`
+	Items                *answerSchema            `json:"items"`
+	AdditionalProperties json.RawMessage          `json:"additionalProperties"`
+}
+
+func readSchema(t *testing.T, raw json.RawMessage) *answerSchema {
+	t.Helper()
+	var schema answerSchema
+	if err := json.Unmarshal(raw, &schema); err != nil {
+		t.Fatalf("an answer schema: %v", err)
+	}
+	return &schema
+}
+
+// nullable reports a schema that accepts null: one with no type (a JSON
+// value) or whose types name null.
+func (schema *answerSchema) nullable() bool {
+	switch typ := schema.Type.(type) {
+	case nil:
+		return true
+	case []any:
+		return slices.Contains(typ, any("null"))
+	}
+	return false
+}
+
+// values answers the schema a map's values hold, nil for any other.
+func (schema *answerSchema) values(t *testing.T) *answerSchema {
+	if len(schema.AdditionalProperties) == 0 || schema.AdditionalProperties[0] != '{' {
+		return nil
+	}
+	return readSchema(t, schema.AdditionalProperties)
+}
+
+// mergedTop answers the record the generated type reads every record
+// entry of an operation with: each field required only when every entry
+// requires it, nullable when any entry allows null.
+func mergedTop(t *testing.T, schemas map[string]json.RawMessage) *answerSchema {
+	merged := &answerSchema{Properties: map[string]*answerSchema{}}
+	required := map[string]int{}
+	records := 0
+	for _, entry := range sortedKeys(schemas) {
+		schema := readSchema(t, schemas[entry])
+		if schema.Properties == nil {
+			continue
+		}
+		records++
+		for _, field := range schema.Required {
+			required[field]++
+		}
+		for field, property := range schema.Properties {
+			seen, ok := merged.Properties[field]
+			if !ok || property.nullable() && !seen.nullable() {
+				merged.Properties[field] = property
+			}
+		}
+	}
+	for _, field := range sortedKeys(required) {
+		if required[field] == records {
+			merged.Required = append(merged.Required, field)
+		}
+	}
+	return merged
+}
+
+// brokenAnswer is one change a declaration refuses: at path, the field
+// deleted (absent) or given value (null, unlisted).
+type brokenAnswer struct {
+	kind  string
+	path  []any
+	value any
+}
+
+// apply answers root with the change made, root itself untouched.
+func (broken brokenAnswer) apply(root any) any {
+	return changed(root, broken.path, broken.kind == "absent", broken.value)
+}
+
+func changed(node any, path []any, remove bool, value any) any {
+	switch step := path[0].(type) {
+	case string:
+		record := maps.Clone(node.(map[string]any))
+		switch {
+		case len(path) > 1:
+			record[step] = changed(record[step], path[1:], remove, value)
+		case remove:
+			delete(record, step)
+		default:
+			record[step] = value
+		}
+		return record
+	default:
+		list := slices.Clone(node.([]any))
+		list[step.(int)] = changed(list[step.(int)], path[1:], remove, value)
+		return list
+	}
+}
+
+// breaks answers each change of value that schema refuses, at every depth
+// value reaches.
+func breaks(t *testing.T, schema *answerSchema, value any, path []any) []brokenAnswer {
+	var broken []brokenAnswer
+	switch {
+	case schema.Properties != nil:
+		record, ok := value.(map[string]any)
+		if !ok {
+			return nil
+		}
+		for _, field := range sortedKeys(schema.Properties) {
+			property := schema.Properties[field]
+			at := append(slices.Clone(path), field)
+			given, present := record[field]
+			if present && slices.Contains(schema.Required, field) {
+				broken = append(broken, brokenAnswer{"absent", at, nil})
+			}
+			if present && !property.nullable() {
+				broken = append(broken, brokenAnswer{"null", at, nil})
+			}
+			if present && property.Enum != nil {
+				broken = append(broken, brokenAnswer{"unlisted", at, "not-a-listed-value"})
+			}
+			if present {
+				broken = append(broken, breaks(t, property, given, at)...)
+			}
+		}
+	case schema.Items != nil:
+		list, _ := value.([]any)
+		for i, item := range list {
+			broken = append(broken, breaks(t, schema.Items, item, append(slices.Clone(path), i))...)
+		}
+	case schema.values(t) != nil:
+		record, _ := value.(map[string]any)
+		for _, key := range sortedKeys(record) {
+			broken = append(broken, breaks(t, schema.values(t), record[key], append(slices.Clone(path), key))...)
+		}
+	}
+	return broken
 }
 
 // readAnswer reads an example as a command reads a result: an object
@@ -277,26 +410,6 @@ func readAnswer(t *testing.T, example json.RawMessage, target any) error {
 		return ReadAnswer(object, target)
 	}
 	return json.Unmarshal(example, target)
-}
-
-// answerKey answers a generated answer field's JSON name and whether every
-// entry requires it: an optional field's tag carries an option.
-func answerKey(field reflect.StructField) (string, bool) {
-	tag := field.Tag.Get("json")
-	if tag == "" || tag == "-" {
-		return "", false
-	}
-	name, option, _ := strings.Cut(tag, ",")
-	return name, option == ""
-}
-
-// enumType reports a generated enum: a string type of this package, or a
-// pointer to one.
-func enumType(typ reflect.Type) bool {
-	if typ.Kind() == reflect.Pointer {
-		typ = typ.Elem()
-	}
-	return typ.Kind() == reflect.String && typ.Name() != "string" && typ.PkgPath() == reflect.TypeFor[Int]().PkgPath()
 }
 
 func sortedKeys[V any](values map[string]V) []string {
