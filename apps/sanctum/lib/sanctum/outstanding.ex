@@ -21,7 +21,7 @@ defmodule Sanctum.Outstanding do
   process, a close of its opening sees one or the other. A give-back of a
   dead holder's charge is the exception: its holder is gone, and its
   ticket with it, before the give-back starts. A charge that give-back
-  misses is reclaimed by the sweep (`Arca.BudgetReservations.sweep/1`).
+  misses is reclaimed by the sweep (`Sanctum.Authority.sweep_charges/1`).
   """
 
   use GenServer

@@ -1057,7 +1057,7 @@ defmodule Emissary.Web.DeviceChannelTest do
          %{session_ctx: session_ctx} do
       interactive = %{session_ctx | origin: :interactive}
       record = Opus.Record.new(interactive, "r:local.test:0.1.0", %{}, function: "api#run")
-      :ok = Opus.Record.write_started(interactive, record)
+      {:ok, _} = Opus.Record.write_started(interactive, record)
       device = pair!(session_ctx)
 
       # A first connection, and the reconnect after it: each open is a new

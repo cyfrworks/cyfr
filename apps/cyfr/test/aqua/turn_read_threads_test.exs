@@ -1322,7 +1322,7 @@ defmodule Aqua.TurnReadThreadsTest do
         launch: %{read_threads: threads, execution_id: id, agent: "aqua"}
       )
 
-    :ok = Opus.Record.write_started(ctx, record)
+    {:ok, _} = Opus.Record.write_started(ctx, record)
     id
   end
 

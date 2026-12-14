@@ -832,7 +832,7 @@ defmodule Opus.Providers.FeedTest do
           turn_id: "turn_feed"
         )
 
-      :ok = Opus.Record.write_started(ctx, run)
+      {:ok, _} = Opus.Record.write_started(ctx, run)
 
       assert {:ok, items} = Feed.recent_runs(ctx, nil)
       assert Enum.map(items, & &1.execution_id) == [ran, run.id]

@@ -85,7 +85,7 @@ defmodule Opus.Dispatch do
 
   require Logger
 
-  alias Opus.{Admission, Assignments, Attempt, Charge, Close, Events, Keys, Record, Telemetry}
+  alias Opus.{Admission, Assignments, Attempt, Close, Events, Keys, Record, Telemetry}
   alias Opus.WorkerClient
   alias Prima.{WorkerAPI, WorkerAuth}
   alias Sanctum.Context
@@ -225,12 +225,12 @@ defmodule Opus.Dispatch do
   What follows, after its commit, a terminal write that settled
   descendants (`Arca.Execution.settle_descendants!/2`): each descendant's
   closed questions, failure telemetry and `execution.failed` event, then
-  each live root-budget slot it held given back by its charge
-  (`Sanctum.Authority.release_invoke/3`), then what runs it stopped
-  (`stop/2`). Every row ended in that write, so no descendant starts on
-  an execution slot a stopped sibling gives back. Each step runs whatever
-  the one before did: a publication that cannot be made is logged, and
-  never leaves a descendant running.
+  each root-budget slot it held given back by its charge, once the store
+  no longer holds that charge's row (`Sanctum.Authority.release_settled/2`),
+  then what runs it stopped (`stop/2`). Every row ended in that write, so
+  no descendant starts on an execution slot a stopped sibling gives back.
+  Each step runs whatever the one before did: a publication that cannot
+  be made is logged, and never leaves a descendant running.
   """
   @spec settled(Prima.Instance.t(), [map()]) :: :ok
   def settled(%Prima.Instance{} = instance, descendants) when is_list(descendants) do
@@ -238,10 +238,11 @@ defmodule Opus.Dispatch do
 
     Enum.each(descendants, fn descendant ->
       after_settled(descendant, "slot", fn ->
-        Enum.each(
-          descendant.charges,
-          &Sanctum.Authority.release_invoke(instance, &1.reservation_id, &1.id)
-        )
+        :ok =
+          Sanctum.Authority.release_settled(
+            Prima.Actor.in_athanor(instance, descendant.athanor_id),
+            descendant.charges
+          )
       end)
 
       after_settled(descendant, "stop", fn -> stop(instance, descendant.id) end)
@@ -662,7 +663,9 @@ defmodule Opus.Dispatch do
     with slot when is_binary(slot) <- opts[:held_invoke],
          %Prima.Authority{} = authority <- opts[:authority] do
       Sanctum.Authority.release_invoke(ctx.instance, authority.budget.id, slot)
-      Charge.give_back(authority, charge: opts[:charge], ctx: ctx)
+
+      with %{id: id} <- opts[:charge],
+           do: Sanctum.Authority.give_back_charge(Context.actor(ctx), authority.budget.id, id)
     end
 
     :ok

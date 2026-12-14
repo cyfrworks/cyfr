@@ -1451,24 +1451,19 @@ defmodule Opus.ToolServers.ProxyTest do
       {:ok, server: server}
     end
 
-    test "the row is the step's execution when one is handed in, its input retained under the caller's class",
+    test "the row is the execution the gate minted when it hands one in, its input retained under the caller's class",
          %{ctx: ctx} do
       id = Prima.UUID7.execution_id()
 
       assert {:error, _unreachable} =
-               call(
-                 "kept:probe",
-                 ctx,
-                 chained(ctx, %{"x" => 1}),
-                 :in_chain,
-                 execution_id: id,
-                 retention_class: "chat_step"
-               )
+               call("kept:probe", ctx, chained(ctx, %{"x" => 1}), :in_chain, execution_id: id)
 
       assert %{id: ^id, kind: "tool_call"} = Arca.Repo.get(Arca.Schemas.Execution, id)
 
-      assert {:ok, %{retention_class: "chat_step"}, bytes} =
+      assert {:ok, %{retention_class: class}, bytes} =
                Arca.ExecutionPayloads.get(Sanctum.Context.actor(ctx), id, "input")
+
+      assert class == Arca.Retention.default_class(Sanctum.Context.actor(ctx))
 
       assert Jason.decode!(bytes) == %{"x" => 1}
 
@@ -1501,7 +1496,8 @@ defmodule Opus.ToolServers.ProxyTest do
       )
     end
 
-    test "a hold or a step the barriers cannot find refuses admission", %{ctx: ctx} do
+    test "a hold the barrier cannot find refuses admission, and an option the gate does not hand in is refused",
+         %{ctx: ctx} do
       assert {:error, %Prima.Refusal{message: why}} =
                call("kept:probe", ctx, chained(ctx, %{}), :in_chain,
                  hold: %{reservation_id: "bgt_gone", id: "chg_gone"}
@@ -1509,11 +1505,11 @@ defmodule Opus.ToolServers.ProxyTest do
 
       assert why =~ "Call to probe on server 'kept' not admitted: "
 
-      assert {:error,
-              %Prima.Refusal{message: "Call to probe on server 'kept' not admitted: " <> _}} =
-               call("kept:probe", ctx, chained(ctx, %{}), :in_chain,
-                 step: %{id: "stp_gone", generation: 0}
-               )
+      assert_raise ArgumentError, ~r/step/, fn ->
+        call("kept:probe", ctx, chained(ctx, %{}), :in_chain,
+          step: %{id: "stp_gone", generation: 0}
+        )
+      end
 
       assert [] = tool_calls()
     end

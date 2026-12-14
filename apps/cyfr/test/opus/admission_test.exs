@@ -246,14 +246,14 @@ defmodule Opus.AdmissionTest do
     end
   end
 
-  describe "root_edge/4" do
+  describe "root_edge/3" do
     test "roots at a tincture's manifest with no route, binds the edge it declares and " <>
            "refuses an invoke it does not declare",
          %{ctx: ctx} do
       frame = tincture!("chain-frame", [@target_node])
 
       assert {:ok, %{root: root, decision: decision}} =
-               Admission.root_edge(ctx, frame, "#{@target_node}:0.1.0", [])
+               Admission.root_edge(ctx, frame, "#{@target_node}:0.1.0")
 
       assert root.authority.source_ref == frame
       assert decision.authority.cursor == {:bound, @target_node}
@@ -263,7 +263,7 @@ defmodule Opus.AdmissionTest do
       assert decision.slot == nil
 
       assert {:error, {:invoke_denied, :edge_only}} =
-               Admission.root_edge(ctx, frame, "#{@root_node}:0.1.0", [])
+               Admission.root_edge(ctx, frame, "#{@root_node}:0.1.0")
     end
   end
 
@@ -523,17 +523,17 @@ defmodule Opus.AdmissionTest do
 
       assert children_of(root) == intact
 
-      # Its alarm names the child's executions, in its athanor.
+      # Its alarm names the child's parent, in its athanor: the child's
+      # root is the store's to derive, at an admission it never reached.
       assert_receive {^alarm, %{count: 1},
                       %{
                         nodes: ["r:local.stream-plain:0.1.0"],
                         athanor_id: athanor_id,
-                        root_execution_id: root_execution_id,
                         parent_execution_id: parent_execution_id
                       } = metadata}
 
-      assert {map_size(metadata), athanor_id, root_execution_id, parent_execution_id} ==
-               {4, api.athanor_id, root.execution_id, root.execution_id}
+      assert {map_size(metadata), athanor_id, parent_execution_id} ==
+               {3, api.athanor_id, root.execution_id}
 
       refute_received {^alarm, _measurements, _metadata}
 

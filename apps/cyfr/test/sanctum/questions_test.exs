@@ -2610,7 +2610,7 @@ defmodule Sanctum.QuestionsTest do
                Sanctum.Consent.Entries.get_latest(ctx, "mailer", "local", "r")
 
       assert {:ok, %{decision: edge}} =
-               Opus.Admission.root_edge(ctx, "t:local.board", @mailer, [])
+               Opus.Admission.root_edge(ctx, "t:local.board", @mailer)
 
       assert edge.entry["release_digest"] == pinned
 

@@ -61,7 +61,7 @@ defmodule Opus.Sweeper do
   ## Leaked budget charges
 
   Each sweep then reclaims, athanor by athanor, the invoke-budget charges
-  no live holder will give back (`Arca.BudgetReservations.sweep/1`): a
+  no live holder will give back (`Sanctum.Authority.sweep_charges/1`): a
   charge whose child never reached admission, or whose holder ended
   without giving it back (killed, its node gone, or the store unable to
   take the give-back), so a root's cap counts only live work.
@@ -150,7 +150,7 @@ defmodule Opus.Sweeper do
   end
 
   defp reclaim_charges(instance, athanor_id) do
-    case Arca.BudgetReservations.sweep(Prima.Actor.in_athanor(instance, athanor_id)) do
+    case Sanctum.Authority.sweep_charges(Prima.Actor.in_athanor(instance, athanor_id)) do
       {:ok, 0} ->
         :ok
 

@@ -87,7 +87,7 @@ defmodule Sanctum.Authority.BudgetGuardTest do
       Arca.BudgetReservations.charge(
         actor,
         budget.id,
-        %{id: "chg_w", attempt: attempt.attempt, generation: 0, holder_execution_id: nil},
+        %{id: "chg_w", attempt: attempt.attempt, holder_execution_id: nil},
         1
       )
 
@@ -319,7 +319,8 @@ defmodule Sanctum.Authority.BudgetGuardTest do
     wait_until(
       fn ->
         Arca.BudgetReservations.charges(actor, budget.id) == {:ok, []} and
-          Task.Supervisor.children(Sanctum.TaskSupervisor) == []
+          Task.Supervisor.children(Sanctum.TaskSupervisor) == [] and
+          in_flight(budget) == 0
       end,
       5_000,
       "the dead holder's charge to be given back"
@@ -368,7 +369,8 @@ defmodule Sanctum.Authority.BudgetGuardTest do
     wait_until(
       fn ->
         Arca.BudgetReservations.charges(actor, budget.id) == {:ok, []} and
-          Task.Supervisor.children(Sanctum.TaskSupervisor) == []
+          Task.Supervisor.children(Sanctum.TaskSupervisor) == [] and
+          in_flight(budget) == 0
       end,
       5_000,
       "the next guard to give the dead holder's charge back"
@@ -389,7 +391,7 @@ defmodule Sanctum.Authority.BudgetGuardTest do
              Arca.BudgetReservations.charge(
                actor,
                budget.id,
-               %{id: "chg_next", attempt: attempt, generation: 0, holder_execution_id: nil},
+               %{id: "chg_next", attempt: attempt, holder_execution_id: nil},
                1
              )
 
@@ -453,6 +455,42 @@ defmodule Sanctum.Authority.BudgetGuardTest do
 
       # The holder's later death finds no slot of its monitor.
       kill!(holder)
+      assert held(budget) == %{in_flight: 0, slots: []}
+    end
+  end
+
+  describe "charge_written/3: the mark a settlement gives a slot back by" do
+    test "a mark stays with its slot through a guard's restart, and goes with it at its holder's death, once",
+         %{budget: budget} do
+      instance = SuiteBoot.instance()
+      holder = holding!(budget, ["chg_a"])
+      refute BudgetGuard.charge_written?(instance, budget.id, "chg_a")
+
+      :ok = BudgetGuard.charge_written(instance, budget.id, "chg_a")
+      assert BudgetGuard.charge_written?(instance, budget.id, "chg_a")
+
+      # The mark lives in the slot's row, which outlives the guard.
+      stop_guard!()
+      start_guard!()
+      assert BudgetGuard.charge_written?(instance, budget.id, "chg_a")
+      assert held(budget) == %{in_flight: 1, slots: [{"chg_a", holder, nil, true}]}
+
+      kill!(holder)
+      assert held(budget) == %{in_flight: 0, slots: []}
+      refute BudgetGuard.charge_written?(instance, budget.id, "chg_a")
+      :ok = BudgetGuard.release(instance, budget.id, "chg_a")
+      assert in_flight(budget) == 0
+    end
+
+    test "a slot given back before its mark is not marked, and nothing is taken", %{
+      budget: budget
+    } do
+      instance = SuiteBoot.instance()
+      holder = holding!(budget, ["chg_a"])
+      kill!(holder)
+
+      :ok = BudgetGuard.charge_written(instance, budget.id, "chg_a")
+      refute BudgetGuard.charge_written?(instance, budget.id, "chg_a")
       assert held(budget) == %{in_flight: 0, slots: []}
     end
   end

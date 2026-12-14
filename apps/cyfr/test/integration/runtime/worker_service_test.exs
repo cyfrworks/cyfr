@@ -113,7 +113,7 @@ defmodule Cyfr.WorkerServiceWireTest do
 
     waiter =
       spawn(fn ->
-        send(test_pid, {:ran, child!(ctx, authority, root_id, attempt, [])})
+        send(test_pid, {:ran, child!(ctx, authority, root_id, attempt)})
       end)
 
     assert_receive {:held, id, _held}, 30_000
@@ -148,8 +148,7 @@ defmodule Cyfr.WorkerServiceWireTest do
 
     for _ <- 1..2 do
       spawn_link(fn ->
-        id = Prima.UUID7.execution_id()
-        ran = child!(ctx, authority, root_id, attempt, execution_id: id)
+        {ran, id} = TwoServices.with_child_id(fn -> child!(ctx, authority, root_id, attempt) end)
         send(test_pid, {:ran, id, ran})
       end)
     end
@@ -184,13 +183,16 @@ defmodule Cyfr.WorkerServiceWireTest do
     # Every runner a start could be given is stopped, so the one that is
     # given it has the assign and cannot take it.
     stopped = stop_waiting_runners!()
-    id = Prima.UUID7.execution_id()
     test_pid = self()
 
     spawn_link(fn ->
-      ran = child!(ctx, authority, root_id, attempt, execution_id: id)
+      {ran, _id} =
+        TwoServices.with_child_id(fn -> child!(ctx, authority, root_id, attempt) end, test_pid)
+
       send(test_pid, {:ran, ran})
     end)
+
+    assert_receive {:child_admitted, id}, 10_000
 
     wait_until(fn -> runner_given(id) != nil end, 10_000, "the runner given the run")
     given = runner_given(id)
@@ -442,22 +444,12 @@ defmodule Cyfr.WorkerServiceWireTest do
   end
 
   # A child of the root: the probe asking for a catalog tool, held there.
-  defp child!(ctx, authority, root_id, attempt, opts) do
-    Opus.run_child(
-      authority,
-      Probe.probe_ref(),
-      nil,
-      Probe.held_input(),
-      Keyword.merge(
-        [
-          ctx: Sanctum.Context.enter_guest(ctx),
-          attempt: attempt,
-          parent_execution_id: root_id,
-          root_execution_id: root_id,
-          declared_needs: []
-        ],
-        opts
-      )
+  defp child!(ctx, authority, root_id, attempt) do
+    Opus.run_child(authority, Probe.probe_ref(), nil, Probe.held_input(),
+      ctx: Sanctum.Context.enter_guest(ctx),
+      attempt: attempt,
+      parent_execution_id: root_id,
+      declared_needs: []
     )
   end
 

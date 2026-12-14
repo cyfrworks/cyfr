@@ -365,6 +365,7 @@ defmodule Cyfr.Boundaries do
     Arca.Invitations Arca.RequestRateWindows Arca.Shares Arca.ShareUsage
     Arca.SharedThreads Arca.SharedThreadMembers Arca.SharedMessages
     Arca.DecisionLog Arca.CallLog Arca.PolicyLog Arca.SecurityTransitions
+    Arca.BudgetReservations
   )
   @security_row_readers ["apps/sanctum/lib", "apps/arca/lib"]
 
@@ -1277,7 +1278,8 @@ defmodule Cyfr.Boundaries do
           "pending confirmations, the installation claim, " <>
           "the pre-authentication rate windows, shares and " <>
           "their use counts, the admission decisions and the call rows " <>
-          "that project them, and the policy consultation log " <>
+          "that project them, the policy consultation log, and a root's budget " <>
+          "reservation with the charge rows held against it " <>
           "are security rows, and the security transitions retire, suspend and " <>
           "answer them. A domain or a surface learns about them only " <>
           "through Sanctum's entries, which scope by the caller's context. Arca holds " <>
@@ -1927,7 +1929,16 @@ defmodule Cyfr.Boundaries do
     "Sanctum.Annotations" => [kind: 2, recovery: 2],
     "Sanctum.ApiKey" => [admit_tool: 2, looks_like_key?: 1, permissions: 0, presets: 0],
     "Sanctum.Attach" => [attach: 5, check: 4],
-    "Sanctum.Authority" => [release_invoke: 3, step: 5, take_over_invoke: 4],
+    "Sanctum.Authority" => [
+      charge_identity: 2,
+      give_back_charge: 3,
+      release_invoke: 3,
+      release_settled: 2,
+      step: 5,
+      sweep_charges: 1,
+      take_charge: 5,
+      take_over_invoke: 4
+    ],
     "Sanctum.Authority.Manifest" => [build: 4],
     "Sanctum.BearerToken" => [read: 1],
     # `stands?/1`: a program's terminal session belongs to a person, not

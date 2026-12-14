@@ -31,7 +31,7 @@ defmodule Opus.AttemptSlotWaitTest do
 
   use ExUnit.Case, async: false
 
-  import Cyfr.Test.TwoServices, only: [root!: 3, run_child!: 5, run_child!: 6]
+  import Cyfr.Test.TwoServices, only: [root!: 3, run_child!: 5, run_child!: 6, with_child_id: 1]
   import Prima.Test.Wait
 
   alias Opus.{Attempt, Dispatch, Record}
@@ -199,22 +199,24 @@ defmodule Opus.AttemptSlotWaitTest do
       # A sibling of the same root, attached and holding its slot, its
       # budget slot and its charge row throughout. Its waiter is linked to
       # the test, and ends with it.
-      sibling = Prima.UUID7.execution_id()
+      test = self()
 
       Task.async(fn ->
-        run_child!(ctx, authority, root, @ref, input(), execution_id: sibling)
+        run_child!(ctx, authority, root, @ref, input(), notify: test)
       end)
 
+      assert_receive {:child_admitted, sibling}, 10_000
       assert_receive {:start, ^sibling, _handler}, 10_000
       wait_until(fn -> attached?(sibling) end, 10_000, "the sibling's runner attached")
 
       filler = fill_slots!()
-      queued = Prima.UUID7.execution_id()
 
       waiter =
         Task.async(fn ->
-          run_child!(ctx, authority, root, @ref, input(), execution_id: queued)
+          run_child!(ctx, authority, root, @ref, input(), notify: test)
         end)
+
+      assert_receive {:child_admitted, queued}, 10_000
 
       wait_until(
         fn -> Slots.status(@slots).queued_by_class.child == 1 end,
@@ -297,11 +299,13 @@ defmodule Opus.AttemptSlotWaitTest do
       # (the queued task's hold came back), not one over (the sibling's did
       # not come back with it).
       release_slots!(filler, filler.held)
-      third = Prima.UUID7.execution_id()
+      test = self()
 
       Task.async(fn ->
-        run_child!(ctx, authority, root, @ref, input(), execution_id: third)
+        run_child!(ctx, authority, root, @ref, input(), notify: test)
       end)
+
+      assert_receive {:child_admitted, third}, 10_000
 
       wait_until(fn -> attached?(third) end, 10_000, "a third task's runner attached")
 
@@ -472,8 +476,9 @@ defmodule Opus.AttemptSlotWaitTest do
       assert {:ok, %{cancelled: true}} = Opus.cancel(ctx, queued)
       assert {{:error, @cancelled}, ^queued} = Task.await(waiter, 10_000)
 
-      timed_out = Prima.UUID7.execution_id()
-      assert {:error, refusal} = run_within(ctx, authority, root, timed_out, 1_000)
+      assert {{:error, refusal}, timed_out} =
+               with_child_id(fn -> run_within(ctx, authority, root, 1_000) end)
+
       assert refusal == Slots.refusal(:timeout)
 
       wait_until(
@@ -594,20 +599,12 @@ defmodule Opus.AttemptSlotWaitTest do
 
   # A task of `root` whose parent's deadline leaves it `ms`, and so a slot
   # wait as long.
-  defp run_within(ctx, authority, root, id, ms) do
+  defp run_within(ctx, authority, root, ms) do
     Opus.run_child(authority, @ref, nil, input(),
       ctx: ctx,
-      execution_id: id,
       parent_execution_id: root.id,
-      root_execution_id: root.id,
+      attempt: root.attempt,
       declared_needs: [],
-      retention_class: "chat_step",
-      charge: %{
-        id: "call:t:1:c#{System.unique_integer([:positive])}:g0",
-        attempt: root.attempt,
-        generation: 0,
-        holder_execution_id: id
-      },
       parent_deadline: System.system_time(:millisecond) + ms
     )
   end

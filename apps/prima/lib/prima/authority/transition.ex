@@ -87,7 +87,8 @@ defmodule Prima.Authority.Transition do
 
   @typedoc """
   A chain-authority refusal as a caller holds it: a deny reason the
-  invoke budget added (`:stale_attempt`, `:reservation_released`), a
+  invoke budget added (`:stale_attempt`, `:reservation_released`,
+  `:foreign_reservation`), a
   connection admission refused before the step (`:connection_not_granted`),
   a malformed target, or a need the chain's request could not name.
   """
@@ -96,6 +97,7 @@ defmodule Prima.Authority.Transition do
           | :connection_not_granted
           | :stale_attempt
           | :reservation_released
+          | :foreign_reservation
           | {:invoke_invalid, {:malformed_target, guest_fn(), atom()}}
           | {:invalid_need, term()}
 
@@ -126,6 +128,9 @@ defmodule Prima.Authority.Transition do
   def deny_message(:reservation_released),
     do: "the invocation's budget reservation was already released"
 
+  def deny_message(:foreign_reservation),
+    do: "the invocation's budget reservation belongs to another chain"
+
   def deny_message({:invoke_invalid, {:malformed_target, _fun, _tag}}),
     do: "The chain named a target that does not exist."
 
@@ -144,7 +149,8 @@ defmodule Prima.Authority.Transition do
              :unbound_control_plane,
              :connection_not_granted,
              :stale_attempt,
-             :reservation_released
+             :reservation_released,
+             :foreign_reservation
            ],
       do: true
 

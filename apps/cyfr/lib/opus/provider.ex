@@ -771,8 +771,8 @@ defmodule Opus.Provider do
     reference = args["reference"]
     execution_id = Record.generate_id()
 
-    # This execution IS the root: its events are its own stream.
-    opts = [execution_id: execution_id, root_execution_id: execution_id] ++ build_run_opts(args)
+    # This execution is the root: its events are its own stream.
+    opts = [execution_id: execution_id] ++ build_run_opts(args)
 
     case Opus.start_root(ctx, reference, call, opts) do
       {:ok, ^execution_id} ->

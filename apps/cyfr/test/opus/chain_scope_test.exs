@@ -24,7 +24,10 @@ defmodule Opus.ChainScopeTest do
     {authority, opts} = Keyword.pop(opts, :authority)
     call = %{"function" => "api#run", "args" => %{}}
     record = Record.new(ctx, "r:local.scoped:1.0.0", call, [function: "api#run"] ++ opts)
-    :ok = Record.write_started(ctx, record, inherited(ctx, record) ++ reservation(authority))
+
+    {:ok, record} =
+      Record.write_started(ctx, record, inherited(ctx, record) ++ reservation(authority))
+
     record
   end
 
@@ -45,10 +48,10 @@ defmodule Opus.ChainScopeTest do
       root = record!(ctx)
       assert root.root_execution_id == root.id
 
-      child =
-        record!(ctx, parent_execution_id: root.id, root_execution_id: root.id)
+      child = record!(ctx, parent_execution_id: root.id)
+      grandchild = record!(ctx, parent_execution_id: child.id)
 
-      assert child.root_execution_id == root.id
+      assert {child.root_execution_id, grandchild.root_execution_id} == {root.id, root.id}
       refute child.id == root.id
 
       {:ok, reloaded} = Record.get(ctx, child.id)
@@ -59,7 +62,7 @@ defmodule Opus.ChainScopeTest do
   describe "in-chain scope" do
     setup %{ctx: ctx} do
       root = record!(ctx)
-      child = record!(ctx, parent_execution_id: root.id, root_execution_id: root.id)
+      child = record!(ctx, parent_execution_id: root.id)
       stranger = record!(ctx)
 
       {:ok, root: root, child: child, stranger: stranger}
@@ -167,6 +170,30 @@ defmodule Opus.ChainScopeTest do
           lineage: %{
             parent_execution_id: root.id,
             root_execution_id: root.id,
+            attempt: root.attempt
+          }
+        )
+
+      assert message =~ "not found in this chain"
+    end
+
+    # The root a chain's call is scoped to is the calling execution's own,
+    # as its row holds it (`Sanctum.Dispatch`): a lineage that names
+    # another root's leaves that root's runs out of reach.
+    test "a lineage naming another root is read under the calling execution's own", %{ctx: ctx} do
+      authority = authority()
+      root = record!(ctx, authority: authority)
+      stranger = record!(ctx)
+
+      {:error, message} =
+        Sanctum.Gate.call_in_chain(
+          "execution",
+          ctx,
+          %{"action" => "logs", "execution_id" => stranger.id},
+          authority,
+          lineage: %{
+            parent_execution_id: root.id,
+            root_execution_id: stranger.id,
             attempt: root.attempt
           }
         )

@@ -1529,7 +1529,6 @@ defmodule Arca.Repo.Migrations.Baseline do
           null: false
 
       add :attempt, :string, null: false
-      add :generation, :integer, null: false, default: 0
       add :holder_execution_id, :string
       add :n, :integer, null: false
       add :runner_id, :string, null: false

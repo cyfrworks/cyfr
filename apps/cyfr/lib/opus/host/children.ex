@@ -364,7 +364,6 @@ defmodule Opus.Host.Children do
     Opus.admit_child(chain.authority, child.reference, child.need, child.call,
       ctx: chain.ctx,
       parent_execution_id: caller.execution_id,
-      root_execution_id: chain.root_execution_id,
       attempt: caller.attempt,
       child_key: child.child_key,
       connection: child.connection,
@@ -447,10 +446,10 @@ defmodule Opus.Host.Children do
 
   defp call_tool(caller, chain, tool) do
     # The call that admitted the calling execution is the parent of this
-    # one: read off the execution's own row, never the guest's.
+    # one: read off the execution's own row, never the guest's. The gate
+    # derives the chain's root from the calling execution's row.
     lineage = %{
       parent_execution_id: caller.execution_id,
-      root_execution_id: chain.root_execution_id,
       attempt: caller.attempt,
       call_id: chain.call_id
     }

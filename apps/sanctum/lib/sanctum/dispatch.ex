@@ -49,16 +49,17 @@ defmodule Sanctum.Dispatch do
   `Sanctum.RunningTasks` so a cancel stops it (`call_external/4`'s
   `:runner`).
 
-  An in-chain call with a charge identity holds its budget
-  charge for one window, the handler's timeout (`:holder_window_ms`, five
-  minutes by default), and that window is one deadline: it is measured
+  An in-chain call under its chain's attempt holds a budget charge
+  Sanctum mints for it (`Sanctum.Authority.charge_identity/2`) for one
+  window, the handler's timeout (`:holder_window_ms`, five minutes by
+  default), and that window is one deadline: it is measured
   from just before the charge is taken, on this member's monotonic clock,
   and the handler is given what is left of it less a fixed margin for the
   give-back, never a timeout of its own. A call with nothing left is
   refused before its handler starts, and its charge given back. The
   charge's row is held until the same window has passed on the database's
   clock, from inside the transaction that writes it, after that starting
-  instant (`Arca.BudgetReservations.charge/5`): a duration measured on
+  instant (`Sanctum.Authority.take_charge/5`): a duration measured on
   one member carries no skew, so the handler has ended before the row can
   be reclaimed.
 
@@ -66,7 +67,7 @@ defmodule Sanctum.Dispatch do
   read from the operation's one definition) waits as long as it takes: its
   handler has no timeout and its charge no window, so the row has no
   `holder_deadline` and is reclaimed when its attempt ends
-  (`Arca.BudgetReservations.sweep/1`), at its holder's death
+  (`Sanctum.Authority.sweep_charges/1`), at its holder's death
   (`Sanctum.Authority.BudgetGuard`), or at its own end. It is decided,
   admitted and charged as every call is; it ends at its answer, a cancel,
   its caller's end, or a wake (`Sanctum.RunningTasks.wake/1`), which
@@ -107,6 +108,13 @@ defmodule Sanctum.Dispatch do
   # handler never ran.
   @not_started {__MODULE__, :not_started}
 
+  # What each entry accepts of its caller, checked at its head: any other
+  # option is refused with an `ArgumentError` before anything is decided
+  # or recorded. What says whose a place is (a charge, a slot, a hold, an
+  # outbound call's execution id, the chain's root) is derived inside.
+  @external_opts [:call_id, :cancel_handle, :runner]
+  @in_chain_opts [:call_id, :cancel_handle, :holder_window_ms, :lineage, :runner]
+
   @doc """
   Call a tool from the **external plane** — an ingress outside any running
   reagent: the HTTP MCP surface, console LiveViews, the CLI.
@@ -130,21 +138,24 @@ defmodule Sanctum.Dispatch do
   checks — or, without one, an id the gate mints before its first check.
   The call's row names the context's door (`Prima.Via`), never one the
   caller chooses.
-  """
-  def call_external(name, ctx, args, opts \\ [])
 
-  def call_external(name, %Context{plane: :guest} = ctx, _args, opts) do
+  Options: `:call_id`, `:runner` and `:cancel_handle` (`call_in_chain/5`'s);
+  any other is refused with an `ArgumentError`. The plane is this
+  function's name, never an option: a caller cannot reach the in-chain
+  arm (its consent-class and proxied-tool rules, its authority) by
+  passing what `call_in_chain/5` passes.
+  """
+  def call_external(name, ctx, args, opts \\ []),
+    do: external(name, ctx, args, Keyword.validate!(opts, @external_opts))
+
+  defp external(name, %Context{plane: :guest} = ctx, _args, opts) do
     head_refused(name, ctx, opts, :external, Refusals.admission({:guest_plane_call, name}))
   end
 
-  def call_external(name, %Context{} = ctx, args, opts) when is_map(args) do
-    # The plane is this function's name, never an option: a caller cannot
-    # reach the in-chain arm (its consent-class and proxied-tool rules, its
-    # authority) by passing what `call_in_chain/5` passes.
-    do_call(name, ctx, args, Keyword.drop(opts, [:in_chain, :authority]))
-  end
+  defp external(name, %Context{} = ctx, args, opts) when is_map(args),
+    do: do_call(name, ctx, args, opts)
 
-  def call_external(name, %Context{} = ctx, _args, opts),
+  defp external(name, %Context{} = ctx, _args, opts),
     do: head_refused(name, ctx, opts, :external, not_an_object())
 
   @doc """
@@ -181,31 +192,46 @@ defmodule Sanctum.Dispatch do
   The call charges the root invoke budget inside the transition step and
   releases it when the synchronous dispatch returns.
 
-  Options: `:cancel_handle`
+  Options: `:lineage`; `:cancel_handle`
   (a caller-owned name for this call, by which `Sanctum.RunningTasks.cancel_handle/2`
-  stops the supervised handler alone), plus `call_external/4`'s
-  options. The runner defaults to `:supervised` here: the handler runs on
-  a guest's behalf, and a crash or a hang inside it must not take the
-  chain's host process with it. A handler that does not answer is
-  answered as on the external plane (the moduledoc's "A handler that
-  does not answer").
-  """
-  def call_in_chain(name, ctx, args, authority, opts \\ [])
+  stops the supervised handler alone); `:holder_window_ms`, the window
+  of the call's own charge row (the handler's timeout when absent); and
+  `call_external/4`'s `:call_id` and `:runner`. Any other is refused with
+  an `ArgumentError`. The runner defaults to `:supervised` here: the
+  handler runs on a guest's behalf, and a crash or a hang inside it must
+  not take the chain's host process with it. A handler that does not
+  answer is answered as on the external plane (the moduledoc's "A
+  handler that does not answer").
 
-  def call_in_chain(name, %Context{} = ctx, args, %Prima.Authority{} = authority, opts)
-      when is_map(args) do
-    # An outbound call is an execution of its own: its id exists before
-    # the charge, so the hold names it as its holder and admission can
-    # stamp the hold admitted.
+  A chain's lineage names its run's root as the store holds it for the
+  calling execution (`parent_execution_id`), never as the caller names
+  it: the root the call is logged under and its provider reads
+  (`Opus.Provider` scopes a chain's reads and cancels to it).
+  """
+  def call_in_chain(name, ctx, args, authority, opts \\ []),
+    do: in_chain(name, ctx, args, authority, Keyword.validate!(opts, @in_chain_opts))
+
+  defp in_chain(name, %Context{} = ctx, args, %Prima.Authority{} = authority, opts)
+       when is_map(args) do
+    # An outbound call under a chain's attempt is an execution of its own:
+    # its id is minted here, before the charge, so the hold names it as its
+    # holder and admission can stamp the hold admitted. A catalog call is
+    # no execution, and a turn's call writes no row (`Sanctum.Proxy`): its
+    # charge, or its slot, has no holder.
     opts =
-      if String.contains?(name, ":"),
-        do: Keyword.put_new_lazy(opts, :execution_id, &Prima.UUID7.execution_id/0),
+      if String.contains?(name, ":") and is_binary(get_in(opts, [:lineage, :attempt])),
+        do: Keyword.put(opts, :execution_id, Prima.UUID7.execution_id()),
         else: opts
 
     opts =
       opts
+      |> Keyword.update(:lineage, nil, &rooted(ctx, &1))
       |> Keyword.put_new(:runner, :supervised)
-      |> with_charge_identity()
+      # A call under the chain's attempt, its attempt on the host-stamped
+      # lineage, is given a charge Sanctum mints, held by its outbound
+      # execution or else by its window. Under no attempt, a turn's call
+      # among them, the slot alone is the hold.
+      |> Sanctum.Authority.charge_identity(get_in(opts, [:lineage, :attempt]))
       |> with_slot()
       # The authority is conjoined at the gate (`route/5`), after the
       # caller's own authorization and the arguments' cast: one decision.
@@ -216,8 +242,27 @@ defmodule Sanctum.Dispatch do
     do_call(name, ctx, args, opts)
   end
 
-  def call_in_chain(name, %Context{} = ctx, _args, %Prima.Authority{}, opts),
+  defp in_chain(name, %Context{} = ctx, _args, %Prima.Authority{}, opts),
     do: head_refused(name, ctx, opts, :in_chain, not_an_object())
+
+  # A chain's lineage carries its run's root as the calling execution's
+  # stored row names it, read in the caller's own athanor; one the store
+  # cannot read is none, and the call is refused with its lineage
+  # (`lineage_standing/2`) or seen outside every chain by its provider.
+  # A turn's lineage names no root.
+  defp rooted(%Context{athanor_id: athanor_id} = ctx, %{parent_execution_id: parent} = lineage)
+       when is_binary(athanor_id) and is_binary(parent) do
+    root =
+      case Arca.Execution.get_tenant(Context.actor(ctx), parent) do
+        %{root_execution_id: root} -> root
+        _none_or_unread -> nil
+      end
+
+    Map.put(lineage, :root_execution_id, root)
+  end
+
+  defp rooted(_ctx, %{} = lineage), do: Map.delete(lineage, :root_execution_id)
+  defp rooted(_ctx, lineage), do: lineage
 
   defp not_an_object, do: Refusals.admission({:invalid_argument, "Arguments must be an object"})
 
@@ -286,30 +331,6 @@ defmodule Sanctum.Dispatch do
   defp lineage_standing(_ctx, _lineage),
     do: {:error, {:invalid_argument, "An in-chain call names the execution that makes it"}}
 
-  # A call charges the reservation row beside the slot. The loop names
-  # the charge per dispatch; a call under a chain's attempt without one —
-  # a guest's own call, its attempt on the host-stamped lineage — is given
-  # a charge of its own, with no holder, so the row's deadline is the
-  # dispatcher's timeout. Under no attempt at all, a turn's call among
-  # them, the slot alone is the hold.
-  defp with_charge_identity(opts) do
-    case {Keyword.get(opts, :charge), get_in(opts, [:lineage, :attempt])} do
-      {%{id: _}, _} ->
-        opts
-
-      {nil, attempt} when is_binary(attempt) ->
-        Keyword.put(opts, :charge, %{
-          id: Prima.UUID7.generate_id("chg"),
-          attempt: attempt,
-          generation: 0,
-          holder_execution_id: Keyword.get(opts, :execution_id)
-        })
-
-      _ ->
-        opts
-    end
-  end
-
   # The key the call's budget slot is held under: its charge's id, so the
   # settlement that gives back the charge gives back the slot, or a key of
   # its own for a call under no attempt.
@@ -327,34 +348,10 @@ defmodule Sanctum.Dispatch do
 
   defp hold_of(_authority, _charge), do: nil
 
-  # `opts[:charge]` is `%{id, attempt, generation, holder_execution_id}`;
-  # the row is held for the call's window, counted on database time
-  # where the row is written and swept. A charge whose transaction finds
-  # this member's slot lost is refused as the member that knew it before
-  # routing is (`:control_plane_lost`), never as a spent budget.
-  defp charge_row(%Context{athanor_id: athanor_id} = ctx, authority, opts, window_ms)
-       when is_binary(athanor_id) do
-    case Keyword.get(opts, :charge) do
-      %{id: _} = charge ->
-        case Arca.BudgetReservations.charge(Context.actor(ctx), authority.budget.id, charge, 1,
-               holder_window_ms: window_ms
-             ) do
-          :ok -> :ok
-          {:error, :not_owner} -> {:error, :control_plane_lost}
-          _refused -> {:error, {:invoke_denied, :invoke_budget_exhausted}}
-        end
-
-      _ ->
-        :ok
-    end
-  end
-
-  defp charge_row(_ctx, _authority, _opts, _window_ms), do: :ok
-
   defp release_row(%Context{athanor_id: athanor_id} = ctx, authority, opts)
        when is_binary(athanor_id) do
     case Keyword.get(opts, :charge) do
-      %{id: id} -> Arca.BudgetReservations.release(Context.actor(ctx), authority.budget.id, id)
+      %{id: id} -> Sanctum.Authority.give_back_charge(Context.actor(ctx), authority.budget.id, id)
       _ -> :ok
     end
   end
@@ -937,7 +934,13 @@ defmodule Sanctum.Dispatch do
     started = System.monotonic_time(:millisecond)
     window_ms = window(opts)
 
-    case charge_row(ctx, authority, opts, window_ms) do
+    case Sanctum.Authority.take_charge(
+           Context.actor(ctx),
+           authority,
+           Keyword.get(opts, :charge),
+           Keyword.fetch!(opts, :slot),
+           window_ms
+         ) do
       :ok ->
         dispatch_opts =
           opts
@@ -960,14 +963,8 @@ defmodule Sanctum.Dispatch do
         end
 
       {:error, reason} ->
-        # The slot the transition charged goes back, and its guard with
-        # it: the row refused it, or this member lost its slot.
-        Sanctum.Authority.release_invoke(
-          ctx.instance,
-          authority.budget.id,
-          Keyword.fetch!(opts, :slot)
-        )
-
+        # The row refused the call, and gave back the slot the transition
+        # charged, with its guard.
         refused(opts, args, Refusals.admission(reason))
     end
   end
@@ -1037,9 +1034,7 @@ defmodule Sanctum.Dispatch do
             execute_tool_call(name, ctx, opts, fn ->
               proxy.dispatch(target, ctx, args, plane,
                 execution_id: Keyword.get(opts, :execution_id),
-                step: Keyword.get(opts, :step),
-                hold: Keyword.get(opts, :hold),
-                retention_class: Keyword.get(opts, :retention_class)
+                hold: Keyword.get(opts, :hold)
               )
             end)
 

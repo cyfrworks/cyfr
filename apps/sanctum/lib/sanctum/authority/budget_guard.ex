@@ -33,21 +33,23 @@ defmodule Sanctum.Authority.BudgetGuard do
   until it is released or the holder dies, and one that died while no
   guard ran is given back, slot and charge, as the new guard starts. A
   guard that is not running hands out no slot, so none is ever taken
-  unwatched. The root's reservation row (`Arca.BudgetReservations`) is
-  the authority on what is in flight, and the count only its pre-check.
+  unwatched. The root's reservation and its charge rows
+  (`Sanctum.Authority.take_charge/5`) are the authority on what is in
+  flight, and the count only their pre-check.
 
   A slot taken for a call that waits (`waits: true`, `Prima.Operation`)
   is guarded with its charge's row (`acquire/5`): the holder's death
   gives the row back too, off this process, since such a call has no
   effect left to finish and its row has no window to pass. The slot is
-  held until that give-back has answered and is taken out after it, so a
-  guard that dies meanwhile leaves the slot to the guard that starts next,
-  which finds its holder dead and gives the row back again (the store's
-  release is idempotent). A give-back that fails, or cannot be started, is
-  logged and leaves the row to its attempt's end
-  (`Arca.BudgetReservations.sweep/1`). Any other call's row stands at its
-  holder's death until its window passes, so a row reclaimed is never one
-  whose handler can still act.
+  held until that give-back's task has ended, however it ends, and is
+  taken out after it, so a guard that dies meanwhile leaves the slot to
+  the guard that starts next, which finds its holder dead and gives the
+  row back again (`Sanctum.Authority.give_back_charge/3` is idempotent).
+  A give-back that fails, dies or cannot be started leaves the row to its
+  attempt's end (`Sanctum.Authority.sweep_charges/1`), and its slot comes
+  back all the same; one that fails or cannot start is logged. Any other
+  call's row stands at its holder's death until its window passes, so a
+  row reclaimed is never one whose handler can still act.
   """
 
   use GenServer
@@ -136,6 +138,51 @@ defmodule Sanctum.Authority.BudgetGuard do
   end
 
   @doc """
+  Give back `instance`'s slot of the budget `budget_id` under `key` only
+  when `pid` holds it: a take refused after its step gives back what that
+  step took, and nothing of a slot another holds under the same key,
+  which its step found taken and took nothing of (`acquire/5`). A call
+  the guard does not answer is settled as `release/3`'s is, for `pid`'s
+  slot alone.
+  """
+  @spec release_held(Instance.t(), String.t(), key(), pid()) :: :ok
+  def release_held(%Instance{} = instance, budget_id, key, pid)
+      when is_binary(budget_id) and is_binary(key) and is_pid(pid) do
+    GenServer.call(__MODULE__, {:release, instance, budget_id, key, pid}, @call_timeout_ms)
+  catch
+    :exit, reason ->
+      case BudgetCounter.lookup(instance, budget_id, key) do
+        {^pid, _charge, _ref} -> release_after_exit(instance, budget_id, key, reason)
+        _another_holders_or_none -> :ok
+      end
+  end
+
+  @doc """
+  Mark `instance`'s slot of the budget `budget_id` under `key` as one
+  whose charge row has been written (`Sanctum.Authority.take_charge/5`,
+  after the store took the row): only such a slot is given back by a
+  settlement (`Sanctum.Authority.release_settled/2`), so a slot taken a
+  moment before its row is written, or one with no row at all, is never
+  given back by another's settlement. A key of no slot marks nothing. A
+  call the guard does not answer marks nothing either, and the slot then
+  goes back by its key or its holder's death, as every slot does.
+  """
+  @spec charge_written(Instance.t(), String.t(), key()) :: :ok
+  def charge_written(%Instance{} = instance, budget_id, key)
+      when is_binary(budget_id) and is_binary(key) do
+    GenServer.call(__MODULE__, {:charge_written, instance, budget_id, key}, @call_timeout_ms)
+  catch
+    :exit, _ -> :ok
+  end
+
+  @doc """
+  Whether `instance`'s slot of the budget `budget_id` under `key` is held
+  and marked as one whose charge row has been written (`charge_written/3`).
+  """
+  @spec charge_written?(Instance.t(), String.t(), key()) :: boolean()
+  defdelegate charge_written?(instance, budget_id, key), to: BudgetCounter
+
+  @doc """
   What a `release/3` call the guard did not answer means for the slot.
 
   A timeout is not a failed release: the call gave up on the reply, but
@@ -155,9 +202,10 @@ defmodule Sanctum.Authority.BudgetGuard do
   def init(_opts) do
     # The slots outlive the guard: a holder found here is watched again,
     # and one that died while no guard ran answers `:noproc` at once.
-    # refs: ref => {instance_id, budget_id, key}.
+    # refs: ref => {instance_id, budget_id, key}; give_backs: a dead
+    # waiting holder's give-back task's ref => {slot, the holder's ref}.
     state =
-      Enum.reduce(BudgetCounter.held(), %{refs: %{}}, fn
+      Enum.reduce(BudgetCounter.held(), %{refs: %{}, give_backs: %{}}, fn
         {instance_id, budget_id, key, holder, _charge, _ref}, state ->
           watch(state, {instance_id, budget_id, key}, holder)
       end)
@@ -191,15 +239,20 @@ defmodule Sanctum.Authority.BudgetGuard do
     end
   end
 
+  def handle_call({:charge_written, instance, budget_id, key}, _from, state),
+    do: {:reply, BudgetCounter.charge_written(instance, budget_id, key), state}
+
   def handle_call({:release, instance, budget_id, key}, _from, state) do
     case BudgetCounter.lookup(instance, budget_id, key) do
-      nil ->
-        {:reply, :ok, state}
+      nil -> {:reply, :ok, state}
+      {_holder, _charge, ref} -> {:reply, :ok, released(state, instance, budget_id, key, ref)}
+    end
+  end
 
-      {_holder, _charge, ref} ->
-        unwatch(ref)
-        :ok = BudgetCounter.release(instance, budget_id, key)
-        {:reply, :ok, %{state | refs: Map.delete(state.refs, ref)}}
+  def handle_call({:release, instance, budget_id, key, pid}, _from, state) do
+    case BudgetCounter.lookup(instance, budget_id, key) do
+      {^pid, _charge, ref} -> {:reply, :ok, released(state, instance, budget_id, key, ref)}
+      _another_holders_or_none -> {:reply, :ok, state}
     end
   end
 
@@ -207,18 +260,27 @@ defmodule Sanctum.Authority.BudgetGuard do
   def handle_info({:DOWN, ref, :process, _pid, _reason}, state) do
     case Map.pop(state.refs, ref) do
       {nil, _} ->
-        {:noreply, state}
+        {:noreply, given_back(state, ref)}
 
       {slot, refs} ->
+        state = %{state | refs: refs}
+
         # A slot released directly after its holder let it go, or taken
         # again since, carries no ref of this monitor: nothing is given back.
-        case watched(slot) do
-          {_holder, nil, ^ref} -> release_watched(slot, ref)
-          {_holder, charge, ^ref} -> give_back(charge, slot, ref)
-          _released_or_taken_again -> :ok
-        end
+        state =
+          case watched(slot) do
+            {_holder, nil, ^ref} ->
+              release_watched(slot, ref)
+              state
 
-        {:noreply, %{state | refs: refs}}
+            {_holder, charge, ^ref} ->
+              give_back(state, charge, slot, ref)
+
+            _released_or_taken_again ->
+              state
+          end
+
+        {:noreply, state}
     end
   end
 
@@ -227,40 +289,63 @@ defmodule Sanctum.Authority.BudgetGuard do
     {:noreply, state}
   end
 
+  defp released(state, instance, budget_id, key, ref) do
+    unwatch(ref)
+    :ok = BudgetCounter.release(instance, budget_id, key)
+    %{state | refs: Map.delete(state.refs, ref)}
+  end
+
   # A dead waiting holder's row, given back off this process: every charge
   # and release passes through it, and a store write has no place on that
   # path. Idempotent with the holder's own release, which a death after it
-  # finds already made. The slot is taken out once the give-back has
-  # answered, by the monitor it was held under: a guard that started since
-  # watches it under another, and gives the row back itself.
+  # finds already made. The slot is taken out when the give-back's task
+  # ends, however it ends, or at once when it cannot start, by the monitor
+  # the slot was held under: a guard that started since watches it under
+  # another, and gives the row back itself.
   #
   # The give-back writes to its opening's file, so its close waits for it
   # (`Sanctum.Outstanding`), from the moment this process reports it.
-  defp give_back({actor, reservation_id, id}, slot, ref) do
-    started =
-      Task.Supervisor.start_child(Sanctum.TaskSupervisor, fn ->
-        case released(actor, reservation_id, id) do
-          :ok -> :ok
-          failed -> not_given_back(failed)
-        end
+  defp give_back(state, {actor, reservation_id, id}, slot, ref) do
+    case start_give_back(actor, reservation_id, id) do
+      {:ok, pid} ->
+        task = Process.monitor(pid)
+        Sanctum.Outstanding.report(actor.instance, :budget_give_back, pid)
+        %{state | give_backs: Map.put(state.give_backs, task, {slot, ref})}
 
+      {:error, reason} ->
         release_watched(slot, ref)
-      end)
-
-    case started do
-      {:ok, pid} -> Sanctum.Outstanding.report(actor.instance, :budget_give_back, pid)
-      {:error, _reason} = refused -> refused
+        not_given_back(reason)
+        state
     end
+  end
+
+  defp start_give_back(actor, reservation_id, id) do
+    Task.Supervisor.start_child(Sanctum.TaskSupervisor, fn ->
+      case released(actor, reservation_id, id) do
+        :ok -> :ok
+        failed -> not_given_back(failed)
+      end
+    end)
   catch
-    :exit, reason ->
-      release_watched(slot, ref)
-      not_given_back(reason)
+    :exit, reason -> {:error, reason}
+  end
+
+  # A give-back's task ended: its slot comes out, by the holder's monitor.
+  defp given_back(state, task) do
+    case Map.pop(state.give_backs, task) do
+      {nil, _} ->
+        state
+
+      {{slot, ref}, give_backs} ->
+        release_watched(slot, ref)
+        %{state | give_backs: give_backs}
+    end
   end
 
   # Whatever the store does, the task logs one sentence and ends: a raise
   # or an exit is a give-back that failed.
   defp released(actor, reservation_id, id) do
-    Arca.BudgetReservations.release(actor, reservation_id, id)
+    Sanctum.Authority.give_back_charge(actor, reservation_id, id)
   rescue
     exception -> {:raised, exception.__struct__}
   catch

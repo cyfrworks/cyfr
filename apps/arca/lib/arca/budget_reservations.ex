@@ -6,15 +6,15 @@ defmodule Arca.BudgetReservations do
   The `budget_reservations` and `budget_charges` rows: a root's
   invocation capacity and the holds against it.
 
-  A charge is identified by the dispatch that made it, so a retry of the
-  same dispatch is one charge: the row is inserted first (a conflict is
-  the retry and changes nothing), and only a fresh row increments the
-  reservation under its cap — an atomic row update, refused when the cap
-  is full. A charge is bound to its authorizing attempt, which must own
+  A charge is identified by the dispatch that made it, its id minted once
+  per dispatch (`Sanctum.Authority.charge_identity/2`): the row is
+  inserted first, an id already taken is refused and changes nothing, and
+  only a fresh row increments the reservation under its cap — an atomic
+  row update, refused when the cap is full. A charge is bound to its authorizing attempt, which must own
   its execution, and names the child that will consume the capacity.
 
   Holds are deadlines, not ages: a charge must be admitted by `admit_by`
-  (`admit_hold!/3` is the barrier admission runs), and a charge with no
+  (`admit_hold!/4` is the barrier admission runs), and a charge with no
   holder is reclaimable past `holder_deadline`. Both deadlines are
   written, checked and swept on the database's clock
   (`Arca.ServerMetaStorage.now!/0`), each from a window the caller
@@ -40,7 +40,6 @@ defmodule Arca.BudgetReservations do
   @type charge :: %{
           id: String.t(),
           attempt: String.t(),
-          generation: non_neg_integer(),
           holder_execution_id: String.t() | nil
         }
 
@@ -85,10 +84,12 @@ defmodule Arca.BudgetReservations do
 
   @doc """
   Charge `n` against `reservation_id` for one dispatch. `:ok` when the
-  charge stands (a retry of the same charge id is `:ok` without a second
-  increment); `:exhausted` when the cap is full; `:stale_attempt` when
+  charge stands; `{:error, :charge_taken}` when its id already names a
+  row, with nothing changed; `:exhausted` when the cap is full; `:stale_attempt` when
   the authorizing attempt does not own its execution; `:released` when
-  the reservation is closed; `{:error, :not_owner}` when this opening
+  the reservation is closed; `:foreign_reservation` when the attempt's
+  execution is not of the reservation's root, judged after the attempt
+  and the reservation; `{:error, :not_owner}` when this opening
   holds no slot to charge under (`Arca.ControlPlane.claimant!/2`: the
   charge's `runner_id` is the owner of the slot its transaction verified),
   with nothing written. `opts`: `:holder_window_ms`, for a charge
@@ -96,7 +97,7 @@ defmodule Arca.BudgetReservations do
   is that far past the database's clock at the charge.
   """
   @spec charge(Prima.Actor.t(), String.t(), charge(), pos_integer(), keyword()) ::
-          :ok | :exhausted | :stale_attempt | :released | {:error, term()}
+          :ok | :exhausted | :stale_attempt | :released | :foreign_reservation | {:error, term()}
   def charge(actor, reservation_id, charge, n, opts \\ [])
 
   def charge(
@@ -119,13 +120,15 @@ defmodule Arca.BudgetReservations do
             released?(athanor_id, reservation_id) ->
               Arca.Repo.rollback(:released)
 
+            not of_root?(athanor_id, attempt, reservation_id) ->
+              Arca.Repo.rollback(:foreign_reservation)
+
             true ->
               row = %{
                 id: id,
                 athanor_id: athanor_id,
                 reservation_id: reservation_id,
                 attempt: attempt,
-                generation: Map.get(charge, :generation, 0),
                 holder_execution_id: Map.get(charge, :holder_execution_id),
                 n: n,
                 runner_id: Arca.ControlPlane.claimant!(actor.instance, nil),
@@ -144,7 +147,7 @@ defmodule Arca.BudgetReservations do
                 )
 
               if inserted == 0 do
-                :ok
+                Arca.Repo.rollback(:charge_taken)
               else
                 {count, _} =
                   from(r in BudgetReservation,
@@ -169,9 +172,15 @@ defmodule Arca.BudgetReservations do
           end
         end)
         |> case do
-          {:ok, :ok} -> :ok
-          {:error, reason} when reason in [:exhausted, :stale_attempt, :released] -> reason
-          other -> other
+          {:ok, :ok} ->
+            :ok
+
+          {:error, reason}
+          when reason in [:exhausted, :stale_attempt, :released, :foreign_reservation] ->
+            reason
+
+          other ->
+            other
         end
       end)
       |> Arca.Data.project()
@@ -263,13 +272,24 @@ defmodule Arca.BudgetReservations do
 
   @doc """
   The hold barrier, run inside admission's transaction: stamp the charge
-  admitted while its hold stands. Answers the rows stamped — 0 when the
-  hold expired or was reclaimed, and admission must abort.
+  admitted while its hold stands and it is the admitting row's own, held
+  for `owner.holder_execution_id` under `owner.attempt`, the parent attempt
+  admission verified. Answers the rows stamped — 0 when the hold expired,
+  was reclaimed or is another's, and admission must abort.
   """
-  @spec admit_hold!(Prima.Actor.t(), String.t(), String.t()) :: non_neg_integer()
+  @spec admit_hold!(Prima.Actor.t(), String.t(), String.t(), %{
+          holder_execution_id: String.t(),
+          attempt: String.t()
+        }) :: non_neg_integer()
   # arca:db-raise-ok inside the caller's transaction
-  def admit_hold!(%Prima.Actor{athanor_id: athanor_id} = actor, reservation_id, id)
-      when is_binary(athanor_id) and athanor_id != "" do
+  def admit_hold!(
+        %Prima.Actor{athanor_id: athanor_id} = actor,
+        reservation_id,
+        id,
+        %{holder_execution_id: holder, attempt: attempt}
+      )
+      when is_binary(athanor_id) and athanor_id != "" and is_binary(holder) and
+             is_binary(attempt) do
     Arca.Repo.Errors.bound!(actor)
 
     now = Arca.ServerMetaStorage.now!()
@@ -277,15 +297,16 @@ defmodule Arca.BudgetReservations do
     {count, _} =
       from(c in BudgetCharge,
         where: c.athanor_id == ^athanor_id and c.reservation_id == ^reservation_id,
-        where: c.id == ^id and is_nil(c.admitted_at) and c.admit_by > ^now
+        where: c.id == ^id and is_nil(c.admitted_at) and c.admit_by > ^now,
+        where: c.holder_execution_id == ^holder and c.attempt == ^attempt
       )
       |> Arca.Repo.update_all(set: [admitted_at: now])
 
     count
   end
 
-  def admit_hold!(%Prima.Actor{}, _reservation_id, _id),
-    do: Arca.QueryHelpers.no_athanor!("Arca.BudgetReservations.admit_hold!/3")
+  def admit_hold!(%Prima.Actor{}, _reservation_id, _id, _owner),
+    do: Arca.QueryHelpers.no_athanor!("Arca.BudgetReservations.admit_hold!/4")
 
   @doc "A reservation by its id, within the athanor."
   @spec lookup(Prima.Actor.t(), String.t()) :: map() | nil | {:error, term()}
@@ -487,6 +508,25 @@ defmodule Arca.BudgetReservations do
         where:
           e.current_attempt == ^attempt and
             a.state in ^Prima.ExecutionState.open_attempt_states()
+      )
+    )
+  end
+
+  # The attempt's execution is the reservation's root or one of its
+  # descendants, each of which carries that root (`root_execution_id`),
+  # derived at its admission from its parent's row
+  # (`Arca.Execution.admit/3`), never named by its caller.
+  # arca:db-raise-ok inside the caller's transaction
+  defp of_root?(athanor_id, attempt, reservation_id) do
+    Arca.Repo.exists?(
+      from(a in ExecutionAttempt,
+        join: e in Arca.Schemas.Execution,
+        on: e.id == a.execution_id,
+        join: r in BudgetReservation,
+        on: r.root_execution_id == e.root_execution_id,
+        where: a.athanor_id == ^athanor_id and a.attempt == ^attempt,
+        where: e.athanor_id == ^athanor_id,
+        where: r.athanor_id == ^athanor_id and r.id == ^reservation_id
       )
     )
   end

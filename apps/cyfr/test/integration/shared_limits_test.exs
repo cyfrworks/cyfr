@@ -163,10 +163,9 @@ defmodule Cyfr.SharedLimitsTest do
     for service <- [@local, @other] do
       route!(service)
 
-      assert {{:error, {:invoke_denied, :invoke_budget_exhausted}}, refused} =
+      # Refused before its admission: no child's admission was announced.
+      assert {{:error, {:invoke_denied, :invoke_budget_exhausted}}, nil} =
                child!(ctx, authority, root)
-
-      assert attempt(ctx, refused) == nil
     end
 
     # The reservation, asked without the node's count, is as full.
@@ -174,7 +173,7 @@ defmodule Cyfr.SharedLimitsTest do
              Arca.BudgetReservations.charge(
                Sanctum.Context.actor(ctx),
                authority.budget.id,
-               %{id: "probe", attempt: root.attempt, generation: 0, holder_execution_id: nil},
+               %{id: "probe", attempt: root.attempt, holder_execution_id: nil},
                1
              )
 
@@ -204,8 +203,9 @@ defmodule Cyfr.SharedLimitsTest do
     # CYFR asks of the scripted service crosses the wire, which keeps it.
     route!(@other)
     through!(wire)
-    queued = Prima.UUID7.execution_id()
-    waiter = Task.async(fn -> child!(ctx, authority, root, queued) end)
+    test = self()
+    waiter = Task.async(fn -> child!(ctx, authority, root, test) end)
+    assert_receive {:child_admitted, queued}, 10_000
 
     wait_until(
       fn -> Slots.status(@slots).queued_by_class.child == 1 end,
@@ -279,8 +279,9 @@ defmodule Cyfr.SharedLimitsTest do
 
     # Admitted, charged and waiting: no slot is free for its attempt.
     route!(@other)
-    queued = Prima.UUID7.execution_id()
-    waiter = Task.async(fn -> child!(ctx, authority, root, queued) end)
+    test = self()
+    waiter = Task.async(fn -> child!(ctx, authority, root, test) end)
+    assert_receive {:child_admitted, queued}, 10_000
 
     wait_until(
       fn -> Slots.status(@slots).queued_by_class.child == 1 end,
@@ -455,8 +456,9 @@ defmodule Cyfr.SharedLimitsTest do
     do: Opus.run_root(ctx, @stub, chat(), execution_id: id)
 
   # One task of `root`: the stub again, under the authority it runs under.
-  defp child!(ctx, authority, root, id \\ Prima.UUID7.execution_id()),
-    do: run_child!(ctx, authority, root, @stub_ref, chat(), execution_id: id)
+  # Its id is CYFR's to mint: `notify` is told it at the task's admission.
+  defp child!(ctx, authority, root, notify \\ nil),
+    do: run_child!(ctx, authority, root, @stub_ref, chat(), notify: notify)
 
   defp route!(@local), do: route!(:runtime, @stub)
   defp route!(@other), do: route!(:scripted, @stub)
@@ -477,20 +479,20 @@ defmodule Cyfr.SharedLimitsTest do
   # A task the runtime runs, held at the first delta its guest
   # pushes: attached, its guest run, nothing of it written yet.
   defp hold_on_runtime!(ctx, authority, root) do
-    id = Prima.UUID7.execution_id()
-    hold!(:push_deltas, id, once: true)
+    hold!(:push_deltas, next_child_of(root.id), once: true)
     route!(@local)
-    task = Task.async(fn -> child!(ctx, authority, root, id) end)
-    assert_receive {:held, ^id, guest}, 30_000
+    task = Task.async(fn -> child!(ctx, authority, root) end)
+    assert_receive {:held, id, guest}, 30_000
     assert %{state: "running", service_id: @local} = attempt(ctx, id)
     %{id: id, task: task, guest: guest}
   end
 
   # A task the scripted service runs, which never answers.
   defp hold_on_scripted!(ctx, authority, root) do
-    id = Prima.UUID7.execution_id()
     route!(@other)
-    task = Task.async(fn -> child!(ctx, authority, root, id) end)
+    test = self()
+    task = Task.async(fn -> child!(ctx, authority, root, test) end)
+    assert_receive {:child_admitted, id}, 30_000
 
     wait_until(
       fn -> Enum.any?(ScriptedWorker.calls(), &(&1.execution_id == id)) end,

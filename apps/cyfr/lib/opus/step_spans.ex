@@ -32,8 +32,9 @@ defmodule Opus.StepSpans do
   ## Metadata
 
   Identifiers only, the same five on every event, taken from the call:
-  `execution_id` (the child's id when the caller names one, else nil),
-  `root_execution_id`, `athanor_id` (the calling context's),
+  `execution_id` (the run's id when it is known as the clock starts, else
+  nil), `root_execution_id` (a turn's run's own id; nil for a child, whose
+  root its admission derives), `athanor_id` (the calling context's),
   `reference` (the reference asked for) and `function` (the call's
   function), as a run's lifecycle events name them (`Opus.Telemetry`).
   No input, output, header or credential ever rides an event.
@@ -72,8 +73,9 @@ defmodule Opus.StepSpans do
         }
 
   @doc """
-  Start the clock for a call of `function` at `reference` with
-  `run_child/5`'s `opts` (`:execution_id`, `:root_execution_id`, `:ctx`).
+  Start the clock for a call of `function` at `reference` with the
+  identifiers its caller knows (`:execution_id`, `:root_execution_id`,
+  `:ctx`).
   """
   @spec start(String.t(), String.t() | nil, keyword()) :: t()
   def start(reference, function, opts) when is_binary(reference) and is_list(opts) do

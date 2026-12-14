@@ -3,16 +3,15 @@
 
 defmodule Opus.ChargeTest do
   @moduledoc """
-  A child under a known attempt charges the root's reservation row
-  whether or not the caller named the charge: the chain gives an unnamed
-  one an identity and a pre-minted child id, and the row refuses the run
-  when the reservation is full. A charge whose transaction finds this
-  member's slot lost refuses the run as a lost slot, never as a budget.
+  A child under a known attempt charges the root's reservation row under
+  a charge Sanctum's authority mints (`Sanctum.Authority.charge_identity/2`),
+  whatever the caller passed, held by the id Opus mints for the child, and the
+  row refuses the run when the reservation is full. A charge whose transaction finds this member's
+  slot lost refuses the run as a lost slot, never as a budget.
   """
 
   use ExUnit.Case, async: false
 
-  alias Opus.Charge
   alias Prima.Test.AuthorityFixtures
 
   @child "r:local.ta:1.0.0"
@@ -45,27 +44,27 @@ defmodule Opus.ChargeTest do
     {:ok, ctx: ctx, auth: auth, root_id: root_id, attempt: root_attempt.attempt}
   end
 
-  test "identify/1 names an unnamed child under its attempt and mints its id", %{
+  # Opus mints the child's id, the holder's, before it asks for the
+  # identity; that an admitted child's charge is held by it is
+  # `Cyfr.Test.ScriptedWorkerTest`'s.
+  test "charge_identity/2 mints a call's charge under its attempt, held by its execution", %{
     attempt: attempt
   } do
-    opts = Charge.identify(ctx: nil, attempt: attempt)
+    opts = Sanctum.Authority.charge_identity([execution_id: "exec_child"], attempt)
 
-    assert %{id: "chg_" <> _, attempt: ^attempt, generation: 0, holder_execution_id: child} =
+    assert %{id: "chg_" <> _, attempt: ^attempt, holder_execution_id: "exec_child"} =
              Keyword.fetch!(opts, :charge)
 
-    assert child == Keyword.fetch!(opts, :execution_id)
-    assert String.starts_with?(child, "exec_")
+    refute Map.has_key?(Keyword.fetch!(opts, :charge), :generation)
 
-    # A given identity and id are kept; no attempt, no identity.
-    given = %{
-      id: "call:t:1:c1:g0",
-      attempt: attempt,
-      generation: 0,
-      holder_execution_id: "exec_x"
-    }
-
-    assert [charge: ^given] = Charge.identify(charge: given)
-    assert [ctx: nil] = Charge.identify(ctx: nil)
+    # A charge the options carry is discarded: under an attempt one is
+    # minted in its place, under none there is none.
+    named = %{id: "chg_named", attempt: attempt, holder_execution_id: "exec_x"}
+    opts = Sanctum.Authority.charge_identity([charge: named], attempt)
+    assert %{id: "chg_" <> minted, attempt: ^attempt} = Keyword.fetch!(opts, :charge)
+    refute "chg_" <> minted == named.id
+    assert [] = Sanctum.Authority.charge_identity([charge: named], nil)
+    assert [ctx: nil] = Sanctum.Authority.charge_identity([ctx: nil], nil)
   end
 
   test "a full reservation refuses an unnamed child before anything runs", %{
@@ -79,7 +78,7 @@ defmodule Opus.ChargeTest do
       Arca.BudgetReservations.charge(
         Sanctum.Context.actor(ctx),
         auth.budget.id,
-        %{id: "other", attempt: attempt, generation: 0, holder_execution_id: nil},
+        %{id: "other", attempt: attempt, holder_execution_id: nil},
         1
       )
 
@@ -88,7 +87,6 @@ defmodule Opus.ChargeTest do
                ctx: ctx,
                attempt: attempt,
                parent_execution_id: root_id,
-               root_execution_id: root_id,
                declared_needs: []
              )
 
@@ -124,7 +122,7 @@ defmodule Opus.ChargeTest do
       Arca.BudgetReservations.charge(
         Sanctum.Context.actor(ctx),
         auth.budget.id,
-        %{id: "other", attempt: attempt, generation: 0, holder_execution_id: nil},
+        %{id: "other", attempt: attempt, holder_execution_id: nil},
         1
       )
 
@@ -137,7 +135,6 @@ defmodule Opus.ChargeTest do
              ctx: ctx,
              attempt: attempt,
              parent_execution_id: root_id,
-             root_execution_id: root_id,
              declared_needs: []
            )}
         )
@@ -163,12 +160,11 @@ defmodule Opus.ChargeTest do
     slot = Arca.Test.Lease.hold!()
     :ok = Arca.Test.Lease.take_over!(slot)
 
-    assert {:error, :not_owner} =
+    assert {:error, :control_plane_lost} =
              Opus.run_child(auth, @child, nil, @call,
                ctx: ctx,
                attempt: attempt,
                parent_execution_id: root_id,
-               root_execution_id: root_id,
                declared_needs: []
              )
 

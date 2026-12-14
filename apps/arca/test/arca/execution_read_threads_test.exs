@@ -42,8 +42,7 @@ defmodule Arca.ExecutionReadThreadsTest do
             origin: :programmatic
           },
           attrs
-        )
-        |> then(&Map.put_new(&1, :root_execution_id, &1[:parent_execution_id])),
+        ),
         Arca.Test.Actor.standing(@athanor)
       )
 
