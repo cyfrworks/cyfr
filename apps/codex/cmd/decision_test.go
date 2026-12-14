@@ -142,7 +142,7 @@ func TestDecisionCommandTree(t *testing.T) {
 func TestLogList_ShowsTheRequestIdBesideTheCallId(t *testing.T) {
 	row := map[string]any{
 		"id": "call_1", "request_id": "req_1", "user_id": "usr_1", "tool": "storage", "action": "get",
-		"via": "mcp", "status": "success", "duration_ms": 3, "timestamp": "2026-12-01T00:00:00Z",
+		"via": "api", "status": "success", "duration_ms": 3, "timestamp": "2026-12-01T00:00:00Z",
 		"routed_to": nil, "refusal_class": nil, "input": nil, "output": nil, "error": nil,
 	}
 	srv := newCLIServer(t, "", contractAnswer(t, "call_log.list", "logs", "least", map[string]any{"logs": []any{row}}))
@@ -172,5 +172,57 @@ func TestLogList_AnAnswerItCannotReadIsAnError(t *testing.T) {
 		if !strings.Contains(err.Error(), "CYFR's answer to call_log.list is not the shape this command line reads.") {
 			t.Errorf("%s: unexpected error %v", answer, err)
 		}
+	}
+}
+
+// A read cyfr decision list, log list and status show is held to its
+// declaration in both output modes: --json changes how a readable answer is
+// printed, never whether it is read. An answer it cannot read is the
+// command's error under either.
+func TestRecordsReads_TypedInBothOutputModes(t *testing.T) {
+	for _, c := range []struct {
+		args, answer string
+		ok           bool
+	}{
+		{"decision list", `{"decisions":[]}`, true},
+		{"log list", `{"logs":[]}`, true},
+		{"decision list", `{"decisions":["not a decision"]}`, false},
+		{"log list", `{}`, false},
+		{"status", `{"status":"ok","services":{"registry":"ok"}}`, false},
+		{"status", contractAnswer(t, "system.status", "all", "least", nil), true},
+		{"status --scope arca", contractAnswer(t, "system.status", "service", "least", nil), true},
+	} {
+		for _, mode := range []string{"", " --json"} {
+			t.Run(c.args+mode, func(t *testing.T) {
+				srv := newCLIServer(t, "", c.answer)
+				out, err := runCLI(t, srv, strings.Fields(c.args+mode)...)
+				if (err == nil) != c.ok {
+					t.Fatalf("%s: want success %v, got err = %v\n%s", c.answer, c.ok, err, out)
+				}
+				if c.ok && mode != "" && !json.Valid([]byte(out)) {
+					t.Errorf("--json printed no JSON: %s", out)
+				}
+			})
+		}
+	}
+}
+
+// A call row whose via, status or refusal class is outside its vocabulary is
+// not one cyfr log list reads.
+func TestLogList_RefusesAValueOutsideItsVocabulary(t *testing.T) {
+	for _, key := range []string{"via", "status", "refusal_class"} {
+		t.Run(key, func(t *testing.T) {
+			row := map[string]any{
+				"id": "call_1", "request_id": "req_1", "user_id": "usr_1", "tool": "storage", "action": "get",
+				"via": "api", "status": "success", "duration_ms": 3, "timestamp": "2026-12-01T00:00:00Z",
+				"routed_to": nil, "refusal_class": nil, "input": nil, "output": nil, "error": nil,
+			}
+			row[key] = "__unknown__"
+			srv := newCLIServer(t, "", contractAnswer(t, "call_log.list", "logs", "least", map[string]any{"logs": []any{row}}))
+			out, err := runCLI(t, srv, "log", "list")
+			if err == nil || strings.Contains(out, "call_1") {
+				t.Errorf("log list read an unknown %s: err = %v\n%s", key, err, out)
+			}
+		})
 	}
 }

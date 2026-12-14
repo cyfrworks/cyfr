@@ -68,15 +68,17 @@ var logListCmd = &cobra.Command{
 		if err != nil {
 			return handleToolError(err)
 		}
+		// Read in both output modes: --json changes how a readable answer
+		// is printed, never whether it is read.
+		var listed ops.CallLogListAnswer
+		if err := ops.ReadAnswer(result, &listed); err != nil {
+			return errors.New("CYFR's answer to call_log.list is not the shape this command line reads.")
+		}
 		if flagJSON {
 			output.JSON(result)
 			return nil
 		}
 
-		var listed ops.CallLogListAnswer
-		if err := ops.ReadAnswer(result, &listed); err != nil {
-			return errors.New("CYFR's answer to call_log.list is not the shape this command line reads.")
-		}
 		// The call id is what log get reads, the request id what correlate
 		// reads: a row shows both.
 		headers := []string{"id", "request_id", "tool", "action", "status", "duration_ms", "timestamp"}
@@ -91,7 +93,7 @@ var logListCmd = &cobra.Command{
 				"request_id":  text(l.RequestId),
 				"tool":        text(l.Tool),
 				"action":      text(l.Action),
-				"status":      l.Status,
+				"status":      string(l.Status),
 				"duration_ms": duration,
 				"timestamp":   l.Timestamp,
 			})

@@ -104,12 +104,12 @@ defmodule Arca.Providers.Records do
             [
               Arg.new("id", :string, required: true, description: "Execution ID"),
               Arg.new("kind", :string,
-                description: "Which retained payload (default result)",
+                description: "payload only: which retained payload (default result)",
                 enum: ["input", "result"]
               ),
               Arg.new("attempt", :string,
                 description:
-                  "The attempt whose payload to answer (default: the execution's current attempt)"
+                  "payload only: the attempt whose payload to answer (default: the execution's current attempt)"
               )
             ],
             kind: :read,
@@ -119,7 +119,7 @@ defmodule Arca.Providers.Records do
             answers: [payload_answer()]
           )
         ],
-        description: "Query execution records and the payloads they retained",
+        description: "Query execution records - get or list executions",
         title: "Execution Records"
       ),
       retention_tool()
@@ -181,8 +181,7 @@ defmodule Arca.Providers.Records do
           answers: cleanup_answers()
         )
       ],
-      description:
-        "Manage data retention policies: what the athanor keeps of its records, and removing what is past it now",
+      description: "Manage data retention policies - get settings, set settings, or run cleanup",
       title: "Retention"
     )
   end
@@ -242,7 +241,7 @@ defmodule Arca.Providers.Records do
       text.("reference", []),
       text.("input_hash", nullable: true),
       text.("user_id", []),
-      text.("function", nullable: true),
+      text.("function", []),
       text.("reference_digest", nullable: true),
       text.("started_at", description: "ISO 8601"),
       text.("completed_at", nullable: true, description: "ISO 8601"),
@@ -257,12 +256,11 @@ defmodule Arca.Providers.Records do
   end
 
   # What retention's actions answer: the settings as they stand, the
-  # same after a change, and what a cleanup did or would do. `action` is
-  # the handler's echo of the action called. No word of an entry names
-  # an action.
+  # same after a change, and what a cleanup did or would do. No word of
+  # an entry names an action.
   defp settings_answer,
     do:
-      Prima.Arg.new("settings", {:record, [action_echo(), settings_field()]},
+      Prima.Arg.new("settings", {:record, [action_echo("get"), settings_field()]},
         description: "The athanor's retention settings"
       )
 
@@ -271,7 +269,11 @@ defmodule Arca.Providers.Records do
       Prima.Arg.new(
         "updated",
         {:record,
-         [action_echo(), Prima.Arg.new("updated", :boolean, required: true), settings_field()]},
+         [
+           action_echo("set"),
+           Prima.Arg.new("updated", :boolean, required: true),
+           settings_field()
+         ]},
         description: "The settings as they now stand, every key included"
       )
 
@@ -286,26 +288,28 @@ defmodule Arca.Providers.Records do
     count = fn name -> Prima.Arg.new(name, :integer, required: true) end
 
     [
-      Prima.Arg.new("deleted", {:record, [action_echo(), kind, count.("deleted")]},
+      Prima.Arg.new("deleted", {:record, [action_echo("cleanup"), kind, count.("deleted")]},
         description: "With dry_run false, for a kind that deletes: how many records went"
       ),
       Prima.Arg.new(
         "would_delete",
-        {:record, [action_echo(), kind, dry_run, count.("would_delete")]},
+        {:record, [action_echo("cleanup"), kind, dry_run, count.("would_delete")]},
         description: "With dry_run true, for a kind that deletes: how many records would go"
       ),
-      Prima.Arg.new("archived", {:record, [action_echo(), kind, count.("archived")]},
+      Prima.Arg.new("archived", {:record, [action_echo("cleanup"), kind, count.("archived")]},
         description: "With dry_run false, for archive_days: how many threads were archived"
       ),
       Prima.Arg.new(
         "would_archive",
-        {:record, [action_echo(), kind, dry_run, count.("would_archive")]},
+        {:record, [action_echo("cleanup"), kind, dry_run, count.("would_archive")]},
         description: "With dry_run true, for archive_days: how many threads would be archived"
       )
     ]
   end
 
-  defp action_echo, do: Prima.Arg.new("action", :string, required: true)
+  # The handler's echo of the action called: each operation answers its
+  # own name.
+  defp action_echo(action), do: Prima.Arg.new("action", :string, required: true, enum: [action])
 
   defp settings_field,
     do:

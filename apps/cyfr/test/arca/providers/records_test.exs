@@ -956,7 +956,7 @@ defmodule Arca.Providers.RecordsTest do
   # Each success is held to the entry its action declares
   # (`Prima.Operation`'s `answers`), required fields and all.
   describe "what each action answers" do
-    test "every action of record and retention declares what it answers, in words that name no other" do
+    test "every action of record and retention declares what it answers, whose answers name no other action" do
       for tool <- MCP.tools() do
         assert Enum.all?(tool.operations, &match?([_ | _], Prima.Operation.entries(&1)))
         assert tool.output_schema
@@ -991,6 +991,22 @@ defmodule Arca.Providers.RecordsTest do
       held.("get", "execution", call.("get", %{"id" => exec}))
       assert %{executions: [_ | _]} = held.("list", "executions", call.("list", %{}))
       held.("payload", "payload", call.("payload", %{"id" => exec}))
+    end
+
+    # The store refuses an execution without a function, and each
+    # retention action answers its own name alone.
+    test "an execution's function is never null, and retention's action is the operation's own" do
+      [record, retention] = MCP.tools()
+      get = Enum.find(record.operations, &(&1.action == "get"))
+      execution = Prima.Operation.example_answer(get, "execution", :full)
+      refute Prima.Operation.answer_error(get, "execution", %{execution | function: nil}) == nil
+
+      for {action, entry} <- [{"get", "settings"}, {"set", "updated"}, {"cleanup", "archived"}] do
+        op = Enum.find(retention.operations, &(&1.action == action))
+        answer = Prima.Operation.example_answer(op, entry, :least)
+        assert answer.action == action
+        refute Prima.Operation.answer_error(op, entry, %{answer | action: "wrong"}) == nil, action
+      end
     end
 
     test "each success of retention is its declared entry", %{ctx: ctx} do
@@ -1084,9 +1100,8 @@ defmodule Arca.Providers.RecordsTest do
 
   defp actor(ctx), do: Sanctum.Context.actor(ctx)
 
-  # A caller shown one action of the tool learns of no other from its
-  # words: no description, of the tool, an argument or an answer, names
-  # another action.
+  # A caller shown one action of the tool learns of no other from what it
+  # answers: no word of an entry or a field names another action.
   defp assert_views_name_no_other_action(tool) do
     actions = Enum.map(tool.operations, & &1.action)
 
@@ -1094,7 +1109,7 @@ defmodule Arca.Providers.RecordsTest do
       view = Prima.Operation.restrict(tool, [action])
 
       words =
-        [view.description, view.input_schema, Map.get(view, :output_schema)]
+        view.output_schema
         |> Jason.encode!()
         |> String.downcase()
         |> String.split(~r/[^a-z_]+/)

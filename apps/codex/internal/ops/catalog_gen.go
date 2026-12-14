@@ -1757,7 +1757,7 @@ func (args *CallLogCorrelateArgs) UnmarshalJSON(data []byte) error {
 
 // CallLogGetArgs carries arguments for call_log.get.
 type CallLogGetArgs struct {
-	// The row's id: the one recorded call's id, not its ingress request_id.
+	// The row's id, as list answers it: the one recorded call's id, not its ingress request_id.
 	Id string `json:"id"`
 }
 
@@ -3713,7 +3713,7 @@ func (args *FeedRemoveArgs) UnmarshalJSON(data []byte) error {
 
 // FileAcceptArgs carries arguments for file.accept.
 type FileAcceptArgs struct {
-	// The sent copy's id, ofr_…
+	// The offer, ofr_…
 	OfferId string `json:"offer_id"`
 	// A folder under data/ to accept into; data/inbox/<sender>/ by default
 	Folder Field[string] `json:"folder,omitzero"`
@@ -3741,7 +3741,7 @@ func (args *FileAcceptArgs) UnmarshalJSON(data []byte) error {
 
 // FileDeclineArgs carries arguments for file.decline.
 type FileDeclineArgs struct {
-	// The sent copy's id, ofr_…
+	// The offer, ofr_…
 	OfferId string `json:"offer_id"`
 }
 
@@ -3927,7 +3927,7 @@ func (args *FileReadArgs) UnmarshalJSON(data []byte) error {
 
 // FileWithdrawArgs carries arguments for file.withdraw.
 type FileWithdrawArgs struct {
-	// The sent copy's id, ofr_…
+	// The offer, ofr_…
 	OfferId string `json:"offer_id"`
 }
 
@@ -5606,9 +5606,9 @@ func (args *RecordListArgs) UnmarshalJSON(data []byte) error {
 type RecordPayloadArgs struct {
 	// Execution ID
 	Id string `json:"id"`
-	// Which retained payload (default result)
+	// payload only: which retained payload (default result)
 	Kind Field[string] `json:"kind,omitzero"`
-	// The attempt whose payload to answer (default: the execution's current attempt)
+	// payload only: the attempt whose payload to answer (default: the execution's current attempt)
 	Attempt Field[string] `json:"attempt,omitzero"`
 }
 
@@ -7549,11 +7549,11 @@ func (args *StatePutArgs) UnmarshalJSON(data []byte) error {
 
 // SystemNotifyArgs carries arguments for system.notify.
 type SystemNotifyArgs struct {
-	// Webhook URL destination
+	// For notify: webhook URL destination
 	Target string `json:"target"`
-	// Event type (e.g., 'build.complete')
+	// For notify: event type (e.g., 'build.complete')
 	Event string `json:"event"`
-	// Additional data to include
+	// For notify: additional data to include
 	Payload Field[map[string]any] `json:"payload,omitzero"`
 }
 
@@ -7579,7 +7579,7 @@ func (args *SystemNotifyArgs) UnmarshalJSON(data []byte) error {
 
 // SystemStatusArgs carries arguments for system.status.
 type SystemStatusArgs struct {
-	// Which service(s) to check. Default: all
+	// For status: which service(s) to check. Default: all
 	Scope Field[string] `json:"scope,omitzero"`
 }
 
@@ -8090,7 +8090,7 @@ func (args *TinctureInvokeProtectedArgs) UnmarshalJSON(data []byte) error {
 
 // ToolsListArgs carries arguments for tools.list.
 type ToolsListArgs struct {
-	// Preview available tools as seen by this reagent (e.g. 'r:local.my-agent:0.1.0'). A reagent whose manifest declares caps.tools sees its in-chain plane; any other sees every tool.
+	// For list: preview available tools as seen by this reagent (e.g. 'r:local.my-agent:0.1.0'). A reagent whose manifest declares caps.tools sees its in-chain plane; any other sees the full list.
 	EntryRef Field[string] `json:"entry_ref,omitzero"`
 }
 
@@ -8842,17 +8842,17 @@ type CallLogCorrelateAnswerCallLogsItem struct {
 	RequestId *string `json:"request_id"`
 	UserId    string  `json:"user_id"`
 	// ISO 8601
-	Timestamp    string          `json:"timestamp"`
-	Tool         *string         `json:"tool"`
-	Action       *string         `json:"action"`
-	Via          string          `json:"via"`
-	Status       string          `json:"status"`
-	DurationMs   *Int            `json:"duration_ms"`
-	RoutedTo     *string         `json:"routed_to"`
-	RefusalClass *string         `json:"refusal_class"`
-	Input        json.RawMessage `json:"input"`
-	Output       json.RawMessage `json:"output"`
-	Error        *string         `json:"error"`
+	Timestamp    string                                          `json:"timestamp"`
+	Tool         *string                                         `json:"tool"`
+	Action       *string                                         `json:"action"`
+	Via          CallLogCorrelateAnswerCallLogsItemVia           `json:"via"`
+	Status       CallLogCorrelateAnswerCallLogsItemStatus        `json:"status"`
+	DurationMs   *Int                                            `json:"duration_ms"`
+	RoutedTo     *string                                         `json:"routed_to"`
+	RefusalClass *CallLogCorrelateAnswerCallLogsItemRefusalClass `json:"refusal_class"`
+	Input        json.RawMessage                                 `json:"input"`
+	Output       json.RawMessage                                 `json:"output"`
+	Error        *string                                         `json:"error"`
 }
 
 // UnmarshalJSON reads a required field's presence and ignores a field it does not name.
@@ -8866,13 +8866,37 @@ func (answer *CallLogCorrelateAnswerCallLogsItem) UnmarshalJSON(data []byte) err
 	return nil
 }
 
+// CallLogCorrelateAnswerCallLogsItemVia is one of "mcp", "api", "device", "frame", "webhook", "schedule", "screen", "assistant", "turn", "run".
+type CallLogCorrelateAnswerCallLogsItemVia string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *CallLogCorrelateAnswerCallLogsItemVia) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "mcp", "api", "device", "frame", "webhook", "schedule", "screen", "assistant", "turn", "run")
+}
+
+// CallLogCorrelateAnswerCallLogsItemStatus is one of "pending", "success", "error".
+type CallLogCorrelateAnswerCallLogsItemStatus string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *CallLogCorrelateAnswerCallLogsItemStatus) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "pending", "success", "error")
+}
+
+// CallLogCorrelateAnswerCallLogsItemRefusalClass is one of "unauthenticated", "forbidden", "confirmation_required", "setup_required", "invalid_argument", "not_found", "conflict", "stale", "rate_limited", "not_owner", "unavailable", "corrupt", "timeout", "cancelled", "uncertain", "internal".
+type CallLogCorrelateAnswerCallLogsItemRefusalClass string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *CallLogCorrelateAnswerCallLogsItemRefusalClass) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "unauthenticated", "forbidden", "confirmation_required", "setup_required", "invalid_argument", "not_found", "conflict", "stale", "rate_limited", "not_owner", "unavailable", "corrupt", "timeout", "cancelled", "uncertain", "internal")
+}
+
 type CallLogCorrelateAnswerExecutionsItem struct {
 	Id              string  `json:"id"`
 	RequestId       *string `json:"request_id"`
 	Reference       string  `json:"reference"`
 	InputHash       *string `json:"input_hash"`
 	UserId          string  `json:"user_id"`
-	Function        *string `json:"function"`
+	Function        string  `json:"function"`
 	ReferenceDigest *string `json:"reference_digest"`
 	// ISO 8601
 	StartedAt string `json:"started_at"`
@@ -9009,17 +9033,17 @@ type CallLogGetAnswer struct {
 	RequestId *string `json:"request_id"`
 	UserId    string  `json:"user_id"`
 	// ISO 8601
-	Timestamp    string          `json:"timestamp"`
-	Tool         *string         `json:"tool"`
-	Action       *string         `json:"action"`
-	Via          string          `json:"via"`
-	Status       string          `json:"status"`
-	DurationMs   *Int            `json:"duration_ms"`
-	RoutedTo     *string         `json:"routed_to"`
-	RefusalClass *string         `json:"refusal_class"`
-	Input        json.RawMessage `json:"input"`
-	Output       json.RawMessage `json:"output"`
-	Error        *string         `json:"error"`
+	Timestamp    string                        `json:"timestamp"`
+	Tool         *string                       `json:"tool"`
+	Action       *string                       `json:"action"`
+	Via          CallLogGetAnswerVia           `json:"via"`
+	Status       CallLogGetAnswerStatus        `json:"status"`
+	DurationMs   *Int                          `json:"duration_ms"`
+	RoutedTo     *string                       `json:"routed_to"`
+	RefusalClass *CallLogGetAnswerRefusalClass `json:"refusal_class"`
+	Input        json.RawMessage               `json:"input"`
+	Output       json.RawMessage               `json:"output"`
+	Error        *string                       `json:"error"`
 }
 
 // UnmarshalJSON reads a required field's presence and ignores a field it does not name.
@@ -9031,6 +9055,30 @@ func (answer *CallLogGetAnswer) UnmarshalJSON(data []byte) error {
 	}
 	*answer = CallLogGetAnswer(value)
 	return nil
+}
+
+// CallLogGetAnswerVia is one of "mcp", "api", "device", "frame", "webhook", "schedule", "screen", "assistant", "turn", "run".
+type CallLogGetAnswerVia string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *CallLogGetAnswerVia) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "mcp", "api", "device", "frame", "webhook", "schedule", "screen", "assistant", "turn", "run")
+}
+
+// CallLogGetAnswerStatus is one of "pending", "success", "error".
+type CallLogGetAnswerStatus string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *CallLogGetAnswerStatus) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "pending", "success", "error")
+}
+
+// CallLogGetAnswerRefusalClass is one of "unauthenticated", "forbidden", "confirmation_required", "setup_required", "invalid_argument", "not_found", "conflict", "stale", "rate_limited", "not_owner", "unavailable", "corrupt", "timeout", "cancelled", "uncertain", "internal".
+type CallLogGetAnswerRefusalClass string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *CallLogGetAnswerRefusalClass) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "unauthenticated", "forbidden", "confirmation_required", "setup_required", "invalid_argument", "not_found", "conflict", "stale", "rate_limited", "not_owner", "unavailable", "corrupt", "timeout", "cancelled", "uncertain", "internal")
 }
 
 // CallLogListAnswer is what call_log.list answers.
@@ -9055,17 +9103,17 @@ type CallLogListAnswerLogsItem struct {
 	RequestId *string `json:"request_id"`
 	UserId    string  `json:"user_id"`
 	// ISO 8601
-	Timestamp    string          `json:"timestamp"`
-	Tool         *string         `json:"tool"`
-	Action       *string         `json:"action"`
-	Via          string          `json:"via"`
-	Status       string          `json:"status"`
-	DurationMs   *Int            `json:"duration_ms"`
-	RoutedTo     *string         `json:"routed_to"`
-	RefusalClass *string         `json:"refusal_class"`
-	Input        json.RawMessage `json:"input"`
-	Output       json.RawMessage `json:"output"`
-	Error        *string         `json:"error"`
+	Timestamp    string                                 `json:"timestamp"`
+	Tool         *string                                `json:"tool"`
+	Action       *string                                `json:"action"`
+	Via          CallLogListAnswerLogsItemVia           `json:"via"`
+	Status       CallLogListAnswerLogsItemStatus        `json:"status"`
+	DurationMs   *Int                                   `json:"duration_ms"`
+	RoutedTo     *string                                `json:"routed_to"`
+	RefusalClass *CallLogListAnswerLogsItemRefusalClass `json:"refusal_class"`
+	Input        json.RawMessage                        `json:"input"`
+	Output       json.RawMessage                        `json:"output"`
+	Error        *string                                `json:"error"`
 }
 
 // UnmarshalJSON reads a required field's presence and ignores a field it does not name.
@@ -9077,6 +9125,30 @@ func (answer *CallLogListAnswerLogsItem) UnmarshalJSON(data []byte) error {
 	}
 	*answer = CallLogListAnswerLogsItem(value)
 	return nil
+}
+
+// CallLogListAnswerLogsItemVia is one of "mcp", "api", "device", "frame", "webhook", "schedule", "screen", "assistant", "turn", "run".
+type CallLogListAnswerLogsItemVia string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *CallLogListAnswerLogsItemVia) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "mcp", "api", "device", "frame", "webhook", "schedule", "screen", "assistant", "turn", "run")
+}
+
+// CallLogListAnswerLogsItemStatus is one of "pending", "success", "error".
+type CallLogListAnswerLogsItemStatus string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *CallLogListAnswerLogsItemStatus) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "pending", "success", "error")
+}
+
+// CallLogListAnswerLogsItemRefusalClass is one of "unauthenticated", "forbidden", "confirmation_required", "setup_required", "invalid_argument", "not_found", "conflict", "stale", "rate_limited", "not_owner", "unavailable", "corrupt", "timeout", "cancelled", "uncertain", "internal".
+type CallLogListAnswerLogsItemRefusalClass string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *CallLogListAnswerLogsItemRefusalClass) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "unauthenticated", "forbidden", "confirmation_required", "setup_required", "invalid_argument", "not_found", "conflict", "stale", "rate_limited", "not_owner", "unavailable", "corrupt", "timeout", "cancelled", "uncertain", "internal")
 }
 
 // CallLogStatsAnswer is what call_log.stats answers.
@@ -9126,17 +9198,17 @@ type DecisionCorrelateAnswerCallLogsItem struct {
 	RequestId *string `json:"request_id"`
 	UserId    string  `json:"user_id"`
 	// ISO 8601
-	Timestamp    string          `json:"timestamp"`
-	Tool         *string         `json:"tool"`
-	Action       *string         `json:"action"`
-	Via          string          `json:"via"`
-	Status       string          `json:"status"`
-	DurationMs   *Int            `json:"duration_ms"`
-	RoutedTo     *string         `json:"routed_to"`
-	RefusalClass *string         `json:"refusal_class"`
-	Input        json.RawMessage `json:"input"`
-	Output       json.RawMessage `json:"output"`
-	Error        *string         `json:"error"`
+	Timestamp    string                                           `json:"timestamp"`
+	Tool         *string                                          `json:"tool"`
+	Action       *string                                          `json:"action"`
+	Via          DecisionCorrelateAnswerCallLogsItemVia           `json:"via"`
+	Status       DecisionCorrelateAnswerCallLogsItemStatus        `json:"status"`
+	DurationMs   *Int                                             `json:"duration_ms"`
+	RoutedTo     *string                                          `json:"routed_to"`
+	RefusalClass *DecisionCorrelateAnswerCallLogsItemRefusalClass `json:"refusal_class"`
+	Input        json.RawMessage                                  `json:"input"`
+	Output       json.RawMessage                                  `json:"output"`
+	Error        *string                                          `json:"error"`
 }
 
 // UnmarshalJSON reads a required field's presence and ignores a field it does not name.
@@ -9150,13 +9222,37 @@ func (answer *DecisionCorrelateAnswerCallLogsItem) UnmarshalJSON(data []byte) er
 	return nil
 }
 
+// DecisionCorrelateAnswerCallLogsItemVia is one of "mcp", "api", "device", "frame", "webhook", "schedule", "screen", "assistant", "turn", "run".
+type DecisionCorrelateAnswerCallLogsItemVia string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *DecisionCorrelateAnswerCallLogsItemVia) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "mcp", "api", "device", "frame", "webhook", "schedule", "screen", "assistant", "turn", "run")
+}
+
+// DecisionCorrelateAnswerCallLogsItemStatus is one of "pending", "success", "error".
+type DecisionCorrelateAnswerCallLogsItemStatus string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *DecisionCorrelateAnswerCallLogsItemStatus) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "pending", "success", "error")
+}
+
+// DecisionCorrelateAnswerCallLogsItemRefusalClass is one of "unauthenticated", "forbidden", "confirmation_required", "setup_required", "invalid_argument", "not_found", "conflict", "stale", "rate_limited", "not_owner", "unavailable", "corrupt", "timeout", "cancelled", "uncertain", "internal".
+type DecisionCorrelateAnswerCallLogsItemRefusalClass string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *DecisionCorrelateAnswerCallLogsItemRefusalClass) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "unauthenticated", "forbidden", "confirmation_required", "setup_required", "invalid_argument", "not_found", "conflict", "stale", "rate_limited", "not_owner", "unavailable", "corrupt", "timeout", "cancelled", "uncertain", "internal")
+}
+
 type DecisionCorrelateAnswerExecutionsItem struct {
 	Id              string  `json:"id"`
 	RequestId       *string `json:"request_id"`
 	Reference       string  `json:"reference"`
 	InputHash       *string `json:"input_hash"`
 	UserId          string  `json:"user_id"`
-	Function        *string `json:"function"`
+	Function        string  `json:"function"`
 	ReferenceDigest *string `json:"reference_digest"`
 	// ISO 8601
 	StartedAt string `json:"started_at"`
@@ -9664,7 +9760,7 @@ type FileAcceptAnswerReceiptsItem struct {
 	OfferId      string                               `json:"offer_id"`
 	Filename     string                               `json:"filename"`
 	Size         Int                                  `json:"size"`
-	Status       string                               `json:"status"`
+	Status       FileAcceptAnswerReceiptsItemStatus   `json:"status"`
 	AttemptState *string                              `json:"attempt_state"`
 	Delivery     FileAcceptAnswerReceiptsItemDelivery `json:"delivery"`
 }
@@ -9680,6 +9776,14 @@ func (answer *FileAcceptAnswerReceiptsItem) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// FileAcceptAnswerReceiptsItemStatus is one of "received", "published", "completed", "failed".
+type FileAcceptAnswerReceiptsItemStatus string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *FileAcceptAnswerReceiptsItemStatus) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "received", "published", "completed", "failed")
+}
+
 // FileAcceptAnswerReceiptsItemDelivery is one of "landed", "landing", "failed".
 type FileAcceptAnswerReceiptsItemDelivery string
 
@@ -9690,8 +9794,8 @@ func (value *FileAcceptAnswerReceiptsItemDelivery) UnmarshalJSON(data []byte) er
 
 // FileDeclineAnswer is what file.decline answers.
 type FileDeclineAnswer struct {
-	OfferId string `json:"offer_id"`
-	Status  string `json:"status"`
+	OfferId string                  `json:"offer_id"`
+	Status  FileDeclineAnswerStatus `json:"status"`
 }
 
 // UnmarshalJSON reads a required field's presence and ignores a field it does not name.
@@ -9703,6 +9807,14 @@ func (answer *FileDeclineAnswer) UnmarshalJSON(data []byte) error {
 	}
 	*answer = FileDeclineAnswer(value)
 	return nil
+}
+
+// FileDeclineAnswerStatus is one of "offered", "accepted", "declined", "withdrawn", "expired".
+type FileDeclineAnswerStatus string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *FileDeclineAnswerStatus) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "offered", "accepted", "declined", "withdrawn", "expired")
 }
 
 // FileDeleteAnswer is what file.delete answers.
@@ -9858,10 +9970,10 @@ func (answer *FileOffersAnswer) UnmarshalJSON(data []byte) error {
 }
 
 type FileOffersAnswerInboxItem struct {
-	OfferId  string `json:"offer_id"`
-	Status   string `json:"status"`
-	Filename string `json:"filename"`
-	Size     Int    `json:"size"`
+	OfferId  string                          `json:"offer_id"`
+	Status   FileOffersAnswerInboxItemStatus `json:"status"`
+	Filename string                          `json:"filename"`
+	Size     Int                             `json:"size"`
 	// ISO 8601
 	ExpiresAt string `json:"expires_at"`
 	Sender    string `json:"sender"`
@@ -9880,11 +9992,19 @@ func (answer *FileOffersAnswerInboxItem) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// FileOffersAnswerInboxItemStatus is one of "offered", "accepted", "declined", "withdrawn", "expired".
+type FileOffersAnswerInboxItemStatus string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *FileOffersAnswerInboxItemStatus) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "offered", "accepted", "declined", "withdrawn", "expired")
+}
+
 type FileOffersAnswerOutboxItem struct {
-	OfferId  string `json:"offer_id"`
-	Status   string `json:"status"`
-	Filename string `json:"filename"`
-	Size     Int    `json:"size"`
+	OfferId  string                           `json:"offer_id"`
+	Status   FileOffersAnswerOutboxItemStatus `json:"status"`
+	Filename string                           `json:"filename"`
+	Size     Int                              `json:"size"`
 	// ISO 8601
 	ExpiresAt string `json:"expires_at"`
 	Recipient string `json:"recipient"`
@@ -9901,11 +10021,19 @@ func (answer *FileOffersAnswerOutboxItem) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// FileOffersAnswerOutboxItemStatus is one of "offered", "accepted", "declined", "withdrawn", "expired".
+type FileOffersAnswerOutboxItemStatus string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *FileOffersAnswerOutboxItemStatus) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "offered", "accepted", "declined", "withdrawn", "expired")
+}
+
 type FileOffersAnswerReceiptsItem struct {
 	OfferId      string                               `json:"offer_id"`
 	Filename     string                               `json:"filename"`
 	Size         Int                                  `json:"size"`
-	Status       string                               `json:"status"`
+	Status       FileOffersAnswerReceiptsItemStatus   `json:"status"`
 	AttemptState *string                              `json:"attempt_state"`
 	Delivery     FileOffersAnswerReceiptsItemDelivery `json:"delivery"`
 }
@@ -9919,6 +10047,14 @@ func (answer *FileOffersAnswerReceiptsItem) UnmarshalJSON(data []byte) error {
 	}
 	*answer = FileOffersAnswerReceiptsItem(value)
 	return nil
+}
+
+// FileOffersAnswerReceiptsItemStatus is one of "received", "published", "completed", "failed".
+type FileOffersAnswerReceiptsItemStatus string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *FileOffersAnswerReceiptsItemStatus) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "received", "published", "completed", "failed")
 }
 
 // FileOffersAnswerReceiptsItemDelivery is one of "landed", "landing", "failed".
@@ -9960,8 +10096,8 @@ func (value *FileReadAnswerEncoding) UnmarshalJSON(data []byte) error {
 
 // FileWithdrawAnswer is what file.withdraw answers.
 type FileWithdrawAnswer struct {
-	OfferId string `json:"offer_id"`
-	Status  string `json:"status"`
+	OfferId string                   `json:"offer_id"`
+	Status  FileWithdrawAnswerStatus `json:"status"`
 }
 
 // UnmarshalJSON reads a required field's presence and ignores a field it does not name.
@@ -9973,6 +10109,14 @@ func (answer *FileWithdrawAnswer) UnmarshalJSON(data []byte) error {
 	}
 	*answer = FileWithdrawAnswer(value)
 	return nil
+}
+
+// FileWithdrawAnswerStatus is one of "offered", "accepted", "declined", "withdrawn", "expired".
+type FileWithdrawAnswerStatus string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *FileWithdrawAnswerStatus) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "offered", "accepted", "declined", "withdrawn", "expired")
 }
 
 // FileWriteAnswer is what file.write answers.
@@ -10112,7 +10256,7 @@ type RecordGetAnswer struct {
 	Reference       string  `json:"reference"`
 	InputHash       *string `json:"input_hash"`
 	UserId          string  `json:"user_id"`
-	Function        *string `json:"function"`
+	Function        string  `json:"function"`
 	ReferenceDigest *string `json:"reference_digest"`
 	// ISO 8601
 	StartedAt string `json:"started_at"`
@@ -10168,7 +10312,7 @@ type RecordListAnswerExecutionsItem struct {
 	Reference       string  `json:"reference"`
 	InputHash       *string `json:"input_hash"`
 	UserId          string  `json:"user_id"`
-	Function        *string `json:"function"`
+	Function        string  `json:"function"`
 	ReferenceDigest *string `json:"reference_digest"`
 	// ISO 8601
 	StartedAt string `json:"started_at"`
@@ -10253,7 +10397,7 @@ func (answer *ResourceReadAnswer) UnmarshalJSON(data []byte) error {
 
 // RetentionCleanupAnswer is what retention.cleanup answers.
 type RetentionCleanupAnswer struct {
-	Action       string                            `json:"action"`
+	Action       RetentionCleanupAnswerAction      `json:"action"`
 	CleanupType  RetentionCleanupAnswerCleanupType `json:"cleanup_type"`
 	Deleted      Field[Int]                        `json:"deleted,omitzero"`
 	DryRun       Field[bool]                       `json:"dry_run,omitzero"`
@@ -10273,6 +10417,14 @@ func (answer *RetentionCleanupAnswer) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// RetentionCleanupAnswerAction is one of "cleanup".
+type RetentionCleanupAnswerAction string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *RetentionCleanupAnswerAction) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "cleanup")
+}
+
 // RetentionCleanupAnswerCleanupType is one of "executions", "execution_days", "payload_days", "webhook_payload_days", "schedule_payload_days", "system_payload_days", "builds", "call_log_days", "policy_log_days", "decisions_days", "archive_days", "staging_days", "write_intent_days", "fenced_staging_days", "projection_tombstone_days", "frame_credential_days", "file_offer_days", "file_receipt_days", "outbox_record_days", "object_generation_days".
 type RetentionCleanupAnswerCleanupType string
 
@@ -10283,7 +10435,7 @@ func (value *RetentionCleanupAnswerCleanupType) UnmarshalJSON(data []byte) error
 
 // RetentionGetAnswer is what retention.get answers.
 type RetentionGetAnswer struct {
-	Action   string                     `json:"action"`
+	Action   RetentionGetAnswerAction   `json:"action"`
 	Settings RetentionGetAnswerSettings `json:"settings"`
 }
 
@@ -10296,6 +10448,14 @@ func (answer *RetentionGetAnswer) UnmarshalJSON(data []byte) error {
 	}
 	*answer = RetentionGetAnswer(value)
 	return nil
+}
+
+// RetentionGetAnswerAction is one of "get".
+type RetentionGetAnswerAction string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *RetentionGetAnswerAction) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "get")
 }
 
 type RetentionGetAnswerSettings struct {
@@ -10354,7 +10514,7 @@ func (answer *RetentionGetAnswerSettings) UnmarshalJSON(data []byte) error {
 
 // RetentionSetAnswer is what retention.set answers.
 type RetentionSetAnswer struct {
-	Action   string                     `json:"action"`
+	Action   RetentionSetAnswerAction   `json:"action"`
 	Updated  bool                       `json:"updated"`
 	Settings RetentionSetAnswerSettings `json:"settings"`
 }
@@ -10368,6 +10528,14 @@ func (answer *RetentionSetAnswer) UnmarshalJSON(data []byte) error {
 	}
 	*answer = RetentionSetAnswer(value)
 	return nil
+}
+
+// RetentionSetAnswerAction is one of "set".
+type RetentionSetAnswerAction string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *RetentionSetAnswerAction) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "set")
 }
 
 type RetentionSetAnswerSettings struct {

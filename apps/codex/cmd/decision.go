@@ -62,13 +62,15 @@ var decisionListCmd = &cobra.Command{
 		if err != nil {
 			return handleToolError(err)
 		}
-		if flagJSON {
-			output.JSON(result)
-			return nil
-		}
+		// Read in both output modes: --json changes how a readable answer
+		// is printed, never whether it is read.
 		var listed ops.DecisionListAnswer
 		if err := ops.ReadAnswer(result, &listed); err != nil {
 			return errors.New("CYFR's answer to decision.list is not the shape this command line reads.")
+		}
+		if flagJSON {
+			output.JSON(result)
+			return nil
 		}
 		output.Table(decisionHeaders, decisionRows(listed))
 		return nil

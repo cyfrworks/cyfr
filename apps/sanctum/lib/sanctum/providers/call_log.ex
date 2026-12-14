@@ -76,7 +76,7 @@ defmodule Sanctum.Providers.CallLog do
               Arg.new("id", :string,
                 required: true,
                 description:
-                  "The row's id: the one recorded call's id, not its ingress request_id."
+                  "The row's id, as list answers it: the one recorded call's id, not its ingress request_id."
               )
             ],
             kind: :read,
@@ -118,8 +118,7 @@ defmodule Sanctum.Providers.CallLog do
             answers: [stats_answer()]
           )
         ],
-        description:
-          "Query the call log: its rows, what a request left behind, and the counts of recent calls",
+        description: "Query call logs - list, get, correlate, or view stats",
         title: "Call Log"
       )
     ]
@@ -199,11 +198,14 @@ defmodule Sanctum.Providers.CallLog do
       text.("timestamp", description: "ISO 8601"),
       text.("tool", nullable: true),
       text.("action", nullable: true),
-      text.("via", []),
-      text.("status", []),
+      text.("via", enum: Enum.map(Prima.Via.doors(), &Prima.Via.to_wire/1)),
+      text.("status", enum: Arca.CallLog.statuses()),
       Prima.Arg.new("duration_ms", :integer, required: true, nullable: true),
       text.("routed_to", nullable: true),
-      text.("refusal_class", nullable: true),
+      text.("refusal_class",
+        nullable: true,
+        enum: Enum.map(Prima.Refusal.classes(), &Atom.to_string/1)
+      ),
       # The call's own, sanitized as recorded; null when none was kept.
       Prima.Arg.new("input", :json, required: true, nullable: true),
       Prima.Arg.new("output", :json, required: true, nullable: true),

@@ -45,7 +45,14 @@ var statusCmd = &cobra.Command{
 		if err != nil {
 			return handleToolError(err)
 		}
+		// Read in both output modes: --json changes how a readable answer
+		// is printed, never whether it is read.
+		var status ops.SystemStatusAnswer
+		unread := ops.ReadAnswer(result, &status)
 		if flagJSON {
+			if unread != nil {
+				return errors.New("CYFR's answer to system.status is not the shape this command line reads.")
+			}
 			result["cli_version"] = version.Version
 			result["cli_commit"] = version.Commit
 			result["cli_date"] = version.Date
@@ -54,8 +61,7 @@ var statusCmd = &cobra.Command{
 			fmt.Printf("cyfr v%s (commit: %s, built: %s)\n\n", version.Version, version.Commit, version.Date)
 			output.KeyValue(statusRows("", result))
 
-			var status ops.SystemStatusAnswer
-			if err := ops.ReadAnswer(result, &status); err != nil {
+			if unread != nil {
 				return errors.New("CYFR's answer to system.status is not the shape this command line reads; it is shown above as given.")
 			}
 			// Hint if registry is not reachable

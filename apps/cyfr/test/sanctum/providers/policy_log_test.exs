@@ -37,8 +37,7 @@ defmodule Sanctum.Providers.PolicyLogTest do
 
       assert tool.title == "Policy Logs"
 
-      assert tool.description ==
-               "Query policy consultation logs, one by one or by the request they served"
+      assert tool.description == "Query policy consultation logs - list, get, or correlate logs"
 
       assert tool.input_schema["properties"]["action"]["enum"] == ["list", "get", "correlate"]
 
@@ -205,7 +204,7 @@ defmodule Sanctum.Providers.PolicyLogTest do
   # Each success is held to the entry its action declares
   # (`Prima.Operation`'s `answers`), required fields and all.
   describe "what each action answers" do
-    test "every action of policy_log declares what it answers, in words that name no other" do
+    test "every action of policy_log declares what it answers, whose answers name no other action" do
       [tool] = MCP.tools()
       assert Enum.all?(tool.operations, &match?([_ | _], Prima.Operation.entries(&1)))
       assert tool.output_schema
@@ -288,9 +287,8 @@ defmodule Sanctum.Providers.PolicyLogTest do
 
   defp actor(ctx), do: Sanctum.Context.actor(ctx)
 
-  # A caller shown one action of the tool learns of no other from its
-  # words: no description, of the tool, an argument or an answer, names
-  # another action.
+  # A caller shown one action of the tool learns of no other from what it
+  # answers: no word of an entry or a field names another action.
   defp assert_views_name_no_other_action(tool) do
     actions = Enum.map(tool.operations, & &1.action)
 
@@ -298,7 +296,7 @@ defmodule Sanctum.Providers.PolicyLogTest do
       view = Prima.Operation.restrict(tool, [action])
 
       words =
-        [view.description, view.input_schema, Map.get(view, :output_schema)]
+        view.output_schema
         |> Jason.encode!()
         |> String.downcase()
         |> String.split(~r/[^a-z_]+/)

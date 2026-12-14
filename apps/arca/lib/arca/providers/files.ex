@@ -92,7 +92,7 @@ defmodule Arca.Providers.Files do
       Arg.new("path", :string, description: "A folder-relative path, like data/reports/q3.csv")
 
     offer_id =
-      Arg.new("offer_id", :string, required: true, description: "The sent copy's id, ofr_…")
+      Arg.new("offer_id", :string, required: true, description: "The offer, ofr_…")
 
     Operation.tool(
       [
@@ -271,7 +271,7 @@ defmodule Arca.Providers.Files do
                    required: true,
                    description: "Where the files land, ending in /"
                  ),
-                 Arg.new("receipts", {:array, receipt_item()}, required: true)
+                 Arg.new("receipts", {:array, receipt_item()}, required: true, min: 1)
                ]},
               description: "The copy accepted, and each file's receipt"
             )
@@ -320,18 +320,17 @@ defmodule Arca.Providers.Files do
       description:
         "The athanor's files, as the Files page shows them. data/ is yours to fill; " <>
           "entries/ and aqua/ hold shaped units you may edit in place; threads/ " <>
-          "holds the files of Aqua's threads, opened and deleted here; notes/ is opened " <>
+          "holds the files of Aqua's threads, read and deleted here; notes/ is read " <>
           "here and managed on its own page. Paths are " <>
-          "folder-relative, like data/reports/q3.csv. A copy of files under data/ " <>
-          "can be sent to a person you share a thread with, who takes it into " <>
+          "folder-relative, like data/reports/q3.csv. An offer sends a copy of files " <>
+          "under data/ to a person you share a thread with, who accepts it into " <>
           "their own data/."
     )
   end
 
   # What file's actions answer, as `Arca.Files` and this module's offer
-  # handlers build it. `status` is one plain string in every answer of the
-  # tool, an offer's and a receipt's alike. No word of an entry names an
-  # action.
+  # handlers build it: an offer's status from the offers' vocabulary, a
+  # receipt's from the receipts'. No word of an entry names an action.
   defp folder_answer do
     alias Prima.Arg
 
@@ -428,7 +427,8 @@ defmodule Arca.Providers.Files do
                  Arg.new("size", :integer, required: true)
                ]}
             )},
-           required: true
+           required: true,
+           min: 1
          )
        ]},
       description: "The offer made"
@@ -444,7 +444,7 @@ defmodule Arca.Providers.Files do
         {:record,
          [
            offer_id_field(),
-           Arg.new("status", :string, required: true),
+           Arg.new("status", :string, required: true, enum: Arca.Schemas.FileOffer.statuses()),
            Arg.new("filename", :string, required: true),
            Arg.new("size", :integer, required: true),
            Arg.new("expires_at", :string, required: true, description: "ISO 8601")
@@ -492,7 +492,9 @@ defmodule Arca.Providers.Files do
          offer_id_field(),
          Arg.new("filename", :string, required: true),
          Arg.new("size", :integer, required: true),
-         Arg.new("status", :string, required: true),
+         Arg.new("status", :string, required: true, enum: Arca.Schemas.FileReceipt.statuses()),
+         # Its values (chosen, issued) are written where each is set and
+         # listed nowhere once, so the field is a plain string.
          Arg.new("attempt_state", :string, required: true, nullable: true),
          Arg.new("delivery", :string, required: true, enum: ["landed", "landing", "failed"])
        ]}
@@ -503,7 +505,14 @@ defmodule Arca.Providers.Files do
     do:
       Prima.Arg.new(
         name,
-        {:record, [offer_id_field(), Prima.Arg.new("status", :string, required: true)]},
+        {:record,
+         [
+           offer_id_field(),
+           Prima.Arg.new("status", :string,
+             required: true,
+             enum: Arca.Schemas.FileOffer.statuses()
+           )
+         ]},
         description: description
       )
 

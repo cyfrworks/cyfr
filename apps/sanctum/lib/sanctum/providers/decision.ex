@@ -115,7 +115,7 @@ defmodule Sanctum.Providers.Decision do
         )
       ],
       description:
-        "Query admission decisions: the calls admitted or refused, and what a request left behind",
+        "Query admission decisions - list, get, or correlate the calls admitted or refused",
       title: "Admission Decisions"
     )
   end

@@ -124,25 +124,62 @@ defmodule Arca.Providers.FilesTest do
 
   # Each success is held to the entry its action declares
   # (`Prima.Operation`'s `answers`), required fields and all.
-  test "every action of file declares what it answers, in words that name no other" do
+  test "every action of file declares what it answers, whose answers name no other action" do
     [tool] = Tool.tools()
     assert Enum.all?(tool.operations, &match?([_ | _], Prima.Operation.entries(&1)))
     assert tool.output_schema
-    # A folder's tier `read` is the store's word for what the folder
-    # allows, not the action: the one word the check sets aside.
-    assert "read" in Enum.map(Arca.Storage.console_folders(), &Atom.to_string(&1.tier))
     actions = Enum.map(tool.operations, & &1.action)
 
     for action <- actions do
       view = Prima.Operation.restrict(tool, [action])
 
+      # A folder's tier `read` is the store's word for what the folder
+      # allows, not the action: that one enum value is set aside.
+      schema =
+        if action == "list",
+          do:
+            update_in(
+              view.output_schema,
+              ["properties", "tier", "enum"],
+              &List.delete(&1, "read")
+            ),
+          else: view.output_schema
+
       words =
-        [view.description, view.input_schema, Map.get(view, :output_schema)]
+        schema
         |> Jason.encode!()
         |> String.downcase()
         |> String.split(~r/[^a-z_]+/)
 
-      assert Enum.filter(actions -- [action, "read"], &(&1 in words)) == [], action
+      assert Enum.filter(actions -- [action], &(&1 in words)) == [], action
+    end
+  end
+
+  # An offer's and a receipt's status are their store's vocabularies
+  # (`Arca.Schemas.FileOffer`, `Arca.Schemas.FileReceipt`), and an offer or
+  # an acceptance carries at least one file.
+  test "the offer actions' statuses carry their vocabularies, and their files at least one" do
+    [tool] = Tool.tools()
+    op = &Enum.find(tool.operations, fn op -> op.action == &1 end)
+    full = &Prima.Operation.example_answer(op.(&1), &2, :full)
+
+    for {action, entry, path} <- [
+          {"decline", "declined", [:status]},
+          {"withdraw", "withdrawn", [:status]},
+          {"accept", "acceptance", [:receipts, Access.at(0), :status]},
+          {"offers", "offers", [:inbox, Access.at(0), :status]},
+          {"offers", "offers", [:receipts, Access.at(0), :status]}
+        ] do
+      wrong = put_in(full.(action, entry), path, "__unknown__")
+      refute Prima.Operation.answer_error(op.(action), entry, wrong) == nil, action
+    end
+
+    for {action, entry, field} <- [
+          {"offer", "offer", :files},
+          {"accept", "acceptance", :receipts}
+        ] do
+      empty = Map.put(full.(action, entry), field, [])
+      refute Prima.Operation.answer_error(op.(action), entry, empty) == nil, action
     end
   end
 

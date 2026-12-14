@@ -60,7 +60,7 @@ defmodule Sanctum.Providers.System do
             "Status system",
             [
               Arg.new("scope", :string,
-                description: "Which service(s) to check. Default: all",
+                description: "For status: which service(s) to check. Default: all",
                 enum: scope_enum()
               )
             ],
@@ -77,14 +77,14 @@ defmodule Sanctum.Providers.System do
             [
               Arg.new("target", :string,
                 required: true,
-                description: "Webhook URL destination"
+                description: "For notify: webhook URL destination"
               ),
               Arg.new("event", :string,
                 required: true,
-                description: "Event type (e.g., 'build.complete')"
+                description: "For notify: event type (e.g., 'build.complete')"
               ),
               Arg.new("payload", {:map, Arg.new(nil, :json)},
-                description: "Additional data to include"
+                description: "For notify: additional data to include"
               )
             ],
             kind: :write,
@@ -105,7 +105,7 @@ defmodule Sanctum.Providers.System do
             [
               Arg.new("entry_ref", :string,
                 description:
-                  "Preview available tools as seen by this reagent (e.g. 'r:local.my-agent:0.1.0'). A reagent whose manifest declares caps.tools sees its in-chain plane; any other sees every tool."
+                  "For list: preview available tools as seen by this reagent (e.g. 'r:local.my-agent:0.1.0'). A reagent whose manifest declares caps.tools sees its in-chain plane; any other sees the full list."
               )
             ],
             kind: :read,

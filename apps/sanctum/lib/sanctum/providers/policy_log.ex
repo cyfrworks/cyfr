@@ -75,7 +75,7 @@ defmodule Sanctum.Providers.PolicyLog do
             answers: [correlation_answer()]
           )
         ],
-        description: "Query policy consultation logs, one by one or by the request they served",
+        description: "Query policy consultation logs - list, get, or correlate logs",
         title: "Policy Logs"
       )
     ]

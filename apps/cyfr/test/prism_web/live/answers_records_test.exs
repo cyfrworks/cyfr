@@ -30,13 +30,16 @@ defmodule PrismWeb.AnswersRecordsTest do
 
   defp served(fun), do: Cyfr.Test.LeastAnswers.serve(Arca.Providers.Files, fun)
 
-  test "an acceptance answered its least answer is shown accepted, its files still landing",
+  test "an acceptance answered its least answer is shown accepted where its one file landed",
        %{view: view} do
+    %{folder: folder, receipts: [%{filename: name, delivery: "landed"}]} =
+      least("accept", "acceptance")
+
     served(fn -> render_click(view, "accept", %{"offer_id" => "ofr_least"}) end)
 
-    assert flash(view)["info"] == "Accepted; it is still landing"
+    assert flash(view)["info"] == "Accepted into #{folder}"
 
-    assert [%{offer_id: "ofr_least", files: []}] =
+    assert [%{offer_id: "ofr_least", files: [%{filename: ^name}]}] =
              :sys.get_state(view.pid).socket.assigns.accepted
   end
 
@@ -46,8 +49,8 @@ defmodule PrismWeb.AnswersRecordsTest do
       render_click(view, "send_copy", %{"to" => "usr_least"})
     end)
 
-    assert %{files: []} = least("offer", "offer")
-    assert flash(view)["info"] == "Offered a copy of 0 files"
+    assert %{files: [_one]} = least("offer", "offer")
+    assert flash(view)["info"] == "Offered a copy of 1 file"
   end
 
   test "a move answered its least answer says what moved where", %{view: view} do
