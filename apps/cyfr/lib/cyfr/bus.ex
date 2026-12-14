@@ -87,6 +87,7 @@ defmodule Cyfr.Bus do
     InstanceEvent,
     LayoutPublished,
     Notify,
+    PacksChanged,
     PageCall,
     Ping,
     PolicyDecision,
@@ -336,6 +337,18 @@ defmodule Cyfr.Bus do
       reason:
         "a file under the athanor's data/ as a committed write or delete left it, and an " <>
           "offer waiting for its person, for its canvases; never a file's contents"
+    },
+    %{
+      key: :packs,
+      scope: :tenant,
+      struct: PacksChanged,
+      match: {:exact, "bus:packs"},
+      template: "tenant:<athanor_id>:bus:packs",
+      producers: ["Aqua.Files.Packs"],
+      consumers: ["PrismWeb.AquaLive"],
+      reason:
+        "a pack of scrolls of the athanor changed, after its write committed, so the Aqua " <>
+          "page reads its Scrolls again; it names nothing"
     },
     %{
       key: :system,
@@ -1004,6 +1017,10 @@ defmodule Cyfr.Bus do
   @doc "The athanor's recent files and waiting offers (`Cyfr.Bus.FileListed`)."
   @spec files(Actor.t()) :: String.t()
   def files(actor), do: prefix(actor) <> "bus:files"
+
+  @doc "The athanor's packs of scrolls changed (`Cyfr.Bus.PacksChanged`)."
+  @spec packs(Actor.t()) :: String.t()
+  def packs(actor), do: prefix(actor) <> "bus:packs"
 
   @doc "How the athanor's CYFR stands (`Cyfr.Bus.SystemStatus`)."
   @spec system(Actor.t()) :: String.t()

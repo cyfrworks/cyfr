@@ -323,6 +323,29 @@ defmodule PrismWeb.AquaLive.ScrollsComponentTest do
     assert {:ok, %{name: "cyfr:research"}} = Aqua.skill(ctx, "cyfr:research")
   end
 
+  # A scroll Aqua writes while the page is open shows there at once: the
+  # page hears the write, with no reload (the walk's S78).
+  test "a scroll written while the page is open shows in its pack without a reload",
+       %{conn: conn, ctx: ctx} do
+    create = fn name ->
+      {:ok, _} =
+        Cyfr.Test.AquaTool.call(ctx, %{
+          "action" => "skill_create",
+          "name" => "mine:" <> name,
+          "description" => "Climb walls",
+          "content" => "Climb."
+        })
+    end
+
+    create.("ivy")
+    {view, _html} = mount_athanor(conn, "/aqua")
+    mine = "#aqua-pack-mine"
+    settled(fn -> has_element?(view, mine, "1 scroll") end, "mine read, with ivy")
+
+    create.("fern")
+    settled(fn -> has_element?(view, mine, "2 scrolls") end, "mine read again, with fern")
+  end
+
   # A scroll edited in two windows of one person: the second Save wrote
   # over the first with no word (the walk's S29). Each window saves
   # against what it opened; the later one is refused, says so and shows

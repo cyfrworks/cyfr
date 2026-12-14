@@ -1771,7 +1771,7 @@ defmodule Aqua.Files.Packs do
       {:ok, pack, scroll} ->
         unit = AquaPath.pack_dir(pack)
 
-        Arca.Overlay.edit_unit(actor, unit, fn
+        edit_pack(actor, unit, fn
           current when mode == :new_pack and current != nil ->
             refuse("A pack named `#{pack}` is already here: choose another name")
 
@@ -1785,6 +1785,16 @@ defmodule Aqua.Files.Packs do
 
       :error ->
         refuse("A scroll is named by its pack and its name, like `#{@mine}:research`")
+    end
+  end
+
+  # A write of a pack through its one door, told once it committed to the
+  # pages that show the packs (`Cyfr.Bus.packs/1`), so a scroll Aqua wrote
+  # shows there without a reload.
+  defp edit_pack(actor, unit, fun) do
+    with :ok <- Arca.Overlay.edit_unit(actor, unit, fun) do
+      _ = Cyfr.Bus.broadcast(actor, Cyfr.Bus.packs(actor), Cyfr.Bus.PacksChanged.new(actor))
+      :ok
     end
   end
 
@@ -1884,7 +1894,7 @@ defmodule Aqua.Files.Packs do
     actor = Context.actor(ctx)
 
     if AquaPath.valid_name?(pack) do
-      Arca.Overlay.edit_unit(actor, AquaPath.pack_dir(pack), fn
+      edit_pack(actor, AquaPath.pack_dir(pack), fn
         nil ->
           {:error, :not_found}
 
@@ -1935,7 +1945,7 @@ defmodule Aqua.Files.Packs do
 
       # A copy is meant for a pack of the person's own: one that is not
       # here yet is made by it, its record minted, as `mine` is at a fill.
-      Arca.Overlay.edit_unit(actor, unit, fn current ->
+      edit_pack(actor, unit, fn current ->
         base = current || [{[AquaPath.record_name()], encode_record(own_record())}]
         dest = [AquaPath.skills_dirname(), folder]
 
@@ -1997,7 +2007,7 @@ defmodule Aqua.Files.Packs do
     with {:ok, pack, scroll} <- scroll_named(actor, name) do
       unit = AquaPath.pack_dir(pack)
 
-      Arca.Overlay.edit_unit(actor, unit, fn
+      edit_pack(actor, unit, fn
         nil when pack == @cyfr ->
           {:error, sealed(pack, "cyfr")}
 
