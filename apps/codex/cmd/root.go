@@ -280,9 +280,9 @@ func clientAt(address string) *mcp.Client {
 	}).around
 
 	if flagToken != "" {
-		client.SessionID = flagToken
+		client.APIKey = flagToken
 	} else {
-		client.SessionID = os.Getenv("CYFR_TOKEN")
+		client.APIKey = os.Getenv("CYFR_TOKEN")
 	}
 
 	return client

@@ -105,8 +105,9 @@ type DestroyFunc func(ctx context.Context, name string, args json.RawMessage, sh
 
 // Client is a JSON-RPC 2.0 MCP client over HTTP.
 type Client struct {
-	BaseURL   string
-	SessionID string
+	BaseURL string
+	// APIKey is the key every request presents as its bearer, "" for none.
+	APIKey string
 
 	// Confirm, when set, is how a tool call answered confirmation_required
 	// waits for the person and repeats. Every tool call goes through it, so
@@ -133,8 +134,8 @@ func NewClient(baseURL string) *Client {
 			// minutes, so ten leaves room for the stream to drain. Per-call
 			// deadlines travel in the request context.
 			Timeout: 10 * time.Minute,
-			// Never follow an HTTPS->HTTP downgrade (it would leak the session
-			// token over plaintext), and cap redirect chains so a misbehaving
+			// Never follow an HTTPS->HTTP downgrade (it would leak the API key
+			// over plaintext), and cap redirect chains so a misbehaving
 			// or hostile server can't bounce us indefinitely.
 			CheckRedirect: func(req *http.Request, via []*http.Request) error {
 				if len(via) > 0 && via[0].URL.Scheme == "https" && req.URL.Scheme != "https" {
@@ -149,15 +150,15 @@ func NewClient(baseURL string) *Client {
 	}
 }
 
-// setCredential attaches the caller's credential to a request.
+// setCredential attaches the caller's API key to a request.
 //
-// The credential travels in Authorization on every request rather than in a
+// The key travels in Authorization on every request rather than in a
 // protocol session header: the server resolves it per request, so a revoked
-// token stops working immediately and there is no server-side session state to
+// key stops working immediately and there is no server-side session state to
 // establish, carry or expire.
 func (c *Client) setCredential(req *http.Request) {
-	if c.SessionID != "" {
-		req.Header.Set("Authorization", "Bearer "+c.SessionID)
+	if c.APIKey != "" {
+		req.Header.Set("Authorization", "Bearer "+c.APIKey)
 	}
 }
 
