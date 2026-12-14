@@ -281,7 +281,7 @@ defmodule Sanctum.Providers.Webhook do
       text("id"),
       text("name"),
       text("slug", description: "Its address's last part, /hooks/<slug>"),
-      text("url", nullable: true),
+      text("url"),
       text("target_ref"),
       text("function"),
       text("signature_header"),
@@ -295,7 +295,7 @@ defmodule Sanctum.Providers.Webhook do
         description: "Suspended when this CYFR was restored from a backup"
       ),
       text("rate_limit", nullable: true),
-      iso8601("created_at", nullable: true),
+      iso8601("created_at"),
       iso8601("rotated_at", nullable: true)
     ]
   end
@@ -338,7 +338,7 @@ defmodule Sanctum.Providers.Webhook do
          text("name"),
          text("slug", description: "Its address's last part, /hooks/<slug>"),
          secret(),
-         text("url", nullable: true),
+         text("url"),
          iso8601("rotated_at"),
          iso8601("previous_expires_at",
            description: "ISO 8601: until then the old secret signs deliveries too"
@@ -360,13 +360,13 @@ defmodule Sanctum.Providers.Webhook do
               text("id"),
               text("name"),
               text("slug", description: "Its address's last part, /hooks/<slug>"),
-              text("url", nullable: true),
+              text("url"),
               text("target_ref"),
               text("function"),
               text("description", nullable: true),
               Prima.Arg.new("enabled", :boolean, required: true),
               Prima.Arg.new("suspended", :boolean, required: true),
-              iso8601("created_at", nullable: true),
+              iso8601("created_at"),
               iso8601("rotated_at", nullable: true)
             ]},
            required: true,

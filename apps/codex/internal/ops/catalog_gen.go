@@ -4171,7 +4171,7 @@ func (args *KeyListArgs) UnmarshalJSON(data []byte) error {
 
 // KeyReenableArgs carries arguments for key.reenable.
 type KeyReenableArgs struct {
-	// The id of your key that restoring this CYFR from a backup suspended
+	// The key's id: only the key with this id is acted on, whatever key its name names now
 	KeyId string `json:"key_id"`
 }
 
@@ -4199,7 +4199,7 @@ func (args *KeyReenableArgs) UnmarshalJSON(data []byte) error {
 type KeyRevokeArgs struct {
 	// Human-readable name for the key
 	Name string `json:"name"`
-	// The key's id: only that key is revoked, and nothing when the name now names another key
+	// The key's id: only the key with this id is acted on, whatever key its name names now
 	KeyId string `json:"key_id"`
 }
 
@@ -9042,7 +9042,7 @@ type KeyGetAnswer struct {
 	ScopeUnreadable bool      `json:"scope_unreadable"`
 	IpAllowlist     *[]string `json:"ip_allowlist"`
 	// ISO 8601
-	CreatedAt *string `json:"created_at"`
+	CreatedAt string `json:"created_at"`
 	// ISO 8601, null until it is rotated
 	RotatedAt *string `json:"rotated_at"`
 }
@@ -9090,7 +9090,7 @@ type KeyListAnswerKeysItem struct {
 	ScopeUnreadable bool      `json:"scope_unreadable"`
 	IpAllowlist     *[]string `json:"ip_allowlist"`
 	// ISO 8601
-	CreatedAt *string `json:"created_at"`
+	CreatedAt string `json:"created_at"`
 	// ISO 8601, null until it is rotated
 	RotatedAt *string `json:"rotated_at"`
 }
@@ -9137,7 +9137,7 @@ type KeyReenableAnswerReenabled struct {
 	ScopeUnreadable bool      `json:"scope_unreadable"`
 	IpAllowlist     *[]string `json:"ip_allowlist"`
 	// ISO 8601
-	CreatedAt *string `json:"created_at"`
+	CreatedAt string `json:"created_at"`
 	// ISO 8601, null until it is rotated
 	RotatedAt *string `json:"rotated_at"`
 }
@@ -10830,9 +10830,9 @@ type VaultStatusAnswerEntriesItem struct {
 	Kind   VaultStatusAnswerEntriesItemKind   `json:"kind"`
 	Status VaultStatusAnswerEntriesItemStatus `json:"status"`
 	// ISO 8601
-	CreatedAt *string `json:"created_at"`
+	CreatedAt string `json:"created_at"`
 	// ISO 8601
-	UpdatedAt *string `json:"updated_at"`
+	UpdatedAt string `json:"updated_at"`
 	// Whether a standing answer names it
 	Bound bool `json:"bound"`
 }
@@ -10908,7 +10908,7 @@ type WebhookGetAnswer struct {
 	Name string `json:"name"`
 	// Its address's last part, /hooks/<slug>
 	Slug                 string  `json:"slug"`
-	Url                  *string `json:"url"`
+	Url                  string  `json:"url"`
 	TargetRef            string  `json:"target_ref"`
 	Function             string  `json:"function"`
 	SignatureHeader      string  `json:"signature_header"`
@@ -10922,7 +10922,7 @@ type WebhookGetAnswer struct {
 	Suspended bool    `json:"suspended"`
 	RateLimit *string `json:"rate_limit"`
 	// ISO 8601
-	CreatedAt *string `json:"created_at"`
+	CreatedAt string `json:"created_at"`
 	// ISO 8601
 	RotatedAt *string `json:"rotated_at"`
 }
@@ -10961,7 +10961,7 @@ type WebhookListAnswerWebhooksItem struct {
 	Name string `json:"name"`
 	// Its address's last part, /hooks/<slug>
 	Slug                 string  `json:"slug"`
-	Url                  *string `json:"url"`
+	Url                  string  `json:"url"`
 	TargetRef            string  `json:"target_ref"`
 	Function             string  `json:"function"`
 	SignatureHeader      string  `json:"signature_header"`
@@ -10975,7 +10975,7 @@ type WebhookListAnswerWebhooksItem struct {
 	Suspended bool    `json:"suspended"`
 	RateLimit *string `json:"rate_limit"`
 	// ISO 8601
-	CreatedAt *string `json:"created_at"`
+	CreatedAt string `json:"created_at"`
 	// ISO 8601
 	RotatedAt *string `json:"rotated_at"`
 }
@@ -11013,14 +11013,14 @@ type WebhookReenableAnswerReenabled struct {
 	Name string `json:"name"`
 	// Its address's last part, /hooks/<slug>
 	Slug        string  `json:"slug"`
-	Url         *string `json:"url"`
+	Url         string  `json:"url"`
 	TargetRef   string  `json:"target_ref"`
 	Function    string  `json:"function"`
 	Description *string `json:"description"`
 	Enabled     bool    `json:"enabled"`
 	Suspended   bool    `json:"suspended"`
 	// ISO 8601
-	CreatedAt *string `json:"created_at"`
+	CreatedAt string `json:"created_at"`
 	// ISO 8601
 	RotatedAt *string `json:"rotated_at"`
 }
@@ -11061,8 +11061,8 @@ type WebhookRotateAnswer struct {
 	// Its address's last part, /hooks/<slug>
 	Slug string `json:"slug"`
 	// The signing secret, answered this once and never again
-	Secret string  `json:"secret"`
-	Url    *string `json:"url"`
+	Secret string `json:"secret"`
+	Url    string `json:"url"`
 	// ISO 8601
 	RotatedAt string `json:"rotated_at"`
 	// ISO 8601: until then the old secret signs deliveries too
@@ -11086,7 +11086,7 @@ type WebhookUpdateAnswer struct {
 	Name string `json:"name"`
 	// Its address's last part, /hooks/<slug>
 	Slug                 string  `json:"slug"`
-	Url                  *string `json:"url"`
+	Url                  string  `json:"url"`
 	TargetRef            string  `json:"target_ref"`
 	Function             string  `json:"function"`
 	SignatureHeader      string  `json:"signature_header"`
@@ -11100,7 +11100,7 @@ type WebhookUpdateAnswer struct {
 	Suspended bool    `json:"suspended"`
 	RateLimit *string `json:"rate_limit"`
 	// ISO 8601
-	CreatedAt *string `json:"created_at"`
+	CreatedAt string `json:"created_at"`
 	// ISO 8601
 	RotatedAt *string `json:"rotated_at"`
 }

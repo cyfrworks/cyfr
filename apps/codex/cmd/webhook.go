@@ -324,7 +324,7 @@ func renderWebhookDetail(hook ops.WebhookGetAnswer) {
 	line("Idempotency key", text(hook.IdempotencyKeyHeader))
 	line("Rate limit", text(hook.RateLimit))
 	line("Description", text(hook.Description))
-	line("Created", text(hook.CreatedAt))
+	line("Created", hook.CreatedAt)
 	line("Rotated", text(hook.RotatedAt))
 	if len(hook.ArgsTemplate) > 0 {
 		raw, _ := json.MarshalIndent(hook.ArgsTemplate, "    ", "  ")
@@ -342,29 +342,22 @@ func renderWebhookList(hooks []ops.WebhookListAnswerWebhooksItem) {
 	headers := []string{"NAME", "TARGET", "FUNCTION", "URL", "CREATED"}
 	rows := make([]map[string]string, 0, len(hooks))
 	for _, hook := range hooks {
-		url, created := "", ""
-		if hook.Url != nil {
-			url = *hook.Url
-		}
-		if hook.CreatedAt != nil {
-			created = *hook.CreatedAt
-		}
 		rows = append(rows, map[string]string{
 			"NAME":     hook.Name,
 			"TARGET":   hook.TargetRef,
 			"FUNCTION": hook.Function,
-			"URL":      url,
-			"CREATED":  created,
+			"URL":      hook.Url,
+			"CREATED":  hook.CreatedAt,
 		})
 	}
 	output.Table(headers, rows)
 }
 
 // renderWebhookEndpoint prints the webhook's URL, which the server answers
-// absolute, at its shared address, or its path when it answers none.
-func renderWebhookEndpoint(url *string, slug string) {
-	if url != nil && *url != "" {
-		fmt.Printf("  URL:    %s\n", *url)
+// absolute, at its shared address, or its path when the URL is empty.
+func renderWebhookEndpoint(url string, slug string) {
+	if url != "" {
+		fmt.Printf("  URL:    %s\n", url)
 		return
 	}
 	if slug != "" {

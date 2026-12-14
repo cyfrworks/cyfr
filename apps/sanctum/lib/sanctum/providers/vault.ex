@@ -502,8 +502,8 @@ defmodule Sanctum.Providers.Vault do
                  text("name"),
                  kind(),
                  entry_status(),
-                 text("created_at", nullable: true, description: "ISO 8601"),
-                 text("updated_at", nullable: true, description: "ISO 8601"),
+                 text("created_at", description: "ISO 8601"),
+                 text("updated_at", description: "ISO 8601"),
                  Prima.Arg.new("bound", :boolean,
                    required: true,
                    description: "Whether a standing answer names it"

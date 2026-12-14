@@ -117,8 +117,7 @@ defmodule Sanctum.Providers.Key do
             Arg.new("key_id", :string,
               required: true,
               description:
-                "The key's id: only that key is revoked, and nothing when the name now names " <>
-                  "another key"
+                "The key's id: only the key with this id is acted on, whatever key its name names now"
             )
           ],
           reduces_authority: true,
@@ -175,7 +174,8 @@ defmodule Sanctum.Providers.Key do
           [
             Arg.new("key_id", :string,
               required: true,
-              description: "The id of your key that restoring this CYFR from a backup suspended"
+              description:
+                "The key's id: only the key with this id is acted on, whatever key its name names now"
             )
           ],
           kind: :write,
@@ -238,7 +238,7 @@ defmodule Sanctum.Providers.Key do
         description: "The stored scope cannot be read, so scope and tools are empty"
       ),
       Prima.Arg.new("ip_allowlist", {:array, strings}, required: true, nullable: true),
-      text("created_at", nullable: true, description: "ISO 8601"),
+      text("created_at", description: "ISO 8601"),
       text("rotated_at", nullable: true, description: "ISO 8601, null until it is rotated")
     ]
   end

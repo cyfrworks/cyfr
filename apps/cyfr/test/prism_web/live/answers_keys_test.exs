@@ -25,6 +25,16 @@ defmodule PrismWeb.AnswersKeysTest do
 
   defp assigns(%Phoenix.LiveViewTest.View{pid: pid}), do: :sys.get_state(pid).socket.assigns
 
+  # The secret the page's card shows to copy, as the code block holds it.
+  defp shown_secret(view) do
+    [shown] =
+      Regex.run(~r/text-green-400 font-mono break-all">\s*([^<]*?)\s*<\/code>/, render(view),
+        capture: :all_but_first
+      )
+
+    shown
+  end
+
   describe "the API keys page" do
     setup %{conn: conn} do
       {view, _html} = conn |> log_in_user(test_user()) |> mount_athanor("/api-keys")
@@ -35,12 +45,11 @@ defmodule PrismWeb.AnswersKeysTest do
          %{view: view} do
       %{api_key: made} = least("key", "create", "created")
       serve(fn -> render_click(view, "create", %{"name" => "least", "tools" => ""}) end)
-      assert render(view) =~ made
-      assert assigns(view).new_key.api_key == made
+      assert shown_secret(view) == made
 
       %{api_key: rotated} = least("key", "rotate", "rotated")
       serve(fn -> render_click(view, "rotate", %{"id" => "least"}) end)
-      assert assigns(view).new_key.api_key == rotated
+      assert shown_secret(view) == rotated
     end
 
     test "a key revoked, answered its least receipt, says what went", %{view: view} do
@@ -70,16 +79,16 @@ defmodule PrismWeb.AnswersKeysTest do
         })
       end)
 
-      assert %{name: ^name, secret: ^secret} = assigns(view).new_secret
-      assert render(view) =~ secret
+      assert %{name: ^name} = assigns(view).new_secret
+      assert shown_secret(view) == secret
     end
 
-    test "a secret rotated, answered its least answer, shows the secret with no address",
+    test "a secret rotated, answered its least answer, shows the secret and its address",
          %{view: view} do
-      %{secret: secret} = least("webhook", "rotate", "rotated")
+      %{secret: secret, url: url} = least("webhook", "rotate", "rotated")
       serve(fn -> render_click(view, "rotate", %{"id" => "least"}) end)
-      assert %{secret: ^secret, url: nil} = assigns(view).new_secret
-      assert render(view) =~ secret
+      assert %{url: ^url} = assigns(view).new_secret
+      assert shown_secret(view) == secret
     end
 
     test "a webhook revoked, answered its least receipt, says what went", %{view: view} do

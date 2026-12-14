@@ -116,11 +116,10 @@ func TestRenderWebhookRotated(t *testing.T) {
 	saved := webhookNow
 	t.Cleanup(func() { webhookNow = saved })
 	webhookNow = func() time.Time { return time.Date(2026, 11, 14, 6, 0, 0, 0, time.UTC) }
-	url := "https://cyfr.example.com/hooks/wh_abc"
 	rotated := ops.WebhookRotateAnswer{
 		Name:              "github-push",
 		Slug:              "wh_abc",
-		Url:               &url,
+		Url:               "https://cyfr.example.com/hooks/wh_abc",
 		Secret:            "whsec_newvalue",
 		PreviousExpiresAt: "2026-11-15T06:00:00.123456Z",
 	}
@@ -144,14 +143,14 @@ func TestRenderWebhookRotated(t *testing.T) {
 
 // A rotation is done, and its secret is shown this once whatever its answer
 // looks like: an answer carrying only what its entry requires shows the
-// secret, with the webhook's path when it names no address.
+// secret and the webhook's address.
 func TestWebhookRotate_ShowsTheSecretOfItsLeastAnswer(t *testing.T) {
 	answer := contractAnswer(t, "webhook.rotate", "rotated", "least",
-		map[string]any{"name": "ci", "slug": "wh_ci", "secret": "whsec_least"})
+		map[string]any{"name": "ci", "url": "https://cyfr.example/hooks/wh_ci", "secret": "whsec_least"})
 	out, err := runCLI(t, newCLIServer(t, "", answer), "webhook", "rotate", "ci")
 	if err != nil || strings.Count(out, "whsec_least") != 1 || !strings.Contains(out, "New secret: whsec_least") ||
-		!strings.Contains(out, "Path:   /hooks/wh_ci") {
-		t.Errorf("printed %q, err = %v; want the secret once and the path", out, err)
+		!strings.Contains(out, "URL:    https://cyfr.example/hooks/wh_ci") {
+		t.Errorf("printed %q, err = %v; want the secret once and the address", out, err)
 	}
 }
 
@@ -179,9 +178,9 @@ func TestWebhookRotate_AnAnswerItCannotReadIsShownWholeOnce(t *testing.T) {
 // error.
 func TestWebhookGetAndList_ReadTheirAnswers(t *testing.T) {
 	hook := contractAnswer(t, "webhook.get", "webhook", "least",
-		map[string]any{"name": "ci", "slug": "wh_ci", "target_ref": "r:local.on-push", "function": "api#on-push"})
+		map[string]any{"name": "ci", "url": "https://cyfr.example/hooks/wh_ci", "target_ref": "r:local.on-push", "function": "api#on-push"})
 	out, err := runCLI(t, newCLIServer(t, "", hook), "webhook", "get", "ci")
-	if err != nil || !strings.Contains(out, "Webhook: ci") || !strings.Contains(out, "Path:   /hooks/wh_ci") ||
+	if err != nil || !strings.Contains(out, "Webhook: ci") || !strings.Contains(out, "URL:    https://cyfr.example/hooks/wh_ci") ||
 		!strings.Contains(out, "Target:           r:local.on-push") {
 		t.Errorf("get printed %q, err = %v", out, err)
 	}
@@ -260,19 +259,18 @@ func TestRenderWebhookList_Empty(t *testing.T) {
 }
 
 func TestRenderWebhookList_TableFormat(t *testing.T) {
-	text := func(value string) *string { return &value }
 	hooks := []ops.WebhookListAnswerWebhooksItem{
 		{
 			Name:      "github-push",
 			TargetRef: "r:local.gh",
-			Url:       text("https://cyfr.example.com/hooks/wh_a"),
-			CreatedAt: text("2026-05-04T10:00:00Z"),
+			Url:       "https://cyfr.example.com/hooks/wh_a",
+			CreatedAt: "2026-05-04T10:00:00Z",
 		},
 		{
 			Name:      "stripe",
 			TargetRef: "r:local.stripe",
-			Url:       text("https://cyfr.example.com/hooks/wh_b"),
-			CreatedAt: text("2026-05-04T11:00:00Z"),
+			Url:       "https://cyfr.example.com/hooks/wh_b",
+			CreatedAt: "2026-05-04T11:00:00Z",
 		},
 	}
 
@@ -291,14 +289,14 @@ func TestRenderWebhookDetail(t *testing.T) {
 	text := func(value string) *string { return &value }
 	hook := ops.WebhookGetAnswer{
 		Name:                 "with-template",
-		Url:                  text("https://cyfr.example.com/hooks/wh_x"),
+		Url:                  "https://cyfr.example.com/hooks/wh_x",
 		TargetRef:            "r:local.h",
 		Function:             "api#on-push",
 		SignatureHeader:      "x-cyfr-signature",
 		TimestampHeader:      text("x-cyfr-timestamp"),
 		IdempotencyKeyHeader: text("x-github-delivery"),
 		RateLimit:            text("100/1m"),
-		CreatedAt:            text("2026-05-04T10:00:00Z"),
+		CreatedAt:            "2026-05-04T10:00:00Z",
 		ArgsTemplate:         map[string]json.RawMessage{"channel": json.RawMessage(`"alerts"`)},
 	}
 
