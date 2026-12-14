@@ -3,13 +3,13 @@
 
 defmodule Opus.StepSpans do
   @moduledoc """
-  The latency of one child run through `Opus.run_child/5`,
-  split where the time goes: admission before the guest starts, the
-  guest's first streamed delta, its completed row, and the whole call as
-  its caller waits on it.
+  The latency of one run of a turn's step (`Opus.run_root/4` naming its
+  `:step`), split where the time goes: admission before the guest starts,
+  the guest's first streamed delta, its completed row, and the whole call
+  as its caller waits on it.
 
-  `run_child/5` starts a clock when it is called and hands it to admission
-  in the call's options as `:step_spans`. The run's attempt marks the guest's
+  `Opus.run_root/4` starts a clock when it is called and hands it to
+  admission in the call's options as `:step_spans`. The run's attempt marks the guest's
   start when its runner attaches, and its first streamed delta and its
   completed write as they happen (`Opus.Attempt`), from
   whichever process each happens in. Each event is emitted at most
@@ -24,26 +24,26 @@ defmodule Opus.StepSpans do
 
   | Event | From | To |
   |---|---|---|
-  | `[:cyfr, :execution, :child, :admission]` | `run_child/5` is called | the guest starts: its runner attaches |
-  | `[:cyfr, :execution, :child, :first_delta]` | the guest starts | its first `text.delta` or `tool_call.*` event is pushed to its stream |
-  | `[:cyfr, :execution, :child, :completion]` | the guest starts | its completed row is written |
-  | `[:cyfr, :execution, :run_child]` | `run_child/5` is called | it returns, whatever it answers |
+  | `[:cyfr, :execution, :step, :admission]` | the run is called | the guest starts: its runner attaches |
+  | `[:cyfr, :execution, :step, :first_delta]` | the guest starts | its first `text.delta` or `tool_call.*` event is pushed to its stream |
+  | `[:cyfr, :execution, :step, :completion]` | the guest starts | its completed row is written |
+  | `[:cyfr, :execution, :step, :total]` | the run is called | it returns, whatever it answers |
 
   ## Metadata
 
   Identifiers only, the same five on every event, taken from the call:
   `execution_id` (the run's id when it is known as the clock starts, else
-  nil), `root_execution_id` (a turn's run's own id; nil for a child, whose
-  root its admission derives), `athanor_id` (the calling context's),
+  nil), `root_execution_id` (the same id, since a turn's run is its own
+  root), `athanor_id` (the calling context's),
   `reference` (the reference asked for) and `function` (the call's
   function), as a run's lifecycle events name them (`Opus.Telemetry`).
   No input, output, header or credential ever rides an event.
   """
 
-  @admission [:cyfr, :execution, :child, :admission]
-  @first_delta [:cyfr, :execution, :child, :first_delta]
-  @completion [:cyfr, :execution, :child, :completion]
-  @run_child [:cyfr, :execution, :run_child]
+  @admission [:cyfr, :execution, :step, :admission]
+  @first_delta [:cyfr, :execution, :step, :first_delta]
+  @completion [:cyfr, :execution, :step, :completion]
+  @total [:cyfr, :execution, :step, :total]
 
   # The clock's shared cells, written by whichever process marks: the
   # guest's start state (0 not started, 1 being marked, 2 started — its
@@ -56,7 +56,7 @@ defmodule Opus.StepSpans do
   @enforce_keys [:called_at, :cells, :metadata]
   defstruct [:called_at, :cells, :metadata]
 
-  @typedoc "The clock of one `run_child/5` call."
+  @typedoc "The clock of one run of a turn's step."
   @type t :: %__MODULE__{
           called_at: integer(),
           cells: :atomics.atomics_ref(),
@@ -137,10 +137,10 @@ defmodule Opus.StepSpans do
     :ok
   end
 
-  @doc "Mark `run_child/5`'s return and emit run_child."
+  @doc "Mark the run's return to its caller and emit total."
   @spec returned(t()) :: :ok
   def returned(%__MODULE__{} = clock),
-    do: emit(@run_child, System.monotonic_time() - clock.called_at, clock)
+    do: emit(@total, System.monotonic_time() - clock.called_at, clock)
 
   defp delta?("text.delta"), do: true
   defp delta?("tool_call." <> _), do: true

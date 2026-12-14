@@ -459,6 +459,37 @@ defmodule Cyfr.ReleaseFixtureTest do
     assert open == []
   end
 
+  test "key makes the person an API key by their own device's confirmation, which /mcp admits as theirs",
+       %{fixture: fixture, instance: instance} do
+    first = person!(fixture, "fixture-key")
+
+    "FIXTURE=" <> json = fixture.(["key", first["token"], "proof-client"])
+    assert %{"key" => "cyfr_" <> _ = key, "name" => "proof-client"} = Jason.decode!(json)
+
+    {:ok, ctx} =
+      Sanctum.Caller.establish(instance, {:api_key, key}, entry: :loopback, via: :mcp)
+
+    assert %{auth_method: :api_key, user_id: user_id} = ctx
+    assert user_id == first["user_id"]
+
+    assert Enum.sort(ctx.permissions) ==
+             Enum.sort(
+               for {name, _} <- Sanctum.ApiKey.permissions(),
+                   do: Sanctum.Atoms.safe_to_permission_atom(name)
+             )
+
+    {:ok, person} =
+      Sanctum.Caller.establish(instance, {:session, first["token"]},
+        entry: :loopback,
+        via: :screen
+      )
+
+    {:ok, %{confirmations: open}} =
+      Sanctum.Gate.call_external("confirmation", person, %{"action" => "pending"})
+
+    assert open == []
+  end
+
   test "a fill that failed stops the fixture where it waits on the fill",
        %{fixture: fixture, instance: instance} do
     # A seed that holds no Aqua template: the fill the sign-in starts

@@ -14,7 +14,7 @@ defmodule Emissary.IntegrationTest do
   """
   use Emissary.Web.ConnCase, async: false
 
-  @moduletag auth: :person
+  @moduletag auth: :key
 
   alias Emissary.MCP
 

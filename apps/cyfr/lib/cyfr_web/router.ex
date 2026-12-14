@@ -38,9 +38,8 @@ defmodule CyfrWeb.Router do
   require Emissary.Router
   require Prism.Router
 
-  # Emissary: MCP, the HTTP API's sign-out and session read, the OAuth
-  # grant callback, tincture serving, health, the execution-events stream
-  # and webhooks.
+  # Emissary: MCP, the OAuth grant callback, tincture serving, a canvas's
+  # page, health, the execution-events stream and webhooks.
   Emissary.Router.routes()
 
   # The console: browser sign-in and sign-out, the claim and legal pages,

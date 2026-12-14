@@ -7,8 +7,7 @@ defmodule Opus do
 
   A run's input is its call document (`Prima.Call`): the canonical name of
   the function it calls and that function's args, in every entry point
-  below, an in-chain child's included, and so is a `:retained_input`. A
-  completed run answers its output, the reagent's result in its JSON
+  below, an in-chain child's included. A completed run answers its output, the reagent's result in its JSON
   form, whatever case it holds (`Opus.Close.complete/3`); only CYFR's own
   error fails it.
 
@@ -18,15 +17,13 @@ defmodule Opus do
   same way and answers once the run is admitted, a task of its own
   carrying it to its end. `run_root_edge/5` roots at a tincture's
   manifest and runs one of its dependencies under that edge.
-  `run_child/5` and `admit_child/5` are the in-chain entries: the target
-  runs under the child authority the caller's authority steps to, along
-  an edge its manifest declares. `run_child/5`
-  runs it on a worker service and waits for it; `admit_child/5` admits a
-  reagent's child for the runner that runs the reagent, which runs it.
+  `admit_child/5` is the in-chain entry: the target runs under the child
+  authority the caller's authority steps to, along an edge its manifest
+  declares, admitted for the runner that runs the reagent, which runs it.
   A turn of Aqua's holds no execution: each run it starts is a root of
   `run_root/4`, naming its turn and its step. Every decision
-  is taken before the run is dispatched (`Opus.Dispatch.run/4`,
-  `Opus.Dispatch.claim/4`); a refusal runs nothing.
+  is taken before the run is dispatched or claimed
+  (`Opus.Dispatch.run/4`, `Opus.Dispatch.claim/4`); a refusal runs nothing.
 
   A root's row records the origin of the context it is started in
   (`Prima.Origin`), which the admission entry that built the context set
@@ -41,7 +38,7 @@ defmodule Opus do
   asks only whether any worker service answers.
 
   A child's invoke-budget slot is charged by its step
-  and held under the guard by the process that dispatches it, with its
+  and held under the guard by the process that admits it, with its
   charge row; the child's attempt takes both over and gives them back at its
   terminal write or when it stops, and a child refused before its attempt
   opens gives them back at once.
@@ -90,9 +87,8 @@ defmodule Opus do
   # names another's (an execution id, a parent and its attempt, a step, an
   # occurrence, a share's use) is checked by the store in the admitting
   # transaction.
-  @root_opts ~w(aqua caller class connection execution_id occurrence_id read_threads retained_input retention_class schedule_id step turn_id verify)a
+  @root_opts ~w(aqua caller class connection execution_id occurrence_id read_threads retention_class schedule_id step turn_id verify)a
   @root_edge_opts ~w(caller execution_id share_use)a
-  @child_opts ~w(activation_digest attempt connection ctx declared_needs parent_deadline parent_execution_id retained_input)a
   @admit_child_opts ~w(activation_digest attempt boot_id child_key connection ctx declared_needs parent_deadline parent_execution_id runner service_id worker)a
 
   @typedoc """
@@ -145,9 +141,8 @@ defmodule Opus do
   own admission (`Arca.TurnStorage.bind_child!/4`), refused
   `:step_superseded` when that step moved on; `:read_threads` are the
   turn's, which the run is seeded with. Its caller is Aqua
-  (`Opus.Record.new/4`). A run that names its step is timed as a
-  chain's child is (`Opus.StepSpans`): its clock rides to admission as
-  `:step_spans`.
+  (`Opus.Record.new/4`). A run that names its step is timed
+  (`Opus.StepSpans`): its clock rides to admission as `:step_spans`.
 
   The other options it accepts: `:execution_id`, the run's id when its
   caller minted it ahead (a turn's step, a schedule's fire, a feed, a
@@ -157,9 +152,8 @@ defmodule Opus do
   ingress names (`Opus.Record.new/4`); `:class` (`:background`, the
   execution slot's class); `:occurrence_id` and `:schedule_id`, a
   schedule's fire, which the store starts only for the occurrence's
-  claimant (`Arca.Execution.admit/3`); `:retention_class` and
-  `:retained_input` (as `run_child/5`'s); and `:verify`, the attestation
-  the bytes must satisfy. Any other option is refused
+  claimant (`Arca.Execution.admit/3`); `:retention_class`; and
+  `:verify`, the attestation the bytes must satisfy. Any other option is refused
   with an `ArgumentError`: a root names no parent, root, charge, hold or
   slot.
   """
@@ -364,56 +358,6 @@ defmodule Opus do
   def run_services,
     do: for(%{service: :runtime, name: name} <- Opus.Memory.endpoints([]), do: name)
 
-  @doc """
-  Advance a running chain's `authority` through one invocation of
-  `reference` and run it synchronously under the resulting child
-  authority, with the chain's execution as its lineage, never as a fresh
-  root.
-
-  Required options: `:ctx`, `:parent_execution_id` and `:attempt` (the
-  parent's attempt, which a child is admitted under, and which the store
-  checks owns its running parent and the reservation the child charges):
-  a child that names no parent's attempt raises `ArgumentError`, and
-  nothing is admitted. `:declared_needs` and `:activation_digest` are
-  host-threaded by the caller. `:connection`
-  is the vault entry the child's run uses (`t:Prima.HostAPI.connection/0`),
-  by name: one that is none of the person's own entries is refused
-  `{:invoke_denied, :connection_not_granted}` at the step
-  (`Opus.Admission.step_invoke/4`), and no other entry is used in its
-  place.
-  `:retained_input` is the call document the payload store keeps as the
-  execution's input in place of `input`, for a request that carries
-  transient content; the row's `input_hash` and envelope still describe
-  `input`. `:parent_deadline` caps the child's timeout as
-  `admit_child/5`'s does. Any other option is refused with an `ArgumentError`: the
-  child's execution id is minted here and its charge by Sanctum, and its
-  root is its parent's, derived by the store, so no caller names the
-  execution that holds a place or the tree it holds it in.
-
-  Answers `{:ok, result}` for a run that completed, `result.output` the
-  reagent's result in its JSON form (an `err` case is a result, never a
-  failure), or `{:error, reason}`, CYFR's own error.
-
-  The call is timed (`Opus.StepSpans`): its clock rides to
-  admission as `:step_spans`, replacing any the caller set.
-  """
-  @spec run_child(Authority.t(), String.t(), String.t() | nil, map(), keyword()) ::
-          {:ok, map()} | {:error, term()}
-  def run_child(%Authority{} = authority, reference, need, input, opts) when is_list(opts) do
-    opts = opts |> accepted!(@child_opts) |> identify()
-    clock = StepSpans.start(reference, input["function"], opts)
-
-    try do
-      opts = Keyword.put(opts, :step_spans, clock)
-
-      with {:ok, decision} <- Admission.step_invoke(authority, reference, need, opts) do
-        dispatch_child(decision, input, opts, &Dispatch.run/4)
-      end
-    after
-      StepSpans.returned(clock)
-    end
-  end
-
   @typedoc """
   A child admitted for the runner that runs its parent: what
   `Opus.Dispatch.claim/4` answers, with `:input`, the call document the
@@ -436,8 +380,10 @@ defmodule Opus do
 
   A child charges the root invoke budget and takes its
   charge row, both held by the child's attempt until its terminal write. A
-  refusal charges nothing and admits nothing. Its execution id, its
-  charge and its root are derived as `run_child/5`'s are.
+  refusal charges nothing and admits nothing. The child's execution id is
+  minted here and its charge by Sanctum, and its root is its parent's,
+  derived by the store, so no caller names the execution that holds a
+  place or the tree it holds it in.
 
   `:child_key` (required) is the key the runner minted for this child
   (`t:Prima.HostAPI.child_key/0`), which the child's row carries under its
@@ -457,14 +403,21 @@ defmodule Opus do
   index: the loser admits nothing, gives back what it charged and answers
   the winner's child, under the same rule.
 
-  Other options as `run_child/5`'s host-threaded ones (`:ctx`,
-  `:parent_execution_id`, `:attempt`, `:declared_needs`,
-  `:activation_digest`, `:connection`), and the runner the child is
-  claimed for: `:runner`, with `:service_id`, `:boot_id` and `:worker`
-  naming its worker service, that service's boot and its `Prima.WorkerAPI`
-  module, and `:parent_deadline` (Unix ms), which caps the child's
-  timeout at what remains of its parent's. Any other option is refused
-  with an `ArgumentError`. Answers `{:ok, child}`
+  Required too: `:ctx`, `:parent_execution_id` and `:attempt` (the
+  parent's attempt, which a child is admitted under, and which the store
+  checks owns its running parent and the reservation the child charges):
+  a child that names no parent or no parent's attempt raises
+  `ArgumentError`, and nothing is admitted. `:declared_needs` and
+  `:activation_digest` are host-threaded by the caller. `:connection` is
+  the vault entry the child's run uses (`t:Prima.HostAPI.connection/0`),
+  by name: one that is none of the person's own entries is refused
+  `{:invoke_denied, :connection_not_granted}` at the step
+  (`Opus.Admission.step_invoke/4`), and no other entry is used in its
+  place. The runner the child is claimed for is `:runner`, with
+  `:service_id`, `:boot_id` and `:worker` naming its worker service, that
+  service's boot and its `Prima.WorkerAPI` module, and `:parent_deadline`
+  (Unix ms) caps the child's timeout at what remains of its parent's. Any
+  other option is refused with an `ArgumentError`. Answers `{:ok, child}`
   (`t:admitted_child/0`) or `{:error, reason}`.
   """
   @spec admit_child(Authority.t(), String.t(), String.t() | nil, map(), keyword()) ::
@@ -629,9 +582,7 @@ defmodule Opus do
     # The edge authorizing this hop, for audit attribution.
     |> put(:dep_ref, decision.reference)
     |> put(:need, decision.need)
-    |> put(:retained_input, Keyword.get(opts, :retained_input))
     |> put(:charge, hold_of(decision.authority, opts))
-    |> put(:step_spans, Keyword.get(opts, :step_spans))
     |> put(:held_invoke, decision.slot)
     |> put(:runner, Keyword.get(opts, :runner))
     |> put(:parent_deadline, Keyword.get(opts, :parent_deadline))

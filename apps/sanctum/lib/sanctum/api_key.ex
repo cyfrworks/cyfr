@@ -654,18 +654,8 @@ defmodule Sanctum.ApiKey do
     end
   end
 
-  @doc """
-  True when `key` carries the API-key prefix (`Prima.CredentialShape`).
-
-  Single source of truth for "is this string an API key at all", shared by the
-  authentication plug and the tincture auth resolver so the prefix check cannot
-  drift between entry points.
-  """
-  @spec looks_like_key?(term()) :: boolean()
-  def looks_like_key?(key) when is_binary(key),
-    do: String.starts_with?(key, Prima.CredentialShape.api_key_prefix())
-
-  def looks_like_key?(_), do: false
+  # Whether `key` carries the API-key prefix (`Prima.CredentialShape`).
+  defp looks_like_key?(key), do: String.starts_with?(key, Prima.CredentialShape.api_key_prefix())
 
   @doc """
   Whether the key a context acts with may start `target`: `{:reagent,

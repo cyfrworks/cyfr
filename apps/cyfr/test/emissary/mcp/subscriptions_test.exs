@@ -308,30 +308,26 @@ defmodule Emissary.MCP.SubscriptionsStreamTest do
     # The stream's own window, short: the case's stream ends with it.
     Cyfr.Test.Settings.put("mcp_subscription_max_ms", 3_000)
 
-    # A person signed in, working in their own athanor.
+    # A person's key, working in their own athanor.
     {person, user} = Sanctum.TestContext.person!(Sanctum.TestContext.local())
     own = Sanctum.Test.People.athanor!(user)
     ctx = Sanctum.TestContext.issuer!(%{person | athanor_id: own.id})
+    {:ok, %{api_key: key}} = Sanctum.TestContext.create_key(ctx, %{name: "listen"})
 
-    {:ok, session} =
-      Sanctum.Session.create(ctx,
-        address: Sanctum.private_address(Arca.Test.SuiteBoot.instance())
-      )
-
-    {:ok, ctx: ctx, session: session}
+    {:ok, ctx: ctx, key: key}
   end
 
   test "three writes, of connections and a program, are three frames, and the listen is two decisions",
        %{
          conn: conn,
          ctx: ctx,
-         session: session
+         key: key
        } do
     listen =
       Task.async(fn ->
         conn
         |> put_req_header("content-type", "application/json")
-        |> put_req_header("authorization", "Bearer " <> session.token)
+        |> put_req_header("authorization", "Bearer " <> key)
         |> mcp_post(%{
           "jsonrpc" => "2.0",
           "id" => 21,

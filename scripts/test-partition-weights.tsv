@@ -485,7 +485,6 @@
 0.5	apps/cyfr/test/emissary/web/controllers/mcp_confirmation_repeat_test.exs
 2.6	apps/cyfr/test/emissary/web/controllers/mcp_controller_test.exs
 0.2	apps/cyfr/test/emissary/web/controllers/mcp_listen_slot_release_test.exs
-5.8	apps/cyfr/test/emissary/web/controllers/mcp_session_door_test.exs
 6.1	apps/cyfr/test/emissary/web/controllers/mcp_transport_test.exs
 0.5	apps/cyfr/test/emissary/web/controllers/oauth_callback_controller_test.exs
 11.6	apps/cyfr/test/emissary/web/controllers/tincture_controller_test.exs
@@ -533,7 +532,6 @@
 7.7	apps/cyfr/test/integration/runtime/reagent_host_calls_test.exs
 0.4	apps/cyfr/test/integration/runtime/reagent_size_test.exs
 0.2	apps/cyfr/test/integration/runtime/resource_limits_test.exs
-1.2	apps/cyfr/test/integration/runtime/retained_input_test.exs
 1.2	apps/cyfr/test/integration/runtime/runner_events_test.exs
 0.5	apps/cyfr/test/integration/runtime/runner_reuse_test.exs
 8.4	apps/cyfr/test/integration/runtime/secret_audit_test.exs

@@ -795,8 +795,8 @@ defmodule Opus.Provider do
   defp answered_ids(_answer), do: []
 
   # A guest-planed context reaching run/run_stream would re-root a fresh
-  # Authority from an in-chain call — the confused-deputy shape run_child
-  # exists to prevent. A reagent runs a child through its own import
+  # Authority from an in-chain call — the confused-deputy shape the
+  # in-chain entry (`Opus.admit_child/5`) exists to prevent. A reagent runs a child through its own import
   # (`invoke.run`), and a chain runs no `run_stream`; both actions are
   # external, so nothing legitimate arrives here guest-planed. Fail closed
   # regardless of the identity's permissions.

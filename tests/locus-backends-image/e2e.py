@@ -33,10 +33,13 @@ and calls the program's tools as the console calls them (`/mcp`
 dispatches declared tools only); cyfr's MCP client drives the program over
 the session routes:
 
-- entering a credential is a sensitive change: `vault.create` over `/mcp`
-  with the session alone, typing the canary, answers the consent signal
-  `-33505`, `confirmation_required`, with the pending confirmation's id,
-  and enters nothing; the scans below cover what it typed;
+- entering a credential is a sensitive change: `vault.create` on the
+  console, typing the canary, answers the consent signal
+  `confirmation_required` and enters nothing; the scans below cover what
+  it typed;
+- the person's own MCP client reads the program's definition over `/mcp`
+  under the API key they made (the fixture's `key`), and it carries no
+  canary;
 - the probe's environment holds the canary; every answer the person sees
   carries it masked;
 - a session cyfr opened that no line used within the idle period
@@ -324,10 +327,10 @@ def http_status(url):
 
 
 class Person:
-    """A signed-in person's MCP client, as the CLI speaks /mcp: stateless, a bearer session, the routing headers."""
+    """A person's MCP client, as the CLI speaks /mcp: stateless, their API key as its bearer, the routing headers."""
 
-    def __init__(self, base, token):
-        self.base, self.token, self.id = base, token, 0
+    def __init__(self, base, key):
+        self.base, self.key, self.id = base, key, 0
 
     def call(self, tool, arguments):
         self.id += 1
@@ -340,7 +343,7 @@ class Person:
             }},
         }).encode()
         request = urllib.request.Request(self.base + "/mcp", data=body, method="POST", headers={
-            "authorization": f"Bearer {self.token}", "content-type": "application/json",
+            "authorization": f"Bearer {self.key}", "content-type": "application/json",
             "accept": "application/json, text/event-stream", "mcp-protocol-version": MCP_VERSION,
             "mcp-method": "tools/call", "mcp-name": tool,
         })
@@ -371,25 +374,29 @@ def cyfr_controller(image):
         stack.up_both()
         run("docker", "cp", FIXTURE, f"{stack.cyfr}:/tmp/fixture.exs")
         signed_in = stack.fixture("person", "locus-backends-e2e")
-        person = Person(stack.cyfr_base, signed_in["token"])
         expect(signed_in["athanor_id"], "a person is signed in on cyfr, in an athanor of their own", signed_in)
+        made = stack.fixture("key", signed_in["token"], "locus-backends-e2e")
+        expect(str(made.get("key", "")).startswith("cyfr_"), "the person makes an API key for their MCP client",
+               {"name": made.get("name")})
+        person = Person(stack.cyfr_base, made["key"])
 
-        # Entering a credential needs a fresh confirmation, which a session
-        # alone cannot give: the request is held as a pending confirmation
-        # and answered with the consent signal, carrying its id. It types the
+        # A proxied tool is `<row>:<tool>`, which the console calls for
+        # the person through the gate (/mcp dispatches declared tools only);
+        # the server opted into that plane with `console`.
+        def console(tool, arguments):
+            return stack.fixture("console", signed_in["token"], tool, json.dumps(arguments))
+
+        # Entering a credential needs a fresh confirmation, which the
+        # console's call alone cannot give: the request is held as a pending
+        # confirmation and answered with the consent signal. It types the
         # canary itself, so the scans below (the call-log and decision
         # rows, and both containers' logs) also show that a typed credential
         # held for confirmation is kept nowhere.
-        status, refused = person.call("vault", {"action": "create", "name": entry, "kind": "api_key",
-                                                "fields": {"api_key": canary},
-                                                "destination": {"hosts": ["fixture.test"]}})
-        error = (refused or {}).get("error") or {}
-        data = error.get("data") or {}
-        payload = data.get("payload") or {}
-        expect(error.get("code") == -33505 and data.get("tag") == "confirmation_required"
-               and str(payload.get("id", "")).startswith("cnf_") and payload.get("operation") == "vault.create",
-               "vault.create with a session alone answers -33505 confirmation_required with its id",
-               f"{status} {json.dumps(refused)[:600]}")
+        held = console("vault", {"action": "create", "name": entry, "kind": "api_key",
+                                 "fields": {"api_key": canary}, "destination": {"hosts": ["fixture.test"]}})
+        expect("confirmation_required" in str(held.get("error", "")) and "vault.create" in str(held.get("error", ""))
+               and canary not in json.dumps(held),
+               "vault.create on the console alone is held for the person's confirmation", held)
         seeded = stack.fixture("vault", signed_in["token"], entry, "api_key", canary)
         expect(seeded.get("name") == entry, "the release's fixture seeds the canary's entry", seeded)
         # Adding a program asks the confirmation of its whole definition
@@ -403,12 +410,6 @@ def cyfr_controller(image):
             }}))
         print(f"created: {json.dumps(created)[:400]}", flush=True)
         expect("ok" in created, "the person adds the program under their device's confirmation", created)
-
-        # A proxied tool is `<row>:<tool>`, which the console calls for
-        # the person through the gate (/mcp dispatches declared tools only);
-        # the server opted into that plane with `console`.
-        def console(tool, arguments):
-            return stack.fixture("console", signed_in["token"], tool, json.dumps(arguments))
 
         echoed = console("e2e-probe:echo_env", {"name": "PROBE_SECRET", "stderr": True})
         expect("ok" in echoed and canary not in text_of(echoed) and "[REDACTED]" in text_of(echoed),
