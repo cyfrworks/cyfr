@@ -151,6 +151,29 @@ defmodule Sanctum.Authority.BudgetGuardTest do
     holder
   end
 
+  # A holder as `holding!/2` makes, which marks each of its slots as one
+  # whose charge row was written, as its take of the row does.
+  defp holding_marked!(budget, keys) do
+    test_pid = self()
+
+    holder =
+      spawn_holder(fn ->
+        for key <- keys do
+          :ok = BudgetGuard.acquire(SuiteBoot.instance(), budget, key, self())
+          :ok = BudgetGuard.charge_written(SuiteBoot.instance(), budget.id, key)
+        end
+
+        send(test_pid, :held)
+
+        receive do
+          :never -> :ok
+        end
+      end)
+
+    assert_receive :held, 1_000
+    holder
+  end
+
   defp kill!(pid) do
     ref = Process.monitor(pid)
     Process.exit(pid, :kill)
@@ -534,10 +557,7 @@ defmodule Sanctum.Authority.BudgetGuardTest do
     test "a mark stays with its slot through a guard's restart, and goes with it at its holder's death, once",
          %{budget: budget} do
       instance = SuiteBoot.instance()
-      holder = holding!(budget, ["chg_a"])
-      refute BudgetGuard.charge_written?(instance, budget.id, "chg_a")
-
-      :ok = BudgetGuard.charge_written(instance, budget.id, "chg_a")
+      holder = holding_marked!(budget, ["chg_a"])
       assert BudgetGuard.charge_written?(instance, budget.id, "chg_a")
 
       # The mark lives in the slot's row, which outlives the guard.
@@ -574,10 +594,25 @@ defmodule Sanctum.Authority.BudgetGuardTest do
 
       refute BudgetGuard.charge_written?(instance, budget.id, "chg_a")
       assert held(budget) == %{in_flight: 1, slots: [{"chg_a", holder, nil, true}]}
+    end
 
-      # The guard's own mark, from its charge's take, stands as it did.
+    # The guard marks a slot for its holder, which took the charge row the
+    # mark stands for (`Sanctum.Authority.take_charge/5`), and for no one
+    # else: a process holding nothing names another's key and marks nothing.
+    test "a mark is set only for a slot its asker holds", %{budget: budget} do
+      instance = SuiteBoot.instance()
+      holder = holding!(budget, ["chg_a"])
+
       :ok = BudgetGuard.charge_written(instance, budget.id, "chg_a")
-      assert BudgetGuard.charge_written?(instance, budget.id, "chg_a")
+      refute BudgetGuard.charge_written?(instance, budget.id, "chg_a")
+
+      marker = holding_marked!(budget, ["chg_b"])
+      assert BudgetGuard.charge_written?(instance, budget.id, "chg_b")
+
+      assert held(budget) == %{
+               in_flight: 2,
+               slots: [{"chg_a", holder, nil, true}, {"chg_b", marker, nil, true}]
+             }
     end
 
     test "a slot given back before its mark is not marked, and nothing is taken", %{
