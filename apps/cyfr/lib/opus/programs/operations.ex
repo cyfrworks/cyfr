@@ -44,7 +44,10 @@ defmodule Opus.Programs.Operations do
   the caller and the login under names every log redacts
   (`Prima.Sanitizer`), and nothing keeps them. Each is a person's act:
   interactive, admin. `test` of a brain's row sends the program one short
-  message (`Opus.Brain.check/3`) and answers `ready`; `test` and
+  message (`Opus.Brain.check/3`) and answers `ready`, for a person at a
+  screen alone: a key's is refused, saying where the check is made, and
+  `list` and `get` say a brain's program as its last check answered
+  (`ready`, `check failed`, `not checked`), asking it nothing; `test` and
   `refresh` of an `mcp` program connect it again, and no other is tested
   or refreshed. A test whose program refused or did not answer is a
   refusal, in the program's own words: one signal says a probe failed,

@@ -1764,15 +1764,18 @@ defmodule Compendium.ProviderTest do
   # ============================================================================
 
   describe "permission gates" do
+    # A person signed in holding only :entry_read: the gate asks consent
+    # first, so a key at a person's act is told it needs a sign-in (the
+    # key's test below), and the permission is what refuses this one.
     setup do
       restricted_ctx = %Context{
         instance: SuiteBoot.instance(),
-        via: :mcp,
+        via: :screen,
         user_id: "restricted_user",
         athanor_id: "ath_test",
         permissions: MapSet.new([:entry_read]),
         scope: :athanor,
-        auth_method: :api_key,
+        auth_method: :session,
         authenticated: true
       }
 
