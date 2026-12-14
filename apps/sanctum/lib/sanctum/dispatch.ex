@@ -462,12 +462,13 @@ defmodule Sanctum.Dispatch do
   # operation's callers read. The chain keeps internal actions through the
   # same two questions `call_in_chain/5` asks per call (the :in_chain plane
   # and the chain authority's tool grants), and no outside `server:tool`
-  # entry, which no authority grants; a turn keeps internal actions on the :in_chain plane and its person's
-  # outside tools, which the handler already narrowed to what the person
-  # may call. Per-call enforcement stays with the gate; this keeps the
-  # catalogue from advertising what a call would be denied, and the
-  # untrusted upstream descriptions from reaching an agent that holds no
-  # grant.
+  # entry, which no authority grants. A turn keeps internal actions on the
+  # :in_chain plane and every outside tool the handler listed, its
+  # person's own: a turn's member is shown only what its loop hands it,
+  # which answers the member's own listing, so this answers a direct call
+  # alone. Per-call enforcement stays with the gate; this keeps the
+  # catalogue from advertising what a call would be denied, and a chain's
+  # listing from carrying an outside server's untrusted descriptions.
   defp discovered(
          {:admitted, {:ok, %{tools: tools} = listing}, meta, elapsed},
          "tools",

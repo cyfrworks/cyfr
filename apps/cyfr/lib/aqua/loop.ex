@@ -1844,7 +1844,28 @@ defmodule Aqua.Loop do
        when purpose != "page" and reference != @aqua_line,
        do: schedule_form(state, step, args)
 
+  # A member's listing names the tools its turn was handed and nothing
+  # else (`Aqua.Loop.Request.tools/2`): what a model is shown is Aqua's to
+  # control, so the gate is never asked for the catalog's.
+  defp execute(
+         %State{spec: spec},
+         _step,
+         %Call{kind: :catalog, tool: "tools", action: "list"} = call
+       ) do
+    case Map.delete(call.args, "action") do
+      empty when map_size(empty) == 0 ->
+        {:ok, %{tools: Enum.map(spec.tools, &listed/1)}}
+
+      _args ->
+        {:error, "a member's tools.list takes no arguments: it lists the tools it is offered"}
+    end
+  end
+
   defp execute(%State{} = state, step, %Call{} = call), do: dispatch_call(state, step, call)
+
+  # A handed tool as MCP's Tool object, the shape `tools.list` answers.
+  defp listed(%{"name" => name, "description" => description, "parameters" => schema}),
+    do: %{"name" => name, "description" => description, "inputSchema" => schema}
 
   # A reagent's schedule asked by the turn, offered to the sender as the
   # form they press Create on: a link, which opens by itself only where a
