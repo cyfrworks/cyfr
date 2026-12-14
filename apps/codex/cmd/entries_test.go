@@ -137,7 +137,8 @@ func TestListAndSearch_ByKind(t *testing.T) {
 	}
 
 	forgetFlags(t, "search")
-	srv = newCLIServer(t, "", rows)
+	srv = newCLIServer(t, "", contractRows(t, "entry.search", "results", "entries",
+		map[string]any{"entry_ref": "r:local.http:2.0.1", "kind": "r", "description": "Fetch pages"}))
 	if _, err := runCLI(t, srv, "search", "weather", "--kind", "t"); err != nil {
 		t.Fatalf("cyfr search --kind t: %v", err)
 	}
@@ -172,18 +173,18 @@ func TestSearch_SaysWhatTheRegistryAnswered(t *testing.T) {
 		},
 		{
 			name:   "the registry answered nothing beside a local row",
-			answer: `{"entries":[{"entry_ref":"r:local.weather:0.1.0","kind":"r","description":"Forecasts","local_version":"0.1.0","remote_latest":null}],"total":1}`,
+			answer: `{"entries":[{"entry_ref":"r:local.weather:0.1.0","kind":"r","description":"Forecasts","local_version":"0.1.0","remote_latest":null,"held_versions":["0.1.0"]}],"total":1}`,
 			want:   []string{"r:local.weather:0.1.0", empty},
 		},
 		{
 			name:   "the registry answered a row",
-			answer: `{"entries":[{"entry_ref":"r:alice.weather:1.0.0","kind":"r","description":"Forecasts","remote_latest":"1.0.0"}],"total":1}`,
+			answer: `{"entries":[{"entry_ref":"r:alice.weather:1.0.0","kind":"r","description":"Forecasts","remote_latest":"1.0.0","held_versions":[]}],"total":1}`,
 			want:   []string{"r:alice.weather:1.0.0"},
 			never:  []string{empty},
 		},
 		{
 			name:   "the registry answered a row with no version",
-			answer: `{"entries":[{"kind":"r","name":"weather","publisher":"alice","namespace_slug":"alice","remote_latest":null,"local_version":null,"remote_versions":[null],"entry_ref":"r:alice.weather","update_available":false}],"total":1,"local_count":0,"remote_count":1}`,
+			answer: `{"entries":[{"kind":"r","name":"weather","publisher":"alice","namespace_slug":"alice","remote_latest":null,"local_version":null,"remote_versions":[null],"entry_ref":"r:alice.weather","update_available":false,"held_versions":[]}],"total":1,"local_count":0,"remote_count":1}`,
 			want:   []string{"r:alice.weather"},
 			never:  []string{empty},
 		},
@@ -233,7 +234,8 @@ func TestListAndSearch_Embeddable(t *testing.T) {
 	}
 
 	forgetFlags(t, "search")
-	srv = newCLIServer(t, "", rows)
+	srv = newCLIServer(t, "", contractRows(t, "entry.search", "results", "entries",
+		map[string]any{"entry_ref": "r:local.indicators:0.1.0", "kind": "r", "description": "Averages"}))
 	if _, err := runCLI(t, srv, "search", "indicators", "--embeddable"); err != nil {
 		t.Fatalf("cyfr search --embeddable: %v", err)
 	}
