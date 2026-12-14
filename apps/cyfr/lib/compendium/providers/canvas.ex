@@ -188,7 +188,9 @@ defmodule Compendium.Providers.Canvas do
           ],
           kind: :write,
           planes: [:external],
-          answers: [document_answer("restored", "The canvas's document as it now stands", 1)]
+          answers: [
+            document_answer("restored", "The canvas's document as it now stands", 1, ["working"])
+          ]
         )
       ],
       description:
@@ -257,13 +259,13 @@ defmodule Compendium.Providers.Canvas do
 
   # A document read before any publish is at revision 0; one published is
   # at 1 or later.
-  defp document_answer(name, description, least_revision) do
+  defp document_answer(name, description, least_revision, held \\ []) do
     Prima.Arg.new(
       name,
       {:record,
        [
          Prima.Arg.new("canvas", :string, required: true),
-         document_field(),
+         document_field(held),
          Prima.Arg.new("revision", :integer, required: true, min: least_revision)
        ]},
       description: description
@@ -305,9 +307,12 @@ defmodule Compendium.Providers.Canvas do
   end
 
   # The canvas's document (`Arca.CanvasVersions`): which version a frame
-  # opens, which one is kept and which validation last failed.
-  defp document_field do
-    version = fn name -> Prima.Arg.new(name, :string, required: true, nullable: true) end
+  # opens, which one is kept and which validation last failed. `held`
+  # names the versions an answer always has: a restore always a working one.
+  defp document_field(held \\ []) do
+    version = fn name ->
+      Prima.Arg.new(name, :string, required: true, nullable: name not in held)
+    end
 
     failed =
       Prima.Arg.new(

@@ -202,6 +202,7 @@ defmodule Compendium.Providers.Source do
       Prima.Arg.new("path", :string, required: true),
       Prima.Arg.new("files", {:array, Prima.Arg.new(nil, :string)},
         required: true,
+        max: @max_tree_entries,
         description: "At most #{@max_tree_entries}, sorted"
       ),
       Prima.Arg.new("truncated", :boolean,
@@ -242,9 +243,10 @@ defmodule Compendium.Providers.Source do
       Prima.Arg.new("path", :string, required: true),
       Prima.Arg.new("matches", {:array, match},
         required: true,
+        max: @max_grep_matches,
         description: "At most #{@max_grep_matches}"
       ),
-      Prima.Arg.new("count", :integer, required: true, min: 0)
+      Prima.Arg.new("count", :integer, required: true, min: 0, max: @max_grep_matches)
     ])
   end
 

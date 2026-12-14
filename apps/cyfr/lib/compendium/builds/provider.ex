@@ -126,7 +126,7 @@ defmodule Compendium.Builds.Provider do
       "compiled",
       {:record,
        [
-         text.("status", enum: @build_statuses, description: "compiled"),
+         text.("status", enum: @build_statuses, example: "compiled", description: "compiled"),
          text.("reference", []),
          text.("digest", []),
          Prima.Arg.new("size", :integer, required: true, min: 1, description: "In bytes"),
@@ -141,7 +141,10 @@ defmodule Compendium.Builds.Provider do
          text.("language",
            enum: Enum.map(Prima.BuilderProtocol.languages(), &Atom.to_string/1)
          ),
-         text.("target_type", description: "The entry's kind: reagent or tincture"),
+         text.("target_type",
+           enum: Enum.map(Prima.BuilderProtocol.target_types(), &Atom.to_string/1),
+           description: "The entry's kind"
+         ),
          text.("registration",
            enum: ["registered", "unchanged"],
            description: "How the entry's registration stood after the build"
@@ -159,6 +162,7 @@ defmodule Compendium.Builds.Provider do
          Prima.Arg.new("status", :string,
            required: true,
            enum: @build_statuses,
+           example: "started",
            description: "started"
          ),
          Prima.Arg.new("build_id", :string, required: true),
@@ -173,7 +177,7 @@ defmodule Compendium.Builds.Provider do
       "valid",
       {:record,
        [
-         Prima.Arg.new("valid", :boolean, required: true, description: "true"),
+         Prima.Arg.new("valid", :boolean, required: true, example: true, description: "true"),
          Prima.Arg.new("digest", :string, required: true),
          Prima.Arg.new("size", :integer, required: true, min: 1, description: "In bytes"),
          Prima.Arg.new("exports", {:array, Prima.Arg.new(nil, :string)}, required: true)
@@ -210,7 +214,7 @@ defmodule Compendium.Builds.Provider do
 
   defp failure_fields do
     [
-      Prima.Arg.new("valid", :boolean, required: true, description: "false"),
+      Prima.Arg.new("valid", :boolean, required: true, example: false, description: "false"),
       Prima.Arg.new("reason", :string, required: true, description: "The refusal's tag")
     ]
   end
@@ -248,7 +252,7 @@ defmodule Compendium.Builds.Provider do
   defp compiled_row_answer do
     row_answer("compiled", "A build's row once it compiled, with its result as it was stored", [
       ended_field(),
-      Prima.Arg.new("result", :json,
+      Prima.Arg.new("result", {:map, Prima.Arg.new(nil, :json)},
         required: true,
         description: "The build's result as it was stored"
       )
@@ -275,6 +279,7 @@ defmodule Compendium.Builds.Provider do
          Prima.Arg.new("status", :string,
            required: true,
            enum: @row_statuses,
+           example: status,
            description: status
          ),
          Prima.Arg.new("started_at", :string, required: true, description: "ISO 8601")

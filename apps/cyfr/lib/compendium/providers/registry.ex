@@ -70,7 +70,7 @@ defmodule Compendium.Providers.Registry do
           [
             Arg.new("slug", :string,
               required: true,
-              description: "Namespace slug (publisher or personal)"
+              description: "Namespace slug. Claim and verification require a publisher domain."
             ),
             answer_arg()
           ],
@@ -89,7 +89,7 @@ defmodule Compendium.Providers.Registry do
           [
             Arg.new("slug", :string,
               required: true,
-              description: "Namespace slug (publisher or personal)"
+              description: "Namespace slug. Claim and verification require a publisher domain."
             ),
             answer_arg()
           ],
@@ -106,7 +106,7 @@ defmodule Compendium.Providers.Registry do
           [
             Arg.new("slug", :string,
               required: true,
-              description: "Namespace slug (publisher or personal)"
+              description: "Namespace slug. Claim and verification require a publisher domain."
             )
           ],
           kind: :read,
@@ -122,7 +122,7 @@ defmodule Compendium.Providers.Registry do
           [
             Arg.new("slug", :string,
               required: true,
-              description: "Namespace slug (publisher or personal)"
+              description: "Namespace slug. Claim and verification require a publisher domain."
             ),
             Arg.new("label", :string,
               description: "Human-readable label for the issued push token"
@@ -154,7 +154,7 @@ defmodule Compendium.Providers.Registry do
           [
             Arg.new("slug", :string,
               required: true,
-              description: "Namespace slug (publisher or personal)"
+              description: "Namespace slug. Claim and verification require a publisher domain."
             ),
             Arg.new("token_id", :string,
               required: true,
@@ -184,7 +184,7 @@ defmodule Compendium.Providers.Registry do
           [
             Arg.new("slug", :string,
               required: true,
-              description: "Namespace slug (publisher or personal)"
+              description: "Namespace slug. Claim and verification require a publisher domain."
             )
           ],
           kind: :read,
@@ -200,7 +200,7 @@ defmodule Compendium.Providers.Registry do
           [
             Arg.new("slug", :string,
               required: true,
-              description: "Namespace slug (publisher or personal)"
+              description: "Namespace slug. Claim and verification require a publisher domain."
             ),
             Arg.new("target_personal_slug", :string,
               required: true,
@@ -225,7 +225,7 @@ defmodule Compendium.Providers.Registry do
           [
             Arg.new("slug", :string,
               required: true,
-              description: "Namespace slug (publisher or personal)"
+              description: "Namespace slug. Claim and verification require a publisher domain."
             ),
             Arg.new("target_personal_slug", :string,
               required: true,
@@ -250,7 +250,7 @@ defmodule Compendium.Providers.Registry do
           [
             Arg.new("slug", :string,
               required: true,
-              description: "Namespace slug (publisher or personal)"
+              description: "Namespace slug. Claim and verification require a publisher domain."
             ),
             Arg.new("target_personal_slug", :string,
               required: true,
@@ -296,7 +296,7 @@ defmodule Compendium.Providers.Registry do
           [
             Arg.new("slug", :string,
               required: true,
-              description: "Namespace slug (publisher or personal)"
+              description: "Namespace slug. Claim and verification require a publisher domain."
             )
           ],
           kind: :read,
@@ -486,7 +486,7 @@ defmodule Compendium.Providers.Registry do
            text.("identifier", []),
            text.("nonce", []),
            ms.("expires_at"),
-           Prima.Arg.new("body", {:map, Prima.Arg.new(nil, :string)}, required: true)
+           body(operation)
          ]},
         required: true,
         description: "The registry request to sign, without signer or signature"
@@ -527,6 +527,21 @@ defmodule Compendium.Providers.Registry do
             "where the person's passkey signs it; nothing is sent"
       )
     ]
+  end
+
+  # A signed body carries the keys its operation requires and may carry
+  # those it allows, each a string (`Prima.RegistryRequest.body_keys/1`).
+  defp body(operation) do
+    {required, optional} = Prima.RegistryRequest.body_keys(operation)
+
+    fields =
+      Enum.map(required, &Prima.Arg.new(&1, :string, required: true)) ++
+        Enum.map(optional, &Prima.Arg.new(&1, :string))
+
+    Prima.Arg.new("body", {:record, fields},
+      required: true,
+      description: "What the operation asks, as the signer sees it"
+    )
   end
 
   defp synced_answer do
@@ -605,7 +620,7 @@ defmodule Compendium.Providers.Registry do
               {:record,
                [
                  text.("namespace", []),
-                 text.("label", []),
+                 text.("label", nullable: true, description: "Null when none was given"),
                  text.("issued_at", description: "ISO 8601")
                ]}
             )},

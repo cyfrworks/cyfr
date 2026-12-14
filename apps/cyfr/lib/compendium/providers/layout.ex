@@ -161,7 +161,7 @@ defmodule Compendium.Providers.Layout do
 
   # What layout's actions answer, as each handler below builds it. A
   # document is the layout's or a thread's JSON form, two shapes under one
-  # name, so it is JSON here; a posture's arrangement is typed. No word of
+  # name, so it is a JSON object here; a posture's arrangement is typed. No word of
   # an entry names an action: a view of the tool shows these to a caller
   # shown only some of its actions.
   # With a posture named, the answer always carries it and its
@@ -194,7 +194,7 @@ defmodule Compendium.Providers.Layout do
 
   defp layout_fields do
     [
-      Prima.Arg.new("document", :json,
+      Prima.Arg.new("document", {:map, Prima.Arg.new(nil, :json)},
         required: true,
         description: "The layout document, as its argument is written"
       ),
@@ -210,7 +210,7 @@ defmodule Compendium.Providers.Layout do
   defp thread_fields do
     [
       Prima.Arg.new("thread", :string, required: true),
-      Prima.Arg.new("document", :json,
+      Prima.Arg.new("document", {:map, Prima.Arg.new(nil, :json)},
         required: true,
         description: "The thread's arrangement, as its argument is written"
       ),

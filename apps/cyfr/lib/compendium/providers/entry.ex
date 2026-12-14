@@ -481,7 +481,7 @@ defmodule Compendium.Providers.Entry do
       ),
       text("publisher"),
       text("publisher_id", nullable: true),
-      text("source"),
+      text("source", enum: Prima.EntrySource.values()),
       Prima.Arg.new("signature_verified", :boolean, required: true),
       text("signer_identity", nullable: true),
       text("signer_issuer", nullable: true),
@@ -491,22 +491,21 @@ defmodule Compendium.Providers.Entry do
     ]
   end
 
-  # The fields a configured registry's row carries (`Compendium.Registry.Client`),
-  # each the registry's own value and each only when the registry sent it.
-  @registry_fields ~w(id name version kind namespace_slug description digest size tags category
-                      license status status_reason publisher)
-
+  # The fields a configured registry's row carries, each the registry's own
+  # value and each only when the registry sent it.
   defp registry_row_fields,
-    do: Enum.map(@registry_fields, &Prima.Arg.new(&1, :json))
+    do: Enum.map(Compendium.Registry.Client.row_fields(), &Prima.Arg.new(&1, :json))
 
   # A row of a search: this athanor's row, the registry's, or a merge of
   # the two annotated with the registry's versions. A field the registry's
   # row can carry holds its value, so it is `:json`; the rest are this
   # athanor's alone, each optional since the registry's row lacks them.
   defp search_row_fields do
+    registry_fields = Compendium.Registry.Client.row_fields()
+
     local_only =
       row_fields()
-      |> Enum.reject(&(&1.name in @registry_fields))
+      |> Enum.reject(&(&1.name in registry_fields))
       |> Enum.map(&%{&1 | required: false})
 
     registry_row_fields() ++
@@ -551,7 +550,7 @@ defmodule Compendium.Providers.Entry do
         [
           entries.(),
           total.(),
-          Prima.Arg.new("incomplete", :boolean, required: true),
+          Prima.Arg.new("incomplete", :boolean, required: true, example: true),
           text("registry_error", description: "Why the registry's rows are missing"),
           text("note")
         ],
@@ -565,7 +564,7 @@ defmodule Compendium.Providers.Entry do
   defp dependency_fields do
     [
       text("dependency_ref"),
-      text("dep_kind"),
+      text("dep_kind", enum: Prima.EntryRef.kinds()),
       text("dep_namespace"),
       text("dep_name"),
       text("dep_version", nullable: true),
@@ -647,7 +646,7 @@ defmodule Compendium.Providers.Entry do
           text("manifest_digest"),
           Prima.Arg.new("size", :integer, required: true),
           text("kind", enum: Prima.EntryRef.kinds()),
-          text("source")
+          text("source", enum: [Compendium.Source.oci()])
         ]
 
     stale = [
@@ -738,18 +737,29 @@ defmodule Compendium.Providers.Entry do
   end
 
   defp status_answers do
-    drift =
+    drift = fn value ->
       text("drift",
         enum: ["pristine", "modified"],
+        example: value,
         description: "How a copy CYFR ships differs from what it shipped"
       )
+    end
+
+    # Each branch's provenance is one the branch answers.
+    provenance = fn value ->
+      text("provenance",
+        enum: ["bundled", "bundled_modified", "user", "remote"],
+        example: value
+      )
+    end
 
     drifts = [
-      {"", "nothing CYFR ships backs it (provenance user or remote)", []},
-      {"pristine", "a copy CYFR ships, unedited", [drift]},
+      {"", "nothing CYFR ships backs it (provenance user or remote)", [provenance.("user")]},
+      {"pristine", "a copy CYFR ships, unedited", [provenance.("bundled"), drift.("pristine")]},
       {"modified", "a copy CYFR ships, edited",
        [
-         drift,
+         provenance.("bundled_modified"),
+         drift.("modified"),
          record("diff", [strings("added"), strings("removed"), strings("changed")],
            required: true,
            description: "The paths the edits changed"
@@ -773,7 +783,6 @@ defmodule Compendium.Providers.Entry do
       {"entry", "A reference given: that entry's provenance",
        [
          text("reference"),
-         text("provenance", enum: ["bundled", "bundled_modified", "user", "remote"]),
          strings("shipped_versions", description: "Newest first")
        ]},
       [drifts, lineage]
@@ -824,6 +833,8 @@ defmodule Compendium.Providers.Entry do
         ),
         Prima.Arg.new("answers_forgotten", :integer,
           required: true,
+          min: 0,
+          example: 1,
           description: "How many standing answers given for it were forgotten"
         )
       ],
@@ -892,15 +903,22 @@ defmodule Compendium.Providers.Entry do
     do: Prima.Arg.new("registry", :json, description: "The registry's own answer")
 
   defp resource_answers do
-    mime = fn ->
-      text("mimeType", enum: [Prima.MediaType.json(), Prima.MediaType.binary()])
+    mime = fn example ->
+      text("mimeType", enum: [Prima.MediaType.json(), Prima.MediaType.binary()], example: example)
     end
 
     [
-      record("metadata", [text("content", description: "The entry's row as JSON"), mime.()],
+      record(
+        "metadata",
+        [text("content", description: "The entry's row as JSON"), mime.(Prima.MediaType.json())],
         description: "A compendium://entries/ URI"
       ),
-      record("asset", [text("content", description: "The file's bytes, base64"), mime.()],
+      record(
+        "asset",
+        [
+          text("content", description: "The file's bytes, base64"),
+          mime.(Prima.MediaType.binary())
+        ],
         description: "A compendium://assets/ URI"
       )
     ]

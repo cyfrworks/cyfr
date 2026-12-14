@@ -5694,7 +5694,7 @@ func (args *RegistryAppealArgs) UnmarshalJSON(data []byte) error {
 
 // RegistryClaimPublisherArgs carries arguments for registry.claim_publisher.
 type RegistryClaimPublisherArgs struct {
-	// Namespace slug (publisher or personal)
+	// Namespace slug. Claim and verification require a publisher domain.
 	Slug string `json:"slug"`
 	// The answer to the request this action answered without one, given with the same arguments: your passkey's from the account pages, or the registry request your device signed
 	Answer Field[any] `json:"answer,omitzero"`
@@ -5722,7 +5722,7 @@ func (args *RegistryClaimPublisherArgs) UnmarshalJSON(data []byte) error {
 
 // RegistryGetNamespaceArgs carries arguments for registry.get_namespace.
 type RegistryGetNamespaceArgs struct {
-	// Namespace slug (publisher or personal)
+	// Namespace slug. Claim and verification require a publisher domain.
 	Slug string `json:"slug"`
 }
 
@@ -5826,7 +5826,7 @@ func (args *RegistryListMyReportsArgs) UnmarshalJSON(data []byte) error {
 
 // RegistryMembersAddArgs carries arguments for registry.members_add.
 type RegistryMembersAddArgs struct {
-	// Namespace slug (publisher or personal)
+	// Namespace slug. Claim and verification require a publisher domain.
 	Slug string `json:"slug"`
 	// Target user's personal namespace slug (for members_*)
 	TargetPersonalSlug string `json:"target_personal_slug"`
@@ -5856,7 +5856,7 @@ func (args *RegistryMembersAddArgs) UnmarshalJSON(data []byte) error {
 
 // RegistryMembersListArgs carries arguments for registry.members_list.
 type RegistryMembersListArgs struct {
-	// Namespace slug (publisher or personal)
+	// Namespace slug. Claim and verification require a publisher domain.
 	Slug string `json:"slug"`
 }
 
@@ -5882,7 +5882,7 @@ func (args *RegistryMembersListArgs) UnmarshalJSON(data []byte) error {
 
 // RegistryMembersRemoveArgs carries arguments for registry.members_remove.
 type RegistryMembersRemoveArgs struct {
-	// Namespace slug (publisher or personal)
+	// Namespace slug. Claim and verification require a publisher domain.
 	Slug string `json:"slug"`
 	// Target user's personal namespace slug (for members_*)
 	TargetPersonalSlug string `json:"target_personal_slug"`
@@ -5910,7 +5910,7 @@ func (args *RegistryMembersRemoveArgs) UnmarshalJSON(data []byte) error {
 
 // RegistryMembersUpdateArgs carries arguments for registry.members_update.
 type RegistryMembersUpdateArgs struct {
-	// Namespace slug (publisher or personal)
+	// Namespace slug. Claim and verification require a publisher domain.
 	Slug string `json:"slug"`
 	// Target user's personal namespace slug (for members_*)
 	TargetPersonalSlug string `json:"target_personal_slug"`
@@ -6000,7 +6000,7 @@ func (args *RegistrySyncArgs) UnmarshalJSON(data []byte) error {
 
 // RegistryTokensIssueArgs carries arguments for registry.tokens_issue.
 type RegistryTokensIssueArgs struct {
-	// Namespace slug (publisher or personal)
+	// Namespace slug. Claim and verification require a publisher domain.
 	Slug string `json:"slug"`
 	// Human-readable label for the issued push token
 	Label Field[string] `json:"label,omitzero"`
@@ -6028,7 +6028,7 @@ func (args *RegistryTokensIssueArgs) UnmarshalJSON(data []byte) error {
 
 // RegistryTokensListArgs carries arguments for registry.tokens_list.
 type RegistryTokensListArgs struct {
-	// Namespace slug (publisher or personal)
+	// Namespace slug. Claim and verification require a publisher domain.
 	Slug string `json:"slug"`
 }
 
@@ -6054,7 +6054,7 @@ func (args *RegistryTokensListArgs) UnmarshalJSON(data []byte) error {
 
 // RegistryTokensRevokeArgs carries arguments for registry.tokens_revoke.
 type RegistryTokensRevokeArgs struct {
-	// Namespace slug (publisher or personal)
+	// Namespace slug. Claim and verification require a publisher domain.
 	Slug string `json:"slug"`
 	// Token id (for tokens_revoke)
 	TokenId string `json:"token_id"`
@@ -6082,7 +6082,7 @@ func (args *RegistryTokensRevokeArgs) UnmarshalJSON(data []byte) error {
 
 // RegistryVerifyPublisherArgs carries arguments for registry.verify_publisher.
 type RegistryVerifyPublisherArgs struct {
-	// Namespace slug (publisher or personal)
+	// Namespace slug. Claim and verification require a publisher domain.
 	Slug string `json:"slug"`
 	// The answer to the request this action answered without one, given with the same arguments: your passkey's from the account pages, or the registry request your device signed
 	Answer Field[any] `json:"answer,omitzero"`
@@ -8858,8 +8858,8 @@ type BuildCompileAnswer struct {
 	// A reagent's exports; none for a tincture
 	Exports  Field[[]string]                   `json:"exports,omitzero"`
 	Language Field[BuildCompileAnswerLanguage] `json:"language,omitzero"`
-	// The entry's kind: reagent or tincture
-	TargetType Field[string] `json:"target_type,omitzero"`
+	// The entry's kind
+	TargetType Field[BuildCompileAnswerTargetType] `json:"target_type,omitzero"`
 	// How the entry's registration stood after the build
 	Registration Field[BuildCompileAnswerRegistration] `json:"registration,omitzero"`
 	BuildId      Field[string]                         `json:"build_id,omitzero"`
@@ -8892,6 +8892,14 @@ func (value *BuildCompileAnswerLanguage) UnmarshalJSON(data []byte) error {
 	return decodeEnum(data, (*string)(value), "rust", "javascript")
 }
 
+// BuildCompileAnswerTargetType is one of "reagent", "tincture".
+type BuildCompileAnswerTargetType string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *BuildCompileAnswerTargetType) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "reagent", "tincture")
+}
+
 // BuildCompileAnswerRegistration is one of "registered", "unchanged".
 type BuildCompileAnswerRegistration string
 
@@ -8911,7 +8919,7 @@ type BuildStatusAnswer struct {
 	// ISO 8601
 	FinishedAt Field[string] `json:"finished_at,omitzero"`
 	// The build's result as it was stored
-	Result Field[json.RawMessage] `json:"result,omitzero"`
+	Result Field[map[string]json.RawMessage] `json:"result,omitzero"`
 	// Why it failed
 	Error Field[string] `json:"error,omitzero"`
 }
@@ -9194,7 +9202,7 @@ type CanvasRestoreAnswerDocument struct {
 	// The document's format, 1
 	Version   Int     `json:"version"`
 	Allocated *string `json:"allocated"`
-	Working   *string `json:"working"`
+	Working   string  `json:"working"`
 	Kept      *string `json:"kept"`
 	// The last validation that failed, null for none
 	Failed *CanvasRestoreAnswerDocumentFailed `json:"failed"`
@@ -9556,14 +9564,14 @@ type EntryInspectAnswer struct {
 	// A reagent's top-level import names, null for a tincture
 	Imports json.RawMessage `json:"imports"`
 	// Its manifest as stored, its text when it does not decode
-	Manifest          json.RawMessage `json:"manifest"`
-	Publisher         string          `json:"publisher"`
-	PublisherId       *string         `json:"publisher_id"`
-	Source            string          `json:"source"`
-	SignatureVerified bool            `json:"signature_verified"`
-	SignerIdentity    *string         `json:"signer_identity"`
-	SignerIssuer      *string         `json:"signer_issuer"`
-	AthanorId         string          `json:"athanor_id"`
+	Manifest          json.RawMessage          `json:"manifest"`
+	Publisher         string                   `json:"publisher"`
+	PublisherId       *string                  `json:"publisher_id"`
+	Source            EntryInspectAnswerSource `json:"source"`
+	SignatureVerified bool                     `json:"signature_verified"`
+	SignerIdentity    *string                  `json:"signer_identity"`
+	SignerIssuer      *string                  `json:"signer_issuer"`
+	AthanorId         string                   `json:"athanor_id"`
 	// ISO 8601
 	InsertedAt string `json:"inserted_at"`
 	// ISO 8601
@@ -9600,13 +9608,21 @@ func (value *EntryInspectAnswerKind) UnmarshalJSON(data []byte) error {
 	return decodeEnum(data, (*string)(value), "r", "t")
 }
 
+// EntryInspectAnswerSource is one of "filesystem", "oci".
+type EntryInspectAnswerSource string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *EntryInspectAnswerSource) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "filesystem", "oci")
+}
+
 type EntryInspectAnswerDependenciesItem struct {
-	DependencyRef string  `json:"dependency_ref"`
-	DepKind       string  `json:"dep_kind"`
-	DepNamespace  string  `json:"dep_namespace"`
-	DepName       string  `json:"dep_name"`
-	DepVersion    *string `json:"dep_version"`
-	Optional      bool    `json:"optional"`
+	DependencyRef string                                    `json:"dependency_ref"`
+	DepKind       EntryInspectAnswerDependenciesItemDepKind `json:"dep_kind"`
+	DepNamespace  string                                    `json:"dep_namespace"`
+	DepName       string                                    `json:"dep_name"`
+	DepVersion    *string                                   `json:"dep_version"`
+	Optional      bool                                      `json:"optional"`
 	// As its dependent declares it
 	Reason json.RawMessage `json:"reason"`
 	Cycle  bool            `json:"cycle"`
@@ -9623,6 +9639,14 @@ func (answer *EntryInspectAnswerDependenciesItem) UnmarshalJSON(data []byte) err
 	}
 	*answer = EntryInspectAnswerDependenciesItem(value)
 	return nil
+}
+
+// EntryInspectAnswerDependenciesItemDepKind is one of "r", "t".
+type EntryInspectAnswerDependenciesItemDepKind string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *EntryInspectAnswerDependenciesItemDepKind) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "r", "t")
 }
 
 // EntryListAnswer is what entry.list answers.
@@ -9665,14 +9689,14 @@ type EntryListAnswerEntriesItem struct {
 	// A reagent's top-level import names, null for a tincture
 	Imports json.RawMessage `json:"imports"`
 	// Its manifest as stored, its text when it does not decode
-	Manifest          json.RawMessage `json:"manifest"`
-	Publisher         string          `json:"publisher"`
-	PublisherId       *string         `json:"publisher_id"`
-	Source            string          `json:"source"`
-	SignatureVerified bool            `json:"signature_verified"`
-	SignerIdentity    *string         `json:"signer_identity"`
-	SignerIssuer      *string         `json:"signer_issuer"`
-	AthanorId         string          `json:"athanor_id"`
+	Manifest          json.RawMessage                  `json:"manifest"`
+	Publisher         string                           `json:"publisher"`
+	PublisherId       *string                          `json:"publisher_id"`
+	Source            EntryListAnswerEntriesItemSource `json:"source"`
+	SignatureVerified bool                             `json:"signature_verified"`
+	SignerIdentity    *string                          `json:"signer_identity"`
+	SignerIssuer      *string                          `json:"signer_issuer"`
+	AthanorId         string                           `json:"athanor_id"`
 	// ISO 8601
 	InsertedAt string `json:"inserted_at"`
 	// ISO 8601
@@ -9704,6 +9728,14 @@ func (value *EntryListAnswerEntriesItemKind) UnmarshalJSON(data []byte) error {
 	return decodeEnum(data, (*string)(value), "r", "t")
 }
 
+// EntryListAnswerEntriesItemSource is one of "filesystem", "oci".
+type EntryListAnswerEntriesItemSource string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *EntryListAnswerEntriesItemSource) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "filesystem", "oci")
+}
+
 // EntryListAnswerEntriesItemProvenance is one of "bundled", "user", "remote".
 type EntryListAnswerEntriesItemProvenance string
 
@@ -9714,13 +9746,13 @@ func (value *EntryListAnswerEntriesItemProvenance) UnmarshalJSON(data []byte) er
 
 // EntryPullAnswer is what entry.pull answers.
 type EntryPullAnswer struct {
-	Status         EntryPullAnswerStatus      `json:"status"`
-	EntryRef       string                     `json:"entry_ref"`
-	Digest         Field[string]              `json:"digest,omitzero"`
-	ManifestDigest Field[string]              `json:"manifest_digest,omitzero"`
-	Size           Field[Int]                 `json:"size,omitzero"`
-	Kind           Field[EntryPullAnswerKind] `json:"kind,omitzero"`
-	Source         Field[string]              `json:"source,omitzero"`
+	Status         EntryPullAnswerStatus        `json:"status"`
+	EntryRef       string                       `json:"entry_ref"`
+	Digest         Field[string]                `json:"digest,omitzero"`
+	ManifestDigest Field[string]                `json:"manifest_digest,omitzero"`
+	Size           Field[Int]                   `json:"size,omitzero"`
+	Kind           Field[EntryPullAnswerKind]   `json:"kind,omitzero"`
+	Source         Field[EntryPullAnswerSource] `json:"source,omitzero"`
 	// That the cached manifest may be stale
 	Warning            Field[string]   `json:"warning,omitzero"`
 	PulledDependencies Field[[]string] `json:"pulled_dependencies,omitzero"`
@@ -9754,6 +9786,14 @@ type EntryPullAnswerKind string
 // UnmarshalJSON reads only the values the declaration lists.
 func (value *EntryPullAnswerKind) UnmarshalJSON(data []byte) error {
 	return decodeEnum(data, (*string)(value), "r", "t")
+}
+
+// EntryPullAnswerSource is one of "oci".
+type EntryPullAnswerSource string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *EntryPullAnswerSource) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "oci")
 }
 
 // EntryPushAnswer is what entry.push answers.
@@ -9932,13 +9972,13 @@ type EntrySearchAnswerEntriesItem struct {
 	// A reagent's top-level import names, null for a tincture
 	Imports Field[json.RawMessage] `json:"imports,omitzero"`
 	// Its manifest as stored, its text when it does not decode
-	Manifest          Field[json.RawMessage] `json:"manifest,omitzero"`
-	PublisherId       Field[*string]         `json:"publisher_id,omitzero"`
-	Source            Field[string]          `json:"source,omitzero"`
-	SignatureVerified Field[bool]            `json:"signature_verified,omitzero"`
-	SignerIdentity    Field[*string]         `json:"signer_identity,omitzero"`
-	SignerIssuer      Field[*string]         `json:"signer_issuer,omitzero"`
-	AthanorId         Field[string]          `json:"athanor_id,omitzero"`
+	Manifest          Field[json.RawMessage]                    `json:"manifest,omitzero"`
+	PublisherId       Field[*string]                            `json:"publisher_id,omitzero"`
+	Source            Field[EntrySearchAnswerEntriesItemSource] `json:"source,omitzero"`
+	SignatureVerified Field[bool]                               `json:"signature_verified,omitzero"`
+	SignerIdentity    Field[*string]                            `json:"signer_identity,omitzero"`
+	SignerIssuer      Field[*string]                            `json:"signer_issuer,omitzero"`
+	AthanorId         Field[string]                             `json:"athanor_id,omitzero"`
 	// ISO 8601
 	InsertedAt Field[string] `json:"inserted_at,omitzero"`
 	// ISO 8601
@@ -9964,12 +10004,20 @@ func (answer *EntrySearchAnswerEntriesItem) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// EntrySearchAnswerEntriesItemSource is one of "filesystem", "oci".
+type EntrySearchAnswerEntriesItemSource string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *EntrySearchAnswerEntriesItemSource) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "filesystem", "oci")
+}
+
 // EntryStatusAnswer is what entry.status answers.
 type EntryStatusAnswer struct {
-	Reference  Field[string]                      `json:"reference,omitzero"`
-	Provenance Field[EntryStatusAnswerProvenance] `json:"provenance,omitzero"`
+	Reference Field[string] `json:"reference,omitzero"`
 	// Newest first
-	ShippedVersions Field[[]string] `json:"shipped_versions,omitzero"`
+	ShippedVersions Field[[]string]                    `json:"shipped_versions,omitzero"`
+	Provenance      Field[EntryStatusAnswerProvenance] `json:"provenance,omitzero"`
 	// The entry it was copied from
 	ForkedFrom Field[string] `json:"forked_from,omitzero"`
 	// Whether a newer version of that entry is here
@@ -10111,9 +10159,9 @@ func (answer *LayoutEditAnswer) UnmarshalJSON(data []byte) error {
 // LayoutGetAnswer is what layout.get answers.
 type LayoutGetAnswer struct {
 	// The layout document, as its argument is written
-	Document json.RawMessage `json:"document"`
-	Revision Int             `json:"revision"`
-	Digest   Field[string]   `json:"digest,omitzero"`
+	Document map[string]json.RawMessage `json:"document"`
+	Revision Int                        `json:"revision"`
+	Digest   Field[string]              `json:"digest,omitzero"`
 	// True when the document is the shipped default, none being stored
 	ShippedDefault Field[bool]                   `json:"shipped_default,omitzero"`
 	Posture        Field[LayoutGetAnswerPosture] `json:"posture,omitzero"`
@@ -10314,8 +10362,9 @@ type RegistrySyncAnswerRequestRegistryRequest struct {
 	Identifier string                                            `json:"identifier"`
 	Nonce      string                                            `json:"nonce"`
 	// Unix ms
-	ExpiresAt Int               `json:"expires_at"`
-	Body      map[string]string `json:"body"`
+	ExpiresAt Int `json:"expires_at"`
+	// What the operation asks, as the signer sees it
+	Body RegistrySyncAnswerRequestRegistryRequestBody `json:"body"`
 }
 
 // UnmarshalJSON reads a required field's presence and ignores a field it does not name.
@@ -10343,6 +10392,21 @@ type RegistrySyncAnswerRequestRegistryRequestOperation string
 // UnmarshalJSON reads only the values the declaration lists.
 func (value *RegistrySyncAnswerRequestRegistryRequestOperation) UnmarshalJSON(data []byte) error {
 	return decodeEnum(data, (*string)(value), "tokens.mint")
+}
+
+type RegistrySyncAnswerRequestRegistryRequestBody struct {
+	Label string `json:"label"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *RegistrySyncAnswerRequestRegistryRequestBody) UnmarshalJSON(data []byte) error {
+	type fields RegistrySyncAnswerRequestRegistryRequestBody
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = RegistrySyncAnswerRequestRegistryRequestBody(value)
+	return nil
 }
 
 type RegistrySyncAnswerMembershipsItem struct {
@@ -10453,8 +10517,9 @@ type RegistryVerifyPublisherAnswerRequestRegistryRequest struct {
 	Identifier string                                                       `json:"identifier"`
 	Nonce      string                                                       `json:"nonce"`
 	// Unix ms
-	ExpiresAt Int               `json:"expires_at"`
-	Body      map[string]string `json:"body"`
+	ExpiresAt Int `json:"expires_at"`
+	// What the operation asks, as the signer sees it
+	Body RegistryVerifyPublisherAnswerRequestRegistryRequestBody `json:"body"`
 }
 
 // UnmarshalJSON reads a required field's presence and ignores a field it does not name.
@@ -10484,6 +10549,22 @@ func (value *RegistryVerifyPublisherAnswerRequestRegistryRequestOperation) Unmar
 	return decodeEnum(data, (*string)(value), "publisher.verify")
 }
 
+type RegistryVerifyPublisherAnswerRequestRegistryRequestBody struct {
+	Slug  string `json:"slug"`
+	Label string `json:"label"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *RegistryVerifyPublisherAnswerRequestRegistryRequestBody) UnmarshalJSON(data []byte) error {
+	type fields RegistryVerifyPublisherAnswerRequestRegistryRequestBody
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = RegistryVerifyPublisherAnswerRequestRegistryRequestBody(value)
+	return nil
+}
+
 // RegistryWhoamiAnswer is what registry.whoami answers.
 type RegistryWhoamiAnswer struct {
 	// The registry they are held for
@@ -10509,7 +10590,8 @@ func (answer *RegistryWhoamiAnswer) UnmarshalJSON(data []byte) error {
 
 type RegistryWhoamiAnswerPushTokensItem struct {
 	Namespace string `json:"namespace"`
-	Label     string `json:"label"`
+	// Null when none was given
+	Label *string `json:"label"`
 	// ISO 8601
 	IssuedAt string `json:"issued_at"`
 }
