@@ -236,20 +236,24 @@ defmodule Emissary.Web.ExecutionEventsStreamTest do
       end)
     end
 
-    test "the key's athanor archived, announced, ends the stream before its deadline", %{
-      conn: conn,
-      exec: exec,
-      key: key,
-      person: person
-    } do
+    test "the key's athanor archived, announced, ends the stream before its deadline and " <>
+           "delivers nothing after it",
+         %{
+           conn: conn,
+           exec: exec,
+           key: key,
+           person: person
+         } do
       task = bearer_stream(conn, exec, key)
       await_live(task)
 
       Sanctum.TestContext.archive!(person.athanor_id)
+      {:ok, "1.1"} = Events.push(exec.id, %{"i" => 1}, producer(exec), origin: "host")
 
       {conn, elapsed} = Task.await(task, 10_000)
       assert conn.status == 200
       assert elapsed < 2_500
+      refute "1.1" in ids(conn.resp_body)
     end
 
     test "a key revoked ends the stream at its periodic recheck", %{
