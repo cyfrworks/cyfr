@@ -1018,7 +1018,10 @@ defmodule Opus.ToolServers.Server do
           {:halt,
            {:invalid, "#{List.last(trail)} at #{at(Enum.drop(trail, -1))} holds an x-mcp-header"}}
 
-        not (is_binary(header) and valid_header_name?(String.downcase(header))) ->
+        # The name as the server wrote it, before any lowercasing: Unicode
+        # case mapping turns some letters outside ASCII into ASCII ones
+        # (the Kelvin sign into k).
+        not (is_binary(header) and valid_header_name?(header)) ->
           {:halt, {:invalid, "the x-mcp-header of #{at(trail)} is not an HTTP token"}}
 
         not primitive?(property["type"]) ->
@@ -1268,9 +1271,11 @@ defmodule Opus.ToolServers.Server do
 
   defp merge_headers(base, _), do: base
 
-  # RFC 9110 token: the characters a header field name may use.
+  # RFC 9110 token (`1*tchar`): the ASCII characters a header field name
+  # may use, the whole name and nothing past it (`\z`, since `$` would
+  # also pass a name ending in a newline).
   defp valid_header_name?(name) do
-    name != "" and String.match?(name, ~r/^[!#$%&'*+\-.^_`|~0-9a-z]+$/)
+    String.match?(name, ~r/\A[!#$%&'*+\-.^_`|~0-9A-Za-z]+\z/)
   end
 
   defp control_chars?(value), do: String.match?(value, ~r/[\x00-\x1f\x7f]/)

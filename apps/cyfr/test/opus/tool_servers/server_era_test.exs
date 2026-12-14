@@ -1105,6 +1105,29 @@ defmodule Opus.ToolServers.ServerEraTest do
       assert_received {:mirrored, [{"mcp-param-region", "west"}]}
     end
 
+    # A mark's name is checked as the server wrote it against HTTP's ASCII
+    # token grammar: the Kelvin sign lowercases to k, and a trailing
+    # newline would end a header line.
+    test "a mark whose name is no ASCII HTTP token as written mirrors nothing",
+         %{stub: stub, url: url} do
+      marked = fn header ->
+        search(%{"region" => %{"type" => "string", "x-mcp-header" => header}})
+      end
+
+      listing = [
+        %{marked.("\u212Am") | "name" => "kelvin"},
+        %{marked.("Region\n") | "name" => "trailing"}
+      ]
+
+      mirroring_peer(stub, self(), :modern, listing)
+      {pid, {:ok, _listed}} = connect(url, "non-token-peer")
+
+      for name <- ["kelvin", "trailing"] do
+        assert {:ok, _} = Server.call_tool(pid, name, %{"region" => "west"})
+        assert_received {:mirrored, []}, name
+      end
+    end
+
     test "a header the connection's configuration sets never replaces one that mirrors the body",
          %{stub: stub, url: url} do
       mirroring_peer(stub, self(), :modern)
