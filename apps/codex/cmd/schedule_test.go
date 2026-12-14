@@ -5,6 +5,7 @@ package cmd
 
 import (
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -109,52 +110,71 @@ func TestScheduleGet_JSONPrintsJSON(t *testing.T) {
 }
 
 // cyfr schedule delete asks as every destroying call does, from the
-// catalog's mark: at a terminal it shows the owner's sentence and acts only
-// on the schedule's name typed; with no terminal it runs unasked and prints
-// the act's sentence and the schedule the owner answered it deleted, its
-// name and id by their labels. It keeps no ask of its own; its own line
-// says what went on both roads.
-func TestScheduleDelete_AsksForTheNameTypedAndSaysWhatWent(t *testing.T) {
+// catalog's mark, and is bound to what it read: it reads the schedule by
+// the name given, as an update does, asks at a terminal for that name
+// typed, and sends the schedule_id it read, so a schedule made under the
+// name while the question stands is left. Each road says what went:
+// with no terminal the act's sentence once, by the name given, then the
+// owner's answer; at a terminal the owner's answer after the ask.
+func TestScheduleDelete_AsksForTheNameTypedAndSendsTheIdItRead(t *testing.T) {
 	mark, marked := ops.Destroys["schedule.delete"]
-	if !marked || mark.Arg != "schedule_id" {
-		t.Fatalf("schedule.delete is not marked as destroying its schedule_id: %+v", mark)
+	if !marked || mark.Arg != "schedule_id" || mark.Person {
+		t.Fatalf("schedule.delete is not marked as a key's act destroying its schedule_id: %+v", mark)
 	}
+	read := `{"schedule_id":"sched_1","name":"nightly","definition":"DEF"}`
 	answer := `{"deleted":true,"schedule_id":"sched_1","name":"nightly"}`
 
 	term := onDestroyTerminal(t, true)
-	srv := newCLIServer(t, "", answer)
+	srv := newCLIServer(t, "", read, answer)
 	term.lines <- []byte("nightyl")
 	out, err := runCLI(t, srv, "schedule", "delete", "nightly")
-	if err == nil || !strings.Contains(err.Error(), "Nothing was destroyed") || srv.count() != 0 {
-		t.Fatalf("a wrong name: err = %v, %d calls", err, srv.count())
+	if err == nil || !strings.Contains(err.Error(), "Nothing was destroyed") || srv.count() != 1 {
+		t.Fatalf("a wrong name: err = %v, %d calls, want the read alone", err, srv.count())
 	}
 	if !strings.Contains(out, mark.Sentence) {
 		t.Errorf("the ask shows no owner's sentence: %q", out)
 	}
+
+	// The name typed is the one given; the delete carries the id read. A
+	// schedule made since under the name has another id, which the call
+	// does not name.
+	srv = newCLIServer(t, "", read, answer)
 	term.lines <- []byte("nightly")
 	out, err = runCLI(t, srv, "schedule", "delete", "nightly")
-	if err != nil || srv.count() != 1 {
-		t.Fatalf("the right name: err = %v, %d calls", err, srv.count())
+	if err != nil || srv.count() != 2 {
+		t.Fatalf("the right name: err = %v, %d calls, want the read and the delete", err, srv.count())
 	}
-	if !strings.Contains(out, "Deleted the schedule nightly.") {
+	if name, sent := srv.call(0); name != "schedule" || sent["action"] != "get" || sent["schedule_id"] != "nightly" {
+		t.Errorf("the read was %s %v", name, sent)
+	}
+	if name, sent := srv.call(1); name != "schedule" ||
+		!reflect.DeepEqual(sent, map[string]any{"action": "delete", "schedule_id": "sched_1"}) {
+		t.Errorf("the delete was %s %v, not the id read", name, sent)
+	}
+	if !strings.Contains(out, "sched_1") {
 		t.Errorf("at a terminal the delete said nothing of what went: %q", out)
 	}
 
 	onDestroyTerminal(t, false)
-	srv = newCLIServer(t, "", answer)
+	srv = newCLIServer(t, "", read, answer)
 	out, err = runCLI(t, srv, "schedule", "delete", "nightly")
-	if err != nil || srv.count() != 1 {
+	if err != nil || srv.count() != 2 {
 		t.Fatalf("with no terminal: err = %v, %d calls", err, srv.count())
+	}
+	if _, sent := srv.call(1); sent["schedule_id"] != "sched_1" {
+		t.Errorf("with no terminal the delete sent %v, not the id read", sent)
 	}
 	for _, line := range []string{
 		"schedule.delete schedule_id nightly: " + mark.Sentence,
 		mark.Labels["name"] + ": nightly",
 		mark.Labels["schedule_id"] + ": sched_1",
-		"Deleted the schedule nightly.",
 	} {
 		if !strings.Contains(out, line) {
 			t.Errorf("with no terminal it printed %q, without %q", out, line)
 		}
+	}
+	if strings.Count(out, mark.Sentence) != 1 || strings.Contains(out, "Deleted the schedule") {
+		t.Errorf("with no terminal it said what went more than once: %q", out)
 	}
 }
 

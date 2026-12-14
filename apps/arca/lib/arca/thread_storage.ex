@@ -1349,7 +1349,9 @@ defmodule Arca.ThreadStorage do
   def deletion(%Prima.Actor{athanor_id: athanor_id} = actor, id)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(id) do
     Arca.Repo.Errors.on_file(actor, "ThreadStorage.deletion", fn ->
-      Repo.transaction(fn ->
+      # One snapshot, no write lock: what is shown waits behind no writer,
+      # and the deletion compares it again under its own lock.
+      Repo.read_transaction(fn ->
         case held_row(actor, id) do
           nil ->
             Repo.rollback(:not_found)

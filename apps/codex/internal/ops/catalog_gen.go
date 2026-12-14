@@ -390,11 +390,14 @@ var Glossary = map[string]string{
 }
 
 // Destroy is what an operation declares it destroys (Prima.Operation's
-// destroys): the argument whose value names it; the operation's words
-// sentence, what a person reads before they type that value; and its
-// words labels, the fields of its answer said after it ran, by label.
+// destroys): the argument whose value names it; Person, true when the
+// gate admits only a signed-in person to it (its consent: :interactive),
+// which an API key never is; the operation's words sentence, what a
+// person reads before they type that value; and its words labels, the
+// fields of its answer said after it ran, by label.
 type Destroy struct {
 	Arg      string
+	Person   bool
 	Sentence string
 	Labels   map[string]string
 }
@@ -402,24 +405,24 @@ type Destroy struct {
 // Destroys holds each operation that declares what it destroys, by
 // tool.action.
 var Destroys = map[string]Destroy{
-	"aqua.delete":             {Arg: "name", Sentence: "Its file is deleted and Aqua no longer hands it work. It cannot be brought back.", Labels: map[string]string{"deleted": "Deleted"}},
-	"aqua.skill_delete":       {Arg: "name", Sentence: "Its folder leaves its pack with every file in it, and Aqua no longer reads it. It cannot be brought back.", Labels: map[string]string{"deleted": "Deleted"}},
-	"connections.delete":      {Arg: "name", Sentence: "It is removed with its address and headers, and its tools stop being offered.", Labels: map[string]string{"deleted": "Removed"}},
-	"door.clear_admin":        {Arg: "person", Sentence: "They no longer change this CYFR's settings for everyone on it, and keep their account here.", Labels: map[string]string{}},
-	"entry.reset":             {Arg: "reference", Sentence: "Its copy is replaced by the version CYFR ships, and every edit made to it is lost.", Labels: map[string]string{"replaced": "Replaced"}},
-	"feed.remove":             {Arg: "binding", Sentence: "It stops running, and no result of it arrives again.", Labels: map[string]string{"binding": "Binding", "feed": "Feed"}},
-	"invitation.revoke":       {Arg: "invitation_id", Sentence: "Its link admits no one from now on.", Labels: map[string]string{}},
-	"key.revoke":              {Arg: "name", Sentence: "Anything that calls this CYFR with it is refused from now on, and a revoked key never works again.", Labels: map[string]string{}},
-	"notes.forget":            {Arg: "name", Sentence: "It is gone for everyone here, and Aqua no longer reads it. It cannot be brought back.", Labels: map[string]string{"forgot": "Forgot"}},
-	"oauth.delete_client":     {Arg: "provider", Sentence: "Accounts at this provider that connect through it cannot refresh their tokens until another app is set.", Labels: map[string]string{"client_id": "Its client id", "provider": "Provider", "stored": "Its stored details"}},
-	"programs.reset_home":     {Arg: "name", Sentence: "Its sessions end, and its sign-in and everything it kept in its folder are removed for good.", Labels: map[string]string{"emptied": "Emptied"}},
-	"registry.members_remove": {Arg: "target_personal_slug", Sentence: "They stop being a member of the namespace, and every push token they made for it is revoked.", Labels: map[string]string{"namespace": "Namespace", "removed": "Removed member"}},
-	"registry.tokens_revoke":  {Arg: "token_id", Sentence: "Anything publishing with it to its namespace stops being able to. If it is the token this CYFR holds, sync your push tokens again afterwards.", Labels: map[string]string{"namespace": "Namespace", "revoked": "Revoked token"}},
-	"schedule.delete":         {Arg: "schedule_id", Sentence: "It never runs again, and a run of it not yet started does not start.", Labels: map[string]string{"name": "Schedule", "schedule": "Schedule", "schedule_id": "Id"}},
-	"share.revoke":            {Arg: "share_id", Sentence: "The next request through it is refused, its visits end, and what was allowed to use it asks again.", Labels: map[string]string{"offered_to": "Offered to", "shared": "Shared", "visits": "Visits ended"}},
-	"shared_thread.remove":    {Arg: "user_id", Sentence: "They no longer read this thread or post in it, and the windows of it they have open close; what they said stays.", Labels: map[string]string{"person": "Removed", "user_id": "Person id"}},
-	"thread.delete":           {Arg: "thread", Sentence: "Its posts, files and turns go, with every crew thread under it and any record a program keeps of them; each thread that read it forgets what it read, and work running in any of them stops. This cannot be undone.", Labels: map[string]string{"deleted": "Deleted", "forgets": "Forgets it", "goes": "Goes", "not_stopped": "Not confirmed stopped", "readers": "Forgot it", "shown_readers": "Reader ids", "shown_threads": "Thread ids", "shown_working": "Ends work", "stopped": "Stopped", "thread": "Thread", "work": "Work"}},
-	"webhook.revoke":          {Arg: "name", Sentence: "Its address stops accepting POSTs now, whichever secret signs them, and a revoked webhook is never turned on again.", Labels: map[string]string{}},
+	"aqua.delete":             {Arg: "name", Person: true, Sentence: "Its file is deleted and Aqua no longer hands it work. It cannot be brought back.", Labels: map[string]string{"deleted": "Deleted"}},
+	"aqua.skill_delete":       {Arg: "name", Person: true, Sentence: "Its folder leaves its pack with every file in it, and Aqua no longer reads it. It cannot be brought back.", Labels: map[string]string{"deleted": "Deleted"}},
+	"connections.delete":      {Arg: "name", Person: false, Sentence: "It is removed with its address and headers, and its tools stop being offered.", Labels: map[string]string{"deleted": "Removed"}},
+	"door.clear_admin":        {Arg: "person", Person: false, Sentence: "They no longer change this CYFR's settings for everyone on it, and keep their account here.", Labels: map[string]string{}},
+	"entry.reset":             {Arg: "reference", Person: false, Sentence: "Its copy is replaced by the version CYFR ships, and every edit made to it is lost.", Labels: map[string]string{"replaced": "Replaced"}},
+	"feed.remove":             {Arg: "binding", Person: false, Sentence: "It stops running, and no result of it arrives again.", Labels: map[string]string{"binding": "Binding", "feed": "Feed"}},
+	"invitation.revoke":       {Arg: "invitation_id", Person: false, Sentence: "Its link admits no one from now on.", Labels: map[string]string{}},
+	"key.revoke":              {Arg: "name", Person: false, Sentence: "Anything that calls this CYFR with it is refused from now on, and a revoked key never works again.", Labels: map[string]string{}},
+	"notes.forget":            {Arg: "name", Person: true, Sentence: "It is gone for everyone here, and Aqua no longer reads it. It cannot be brought back.", Labels: map[string]string{"forgot": "Forgot"}},
+	"oauth.delete_client":     {Arg: "provider", Person: true, Sentence: "Accounts at this provider that connect through it cannot refresh their tokens until another app is set.", Labels: map[string]string{"client_id": "Its client id", "provider": "Provider", "stored": "Its stored details"}},
+	"programs.reset_home":     {Arg: "name", Person: true, Sentence: "Its sessions end, and its sign-in and everything it kept in its folder are removed for good.", Labels: map[string]string{"emptied": "Emptied"}},
+	"registry.members_remove": {Arg: "target_personal_slug", Person: true, Sentence: "They stop being a member of the namespace, and every push token they made for it is revoked.", Labels: map[string]string{"namespace": "Namespace", "removed": "Removed member"}},
+	"registry.tokens_revoke":  {Arg: "token_id", Person: true, Sentence: "Anything publishing with it to its namespace stops being able to. If it is the token this CYFR holds, sync your push tokens again afterwards.", Labels: map[string]string{"namespace": "Namespace", "revoked": "Revoked token"}},
+	"schedule.delete":         {Arg: "schedule_id", Person: false, Sentence: "It never runs again, and a run of it not yet started does not start.", Labels: map[string]string{"name": "Schedule", "schedule": "Schedule", "schedule_id": "Id"}},
+	"share.revoke":            {Arg: "share_id", Person: true, Sentence: "The next request through it is refused, its visits end, and what was allowed to use it asks again.", Labels: map[string]string{"offered_to": "Offered to", "shared": "Shared", "visits": "Visits ended"}},
+	"shared_thread.remove":    {Arg: "user_id", Person: false, Sentence: "They no longer read this thread or post in it, and the windows of it they have open close; what they said stays.", Labels: map[string]string{"person": "Removed", "user_id": "Person id"}},
+	"thread.delete":           {Arg: "thread", Person: true, Sentence: "Its posts, files and turns go, with every crew thread under it and any record a program keeps of them; each thread that read it forgets what it read, and work running in any of them stops. This cannot be undone.", Labels: map[string]string{"deleted": "Deleted", "forgets": "Forgets it", "goes": "Goes", "not_stopped": "Not confirmed stopped", "readers": "Forgot it", "shown_readers": "Reader ids", "shown_threads": "Thread ids", "shown_working": "Ends work", "stopped": "Stopped", "thread": "Thread", "work": "Work"}},
+	"webhook.revoke":          {Arg: "name", Person: false, Sentence: "Its address stops accepting POSTs now, whichever secret signs them, and a revoked webhook is never turned on again.", Labels: map[string]string{}},
 }
 
 // ArgsFor answers a new value of the argument type of tool's action, nil

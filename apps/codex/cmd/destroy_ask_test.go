@@ -61,6 +61,9 @@ func callArgs(t *testing.T, operation string, mark ops.Destroy, target string) (
 // call keeps no list of its own.
 func TestDestroyAsk_OnATerminalActsOnlyOnTheNameTyped(t *testing.T) {
 	for operation, mark := range destroying(t) {
+		if mark.Person {
+			continue
+		}
 		t.Run(operation, func(t *testing.T) {
 			term := onDestroyTerminal(t, true)
 			srv := newCLIServer(t, "", `{"destroyed":"ledger"}`)
@@ -177,5 +180,53 @@ func TestDestroyAsk_WithNoTerminalEachActPrintsItsOwnersAnswer(t *testing.T) {
 				t.Errorf("printed %q (%v), want it to end %q", out, err, c.want)
 			}
 		})
+	}
+}
+
+// The gate's refusal of an act only a signed-in person makes, to an API
+// key (Sanctum.Consent.Authz.message/1).
+const keyRefused = "Consent needs an interactive sign-in, which an API key cannot give: " +
+	"make this change in CYFR signed in (a vault entry's value on the Vault page)"
+
+// An act only a signed-in person makes (its consent: :interactive, the
+// gate's own source) is asked nothing at a terminal: the command line
+// carries an API key, so it sends the one call and the gate's refusal is
+// its answer, never a question before a call that cannot pass.
+func TestDestroyAsk_AnActOnlyAPersonMakesIsAskedNothing(t *testing.T) {
+	persons := 0
+	for operation, mark := range ops.Destroys {
+		if !mark.Person {
+			continue
+		}
+		persons++
+		t.Run(operation, func(t *testing.T) {
+			term := onDestroyTerminal(t, true)
+			srv := newCLIServer(t, "", "refused:"+keyRefused)
+			tool, args := callArgs(t, operation, mark, "ledger")
+
+			// A line waits at the terminal: an ask would read it, refuse it
+			// and send nothing; no ask leaves it there.
+			term.lines <- []byte("ledgr")
+			out, err := runCLI(t, srv, "call", tool, args)
+			if len(term.lines) != 1 {
+				t.Fatalf("the terminal was asked: %q (%v)", out, err)
+			}
+			<-term.lines
+			if strings.Contains(out, "to go on") || strings.Contains(out, mark.Sentence) {
+				t.Errorf("a question was printed: %q", out)
+			}
+			if srv.count() != 1 {
+				t.Fatalf("%d calls, want the one the gate answers", srv.count())
+			}
+			if name, sent := srv.call(0); name != tool || sent[mark.Arg] != "ledger" {
+				t.Errorf("called %s with %v", name, sent)
+			}
+			if err == nil || !strings.Contains(err.Error(), keyRefused) {
+				t.Errorf("the answer is %v, not the gate's refusal", err)
+			}
+		})
+	}
+	if persons == 0 {
+		t.Fatal("the catalog marks no act only a person makes")
 	}
 }

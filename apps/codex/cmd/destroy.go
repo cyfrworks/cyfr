@@ -18,9 +18,13 @@ import (
 // declares what it destroys (ops.Destroys, generated from the catalog): no
 // command keeps a list of its own. On a terminal it prints the operation's
 // sentence and asks for the value of the argument that names what goes,
-// typed; anything else typed, or the end of input, runs nothing. With no
+// or for the value shown in its place (the name a person gave, where the
+// call sends the id read for it: mcp.Client.CallToolShowing), typed;
+// anything else typed, or the end of input, runs nothing. With no
 // terminal (destroyTerminal) it runs the call unasked and prints what went
-// (destroyed).
+// (destroyed). An act only a signed-in person makes (ops.Destroy.Person)
+// is asked nothing anywhere: the command line carries an API key, so the
+// gate refuses it, and its refusal is the answer.
 // Ctrl-C at the ask runs nothing and exits 130.
 type destroyAsk struct {
 	out         io.Writer
@@ -28,7 +32,7 @@ type destroyAsk struct {
 	lines       func() <-chan []byte
 }
 
-func (a *destroyAsk) around(ctx context.Context, name string, args json.RawMessage, call func() (map[string]any, error)) (map[string]any, error) {
+func (a *destroyAsk) around(ctx context.Context, name string, args json.RawMessage, shown string, call func() (map[string]any, error)) (map[string]any, error) {
 	var fields map[string]any
 	if err := json.Unmarshal(args, &fields); err != nil {
 		return call()
@@ -40,8 +44,11 @@ func (a *destroyAsk) around(ctx context.Context, name string, args json.RawMessa
 		return call()
 	}
 	value, _ := fields[mark.Arg].(string)
+	if shown != "" {
+		value = shown
+	}
 
-	if !a.interactive() {
+	if mark.Person || !a.interactive() {
 		result, err := call()
 		if err == nil {
 			destroyed(a.out, operation, mark, value, result)

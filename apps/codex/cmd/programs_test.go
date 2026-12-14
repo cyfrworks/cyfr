@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/cyfr/codex/internal/ops"
+	"github.com/cyfr/codex/internal/prompt"
 )
 
 // Programs and connections are two families: each list sends one request to
@@ -107,42 +108,77 @@ func TestProgramsRestartThatIsNotReadyExitsNonZero(t *testing.T) {
 // cyfr connections delete is asked as every destroying act is: at a
 // terminal the owner's sentence and the name typed, a positional name
 // included, and nothing else asks; with no terminal it runs unasked and
-// prints what the owner says it removed.
-func TestConnectionsDeleteAsksForTheNameTyped(t *testing.T) {
+// prints what the owner says it removed. It is bound to what it read: the
+// connection is read by its name and the delete carries the id read, so
+// a connection made under the name since is left (the owner refuses it).
+func TestConnectionsDeleteAsksForTheNameTypedAndSendsTheIdItRead(t *testing.T) {
 	mark, ok := ops.Destroys["connections.delete"]
-	if !ok {
-		t.Fatal("connections.delete declares nothing it destroys")
+	if !ok || mark.Person {
+		t.Fatalf("connections.delete is not marked as a key's destroying act: %+v", mark)
 	}
+	read := `{"id":"cnx_1","name":"notion","url":"https://mcp.notion.example","epoch":3}`
+	answer := `{"deleted":"notion","id":"cnx_1"}`
 
 	term := onDestroyTerminal(t, true)
-	srv := newCLIServer(t, "", `{"deleted":"notion","id":"cnx_1"}`)
+	srv := newCLIServer(t, "", read, answer)
 	term.lines <- []byte("notio")
 	out, err := runCLI(t, srv, "connections", "delete", "notion")
-	if err == nil || !strings.Contains(err.Error(), "Nothing was destroyed") || srv.count() != 0 {
-		t.Fatalf("a wrong name: err = %v, %d calls", err, srv.count())
+	if err == nil || !strings.Contains(err.Error(), "Nothing was destroyed") || srv.count() != 1 {
+		t.Fatalf("a wrong name: err = %v, %d calls, want the read alone", err, srv.count())
 	}
 	if !strings.Contains(out, mark.Sentence) {
 		t.Fatalf("the ask shows no sentence: %q", out)
 	}
 
+	srv = newCLIServer(t, "", read, answer)
 	term.lines <- []byte("notion")
-	if _, err := runCLI(t, srv, "connections", "delete", "notion"); err != nil {
+	out, err = runCLI(t, srv, "connections", "delete", "notion")
+	if err != nil {
 		t.Fatalf("the right name: %v", err)
 	}
-	if name, args := srv.call(0); srv.count() != 1 || name != "connections" ||
-		!reflect.DeepEqual(args, map[string]any{"action": "delete", "name": "notion"}) {
-		t.Fatalf("the right name: %d calls, %s %v", srv.count(), name, args)
+	if !strings.Contains(out, "cnx_1") {
+		t.Errorf("at a terminal the remove said nothing of what went: %q", out)
+	}
+	if name, args := srv.call(0); srv.count() != 2 || name != "connections" ||
+		!reflect.DeepEqual(args, map[string]any{"action": "get", "name": "notion"}) {
+		t.Fatalf("the read: %d calls, %s %v", srv.count(), name, args)
+	}
+	if name, args := srv.call(1); name != "connections" ||
+		!reflect.DeepEqual(args, map[string]any{"action": "delete", "name": "notion", "id": "cnx_1"}) {
+		t.Fatalf("the delete: %s %v, not the id read", name, args)
 	}
 
 	onDestroyTerminal(t, false)
-	unasked := newCLIServer(t, "", `{"deleted":"notion","id":"cnx_1"}`)
+	unasked := newCLIServer(t, "", read, answer)
 	out, err = runCLI(t, unasked, "connections", "delete", "notion")
-	if err != nil || unasked.count() != 1 {
+	if err != nil || unasked.count() != 2 {
 		t.Fatalf("with no terminal: err = %v, %d calls", err, unasked.count())
+	}
+	if _, args := unasked.call(1); args["id"] != "cnx_1" {
+		t.Fatalf("with no terminal the delete sent %v, not the id read", args)
 	}
 	want := "connections.delete name notion: " + mark.Sentence + "\n  Removed: notion\n"
 	if !strings.Contains(out, want) {
 		t.Fatalf("with no terminal printed %q, want %q", out, want)
+	}
+	if strings.Count(out, mark.Sentence) != 1 || strings.Contains(out, "Connection 'notion' removed.") {
+		t.Errorf("with no terminal it said what went more than once: %q", out)
+	}
+}
+
+// The remove's picker offers each connection by the id listed, with its
+// name and status to read: the row the person picks is the row removed,
+// never whatever holds its name by then.
+func TestConnectionsRemove_ThePickerOffersTheListedId(t *testing.T) {
+	srv := newCLIServer(t, "", `{"connections":[{"name":"notion","id":"cnx_1","status":"ready"},{"name":"linear","id":"cnx_2","status":"disconnected"}],"count":2}`)
+	names := map[string]string{}
+	opts, err := connectionIDs(t.Context(), clientAt(srv.URL), names)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []prompt.Option{{Label: "notion (ready)", Value: "cnx_1"}, {Label: "linear (disconnected)", Value: "cnx_2"}}
+	if !reflect.DeepEqual(opts, want) || names["cnx_1"] != "notion" || names["cnx_2"] != "linear" {
+		t.Errorf("offered %v naming %v, want %v", opts, names, want)
 	}
 }
 

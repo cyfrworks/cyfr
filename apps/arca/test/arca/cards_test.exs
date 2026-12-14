@@ -463,6 +463,42 @@ defmodule Arca.CardsTest do
     end
   end
 
+  describe "a deletion's read" do
+    # What a deletion takes is read before the person is asked: on a
+    # snapshot, so it answers while another process holds the database's
+    # one write lock.
+    @tag :own_connections
+    test "answers while another process holds the write lock" do
+      actor = unboxed_athanor!()
+      day = unboxed(fn -> day!(actor) end)
+      parent = self()
+
+      holder =
+        Task.async(fn ->
+          unboxed(fn ->
+            Arca.Repo.locking_transaction(fn ->
+              send(parent, :held)
+
+              receive do
+                :release -> :ok
+              end
+            end)
+          end)
+        end)
+
+      assert_receive :held, 5_000
+      reader = Task.async(fn -> unboxed(fn -> Threads.deletion(actor, day.id) end) end)
+      held = Task.yield(reader, 5_000)
+      send(holder.pid, :release)
+      assert {:ok, :ok} = Task.await(holder, 30_000)
+      # An answer already in ends the reader; one still waiting is stopped.
+      if is_nil(held), do: Task.shutdown(reader)
+
+      assert {:ok, {:ok, %{threads: [%{id: id}]}}} = held
+      assert id == day.id
+    end
+  end
+
   # ---- Aqua's put ----------------------------------------------------------
 
   describe "Aqua's put" do

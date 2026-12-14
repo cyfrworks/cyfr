@@ -877,3 +877,57 @@ func TestConfirmationRequired_WithdrawNeedsAWait(t *testing.T) {
 		t.Error("an answer outside a wait withdrew something")
 	}
 }
+
+// countedArgs counts each time it is encoded.
+type countedArgs struct{ encoded int }
+
+func (a *countedArgs) MarshalJSON() ([]byte, error) {
+	a.encoded++
+	return []byte(`{"action":"delete","schedule_id":"sched_1"}`), nil
+}
+
+// A call is encoded once, whatever stands around it: the arguments Destroy
+// is shown are the very bytes the call sends, with the value a person
+// reads beside them, so no caller asks about one call and sends another.
+func TestCallTool_DestroyIsShownTheBytesTheCallSends(t *testing.T) {
+	var sent json.RawMessage
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Params struct {
+				Arguments json.RawMessage `json:"arguments"`
+			} `json:"params"`
+		}
+		json.NewDecoder(r.Body).Decode(&req)
+		sent = req.Params.Arguments
+		json.NewEncoder(w).Encode(JSONRPCResponse{JSONRPC: "2.0", ID: 1, Result: map[string]any{
+			"content": []map[string]any{{"type": "text", "text": `{"deleted":true}`}},
+		}})
+	}))
+	defer srv.Close()
+
+	for _, shown := range []string{"", "nightly"} {
+		var asked json.RawMessage
+		var told string
+		c := NewClient(srv.URL)
+		c.Destroy = func(ctx context.Context, name string, args json.RawMessage, s string, call func() (map[string]any, error)) (map[string]any, error) {
+			asked, told = args, s
+			return call()
+		}
+		args := &countedArgs{}
+		var err error
+		if shown == "" {
+			_, err = c.CallTool(t.Context(), "schedule", args)
+		} else {
+			_, err = c.CallToolShowing(t.Context(), "schedule", args, shown)
+		}
+		if err != nil {
+			t.Fatalf("shown %q: %v", shown, err)
+		}
+		if args.encoded != 1 {
+			t.Errorf("shown %q: the arguments were encoded %d times, want once", shown, args.encoded)
+		}
+		if string(asked) != string(sent) || told != shown {
+			t.Errorf("shown %q: Destroy was shown %s and %q, the call sent %s", shown, asked, told, sent)
+		}
+	}
+}
