@@ -557,8 +557,12 @@ defmodule PrismWeb.AquaLive.ScrollsComponentTest do
 
     {view, _html} = mount_athanor(conn, "/aqua")
 
-    # One column below the medium breakpoint, two from it.
-    assert has_element?(view, "#aqua-scrolls-section div.grid.grid-cols-1.md\\:grid-cols-2")
+    # As many 15rem columns as the section holds, read from the section's
+    # width: one in a narrow section at any window.
+    assert has_element?(
+             view,
+             ~S|#aqua-scrolls-section div.grid[class~="grid-cols-[repeat(auto-fill,minmax(15rem,1fr))]"]|
+           )
 
     for pack <- ["cyfr", "mine"] do
       assert has_element?(view, "#aqua-pack-#{pack} details#aqua-pack-menu-#{pack} summary")
