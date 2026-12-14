@@ -2712,7 +2712,7 @@ defmodule PrismWeb.ThreadPaneLive do
           </div>
         <% else %>
           <span class="whitespace-pre-wrap">{@display_content}</span>
-          <.said_words :if={@words} id={@id <> "-words"} words={@words} />
+          <span :if={@words} id={@id <> "-words"} class="block whitespace-pre-wrap">{@words}</span>
         <% end %>
         <div :if={@pictures != []} class="mt-1 flex flex-wrap gap-1">
           <%= for {a, large} <- @pictures do %>

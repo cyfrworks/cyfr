@@ -790,7 +790,7 @@ func TestATurnsErrorIsTypedByWhatItsResultSays(t *testing.T) {
 	for words, want := range map[string][2]string{
 		"overloaded": {"overloaded", "Claude Code reported its provider overloaded: API Error: HARNESS-WORDS"},
 		"refusing":   {"invalid_request", refusalSentence + ": API Error: HARNESS-WORDS"},
-		"limited":    {"rate_limited", "Claude Code reported a rate limit; it lifts at 2026-11-24T11:16:15Z: API Error: HARNESS-WORDS"},
+		"limited":    {"rate_limited", "Claude Code reported a rate limit; it lifts at 11:16 UTC on 24 November 2026: API Error: HARNESS-WORDS"},
 		"poisoned":   {"invalid_request", unsendableSentence + ": " + poisonedWords},
 	} {
 		t.Run(words, func(t *testing.T) {
