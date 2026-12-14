@@ -9,7 +9,8 @@
 #                             runner held to one processor (taskset), a
 #                             runner's default, one test at a time: the
 #                             tests hold every runner to the same first
-#                             processor, which two runners never share
+#                             processor, so tests run side by side would
+#                             time each other, not the runner
 #   scripts/runner.sh build   the release binary and its stamp beside it,
 #                             the pair; prints the binary's path
 #   scripts/runner.sh stamp   prints the stamp of the checkout's sources
