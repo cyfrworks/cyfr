@@ -3,10 +3,10 @@
 
 defmodule Sanctum.ToolServerDigest do
   @moduledoc """
-  What a consent records of a tool server, and the digest a grant's
-  tool_server resource pins: both from one definition, so the record a
-  grant and a preview show and the digest a use is checked against cannot
-  drift.
+  What a consent records of a tool server, and the digest of its revision
+  a turn's call of it stands on: both from one definition, so the record
+  a consent and a preview show and the digest a call is checked against
+  cannot drift.
 
   `recorded/1` is what is recorded of a row, a connection's
   (`connections`) or a program's (`programs`), everything that decides
@@ -229,8 +229,9 @@ defmodule Sanctum.ToolServerDigest do
   def definition(server), do: server |> fields() |> compute()
 
   @doc """
-  The digest a grant's tool_server resource pins of a stored tool server:
-  its `definition/1`. A program whose `talk` is not `mcp` is no tool
+  The digest of a stored tool server's revision, which a turn's call of
+  it names and its owner checks (`Opus.ToolServers.Proxy`): its
+  `definition/1`. A program whose `talk` is not `mcp` is no tool
   server and has none.
   """
   @spec from_server(map()) :: {:ok, String.t()} | {:error, term()}

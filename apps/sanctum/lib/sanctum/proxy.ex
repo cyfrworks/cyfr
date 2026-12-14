@@ -162,8 +162,8 @@ defmodule Sanctum.Proxy do
   @doc """
   The listings of the caller's athanor's servers named `server_names`
   that answer, read now, starting and asking no other server: what a turn
-  hands (`Aqua.Loop.Turn`) and what its start holds the grant to, each
-  narrowed by the servers' exposure as one reading (`Aqua.Loop`). A server
+  hands (`Aqua.Loop.Turn`) and the revision each call of it stands on,
+  each narrowed by the servers' exposure as one reading (`Aqua.Loop`). A server
   that does not answer is absent.
   """
   @callback list_external_tools(Context.t(), server_names :: [String.t()]) :: [server_listing()]

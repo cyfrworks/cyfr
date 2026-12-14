@@ -95,7 +95,7 @@ defmodule Opus.ToolServers.Proxy do
   # offering in `declared`, which only naming it matches
   # (`Prima.ToolPattern`). The one answer of what a server exposes: a call's
   # resolution (`reachable/5`), a consent candidate and a turn's listing
-  # (`list_external_tools/2`), which its start holds the grant to, read it.
+  # (`list_external_tools/2`) read it.
   defp exposure(server, declared) do
     reserved = for {name, offering} <- @reserved, offering in declared, do: name
     own_patterns(server) ++ reserved
