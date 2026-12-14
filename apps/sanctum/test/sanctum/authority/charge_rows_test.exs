@@ -137,6 +137,37 @@ defmodule Sanctum.Authority.ChargeRowsTest do
 
   # No retry helps an actor the store can name no athanor for: it is
   # refused as its credential is.
+  # A take refused because its id is already taken gives back only what
+  # its own step took: the slot under that key is the live holder's, which
+  # the step found taken and took nothing of.
+  test "a take of an id already taken leaves the live holder's slot and row", %{
+    auth: auth,
+    actor: actor,
+    attempt: attempt
+  } do
+    test = self()
+
+    holder =
+      spawn(fn ->
+        :ok = take(actor, auth, attempt, "chg_live")
+        send(test, :taken)
+
+        receive do
+          :never -> :ok
+        end
+      end)
+
+    on_exit(fn -> Process.exit(holder, :kill) end)
+    assert_receive :taken, 5_000
+
+    assert {:error, :unavailable} = take(actor, auth, attempt, "chg_live")
+
+    assert {1, 1, {:ok, [%{id: "chg_live"}]}} =
+             {Arca.BudgetReservations.lookup(actor, auth.budget.id).charged,
+              Sanctum.TestContext.invoke_budget(auth).in_flight,
+              Arca.BudgetReservations.charges(actor, auth.budget.id)}
+  end
+
   test "an actor with no athanor the store can name is refused as its credential", %{
     auth: auth,
     actor: actor,

@@ -138,6 +138,26 @@ defmodule Sanctum.Authority.BudgetGuard do
   end
 
   @doc """
+  Give back `instance`'s slot of the budget `budget_id` under `key` only
+  when `pid` holds it: a take refused after its step gives back what that
+  step took, and nothing of a slot another holds under the same key,
+  which its step found taken and took nothing of (`acquire/5`). A call
+  the guard does not answer is settled as `release/3`'s is, for `pid`'s
+  slot alone.
+  """
+  @spec release_held(Instance.t(), String.t(), key(), pid()) :: :ok
+  def release_held(%Instance{} = instance, budget_id, key, pid)
+      when is_binary(budget_id) and is_binary(key) and is_pid(pid) do
+    GenServer.call(__MODULE__, {:release, instance, budget_id, key, pid}, @call_timeout_ms)
+  catch
+    :exit, reason ->
+      case BudgetCounter.lookup(instance, budget_id, key) do
+        {^pid, _charge, _ref} -> release_after_exit(instance, budget_id, key, reason)
+        _another_holders_or_none -> :ok
+      end
+  end
+
+  @doc """
   Mark `instance`'s slot of the budget `budget_id` under `key` as one
   whose charge row has been written (`Sanctum.Authority.take_charge/5`,
   after the store took the row): only such a slot is given back by a
@@ -224,13 +244,15 @@ defmodule Sanctum.Authority.BudgetGuard do
 
   def handle_call({:release, instance, budget_id, key}, _from, state) do
     case BudgetCounter.lookup(instance, budget_id, key) do
-      nil ->
-        {:reply, :ok, state}
+      nil -> {:reply, :ok, state}
+      {_holder, _charge, ref} -> {:reply, :ok, released(state, instance, budget_id, key, ref)}
+    end
+  end
 
-      {_holder, _charge, ref} ->
-        unwatch(ref)
-        :ok = BudgetCounter.release(instance, budget_id, key)
-        {:reply, :ok, %{state | refs: Map.delete(state.refs, ref)}}
+  def handle_call({:release, instance, budget_id, key, pid}, _from, state) do
+    case BudgetCounter.lookup(instance, budget_id, key) do
+      {^pid, _charge, ref} -> {:reply, :ok, released(state, instance, budget_id, key, ref)}
+      _another_holders_or_none -> {:reply, :ok, state}
     end
   end
 
@@ -265,6 +287,12 @@ defmodule Sanctum.Authority.BudgetGuard do
   def handle_info(msg, state) do
     Prima.LoggerContext.unexpected(__MODULE__, msg)
     {:noreply, state}
+  end
+
+  defp released(state, instance, budget_id, key, ref) do
+    unwatch(ref)
+    :ok = BudgetCounter.release(instance, budget_id, key)
+    %{state | refs: Map.delete(state.refs, ref)}
   end
 
   # A dead waiting holder's row, given back off this process: every charge

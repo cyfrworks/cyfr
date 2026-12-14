@@ -230,7 +230,10 @@ defmodule Sanctum.Authority do
   charge, or an actor with no athanor, takes no row and answers `:ok`.
 
   A refused row gives back the slot the step took under `slot`, with its
-  guard, so the holder's later death gives back nothing twice. A slot
+  guard, so the holder's later death gives back nothing twice; a slot
+  another process holds under the same key, which the step found taken
+  and took nothing of, is not this take's and stays
+  (`BudgetGuard.release_held/4`). A slot
   lost under the charge's transaction is refused as admission refuses a
   member that knew it (`:control_plane_lost`); an actor the store finds
   no athanor for, as its credential (`:no_athanor`); any other failure of
@@ -256,7 +259,7 @@ defmodule Sanctum.Authority do
         BudgetGuard.charge_written(actor.instance, budget_id, slot)
 
       refused ->
-        release_invoke(actor.instance, budget_id, slot)
+        BudgetGuard.release_held(actor.instance, budget_id, slot, self())
         {:error, charge_refusal(refused)}
     end
   end
