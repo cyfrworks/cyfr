@@ -97,7 +97,9 @@ defmodule PrismWeb.AnswersKeysTest do
       assert [^url] =
                Regex.run(
                  ~r/text-blue-300 font-mono break-all">\s*([^<]*?)\s*<\/code>/,
-                 render(view), capture: :all_but_first)
+                 render(view),
+                 capture: :all_but_first
+               )
     end
 
     test "a webhook revoked, answered its least receipt, says what went", %{view: view} do
