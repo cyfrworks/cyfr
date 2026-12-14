@@ -411,6 +411,180 @@ defmodule PrismWeb.AquaLive.ScrollsComponentTest do
     settled(fn -> has_element?(view, mine, "2 scrolls") end, "mine read again, with fern")
   end
 
+  # Aqua changed the scroll open on the page and its view kept the old
+  # body until it was closed and opened again (the walk's N1). The view
+  # and an open Edit's scroll read again on the notice that reads the
+  # packs, one read of a scroll that is both; the Edit keeps what is in
+  # it and says what is so of its scroll.
+  describe "a scroll changed while it is open" do
+    @changed "This scroll changed since you opened it. A save from this form is refused " <>
+               "and shows the scroll as it is now."
+
+    setup %{conn: conn, ctx: ctx} do
+      {:ok, _} =
+        Cyfr.Test.AquaTool.call(ctx, %{
+          "action" => "skill_create",
+          "name" => "mine:ivy",
+          "description" => "Climb walls",
+          "content" => "Climb."
+        })
+
+      {view, _html} = mount_athanor(conn, "/aqua")
+      open_scroll!(view, "ivy")
+      {:ok, view: view}
+    end
+
+    test "the open view reads Aqua's write, and an open Edit keeps its fields and says so",
+         %{ctx: ctx, view: view} do
+      aqua_writes!(ctx, view, "Climb higher.", &shows?(&1, "Climb higher."))
+      edit_scroll!(view)
+      fields = editor_fields(view)
+      assert note(view) == nil
+
+      aqua_writes!(ctx, view, "Climb highest.", &shows?(&1, "Climb highest."))
+      assert view |> element("#aqua-scroll-open pre") |> render() =~ "Climb highest."
+      assert note(view) == @changed
+      # The fields stand where they stood, with what they held: the page
+      # patched while the person types keeps the same fields, and what is
+      # typed in them is the browser's to keep, in the field the cursor is
+      # not in too (the LiveView client leaves an ignored element alone).
+      assert editor_fields(view) == fields
+
+      for field <- ["input[name=description]", "textarea[name=content]"] do
+        assert has_element?(view, ~s(#aqua-scroll-editor #{field}[phx-update="ignore"]))
+      end
+
+      # As the note says: refused, and the form then shows the scroll.
+      view
+      |> form("#aqua-scroll-editor", %{"description" => "Climb walls", "content" => "Mine."})
+      |> render_submit()
+
+      assert {:ok, %{body: "Climb highest."}} = Aqua.skill(ctx, "mine:ivy")
+      assert view |> element("#aqua-scroll-editor textarea") |> render() =~ "Climb highest."
+    end
+
+    test "a scroll put back to the revision the Edit opened on says nothing, and its save lands",
+         %{ctx: ctx, view: view} do
+      edit_scroll!(view)
+      aqua_writes!(ctx, view, "Climb higher.", &shows?(&1, "Climb higher."))
+      assert note(view) == @changed
+
+      aqua_writes!(ctx, view, "Climb.", &(note(&1) == nil))
+      assert note(view) == nil
+
+      view
+      |> form("#aqua-scroll-editor", %{"description" => "Climb walls", "content" => "Mine."})
+      |> render_submit()
+
+      assert {:ok, %{body: "Mine."}} = Aqua.skill(ctx, "mine:ivy")
+    end
+
+    test "an Edit whose view was closed hears the change too", %{ctx: ctx, view: view} do
+      edit_scroll!(view)
+      view |> element("#aqua-scroll-open button[phx-click=scroll_close]") |> render_click()
+      refute has_element?(view, "#aqua-scroll-open")
+
+      {:ok, %{content_digest: read}} = Aqua.skill(ctx, "mine:ivy")
+
+      {:ok, _} =
+        Cyfr.Test.AquaTool.call(ctx, %{
+          "action" => "skill_update",
+          "name" => "mine:ivy",
+          "content" => "Climb higher.",
+          "expected_digest" => read
+        })
+
+      settled(fn -> note(view) == @changed end, "the Edit's note")
+    end
+
+    test "a scroll removed while its Edit is open is said, and its save is refused with the words kept",
+         %{ctx: ctx, view: view} do
+      edit_scroll!(view)
+      {:ok, _} = Cyfr.Test.AquaTool.call(ctx, %{"action" => "skill_delete", "name" => "mine:ivy"})
+
+      {:ok, _} =
+        Cyfr.Test.AquaTool.call(ctx, %{
+          "action" => "skill_create",
+          "name" => "mine:fern",
+          "description" => "Ferns",
+          "content" => "Grow."
+        })
+
+      settled(fn -> not has_element?(view, "#aqua-scroll-open") end, "the view closed")
+
+      assert note(view) ==
+               "This scroll was removed since you opened it, so a save from this form is " <>
+                 "refused. Your words stay here to copy."
+
+      view
+      |> form("#aqua-scroll-editor", %{"description" => "Climb walls", "content" => "Mine."})
+      |> render_submit()
+
+      assert render(view) =~ "Could not keep that scroll: Scroll not found: mine:ivy"
+      assert has_element?(view, "#aqua-scroll-editor")
+      assert {:error, :not_found} = Aqua.skill(ctx, "mine:ivy")
+    end
+
+    test "a view and an Edit of one scroll are one read of it per notice",
+         %{ctx: ctx, view: view} do
+      edit_scroll!(view)
+      target = {Aqua, :scroll_view, 3}
+      on_exit(fn -> :erlang.trace_pattern(target, false, [:global]) end)
+      1 = :erlang.trace_pattern(target, true, [:global])
+      1 = :erlang.trace(view.pid, true, [:call, {:tracer, self()}])
+
+      aqua_writes!(ctx, view, "Climb higher.", &shows?(&1, "Climb higher."))
+      assert_receive {:trace, _, :call, {Aqua, :scroll_view, _}}, 2_000
+      refute_receive {:trace, _, :call, {Aqua, :scroll_view, _}}, 200
+    end
+  end
+
+  # The editor form's children up to its body, each by its tag and id,
+  # and what its fields hold: a patch keeps a field, and what the person
+  # typed in it, only where the new page has it at the same place.
+  defp editor_fields(view) do
+    [{"form", _attrs, children}] =
+      view
+      |> element("#aqua-scroll-editor")
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.to_tree()
+
+    {before, [body | _]} =
+      children |> Enum.filter(&is_tuple/1) |> Enum.split_while(&(elem(&1, 0) != "textarea"))
+
+    Enum.map(before ++ [body], fn {tag, attrs, _} = child ->
+      {tag, List.keyfind(attrs, "id", 0), List.keyfind(attrs, "value", 0),
+       [child] |> LazyHTML.from_tree() |> LazyHTML.text()}
+    end)
+  end
+
+  # Aqua's write of mine:ivy, over the revision it read, and the page
+  # once `heard` holds of it.
+  defp aqua_writes!(ctx, view, content, heard) do
+    {:ok, %{content_digest: read}} = Aqua.skill(ctx, "mine:ivy")
+
+    {:ok, _} =
+      Cyfr.Test.AquaTool.call(ctx, %{
+        "action" => "skill_update",
+        "name" => "mine:ivy",
+        "content" => content,
+        "expected_digest" => read
+      })
+
+    settled(fn -> heard.(view) end, "the notice heard")
+  end
+
+  defp shows?(view, body), do: has_element?(view, "#aqua-scroll-open pre", body)
+
+  # What the open Edit says of its scroll, from one render; nil for nothing.
+  defp note(view) do
+    found =
+      view |> render() |> LazyHTML.from_fragment() |> LazyHTML.query("#aqua-scroll-editor-note")
+
+    if Enum.empty?(found), do: nil, else: found |> LazyHTML.text() |> String.trim()
+  end
+
   # A scroll edited in two windows of one person: the second Save wrote
   # over the first with no word (the walk's S29). Each window saves
   # against what it opened; the later one is refused, says so and shows
