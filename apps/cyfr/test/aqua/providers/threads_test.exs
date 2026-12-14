@@ -1297,4 +1297,129 @@ defmodule Aqua.Providers.ThreadsTest do
     [_heading, line] = String.split(text, "\n", parts: 2)
     assert String.contains?(line, "İzmir")
   end
+
+  # Each success is held to the entry its action declares
+  # (`Prima.Operation`'s `answers`), required fields and all.
+  describe "what each action answers" do
+    # The branch that always carries its count is its own entry, which
+    # requires it; the other entry refuses it.
+    test "threads.state distinguishes the branch that carries left_out" do
+      tool = Tool.threads_definition()
+      op = Enum.find(tool.operations, &(&1.action == "state"))
+
+      answers =
+        for %{name: name} <- Prima.Operation.entries(op) do
+          absent = Map.delete(Prima.Operation.example_answer(op, name, :full), :left_out)
+          {name, is_nil(Prima.Operation.answer_error(op, name, absent))}
+        end
+
+      assert Enum.any?(answers, fn {_, accepts_omission} -> accepts_omission end)
+      assert Enum.any?(answers, fn {_, accepts_omission} -> not accepts_omission end)
+    end
+
+    test "a model offered only threads.page is not told leaving thread out acts on its own" do
+      [tool] = Aqua.Loop.Request.catalog_tools(%{"threads.page" => "offered"})
+      assert "thread" in tool["parameters"]["required"]
+
+      refute tool["parameters"]["properties"]["thread"]["description"] =~
+               "without it, this thread's own"
+    end
+
+    test "every action of threads declares what it answers" do
+      %{operations: operations} = Tool.threads_definition()
+      assert Enum.all?(operations, &match?([_ | _], Prima.Operation.entries(&1)))
+    end
+
+    # A caller shown one action of threads learns of no other from an
+    # answer's words.
+    test "a view of one action names no other action in an answer's description" do
+      tool = Tool.threads_definition()
+      actions = Enum.map(tool.operations, & &1.action)
+
+      for action <- actions do
+        view = Prima.Operation.restrict(tool, [action])
+
+        words =
+          [Map.get(view, :output_schema)]
+          |> descriptions()
+          |> Enum.join(" ")
+          |> String.downcase()
+          |> String.split(~r/[^a-z_]+/)
+
+        named = Enum.filter(actions -- [action], &(&1 in words))
+        assert named == [], "#{action}'s view names #{inspect(named)}"
+      end
+    end
+
+    test "each success is its declared entry",
+         %{me: me, reader: reader, other: other, thread: thread, turn: turn} do
+      held = &Prima.Test.Answers.assert_answer(Tool, "threads", &1, &2, &3)
+      say(reader, thread, "plan the venue?")
+      say(other, thread, "venue friday")
+      kanban!(me)
+
+      held.("list", "threads", threads(me, %{"action" => "list"}, turn))
+      held.("read", "excerpt", threads(me, %{"action" => "read", "thread" => thread.id}, turn))
+
+      held.(
+        "search",
+        "found",
+        threads(me, %{"action" => "search", "thread" => thread.id, "q" => "venue"}, turn)
+      )
+
+      held.(
+        "page",
+        "placed",
+        threads(
+          me,
+          %{"action" => "page", "thread" => thread.id, "canvas" => "t:local.kanban:1.0.0"},
+          turn
+        )
+      )
+
+      value = Jason.encode!(String.duplicate("a", 3_000))
+
+      for n <- 1..6 do
+        held.(
+          "put",
+          "written",
+          threads(
+            me,
+            %{
+              "action" => "put",
+              "thread" => thread.id,
+              "key" => "k#{n}",
+              "value" => value,
+              "base" => 0
+            },
+            turn
+          )
+        )
+      end
+
+      assert %{left_out: 1} =
+               held.(
+                 "state",
+                 "cut",
+                 threads(me, %{"action" => "state", "thread" => thread.id}, turn)
+               )
+
+      held.(
+        "state",
+        "state",
+        threads(me, %{"action" => "state", "thread" => thread.id, "key" => "k1"}, turn)
+      )
+    end
+  end
+
+  # Every description a schema holds, at any depth.
+  defp descriptions(%{} = schema) do
+    Enum.flat_map(schema, fn
+      {"description", text} when is_binary(text) -> [text]
+      {_key, value} -> descriptions(value)
+    end)
+  end
+
+  defp descriptions(list) when is_list(list), do: Enum.flat_map(list, &descriptions/1)
+  defp descriptions(_other), do: []
 end

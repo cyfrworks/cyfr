@@ -407,13 +407,13 @@
 {"args":{"files":{},"name":"x","playground":[],"template":"vanilla"},"name":"playground []","outcome":{"passed":{"files":{},"name":"x","playground":[],"template":"vanilla"}}},
 {"args":{"files":{},"name":"x","playground":{},"template":"vanilla"},"name":"playground {}","outcome":{"passed":{"files":{},"name":"x","playground":{},"template":"vanilla"}}}
 ]},
-{"action":"act","planes":["external"],"tool":"card","examples":[
+{"action":"act","answers":{"acts":{"full":{"acts":[{"card":"x","message":"x"}]},"least":{"acts":[{"card":"x","message":"x"}]},"whole":{"acts":[{"card":"x","message":"x"}]}}},"planes":["external"],"tool":"card","examples":[
 {"args":{"acts":[{"act":"answer","card":"x"}]},"name":"base","outcome":{"passed":{"acts":[{"act":"answer","card":"x"}]}}},
 {"args":{},"name":"acts absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: acts"}}},
 {"args":{"acts":null},"canonical":{"class":"invalid_argument","message":"card.act: the argument acts is null; leave it out to keep it as it stands, or give it a value. An argument that can be cleared names the value that clears it in its description"},"name":"acts null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'acts' must be an array"}}},
 {"args":{"acts":[]},"name":"acts []","outcome":{"refused":{"class":"invalid_argument","message":"Field 'acts' must be at least 1"}},"type_holds":"the generated type carries no min check; the cast refuses it"}
 ]},
-{"action":"put","planes":["in_chain"],"tool":"card","examples":[
+{"action":"put","answers":{"cards":{"full":{"cards":[{"key":"x","revision":1,"stands":"x"}]},"least":{"cards":[{"key":"x","revision":1,"stands":"x"}]},"whole":{"cards":[{"key":"x","revision":1.0,"stands":"x"}]}}},"planes":["in_chain"],"tool":"card","examples":[
 {"args":{"cards":[{}]},"name":"base","outcome":{"passed":{"cards":[{}]}}},
 {"args":{"cards":[{}],"thread":null},"canonical":{"class":"invalid_argument","message":"card.put: the argument thread is null; leave it out to keep it as it stands, or give it a value. An argument that can be cleared names the value that clears it in its description"},"name":"thread null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'thread' must be a string"}}},
 {"args":{"cards":[{}],"thread":""},"name":"thread \"\"","outcome":{"passed":{"cards":[{}],"thread":""}}},
@@ -421,7 +421,7 @@
 {"args":{"cards":null},"canonical":{"class":"invalid_argument","message":"card.put: the argument cards is null; leave it out to keep it as it stands, or give it a value. An argument that can be cleared names the value that clears it in its description"},"name":"cards null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'cards' must be an array"}}},
 {"args":{"cards":[]},"name":"cards []","outcome":{"refused":{"class":"invalid_argument","message":"Field 'cards' must be at least 1"}},"type_holds":"the generated type carries no min check; the cast refuses it"}
 ]},
-{"action":"read","planes":["in_chain"],"tool":"card","examples":[
+{"action":"read","answers":{"card":{"full":{"card":{"after":["x"],"answer":{"at":"x","labels":["x"],"picked":[1],"words":"x"},"asks":"one","by":{"k":{"by":"x","via":"x"}},"changed_at":"x","choices":["x"],"dismissed_at":"x","files":[{"at":"x","media_type":"x","name":"x","post":"x","size":1}],"files_more":1,"hidden":true,"inside":"x","jobs":[{"asked_at":"x","delivered_at":"x","ended_at":"x","member":"x","request":"x","state":"x"}],"jobs_more":1,"key":"x","kind":"x","made_at":"x","mark":"x","params":{"f":1.0,"n":9007199254740993},"params_by":{"at":"x","canvas":"x"},"revision":1,"stands":"x","tasks":{"done":1,"of":1},"text":"x","title":"x","waits":true},"read_threads":["x"]},"least":{"card":{"after":[],"changed_at":"x","dismissed_at":null,"hidden":false,"inside":null,"key":"x","kind":null,"made_at":"x","mark":null,"params":null,"revision":1,"stands":"x","text":null,"title":"x"},"read_threads":[]},"whole":{"card":{"after":["x"],"answer":{"at":"x","labels":["x"],"picked":[1.0],"words":"x"},"asks":"one","by":{"k":{"by":"x","via":"x"}},"changed_at":"x","choices":["x"],"dismissed_at":"x","files":[{"at":"x","media_type":"x","name":"x","post":"x","size":1.0}],"files_more":1.0,"hidden":true,"inside":"x","jobs":[{"asked_at":"x","delivered_at":"x","ended_at":"x","member":"x","request":"x","state":"x"}],"jobs_more":1.0,"key":"x","kind":"x","made_at":"x","mark":"x","params":{"f":1.0,"n":9007199254740993},"params_by":{"at":"x","canvas":"x"},"revision":1.0,"stands":"x","tasks":{"done":1.0,"of":1.0},"text":"x","title":"x","waits":true},"read_threads":["x"]}},"page":{"full":{"canvas":"x","cards":[{"by":{"k":{"by":"x","via":"x"}},"hidden":true,"key":"x","kind":"x","mark":"x","on":["x"],"params":{"f":1.0,"n":9007199254740993},"params_by":{"at":"x","canvas":"x"},"revision":1,"stands":"x","title":"x","waits":true}],"next":"x","read_threads":["x"]},"least":{"canvas":null,"cards":[],"next":null,"read_threads":[]},"whole":{"canvas":"x","cards":[{"by":{"k":{"by":"x","via":"x"}},"hidden":true,"key":"x","kind":"x","mark":"x","on":["x"],"params":{"f":1.0,"n":9007199254740993},"params_by":{"at":"x","canvas":"x"},"revision":1.0,"stands":"x","title":"x","waits":true}],"next":"x","read_threads":["x"]}},"shared_page":{"full":{"canvas":"x","cards":[{"by":{"k":{"by":"x","via":"x"}},"hidden":true,"key":"x","kind":"x","mark":"x","on":["x"],"params":{"f":1.0,"n":9007199254740993},"params_by":{"at":"x","canvas":"x"},"revision":1,"stands":"x","title":"x","waits":true}],"next":"x","params":{"f":1.0,"n":9007199254740993},"read_threads":["x"]},"least":{"canvas":null,"cards":[],"next":null,"params":null,"read_threads":[]},"whole":{"canvas":"x","cards":[{"by":{"k":{"by":"x","via":"x"}},"hidden":true,"key":"x","kind":"x","mark":"x","on":["x"],"params":{"f":1.0,"n":9007199254740993},"params_by":{"at":"x","canvas":"x"},"revision":1.0,"stands":"x","title":"x","waits":true}],"next":"x","params":{"f":1.0,"n":9007199254740993},"read_threads":["x"]}}},"planes":["in_chain"],"tool":"card","examples":[
 {"args":{},"name":"base","outcome":{"passed":{}}},
 {"args":{"thread":null},"canonical":{"class":"invalid_argument","message":"card.read: the argument thread is null; leave it out to keep it as it stands, or give it a value. An argument that can be cleared names the value that clears it in its description"},"name":"thread null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'thread' must be a string"}}},
 {"args":{"thread":""},"name":"thread \"\"","outcome":{"passed":{"thread":""}}},
@@ -526,7 +526,7 @@
 {"args":{"config":{},"epoch":1,"id":null,"name":"x"},"canonical":{"class":"invalid_argument","message":"connections.update: the argument id is null; leave it out to keep it as it stands, or give it a value. An argument that can be cleared names the value that clears it in its description"},"name":"id null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'id' must be a string"}}},
 {"args":{"config":{},"epoch":1,"id":"","name":"x"},"name":"id \"\"","outcome":{"passed":{"config":{},"epoch":1,"id":"","name":"x"}}}
 ]},
-{"action":"ask","planes":["in_chain"],"tool":"crew","examples":[
+{"action":"ask","answers":{"asked":{"full":{"member":"x","note":"x","request":"x","status":"x"},"least":{"member":"x","note":"x","request":"x","status":"x"},"whole":{"member":"x","note":"x","request":"x","status":"x"}},"asked_with_files":{"full":{"files":1,"member":"x","note":"x","request":"x","status":"x"},"least":{"files":1,"member":"x","note":"x","request":"x","status":"x"},"whole":{"files":1.0,"member":"x","note":"x","request":"x","status":"x"}}},"planes":["in_chain"],"tool":"crew","examples":[
 {"args":{"member":"x","task":"x"},"name":"base","outcome":{"passed":{"member":"x","task":"x"}}},
 {"args":{"task":"x"},"name":"member absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: member"}}},
 {"args":{"member":null,"task":"x"},"canonical":{"class":"invalid_argument","message":"crew.ask: the argument member is null; leave it out to keep it as it stands, or give it a value. An argument that can be cleared names the value that clears it in its description"},"name":"member null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'member' must be a string"}}},
@@ -545,7 +545,7 @@
 {"args":{"files":null,"member":"x","task":"x"},"canonical":{"class":"invalid_argument","message":"crew.ask: the argument files is null; leave it out to keep it as it stands, or give it a value. An argument that can be cleared names the value that clears it in its description"},"name":"files null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'files' must be a boolean"}}},
 {"args":{"files":false,"member":"x","task":"x"},"name":"files false","outcome":{"passed":{"files":false,"member":"x","task":"x"}}}
 ]},
-{"action":"list","planes":["in_chain"],"tool":"crew","examples":[
+{"action":"list","answers":{"members":{"full":{"count":1,"members":[{"avoid":"x","brain":"x","good_at":"x","name":"x"}]},"least":{"count":1,"members":[]},"whole":{"count":1.0,"members":[{"avoid":"x","brain":"x","good_at":"x","name":"x"}]}}},"planes":["in_chain"],"tool":"crew","examples":[
 {"args":{},"name":"base","outcome":{"passed":{}}}
 ]},
 {"action":"correlate","planes":["external"],"tool":"decision","examples":[
@@ -1813,10 +1813,10 @@
 {"action":"whoami","planes":["external"],"tool":"session","examples":[
 {"args":{},"name":"base","outcome":{"passed":{}}}
 ]},
-{"action":"list","planes":["external"],"tool":"settings","examples":[
+{"action":"list","answers":{"listing":{"full":{"count":1,"revision":1,"settings":[{"default":{"f":1.0,"n":9007199254740993},"doc":"x","group":"x","key":"x","revision":1,"set_at":"x","set_by":"x","source":"x","stale":"x","value":{"f":1.0,"n":9007199254740993},"variable":"x"}]},"least":{"count":1,"revision":1,"settings":[{"default":null,"doc":null,"group":"x","key":"x","revision":null,"set_at":null,"set_by":null,"source":"x","stale":"x","value":null,"variable":"x"}]},"whole":{"count":1.0,"revision":1.0,"settings":[{"default":{"f":1.0,"n":9007199254740993},"doc":"x","group":"x","key":"x","revision":1.0,"set_at":"x","set_by":"x","source":"x","stale":"x","value":{"f":1.0,"n":9007199254740993},"variable":"x"}]}}},"planes":["external"],"tool":"settings","examples":[
 {"args":{},"name":"base","outcome":{"passed":{}}}
 ]},
-{"action":"reset","planes":["external"],"tool":"settings","examples":[
+{"action":"reset","answers":{"setting":{"full":{"key":"x","revision":1,"value":{"f":1.0,"n":9007199254740993}},"least":{"key":"x","revision":1,"value":null},"whole":{"key":"x","revision":1.0,"value":{"f":1.0,"n":9007199254740993}}}},"planes":["external"],"tool":"settings","examples":[
 {"args":{"key":"x","revision":0},"logged":{"key":"[REDACTED]","revision":0},"name":"base","outcome":{"passed":{"key":"x","revision":0}}},
 {"args":{"revision":0},"name":"key absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: key"}}},
 {"args":{"key":null,"revision":0},"canonical":{"class":"invalid_argument","message":"settings.reset: the argument key is null; leave it out to keep it as it stands, or give it a value. An argument that can be cleared names the value that clears it in its description"},"logged":{"key":"[REDACTED]","revision":0},"name":"key null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'key' must be a string"}}},
@@ -1824,7 +1824,7 @@
 {"args":{"key":"x"},"logged":{"key":"[REDACTED]"},"name":"revision absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: revision"}}},
 {"args":{"key":"x","revision":null},"canonical":{"class":"invalid_argument","message":"settings.reset: the argument revision is null; leave it out to keep it as it stands, or give it a value. An argument that can be cleared names the value that clears it in its description"},"logged":{"key":"[REDACTED]","revision":null},"name":"revision null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'revision' must be an integer"}}}
 ]},
-{"action":"set","planes":["external"],"tool":"settings","examples":[
+{"action":"set","answers":{"setting":{"full":{"key":"x","revision":1,"value":{"f":1.0,"n":9007199254740993}},"least":{"key":"x","revision":1,"value":null},"whole":{"key":"x","revision":1.0,"value":{"f":1.0,"n":9007199254740993}}}},"planes":["external"],"tool":"settings","examples":[
 {"args":{"key":"x","revision":0,"value":"x"},"logged":{"key":"[REDACTED]","revision":0,"value":"x"},"name":"base","outcome":{"passed":{"key":"x","revision":0,"value":"x"}}},
 {"args":{"revision":0,"value":"x"},"name":"key absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: key"}}},
 {"args":{"key":null,"revision":0,"value":"x"},"canonical":{"class":"invalid_argument","message":"settings.set: the argument key is null; leave it out to keep it as it stands, or give it a value. An argument that can be cleared names the value that clears it in its description"},"logged":{"key":"[REDACTED]","revision":0,"value":"x"},"name":"key null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'key' must be a string"}}},
@@ -2080,7 +2080,7 @@
 {"args":{"content":null,"path":"x"},"canonical":{"class":"invalid_argument","message":"source.write: the argument content is null; leave it out to keep it as it stands, or give it a value. An argument that can be cleared names the value that clears it in its description"},"name":"content null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'content' must be a string"}}},
 {"args":{"content":"","path":"x"},"logged":{"content":{"digest":"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","size":0},"path":"x"},"name":"content \"\"","outcome":{"passed":{"content":"","path":"x"}}}
 ]},
-{"action":"put","planes":["external"],"tool":"state","examples":[
+{"action":"put","answers":{"saved":{"full":{"revision":1},"least":{"revision":1},"whole":{"revision":1.0}}},"planes":["external"],"tool":"state","examples":[
 {"args":{"base":0,"key":"x","send":false,"value":"x"},"logged":{"base":0,"key":"[REDACTED]","send":false,"value":{"digest":"sha256:2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881","size":1}},"name":"base","outcome":{"passed":{"base":0,"key":"x","send":false,"value":"x"}}},
 {"args":{"base":0,"send":false,"value":"x"},"logged":{"base":0,"send":false,"value":{"digest":"sha256:2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881","size":1}},"name":"key absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: key"}}},
 {"args":{"base":0,"key":null,"send":false,"value":"x"},"canonical":{"class":"invalid_argument","message":"state.put: the argument key is null; leave it out to keep it as it stands, or give it a value. An argument that can be cleared names the value that clears it in its description"},"logged":{"base":0,"key":"[REDACTED]","send":false,"value":{"digest":"sha256:2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881","size":1}},"name":"key null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'key' must be a string"}}},
@@ -2109,7 +2109,7 @@
 {"args":{"scope":null},"canonical":{"class":"invalid_argument","message":"system.status: the argument scope is null; leave it out to keep it as it stands, or give it a value. An argument that can be cleared names the value that clears it in its description"},"name":"scope null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'scope' must be a string"}}},
 {"args":{"scope":""},"name":"scope \"\"","outcome":{"refused":{"class":"invalid_argument","message":"Field 'scope' is not an allowed value"}},"type_holds":"the generated type carries no enum check; the cast refuses it"}
 ]},
-{"action":"aloud","planes":["external"],"tool":"thread","examples":[
+{"action":"aloud","answers":{"pasted":{"full":{"already_there":1,"said_aloud":1,"target_thread":"x"},"least":{"already_there":1,"said_aloud":1,"target_thread":"x"},"whole":{"already_there":1.0,"said_aloud":1.0,"target_thread":"x"}}},"planes":["external"],"tool":"thread","examples":[
 {"args":{"client_id":"x","message_ids":[],"target_thread":"x","thread":"x"},"name":"base","outcome":{"passed":{"client_id":"x","message_ids":[],"target_thread":"x","thread":"x"}}},
 {"args":{"client_id":"x","message_ids":[],"target_thread":"x"},"name":"thread absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: thread"}}},
 {"args":{"client_id":"x","message_ids":[],"target_thread":"x","thread":null},"canonical":{"class":"invalid_argument","message":"thread.aloud: the argument thread is null; leave it out to keep it as it stands, or give it a value. An argument that can be cleared names the value that clears it in its description"},"name":"thread null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'thread' must be a string"}}},
@@ -2123,13 +2123,13 @@
 {"args":{"client_id":null,"message_ids":[],"target_thread":"x","thread":"x"},"canonical":{"class":"invalid_argument","message":"thread.aloud: the argument client_id is null; leave it out to keep it as it stands, or give it a value. An argument that can be cleared names the value that clears it in its description"},"name":"client_id null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'client_id' must be a string"}}},
 {"args":{"client_id":"","message_ids":[],"target_thread":"x","thread":"x"},"name":"client_id \"\"","outcome":{"refused":{"class":"invalid_argument","message":"Field 'client_id' must be at least 1"}},"type_holds":"the generated type carries no min or pattern check; the cast refuses it"}
 ]},
-{"action":"archive","planes":["external"],"tool":"thread","examples":[
+{"action":"archive","answers":{"archived":{"full":{"agent":"x","archived":true,"archived_at":"x","at":"x","created_by":"x","day":"x","id":"x","kind":"x","last_message_at":"x","parent_id":"x","retired_at":"x","tags":["x"],"title":"x"},"least":{"agent":null,"archived":false,"archived_at":null,"at":"x","created_by":"x","day":null,"id":"x","kind":"x","last_message_at":null,"parent_id":null,"retired_at":null,"tags":[],"title":"x"},"whole":{"agent":"x","archived":true,"archived_at":"x","at":"x","created_by":"x","day":"x","id":"x","kind":"x","last_message_at":"x","parent_id":"x","retired_at":"x","tags":["x"],"title":"x"}},"retired":{"full":{"agent":"x","archived_at":"x","at":"x","created_by":"x","day":"x","id":"x","kind":"x","last_message_at":"x","parent_id":"x","retired":true,"retired_at":"x","tags":["x"],"title":"x"},"least":{"agent":null,"archived_at":null,"at":"x","created_by":"x","day":null,"id":"x","kind":"x","last_message_at":null,"parent_id":null,"retired":false,"retired_at":null,"tags":[],"title":"x"},"whole":{"agent":"x","archived_at":"x","at":"x","created_by":"x","day":"x","id":"x","kind":"x","last_message_at":"x","parent_id":"x","retired":true,"retired_at":"x","tags":["x"],"title":"x"}}},"planes":["external"],"tool":"thread","examples":[
 {"args":{"thread":"x"},"name":"base","outcome":{"passed":{"thread":"x"}}},
 {"args":{},"name":"thread absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: thread"}}},
 {"args":{"thread":null},"canonical":{"class":"invalid_argument","message":"thread.archive: the argument thread is null; leave it out to keep it as it stands, or give it a value. An argument that can be cleared names the value that clears it in its description"},"name":"thread null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'thread' must be a string"}}},
 {"args":{"thread":""},"name":"thread \"\"","outcome":{"passed":{"thread":""}}}
 ]},
-{"action":"attach","planes":["external"],"tool":"thread","examples":[
+{"action":"attach","answers":{"attached":{"full":{"attachments":[{"filename":"x","media_type":"x","size":1,"stored_name":"x"}],"message_id":"x"},"least":{"attachments":[],"message_id":"x"},"whole":{"attachments":[{"filename":"x","media_type":"x","size":1.0,"stored_name":"x"}],"message_id":"x"}}},"planes":["external"],"tool":"thread","examples":[
 {"args":{"files":[],"message_id":"x","thread":"x"},"name":"base","outcome":{"passed":{"files":[],"message_id":"x","thread":"x"}}},
 {"args":{"files":[],"message_id":"x"},"name":"thread absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: thread"}}},
 {"args":{"files":[],"message_id":"x","thread":null},"canonical":{"class":"invalid_argument","message":"thread.attach: the argument thread is null; leave it out to keep it as it stands, or give it a value. An argument that can be cleared names the value that clears it in its description"},"name":"thread null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'thread' must be a string"}}},
@@ -2140,7 +2140,7 @@
 {"args":{"message_id":"x","thread":"x"},"name":"files absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: files"}}},
 {"args":{"files":null,"message_id":"x","thread":"x"},"canonical":{"class":"invalid_argument","message":"thread.attach: the argument files is null; leave it out to keep it as it stands, or give it a value. An argument that can be cleared names the value that clears it in its description"},"name":"files null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'files' must be an array"}}}
 ]},
-{"action":"delete","planes":["external"],"tool":"thread","examples":[
+{"action":"delete","answers":{"deleted":{"full":{"deleted":["x"],"not_stopped":["x"],"readers":["x"],"stopped":["x"],"thread":"x"},"least":{"deleted":["x"],"not_stopped":[],"readers":[],"stopped":[],"thread":"x"},"whole":{"deleted":["x"],"not_stopped":["x"],"readers":["x"],"stopped":["x"],"thread":"x"}}},"planes":["external"],"tool":"thread","examples":[
 {"args":{"shown_readers":[],"shown_threads":[],"shown_working":[],"thread":"x"},"name":"base","outcome":{"passed":{"shown_readers":[],"shown_threads":[],"shown_working":[],"thread":"x"}}},
 {"args":{"shown_readers":[],"shown_threads":[],"shown_working":[]},"name":"thread absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: thread"}}},
 {"args":{"shown_readers":[],"shown_threads":[],"shown_working":[],"thread":null},"canonical":{"class":"invalid_argument","message":"thread.delete: the argument thread is null; leave it out to keep it as it stands, or give it a value. An argument that can be cleared names the value that clears it in its description"},"name":"thread null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'thread' must be a string"}}},
@@ -2152,13 +2152,13 @@
 {"args":{"shown_readers":[],"shown_threads":[],"thread":"x"},"name":"shown_working absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: shown_working"}}},
 {"args":{"shown_readers":[],"shown_threads":[],"shown_working":null,"thread":"x"},"canonical":{"class":"invalid_argument","message":"thread.delete: the argument shown_working is null; leave it out to keep it as it stands, or give it a value. An argument that can be cleared names the value that clears it in its description"},"name":"shown_working null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'shown_working' must be an array"}}}
 ]},
-{"action":"deletion","planes":["external"],"tool":"thread","examples":[
+{"action":"deletion","answers":{"deletion":{"full":{"readers":[{"id":"x","name":"x"}],"thread":"x","threads":[{"id":"x","name":"x"}],"working":[{"id":"x","thread":"x"}]},"least":{"readers":[],"thread":"x","threads":[{"id":"x","name":"x"}],"working":[]},"whole":{"readers":[{"id":"x","name":"x"}],"thread":"x","threads":[{"id":"x","name":"x"}],"working":[{"id":"x","thread":"x"}]}}},"planes":["external"],"tool":"thread","examples":[
 {"args":{"thread":"x"},"name":"base","outcome":{"passed":{"thread":"x"}}},
 {"args":{},"name":"thread absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: thread"}}},
 {"args":{"thread":null},"canonical":{"class":"invalid_argument","message":"thread.deletion: the argument thread is null; leave it out to keep it as it stands, or give it a value. An argument that can be cleared names the value that clears it in its description"},"name":"thread null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'thread' must be a string"}}},
 {"args":{"thread":""},"name":"thread \"\"","outcome":{"passed":{"thread":""}}}
 ]},
-{"action":"discard","planes":["external"],"tool":"thread","examples":[
+{"action":"discard","answers":{"discarded":{"full":{"discarded":["x"],"message_id":"x"},"least":{"discarded":[],"message_id":"x"},"whole":{"discarded":["x"],"message_id":"x"}}},"planes":["external"],"tool":"thread","examples":[
 {"args":{"message_id":"x","thread":"x"},"name":"base","outcome":{"passed":{"message_id":"x","thread":"x"}}},
 {"args":{"message_id":"x"},"name":"thread absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: thread"}}},
 {"args":{"message_id":"x","thread":null},"canonical":{"class":"invalid_argument","message":"thread.discard: the argument thread is null; leave it out to keep it as it stands, or give it a value. An argument that can be cleared names the value that clears it in its description"},"name":"thread null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'thread' must be a string"}}},
@@ -2167,7 +2167,7 @@
 {"args":{"message_id":null,"thread":"x"},"canonical":{"class":"invalid_argument","message":"thread.discard: the argument message_id is null; leave it out to keep it as it stands, or give it a value. An argument that can be cleared names the value that clears it in its description"},"name":"message_id null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'message_id' must be a string"}}},
 {"args":{"message_id":"","thread":"x"},"name":"message_id \"\"","outcome":{"passed":{"message_id":"","thread":"x"}}}
 ]},
-{"action":"events","planes":["external","in_chain"],"tool":"thread","examples":[
+{"action":"events","answers":{"messages":{"full":{"cursor":1,"messages":[{"at":"x","author":"x","content":"x","id":"x","kind":"x","outcome":"done","reply_to":"x","sent_by":"x","seq":1,"status":"x","workspace":"x"}],"thread":"x"},"least":{"cursor":null,"messages":[],"thread":"x"},"whole":{"cursor":1.0,"messages":[{"at":"x","author":"x","content":"x","id":"x","kind":"x","outcome":"done","reply_to":"x","sent_by":"x","seq":1.0,"status":"x","workspace":"x"}],"thread":"x"}},"turn_messages":{"full":{"cursor":1,"messages":[{"at":"x","author":"x","content":"x","id":"x","kind":"x","outcome":"done","reply_to":"x","sent_by":"x","seq":1,"status":"x","workspace":"x"}],"read_threads":["x"],"thread":"x"},"least":{"cursor":null,"messages":[],"read_threads":[],"thread":"x"},"whole":{"cursor":1.0,"messages":[{"at":"x","author":"x","content":"x","id":"x","kind":"x","outcome":"done","reply_to":"x","sent_by":"x","seq":1.0,"status":"x","workspace":"x"}],"read_threads":["x"],"thread":"x"}}},"planes":["external","in_chain"],"tool":"thread","examples":[
 {"args":{"thread":"x"},"name":"base","outcome":{"passed":{"thread":"x"}}},
 {"args":{},"name":"thread absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: thread"}}},
 {"args":{"thread":null},"canonical":{"class":"invalid_argument","message":"thread.events: the argument thread is null; leave it out to keep it as it stands, or give it a value. An argument that can be cleared names the value that clears it in its description"},"name":"thread null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'thread' must be a string"}}},
@@ -2177,16 +2177,16 @@
 {"args":{"limit":null,"thread":"x"},"canonical":{"class":"invalid_argument","message":"thread.events: the argument limit is null; leave it out to keep it as it stands, or give it a value. An argument that can be cleared names the value that clears it in its description"},"name":"limit null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'limit' must be an integer"}}},
 {"args":{"limit":0,"thread":"x"},"name":"limit 0","outcome":{"passed":{"limit":0,"thread":"x"}}}
 ]},
-{"action":"get","planes":["external"],"tool":"thread","examples":[
+{"action":"get","answers":{"thread":{"full":{"agent":"x","archived_at":"x","at":"x","created_by":"x","day":"x","id":"x","kind":"x","last_message_at":"x","parent_id":"x","queued":1,"retired_at":"x","running":true,"sent":true,"tags":["x"],"title":"x"},"least":{"agent":null,"archived_at":null,"at":"x","created_by":"x","day":null,"id":"x","kind":"x","last_message_at":null,"parent_id":null,"queued":1,"retired_at":null,"running":false,"sent":false,"tags":[],"title":"x"},"whole":{"agent":"x","archived_at":"x","at":"x","created_by":"x","day":"x","id":"x","kind":"x","last_message_at":"x","parent_id":"x","queued":1.0,"retired_at":"x","running":true,"sent":true,"tags":["x"],"title":"x"}}},"planes":["external"],"tool":"thread","examples":[
 {"args":{"thread":"x"},"name":"base","outcome":{"passed":{"thread":"x"}}},
 {"args":{},"name":"thread absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: thread"}}},
 {"args":{"thread":null},"canonical":{"class":"invalid_argument","message":"thread.get: the argument thread is null; leave it out to keep it as it stands, or give it a value. An argument that can be cleared names the value that clears it in its description"},"name":"thread null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'thread' must be a string"}}},
 {"args":{"thread":""},"name":"thread \"\"","outcome":{"passed":{"thread":""}}}
 ]},
-{"action":"list","planes":["external"],"tool":"thread","examples":[
+{"action":"list","answers":{"threads":{"full":{"count":1,"threads":[{"agent":"x","archived_at":"x","at":"x","created_by":"x","day":"x","id":"x","kind":"x","last_message_at":"x","parent_id":"x","retired_at":"x","tags":["x"],"title":"x"}]},"least":{"count":1,"threads":[]},"whole":{"count":1.0,"threads":[{"agent":"x","archived_at":"x","at":"x","created_by":"x","day":"x","id":"x","kind":"x","last_message_at":"x","parent_id":"x","retired_at":"x","tags":["x"],"title":"x"}]}}},"planes":["external"],"tool":"thread","examples":[
 {"args":{},"name":"base","outcome":{"passed":{}}}
 ]},
-{"action":"post","planes":["in_chain"],"tool":"thread","examples":[
+{"action":"post","answers":{"posted":{"full":{"files":1,"posted":"x","seq":1,"thread":"x"},"least":{"files":1,"posted":"x","seq":1,"thread":"x"},"whole":{"files":1.0,"posted":"x","seq":1.0,"thread":"x"}}},"planes":["in_chain"],"tool":"thread","examples":[
 {"args":{},"name":"base","outcome":{"passed":{}}},
 {"args":{"text":null},"canonical":{"class":"invalid_argument","message":"thread.post: the argument text is null; leave it out to keep it as it stands, or give it a value. An argument that can be cleared names the value that clears it in its description"},"name":"text null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'text' must be a string"}}},
 {"args":{"text":""},"name":"text \"\"","outcome":{"passed":{"text":""}}},
@@ -2199,7 +2199,7 @@
 {"args":{"card":null},"canonical":{"class":"invalid_argument","message":"thread.post: the argument card is null; leave it out to keep it as it stands, or give it a value. An argument that can be cleared names the value that clears it in its description"},"name":"card null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'card' must be a string"}}},
 {"args":{"card":""},"name":"card \"\"","outcome":{"passed":{"card":""}}}
 ]},
-{"action":"search","planes":["external","in_chain"],"tool":"thread","examples":[
+{"action":"search","answers":{"results":{"full":{"count":1,"next":"x","results":[{"at":"x","by":"x","day":"x","kind":"x","message":"x","seq":1,"snippet":"x","thread":"x","title":"x"}]},"least":{"count":1,"next":null,"results":[]},"whole":{"count":1.0,"next":"x","results":[{"at":"x","by":"x","day":"x","kind":"x","message":"x","seq":1.0,"snippet":"x","thread":"x","title":"x"}]}},"turn_results":{"full":{"count":1,"next":"x","read_threads":["x"],"results":[{"at":"x","by":"x","day":"x","kind":"x","message":"x","seq":1,"snippet":"x","thread":"x","title":"x"}]},"least":{"count":1,"next":null,"read_threads":[],"results":[]},"whole":{"count":1.0,"next":"x","read_threads":["x"],"results":[{"at":"x","by":"x","day":"x","kind":"x","message":"x","seq":1.0,"snippet":"x","thread":"x","title":"x"}]}}},"planes":["external","in_chain"],"tool":"thread","examples":[
 {"args":{"q":"x"},"name":"base","outcome":{"passed":{"q":"x"}}},
 {"args":{},"name":"q absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: q"}}},
 {"args":{"q":null},"canonical":{"class":"invalid_argument","message":"thread.search: the argument q is null; leave it out to keep it as it stands, or give it a value. An argument that can be cleared names the value that clears it in its description"},"name":"q null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'q' must be a string"}}},
@@ -2209,7 +2209,7 @@
 {"args":{"before":null,"q":"x"},"canonical":{"class":"invalid_argument","message":"thread.search: the argument before is null; leave it out to keep it as it stands, or give it a value. An argument that can be cleared names the value that clears it in its description"},"name":"before null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'before' must be a string"}}},
 {"args":{"before":"","q":"x"},"name":"before \"\"","outcome":{"passed":{"before":"","q":"x"}}}
 ]},
-{"action":"send","planes":["external"],"tool":"thread","examples":[
+{"action":"send","answers":{"accepted":{"full":{"accepted":true,"admitted":"x","message_id":"x","queued":1,"replayed":true,"running":true,"sent":true,"seq":1,"thread":"x","turn_id":"x"},"least":{"accepted":false,"admitted":"x","message_id":"x","queued":1,"replayed":false,"running":false,"sent":false,"seq":1,"thread":"x","turn_id":null},"whole":{"accepted":true,"admitted":"x","message_id":"x","queued":1.0,"replayed":true,"running":true,"sent":true,"seq":1.0,"thread":"x","turn_id":"x"}}},"planes":["external"],"tool":"thread","examples":[
 {"args":{"client_id":"x"},"name":"base","outcome":{"passed":{"client_id":"x"}}},
 {"args":{"client_id":"x","thread":null},"canonical":{"class":"invalid_argument","message":"thread.send: the argument thread is null; leave it out to keep it as it stands, or give it a value. An argument that can be cleared names the value that clears it in its description"},"name":"thread null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'thread' must be a string"}}},
 {"args":{"client_id":"x","thread":""},"name":"thread \"\"","outcome":{"passed":{"client_id":"x","thread":""}}},
@@ -2227,13 +2227,13 @@
 {"args":{"client_id":"x","room":null},"canonical":{"class":"invalid_argument","message":"thread.send: the argument room is null; leave it out to keep it as it stands, or give it a value. An argument that can be cleared names the value that clears it in its description"},"name":"room null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'room' must be an object"}}},
 {"args":{"client_id":"x","room":{}},"name":"room {}","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: room.shared_thread_id"}}}
 ]},
-{"action":"stop","planes":["external"],"tool":"thread","examples":[
+{"action":"stop","answers":{"stopped":{"full":{"stopped":true},"least":{"stopped":false},"whole":{"stopped":true}}},"planes":["external"],"tool":"thread","examples":[
 {"args":{"thread":"x"},"name":"base","outcome":{"passed":{"thread":"x"}}},
 {"args":{},"name":"thread absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: thread"}}},
 {"args":{"thread":null},"canonical":{"class":"invalid_argument","message":"thread.stop: the argument thread is null; leave it out to keep it as it stands, or give it a value. An argument that can be cleared names the value that clears it in its description"},"name":"thread null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'thread' must be a string"}}},
 {"args":{"thread":""},"name":"thread \"\"","outcome":{"passed":{"thread":""}}}
 ]},
-{"action":"tags","planes":["external"],"tool":"thread","examples":[
+{"action":"tags","answers":{"thread":{"full":{"agent":"x","archived_at":"x","at":"x","created_by":"x","day":"x","id":"x","kind":"x","last_message_at":"x","parent_id":"x","retired_at":"x","tags":["x"],"title":"x"},"least":{"agent":null,"archived_at":null,"at":"x","created_by":"x","day":null,"id":"x","kind":"x","last_message_at":null,"parent_id":null,"retired_at":null,"tags":[],"title":"x"},"whole":{"agent":"x","archived_at":"x","at":"x","created_by":"x","day":"x","id":"x","kind":"x","last_message_at":"x","parent_id":"x","retired_at":"x","tags":["x"],"title":"x"}}},"planes":["external"],"tool":"thread","examples":[
 {"args":{"tags":[],"thread":"x"},"name":"base","outcome":{"passed":{"tags":[],"thread":"x"}}},
 {"args":{"tags":[]},"name":"thread absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: thread"}}},
 {"args":{"tags":[],"thread":null},"canonical":{"class":"invalid_argument","message":"thread.tags: the argument thread is null; leave it out to keep it as it stands, or give it a value. An argument that can be cleared names the value that clears it in its description"},"name":"thread null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'thread' must be a string"}}},
@@ -2241,13 +2241,13 @@
 {"args":{"thread":"x"},"name":"tags absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: tags"}}},
 {"args":{"tags":null,"thread":"x"},"canonical":{"class":"invalid_argument","message":"thread.tags: the argument tags is null; leave it out to keep it as it stands, or give it a value. An argument that can be cleared names the value that clears it in its description"},"name":"tags null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'tags' must be an array"}}}
 ]},
-{"action":"today","planes":["external"],"tool":"thread","examples":[
+{"action":"today","answers":{"thread":{"full":{"agent":"x","archived_at":"x","at":"x","created_by":"x","day":"x","id":"x","kind":"x","last_message_at":"x","parent_id":"x","retired_at":"x","tags":["x"],"title":"x"},"least":{"agent":null,"archived_at":null,"at":"x","created_by":"x","day":"x","id":"x","kind":"x","last_message_at":null,"parent_id":null,"retired_at":null,"tags":[],"title":"x"},"whole":{"agent":"x","archived_at":"x","at":"x","created_by":"x","day":"x","id":"x","kind":"x","last_message_at":"x","parent_id":"x","retired_at":"x","tags":["x"],"title":"x"}}},"planes":["external"],"tool":"thread","examples":[
 {"args":{},"name":"base","outcome":{"passed":{}}}
 ]},
-{"action":"list","planes":["in_chain"],"tool":"threads","examples":[
+{"action":"list","answers":{"threads":{"full":{"count":1,"threads":[{"archived":true,"asked_here":true,"id":"x","last_activity":"x","people":["x"],"title":"x","unread":1}]},"least":{"count":1,"threads":[]},"whole":{"count":1.0,"threads":[{"archived":true,"asked_here":true,"id":"x","last_activity":"x","people":["x"],"title":"x","unread":1.0}]}}},"planes":["in_chain"],"tool":"threads","examples":[
 {"args":{},"name":"base","outcome":{"passed":{}}}
 ]},
-{"action":"page","planes":["in_chain"],"tool":"threads","examples":[
+{"action":"page","answers":{"placed":{"full":{"page":"x","thread":"x"},"least":{"page":"x","thread":"x"},"whole":{"page":"x","thread":"x"}}},"planes":["in_chain"],"tool":"threads","examples":[
 {"args":{"canvas":"x","thread":"x"},"name":"base","outcome":{"passed":{"canvas":"x","thread":"x"}}},
 {"args":{"canvas":"x"},"name":"thread absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: thread"}}},
 {"args":{"canvas":"x","thread":null},"canonical":{"class":"invalid_argument","message":"threads.page: the argument thread is null; leave it out to keep it as it stands, or give it a value. An argument that can be cleared names the value that clears it in its description"},"name":"thread null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'thread' must be a string"}}},
@@ -2256,7 +2256,7 @@
 {"args":{"canvas":null,"thread":"x"},"canonical":{"class":"invalid_argument","message":"threads.page: the argument canvas is null; leave it out to keep it as it stands, or give it a value. An argument that can be cleared names the value that clears it in its description"},"name":"canvas null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'canvas' must be a string"}}},
 {"args":{"canvas":"","thread":"x"},"name":"canvas \"\"","outcome":{"passed":{"canvas":"","thread":"x"}}}
 ]},
-{"action":"put","planes":["in_chain"],"tool":"threads","examples":[
+{"action":"put","answers":{"written":{"full":{"key":"x","revision":1},"least":{"key":"x","revision":1},"whole":{"key":"x","revision":1.0}}},"planes":["in_chain"],"tool":"threads","examples":[
 {"args":{"base":0,"key":"x","value":"x"},"logged":{"base":0,"key":"[REDACTED]","value":{"digest":"sha256:2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881","size":1}},"name":"base","outcome":{"passed":{"base":0,"key":"x","value":"x"}}},
 {"args":{"base":0,"key":"x","thread":null,"value":"x"},"canonical":{"class":"invalid_argument","message":"threads.put: the argument thread is null; leave it out to keep it as it stands, or give it a value. An argument that can be cleared names the value that clears it in its description"},"logged":{"base":0,"key":"[REDACTED]","thread":null,"value":{"digest":"sha256:2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881","size":1}},"name":"thread null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'thread' must be a string"}}},
 {"args":{"base":0,"key":"x","thread":"","value":"x"},"logged":{"base":0,"key":"[REDACTED]","thread":"","value":{"digest":"sha256:2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881","size":1}},"name":"thread \"\"","outcome":{"passed":{"base":0,"key":"x","thread":"","value":"x"}}},
@@ -2269,13 +2269,13 @@
 {"args":{"key":"x","value":"x"},"logged":{"key":"[REDACTED]","value":{"digest":"sha256:2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881","size":1}},"name":"base absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: base"}}},
 {"args":{"base":null,"key":"x","value":"x"},"canonical":{"class":"invalid_argument","message":"threads.put: the argument base is null; leave it out to keep it as it stands, or give it a value. An argument that can be cleared names the value that clears it in its description"},"logged":{"base":null,"key":"[REDACTED]","value":{"digest":"sha256:2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881","size":1}},"name":"base null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'base' must be an integer"}}}
 ]},
-{"action":"read","planes":["in_chain"],"tool":"threads","examples":[
+{"action":"read","answers":{"excerpt":{"full":{"text":"x","thread":"x","unread":1},"least":{"text":"x","thread":"x","unread":1},"whole":{"text":"x","thread":"x","unread":1.0}}},"planes":["in_chain"],"tool":"threads","examples":[
 {"args":{"thread":"x"},"name":"base","outcome":{"passed":{"thread":"x"}}},
 {"args":{},"name":"thread absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: thread"}}},
 {"args":{"thread":null},"canonical":{"class":"invalid_argument","message":"threads.read: the argument thread is null; leave it out to keep it as it stands, or give it a value. An argument that can be cleared names the value that clears it in its description"},"name":"thread null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'thread' must be a string"}}},
 {"args":{"thread":""},"name":"thread \"\"","outcome":{"passed":{"thread":""}}}
 ]},
-{"action":"search","planes":["in_chain"],"tool":"threads","examples":[
+{"action":"search","answers":{"found":{"full":{"count":1,"text":"x","thread":"x"},"least":{"count":1,"text":"x","thread":"x"},"whole":{"count":1.0,"text":"x","thread":"x"}}},"planes":["in_chain"],"tool":"threads","examples":[
 {"args":{"q":"x","thread":"x"},"name":"base","outcome":{"passed":{"q":"x","thread":"x"}}},
 {"args":{"q":"x"},"name":"thread absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: thread"}}},
 {"args":{"q":"x","thread":null},"canonical":{"class":"invalid_argument","message":"threads.search: the argument thread is null; leave it out to keep it as it stands, or give it a value. An argument that can be cleared names the value that clears it in its description"},"name":"thread null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'thread' must be a string"}}},
@@ -2284,7 +2284,7 @@
 {"args":{"q":null,"thread":"x"},"canonical":{"class":"invalid_argument","message":"threads.search: the argument q is null; leave it out to keep it as it stands, or give it a value. An argument that can be cleared names the value that clears it in its description"},"name":"q null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'q' must be a string"}}},
 {"args":{"q":"","thread":"x"},"name":"q \"\"","outcome":{"refused":{"class":"invalid_argument","message":"Field 'q' must be at least 1"}},"type_holds":"the generated type carries no min check; the cast refuses it"}
 ]},
-{"action":"state","planes":["in_chain"],"tool":"threads","examples":[
+{"action":"state","answers":{"cut":{"full":{"items":[{"by":"x","key":"x","revision":1,"value":{"f":1.0,"n":9007199254740993},"via":"x"}],"left_out":1},"least":{"items":[],"left_out":1},"whole":{"items":[{"by":"x","key":"x","revision":1.0,"value":{"f":1.0,"n":9007199254740993},"via":"x"}],"left_out":1.0}},"state":{"full":{"items":[{"by":"x","key":"x","revision":1,"value":{"f":1.0,"n":9007199254740993},"via":"x"}]},"least":{"items":[]},"whole":{"items":[{"by":"x","key":"x","revision":1.0,"value":{"f":1.0,"n":9007199254740993},"via":"x"}]}}},"planes":["in_chain"],"tool":"threads","examples":[
 {"args":{},"name":"base","outcome":{"passed":{}}},
 {"args":{"thread":null},"canonical":{"class":"invalid_argument","message":"threads.state: the argument thread is null; leave it out to keep it as it stands, or give it a value. An argument that can be cleared names the value that clears it in its description"},"name":"thread null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'thread' must be a string"}}},
 {"args":{"thread":""},"name":"thread \"\"","outcome":{"passed":{"thread":""}}},
@@ -2487,7 +2487,7 @@
 {"args":{"name":"x","rate_limit":null},"canonical":{"class":"invalid_argument","message":"webhook.update: the argument rate_limit is null; leave it out to keep it as it stands, or give it a value. An argument that can be cleared names the value that clears it in its description"},"name":"rate_limit null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'rate_limit' must be a string"}}},
 {"args":{"name":"x","rate_limit":""},"name":"rate_limit \"\"","outcome":{"passed":{"name":"x","rate_limit":""}}}
 ]},
-{"action":"canvas","planes":["in_chain"],"tool":"workspace","examples":[
+{"action":"canvas","answers":{"named":{"full":{"canvas":"x","tags":["x"],"title":"x","workspace":"x"},"least":{"canvas":null,"tags":[],"title":"x","workspace":"x"},"whole":{"canvas":"x","tags":["x"],"title":"x","workspace":"x"}}},"planes":["in_chain"],"tool":"workspace","examples":[
 {"args":{},"name":"base","outcome":{"passed":{}}},
 {"args":{"workspace":null},"canonical":{"class":"invalid_argument","message":"workspace.canvas: the argument workspace is null; leave it out to keep it as it stands, or give it a value. An argument that can be cleared names the value that clears it in its description"},"name":"workspace null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'workspace' must be a string"}}},
 {"args":{"workspace":""},"name":"workspace \"\"","outcome":{"passed":{"workspace":""}}},
@@ -2498,10 +2498,10 @@
 {"args":{"tags":null},"canonical":{"class":"invalid_argument","message":"workspace.canvas: the argument tags is null; leave it out to keep it as it stands, or give it a value. An argument that can be cleared names the value that clears it in its description"},"name":"tags null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'tags' must be an array"}}},
 {"args":{"tags":[]},"name":"tags []","outcome":{"passed":{"tags":[]}}}
 ]},
-{"action":"list","planes":["external","in_chain"],"tool":"workspace","examples":[
+{"action":"list","answers":{"workspaces":{"full":{"count":1,"workspaces":[{"last_activity":"x","opened_at":"x","state":"x","tags":["x"],"title":"x","unread":1,"waits_on_you":true,"workspace":"x"}]},"least":{"count":1,"workspaces":[]},"whole":{"count":1.0,"workspaces":[{"last_activity":"x","opened_at":"x","state":"x","tags":["x"],"title":"x","unread":1.0,"waits_on_you":true,"workspace":"x"}]}}},"planes":["external","in_chain"],"tool":"workspace","examples":[
 {"args":{},"name":"base","outcome":{"passed":{}}}
 ]},
-{"action":"open","planes":["external","in_chain"],"tool":"workspace","examples":[
+{"action":"open","answers":{"opened":{"full":{"canvas":"x","note":"x","state":"x","tags":["x"],"title":"x","workspace":"x"},"least":{"canvas":null,"note":"x","state":"x","tags":[],"title":"x","workspace":"x"},"whole":{"canvas":"x","note":"x","state":"x","tags":["x"],"title":"x","workspace":"x"}}},"planes":["external","in_chain"],"tool":"workspace","examples":[
 {"args":{"ask":"x"},"name":"base","outcome":{"passed":{"ask":"x"}}},
 {"args":{"ask":"x","title":null},"canonical":{"class":"invalid_argument","message":"workspace.open: the argument title is null; leave it out to keep it as it stands, or give it a value. An argument that can be cleared names the value that clears it in its description"},"name":"title null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'title' must be a string"}}},
 {"args":{"ask":"x","title":""},"name":"title \"\"","outcome":{"passed":{"ask":"x","title":""}}},
@@ -2523,7 +2523,7 @@
 {"args":{"apart":null,"ask":"x"},"canonical":{"class":"invalid_argument","message":"workspace.open: the argument apart is null; leave it out to keep it as it stands, or give it a value. An argument that can be cleared names the value that clears it in its description"},"name":"apart null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'apart' must be a boolean"}}},
 {"args":{"apart":false,"ask":"x"},"name":"apart false","outcome":{"passed":{"apart":false,"ask":"x"}}}
 ]},
-{"action":"report","planes":["in_chain"],"tool":"workspace","examples":[
+{"action":"report","answers":{"reported":{"full":{"note":"x","state":"x","workspace":"x"},"least":{"note":"x","state":"x","workspace":"x"},"whole":{"note":"x","state":"x","workspace":"x"}}},"planes":["in_chain"],"tool":"workspace","examples":[
 {"args":{"outcome":"done","summary":"x"},"name":"base","outcome":{"passed":{"outcome":"done","summary":"x"}}},
 {"args":{"summary":"x"},"name":"outcome absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: outcome"}}},
 {"args":{"outcome":null,"summary":"x"},"canonical":{"class":"invalid_argument","message":"workspace.report: the argument outcome is null; leave it out to keep it as it stands, or give it a value. An argument that can be cleared names the value that clears it in its description"},"name":"outcome null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'outcome' must be a string"}}},

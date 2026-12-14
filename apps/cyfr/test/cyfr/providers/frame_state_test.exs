@@ -158,6 +158,21 @@ defmodule Cyfr.Providers.FrameStateTest do
     end
   end
 
+  # The put's success is held to the entry it declares; a frame's save
+  # reads its revision (`Emissary.Web.FrameSocket`).
+  describe "what state.put answers" do
+    test "state.put declares what it answers, and its success is that entry", %{source: source} do
+      [tool] = Cyfr.Providers.FrameState.tools()
+      assert Enum.all?(tool.operations, &match?([_ | _], Prima.Operation.entries(&1)))
+
+      frame = framed!(source, @canvas, canvas!(source), "daily")
+      held = &Prima.Test.Answers.assert_answer(Cyfr.Providers.FrameState, "state", &1, &2, &3)
+
+      %{revision: first} = held.("put", "saved", put(frame.ctx, "draft", %{"days" => 5}, 0))
+      held.("put", "saved", put(frame.ctx, "draft", nil, first))
+    end
+  end
+
   describe "frame.state's picture" do
     test "is every key with its writer and kind and the head's revision; an emptied scope answers none at its revision",
          %{source: source} do

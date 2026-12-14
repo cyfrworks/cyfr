@@ -150,6 +150,7 @@ defmodule Aqua.Providers.Workspace do
               description: "open: keep this work's browser apart from the person's other work"
             )
           ],
+          answers: [opened_answer()],
           kind: :write,
           planes: [:external, :in_chain],
           consent: :interactive
@@ -175,6 +176,7 @@ defmodule Aqua.Providers.Workspace do
                 "report: files of this workspace thread's posts to carry into the report, each {message_id, stored_name}"
             )
           ],
+          answers: [reported_answer()],
           kind: :write,
           planes: [:in_chain]
         ),
@@ -200,10 +202,12 @@ defmodule Aqua.Providers.Workspace do
               "canvas: the thread's tags, its whole new list, at most #{Aqua.Crew.tags_max()} of at most #{Aqua.Crew.tag_max()} characters each, on one line with no comma; left out, the tags stay, and an empty list clears them"
             )
           ],
+          answers: [named_answer()],
           kind: :write,
           planes: [:in_chain]
         ),
         Operation.new("workspace", "list", "List workspace threads", [],
+          answers: [workspaces_answer()],
           kind: :read,
           planes: [:external, :in_chain],
           consent: :interactive,
@@ -213,6 +217,83 @@ defmodule Aqua.Providers.Workspace do
       description:
         "Workspace threads: open one for a piece of real work from the daily thread, which shows a post pointing at it, or send a further ask to one already open; the work goes on there and its report comes back to the daily thread when it is done. report, from a turn of a workspace thread, says it is done, with what worked and what did not. canvas names the canvas a workspace thread is shown on, its title, its tags or any of them: from a daily thread for the workspace thread it names, or from a workspace thread for itself. list names the workspace threads not archived, each with its tags, its state and how many of its posts the person has not seen.",
       title: "Workspace threads"
+    )
+  end
+
+  # What workspace's actions answer, as their handlers build it below. No
+  # word of an entry names an action: a view of the tool shows these to a
+  # caller shown only some of its actions.
+  defp text(name, opts \\ []), do: Prima.Arg.new(name, :string, [required: true] ++ opts)
+
+  defp tags_field,
+    do: Prima.Arg.new("tags", {:array, Prima.Arg.new(nil, :string)}, required: true)
+
+  defp drawn_field(description),
+    do: text("canvas", nullable: true, description: description)
+
+  defp opened_answer do
+    Prima.Arg.new(
+      "opened",
+      {:record,
+       [
+         text("workspace", description: "The workspace thread's id"),
+         text("title"),
+         tags_field(),
+         text("state"),
+         drawn_field("What draws the thread, null when that could not be read"),
+         text("note")
+       ]},
+      description: "The workspace thread the ask went to"
+    )
+  end
+
+  defp reported_answer do
+    Prima.Arg.new(
+      "reported",
+      {:record, [text("workspace"), text("state"), text("note")]},
+      description: "The workspace thread done"
+    )
+  end
+
+  defp named_answer do
+    Prima.Arg.new(
+      "named",
+      {:record,
+       [
+         text("workspace"),
+         text("title"),
+         tags_field(),
+         drawn_field("Its own, null for the person's default")
+       ]},
+      description: "The workspace thread as now named"
+    )
+  end
+
+  defp workspaces_answer do
+    workspace =
+      Prima.Arg.new(
+        nil,
+        {:record,
+         [
+           text("workspace"),
+           text("title"),
+           tags_field(),
+           text("state"),
+           text("opened_at", description: "ISO 8601"),
+           text("last_activity", description: "ISO 8601"),
+           Prima.Arg.new("unread", :integer, required: true),
+           Prima.Arg.new("waits_on_you", :boolean, required: true)
+         ]}
+      )
+
+    Prima.Arg.new(
+      "workspaces",
+      {:record,
+       [
+         Prima.Arg.new("workspaces", {:array, workspace}, required: true),
+         Prima.Arg.new("count", :integer, required: true)
+       ]},
+      description: "The workspace threads not archived"
     )
   end
 
