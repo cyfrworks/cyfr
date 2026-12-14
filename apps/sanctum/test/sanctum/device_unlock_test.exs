@@ -334,6 +334,38 @@ defmodule Sanctum.DeviceUnlockTest do
     end
   end
 
+  # session.unlock's two entries and session.lock's are held to their
+  # declarations (`Prima.Operation`'s `answers`), as the tool answers the
+  # device.
+  describe "what the tool answers a protected device" do
+    setup context do
+      device = enrolled!(context)
+      %{device: device, ctx: connected!(device)}
+    end
+
+    test "a challenge, a ticket and a lock are their declared entries", %{
+      device: device,
+      ctx: ctx
+    } do
+      held = &Prima.Test.Answers.assert_answer(Sanctum.Provider, "session", &1, &2, &3)
+      call = &Sanctum.Providers.Session.handle(ctx, Map.put(&2, "action", &1))
+      {_public, private} = device.key
+
+      %{challenge: encoded} = held.("unlock", "challenge", call.("unlock", %{}))
+      {:ok, challenge} = Challenge.decode(encoded)
+
+      %{session_id: session_id} =
+        held.("unlock", "ticket", call.("unlock", %{"proof" => signed(challenge, private)}))
+
+      assert %{locked: true} =
+               held.(
+                 "lock",
+                 "locked",
+                 call.("lock", %{"proof" => lock_proof(device, session_id)})
+               )
+    end
+  end
+
   describe "lock" do
     setup context do
       device = enrolled!(context)

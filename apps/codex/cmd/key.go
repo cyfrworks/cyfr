@@ -120,6 +120,10 @@ var keyGetCmd = &cobra.Command{
 		if err != nil {
 			return handleToolError(err)
 		}
+		var key ops.KeyGetAnswer
+		if err := ops.ReadAnswer(result, &key); err != nil {
+			return errors.New("CYFR's answer to key.get is not the shape this command line reads.")
+		}
 		return renderResult(result)
 	},
 }
@@ -134,6 +138,10 @@ var keyListCmd = &cobra.Command{
 		result, err := client.CallTool(cmd.Context(), ops.Key, ops.KeyListArgs{})
 		if err != nil {
 			return handleToolError(err)
+		}
+		var keys ops.KeyListAnswer
+		if err := ops.ReadAnswer(result, &keys); err != nil {
+			return errors.New("CYFR's answer to key.list is not the shape this command line reads.")
 		}
 		return renderResult(result)
 	},
@@ -164,16 +172,21 @@ var keyRevokeCmd = &cobra.Command{
 				return opts, err
 			},
 			Normalize: func(ctx context.Context, name string) (string, error) {
-				key, err := newClient().CallTool(ctx, ops.Key, ops.KeyGetArgs{Name: name})
+				result, err := newClient().CallTool(ctx, ops.Key, ops.KeyGetArgs{Name: name})
 				if err != nil {
 					return "", handleToolError(err)
 				}
-				id, _ := key["id"].(string)
-				if id == "" {
+				// The revoke names the key it read: a read this command line
+				// cannot read stops it before it revokes anything.
+				var key ops.KeyGetAnswer
+				if err := ops.ReadAnswer(result, &key); err != nil {
+					return "", errors.New("CYFR's answer to key.get is not the shape this command line reads; nothing was changed.")
+				}
+				if key.Id == "" {
 					return "", fmt.Errorf("the key %s names no key id", name)
 				}
-				names[id] = name
-				return id, nil
+				names[key.Id] = name
+				return key.Id, nil
 			},
 		})
 		if err != nil || id == "" {

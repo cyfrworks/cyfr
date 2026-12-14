@@ -613,6 +613,29 @@ defmodule Emissary.Web.DeviceChannelTest do
                send_frame(state, intent_message("int_1", "pairing.list", %{}))
     end
 
+    # A completed renewal is read by what its entry requires: handed the
+    # least answer `pairing.renew` declares, the channel refuses the
+    # replacement under its own decision rather than standing on it or
+    # failing. The least answer's certificate is null, which is what a
+    # read of an absent field gets too, so this test cannot tell the
+    # field the channel reads; the renewal above, which stands on the
+    # certificate the handler answers, fails when it reads another.
+    test "a renewal answered its least answer refuses a replacement it cannot verify",
+         %{session_ctx: session_ctx} do
+      device = pair!(session_ctx)
+      {state, challenge} = renewing(device)
+
+      answer =
+        Cyfr.Test.LeastAnswers.serve(Sanctum.Provider, fn ->
+          send_frame(state, proof_message(challenge, device))
+        end)
+
+      assert :stop = elem(answer, 0)
+      assert {_code, _class} = elem(answer, 2)
+      state = elem(answer, tuple_size(answer) - 1)
+      assert_closed(state)
+    end
+
     test "on a verified channel the glass renews under the certificate it stands under", %{
       session_ctx: session_ctx
     } do
@@ -870,6 +893,26 @@ defmodule Emissary.Web.DeviceChannelTest do
 
       assert {:error, :invalid_session} =
                Sanctum.Session.load(Arca.Test.SuiteBoot.instance(), token, :screen)
+    end
+
+    # A completed unlock is read by what its entry requires: handed the
+    # least ticket `session.unlock` declares (`Cyfr.Test.LeastAnswers`),
+    # the channel keeps the session it names for its reports and its end.
+    test "an unlock answered its least ticket keeps the session it names",
+         %{session_ctx: session_ctx} do
+      device = protected!(session_ctx)
+      state = proven(device)
+      [tool] = Enum.filter(Sanctum.Provider.tools(), &(&1.name == "session"))
+      unlock = Enum.find(tool.operations, &(&1.action == "unlock"))
+      %{session_id: session_id} = Prima.Operation.example_answer(unlock, "ticket", :least)
+
+      {:reply, :ok, {:text, json}, state} =
+        Cyfr.Test.LeastAnswers.serve(Sanctum.Provider, %{"session.unlock" => "ticket"}, fn ->
+          send_frame(state, intent_message("u1", "session.unlock", %{"proof" => %{}}))
+        end)
+
+      assert %{"result" => %{"session_id" => ^session_id}} = Jason.decode!(json)
+      assert state.sessions == [session_id]
     end
 
     test "a channel that stays open but stops reporting slides nothing, and its session ends at the bound",

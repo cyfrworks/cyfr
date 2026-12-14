@@ -50,6 +50,7 @@ import (
 	"github.com/cyfr/codex/internal/account"
 	"github.com/cyfr/codex/internal/disk"
 	"github.com/cyfr/codex/internal/holder"
+	"github.com/cyfr/codex/internal/ops"
 	"github.com/cyfr/codex/internal/refusal"
 )
 
@@ -1031,6 +1032,8 @@ func sentence(err error) string {
 		return "CYFR does not take this device now: it was removed, CYFR does not admit your account, or CYFR was restored from a backup, which suspends every device. Unlocking it again asks CYFR again."
 	case errors.Is(err, ErrUnavailable):
 		return "CYFR could not be reached. Check that it is running, then try again."
+	case errors.Is(err, errTicketUnread):
+		return "CYFR answered this unlock in a way this device does not read, so its browser session cannot open. Unlock again."
 	case errors.Is(err, ErrRefused), errors.Is(err, ErrRefusedChallenge):
 		return "CYFR did not accept this device's proof. Nothing was signed for anything else."
 	case errors.Is(err, ErrRenew):
@@ -2090,13 +2093,14 @@ func (s *Shell) reserve(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	var asked struct {
-		Challenge json.RawMessage `json:"challenge"`
-	}
+	var asked ops.SessionUnlockAnswer
 	if err := json.Unmarshal(raw, &asked); err != nil {
 		return "", ErrRefused
 	}
-	c, err := Challenge(asked.Challenge, "unlock", s.binding())
+	// The challenge is the device proof protocol's own JSON, which
+	// Challenge reads and checks; nothing is signed without it.
+	challenge, _ := asked.Challenge.Get()
+	c, err := Challenge(challenge, "unlock", s.binding())
 	if err != nil {
 		return "", err
 	}
@@ -2119,18 +2123,29 @@ func (s *Shell) reserve(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	var got struct {
-		Ticket    string `json:"ticket"`
-		SessionID string `json:"session_id"`
+	// CYFR issued a ticket: one this device cannot read, or one for
+	// another session, is not a refusal of its proof. The lock kept above
+	// still retires the session reserved.
+	var got ops.SessionUnlockAnswer
+	if err := json.Unmarshal(raw, &got); err != nil {
+		return "", errTicketUnread
 	}
-	if err := json.Unmarshal(raw, &got); err != nil || got.SessionID != session || got.Ticket == "" {
-		return "", ErrRefused
+	ticket, hasTicket := got.Ticket.Get()
+	id, hasSession := got.SessionId.Get()
+	_, hasExpiry := got.ExpiresAt.Get()
+	if !hasTicket || !hasSession || !hasExpiry || ticket == "" || id != session {
+		return "", errTicketUnread
 	}
 	if !s.current() {
 		return "", errLocked
 	}
-	return got.Ticket, nil
+	return ticket, nil
 }
+
+// errTicketUnread is an unlock CYFR issued a ticket for that this device
+// cannot read as the ticket for the session it reserved. It names no
+// ticket.
+var errTicketUnread = errors.New("CYFR answered this unlock in a way this device does not read, so its browser session cannot open: unlock again")
 
 // Lock locks the device, why saying what the lock page tells the person.
 // It ends the generation before it takes the shell, so it waits for no
@@ -2499,16 +2514,16 @@ func (s *Shell) waiting(ctx context.Context, ref string) (*PendingPasskey, error
 	if err != nil {
 		return nil, err
 	}
-	var got struct {
-		Waiting []struct {
-			Ref string `json:"ref"`
-			Key any    `json:"key"`
-		} `json:"waiting"`
-	}
+	var got ops.PairingWaitingAnswer
 	if err := json.Unmarshal(raw, &got); err != nil || len(got.Waiting) != 1 || got.Waiting[0].Ref != ref {
 		return nil, errNotWaiting
 	}
-	key, ok := account.ReadKey(got.Waiting[0].Key)
+	// The key is the account log's own JSON, read as the log reads one.
+	var listed any
+	if err := json.Unmarshal(got.Waiting[0].Key, &listed); err != nil {
+		return nil, errNotWaiting
+	}
+	key, ok := account.ReadKey(listed)
 	if !ok || key.Kind != "passkey" {
 		return nil, errNotWaiting
 	}

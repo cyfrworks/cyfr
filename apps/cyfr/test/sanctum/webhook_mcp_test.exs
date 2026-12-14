@@ -469,6 +469,58 @@ defmodule Sanctum.WebhookMCPTest do
     end
   end
 
+  # Each success is held to the entry its action declares
+  # (`Prima.Operation`'s `answers`), required fields and all.
+  describe "what webhook answers" do
+    test "each success is its declared entry", %{ctx: ctx} do
+      {ctx, _user} = Sanctum.TestContext.person!(ctx)
+      held = &Prima.Test.Answers.assert_answer(Provider, "webhook", &1, &2, &3)
+
+      created =
+        held.(
+          "create",
+          "created",
+          handle(ctx, %{
+            "action" => "create",
+            "name" => "answers",
+            "target_ref" => "r:local.handler",
+            "function" => "api#on-push",
+            "timestamp_header" => "x-timestamp",
+            "description" => "held to its answer"
+          })
+        )
+
+      assert created.replay_protection == "timestamp"
+
+      assert %{id: id, enabled: true} =
+               held.("get", "webhook", handle(ctx, %{"action" => "get", "name" => "answers"}))
+
+      assert %{webhooks: [%{enabled: true}]} =
+               held.("list", "webhooks", handle(ctx, %{"action" => "list"}))
+
+      assert %{enabled: true} =
+               held.(
+                 "update",
+                 "webhook",
+                 handle(ctx, %{"action" => "update", "name" => "answers", "rate_limit" => "10/1m"})
+               )
+
+      held.("rotate", "rotated", handle(ctx, %{"action" => "rotate", "name" => "answers"}))
+
+      Ecto.Query.from(w in Arca.Schemas.Webhook, where: w.id == ^id)
+      |> Arca.Repo.update_all(set: [suspended: true])
+
+      assert %{reenabled: %{enabled: true, suspended: false}} =
+               held.(
+                 "reenable",
+                 "reenabled",
+                 handle(ctx, %{"action" => "reenable", "webhook_id" => id})
+               )
+
+      held.("revoke", "receipt", handle(ctx, %{"action" => "revoke", "name" => "answers"}))
+    end
+  end
+
   describe "webhook unknown action" do
     test "returns informative error", %{ctx: ctx} do
       {:error, msg} = handle(ctx, %{"action" => "nonsense"})

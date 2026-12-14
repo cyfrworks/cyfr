@@ -57,7 +57,15 @@ defmodule Sanctum.Providers.SessionTest do
        %{ctx: ctx, user: user, account: account, dir: dir} do
     RegistryStub.handles!(%{"mira" => account.identifier}, dir.url)
 
-    assert {:ok, %{name: "mira"}} = name(ctx, " @Mira ")
+    assert %{name: "mira"} =
+             Prima.Test.Answers.assert_answer(
+               Sanctum.Provider,
+               "session",
+               "name",
+               "name",
+               name(ctx, " @Mira ")
+             )
+
     assert recorded(user) == "mira"
     assert_received {:registry_request, %{method: "GET", path: "/v1/handles/mira"}}
   end

@@ -116,6 +116,24 @@ defmodule Sanctum.AccountKeysTest do
         via: :screen
       )
 
+  # session.list's success is held to the entry it declares
+  # (`Prima.Operation`'s `answers`), as the tool answers it.
+  test "the tool's listing is its declared entry", %{person: person, account: account} do
+    [device] = account.devices
+    [apple, _plain] = account.passkeys
+    paired!(person, account, device, "Moon's terminal")
+    own = session!(person, account, Prima.Identity.Key.kid(apple.pub), @safari)
+
+    assert %{keys: [_ | _]} =
+             Prima.Test.Answers.assert_answer(
+               Sanctum.Provider,
+               "session",
+               "list",
+               "keys",
+               Sanctum.Providers.Session.handle(ctx(person, own.hash), %{"action" => "list"})
+             )
+  end
+
   test "lists every key the log lists, by maker or name, with the person's own sessions here under each",
        %{person: person, account: account, dir: dir} do
     [device] = account.devices

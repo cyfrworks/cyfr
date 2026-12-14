@@ -42,7 +42,8 @@ defmodule Sanctum.Providers.Athanor do
             )
           ],
           kind: :read,
-          planes: [:external]
+          planes: [:external],
+          answers: [athanor_answer()]
         ),
         Operation.new(
           "athanor",
@@ -59,7 +60,8 @@ defmodule Sanctum.Providers.Athanor do
             )
           ],
           kind: :write,
-          planes: [:external]
+          planes: [:external],
+          answers: [athanor_answer()]
         ),
         Operation.new(
           "athanor",
@@ -72,12 +74,48 @@ defmodule Sanctum.Providers.Athanor do
             )
           ],
           kind: :write,
-          planes: [:external]
+          planes: [:external],
+          answers: [athanor_answer(true)]
         )
       ],
       description:
         "Your own athanor — read it, patch its settings, and retry its fill. A person's athanor is minted when they are admitted.",
       title: "Athanors"
+    )
+  end
+
+  # What athanor's actions answer: the athanor as it stands. No word of the
+  # entry names an action.
+  # A fill that succeeded answers the athanor provisioned.
+  defp athanor_answer(provisioned \\ nil) do
+    text = fn name, opts -> Prima.Arg.new(name, :string, [required: true] ++ opts) end
+
+    Prima.Arg.new(
+      "athanor",
+      {:record,
+       [
+         text.("id", []),
+         text.("name", []),
+         text.("slug", []),
+         text.("route", description: "@ and its slug"),
+         text.("status", []),
+         Prima.Arg.new("settings", {:map, Prima.Arg.new(nil, :json)}, required: true),
+         Prima.Arg.new("provisioned", :boolean,
+           required: true,
+           example: provisioned,
+           description: "Whether its fill finished"
+         ),
+         Prima.Arg.new(
+           "provisioning_failure",
+           {:record,
+            [text.("step", []), text.("detail", []), text.("at", description: "ISO 8601")]},
+           required: true,
+           nullable: true,
+           description: "Where its last fill failed, null when none did"
+         ),
+         text.("created_at", description: "ISO 8601")
+       ]},
+      description: "The athanor as it stands"
     )
   end
 
