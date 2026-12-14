@@ -2379,7 +2379,7 @@ defmodule Opus.BrowserTest do
       refute_received {:session, "open", _open, _fields}
       assert browser_sessions(ctx) == []
 
-      assert {:ok, %{browser: "added", apart: "not_added"}} =
+      assert {:ok, %{browser: "added", apart: "not added"}} =
                Provider.handle("browser", ctx, %{"action" => "status"})
     end
 

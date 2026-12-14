@@ -208,7 +208,8 @@ defmodule PrismWeb.AquaLive.NotesComponent do
 
   # The pinned page: what the soul reads first, every turn here. Which
   # page is the athanor's kind (`Aqua.pinned_note_page/1`); its body is
-  # read the way any note is. None pinned is an empty page; a read
+  # read the way any note is, and one never written reads empty
+  # (`Aqua.Notes.read/3`), so opening the page logs no failed read. A read
   # refused is said, and offers no editor to write over what was not read.
   defp load_about(socket) do
     ctx = socket.assigns.context
@@ -218,7 +219,6 @@ defmodule PrismWeb.AquaLive.NotesComponent do
         {note, unread} =
           case call_tool(ctx, "notes/read", %{"name" => name}) do
             {:ok, %{content: _} = note} -> {note, nil}
-            {:error, {:not_found, _what, _name}} -> {nil, nil}
             {:error, reason} -> {nil, error_message(reason)}
           end
 

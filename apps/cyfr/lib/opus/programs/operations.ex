@@ -153,6 +153,11 @@ defmodule Opus.Programs.Operations do
   def handle("programs", %Context{} = ctx, %{"action" => action} = args),
     do: dispatch(action, ctx, args)
 
+  # What goes of an MCP program's tools, which Aqua's list keeps until the
+  # person switches them off there (`PrismWeb.AquaLive.Catalog`).
+  @tools_left_on "its tools: those switched on in Aqua stay listed there as no longer here " <>
+                   "until you switch them off"
+
   # The names a person reads for the details a program definition's
   # confirmation carries (`definition_change/3`).
   @program_labels %{
@@ -344,7 +349,8 @@ defmodule Opus.Programs.Operations do
           words: %{
             title: "Empty the folder of",
             sentence:
-              "Its sessions end, and its sign-in and everything it kept in its folder are removed for good.",
+              "Its sessions end, and its sign-in and everything it kept in its folder are removed for good: " <>
+                "a program installed in its folder, as OpenCode is, goes too, and Set up installs it again.",
             labels: %{"emptied" => "Emptied"}
           }
         ),
@@ -990,7 +996,7 @@ defmodule Opus.Programs.Operations do
 
       shown = with_tools(shown, row)
 
-      shown = with_consequences(shown, operation, kept?)
+      shown = with_consequences(shown, operation, kept?, row.talk)
 
       {:ok,
        %{
@@ -1017,18 +1023,24 @@ defmodule Opus.Programs.Operations do
 
   # What a removal takes beyond its row, said by the row it removes: its
   # sessions, and a kept program's folder with everything kept there.
-  defp with_consequences(shown, "programs.delete", kept?),
+  defp with_consequences(shown, "programs.delete", kept?, talk),
     do:
       Map.put(
         shown,
         "consequences",
-        if(kept?,
-          do: "its sessions, and its folder with everything kept there",
-          else: "its sessions"
+        Enum.join(
+          [
+            if(kept?,
+              do: "its sessions, and its folder with everything kept there",
+              else: "its sessions"
+            )
+          ] ++
+            if(talk == "mcp", do: [@tools_left_on], else: []),
+          "; "
         )
       )
 
-  defp with_consequences(shown, _operation, _kept?), do: shown
+  defp with_consequences(shown, _operation, _kept?, _talk), do: shown
 
   # The definition as the row stores it, every value with it, a literal's
   # included: what the confirmation binds and does not show.
@@ -1058,7 +1070,7 @@ defmodule Opus.Programs.Operations do
   defp scheme(%{"scheme" => scheme}), do: scheme <> " "
   defp scheme(_variable), do: ""
 
-  defp bound(bytes, _absent) when is_integer(bytes), do: Integer.to_string(bytes)
+  defp bound(bytes, _absent) when is_integer(bytes), do: Prima.Bytes.format(bytes)
   defp bound(nil, absent), do: absent
 
   defp put_present(map, _key, nil), do: map

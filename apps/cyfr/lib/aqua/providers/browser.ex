@@ -77,7 +77,8 @@ defmodule Aqua.Providers.Browser do
   `turn_on` and `turn_off` set the person's browser setting, which holds
   for both of Aqua's browsers; `status` reads it, with whether each is
   added (`browser`, the person's; `apart`, the second, which a workspace
-  thread opened apart uses) and whether either runs. The
+  thread opened apart uses), in words: "added", "not added", "turned off
+  in Programs" or "named for another program", and whether either runs. The
   person calls them from the Aqua page. `turn_on` is theirs alone
   (`planes: [:external]`): no turn calls it, so text Aqua read never
   widens its own reach. A turn calls `status` and `turn_off`, proved as
@@ -395,13 +396,14 @@ defmodule Aqua.Providers.Browser do
     do: {:error, {:invalid_argument, "browser.#{action}: the arguments are incomplete"}}
 
   # Whether the row of Aqua's browser `chrome` is added, in the words
-  # `status` answers.
+  # `status` answers: a turn reads them as words, and the Aqua page by
+  # these values.
   defp added(ctx, chrome) do
     case Opus.Browser.row(ctx.instance, ctx.athanor_id, chrome) do
       {:ok, _row} -> "added"
-      {:error, :not_added} -> "not_added"
-      {:error, :disabled} -> "disabled"
-      {:error, _other} -> "not_browser"
+      {:error, :not_added} -> "not added"
+      {:error, :disabled} -> "turned off in Programs"
+      {:error, _other} -> "named for another program"
     end
   end
 

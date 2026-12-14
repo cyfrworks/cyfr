@@ -1019,7 +1019,8 @@ defmodule PrismWeb.ProgramsLiveTest do
              title: "Empty the folder of claude?",
              sentence:
                "Its sessions end, and its sign-in and everything it kept in its folder are " <>
-                 "removed for good.",
+                 "removed for good: a program installed in its folder, as OpenCode is, goes " <>
+                 "too, and Set up installs it again.",
              label: "Empty folder"
            }
 
@@ -1374,7 +1375,8 @@ defmodule PrismWeb.ProgramsLiveTest do
                title: "Empty the folder of claude-code?",
                sentence:
                  "Its sessions end, and its sign-in and everything it kept in its folder are " <>
-                   "removed for good.",
+                   "removed for good: a program installed in its folder, as OpenCode is, goes " <>
+                   "too, and Set up installs it again.",
                label: "Empty folder"
              }
 
@@ -1597,6 +1599,13 @@ defmodule PrismWeb.ProgramsLiveTest do
     add_form!(view, "own-program")
     assert has_element?(view, ~s(form#add-program [name="tool_patterns"]))
 
+    # The rule a pattern keeps stands beside the field, not only in a refusal.
+    assert has_element?(
+             view,
+             ~s(form#add-program [data-test="tool-patterns-rule"]),
+             "A * anywhere else is refused."
+           )
+
     view |> form("form#add-program", %{"talk" => "terminal"}) |> render_change()
     refute has_element?(view, ~s(form#add-program [name="tool_patterns"]))
 
@@ -1664,7 +1673,7 @@ defmodule PrismWeb.ProgramsLiveTest do
                  "talk" => "brain",
                  "folder" => "new",
                  "hosts" => "every public host",
-                 "home_max_bytes" => "2147483648",
+                 "home_max_bytes" => "2.0 GB",
                  "environment" => "none"
                } = details
            } = asked(user, athanor, "programs.create")
@@ -1714,7 +1723,7 @@ defmodule PrismWeb.ProgramsLiveTest do
                  "talk" => "browser",
                  "folder" => "new",
                  "hosts" => "every public host",
-                 "home_max_bytes" => "2147483648",
+                 "home_max_bytes" => "2.0 GB",
                  "environment" => "none"
                } = details
            } = asked(user, athanor, "programs.create")
@@ -1796,6 +1805,36 @@ defmodule PrismWeb.ProgramsLiveTest do
     assert {:ok, %{id: id}} = Opus.Browser.row(Arca.Test.SuiteBoot.instance(), athanor.id, :apart)
     assert id == row.id
     assert {:error, :not_added} = Opus.Browser.row(Arca.Test.SuiteBoot.instance(), athanor.id)
+  end
+
+  # Removing a program CYFR speaks MCP to says what becomes of its tools
+  # Aqua may use: they stay listed there until switched off.
+  test "Remove of an MCP program says its tools switched on in Aqua stay listed until switched off",
+       %{conn: conn, athanor: athanor, user: user} do
+    controller!()
+
+    {:ok, _row} =
+      Arca.ProgramStorage.insert(ctx(athanor), %{
+        cap: 0,
+        name: "gh",
+        talk: "mcp",
+        enabled: false,
+        home: "scratch",
+        command: "gh mcp",
+        env: %{}
+      })
+
+    {view, _html} = mount_athanor(conn, "/programs", athanor)
+    settings!(view, "gh")
+    view |> element(~s([data-test="remove-program"])) |> render_click()
+    answered(view)
+
+    assert %{"details" => %{"consequences" => consequences}} =
+             asked(user, athanor, "programs.delete")
+
+    assert consequences ==
+             "its sessions; its tools: those switched on in Aqua stay listed there as no " <>
+               "longer here until you switch them off"
   end
 
   # A removal is asked through the confirmation, which says what goes with
@@ -2063,7 +2102,7 @@ defmodule PrismWeb.ProgramsLiveTest do
     view |> form("form#add-program", %{"disk_mib" => "1024"}) |> render_submit()
     answered(view)
 
-    assert %{"details" => %{"home_max_bytes" => "1073741824"} = details} =
+    assert %{"details" => %{"home_max_bytes" => "1.0 GB"} = details} =
              asked(user, athanor, "programs.update")
 
     refute Map.has_key?(details, "grants_asking_again")

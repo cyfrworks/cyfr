@@ -186,7 +186,9 @@ defmodule PrismWeb.AquaLiveTest do
     {view, _html} = mount_athanor(conn, "/aqua", mine)
     switch = ~s([data-test="aqua-browser-switch"])
 
-    assert has_element?(view, switch <> ~s([aria-checked="true"]), "On")
+    # Not added, the header offers the one thing to do, Add it, and no
+    # switch reads On beside it.
+    refute has_element?(view, switch)
 
     assert has_element?(
              view,
@@ -219,6 +221,21 @@ defmodule PrismWeb.AquaLiveTest do
              browser <> ~s( a[href*="programs?add=browser&"]),
              "Add it"
            )
+
+    # Added, the switch stands for the setting, which is on.
+    {:ok, _row} =
+      Arca.ProgramStorage.insert(Sanctum.Context.actor(ctx), %{
+        cap: 0,
+        name: Opus.Programs.Definition.browser_name(),
+        talk: "browser",
+        home: "kept",
+        command: "cyfr-browser",
+        env: %{}
+      })
+
+    {view, _html} = mount_athanor(conn, "/aqua", mine)
+    assert has_element?(view, switch <> ~s([aria-checked="true"]), "On")
+    refute has_element?(view, browser <> " summary", "not added yet")
 
     # Off, the group has none of its entries on; on again, all of them.
     view |> element(switch) |> render_click()
@@ -2141,6 +2158,12 @@ defmodule PrismWeb.AquaLiveTest do
       {view, html} = mount_athanor(conn, "/aqua")
       assert html =~ "About you"
       assert html =~ "Nothing pinned yet."
+
+      # The page read the page nothing has written yet, and the call log
+      # holds that read as answered, never as a failed one.
+      {:ok, reads} = Sanctum.CallLog.list(ctx, tool: "notes")
+      assert [%{status: "success"} | _] = Enum.filter(reads, &(&1.action == "read"))
+      assert Enum.reject(reads, &(&1.status == "success")) == []
 
       view |> with_target("#aqua-notes-section") |> render_click("about_edit", %{})
 
@@ -7568,7 +7591,8 @@ defmodule PrismWeb.AquaLiveTest do
       title: "Restore what ships?",
       sentence:
         "What goes is lost: an edited copy goes back to what ships with the server, and a " <>
-          "crew member listed as deleted cannot be brought back. Packs of scrolls are kept. " <>
+          "crew member listed as deleted cannot be brought back. Packs of scrolls, and what Aqua " <>
+          "may use, are kept. " <>
           facts,
       label: label
     }
