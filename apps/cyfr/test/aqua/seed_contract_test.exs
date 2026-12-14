@@ -426,7 +426,7 @@ defmodule Aqua.SeedContractTest do
     assert Aqua.Kinds.kind_for("feed", "list") == :read
     assert Aqua.Kinds.kind_for("feed", "bind") == :external
 
-    # A turn's authority names each exactly, which is the only way it
+    # What a turn is offered names each exactly, which is the only way it
     # reaches a feed write.
     assert ~w(feed.bind feed.list feed.remove) -- granted() == []
 
