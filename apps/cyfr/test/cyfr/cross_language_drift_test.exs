@@ -388,6 +388,11 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"apps/cyfr/assets/test/canvas/village.test.mjs", ~w(stream envelope bindings)},
       {"apps/cyfr/test/cyfr/providers/cards_test.exs", ~w(stream envelope bindings)}
     ],
+    "operation_contract.json" => [
+      {"apps/codex/cmd/call_test.go", ~w(operations)},
+      {"apps/codex/internal/ops/contract_test.go", ~w(operations)},
+      {"apps/cyfr/test/emissary/operation_contract_test.exs", ~w(operations)}
+    ],
     "reagent_features.json" => [
       {"apps/locus/runner/tests/engine.rs", ~w(refused families sentences cases)},
       {"apps/locus/runner/tests/process.rs", ~w(sentences cases)},

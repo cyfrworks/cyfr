@@ -26,9 +26,12 @@ defmodule Emissary.OperationContractTest do
 
   import Ecto.Query, only: [from: 2]
 
+  alias Cyfr.Test.FrameSocket, as: Socket
   alias Cyfr.Test.OperationContractMirror, as: Mirror
+  alias Emissary.Web.DeviceChannel
   alias Prima.Authority
   alias Prima.Authority.Blob
+  alias Prima.TinctureWire
   alias Sanctum.Context
 
   @vector "tests/fixtures/operation_contract.json"
@@ -39,14 +42,37 @@ defmodule Emissary.OperationContractTest do
     PrismWeb.Ops => [{:screen, :external, :screen}, {:screen, :external, :request}],
     Aqua.Ops => [{:assistant, :external, :assistant}, {:turn, :in_chain, :turn}],
     Opus.Host.Children => [{:screen, :in_chain, :chain}],
-    Emissary.MCP.Router => [{:mcp, :external, :wire}]
+    Emissary.MCP.Router => [{:mcp, :external, :wire}],
+    Emissary.Web.DeviceChannel => [{:device, :external, :device}],
+    Emissary.Web.TinctureDataController => [{:frame, :external, :frame_action}],
+    Emissary.Web.FrameSocket => [{:frame, :external, :frame_state}]
   }
+
+  # A frame's stream connection calls one operation, `state.put`, of its
+  # real owner: its driver reaches that operation and no other.
+  @frame_state {"state", "put"}
+  @tincture_version "1.0.0"
 
   @gate [{Sanctum.Gate, :call_external}, {Sanctum.Gate, :call_in_chain}]
 
   setup do
     Prima.Test.RateLimiter.reset!()
     on_exit(fn -> Prima.Test.RateLimiter.reset!() end)
+
+    # A device's connect is admitted for the suite's CYFR, whose rows the
+    # channel reads.
+    CyfrWeb.ServedInstance.serve(
+      acquire: fn _route, _served -> {:ok, Arca.Test.SuiteBoot.instance()} end
+    )
+
+    # A frame's caller stands for the whole check, never established again.
+    Prima.Test.Env.put_app_env(:sanctum, :caller_memo_ttl_ms, 600_000)
+
+    # What the frame state's owner is handed, traced where a frame's
+    # connection calls it (`traced/0`).
+    owner = {Cyfr.Providers.FrameState, :handle, 3}
+    on_exit(fn -> :erlang.trace_pattern(owner, false, [:global]) end)
+    1 = :erlang.trace_pattern(owner, true, [:global])
     :ok
   end
 
@@ -68,6 +94,7 @@ defmodule Emissary.OperationContractTest do
             # A driver sends what its plane reaches, as the catalog declares
             # it: the mirror declares both planes for every action.
             Atom.to_string(plane) in operation["planes"],
+            reaches?(driver, operation),
             example <- operation["examples"],
             failure = check(fixture, {door, plane, driver}, operation, example),
             do: failure
@@ -103,9 +130,16 @@ defmodule Emissary.OperationContractTest do
   # One example through one driver
   # ---------------------------------------------------------------------------
 
+  defp reaches?(:frame_state, operation),
+    do: {operation["tool"], operation["action"]} == @frame_state
+
+  defp reaches?(_driver, _operation), do: true
+
   # nil when the example arrived as the vector says, or the failure.
   defp check(fixture, {door, plane, driver}, operation, example) do
-    tool = Mirror.tool(operation["tool"])
+    # The frame's stream connection reaches the real owner; every other
+    # driver the mirror's tool.
+    tool = if driver == :frame_state, do: operation["tool"], else: Mirror.tool(operation["tool"])
     action = operation["action"]
     args = example["args"]
 
@@ -114,7 +148,7 @@ defmodule Emissary.OperationContractTest do
         do: driver.(tool, Map.put(args, "action", action)),
         else: drive(fixture, driver, tool, Map.put(args, "action", action))
 
-    got = %{answer: answer, received: Mirror.received(), receipt: receipt(tool)}
+    got = %{answer: answer, received: Mirror.received() ++ traced(), receipt: receipt(tool)}
 
     want =
       expected(
@@ -135,6 +169,39 @@ defmodule Emissary.OperationContractTest do
 
   # What the example must do through this driver: the vector's verdict,
   # and where the plane states one, its difference.
+  #
+  # A frame's put is read by the frame's own protocol first
+  # (`Prima.TinctureWire.decode_message/1`): a message it cannot read
+  # closes the connection before the gate. What it reads reaches the gate
+  # with the value the frame sent as its compact JSON text, which the
+  # operation declares; the cast's verdict on what reached it decides.
+  defp expected(_fixture, {door, plane, :frame_state}, action, example) do
+    case TinctureWire.decode_message(frame_put(example["args"])) do
+      {:error, _sentence} ->
+        {:before_gate, {:close, TinctureWire.close_code(:unreadable)}}
+
+      {:ok, {:put, fields}} ->
+        reached = %{
+          "key" => fields.key,
+          "value" => Jason.encode!(fields.value),
+          "base" => fields.base,
+          "send" => fields.send
+        }
+
+        [%{operations: [operation]} = definition] = Cyfr.Providers.FrameState.tools()
+
+        case Prima.Operation.cast(definition, Map.put(reached, "action", action)) do
+          {:ok, cast} ->
+            logged = Prima.Sanitizer.sanitize(Prima.Arg.logged(operation.args, reached))
+            {:passed, cast, Map.put(logged, "action", action), door, plane}
+
+          {:error, reason} ->
+            refusal = Prima.Refusal.classify(reason)
+            {:refused, :gate, Atom.to_string(refusal.class), refusal.message, door, plane}
+        end
+    end
+  end
+
   defp expected(fixture, {door, plane, driver}, action, example) do
     outcome = (plane == :in_chain && example["in_chain"]) || example["outcome"]
 
@@ -180,7 +247,13 @@ defmodule Emissary.OperationContractTest do
 
   defp compare({:refused, stage, class, message, door, plane}, got) do
     cond do
-      refusal(got.answer) not in [{class, message}, {{:code, code(class)}, message}] ->
+      # The wire carries an admission's class as its JSON-RPC code, a
+      # frame's put as its word alone.
+      refusal(got.answer) not in [
+        {class, message},
+        {{:code, code(class)}, message},
+        {{:word, class}, nil}
+      ] ->
         {:error, "was answered #{inspect(got.answer)}, not refused #{class}: #{message}"}
 
       got.received != [] ->
@@ -197,9 +270,12 @@ defmodule Emissary.OperationContractTest do
     end
   end
 
+  # Once the owner received what the cast passed, its answer is its own:
+  # a real owner's refusal (a stale revision, its key's grammar) is no
+  # adapter's.
   defp compare({:passed, arrived, logged, door, plane}, got) do
     cond do
-      refusal(got.answer) != nil ->
+      got.received == [] and refusal(got.answer) != nil ->
         {:error, "was refused #{inspect(got.answer)}"}
 
       got.received != [{elem(hd(got.received ++ [{nil, nil}]), 0), arrived}] ->
@@ -232,7 +308,9 @@ defmodule Emissary.OperationContractTest do
 
   # The class and sentence of a refusal, nil for an answer.
   defp refusal({:ok, _}), do: nil
+  defp refusal({:closed, code, reason}), do: {{:close, code}, reason}
   defp refusal({:refused, {:code, code}, message}), do: {{:code, code}, message}
+  defp refusal({:refused, {:word, word}, nil}), do: {{:word, word}, nil}
   defp refusal({:refused, class, message}), do: {class, message}
 
   defp refusal({:error, reason}) do
@@ -359,6 +437,131 @@ defmodule Emissary.OperationContractTest do
     end
   end
 
+  # A device's intent on a channel whose proof verified
+  # (`Emissary.Web.DeviceChannel`), as `apps/cyfr/test/cyfr/admission_entries_seam_test.exs`
+  # drives the channel: the answer it frames by the intent's id.
+  defp drive(fixture, :device, tool, args) do
+    {action, args} = Map.pop!(args, "action")
+
+    intent =
+      Prima.Device.encode(
+        {:intent, %{id: "int_contract", operation: tool <> "." <> action, args: args}}
+      )
+
+    case DeviceChannel.handle_in({Jason.encode!(intent), [opcode: :text]}, fixture.device) do
+      {:reply, :ok, {:text, json}, _state} ->
+        case json |> Jason.decode!() |> Prima.Device.decode(:home) do
+          {:ok, {:answer, %{result: result}}} ->
+            {:ok, result}
+
+          {:ok, {:answer, %{error: %{"class" => class, "message" => message}}}} ->
+            {:refused, class, message}
+        end
+
+      {:stop, _reason, {code, reason}, _state} ->
+        {:closed, code, reason}
+    end
+  end
+
+  # A frame's action (`POST /_f/v1/action`) under the credential of the
+  # tincture that declares it.
+  defp drive(fixture, :frame_action, tool, args) do
+    {action, args} = Map.pop!(args, "action")
+    operation = tool <> "." <> action
+    # A frame's calls are charged to it: the check's thousands are counted
+    # one at a time.
+    Prima.Test.RateLimiter.reset!()
+
+    conn =
+      build_conn()
+      |> put_req_header("content-type", "application/json")
+      |> put_req_header("origin", "null")
+      |> put_req_header(
+        "authorization",
+        TinctureWire.bearer(Map.fetch!(fixture.frames, operation))
+      )
+      |> post(
+        TinctureWire.route(:action),
+        Jason.encode!(TinctureWire.request(:action, %{operation: operation, args: args}))
+      )
+
+    case TinctureWire.decode_answer(:action, Jason.decode!(conn.resp_body)) do
+      {:ok, result} -> {:ok, result}
+      {:refused, %{class: class, message: message}} -> {:refused, class, message}
+    end
+  end
+
+  # A frame's put on its stream connection (`Emissary.Web.FrameSocket`),
+  # subscribed to `frame.state` as the put requires, a connection of its
+  # own each time since a message the frame's protocol cannot read closes
+  # it. What the owner receives is traced on the connection's process,
+  # where the gate runs the handler.
+  defp drive(fixture, :frame_state, "state", args) do
+    {"put", args} = Map.pop!(args, "action")
+    Prima.Test.RateLimiter.reset!()
+    socket = Socket.connect({:canvas, fixture.state_frame.frame_id})
+    Socket.subscribe(socket, 1, fixture.state_frame.bearer, "frame.state")
+    subscribed!(socket)
+    1 = :erlang.trace(socket, true, [:call, {:tracer, self()}])
+    Socket.send_text(socket, frame_put(args))
+
+    answer =
+      receive do
+        {:socket, ^socket, %{"call" => 1, "type" => "saved"} = saved} ->
+          {:ok, saved}
+
+        {:socket, ^socket, %{"call" => 1, "type" => "refused", "reason" => word}} ->
+          {:refused, {:word, word}, nil}
+
+        {:socket_closed, ^socket, code, reason} ->
+          {:closed, code, reason}
+      after
+        10_000 -> flunk("the frame's put was not answered")
+      end
+
+    Socket.stop(socket)
+    answer
+  end
+
+  # The frame's protocol message of a put carrying `args` as its fields,
+  # absent where they are.
+  defp frame_put(args) do
+    TinctureWire.put(1, "", nil, 0, false)
+    |> Map.drop(~w(key value base send))
+    |> Map.merge(args)
+  end
+
+  # A subscription answered `subscribed`, read past its picture.
+  defp subscribed!(socket) do
+    receive do
+      {:socket, ^socket, %{"sub" => 1, "type" => "subscribed"}} -> :ok
+    after
+      10_000 -> flunk("frame.state was not subscribed")
+    end
+
+    picture!(socket)
+  end
+
+  defp picture!(socket) do
+    receive do
+      {:socket, ^socket, %{"sub" => 1, "type" => "snapshot"}} -> :ok
+      {:socket, ^socket, %{"sub" => 1, "type" => "event"}} -> picture!(socket)
+    after
+      10_000 -> flunk("frame.state's picture did not end")
+    end
+  end
+
+  # What the frame state's owner was handed since the last read, as
+  # `{tool, args}`, from the calls traced on a frame's connection.
+  defp traced do
+    receive do
+      {:trace, _pid, :call, {Cyfr.Providers.FrameState, :handle, [tool, _ctx, args]}} ->
+        [{tool, args} | traced()]
+    after
+      0 -> []
+    end
+  end
+
   # ---------------------------------------------------------------------------
   # Fixtures
   # ---------------------------------------------------------------------------
@@ -401,6 +604,9 @@ defmodule Emissary.OperationContractTest do
     turn = turn!(ctx)
 
     %{
+      device: device!(person),
+      frames: frames!(ctx),
+      state_frame: state_frame!(ctx),
       ctx: ctx,
       guest: guest,
       token: token,
@@ -441,6 +647,132 @@ defmodule Emissary.OperationContractTest do
       })
 
     turn
+  end
+
+  # A device of the person, paired, its channel past the proof.
+  defp device!(person) do
+    paired = Sanctum.Test.Devices.paired!(person.id, "198.51.100.77")
+    {_pub, private} = paired.key
+
+    {:ok, state} =
+      DeviceChannel.connect(%{
+        endpoint: CyfrWeb.Endpoint,
+        transport: :websocket,
+        options: [],
+        params: %{},
+        connect_info: %{
+          peer_data: %{address: {127, 0, 0, 1}, port: 50_000, ssl_cert: nil},
+          x_headers: [{"x-cyfr-ingress", "loopback"}],
+          uri: URI.parse("http://localhost/device/websocket")
+        }
+      })
+
+    {:ok, state} = DeviceChannel.init(state)
+
+    connect =
+      Prima.Device.encode(
+        {:connect, %{client_id: paired.client_id, certificate: paired.certificate}}
+      )
+
+    {:reply, :ok, {:text, json}, state} =
+      DeviceChannel.handle_in({Jason.encode!(connect), [opcode: :text]}, state)
+
+    {:ok, {:challenge, %{challenge: challenge}}} =
+      json |> Jason.decode!() |> Prima.Device.decode(:home)
+
+    proof =
+      Prima.Device.encode({:proof, %{proof: Prima.DeviceCert.Proof.sign(challenge, private)}})
+
+    {:push, [_standing], state} =
+      DeviceChannel.handle_in({Jason.encode!(proof), [opcode: :text]}, state)
+
+    state
+  end
+
+  # The frames of tinctures in the person's athanor that between them
+  # declare every mirrored action a frame reaches, as many to a tincture as
+  # a declaration names (`Prima.Manifest.Tincture`): each action's frame
+  # credential, by operation.
+  defp frames!(ctx) do
+    for tool <- Mirror.tools(),
+        op <- tool.operations,
+        :external in op.planes do
+      "#{op.tool}.#{op.action}"
+    end
+    |> Enum.chunk_every(64)
+    |> Enum.with_index()
+    |> Enum.flat_map(fn {actions, n} ->
+      name = "operation-contract-#{n}"
+      bearer = frame_credential!(ctx, name, %{"actions" => actions})
+      Enum.map(actions, &{&1, bearer})
+    end)
+    |> Map.new()
+  end
+
+  # A canvas reading `frame.state`, its frame bound to the person's day.
+  defp state_frame!(ctx) do
+    name = "operation-contract-state"
+    digest = tincture!(ctx, name, %{"canvas" => %{"data" => ["frame.state"]}})
+    reference = %{publisher: "local", name: name, version: @tincture_version}
+    frame_id = "frm_contract_#{System.unique_integer([:positive])}"
+
+    {:ok, %{credential: bearer}} =
+      Sanctum.TinctureAuth.mint_frame_credential(ctx, reference, digest, frame_id, "daily")
+
+    %{bearer: bearer, frame_id: frame_id}
+  end
+
+  defp frame_credential!(ctx, name, block) do
+    digest = tincture!(ctx, name, block)
+    reference = %{publisher: "local", name: name, version: @tincture_version}
+
+    {:ok, %{credential: bearer}} =
+      Sanctum.TinctureAuth.mint_frame_credential(
+        ctx,
+        reference,
+        digest,
+        "frm_contract_#{System.unique_integer([:positive])}"
+      )
+
+    bearer
+  end
+
+  # A tincture version in the person's athanor declaring `block`, as an
+  # installed one's row stands; answers its release digest.
+  defp tincture!(ctx, name, block) do
+    manifest = %{
+      "name" => name,
+      "version" => @tincture_version,
+      "publisher" => "local",
+      "tincture" => Map.merge(%{"entry" => "index.html"}, block)
+    }
+
+    digest = "sha256:" <> Base.encode16(:crypto.hash(:sha256, name), case: :lower)
+    {:ok, release_digest} = Compendium.ReleaseDigest.compute(digest, manifest)
+    now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
+
+    {:ok, _} =
+      Arca.EntryStorage.put_entry(Context.actor(ctx), %{
+        id: "cmp_#{name}_#{System.unique_integer([:positive])}",
+        name: name,
+        version: @tincture_version,
+        kind: "t",
+        description: name,
+        tags: "[]",
+        digest: digest,
+        release_digest: release_digest,
+        size: 100,
+        exports: "[]",
+        manifest: Jason.encode!(manifest),
+        publisher: "local",
+        publisher_id: "local|local|testns",
+        source: Compendium.Source.filesystem(),
+        signature_verified: false,
+        inserted_at: now,
+        updated_at: now
+      })
+
+    release_digest
   end
 
   # A root authority whose ingress edge grants every mirrored action.
