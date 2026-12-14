@@ -100,6 +100,11 @@ defmodule Cyfr.Providers.FrameState do
                 description: "Whether the put is a send of the page's state"
               )
             ],
+            answers: [
+              Arg.new("saved", {:record, [Arg.new("revision", :integer, required: true)]},
+                description: "The key's stored revision after the write"
+              )
+            ],
             kind: :write,
             planes: [:external]
           )
