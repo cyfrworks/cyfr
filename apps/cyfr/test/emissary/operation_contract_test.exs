@@ -814,29 +814,29 @@ defmodule Emissary.OperationContractTest do
 
   # Every production module whose compiled code calls an admission entry.
   defp callers do
-    for app <- [:cyfr, :sanctum, :arca, :prima],
-        path <- Path.wildcard(Path.join(Application.app_dir(app, "ebin"), "Elixir.*.beam")),
-        production?(path),
-        Enum.any?(Prima.Test.Beams.reaches(String.to_charlist(path)), fn {m, f, _a} ->
-          {m, f} in @gate
-        end) do
-      path
-      |> Path.basename(".beam")
-      |> String.replace_prefix("Elixir.", "")
-      |> then(&Module.concat([&1]))
-    end
-    |> Enum.sort()
+    callers =
+      for app <- [:cyfr, :sanctum, :arca, :prima],
+          path <- Path.wildcard(Path.join(Application.app_dir(app, "ebin"), "Elixir.*.beam")),
+          module = production(path),
+          module != nil,
+          Enum.any?(Prima.Test.Beams.reaches(String.to_charlist(path)), fn {m, f, _a} ->
+            {m, f} in @gate
+          end),
+          do: module
+
+    Enum.sort(callers)
   end
 
-  # A module compiled from a file under an application's lib/.
-  defp production?(path) do
-    case :beam_lib.chunks(String.to_charlist(path), [:compile_info]) do
-      {:ok, {_module, [compile_info: info]}} ->
-        source = info |> Keyword.get(:source, ~c"") |> to_string()
-        String.contains?(source, "/lib/") and not String.contains?(source, "/test/")
-
-      _ ->
-        false
+  # The module a beam holds when it was compiled from a file under an
+  # application's lib/, else nil.
+  defp production(path) do
+    with {:ok, {module, [compile_info: info]}} <-
+           :beam_lib.chunks(String.to_charlist(path), [:compile_info]),
+         source = info |> Keyword.get(:source, ~c"") |> to_string(),
+         true <- String.contains?(source, "/lib/") and not String.contains?(source, "/test/") do
+      module
+    else
+      _ -> nil
     end
   end
 end
