@@ -111,6 +111,8 @@ defmodule PrismWeb.RegistryLive do
   end
 
   @unreadable "The registry's answer could not be read."
+  @issued_unread "Push token issued, but its secret could not be read. " <>
+                   "Revoke it and issue another to copy one."
   @no_sign_page "The request waits for your passkey, but CYFR named no page to sign it on here."
 
   @acts ~w(deprecate yank revoke-token add-member update-member remove-member)
@@ -480,8 +482,15 @@ defmodule PrismWeb.RegistryLive do
          |> put_flash(:info, "Push token issued. Copy it now — it won't be shown again.")
          |> load_managed()}
 
+      # The registry made the token whatever its answer carried: never a
+      # failure, and the token is listed to revoke.
       {:ok, _no_token, socket} ->
-        {:noreply, put_flash(socket, :error, @unreadable)}
+        socket =
+          if socket.assigns.managing == slug,
+            do: socket,
+            else: socket |> assign(:managing, slug) |> assign_managed_idle()
+
+        {:noreply, socket |> put_flash(:info, @issued_unread) |> load_managed()}
 
       {:asked, socket} ->
         {:noreply, socket}

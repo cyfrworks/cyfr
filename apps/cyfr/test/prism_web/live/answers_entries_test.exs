@@ -112,6 +112,10 @@ defmodule PrismWeb.AnswersEntriesTest do
         %{method: "GET"} ->
           {404, ""}
 
+        # An issuance the registry completes with no body to read.
+        %{method: "POST", path: "/v1/namespaces/acme.dev/tokens"} ->
+          {201, "null"}
+
         %{method: method, path: path} ->
           flunk("the page sent #{method} #{path} to the registry")
       end)
@@ -133,7 +137,57 @@ defmodule PrismWeb.AnswersEntriesTest do
 
       {view, _html} = mount_athanor(conn, "/registry")
       render_async(view, 5_000)
-      {:ok, view: view}
+      {:ok, view: view, ctx: ctx}
+    end
+
+    # An issued token is never shown as a failure: one request went out
+    # and the registry made the token, whether or not its secret came back.
+    @issued_unread "Push token issued, but its secret could not be read. " <>
+                     "Revoke it and issue another to copy one."
+
+    test "an issued token whose answer carries no secret says it was issued", %{view: view} do
+      manage!(view)
+
+      Cyfr.Test.LeastAnswers.serve(
+        Compendium.Provider,
+        %{"registry.tokens_issue" => "issued"},
+        fn ->
+          render_submit(view, "issue-token", %{"label" => "review"})
+          render_async(view, 5_000)
+        end
+      )
+
+      html = render(view)
+      assert html =~ Phoenix.HTML.html_escape(@issued_unread) |> Phoenix.HTML.safe_to_string()
+      refute html =~ "could not be read.</"
+      refute html =~ "Issuing failed"
+    end
+
+    test "a confirmed issuance the registry answers 201 null says it was issued",
+         %{view: view, ctx: ctx} do
+      manage!(view)
+      view |> form("#issue-token", %{"label" => "review"}) |> render_submit()
+
+      assert {:ok, [%{ref: ref, operation: "registry.tokens_issue"}]} =
+               Arca.PendingConfirmations.list_open(Sanctum.Context.actor(ctx), ctx.user_id)
+
+      Sanctum.TestContext.prove!(ctx, ref)
+
+      assert_receive {:registry_request,
+                      %{method: "POST", path: "/v1/namespaces/acme.dev/tokens"}},
+                     5000
+
+      escaped = Phoenix.HTML.html_escape(@issued_unread) |> Phoenix.HTML.safe_to_string()
+
+      Prima.Test.Wait.wait_until(
+        fn -> String.contains?(render(view), [escaped, "answer could not be read"]) end,
+        5000,
+        "the issuance's message"
+      )
+
+      html = render(view)
+      refute_received {:registry_request, %{method: "POST"}}
+      assert html =~ escaped
     end
 
     defp manage!(view) do
