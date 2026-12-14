@@ -422,6 +422,528 @@ var Destroys = map[string]Destroy{
 	"webhook.revoke":          {Arg: "name", Sentence: "Its address stops accepting POSTs now, whichever secret signs them, and a revoked webhook is never turned on again.", Labels: map[string]string{}},
 }
 
+// ArgsFor answers a new value of the argument type of tool's action, nil
+// for an action the catalog does not serve.
+func ArgsFor(tool, action string) any {
+	switch tool + "." + action {
+	case "aqua.create":
+		return &AquaCreateArgs{}
+	case "aqua.delete":
+		return &AquaDeleteArgs{}
+	case "aqua.get":
+		return &AquaGetArgs{}
+	case "aqua.list":
+		return &AquaListArgs{}
+	case "aqua.reset":
+		return &AquaResetArgs{}
+	case "aqua.skill_create":
+		return &AquaSkillCreateArgs{}
+	case "aqua.skill_delete":
+		return &AquaSkillDeleteArgs{}
+	case "aqua.skill_file":
+		return &AquaSkillFileArgs{}
+	case "aqua.skill_get":
+		return &AquaSkillGetArgs{}
+	case "aqua.skill_list":
+		return &AquaSkillListArgs{}
+	case "aqua.skill_update":
+		return &AquaSkillUpdateArgs{}
+	case "aqua.status":
+		return &AquaStatusArgs{}
+	case "aqua.update":
+		return &AquaUpdateArgs{}
+	case "athanor.get":
+		return &AthanorGetArgs{}
+	case "athanor.provision":
+		return &AthanorProvisionArgs{}
+	case "athanor.settings":
+		return &AthanorSettingsArgs{}
+	case "browser.status":
+		return &BrowserStatusArgs{}
+	case "browser.turn_off":
+		return &BrowserTurnOffArgs{}
+	case "browser.turn_on":
+		return &BrowserTurnOnArgs{}
+	case "browser.watch":
+		return &BrowserWatchArgs{}
+	case "build.compile":
+		return &BuildCompileArgs{}
+	case "build.status":
+		return &BuildStatusArgs{}
+	case "build.toolchains":
+		return &BuildToolchainsArgs{}
+	case "build.validate":
+		return &BuildValidateArgs{}
+	case "call_log.correlate":
+		return &CallLogCorrelateArgs{}
+	case "call_log.get":
+		return &CallLogGetArgs{}
+	case "call_log.list":
+		return &CallLogListArgs{}
+	case "call_log.stats":
+		return &CallLogStatsArgs{}
+	case "canvas.activate":
+		return &CanvasActivateArgs{}
+	case "canvas.catalog":
+		return &CanvasCatalogArgs{}
+	case "canvas.restore":
+		return &CanvasRestoreArgs{}
+	case "canvas.versions":
+		return &CanvasVersionsArgs{}
+	case "canvas.write":
+		return &CanvasWriteArgs{}
+	case "card.act":
+		return &CardActArgs{}
+	case "confirmation.cancel":
+		return &ConfirmationCancelArgs{}
+	case "confirmation.confirm":
+		return &ConfirmationConfirmArgs{}
+	case "confirmation.pending":
+		return &ConfirmationPendingArgs{}
+	case "confirmation.request":
+		return &ConfirmationRequestArgs{}
+	case "connections.create":
+		return &ConnectionsCreateArgs{}
+	case "connections.delete":
+		return &ConnectionsDeleteArgs{}
+	case "connections.disable":
+		return &ConnectionsDisableArgs{}
+	case "connections.enable":
+		return &ConnectionsEnableArgs{}
+	case "connections.get":
+		return &ConnectionsGetArgs{}
+	case "connections.list":
+		return &ConnectionsListArgs{}
+	case "connections.refresh":
+		return &ConnectionsRefreshArgs{}
+	case "connections.test":
+		return &ConnectionsTestArgs{}
+	case "connections.update":
+		return &ConnectionsUpdateArgs{}
+	case "decision.correlate":
+		return &DecisionCorrelateArgs{}
+	case "decision.get":
+		return &DecisionGetArgs{}
+	case "decision.get_global":
+		return &DecisionGetGlobalArgs{}
+	case "decision.list":
+		return &DecisionListArgs{}
+	case "decision.list_global":
+		return &DecisionListGlobalArgs{}
+	case "door.allow":
+		return &DoorAllowArgs{}
+	case "door.clear_admin":
+		return &DoorClearAdminArgs{}
+	case "door.deny":
+		return &DoorDenyArgs{}
+	case "door.list":
+		return &DoorListArgs{}
+	case "door.mark_admin":
+		return &DoorMarkAdminArgs{}
+	case "door.remove":
+		return &DoorRemoveArgs{}
+	case "door.requests":
+		return &DoorRequestsArgs{}
+	case "door.resolve":
+		return &DoorResolveArgs{}
+	case "entry.categories":
+		return &EntryCategoriesArgs{}
+	case "entry.create":
+		return &EntryCreateArgs{}
+	case "entry.delete":
+		return &EntryDeleteArgs{}
+	case "entry.deprecate":
+		return &EntryDeprecateArgs{}
+	case "entry.discover":
+		return &EntryDiscoverArgs{}
+	case "entry.fork":
+		return &EntryForkArgs{}
+	case "entry.get_blob":
+		return &EntryGetBlobArgs{}
+	case "entry.inspect":
+		return &EntryInspectArgs{}
+	case "entry.list":
+		return &EntryListArgs{}
+	case "entry.pull":
+		return &EntryPullArgs{}
+	case "entry.push":
+		return &EntryPushArgs{}
+	case "entry.read_resource":
+		return &EntryReadResourceArgs{}
+	case "entry.removal":
+		return &EntryRemovalArgs{}
+	case "entry.reset":
+		return &EntryResetArgs{}
+	case "entry.search":
+		return &EntrySearchArgs{}
+	case "entry.status":
+		return &EntryStatusArgs{}
+	case "entry.yank":
+		return &EntryYankArgs{}
+	case "execution.cancel":
+		return &ExecutionCancelArgs{}
+	case "execution.list":
+		return &ExecutionListArgs{}
+	case "execution.logs":
+		return &ExecutionLogsArgs{}
+	case "execution.read_resource":
+		return &ExecutionReadResourceArgs{}
+	case "execution.retry":
+		return &ExecutionRetryArgs{}
+	case "execution.run":
+		return &ExecutionRunArgs{}
+	case "execution.run_stream":
+		return &ExecutionRunStreamArgs{}
+	case "execution.status":
+		return &ExecutionStatusArgs{}
+	case "feed.bind":
+		return &FeedBindArgs{}
+	case "feed.list":
+		return &FeedListArgs{}
+	case "feed.press":
+		return &FeedPressArgs{}
+	case "feed.remove":
+		return &FeedRemoveArgs{}
+	case "file.accept":
+		return &FileAcceptArgs{}
+	case "file.decline":
+		return &FileDeclineArgs{}
+	case "file.delete":
+		return &FileDeleteArgs{}
+	case "file.list":
+		return &FileListArgs{}
+	case "file.move":
+		return &FileMoveArgs{}
+	case "file.offer":
+		return &FileOfferArgs{}
+	case "file.offers":
+		return &FileOffersArgs{}
+	case "file.read":
+		return &FileReadArgs{}
+	case "file.withdraw":
+		return &FileWithdrawArgs{}
+	case "file.write":
+		return &FileWriteArgs{}
+	case "invitation.create":
+		return &InvitationCreateArgs{}
+	case "invitation.list":
+		return &InvitationListArgs{}
+	case "invitation.revoke":
+		return &InvitationRevokeArgs{}
+	case "key.create":
+		return &KeyCreateArgs{}
+	case "key.get":
+		return &KeyGetArgs{}
+	case "key.list":
+		return &KeyListArgs{}
+	case "key.reenable":
+		return &KeyReenableArgs{}
+	case "key.revoke":
+		return &KeyRevokeArgs{}
+	case "key.rotate":
+		return &KeyRotateArgs{}
+	case "layout.arrange":
+		return &LayoutArrangeArgs{}
+	case "layout.edit":
+		return &LayoutEditArgs{}
+	case "layout.get":
+		return &LayoutGetArgs{}
+	case "notes.forget":
+		return &NotesForgetArgs{}
+	case "notes.keep":
+		return &NotesKeepArgs{}
+	case "notes.list":
+		return &NotesListArgs{}
+	case "notes.pin":
+		return &NotesPinArgs{}
+	case "notes.read":
+		return &NotesReadArgs{}
+	case "notes.search":
+		return &NotesSearchArgs{}
+	case "oauth.delete_client":
+		return &OauthDeleteClientArgs{}
+	case "oauth.list":
+		return &OauthListArgs{}
+	case "oauth.set_client":
+		return &OauthSetClientArgs{}
+	case "pairing.allow_again":
+		return &PairingAllowAgainArgs{}
+	case "pairing.approve":
+		return &PairingApproveArgs{}
+	case "pairing.installs":
+		return &PairingInstallsArgs{}
+	case "pairing.list":
+		return &PairingListArgs{}
+	case "pairing.remove":
+		return &PairingRemoveArgs{}
+	case "pairing.renew":
+		return &PairingRenewArgs{}
+	case "pairing.resolve":
+		return &PairingResolveArgs{}
+	case "pairing.waiting":
+		return &PairingWaitingArgs{}
+	case "policy_log.correlate":
+		return &PolicyLogCorrelateArgs{}
+	case "policy_log.get":
+		return &PolicyLogGetArgs{}
+	case "policy_log.list":
+		return &PolicyLogListArgs{}
+	case "programs.create":
+		return &ProgramsCreateArgs{}
+	case "programs.delete":
+		return &ProgramsDeleteArgs{}
+	case "programs.disable":
+		return &ProgramsDisableArgs{}
+	case "programs.enable":
+		return &ProgramsEnableArgs{}
+	case "programs.get":
+		return &ProgramsGetArgs{}
+	case "programs.list":
+		return &ProgramsListArgs{}
+	case "programs.open":
+		return &ProgramsOpenArgs{}
+	case "programs.refresh":
+		return &ProgramsRefreshArgs{}
+	case "programs.remove_disk":
+		return &ProgramsRemoveDiskArgs{}
+	case "programs.reset_home":
+		return &ProgramsResetHomeArgs{}
+	case "programs.restart":
+		return &ProgramsRestartArgs{}
+	case "programs.sign_in":
+		return &ProgramsSignInArgs{}
+	case "programs.sign_in_code":
+		return &ProgramsSignInCodeArgs{}
+	case "programs.test":
+		return &ProgramsTestArgs{}
+	case "programs.update":
+		return &ProgramsUpdateArgs{}
+	case "programs.upgrade":
+		return &ProgramsUpgradeArgs{}
+	case "question.answer":
+		return &QuestionAnswerArgs{}
+	case "question.answers":
+		return &QuestionAnswersArgs{}
+	case "question.forget":
+		return &QuestionForgetArgs{}
+	case "question.pending":
+		return &QuestionPendingArgs{}
+	case "question.set":
+		return &QuestionSetArgs{}
+	case "record.get":
+		return &RecordGetArgs{}
+	case "record.list":
+		return &RecordListArgs{}
+	case "record.payload":
+		return &RecordPayloadArgs{}
+	case "registry.appeal":
+		return &RegistryAppealArgs{}
+	case "registry.claim_publisher":
+		return &RegistryClaimPublisherArgs{}
+	case "registry.get_namespace":
+		return &RegistryGetNamespaceArgs{}
+	case "registry.legal_page":
+		return &RegistryLegalPageArgs{}
+	case "registry.legal_version":
+		return &RegistryLegalVersionArgs{}
+	case "registry.list_my_reports":
+		return &RegistryListMyReportsArgs{}
+	case "registry.members_add":
+		return &RegistryMembersAddArgs{}
+	case "registry.members_list":
+		return &RegistryMembersListArgs{}
+	case "registry.members_remove":
+		return &RegistryMembersRemoveArgs{}
+	case "registry.members_update":
+		return &RegistryMembersUpdateArgs{}
+	case "registry.report":
+		return &RegistryReportArgs{}
+	case "registry.sync":
+		return &RegistrySyncArgs{}
+	case "registry.tokens_issue":
+		return &RegistryTokensIssueArgs{}
+	case "registry.tokens_list":
+		return &RegistryTokensListArgs{}
+	case "registry.tokens_revoke":
+		return &RegistryTokensRevokeArgs{}
+	case "registry.verify_publisher":
+		return &RegistryVerifyPublisherArgs{}
+	case "registry.whoami":
+		return &RegistryWhoamiArgs{}
+	case "resource.read":
+		return &ResourceReadArgs{}
+	case "retention.cleanup":
+		return &RetentionCleanupArgs{}
+	case "retention.get":
+		return &RetentionGetArgs{}
+	case "retention.set":
+		return &RetentionSetArgs{}
+	case "schedule.create":
+		return &ScheduleCreateArgs{}
+	case "schedule.delete":
+		return &ScheduleDeleteArgs{}
+	case "schedule.get":
+		return &ScheduleGetArgs{}
+	case "schedule.list":
+		return &ScheduleListArgs{}
+	case "schedule.pause":
+		return &SchedulePauseArgs{}
+	case "schedule.re_resolve":
+		return &ScheduleReResolveArgs{}
+	case "schedule.resume":
+		return &ScheduleResumeArgs{}
+	case "schedule.update":
+		return &ScheduleUpdateArgs{}
+	case "session.end":
+		return &SessionEndArgs{}
+	case "session.list":
+		return &SessionListArgs{}
+	case "session.lock":
+		return &SessionLockArgs{}
+	case "session.logout":
+		return &SessionLogoutArgs{}
+	case "session.name":
+		return &SessionNameArgs{}
+	case "session.read_resource":
+		return &SessionReadResourceArgs{}
+	case "session.unlock":
+		return &SessionUnlockArgs{}
+	case "session.whoami":
+		return &SessionWhoamiArgs{}
+	case "settings.list":
+		return &SettingsListArgs{}
+	case "settings.reset":
+		return &SettingsResetArgs{}
+	case "settings.set":
+		return &SettingsSetArgs{}
+	case "share.create":
+		return &ShareCreateArgs{}
+	case "share.list":
+		return &ShareListArgs{}
+	case "share.offered":
+		return &ShareOfferedArgs{}
+	case "share.revoke":
+		return &ShareRevokeArgs{}
+	case "share.set_audience":
+		return &ShareSetAudienceArgs{}
+	case "share.set_caps":
+		return &ShareSetCapsArgs{}
+	case "share.usage":
+		return &ShareUsageArgs{}
+	case "shared_thread.add":
+		return &SharedThreadAddArgs{}
+	case "shared_thread.archive":
+		return &SharedThreadArchiveArgs{}
+	case "shared_thread.attach":
+		return &SharedThreadAttachArgs{}
+	case "shared_thread.create":
+		return &SharedThreadCreateArgs{}
+	case "shared_thread.get":
+		return &SharedThreadGetArgs{}
+	case "shared_thread.leave":
+		return &SharedThreadLeaveArgs{}
+	case "shared_thread.list":
+		return &SharedThreadListArgs{}
+	case "shared_thread.messages":
+		return &SharedThreadMessagesArgs{}
+	case "shared_thread.pair":
+		return &SharedThreadPairArgs{}
+	case "shared_thread.people":
+		return &SharedThreadPeopleArgs{}
+	case "shared_thread.people_here":
+		return &SharedThreadPeopleHereArgs{}
+	case "shared_thread.post":
+		return &SharedThreadPostArgs{}
+	case "shared_thread.remove":
+		return &SharedThreadRemoveArgs{}
+	case "shared_thread.rename":
+		return &SharedThreadRenameArgs{}
+	case "shared_thread.tell_aqua":
+		return &SharedThreadTellAquaArgs{}
+	case "shared_thread.unarchive":
+		return &SharedThreadUnarchiveArgs{}
+	case "shared_thread.withdraw":
+		return &SharedThreadWithdrawArgs{}
+	case "state.put":
+		return &StatePutArgs{}
+	case "system.notify":
+		return &SystemNotifyArgs{}
+	case "system.status":
+		return &SystemStatusArgs{}
+	case "thread.aloud":
+		return &ThreadAloudArgs{}
+	case "thread.archive":
+		return &ThreadArchiveArgs{}
+	case "thread.attach":
+		return &ThreadAttachArgs{}
+	case "thread.delete":
+		return &ThreadDeleteArgs{}
+	case "thread.deletion":
+		return &ThreadDeletionArgs{}
+	case "thread.discard":
+		return &ThreadDiscardArgs{}
+	case "thread.events":
+		return &ThreadEventsArgs{}
+	case "thread.get":
+		return &ThreadGetArgs{}
+	case "thread.list":
+		return &ThreadListArgs{}
+	case "thread.search":
+		return &ThreadSearchArgs{}
+	case "thread.send":
+		return &ThreadSendArgs{}
+	case "thread.stop":
+		return &ThreadStopArgs{}
+	case "thread.tags":
+		return &ThreadTagsArgs{}
+	case "thread.today":
+		return &ThreadTodayArgs{}
+	case "tincture.invoke_protected":
+		return &TinctureInvokeProtectedArgs{}
+	case "tools.list":
+		return &ToolsListArgs{}
+	case "vault.authorize":
+		return &VaultAuthorizeArgs{}
+	case "vault.create":
+		return &VaultCreateArgs{}
+	case "vault.delete":
+		return &VaultDeleteArgs{}
+	case "vault.list":
+		return &VaultListArgs{}
+	case "vault.rebind":
+		return &VaultRebindArgs{}
+	case "vault.rename":
+		return &VaultRenameArgs{}
+	case "vault.revoke":
+		return &VaultRevokeArgs{}
+	case "vault.rotate":
+		return &VaultRotateArgs{}
+	case "vault.set_default":
+		return &VaultSetDefaultArgs{}
+	case "vault.status":
+		return &VaultStatusArgs{}
+	case "webhook.create":
+		return &WebhookCreateArgs{}
+	case "webhook.get":
+		return &WebhookGetArgs{}
+	case "webhook.list":
+		return &WebhookListArgs{}
+	case "webhook.reenable":
+		return &WebhookReenableArgs{}
+	case "webhook.revoke":
+		return &WebhookRevokeArgs{}
+	case "webhook.rotate":
+		return &WebhookRotateArgs{}
+	case "webhook.update":
+		return &WebhookUpdateArgs{}
+	case "workspace.list":
+		return &WorkspaceListArgs{}
+	case "workspace.open":
+		return &WorkspaceOpenArgs{}
+	}
+	return nil
+}
+
 // AquaCreateArgs carries arguments for aqua.create.
 type AquaCreateArgs struct {
 	// Soul ('aqua'), crew member or guide (for get/update/delete/reset), a scroll by its pack and its name, like 'mine:research' (for the other skill_* actions), or a pack's own name, like 'review' (for skill_pack)
@@ -451,6 +973,17 @@ func (args AquaCreateArgs) MarshalJSON() ([]byte, error) {
 	}{Action: AquaCreate, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *AquaCreateArgs) UnmarshalJSON(data []byte) error {
+	type fields AquaCreateArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = AquaCreateArgs(value)
+	return nil
+}
+
 // AquaDeleteArgs carries arguments for aqua.delete.
 type AquaDeleteArgs struct {
 	// Soul ('aqua'), crew member or guide (for get/update/delete/reset), a scroll by its pack and its name, like 'mine:research' (for the other skill_* actions), or a pack's own name, like 'review' (for skill_pack)
@@ -466,6 +999,17 @@ func (args AquaDeleteArgs) MarshalJSON() ([]byte, error) {
 	}{Action: AquaDelete, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *AquaDeleteArgs) UnmarshalJSON(data []byte) error {
+	type fields AquaDeleteArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = AquaDeleteArgs(value)
+	return nil
+}
+
 // AquaGetArgs carries arguments for aqua.get.
 type AquaGetArgs struct {
 	// Soul ('aqua'), crew member or guide (for get/update/delete/reset), a scroll by its pack and its name, like 'mine:research' (for the other skill_* actions), or a pack's own name, like 'review' (for skill_pack)
@@ -479,6 +1023,17 @@ func (args AquaGetArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: AquaGet, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *AquaGetArgs) UnmarshalJSON(data []byte) error {
+	type fields AquaGetArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = AquaGetArgs(value)
+	return nil
 }
 
 // AquaListArgs carries arguments for aqua.list.
@@ -498,6 +1053,17 @@ func (args AquaListArgs) MarshalJSON() ([]byte, error) {
 	}{Action: AquaList, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *AquaListArgs) UnmarshalJSON(data []byte) error {
+	type fields AquaListArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = AquaListArgs(value)
+	return nil
+}
+
 // AquaResetArgs carries arguments for aqua.reset.
 type AquaResetArgs struct {
 	// Soul ('aqua'), crew member or guide (for get/update/delete/reset), a scroll by its pack and its name, like 'mine:research' (for the other skill_* actions), or a pack's own name, like 'review' (for skill_pack)
@@ -515,6 +1081,17 @@ func (args AquaResetArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: AquaReset, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *AquaResetArgs) UnmarshalJSON(data []byte) error {
+	type fields AquaResetArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = AquaResetArgs(value)
+	return nil
 }
 
 // AquaSkillCreateArgs carries arguments for aqua.skill_create.
@@ -538,6 +1115,17 @@ func (args AquaSkillCreateArgs) MarshalJSON() ([]byte, error) {
 	}{Action: AquaSkillCreate, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *AquaSkillCreateArgs) UnmarshalJSON(data []byte) error {
+	type fields AquaSkillCreateArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = AquaSkillCreateArgs(value)
+	return nil
+}
+
 // AquaSkillDeleteArgs carries arguments for aqua.skill_delete.
 type AquaSkillDeleteArgs struct {
 	// Soul ('aqua'), crew member or guide (for get/update/delete/reset), a scroll by its pack and its name, like 'mine:research' (for the other skill_* actions), or a pack's own name, like 'review' (for skill_pack)
@@ -551,6 +1139,17 @@ func (args AquaSkillDeleteArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: AquaSkillDelete, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *AquaSkillDeleteArgs) UnmarshalJSON(data []byte) error {
+	type fields AquaSkillDeleteArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = AquaSkillDeleteArgs(value)
+	return nil
 }
 
 // AquaSkillFileArgs carries arguments for aqua.skill_file.
@@ -572,6 +1171,17 @@ func (args AquaSkillFileArgs) MarshalJSON() ([]byte, error) {
 	}{Action: AquaSkillFile, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *AquaSkillFileArgs) UnmarshalJSON(data []byte) error {
+	type fields AquaSkillFileArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = AquaSkillFileArgs(value)
+	return nil
+}
+
 // AquaSkillGetArgs carries arguments for aqua.skill_get.
 type AquaSkillGetArgs struct {
 	// Soul ('aqua'), crew member or guide (for get/update/delete/reset), a scroll by its pack and its name, like 'mine:research' (for the other skill_* actions), or a pack's own name, like 'review' (for skill_pack)
@@ -589,6 +1199,17 @@ func (args AquaSkillGetArgs) MarshalJSON() ([]byte, error) {
 	}{Action: AquaSkillGet, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *AquaSkillGetArgs) UnmarshalJSON(data []byte) error {
+	type fields AquaSkillGetArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = AquaSkillGetArgs(value)
+	return nil
+}
+
 // AquaSkillListArgs carries arguments for aqua.skill_list.
 type AquaSkillListArgs struct {
 }
@@ -600,6 +1221,17 @@ func (args AquaSkillListArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: AquaSkillList, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *AquaSkillListArgs) UnmarshalJSON(data []byte) error {
+	type fields AquaSkillListArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = AquaSkillListArgs(value)
+	return nil
 }
 
 // AquaSkillUpdateArgs carries arguments for aqua.skill_update.
@@ -621,6 +1253,17 @@ func (args AquaSkillUpdateArgs) MarshalJSON() ([]byte, error) {
 	}{Action: AquaSkillUpdate, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *AquaSkillUpdateArgs) UnmarshalJSON(data []byte) error {
+	type fields AquaSkillUpdateArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = AquaSkillUpdateArgs(value)
+	return nil
+}
+
 // AquaStatusArgs carries arguments for aqua.status.
 type AquaStatusArgs struct {
 }
@@ -632,6 +1275,17 @@ func (args AquaStatusArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: AquaStatus, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *AquaStatusArgs) UnmarshalJSON(data []byte) error {
+	type fields AquaStatusArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = AquaStatusArgs(value)
+	return nil
 }
 
 // AquaUpdateArgs carries arguments for aqua.update.
@@ -681,6 +1335,17 @@ func (args AquaUpdateArgs) MarshalJSON() ([]byte, error) {
 	}{Action: AquaUpdate, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *AquaUpdateArgs) UnmarshalJSON(data []byte) error {
+	type fields AquaUpdateArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = AquaUpdateArgs(value)
+	return nil
+}
+
 // AthanorGetArgs carries arguments for athanor.get.
 type AthanorGetArgs struct {
 	// The athanor to act on — an id or @<namespace>. Defaults to the athanor in focus.
@@ -696,6 +1361,17 @@ func (args AthanorGetArgs) MarshalJSON() ([]byte, error) {
 	}{Action: AthanorGet, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *AthanorGetArgs) UnmarshalJSON(data []byte) error {
+	type fields AthanorGetArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = AthanorGetArgs(value)
+	return nil
+}
+
 // AthanorProvisionArgs carries arguments for athanor.provision.
 type AthanorProvisionArgs struct {
 	// The athanor to act on — an id or @<namespace>. Defaults to the athanor in focus.
@@ -709,6 +1385,17 @@ func (args AthanorProvisionArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: AthanorProvision, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *AthanorProvisionArgs) UnmarshalJSON(data []byte) error {
+	type fields AthanorProvisionArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = AthanorProvisionArgs(value)
+	return nil
 }
 
 // AthanorSettingsArgs carries arguments for athanor.settings.
@@ -728,6 +1415,17 @@ func (args AthanorSettingsArgs) MarshalJSON() ([]byte, error) {
 	}{Action: AthanorSettings, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *AthanorSettingsArgs) UnmarshalJSON(data []byte) error {
+	type fields AthanorSettingsArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = AthanorSettingsArgs(value)
+	return nil
+}
+
 // BrowserStatusArgs carries arguments for browser.status.
 type BrowserStatusArgs struct {
 }
@@ -739,6 +1437,17 @@ func (args BrowserStatusArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: BrowserStatus, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *BrowserStatusArgs) UnmarshalJSON(data []byte) error {
+	type fields BrowserStatusArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = BrowserStatusArgs(value)
+	return nil
 }
 
 // BrowserTurnOffArgs carries arguments for browser.turn_off.
@@ -754,6 +1463,17 @@ func (args BrowserTurnOffArgs) MarshalJSON() ([]byte, error) {
 	}{Action: BrowserTurnOff, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *BrowserTurnOffArgs) UnmarshalJSON(data []byte) error {
+	type fields BrowserTurnOffArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = BrowserTurnOffArgs(value)
+	return nil
+}
+
 // BrowserTurnOnArgs carries arguments for browser.turn_on.
 type BrowserTurnOnArgs struct {
 }
@@ -765,6 +1485,17 @@ func (args BrowserTurnOnArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: BrowserTurnOn, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *BrowserTurnOnArgs) UnmarshalJSON(data []byte) error {
+	type fields BrowserTurnOnArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = BrowserTurnOnArgs(value)
+	return nil
 }
 
 // BrowserWatchArgs carries arguments for browser.watch.
@@ -784,6 +1515,17 @@ func (args BrowserWatchArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: BrowserWatch, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *BrowserWatchArgs) UnmarshalJSON(data []byte) error {
+	type fields BrowserWatchArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = BrowserWatchArgs(value)
+	return nil
 }
 
 // BuildCompileArgs carries arguments for build.compile.
@@ -807,6 +1549,17 @@ func (args BuildCompileArgs) MarshalJSON() ([]byte, error) {
 	}{Action: BuildCompile, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *BuildCompileArgs) UnmarshalJSON(data []byte) error {
+	type fields BuildCompileArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = BuildCompileArgs(value)
+	return nil
+}
+
 // BuildStatusArgs carries arguments for build.status.
 type BuildStatusArgs struct {
 	// Build identifier — optional for compile (minted when absent), required for status
@@ -822,6 +1575,17 @@ func (args BuildStatusArgs) MarshalJSON() ([]byte, error) {
 	}{Action: BuildStatus, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *BuildStatusArgs) UnmarshalJSON(data []byte) error {
+	type fields BuildStatusArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = BuildStatusArgs(value)
+	return nil
+}
+
 // BuildToolchainsArgs carries arguments for build.toolchains.
 type BuildToolchainsArgs struct {
 }
@@ -833,6 +1597,17 @@ func (args BuildToolchainsArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: BuildToolchains, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *BuildToolchainsArgs) UnmarshalJSON(data []byte) error {
+	type fields BuildToolchainsArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = BuildToolchainsArgs(value)
+	return nil
 }
 
 // BuildValidateArgs carries arguments for build.validate.
@@ -850,6 +1625,17 @@ func (args BuildValidateArgs) MarshalJSON() ([]byte, error) {
 	}{Action: BuildValidate, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *BuildValidateArgs) UnmarshalJSON(data []byte) error {
+	type fields BuildValidateArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = BuildValidateArgs(value)
+	return nil
+}
+
 // CallLogCorrelateArgs carries arguments for call_log.correlate.
 type CallLogCorrelateArgs struct {
 	// The ingress request. Groups a whole chain: the call an ingress received and every tool a running reagent reached beneath it.
@@ -865,6 +1651,17 @@ func (args CallLogCorrelateArgs) MarshalJSON() ([]byte, error) {
 	}{Action: CallLogCorrelate, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *CallLogCorrelateArgs) UnmarshalJSON(data []byte) error {
+	type fields CallLogCorrelateArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = CallLogCorrelateArgs(value)
+	return nil
+}
+
 // CallLogGetArgs carries arguments for call_log.get.
 type CallLogGetArgs struct {
 	// The row's id, as list answers it: the one recorded call's id, not its ingress request_id.
@@ -878,6 +1675,17 @@ func (args CallLogGetArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: CallLogGet, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *CallLogGetArgs) UnmarshalJSON(data []byte) error {
+	type fields CallLogGetArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = CallLogGetArgs(value)
+	return nil
 }
 
 // CallLogListArgs carries arguments for call_log.list.
@@ -905,6 +1713,17 @@ func (args CallLogListArgs) MarshalJSON() ([]byte, error) {
 	}{Action: CallLogList, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *CallLogListArgs) UnmarshalJSON(data []byte) error {
+	type fields CallLogListArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = CallLogListArgs(value)
+	return nil
+}
+
 // CallLogStatsArgs carries arguments for call_log.stats.
 type CallLogStatsArgs struct {
 	// Number of hours of request statistics (default: 1)
@@ -918,6 +1737,17 @@ func (args CallLogStatsArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: CallLogStats, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *CallLogStatsArgs) UnmarshalJSON(data []byte) error {
+	type fields CallLogStatsArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = CallLogStatsArgs(value)
+	return nil
 }
 
 // CanvasActivateArgs carries arguments for canvas.activate.
@@ -941,6 +1771,17 @@ func (args CanvasActivateArgs) MarshalJSON() ([]byte, error) {
 	}{Action: CanvasActivate, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *CanvasActivateArgs) UnmarshalJSON(data []byte) error {
+	type fields CanvasActivateArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = CanvasActivateArgs(value)
+	return nil
+}
+
 // CanvasCatalogArgs carries arguments for canvas.catalog.
 type CanvasCatalogArgs struct {
 }
@@ -952,6 +1793,17 @@ func (args CanvasCatalogArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: CanvasCatalog, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *CanvasCatalogArgs) UnmarshalJSON(data []byte) error {
+	type fields CanvasCatalogArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = CanvasCatalogArgs(value)
+	return nil
 }
 
 // CanvasRestoreArgs carries arguments for canvas.restore.
@@ -969,6 +1821,17 @@ func (args CanvasRestoreArgs) MarshalJSON() ([]byte, error) {
 	}{Action: CanvasRestore, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *CanvasRestoreArgs) UnmarshalJSON(data []byte) error {
+	type fields CanvasRestoreArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = CanvasRestoreArgs(value)
+	return nil
+}
+
 // CanvasVersionsArgs carries arguments for canvas.versions.
 type CanvasVersionsArgs struct {
 	// versions: the canvas, its tincture's reference with no version (t:local.garden)
@@ -982,6 +1845,17 @@ func (args CanvasVersionsArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: CanvasVersions, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *CanvasVersionsArgs) UnmarshalJSON(data []byte) error {
+	type fields CanvasVersionsArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = CanvasVersionsArgs(value)
+	return nil
 }
 
 // CanvasWriteArgs carries arguments for canvas.write.
@@ -1017,6 +1891,17 @@ func (args CanvasWriteArgs) MarshalJSON() ([]byte, error) {
 	}{Action: CanvasWrite, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *CanvasWriteArgs) UnmarshalJSON(data []byte) error {
+	type fields CanvasWriteArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = CanvasWriteArgs(value)
+	return nil
+}
+
 // CardActArgs carries arguments for card.act.
 type CardActArgs struct {
 	// act: each an answer, a dismissal or a change of one card, in order
@@ -1030,6 +1915,17 @@ func (args CardActArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: CardAct, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *CardActArgs) UnmarshalJSON(data []byte) error {
+	type fields CardActArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = CardActArgs(value)
+	return nil
 }
 
 type CardActArgsActsItem struct {
@@ -1091,6 +1987,17 @@ func (args ConfirmationCancelArgs) MarshalJSON() ([]byte, error) {
 	}{Action: ConfirmationCancel, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *ConfirmationCancelArgs) UnmarshalJSON(data []byte) error {
+	type fields ConfirmationCancelArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = ConfirmationCancelArgs(value)
+	return nil
+}
+
 // ConfirmationConfirmArgs carries arguments for confirmation.confirm.
 type ConfirmationConfirmArgs struct {
 	// The pending confirmation's ref, as confirmation.pending and the prompt.changes stream name it
@@ -1108,6 +2015,17 @@ func (args ConfirmationConfirmArgs) MarshalJSON() ([]byte, error) {
 	}{Action: ConfirmationConfirm, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *ConfirmationConfirmArgs) UnmarshalJSON(data []byte) error {
+	type fields ConfirmationConfirmArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = ConfirmationConfirmArgs(value)
+	return nil
+}
+
 // ConfirmationPendingArgs carries arguments for confirmation.pending.
 type ConfirmationPendingArgs struct {
 	// pending: one pending confirmation's ref, to read that request's record alone
@@ -1121,6 +2039,17 @@ func (args ConfirmationPendingArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: ConfirmationPending, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *ConfirmationPendingArgs) UnmarshalJSON(data []byte) error {
+	type fields ConfirmationPendingArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = ConfirmationPendingArgs(value)
+	return nil
 }
 
 // ConfirmationRequestArgs carries arguments for confirmation.request.
@@ -1138,6 +2067,17 @@ func (args ConfirmationRequestArgs) MarshalJSON() ([]byte, error) {
 	}{Action: ConfirmationRequest, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *ConfirmationRequestArgs) UnmarshalJSON(data []byte) error {
+	type fields ConfirmationRequestArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = ConfirmationRequestArgs(value)
+	return nil
+}
+
 // ConnectionsCreateArgs carries arguments for connections.create.
 type ConnectionsCreateArgs struct {
 	// The connection's name (required for every action but list; refresh takes it or all)
@@ -1153,6 +2093,17 @@ func (args ConnectionsCreateArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: ConnectionsCreate, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *ConnectionsCreateArgs) UnmarshalJSON(data []byte) error {
+	type fields ConnectionsCreateArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = ConnectionsCreateArgs(value)
+	return nil
 }
 
 type ConnectionsCreateArgsConfig struct {
@@ -1196,6 +2147,17 @@ func (args ConnectionsDeleteArgs) MarshalJSON() ([]byte, error) {
 	}{Action: ConnectionsDelete, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *ConnectionsDeleteArgs) UnmarshalJSON(data []byte) error {
+	type fields ConnectionsDeleteArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = ConnectionsDeleteArgs(value)
+	return nil
+}
+
 // ConnectionsDisableArgs carries arguments for connections.disable.
 type ConnectionsDisableArgs struct {
 	// The connection's name (required for every action but list; refresh takes it or all)
@@ -1209,6 +2171,17 @@ func (args ConnectionsDisableArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: ConnectionsDisable, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *ConnectionsDisableArgs) UnmarshalJSON(data []byte) error {
+	type fields ConnectionsDisableArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = ConnectionsDisableArgs(value)
+	return nil
 }
 
 // ConnectionsEnableArgs carries arguments for connections.enable.
@@ -1226,6 +2199,17 @@ func (args ConnectionsEnableArgs) MarshalJSON() ([]byte, error) {
 	}{Action: ConnectionsEnable, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *ConnectionsEnableArgs) UnmarshalJSON(data []byte) error {
+	type fields ConnectionsEnableArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = ConnectionsEnableArgs(value)
+	return nil
+}
+
 // ConnectionsGetArgs carries arguments for connections.get.
 type ConnectionsGetArgs struct {
 	// The connection's name (required for every action but list; refresh takes it or all)
@@ -1241,6 +2225,17 @@ func (args ConnectionsGetArgs) MarshalJSON() ([]byte, error) {
 	}{Action: ConnectionsGet, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *ConnectionsGetArgs) UnmarshalJSON(data []byte) error {
+	type fields ConnectionsGetArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = ConnectionsGetArgs(value)
+	return nil
+}
+
 // ConnectionsListArgs carries arguments for connections.list.
 type ConnectionsListArgs struct {
 }
@@ -1252,6 +2247,17 @@ func (args ConnectionsListArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: ConnectionsList, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *ConnectionsListArgs) UnmarshalJSON(data []byte) error {
+	type fields ConnectionsListArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = ConnectionsListArgs(value)
+	return nil
 }
 
 // ConnectionsRefreshArgs carries arguments for connections.refresh.
@@ -1271,6 +2277,17 @@ func (args ConnectionsRefreshArgs) MarshalJSON() ([]byte, error) {
 	}{Action: ConnectionsRefresh, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *ConnectionsRefreshArgs) UnmarshalJSON(data []byte) error {
+	type fields ConnectionsRefreshArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = ConnectionsRefreshArgs(value)
+	return nil
+}
+
 // ConnectionsTestArgs carries arguments for connections.test.
 type ConnectionsTestArgs struct {
 	// The connection's name (required for every action but list; refresh takes it or all)
@@ -1284,6 +2301,17 @@ func (args ConnectionsTestArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: ConnectionsTest, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *ConnectionsTestArgs) UnmarshalJSON(data []byte) error {
+	type fields ConnectionsTestArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = ConnectionsTestArgs(value)
+	return nil
 }
 
 // ConnectionsUpdateArgs carries arguments for connections.update.
@@ -1307,6 +2335,17 @@ func (args ConnectionsUpdateArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: ConnectionsUpdate, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *ConnectionsUpdateArgs) UnmarshalJSON(data []byte) error {
+	type fields ConnectionsUpdateArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = ConnectionsUpdateArgs(value)
+	return nil
 }
 
 type ConnectionsUpdateArgsConfig struct {
@@ -1348,6 +2387,17 @@ func (args DecisionCorrelateArgs) MarshalJSON() ([]byte, error) {
 	}{Action: DecisionCorrelate, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *DecisionCorrelateArgs) UnmarshalJSON(data []byte) error {
+	type fields DecisionCorrelateArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = DecisionCorrelateArgs(value)
+	return nil
+}
+
 // DecisionGetArgs carries arguments for decision.get.
 type DecisionGetArgs struct {
 	// Call ID
@@ -1363,6 +2413,17 @@ func (args DecisionGetArgs) MarshalJSON() ([]byte, error) {
 	}{Action: DecisionGet, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *DecisionGetArgs) UnmarshalJSON(data []byte) error {
+	type fields DecisionGetArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = DecisionGetArgs(value)
+	return nil
+}
+
 // DecisionGetGlobalArgs carries arguments for decision.get_global.
 type DecisionGetGlobalArgs struct {
 	// Call ID
@@ -1376,6 +2437,17 @@ func (args DecisionGetGlobalArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: DecisionGetGlobal, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *DecisionGetGlobalArgs) UnmarshalJSON(data []byte) error {
+	type fields DecisionGetGlobalArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = DecisionGetGlobalArgs(value)
+	return nil
 }
 
 // DecisionListArgs carries arguments for decision.list.
@@ -1403,6 +2475,17 @@ func (args DecisionListArgs) MarshalJSON() ([]byte, error) {
 	}{Action: DecisionList, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *DecisionListArgs) UnmarshalJSON(data []byte) error {
+	type fields DecisionListArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = DecisionListArgs(value)
+	return nil
+}
+
 // DecisionListGlobalArgs carries arguments for decision.list_global.
 type DecisionListGlobalArgs struct {
 	// The ingress request. Groups a whole chain: the call an ingress received and every tool a running reagent reached beneath it.
@@ -1428,6 +2511,17 @@ func (args DecisionListGlobalArgs) MarshalJSON() ([]byte, error) {
 	}{Action: DecisionListGlobal, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *DecisionListGlobalArgs) UnmarshalJSON(data []byte) error {
+	type fields DecisionListGlobalArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = DecisionListGlobalArgs(value)
+	return nil
+}
+
 // DoorAllowArgs carries arguments for door.allow.
 type DoorAllowArgs struct {
 	// A person identifier (per_…), a handle (@name) or * to allow; a person's id (usr_…), a person identifier or a handle to deny. A handle is resolved at the registry and its identifier written, labelled with the handle (allow, deny)
@@ -1447,6 +2541,17 @@ func (args DoorAllowArgs) MarshalJSON() ([]byte, error) {
 	}{Action: DoorAllow, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *DoorAllowArgs) UnmarshalJSON(data []byte) error {
+	type fields DoorAllowArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = DoorAllowArgs(value)
+	return nil
+}
+
 // DoorClearAdminArgs carries arguments for door.clear_admin.
 type DoorClearAdminArgs struct {
 	// A person of this CYFR: their id (usr_…), their account's identifier (per_…) or the name they hold here (@name) (mark_admin, clear_admin)
@@ -1460,6 +2565,17 @@ func (args DoorClearAdminArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: DoorClearAdmin, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *DoorClearAdminArgs) UnmarshalJSON(data []byte) error {
+	type fields DoorClearAdminArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = DoorClearAdminArgs(value)
+	return nil
 }
 
 // DoorDenyArgs carries arguments for door.deny.
@@ -1481,6 +2597,17 @@ func (args DoorDenyArgs) MarshalJSON() ([]byte, error) {
 	}{Action: DoorDeny, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *DoorDenyArgs) UnmarshalJSON(data []byte) error {
+	type fields DoorDenyArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = DoorDenyArgs(value)
+	return nil
+}
+
 // DoorListArgs carries arguments for door.list.
 type DoorListArgs struct {
 }
@@ -1492,6 +2619,17 @@ func (args DoorListArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: DoorList, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *DoorListArgs) UnmarshalJSON(data []byte) error {
+	type fields DoorListArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = DoorListArgs(value)
+	return nil
 }
 
 // DoorMarkAdminArgs carries arguments for door.mark_admin.
@@ -1507,6 +2645,17 @@ func (args DoorMarkAdminArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: DoorMarkAdmin, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *DoorMarkAdminArgs) UnmarshalJSON(data []byte) error {
+	type fields DoorMarkAdminArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = DoorMarkAdminArgs(value)
+	return nil
 }
 
 // DoorRemoveArgs carries arguments for door.remove.
@@ -1526,6 +2675,17 @@ func (args DoorRemoveArgs) MarshalJSON() ([]byte, error) {
 	}{Action: DoorRemove, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *DoorRemoveArgs) UnmarshalJSON(data []byte) error {
+	type fields DoorRemoveArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = DoorRemoveArgs(value)
+	return nil
+}
+
 // DoorRequestsArgs carries arguments for door.requests.
 type DoorRequestsArgs struct {
 }
@@ -1537,6 +2697,17 @@ func (args DoorRequestsArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: DoorRequests, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *DoorRequestsArgs) UnmarshalJSON(data []byte) error {
+	type fields DoorRequestsArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = DoorRequestsArgs(value)
+	return nil
 }
 
 // DoorResolveArgs carries arguments for door.resolve.
@@ -1556,6 +2727,17 @@ func (args DoorResolveArgs) MarshalJSON() ([]byte, error) {
 	}{Action: DoorResolve, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *DoorResolveArgs) UnmarshalJSON(data []byte) error {
+	type fields DoorResolveArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = DoorResolveArgs(value)
+	return nil
+}
+
 // EntryCategoriesArgs carries arguments for entry.categories.
 type EntryCategoriesArgs struct {
 }
@@ -1567,6 +2749,17 @@ func (args EntryCategoriesArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: EntryCategories, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *EntryCategoriesArgs) UnmarshalJSON(data []byte) error {
+	type fields EntryCategoriesArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = EntryCategoriesArgs(value)
+	return nil
 }
 
 // EntryCreateArgs carries arguments for entry.create.
@@ -1590,6 +2783,17 @@ func (args EntryCreateArgs) MarshalJSON() ([]byte, error) {
 	}{Action: EntryCreate, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *EntryCreateArgs) UnmarshalJSON(data []byte) error {
+	type fields EntryCreateArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = EntryCreateArgs(value)
+	return nil
+}
+
 // EntryDeleteArgs carries arguments for entry.delete.
 type EntryDeleteArgs struct {
 	// An entry's reference, kind:publisher.name:version, its kind r for a reagent or t for a tincture (e.g. r:moonmoon69.airtable:0.1.0). Use the entry_ref value from search/list results. For status, omit it for a whole-athanor overview (provenance, shipped versions and superseded flags per entry).
@@ -1605,6 +2809,17 @@ func (args EntryDeleteArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: EntryDelete, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *EntryDeleteArgs) UnmarshalJSON(data []byte) error {
+	type fields EntryDeleteArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = EntryDeleteArgs(value)
+	return nil
 }
 
 type EntryDeleteArgsShown struct {
@@ -1644,6 +2859,17 @@ func (args EntryDeprecateArgs) MarshalJSON() ([]byte, error) {
 	}{Action: EntryDeprecate, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *EntryDeprecateArgs) UnmarshalJSON(data []byte) error {
+	type fields EntryDeprecateArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = EntryDeprecateArgs(value)
+	return nil
+}
+
 // EntryDiscoverArgs carries arguments for entry.discover.
 type EntryDiscoverArgs struct {
 	// Publisher namespace filter (discover action)
@@ -1659,6 +2885,17 @@ func (args EntryDiscoverArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: EntryDiscover, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *EntryDiscoverArgs) UnmarshalJSON(data []byte) error {
+	type fields EntryDiscoverArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = EntryDiscoverArgs(value)
+	return nil
 }
 
 // EntryForkArgs carries arguments for entry.fork.
@@ -1680,6 +2917,17 @@ func (args EntryForkArgs) MarshalJSON() ([]byte, error) {
 	}{Action: EntryFork, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *EntryForkArgs) UnmarshalJSON(data []byte) error {
+	type fields EntryForkArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = EntryForkArgs(value)
+	return nil
+}
+
 // EntryGetBlobArgs carries arguments for entry.get_blob.
 type EntryGetBlobArgs struct {
 	// A reagent's digest (get_blob action)
@@ -1693,6 +2941,17 @@ func (args EntryGetBlobArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: EntryGetBlob, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *EntryGetBlobArgs) UnmarshalJSON(data []byte) error {
+	type fields EntryGetBlobArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = EntryGetBlobArgs(value)
+	return nil
 }
 
 // EntryInspectArgs carries arguments for entry.inspect.
@@ -1710,6 +2969,17 @@ func (args EntryInspectArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: EntryInspect, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *EntryInspectArgs) UnmarshalJSON(data []byte) error {
+	type fields EntryInspectArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = EntryInspectArgs(value)
+	return nil
 }
 
 // EntryListArgs carries arguments for entry.list.
@@ -1731,6 +3001,17 @@ func (args EntryListArgs) MarshalJSON() ([]byte, error) {
 	}{Action: EntryList, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *EntryListArgs) UnmarshalJSON(data []byte) error {
+	type fields EntryListArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = EntryListArgs(value)
+	return nil
+}
+
 // EntryPullArgs carries arguments for entry.pull.
 type EntryPullArgs struct {
 	// An entry's reference, kind:publisher.name:version, its kind r for a reagent or t for a tincture (e.g. r:moonmoon69.airtable:0.1.0). Use the entry_ref value from search/list results. For status, omit it for a whole-athanor overview (provenance, shipped versions and superseded flags per entry).
@@ -1746,6 +3027,17 @@ func (args EntryPullArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: EntryPull, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *EntryPullArgs) UnmarshalJSON(data []byte) error {
+	type fields EntryPullArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = EntryPullArgs(value)
+	return nil
 }
 
 // EntryPushArgs carries arguments for entry.push.
@@ -1767,6 +3059,17 @@ func (args EntryPushArgs) MarshalJSON() ([]byte, error) {
 	}{Action: EntryPush, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *EntryPushArgs) UnmarshalJSON(data []byte) error {
+	type fields EntryPushArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = EntryPushArgs(value)
+	return nil
+}
+
 // EntryReadResourceArgs carries arguments for entry.read_resource.
 type EntryReadResourceArgs struct {
 	// compendium://entries/{reference} for an entry's metadata, or compendium://assets/{reference}/{path} for one of its files
@@ -1780,6 +3083,17 @@ func (args EntryReadResourceArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: EntryReadResource, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *EntryReadResourceArgs) UnmarshalJSON(data []byte) error {
+	type fields EntryReadResourceArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = EntryReadResourceArgs(value)
+	return nil
 }
 
 // EntryRemovalArgs carries arguments for entry.removal.
@@ -1797,6 +3111,17 @@ func (args EntryRemovalArgs) MarshalJSON() ([]byte, error) {
 	}{Action: EntryRemoval, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *EntryRemovalArgs) UnmarshalJSON(data []byte) error {
+	type fields EntryRemovalArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = EntryRemovalArgs(value)
+	return nil
+}
+
 // EntryResetArgs carries arguments for entry.reset.
 type EntryResetArgs struct {
 	// An entry's reference, kind:publisher.name:version, its kind r for a reagent or t for a tincture (e.g. r:moonmoon69.airtable:0.1.0). Use the entry_ref value from search/list results. For status, omit it for a whole-athanor overview (provenance, shipped versions and superseded flags per entry).
@@ -1810,6 +3135,17 @@ func (args EntryResetArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: EntryReset, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *EntryResetArgs) UnmarshalJSON(data []byte) error {
+	type fields EntryResetArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = EntryResetArgs(value)
+	return nil
 }
 
 // EntrySearchArgs carries arguments for entry.search.
@@ -1841,6 +3177,17 @@ func (args EntrySearchArgs) MarshalJSON() ([]byte, error) {
 	}{Action: EntrySearch, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *EntrySearchArgs) UnmarshalJSON(data []byte) error {
+	type fields EntrySearchArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = EntrySearchArgs(value)
+	return nil
+}
+
 // EntryStatusArgs carries arguments for entry.status.
 type EntryStatusArgs struct {
 	// An entry's reference, kind:publisher.name:version, its kind r for a reagent or t for a tincture (e.g. r:moonmoon69.airtable:0.1.0). Use the entry_ref value from search/list results. For status, omit it for a whole-athanor overview (provenance, shipped versions and superseded flags per entry).
@@ -1854,6 +3201,17 @@ func (args EntryStatusArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: EntryStatus, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *EntryStatusArgs) UnmarshalJSON(data []byte) error {
+	type fields EntryStatusArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = EntryStatusArgs(value)
+	return nil
 }
 
 // EntryYankArgs carries arguments for entry.yank.
@@ -1873,6 +3231,17 @@ func (args EntryYankArgs) MarshalJSON() ([]byte, error) {
 	}{Action: EntryYank, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *EntryYankArgs) UnmarshalJSON(data []byte) error {
+	type fields EntryYankArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = EntryYankArgs(value)
+	return nil
+}
+
 // ExecutionCancelArgs carries arguments for execution.cancel.
 type ExecutionCancelArgs struct {
 	// Execution ID (logs/cancel actions)
@@ -1886,6 +3255,17 @@ func (args ExecutionCancelArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: ExecutionCancel, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *ExecutionCancelArgs) UnmarshalJSON(data []byte) error {
+	type fields ExecutionCancelArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = ExecutionCancelArgs(value)
+	return nil
 }
 
 // ExecutionListArgs carries arguments for execution.list.
@@ -1905,6 +3285,17 @@ func (args ExecutionListArgs) MarshalJSON() ([]byte, error) {
 	}{Action: ExecutionList, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *ExecutionListArgs) UnmarshalJSON(data []byte) error {
+	type fields ExecutionListArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = ExecutionListArgs(value)
+	return nil
+}
+
 // ExecutionLogsArgs carries arguments for execution.logs.
 type ExecutionLogsArgs struct {
 	// Execution ID (logs/cancel actions)
@@ -1918,6 +3309,17 @@ func (args ExecutionLogsArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: ExecutionLogs, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *ExecutionLogsArgs) UnmarshalJSON(data []byte) error {
+	type fields ExecutionLogsArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = ExecutionLogsArgs(value)
+	return nil
 }
 
 // ExecutionReadResourceArgs carries arguments for execution.read_resource.
@@ -1935,6 +3337,17 @@ func (args ExecutionReadResourceArgs) MarshalJSON() ([]byte, error) {
 	}{Action: ExecutionReadResource, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *ExecutionReadResourceArgs) UnmarshalJSON(data []byte) error {
+	type fields ExecutionReadResourceArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = ExecutionReadResourceArgs(value)
+	return nil
+}
+
 // ExecutionRetryArgs carries arguments for execution.retry.
 type ExecutionRetryArgs struct {
 	// retry: the failed run to run again, one a schedule or a feed started; it runs as a new run with the same reagent and call, answered accepted with the new run's id once it starts
@@ -1948,6 +3361,17 @@ func (args ExecutionRetryArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: ExecutionRetry, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *ExecutionRetryArgs) UnmarshalJSON(data []byte) error {
+	type fields ExecutionRetryArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = ExecutionRetryArgs(value)
+	return nil
 }
 
 // ExecutionRunArgs carries arguments for execution.run.
@@ -1971,6 +3395,17 @@ func (args ExecutionRunArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: ExecutionRun, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *ExecutionRunArgs) UnmarshalJSON(data []byte) error {
+	type fields ExecutionRunArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = ExecutionRunArgs(value)
+	return nil
 }
 
 type ExecutionRunArgsVerify struct {
@@ -2012,6 +3447,17 @@ func (args ExecutionRunStreamArgs) MarshalJSON() ([]byte, error) {
 	}{Action: ExecutionRunStream, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *ExecutionRunStreamArgs) UnmarshalJSON(data []byte) error {
+	type fields ExecutionRunStreamArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = ExecutionRunStreamArgs(value)
+	return nil
+}
+
 type ExecutionRunStreamArgsVerify struct {
 	// The signer identity the reagent's row must record, exactly: a keyed signature records 'key:sha256:<hex>' of its key; a keyless one records none, so a pin on it is refused
 	Identity Field[string] `json:"identity,omitzero"`
@@ -2043,6 +3489,17 @@ func (args ExecutionStatusArgs) MarshalJSON() ([]byte, error) {
 	}{Action: ExecutionStatus, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *ExecutionStatusArgs) UnmarshalJSON(data []byte) error {
+	type fields ExecutionStatusArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = ExecutionStatusArgs(value)
+	return nil
+}
+
 // FeedBindArgs carries arguments for feed.bind.
 type FeedBindArgs struct {
 	// bind: the feed's name, unique among the athanor's live feeds; a canvas reads the feed by it
@@ -2070,6 +3527,17 @@ func (args FeedBindArgs) MarshalJSON() ([]byte, error) {
 	}{Action: FeedBind, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *FeedBindArgs) UnmarshalJSON(data []byte) error {
+	type fields FeedBindArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = FeedBindArgs(value)
+	return nil
+}
+
 // FeedListArgs carries arguments for feed.list.
 type FeedListArgs struct {
 }
@@ -2081,6 +3549,17 @@ func (args FeedListArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: FeedList, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *FeedListArgs) UnmarshalJSON(data []byte) error {
+	type fields FeedListArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = FeedListArgs(value)
+	return nil
 }
 
 // FeedPressArgs carries arguments for feed.press.
@@ -2102,6 +3581,17 @@ func (args FeedPressArgs) MarshalJSON() ([]byte, error) {
 	}{Action: FeedPress, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *FeedPressArgs) UnmarshalJSON(data []byte) error {
+	type fields FeedPressArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = FeedPressArgs(value)
+	return nil
+}
+
 // FeedRemoveArgs carries arguments for feed.remove.
 type FeedRemoveArgs struct {
 	// remove, press: the feed's binding id, as bind and list answer it
@@ -2115,6 +3605,17 @@ func (args FeedRemoveArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: FeedRemove, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *FeedRemoveArgs) UnmarshalJSON(data []byte) error {
+	type fields FeedRemoveArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = FeedRemoveArgs(value)
+	return nil
 }
 
 // FileAcceptArgs carries arguments for file.accept.
@@ -2134,6 +3635,17 @@ func (args FileAcceptArgs) MarshalJSON() ([]byte, error) {
 	}{Action: FileAccept, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *FileAcceptArgs) UnmarshalJSON(data []byte) error {
+	type fields FileAcceptArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = FileAcceptArgs(value)
+	return nil
+}
+
 // FileDeclineArgs carries arguments for file.decline.
 type FileDeclineArgs struct {
 	// The offer, ofr_…
@@ -2147,6 +3659,17 @@ func (args FileDeclineArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: FileDecline, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *FileDeclineArgs) UnmarshalJSON(data []byte) error {
+	type fields FileDeclineArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = FileDeclineArgs(value)
+	return nil
 }
 
 // FileDeleteArgs carries arguments for file.delete.
@@ -2164,6 +3687,17 @@ func (args FileDeleteArgs) MarshalJSON() ([]byte, error) {
 	}{Action: FileDelete, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *FileDeleteArgs) UnmarshalJSON(data []byte) error {
+	type fields FileDeleteArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = FileDeleteArgs(value)
+	return nil
+}
+
 // FileListArgs carries arguments for file.list.
 type FileListArgs struct {
 	// A folder-relative path, like data/reports/q3.csv
@@ -2177,6 +3711,17 @@ func (args FileListArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: FileList, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *FileListArgs) UnmarshalJSON(data []byte) error {
+	type fields FileListArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = FileListArgs(value)
+	return nil
 }
 
 // FileMoveArgs carries arguments for file.move.
@@ -2194,6 +3739,17 @@ func (args FileMoveArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: FileMove, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *FileMoveArgs) UnmarshalJSON(data []byte) error {
+	type fields FileMoveArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = FileMoveArgs(value)
+	return nil
 }
 
 // FileOfferArgs carries arguments for file.offer.
@@ -2215,6 +3771,17 @@ func (args FileOfferArgs) MarshalJSON() ([]byte, error) {
 	}{Action: FileOffer, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *FileOfferArgs) UnmarshalJSON(data []byte) error {
+	type fields FileOfferArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = FileOfferArgs(value)
+	return nil
+}
+
 // FileOffersArgs carries arguments for file.offers.
 type FileOffersArgs struct {
 }
@@ -2226,6 +3793,17 @@ func (args FileOffersArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: FileOffers, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *FileOffersArgs) UnmarshalJSON(data []byte) error {
+	type fields FileOffersArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = FileOffersArgs(value)
+	return nil
 }
 
 // FileReadArgs carries arguments for file.read.
@@ -2243,6 +3821,17 @@ func (args FileReadArgs) MarshalJSON() ([]byte, error) {
 	}{Action: FileRead, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *FileReadArgs) UnmarshalJSON(data []byte) error {
+	type fields FileReadArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = FileReadArgs(value)
+	return nil
+}
+
 // FileWithdrawArgs carries arguments for file.withdraw.
 type FileWithdrawArgs struct {
 	// The offer, ofr_…
@@ -2256,6 +3845,17 @@ func (args FileWithdrawArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: FileWithdraw, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *FileWithdrawArgs) UnmarshalJSON(data []byte) error {
+	type fields FileWithdrawArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = FileWithdrawArgs(value)
+	return nil
 }
 
 // FileWriteArgs carries arguments for file.write.
@@ -2277,6 +3877,17 @@ func (args FileWriteArgs) MarshalJSON() ([]byte, error) {
 	}{Action: FileWrite, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *FileWriteArgs) UnmarshalJSON(data []byte) error {
+	type fields FileWriteArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = FileWriteArgs(value)
+	return nil
+}
+
 // InvitationCreateArgs carries arguments for invitation.create.
 type InvitationCreateArgs struct {
 	// The shared thread the newcomer is seated in, which you sit in. Left out, the invitation seats them in no thread: the platform administrator's alone (create)
@@ -2296,6 +3907,17 @@ func (args InvitationCreateArgs) MarshalJSON() ([]byte, error) {
 	}{Action: InvitationCreate, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *InvitationCreateArgs) UnmarshalJSON(data []byte) error {
+	type fields InvitationCreateArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = InvitationCreateArgs(value)
+	return nil
+}
+
 // InvitationListArgs carries arguments for invitation.list.
 type InvitationListArgs struct {
 }
@@ -2307,6 +3929,17 @@ func (args InvitationListArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: InvitationList, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *InvitationListArgs) UnmarshalJSON(data []byte) error {
+	type fields InvitationListArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = InvitationListArgs(value)
+	return nil
 }
 
 // InvitationRevokeArgs carries arguments for invitation.revoke.
@@ -2322,6 +3955,17 @@ func (args InvitationRevokeArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: InvitationRevoke, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *InvitationRevokeArgs) UnmarshalJSON(data []byte) error {
+	type fields InvitationRevokeArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = InvitationRevokeArgs(value)
+	return nil
 }
 
 // KeyCreateArgs carries arguments for key.create.
@@ -2345,6 +3989,17 @@ func (args KeyCreateArgs) MarshalJSON() ([]byte, error) {
 	}{Action: KeyCreate, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *KeyCreateArgs) UnmarshalJSON(data []byte) error {
+	type fields KeyCreateArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = KeyCreateArgs(value)
+	return nil
+}
+
 // KeyGetArgs carries arguments for key.get.
 type KeyGetArgs struct {
 	// Human-readable name for the key
@@ -2360,6 +4015,17 @@ func (args KeyGetArgs) MarshalJSON() ([]byte, error) {
 	}{Action: KeyGet, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *KeyGetArgs) UnmarshalJSON(data []byte) error {
+	type fields KeyGetArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = KeyGetArgs(value)
+	return nil
+}
+
 // KeyListArgs carries arguments for key.list.
 type KeyListArgs struct {
 }
@@ -2371,6 +4037,17 @@ func (args KeyListArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: KeyList, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *KeyListArgs) UnmarshalJSON(data []byte) error {
+	type fields KeyListArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = KeyListArgs(value)
+	return nil
 }
 
 // KeyReenableArgs carries arguments for key.reenable.
@@ -2386,6 +4063,17 @@ func (args KeyReenableArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: KeyReenable, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *KeyReenableArgs) UnmarshalJSON(data []byte) error {
+	type fields KeyReenableArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = KeyReenableArgs(value)
+	return nil
 }
 
 // KeyRevokeArgs carries arguments for key.revoke.
@@ -2405,6 +4093,17 @@ func (args KeyRevokeArgs) MarshalJSON() ([]byte, error) {
 	}{Action: KeyRevoke, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *KeyRevokeArgs) UnmarshalJSON(data []byte) error {
+	type fields KeyRevokeArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = KeyRevokeArgs(value)
+	return nil
+}
+
 // KeyRotateArgs carries arguments for key.rotate.
 type KeyRotateArgs struct {
 	// Human-readable name for the key
@@ -2418,6 +4117,17 @@ func (args KeyRotateArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: KeyRotate, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *KeyRotateArgs) UnmarshalJSON(data []byte) error {
+	type fields KeyRotateArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = KeyRotateArgs(value)
+	return nil
 }
 
 // LayoutArrangeArgs carries arguments for layout.arrange.
@@ -2439,6 +4149,17 @@ func (args LayoutArrangeArgs) MarshalJSON() ([]byte, error) {
 	}{Action: LayoutArrange, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *LayoutArrangeArgs) UnmarshalJSON(data []byte) error {
+	type fields LayoutArrangeArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = LayoutArrangeArgs(value)
+	return nil
+}
+
 // LayoutEditArgs carries arguments for layout.edit.
 type LayoutEditArgs struct {
 	// edit: the whole layout document — {version: 4, daily: the daily thread's canvas, workspace: the canvas of a workspace thread that names none, postures: {hand|desk: {tinctures: [{tincture, placement: window|tile|full, order, minimised, and for a window geometry: {x, y, w, h}, for a tile side: left|right and share}]}}, playground: the daily thread's playground, as a window without its tincture, optional}, each canvas a versionless tincture reference, positions and sizes in hundredths of a percent of the viewport
@@ -2454,6 +4175,17 @@ func (args LayoutEditArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: LayoutEdit, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *LayoutEditArgs) UnmarshalJSON(data []byte) error {
+	type fields LayoutEditArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = LayoutEditArgs(value)
+	return nil
 }
 
 // LayoutGetArgs carries arguments for layout.get.
@@ -2473,6 +4205,17 @@ func (args LayoutGetArgs) MarshalJSON() ([]byte, error) {
 	}{Action: LayoutGet, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *LayoutGetArgs) UnmarshalJSON(data []byte) error {
+	type fields LayoutGetArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = LayoutGetArgs(value)
+	return nil
+}
+
 // NotesForgetArgs carries arguments for notes.forget.
 type NotesForgetArgs struct {
 	// What the note is called (keep, pin, read, forget)
@@ -2486,6 +4229,17 @@ func (args NotesForgetArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: NotesForget, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *NotesForgetArgs) UnmarshalJSON(data []byte) error {
+	type fields NotesForgetArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = NotesForgetArgs(value)
+	return nil
 }
 
 // NotesKeepArgs carries arguments for notes.keep.
@@ -2509,6 +4263,17 @@ func (args NotesKeepArgs) MarshalJSON() ([]byte, error) {
 	}{Action: NotesKeep, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *NotesKeepArgs) UnmarshalJSON(data []byte) error {
+	type fields NotesKeepArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = NotesKeepArgs(value)
+	return nil
+}
+
 // NotesListArgs carries arguments for notes.list.
 type NotesListArgs struct {
 	// list, search: how many to answer at most (default 100).
@@ -2524,6 +4289,17 @@ func (args NotesListArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: NotesList, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *NotesListArgs) UnmarshalJSON(data []byte) error {
+	type fields NotesListArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = NotesListArgs(value)
+	return nil
 }
 
 // NotesPinArgs carries arguments for notes.pin.
@@ -2549,6 +4325,17 @@ func (args NotesPinArgs) MarshalJSON() ([]byte, error) {
 	}{Action: NotesPin, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *NotesPinArgs) UnmarshalJSON(data []byte) error {
+	type fields NotesPinArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = NotesPinArgs(value)
+	return nil
+}
+
 // NotesReadArgs carries arguments for notes.read.
 type NotesReadArgs struct {
 	// What the note is called (keep, pin, read, forget)
@@ -2562,6 +4349,17 @@ func (args NotesReadArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: NotesRead, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *NotesReadArgs) UnmarshalJSON(data []byte) error {
+	type fields NotesReadArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = NotesReadArgs(value)
+	return nil
 }
 
 // NotesSearchArgs carries arguments for notes.search.
@@ -2583,6 +4381,17 @@ func (args NotesSearchArgs) MarshalJSON() ([]byte, error) {
 	}{Action: NotesSearch, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *NotesSearchArgs) UnmarshalJSON(data []byte) error {
+	type fields NotesSearchArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = NotesSearchArgs(value)
+	return nil
+}
+
 // OauthDeleteClientArgs carries arguments for oauth.delete_client.
 type OauthDeleteClientArgs struct {
 	// OAuth provider name (e.g. 'google')
@@ -2600,6 +4409,17 @@ func (args OauthDeleteClientArgs) MarshalJSON() ([]byte, error) {
 	}{Action: OauthDeleteClient, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *OauthDeleteClientArgs) UnmarshalJSON(data []byte) error {
+	type fields OauthDeleteClientArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = OauthDeleteClientArgs(value)
+	return nil
+}
+
 // OauthListArgs carries arguments for oauth.list.
 type OauthListArgs struct {
 }
@@ -2611,6 +4431,17 @@ func (args OauthListArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: OauthList, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *OauthListArgs) UnmarshalJSON(data []byte) error {
+	type fields OauthListArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = OauthListArgs(value)
+	return nil
 }
 
 // OauthSetClientArgs carries arguments for oauth.set_client.
@@ -2632,6 +4463,17 @@ func (args OauthSetClientArgs) MarshalJSON() ([]byte, error) {
 	}{Action: OauthSetClient, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *OauthSetClientArgs) UnmarshalJSON(data []byte) error {
+	type fields OauthSetClientArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = OauthSetClientArgs(value)
+	return nil
+}
+
 // PairingAllowAgainArgs carries arguments for pairing.allow_again.
 type PairingAllowAgainArgs struct {
 	// The paired client (pcl_…) (renew, remove, allow_again)
@@ -2645,6 +4487,17 @@ func (args PairingAllowAgainArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: PairingAllowAgain, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *PairingAllowAgainArgs) UnmarshalJSON(data []byte) error {
+	type fields PairingAllowAgainArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = PairingAllowAgainArgs(value)
+	return nil
 }
 
 // PairingApproveArgs carries arguments for pairing.approve.
@@ -2662,6 +4515,17 @@ func (args PairingApproveArgs) MarshalJSON() ([]byte, error) {
 	}{Action: PairingApprove, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *PairingApproveArgs) UnmarshalJSON(data []byte) error {
+	type fields PairingApproveArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = PairingApproveArgs(value)
+	return nil
+}
+
 // PairingInstallsArgs carries arguments for pairing.installs.
 type PairingInstallsArgs struct {
 }
@@ -2673,6 +4537,17 @@ func (args PairingInstallsArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: PairingInstalls, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *PairingInstallsArgs) UnmarshalJSON(data []byte) error {
+	type fields PairingInstallsArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = PairingInstallsArgs(value)
+	return nil
 }
 
 // PairingListArgs carries arguments for pairing.list.
@@ -2688,6 +4563,17 @@ func (args PairingListArgs) MarshalJSON() ([]byte, error) {
 	}{Action: PairingList, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *PairingListArgs) UnmarshalJSON(data []byte) error {
+	type fields PairingListArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = PairingListArgs(value)
+	return nil
+}
+
 // PairingRemoveArgs carries arguments for pairing.remove.
 type PairingRemoveArgs struct {
 	// The paired client (pcl_…) (renew, remove, allow_again)
@@ -2701,6 +4587,17 @@ func (args PairingRemoveArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: PairingRemove, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *PairingRemoveArgs) UnmarshalJSON(data []byte) error {
+	type fields PairingRemoveArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = PairingRemoveArgs(value)
+	return nil
 }
 
 // PairingRenewArgs carries arguments for pairing.renew.
@@ -2720,6 +4617,17 @@ func (args PairingRenewArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: PairingRenew, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *PairingRenewArgs) UnmarshalJSON(data []byte) error {
+	type fields PairingRenewArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = PairingRenewArgs(value)
+	return nil
 }
 
 type PairingRenewArgsProof struct {
@@ -2760,6 +4668,17 @@ func (args PairingResolveArgs) MarshalJSON() ([]byte, error) {
 	}{Action: PairingResolve, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *PairingResolveArgs) UnmarshalJSON(data []byte) error {
+	type fields PairingResolveArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = PairingResolveArgs(value)
+	return nil
+}
+
 // PairingWaitingArgs carries arguments for pairing.waiting.
 type PairingWaitingArgs struct {
 	// waiting: one waiting passkey's ref, to read that one alone
@@ -2773,6 +4692,17 @@ func (args PairingWaitingArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: PairingWaiting, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *PairingWaitingArgs) UnmarshalJSON(data []byte) error {
+	type fields PairingWaitingArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = PairingWaitingArgs(value)
+	return nil
 }
 
 // PolicyLogCorrelateArgs carries arguments for policy_log.correlate.
@@ -2790,6 +4720,17 @@ func (args PolicyLogCorrelateArgs) MarshalJSON() ([]byte, error) {
 	}{Action: PolicyLogCorrelate, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *PolicyLogCorrelateArgs) UnmarshalJSON(data []byte) error {
+	type fields PolicyLogCorrelateArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = PolicyLogCorrelateArgs(value)
+	return nil
+}
+
 // PolicyLogGetArgs carries arguments for policy_log.get.
 type PolicyLogGetArgs struct {
 	// Policy log ID
@@ -2803,6 +4744,17 @@ func (args PolicyLogGetArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: PolicyLogGet, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *PolicyLogGetArgs) UnmarshalJSON(data []byte) error {
+	type fields PolicyLogGetArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = PolicyLogGetArgs(value)
+	return nil
 }
 
 // PolicyLogListArgs carries arguments for policy_log.list.
@@ -2828,6 +4780,17 @@ func (args PolicyLogListArgs) MarshalJSON() ([]byte, error) {
 	}{Action: PolicyLogList, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *PolicyLogListArgs) UnmarshalJSON(data []byte) error {
+	type fields PolicyLogListArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = PolicyLogListArgs(value)
+	return nil
+}
+
 // ProgramsCreateArgs carries arguments for programs.create.
 type ProgramsCreateArgs struct {
 	// The program's name (required for every action but list; refresh takes it or all)
@@ -2843,6 +4806,17 @@ func (args ProgramsCreateArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: ProgramsCreate, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *ProgramsCreateArgs) UnmarshalJSON(data []byte) error {
+	type fields ProgramsCreateArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = ProgramsCreateArgs(value)
+	return nil
 }
 
 type ProgramsCreateArgsConfig struct {
@@ -2894,6 +4868,17 @@ func (args ProgramsDeleteArgs) MarshalJSON() ([]byte, error) {
 	}{Action: ProgramsDelete, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *ProgramsDeleteArgs) UnmarshalJSON(data []byte) error {
+	type fields ProgramsDeleteArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = ProgramsDeleteArgs(value)
+	return nil
+}
+
 // ProgramsDisableArgs carries arguments for programs.disable.
 type ProgramsDisableArgs struct {
 	// The program's name (required for every action but list; refresh takes it or all)
@@ -2907,6 +4892,17 @@ func (args ProgramsDisableArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: ProgramsDisable, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *ProgramsDisableArgs) UnmarshalJSON(data []byte) error {
+	type fields ProgramsDisableArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = ProgramsDisableArgs(value)
+	return nil
 }
 
 // ProgramsEnableArgs carries arguments for programs.enable.
@@ -2924,6 +4920,17 @@ func (args ProgramsEnableArgs) MarshalJSON() ([]byte, error) {
 	}{Action: ProgramsEnable, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *ProgramsEnableArgs) UnmarshalJSON(data []byte) error {
+	type fields ProgramsEnableArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = ProgramsEnableArgs(value)
+	return nil
+}
+
 // ProgramsGetArgs carries arguments for programs.get.
 type ProgramsGetArgs struct {
 	// The program's name (required for every action but list; refresh takes it or all)
@@ -2939,6 +4946,17 @@ func (args ProgramsGetArgs) MarshalJSON() ([]byte, error) {
 	}{Action: ProgramsGet, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *ProgramsGetArgs) UnmarshalJSON(data []byte) error {
+	type fields ProgramsGetArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = ProgramsGetArgs(value)
+	return nil
+}
+
 // ProgramsListArgs carries arguments for programs.list.
 type ProgramsListArgs struct {
 }
@@ -2950,6 +4968,17 @@ func (args ProgramsListArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: ProgramsList, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *ProgramsListArgs) UnmarshalJSON(data []byte) error {
+	type fields ProgramsListArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = ProgramsListArgs(value)
+	return nil
 }
 
 // ProgramsOpenArgs carries arguments for programs.open.
@@ -2975,6 +5004,17 @@ func (args ProgramsOpenArgs) MarshalJSON() ([]byte, error) {
 	}{Action: ProgramsOpen, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *ProgramsOpenArgs) UnmarshalJSON(data []byte) error {
+	type fields ProgramsOpenArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = ProgramsOpenArgs(value)
+	return nil
+}
+
 // ProgramsRefreshArgs carries arguments for programs.refresh.
 type ProgramsRefreshArgs struct {
 	// The program's name (required for every action but list; refresh takes it or all)
@@ -2992,6 +5032,17 @@ func (args ProgramsRefreshArgs) MarshalJSON() ([]byte, error) {
 	}{Action: ProgramsRefresh, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *ProgramsRefreshArgs) UnmarshalJSON(data []byte) error {
+	type fields ProgramsRefreshArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = ProgramsRefreshArgs(value)
+	return nil
+}
+
 // ProgramsRemoveDiskArgs carries arguments for programs.remove_disk.
 type ProgramsRemoveDiskArgs struct {
 	// The id (usr_…) of a person whose athanor is archived; their files in /work, every program's folder and those programs' sign-ins are removed
@@ -3005,6 +5056,17 @@ func (args ProgramsRemoveDiskArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: ProgramsRemoveDisk, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *ProgramsRemoveDiskArgs) UnmarshalJSON(data []byte) error {
+	type fields ProgramsRemoveDiskArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = ProgramsRemoveDiskArgs(value)
+	return nil
 }
 
 // ProgramsResetHomeArgs carries arguments for programs.reset_home.
@@ -3024,6 +5086,17 @@ func (args ProgramsResetHomeArgs) MarshalJSON() ([]byte, error) {
 	}{Action: ProgramsResetHome, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *ProgramsResetHomeArgs) UnmarshalJSON(data []byte) error {
+	type fields ProgramsResetHomeArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = ProgramsResetHomeArgs(value)
+	return nil
+}
+
 // ProgramsRestartArgs carries arguments for programs.restart.
 type ProgramsRestartArgs struct {
 	// The program's name (required for every action but list; refresh takes it or all)
@@ -3037,6 +5110,17 @@ func (args ProgramsRestartArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: ProgramsRestart, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *ProgramsRestartArgs) UnmarshalJSON(data []byte) error {
+	type fields ProgramsRestartArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = ProgramsRestartArgs(value)
+	return nil
 }
 
 // ProgramsSignInArgs carries arguments for programs.sign_in.
@@ -3056,6 +5140,17 @@ func (args ProgramsSignInArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: ProgramsSignIn, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *ProgramsSignInArgs) UnmarshalJSON(data []byte) error {
+	type fields ProgramsSignInArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = ProgramsSignInArgs(value)
+	return nil
 }
 
 // ProgramsSignInCodeArgs carries arguments for programs.sign_in_code.
@@ -3079,6 +5174,17 @@ func (args ProgramsSignInCodeArgs) MarshalJSON() ([]byte, error) {
 	}{Action: ProgramsSignInCode, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *ProgramsSignInCodeArgs) UnmarshalJSON(data []byte) error {
+	type fields ProgramsSignInCodeArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = ProgramsSignInCodeArgs(value)
+	return nil
+}
+
 // ProgramsTestArgs carries arguments for programs.test.
 type ProgramsTestArgs struct {
 	// The program's name (required for every action but list; refresh takes it or all)
@@ -3092,6 +5198,17 @@ func (args ProgramsTestArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: ProgramsTest, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *ProgramsTestArgs) UnmarshalJSON(data []byte) error {
+	type fields ProgramsTestArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = ProgramsTestArgs(value)
+	return nil
 }
 
 // ProgramsUpdateArgs carries arguments for programs.update.
@@ -3113,6 +5230,17 @@ func (args ProgramsUpdateArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: ProgramsUpdate, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *ProgramsUpdateArgs) UnmarshalJSON(data []byte) error {
+	type fields ProgramsUpdateArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = ProgramsUpdateArgs(value)
+	return nil
 }
 
 type ProgramsUpdateArgsConfig struct {
@@ -3166,6 +5294,17 @@ func (args ProgramsUpgradeArgs) MarshalJSON() ([]byte, error) {
 	}{Action: ProgramsUpgrade, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *ProgramsUpgradeArgs) UnmarshalJSON(data []byte) error {
+	type fields ProgramsUpgradeArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = ProgramsUpgradeArgs(value)
+	return nil
+}
+
 // QuestionAnswerArgs carries arguments for question.answer.
 type QuestionAnswerArgs struct {
 	// The question's ref, as question.pending and the prompt.changes stream name it
@@ -3185,6 +5324,17 @@ func (args QuestionAnswerArgs) MarshalJSON() ([]byte, error) {
 	}{Action: QuestionAnswer, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *QuestionAnswerArgs) UnmarshalJSON(data []byte) error {
+	type fields QuestionAnswerArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = QuestionAnswerArgs(value)
+	return nil
+}
+
 // QuestionAnswersArgs carries arguments for question.answers.
 type QuestionAnswersArgs struct {
 	// The reagent's publisher
@@ -3202,6 +5352,17 @@ func (args QuestionAnswersArgs) MarshalJSON() ([]byte, error) {
 	}{Action: QuestionAnswers, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *QuestionAnswersArgs) UnmarshalJSON(data []byte) error {
+	type fields QuestionAnswersArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = QuestionAnswersArgs(value)
+	return nil
+}
+
 // QuestionForgetArgs carries arguments for question.forget.
 type QuestionForgetArgs struct {
 	// forget: the permission's id, as question.answers lists it
@@ -3217,6 +5378,17 @@ func (args QuestionForgetArgs) MarshalJSON() ([]byte, error) {
 	}{Action: QuestionForget, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *QuestionForgetArgs) UnmarshalJSON(data []byte) error {
+	type fields QuestionForgetArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = QuestionForgetArgs(value)
+	return nil
+}
+
 // QuestionPendingArgs carries arguments for question.pending.
 type QuestionPendingArgs struct {
 	// pending: one question's ref, to read that question alone
@@ -3230,6 +5402,17 @@ func (args QuestionPendingArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: QuestionPending, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *QuestionPendingArgs) UnmarshalJSON(data []byte) error {
+	type fields QuestionPendingArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = QuestionPendingArgs(value)
+	return nil
 }
 
 // QuestionSetArgs carries arguments for question.set.
@@ -3257,6 +5440,17 @@ func (args QuestionSetArgs) MarshalJSON() ([]byte, error) {
 	}{Action: QuestionSet, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *QuestionSetArgs) UnmarshalJSON(data []byte) error {
+	type fields QuestionSetArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = QuestionSetArgs(value)
+	return nil
+}
+
 // RecordGetArgs carries arguments for record.get.
 type RecordGetArgs struct {
 	// Execution ID
@@ -3270,6 +5464,17 @@ func (args RecordGetArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: RecordGet, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *RecordGetArgs) UnmarshalJSON(data []byte) error {
+	type fields RecordGetArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = RecordGetArgs(value)
+	return nil
 }
 
 // RecordListArgs carries arguments for record.list.
@@ -3293,6 +5498,17 @@ func (args RecordListArgs) MarshalJSON() ([]byte, error) {
 	}{Action: RecordList, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *RecordListArgs) UnmarshalJSON(data []byte) error {
+	type fields RecordListArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = RecordListArgs(value)
+	return nil
+}
+
 // RecordPayloadArgs carries arguments for record.payload.
 type RecordPayloadArgs struct {
 	// Execution ID
@@ -3310,6 +5526,17 @@ func (args RecordPayloadArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: RecordPayload, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *RecordPayloadArgs) UnmarshalJSON(data []byte) error {
+	type fields RecordPayloadArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = RecordPayloadArgs(value)
+	return nil
 }
 
 // RegistryAppealArgs carries arguments for registry.appeal.
@@ -3333,6 +5560,17 @@ func (args RegistryAppealArgs) MarshalJSON() ([]byte, error) {
 	}{Action: RegistryAppeal, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *RegistryAppealArgs) UnmarshalJSON(data []byte) error {
+	type fields RegistryAppealArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = RegistryAppealArgs(value)
+	return nil
+}
+
 // RegistryClaimPublisherArgs carries arguments for registry.claim_publisher.
 type RegistryClaimPublisherArgs struct {
 	// Namespace slug (publisher or personal)
@@ -3350,6 +5588,17 @@ func (args RegistryClaimPublisherArgs) MarshalJSON() ([]byte, error) {
 	}{Action: RegistryClaimPublisher, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *RegistryClaimPublisherArgs) UnmarshalJSON(data []byte) error {
+	type fields RegistryClaimPublisherArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = RegistryClaimPublisherArgs(value)
+	return nil
+}
+
 // RegistryGetNamespaceArgs carries arguments for registry.get_namespace.
 type RegistryGetNamespaceArgs struct {
 	// Namespace slug (publisher or personal)
@@ -3363,6 +5612,17 @@ func (args RegistryGetNamespaceArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: RegistryGetNamespace, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *RegistryGetNamespaceArgs) UnmarshalJSON(data []byte) error {
+	type fields RegistryGetNamespaceArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = RegistryGetNamespaceArgs(value)
+	return nil
 }
 
 // RegistryLegalPageArgs carries arguments for registry.legal_page.
@@ -3380,6 +5640,17 @@ func (args RegistryLegalPageArgs) MarshalJSON() ([]byte, error) {
 	}{Action: RegistryLegalPage, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *RegistryLegalPageArgs) UnmarshalJSON(data []byte) error {
+	type fields RegistryLegalPageArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = RegistryLegalPageArgs(value)
+	return nil
+}
+
 // RegistryLegalVersionArgs carries arguments for registry.legal_version.
 type RegistryLegalVersionArgs struct {
 }
@@ -3391,6 +5662,17 @@ func (args RegistryLegalVersionArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: RegistryLegalVersion, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *RegistryLegalVersionArgs) UnmarshalJSON(data []byte) error {
+	type fields RegistryLegalVersionArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = RegistryLegalVersionArgs(value)
+	return nil
 }
 
 // RegistryListMyReportsArgs carries arguments for registry.list_my_reports.
@@ -3408,6 +5690,17 @@ func (args RegistryListMyReportsArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: RegistryListMyReports, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *RegistryListMyReportsArgs) UnmarshalJSON(data []byte) error {
+	type fields RegistryListMyReportsArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = RegistryListMyReportsArgs(value)
+	return nil
 }
 
 // RegistryMembersAddArgs carries arguments for registry.members_add.
@@ -3429,6 +5722,17 @@ func (args RegistryMembersAddArgs) MarshalJSON() ([]byte, error) {
 	}{Action: RegistryMembersAdd, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *RegistryMembersAddArgs) UnmarshalJSON(data []byte) error {
+	type fields RegistryMembersAddArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = RegistryMembersAddArgs(value)
+	return nil
+}
+
 // RegistryMembersListArgs carries arguments for registry.members_list.
 type RegistryMembersListArgs struct {
 	// Namespace slug (publisher or personal)
@@ -3442,6 +5746,17 @@ func (args RegistryMembersListArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: RegistryMembersList, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *RegistryMembersListArgs) UnmarshalJSON(data []byte) error {
+	type fields RegistryMembersListArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = RegistryMembersListArgs(value)
+	return nil
 }
 
 // RegistryMembersRemoveArgs carries arguments for registry.members_remove.
@@ -3461,6 +5776,17 @@ func (args RegistryMembersRemoveArgs) MarshalJSON() ([]byte, error) {
 	}{Action: RegistryMembersRemove, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *RegistryMembersRemoveArgs) UnmarshalJSON(data []byte) error {
+	type fields RegistryMembersRemoveArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = RegistryMembersRemoveArgs(value)
+	return nil
+}
+
 // RegistryMembersUpdateArgs carries arguments for registry.members_update.
 type RegistryMembersUpdateArgs struct {
 	// Namespace slug (publisher or personal)
@@ -3478,6 +5804,17 @@ func (args RegistryMembersUpdateArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: RegistryMembersUpdate, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *RegistryMembersUpdateArgs) UnmarshalJSON(data []byte) error {
+	type fields RegistryMembersUpdateArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = RegistryMembersUpdateArgs(value)
+	return nil
 }
 
 // RegistryReportArgs carries arguments for registry.report.
@@ -3503,6 +5840,17 @@ func (args RegistryReportArgs) MarshalJSON() ([]byte, error) {
 	}{Action: RegistryReport, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *RegistryReportArgs) UnmarshalJSON(data []byte) error {
+	type fields RegistryReportArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = RegistryReportArgs(value)
+	return nil
+}
+
 // RegistrySyncArgs carries arguments for registry.sync.
 type RegistrySyncArgs struct {
 	// The answer to the request this action answered without one, given with the same arguments: your passkey's from the account pages, or the registry request your device signed
@@ -3516,6 +5864,17 @@ func (args RegistrySyncArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: RegistrySync, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *RegistrySyncArgs) UnmarshalJSON(data []byte) error {
+	type fields RegistrySyncArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = RegistrySyncArgs(value)
+	return nil
 }
 
 // RegistryTokensIssueArgs carries arguments for registry.tokens_issue.
@@ -3535,6 +5894,17 @@ func (args RegistryTokensIssueArgs) MarshalJSON() ([]byte, error) {
 	}{Action: RegistryTokensIssue, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *RegistryTokensIssueArgs) UnmarshalJSON(data []byte) error {
+	type fields RegistryTokensIssueArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = RegistryTokensIssueArgs(value)
+	return nil
+}
+
 // RegistryTokensListArgs carries arguments for registry.tokens_list.
 type RegistryTokensListArgs struct {
 	// Namespace slug (publisher or personal)
@@ -3548,6 +5918,17 @@ func (args RegistryTokensListArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: RegistryTokensList, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *RegistryTokensListArgs) UnmarshalJSON(data []byte) error {
+	type fields RegistryTokensListArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = RegistryTokensListArgs(value)
+	return nil
 }
 
 // RegistryTokensRevokeArgs carries arguments for registry.tokens_revoke.
@@ -3567,6 +5948,17 @@ func (args RegistryTokensRevokeArgs) MarshalJSON() ([]byte, error) {
 	}{Action: RegistryTokensRevoke, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *RegistryTokensRevokeArgs) UnmarshalJSON(data []byte) error {
+	type fields RegistryTokensRevokeArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = RegistryTokensRevokeArgs(value)
+	return nil
+}
+
 // RegistryVerifyPublisherArgs carries arguments for registry.verify_publisher.
 type RegistryVerifyPublisherArgs struct {
 	// Namespace slug (publisher or personal)
@@ -3584,6 +5976,17 @@ func (args RegistryVerifyPublisherArgs) MarshalJSON() ([]byte, error) {
 	}{Action: RegistryVerifyPublisher, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *RegistryVerifyPublisherArgs) UnmarshalJSON(data []byte) error {
+	type fields RegistryVerifyPublisherArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = RegistryVerifyPublisherArgs(value)
+	return nil
+}
+
 // RegistryWhoamiArgs carries arguments for registry.whoami.
 type RegistryWhoamiArgs struct {
 }
@@ -3595,6 +5998,17 @@ func (args RegistryWhoamiArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: RegistryWhoami, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *RegistryWhoamiArgs) UnmarshalJSON(data []byte) error {
+	type fields RegistryWhoamiArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = RegistryWhoamiArgs(value)
+	return nil
 }
 
 // ResourceReadArgs carries arguments for resource.read.
@@ -3610,6 +6024,17 @@ func (args ResourceReadArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: ResourceRead, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *ResourceReadArgs) UnmarshalJSON(data []byte) error {
+	type fields ResourceReadArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = ResourceReadArgs(value)
+	return nil
 }
 
 // RetentionCleanupArgs carries arguments for retention.cleanup.
@@ -3629,6 +6054,17 @@ func (args RetentionCleanupArgs) MarshalJSON() ([]byte, error) {
 	}{Action: RetentionCleanup, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *RetentionCleanupArgs) UnmarshalJSON(data []byte) error {
+	type fields RetentionCleanupArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = RetentionCleanupArgs(value)
+	return nil
+}
+
 // RetentionGetArgs carries arguments for retention.get.
 type RetentionGetArgs struct {
 }
@@ -3640,6 +6076,17 @@ func (args RetentionGetArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: RetentionGet, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *RetentionGetArgs) UnmarshalJSON(data []byte) error {
+	type fields RetentionGetArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = RetentionGetArgs(value)
+	return nil
 }
 
 // RetentionSetArgs carries arguments for retention.set.
@@ -3655,6 +6102,17 @@ func (args RetentionSetArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: RetentionSet, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *RetentionSetArgs) UnmarshalJSON(data []byte) error {
+	type fields RetentionSetArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = RetentionSetArgs(value)
+	return nil
 }
 
 type RetentionSetArgsSettings struct {
@@ -3742,6 +6200,17 @@ func (args ScheduleCreateArgs) MarshalJSON() ([]byte, error) {
 	}{Action: ScheduleCreate, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *ScheduleCreateArgs) UnmarshalJSON(data []byte) error {
+	type fields ScheduleCreateArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = ScheduleCreateArgs(value)
+	return nil
+}
+
 // ScheduleDeleteArgs carries arguments for schedule.delete.
 type ScheduleDeleteArgs struct {
 	// Schedule ID or name (get/update/pause/resume/delete)
@@ -3757,6 +6226,17 @@ func (args ScheduleDeleteArgs) MarshalJSON() ([]byte, error) {
 	}{Action: ScheduleDelete, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *ScheduleDeleteArgs) UnmarshalJSON(data []byte) error {
+	type fields ScheduleDeleteArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = ScheduleDeleteArgs(value)
+	return nil
+}
+
 // ScheduleGetArgs carries arguments for schedule.get.
 type ScheduleGetArgs struct {
 	// Schedule ID or name (get/update/pause/resume/delete)
@@ -3770,6 +6250,17 @@ func (args ScheduleGetArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: ScheduleGet, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *ScheduleGetArgs) UnmarshalJSON(data []byte) error {
+	type fields ScheduleGetArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = ScheduleGetArgs(value)
+	return nil
 }
 
 // ScheduleListArgs carries arguments for schedule.list.
@@ -3791,6 +6282,17 @@ func (args ScheduleListArgs) MarshalJSON() ([]byte, error) {
 	}{Action: ScheduleList, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *ScheduleListArgs) UnmarshalJSON(data []byte) error {
+	type fields ScheduleListArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = ScheduleListArgs(value)
+	return nil
+}
+
 // SchedulePauseArgs carries arguments for schedule.pause.
 type SchedulePauseArgs struct {
 	// Schedule ID or name (get/update/pause/resume/delete)
@@ -3804,6 +6306,17 @@ func (args SchedulePauseArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: SchedulePause, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *SchedulePauseArgs) UnmarshalJSON(data []byte) error {
+	type fields SchedulePauseArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = SchedulePauseArgs(value)
+	return nil
 }
 
 // ScheduleReResolveArgs carries arguments for schedule.re_resolve.
@@ -3821,6 +6334,17 @@ func (args ScheduleReResolveArgs) MarshalJSON() ([]byte, error) {
 	}{Action: ScheduleReResolve, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *ScheduleReResolveArgs) UnmarshalJSON(data []byte) error {
+	type fields ScheduleReResolveArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = ScheduleReResolveArgs(value)
+	return nil
+}
+
 // ScheduleResumeArgs carries arguments for schedule.resume.
 type ScheduleResumeArgs struct {
 	// Schedule ID or name (get/update/pause/resume/delete)
@@ -3834,6 +6358,17 @@ func (args ScheduleResumeArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: ScheduleResume, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *ScheduleResumeArgs) UnmarshalJSON(data []byte) error {
+	type fields ScheduleResumeArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = ScheduleResumeArgs(value)
+	return nil
 }
 
 // ScheduleUpdateArgs carries arguments for schedule.update.
@@ -3871,6 +6406,17 @@ func (args ScheduleUpdateArgs) MarshalJSON() ([]byte, error) {
 	}{Action: ScheduleUpdate, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *ScheduleUpdateArgs) UnmarshalJSON(data []byte) error {
+	type fields ScheduleUpdateArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = ScheduleUpdateArgs(value)
+	return nil
+}
+
 // SessionEndArgs carries arguments for session.end.
 type SessionEndArgs struct {
 	// end: the session, by its session_id from session.list
@@ -3886,6 +6432,17 @@ func (args SessionEndArgs) MarshalJSON() ([]byte, error) {
 	}{Action: SessionEnd, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *SessionEndArgs) UnmarshalJSON(data []byte) error {
+	type fields SessionEndArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = SessionEndArgs(value)
+	return nil
+}
+
 // SessionListArgs carries arguments for session.list.
 type SessionListArgs struct {
 }
@@ -3897,6 +6454,17 @@ func (args SessionListArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: SessionList, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *SessionListArgs) UnmarshalJSON(data []byte) error {
+	type fields SessionListArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = SessionListArgs(value)
+	return nil
 }
 
 // SessionLockArgs carries arguments for session.lock.
@@ -3914,6 +6482,17 @@ func (args SessionLockArgs) MarshalJSON() ([]byte, error) {
 	}{Action: SessionLock, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *SessionLockArgs) UnmarshalJSON(data []byte) error {
+	type fields SessionLockArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = SessionLockArgs(value)
+	return nil
+}
+
 // SessionLogoutArgs carries arguments for session.logout.
 type SessionLogoutArgs struct {
 }
@@ -3925,6 +6504,17 @@ func (args SessionLogoutArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: SessionLogout, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *SessionLogoutArgs) UnmarshalJSON(data []byte) error {
+	type fields SessionLogoutArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = SessionLogoutArgs(value)
+	return nil
 }
 
 // SessionNameArgs carries arguments for session.name.
@@ -3942,6 +6532,17 @@ func (args SessionNameArgs) MarshalJSON() ([]byte, error) {
 	}{Action: SessionName, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *SessionNameArgs) UnmarshalJSON(data []byte) error {
+	type fields SessionNameArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = SessionNameArgs(value)
+	return nil
+}
+
 // SessionReadResourceArgs carries arguments for session.read_resource.
 type SessionReadResourceArgs struct {
 	// sanctum://identity or sanctum://permissions
@@ -3955,6 +6556,17 @@ func (args SessionReadResourceArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: SessionReadResource, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *SessionReadResourceArgs) UnmarshalJSON(data []byte) error {
+	type fields SessionReadResourceArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = SessionReadResourceArgs(value)
+	return nil
 }
 
 // SessionUnlockArgs carries arguments for session.unlock.
@@ -3972,6 +6584,17 @@ func (args SessionUnlockArgs) MarshalJSON() ([]byte, error) {
 	}{Action: SessionUnlock, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *SessionUnlockArgs) UnmarshalJSON(data []byte) error {
+	type fields SessionUnlockArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = SessionUnlockArgs(value)
+	return nil
+}
+
 // SessionWhoamiArgs carries arguments for session.whoami.
 type SessionWhoamiArgs struct {
 }
@@ -3985,6 +6608,17 @@ func (args SessionWhoamiArgs) MarshalJSON() ([]byte, error) {
 	}{Action: SessionWhoami, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *SessionWhoamiArgs) UnmarshalJSON(data []byte) error {
+	type fields SessionWhoamiArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = SessionWhoamiArgs(value)
+	return nil
+}
+
 // SettingsListArgs carries arguments for settings.list.
 type SettingsListArgs struct {
 }
@@ -3996,6 +6630,17 @@ func (args SettingsListArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: SettingsList, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *SettingsListArgs) UnmarshalJSON(data []byte) error {
+	type fields SettingsListArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = SettingsListArgs(value)
+	return nil
 }
 
 // SettingsResetArgs carries arguments for settings.reset.
@@ -4015,6 +6660,17 @@ func (args SettingsResetArgs) MarshalJSON() ([]byte, error) {
 	}{Action: SettingsReset, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *SettingsResetArgs) UnmarshalJSON(data []byte) error {
+	type fields SettingsResetArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = SettingsResetArgs(value)
+	return nil
+}
+
 // SettingsSetArgs carries arguments for settings.set.
 type SettingsSetArgs struct {
 	// The setting, as list names it
@@ -4032,6 +6688,17 @@ func (args SettingsSetArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: SettingsSet, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *SettingsSetArgs) UnmarshalJSON(data []byte) error {
+	type fields SettingsSetArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = SettingsSetArgs(value)
+	return nil
 }
 
 // ShareCreateArgs carries arguments for share.create.
@@ -4059,6 +6726,17 @@ func (args ShareCreateArgs) MarshalJSON() ([]byte, error) {
 	}{Action: ShareCreate, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *ShareCreateArgs) UnmarshalJSON(data []byte) error {
+	type fields ShareCreateArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = ShareCreateArgs(value)
+	return nil
+}
+
 // ShareListArgs carries arguments for share.list.
 type ShareListArgs struct {
 }
@@ -4072,6 +6750,17 @@ func (args ShareListArgs) MarshalJSON() ([]byte, error) {
 	}{Action: ShareList, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *ShareListArgs) UnmarshalJSON(data []byte) error {
+	type fields ShareListArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = ShareListArgs(value)
+	return nil
+}
+
 // ShareOfferedArgs carries arguments for share.offered.
 type ShareOfferedArgs struct {
 }
@@ -4083,6 +6772,17 @@ func (args ShareOfferedArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: ShareOffered, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *ShareOfferedArgs) UnmarshalJSON(data []byte) error {
+	type fields ShareOfferedArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = ShareOfferedArgs(value)
+	return nil
 }
 
 // ShareRevokeArgs carries arguments for share.revoke.
@@ -4100,6 +6800,17 @@ func (args ShareRevokeArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: ShareRevoke, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *ShareRevokeArgs) UnmarshalJSON(data []byte) error {
+	type fields ShareRevokeArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = ShareRevokeArgs(value)
+	return nil
 }
 
 type ShareRevokeArgsExpected struct {
@@ -4141,6 +6852,17 @@ func (args ShareSetAudienceArgs) MarshalJSON() ([]byte, error) {
 	}{Action: ShareSetAudience, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *ShareSetAudienceArgs) UnmarshalJSON(data []byte) error {
+	type fields ShareSetAudienceArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = ShareSetAudienceArgs(value)
+	return nil
+}
+
 type ShareSetAudienceArgsExpected struct {
 	// The audience as the caller saw it: everyone, or a thread
 	Audience string `json:"audience"`
@@ -4178,6 +6900,17 @@ func (args ShareSetCapsArgs) MarshalJSON() ([]byte, error) {
 	}{Action: ShareSetCaps, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *ShareSetCapsArgs) UnmarshalJSON(data []byte) error {
+	type fields ShareSetCapsArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = ShareSetCapsArgs(value)
+	return nil
+}
+
 // ShareUsageArgs carries arguments for share.usage.
 type ShareUsageArgs struct {
 	// Share id (shr_…)
@@ -4193,6 +6926,17 @@ func (args ShareUsageArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: ShareUsage, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *ShareUsageArgs) UnmarshalJSON(data []byte) error {
+	type fields ShareUsageArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = ShareUsageArgs(value)
+	return nil
 }
 
 // SharedThreadAddArgs carries arguments for shared_thread.add.
@@ -4216,6 +6960,17 @@ func (args SharedThreadAddArgs) MarshalJSON() ([]byte, error) {
 	}{Action: SharedThreadAdd, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *SharedThreadAddArgs) UnmarshalJSON(data []byte) error {
+	type fields SharedThreadAddArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = SharedThreadAddArgs(value)
+	return nil
+}
+
 // SharedThreadArchiveArgs carries arguments for shared_thread.archive.
 type SharedThreadArchiveArgs struct {
 	// The shared thread's id (sth_…)
@@ -4229,6 +6984,17 @@ func (args SharedThreadArchiveArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: SharedThreadArchive, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *SharedThreadArchiveArgs) UnmarshalJSON(data []byte) error {
+	type fields SharedThreadArchiveArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = SharedThreadArchiveArgs(value)
+	return nil
 }
 
 // SharedThreadAttachArgs carries arguments for shared_thread.attach.
@@ -4248,6 +7014,17 @@ func (args SharedThreadAttachArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: SharedThreadAttach, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *SharedThreadAttachArgs) UnmarshalJSON(data []byte) error {
+	type fields SharedThreadAttachArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = SharedThreadAttachArgs(value)
+	return nil
 }
 
 type SharedThreadAttachArgsFilesItem struct {
@@ -4282,6 +7059,17 @@ func (args SharedThreadCreateArgs) MarshalJSON() ([]byte, error) {
 	}{Action: SharedThreadCreate, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *SharedThreadCreateArgs) UnmarshalJSON(data []byte) error {
+	type fields SharedThreadCreateArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = SharedThreadCreateArgs(value)
+	return nil
+}
+
 // SharedThreadGetArgs carries arguments for shared_thread.get.
 type SharedThreadGetArgs struct {
 	// The shared thread's id (sth_…)
@@ -4295,6 +7083,17 @@ func (args SharedThreadGetArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: SharedThreadGet, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *SharedThreadGetArgs) UnmarshalJSON(data []byte) error {
+	type fields SharedThreadGetArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = SharedThreadGetArgs(value)
+	return nil
 }
 
 // SharedThreadLeaveArgs carries arguments for shared_thread.leave.
@@ -4314,6 +7113,17 @@ func (args SharedThreadLeaveArgs) MarshalJSON() ([]byte, error) {
 	}{Action: SharedThreadLeave, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *SharedThreadLeaveArgs) UnmarshalJSON(data []byte) error {
+	type fields SharedThreadLeaveArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = SharedThreadLeaveArgs(value)
+	return nil
+}
+
 // SharedThreadListArgs carries arguments for shared_thread.list.
 type SharedThreadListArgs struct {
 }
@@ -4325,6 +7135,17 @@ func (args SharedThreadListArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: SharedThreadList, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *SharedThreadListArgs) UnmarshalJSON(data []byte) error {
+	type fields SharedThreadListArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = SharedThreadListArgs(value)
+	return nil
 }
 
 // SharedThreadMessagesArgs carries arguments for shared_thread.messages.
@@ -4346,6 +7167,17 @@ func (args SharedThreadMessagesArgs) MarshalJSON() ([]byte, error) {
 	}{Action: SharedThreadMessages, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *SharedThreadMessagesArgs) UnmarshalJSON(data []byte) error {
+	type fields SharedThreadMessagesArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = SharedThreadMessagesArgs(value)
+	return nil
+}
+
 // SharedThreadPairArgs carries arguments for shared_thread.pair.
 type SharedThreadPairArgs struct {
 	// pair: the other person's user id — anyone on this CYFR
@@ -4359,6 +7191,17 @@ func (args SharedThreadPairArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: SharedThreadPair, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *SharedThreadPairArgs) UnmarshalJSON(data []byte) error {
+	type fields SharedThreadPairArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = SharedThreadPairArgs(value)
+	return nil
 }
 
 // SharedThreadPeopleArgs carries arguments for shared_thread.people.
@@ -4376,6 +7219,17 @@ func (args SharedThreadPeopleArgs) MarshalJSON() ([]byte, error) {
 	}{Action: SharedThreadPeople, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *SharedThreadPeopleArgs) UnmarshalJSON(data []byte) error {
+	type fields SharedThreadPeopleArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = SharedThreadPeopleArgs(value)
+	return nil
+}
+
 // SharedThreadPeopleHereArgs carries arguments for shared_thread.people_here.
 type SharedThreadPeopleHereArgs struct {
 	// people_here: only the people whose name holds this text, letters in either case
@@ -4389,6 +7243,17 @@ func (args SharedThreadPeopleHereArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: SharedThreadPeopleHere, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *SharedThreadPeopleHereArgs) UnmarshalJSON(data []byte) error {
+	type fields SharedThreadPeopleHereArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = SharedThreadPeopleHereArgs(value)
+	return nil
 }
 
 // SharedThreadPostArgs carries arguments for shared_thread.post.
@@ -4408,6 +7273,17 @@ func (args SharedThreadPostArgs) MarshalJSON() ([]byte, error) {
 	}{Action: SharedThreadPost, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *SharedThreadPostArgs) UnmarshalJSON(data []byte) error {
+	type fields SharedThreadPostArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = SharedThreadPostArgs(value)
+	return nil
+}
+
 // SharedThreadRemoveArgs carries arguments for shared_thread.remove.
 type SharedThreadRemoveArgs struct {
 	// The shared thread's id (sth_…)
@@ -4423,6 +7299,17 @@ func (args SharedThreadRemoveArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: SharedThreadRemove, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *SharedThreadRemoveArgs) UnmarshalJSON(data []byte) error {
+	type fields SharedThreadRemoveArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = SharedThreadRemoveArgs(value)
+	return nil
 }
 
 // SharedThreadRenameArgs carries arguments for shared_thread.rename.
@@ -4442,6 +7329,17 @@ func (args SharedThreadRenameArgs) MarshalJSON() ([]byte, error) {
 	}{Action: SharedThreadRename, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *SharedThreadRenameArgs) UnmarshalJSON(data []byte) error {
+	type fields SharedThreadRenameArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = SharedThreadRenameArgs(value)
+	return nil
+}
+
 // SharedThreadTellAquaArgs carries arguments for shared_thread.tell_aqua.
 type SharedThreadTellAquaArgs struct {
 	// The shared thread's id (sth_…)
@@ -4459,6 +7357,17 @@ func (args SharedThreadTellAquaArgs) MarshalJSON() ([]byte, error) {
 	}{Action: SharedThreadTellAqua, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *SharedThreadTellAquaArgs) UnmarshalJSON(data []byte) error {
+	type fields SharedThreadTellAquaArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = SharedThreadTellAquaArgs(value)
+	return nil
+}
+
 // SharedThreadUnarchiveArgs carries arguments for shared_thread.unarchive.
 type SharedThreadUnarchiveArgs struct {
 	// The shared thread's id (sth_…)
@@ -4472,6 +7381,17 @@ func (args SharedThreadUnarchiveArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: SharedThreadUnarchive, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *SharedThreadUnarchiveArgs) UnmarshalJSON(data []byte) error {
+	type fields SharedThreadUnarchiveArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = SharedThreadUnarchiveArgs(value)
+	return nil
 }
 
 // SharedThreadWithdrawArgs carries arguments for shared_thread.withdraw.
@@ -4489,6 +7409,17 @@ func (args SharedThreadWithdrawArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: SharedThreadWithdraw, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *SharedThreadWithdrawArgs) UnmarshalJSON(data []byte) error {
+	type fields SharedThreadWithdrawArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = SharedThreadWithdrawArgs(value)
+	return nil
 }
 
 // StatePutArgs carries arguments for state.put.
@@ -4512,6 +7443,17 @@ func (args StatePutArgs) MarshalJSON() ([]byte, error) {
 	}{Action: StatePut, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *StatePutArgs) UnmarshalJSON(data []byte) error {
+	type fields StatePutArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = StatePutArgs(value)
+	return nil
+}
+
 // SystemNotifyArgs carries arguments for system.notify.
 type SystemNotifyArgs struct {
 	// For notify: webhook URL destination
@@ -4531,6 +7473,17 @@ func (args SystemNotifyArgs) MarshalJSON() ([]byte, error) {
 	}{Action: SystemNotify, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *SystemNotifyArgs) UnmarshalJSON(data []byte) error {
+	type fields SystemNotifyArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = SystemNotifyArgs(value)
+	return nil
+}
+
 // SystemStatusArgs carries arguments for system.status.
 type SystemStatusArgs struct {
 	// For status: which service(s) to check. Default: all
@@ -4544,6 +7497,17 @@ func (args SystemStatusArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: SystemStatus, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *SystemStatusArgs) UnmarshalJSON(data []byte) error {
+	type fields SystemStatusArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = SystemStatusArgs(value)
+	return nil
 }
 
 // ThreadAloudArgs carries arguments for thread.aloud.
@@ -4567,6 +7531,17 @@ func (args ThreadAloudArgs) MarshalJSON() ([]byte, error) {
 	}{Action: ThreadAloud, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *ThreadAloudArgs) UnmarshalJSON(data []byte) error {
+	type fields ThreadAloudArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = ThreadAloudArgs(value)
+	return nil
+}
+
 // ThreadArchiveArgs carries arguments for thread.archive.
 type ThreadArchiveArgs struct {
 	// Thread id (all actions except today and list)
@@ -4580,6 +7555,17 @@ func (args ThreadArchiveArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: ThreadArchive, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *ThreadArchiveArgs) UnmarshalJSON(data []byte) error {
+	type fields ThreadArchiveArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = ThreadArchiveArgs(value)
+	return nil
 }
 
 // ThreadAttachArgs carries arguments for thread.attach.
@@ -4599,6 +7585,17 @@ func (args ThreadAttachArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: ThreadAttach, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *ThreadAttachArgs) UnmarshalJSON(data []byte) error {
+	type fields ThreadAttachArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = ThreadAttachArgs(value)
+	return nil
 }
 
 type ThreadAttachArgsFilesItem struct {
@@ -4639,6 +7636,17 @@ func (args ThreadDeleteArgs) MarshalJSON() ([]byte, error) {
 	}{Action: ThreadDelete, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *ThreadDeleteArgs) UnmarshalJSON(data []byte) error {
+	type fields ThreadDeleteArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = ThreadDeleteArgs(value)
+	return nil
+}
+
 // ThreadDeletionArgs carries arguments for thread.deletion.
 type ThreadDeletionArgs struct {
 	// Thread id (all actions except today and list)
@@ -4652,6 +7660,17 @@ func (args ThreadDeletionArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: ThreadDeletion, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *ThreadDeletionArgs) UnmarshalJSON(data []byte) error {
+	type fields ThreadDeletionArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = ThreadDeletionArgs(value)
+	return nil
 }
 
 // ThreadDiscardArgs carries arguments for thread.discard.
@@ -4669,6 +7688,17 @@ func (args ThreadDiscardArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: ThreadDiscard, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *ThreadDiscardArgs) UnmarshalJSON(data []byte) error {
+	type fields ThreadDiscardArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = ThreadDiscardArgs(value)
+	return nil
 }
 
 // ThreadEventsArgs carries arguments for thread.events.
@@ -4690,6 +7720,17 @@ func (args ThreadEventsArgs) MarshalJSON() ([]byte, error) {
 	}{Action: ThreadEvents, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *ThreadEventsArgs) UnmarshalJSON(data []byte) error {
+	type fields ThreadEventsArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = ThreadEventsArgs(value)
+	return nil
+}
+
 // ThreadGetArgs carries arguments for thread.get.
 type ThreadGetArgs struct {
 	// Thread id (all actions except today and list)
@@ -4705,6 +7746,17 @@ func (args ThreadGetArgs) MarshalJSON() ([]byte, error) {
 	}{Action: ThreadGet, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *ThreadGetArgs) UnmarshalJSON(data []byte) error {
+	type fields ThreadGetArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = ThreadGetArgs(value)
+	return nil
+}
+
 // ThreadListArgs carries arguments for thread.list.
 type ThreadListArgs struct {
 }
@@ -4716,6 +7768,17 @@ func (args ThreadListArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: ThreadList, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *ThreadListArgs) UnmarshalJSON(data []byte) error {
+	type fields ThreadListArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = ThreadListArgs(value)
+	return nil
 }
 
 // ThreadSearchArgs carries arguments for thread.search.
@@ -4735,6 +7798,17 @@ func (args ThreadSearchArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: ThreadSearch, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *ThreadSearchArgs) UnmarshalJSON(data []byte) error {
+	type fields ThreadSearchArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = ThreadSearchArgs(value)
+	return nil
 }
 
 // ThreadSendArgs carries arguments for thread.send.
@@ -4762,6 +7836,17 @@ func (args ThreadSendArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: ThreadSend, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *ThreadSendArgs) UnmarshalJSON(data []byte) error {
+	type fields ThreadSendArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = ThreadSendArgs(value)
+	return nil
 }
 
 type ThreadSendArgsAttachmentsItem struct {
@@ -4813,6 +7898,17 @@ func (args ThreadStopArgs) MarshalJSON() ([]byte, error) {
 	}{Action: ThreadStop, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *ThreadStopArgs) UnmarshalJSON(data []byte) error {
+	type fields ThreadStopArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = ThreadStopArgs(value)
+	return nil
+}
+
 // ThreadTagsArgs carries arguments for thread.tags.
 type ThreadTagsArgs struct {
 	// Thread id (all actions except today and list)
@@ -4830,6 +7926,17 @@ func (args ThreadTagsArgs) MarshalJSON() ([]byte, error) {
 	}{Action: ThreadTags, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *ThreadTagsArgs) UnmarshalJSON(data []byte) error {
+	type fields ThreadTagsArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = ThreadTagsArgs(value)
+	return nil
+}
+
 // ThreadTodayArgs carries arguments for thread.today.
 type ThreadTodayArgs struct {
 }
@@ -4841,6 +7948,17 @@ func (args ThreadTodayArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: ThreadToday, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *ThreadTodayArgs) UnmarshalJSON(data []byte) error {
+	type fields ThreadTodayArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = ThreadTodayArgs(value)
+	return nil
 }
 
 // TinctureInvokeProtectedArgs carries arguments for tincture.invoke_protected.
@@ -4866,6 +7984,17 @@ func (args TinctureInvokeProtectedArgs) MarshalJSON() ([]byte, error) {
 	}{Action: TinctureInvokeProtected, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *TinctureInvokeProtectedArgs) UnmarshalJSON(data []byte) error {
+	type fields TinctureInvokeProtectedArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = TinctureInvokeProtectedArgs(value)
+	return nil
+}
+
 // ToolsListArgs carries arguments for tools.list.
 type ToolsListArgs struct {
 	// For list: preview available tools as seen by this reagent (e.g. 'r:local.my-agent:0.1.0'). A reagent whose manifest declares caps.tools sees its in-chain plane; any other sees the full list.
@@ -4879,6 +8008,17 @@ func (args ToolsListArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: ToolsList, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *ToolsListArgs) UnmarshalJSON(data []byte) error {
+	type fields ToolsListArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = ToolsListArgs(value)
+	return nil
 }
 
 // VaultAuthorizeArgs carries arguments for vault.authorize.
@@ -4906,6 +8046,17 @@ func (args VaultAuthorizeArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: VaultAuthorize, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *VaultAuthorizeArgs) UnmarshalJSON(data []byte) error {
+	type fields VaultAuthorizeArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = VaultAuthorizeArgs(value)
+	return nil
 }
 
 type VaultAuthorizeArgsOauthEndpoints struct {
@@ -4979,6 +8130,17 @@ func (args VaultCreateArgs) MarshalJSON() ([]byte, error) {
 	}{Action: VaultCreate, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *VaultCreateArgs) UnmarshalJSON(data []byte) error {
+	type fields VaultCreateArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = VaultCreateArgs(value)
+	return nil
+}
+
 type VaultCreateArgsOauthEndpoints struct {
 	AuthorizeUrl Field[string]            `json:"authorize_url,omitzero"`
 	TokenUrl     Field[string]            `json:"token_url,omitzero"`
@@ -5037,6 +8199,17 @@ func (args VaultDeleteArgs) MarshalJSON() ([]byte, error) {
 	}{Action: VaultDelete, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *VaultDeleteArgs) UnmarshalJSON(data []byte) error {
+	type fields VaultDeleteArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = VaultDeleteArgs(value)
+	return nil
+}
+
 // VaultListArgs carries arguments for vault.list.
 type VaultListArgs struct {
 }
@@ -5048,6 +8221,17 @@ func (args VaultListArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: VaultList, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *VaultListArgs) UnmarshalJSON(data []byte) error {
+	type fields VaultListArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = VaultListArgs(value)
+	return nil
 }
 
 // VaultRebindArgs carries arguments for vault.rebind.
@@ -5069,6 +8253,17 @@ func (args VaultRebindArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: VaultRebind, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *VaultRebindArgs) UnmarshalJSON(data []byte) error {
+	type fields VaultRebindArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = VaultRebindArgs(value)
+	return nil
 }
 
 type VaultRebindArgsDestination struct {
@@ -5112,6 +8307,17 @@ func (args VaultRenameArgs) MarshalJSON() ([]byte, error) {
 	}{Action: VaultRename, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *VaultRenameArgs) UnmarshalJSON(data []byte) error {
+	type fields VaultRenameArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = VaultRenameArgs(value)
+	return nil
+}
+
 // VaultRevokeArgs carries arguments for vault.revoke.
 type VaultRevokeArgs struct {
 	// Vault entry id (vlt_…)
@@ -5125,6 +8331,17 @@ func (args VaultRevokeArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: VaultRevoke, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *VaultRevokeArgs) UnmarshalJSON(data []byte) error {
+	type fields VaultRevokeArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = VaultRevokeArgs(value)
+	return nil
 }
 
 // VaultRotateArgs carries arguments for vault.rotate.
@@ -5146,6 +8363,17 @@ func (args VaultRotateArgs) MarshalJSON() ([]byte, error) {
 	}{Action: VaultRotate, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *VaultRotateArgs) UnmarshalJSON(data []byte) error {
+	type fields VaultRotateArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = VaultRotateArgs(value)
+	return nil
+}
+
 // VaultSetDefaultArgs carries arguments for vault.set_default.
 type VaultSetDefaultArgs struct {
 	// The provider whose default this becomes (e.g. 'openai.com')
@@ -5163,6 +8391,17 @@ func (args VaultSetDefaultArgs) MarshalJSON() ([]byte, error) {
 	}{Action: VaultSetDefault, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *VaultSetDefaultArgs) UnmarshalJSON(data []byte) error {
+	type fields VaultSetDefaultArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = VaultSetDefaultArgs(value)
+	return nil
+}
+
 // VaultStatusArgs carries arguments for vault.status.
 type VaultStatusArgs struct {
 }
@@ -5174,6 +8413,17 @@ func (args VaultStatusArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: VaultStatus, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *VaultStatusArgs) UnmarshalJSON(data []byte) error {
+	type fields VaultStatusArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = VaultStatusArgs(value)
+	return nil
 }
 
 // WebhookCreateArgs carries arguments for webhook.create.
@@ -5209,6 +8459,17 @@ func (args WebhookCreateArgs) MarshalJSON() ([]byte, error) {
 	}{Action: WebhookCreate, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *WebhookCreateArgs) UnmarshalJSON(data []byte) error {
+	type fields WebhookCreateArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = WebhookCreateArgs(value)
+	return nil
+}
+
 // WebhookGetArgs carries arguments for webhook.get.
 type WebhookGetArgs struct {
 	// Human-readable name for the webhook (unique per tenant)
@@ -5224,6 +8485,17 @@ func (args WebhookGetArgs) MarshalJSON() ([]byte, error) {
 	}{Action: WebhookGet, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *WebhookGetArgs) UnmarshalJSON(data []byte) error {
+	type fields WebhookGetArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = WebhookGetArgs(value)
+	return nil
+}
+
 // WebhookListArgs carries arguments for webhook.list.
 type WebhookListArgs struct {
 }
@@ -5235,6 +8507,17 @@ func (args WebhookListArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: WebhookList, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *WebhookListArgs) UnmarshalJSON(data []byte) error {
+	type fields WebhookListArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = WebhookListArgs(value)
+	return nil
 }
 
 // WebhookReenableArgs carries arguments for webhook.reenable.
@@ -5252,6 +8535,17 @@ func (args WebhookReenableArgs) MarshalJSON() ([]byte, error) {
 	}{Action: WebhookReenable, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *WebhookReenableArgs) UnmarshalJSON(data []byte) error {
+	type fields WebhookReenableArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = WebhookReenableArgs(value)
+	return nil
+}
+
 // WebhookRevokeArgs carries arguments for webhook.revoke.
 type WebhookRevokeArgs struct {
 	// Human-readable name for the webhook (unique per tenant)
@@ -5267,6 +8561,17 @@ func (args WebhookRevokeArgs) MarshalJSON() ([]byte, error) {
 	}{Action: WebhookRevoke, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *WebhookRevokeArgs) UnmarshalJSON(data []byte) error {
+	type fields WebhookRevokeArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = WebhookRevokeArgs(value)
+	return nil
+}
+
 // WebhookRotateArgs carries arguments for webhook.rotate.
 type WebhookRotateArgs struct {
 	// Human-readable name for the webhook (unique per tenant)
@@ -5280,6 +8585,17 @@ func (args WebhookRotateArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: WebhookRotate, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *WebhookRotateArgs) UnmarshalJSON(data []byte) error {
+	type fields WebhookRotateArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = WebhookRotateArgs(value)
+	return nil
 }
 
 // WebhookUpdateArgs carries arguments for webhook.update.
@@ -5315,6 +8631,17 @@ func (args WebhookUpdateArgs) MarshalJSON() ([]byte, error) {
 	}{Action: WebhookUpdate, fields: fields(args)})
 }
 
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *WebhookUpdateArgs) UnmarshalJSON(data []byte) error {
+	type fields WebhookUpdateArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = WebhookUpdateArgs(value)
+	return nil
+}
+
 // WorkspaceListArgs carries arguments for workspace.list.
 type WorkspaceListArgs struct {
 }
@@ -5326,6 +8653,17 @@ func (args WorkspaceListArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: WorkspaceList, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *WorkspaceListArgs) UnmarshalJSON(data []byte) error {
+	type fields WorkspaceListArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = WorkspaceListArgs(value)
+	return nil
 }
 
 // WorkspaceOpenArgs carries arguments for workspace.open.
@@ -5357,6 +8695,17 @@ func (args WorkspaceOpenArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: WorkspaceOpen, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *WorkspaceOpenArgs) UnmarshalJSON(data []byte) error {
+	type fields WorkspaceOpenArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = WorkspaceOpenArgs(value)
+	return nil
 }
 
 type WorkspaceOpenArgsAttachmentsItem struct {

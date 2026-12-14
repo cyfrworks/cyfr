@@ -88,6 +88,33 @@ defmodule Prima.JCS do
       "numbers, true, false, lists and objects alone"
   end
 
+  @doc """
+  How a call named `name` is refused before anything runs when the
+  canonical form has no value for one of its arguments: a turn refuses a
+  model's call so (`Aqua.Loop.Binding.resolve/3`), and the operation
+  contract's vector states it from here. A null is refused since an
+  explicit null and an omitted argument can be two operations.
+
+      iex> Prima.JCS.call_refusal("entry.search", {:invalid_value, ["limit"], :float_not_permitted})
+      {:invalid_argument, "entry.search: the argument limit is a decimal number; give a whole number, or the number as text"}
+  """
+  @spec call_refusal(String.t(), error()) :: {:invalid_argument, String.t()}
+  def call_refusal(name, {:invalid_value, path, reason}) when is_list(path) do
+    argument = Enum.map_join(path, ".", &to_string/1)
+    {:invalid_argument, "#{name}: the argument #{argument} #{call_words(reason)}"}
+  end
+
+  defp call_words(:nil_not_permitted),
+    do:
+      "is null; leave it out to keep it as it stands, or give it a value. An argument " <>
+        "that can be cleared names the value that clears it in its description"
+
+  defp call_words(:float_not_permitted),
+    do: "is a decimal number; give a whole number, or the number as text"
+
+  defp call_words(:integer_out_of_range), do: "is too large a number; give it as text"
+  defp call_words(_reason), do: "is a value no call carries"
+
   defp where([]), do: "the value"
 
   defp where(path) do

@@ -181,6 +181,18 @@ defmodule Prima.Operation do
   # The largest time an Erlang timer holds, in milliseconds.
   @longest_wait_ms 4_294_967_295
 
+  # The arguments a running chain's host stamps on its call.
+  @host_stamped ~w(parent_execution_id root_execution_id thread_id called_by_page attempt
+                   call_id parent_call_id turn_id fence step_id)
+
+  @doc """
+  The argument names a running chain's host owns on an in-chain call: the
+  gate drops a caller's own value of each before the cast and stamps the
+  host's lineage in their place (`Sanctum.Gate.call_in_chain/5`).
+  """
+  @spec host_stamped() :: [String.t()]
+  def host_stamped, do: @host_stamped
+
   @doc "The longest a call that waits may be asked to wait, in milliseconds."
   @spec longest_wait_ms() :: pos_integer()
   def longest_wait_ms, do: @longest_wait_ms

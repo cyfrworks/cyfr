@@ -181,22 +181,10 @@ defmodule Aqua.Loop.Binding do
       {:ok, _canonical} ->
         nil
 
-      {:error, {:invalid_value, path, reason}} ->
-        argument = Enum.map_join(path, ".", &to_string/1)
-        {:invalid_argument, "#{name}: the argument #{argument} #{unencodable(reason)}"}
+      {:error, refusal} ->
+        Prima.JCS.call_refusal(name, refusal)
     end
   end
-
-  defp unencodable(:nil_not_permitted),
-    do:
-      "is null; leave it out to keep it as it stands, or give it a value. An argument " <>
-        "that can be cleared names the value that clears it in its description"
-
-  defp unencodable(:float_not_permitted),
-    do: "is a decimal number; give a whole number, or the number as text"
-
-  defp unencodable(:integer_out_of_range), do: "is too large a number; give it as text"
-  defp unencodable(_reason), do: "is a value no call carries"
 
   defp resolve_action("execution", action, args) when action in ["run", "run_stream"] do
     reference = str(args, "reference")

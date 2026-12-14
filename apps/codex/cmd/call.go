@@ -4,7 +4,6 @@
 package cmd
 
 import (
-	"encoding/json"
 	"fmt"
 
 	"github.com/cyfr/codex/internal/output"
@@ -25,19 +24,13 @@ var callCmd = &cobra.Command{
   cyfr call vault '{"action":"list"}'`,
 	Args: cobra.RangeArgs(1, 2),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		toolName := args[0]
-
-		var toolArgs map[string]any
-		if len(args) > 1 {
-			if err := json.Unmarshal([]byte(args[1]), &toolArgs); err != nil {
-				return fmt.Errorf("Invalid JSON: %w", err)
-			}
-		} else {
-			toolArgs = map[string]any{}
+		toolArgs, err := callObject(args[1:])
+		if err != nil {
+			return err
 		}
 
 		client := newClient()
-		result, err := client.CallTool(cmd.Context(), toolName, toolArgs)
+		result, err := client.CallTool(cmd.Context(), args[0], toolArgs)
 		if err != nil {
 			return handleToolError(err)
 		}
@@ -45,4 +38,17 @@ var callCmd = &cobra.Command{
 		output.JSON(result)
 		return nil
 	},
+}
+
+// callObject is a call's arguments as given, read strictly (jsonObject):
+// none is an empty object, and anything but one JSON object is refused.
+func callObject(given []string) (map[string]any, error) {
+	if len(given) == 0 {
+		return map[string]any{}, nil
+	}
+	object, err := jsonObject(given[0])
+	if err != nil {
+		return nil, fmt.Errorf("Invalid JSON: %w", err)
+	}
+	return object, nil
 }
