@@ -135,7 +135,8 @@ defmodule Emissary.OperationContractTest do
         end
         """)
 
-    seen = for {module, beam} <- planted, caller?(beam), do: module |> Module.split() |> List.last()
+    seen =
+      for {module, beam} <- planted, caller?(beam), do: module |> Module.split() |> List.last()
 
     assert Enum.sort(seen) ==
              ~w(Alias Capture Direct Expanded FixedApply UnderLibTest VariableApply)
@@ -328,7 +329,9 @@ defmodule Emissary.OperationContractTest do
       driver == :turn and example["canonical"] != nil ->
         %{"class" => class, "message" => message} = example["canonical"]
         named = example["tool"] <> "." <> action
-        {:before_gate, class, Mirror.tool(example["tool"]) <> "." <> action <> String.trim_leading(message, named)}
+
+        {:before_gate, class,
+         Mirror.tool(example["tool"]) <> "." <> action <> String.trim_leading(message, named)}
 
       # A request refused before the person is asked answers its frame
       # one class whatever the cause, and no sentence (`PrismWeb.ShellLive`):
@@ -355,7 +358,11 @@ defmodule Emissary.OperationContractTest do
     end
   end
 
-  defp compare({:before_gate, class, message}, %{answer: answer, received: received, receipt: receipt}) do
+  defp compare({:before_gate, class, message}, %{
+         answer: answer,
+         received: received,
+         receipt: receipt
+       }) do
     cond do
       refusal(answer) == nil -> {:error, "was answered #{inspect(answer)}, not refused"}
       refusal(answer) !== {class, message} -> {:error, "was refused #{inspect(refusal(answer))}"}
@@ -400,7 +407,6 @@ defmodule Emissary.OperationContractTest do
       got.received == [] and refusal(got.answer) != nil ->
         {:error, "was refused #{inspect(got.answer)}"}
 
-
       got.received !== [{elem(hd(got.received ++ [{nil, nil}]), 0), arrived}] ->
         {:error, "the owner received #{inspect(got.received)}, not #{inspect(arrived)}"}
 
@@ -444,6 +450,7 @@ defmodule Emissary.OperationContractTest do
   # its protocol carries no sentence.
   defp owned(:frame_state, {:error, reason}),
     do: {:refused, Atom.to_string(Prima.Refusal.classify(reason).class)}
+
   defp owned(_driver, answer), do: answer
 
   # A request's preview is the confirmation's owner's
@@ -593,7 +600,9 @@ defmodule Emissary.OperationContractTest do
            "name" => tool,
            "args" => args
          }) do
-      %{"ok" => result} -> {:ok, result}
+      %{"ok" => result} ->
+        {:ok, result}
+
       # The host answers every refusal a guest error of one type, with the
       # refusal's sentence: its class is the receipt's.
       %{"error" => "guest_error", "type" => type, "message" => message} ->
@@ -844,7 +853,9 @@ defmodule Emissary.OperationContractTest do
 
     # The canvas's files, laid where the suite's storage reads them; the
     # restore is registered before the change.
-    base = Path.join(System.tmp_dir!(), "operation_contract_#{System.unique_integer([:positive])}")
+    base =
+      Path.join(System.tmp_dir!(), "operation_contract_#{System.unique_integer([:positive])}")
+
     on_exit(fn -> File.rm_rf(base) end)
     Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, base})
 
@@ -909,11 +920,17 @@ defmodule Emissary.OperationContractTest do
     render_hook(view, "frame_verb", %{
       "frame" => canvas.id,
       "message" =>
-        TinctureWire.shell_message(:open, canvas.id, %{"ref" => "t:local." <> @desk_app, "call" => 1})
+        TinctureWire.shell_message(:open, canvas.id, %{
+          "ref" => "t:local." <> @desk_app,
+          "call" => 1
+        })
     })
 
     %{id: app, visible: true} =
-      view |> desk_assigns() |> Map.fetch!(:frames) |> Prism.Frames.get({:app, "daily", "t:local." <> @desk_app})
+      view
+      |> desk_assigns()
+      |> Map.fetch!(:frames)
+      |> Prism.Frames.get({:app, "daily", "t:local." <> @desk_app})
 
     %{view: view, frame: app}
   end
@@ -1135,7 +1152,8 @@ defmodule Emissary.OperationContractTest do
   # admission entry.
   defp callers do
     callers =
-      for path <- Path.wildcard(Path.join([Application.app_dir(:cyfr), "..", "*", "ebin", "*.beam"])),
+      for path <-
+            Path.wildcard(Path.join([Application.app_dir(:cyfr), "..", "*", "ebin", "*.beam"])),
           beam = String.to_charlist(path),
           caller?(beam),
           do: production(beam)
@@ -1164,11 +1182,20 @@ defmodule Emissary.OperationContractTest do
 
     Enum.any?(code, fn {:function, _name, _arity, _entry, instructions} ->
       Enum.any?(instructions, fn
-        {:apply, _arity} -> true
-        {:apply_last, _arity, _frame} -> true
-        {call, _arity, {:extfunc, :erlang, :apply, _}} when call in [:call_ext, :call_ext_only] -> true
-        {:call_ext_last, _arity, {:extfunc, :erlang, :apply, _}, _frame} -> true
-        _other -> false
+        {:apply, _arity} ->
+          true
+
+        {:apply_last, _arity, _frame} ->
+          true
+
+        {call, _arity, {:extfunc, :erlang, :apply, _}} when call in [:call_ext, :call_ext_only] ->
+          true
+
+        {:call_ext_last, _arity, {:extfunc, :erlang, :apply, _}, _frame} ->
+          true
+
+        _other ->
+          false
       end)
     end)
   end
@@ -1196,7 +1223,10 @@ defmodule Emissary.OperationContractTest do
     do: [:erlang.binary_to_term(term) | literal_terms(rest, count - 1)]
 
   defp atoms_in(term) when is_atom(term), do: [term]
-  defp atoms_in(term) when is_tuple(term), do: term |> Tuple.to_list() |> Enum.flat_map(&atoms_in/1)
+
+  defp atoms_in(term) when is_tuple(term),
+    do: term |> Tuple.to_list() |> Enum.flat_map(&atoms_in/1)
+
   defp atoms_in([head | tail]), do: atoms_in(head) ++ atoms_in(tail)
   defp atoms_in(%{} = term), do: term |> Map.to_list() |> Enum.flat_map(&atoms_in/1)
   defp atoms_in(_term), do: []
