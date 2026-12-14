@@ -826,8 +826,11 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
             </div>
           </form>
 
-          <%!-- The packs as cards: one column at narrow width, two beside each other at wider. --%>
-          <div class="grid grid-cols-1 gap-2 md:grid-cols-2">
+          <%!-- The packs as cards, as many columns as the section holds at
+                15rem each, read from the section's width and not the
+                window's: beside the open panel the section is narrow at
+                any window. --%>
+          <div class="grid grid-cols-[repeat(auto-fill,minmax(15rem,1fr))] gap-2">
             <div
               :for={pack <- @packs}
               id={"aqua-pack-" <> pack.name}
@@ -839,7 +842,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
                   phx-click="pack_open"
                   phx-target={@myself}
                   phx-value-pack={pack.name}
-                  class="min-w-0 text-left"
+                  class="min-w-0 flex-1 text-left"
                 >
                   <span data-test="pack-name" class="font-mono text-xs text-gray-200 wrap-anywhere">
                     {pack.name}
