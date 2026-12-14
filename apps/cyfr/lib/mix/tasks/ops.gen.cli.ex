@@ -431,12 +431,11 @@ defmodule Mix.Tasks.Ops.Gen.Cli do
   defp constrained_type(type, _kept), do: type
 
   # How a turn refuses a call whose arguments the canonical form refuses,
-  # before the gate (`Aqua.Loop.Binding.resolve/3`), the call named as the
+  # before the gate (`Prima.JCS.call_refusal/2`), the call named as the
   # catalog names it.
   defp turn_refusal(operation, args) do
-    {:error, {class, message}} =
-      Aqua.Loop.Binding.resolve(operation.tool <> "." <> operation.action, args)
-
+    {:error, refusal} = Prima.JCS.encode(args)
+    {class, message} = Prima.JCS.call_refusal(operation.tool <> "." <> operation.action, refusal)
     %{"class" => Atom.to_string(class), "message" => message}
   end
 
