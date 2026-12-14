@@ -12,7 +12,8 @@ defmodule Sanctum.Consent do
     * `request_preview/4` is the preview a frame's request is shown on;
     * `confirm_program_definition/2` and `confirm_disk_removal/2` decide
       the two confirmed changes whose data no Sanctum module writes;
-    * `waiting_confirmations/1` lists a person's open confirmations, and
+    * `waiting_confirmations/1` lists the confirmations waiting for a
+      person, and
       `withdraw/1` withdraws one for the client that opened it.
 
   A confirmation is no denial: the change stands and waits for its
@@ -101,7 +102,8 @@ defmodule Sanctum.Consent do
 
   @doc """
   The context's own person's confirmations of sensitive changes still
-  open in its athanor, oldest first, each as its public `ref`
+  waiting for them in its athanor, open and not yet proven (a proven one
+  waits for its asker alone), oldest first, each as its public `ref`
   (`Prima.Confirmation.ref/1`), the operation it confirms and when it
   opened (`opened_at`), and nothing of the change: no secret, argument,
   preview or asker, which a client of theirs reads through
@@ -116,9 +118,15 @@ defmodule Sanctum.Consent do
   def waiting_confirmations(%Sanctum.Context{user_id: user_id} = ctx)
       when is_binary(user_id) and user_id != "" do
     case Arca.PendingConfirmations.list_open(Sanctum.Context.actor(ctx), user_id) do
-      {:ok, rows} -> {:ok, Enum.map(rows, &Map.take(&1, [:ref, :operation, :opened_at]))}
-      {:error, :no_athanor} -> {:error, :no_athanor}
-      {:error, _unreadable} -> {:error, :unavailable}
+      {:ok, rows} ->
+        {:ok,
+         for(%{state: "pending"} = row <- rows, do: Map.take(row, [:ref, :operation, :opened_at]))}
+
+      {:error, :no_athanor} ->
+        {:error, :no_athanor}
+
+      {:error, _unreadable} ->
+        {:error, :unavailable}
     end
   end
 

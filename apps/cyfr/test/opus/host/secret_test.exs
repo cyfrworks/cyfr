@@ -91,8 +91,8 @@ defmodule Opus.Host.SecretTest do
 
   # A reagent declaring `@needs`, shipped into the person's athanor, and a
   # watched run of it under the authority its manifest grants: each need
-  # unbound, as `Sanctum.Authority.Manifest` offers it. With `:visitor_id`
-  # a visit's root, and with `:parent_execution_id`, `:parent_attempt` and
+  # unbound, as `Sanctum.Authority.Manifest` offers it. With `:share_use`
+  # a visit's root (`Cyfr.Test.Visit.use!/2`), and with `:parent_execution_id`, `:parent_attempt` and
   # `:root_execution_id` that root's child (`AttemptFixtures.attached!/1`).
   defp run!(ctx, opts \\ []) do
     name = "secret-#{System.unique_integer([:positive])}"
@@ -142,7 +142,7 @@ defmodule Opus.Host.SecretTest do
           release_digest: reagent.release_digest
         ] ++
           Keyword.take(opts, [
-            :visitor_id,
+            :share_use,
             :parent_execution_id,
             :parent_attempt,
             :root_execution_id
@@ -429,8 +429,8 @@ defmodule Opus.Host.SecretTest do
       })
 
     share = Arca.Test.Shares.share!(Sanctum.Context.actor(third), theirs.id)
-    root = run!(ctx, visitor_id: visitor.user_id)
-    parent = run!(ctx, visitor_id: visitor.user_id)
+    root = run!(ctx, share_use: Cyfr.Test.Visit.use!(ctx, visitor.user_id))
+    parent = run!(ctx, share_use: Cyfr.Test.Visit.use!(ctx, visitor.user_id))
 
     child =
       run!(ctx,

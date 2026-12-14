@@ -97,15 +97,22 @@ defmodule Cyfr.GoneEntryWordsTest do
           %{"call" => Probe.run(request, reference: probe <> ":1.0.0", connection: connection)}
         ])
 
-      result = Opus.run_root(ctx, app <> ":1.0.0", steps, opts)
+      # A visit's run is its tincture's dependency, rooted at the tincture
+      # (`Opus.Tincture`); any other is a root of its own.
+      result =
+        case Keyword.pop(opts, :tincture) do
+          {nil, opts} -> Opus.run_root(ctx, app <> ":1.0.0", steps, opts)
+          {tincture, opts} -> Opus.run_root_edge(ctx, tincture, app <> ":1.0.0", steps, opts)
+        end
+
       TwoServices.settled!()
       result
     end
 
-    {:ok, person: person, port: port, work: work, run: runner, name: name}
+    {:ok, person: person, port: port, work: work, run: runner, name: name, app: app}
   end
 
-  defp origin(person, :key) do
+  defp origin(person, :key, _app) do
     {:ok, %{api_key: raw}} =
       Sanctum.TestContext.create_key(person, %{name: "gone-entry-words", scope: ["execute"]})
 
@@ -118,7 +125,7 @@ defmodule Cyfr.GoneEntryWordsTest do
     {Sanctum.TestContext.via(key, :mcp), []}
   end
 
-  defp origin(person, :visit) do
+  defp origin(person, :visit, app) do
     {visitor, _} =
       Sanctum.TestContext.person!(%{
         Sanctum.TestContext.local(:prism)
@@ -126,18 +133,24 @@ defmodule Cyfr.GoneEntryWordsTest do
       })
 
     refute visitor.user_id == person.user_id
+    {tincture, share_use} = Cyfr.Test.Visit.open!(person, visitor, "mail", app)
 
     {person,
-     [caller: {:tincture, %{publisher: "local", name: "mail"}}, visitor_id: visitor.user_id]}
+     [
+       tincture: tincture,
+       caller: {:tincture, %{publisher: "local", name: "mail"}},
+       share_use: share_use
+     ]}
   end
 
   for path <- [:key, :visit] do
     test "the #{path} message offers only choices the owner can actually make", %{
       person: person,
       work: work,
-      run: run
+      run: run,
+      app: app
     } do
-      {ctx, opts} = origin(person, unquote(path))
+      {ctx, opts} = origin(person, unquote(path), app)
       assert {:ok, _} = Sanctum.Vault.revoke(person, work.id)
       assert {:error, message} = run.(ctx, opts, "Work")
       assert {:ok, [%{ref: ref, state: "left", entries: []}]} = Sanctum.Questions.pending(person)
@@ -163,7 +176,7 @@ defmodule Cyfr.GoneEntryWordsTest do
   test "an always for a key covers its runs that use the entry chosen: one naming a revoked " <>
          "entry asks again, and the integration guide says so",
        %{person: person, port: port, work: work, run: run} do
-    {ctx, opts} = origin(person, :key)
+    {ctx, opts} = origin(person, :key, nil)
     home = entry!(person, port, "Home", @entry_secrets["Home"])
     assert {:ok, _} = Sanctum.Vault.revoke(person, work.id)
     assert {:error, reason} = run.(ctx, opts, "Work")
@@ -205,7 +218,7 @@ defmodule Cyfr.GoneEntryWordsTest do
 
   test "a key's next unnamed run and a run naming the chosen live entry use it",
        %{person: person, port: port, run: run} do
-    {ctx, opts} = origin(person, :key)
+    {ctx, opts} = origin(person, :key, nil)
     home = entry!(person, port, "Home", @entry_secrets["Home"])
     assert {:error, _} = run.(ctx, opts, "Home")
     assert {:ok, [%{ref: ref, state: "left"}]} = Sanctum.Questions.pending(person)
@@ -221,7 +234,7 @@ defmodule Cyfr.GoneEntryWordsTest do
 
   test "the caller's standing deny still decides a revoked line",
        %{person: person, name: name, work: work, run: run} do
-    {ctx, opts} = origin(person, :key)
+    {ctx, opts} = origin(person, :key, nil)
     line = "credential api_key 127.0.0.1"
     assert {:ok, _} = Sanctum.Vault.revoke(person, work.id)
     assert :ok = Opus.Admission.connection(person, "Work")
@@ -252,7 +265,7 @@ defmodule Cyfr.GoneEntryWordsTest do
 
   test "a deleted name is refused on the next admission, never asked again while absent",
        %{person: person, work: work, run: run} do
-    {ctx, opts} = origin(person, :key)
+    {ctx, opts} = origin(person, :key, nil)
     assert :ok = Opus.Admission.connection(person, "Work")
     assert {:ok, _took} = Sanctum.Vault.delete(person, work.id)
     assert {:error, :connection_not_granted} = Opus.Admission.connection(person, "Work")

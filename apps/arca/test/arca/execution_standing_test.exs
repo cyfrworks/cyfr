@@ -126,7 +126,7 @@ defmodule Arca.ExecutionStandingTest do
              ExecutionAttempts.while_held(actor, attempt.attempt, 1, "r", write, down)
 
     refute_received :ran
-    assert [] = ExecutionAttempts.write_intents(actor, attempt.attempt)
+    assert [] = Arca.Test.StorageJournal.intents(actor, attempt.attempt)
 
     assert {:error, :unavailable} =
              Arca.Execution.record_end(

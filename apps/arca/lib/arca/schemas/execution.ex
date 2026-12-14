@@ -123,8 +123,7 @@ defmodule Arca.Schemas.Execution do
     field :uncertain_posts, :string
   end
 
-  # Every column a start writes — the write path's half of the row shape,
-  # exposed so the engine's record layer can pin its attrs against it.
+  # Every column a start writes: all but those its completion writes.
   @start_fields [
     :id,
     :reference,
@@ -155,9 +154,6 @@ defmodule Arca.Schemas.Execution do
     :caller
   ]
 
-  @doc "The columns `start_changeset/1` casts, for the write path to pin against."
-  def start_fields, do: @start_fields
-
   @doc """
   Creates a changeset for inserting a new execution record when starting.
   """
@@ -178,6 +174,10 @@ defmodule Arca.Schemas.Execution do
     |> validate_function()
     |> validate_child_key()
     |> validate_caller(attrs)
+    # The primary key and the composite key beside it, under the index
+    # names SQLite reports: an id another row has is refused by name.
+    |> unique_constraint(:id, name: :executions_id_index)
+    |> unique_constraint(:id, name: :executions_id_athanor_id_index)
   end
 
   # A caller is stored as its text, and only a text that names one: `any`

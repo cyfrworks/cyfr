@@ -283,7 +283,9 @@ defmodule Aqua.AloudTest do
   } do
     long = said(ctx, private, String.duplicate("a", 32 * 1024 + 1))
 
-    assert {:error, {:invalid_argument, "A message is at most 32 KiB"}} =
+    assert {:error,
+            {:invalid_argument,
+             "This message is 33 KiB, and a message's words are at most 32 KiB. Send the text as a file instead."}} =
              Aloud.post(ctx, private.id, [long.id], trip.id, "pst_14")
 
     assert contents(ctx.user_id, trip) == []
@@ -444,7 +446,9 @@ defmodule Aqua.AloudTest do
     long = said(ctx, private, String.duplicate("a", 32 * 1024 + 1))
     third = said(ctx, private, "third")
 
-    assert {:error, {:invalid_argument, "A message is at most 32 KiB"}} =
+    assert {:error,
+            {:invalid_argument,
+             "This message is 33 KiB, and a message's words are at most 32 KiB. Send the text as a file instead."}} =
              Aloud.post(ctx, private.id, [first.id, long.id, third.id], trip.id, "pst_long")
 
     assert contents(ctx.user_id, trip) == []

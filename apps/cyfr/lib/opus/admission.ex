@@ -344,10 +344,10 @@ defmodule Opus.Admission do
   `:turn_id` (the turn of Aqua's a root runs for, which its row names)
   and `:read_threads` (that turn's, which the root is seeded with),
   `:caller` (the tincture or webhook a root records as its caller, which
-  only its ingress hands in: `Opus.Record.new/4`), `:visitor_id` and
-  `:share_use` (a visit's root's visitor, which its row names, and the
-  share use its admission counts, `Arca.Execution.admit/3`, which only
-  `Opus.Tincture` hands in), `:activation_stamp`,
+  only its ingress hands in: `Opus.Record.new/4`), `:share_use` (the share
+  use a visit's root's admission verifies and counts,
+  `Arca.Execution.admit/3`, which only `Opus.Tincture` hands in, and whose
+  visitor the root's row names), `:activation_stamp`,
   `:activation_digest`, `:dep_ref`, `:need`, the barriers
   `:charge`, `:step` (`%{id, generation}`, the loop step a child or a
   turn's run is bound to), `:occurrence_id` and `:parent_attempt` (the attempt
@@ -576,8 +576,6 @@ defmodule Opus.Admission do
       |> maybe_put(:launch, opts[:launch])
       |> maybe_put(:caller, opts[:caller])
       |> maybe_put(:aqua, if(is_nil(opts[:parent_execution_id]), do: opts[:aqua]))
-      # A visit's root names its visitor (`Opus.Tincture`); a child none.
-      |> maybe_put(:visitor_id, if(is_nil(opts[:parent_execution_id]), do: opts[:visitor_id]))
 
     ctx
     |> Record.new(reference, call, record_opts)

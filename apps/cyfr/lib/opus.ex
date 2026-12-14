@@ -90,8 +90,8 @@ defmodule Opus do
   # names another's (an execution id, a parent and its attempt, a step, an
   # occurrence, a share's use) is checked by the store in the admitting
   # transaction.
-  @root_opts ~w(aqua caller class connection execution_id occurrence_id read_threads retained_input retention_class schedule_id step turn_id verify visitor_id)a
-  @root_edge_opts ~w(caller execution_id share_use visitor_id)a
+  @root_opts ~w(aqua caller class connection execution_id occurrence_id read_threads retained_input retention_class schedule_id step turn_id verify)a
+  @root_edge_opts ~w(caller execution_id share_use)a
   @child_opts ~w(activation_digest attempt connection ctx declared_needs parent_deadline parent_execution_id retained_input)a
   @admit_child_opts ~w(activation_digest attempt boot_id child_key connection ctx declared_needs parent_deadline parent_execution_id runner service_id worker)a
 
@@ -151,14 +151,13 @@ defmodule Opus do
 
   The other options it accepts: `:execution_id`, the run's id when its
   caller minted it ahead (a turn's step, a schedule's fire, a feed, a
-  stream), which the store's unique index rejects when another row has
-  it; `:aqua`, a run
+  stream), refused `{:error, :execution_id_taken}` with nothing admitted
+  when another run's row has it; `:aqua`, a run
   Aqua starts outside a turn; `:caller`, the tincture or webhook its
   ingress names (`Opus.Record.new/4`); `:class` (`:background`, the
   execution slot's class); `:occurrence_id` and `:schedule_id`, a
   schedule's fire, which the store starts only for the occurrence's
-  claimant (`Arca.Execution.admit/3`); `:visitor_id`, the person a
-  visit's root runs for (`Opus.Record.new/4`); `:retention_class` and
+  claimant (`Arca.Execution.admit/3`); `:retention_class` and
   `:retained_input` (as `run_child/5`'s); and `:verify`, the attestation
   the bytes must satisfy. Any other option is refused
   with an `ArgumentError`: a root names no parent, root, charge, hold or
@@ -284,13 +283,13 @@ defmodule Opus do
   not name the tincture is `{:error, :key_tool_not_named}`, as at
   `run_root/4`.
 
-  It accepts `:execution_id` (a frame's invoke names its run, which the
-  store's unique index rejects when another row has it), `:caller` (the
-  tincture), and a
-  visit's `:visitor_id` and `:share_use`, the use of its share the store
-  counts (`Arca.Execution.admit/3`). Any other option is refused with an
-  `ArgumentError`: the dependency runs as a root, naming no parent, root
-  or charge.
+  It accepts `:execution_id` (a frame's invoke names its run, refused as
+  `run_root/4` refuses one another run's row has), `:caller` (the
+  tincture), and a visit's `:share_use`, the use of its share the store
+  verifies and counts (`Arca.Execution.admit/3`), whose visitor the run's
+  row names as the person it runs for: no caller names that person. Any
+  other option is refused with an `ArgumentError`: the dependency runs as
+  a root, naming no parent, root, charge or visitor.
   """
   @spec run_root_edge(Context.t(), String.t(), String.t(), map(), keyword()) ::
           {:ok, map()} | {:error, term()}
@@ -623,9 +622,8 @@ defmodule Opus do
     |> put(:activation_stamp, Keyword.get(opts, :activation_stamp))
     |> put(:execution_id, Keyword.get(opts, :execution_id))
     # The tincture a tincture-invoked root names as its caller, and a
-    # visit's visitor and share use (`Opus.Tincture`).
+    # visit's share use (`Opus.Tincture`).
     |> put(:caller, Keyword.get(opts, :caller))
-    |> put(:visitor_id, Keyword.get(opts, :visitor_id))
     |> put(:share_use, Keyword.get(opts, :share_use))
     |> put(:connection, decision.connection)
     # The edge authorizing this hop, for audit attribution.

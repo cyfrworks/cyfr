@@ -685,25 +685,6 @@ defmodule Opus.RecordTest do
     end
   end
 
-  describe "the row shape has one owner" do
-    test "write_started's attrs are exactly the schema's start fields" do
-      # The schema owns the shape; the engine's write attrs must not
-      # drift from what start_changeset/1 casts.
-      assert Enum.sort(Arca.Execution.start_fields()) ==
-               Enum.sort(
-                 Arca.Execution.fields() --
-                   [
-                     :completed_at,
-                     :duration_ms,
-                     :error_message,
-                     :error_class,
-                     :output,
-                     :uncertain_posts
-                   ]
-               )
-    end
-  end
-
   describe "write_completed/2" do
     test "updates record with completion data", %{ctx: ctx} do
       record = reagent_run(ctx)

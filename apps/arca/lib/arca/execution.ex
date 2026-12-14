@@ -45,10 +45,6 @@ defmodule Arca.Execution do
   @spec terminal_statuses() :: [String.t()]
   def terminal_statuses, do: @terminal_statuses
 
-  @doc "The columns a start writes, for the write path to pin its attrs against."
-  @spec start_fields() :: [atom()]
-  def start_fields, do: Row.start_fields()
-
   @doc "Every column of an execution row, in the plain map a reader answers."
   @spec fields() :: [atom()]
   def fields, do: @fields
@@ -78,15 +74,20 @@ defmodule Arca.Execution do
   end
 
   # An insert that lost the child-key race answers by name, so the caller
-  # reads the winner instead of a changeset.
-  defp duplicate_child_key({:error, %Ecto.Changeset{errors: errors} = changeset}) do
-    case Keyword.get(errors, :child_key) do
-      {_message, [constraint: :unique, constraint_name: _name]} -> {:error, :duplicate_child_key}
-      _other -> {:error, changeset}
+  # reads the winner instead of a changeset; one naming an id another row
+  # has answers by name too, having written nothing.
+  defp taken({:error, %Ecto.Changeset{errors: errors} = changeset}) do
+    cond do
+      unique?(errors, :child_key) -> {:error, :duplicate_child_key}
+      unique?(errors, :id) -> {:error, :execution_id_taken}
+      true -> {:error, changeset}
     end
   end
 
-  defp duplicate_child_key(other), do: other
+  defp taken(other), do: other
+
+  defp unique?(errors, field),
+    do: match?({_message, [constraint: :unique, constraint_name: _name]}, errors[field])
 
   @doc """
   Whether `reason` is the refusal of one of `admit/3`'s barriers: an
@@ -94,8 +95,9 @@ defmodule Arca.Execution do
   claimed, a grant whose athanor no longer stands at its generation, an
   admission that named no grant, a server that no longer holds its
   slot when the admission checks it in its own transaction (`:not_owner`),
-  or a visit's share that no longer admits its visitor
-  (`:share_not_admitted`) or whose set cap is reached (`:connection_cap`).
+  a visit's share that no longer admits its visitor
+  (`:share_not_admitted`) or whose set cap is reached (`:connection_cap`),
+  or an id another row already has (`:execution_id_taken`).
   """
   @spec barrier_refusal?(term()) :: boolean()
   def barrier_refusal?(reason),
@@ -109,7 +111,8 @@ defmodule Arca.Execution do
         :missing_grant,
         :not_owner,
         :share_not_admitted,
-        :connection_cap
+        :connection_cap,
+        :execution_id_taken
       ]
 
   @doc """
@@ -176,8 +179,10 @@ defmodule Arca.Execution do
     `{:error, :share_not_admitted}`, and a share whose set cap is reached
     `{:error, :connection_cap}`, each with nothing written.
 
-  A root's `:visitor_id` attr names the person who visited the share its
-  run was admitted through (`:share_use`); no other row names one.
+  A visit's root names its visitor (`visitor_id`): the person whose use
+  of the share (`:share_use`) the admitting transaction verified. It is
+  derived here and never named by the caller, whatever the attrs carry,
+  and no other row names one.
 
   A row's tree's root (`root_execution_id`) is derived here and never
   named by the caller, whatever the attrs carry: a row that names no
@@ -223,7 +228,8 @@ defmodule Arca.Execution do
   (`barrier_refusal?/1`) writes nothing, and neither does a row whose
   `child_key` another child of the same parent already carries:
   `{:error, :duplicate_child_key}`, for the caller to answer with that
-  child (`child_by_key/3`). A closed opening holds no slot and is refused
+  child (`child_by_key/3`), nor a row whose id another row already has,
+  refused `{:error, :execution_id_taken}` as a barrier is. A closed opening holds no slot and is refused
   `{:error, :not_owner}` the same way; one that closes after that check
   is `{:error, :instance_closed}`.
   """
@@ -293,6 +299,7 @@ defmodule Arca.Execution do
       # credential and the share as this transaction reads them, never an
       # earlier read.
       share_used!(actor, Keyword.get(opts, :share_use))
+      attrs = visited(attrs, Keyword.get(opts, :share_use))
 
       # Who holds the attempt: a worker service's boot, or, held here, the
       # owner of the slot this transaction verifies, which a `:boot_id` the
@@ -399,7 +406,19 @@ defmodule Arca.Execution do
         attempt: attempt
       }
     end)
-    |> duplicate_child_key()
+    |> taken()
+  end
+
+  # The person a visit's root runs for: the visitor of the share use just
+  # verified, on a root alone; any visitor the attrs name is dropped.
+  defp visited(attrs, share_use) do
+    visitor =
+      case {Map.get(attrs, :parent_execution_id), share_use} do
+        {nil, %{user_id: visitor}} -> visitor
+        _child_or_no_visit -> nil
+      end
+
+    Map.put(attrs, :visitor_id, visitor)
   end
 
   # One use of a visit's share, under its caps, or the admission's

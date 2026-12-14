@@ -353,8 +353,7 @@ defmodule Arca.ShareUsageRaceTest do
           user_id: terry.user.id,
           athanor_id: terry.athanor.id,
           function: "api#run",
-          origin: :interactive,
-          visitor_id: visitor
+          origin: :interactive
         },
         grant: Arca.Test.Actor.grant(terry.athanor.id),
         verify: &Arca.Test.Actor.admits/1,

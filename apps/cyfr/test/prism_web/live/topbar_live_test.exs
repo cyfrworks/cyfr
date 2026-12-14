@@ -1013,6 +1013,52 @@ defmodule PrismWeb.TopbarLiveTest do
     refute has_element?(bar, "#answers-waiting")
   end
 
+  # A confirmation the person proved waits for its asker alone: a command
+  # line that exited never repeats it. Nothing of it waits for the
+  # person, so the count drops it, and its press has nothing to open.
+  test "a confirmation the person confirmed leaves the count, though its asker never repeats",
+       %{conn: conn} do
+    rita = test_user(name: "Rita")
+    conn = log_in_user(conn, rita)
+    home = seated_athanor()
+    ctx = session(rita.user_id, home.id)
+
+    {view, _html} = mount_athanor(conn, "/settings", home)
+    bar = topbar(view)
+
+    {:ok, session} = Sanctum.TestContext.create_session(%{ctx | provider: "github"})
+
+    {:ok, other} =
+      Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token,
+        focus: home.id,
+        refresh: false,
+        entry: :loopback,
+        via: :screen
+      )
+
+    assert {:error, {:confirmation_required, %{id: id}}} =
+             PrismWeb.Ops.call_tool(other, "vault/create", %{
+               "name" => "proven-#{System.unique_integer([:positive])}",
+               "kind" => "api_key",
+               "fields" => %{"KEY" => "x"},
+               "destination" => %{"hosts" => ["api.example.com"]}
+             })
+
+    wait_until(fn -> has_element?(bar, "#answers-waiting", "1 waiting") end, 5_000, "counted")
+
+    Sanctum.TestContext.prove!(ctx, id)
+
+    wait_until(
+      fn -> render(bar) && not has_element?(bar, "#answers-waiting") end,
+      5_000,
+      "the confirmed record left the count"
+    )
+
+    # Read again, as the press reads it: still none.
+    render_hook(bar, "count_answers", %{})
+    refute has_element?(bar, "#answers-waiting")
+  end
+
   # A shared thread seating `from` and `to`, where an offer between them
   # may be made.
   defp together!(from, to) do

@@ -2308,7 +2308,13 @@ defmodule PrismWeb.AquaPanelLiveTest do
       "today's two posts counted on the button"
     )
 
-    assert has_element?(panel, ~s(#aqua-panel-unread[aria-label="2 new from Aqua"]))
+    # The count says whose it is: the daily thread's, whatever thread the
+    # button names.
+    assert has_element?(
+             panel,
+             ~s(#aqua-panel-unread[aria-label="2 new in your daily thread"][title="2 new in your daily thread"])
+           )
+
     assert has_element?(panel, "#aqua-panel-chat-unread", "1")
 
     {panel, _html} = open_panel(view)
@@ -3615,8 +3621,10 @@ defmodule PrismWeb.AquaPanelLiveTest do
       chat |> element(~s([phx-click="ask_leave"])) |> render_click()
       render(panel)
       answer_ask(panel, "system-layer-panel")
-      render(chat)
 
+      # The yes goes on to the chat, whose leave takes the chat off the
+      # panel: the test waits on the leave and the list, never on the chat
+      # view, which may already be gone.
       wait_until(
         fn ->
           match?({:error, _}, Sanctum.SharedThreads.get(instance(), user.user_id, team.id))
@@ -4074,6 +4082,8 @@ defmodule PrismWeb.AquaPanelLiveTest do
       Sanctum.Test.RegistryStub.handles!(%{carol.namespace => identifier}, dir.url)
 
       {panel, _html} = open_panel(desktop!(conn))
+      # The list's heading names what it holds: chats with people.
+      assert has_element?(panel, "#aqua-panel-external-heading", "Chats")
       panel |> element("#new-with-people") |> render_click()
 
       panel

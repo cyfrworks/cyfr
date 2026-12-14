@@ -221,7 +221,7 @@ defmodule Opus.ArchiveFenceTest do
 
   defp intents(fixture),
     do:
-      Arca.ExecutionAttempts.write_intents(
+      Arca.Test.StorageJournal.intents(
         Prima.Actor.in_athanor(Instances.a(), fixture.athanor_id),
         fixture.attempt
       )
@@ -503,7 +503,7 @@ defmodule Opus.ArchiveFenceTest do
                  status(guest, authority, bad),
                inspect(bad)
 
-        assert refusal in [:archived, {:invalid_argument, refusal_sentence()}]
+        assert refusal in [:calling_run_not_running, {:invalid_argument, refusal_sentence()}]
       end
 
       # The guest's own spelling is dropped before the gate reads anything.
@@ -526,7 +526,7 @@ defmodule Opus.ArchiveFenceTest do
       lineage = AttemptFixtures.lineage!(ctx)
       archive!(athanor)
 
-      assert {:error, %Prima.Refusal{stage: :admission, reason: :archived}} =
+      assert {:error, %Prima.Refusal{stage: :admission, reason: :calling_run_not_running}} =
                status(guest, authority, lineage)
     end
   end

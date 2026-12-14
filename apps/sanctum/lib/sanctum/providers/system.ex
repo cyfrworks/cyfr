@@ -183,17 +183,15 @@ defmodule Sanctum.Providers.System do
 
   @impl true
   def handle("tools", %Context{} = ctx, %{"action" => "list"} = args) do
-    # The athanor's outside tools: on the guest plane every one its
-    # servers answer, which the gate keeps out of a chain's listing after
-    # this handler; outside it, those a call is admitted for now. They
-    # are not CYFR operations, so the catalogue's visibility filter, which
-    # narrows CYFR's declarations by their actions, never sees them. The
-    # answer is declarations: the gate projects MCP's shape from them
-    # once they are narrowed (`Sanctum.Dispatch`).
+    # The athanor's outside tools a call is admitted for now, outside a
+    # running chain. A chain's listing names none and asks no server for
+    # them: no authority grants an outside server's tool. They are not CYFR
+    # operations, so the catalogue's visibility filter, which narrows
+    # CYFR's declarations by their actions, never sees them. The answer is
+    # declarations: the gate projects MCP's shape from them once they are
+    # narrowed (`Sanctum.Dispatch`).
     external_tools =
-      if ctx.plane == :guest,
-        do: Sanctum.Proxy.impl!().list_external_tools(ctx),
-        else: Sanctum.Visibility.external_tools(ctx)
+      if ctx.plane == :guest, do: [], else: Sanctum.Visibility.external_tools(ctx)
 
     all_tools =
       Sanctum.Visibility.filter_for_context(Sanctum.Catalog.list_tools(), ctx) ++ external_tools

@@ -123,9 +123,10 @@ defmodule Cyfr.TelemetryBridge do
     [:cyfr, :sanctum, :question, :withdrawn]
   ]
 
-  # What ends a pending confirmation's wait; a confirmed record still waits
-  # for the change its asker repeats.
-  @confirmation_ends [:consumed, :cancelled, :voided, :expired]
+  # What ends a pending confirmation's wait for its person: a confirmed
+  # record waits only for the change its asker repeats, which a client
+  # that exited never does.
+  @confirmation_ends [:confirmed, :consumed, :cancelled, :voided, :expired]
 
   # What ends an offer's wait for its recipient.
   @offer_ends [:accepted, :declined, :withdrawn, :expired]

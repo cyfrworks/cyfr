@@ -362,8 +362,12 @@ defmodule Sanctum.Gate.WaitingCallTest do
         Supervisor.restart_child(Sanctum.Supervisor, Sanctum.Authority.BudgetGuard)
       end)
 
-      :ok = Supervisor.terminate_child(Sanctum.Supervisor, Sanctum.Authority.BudgetGuard)
-      {:ok, _} = Supervisor.restart_child(Sanctum.Supervisor, Sanctum.Authority.BudgetGuard)
+      :ok =
+        Supervisor.terminate_child(Sanctum.Supervisor, Sanctum.Authority.BudgetGuard)
+
+      {:ok, _} =
+        Supervisor.restart_child(Sanctum.Supervisor, Sanctum.Authority.BudgetGuard)
+
       assert Sanctum.TestContext.invoke_budget(auth).in_flight == 1
 
       ref = Process.monitor(handler)

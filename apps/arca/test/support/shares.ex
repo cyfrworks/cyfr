@@ -150,6 +150,43 @@ defmodule Arca.Test.Shares do
     frame
   end
 
+  @doc """
+  A use of a share of the owner's athanor (`owner`, its actor) by the
+  person `visitor_id`, from a live frame credential in the visitor's own
+  athanor (`visitor`, its actor): what a visit's root is admitted with
+  (`Arca.Execution.admit/3`'s `:share_use`), whose visitor its row names.
+  The share, of a tincture with everyone, is written through its schema's
+  changeset, so the owner's athanor need not be its actor's person's own,
+  as `create/3` requires: what a use is checked against at admission is
+  the share's row and the frame's.
+  """
+  @spec use!(Prima.Actor.t(), Prima.Actor.t(), String.t()) :: map()
+  def use!(%Prima.Actor{athanor_id: athanor_id} = owner, %Prima.Actor{} = visitor, visitor_id)
+      when is_binary(visitor_id) do
+    {:ok, share} =
+      Arca.Repo.Errors.on_file(owner, "Arca.Test.Shares.use!", fn ->
+        %{
+          id: Prima.UUID7.generate_id("shr"),
+          athanor_id: athanor_id,
+          publisher: "local",
+          name: "visited-#{uniq()}",
+          audience: "everyone",
+          created_by: owner.user_id || "usr_owner"
+        }
+        |> Arca.Schemas.Share.changeset()
+        |> Arca.Repo.insert()
+      end)
+
+    frame = visit_frame!(%{actor: visitor, user: %{id: visitor_id}}, share)
+
+    %{
+      share_id: share.id,
+      user_id: visitor_id,
+      admitted: %{audience: share.audience, thread_id: share.thread_id},
+      credential_id: frame.id
+    }
+  end
+
   @doc "The status of the share `share_id` of the actor's athanor."
   @spec share_status(Prima.Actor.t(), String.t()) :: String.t()
   def share_status(actor, share_id) do
