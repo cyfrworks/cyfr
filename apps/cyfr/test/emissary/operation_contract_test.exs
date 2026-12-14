@@ -504,7 +504,12 @@ defmodule Emissary.OperationContractTest do
         |> element(~s(#system-layer-desktop-dialog button[data-test="request-approve"]))
         |> render_click()
 
-        {:answer, desk_answer(view, frame)}
+        answer = desk_answer(view, frame)
+
+        # A refusal stays on the card, said, until the person closes it.
+        close = ~s(#system-layer-desktop-dialog button[data-test="prompt-close"])
+        if has_element?(view, close), do: view |> element(close) |> render_click()
+        {:answer, answer}
 
       other ->
         {:answer, other}
