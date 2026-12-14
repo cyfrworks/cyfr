@@ -96,6 +96,19 @@ defmodule PrismWeb.AnswersAquaTest do
     assert html =~ "📝 Pinned #{name}"
   end
 
+  test "the pinned page cleared, answered its least answer, says it was cleared", %{view: view} do
+    %{cleared: name} = least(Aqua.Providers.Notes, "notes", "pin", "cleared")
+
+    html =
+      Cyfr.Test.LeastAnswers.serve(Aqua.Providers.Notes, %{"notes.pin" => "cleared"}, fn ->
+        view
+        |> with_target("#aqua-notes-section")
+        |> render_click("about_save", %{"content" => ""})
+      end)
+
+    assert html =~ "📝 Cleared #{name}"
+  end
+
   test "a note's forget answered its least receipt says which note went", %{view: view} do
     %{forgot: name} = least(Aqua.Providers.Notes, "notes", "forget", "forgot")
 

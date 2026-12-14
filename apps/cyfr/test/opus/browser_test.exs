@@ -325,7 +325,17 @@ defmodule Opus.BrowserTest do
         {:ok, %{"png" => Base.encode64("picture"), "width" => 1280, "height" => 900}}
       )
 
-      held.("screenshot", "screenshot", call(ctx, lineage, "screenshot"))
+      answer = held.("screenshot", "screenshot", call(ctx, lineage, "screenshot"))
+
+      # The kept image's reference is its four fields, each one required.
+      op = Enum.find(Provider.definition().operations, &(&1.action == "screenshot"))
+      assert Prima.Operation.answer_error(op, "screenshot", %{answer | attachment: %{}})
+
+      for key <- ~w(filename stored_name media_type size) do
+        assert Map.has_key?(answer.attachment, key)
+        broken = %{answer | attachment: Map.delete(answer.attachment, key)}
+        assert Prima.Operation.answer_error(op, "screenshot", broken), key
+      end
 
       answers(context, "close", {:ok, %{"closed" => true}})
       held.("close", "closed", call(ctx, lineage, "close"))

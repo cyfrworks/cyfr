@@ -59,10 +59,6 @@ var aquaListCmd = &cobra.Command{
 		}
 		scrolls, scrollsErr := client.CallTool(cmd.Context(), ops.Aqua, ops.AquaSkillListArgs{})
 
-		if flagJSON {
-			output.JSON(withScrolls(result, scrolls, scrollsErr))
-			return nil
-		}
 		var roster ops.AquaListAnswer
 		if err := ops.ReadAnswer(result, &roster); err != nil {
 			return unreadAquaAnswer("aqua.list")
@@ -73,6 +69,10 @@ var aquaListCmd = &cobra.Command{
 			if err := ops.ReadAnswer(scrolls, index); err != nil {
 				return unreadAquaAnswer("aqua.skill_list")
 			}
+		}
+		if flagJSON {
+			output.JSON(withScrolls(result, scrolls, scrollsErr))
+			return nil
 		}
 		renderAquaList(roster, index, scrollsErr)
 		return nil
@@ -105,13 +105,13 @@ var aquaGetCmd = &cobra.Command{
 		if err != nil {
 			return handleToolError(err)
 		}
+		var agent ops.AquaGetAnswer
+		if err := ops.ReadAnswer(result, &agent); err != nil || !agentComplete(agent) {
+			return unreadAquaAnswer("aqua.get")
+		}
 		if flagJSON {
 			output.JSON(result)
 			return nil
-		}
-		var agent ops.AquaGetAnswer
-		if err := ops.ReadAnswer(result, &agent); err != nil {
-			return unreadAquaAnswer("aqua.get")
 		}
 		renderAquaAgent(agent)
 		return nil
@@ -136,13 +136,13 @@ Aqua's page in CYFR restores the shipped set.`,
 		if err != nil {
 			return handleToolError(err)
 		}
-		if flagJSON {
-			output.JSON(result)
-			return nil
-		}
 		var status ops.AquaStatusAnswer
 		if err := ops.ReadAnswer(result, &status); err != nil {
 			return unreadAquaAnswer("aqua.status")
+		}
+		if flagJSON {
+			output.JSON(result)
+			return nil
 		}
 		renderAquaStatus(status)
 		return nil
@@ -174,13 +174,13 @@ func runAquaSkillsList(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return handleToolError(err)
 	}
-	if flagJSON {
-		output.JSON(result)
-		return nil
-	}
 	var index ops.AquaSkillListAnswer
 	if err := ops.ReadAnswer(result, &index); err != nil {
 		return unreadAquaAnswer("aqua.skill_list")
+	}
+	if flagJSON {
+		output.JSON(result)
+		return nil
 	}
 	renderScrollList(index)
 	return nil
@@ -210,21 +210,48 @@ var aquaSkillsGetCmd = &cobra.Command{
 		if err != nil {
 			return handleToolError(err)
 		}
+		var scroll ops.AquaSkillGetAnswer
+		if err := ops.ReadAnswer(result, &scroll); err != nil || !scrollComplete(scroll) {
+			return unreadAquaAnswer("aqua.skill_get")
+		}
 		if flagJSON {
 			output.JSON(result)
 			return nil
-		}
-		var scroll ops.AquaSkillGetAnswer
-		if err := ops.ReadAnswer(result, &scroll); err != nil {
-			return unreadAquaAnswer("aqua.skill_get")
 		}
 		renderScroll(scroll)
 		return nil
 	},
 }
 
+// agentComplete says whether get's answer holds what its own entry
+// requires beyond the fields every entry shares: a guide's text, a crew
+// member's file, the soul's file with its prompt and its digest.
+func agentComplete(agent ops.AquaGetAnswer) bool {
+	_, content := agent.Content.Get()
+	_, title := agent.Title.Get()
+	_, digest := agent.ContentDigest.Get()
+	switch agent.Type {
+	case "doc":
+		return content
+	case "crew":
+		return title
+	default:
+		return title && content && digest
+	}
+}
+
+// scrollComplete says whether skill_get's answer, asked with no path, is a
+// whole scroll: its body, files and digest.
+func scrollComplete(scroll ops.AquaSkillGetAnswer) bool {
+	_, content := scroll.Content.Get()
+	_, resources := scroll.Resources.Get()
+	_, digest := scroll.ContentDigest.Get()
+	return scroll.Format == "markdown" && content && resources && digest
+}
+
 // unreadAquaAnswer is the error of a read whose answer this command line
-// cannot read as its declaration says: nothing is printed from it.
+// cannot read as its declaration says, under --json too: nothing is
+// printed from it.
 func unreadAquaAnswer(operation string) error {
 	return errors.New("CYFR's answer to " + operation + " is not the shape this command line reads.")
 }

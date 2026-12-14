@@ -184,9 +184,9 @@ defmodule Aqua.Providers.NotesTest do
       assert Enum.all?(Tool.definition().operations, &match?([_ | _], &1.answers))
     end
 
-    # A caller shown one action of notes learns of no other from what an
-    # argument or an answer says of itself.
-    test "a view of one action names no other action in an argument's or an answer's words" do
+    # A caller shown one action of notes learns of no other from what its
+    # answers say of themselves.
+    test "a view of one action names no other action in an answer's words" do
       tool = Tool.definition()
       actions = Enum.map(tool.operations, & &1.action)
 
@@ -194,7 +194,8 @@ defmodule Aqua.Providers.NotesTest do
         view = Prima.Operation.restrict(tool, [action])
 
         words =
-          [view.input_schema, Map.get(view, :output_schema)]
+          view
+          |> Map.get(:output_schema)
           |> Jason.encode!()
           |> String.downcase()
           |> String.split(~r/[^a-z_]+/)
@@ -232,6 +233,15 @@ defmodule Aqua.Providers.NotesTest do
       held.("search", "matches", call.("search", %{"query" => "ritz"}))
       held.("search", "matches", call.("search", %{"query" => "a", "limit" => 1}))
       held.("forget", "forgot", call.("forget", %{"name" => "flight"}))
+    end
+
+    # A keep's receipt, read where a turn's step is named, reads only what
+    # its entry requires.
+    test "a keep's least receipt names the note it kept" do
+      [tool] = Tool.tools()
+      op = Enum.find(tool.operations, &(&1.action == "keep"))
+      answer = Prima.Operation.example_answer(op, "kept", :least)
+      assert Aqua.describe_note_result(answer) == "📝 Kept a note: #{answer.kept}"
     end
   end
 

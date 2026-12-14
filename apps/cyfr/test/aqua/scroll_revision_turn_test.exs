@@ -142,7 +142,18 @@ defmodule Aqua.ScrollRevisionTurnTest do
             ScriptedWorker.calls(),
           do: Jason.encode!(messages)
 
-    assert after_read =~ revision
-    assert after_read =~ body
+    # The scroll's frame the model reads: its name, then its body, and the
+    # revision a change names.
+    [text] =
+      for text <- strings(Jason.decode!(after_read)), String.contains?(text, revision), do: text
+
+    assert text =~ ~s(scroll "#{least.name}"⟧\n#{body}\n\n)
+    assert text =~ ~s(expected_digest "#{revision}")
+    refute text =~ "The scroll's files:"
   end
+
+  defp strings(map) when is_map(map), do: strings(Map.values(map))
+  defp strings(list) when is_list(list), do: Enum.flat_map(list, &strings/1)
+  defp strings(text) when is_binary(text), do: [text]
+  defp strings(_other), do: []
 end

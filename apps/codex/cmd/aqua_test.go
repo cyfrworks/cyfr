@@ -393,6 +393,59 @@ func TestAquaCommands_AnAnswerTheyCannotReadIsAnError(t *testing.T) {
 	}
 }
 
+// A read without what its own entry requires is unreadable whatever its
+// shape shares with another entry's: a soul, a guide or a scroll with no
+// body is the command's error, under --json too, never a page printed short.
+func TestAquaCommands_AReadWithoutItsEntrysFieldsIsAnError(t *testing.T) {
+	without := func(operation, entry string, set map[string]any, drop ...string) string {
+		var answer map[string]any
+		if err := json.Unmarshal([]byte(contractAnswer(t, operation, entry, "least", set)), &answer); err != nil {
+			t.Fatal(err)
+		}
+		for _, field := range drop {
+			delete(answer, field)
+		}
+		raw, _ := json.Marshal(answer)
+		return string(raw)
+	}
+	for _, c := range []struct {
+		argv   []string
+		answer string
+	}{
+		{[]string{"aqua", "get", "aqua"}, without("aqua.get", "soul", nil, "content")},
+		{[]string{"aqua", "get", "aqua"}, without("aqua.get", "soul", nil, "content_digest")},
+		{[]string{"aqua", "get", "reagent-guide"}, without("aqua.get", "guide", nil, "content")},
+		{[]string{"aqua", "skills", "get", "mine:ivy"}, without("aqua.skill_get", "scroll", nil, "content")},
+		{[]string{"aqua", "skills", "get", "mine:ivy"}, without("aqua.skill_get", "scroll", nil, "resources")},
+	} {
+		for _, mode := range [][]string{nil, {"--json"}} {
+			argv := append(append([]string{}, c.argv...), mode...)
+			out, err := runCLI(t, newCLIServer(t, "", c.answer), argv...)
+			if err == nil || !strings.Contains(err.Error(), "is not the shape this command line reads") {
+				t.Errorf("%v read %s: err = %v\n%s", argv, c.answer, err, out)
+			}
+		}
+	}
+}
+
+// Under --json a read is held to its declaration as without it: an answer
+// a command cannot read is its error, and nothing of it is printed.
+func TestAquaCommands_UnderJSONAnAnswerTheyCannotReadIsAnError(t *testing.T) {
+	for _, argv := range [][]string{
+		{"aqua", "list", "--json"},
+		{"aqua", "get", "aqua", "--json"},
+		{"aqua", "status", "--json"},
+		{"aqua", "skills", "--json"},
+		{"aqua", "skills", "get", "mine:ivy", "--json"},
+	} {
+		srv := newCLIServer(t, "", `{"unexpected":"kept"}`, `{"skills":[]}`)
+		out, err := runCLI(t, srv, argv...)
+		if err == nil || strings.Contains(out, "kept") {
+			t.Errorf("%v printed an answer it cannot read: err = %v\n%s", argv, err, out)
+		}
+	}
+}
+
 // findCommand resolves a space-separated path under the root, failing the
 // test when cobra lands anywhere else.
 func findCommand(t *testing.T, path string) *cobra.Command {

@@ -1019,21 +1019,21 @@ func AnswerFor(tool, action string) any {
 
 // AquaCreateArgs carries arguments for aqua.create.
 type AquaCreateArgs struct {
-	// The new crew member's name: letters, digits, '_' and '-'
+	// Soul ('aqua'), crew member or guide (for get/update/delete/reset), a scroll by its pack and its name, like 'mine:research' (for the other skill_* actions), or a pack's own name, like 'review' (for skill_pack)
 	Name string `json:"name"`
-	// Human-readable title
+	// Human-readable title (for create/update actions)
 	Title Field[string] `json:"title,omitzero"`
-	// What the crew member is good at, which the soul reads when it hands a job
+	// What a crew member is good at, which the soul reads when it hands a job (create/update), or the one line a scroll's index shows (skill_create/skill_update)
 	Description Field[string] `json:"description,omitzero"`
-	// The reagent this crew member's brain runs on, at its name, like r:local.openrouter
+	// The reagent this agent's brain runs on, at its name, like r:local.openrouter (for create/update actions)
 	BrainRef Field[string] `json:"brain_ref,omitzero"`
-	// The name of the program on the Programs page this crew member's brain runs in, a program whose talk is brain, in place of brain_ref; a name the athanor has no program of yet is kept, and the member's card offers to install it
+	// The name of the program on the Programs page this agent's brain runs in, a program whose talk is brain, in place of brain_ref; a name the athanor has no program of yet is kept, and the agent's card offers to install it (for create/update actions)
 	Program Field[string] `json:"program,omitzero"`
-	// Model identifier
+	// Model identifier (for create/update actions)
 	Model Field[string] `json:"model,omitzero"`
-	// What the soul should never hand this member
+	// What the soul should never hand a crew member (create/update; crew members only)
 	Avoid Field[string] `json:"avoid,omitzero"`
-	// The options this member's brain is asked with on every request: names and values its describe declares
+	// The options this agent's brain is asked with on every request — names and values its describe declares (create/update)
 	Options Field[map[string]any] `json:"options,omitzero"`
 }
 
@@ -1059,7 +1059,7 @@ func (args *AquaCreateArgs) UnmarshalJSON(data []byte) error {
 
 // AquaDeleteArgs carries arguments for aqua.delete.
 type AquaDeleteArgs struct {
-	// The crew member, by name
+	// Soul ('aqua'), crew member or guide (for get/update/delete/reset), a scroll by its pack and its name, like 'mine:research' (for the other skill_* actions), or a pack's own name, like 'review' (for skill_pack)
 	Name string `json:"name"`
 }
 
@@ -1085,7 +1085,7 @@ func (args *AquaDeleteArgs) UnmarshalJSON(data []byte) error {
 
 // AquaGetArgs carries arguments for aqua.get.
 type AquaGetArgs struct {
-	// The soul ('aqua'), a crew member or a guide ('reagent-guide', 'tincture-guide', 'integration-guide'), by name
+	// Soul ('aqua'), crew member or guide (for get/update/delete/reset), a scroll by its pack and its name, like 'mine:research' (for the other skill_* actions), or a pack's own name, like 'review' (for skill_pack)
 	Name string `json:"name"`
 }
 
@@ -1111,9 +1111,9 @@ func (args *AquaGetArgs) UnmarshalJSON(data []byte) error {
 
 // AquaListArgs carries arguments for aqua.list.
 type AquaListArgs struct {
-	// Include each agent's full fields (model, brain_ref, program, options, avoid, tools, disabled, and the soul's prompt as content): one call instead of a read per agent
+	// For list: include each agent's full fields (model, brain_ref, program, options, avoid, tools, disabled, and the soul's prompt as content) — one call instead of a get per agent
 	Detail Field[bool] `json:"detail,omitzero"`
-	// Include crew members set aside with disabled: true, which the roster otherwise leaves out
+	// For list: include crew members set aside with disabled: true, which the roster otherwise leaves out
 	IncludeDisabled Field[bool] `json:"include_disabled,omitzero"`
 }
 
@@ -1139,7 +1139,7 @@ func (args *AquaListArgs) UnmarshalJSON(data []byte) error {
 
 // AquaResetArgs carries arguments for aqua.reset.
 type AquaResetArgs struct {
-	// The soul ('aqua') or one crew member whose edited copy goes back to what ships
+	// Soul ('aqua'), crew member or guide (for get/update/delete/reset), a scroll by its pack and its name, like 'mine:research' (for the other skill_* actions), or a pack's own name, like 'review' (for skill_pack)
 	Name Field[string] `json:"name,omitzero"`
 	// false restores every edited copy of a shipped file and keeps the crew members the athanor made; true also DELETES them, so the soul, the rules file and the crew become exactly the shipped set. Exactly one of name or all. Reset never touches a pack of scrolls
 	All Field[bool] `json:"all,omitzero"`
@@ -1169,13 +1169,13 @@ func (args *AquaResetArgs) UnmarshalJSON(data []byte) error {
 
 // AquaSkillCreateArgs carries arguments for aqua.skill_create.
 type AquaSkillCreateArgs struct {
-	// The scroll by its pack and its name, like 'mine:research'
+	// Soul ('aqua'), crew member or guide (for get/update/delete/reset), a scroll by its pack and its name, like 'mine:research' (for the other skill_* actions), or a pack's own name, like 'review' (for skill_pack)
 	Name string `json:"name"`
-	// The one line the scrolls' index shows
+	// What a crew member is good at, which the soul reads when it hands a job (create/update), or the one line a scroll's index shows (skill_create/skill_update)
 	Description string `json:"description"`
-	// The scroll's body in markdown
+	// The soul's prompt in markdown (update; a crew member has none: how it does a kind of job is a scroll), the scroll's body (skill_create/skill_update), or the file's text (skill_file)
 	Content string `json:"content"`
-	// From a person's New pack: the scroll is its pack's first, and the write is refused when a pack of that name is already here (default false writes into the pack, making it when there is none)
+	// skill_create from a person's New pack: the scroll is its pack's first, and the write is refused when a pack of that name is already here (default false writes into the pack, making it when there is none)
 	NewPack Field[bool] `json:"new_pack,omitzero"`
 }
 
@@ -1201,7 +1201,7 @@ func (args *AquaSkillCreateArgs) UnmarshalJSON(data []byte) error {
 
 // AquaSkillDeleteArgs carries arguments for aqua.skill_delete.
 type AquaSkillDeleteArgs struct {
-	// The scroll by its pack and its name, like 'mine:research'
+	// Soul ('aqua'), crew member or guide (for get/update/delete/reset), a scroll by its pack and its name, like 'mine:research' (for the other skill_* actions), or a pack's own name, like 'review' (for skill_pack)
 	Name string `json:"name"`
 }
 
@@ -1227,11 +1227,11 @@ func (args *AquaSkillDeleteArgs) UnmarshalJSON(data []byte) error {
 
 // AquaSkillFileArgs carries arguments for aqua.skill_file.
 type AquaSkillFileArgs struct {
-	// The scroll by its pack and its name, like 'mine:research'
+	// Soul ('aqua'), crew member or guide (for get/update/delete/reset), a scroll by its pack and its name, like 'mine:research' (for the other skill_* actions), or a pack's own name, like 'review' (for skill_pack)
 	Name string `json:"name"`
-	// The file's path inside the scroll's pack, like 'skills/research/scripts/fetch.sh', under the scroll's folder
+	// One file of the scroll's pack by its path inside the pack, like 'skills/research/scripts/fetch.sh': skill_get reads it as outside material; skill_file writes it, under the scroll's folder
 	Path string `json:"path"`
-	// The file's text
+	// The soul's prompt in markdown (update; a crew member has none: how it does a kind of job is a scroll), the scroll's body (skill_create/skill_update), or the file's text (skill_file)
 	Content string `json:"content"`
 }
 
@@ -1257,9 +1257,9 @@ func (args *AquaSkillFileArgs) UnmarshalJSON(data []byte) error {
 
 // AquaSkillGetArgs carries arguments for aqua.skill_get.
 type AquaSkillGetArgs struct {
-	// The scroll by its pack and its name, like 'mine:research'
+	// Soul ('aqua'), crew member or guide (for get/update/delete/reset), a scroll by its pack and its name, like 'mine:research' (for the other skill_* actions), or a pack's own name, like 'review' (for skill_pack)
 	Name string `json:"name"`
-	// One file of the scroll's pack by its path inside the pack, like 'skills/research/scripts/fetch.sh', read as outside material
+	// One file of the scroll's pack by its path inside the pack, like 'skills/research/scripts/fetch.sh': skill_get reads it as outside material; skill_file writes it, under the scroll's folder
 	Path Field[string] `json:"path,omitzero"`
 }
 
@@ -1309,13 +1309,13 @@ func (args *AquaSkillListArgs) UnmarshalJSON(data []byte) error {
 
 // AquaSkillUpdateArgs carries arguments for aqua.skill_update.
 type AquaSkillUpdateArgs struct {
-	// The scroll by its pack and its name, like 'mine:research'
+	// Soul ('aqua'), crew member or guide (for get/update/delete/reset), a scroll by its pack and its name, like 'mine:research' (for the other skill_* actions), or a pack's own name, like 'review' (for skill_pack)
 	Name string `json:"name"`
-	// The one line the scrolls' index shows
+	// What a crew member is good at, which the soul reads when it hands a job (create/update), or the one line a scroll's index shows (skill_create/skill_update)
 	Description Field[string] `json:"description,omitzero"`
-	// The scroll's body in markdown
+	// The soul's prompt in markdown (update; a crew member has none: how it does a kind of job is a scroll), the scroll's body (skill_create/skill_update), or the file's text (skill_file)
 	Content Field[string] `json:"content,omitzero"`
-	// The content_digest the scroll's read answered: the change is refused as a conflict when the scroll changed since, so one edit never writes over another.
+	// The content_digest the read answered for what is being changed: get's for the soul's prompt (update, required with content), skill_get's for the scroll (skill_update, required). The change is refused as a conflict when it has changed since, so one edit never writes over another.
 	ExpectedDigest string `json:"expected_digest"`
 }
 
@@ -1365,39 +1365,39 @@ func (args *AquaStatusArgs) UnmarshalJSON(data []byte) error {
 
 // AquaUpdateArgs carries arguments for aqua.update.
 type AquaUpdateArgs struct {
-	// The soul ('aqua') or a crew member, by name
+	// Soul ('aqua'), crew member or guide (for get/update/delete/reset), a scroll by its pack and its name, like 'mine:research' (for the other skill_* actions), or a pack's own name, like 'review' (for skill_pack)
 	Name string `json:"name"`
-	// Human-readable title
+	// Human-readable title (for create/update actions)
 	Title Field[*string] `json:"title,omitzero"`
-	// What a crew member is good at, which the soul reads when it hands a job
+	// What a crew member is good at, which the soul reads when it hands a job (create/update), or the one line a scroll's index shows (skill_create/skill_update)
 	Description Field[*string] `json:"description,omitzero"`
-	// The reagent a crew member's brain runs on, at its name, like r:local.openrouter
+	// The reagent this agent's brain runs on, at its name, like r:local.openrouter (for create/update actions)
 	BrainRef Field[*string] `json:"brain_ref,omitzero"`
-	// The name of the program on the Programs page a crew member's brain runs in, a program whose talk is brain, in place of brain_ref; a name the athanor has no program of yet is kept, and the member's card offers to install it
+	// The name of the program on the Programs page this agent's brain runs in, a program whose talk is brain, in place of brain_ref; a name the athanor has no program of yet is kept, and the agent's card offers to install it (for create/update actions)
 	Program Field[*string] `json:"program,omitzero"`
-	// Model identifier
+	// Model identifier (for create/update actions)
 	Model Field[*string] `json:"model,omitzero"`
-	// What the soul should never hand a crew member (crew members only)
+	// What the soul should never hand a crew member (create/update; crew members only)
 	Avoid Field[*string] `json:"avoid,omitzero"`
-	// The options a crew member's brain is asked with on every request: names and values its describe declares; for a program brain, 'effort' and 'access', each one of the values its program lists
+	// The options this agent's brain is asked with on every request — names and values its describe declares; for a program brain, 'effort' and 'access', each one of the values its program lists (create/update)
 	Options Field[*map[string]any] `json:"options,omitzero"`
-	// The brain options to change, applied to the options as they are when the write lands: a value sets an option, null takes it off; options not named are kept, so two edits of different options at once keep both. Not with options.
+	// update only: the brain options to change, applied to the options as they are when the write lands — a value sets an option, null takes it off; options not named are kept, so two edits of different options at once keep both. Not with options.
 	OptionsPatch Field[map[string]*any] `json:"options_patch,omitzero"`
-	// The soul's tools, which every crew member is offered too (a crew member has none of its own): each one action, 'tool.action', 'native_search' (the provider's own search) or an outside server's 'server:tool', with no wildcard: every action of a tool is listed by name. A tool left out is not callable at all; null offers nothing.
+	// The soul's tools, which every crew member is offered too (a crew member has none of its own): each one action, 'tool.action', 'native_search' (the provider's own search) or an outside server's 'server:tool', with no wildcard: every action of a tool is listed by name. A tool missing from the list is not callable at all; null offers nothing.
 	Tools Field[*[]string] `json:"tools,omitzero"`
-	// Tools to add to the soul's tools as they stand when the write lands, so two edits of different tools at once keep both. Not with tools.
+	// update only: tools to add to the soul's list as it is when the write lands, so two edits of different tools at once keep both. Not with tools.
 	ToolsAdd Field[[]string] `json:"tools_add,omitzero"`
-	// Tools to take off the soul's tools as they stand when the write lands. Not with tools.
+	// update only: tools to take off the soul's list as it is when the write lands. Not with tools.
 	ToolsRemove Field[[]string] `json:"tools_remove,omitzero"`
-	// The soul only: 'manual' asks before each tool call
+	// update only, the soul: 'manual' asks before each tool call
 	ToolsMode Field[*string] `json:"tools_mode,omitzero"`
-	// The soul's prompt in markdown; a crew member has none: how it does a kind of job is a scroll
+	// The soul's prompt in markdown (update; a crew member has none: how it does a kind of job is a scroll), the scroll's body (skill_create/skill_update), or the file's text (skill_file)
 	Content Field[string] `json:"content,omitzero"`
-	// Take a crew member out of the crew without removing its file (a shipped member cannot be removed: set it aside with this instead)
+	// Take a crew member out of the crew without deleting its file (for update; shipped members cannot be deleted — disable them instead)
 	Disabled Field[*bool] `json:"disabled,omitzero"`
-	// The soul ('aqua') only: the crew member Aqua runs on, whose brain, model and options it takes; null names none. The soul has no brain of its own.
+	// update only, the soul ('aqua'): the crew member Aqua runs on, whose brain, model and options it takes; null names none. The soul has no brain of its own.
 	Member Field[*string] `json:"member,omitzero"`
-	// The content_digest the soul's read answered for its prompt, required with content: the change is refused as a conflict when the prompt changed since, so one edit never writes over another.
+	// The content_digest the read answered for what is being changed: get's for the soul's prompt (update, required with content), skill_get's for the scroll (skill_update, required). The change is refused as a conflict when it has changed since, so one edit never writes over another.
 	ExpectedDigest Field[string] `json:"expected_digest,omitzero"`
 }
 
@@ -1575,11 +1575,11 @@ func (args *BrowserTurnOnArgs) UnmarshalJSON(data []byte) error {
 
 // BrowserWatchArgs carries arguments for browser.watch.
 type BrowserWatchArgs struct {
-	// The workspace thread whose window the person watches
+	// watch: the workspace thread whose window the person watches
 	Thread string `json:"thread"`
-	// The width, in pixels, the window's images are scaled to fit
+	// watch: the width, in pixels, the window's images are scaled to fit
 	Width int `json:"width"`
-	// The height, in pixels, the window's images are scaled to fit
+	// watch: the height, in pixels, the window's images are scaled to fit
 	Height int `json:"height"`
 }
 
@@ -4293,7 +4293,7 @@ func (args *LayoutGetArgs) UnmarshalJSON(data []byte) error {
 
 // NotesForgetArgs carries arguments for notes.forget.
 type NotesForgetArgs struct {
-	// What the note is called
+	// What the note is called (keep, pin, read, forget)
 	Name string `json:"name"`
 }
 
@@ -4319,13 +4319,13 @@ func (args *NotesForgetArgs) UnmarshalJSON(data []byte) error {
 
 // NotesKeepArgs carries arguments for notes.keep.
 type NotesKeepArgs struct {
-	// What the note is called
+	// What the note is called (keep, pin, read, forget)
 	Name string `json:"name"`
-	// What to file
+	// keep: what to file. pin: the page — empty content clears it
 	Content string `json:"content"`
-	// At the external entry: provenance, the thread the note was kept from. In a chain the host stamps it and this is ignored.
+	// keep, pin, at the external entry: provenance — the thread the note was kept from. In a chain the host stamps it and this is ignored.
 	Thread Field[string] `json:"thread,omitzero"`
-	// At the external entry: provenance, the execution the note was kept from. In a chain the host stamps it and this is ignored.
+	// keep, pin, at the external entry: provenance — the execution the note was kept from. In a chain the host stamps it and this is ignored.
 	Execution Field[string] `json:"execution,omitzero"`
 }
 
@@ -4351,9 +4351,9 @@ func (args *NotesKeepArgs) UnmarshalJSON(data []byte) error {
 
 // NotesListArgs carries arguments for notes.list.
 type NotesListArgs struct {
-	// How many to answer at most (default 100).
+	// list, search: how many to answer at most (default 100).
 	Limit Field[int] `json:"limit,omitzero"`
-	// The `next` cursor a previous page answered.
+	// list, search: the `next` cursor a previous page answered.
 	After Field[string] `json:"after,omitzero"`
 }
 
@@ -4379,15 +4379,15 @@ func (args *NotesListArgs) UnmarshalJSON(data []byte) error {
 
 // NotesPinArgs carries arguments for notes.pin.
 type NotesPinArgs struct {
-	// What the note is called
+	// What the note is called (keep, pin, read, forget)
 	Name string `json:"name"`
-	// The page, whole; empty content clears it
+	// keep: what to file. pin: the page — empty content clears it
 	Content string `json:"content"`
-	// At the external entry: provenance, the thread the note was kept from. In a chain the host stamps it and this is ignored.
+	// keep, pin, at the external entry: provenance — the thread the note was kept from. In a chain the host stamps it and this is ignored.
 	Thread Field[string] `json:"thread,omitzero"`
-	// At the external entry: provenance, the execution the note was kept from. In a chain the host stamps it and this is ignored.
+	// keep, pin, at the external entry: provenance — the execution the note was kept from. In a chain the host stamps it and this is ignored.
 	Execution Field[string] `json:"execution,omitzero"`
-	// The revision the page stood at as it was last seen (a note answers its revision, and a turn's Notes section shows it); a page written since is refused and left as it is.
+	// pin: the revision the page stood at when it was read (read answers it, and a turn's Notes section shows it); a page written since is refused and left as it is.
 	Revision int `json:"revision"`
 }
 
@@ -4413,7 +4413,7 @@ func (args *NotesPinArgs) UnmarshalJSON(data []byte) error {
 
 // NotesReadArgs carries arguments for notes.read.
 type NotesReadArgs struct {
-	// What the note is called
+	// What the note is called (keep, pin, read, forget)
 	Name string `json:"name"`
 }
 
@@ -4439,11 +4439,11 @@ func (args *NotesReadArgs) UnmarshalJSON(data []byte) error {
 
 // NotesSearchArgs carries arguments for notes.search.
 type NotesSearchArgs struct {
-	// Text to find in a note's name or body
+	// search: text to find in a note's name or body
 	Query string `json:"query"`
-	// How many to answer at most (default 100).
+	// list, search: how many to answer at most (default 100).
 	Limit Field[int] `json:"limit,omitzero"`
-	// The `next` cursor a previous page answered.
+	// list, search: the `next` cursor a previous page answered.
 	After Field[string] `json:"after,omitzero"`
 }
 
@@ -8859,8 +8859,9 @@ type AquaGetAnswer struct {
 	Options     Field[map[string]json.RawMessage] `json:"options,omitzero"`
 	Disabled    Field[bool]                       `json:"disabled,omitzero"`
 	// The version of the prompt read, which a change names back
-	ContentDigest Field[string]                 `json:"content_digest,omitzero"`
-	ToolsMode     Field[AquaGetAnswerToolsMode] `json:"tools_mode,omitzero"`
+	ContentDigest Field[string] `json:"content_digest,omitzero"`
+	// automatic or manual
+	ToolsMode Field[string] `json:"tools_mode,omitzero"`
 	// The crew member Aqua runs on, null when it names none
 	Member Field[*string] `json:"member,omitzero"`
 	// While that member does not supply Aqua's brain, the sentence a turn is refused with
@@ -8894,14 +8895,6 @@ func (value *AquaGetAnswerType) UnmarshalJSON(data []byte) error {
 	return decodeEnum(data, (*string)(value), "soul", "crew", "doc")
 }
 
-// AquaGetAnswerToolsMode is one of "automatic", "manual".
-type AquaGetAnswerToolsMode string
-
-// UnmarshalJSON reads only the values the declaration lists.
-func (value *AquaGetAnswerToolsMode) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "automatic", "manual")
-}
-
 // AquaListAnswer is what aqua.list answers.
 type AquaListAnswer struct {
 	// The soul first, then the crew, then the documentation guides
@@ -8923,20 +8916,21 @@ func (answer *AquaListAnswer) UnmarshalJSON(data []byte) error {
 }
 
 type AquaListAnswerGuidesItem struct {
-	Name          string                                   `json:"name"`
-	Title         string                                   `json:"title"`
-	Type          AquaListAnswerGuidesItemType             `json:"type"`
-	Description   string                                   `json:"description"`
-	Model         Field[*string]                           `json:"model,omitzero"`
-	BrainRef      Field[*string]                           `json:"brain_ref,omitzero"`
-	Program       Field[*string]                           `json:"program,omitzero"`
-	Options       Field[map[string]json.RawMessage]        `json:"options,omitzero"`
-	Avoid         Field[string]                            `json:"avoid,omitzero"`
-	Tools         Field[[]string]                          `json:"tools,omitzero"`
-	Disabled      Field[bool]                              `json:"disabled,omitzero"`
-	ToolsMode     Field[AquaListAnswerGuidesItemToolsMode] `json:"tools_mode,omitzero"`
-	Member        Field[*string]                           `json:"member,omitzero"`
-	MemberRefusal Field[string]                            `json:"member_refusal,omitzero"`
+	Name        string                            `json:"name"`
+	Title       string                            `json:"title"`
+	Type        AquaListAnswerGuidesItemType      `json:"type"`
+	Description string                            `json:"description"`
+	Model       Field[*string]                    `json:"model,omitzero"`
+	BrainRef    Field[*string]                    `json:"brain_ref,omitzero"`
+	Program     Field[*string]                    `json:"program,omitzero"`
+	Options     Field[map[string]json.RawMessage] `json:"options,omitzero"`
+	Avoid       Field[string]                     `json:"avoid,omitzero"`
+	Tools       Field[[]string]                   `json:"tools,omitzero"`
+	Disabled    Field[bool]                       `json:"disabled,omitzero"`
+	// automatic or manual
+	ToolsMode     Field[string]  `json:"tools_mode,omitzero"`
+	Member        Field[*string] `json:"member,omitzero"`
+	MemberRefusal Field[string]  `json:"member_refusal,omitzero"`
 	// The soul's prompt
 	Content Field[string] `json:"content,omitzero"`
 }
@@ -8958,14 +8952,6 @@ type AquaListAnswerGuidesItemType string
 // UnmarshalJSON reads only the values the declaration lists.
 func (value *AquaListAnswerGuidesItemType) UnmarshalJSON(data []byte) error {
 	return decodeEnum(data, (*string)(value), "soul", "crew", "doc")
-}
-
-// AquaListAnswerGuidesItemToolsMode is one of "automatic", "manual".
-type AquaListAnswerGuidesItemToolsMode string
-
-// UnmarshalJSON reads only the values the declaration lists.
-func (value *AquaListAnswerGuidesItemToolsMode) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "automatic", "manual")
 }
 
 type AquaListAnswerRefusedItem struct {
@@ -9070,7 +9056,7 @@ type AquaSkillGetAnswer struct {
 	Format      AquaSkillGetAnswerFormat `json:"format"`
 	// The scroll's body
 	Content Field[string] `json:"content,omitzero"`
-	// The files beside its SKILL.md, by their paths in the pack
+	// The files beside its SKILL.md, by their paths inside the scroll's folder (notes.md); a file is read by its path in the pack, skills/<folder>/<file>
 	Resources Field[[]string] `json:"resources,omitzero"`
 	// Whether its author kept it from the model
 	Kept Field[bool] `json:"kept,omitzero"`
@@ -9205,7 +9191,7 @@ func (answer *AquaStatusAnswer) UnmarshalJSON(data []byte) error {
 type AquaStatusAnswerFilesItem struct {
 	Path string `json:"path"`
 	// bundled as shipped, bundled_modified a shipped file the athanor changed, user one the athanor made
-	State AquaStatusAnswerFilesItemState `json:"state"`
+	State string `json:"state"`
 }
 
 // UnmarshalJSON reads a required field's presence and ignores a field it does not name.
@@ -9217,14 +9203,6 @@ func (answer *AquaStatusAnswerFilesItem) UnmarshalJSON(data []byte) error {
 	}
 	*answer = AquaStatusAnswerFilesItem(value)
 	return nil
-}
-
-// AquaStatusAnswerFilesItemState is one of "bundled", "bundled_modified", "user".
-type AquaStatusAnswerFilesItemState string
-
-// UnmarshalJSON reads only the values the declaration lists.
-func (value *AquaStatusAnswerFilesItemState) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "bundled", "bundled_modified", "user")
 }
 
 // AquaUpdateAnswer is what aqua.update answers.
@@ -9267,20 +9245,20 @@ func (answer *BrowserStatusAnswer) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// BrowserStatusAnswerBrowser is one of "added", "not added", "turned off in Programs", "named for another program".
+// BrowserStatusAnswerBrowser is one of "turned off in Programs", "added", "not added", "named for another program".
 type BrowserStatusAnswerBrowser string
 
 // UnmarshalJSON reads only the values the declaration lists.
 func (value *BrowserStatusAnswerBrowser) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "added", "not added", "turned off in Programs", "named for another program")
+	return decodeEnum(data, (*string)(value), "turned off in Programs", "added", "not added", "named for another program")
 }
 
-// BrowserStatusAnswerApart is one of "added", "not added", "turned off in Programs", "named for another program".
+// BrowserStatusAnswerApart is one of "turned off in Programs", "added", "not added", "named for another program".
 type BrowserStatusAnswerApart string
 
 // UnmarshalJSON reads only the values the declaration lists.
 func (value *BrowserStatusAnswerApart) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "added", "not added", "turned off in Programs", "named for another program")
+	return decodeEnum(data, (*string)(value), "turned off in Programs", "added", "not added", "named for another program")
 }
 
 // BrowserTurnOffAnswer is what browser.turn_off answers.

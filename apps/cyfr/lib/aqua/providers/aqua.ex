@@ -37,6 +37,13 @@ defmodule Aqua.Providers.Aqua do
   @ref_format ~r/\A[A-Za-z0-9._\/-]+\z/
   @ref_bytes 255
 
+  # One argument of two actions, so one description: the version its
+  # writer read, which the owner compares with what it holds.
+  @expected_digest "The content_digest the read answered for what is being changed: get's for " <>
+                     "the soul's prompt (update, required with content), skill_get's for the " <>
+                     "scroll (skill_update, required). The change is refused as a conflict when " <>
+                     "it has changed since, so one edit never writes over another."
+
   # Agent and skill names become path segments — refused at this boundary
   # with a typed error, where the adapter would raise. The grammar itself
   # is the path's: `Aqua.Files.Path.valid_name?/1`.
@@ -91,11 +98,11 @@ defmodule Aqua.Providers.Aqua do
           [
             Arg.new("detail", :boolean,
               description:
-                "Include each agent's full fields (model, brain_ref, program, options, avoid, tools, disabled, and the soul's prompt as content): one call instead of a read per agent"
+                "For list: include each agent's full fields (model, brain_ref, program, options, avoid, tools, disabled, and the soul's prompt as content) — one call instead of a get per agent"
             ),
             Arg.new("include_disabled", :boolean,
               description:
-                "Include crew members set aside with disabled: true, which the roster otherwise leaves out"
+                "For list: include crew members set aside with disabled: true, which the roster otherwise leaves out"
             )
           ],
           kind: :read,
@@ -105,9 +112,10 @@ defmodule Aqua.Providers.Aqua do
               "roster",
               [
                 field("guides", {:array, Arg.new(nil, {:record, listed_fields()})},
+                  min: 3,
                   description: "The soul first, then the crew, then the documentation guides"
                 ),
-                field("count", :integer),
+                field("count", :integer, min: 3),
                 field(
                   "refused",
                   {:array,
@@ -128,7 +136,7 @@ defmodule Aqua.Providers.Aqua do
             Arg.new("name", :string,
               required: true,
               description:
-                "The soul ('aqua'), a crew member or a guide ('reagent-guide', 'tincture-guide', 'integration-guide'), by name"
+                "Soul ('aqua'), crew member or guide (for get/update/delete/reset), a scroll by its pack and its name, like 'mine:research' (for the other skill_* actions), or a pack's own name, like 'review' (for skill_pack)"
             )
           ],
           kind: :read,
@@ -140,18 +148,22 @@ defmodule Aqua.Providers.Aqua do
                 field("name", :string),
                 format_field(["markdown"]),
                 field("content", :string, description: "The guide in markdown"),
-                type_field()
+                type_field("doc")
               ],
               "A documentation guide, named by its name"
             ),
-            answer(AquaAgent.crew_type(), crew_fields(), "A crew member, which has no prompt"),
+            answer(
+              AquaAgent.crew_type(),
+              crew_fields(AquaAgent.crew_type()),
+              "A crew member, which has no prompt"
+            ),
             answer(
               AquaAgent.soul_type(),
-              crew_fields() ++
+              crew_fields(AquaAgent.soul_type()) ++
                 [
                   field("content", :string, description: "The soul's prompt in markdown"),
                   digest_field("The version of the prompt read, which a change names back"),
-                  field("tools_mode", :string, enum: ~w(automatic manual)),
+                  field("tools_mode", :string, description: "automatic or manual"),
                   field("member", :string,
                     nullable: true,
                     description: "The crew member Aqua runs on, null when it names none"
@@ -172,26 +184,34 @@ defmodule Aqua.Providers.Aqua do
           [
             Arg.new("name", :string,
               required: true,
-              description: "The new crew member's name: letters, digits, '_' and '-'"
+              description:
+                "Soul ('aqua'), crew member or guide (for get/update/delete/reset), a scroll by its pack and its name, like 'mine:research' (for the other skill_* actions), or a pack's own name, like 'review' (for skill_pack)"
             ),
-            Arg.new("title", :string, description: "Human-readable title"),
+            Arg.new("title", :string,
+              description: "Human-readable title (for create/update actions)"
+            ),
             Arg.new("description", :string,
               description:
-                "What the crew member is good at, which the soul reads when it hands a job"
+                "What a crew member is good at, which the soul reads when it hands a job (create/update), or the one line a scroll's index shows (skill_create/skill_update)"
             ),
             Arg.new("brain_ref", :string,
               description:
-                "The reagent this crew member's brain runs on, at its name, like r:local.openrouter"
+                "The reagent this agent's brain runs on, at its name, like r:local.openrouter (for create/update actions)"
             ),
             Arg.new("program", :string,
               description:
-                "The name of the program on the Programs page this crew member's brain runs in, a program whose talk is brain, in place of brain_ref; a name the athanor has no program of yet is kept, and the member's card offers to install it"
+                "The name of the program on the Programs page this agent's brain runs in, a program whose talk is brain, in place of brain_ref; a name the athanor has no program of yet is kept, and the agent's card offers to install it (for create/update actions)"
             ),
-            Arg.new("model", :string, description: "Model identifier"),
-            Arg.new("avoid", :string, description: "What the soul should never hand this member"),
+            Arg.new("model", :string,
+              description: "Model identifier (for create/update actions)"
+            ),
+            Arg.new("avoid", :string,
+              description:
+                "What the soul should never hand a crew member (create/update; crew members only)"
+            ),
             Arg.new("options", {:map, Arg.new(nil, :json)},
               description:
-                "The options this member's brain is asked with on every request: names and values its describe declares"
+                "The options this agent's brain is asked with on every request — names and values its describe declares (create/update)"
             )
           ],
           kind: :write,
@@ -216,75 +236,80 @@ defmodule Aqua.Providers.Aqua do
           [
             Arg.new("name", :string,
               required: true,
-              description: "The soul ('aqua') or a crew member, by name"
+              description:
+                "Soul ('aqua'), crew member or guide (for get/update/delete/reset), a scroll by its pack and its name, like 'mine:research' (for the other skill_* actions), or a pack's own name, like 'review' (for skill_pack)"
             ),
-            Arg.new("title", :string, nullable: true, description: "Human-readable title"),
+            Arg.new("title", :string,
+              nullable: true,
+              description: "Human-readable title (for create/update actions)"
+            ),
             Arg.new("description", :string,
               nullable: true,
               description:
-                "What a crew member is good at, which the soul reads when it hands a job"
+                "What a crew member is good at, which the soul reads when it hands a job (create/update), or the one line a scroll's index shows (skill_create/skill_update)"
             ),
             Arg.new("brain_ref", :string,
               nullable: true,
               description:
-                "The reagent a crew member's brain runs on, at its name, like r:local.openrouter"
+                "The reagent this agent's brain runs on, at its name, like r:local.openrouter (for create/update actions)"
             ),
             Arg.new("program", :string,
               nullable: true,
               description:
-                "The name of the program on the Programs page a crew member's brain runs in, a program whose talk is brain, in place of brain_ref; a name the athanor has no program of yet is kept, and the member's card offers to install it"
+                "The name of the program on the Programs page this agent's brain runs in, a program whose talk is brain, in place of brain_ref; a name the athanor has no program of yet is kept, and the agent's card offers to install it (for create/update actions)"
             ),
-            Arg.new("model", :string, nullable: true, description: "Model identifier"),
+            Arg.new("model", :string,
+              nullable: true,
+              description: "Model identifier (for create/update actions)"
+            ),
             Arg.new("avoid", :string,
               nullable: true,
-              description: "What the soul should never hand a crew member (crew members only)"
+              description:
+                "What the soul should never hand a crew member (create/update; crew members only)"
             ),
             Arg.new("options", {:map, Arg.new(nil, :json)},
               nullable: true,
               description:
-                "The options a crew member's brain is asked with on every request: names and values its describe declares; for a program brain, 'effort' and 'access', each one of the values its program lists"
+                "The options this agent's brain is asked with on every request — names and values its describe declares; for a program brain, 'effort' and 'access', each one of the values its program lists (create/update)"
             ),
             Arg.new("options_patch", {:map, Arg.new(nil, :json, nullable: true)},
               description:
-                "The brain options to change, applied to the options as they are when the write lands: a value sets an option, null takes it off; options not named are kept, so two edits of different options at once keep both. Not with options."
+                "update only: the brain options to change, applied to the options as they are when the write lands — a value sets an option, null takes it off; options not named are kept, so two edits of different options at once keep both. Not with options."
             ),
             Arg.new("tools", {:array, Arg.new(nil, :string)},
               nullable: true,
               description:
-                "The soul's tools, which every crew member is offered too (a crew member has none of its own): each one action, 'tool.action', 'native_search' (the provider's own search) or an outside server's 'server:tool', with no wildcard: every action of a tool is listed by name. A tool left out is not callable at all; null offers nothing."
+                "The soul's tools, which every crew member is offered too (a crew member has none of its own): each one action, 'tool.action', 'native_search' (the provider's own search) or an outside server's 'server:tool', with no wildcard: every action of a tool is listed by name. A tool missing from the list is not callable at all; null offers nothing."
             ),
             Arg.new("tools_add", {:array, Arg.new(nil, :string)},
               description:
-                "Tools to add to the soul's tools as they stand when the write lands, so two edits of different tools at once keep both. Not with tools."
+                "update only: tools to add to the soul's list as it is when the write lands, so two edits of different tools at once keep both. Not with tools."
             ),
             Arg.new("tools_remove", {:array, Arg.new(nil, :string)},
               description:
-                "Tools to take off the soul's tools as they stand when the write lands. Not with tools."
+                "update only: tools to take off the soul's list as it is when the write lands. Not with tools."
             ),
             Arg.new("tools_mode", :string,
               nullable: true,
               enum: ~w(automatic manual),
-              description: "The soul only: 'manual' asks before each tool call"
+              description: "update only, the soul: 'manual' asks before each tool call"
             ),
             Arg.new("content", :string,
               bulk: true,
               description:
-                "The soul's prompt in markdown; a crew member has none: how it does a kind of job is a scroll"
+                "The soul's prompt in markdown (update; a crew member has none: how it does a kind of job is a scroll), the scroll's body (skill_create/skill_update), or the file's text (skill_file)"
             ),
             Arg.new("disabled", :boolean,
               nullable: true,
               description:
-                "Take a crew member out of the crew without removing its file (a shipped member cannot be removed: set it aside with this instead)"
+                "Take a crew member out of the crew without deleting its file (for update; shipped members cannot be deleted — disable them instead)"
             ),
             Arg.new("member", :string,
               nullable: true,
               description:
-                "The soul ('aqua') only: the crew member Aqua runs on, whose brain, model and options it takes; null names none. The soul has no brain of its own."
+                "update only, the soul ('aqua'): the crew member Aqua runs on, whose brain, model and options it takes; null names none. The soul has no brain of its own."
             ),
-            Arg.new("expected_digest", :string,
-              description:
-                "The content_digest the soul's read answered for its prompt, required with content: the change is refused as a conflict when the prompt changed since, so one edit never writes over another."
-            )
+            Arg.new("expected_digest", :string, description: @expected_digest)
           ],
           kind: :write,
           planes: [:external],
@@ -303,7 +328,11 @@ defmodule Aqua.Providers.Aqua do
           "delete",
           "Remove a crew member",
           [
-            Arg.new("name", :string, required: true, description: "The crew member, by name")
+            Arg.new("name", :string,
+              required: true,
+              description:
+                "Soul ('aqua'), crew member or guide (for get/update/delete/reset), a scroll by its pack and its name, like 'mine:research' (for the other skill_* actions), or a pack's own name, like 'review' (for skill_pack)"
+            )
           ],
           kind: :destructive,
           planes: [:external],
@@ -331,7 +360,7 @@ defmodule Aqua.Providers.Aqua do
           [
             Arg.new("name", :string,
               description:
-                "The soul ('aqua') or one crew member whose edited copy goes back to what ships"
+                "Soul ('aqua'), crew member or guide (for get/update/delete/reset), a scroll by its pack and its name, like 'mine:research' (for the other skill_* actions), or a pack's own name, like 'review' (for skill_pack)"
             ),
             Arg.new("all", :boolean,
               description:
@@ -366,6 +395,7 @@ defmodule Aqua.Providers.Aqua do
               reset_fields() ++
                 [
                   field("files", {:array, Arg.new(nil, :string)},
+                    min: 1,
                     description: "Every file that ships, by its path"
                   )
                 ],
@@ -389,7 +419,6 @@ defmodule Aqua.Providers.Aqua do
                       [
                         field("path", :string),
                         field("state", :string,
-                          enum: ~w(bundled bundled_modified user),
                           description:
                             "bundled as shipped, bundled_modified a shipped file the athanor changed, user one the athanor made"
                         )
@@ -457,11 +486,12 @@ defmodule Aqua.Providers.Aqua do
           [
             Arg.new("name", :string,
               required: true,
-              description: "The scroll by its pack and its name, like 'mine:research'"
+              description:
+                "Soul ('aqua'), crew member or guide (for get/update/delete/reset), a scroll by its pack and its name, like 'mine:research' (for the other skill_* actions), or a pack's own name, like 'review' (for skill_pack)"
             ),
             Arg.new("path", :string,
               description:
-                "One file of the scroll's pack by its path inside the pack, like 'skills/research/scripts/fetch.sh', read as outside material"
+                "One file of the scroll's pack by its path inside the pack, like 'skills/research/scripts/fetch.sh': skill_get reads it as outside material; skill_file writes it, under the scroll's folder"
             )
           ],
           kind: :read,
@@ -474,10 +504,11 @@ defmodule Aqua.Providers.Aqua do
                 field("name", :string, description: "Its pack and its name"),
                 field("title", :string),
                 field("description", :string),
-                scroll_format_field(),
+                scroll_format_field("markdown"),
                 field("content", :string, description: "The scroll's body"),
                 field("resources", {:array, Arg.new(nil, :string)},
-                  description: "The files beside its SKILL.md, by their paths in the pack"
+                  description:
+                    "The files beside its SKILL.md, by their paths inside the scroll's folder (notes.md); a file is read by its path in the pack, skills/<folder>/<file>"
                 ),
                 kept_field(),
                 digest_field("The version of the scroll read, which a change names back")
@@ -486,7 +517,7 @@ defmodule Aqua.Providers.Aqua do
             ),
             answer(
               "text",
-              file_fields() ++
+              file_fields("text") ++
                 [
                   field("content", :string, description: "The file's text"),
                   Arg.new("note", :string,
@@ -497,7 +528,7 @@ defmodule Aqua.Providers.Aqua do
             ),
             answer(
               "binary",
-              file_fields() ++
+              file_fields("binary") ++
                 [
                   field("type", :string, description: "Its media type"),
                   field("note", :string)
@@ -513,20 +544,23 @@ defmodule Aqua.Providers.Aqua do
           [
             Arg.new("name", :string,
               required: true,
-              description: "The scroll by its pack and its name, like 'mine:research'"
+              description:
+                "Soul ('aqua'), crew member or guide (for get/update/delete/reset), a scroll by its pack and its name, like 'mine:research' (for the other skill_* actions), or a pack's own name, like 'review' (for skill_pack)"
             ),
             Arg.new("description", :string,
               required: true,
-              description: "The one line the scrolls' index shows"
+              description:
+                "What a crew member is good at, which the soul reads when it hands a job (create/update), or the one line a scroll's index shows (skill_create/skill_update)"
             ),
             Arg.new("content", :string,
               required: true,
               bulk: true,
-              description: "The scroll's body in markdown"
+              description:
+                "The soul's prompt in markdown (update; a crew member has none: how it does a kind of job is a scroll), the scroll's body (skill_create/skill_update), or the file's text (skill_file)"
             ),
             Arg.new("new_pack", :boolean,
               description:
-                "From a person's New pack: the scroll is its pack's first, and the write is refused when a pack of that name is already here (default false writes into the pack, making it when there is none)"
+                "skill_create from a person's New pack: the scroll is its pack's first, and the write is refused when a pack of that name is already here (default false writes into the pack, making it when there is none)"
             )
           ],
           kind: :write,
@@ -551,14 +585,21 @@ defmodule Aqua.Providers.Aqua do
           [
             Arg.new("name", :string,
               required: true,
-              description: "The scroll by its pack and its name, like 'mine:research'"
+              description:
+                "Soul ('aqua'), crew member or guide (for get/update/delete/reset), a scroll by its pack and its name, like 'mine:research' (for the other skill_* actions), or a pack's own name, like 'review' (for skill_pack)"
             ),
-            Arg.new("description", :string, description: "The one line the scrolls' index shows"),
-            Arg.new("content", :string, bulk: true, description: "The scroll's body in markdown"),
+            Arg.new("description", :string,
+              description:
+                "What a crew member is good at, which the soul reads when it hands a job (create/update), or the one line a scroll's index shows (skill_create/skill_update)"
+            ),
+            Arg.new("content", :string,
+              bulk: true,
+              description:
+                "The soul's prompt in markdown (update; a crew member has none: how it does a kind of job is a scroll), the scroll's body (skill_create/skill_update), or the file's text (skill_file)"
+            ),
             Arg.new("expected_digest", :string,
               required: true,
-              description:
-                "The content_digest the scroll's read answered: the change is refused as a conflict when the scroll changed since, so one edit never writes over another."
+              description: @expected_digest
             )
           ],
           kind: :write,
@@ -580,17 +621,19 @@ defmodule Aqua.Providers.Aqua do
           [
             Arg.new("name", :string,
               required: true,
-              description: "The scroll by its pack and its name, like 'mine:research'"
+              description:
+                "Soul ('aqua'), crew member or guide (for get/update/delete/reset), a scroll by its pack and its name, like 'mine:research' (for the other skill_* actions), or a pack's own name, like 'review' (for skill_pack)"
             ),
             Arg.new("path", :string,
               required: true,
               description:
-                "The file's path inside the scroll's pack, like 'skills/research/scripts/fetch.sh', under the scroll's folder"
+                "One file of the scroll's pack by its path inside the pack, like 'skills/research/scripts/fetch.sh': skill_get reads it as outside material; skill_file writes it, under the scroll's folder"
             ),
             Arg.new("content", :string,
               required: true,
               bulk: true,
-              description: "The file's text"
+              description:
+                "The soul's prompt in markdown (update; a crew member has none: how it does a kind of job is a scroll), the scroll's body (skill_create/skill_update), or the file's text (skill_file)"
             )
           ],
           kind: :write,
@@ -615,7 +658,8 @@ defmodule Aqua.Providers.Aqua do
           [
             Arg.new("name", :string,
               required: true,
-              description: "The scroll by its pack and its name, like 'mine:research'"
+              description:
+                "Soul ('aqua'), crew member or guide (for get/update/delete/reset), a scroll by its pack and its name, like 'mine:research' (for the other skill_* actions), or a pack's own name, like 'review' (for skill_pack)"
             )
           ],
           kind: :destructive,
@@ -647,25 +691,28 @@ defmodule Aqua.Providers.Aqua do
           [
             Arg.new("owner", :string,
               required: true,
-              description: "The repository's owner on GitHub, letters, digits, '.', '_' and '-'"
+              description:
+                "skill_pack: the repository's owner on GitHub, letters, digits, '.', '_' and '-'"
             ),
             Arg.new("repo", :string,
               required: true,
-              description: "The repository's name on GitHub, letters, digits, '.', '_' and '-'"
+              description:
+                "skill_pack: the repository's name on GitHub, letters, digits, '.', '_' and '-'"
             ),
             Arg.new("ref", :string,
               required: true,
               description:
-                "The branch, tag or commit read, like 'main' or 'v1.2.0'; those characters and '/'"
+                "skill_pack: the branch, tag or commit read, like 'main' or 'v1.2.0'; those characters and '/'"
             ),
             Arg.new("folder", :string,
               required: true,
               description:
-                "The pack's folder inside the repository, like 'plugins/review'; '' for its top"
+                "skill_pack: the pack's folder inside the repository, like 'plugins/review'; '' for its top"
             ),
             Arg.new("name", :string,
               required: true,
-              description: "The pack's own name here, like 'review'"
+              description:
+                "Soul ('aqua'), crew member or guide (for get/update/delete/reset), a scroll by its pack and its name, like 'mine:research' (for the other skill_* actions), or a pack's own name, like 'review' (for skill_pack)"
             )
           ],
           kind: :write,
@@ -694,11 +741,12 @@ defmodule Aqua.Providers.Aqua do
           [
             Arg.new("tincture", :string,
               required: true,
-              description: "One of the person's tinctures by its reference, like 't:local.kanban'"
+              description:
+                "share_offer: one of the person's tinctures by its reference, like 't:local.kanban'"
             ),
             Arg.new("thread", :string,
               description:
-                "The id of a shared thread the person sits in; left out, the offer is a share with everyone on this CYFR"
+                "share_offer: the id of a shared thread the person sits in; left out, the offer is a share with everyone on this CYFR"
             )
           ],
           kind: :write,
@@ -733,7 +781,7 @@ defmodule Aqua.Providers.Aqua do
             Arg.new("until", :string,
               required: true,
               description:
-                "The time to wait until, ISO 8601 with its offset, e.g. '2026-11-26T09:00:00+01:00'; a time already past answers at once"
+                "wait: the time to wait until, ISO 8601 with its offset, e.g. '2026-11-26T09:00:00+01:00'; a time already past answers at once"
             )
           ],
           kind: :read,
@@ -767,21 +815,30 @@ defmodule Aqua.Providers.Aqua do
   defp field(name, type, opts \\ []), do: Prima.Arg.new(name, type, [required: true] ++ opts)
 
   # What list and get name an agent or a guide as.
-  defp type_field,
-    do: field("type", :string, enum: [AquaAgent.soul_type(), AquaAgent.crew_type(), "doc"])
+  # One field keeps one enum across an operation's entries, so each
+  # entry's example names its own kind.
+  defp type_field(example),
+    do:
+      field("type", :string,
+        enum: [AquaAgent.soul_type(), AquaAgent.crew_type(), "doc"],
+        example: example
+      )
 
   defp format_field(values), do: field("format", :string, enum: values)
 
-  # One field keeps one enum across an operation's entries, so a scroll
-  # and each file of its pack answer the union of their formats.
-  defp scroll_format_field, do: format_field(~w(markdown text binary))
+  # A scroll and each file of its pack answer the union of their formats,
+  # each entry's example its own.
+  defp scroll_format_field(example),
+    do: field("format", :string, enum: ~w(markdown text binary), example: example)
 
   # The SHA-256 of what was read, in lowercase hex (`content_digest/1`),
   # which a change names back as its `expected_digest`.
   defp digest_field(description),
     do:
       field("content_digest", :string,
-        pattern: "^[0-9a-f]{64}$",
+        # `$` alone would also admit a trailing newline, which the exact
+        # comparison a change makes then refuses.
+        pattern: "^[0-9a-f]{64}(?!\\n)$",
         example: Prima.Digest.sha256_hex(""),
         description: description
       )
@@ -794,11 +851,11 @@ defmodule Aqua.Providers.Aqua do
 
   # An agent as get answers it: a crew member's file, which the soul's
   # extends with its prompt and the member it runs on.
-  defp crew_fields do
+  defp crew_fields(type) do
     [
       field("name", :string),
       format_field(["markdown"]),
-      type_field(),
+      type_field(type),
       field("title", :string),
       field("description", :string),
       field("avoid", :string),
@@ -819,7 +876,7 @@ defmodule Aqua.Providers.Aqua do
     [
       field("name", :string),
       field("title", :string),
-      type_field(),
+      type_field(AquaAgent.soul_type()),
       field("description", :string),
       optional.("model", :string, nullable: true),
       optional.("brain_ref", :string, nullable: true),
@@ -828,7 +885,7 @@ defmodule Aqua.Providers.Aqua do
       optional.("avoid", :string, []),
       optional.("tools", {:array, Prima.Arg.new(nil, :string)}, []),
       optional.("disabled", :boolean, []),
-      optional.("tools_mode", :string, enum: ~w(automatic manual)),
+      optional.("tools_mode", :string, description: "automatic or manual"),
       optional.("member", :string, nullable: true),
       optional.("member_refusal", :string, []),
       optional.("content", :string, description: "The soul's prompt")
@@ -846,12 +903,12 @@ defmodule Aqua.Providers.Aqua do
   end
 
   # One file of a scroll's pack, read by its path.
-  defp file_fields do
+  defp file_fields(format) do
     [
       field("name", :string, description: "The scroll's name"),
       field("path", :string, description: "The file's path in the pack"),
-      field("size", :integer, description: "Its bytes"),
-      scroll_format_field()
+      field("size", :integer, min: 0, description: "Its bytes"),
+      scroll_format_field(format)
     ]
   end
 

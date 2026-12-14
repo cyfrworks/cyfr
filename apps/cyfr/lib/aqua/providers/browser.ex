@@ -113,7 +113,12 @@ defmodule Aqua.Providers.Browser do
 
   # Whether each of Aqua's browsers is added, in the words `status`
   # answers (`added/2`).
-  @added ["added", "not added", "turned off in Programs", "named for another program"]
+  @added %{
+    added: "added",
+    not_added: "not added",
+    disabled: "turned off in Programs",
+    not_browser: "named for another program"
+  }
 
   @impl true
   def service, do: "aqua"
@@ -127,7 +132,7 @@ defmodule Aqua.Providers.Browser do
       Arg.new("ref", :string,
         required: true,
         max: 32,
-        description: "The element's ref, as the window's text marks it"
+        description: "click, type: the element's ref, as read marks it"
       )
 
     # What open, click and a shown page answer: where the window stands.
@@ -156,7 +161,7 @@ defmodule Aqua.Providers.Browser do
             Arg.new("url", :string,
               required: true,
               max: @max_url,
-              description: "The http or https address to open in this thread's window"
+              description: "open: the http or https address to open in this thread's window"
             )
           ],
           [answers: [where]] ++ family
@@ -169,7 +174,7 @@ defmodule Aqua.Providers.Browser do
             Arg.new("from", :integer,
               min: 0,
               description:
-                "The character to go on from, the `next` an earlier answer gave (0 from the start)"
+                "read: the character to read on from, the `next` an earlier answer gave (0 from the start)"
             )
           ],
           Keyword.merge(family,
@@ -210,7 +215,7 @@ defmodule Aqua.Providers.Browser do
             Arg.new("text", :string,
               required: true,
               max: @max_text,
-              description: "The text to type into the element"
+              description: "type: the text to type into the element"
             )
           ],
           [answers: [done]] ++ family
@@ -223,7 +228,7 @@ defmodule Aqua.Providers.Browser do
             Arg.new("key", :string,
               required: true,
               enum: @keys,
-              description: "The key to press"
+              description: "key: the key to press"
             )
           ],
           [answers: [done]] ++ family
@@ -236,7 +241,7 @@ defmodule Aqua.Providers.Browser do
             Arg.new("html", :string,
               max: @max_html,
               description:
-                "A page of one file to show in this thread's window, as html; give exactly one of html, files and tincture"
+                "for page, a page of one file to show in this thread's window, as html; give exactly one of html, files and tincture"
             ),
             Arg.new(
               "files",
@@ -264,18 +269,18 @@ defmodule Aqua.Providers.Browser do
               min: 1,
               max: Opus.Browser.put_bound().files,
               description:
-                "A page of several files to show in this thread's window, each {path, content, encoding}, with name and entry"
+                "for page, a page of several files to show in this thread's window, each {path, content, encoding}, with name and entry"
             ),
             Arg.new("name", :string,
-              description: "With files: the page's name, the last segment of its address"
+              description: "page with files: the page's name, the last segment of its address"
             ),
             Arg.new("entry", :string,
               description:
-                "With files: the path of the html file it opens at, index.html unless named"
+                "page with files: the path of the html file it opens at, index.html unless named"
             ),
             Arg.new("tincture", :string,
               description:
-                "A tincture version of yours to show as it is served, as t:local.<name>:<version>"
+                "for page, a tincture version of yours to show as it is served, as t:local.<name>:<version>"
             )
           ],
           [answers: [where]] ++ family
@@ -295,7 +300,15 @@ defmodule Aqua.Providers.Browser do
                     description:
                       "The unsent message the image is kept under, which a post shows it by"
                   ),
-                  field("attachment", {:map, Arg.new(nil, :json)},
+                  field(
+                    "attachment",
+                    {:record,
+                     [
+                       field("filename", :string),
+                       field("stored_name", :string),
+                       field("media_type", :string),
+                       field("size", :integer, min: 0, description: "Its bytes")
+                     ]},
                     description: "The kept image's reference"
                   ),
                   field("width", :integer),
@@ -330,19 +343,19 @@ defmodule Aqua.Providers.Browser do
             Arg.new("thread", :string,
               required: true,
               max: 64,
-              description: "The workspace thread whose window the person watches"
+              description: "watch: the workspace thread whose window the person watches"
             ),
             Arg.new("width", :integer,
               required: true,
               min: 16,
               max: 4096,
-              description: "The width, in pixels, the window's images are scaled to fit"
+              description: "watch: the width, in pixels, the window's images are scaled to fit"
             ),
             Arg.new("height", :integer,
               required: true,
               min: 16,
               max: 4096,
-              description: "The height, in pixels, the window's images are scaled to fit"
+              description: "watch: the height, in pixels, the window's images are scaled to fit"
             )
           ],
           kind: :read,
@@ -369,9 +382,12 @@ defmodule Aqua.Providers.Browser do
                 "status",
                 [
                   field("on", :boolean, description: "The person's browser setting"),
-                  field("browser", :string, enum: @added, description: "The person's browser"),
+                  field("browser", :string,
+                    enum: Map.values(@added),
+                    description: "The person's browser"
+                  ),
                   field("apart", :string,
-                    enum: @added,
+                    enum: Map.values(@added),
                     description: "The second browser, which a workspace thread opened apart uses"
                   ),
                   field("running", :boolean, description: "Whether either runs")
@@ -501,11 +517,14 @@ defmodule Aqua.Providers.Browser do
   # never as one of these.
   defp added(ctx, chrome) do
     case Opus.Browser.row(ctx.instance, ctx.athanor_id, chrome) do
-      {:ok, _row} -> {:ok, "added"}
-      {:error, :not_added} -> {:ok, "not added"}
-      {:error, :disabled} -> {:ok, "turned off in Programs"}
-      {:error, :not_browser} -> {:ok, "named for another program"}
-      {:error, _unread} -> {:error, {:unavailable, "The program list"}}
+      {:ok, _row} ->
+        {:ok, @added.added}
+
+      {:error, reason} when is_map_key(@added, reason) and reason != :added ->
+        {:ok, Map.fetch!(@added, reason)}
+
+      {:error, _unread} ->
+        {:error, {:unavailable, "The program list"}}
     end
   end
 

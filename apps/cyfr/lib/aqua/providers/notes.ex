@@ -73,15 +73,21 @@ defmodule Aqua.Providers.Notes do
           [
             Arg.new("name", :string,
               required: true,
-              description: "What the note is called"
+              description: "What the note is called (keep, pin, read, forget)"
             ),
             Arg.new("content", :string,
               required: true,
               bulk: true,
-              description: "What to file"
+              description: "keep: what to file. pin: the page — empty content clears it"
             ),
-            provenance_arg("thread"),
-            provenance_arg("execution")
+            Arg.new("thread", :string,
+              description:
+                "keep, pin, at the external entry: provenance — the thread the note was kept from. In a chain the host stamps it and this is ignored."
+            ),
+            Arg.new("execution", :string,
+              description:
+                "keep, pin, at the external entry: provenance — the execution the note was kept from. In a chain the host stamps it and this is ignored."
+            )
           ],
           kind: :write,
           planes: [:external, :in_chain],
@@ -107,20 +113,26 @@ defmodule Aqua.Providers.Notes do
           [
             Arg.new("name", :string,
               required: true,
-              description: "What the note is called"
+              description: "What the note is called (keep, pin, read, forget)"
             ),
             Arg.new("content", :string,
               required: true,
               bulk: true,
-              description: "The page, whole; empty content clears it"
+              description: "keep: what to file. pin: the page — empty content clears it"
             ),
-            provenance_arg("thread"),
-            provenance_arg("execution"),
+            Arg.new("thread", :string,
+              description:
+                "keep, pin, at the external entry: provenance — the thread the note was kept from. In a chain the host stamps it and this is ignored."
+            ),
+            Arg.new("execution", :string,
+              description:
+                "keep, pin, at the external entry: provenance — the execution the note was kept from. In a chain the host stamps it and this is ignored."
+            ),
             Arg.new("revision", :integer,
               required: true,
               min: 0,
               description:
-                "The revision the page stood at as it was last seen (a note answers its revision, and a turn's Notes section shows it); a page written since is refused and left as it is."
+                "pin: the revision the page stood at when it was read (read answers it, and a turn's Notes section shows it); a page written since is refused and left as it is."
             )
           ],
           kind: :write,
@@ -151,11 +163,13 @@ defmodule Aqua.Providers.Notes do
           "List notes",
           [
             Arg.new("limit", :integer,
-              description: "How many to answer at most (default 100).",
+              description: "list, search: how many to answer at most (default 100).",
               min: 1,
               max: 500
             ),
-            Arg.new("after", :string, description: "The `next` cursor a previous page answered.")
+            Arg.new("after", :string,
+              description: "list, search: the `next` cursor a previous page answered."
+            )
           ],
           kind: :read,
           planes: [:external, :in_chain],
@@ -183,7 +197,7 @@ defmodule Aqua.Providers.Notes do
           [
             Arg.new("name", :string,
               required: true,
-              description: "What the note is called"
+              description: "What the note is called (keep, pin, read, forget)"
             )
           ],
           kind: :read,
@@ -228,7 +242,7 @@ defmodule Aqua.Providers.Notes do
           [
             Arg.new("name", :string,
               required: true,
-              description: "What the note is called"
+              description: "What the note is called (keep, pin, read, forget)"
             )
           ],
           kind: :destructive,
@@ -259,14 +273,16 @@ defmodule Aqua.Providers.Notes do
           [
             Arg.new("query", :string,
               required: true,
-              description: "Text to find in a note's name or body"
+              description: "search: text to find in a note's name or body"
             ),
             Arg.new("limit", :integer,
-              description: "How many to answer at most (default 100).",
+              description: "list, search: how many to answer at most (default 100).",
               min: 1,
               max: 500
             ),
-            Arg.new("after", :string, description: "The `next` cursor a previous page answered.")
+            Arg.new("after", :string,
+              description: "list, search: the `next` cursor a previous page answered."
+            )
           ],
           kind: :read,
           planes: [:external, :in_chain],
@@ -311,13 +327,6 @@ defmodule Aqua.Providers.Notes do
         description: "The cursor to continue from, null when no more remain"
       )
     ]
-
-  defp provenance_arg(name),
-    do:
-      Prima.Arg.new(name, :string,
-        description:
-          "At the external entry: provenance, the #{name} the note was kept from. In a chain the host stamps it and this is ignored."
-      )
 
   # What a turn's pin is told when the page is not the one it read, and
   # what any pin is told when it names no revision at all.

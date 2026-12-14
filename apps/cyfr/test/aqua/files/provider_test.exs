@@ -127,6 +127,55 @@ defmodule Aqua.Files.ProviderTest do
       assert Prima.Operation.answer_error(op, "text", scroll)
       assert Prima.Operation.answer_error(op, "text", binary)
       assert Prima.Operation.answer_error(op, "scroll", binary)
+
+      # A scroll's files are named inside its folder, and read by their
+      # paths in the pack, as its declaration says.
+      {:ok, %{resources: resources}} = read.(%{})
+      assert "notes.md" in resources
+      assert {:error, {:not_found, _, _}} = read.(%{"path" => "notes.md"})
+      assert {:ok, %{content: _}} = read.(%{"path" => "skills/fern/notes.md"})
+      [%Prima.Arg{type: {:record, fields}} | _] = op.answers
+      described = Enum.find(fields, &(&1.name == "resources")).description
+      assert described =~ "inside the scroll's folder" and described =~ "skills/<folder>/<file>"
+    end
+
+    # Each entry's example is of its own kind, within the enums one field
+    # keeps across an operation's entries.
+    test "each entry's examples name its own kind" do
+      op = &Enum.find(Tool.definition().operations, fn op -> op.action == &1 end)
+
+      for {action, entry, key, value} <- [
+            {"get", "guide", :type, "doc"},
+            {"get", "crew", :type, "crew"},
+            {"get", "soul", :type, "soul"},
+            {"skill_get", "scroll", :format, "markdown"},
+            {"skill_get", "text", :format, "text"},
+            {"skill_get", "binary", :format, "binary"}
+          ],
+          size <- [:full, :least] do
+        example = Prima.Operation.example_answer(op.(action), entry, size)
+        assert Map.fetch!(example, key) == value, "#{action} #{entry} #{size}"
+      end
+    end
+
+    # A digest is exactly 64 lowercase hex characters: one ending in a
+    # newline would pass a `$` and be refused by the exact comparison.
+    test "a digest is exactly 64 lowercase hex characters" do
+      for {action, entry} <- [{"get", "soul"}, {"skill_get", "scroll"}] do
+        op = Enum.find(Tool.definition().operations, &(&1.action == action))
+        least = Prima.Operation.example_answer(op, entry, :least)
+        assert least.content_digest == Prima.Digest.sha256_hex("")
+
+        for bad <- [
+              "no",
+              String.upcase(least.content_digest),
+              least.content_digest <> "x",
+              least.content_digest <> "\n"
+            ] do
+          assert Prima.Operation.answer_error(op, entry, %{least | content_digest: bad}),
+                 "#{action} accepted #{inspect(bad)}"
+        end
+      end
     end
 
     test "a wait that came to its time is its declared entry", %{ctx: ctx} do
@@ -464,9 +513,9 @@ defmodule Aqua.Files.ProviderToolTest do
       assert Enum.all?(Tool.definition().operations, &match?([_ | _], &1.answers))
     end
 
-    # A caller shown one action of aqua learns of no other from what an
-    # argument or an answer says of itself.
-    test "a view of one action names no other action in an argument's or an answer's words" do
+    # A caller shown one action of aqua learns of no other from what its
+    # answers say of themselves.
+    test "a view of one action names no other action in an answer's words" do
       tool = Tool.definition()
       actions = Enum.map(tool.operations, & &1.action)
 
@@ -474,7 +523,8 @@ defmodule Aqua.Files.ProviderToolTest do
         view = Prima.Operation.restrict(tool, [action])
 
         words =
-          [view.input_schema, Map.get(view, :output_schema)]
+          view
+          |> Map.get(:output_schema)
           |> Jason.encode!()
           |> String.downcase()
           |> String.split(~r/[^a-z_]+/)
