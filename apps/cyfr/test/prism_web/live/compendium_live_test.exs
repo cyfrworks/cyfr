@@ -1504,6 +1504,93 @@ defmodule PrismWeb.CompendiumLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    # What the person holds is the page's own fact, apart from the list it
+    # shows: a search row is offered a Pull only when the page knows the
+    # person does not hold it. The page open on a search for "shelf" that
+    # finds the held shelf-tool, and the registry's `rows` beside it.
+    defp held_search!(conn, rows \\ []) do
+      stub = Cyfr.Test.HTTPStub.open()
+      Prima.Test.Env.put_app_env(:cyfr, :registry_url, "127.0.0.1:#{stub.port}")
+
+      Cyfr.Test.HTTPStub.expect_once(stub, "GET", "/v1/entries", fn conn ->
+        conn
+        |> Plug.Conn.put_resp_header("content-type", "application/json")
+        |> Plug.Conn.resp(200, Jason.encode!(%{"entries" => rows, "total" => length(rows)}))
+      end)
+
+      {view, _html} = listed_page(conn)
+      search!(view, "shelf")
+      assert has_element?(view, ~s(tr[phx-click="toggle_search_expand"]), "Up to date")
+      view
+    end
+
+    @held_pull ~s(button[phx-click="pull"][phx-value-ref^="r:local.shelf-tool"])
+
+    test "a read kept from the page after a reset offers no Pull for the copy still held", %{
+      conn: conn,
+      ctx: ctx
+    } do
+      view = held_search!(conn)
+      hold_reads(view.pid)
+      render_click(view, "reset", %{"ref" => "r:local.shelf-tool:1.0.0"})
+      reader = held_read(view)
+      Arca.Repo.query!("ALTER TABLE sessions RENAME TO sessions_unavailable")
+
+      html =
+        try do
+          release_read(reader)
+          listed(view)
+        after
+          Arca.Repo.query!("ALTER TABLE sessions_unavailable RENAME TO sessions")
+        end
+
+      assert html =~ "Your session could not be checked just now."
+
+      assert {:ok, %{version: "1.0.0"}} =
+               Compendium.Registry.get_latest(ctx, "shelf-tool", "local", "r")
+
+      refute has_element?(view, @held_pull)
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # A filter's list cannot say what the person holds of another kind: a
+    # held reagent stays held under Tinctures, and one not held is still
+    # offered.
+    test "a kind filter keeps a held row held and still offers one not held", %{conn: conn} do
+      weather = %{"name" => "weather", "kind" => "r", "namespace_slug" => "alice"}
+      view = held_search!(conn, [weather])
+      assert has_element?(view, ~s(button[phx-click="pull"][phx-value-ref="r:alice.weather"]))
+
+      render_click(view, "filter_kind", %{"kind" => "t"})
+      listed(view)
+
+      refute has_element?(view, ~s(section[data-kind="r"]))
+      refute has_element?(view, @held_pull)
+      assert has_element?(view, ~s(tr[phx-click="toggle_search_expand"]), "Up to date")
+      assert has_element?(view, ~s(button[phx-click="pull"][phx-value-ref="r:alice.weather"]))
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "a list that could not be read offers no Pull for what is held", %{conn: conn, ctx: ctx} do
+      view = held_search!(conn)
+
+      html =
+        try do
+          Arca.Repo.query!("ALTER TABLE entries RENAME TO entries_unread")
+          send(view.pid, Cyfr.Bus.Entries.new(Sanctum.Context.actor(ctx), :changed))
+          listed(view)
+        after
+          Arca.Repo.query!("ALTER TABLE entries_unread RENAME TO entries")
+        end
+
+      assert html =~ "Your entries could not be read"
+      refute has_element?(view, @held_pull)
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     test "a search that could not be run says why, and can still be cleared", %{
       conn: conn,
       ctx: ctx
