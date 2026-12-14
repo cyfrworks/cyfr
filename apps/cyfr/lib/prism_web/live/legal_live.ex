@@ -198,6 +198,8 @@ defmodule PrismWeb.LegalLive do
 
   defp normalize_tab(_), do: "terms"
 
-  # Whether the Markdown opens with a heading of its own (`# …`).
-  defp own_heading?(markdown), do: String.match?(markdown, ~r/\A\s*\#{1,6}\s/)
+  # Whether the Markdown opens with a heading of its own: `# …`, or a line
+  # underlined with `=` or `-`.
+  defp own_heading?(markdown),
+    do: String.match?(markdown, ~r/\A\s*(\#{1,6}\s|[^\n]*\S[^\n]*\n[ \t]*(=+|-+)[ \t]*(\n|\z))/)
 end

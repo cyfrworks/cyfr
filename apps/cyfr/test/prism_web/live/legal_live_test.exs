@@ -70,6 +70,23 @@ defmodule PrismWeb.LegalLiveTest do
 
   # N32: a policy that opens with its own heading is named once, by it;
   # one with none is named by the title its page answers.
+
+  # N32: a policy heading written underlined is its own heading too.
+  test "an underlined policy heading is shown once", %{conn: conn} do
+    RegistryStub.start!(fn %{method: "GET", path: "/v1/legal/" <> name} ->
+      {200,
+       RegistryStub.answer(%{
+         "name" => name,
+         "title" => "Terms of Service",
+         "content_markdown" => "Terms of Service\n================\n\nThe terms."
+       })}
+    end)
+
+    {view, _} = mount_athanor(conn, "/legal")
+    assert has_element?(view, "#legal-md-terms")
+    refute has_element?(view, "h3", "Terms of Service")
+  end
+
   test "a policy's heading is shown once", %{conn: conn} do
     RegistryStub.start!(fn %{method: "GET", path: "/v1/legal/" <> name} ->
       md = if name == "terms", do: "# Terms of Service\n\nThe terms.", else: "The policy."
