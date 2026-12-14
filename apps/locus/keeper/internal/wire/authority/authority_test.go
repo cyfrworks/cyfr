@@ -75,9 +75,8 @@ func wire(t *testing.T) wireSections {
 	return top
 }
 
-// Every authority reads to the limits its cursor stands on, a bound
-// cursor's other members read past, and every one Prima refuses in a part
-// the service reads is refused.
+// Every authority reads to the limits its cursor stands on, and every one
+// Prima refuses in a part the service reads is refused.
 func TestEveryAuthorityReadsAsPrimaReadsItsParts(t *testing.T) {
 	top := wire(t)
 	for _, raw := range wiretest.Cases(t, top.Read, 7) {
