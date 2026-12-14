@@ -38,7 +38,7 @@ func TestKeyRevoke_AtATerminalAsksForTheNameTyped(t *testing.T) {
 		t.Fatalf("key.revoke is not marked as destroying its name: %+v", mark)
 	}
 	term := onDestroyTerminal(t, true)
-	read := `{"name":"ci","id":"key_read"}`
+	read := contractAnswer(t, "key.get", "key", "least", map[string]any{"name": "ci", "id": "key_read"})
 	srv := newCLIServer(t, "", read, read, `{"revoked":true,"name":"ci","message":"The API key ci is revoked."}`)
 
 	term.lines <- []byte("cj")
@@ -67,7 +67,8 @@ func TestKeyRevoke_AtATerminalAsksForTheNameTyped(t *testing.T) {
 // by its id unasked, and prints what went.
 func TestKeyRevoke_WithNoTerminalPrintsWhatWent(t *testing.T) {
 	onDestroyTerminal(t, false)
-	srv := newCLIServer(t, "", `{"name":"ci","id":"key_read"}`, `{"revoked":true,"name":"ci","message":"The API key ci is revoked."}`)
+	read := contractAnswer(t, "key.get", "key", "least", map[string]any{"name": "ci", "id": "key_read"})
+	srv := newCLIServer(t, "", read, `{"revoked":true,"name":"ci","message":"The API key ci is revoked."}`)
 
 	out, err := runCLI(t, srv, "key", "revoke", "ci")
 	if err != nil || srv.count() != 2 {
@@ -79,6 +80,22 @@ func TestKeyRevoke_WithNoTerminalPrintsWhatWent(t *testing.T) {
 	for _, want := range []string{"key.revoke name ci: " + ops.Destroys["key.revoke"].Sentence, "The API key ci is revoked."} {
 		if !strings.Contains(out, want) {
 			t.Errorf("printed %q, want %q in it", out, want)
+		}
+	}
+}
+
+// The revoke names the key it read: a read of key.get this command line
+// cannot read stops it, non-zero, before it revokes anything.
+func TestKeyRevoke_StopsOnAReadItCannotRead(t *testing.T) {
+	onDestroyTerminal(t, false)
+	for _, read := range []string{
+		`{"name":"ci","id":"key_read"}`,
+		contractAnswer(t, "key.get", "key", "least", map[string]any{"id": 7}),
+	} {
+		srv := newCLIServer(t, "", read, `{"revoked":true,"name":"ci","message":"gone"}`)
+		_, err := runCLI(t, srv, "key", "revoke", "ci")
+		if err == nil || !strings.Contains(err.Error(), "nothing was changed") || srv.count() != 1 {
+			t.Errorf("read %s: %d calls, err = %v; want a stop before the revoke", read, srv.count(), err)
 		}
 	}
 }

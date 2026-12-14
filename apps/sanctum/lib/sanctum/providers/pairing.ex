@@ -87,13 +87,31 @@ defmodule Sanctum.Providers.Pairing do
           ],
           kind: :write,
           planes: [:external],
-          consent: :interactive
+          consent: :interactive,
+          answers: [
+            Arg.new(
+              "renewed",
+              {:record,
+               [
+                 text("client_id"),
+                 Arg.new("certificate", :json,
+                   required: true,
+                   description:
+                     "The replacement certificate, as the device certificate protocol writes it"
+                 )
+               ]},
+              description: "The device's new certificate"
+            )
+          ]
         ),
         Operation.new("pairing", "remove", "Remove a device from this CYFR", [client_id()],
           reduces_authority: true,
           kind: :destructive,
           planes: [:external],
           consent: :interactive,
+          answers: [
+            standing_answer(["removed", "revoked"], "removed for a device, revoked for a passkey")
+          ],
           words: %{
             title: "Remove the device",
             sentence: "It no longer reaches this CYFR until you allow it again."
@@ -107,6 +125,7 @@ defmodule Sanctum.Providers.Pairing do
           kind: :write,
           planes: [:external],
           consent: :interactive,
+          answers: [standing_answer(["revoked"], "revoked: its next hello pairs it anew")],
           words: %{
             title: "Allow the removed device",
             sentence: "It reaches this CYFR again."
@@ -125,6 +144,7 @@ defmodule Sanctum.Providers.Pairing do
           kind: :write,
           planes: [:external],
           consent: :interactive,
+          answers: [standing_answer(["active"], "active: the link serves it from now on")],
           words: %{
             title: "Allow the device",
             sentence: "It joins this CYFR's devices and reaches what you reach here."
@@ -142,12 +162,26 @@ defmodule Sanctum.Providers.Pairing do
           ],
           kind: :write,
           planes: [:external],
-          consent: :interactive
+          consent: :interactive,
+          answers: [
+            Arg.new(
+              "request",
+              {:record,
+               [
+                 text("request", description: "The installation's whole request"),
+                 text("check",
+                   description: "What the person compares with the installation's screen"
+                 )
+               ]},
+              description: "The request the code names now"
+            )
+          ]
         ),
         Operation.new("pairing", "list", "List paired devices", [],
           kind: :read,
           planes: [:external],
-          consent: :interactive
+          consent: :interactive,
+          answers: [clients_answer()]
         ),
         Operation.new(
           "pairing",
@@ -157,7 +191,8 @@ defmodule Sanctum.Providers.Pairing do
           scope: :platform,
           kind: :read,
           planes: [:external],
-          consent: :interactive
+          consent: :interactive,
+          answers: [installs_answer()]
         ),
         Operation.new(
           "pairing",
@@ -170,7 +205,8 @@ defmodule Sanctum.Providers.Pairing do
           ],
           kind: :read,
           planes: [:external],
-          consent: :interactive
+          consent: :interactive,
+          answers: [waiting_answer()]
         )
       ],
       description:
@@ -185,6 +221,111 @@ defmodule Sanctum.Providers.Pairing do
         required: true,
         description: "The paired client (pcl_…) (renew, remove, allow_again)"
       )
+
+  # What pairing's actions answer. No word of an entry names an action: a
+  # view of the tool shows these to a caller shown only some of its actions.
+  defp text(name, opts \\ []), do: Arg.new(name, :string, [required: true] ++ opts)
+
+  defp path,
+    do:
+      text("path",
+        nullable: true,
+        description: "The way its connection takes now, null while it is not connected"
+      )
+
+  defp standing_answer(standings, description) do
+    Arg.new(
+      "standing",
+      {:record,
+       [
+         text("client_id"),
+         text("standing", enum: standings, description: description)
+       ]},
+      description: "The client's standing now"
+    )
+  end
+
+  defp clients_answer do
+    states =
+      for word <- Prima.DeviceCert.Storage.words().root,
+          {:ok, %{root: state}} = Prima.DeviceCert.Storage.read([word]),
+          do: to_string(state)
+
+    disk = &text(&1, enum: states)
+
+    client =
+      {:record,
+       [
+         text("client_id"),
+         text("standing"),
+         text("source",
+           description: "The credential it stands on"
+         ),
+         text("paired_at", description: "ISO 8601"),
+         text("certificate_expires_at", nullable: true, description: "ISO 8601"),
+         Arg.new("current", :boolean, required: true),
+         text("holder_kind", nullable: true, enum: Prima.Device.holder_kinds()),
+         text("display_name", nullable: true),
+         Arg.new("storage", {:record, [disk.("root"), disk.("data")]},
+           required: true,
+           nullable: true,
+           description: "What it last reported of its disks within the last minute"
+         ),
+         text("code", nullable: true, description: "An installation's code"),
+         path()
+       ]}
+
+    Arg.new(
+      "clients",
+      {:record, [Arg.new("clients", {:array, Arg.new(nil, client)}, required: true)]},
+      description: "The person's paired clients, active or removed here"
+    )
+  end
+
+  defp installs_answer do
+    install =
+      {:record,
+       [
+         text("client_id"),
+         text("user_id"),
+         text("name", nullable: true, description: "Its person's name here"),
+         text("code"),
+         text("paired_at", description: "ISO 8601"),
+         path()
+       ]}
+
+    Arg.new(
+      "installs",
+      {:record, [Arg.new("installs", {:array, Arg.new(nil, install)}, required: true)]},
+      description: "Every installation of the CYFR app allowed onto this CYFR's devices"
+    )
+  end
+
+  defp waiting_answer do
+    passkey =
+      {:record,
+       [
+         text("ref"),
+         text("code", description: "Its short code"),
+         Arg.new("key", :json,
+           required: true,
+           description: "The passkey, as the account's log would show it"
+         ),
+         text("asked_at", description: "ISO 8601")
+       ]}
+
+    Arg.new(
+      "waiting",
+      {:record,
+       [
+         Arg.new("waiting", {:array, Arg.new(nil, passkey)},
+           required: true,
+           description: "Oldest first"
+         )
+       ]},
+      description: "The passkeys browsers offered for the person's account"
+    )
+  end
 
   # A `Prima.DeviceCert.Proof` as JSON: the challenge's fields and the
   # device key's signature over them.

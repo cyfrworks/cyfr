@@ -287,6 +287,45 @@ defmodule Sanctum.LinkPairingTest do
     end
   end
 
+  # Each success is held to the entry its action declares
+  # (`Prima.Operation`'s `answers`), as the tool answers it.
+  describe "what the tool answers an installation" do
+    test "a resolve, an approval and the installations are their declared entries", %{
+      device: device,
+      session_ctx: session_ctx
+    } do
+      held = &Prima.Test.Answers.assert_answer(Sanctum.Provider, "pairing", &1, &2, &3)
+      call = &Sanctum.Providers.Pairing.handle(&1, &2)
+      typed = hex(key())
+      refute Link.admit(instance(), typed)
+
+      %{request: request} =
+        held.(
+          "resolve",
+          "request",
+          call.(session_ctx, %{"action" => "resolve", "code" => Link.code(typed).code})
+        )
+
+      assert %{standing: "active"} =
+               held.(
+                 "approve",
+                 "standing",
+                 device_confirmed!(
+                   session_ctx,
+                   device,
+                   &call.(&1, %{"action" => "approve", "request" => request})
+                 )
+               )
+
+      assert %{installs: [_]} =
+               held.(
+                 "installs",
+                 "installs",
+                 call.(%{session_ctx | platform_admin: true}, %{"action" => "installs"})
+               )
+    end
+  end
+
   describe "approving by a typed code" do
     test "with one pending match approves that key and no other", %{
       device: device,

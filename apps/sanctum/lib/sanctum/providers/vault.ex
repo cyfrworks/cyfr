@@ -32,6 +32,10 @@ defmodule Sanctum.Providers.Vault do
   require Sanctum.Issuance
   alias Sanctum.Vault
 
+  # What a revoke or a delete answers in `affected` when the standing
+  # answers cannot be read.
+  @unread "could not be read"
+
   @doc false
   # The tool's wire definition — schema and access annotations beside the
   # handler they gate; Sanctum.Provider assembles its roster from these.
@@ -45,31 +49,19 @@ defmodule Sanctum.Providers.Vault do
         "destination",
         {:record,
          [
-           Arg.new("hosts", {:array, Arg.new(nil, :string)},
+           destination_field("hosts",
              required: true,
-             min: 1,
-             max: Prima.Destination.max_entries(),
              description: "Hosts the material may go to: exact names, or *. and a name"
            ),
-           Arg.new("scheme", :string,
-             enum: ["http", "https"],
-             description: "https unless http is stated"
-           ),
-           Arg.new("port", :integer,
-             min: 1,
-             max: 65_535,
-             description: "The port; the scheme's default when absent"
-           ),
-           Arg.new("methods", {:array, Arg.new(nil, :string, enum: Prima.Destination.methods())},
-             min: 1,
+           destination_field("scheme", description: "https unless http is stated"),
+           destination_field("port", description: "The port; the scheme's default when absent"),
+           destination_field("methods",
              nullable: true,
              description:
                "HTTP methods admitted; null for any; a rebind names it, a new entry " <>
                  "admits any when absent"
            ),
-           Arg.new("paths", {:array, Arg.new(nil, :string)},
-             min: 1,
-             max: Prima.Destination.max_entries(),
+           destination_field("paths",
              nullable: true,
              description:
                "Path prefixes admitted, each beginning with /; null for any; a rebind " <>
@@ -89,7 +81,8 @@ defmodule Sanctum.Providers.Vault do
         Operation.new("vault", "list", "List vault", [],
           kind: :read,
           planes: [:external],
-          consent: :staging
+          consent: :staging,
+          answers: [listing_answer()]
         ),
         Operation.new(
           "vault",
@@ -97,7 +90,8 @@ defmodule Sanctum.Providers.Vault do
           "Vault entry status",
           [],
           kind: :read,
-          planes: [:external]
+          planes: [:external],
+          answers: [statuses_answer()]
         ),
         Operation.new(
           "vault",
@@ -115,7 +109,22 @@ defmodule Sanctum.Providers.Vault do
           ],
           kind: :write,
           planes: [:external],
-          consent: :interactive
+          consent: :interactive,
+          answers: [
+            Arg.new(
+              "default",
+              {:record,
+               [
+                 text("status", enum: ["default_set"]),
+                 Arg.new(
+                   "default",
+                   {:record, [text("vault_entry_id"), text("provider_hint")]},
+                   required: true
+                 )
+               ]},
+              description: "The provider's default now"
+            )
+          ]
         ),
         Operation.new(
           "vault",
@@ -164,6 +173,11 @@ defmodule Sanctum.Providers.Vault do
           kind: :write,
           planes: [:external],
           consent: :interactive,
+          answers: [
+            Arg.new("created", {:record, [Arg.new("entry", entry(true), required: true)]},
+              description: "The entry made, never its material"
+            )
+          ],
           words: %{
             title: "Add the credential",
             sentence:
@@ -183,7 +197,14 @@ defmodule Sanctum.Providers.Vault do
           ],
           kind: :write,
           planes: [:external],
-          consent: :interactive
+          consent: :interactive,
+          answers: [
+            Arg.new(
+              "renamed",
+              {:record, [text("status", enum: ["renamed"]), text("id"), text("name")]},
+              description: "The entry renamed"
+            )
+          ]
         ),
         Operation.new(
           "vault",
@@ -203,6 +224,22 @@ defmodule Sanctum.Providers.Vault do
           kind: :write,
           planes: [:external],
           consent: :interactive,
+          answers: [
+            Arg.new(
+              "rotated",
+              {:record,
+               [
+                 text("status", enum: ["rotated"]),
+                 text("id"),
+                 Arg.new("payload_rev", :integer,
+                   required: true,
+                   min: 1,
+                   description: "The revision its material is at now"
+                 )
+               ]},
+              description: "The entry's material replaced"
+            )
+          ],
           words: %{
             title: "Replace the value of the credential",
             sentence: "What uses it gets the new value from now on, and the old one is gone."
@@ -227,6 +264,19 @@ defmodule Sanctum.Providers.Vault do
           kind: :write,
           planes: [:external],
           consent: :interactive,
+          answers: [
+            Arg.new(
+              "rebound",
+              {:record,
+               [
+                 text("binding_digest",
+                   description: "The digest of the binding it stands on now"
+                 ),
+                 text("status", enum: ["rebound"])
+               ]},
+              description: "The entry rebound"
+            )
+          ],
           words: %{
             title: "Widen the reach of the credential",
             sentence: "It may go to more places, or show its fields to what uses it, as listed.",
@@ -292,6 +342,17 @@ defmodule Sanctum.Providers.Vault do
           kind: :write,
           planes: [:external],
           consent: :interactive,
+          answers: [
+            Arg.new(
+              "grant",
+              {:record,
+               [
+                 text("url", description: "Where the person signs in to the provider"),
+                 text("state", description: "The grant's state, which its return names")
+               ]},
+              description: "The grant begun"
+            )
+          ],
           words: %{
             title: "Connect an account as the credential",
             sentence:
@@ -307,6 +368,7 @@ defmodule Sanctum.Providers.Vault do
           kind: :destructive,
           planes: [:external],
           consent: :interactive,
+          answers: [took("revoked", [])],
           describe: {__MODULE__, :described_revoke},
           words: %{
             title: "Revoke the credential",
@@ -324,6 +386,7 @@ defmodule Sanctum.Providers.Vault do
           kind: :destructive,
           planes: [:external],
           consent: :interactive,
+          answers: [took("deleted", [text("value", enum: ["erased"])])],
           describe: {__MODULE__, :described_delete},
           words: %{
             title: "Delete the credential",
@@ -337,6 +400,165 @@ defmodule Sanctum.Providers.Vault do
       description:
         "Manage vault entries — the operator's credentials, used by the reagents a person's answer allows. Material is sealed at rest and never read back; rotate replaces material, rebind changes what the credential talks to, and revoke and delete end the entry's shares and answer which reagents' standing answers, which stay, no longer serve.",
       title: "Vault"
+    )
+  end
+
+  # A destination's fields as `Prima.Destination`'s grammar bounds them: one
+  # definition for the argument that sets a destination and the answer that
+  # shows one, each giving its own presence and words.
+  defp destination_field(name, opts) do
+    alias Prima.Arg
+
+    {type, bounds} =
+      case name do
+        "hosts" -> {{:array, Arg.new(nil, :string)}, min: 1, max: Prima.Destination.max_entries()}
+        "scheme" -> {:string, enum: ["http", "https"]}
+        "port" -> {:integer, min: 1, max: 65_535}
+        "methods" -> {{:array, Arg.new(nil, :string, enum: Prima.Destination.methods())}, min: 1}
+        "paths" -> {{:array, Arg.new(nil, :string)}, min: 1, max: Prima.Destination.max_entries()}
+      end
+
+    Arg.new(name, type, bounds ++ opts)
+  end
+
+  # What vault's actions answer, never a value or a field's material. No
+  # word of an entry names an action: a view of the tool shows these to a
+  # caller shown only some of its actions.
+
+  defp text(name, opts \\ []), do: Prima.Arg.new(name, :string, [required: true] ++ opts)
+
+  defp strings, do: {:array, Prima.Arg.new(nil, :string)}
+
+  defp entry_status,
+    do: text("status")
+
+  defp kind, do: text("kind", enum: Prima.CredentialKinds.all())
+
+  # An entry as `Sanctum.Vault` shows it: its metadata and binding, with
+  # the standing answers that name it.
+  # A creation answers the entry it wrote: active, its destination, no
+  # uses and revision 0.
+  defp entry(created \\ false) do
+    {:record,
+     [
+       text("id"),
+       text("name"),
+       kind(),
+       text("provider_hint", description: "Empty when the entry names none"),
+       if(created, do: text("status", enum: ["active"]), else: entry_status()),
+       Prima.Arg.new("field_names", strings(), required: true),
+       Prima.Arg.new("oauth_scopes", strings(), required: true),
+       Prima.Arg.new(
+         "destination",
+         {:record,
+          [
+            destination_field("hosts", required: true, example: ["example.org"]),
+            destination_field("scheme", required: true),
+            destination_field("port", description: "Absent, the scheme's default"),
+            destination_field("methods", description: "Absent, any"),
+            destination_field("paths", example: ["/"], description: "Absent, any")
+          ]},
+         required: true,
+         nullable: not created,
+         description: "Where its material may go"
+       ),
+       Prima.Arg.new("attach_only", :boolean, required: true),
+       Prima.Arg.new(
+         "payload_rev",
+         :integer,
+         [required: true, min: 0, description: "The revision its material is at"] ++
+           if(created, do: [max: 0], else: [])
+       ),
+       text("last_used_at", nullable: true, description: "ISO 8601"),
+       text("created_at", description: "ISO 8601"),
+       Prima.Arg.new(
+         "used_by",
+         {:array, Prima.Arg.new(nil, {:record, [text("asker"), text("caller")]})},
+         required: true,
+         nullable: not created,
+         max: if(created, do: 0),
+         description: "The standing answers that name it, null when they cannot be read"
+       )
+     ]}
+  end
+
+  defp listing_answer do
+    Prima.Arg.new(
+      "listing",
+      {:record,
+       [
+         Prima.Arg.new("entries", {:array, Prima.Arg.new(nil, entry())}, required: true),
+         Prima.Arg.new(
+           "defaults",
+           {:map, Prima.Arg.new(nil, {:record, [text("vault_entry_id")]})},
+           required: true,
+           description: "The athanor's default entry, by provider hint"
+         )
+       ]},
+      description: "The athanor's living entries and its defaults"
+    )
+  end
+
+  defp statuses_answer do
+    Prima.Arg.new(
+      "statuses",
+      {:record,
+       [
+         Prima.Arg.new(
+           "entries",
+           {:array,
+            Prima.Arg.new(
+              nil,
+              {:record,
+               [
+                 text("id"),
+                 text("name"),
+                 kind(),
+                 entry_status(),
+                 text("created_at", description: "ISO 8601"),
+                 text("updated_at", description: "ISO 8601"),
+                 Prima.Arg.new("bound", :boolean,
+                   required: true,
+                   description: "Whether a standing answer names it"
+                 )
+               ]}
+            )},
+           required: true
+         )
+       ]},
+      description: "Each living entry's standing"
+    )
+  end
+
+  # What a revoke or a delete took: the entry by its name, the shares it
+  # ended and the reagents whose standing answers no longer serve.
+  defp took(status, more) do
+    Prima.Arg.new(
+      "receipt",
+      {:record,
+       [
+         text("status", enum: [status]),
+         text("id"),
+         text("entry", description: "The entry's name"),
+         Prima.Arg.new(
+           "shares",
+           {:array,
+            Prima.Arg.new(
+              nil,
+              {:record, [text("id"), text("audience", description: "Who it was offered to")]}
+            )},
+           required: true,
+           description: "The shares it ended"
+         ),
+         Prima.Arg.new("affected", :json,
+           required: true,
+           example: [],
+           description:
+             "The reagents whose standing answers no longer serve, by their " <>
+               "references, or the sentence \"#{@unread}\" when they cannot be read"
+         )
+       ] ++ more},
+      description: "What went"
     )
   end
 
@@ -610,8 +832,6 @@ defmodule Sanctum.Providers.Vault do
   # ---------------------------------------------------------------------------
   # What a revoke or a delete takes, before and after
   # ---------------------------------------------------------------------------
-
-  @unread "could not be read"
 
   @doc false
   # What revoking the entry would take now, as the vault reads it

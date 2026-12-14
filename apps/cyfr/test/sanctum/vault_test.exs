@@ -1628,6 +1628,104 @@ defmodule Sanctum.VaultTest do
     end
   end
 
+  # Each success is held to the entry its action declares
+  # (`Prima.Operation`'s `answers`), required fields and all, as the tool
+  # answers a person who confirms.
+  describe "what vault answers" do
+    test "each success is its declared entry", %{ctx: ctx} do
+      held = &Prima.Test.Answers.assert_answer(Sanctum.Provider, "vault", &1, &2, &3)
+
+      vault = fn args ->
+        Sanctum.TestContext.confirming(ctx, &Sanctum.Providers.Vault.handle(&1, args))
+      end
+
+      %{entry: %{id: id}} =
+        held.(
+          "create",
+          "created",
+          vault.(%{
+            "action" => "create",
+            "name" => "held",
+            "kind" => "api_key",
+            "provider_hint" => "openai.com",
+            "fields" => %{"api_key" => "sk-held"},
+            "destination" => %{"hosts" => ["api.openai.com"], "methods" => ["POST"]}
+          })
+        )
+
+      allow!(ctx, id, "held")
+
+      %{entries: [_ | _]} = held.("list", "listing", vault.(%{"action" => "list"}))
+      held.("status", "statuses", vault.(%{"action" => "status"}))
+
+      held.(
+        "set_default",
+        "default",
+        vault.(%{"action" => "set_default", "provider_hint" => "openai.com", "entry_id" => id})
+      )
+
+      held.("rename", "renamed", vault.(%{"action" => "rename", "id" => id, "name" => "kept"}))
+
+      held.(
+        "rotate",
+        "rotated",
+        vault.(%{
+          "action" => "rotate",
+          "id" => id,
+          "fields" => %{"api_key" => "sk-next"},
+          "expected_payload_rev" => 0
+        })
+      )
+
+      held.(
+        "rebind",
+        "rebound",
+        vault.(%{
+          "action" => "rebind",
+          "id" => id,
+          "destination" => %{"hosts" => ["api.openai.com"], "methods" => nil, "paths" => nil}
+        })
+      )
+
+      :ok = Sanctum.TestContext.put_provider_credentials(ctx, "google", "client", "secret")
+
+      held.(
+        "authorize",
+        "grant",
+        vault.(%{
+          "action" => "authorize",
+          "name" => "mail",
+          "provider_hint" => "google",
+          "oauth_scopes" => ["gmail.readonly"],
+          "destination" => %{"hosts" => ["gmail.googleapis.com"]}
+        })
+      )
+
+      assert %{affected: ["r:local.held"]} =
+               held.("revoke", "receipt", vault.(%{"action" => "revoke", "id" => id}))
+
+      %{id: other} = create!(ctx)
+      held.("delete", "receipt", vault.(%{"action" => "delete", "id" => other}))
+    end
+
+    # A receipt reads only what its entry requires: handed the least
+    # answer, the card says what went.
+    test "the receipts of a revoke and a delete read their least answers", %{ctx: ctx} do
+      [tool] = Enum.filter(Sanctum.Provider.tools(), &(&1.name == "vault"))
+
+      for {action, receipt} <- [
+            {"revoke", &Sanctum.Providers.Vault.described_revoke/3},
+            {"delete", &Sanctum.Providers.Vault.described_delete/3}
+          ] do
+        op = Enum.find(tool.operations, &(&1.action == action))
+        %{entry: name} = least = Prima.Operation.example_answer(op, "receipt", :least)
+
+        assert {:ok, %{details: %{"entry" => ^name, "shares" => "none"}}} =
+                 receipt.(ctx, %{}, least)
+      end
+    end
+  end
+
   # An entry offered through shares tells the shares' recipients, in other
   # athanors, what happened to it, once the change committed: by share id
   # and kind, under the owner as the acting person.
