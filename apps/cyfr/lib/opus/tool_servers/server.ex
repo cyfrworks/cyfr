@@ -984,9 +984,9 @@ defmodule Opus.ToolServers.Server do
   # A schema whose marks MCP does not allow (`marks/1`) mirrors nothing.
   defp param_headers(%{"method" => "tools/call", "params" => %{"name" => name} = params}, tools) do
     with %{"inputSchema" => %{} = schema} <- Enum.find(tools, &(&1["name"] == name)),
-         {:ok, marks} <- marks(schema) do
-      for {path, header} <- marks,
-          {:ok, value} <- [header_value(value_at(params["arguments"], path))],
+         {:ok, marks} <- marks({schema, params["arguments"]}) do
+      for {header, value} <- marks,
+          {:ok, value} <- [header_value(value)],
           do:
             {Protocol.param_header_prefix() <> String.downcase(header),
              Protocol.encode_header_value(value)}
@@ -997,98 +997,119 @@ defmodule Opus.ToolServers.Server do
 
   defp param_headers(_body, _tools), do: []
 
-  # The arguments a tool's schema marks with `x-mcp-header`, each by its
-  # property path and header name, or `{:invalid, why}`, why MCP does not
-  # allow its marks, in words for a log and never a caller's refusal. Both
-  # read the one walk of the schema (`annotations/1`): every mark sits on a
-  # property reached from the root through `properties` keys alone, names
-  # an HTTP token, case-insensitively once in the schema, and marks a
-  # property whose `type` is `string`, `integer` or `boolean`, alone or
-  # beside `null` (`primitive?/1`); any mark elsewhere makes the schema's
+  # The arguments a tool's schema marks with `x-mcp-header`, read for a call
+  # (`{schema, arguments}`) or alone, as a listing is taken in: each by its
+  # header name and its value in `arguments` (nil where there is none, and
+  # always when the schema is read alone), or `{:invalid, why}`, why
+  # MCP does not allow its marks, in words for a log and never a caller's
+  # refusal. Both read the one walk of the schema (`annotations/2`): every
+  # mark sits on a property reached from the root through `properties` keys
+  # alone, names an HTTP token, case-insensitively once in the schema, and
+  # marks a property whose `type` is `string`, `integer` or `boolean`, alone
+  # or beside `null` (`primitive?/1`); any mark elsewhere makes the schema's
   # marks invalid.
-  defp marks(schema) do
+  defp marks({schema, arguments}) do
     schema
-    |> annotations()
-    |> Enum.reduce_while({:ok, []}, fn {trail, path, header, property}, {:ok, marks} ->
+    |> annotations(arguments)
+    |> Enum.reduce_while({:ok, []}, fn {trail, place, header, property, value}, {:ok, marks} ->
       cond do
-        path == [] ->
+        place == :root ->
           {:halt, {:invalid, "the schema's root holds an x-mcp-header"}}
 
-        path == nil ->
-          {:halt,
-           {:invalid, "#{List.last(trail)} at #{at(Enum.drop(trail, -1))} holds an x-mcp-header"}}
+        place == :off_path ->
+          [where | above] = trail
+
+          {:halt, {:invalid, "#{where} at #{at(Enum.reverse(above))} holds an x-mcp-header"}}
 
         # The name as the server wrote it, before any lowercasing: Unicode
         # case mapping turns some letters outside ASCII into ASCII ones
         # (the Kelvin sign into k).
         not (is_binary(header) and valid_header_name?(header)) ->
-          {:halt, {:invalid, "the x-mcp-header of #{at(trail)} is not an HTTP token"}}
+          {:halt,
+           {:invalid, "the x-mcp-header of #{at(Enum.reverse(trail))} is not an HTTP token"}}
 
         not primitive?(property["type"]) ->
           {:halt,
-           {:invalid, "#{at(trail)} is marked but its type is not string, integer or boolean"}}
+           {:invalid,
+            "#{at(Enum.reverse(trail))} is marked but its type is not string, integer or boolean"}}
 
         true ->
-          {:cont, {:ok, marks ++ [{path, header}]}}
+          {:cont, {:ok, [{header, value} | marks]}}
       end
     end)
     |> marked_once()
   end
 
-  # Schema keywords by what their value holds: a schema, a list of schemas,
-  # or schemas by name. `properties` holds schemas by property name, the one
-  # step a mark's path may take; every other keyword's value is instance data
-  # (`const`, `default`, `enum`, `examples`) or no schema at all, so a key in
-  # it named `x-mcp-header` marks nothing.
-  @schema_keywords ~w(items additionalItems additionalProperties unevaluatedItems
-                      unevaluatedProperties propertyNames contains not if then else contentSchema)
-  @schemas_keywords ~w(allOf anyOf oneOf prefixItems)
-  @named_schemas_keywords ~w(patternProperties dependentSchemas $defs definitions)
+  defp marks(schema), do: marks({schema, nil})
+
+  # What a keyword's value holds decides how the walk reads it. Two short
+  # lists name the keywords that hold something other than one schema or a
+  # list of schemas: those whose value is instance data, where a key named
+  # `x-mcp-header` is data and marks nothing, and those whose value names
+  # schemas (`properties` by property name, the one step a mark's path may
+  # take; a list under `dependencies` is names, data, and a map a schema).
+  # Every other keyword is read as schema that leaves the path, so a mark
+  # under a keyword no list names, of any dialect, is a mark MCP does not
+  # allow: "an x-mcp-header annotation anywhere else makes the annotation,
+  # and thus the tool definition, invalid". A list of schema keywords would
+  # instead let a dialect's keyword this client never heard of hide a mark.
+  @data_keywords ~w(const default enum examples example)
+  @named_schemas_keywords ~w(patternProperties $defs definitions dependentSchemas dependencies)
 
   # Every `x-mcp-header` of a schema, from one walk that knows at each step
-  # whether it stands on a schema, on schemas by name or on data: each with
-  # where it is (`trail`, for the log), the property path a call's value is
-  # read at (nil once the walk has left a chain of `properties` from the
-  # root, `[]` on the root itself), its name and the schema it marks.
-  defp annotations(schema), do: walk(schema, [], [])
+  # whether it stands on a schema, on schemas by name or on data, in schema
+  # order: each with where it is (`trail`, innermost first, for the log),
+  # where it stands (`:root`, `:property` on a chain of `properties` from
+  # the root, or `:off_path`), its name, the schema it marks and the call's
+  # value there, found by descending the arguments beside the schema. The
+  # walk builds no path and copies nothing per step: a listing's schema is
+  # the outside server's to shape, as deep as its bytes allow.
+  defp annotations(schema, arguments),
+    do: schema |> walk([], :root, arguments, []) |> Enum.reverse()
 
-  defp walk(%{} = schema, trail, path) do
-    own =
-      if Map.has_key?(schema, "x-mcp-header"),
-        do: [{trail, path, schema["x-mcp-header"], schema}],
-        else: []
+  defp walk(%{} = schema, trail, place, value, found) do
+    found =
+      case schema do
+        %{"x-mcp-header" => header} -> [{trail, place, header, schema, value} | found]
+        _unmarked -> found
+      end
 
-    own ++
-      Enum.flat_map(schema, fn
-        {"properties", %{} = properties} ->
-          Enum.flat_map(properties, fn {name, sub} ->
-            walk(sub, trail ++ [name], path && path ++ [name])
-          end)
+    Enum.reduce(schema, found, fn
+      {"x-mcp-header", _header}, found ->
+        found
 
-        {key, value} when key in @schema_keywords and is_list(value) ->
-          walk_each(value, trail ++ [key])
+      {key, _data}, found when key in @data_keywords ->
+        found
 
-        {key, value} when key in @schema_keywords ->
-          walk(value, trail ++ [key], nil)
+      {"properties", %{} = properties}, found ->
+        Enum.reduce(properties, found, fn {name, sub}, found ->
+          walk(sub, [name | trail], step(place), argument(value, name, place), found)
+        end)
 
-        {key, value} when key in @schemas_keywords and is_list(value) ->
-          walk_each(value, trail ++ [key])
+      {key, %{} = named}, found when key in @named_schemas_keywords ->
+        Enum.reduce(named, found, fn {name, sub}, found ->
+          walk(sub, [name, key | trail], :off_path, nil, found)
+        end)
 
-        {key, %{} = named} when key in @named_schemas_keywords ->
-          Enum.flat_map(named, fn {name, sub} -> walk(sub, trail ++ [key, name], nil) end)
+      {key, schemas}, found when is_list(schemas) ->
+        schemas
+        |> Enum.with_index()
+        |> Enum.reduce(found, fn {sub, i}, found ->
+          walk(sub, [Integer.to_string(i), key | trail], :off_path, nil, found)
+        end)
 
-        _data ->
-          []
-      end)
+      {key, sub}, found ->
+        walk(sub, [key | trail], :off_path, nil, found)
+    end)
   end
 
-  defp walk(_boolean_schema, _trail, _path), do: []
+  defp walk(_not_a_schema, _trail, _place, _value, found), do: found
 
-  defp walk_each(schemas, trail),
-    do:
-      schemas
-      |> Enum.with_index()
-      |> Enum.flat_map(fn {sub, i} -> walk(sub, trail ++ ["#{i}"], nil) end)
+  defp step(:off_path), do: :off_path
+  defp step(_place), do: :property
+
+  defp argument(%{} = value, name, place) when place != :off_path, do: Map.get(value, name)
+  defp argument(_value, _name, _place), do: nil
 
   # A marked property's type: one of MCP's three, or one of them beside
   # `null`. MCP names the three types and separately says a null value
@@ -1103,11 +1124,11 @@ defmodule Opus.ToolServers.Server do
 
   defp marked_once({:ok, marks}) do
     marks
-    |> Enum.map(fn {_path, header} -> String.downcase(header) end)
+    |> Enum.map(fn {header, _value} -> String.downcase(header) end)
     |> Enum.frequencies()
     |> Enum.find(fn {_header, count} -> count > 1 end)
     |> case do
-      nil -> {:ok, marks}
+      nil -> {:ok, Enum.reverse(marks)}
       {header, _count} -> {:invalid, "the header name #{header} is marked more than once"}
     end
   end
@@ -1116,11 +1137,6 @@ defmodule Opus.ToolServers.Server do
 
   defp at([]), do: "the root"
   defp at(path), do: Enum.join(path, ".")
-
-  # The instance value at a property path, nil where there is none.
-  defp value_at(value, []), do: value
-  defp value_at(%{} = arguments, [key | rest]), do: value_at(Map.get(arguments, key), rest)
-  defp value_at(_value, _path), do: nil
 
   # JavaScript's safe integer range, the integers MCP lets a header carry.
   @max_safe_integer 9_007_199_254_740_991

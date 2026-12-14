@@ -1159,6 +1159,78 @@ defmodule Opus.ToolServers.ServerEraTest do
       end
     end
 
+    # The walk reads every keyword as schema but those that hold data or
+    # name schemas: a mark under a keyword it has never heard of makes the
+    # tool's marks invalid, so a valid mark beside it is not mirrored (and
+    # the listing leaves the tool out), while the same key inside default
+    # or examples is data and the valid mark is mirrored.
+    test "a mark under a keyword the walk has never heard of is invalid, and the same key in " <>
+           "data is not",
+         %{stub: stub, url: url} do
+      region = %{"type" => "string", "x-mcp-header" => "Region"}
+      zone = %{"type" => "string", "x-mcp-header" => "Zone"}
+      sample = %{"x-mcp-header" => "Sample"}
+
+      unheard = %{
+        "name" => "unheard",
+        "inputSchema" => %{
+          "type" => "object",
+          "properties" => %{"region" => region},
+          "x-vendor-extension" => %{"properties" => %{"zone" => zone}}
+        }
+      }
+
+      data = %{
+        "name" => "data",
+        "inputSchema" => %{
+          "type" => "object",
+          "properties" => %{"region" => region},
+          "default" => sample,
+          "examples" => [sample]
+        }
+      }
+
+      mirroring_peer(stub, self(), :modern, [unheard, data])
+      {pid, {:ok, _listed}} = connect(url, "unheard-keyword-peer")
+
+      assert {:ok, _} = Server.call_tool(pid, "unheard", %{"region" => "west"})
+      assert_received {:mirrored, []}
+      assert {:ok, _} = Server.call_tool(pid, "data", %{"region" => "west"})
+      assert_received {:mirrored, [{"mcp-param-region", "west"}]}
+    end
+
+    # Draft 7's dependencies maps a property to the names it requires, data,
+    # or to a schema, which leaves the property path.
+    test "a mark under a Draft 7 dependency's schema is invalid, and a dependency's names are data",
+         %{stub: stub, url: url} do
+      region = %{"type" => "string", "x-mcp-header" => "Region"}
+
+      draft = fn name, dependency ->
+        %{
+          "name" => name,
+          "inputSchema" => %{
+            "$schema" => "http://json-schema.org/draft-07/schema#",
+            "type" => "object",
+            "properties" => %{"region" => region},
+            "dependencies" => %{"place" => dependency}
+          }
+        }
+      end
+
+      listing = [
+        draft.("names", ["region"]),
+        draft.("schema", %{"type" => "object", "properties" => %{"area" => region}})
+      ]
+
+      mirroring_peer(stub, self(), :modern, listing)
+      {pid, {:ok, _listed}} = connect(url, "draft-seven-peer")
+
+      assert {:ok, _} = Server.call_tool(pid, "names", %{"region" => "west"})
+      assert_received {:mirrored, [{"mcp-param-region", "west"}]}
+      assert {:ok, _} = Server.call_tool(pid, "schema", %{"region" => "west"})
+      assert_received {:mirrored, []}
+    end
+
     test "a header the connection's configuration sets never replaces one that mirrors the body",
          %{stub: stub, url: url} do
       mirroring_peer(stub, self(), :modern)
