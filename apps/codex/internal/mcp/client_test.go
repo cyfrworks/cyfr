@@ -22,8 +22,8 @@ func TestNewClient(t *testing.T) {
 	if c.BaseURL != "http://example.com" {
 		t.Errorf("expected BaseURL 'http://example.com', got %q", c.BaseURL)
 	}
-	if c.SessionID != "" {
-		t.Errorf("expected empty SessionID, got %q", c.SessionID)
+	if c.APIKey != "" {
+		t.Errorf("expected empty APIKey, got %q", c.APIKey)
 	}
 }
 
@@ -59,8 +59,8 @@ func TestCallTool_OneRequestDeclaringItsVersion(t *testing.T) {
 	if requestCount != 1 {
 		t.Fatalf("expected 1 request, got %d", requestCount)
 	}
-	if c.SessionID != "" {
-		t.Errorf("expected no captured SessionID, got %q", c.SessionID)
+	if c.APIKey != "" {
+		t.Errorf("expected no captured APIKey, got %q", c.APIKey)
 	}
 
 	var sent map[string]any
@@ -250,7 +250,7 @@ func TestCallTool_UnknownMethodIsNotASessionProblem(t *testing.T) {
 	defer srv.Close()
 
 	c := NewClient(srv.URL)
-	c.SessionID = "a-perfectly-good-credential"
+	c.APIKey = "a-perfectly-good-credential"
 	_, err := c.CallTool(t.Context(), "test-tool", nil)
 	if err == nil {
 		t.Fatal("expected an error")
@@ -493,10 +493,10 @@ func TestRequestHeaders(t *testing.T) {
 		if pv := r.Header.Get("MCP-Protocol-Version"); pv != protocolVersion {
 			t.Errorf("expected MCP-Protocol-Version %q, got %q", protocolVersion, pv)
 		}
-		// The credential travels in Authorization on every request; no
+		// The API key travels in Authorization on every request; no
 		// protocol session header is sent.
-		if auth := r.Header.Get("Authorization"); auth != "Bearer my-session" {
-			t.Errorf("expected Authorization 'Bearer my-session', got %q", auth)
+		if auth := r.Header.Get("Authorization"); auth != "Bearer cyfr_sk_test" {
+			t.Errorf("expected Authorization 'Bearer cyfr_sk_test', got %q", auth)
 		}
 		if sid := r.Header.Get("MCP-Session-Id"); sid != "" {
 			t.Errorf("expected no MCP-Session-Id header, got %q", sid)
@@ -524,7 +524,7 @@ func TestRequestHeaders(t *testing.T) {
 	defer srv.Close()
 
 	c := NewClient(srv.URL)
-	c.SessionID = "my-session"
+	c.APIKey = "cyfr_sk_test"
 	if _, err := c.CallTool(t.Context(), "test-tool", nil); err != nil {
 		t.Fatal(err)
 	}

@@ -179,4 +179,29 @@ defmodule Prima.MCP.WireVectorsTest do
              why
     end
   end
+
+  test "every protocol error carries its refusal's class as refusal_data/1 builds it, or none" do
+    classes = Enum.map(Refusal.classes(), &Atom.to_string/1)
+
+    for vector <- cases!("protocol_errors", 6, ~w(why class response)) do
+      %{"why" => why, "class" => class, "response" => %{"error" => error} = response} = vector
+      assert {:ok, %Message{type: :error, error: ^error}} = Message.decode(response), why
+
+      if class == "" do
+        refute is_map(error["data"]) and
+                 Map.has_key?(error["data"], Protocol.meta_refusal_class_key()),
+               why
+      else
+        assert class in classes, why
+
+        assert error["data"] ==
+                 Message.refusal_data(%Refusal{
+                   class: String.to_existing_atom(class),
+                   reason: :vector,
+                   message: error["message"]
+                 }),
+               why
+      end
+    end
+  end
 end

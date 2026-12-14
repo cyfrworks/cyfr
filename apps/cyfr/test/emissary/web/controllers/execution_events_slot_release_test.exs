@@ -4,7 +4,7 @@
 defmodule Emissary.Web.ExecutionEventsSlotReleaseTest do
   use CyfrWeb.ConnCase, async: false
 
-  @moduletag auth: :person
+  @moduletag auth: :key
 
   test "a completed execution stream releases its reservation while the HTTP process stays alive",
        %{

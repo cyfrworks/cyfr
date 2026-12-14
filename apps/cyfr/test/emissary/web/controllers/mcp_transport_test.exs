@@ -8,7 +8,6 @@ defmodule Emissary.Web.MCPTransportTest do
   """
   use Emissary.Web.ConnCase, async: false
 
-  import Ecto.Query, only: [from: 2]
   import Prima.Test.Wait
 
   alias Emissary.MCP.Progress
@@ -49,7 +48,7 @@ defmodule Emissary.Web.MCPTransportTest do
     # A `progressToken` is an opt-in to *receiving* progress, not a demand for a
     # stream. Opening one commits `200`, and the choice of body shape is the
     # server's — so a call that reports nothing is answered the cheap way.
-    @tag auth: :person
+    @tag auth: :key
     test "a progressToken alone does not open a stream", %{conn: conn} do
       conn =
         conn
@@ -69,7 +68,7 @@ defmodule Emissary.Web.MCPTransportTest do
     # rejection unreachable, and this revision leans on those: an unimplemented
     # method MUST answer 404, and a dual-era client reads the status to tell a
     # modern server from a legacy one.
-    @tag auth: :person
+    @tag auth: :key
     test "an unimplemented method still answers 404 when progress was requested",
          %{conn: conn} do
       conn =
@@ -89,7 +88,7 @@ defmodule Emissary.Web.MCPTransportTest do
     # stand-in for the work publishes two steps on the request's topic the
     # connection subscribed to, so both are waiting when the pump starts —
     # progress that arrives before the task's result.
-    @tag auth: :person
+    @tag auth: :key
     test "progress reported during the call is written before the response", %{conn: conn} do
       conn_pid = self()
       :ok = :sys.suspend(Emissary.TaskSupervisor)
@@ -128,7 +127,7 @@ defmodule Emissary.Web.MCPTransportTest do
   end
 
   describe "subscriptions/listen" do
-    @describetag auth: :person
+    @describetag auth: :key
 
     # The acknowledgment must come first and must carry the subscription id: on
     # stdio one channel multiplexes every subscription, so without it a client
@@ -215,14 +214,13 @@ defmodule Emissary.Web.MCPTransportTest do
     setup do
       Cyfr.Test.Settings.put("mcp_subscription_max_ms", 5_000)
 
-      ctx = Sanctum.TestContext.issuer!(Sanctum.TestContext.local())
+      # The person's key works in their own athanor.
+      {person, user} = Sanctum.TestContext.person!(Sanctum.TestContext.local(:mcp))
+      own = Sanctum.Test.People.athanor!(user)
+      ctx = Sanctum.TestContext.issuer!(%{person | athanor_id: own.id})
+      {:ok, %{api_key: key}} = Sanctum.TestContext.create_key(ctx, %{name: "listen"})
 
-      {:ok, session} =
-        Sanctum.Session.create(ctx,
-          address: Sanctum.private_address(Arca.Test.SuiteBoot.instance())
-        )
-
-      {:ok, ctx: ctx, session: session}
+      {:ok, ctx: ctx, key: key}
     end
 
     defp open_listen(conn, token, id) do
@@ -264,44 +262,6 @@ defmodule Emissary.Web.MCPTransportTest do
       )
     end
 
-    # A person admitted by their account, their head cached here
-    # (`Sanctum.TestContext.account!/1`) at the suite's directory, which
-    # this CYFR cannot reach, on a public CYFR, which pauses a head it cannot
-    # refresh past its bound, and a session of theirs. The scripted resolver
-    # refuses the directory's name at once: the machine's own resolver can
-    # take longer than a request's bound to answer.
-    defp remote_session! do
-      n = System.unique_integer([:positive])
-      Cyfr.Test.SanctumValues.exposure!(:public)
-      Sanctum.Test.DirectoryServer.seam!(Sanctum.Test.DirectoryServer.tls())
-
-      {:ok, user} =
-        Sanctum.Test.People.linked(%{
-          id: "github|https://github.com|mcp-remote-#{n}",
-          provider: "github",
-          email: "mcp-remote#{n}@example.com",
-          verified: true
-        })
-
-      athanor = Sanctum.Test.People.athanor!(user)
-
-      {:ok, session} =
-        Sanctum.TestContext.create_session(
-          Sanctum.Context.build(
-            instance: Arca.Test.SuiteBoot.instance(),
-            user_id: user.id,
-            athanor_id: athanor.id,
-            provider: "passkey",
-            permissions: Sanctum.Context.person_permissions(),
-            auth_method: :session,
-            authenticated: true,
-            via: :screen
-          )
-        )
-
-      %{identifier: Sanctum.TestContext.account!(user.id).identifier, token: session.token}
-    end
-
     defp last_frame(conn) do
       conn.resp_body
       |> String.split("\n\n", trim: true)
@@ -311,101 +271,58 @@ defmodule Emissary.Web.MCPTransportTest do
       |> Jason.decode!()
     end
 
-    test "a revocation announced for the caller ends the stream with its refusal", %{
+    test "the key's athanor archived, announced, ends the stream with its refusal", %{
       conn: conn,
       ctx: ctx,
-      session: session
+      key: key
     } do
-      task = open_listen(conn, session.token, 11)
+      task = open_listen(conn, key, 11)
       await_open(task)
 
-      {:ok, _} = Sanctum.Session.revoke_all_for_user(ctx.instance, ctx.user_id)
+      Sanctum.TestContext.archive!(ctx.athanor_id)
 
       {conn, elapsed} = Task.await(task, 10_000)
       assert elapsed < 4_000
-      assert %{"id" => 11, "error" => %{"code" => -33001}} = last_frame(conn)
+
+      assert %{
+               "id" => 11,
+               "error" => %{
+                 "code" => -33001,
+                 "data" => %{"cyfr/refusalClass" => "unauthenticated"}
+               }
+             } = last_frame(conn)
     end
 
-    test "a revocation nobody announced ends the stream at its periodic recheck", %{
+    test "a key revoked ends the stream at its periodic recheck", %{
       conn: conn,
-      session: session
+      ctx: ctx,
+      key: key
     } do
-      task = open_listen(conn, session.token, 12)
+      task = open_listen(conn, key, 14)
       await_open(task)
 
-      hash = Sanctum.Session.token_hash(session.token)
-
-      Arca.Repo.delete_all(from(s in Arca.Schemas.Session, where: s.token_hash == ^hash))
+      :ok = Sanctum.TestContext.revoke_key(ctx, "listen")
 
       # The recheck the stream arms for itself every thirty seconds, now.
       send(task.pid, CyfrWeb.ContextGuard.recheck_message())
 
       {conn, elapsed} = Task.await(task, 10_000)
       assert elapsed < 4_000
-      assert %{"id" => 12, "error" => %{"code" => -33001}} = last_frame(conn)
-    end
 
-    test "a key-backed stream ends at its recheck once the key is revoked", %{
-      conn: conn,
-      ctx: ctx
-    } do
-      name = "listen-#{System.unique_integer([:positive])}"
-      {:ok, %{api_key: raw}} = Sanctum.TestContext.create_key(ctx, %{name: name})
-
-      task = open_listen(conn, raw, 14)
-      await_open(task)
-
-      :ok = Sanctum.TestContext.revoke_key(ctx, name)
-      send(task.pid, CyfrWeb.ContextGuard.recheck_message())
-
-      {conn, elapsed} = Task.await(task, 10_000)
-      assert elapsed < 4_000
-      assert %{"id" => 14, "error" => %{"code" => -33001}} = last_frame(conn)
-    end
-
-    test "a stream whose account cannot be confirmed fresh ends paused, " <>
-           "never as a dead credential",
-         %{conn: conn} do
-      remote = remote_session!()
-      task = open_listen(conn, remote.token, 15)
-      await_open(task)
-
-      # The cached head ages past its bound, and the directory cannot
-      # refresh it.
-      Arca.Repo.update_all(
-        from(h in Arca.Schemas.DirectoryHead, where: h.identifier == ^remote.identifier),
-        set: [verified_at: DateTime.add(DateTime.utc_now(), -400, :second)]
-      )
-
-      {{conn, elapsed}, _log} =
-        ExUnit.CaptureLog.with_log(fn ->
-          send(task.pid, CyfrWeb.ContextGuard.recheck_message())
-          Task.await(task, 10_000)
-        end)
-
-      assert elapsed < 4_000
-
-      # The refusal's own class and sentence: unavailable, retryable.
-      refusal = Prima.Refusal.classify(:identity_stale)
-      code = Prima.MCP.Message.refusal_code(refusal, :transport, nil)
-
-      assert %{"id" => 15, "error" => %{"code" => wire, "message" => message}} =
-               last_frame(conn)
-
-      assert message == refusal.message
-      assert wire == Prima.MCP.Message.error_code(code)
-      refute wire == -33001
-
-      # The session stands: a pause is no sign-out.
-      hash = Sanctum.Session.token_hash(remote.token)
-      assert Arca.Repo.exists?(from(s in Arca.Schemas.Session, where: s.token_hash == ^hash))
+      assert %{
+               "id" => 14,
+               "error" => %{
+                 "code" => -33001,
+                 "data" => %{"cyfr/refusalClass" => "unauthenticated"}
+               }
+             } = last_frame(conn)
     end
 
     test "a standing caller's recheck keeps the stream open to its end", %{
       conn: conn,
-      session: session
+      key: key
     } do
-      task = open_listen(conn, session.token, 13)
+      task = open_listen(conn, key, 13)
       await_open(task)
       send(task.pid, CyfrWeb.ContextGuard.recheck_message())
 
@@ -428,7 +345,7 @@ defmodule Emissary.Web.MCPTransportTest do
       assert Progress.notification(theirs) == :ignore
     end
 
-    @tag auth: :person
+    @tag auth: :key
     test "a streamed request leaves no subscription and no token behind", %{conn: conn} do
       conn_pid = self()
       :ok = :sys.suspend(Emissary.TaskSupervisor)

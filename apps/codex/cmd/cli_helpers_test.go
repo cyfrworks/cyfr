@@ -35,10 +35,21 @@ func runCLI(t *testing.T, srv *cliServer, args ...string) (string, error) {
 // what Execute returned.
 func runCLIAt(t *testing.T, address string, args ...string) (string, error) {
 	t.Helper()
-	t.Cleanup(func() {
+	var err error
+	out := captureStdout(t, func() { err = executeAt(t, address, args...) })
+	return out, err
+}
+
+// executeAt is Execute of the command line with args at address, as a
+// process of its own under the test's context.
+func executeAt(t *testing.T, address string, args ...string) error {
+	t.Helper()
+	reset := func() {
 		flagJSON, flagURL, flagContext, flagNoInteractive, flagToken = false, "", "", false, ""
 		rootCmd.SetArgs(nil)
-	})
+	}
+	reset()
+	t.Cleanup(reset)
 
 	// Cobra hands a command the context of its first execution and keeps
 	// it unless it is nil; each run here is a process of its own, under its
@@ -53,9 +64,7 @@ func runCLIAt(t *testing.T, address string, args ...string) (string, error) {
 	forget(rootCmd)
 
 	rootCmd.SetArgs(append(args, "--url", address))
-	var err error
-	out := captureStdout(t, func() { err = Execute(t.Context()) })
-	return out, err
+	return Execute(t.Context())
 }
 
 func (s *cliServer) call(i int) (string, map[string]any) {

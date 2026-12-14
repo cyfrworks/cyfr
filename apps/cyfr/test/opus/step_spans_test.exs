@@ -219,10 +219,10 @@ defmodule Opus.StepSpansTest do
     StepSpans.returned(clock)
 
     assert [
-             [:cyfr, :execution, :child, :admission],
-             [:cyfr, :execution, :child, :first_delta],
-             [:cyfr, :execution, :child, :completion],
-             [:cyfr, :execution, :run_child]
+             [:cyfr, :execution, :step, :admission],
+             [:cyfr, :execution, :step, :first_delta],
+             [:cyfr, :execution, :step, :completion],
+             [:cyfr, :execution, :step, :total]
            ] = Enum.map(drain(), &elem(&1, 0))
 
     assert :ok = StepSpans.guest_started(nil)

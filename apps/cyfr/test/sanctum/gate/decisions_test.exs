@@ -182,7 +182,7 @@ defmodule Sanctum.Gate.DecisionsTest do
       ctx = Sanctum.TestContext.local()
 
       decision =
-        Sanctum.Decisions.refused(ctx, :invalid_bearer,
+        Sanctum.Decisions.refused(ctx, :invalid_api_key,
           plane: :external,
           tool: "system",
           action: "status"
@@ -194,7 +194,7 @@ defmodule Sanctum.Gate.DecisionsTest do
       assert decision.user_id == ctx.user_id
       assert decision.admission == :refused
       assert decision.refusal_class == :unauthenticated
-      assert decision.reason == Sanctum.Refusals.render(:invalid_bearer)
+      assert decision.reason == Sanctum.Refusals.render(:invalid_api_key)
       assert :ok = Prima.Decision.validate(decision)
 
       # Under no context: no actor, a null tenant, and an entry's own id kept.
@@ -230,7 +230,7 @@ defmodule Sanctum.Gate.DecisionsTest do
       assert_received {^refused, %{count: 1}, %{tool: "system", action: "unknown"}}
 
       Sanctum.Decisions.emit(
-        Sanctum.Decisions.refused(ctx, :invalid_bearer,
+        Sanctum.Decisions.refused(ctx, :invalid_api_key,
           plane: :external,
           tool: "system",
           action: "status"

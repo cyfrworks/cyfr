@@ -6,7 +6,7 @@ defmodule Emissary.Web.McpListenSlotReleaseTest do
 
   import Ecto.Query, only: [from: 2]
 
-  @moduletag auth: :person
+  @moduletag auth: :key
 
   test "a listen refused by stream admission frees its slot before the next request", %{
     conn: conn
@@ -29,7 +29,7 @@ defmodule Emissary.Web.McpListenSlotReleaseTest do
 
     refute authenticated.halted
     assert authenticated.assigns.context.authenticated
-    assert is_binary(authenticated.assigns.context.session_token_hash)
+    assert is_binary(authenticated.assigns.context.api_key_id)
 
     test = self()
     lost = {__MODULE__, make_ref()}
