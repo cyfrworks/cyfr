@@ -31,7 +31,7 @@ defmodule Sanctum.Authority do
       here or in Opus from the admitted attempt and its authority, or
       checked by the store in the transaction that takes or admits them;
       a settlement's list of charges gives back only the slots whose rows
-      the store no longer holds.
+      were written and are gone.
   """
 
   alias Prima.Authority
@@ -145,18 +145,24 @@ defmodule Sanctum.Authority do
   @doc """
   Give back the slot of each of `charges` (`%{reservation_id, id}`, as a
   settlement answers them, `Arca.Execution.settle_descendants!/2`) whose
-  row the store no longer holds: the settlement deleted it in its
-  transaction, so its slot is owed back. A charge whose row stands is a
-  live holder's, and a reservation `actor`'s athanor does not hold names
-  no charge of its own (a charge stands only in its reservation's
-  athanor): neither gives back anything. A store that cannot answer
-  gives back nothing of that reservation and answers its error; each of
-  its slots then goes back with its holder.
+  charge row was written and is gone. A slot is marked once the store has
+  taken its row (`take_charge/5`), and the mark is read before the store
+  is, so a row absent after it was deleted, by the settlement in its
+  transaction, a give-back or a sweep, and its slot is owed back. A slot
+  with no mark is never given back here: neither one taken a moment
+  before its row is written nor a slot-only hold, which writes none. A
+  charge whose row stands is a live holder's, and a reservation
+  `actor`'s athanor does not hold names no charge of its own (a charge
+  stands only in its reservation's athanor): neither gives back
+  anything. A store that cannot answer gives back nothing of that
+  reservation and answers its error; each of its slots then goes back
+  with its holder.
   """
   @spec release_settled(Prima.Actor.t(), [%{reservation_id: String.t(), id: String.t()}]) ::
           :ok | {:error, term()}
   def release_settled(%Prima.Actor{} = actor, charges) when is_list(charges) do
     charges
+    |> Enum.filter(&BudgetGuard.charge_written?(actor.instance, &1.reservation_id, &1.id))
     |> Enum.group_by(& &1.reservation_id, & &1.id)
     |> Enum.map(fn {budget_id, ids} -> release_gone(actor, budget_id, ids) end)
     |> Enum.find(:ok, &match?({:error, _}, &1))
@@ -218,8 +224,10 @@ defmodule Sanctum.Authority do
   Take `charge`'s row against the reservation of `authority`'s budget, in
   `actor`'s athanor. A row with no holder is held for `window` ms on the
   database's clock, from inside the transaction that writes it; with
-  `nil` it stands until its holder or its attempt ends. No charge, or an
-  actor with no athanor, takes no row and answers `:ok`.
+  `nil` it stands until its holder or its attempt ends. A row taken marks
+  the slot under `slot` as charged (`BudgetGuard.charge_written/3`), the
+  one mark a settlement gives a slot back by (`release_settled/2`). No
+  charge, or an actor with no athanor, takes no row and answers `:ok`.
 
   A refused row gives back the slot the step took under `slot`, with its
   guard, so the holder's later death gives back nothing twice. A slot
@@ -245,7 +253,7 @@ defmodule Sanctum.Authority do
       when is_binary(athanor_id) do
     case Arca.BudgetReservations.charge(actor, budget_id, charge, 1, holder_window_ms: window) do
       :ok ->
-        :ok
+        BudgetGuard.charge_written(actor.instance, budget_id, slot)
 
       refused ->
         release_invoke(actor.instance, budget_id, slot)

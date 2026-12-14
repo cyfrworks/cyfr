@@ -773,4 +773,59 @@ defmodule Sanctum.Gate.CatalogChargeRowTest do
              {Arca.BudgetReservations.lookup(actor, auth.budget.id).charged,
               Sanctum.TestContext.invoke_budget(auth).in_flight}
   end
+
+  # A settlement gives back only a slot whose charge row was written. A
+  # slot taken a moment before its row, its key read from the counter and
+  # named in another root's settlement while the row is not yet there,
+  # stays held, so the call goes on with its charge and its slot.
+  test "a slot whose charge row is not yet written is kept through another root's settlement",
+       %{ctx: ctx, auth: auth, lineage: lineage} do
+    actor = Context.actor(ctx)
+    {other, _sibling, _} = other_with_child!(Sanctum.TestContext.local(:api))
+
+    {:ok, [settled]} =
+      Arca.Repo.transaction(fn ->
+        Arca.Execution.settle_descendants!(actor, other.root_execution_id)
+      end)
+
+    test = self()
+
+    taker =
+      Task.async(fn ->
+        charge = Keyword.fetch!(Sanctum.Authority.charge_identity([], lineage.attempt), :charge)
+        target = {:tool, %{tool: "webhook", action: "list"}}
+
+        {:allow_tool, _} =
+          Sanctum.Authority.step(ctx.instance, auth, :call, target, {:guarded, charge.id})
+
+        send(test, :stepped)
+
+        receive do
+          :take -> :ok
+        end
+
+        try do
+          :ok = Sanctum.Authority.take_charge(actor, auth, charge, charge.id, 10_000)
+
+          {Arca.BudgetReservations.lookup(actor, auth.budget.id).charged,
+           Sanctum.TestContext.invoke_budget(auth).in_flight}
+        after
+          Sanctum.Authority.give_back_charge(actor, auth.budget.id, charge.id)
+          Sanctum.Authority.release_invoke(ctx.instance, auth.budget.id, charge.id)
+        end
+      end)
+
+    assert_receive :stepped, 5_000
+
+    [key] =
+      for {instance_id, budget_id, key, holder, _charge, _ref} <-
+            Sanctum.Authority.BudgetCounter.held(),
+          instance_id == ctx.instance.id and budget_id == auth.budget.id and holder == taker.pid,
+          do: key
+
+    forged = %{settled | charges: [%{reservation_id: auth.budget.id, id: key}]}
+    :ok = Opus.descendants_settled(ctx.instance, [forged])
+    send(taker.pid, :take)
+    assert {1, 1} = Task.await(taker, 5_000)
+  end
 end

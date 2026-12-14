@@ -419,6 +419,44 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
     assert {false, {:ok, [%{holder_execution_id: ^child_id}]}, 1} = held
   end
 
+  # A slot-only hold writes no charge row, so no settlement gives it back:
+  # another root's settlement naming a running slot-only child's key, read
+  # from the counter, leaves that child's slot held while its attempt runs.
+  test "a settlement naming a running slot-only child's key leaves its slot held", fx do
+    %{ctx: ctx, auth: auth} = fx
+    actor = Sanctum.Context.actor(ctx)
+    {other, _named} = other_child!(ctx)
+
+    start_supervised!(
+      {ScriptedWorker, ref: @scripted, script: [{:probe, self()}, %{"content" => []}]}
+    )
+
+    task = Task.async(fn -> run(fx, attempt: nil) end)
+    assert_receive {:scripted_probe, runner, child_id}, 5_000
+
+    [key] =
+      for {instance_id, budget_id, key, _holder, _charge, _ref} <-
+            Sanctum.Authority.BudgetCounter.held(),
+          instance_id == ctx.instance.id and budget_id == auth.budget.id,
+          do: key
+
+    {:ok, [settled]} =
+      Arca.Repo.transaction(fn ->
+        Arca.Execution.settle_descendants!(actor, other.root_execution_id)
+      end)
+
+    forged = %{settled | charges: [%{reservation_id: auth.budget.id, id: key}]}
+    :ok = Opus.descendants_settled(ctx.instance, [forged])
+
+    held =
+      {Sanctum.TestContext.invoke_budget(auth).in_flight,
+       Arca.ExecutionAttempts.current(actor, child_id).state}
+
+    send(runner, :continue)
+    assert {{:ok, %{status: :completed}}, ^child_id} = Task.await(task)
+    assert {1, "running"} = held
+  end
+
   # Another root of the athanor, with a reservation of its own, and a live
   # child of it.
   defp other_child!(ctx) do

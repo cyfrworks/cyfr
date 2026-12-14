@@ -459,6 +459,42 @@ defmodule Sanctum.Authority.BudgetGuardTest do
     end
   end
 
+  describe "charge_written/3: the mark a settlement gives a slot back by" do
+    test "a mark stays with its slot through a guard's restart, and goes with it at its holder's death, once",
+         %{budget: budget} do
+      instance = SuiteBoot.instance()
+      holder = holding!(budget, ["chg_a"])
+      refute BudgetGuard.charge_written?(instance, budget.id, "chg_a")
+
+      :ok = BudgetGuard.charge_written(instance, budget.id, "chg_a")
+      assert BudgetGuard.charge_written?(instance, budget.id, "chg_a")
+
+      # The mark lives in the slot's row, which outlives the guard.
+      stop_guard!()
+      start_guard!()
+      assert BudgetGuard.charge_written?(instance, budget.id, "chg_a")
+      assert held(budget) == %{in_flight: 1, slots: [{"chg_a", holder, nil, true}]}
+
+      kill!(holder)
+      assert held(budget) == %{in_flight: 0, slots: []}
+      refute BudgetGuard.charge_written?(instance, budget.id, "chg_a")
+      :ok = BudgetGuard.release(instance, budget.id, "chg_a")
+      assert in_flight(budget) == 0
+    end
+
+    test "a slot given back before its mark is not marked, and nothing is taken", %{
+      budget: budget
+    } do
+      instance = SuiteBoot.instance()
+      holder = holding!(budget, ["chg_a"])
+      kill!(holder)
+
+      :ok = BudgetGuard.charge_written(instance, budget.id, "chg_a")
+      refute BudgetGuard.charge_written?(instance, budget.id, "chg_a")
+      assert held(budget) == %{in_flight: 0, slots: []}
+    end
+  end
+
   describe "handover/5" do
     test "the slot moves: the old holder's death releases nothing, the new holder's releases it",
          %{budget: budget} do

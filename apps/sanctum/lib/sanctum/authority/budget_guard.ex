@@ -138,6 +138,31 @@ defmodule Sanctum.Authority.BudgetGuard do
   end
 
   @doc """
+  Mark `instance`'s slot of the budget `budget_id` under `key` as one
+  whose charge row has been written (`Sanctum.Authority.take_charge/5`,
+  after the store took the row): only such a slot is given back by a
+  settlement (`Sanctum.Authority.release_settled/2`), so a slot taken a
+  moment before its row is written, or one with no row at all, is never
+  given back by another's settlement. A key of no slot marks nothing. A
+  call the guard does not answer marks nothing either, and the slot then
+  goes back by its key or its holder's death, as every slot does.
+  """
+  @spec charge_written(Instance.t(), String.t(), key()) :: :ok
+  def charge_written(%Instance{} = instance, budget_id, key)
+      when is_binary(budget_id) and is_binary(key) do
+    GenServer.call(__MODULE__, {:charge_written, instance, budget_id, key}, @call_timeout_ms)
+  catch
+    :exit, _ -> :ok
+  end
+
+  @doc """
+  Whether `instance`'s slot of the budget `budget_id` under `key` is held
+  and marked as one whose charge row has been written (`charge_written/3`).
+  """
+  @spec charge_written?(Instance.t(), String.t(), key()) :: boolean()
+  defdelegate charge_written?(instance, budget_id, key), to: BudgetCounter
+
+  @doc """
   What a `release/3` call the guard did not answer means for the slot.
 
   A timeout is not a failed release: the call gave up on the reply, but
@@ -193,6 +218,9 @@ defmodule Sanctum.Authority.BudgetGuard do
         {:reply, :released, state}
     end
   end
+
+  def handle_call({:charge_written, instance, budget_id, key}, _from, state),
+    do: {:reply, BudgetCounter.charge_written(instance, budget_id, key), state}
 
   def handle_call({:release, instance, budget_id, key}, _from, state) do
     case BudgetCounter.lookup(instance, budget_id, key) do
