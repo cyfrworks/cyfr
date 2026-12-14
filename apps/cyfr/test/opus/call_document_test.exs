@@ -110,22 +110,13 @@ defmodule Opus.CallDocumentTest do
 
   test "a run's retained input is kept while its reagent receives the call as it was sent",
        %{ctx: ctx} do
-    # The boundary a model step of Aqua's crosses (`Aqua.Harness.API`): a
-    # child run whose input carries content the store must not keep, and
-    # its retained form in `:retained_input`.
+    # A run whose input carries content the store must not keep, and its
+    # retained form in `:retained_input`.
     sent = %{"function" => "api#echo", "args" => %{"number" => 2.5, "count" => 7}}
     kept = %{"function" => "api#echo", "args" => %{"number" => 2.5}}
 
-    {:ok, %{authority: authority}} = Opus.Admission.root(ctx, @echo)
-    lineage = Cyfr.Test.AttemptFixtures.lineage!(ctx, %{authority: authority})
-
     assert {:ok, %{status: :completed, output: received, metadata: %{execution_id: id}}} =
-             Opus.run_child(authority, @echo, nil, sent,
-               ctx: Context.enter_guest(ctx),
-               parent_execution_id: lineage.parent_execution_id,
-               attempt: lineage.attempt,
-               retained_input: kept
-             )
+             Opus.run_root(ctx, @echo, sent, retained_input: kept)
 
     # What the reagent received: the call as sent, `count` included.
     assert received == %{"number" => 2.5, "count" => 7, "flag" => nil}

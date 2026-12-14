@@ -17,13 +17,12 @@ defmodule Cyfr.Test.TwoServices do
     runs for real, laid as `r:local.openai` since Aqua's brains are a fixed
     list of names, under the limits its manifest asks for; `arm!/2` hands
     its runs the key and the token its need names. `scripted/0` names a reagent only the scripted
-    service runs.
+    service runs, and `scripted_run!/1` runs it as a root.
   - The routing: `route!/2` sends the runs of a reference both services
     can run to one of them, until it is called again.
   - Work under one authority: `root!/3` admits a root holding the
-    reservation an authority's budget names, and `run_child!/6` runs a
-    child of it on a call document, charged as a chain's child is;
-    `scripted_run!/1` is one such child on the scripted service.
+    reservation an authority's budget names, and `with_child_id/2` reads
+    the id CYFR minted for a child its caller admits.
   - The wire: `Wire` is a proxy that forwards what it is told to, loses
     what it is told to, holds a call a test asks for until the test lets
     it go, and records what crossed it, each call read as the host reads
@@ -844,35 +843,8 @@ defmodule Cyfr.Test.TwoServices do
   end
 
   @doc """
-  Run `reference` on `call`, a call document (`Prima.Call`), as a child of
-  `root` under
-  `authority`, as a chain's child is run: its step charges the root's
-  budget, its charge row is taken in the root's reservation, and its
-  attempt holds both until it stops. Blocks until the run ends, in the
-  calling process, its waiter. With `opts[:notify]`, that process is sent
-  `{:child_admitted, id}` as the child is admitted (`with_child_id/2`).
-  Answers what the run answered and the child's id, nil for a child
-  refused before its admission.
-  """
-  @spec run_child!(Sanctum.Context.t(), Authority.t(), root(), String.t(), map(), keyword()) ::
-          {{:ok, map()} | {:error, term()}, String.t() | nil}
-  def run_child!(ctx, %Authority{} = authority, root, reference, call, opts \\ []) do
-    with_child_id(
-      fn ->
-        Opus.run_child(authority, reference, nil, call,
-          ctx: ctx,
-          parent_execution_id: root.id,
-          attempt: root.attempt,
-          declared_needs: []
-        )
-      end,
-      Keyword.get(opts, :notify)
-    )
-  end
-
-  @doc """
   Call `run`, which admits at most one child in the calling process
-  (`Opus.run_child/5`, or a helper that calls it), and answer what it
+  (`Opus.admit_child/5`, or a helper that calls it), and answer what it
   answered with the id CYFR minted for that child, nil when it admitted
   none. A child's id is CYFR's alone to mint, so a test reads it from the
   child's admission, announced in the admitting process
@@ -923,40 +895,16 @@ defmodule Cyfr.Test.TwoServices do
   end
 
   @doc """
-  A scripted run: a child of a synthetic root, admitted with the charge
-  its authority names, as a chain's child is, on the edge the root's
-  manifest declares to it. Answers the result and the child's id.
+  A scripted run: a root of the scripted reagent on its own manifest
+  (`Opus.run_root/4`), which the scripted service runs once `ctx`'s
+  athanor holds the reagent and the routing sends its runs there. Answers
+  the result and the run's id.
   """
   @spec scripted_run!(Sanctum.Context.t()) :: {{:ok, map()} | {:error, term()}, String.t()}
   def scripted_run!(ctx) do
-    auth = scripted_root()
-    root = root!(ctx, auth, cap: 2)
+    id = Prima.UUID7.execution_id()
     call = %{"function" => @root_function, "args" => %{}}
-    run_child!(ctx, auth, root, "#{@scripted}:1.0.0", call)
-  end
-
-  # A root authority bound at the synthetic root's reagent, whose manifest
-  # declares the scripted reagent, which needs nothing, and nothing else:
-  # an invoke no edge declares is refused.
-  defp scripted_root do
-    caller = AuthorityFixtures.caller_ref()
-    limits = AuthorityFixtures.limits_map()
-
-    nodes = %{
-      caller => %{"limits" => limits, "edges" => %{"@ingress" => %{}, @scripted => %{}}},
-      @scripted => %{"limits" => limits, "edges" => %{}}
-    }
-
-    {:ok, blob} = Authority.Blob.parse(%{"canonical" => "jcs-1", "nodes" => nodes})
-
-    {:ok, authority} =
-      Authority.root(
-        %{source_ref: caller, activation: %{caller => Prima.Digest.sha256(caller)}},
-        blob,
-        ceiling: AuthorityFixtures.ceiling()
-      )
-
-    authority
+    {Opus.run_root(ctx, "#{@scripted}:1.0.0", call, execution_id: id), id}
   end
 
   # ---------------------------------------------------------------------------
@@ -1093,24 +1041,6 @@ defmodule Cyfr.Test.TwoServices do
   end
 
   defp holding?(_call, _callback, _which), do: false
-
-  @doc """
-  A test for `hold!/3` that accepts the calls of the next child admitted
-  under `parent_id`: a row under it that was not there when the test was
-  made. A child's id is CYFR's alone to mint, so a test holds a child it
-  is about to start by its place, and reads its id from `{:held, id, conn}`.
-  """
-  @spec next_child_of(String.t()) :: (map() | nil, Wire.call() -> boolean())
-  def next_child_of(parent_id) when is_binary(parent_id) do
-    known =
-      for %{id: id, parent_execution_id: ^parent_id} <- Arca.Repo.all(Arca.Schemas.Execution),
-          into: MapSet.new(),
-          do: id
-
-    fn row, _call ->
-      row != nil and row.parent_execution_id == parent_id and not MapSet.member?(known, row.id)
-    end
-  end
 
   @doc "Let a held call go on (`:forward`), or lose it (`:drop`)."
   @spec release!(pid(), :forward | :drop) :: :ok
