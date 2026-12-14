@@ -173,6 +173,16 @@ defmodule Sanctum.Gate.TurnLineageTest do
              turn(ctx, %{"action" => "empty"}, lineage)
   end
 
+  test "a turn is its person's: another person of the same athanor naming it admits nothing",
+       %{ctx: ctx, lineage: lineage} do
+    other = %{ctx | user_id: "local|local|other", namespace: "other"}
+
+    assert {:error, %Refusal{stage: :admission, reason: :archived}} =
+             turn(other, %{"action" => "empty"}, lineage)
+
+    assert {:ok, _received} = turn(ctx, %{"action" => "empty"}, lineage)
+  end
+
   test "a call is its person's to make: one the person may not make is refused, whatever the " <>
          "turn runs, and the gate reads no list of what the member was offered",
        %{ctx: ctx, lineage: lineage} do

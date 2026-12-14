@@ -280,9 +280,9 @@ defmodule Sanctum.Dispatch do
   outside call, which its assistant chose to offer and to run.
 
   Authorization is a conjunction, decided once, at the gate
-  (`do_call/4`), in order: the turn must be running at the lineage's
-  fence in the caller's athanor, under the stamp it stored when it
-  started (`Arca.TurnStorage.standing?/4`); the action must be annotated
+  (`do_call/4`), in order: the turn must be the caller's own, running at
+  the lineage's fence in the caller's athanor, under the stamp it stored
+  when it started (`Arca.TurnStorage.standing?/4`); the action must be annotated
   in-chain-reachable; the caller's own authorization applies through the
   guest-plane permission branch, which is the person's rights; and the
   arguments must cast. What the member was offered and whether its person
@@ -397,9 +397,10 @@ defmodule Sanctum.Dispatch do
     end
   end
 
-  # A turn's call: the turn running at the lineage's fence in the
-  # caller's own athanor, its stored stamp standing. A turn that ended,
-  # or whose fence moved, admits nothing.
+  # A turn's call: the caller's own turn, running at the lineage's fence
+  # in the caller's own athanor, its stored stamp standing. A turn that
+  # ended, whose fence moved, or that another person asked, admits
+  # nothing.
   defp turn_standing(%Context{} = ctx, %{turn_id: turn_id, fence: fence}) do
     case Arca.TurnStorage.standing?(Context.actor(ctx), turn_id, fence,
            grant: :stored,
