@@ -95,11 +95,13 @@ const (
 // answers that error.
 type ConfirmFunc func(ctx context.Context, pending *ConfirmationError, again bool) error
 
-// DestroyFunc stands around every tool call, named and with the encoded
-// arguments it asks with: it runs call, or answers an error and runs
-// nothing. call is the whole exchange, a confirmation's wait and repeat
-// included, and sends the call's own arguments (CallToolAsked).
-type DestroyFunc func(ctx context.Context, name string, args json.RawMessage, call func() (map[string]any, error)) (map[string]any, error)
+// DestroyFunc stands around every tool call, named and with its encoded
+// arguments, the very ones call sends: it runs call, or answers an error
+// and runs nothing. call is the whole exchange, a confirmation's wait and
+// repeat included. shown is the value a person reads for the argument
+// that names what goes, "" for that argument's own value
+// (CallToolShowing).
+type DestroyFunc func(ctx context.Context, name string, args json.RawMessage, shown string, call func() (map[string]any, error)) (map[string]any, error)
 
 // Client is a JSON-RPC 2.0 MCP client over HTTP.
 type Client struct {
@@ -271,18 +273,19 @@ func (c *Client) CallTool(ctx context.Context, name string, args any) (map[strin
 // the signal's id (repeatConfirmed), so every command meets a fresh
 // confirmation the same way.
 func (c *Client) CallToolWithProgress(ctx context.Context, name string, args any, onProgress ProgressFunc) (map[string]any, error) {
-	return c.callAsked(ctx, name, args, args, onProgress)
+	return c.call(ctx, name, args, "", onProgress)
 }
 
-// CallToolAsked invokes a tool whose call sends args while c.Destroy asks
-// with asked: what the person gave, such as a name, where the call carries
-// what was read for it, such as that name's id, so a thing made since
-// under the name is left.
-func (c *Client) CallToolAsked(ctx context.Context, name string, asked, args any) (map[string]any, error) {
-	return c.callAsked(ctx, name, asked, args, nil)
+// CallToolShowing invokes a tool with args, as CallTool does, while
+// c.Destroy shows the person shown for the argument that names what goes:
+// the name they gave, where args carry the id read for it, so a thing made
+// since under the name is left. It is one call: what is asked about is
+// what is sent, but for the value a person reads.
+func (c *Client) CallToolShowing(ctx context.Context, name string, args any, shown string) (map[string]any, error) {
+	return c.call(ctx, name, args, shown, nil)
 }
 
-func (c *Client) callAsked(ctx context.Context, name string, asked, args any, onProgress ProgressFunc) (map[string]any, error) {
+func (c *Client) call(ctx context.Context, name string, args any, shown string, onProgress ProgressFunc) (map[string]any, error) {
 	encoded, err := encodeArguments(args)
 	if err != nil {
 		return nil, err
@@ -295,11 +298,7 @@ func (c *Client) callAsked(ctx context.Context, name string, asked, args any, on
 	if c.Destroy == nil {
 		return call()
 	}
-	askedWith, err := encodeArguments(asked)
-	if err != nil {
-		return nil, err
-	}
-	return c.Destroy(ctx, name, askedWith, call)
+	return c.Destroy(ctx, name, encoded, shown, call)
 }
 
 // repeatConfirmed waits for the person and repeats a call answered

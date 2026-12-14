@@ -204,8 +204,7 @@ var scheduleDeleteCmd = &cobra.Command{
 			return fmt.Errorf("the schedule %s names no schedule id", args[0])
 		}
 
-		result, err := client.CallToolAsked(cmd.Context(), ops.Schedule,
-			ops.ScheduleDeleteArgs{ScheduleId: args[0]}, ops.ScheduleDeleteArgs{ScheduleId: id})
+		result, err := client.CallToolShowing(cmd.Context(), ops.Schedule, ops.ScheduleDeleteArgs{ScheduleId: id}, args[0])
 		if err != nil {
 			return handleToolError(err)
 		}
