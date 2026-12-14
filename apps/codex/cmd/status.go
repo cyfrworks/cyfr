@@ -54,11 +54,13 @@ var statusCmd = &cobra.Command{
 			fmt.Printf("cyfr v%s (commit: %s, built: %s)\n\n", version.Version, version.Commit, version.Date)
 			output.KeyValue(statusRows("", result))
 
+			var status ops.SystemStatusAnswer
+			if err := ops.ReadAnswer(result, &status); err != nil {
+				return errors.New("CYFR's answer to system.status is not the shape this command line reads; it is shown above as given.")
+			}
 			// Hint if registry is not reachable
-			if services, ok := result["services"].(map[string]any); ok {
-				if regStatus, ok := services["registry"].(string); ok && regStatus != "ok" {
-					fmt.Fprintf(os.Stderr, "\nRegistry is %s: check this server's connection to it.\n", regStatus)
-				}
+			if regStatus, ok := status.Services["registry"]; ok && regStatus != "ok" {
+				fmt.Fprintf(os.Stderr, "\nRegistry is %s: check this server's connection to it.\n", regStatus)
 			}
 
 			if n := updateNotice(); n != "" {

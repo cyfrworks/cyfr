@@ -953,6 +953,71 @@ defmodule Arca.Providers.RecordsTest do
   # handler denies an unprivileged context. Pins authorization on all current
   # actions and fails when a future action ships without an authorize call
   # (an unauthorized probe must never fall through to a data-bearing path).
+  # Each success is held to the entry its action declares
+  # (`Prima.Operation`'s `answers`), required fields and all.
+  describe "what each action answers" do
+    test "every action of record and retention declares what it answers, in words that name no other" do
+      for tool <- MCP.tools() do
+        assert Enum.all?(tool.operations, &match?([_ | _], Prima.Operation.entries(&1)))
+        assert tool.output_schema
+        assert_views_name_no_other_action(tool)
+      end
+    end
+
+    test "each success of record is its declared entry", %{ctx: ctx} do
+      exec = "exec_answers_#{System.unique_integer([:positive])}"
+
+      {:ok, _} =
+        Arca.Test.Writers.record_start(%{
+          id: exec,
+          reference: "r:local.test:0.1.0",
+          user_id: ctx.user_id,
+          athanor_id: ctx.athanor_id,
+          function: "api#run",
+          started_at: DateTime.utc_now(),
+          status: "running",
+          input: "{}"
+        })
+
+      {:ok, _} =
+        Arca.ExecutionPayloads.put(actor(ctx), exec, "result", ~s({"answer":42}), "api")
+
+      held = &Prima.Test.Answers.assert_answer(MCP, "record", &1, &2, &3)
+
+      call = fn action, args ->
+        MCP.handle("record", actor(ctx), Map.put(args, "action", action))
+      end
+
+      held.("get", "execution", call.("get", %{"id" => exec}))
+      assert %{executions: [_ | _]} = held.("list", "executions", call.("list", %{}))
+      held.("payload", "payload", call.("payload", %{"id" => exec}))
+    end
+
+    test "each success of retention is its declared entry", %{ctx: ctx} do
+      held = &Prima.Test.Answers.assert_answer(MCP, "retention", &1, &2, &3)
+
+      call = fn action, args ->
+        MCP.handle("retention", actor(ctx), Map.put(args, "action", action))
+      end
+
+      held.("get", "settings", call.("get", %{}))
+      held.("set", "updated", call.("set", %{"settings" => %{"executions" => 50}}))
+
+      for {type, dry_run, entry} <- [
+            {"executions", false, "deleted"},
+            {"executions", true, "would_delete"},
+            {"archive_days", false, "archived"},
+            {"archive_days", true, "would_archive"}
+          ] do
+        held.(
+          "cleanup",
+          entry,
+          call.("cleanup", %{"cleanup_type" => type, "dry_run" => dry_run})
+        )
+      end
+    end
+  end
+
   describe "declared tool actions all authorize" do
     test "every declared action denies a context without permissions" do
       no_perm_ctx = %Context{
@@ -1018,6 +1083,25 @@ defmodule Arca.Providers.RecordsTest do
   end
 
   defp actor(ctx), do: Sanctum.Context.actor(ctx)
+
+  # A caller shown one action of the tool learns of no other from its
+  # words: no description, of the tool, an argument or an answer, names
+  # another action.
+  defp assert_views_name_no_other_action(tool) do
+    actions = Enum.map(tool.operations, & &1.action)
+
+    for action <- actions do
+      view = Prima.Operation.restrict(tool, [action])
+
+      words =
+        [view.description, view.input_schema, Map.get(view, :output_schema)]
+        |> Jason.encode!()
+        |> String.downcase()
+        |> String.split(~r/[^a-z_]+/)
+
+      assert Enum.filter(actions -- [action], &(&1 in words)) == [], "#{tool.name}.#{action}"
+    end
+  end
 
   defp all_roots, do: Arca.Storage.tenant_roots()
 

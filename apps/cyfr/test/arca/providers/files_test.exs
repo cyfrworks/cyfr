@@ -122,6 +122,48 @@ defmodule Arca.Providers.FilesTest do
     assert Prima.Operation.read_threads(read, actor, {:ok, unrecorded}) == []
   end
 
+  # Each success is held to the entry its action declares
+  # (`Prima.Operation`'s `answers`), required fields and all.
+  test "every action of file declares what it answers, in words that name no other" do
+    [tool] = Tool.tools()
+    assert Enum.all?(tool.operations, &match?([_ | _], Prima.Operation.entries(&1)))
+    assert tool.output_schema
+    # A folder's tier `read` is the store's word for what the folder
+    # allows, not the action: the one word the check sets aside.
+    assert "read" in Enum.map(Arca.Storage.console_folders(), &Atom.to_string(&1.tier))
+    actions = Enum.map(tool.operations, & &1.action)
+
+    for action <- actions do
+      view = Prima.Operation.restrict(tool, [action])
+
+      words =
+        [view.description, view.input_schema, Map.get(view, :output_schema)]
+        |> Jason.encode!()
+        |> String.downcase()
+        |> String.split(~r/[^a-z_]+/)
+
+      assert Enum.filter(actions -- [action, "read"], &(&1 in words)) == [], action
+    end
+  end
+
+  test "each success of a file's own actions is its declared entry", %{ctx: ctx} do
+    actor = Sanctum.Context.actor(ctx)
+    held = &Prima.Test.Answers.assert_answer(Tool, "file", &1, &2, &3)
+    call = fn action, args -> Tool.handle("file", actor, Map.put(args, "action", action)) end
+
+    held.("write", "written", call.("write", %{"path" => "data/a.txt", "content" => "alpha"}))
+    held.("list", "folder", call.("list", %{"path" => "data"}))
+    held.("list", "folder", call.("list", %{}))
+    held.("read", "guest_object", call.("read", %{"path" => "data/a.txt"}))
+
+    :ok = Arca.ensure_roots(actor)
+    :ok = Arca.put(actor, ["threads", "t1", "note.txt"], "kept")
+    held.("read", "file", call.("read", %{"path" => "threads/t1/note.txt"}))
+
+    held.("move", "moved", call.("move", %{"path" => "data/a.txt", "to" => "data/b.txt"}))
+    held.("delete", "deleted", call.("delete", %{"path" => "data/b.txt"}))
+  end
+
   test "the annotations: reads behind storage_read, changes behind storage_write, no chain" do
     actions = Tool.definition().annotations.actions
 
@@ -674,6 +716,70 @@ defmodule Arca.Providers.FilesTest do
       end
 
       refute_received {:offer_event, _event, _offer_id}
+    end
+
+    test "each success of an offer's actions is its declared entry, and its receipts read their least answers",
+         %{sender: sender, recipient: recipient} do
+      held = &Prima.Test.Answers.assert_answer(Tool, "file", &1, &2, &3)
+      [tool] = Tool.tools()
+
+      least =
+        &Prima.Operation.example_answer(
+          Enum.find(tool.operations, fn op -> op.action == &1 end),
+          &2,
+          :least
+        )
+
+      source!(sender, "a.txt", "alpha")
+
+      %{offer_id: offer_id} =
+        held.("offer", "offer", offer(sender, ["data/docs/a.txt"], recipient.id))
+
+      assert {:ok, %{details: %{"files" => [_]}, kept: %{offer_id: ^offer_id}}} =
+               Tool.described_offer(sender.actor, %{}, %{
+                 least.("offer", "offer")
+                 | offer_id: offer_id
+               })
+
+      assert %{inbox: [_]} = held.("offers", "offers", call(recipient, %{"action" => "offers"}))
+
+      held.(
+        "accept",
+        "acceptance",
+        call(recipient, %{"action" => "accept", "offer_id" => offer_id})
+      )
+
+      assert {:ok, %{details: %{"folder" => _, "files" => [_]}, kept: %{offer_id: ^offer_id}}} =
+               Tool.described_accept(
+                 recipient.actor,
+                 %{},
+                 %{least.("accept", "acceptance") | offer_id: offer_id}
+               )
+
+      %{offer_id: declined} =
+        held.("offer", "offer", offer(sender, ["data/docs/a.txt"], recipient.id))
+
+      held.(
+        "decline",
+        "declined",
+        call(recipient, %{"action" => "decline", "offer_id" => declined})
+      )
+
+      assert {:ok, %{kept: %{offer_id: ^declined}}} =
+               Tool.described_decline(
+                 recipient.actor,
+                 %{},
+                 %{least.("decline", "declined") | offer_id: declined}
+               )
+
+      %{offer_id: withdrawn} =
+        held.("offer", "offer", offer(sender, ["data/docs/a.txt"], recipient.id))
+
+      held.(
+        "withdraw",
+        "withdrawn",
+        call(sender, %{"action" => "withdraw", "offer_id" => withdrawn})
+      )
     end
 
     test "the handler refuses more than ten files, none, and an offer to oneself, before the store",

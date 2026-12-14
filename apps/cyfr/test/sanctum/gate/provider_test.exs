@@ -159,6 +159,94 @@ defmodule Sanctum.Gate.ProviderTest do
     end
   end
 
+  # Each success is held to the entry its action declares
+  # (`Prima.Operation`'s `answers`), required fields and all.
+  describe "what each action answers" do
+    test "every action of system, tools and resource declares what it answers, in words that name no other" do
+      for tool <- SystemProvider.tools() do
+        assert Enum.all?(tool.operations, &match?([_ | _], Prima.Operation.entries(&1)))
+        assert tool.output_schema
+        actions = Enum.map(tool.operations, & &1.action)
+
+        for action <- actions do
+          view = Prima.Operation.restrict(tool, [action])
+
+          words =
+            [view.description, view.input_schema, Map.get(view, :output_schema)]
+            |> Jason.encode!()
+            |> String.downcase()
+            |> String.split(~r/[^a-z_]+/)
+
+          assert Enum.filter(actions -- [action], &(&1 in words)) == [], "#{tool.name}.#{action}"
+        end
+      end
+    end
+
+    # An outside server's tool is listed as MCP's Tool object with no
+    # output schema of its own.
+    test "a listing holding an outside server's tool is the listing entry" do
+      [tools] = for %{name: "tools"} = tool <- SystemProvider.tools(), do: tool
+      [list] = tools.operations
+
+      outside =
+        Prima.MCP.Message.tool(%{
+          name: "srv:read",
+          description: "Reads",
+          input_schema: %{"type" => "object"},
+          annotations: %{readOnlyHint: true}
+        })
+
+      refute Map.has_key?(outside, "outputSchema")
+      assert Prima.Operation.answer_error(list, "listing", %{tools: [outside]}) == nil
+    end
+
+    test "system.status answers every service, or the one its scope names" do
+      ctx = Sanctum.TestContext.local()
+      held = &Prima.Test.Answers.assert_answer(SystemProvider, "system", &1, &2, &3)
+
+      assert %{mcp: _} =
+               held.(
+                 "status",
+                 "all",
+                 SystemProvider.handle("system", ctx, %{"action" => "status"})
+               )
+
+      held.(
+        "status",
+        "service",
+        SystemProvider.handle("system", ctx, %{"action" => "status", "scope" => "arca"})
+      )
+    end
+  end
+
+  describe "resource.read's answer" do
+    setup do
+      test_path = Path.join(System.tmp_dir!(), "resource_answer_#{:rand.uniform(1_000_000)}")
+      on_exit(fn -> File.rm_rf!(test_path) end)
+      Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, test_path})
+      :ok
+    end
+
+    test "is the file's bytes and their media type" do
+      ctx = Sanctum.TestContext.local()
+      :ok = Arca.put(Sanctum.Context.actor(ctx), ["data", "answer.txt"], "hello")
+
+      assert %{content: content} =
+               Prima.Test.Answers.assert_answer(
+                 SystemProvider,
+                 "resource",
+                 "read",
+                 "resource",
+                 Sanctum.Gate.call_external("resource", ctx, %{
+                   "action" => "read",
+                   "uri" => "arca://files/data/answer.txt"
+                 })
+               )
+
+      assert Base.decode64!(content) == "hello"
+    end
+  end
+
   describe "status aggregation" do
     # Two planted providers of their own services: one reports a state of
     # what it depends on, one whose `status/0` raises.
@@ -624,6 +712,25 @@ defmodule Sanctum.Gate.ProviderTest do
                {:ok, %{tools: all, entry_ref: quiet, filtered: false}}
     end
 
+    # What a caller receives is the gate's projection of the handler's
+    # declarations into MCP's Tool objects, the listing and the preview.
+    test "tools.list answers its listing or its preview through the gate", %{ctx: ctx} do
+      register!(ctx, "answer-caller", %{"caps" => %{"tools" => ["storage.read"]}})
+      held = &Prima.Test.Answers.assert_answer(SystemProvider, "tools", "list", &1, &2)
+
+      assert %{tools: [_ | _]} =
+               held.("listing", Sanctum.Gate.call_external("tools", ctx, %{"action" => "list"}))
+
+      assert %{filtered: true} =
+               held.(
+                 "preview",
+                 Sanctum.Gate.call_external("tools", ctx, %{
+                   "action" => "list",
+                   "entry_ref" => "r:local.answer-caller:1.0.0"
+                 })
+               )
+    end
+
     test "a reference the athanor holds no row for has no view", %{ctx: ctx} do
       absent = "r:local.absent:1.0.0"
 
@@ -830,6 +937,14 @@ defmodule Sanctum.Gate.ProviderTest do
 
       assert Enum.map(tools, & &1["name"]) == ["aqua", "tools"]
       refute_received :outside_servers_asked
+
+      Prima.Test.Answers.assert_answer(
+        SystemProvider,
+        "tools",
+        "list",
+        "listing",
+        {:ok, %{tools: tools}}
+      )
 
       # Outside a chain, discovery reads the servers' listings.
       admin = %{Sanctum.TestContext.local() | origin: :programmatic}

@@ -349,6 +349,53 @@ defmodule Sanctum.Providers.DecisionTest do
   # handler denies an unprivileged context. Pins authorization on all current
   # actions and fails when a future action ships without an authorize call
   # (an unauthorized probe must never fall through to a data-bearing path).
+  # Each success is held to the entry its action declares
+  # (`Prima.Operation`'s `answers`), required fields and all.
+  describe "what each action answers" do
+    test "every action of decision declares what it answers, in words that name no other" do
+      [tool] = MCP.tools()
+      assert Enum.all?(tool.operations, &match?([_ | _], Prima.Operation.entries(&1)))
+      assert tool.output_schema
+      assert_views_name_no_other_action(tool)
+    end
+
+    test "each success is its declared entry", %{ctx: ctx} do
+      request_id = Prima.UUID7.request_id()
+
+      refused =
+        append!(ctx, request_id: request_id, admission: :refused, refusal_class: :forbidden)
+
+      host = append!(nil, request_id: request_id)
+      admin = %{ctx | platform_admin: true}
+      held = &Prima.Test.Answers.assert_answer(MCP, "decision", &1, &2, &3)
+
+      call = fn caller, action, args ->
+        MCP.handle("decision", actor(caller), Map.put(args, "action", action))
+      end
+
+      assert %{decisions: [_]} =
+               held.("list", "decisions", call.(ctx, "list", %{"request_id" => request_id}))
+
+      held.("get", "decision", call.(ctx, "get", %{"call_id" => refused.call_id}))
+
+      assert %{decisions: [_]} =
+               held.(
+                 "correlate",
+                 "correlation",
+                 call.(ctx, "correlate", %{"request_id" => request_id})
+               )
+
+      assert %{decisions: [_]} =
+               held.(
+                 "list_global",
+                 "decisions",
+                 call.(admin, "list_global", %{"request_id" => request_id})
+               )
+
+      held.("get_global", "decision", call.(admin, "get_global", %{"call_id" => host.call_id}))
+    end
+  end
+
   describe "declared tool actions all authorize" do
     test "every declared action denies a context without permissions" do
       no_perm_ctx = %Context{
@@ -395,6 +442,25 @@ defmodule Sanctum.Providers.DecisionTest do
   end
 
   defp actor(ctx), do: Sanctum.Context.actor(ctx)
+
+  # A caller shown one action of the tool learns of no other from its
+  # words: no description, of the tool, an argument or an answer, names
+  # another action.
+  defp assert_views_name_no_other_action(tool) do
+    actions = Enum.map(tool.operations, & &1.action)
+
+    for action <- actions do
+      view = Prima.Operation.restrict(tool, [action])
+
+      words =
+        [view.description, view.input_schema, Map.get(view, :output_schema)]
+        |> Jason.encode!()
+        |> String.downcase()
+        |> String.split(~r/[^a-z_]+/)
+
+      assert Enum.filter(actions -- [action], &(&1 in words)) == [], action
+    end
+  end
 
   defp instance, do: Arca.Test.SuiteBoot.instance()
 

@@ -65,7 +65,8 @@ defmodule Sanctum.Providers.CallLog do
             kind: :read,
             recorded: false,
             planes: [:external],
-            permission: :storage_read
+            permission: :storage_read,
+            answers: [logs_answer()]
           ),
           Operation.new(
             "call_log",
@@ -75,13 +76,14 @@ defmodule Sanctum.Providers.CallLog do
               Arg.new("id", :string,
                 required: true,
                 description:
-                  "The row's id, as list answers it: the one recorded call's id, not its ingress request_id."
+                  "The row's id: the one recorded call's id, not its ingress request_id."
               )
             ],
             kind: :read,
             recorded: false,
             planes: [:external],
-            permission: :storage_read
+            permission: :storage_read,
+            answers: [call_answer()]
           ),
           Operation.new(
             "call_log",
@@ -97,7 +99,8 @@ defmodule Sanctum.Providers.CallLog do
             kind: :read,
             recorded: false,
             planes: [:external],
-            permission: :storage_read
+            permission: :storage_read,
+            answers: [correlation_answer()]
           ),
           Operation.new(
             "call_log",
@@ -111,12 +114,100 @@ defmodule Sanctum.Providers.CallLog do
             kind: :read,
             recorded: false,
             planes: [:external],
-            permission: :storage_read
+            permission: :storage_read,
+            answers: [stats_answer()]
           )
         ],
-        description: "Query call logs - list, get, correlate, or view stats",
+        description:
+          "Query the call log: its rows, what a request left behind, and the counts of recent calls",
         title: "Call Log"
       )
+    ]
+  end
+
+  # What call_log's actions answer: rows as `call_log_to_map/1` writes
+  # them, a request's correlation and the recent counts. No word of an
+  # entry names an action.
+  defp logs_answer,
+    do:
+      Prima.Arg.new(
+        "logs",
+        {:record,
+         [
+           Prima.Arg.new("logs", {:array, Prima.Arg.new(nil, {:record, call_log_fields()})},
+             required: true,
+             description: "Newest first"
+           )
+         ]},
+        description: "The rows the filters match"
+      )
+
+  defp call_answer,
+    do: Prima.Arg.new("call", {:record, call_log_fields()}, description: "One recorded call")
+
+  defp stats_answer do
+    count = fn name -> Prima.Arg.new(name, :integer, required: true) end
+
+    Prima.Arg.new(
+      "stats",
+      {:record,
+       [
+         Prima.Arg.new("since", :string, required: true, description: "ISO 8601"),
+         count.("total"),
+         count.("errors"),
+         count.("avg_duration_ms"),
+         Prima.Arg.new("error_rate", :number,
+           required: true,
+           description: "Errors as a percentage of the total, to one decimal"
+         )
+       ]},
+      description: "The counts of the calls recorded since a time"
+    )
+  end
+
+  @doc false
+  # What a request left behind, as `correlate` answers it here and in the
+  # `decision` tool: its call rows, executions, policy logs and decisions.
+  @spec correlation_answer() :: Prima.Arg.t()
+  def correlation_answer do
+    leg = fn name, fields ->
+      Prima.Arg.new(name, {:array, Prima.Arg.new(nil, {:record, fields})}, required: true)
+    end
+
+    Prima.Arg.new(
+      "correlation",
+      {:record,
+       [
+         Prima.Arg.new("request_id", :string, required: true),
+         leg.("call_logs", call_log_fields()),
+         leg.("executions", Arca.Providers.Records.execution_fields()),
+         leg.("policy_logs", PolicyLog.policy_log_fields()),
+         leg.("decisions", Decision.decision_fields())
+       ]},
+      description: "Everything recorded under one request"
+    )
+  end
+
+  # One row's fields as `call_log_to_map/1` writes them.
+  defp call_log_fields do
+    text = fn name, opts -> Prima.Arg.new(name, :string, [required: true] ++ opts) end
+
+    [
+      text.("id", []),
+      text.("request_id", nullable: true),
+      text.("user_id", []),
+      text.("timestamp", description: "ISO 8601"),
+      text.("tool", nullable: true),
+      text.("action", nullable: true),
+      text.("via", []),
+      text.("status", []),
+      Prima.Arg.new("duration_ms", :integer, required: true, nullable: true),
+      text.("routed_to", nullable: true),
+      text.("refusal_class", nullable: true),
+      # The call's own, sanitized as recorded; null when none was kept.
+      Prima.Arg.new("input", :json, required: true, nullable: true),
+      Prima.Arg.new("output", :json, required: true, nullable: true),
+      text.("error", nullable: true)
     ]
   end
 

@@ -91,7 +91,8 @@ defmodule Arca.Providers.Files do
     path =
       Arg.new("path", :string, description: "A folder-relative path, like data/reports/q3.csv")
 
-    offer_id = Arg.new("offer_id", :string, required: true, description: "The offer, ofr_…")
+    offer_id =
+      Arg.new("offer_id", :string, required: true, description: "The sent copy's id, ofr_…")
 
     Operation.tool(
       [
@@ -103,14 +104,16 @@ defmodule Arca.Providers.Files do
           kind: :read,
           planes: [:external],
           permission: :storage_read,
-          resource: {"path", :storage_path}
+          resource: {"path", :storage_path},
+          answers: [folder_answer()]
         ),
         Operation.new("file", "read", "Read a file as text or base64 bytes", [Arg.required(path)],
           kind: :read,
           threads: {__MODULE__, :read_threads},
           planes: [:external],
           permission: :storage_read,
-          resource: {"path", :storage_path}
+          resource: {"path", :storage_path},
+          answers: read_answers()
         ),
         Operation.new(
           "file",
@@ -131,13 +134,32 @@ defmodule Arca.Providers.Files do
           kind: :write,
           planes: [:external],
           permission: :storage_write,
-          resource: {"path", :storage_path}
+          resource: {"path", :storage_path},
+          answers: [
+            Arg.new(
+              "written",
+              {:record,
+               [
+                 Arg.new("written", :string, required: true, description: "The path written"),
+                 Arg.new("size", :integer, required: true, description: "Its bytes")
+               ]},
+              description: "The file written"
+            )
+          ]
         ),
         Operation.new("file", "delete", "Delete a file or folder", [Arg.required(path)],
           kind: :destructive,
           planes: [:external],
           permission: :storage_write,
-          resource: {"path", :storage_path}
+          resource: {"path", :storage_path},
+          answers: [
+            Arg.new(
+              "deleted",
+              {:record,
+               [Arg.new("deleted", :string, required: true, description: "The path deleted")]},
+              description: "The file or folder deleted"
+            )
+          ]
         ),
         Operation.new(
           "file",
@@ -152,7 +174,18 @@ defmodule Arca.Providers.Files do
           ],
           kind: :write,
           planes: [:external],
-          permission: :storage_write
+          permission: :storage_write,
+          answers: [
+            Arg.new(
+              "moved",
+              {:record,
+               [
+                 Arg.new("moved", :string, required: true, description: "The path it had"),
+                 Arg.new("to", :string, required: true, description: "The path it has now")
+               ]},
+              description: "The file or folder moved"
+            )
+          ]
         ),
         Operation.new(
           "file",
@@ -181,6 +214,7 @@ defmodule Arca.Providers.Files do
           permission: :storage_write,
           consent: :interactive,
           describe: {__MODULE__, :described_offer},
+          answers: [offer_answer()],
           words: %{
             title: "Send a copy of the files",
             sentence: "The person gets a copy to accept or decline; your files stay as they are.",
@@ -209,7 +243,8 @@ defmodule Arca.Providers.Files do
           recorded: false,
           planes: [:external],
           permission: :storage_read,
-          consent: :interactive
+          consent: :interactive,
+          answers: [offers_answer()]
         ),
         Operation.new(
           "file",
@@ -226,6 +261,21 @@ defmodule Arca.Providers.Files do
           permission: :storage_write,
           consent: :interactive,
           describe: {__MODULE__, :described_accept},
+          answers: [
+            Arg.new(
+              "acceptance",
+              {:record,
+               [
+                 offer_id_field(),
+                 Arg.new("folder", :string,
+                   required: true,
+                   description: "Where the files land, ending in /"
+                 ),
+                 Arg.new("receipts", {:array, receipt_item()}, required: true)
+               ]},
+              description: "The copy accepted, and each file's receipt"
+            )
+          ],
           words: %{
             title: "Accept the files",
             sentence: "A copy of each file lands in the folder; the sender keeps theirs.",
@@ -243,6 +293,7 @@ defmodule Arca.Providers.Files do
           permission: :storage_write,
           consent: :interactive,
           describe: {__MODULE__, :described_decline},
+          answers: [ended_answer("declined", "The copy, declined")],
           words: %{
             title: "Decline the files",
             sentence: "Nothing lands, and the sender sees the offer declined.",
@@ -261,20 +312,202 @@ defmodule Arca.Providers.Files do
           [offer_id],
           kind: :write,
           planes: [:external],
-          permission: :storage_write
+          permission: :storage_write,
+          answers: [ended_answer("withdrawn", "The copy, withdrawn")]
         )
       ],
       title: "Files",
       description:
         "The athanor's files, as the Files page shows them. data/ is yours to fill; " <>
           "entries/ and aqua/ hold shaped units you may edit in place; threads/ " <>
-          "holds the files of Aqua's threads, read and deleted here; notes/ is read " <>
+          "holds the files of Aqua's threads, opened and deleted here; notes/ is opened " <>
           "here and managed on its own page. Paths are " <>
-          "folder-relative, like data/reports/q3.csv. An offer sends a copy of files " <>
-          "under data/ to a person you share a thread with, who accepts it into " <>
+          "folder-relative, like data/reports/q3.csv. A copy of files under data/ " <>
+          "can be sent to a person you share a thread with, who takes it into " <>
           "their own data/."
     )
   end
+
+  # What file's actions answer, as `Arca.Files` and this module's offer
+  # handlers build it. `status` is one plain string in every answer of the
+  # tool, an offer's and a receipt's alike. No word of an entry names an
+  # action.
+  defp folder_answer do
+    alias Prima.Arg
+
+    tiers =
+      Arca.Storage.console_folders()
+      |> Enum.map(&Atom.to_string(&1.tier))
+      |> Enum.uniq()
+
+    Arg.new(
+      "folder",
+      {:record,
+       [
+         Arg.new("path", :string, required: true, description: "Empty for the root folders"),
+         Arg.new("tier", :string,
+           required: true,
+           nullable: true,
+           enum: tiers,
+           description: "What the folder allows; null for the root folders"
+         ),
+         Arg.new(
+           "entries",
+           {:array,
+            Arg.new(
+              nil,
+              {:record,
+               [
+                 Arg.new("name", :string, required: true),
+                 Arg.new("kind", :string, required: true, enum: ["dir", "file"]),
+                 Arg.new("size", :integer, required: true, nullable: true),
+                 Arg.new("delete_refused", :string,
+                   required: true,
+                   nullable: true,
+                   description: "Why it cannot be deleted; null when it can"
+                 )
+               ]}
+            )},
+           required: true,
+           description: "Folders first, then files, each by name"
+         ),
+         Arg.new("truncated", :boolean,
+           required: true,
+           description: "True when the folder held more entries than listed"
+         )
+       ]},
+      description: "A folder's entries"
+    )
+  end
+
+  defp read_answers do
+    alias Prima.Arg
+
+    file = [
+      Arg.new("path", :string, required: true),
+      Arg.new("size", :integer, required: true),
+      Arg.new("content", :string, required: true),
+      Arg.new("encoding", :string, required: true, enum: ["utf8", "base64"])
+    ]
+
+    [
+      Arg.new("file", {:record, file}, description: "A file outside data/"),
+      Arg.new(
+        "guest_object",
+        {:record,
+         file ++
+           [
+             Arg.new("read_threads", {:array, Arg.new(nil, :string)},
+               required: true,
+               description: "The threads whose posts this file was written with"
+             )
+           ]},
+        description: "A file under data/"
+      )
+    ]
+  end
+
+  defp offer_answer do
+    alias Prima.Arg
+
+    Arg.new(
+      "offer",
+      {:record,
+       [
+         offer_id_field(),
+         Arg.new("recipient", :string, required: true, description: "The person, usr_…"),
+         Arg.new("expires_at", :string, required: true, description: "ISO 8601"),
+         Arg.new(
+           "files",
+           {:array,
+            Arg.new(
+              nil,
+              {:record,
+               [
+                 Arg.new("filename", :string, required: true),
+                 Arg.new("size", :integer, required: true)
+               ]}
+            )},
+           required: true
+         )
+       ]},
+      description: "The offer made"
+    )
+  end
+
+  defp offers_answer do
+    alias Prima.Arg
+
+    row = fn person ->
+      Arg.new(
+        nil,
+        {:record,
+         [
+           offer_id_field(),
+           Arg.new("status", :string, required: true),
+           Arg.new("filename", :string, required: true),
+           Arg.new("size", :integer, required: true),
+           Arg.new("expires_at", :string, required: true, description: "ISO 8601")
+         ] ++ person}
+      )
+    end
+
+    Arg.new(
+      "offers",
+      {:record,
+       [
+         Arg.new(
+           "inbox",
+           {:array,
+            row.([
+              Arg.new("sender", :string, required: true),
+              Arg.new("folder", :string,
+                required: true,
+                description: "Where an acceptance naming no folder lands"
+              )
+            ])},
+           required: true,
+           description: "One row per file of each copy sent to you"
+         ),
+         Arg.new("outbox", {:array, row.([Arg.new("recipient", :string, required: true)])},
+           required: true,
+           description: "One row per file of each copy you sent"
+         ),
+         Arg.new("receipts", {:array, receipt_item()},
+           required: true,
+           description: "Your accepted files still landing or that failed to land"
+         )
+       ]},
+      description: "The offers sent to you and by you, and your receipts"
+    )
+  end
+
+  defp receipt_item do
+    alias Prima.Arg
+
+    Arg.new(
+      nil,
+      {:record,
+       [
+         offer_id_field(),
+         Arg.new("filename", :string, required: true),
+         Arg.new("size", :integer, required: true),
+         Arg.new("status", :string, required: true),
+         Arg.new("attempt_state", :string, required: true, nullable: true),
+         Arg.new("delivery", :string, required: true, enum: ["landed", "landing", "failed"])
+       ]}
+    )
+  end
+
+  defp ended_answer(name, description),
+    do:
+      Prima.Arg.new(
+        name,
+        {:record, [offer_id_field(), Prima.Arg.new("status", :string, required: true)]},
+        description: description
+      )
+
+  defp offer_id_field, do: Prima.Arg.new("offer_id", :string, required: true)
 
   @impl true
   def handle("file", %Prima.Actor{} = actor, args),

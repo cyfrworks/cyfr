@@ -51,7 +51,8 @@ defmodule Sanctum.Providers.PolicyLog do
             ],
             kind: :read,
             planes: [:external],
-            permission: :storage_read
+            permission: :storage_read,
+            answers: [logs_answer()]
           ),
           Operation.new(
             "policy_log",
@@ -60,7 +61,8 @@ defmodule Sanctum.Providers.PolicyLog do
             [Arg.new("id", :string, required: true, description: "Policy log ID")],
             kind: :read,
             planes: [:external],
-            permission: :storage_read
+            permission: :storage_read,
+            answers: [log_answer()]
           ),
           Operation.new(
             "policy_log",
@@ -69,12 +71,70 @@ defmodule Sanctum.Providers.PolicyLog do
             [Arg.new("request_id", :string, required: true, description: "Filter by request ID")],
             kind: :read,
             planes: [:external],
-            permission: :storage_read
+            permission: :storage_read,
+            answers: [correlation_answer()]
           )
         ],
-        description: "Query policy consultation logs - list, get, or correlate logs",
+        description: "Query policy consultation logs, one by one or by the request they served",
         title: "Policy Logs"
       )
+    ]
+  end
+
+  # What policy_log's actions answer: rows as `policy_log_to_map/1`
+  # writes them. No word of an entry names an action.
+  defp logs_answer,
+    do:
+      Prima.Arg.new(
+        "logs",
+        {:record,
+         [
+           Prima.Arg.new("logs", {:array, Prima.Arg.new(nil, {:record, policy_log_fields()})},
+             required: true,
+             description: "Newest first"
+           )
+         ]},
+        description: "The policy logs the filters match"
+      )
+
+  defp log_answer,
+    do: Prima.Arg.new("log", {:record, policy_log_fields()}, description: "One policy log")
+
+  defp correlation_answer,
+    do:
+      Prima.Arg.new(
+        "correlation",
+        {:record,
+         [
+           Prima.Arg.new("request_id", :string, required: true),
+           Prima.Arg.new(
+             "policy_logs",
+             {:array, Prima.Arg.new(nil, {:record, policy_log_fields()})},
+             required: true,
+             description: "Empty when none could be read"
+           )
+         ]},
+        description: "The policy logs of one request"
+      )
+
+  @doc false
+  # One policy log's fields as `policy_log_to_map/1` writes them. The call
+  # log's correlation declares its policy logs leg with them.
+  @spec policy_log_fields() :: [Prima.Arg.t()]
+  def policy_log_fields do
+    text = fn name, opts -> Prima.Arg.new(name, :string, [required: true] ++ opts) end
+
+    [
+      text.("id", []),
+      text.("request_id", nullable: true),
+      text.("execution_id", nullable: true),
+      text.("user_id", []),
+      text.("timestamp", description: "ISO 8601"),
+      text.("event_type", []),
+      text.("entry_ref", nullable: true),
+      text.("decision", nullable: true),
+      Prima.Arg.new("host_policy_snapshot", :json, required: true, nullable: true),
+      text.("decision_reason", nullable: true)
     ]
   end
 

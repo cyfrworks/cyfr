@@ -4,7 +4,7 @@
 package cmd
 
 import (
-	"fmt"
+	"errors"
 
 	"github.com/cyfr/codex/internal/ops"
 	"github.com/cyfr/codex/internal/output"
@@ -66,7 +66,11 @@ var decisionListCmd = &cobra.Command{
 			output.JSON(result)
 			return nil
 		}
-		output.Table(decisionHeaders, decisionRows(result))
+		var listed ops.DecisionListAnswer
+		if err := ops.ReadAnswer(result, &listed); err != nil {
+			return errors.New("CYFR's answer to decision.list is not the shape this command line reads.")
+		}
+		output.Table(decisionHeaders, decisionRows(listed))
 		return nil
 	},
 }
@@ -132,23 +136,28 @@ func decisionListArgs(flags *pflag.FlagSet) (any, error) {
 // decisionRows renders a list answer's decisions as table rows. A field a
 // decision leaves empty — no class on an admission, no completion yet —
 // is blank rather than "<nil>".
-func decisionRows(result map[string]any) []map[string]string {
-	decisions, _ := result["decisions"].([]any)
-	rows := make([]map[string]string, 0, len(decisions))
-	for _, entry := range decisions {
-		m, ok := entry.(map[string]any)
-		if !ok {
-			continue
-		}
-		row := make(map[string]string, len(decisionHeaders))
-		for _, h := range decisionHeaders {
-			if v, present := m[h]; present && v != nil {
-				row[h] = fmt.Sprintf("%v", v)
-			} else {
-				row[h] = ""
-			}
+// decisionRows is one table row per decision, a null field blank.
+func decisionRows(listed ops.DecisionListAnswer) []map[string]string {
+	rows := make([]map[string]string, 0, len(listed.Decisions))
+	for _, d := range listed.Decisions {
+		row := map[string]string{
+			"call_id":       d.CallId,
+			"tool":          text(d.Tool),
+			"action":        text(d.Action),
+			"admission":     string(d.Admission),
+			"refusal_class": text((*string)(d.RefusalClass)),
+			"completion":    text((*string)(d.Completion)),
+			"inserted_at":   d.InsertedAt,
 		}
 		rows = append(rows, row)
 	}
 	return rows
+}
+
+// text is a nullable string as a table shows it: blank for null.
+func text(value *string) string {
+	if value == nil {
+		return ""
+	}
+	return *value
 }

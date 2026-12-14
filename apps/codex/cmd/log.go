@@ -4,7 +4,9 @@
 package cmd
 
 import (
-	"fmt"
+	"errors"
+	"strconv"
+
 	"github.com/cyfr/codex/internal/ops"
 
 	"github.com/cyfr/codex/internal/output"
@@ -71,21 +73,28 @@ var logListCmd = &cobra.Command{
 			return nil
 		}
 
-		logs, _ := result["logs"].([]any)
+		var listed ops.CallLogListAnswer
+		if err := ops.ReadAnswer(result, &listed); err != nil {
+			return errors.New("CYFR's answer to call_log.list is not the shape this command line reads.")
+		}
 		// The call id is what log get reads, the request id what correlate
 		// reads: a row shows both.
 		headers := []string{"id", "request_id", "tool", "action", "status", "duration_ms", "timestamp"}
-		rows := make([]map[string]string, 0, len(logs))
-		for _, entry := range logs {
-			m, ok := entry.(map[string]any)
-			if !ok {
-				continue
+		rows := make([]map[string]string, 0, len(listed.Logs))
+		for _, l := range listed.Logs {
+			duration := ""
+			if l.DurationMs != nil {
+				duration = strconv.Itoa(int(*l.DurationMs))
 			}
-			row := make(map[string]string, len(headers))
-			for _, h := range headers {
-				row[h] = fmt.Sprintf("%v", m[h])
-			}
-			rows = append(rows, row)
+			rows = append(rows, map[string]string{
+				"id":          l.Id,
+				"request_id":  text(l.RequestId),
+				"tool":        text(l.Tool),
+				"action":      text(l.Action),
+				"status":      l.Status,
+				"duration_ms": duration,
+				"timestamp":   l.Timestamp,
+			})
 		}
 		output.Table(headers, rows)
 		return nil

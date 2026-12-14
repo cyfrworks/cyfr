@@ -36,7 +36,8 @@ defmodule Sanctum.Providers.PolicyLogTest do
       [tool] = MCP.tools()
 
       assert tool.title == "Policy Logs"
-      assert tool.description == "Query policy consultation logs - list, get, or correlate logs"
+      assert tool.description ==
+               "Query policy consultation logs, one by one or by the request they served"
       assert tool.input_schema["properties"]["action"]["enum"] == ["list", "get", "correlate"]
 
       declared =
@@ -199,6 +200,37 @@ defmodule Sanctum.Providers.PolicyLogTest do
     end
   end
 
+  # Each success is held to the entry its action declares
+  # (`Prima.Operation`'s `answers`), required fields and all.
+  describe "what each action answers" do
+    test "every action of policy_log declares what it answers, in words that name no other" do
+      [tool] = MCP.tools()
+      assert Enum.all?(tool.operations, &match?([_ | _], Prima.Operation.entries(&1)))
+      assert tool.output_schema
+      assert_views_name_no_other_action(tool)
+    end
+
+    test "each success is its declared entry", %{ctx: ctx} do
+      request_id = Prima.UUID7.request_id()
+      own = record!(ctx.athanor_id, request_id: request_id)
+      held = &Prima.Test.Answers.assert_answer(MCP, "policy_log", &1, &2, &3)
+
+      call = fn action, args ->
+        MCP.handle("policy_log", actor(ctx), Map.put(args, "action", action))
+      end
+
+      assert %{logs: [_]} = held.("list", "logs", call.("list", %{"request_id" => request_id}))
+      held.("get", "log", call.("get", %{"id" => own.id}))
+
+      assert %{policy_logs: [_]} =
+               held.(
+                 "correlate",
+                 "correlation",
+                 call.("correlate", %{"request_id" => request_id})
+               )
+    end
+  end
+
   describe "authorization" do
     test "every declared action denies a context without permissions" do
       no_perm_ctx = %Context{
@@ -253,6 +285,25 @@ defmodule Sanctum.Providers.PolicyLogTest do
   end
 
   defp actor(ctx), do: Sanctum.Context.actor(ctx)
+
+  # A caller shown one action of the tool learns of no other from its
+  # words: no description, of the tool, an argument or an answer, names
+  # another action.
+  defp assert_views_name_no_other_action(tool) do
+    actions = Enum.map(tool.operations, & &1.action)
+
+    for action <- actions do
+      view = Prima.Operation.restrict(tool, [action])
+
+      words =
+        [view.description, view.input_schema, Map.get(view, :output_schema)]
+        |> Jason.encode!()
+        |> String.downcase()
+        |> String.split(~r/[^a-z_]+/)
+
+      assert Enum.filter(actions -- [action], &(&1 in words)) == [], action
+    end
+  end
 
   defp instance, do: Arca.Test.SuiteBoot.instance()
 
