@@ -58,7 +58,8 @@
 #          node), which is the peer on the loopback listener and on the
 #          proxy listener from an untrusted peer, and the client the proxy
 #          names through it, each listener's probes carrying the person's
-#          API key; the private address's session cookie sent to /login at
+#          API key; the private address's session cookie, which opens the
+#          home's page (200) at the loopback listener, sent to /login at
 #          the proxy listener, with forged identity headers as without; and
 #          through the proxy an
 #          anonymous MCP request is refused 401 with the auth error and a
@@ -1689,17 +1690,21 @@ probe_serve() {
 # The forged-header checks of kind `$1`, on both listeners and through its
 # proxy.
 forged_checks() {
-  local kind="$1" plain forged_answer why
+  local kind="$1" answer plain forged_answer why
   probe_attach
   PROBE_PORT="$(proxy_port)"
   browser_sign_in
   # A session is good only at the address it was made at: the private
-  # address's cookie opens no page at the proxy listener.
+  # address's cookie opens the home's page at the loopback listener, so
+  # it is live, and no page at the proxy listener.
+  answer="$(publication_answer -H @"$WORK/cookie.headers" "http://$(published)/")"
+  [ "$(jget "$answer" status)" = 200 ] ||
+    fail "$kind, the private address's session cookie opens no page at the loopback listener: $answer"
   plain="$(private_cookie_at_proxy page "")"
   forged_answer="$(private_cookie_at_proxy page "" "${FORGED_IDENTITY[@]}")"
   why="$(anonymous_refused page "$plain" "$forged_answer")" ||
     fail "$kind, the private address's session cookie at the proxy listener: $why"
-  ok "$kind: the private address's session cookie is sent to /login at the proxy listener"
+  ok "$kind: the private address's session cookie opens the page at the loopback listener and is sent to /login at the proxy listener"
   forged "$kind, the loopback listener" probe_loopback
   # Each probe from a container runs a container of its own, whose address
   # its answer names (IP=).
