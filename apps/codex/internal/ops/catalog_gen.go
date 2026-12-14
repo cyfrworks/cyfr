@@ -504,6 +504,8 @@ type AquaResetArgs struct {
 	Name Field[string] `json:"name,omitzero"`
 	// false restores every edited copy of a shipped file and keeps the crew members the athanor made; true also DELETES them, so the soul, the rules file and the crew become exactly the shipped set. Exactly one of name or all. Reset never touches a pack of scrolls
 	All Field[bool] `json:"all,omitzero"`
+	// What the person was shown, the fingerprint the reset's describe answers: anything edited, added or removed since refuses the reset with nothing taken. Absent: no card was drawn
+	Shown Field[string] `json:"shown,omitzero"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.
