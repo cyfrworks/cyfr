@@ -424,17 +424,25 @@ defmodule Aqua.Files.Template do
 
   # An edited copy back to what ships. Aqua's own file is edited by its
   # prompt alone (`edited?/2`): its prompt goes back to what ships and the
-  # person's choices in it stay, what Aqua may use among them, read and
-  # written in one update. The crew member it runs on stays too, but with
-  # `all`, which deletes every member the athanor made and names none. A
-  # copy that does not parse goes back whole.
+  # person's choices in it stay, what Aqua may use among them. The crew
+  # member it runs on stays too, but with `all`, which deletes every
+  # member the athanor made and names none. A copy that does not parse
+  # goes back whole. It is committed as a restore of what ships is
+  # (`Arca.Overlay.commit_unit/4`, held to this server's slot), replacing
+  # what stands, which the card's fingerprint was compared with; a copy
+  # not held answers `{:error, :not_found}`.
   defp revert(ctx, unit, all?) do
+    actor = Sanctum.Context.actor(ctx)
+
     if unit == AquaPath.soul_file() do
-      with {:ok, shipped} <- seed_soul(Sanctum.system_context(ctx.instance)) do
-        Arca.Overlay.update(Sanctum.Context.actor(ctx), unit, &prompt_shipped(&1, shipped, all?))
-      end
+      with {:ok, shipped} <- seed_soul(Sanctum.system_context(ctx.instance)),
+           {:ok, held} <- Arca.get(actor, unit),
+           {:ok, bytes} <- prompt_shipped(held, shipped, all?),
+           {:ok, _written} <-
+             Arca.Overlay.commit_unit(actor, unit, {:files, [{[], bytes}]}, cap: :exempt),
+           do: :ok
     else
-      Arca.Overlay.pull_shipped(Sanctum.Context.actor(ctx), unit)
+      Arca.Overlay.pull_shipped(actor, unit)
     end
   end
 
