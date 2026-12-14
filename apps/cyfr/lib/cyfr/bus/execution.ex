@@ -8,9 +8,9 @@ defmodule Cyfr.Bus.Execution do
   execution's lifecycle telemetry, taking only the fields below; `error`
   is a refusal's class and the cause it reads as (`causes/0`), never its
   sentence, which may carry a reagent's own words, nor an arbitrary
-  term. `function` is the function a reagent's run calls, nil for a
-  turn or a tool call. `started_at` is when the row was admitted and `ended_at` when it
-  ended, nil while it runs. `origin` is who started a root
+  term. `function` is the function the run calls. `started_at` is when
+  the row was admitted and `ended_at` when it ended, nil while it runs.
+  `origin` is who started a root
   (`Prima.Origin`), nil for a child, `visitor_id` the person a visit's
   root runs for, on its start alone and nil for a run that is no visit,
   and `retryable` whether `execution.retry` runs it again
