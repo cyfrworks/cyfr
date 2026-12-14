@@ -1003,8 +1003,8 @@ defmodule Opus.ToolServers.Server do
   # read the one walk of the schema (`annotations/1`): every mark sits on a
   # property reached from the root through `properties` keys alone, names
   # an HTTP token, case-insensitively once in the schema, and marks a
-  # property whose `type` is `string`, `integer` or `boolean` (a list of
-  # those, `null` beside them, too); any mark elsewhere makes the schema's
+  # property whose `type` is `string`, `integer` or `boolean`, alone or
+  # beside `null` (`primitive?/1`); any mark elsewhere makes the schema's
   # marks invalid.
   defp marks(schema) do
     schema
@@ -1090,13 +1090,15 @@ defmodule Opus.ToolServers.Server do
       |> Enum.with_index()
       |> Enum.flat_map(fn {sub, i} -> walk(sub, trail ++ ["#{i}"], nil) end)
 
-  defp primitive?(type) when type in ["string", "integer", "boolean"], do: true
+  # A marked property's type: one of MCP's three, or one of them beside
+  # `null`. MCP names the three types and separately says a null value
+  # omits the header, which presumes a marked argument may be null; any
+  # other union is not a type MCP lets a header carry.
+  @primitives ["string", "integer", "boolean"]
 
-  defp primitive?(types) when is_list(types),
-    do:
-      Enum.all?(types, &(&1 in ["string", "integer", "boolean", "null"])) and
-        types -- ["null"] != []
-
+  defp primitive?(type) when type in @primitives, do: true
+  defp primitive?([type, "null"]) when type in @primitives, do: true
+  defp primitive?(["null", type]) when type in @primitives, do: true
   defp primitive?(_type), do: false
 
   defp marked_once({:ok, marks}) do

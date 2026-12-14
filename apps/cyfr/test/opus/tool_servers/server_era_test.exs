@@ -1128,6 +1128,37 @@ defmodule Opus.ToolServers.ServerEraTest do
       end
     end
 
+    test "a marked type of one permitted type beside null is mirrored, its null omitted, and " <>
+           "any other union mirrors nothing",
+         %{stub: stub, url: url} do
+      typed = fn name, type ->
+        %{search(%{"region" => %{"type" => type, "x-mcp-header" => "Region"}}) | "name" => name}
+      end
+
+      listing = [
+        typed.("nullable", ["string", "null"]),
+        typed.("null-first", ["null", "integer"]),
+        typed.("either", ["string", "integer"]),
+        typed.("either-or-null", ["string", "integer", "null"]),
+        typed.("only-null", ["null"])
+      ]
+
+      mirroring_peer(stub, self(), :modern, listing)
+      {pid, {:ok, _listed}} = connect(url, "union-peer")
+
+      assert {:ok, _} = Server.call_tool(pid, "nullable", %{"region" => nil})
+      assert_received {:mirrored, []}
+      assert {:ok, _} = Server.call_tool(pid, "nullable", %{"region" => "west"})
+      assert_received {:mirrored, [{"mcp-param-region", "west"}]}
+      assert {:ok, _} = Server.call_tool(pid, "null-first", %{"region" => 7})
+      assert_received {:mirrored, [{"mcp-param-region", "7"}]}
+
+      for name <- ["either", "either-or-null", "only-null"] do
+        assert {:ok, _} = Server.call_tool(pid, name, %{"region" => "west"})
+        assert_received {:mirrored, []}, name
+      end
+    end
+
     test "a header the connection's configuration sets never replaces one that mirrors the body",
          %{stub: stub, url: url} do
       mirroring_peer(stub, self(), :modern)
