@@ -69,10 +69,6 @@ defmodule CyfrWeb.Plugs.Authenticate do
         Prima.LoggerContext.set_from_context(context)
         assign(conn, :context, context)
 
-      {:error, :missing_tenant} ->
-        # A key that stands, whose athanor is gone.
-        missing_tenant_error_response(conn, errors)
-
       {:error, :auth_provider_error} ->
         # The store could not answer: a 503, never a 401 — the key was
         # not judged.
@@ -82,11 +78,6 @@ defmodule CyfrWeb.Plugs.Authenticate do
         # A key presented and refused.
         error_response(conn, reason, errors)
     end
-  end
-
-  defp missing_tenant_error_response(conn, errors) do
-    reason = {:missing_tenant, :no_athanor}
-    errors.halt(conn, 403, reason, Sanctum.Unauthorized.message(reason))
   end
 
   # The store could not judge the key: unavailable, never a verdict on it.
@@ -151,11 +142,11 @@ defmodule CyfrWeb.Plugs.Authenticate do
   #
   # API keys are ATHANOR credentials: the athanor comes from the stored key
   # (Sanctum.ApiKey.context_from_metadata/3) — never from the request or the
-  # creating user's *current* standing. Revocation is the control. An athanor-less key is
-  # rejected by the tenant gate (`Sanctum.Caller`'s).
+  # creating user's *current* standing. Revocation is the control.
   # The one recipe establishes the key; this surface maps its refusals to
-  # the wire. An archived athanor or a denied creator answers exactly like
-  # a revoked key, so nothing about either leaks.
+  # the wire. A key whose athanor is gone or archived, or whose creator is
+  # denied, answers exactly like a revoked key, so nothing about either
+  # leaks.
   defp validate_api_key(conn, key, via) do
     case Sanctum.Caller.establish(CyfrWeb.Ingress.instance!(conn), {:api_key, key},
            client_ip: Sanctum.ClientIp.resolve(conn),
@@ -163,7 +154,6 @@ defmodule CyfrWeb.Plugs.Authenticate do
            via: via
          ) do
       {:ok, ctx} -> {:ok, ctx}
-      {:error, :no_athanor} -> {:error, :missing_tenant}
       {:error, :invalid_credential} -> {:error, :invalid_api_key}
       {:error, :revoked} -> {:error, :api_key_revoked}
       {:error, :ip_not_allowed} -> {:error, :ip_not_allowed}

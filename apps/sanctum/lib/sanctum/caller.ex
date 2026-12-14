@@ -239,7 +239,10 @@ defmodule Sanctum.Caller do
           |> Sanctum.ApiKey.context_from_metadata(metadata, Keyword.fetch!(opts, :via))
           |> entered(opts)
 
-        with :ok <- tenant_ok(ctx), do: {:ok, validated(ctx)}
+        # A key that validates stands on an open athanor of its own
+        # (`Sanctum.ApiKey.validate/3` refuses a closed channel), so its
+        # context names one.
+        {:ok, validated(ctx)}
 
       {:error, reason} ->
         {:error, api_key_refusal(reason)}
