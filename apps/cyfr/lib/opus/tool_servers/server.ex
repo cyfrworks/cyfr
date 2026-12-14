@@ -971,11 +971,10 @@ defmodule Opus.ToolServers.Server do
     |> Map.get("properties", %{})
     |> Enum.flat_map(fn {property, spec} ->
       with header when is_binary(header) <- is_map(spec) && spec["x-mcp-header"],
-           true <- Map.has_key?(arguments, property),
-           value when not is_nil(value) <- arguments[property] do
+           {:ok, value} <- header_value(arguments[property]) do
         [
           {Protocol.param_header_prefix() <> String.downcase(header),
-           Protocol.encode_header_value(to_header_value(value))}
+           Protocol.encode_header_value(value)}
         ]
       else
         _ -> []
@@ -983,11 +982,21 @@ defmodule Opus.ToolServers.Server do
     end)
   end
 
-  defp to_header_value(value) when is_binary(value), do: value
-  defp to_header_value(true), do: "true"
-  defp to_header_value(false), do: "false"
-  defp to_header_value(value) when is_integer(value), do: Integer.to_string(value)
-  defp to_header_value(value), do: to_string(value)
+  # JavaScript's safe integer range, the integers MCP lets a header carry.
+  @max_safe_integer 9_007_199_254_740_991
+
+  # An argument's value as its header carries it: a string as it is, an
+  # integer in decimal within the safe range, a boolean as `true` or
+  # `false`, the only types MCP mirrors. Anything else, null and an absent
+  # argument included, is no header: a header that rendered a list or an
+  # object some other way would disagree with the body it mirrors.
+  defp header_value(value) when is_binary(value), do: {:ok, value}
+  defp header_value(value) when is_boolean(value), do: {:ok, Atom.to_string(value)}
+
+  defp header_value(value) when is_integer(value) and abs(value) <= @max_safe_integer,
+    do: {:ok, Integer.to_string(value)}
+
+  defp header_value(_value), do: :none
 
   # A modern server answers 4xx with a JSON-RPC error for an unsupported version,
   # a missing capability or a header mismatch. Seeing one means the peer is

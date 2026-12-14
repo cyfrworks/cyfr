@@ -884,9 +884,16 @@ defmodule Opus.ToolServers.ServerEraTest do
 
     @arguments %{"region" => "Zürich", "count" => 3, "tag" => nil, "query" => "lakes"}
 
-    # A peer of `era` listing `@mirrored`, which sends the test the
+    # A tool `search` of these properties.
+    defp search(properties),
+      do: %{
+        "name" => "search",
+        "inputSchema" => %{"type" => "object", "properties" => properties}
+      }
+
+    # A peer of `era` listing `listing`, which sends the test the
     # `mcp-param-*` headers each `tools/call` carries.
-    defp mirroring_peer(stub, test_pid, era) do
+    defp mirroring_peer(stub, test_pid, era, listing \\ [@mirrored]) do
       HTTPStub.expect(stub, "POST", "/mcp", fn conn ->
         {body, conn} = read_body(conn)
 
@@ -911,7 +918,7 @@ defmodule Opus.ToolServers.ServerEraTest do
             json(conn, %{
               "jsonrpc" => "2.0",
               "id" => body["id"],
-              "result" => %{"tools" => [@mirrored]}
+              "result" => %{"tools" => listing}
             })
 
           {_era, "tools/call"} ->
@@ -951,6 +958,43 @@ defmodule Opus.ToolServers.ServerEraTest do
       assert {:ok, %{"found" => 1}} = Server.call_tool(pid, "search", @arguments)
 
       assert_received {:mirrored, []}
+    end
+
+    test "only a string, an integer within the safe range or a boolean is mirrored, and a call " <>
+           "whose marked argument is anything else is sent with no header for it",
+         %{stub: stub, url: url} do
+      marked = fn type, name -> %{"type" => type, "x-mcp-header" => name} end
+
+      tool =
+        search(%{
+          "region" => marked.("string", "Region"),
+          "count" => marked.("integer", "Count"),
+          "open" => marked.("boolean", "Open")
+        })
+
+      mirroring_peer(stub, self(), :modern, [tool])
+      {pid, {:ok, [_tool]}} = connect(url, "mirrored-values-peer")
+
+      for arguments <- [
+            %{"region" => [65, 66]},
+            %{"region" => %{"code" => "west"}},
+            %{"count" => 1.5},
+            %{"count" => 9_007_199_254_740_992},
+            %{"count" => -9_007_199_254_740_992}
+          ] do
+        assert {:ok, %{"found" => 1}} = Server.call_tool(pid, "search", arguments)
+        assert_received {:mirrored, []}, inspect(arguments)
+      end
+
+      arguments = %{"region" => "west", "count" => -9_007_199_254_740_991, "open" => false}
+      assert {:ok, %{"found" => 1}} = Server.call_tool(pid, "search", arguments)
+
+      assert_received {:mirrored,
+                       [
+                         {"mcp-param-count", "-9007199254740991"},
+                         {"mcp-param-open", "false"},
+                         {"mcp-param-region", "west"}
+                       ]}
     end
   end
 end
