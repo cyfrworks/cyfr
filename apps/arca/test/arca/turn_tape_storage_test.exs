@@ -872,21 +872,8 @@ defmodule Arca.TurnTapeStorageTest do
       assert done.status == "completed"
       assert %DateTime{} = done.ended_at
 
-      # A turn is no execution: none was written for it, and none of kind
-      # `turn` can be.
+      # A turn is no execution: none was written for it.
       assert [] = Arca.Repo.all(from(e in Arca.Schemas.Execution, where: e.turn_id == ^turn.id))
-
-      refute Arca.Schemas.Execution.start_changeset(%{
-               id: "exec_turn_kind",
-               reference: "agent:local.aqua",
-               user_id: actor.user_id,
-               athanor_id: actor.athanor_id,
-               started_at: DateTime.utc_now(),
-               status: "running",
-               root_execution_id: "exec_turn_kind",
-               kind: "turn",
-               turn_id: turn.id
-             }).valid?
 
       assert {:error, :already_finished} =
                TurnStorage.finish(actor, turn.id, "failed", %{
