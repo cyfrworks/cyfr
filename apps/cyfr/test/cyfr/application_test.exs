@@ -242,10 +242,16 @@ defmodule Cyfr.ApplicationTest do
 
     # The auth domain's own tree: what outlives a request that charged a
     # budget, the OAuth refreshes, and the athanors' provisioning.
-    test "the invoke-budget guard lives under the sanctum tree" do
+    test "the invoke-budget guard lives under the sanctum tree, after its table's keeper" do
       started = Sanctum.Supervisor |> started_ids()
 
-      assert Sanctum.Authority.BudgetGuard in started
+      assert Sanctum.Authority.BudgetTree in started
+
+      assert started_ids(Sanctum.Authority.BudgetTree) == [
+               Sanctum.Authority.BudgetCounter,
+               Sanctum.Authority.BudgetGuard
+             ]
+
       assert Sanctum.OAuth.RefreshTree in started
       assert Sanctum.ProvisioningSupervisor in started
     end

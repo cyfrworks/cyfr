@@ -96,11 +96,12 @@ defmodule Sanctum.Authority.BudgetGuardTest do
 
   # The guard stopped, put back however the test ends.
   defp stop_guard! do
-    on_exit(fn -> Supervisor.restart_child(Sanctum.Supervisor, BudgetGuard) end)
-    :ok = Supervisor.terminate_child(Sanctum.Supervisor, BudgetGuard)
+    on_exit(fn -> Supervisor.restart_child(Sanctum.Authority.BudgetTree, BudgetGuard) end)
+    :ok = Supervisor.terminate_child(Sanctum.Authority.BudgetTree, BudgetGuard)
   end
 
-  defp start_guard!, do: {:ok, _pid} = Supervisor.restart_child(Sanctum.Supervisor, BudgetGuard)
+  defp start_guard!,
+    do: {:ok, _pid} = Supervisor.restart_child(Sanctum.Authority.BudgetTree, BudgetGuard)
 
   # A holder the test drives, killed when the test ends whether or not it
   # passed: an unlinked holder outlives a failed assertion otherwise. The
@@ -480,6 +481,33 @@ defmodule Sanctum.Authority.BudgetGuardTest do
       refute BudgetGuard.charge_written?(instance, budget.id, "chg_a")
       :ok = BudgetGuard.release(instance, budget.id, "chg_a")
       assert in_flight(budget) == 0
+    end
+
+    test "no process but the guard writes the table: a mark, a take or a give-back made elsewhere raises, and every slot stands",
+         %{budget: budget} do
+      instance = SuiteBoot.instance()
+      holder = holding!(budget, ["chg_a"])
+
+      assert_raise ArgumentError, fn ->
+        BudgetCounter.charge_written(instance, budget.id, "chg_a")
+      end
+
+      assert_raise ArgumentError, fn ->
+        :ets.update_element(BudgetCounter, {instance.id, budget.id, "chg_a"}, {6, true})
+      end
+
+      assert_raise ArgumentError, fn ->
+        BudgetCounter.take(instance, budget, "chg_b", self(), nil)
+      end
+
+      assert_raise ArgumentError, fn -> BudgetCounter.release(instance, budget.id, "chg_a") end
+
+      refute BudgetGuard.charge_written?(instance, budget.id, "chg_a")
+      assert held(budget) == %{in_flight: 1, slots: [{"chg_a", holder, nil, true}]}
+
+      # The guard's own mark, from its charge's take, stands as it did.
+      :ok = BudgetGuard.charge_written(instance, budget.id, "chg_a")
+      assert BudgetGuard.charge_written?(instance, budget.id, "chg_a")
     end
 
     test "a slot given back before its mark is not marked, and nothing is taken", %{

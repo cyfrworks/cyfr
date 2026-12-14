@@ -28,8 +28,10 @@ defmodule Sanctum.Authority.BudgetGuard do
 
   The slots live in a table that outlives this process
   (`Sanctum.Authority.BudgetCounter`), each row naming its holder and
-  charge, and a budget's count is the number of its rows. A guard that
-  starts again monitors every holder it finds there, so a restart loses
+  charge, and a budget's count is the number of its rows. The guard owns
+  the table while it runs and is the one process that writes it, a mark
+  included (`charge_written/3`). A guard that
+  starts again takes the table back and monitors every holder it finds there, so a restart loses
   no slot, no monitor and no count: a holder still alive keeps its slot
   until it is released or the holder dies, and one that died while no
   guard ran is given back, slot and charge, as the new guard starts. A
@@ -194,17 +196,31 @@ defmodule Sanctum.Authority.BudgetGuard do
   its message is in the guard's mailbox and the guard releases the slot.
   Any other exit means the call never landed (no guard is running) or the
   guard died before handling it, and the slot outlives the guard
-  (`Sanctum.Authority.BudgetCounter`), so it is taken out here directly
-  and is never left held by a holder that let it go.
+  (`Sanctum.Authority.BudgetCounter`): it is given back by the table's
+  keeper while no guard runs, or by the guard that took the table back
+  since, so it is never left held by a holder that let it go. A guard
+  that ends again before it answers leaves the slot to its holder's death.
   """
   @spec release_after_exit(Instance.t(), BudgetCounter.count(), key(), term()) :: :ok
   def release_after_exit(%Instance{}, _budget_id, _key, {:timeout, _}), do: :ok
 
-  def release_after_exit(%Instance{} = instance, budget_id, key, _reason),
-    do: BudgetCounter.release(instance, budget_id, key)
+  def release_after_exit(%Instance{} = instance, budget_id, key, _reason) do
+    case BudgetCounter.release_unguarded(instance, budget_id, key) do
+      :ok ->
+        :ok
+
+      :guarded ->
+        GenServer.call(__MODULE__, {:release, instance, budget_id, key}, @call_timeout_ms)
+    end
+  catch
+    :exit, _ -> :ok
+  end
 
   @impl true
   def init(_opts) do
+    # The table is this process's while it runs, so no other writes it.
+    :ok = BudgetCounter.claim()
+
     # The slots outlive the guard: a holder found here is watched again,
     # and one that died while no guard ran answers `:noproc` at once.
     # refs: ref => {instance_id, budget_id, key}; give_backs: a dead
@@ -289,6 +305,9 @@ defmodule Sanctum.Authority.BudgetGuard do
     end
   end
 
+  # The table's hand-over at this guard's start (`init/1`).
+  def handle_info({:"ETS-TRANSFER", _table, _from, BudgetCounter}, state), do: {:noreply, state}
+
   def handle_info(msg, state) do
     Prima.LoggerContext.unexpected(__MODULE__, msg)
     {:noreply, state}
@@ -364,19 +383,12 @@ defmodule Sanctum.Authority.BudgetGuard do
     )
   end
 
-  # A slot taken out between its read and its watch, by a release made
-  # while no guard ran (`release_after_exit/4`), is not watched.
+  # Only this process writes the table, so a slot it read or took is still
+  # there to watch.
   defp watch(state, {instance_id, budget_id, key} = slot, holder) do
     ref = Process.monitor(holder)
-
-    case BudgetCounter.watch(instance_id, budget_id, key, holder, ref) do
-      :ok ->
-        %{state | refs: Map.put(state.refs, ref, slot)}
-
-      :gone ->
-        Process.demonitor(ref, [:flush])
-        state
-    end
+    :ok = BudgetCounter.watch(instance_id, budget_id, key, holder, ref)
+    %{state | refs: Map.put(state.refs, ref, slot)}
   end
 
   defp watched({instance_id, budget_id, key}),
