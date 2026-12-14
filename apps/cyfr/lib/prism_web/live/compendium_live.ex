@@ -335,14 +335,14 @@ defmodule PrismWeb.CompendiumLive do
         {:noreply,
          socket
          |> collapse()
-         |> fetch_entries()
+         |> fetch_entries(:written)
          |> put_flash(:info, removed(ref, result))}
 
       {:error, {:not_found, _what, ^ref}} ->
         {:noreply,
          socket
          |> collapse()
-         |> fetch_entries()
+         |> fetch_entries(:written)
          |> put_flash(:info, "#{named(ref)} was already removed.")}
 
       # What goes with it changed since the card (a share made since):
@@ -361,7 +361,7 @@ defmodule PrismWeb.CompendiumLive do
         {:noreply,
          socket
          |> collapse()
-         |> fetch_entries()
+         |> fetch_entries(:written)
          |> put_flash(:info, "Reset #{named(ref)}: replaced #{replaced}.")}
 
       {:error, reason} ->
@@ -443,7 +443,7 @@ defmodule PrismWeb.CompendiumLive do
      |> keep_receipt(PrismWeb.PullReceipt.read(result))
      |> assign(:progress_id, nil)
      |> assign(:progress_log, [])
-     |> fetch_entries()}
+     |> fetch_entries(:written)}
   end
 
   def handle_info({:pull_complete, ref, {:error, reason}}, socket) do
@@ -598,8 +598,14 @@ defmodule PrismWeb.CompendiumLive do
   # their time, and meanwhile the page answers its events and the views
   # nested in it, whose mount waits on it. A read still in flight is
   # stopped, since only the newest is shown; the read is linked to the
-  # page and ends with it. The list shown stays until the read lands.
-  defp fetch_entries(socket) do
+  # page and ends with it.
+  #
+  # What a refresh shows while it reads is decided here, by its cause. One
+  # that follows the person's own write (`:written`: a remove, a reset, a
+  # pull) knows the list shown is out of date, so the list gives way to
+  # Loading... until the read lands; any other (the first read, a filter,
+  # a change announced on the bus) keeps the list until then.
+  defp fetch_entries(socket, cause \\ :shown) do
     ctx = socket.assigns.context
     tag = CyfrWeb.ContextGuard.capture(ctx)
     args = %{"action" => "list", "limit" => 1000}
@@ -608,6 +614,7 @@ defmodule PrismWeb.CompendiumLive do
       if kind = socket.assigns.kind_filter, do: Map.put(args, "kind", kind), else: args
 
     socket
+    |> assign(:loading, socket.assigns.loading or cause == :written)
     |> cancel_async(:entries)
     |> start_async(:entries, fn -> {tag, call_tool(ctx, "entry", args)} end,
       supervisor: Prism.TaskSupervisor
