@@ -42,13 +42,16 @@ func TestEntryActs_TheLeastAnswerShowsTheActDone(t *testing.T) {
 func TestEntryActs_AnAnswerTheyCannotReadIsShownAndExitsZero(t *testing.T) {
 	t.Setenv("CYFR_NO_INTERACTIVE", "1")
 	for _, act := range entryActs {
-		forgetFlags(t, act.argv[0])
-		srv := newCLIServer(t, "", `{"status":"done elsewhere"}`)
-		out, err := runCLI(t, srv, act.argv...)
-		said := "cyfr: CYFR's answer to " + act.operation + " is not the shape this command line reads; shown as given."
-		if err != nil || strings.Count(out, said) != 1 || strings.Count(out, "done elsewhere") != 1 ||
-			strings.Contains(out, act.done) {
-			t.Errorf("%v on an unreadable answer: err %v, output %q", act.argv, err, out)
+		// In both output modes.
+		for _, argv := range [][]string{act.argv, append(append([]string{}, act.argv...), "--json")} {
+			forgetFlags(t, act.argv[0])
+			srv := newCLIServer(t, "", `{"status":"done elsewhere"}`)
+			out, err := runCLI(t, srv, argv...)
+			said := "cyfr: CYFR's answer to " + act.operation + " is not the shape this command line reads; shown as given."
+			if err != nil || strings.Count(out, said) != 1 || strings.Count(out, "done elsewhere") != 1 ||
+				strings.Contains(out, act.done) {
+				t.Errorf("%v on an unreadable answer: err %v, output %q", argv, err, out)
+			}
 		}
 	}
 }
@@ -68,6 +71,13 @@ func TestRemove_TheDeletesAnswerIsShownWhateverItsShape(t *testing.T) {
 		out, err := runCLI(t, srv, "remove", "r:local.x:0.2.0")
 		if err != nil || srv.count() != 2 || !strings.Contains(out, tc.out) {
 			t.Errorf("delete answering %s: err %v, %d calls, output %q", tc.deleted, err, srv.count(), out)
+		}
+		// Under --json the receipt is printed once, read or not.
+		srv = newCLIServer(t, "", preview, tc.deleted)
+		out, err = runCLI(t, srv, "remove", "r:local.x:0.2.0", "--json")
+		if err != nil || srv.count() != 2 || strings.Count(out, `"status"`) != 1 ||
+			strings.Contains(tc.out, "not the shape") != strings.Contains(out, "not the shape") {
+			t.Errorf("delete --json answering %s: err %v, %d calls, output %q", tc.deleted, err, srv.count(), out)
 		}
 	}
 }
@@ -99,7 +109,7 @@ func TestRemove_StopsOnAPreviewItCannotRead(t *testing.T) {
 // A read the command line prints from (a listing, a search, a publisher's
 // entries, an inspection, the toolchains) that it cannot read as its
 // operation's answer is the command's error, never a print of what it did
-// not read.
+// not read, under --json as without it.
 func TestEntryReads_AnAnswerTheyCannotReadIsAnError(t *testing.T) {
 	for _, tc := range []struct {
 		argv   []string
@@ -112,10 +122,13 @@ func TestEntryReads_AnAnswerTheyCannotReadIsAnError(t *testing.T) {
 		{[]string{"build", "toolchains"}, `{"toolchains":{}}`},
 		{[]string{"build", "validate", "AGFzbQ=="}, `{"reason":"not wasm"}`},
 	} {
-		forgetFlags(t, tc.argv[0])
-		_, err := runCLI(t, newCLIServer(t, "", tc.answer), tc.argv...)
-		if err == nil || !strings.Contains(err.Error(), "is not the shape this command line reads") {
-			t.Errorf("%v answering %s: err %v, want the answer refused as unreadable", tc.argv, tc.answer, err)
+		// In both output modes.
+		for _, argv := range [][]string{tc.argv, append(append([]string{}, tc.argv...), "--json")} {
+			forgetFlags(t, tc.argv[0])
+			_, err := runCLI(t, newCLIServer(t, "", tc.answer), argv...)
+			if err == nil || !strings.Contains(err.Error(), "is not the shape this command line reads") {
+				t.Errorf("%v answering %s: err %v, want the answer refused as unreadable", argv, tc.answer, err)
+			}
 		}
 	}
 }

@@ -66,14 +66,10 @@ var listCmd = &cobra.Command{
 		headers := []string{"REFERENCE", "KIND", "DESCRIPTION"}
 		rows := make([]map[string]string, 0, len(listed.Entries))
 		for _, entry := range listed.Entries {
-			description := ""
-			if entry.Description != nil {
-				description = *entry.Description
-			}
 			rows = append(rows, map[string]string{
 				"REFERENCE":   entry.EntryRef,
 				"KIND":        ref.KindWord(string(entry.Kind)),
-				"DESCRIPTION": description,
+				"DESCRIPTION": entry.Description,
 			})
 		}
 		output.Table(headers, rows)

@@ -1651,13 +1651,13 @@ func (args *BrowserWatchArgs) UnmarshalJSON(data []byte) error {
 
 // BuildCompileArgs carries arguments for build.compile.
 type BuildCompileArgs struct {
-	// The reference of the entry to build, a reagent or a built tincture, e.g. 'r:local.my-api:0.1.0'
+	// The reference of the entry to compile, a reagent or a built tincture, e.g. 'r:local.my-api:0.1.0' (compile action)
 	Reference string `json:"reference"`
-	// Answer a build_id at once and run the build in the background: its row then carries the outcome, and the build:<id> topic its progress
+	// compile only: return a build_id immediately and run the build in the background; poll with action=status or subscribe to the build:<id> topic
 	Async Field[bool] `json:"async,omitzero"`
-	// Build identifier, minted when absent
+	// Build identifier — optional for compile (minted when absent), required for status
 	BuildId Field[string] `json:"build_id,omitzero"`
-	// For a reagent: resolve the crates afresh and keep the new Cargo.lock — needed after a dependency changes; otherwise a reagent with a Cargo.lock builds locked to it
+	// compile only, a reagent: resolve the crates afresh and keep the new Cargo.lock — needed after a dependency changes; otherwise a reagent with a Cargo.lock builds locked to it
 	Resolve Field[bool] `json:"resolve,omitzero"`
 }
 
@@ -1683,7 +1683,7 @@ func (args *BuildCompileArgs) UnmarshalJSON(data []byte) error {
 
 // BuildStatusArgs carries arguments for build.status.
 type BuildStatusArgs struct {
-	// Build identifier
+	// Build identifier — optional for compile (minted when absent), required for status
 	BuildId string `json:"build_id"`
 }
 
@@ -1733,7 +1733,7 @@ func (args *BuildToolchainsArgs) UnmarshalJSON(data []byte) error {
 
 // BuildValidateArgs carries arguments for build.validate.
 type BuildValidateArgs struct {
-	// Base64-encoded WASM binary
+	// Base64-encoded WASM binary (validate action)
 	WasmBase64 string `json:"wasm_base64"`
 }
 
@@ -1873,13 +1873,13 @@ func (args *CallLogStatsArgs) UnmarshalJSON(data []byte) error {
 
 // CanvasActivateArgs carries arguments for canvas.activate.
 type CanvasActivateArgs struct {
-	// The canvas, its tincture's reference with no version (t:local.garden)
+	// activate: the canvas, its tincture's reference with no version (t:local.garden)
 	Canvas string `json:"canvas"`
-	// The version the device trialled, as the registry spells it
+	// activate: the version the device trialled, as the registry spells it
 	Version string `json:"version"`
-	// The id of the frame the version was trialled in
+	// activate: the id of the frame the version was trialled in
 	Frame string `json:"frame"`
-	// What the trial answered; only ready activates
+	// activate: what the trial answered; only ready activates
 	Outcome string `json:"outcome"`
 }
 
@@ -1929,7 +1929,7 @@ func (args *CanvasCatalogArgs) UnmarshalJSON(data []byte) error {
 
 // CanvasRestoreArgs carries arguments for canvas.restore.
 type CanvasRestoreArgs struct {
-	// The canvas, its tincture's reference with no version (t:local.garden)
+	// restore: the canvas, its tincture's reference with no version (t:local.garden)
 	Canvas string `json:"canvas"`
 }
 
@@ -1955,7 +1955,7 @@ func (args *CanvasRestoreArgs) UnmarshalJSON(data []byte) error {
 
 // CanvasVersionsArgs carries arguments for canvas.versions.
 type CanvasVersionsArgs struct {
-	// The canvas, its tincture's reference with no version (t:local.garden)
+	// versions: the canvas, its tincture's reference with no version (t:local.garden)
 	Canvas string `json:"canvas"`
 }
 
@@ -1981,25 +1981,25 @@ func (args *CanvasVersionsArgs) UnmarshalJSON(data []byte) error {
 
 // CanvasWriteArgs carries arguments for canvas.write.
 type CanvasWriteArgs struct {
-	// The canvas's name, an entry's name; a new name is a new canvas
+	// write: the canvas's name, an entry's name; a new name is a new canvas
 	Name string `json:"name"`
-	// The page's template: vanilla (index.html and its own files) or react (built with Vite from index.html, src/ and public/)
+	// write: the page's template: vanilla (index.html and its own files) or react (built with Vite from index.html, src/ and public/)
 	Template string `json:"template"`
-	// The page's files, each relative path to its UTF-8 text, index.html among them (at most 64 files and 524288 bytes together); a react page's files are index.html and files under src/ and public/, which may also be .ts, .tsx, .jsx, .json, .css sources
+	// write: the page's files, each relative path to its UTF-8 text, index.html among them (at most 64 files and 524288 bytes together); a react page's files are index.html and files under src/ and public/, which may also be .ts, .tsx, .jsx, .json, .css sources
 	Files map[string]string `json:"files"`
-	// The canvas block's data, the canvas-readable streams the page opens, by name from the streams a canvas may read; omit when it opens none
+	// write: the canvas block's data, the canvas-readable streams the page opens, by name from catalog's streams; omit when it opens none
 	Data Field[any] `json:"data,omitzero"`
-	// The canvas block's feeds, the names of the bound feeds the page reads; omit when it reads none
+	// write: the canvas block's feeds, the names of the bound feeds the page reads; omit when it reads none
 	Feeds Field[any] `json:"feeds,omitzero"`
-	// The canvas block's prefs, the schema of its preferences {widgets, canvas}; omit when it keeps none
+	// write: the canvas block's prefs, the schema of its preferences {widgets, canvas}; omit when it keeps none
 	Prefs Field[any] `json:"prefs,omitzero"`
-	// The canvas block's chrome, the path among files of its chrome.css; omit for the default chrome
+	// write: the canvas block's chrome, the path among files of its chrome.css; omit for the default chrome
 	Chrome Field[string] `json:"chrome,omitzero"`
-	// The canvas block's params, the shape of what the page reads of a card's params, as a stream's shape is written; omit when it reads none
+	// write: the canvas block's params, the shape of what the page reads of a card's params, as a stream's shape is written; omit when it reads none
 	Params Field[any] `json:"params,omitzero"`
-	// The canvas block's acts, the acts on a card the page sends, each once, of answer.words, dismiss, change.words, change.params; omit when it sends none
+	// write: the canvas block's acts, the acts on a card the page sends, each once, of answer.words, dismiss, change.words, change.params; omit when it sends none
 	Acts Field[any] `json:"acts,omitzero"`
-	// The canvas block's playground, where the thread's playground window first opens over the canvas, {x, y, w, h} in hundredths of a percent; omit for no playground window
+	// write: the canvas block's playground, where the thread's playground window first opens over the canvas, {x, y, w, h} in hundredths of a percent; omit for no playground window
 	Playground Field[any] `json:"playground,omitzero"`
 }
 
@@ -2885,11 +2885,11 @@ func (args *EntryCategoriesArgs) UnmarshalJSON(data []byte) error {
 
 // EntryCreateArgs carries arguments for entry.create.
 type EntryCreateArgs struct {
-	// Entry name, lowercase alphanumeric with hyphens
+	// Entry name, lowercase alphanumeric with hyphens (create/fork action)
 	Name string `json:"name"`
-	// An entry's kind: r for a reagent, t for a tincture
+	// An entry's kind: r for a reagent, t for a tincture (required for create; a filter for search, list and discover)
 	Kind string `json:"kind"`
-	// Semver version
+	// Semver version (create/fork action)
 	Version Field[string] `json:"version,omitzero"`
 	// Scaffold template (a tincture only): vanilla HTML/JS/CSS, Vite, or React on Vite; the built two ship the lockfile their build installs from. Omit for vanilla.
 	Template Field[string] `json:"template,omitzero"`
@@ -2917,9 +2917,9 @@ func (args *EntryCreateArgs) UnmarshalJSON(data []byte) error {
 
 // EntryDeleteArgs carries arguments for entry.delete.
 type EntryDeleteArgs struct {
-	// An entry's reference, kind:publisher.name:version, its kind r for a reagent or t for a tincture (e.g. r:moonmoon69.airtable:0.1.0): the entry_ref value each listed row carries.
+	// An entry's reference, kind:publisher.name:version, its kind r for a reagent or t for a tincture (e.g. r:moonmoon69.airtable:0.1.0). Use the entry_ref value from search/list results. For status, omit it for a whole-athanor overview (provenance, shipped versions and superseded flags per entry).
 	Reference string `json:"reference"`
-	// What the person was shown goes with the entry, as the answer to what deleting it takes named it: only those registrations are taken, and the standing answers are forgotten only when it said so and no version of the name remains.
+	// What the person was shown goes with the entry (read it with action=removal first): only those registrations are taken, and the standing answers are forgotten only when it said so and no version of the name remains.
 	Shown EntryDeleteArgsShown `json:"shown"`
 }
 
@@ -2948,7 +2948,7 @@ type EntryDeleteArgsShown struct {
 	Registrations []string `json:"registrations"`
 	// Whether it said the standing answers are forgotten.
 	Answers bool `json:"answers"`
-	// The shares digest it answered, when it named a tincture's shares (absent: it showed none). The deletion is refused as changed unless the shares stand exactly as shown.
+	// The shares digest it answered, when it named a tincture's shares (absent: it showed none). The removal is refused as changed unless the shares stand exactly as shown.
 	Shares Field[string] `json:"shares,omitzero"`
 }
 
@@ -2965,9 +2965,9 @@ func (args *EntryDeleteArgsShown) UnmarshalJSON(data []byte) error {
 
 // EntryDeprecateArgs carries arguments for entry.deprecate.
 type EntryDeprecateArgs struct {
-	// An entry's reference, kind:publisher.name:version, its kind r for a reagent or t for a tincture (e.g. r:moonmoon69.airtable:0.1.0): the entry_ref value each listed row carries.
+	// An entry's reference, kind:publisher.name:version, its kind r for a reagent or t for a tincture (e.g. r:moonmoon69.airtable:0.1.0). Use the entry_ref value from search/list results. For status, omit it for a whole-athanor overview (provenance, shipped versions and superseded flags per entry).
 	Reference string `json:"reference"`
-	// Why, shown to whoever pulls it. At most 256 characters.
+	// Human-readable explanation surfaced to pullers (deprecate/yank). Required for deprecate; optional for yank. Max 256 chars.
 	Reason string `json:"reason"`
 }
 
@@ -2993,9 +2993,9 @@ func (args *EntryDeprecateArgs) UnmarshalJSON(data []byte) error {
 
 // EntryDiscoverArgs carries arguments for entry.discover.
 type EntryDiscoverArgs struct {
-	// Only entries of this publisher namespace
+	// Publisher namespace filter (discover action)
 	Namespace Field[string] `json:"namespace,omitzero"`
-	// Only entries of this kind: r for a reagent, t for a tincture
+	// An entry's kind: r for a reagent, t for a tincture (required for create; a filter for search, list and discover)
 	Kind Field[string] `json:"kind,omitzero"`
 }
 
@@ -3021,11 +3021,11 @@ func (args *EntryDiscoverArgs) UnmarshalJSON(data []byte) error {
 
 // EntryForkArgs carries arguments for entry.fork.
 type EntryForkArgs struct {
-	// An entry's reference, kind:publisher.name:version, its kind r for a reagent or t for a tincture (e.g. r:moonmoon69.airtable:0.1.0): the entry_ref value each listed row carries.
+	// An entry's reference, kind:publisher.name:version, its kind r for a reagent or t for a tincture (e.g. r:moonmoon69.airtable:0.1.0). Use the entry_ref value from search/list results. For status, omit it for a whole-athanor overview (provenance, shipped versions and superseded flags per entry).
 	Reference string `json:"reference"`
-	// Entry name, lowercase alphanumeric with hyphens
+	// Entry name, lowercase alphanumeric with hyphens (create/fork action)
 	Name Field[string] `json:"name,omitzero"`
-	// Semver version
+	// Semver version (create/fork action)
 	Version Field[string] `json:"version,omitzero"`
 }
 
@@ -3051,7 +3051,7 @@ func (args *EntryForkArgs) UnmarshalJSON(data []byte) error {
 
 // EntryGetBlobArgs carries arguments for entry.get_blob.
 type EntryGetBlobArgs struct {
-	// A reagent's digest
+	// A reagent's digest (get_blob action)
 	Digest string `json:"digest"`
 }
 
@@ -3077,9 +3077,9 @@ func (args *EntryGetBlobArgs) UnmarshalJSON(data []byte) error {
 
 // EntryInspectArgs carries arguments for entry.inspect.
 type EntryInspectArgs struct {
-	// An entry's reference, kind:publisher.name:version, its kind r for a reagent or t for a tincture (e.g. r:moonmoon69.airtable:0.1.0): the entry_ref value each listed row carries.
+	// An entry's reference, kind:publisher.name:version, its kind r for a reagent or t for a tincture (e.g. r:moonmoon69.airtable:0.1.0). Use the entry_ref value from search/list results. For status, omit it for a whole-athanor overview (provenance, shipped versions and superseded flags per entry).
 	Reference string `json:"reference"`
-	// Include the entry's README.md in the answer (default false)
+	// Include README.md content in inspect result (default false)
 	IncludeReadme Field[bool] `json:"include_readme,omitzero"`
 }
 
@@ -3105,7 +3105,7 @@ func (args *EntryInspectArgs) UnmarshalJSON(data []byte) error {
 
 // EntryListArgs carries arguments for entry.list.
 type EntryListArgs struct {
-	// Only entries of this kind: r for a reagent, t for a tincture
+	// An entry's kind: r for a reagent, t for a tincture (required for create; a filter for search, list and discover)
 	Kind Field[string] `json:"kind,omitzero"`
 	// Only the reagents of this athanor that another reagent may embed as a library: one that asks for nothing and imports only WASI 0.2
 	Embeddable Field[bool] `json:"embeddable,omitzero"`
@@ -3135,7 +3135,7 @@ func (args *EntryListArgs) UnmarshalJSON(data []byte) error {
 
 // EntryPullArgs carries arguments for entry.pull.
 type EntryPullArgs struct {
-	// An entry's reference, kind:publisher.name:version, its kind r for a reagent or t for a tincture (e.g. r:moonmoon69.airtable:0.1.0): the entry_ref value each listed row carries.
+	// An entry's reference, kind:publisher.name:version, its kind r for a reagent or t for a tincture (e.g. r:moonmoon69.airtable:0.1.0). Use the entry_ref value from search/list results. For status, omit it for a whole-athanor overview (provenance, shipped versions and superseded flags per entry).
 	Reference string `json:"reference"`
 	// Correlation ID for transfer progress events
 	ProgressId Field[string] `json:"progress_id,omitzero"`
@@ -3163,9 +3163,9 @@ func (args *EntryPullArgs) UnmarshalJSON(data []byte) error {
 
 // EntryPushArgs carries arguments for entry.push.
 type EntryPushArgs struct {
-	// An entry's reference, kind:publisher.name:version, its kind r for a reagent or t for a tincture (e.g. r:moonmoon69.airtable:0.1.0): the entry_ref value each listed row carries.
+	// An entry's reference, kind:publisher.name:version, its kind r for a reagent or t for a tincture (e.g. r:moonmoon69.airtable:0.1.0). Use the entry_ref value from search/list results. For status, omit it for a whole-athanor overview (provenance, shipped versions and superseded flags per entry).
 	Reference string `json:"reference"`
-	// OCI registry hostname to publish to (e.g., ghcr.io)
+	// OCI registry hostname for push (e.g., ghcr.io)
 	Registry Field[string] `json:"registry,omitzero"`
 	// Correlation ID for transfer progress events
 	ProgressId Field[string] `json:"progress_id,omitzero"`
@@ -3219,7 +3219,7 @@ func (args *EntryReadResourceArgs) UnmarshalJSON(data []byte) error {
 
 // EntryRemovalArgs carries arguments for entry.removal.
 type EntryRemovalArgs struct {
-	// An entry's reference, kind:publisher.name:version, its kind r for a reagent or t for a tincture (e.g. r:moonmoon69.airtable:0.1.0): the entry_ref value each listed row carries.
+	// An entry's reference, kind:publisher.name:version, its kind r for a reagent or t for a tincture (e.g. r:moonmoon69.airtable:0.1.0). Use the entry_ref value from search/list results. For status, omit it for a whole-athanor overview (provenance, shipped versions and superseded flags per entry).
 	Reference string `json:"reference"`
 }
 
@@ -3245,7 +3245,7 @@ func (args *EntryRemovalArgs) UnmarshalJSON(data []byte) error {
 
 // EntryResetArgs carries arguments for entry.reset.
 type EntryResetArgs struct {
-	// An entry's reference, kind:publisher.name:version, its kind r for a reagent or t for a tincture (e.g. r:moonmoon69.airtable:0.1.0): the entry_ref value each listed row carries.
+	// An entry's reference, kind:publisher.name:version, its kind r for a reagent or t for a tincture (e.g. r:moonmoon69.airtable:0.1.0). Use the entry_ref value from search/list results. For status, omit it for a whole-athanor overview (provenance, shipped versions and superseded flags per entry).
 	Reference string `json:"reference"`
 }
 
@@ -3271,21 +3271,21 @@ func (args *EntryResetArgs) UnmarshalJSON(data []byte) error {
 
 // EntrySearchArgs carries arguments for entry.search.
 type EntrySearchArgs struct {
-	// Text to find in an entry's name or description
+	// Search query (search action)
 	Query Field[string] `json:"query,omitzero"`
-	// Only entries of this kind: r for a reagent, t for a tincture
+	// An entry's kind: r for a reagent, t for a tincture (required for create; a filter for search, list and discover)
 	Kind Field[string] `json:"kind,omitzero"`
 	// Only the reagents of this athanor that another reagent may embed as a library: one that asks for nothing and imports only WASI 0.2
 	Embeddable Field[bool] `json:"embeddable,omitzero"`
-	// Only entries of this category
+	// Filter by category (search action)
 	Category Field[string] `json:"category,omitzero"`
-	// Only entries carrying every one of these tags
+	// Filter by tags, AND logic (search action)
 	Tags Field[[]string] `json:"tags,omitzero"`
-	// Only entries under this license, an SPDX identifier
+	// Filter by license, SPDX identifier (search action)
 	License Field[string] `json:"license,omitzero"`
-	// Maximum results to return
+	// Maximum results to return (search action)
 	Limit Field[int] `json:"limit,omitzero"`
-	// Where to look: 'local' (this athanor only), 'remote' (the registry only), 'all' (default, both)
+	// Search scope: 'local' (skip remote), 'remote' (remote only), 'all' (default, both)
 	Source Field[string] `json:"source,omitzero"`
 }
 
@@ -3311,7 +3311,7 @@ func (args *EntrySearchArgs) UnmarshalJSON(data []byte) error {
 
 // EntryStatusArgs carries arguments for entry.status.
 type EntryStatusArgs struct {
-	// An entry's reference, kind:publisher.name:version, its kind r for a reagent or t for a tincture (e.g. r:moonmoon69.airtable:0.1.0): the entry_ref value each listed row carries. Omitted, the whole athanor's overview (provenance, shipped versions and superseded flags per entry).
+	// An entry's reference, kind:publisher.name:version, its kind r for a reagent or t for a tincture (e.g. r:moonmoon69.airtable:0.1.0). Use the entry_ref value from search/list results. For status, omit it for a whole-athanor overview (provenance, shipped versions and superseded flags per entry).
 	Reference Field[string] `json:"reference,omitzero"`
 }
 
@@ -3337,9 +3337,9 @@ func (args *EntryStatusArgs) UnmarshalJSON(data []byte) error {
 
 // EntryYankArgs carries arguments for entry.yank.
 type EntryYankArgs struct {
-	// An entry's reference, kind:publisher.name:version, its kind r for a reagent or t for a tincture (e.g. r:moonmoon69.airtable:0.1.0): the entry_ref value each listed row carries.
+	// An entry's reference, kind:publisher.name:version, its kind r for a reagent or t for a tincture (e.g. r:moonmoon69.airtable:0.1.0). Use the entry_ref value from search/list results. For status, omit it for a whole-athanor overview (provenance, shipped versions and superseded flags per entry).
 	Reference string `json:"reference"`
-	// Why, shown to whoever pulls it. At most 256 characters.
+	// Human-readable explanation surfaced to pullers (deprecate/yank). Required for deprecate; optional for yank. Max 256 chars.
 	Reason Field[string] `json:"reason,omitzero"`
 }
 
@@ -4253,11 +4253,11 @@ func (args *KeyRotateArgs) UnmarshalJSON(data []byte) error {
 
 // LayoutArrangeArgs carries arguments for layout.arrange.
 type LayoutArrangeArgs struct {
-	// The workspace thread whose arrangement this is
+	// arrange: the workspace thread whose arrangement this is
 	Thread string `json:"thread"`
-	// The thread's whole arrangement — {postures: {hand|desk: {tinctures: [{tincture, placement: window|tile|full, order, minimised, and for a window geometry: {x, y, w, h}, for a tile side: left|right and share}]}}, browser and playground: the thread's browser view and playground window, each as a window without its tincture, optional}
+	// arrange: the thread's whole arrangement — {postures: {hand|desk: {tinctures: [{tincture, placement: window|tile|full, order, minimised, and for a window geometry: {x, y, w, h}, for a tile side: left|right and share}]}}, browser and playground: the thread's browser view and playground window, each as a window without its tincture, optional}
 	Arrangement any `json:"arrangement"`
-	// The revision the thread's arrangement was read at; an arrangement written since refuses this one
+	// arrange: the revision get answered for the thread; an arrangement written since refuses this one
 	Revision int `json:"revision"`
 }
 
@@ -4283,9 +4283,9 @@ func (args *LayoutArrangeArgs) UnmarshalJSON(data []byte) error {
 
 // LayoutEditArgs carries arguments for layout.edit.
 type LayoutEditArgs struct {
-	// The whole layout document — {version: 4, daily: the daily thread's canvas, workspace: the canvas of a workspace thread that names none, postures: {hand|desk: {tinctures: [{tincture, placement: window|tile|full, order, minimised, and for a window geometry: {x, y, w, h}, for a tile side: left|right and share}]}}, playground: the daily thread's playground, as a window without its tincture, optional}, each canvas a versionless tincture reference, positions and sizes in hundredths of a percent of the viewport
+	// edit: the whole layout document — {version: 4, daily: the daily thread's canvas, workspace: the canvas of a workspace thread that names none, postures: {hand|desk: {tinctures: [{tincture, placement: window|tile|full, order, minimised, and for a window geometry: {x, y, w, h}, for a tile side: left|right and share}]}}, playground: the daily thread's playground, as a window without its tincture, optional}, each canvas a versionless tincture reference, positions and sizes in hundredths of a percent of the viewport
 	Document any `json:"document"`
-	// The revision the layout was read at; a layout published since refuses this one
+	// edit: the revision get answered; a layout published since refuses the edit
 	Revision int `json:"revision"`
 }
 
@@ -4311,9 +4311,9 @@ func (args *LayoutEditArgs) UnmarshalJSON(data []byte) error {
 
 // LayoutGetArgs carries arguments for layout.get.
 type LayoutGetArgs struct {
-	// Also answer this posture's arrangement
+	// get: also answer this posture's arrangement
 	Posture Field[string] `json:"posture,omitzero"`
-	// Answer this workspace thread's arrangement and its revision in the layout's place
+	// get: answer this workspace thread's arrangement and its revision in the layout's place
 	Thread Field[string] `json:"thread,omitzero"`
 }
 
@@ -5662,11 +5662,11 @@ func (args *RecordPayloadArgs) UnmarshalJSON(data []byte) error {
 
 // RegistryAppealArgs carries arguments for registry.appeal.
 type RegistryAppealArgs struct {
-	// The kind of action contested
+	// Appeal action_type (for appeal action)
 	ActionType string `json:"action_type"`
-	// The contested action's reference: the entry's id, or your identifier for a ban
+	// Appeal action_ref — the entry's id, or your identifier for a ban (for appeal action)
 	ActionRef string `json:"action_ref"`
-	// The case for reversing it, ≤4000 bytes
+	// Appeal argument, ≤4000 bytes (for appeal action)
 	Argument string `json:"argument"`
 	// The answer to the request this action answered without one, given with the same arguments: your passkey's from the account pages, or the registry request your device signed
 	Answer Field[any] `json:"answer,omitzero"`
@@ -5748,7 +5748,7 @@ func (args *RegistryGetNamespaceArgs) UnmarshalJSON(data []byte) error {
 
 // RegistryLegalPageArgs carries arguments for registry.legal_page.
 type RegistryLegalPageArgs struct {
-	// Policy name: terms / privacy / aup / content-policy / dmca / cookies / transparency
+	// Policy name (for legal_page action: terms / privacy / aup / content-policy / dmca / cookies / transparency)
 	Name string `json:"name"`
 }
 
@@ -5798,9 +5798,9 @@ func (args *RegistryLegalVersionArgs) UnmarshalJSON(data []byte) error {
 
 // RegistryListMyReportsArgs carries arguments for registry.list_my_reports.
 type RegistryListMyReportsArgs struct {
-	// Max rows to return (default 50, max 200)
+	// Max rows to return (list_my_reports; default 50, max 200)
 	Limit Field[int] `json:"limit,omitzero"`
-	// Starting row offset (default 0)
+	// Starting row offset (list_my_reports; default 0)
 	Offset Field[int] `json:"offset,omitzero"`
 }
 
@@ -5828,9 +5828,9 @@ func (args *RegistryListMyReportsArgs) UnmarshalJSON(data []byte) error {
 type RegistryMembersAddArgs struct {
 	// Namespace slug (publisher or personal)
 	Slug string `json:"slug"`
-	// The member's personal namespace slug
+	// Target user's personal namespace slug (for members_*)
 	TargetPersonalSlug string `json:"target_personal_slug"`
-	// The member's role
+	// Member role (for members_add / members_update)
 	Role string `json:"role"`
 }
 
@@ -5884,7 +5884,7 @@ func (args *RegistryMembersListArgs) UnmarshalJSON(data []byte) error {
 type RegistryMembersRemoveArgs struct {
 	// Namespace slug (publisher or personal)
 	Slug string `json:"slug"`
-	// The member's personal namespace slug
+	// Target user's personal namespace slug (for members_*)
 	TargetPersonalSlug string `json:"target_personal_slug"`
 }
 
@@ -5912,9 +5912,9 @@ func (args *RegistryMembersRemoveArgs) UnmarshalJSON(data []byte) error {
 type RegistryMembersUpdateArgs struct {
 	// Namespace slug (publisher or personal)
 	Slug string `json:"slug"`
-	// The member's personal namespace slug
+	// Target user's personal namespace slug (for members_*)
 	TargetPersonalSlug string `json:"target_personal_slug"`
-	// The member's role
+	// Member role (for members_add / members_update)
 	Role string `json:"role"`
 }
 
@@ -5940,15 +5940,15 @@ func (args *RegistryMembersUpdateArgs) UnmarshalJSON(data []byte) error {
 
 // RegistryReportArgs carries arguments for registry.report.
 type RegistryReportArgs struct {
-	// Abuse category
+	// Abuse category (for report action)
 	Category string `json:"category"`
-	// What the complaint is, at most 4096 characters
+	// Report details (for report action; max 4096 chars)
 	Details string `json:"details"`
-	// The namespace complained of; required when no target_entry_ref is given
+	// Namespace being reported (for report action; required if no target_entry_ref)
 	TargetNamespace Field[string] `json:"target_namespace,omitzero"`
-	// The entry complained of, by its reference, r: a reagent or t: a tincture; required when no target_namespace is given
+	// The reported entry's reference, r: a reagent or t: a tincture (for report action; required if no target_namespace)
 	TargetEntryRef Field[string] `json:"target_entry_ref,omitzero"`
-	// Whether the person ticked the sheet's three acknowledgements; a dmca complaint is refused without it, and no other category carries it
+	// Whether the person ticked the report sheet's three acknowledgements; a dmca report is refused without it, and no other category carries it
 	AttestationsSigned Field[bool] `json:"attestations_signed,omitzero"`
 }
 
@@ -6056,7 +6056,7 @@ func (args *RegistryTokensListArgs) UnmarshalJSON(data []byte) error {
 type RegistryTokensRevokeArgs struct {
 	// Namespace slug (publisher or personal)
 	Slug string `json:"slug"`
-	// The push token's id
+	// Token id (for tokens_revoke)
 	TokenId string `json:"token_id"`
 }
 
@@ -8876,12 +8876,12 @@ func (answer *BuildCompileAnswer) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// BuildCompileAnswerStatus is one of "compiled", "started".
+// BuildCompileAnswerStatus is one of "started", "compiled".
 type BuildCompileAnswerStatus string
 
 // UnmarshalJSON reads only the values the declaration lists.
 func (value *BuildCompileAnswerStatus) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "compiled", "started")
+	return decodeEnum(data, (*string)(value), "started", "compiled")
 }
 
 // BuildCompileAnswerLanguage is one of "rust", "javascript".
@@ -8902,17 +8902,18 @@ func (value *BuildCompileAnswerRegistration) UnmarshalJSON(data []byte) error {
 
 // BuildStatusAnswer is what build.status answers.
 type BuildStatusAnswer struct {
-	BuildId   string                  `json:"build_id"`
-	Reference string                  `json:"reference"`
-	Status    BuildStatusAnswerStatus `json:"status"`
+	BuildId   string `json:"build_id"`
+	Reference string `json:"reference"`
+	// started
+	Status BuildStatusAnswerStatus `json:"status"`
 	// ISO 8601
 	StartedAt string `json:"started_at"`
-	// ISO 8601, once it ended
+	// ISO 8601
 	FinishedAt Field[string] `json:"finished_at,omitzero"`
+	// The build's result as it was stored
+	Result Field[json.RawMessage] `json:"result,omitzero"`
 	// Why it failed
 	Error Field[string] `json:"error,omitzero"`
-	// The build's result as it was stored, once it was compiled
-	Result Field[json.RawMessage] `json:"result,omitzero"`
 }
 
 // UnmarshalJSON reads a required field's presence and ignores a field it does not name.
@@ -9539,15 +9540,15 @@ type EntryInspectAnswer struct {
 	// r a reagent, t a tincture
 	Kind EntryInspectAnswerKind `json:"kind"`
 	// Its pinned reference, kind:publisher.name:version
-	EntryRef    string  `json:"entry_ref"`
-	Description *string `json:"description"`
+	EntryRef    string `json:"entry_ref"`
+	Description string `json:"description"`
 	// Its tags, as its manifest gives them
 	Tags          []json.RawMessage `json:"tags"`
 	Category      *string           `json:"category"`
 	License       *string           `json:"license"`
 	Digest        string            `json:"digest"`
 	ReleaseDigest string            `json:"release_digest"`
-	Size          *Int              `json:"size"`
+	Size          Int               `json:"size"`
 	// Null for a tincture
 	Exports json.RawMessage `json:"exports"`
 	// A reagent's functions document, null for a tincture
@@ -9559,7 +9560,7 @@ type EntryInspectAnswer struct {
 	Publisher         string          `json:"publisher"`
 	PublisherId       *string         `json:"publisher_id"`
 	Source            string          `json:"source"`
-	SignatureVerified *bool           `json:"signature_verified"`
+	SignatureVerified bool            `json:"signature_verified"`
 	SignerIdentity    *string         `json:"signer_identity"`
 	SignerIssuer      *string         `json:"signer_issuer"`
 	AthanorId         string          `json:"athanor_id"`
@@ -9567,10 +9568,10 @@ type EntryInspectAnswer struct {
 	InsertedAt string `json:"inserted_at"`
 	// ISO 8601
 	UpdatedAt string `json:"updated_at"`
-	// The versionless reference asked for, when one was
-	ResolvedFrom Field[string] `json:"resolved_from,omitzero"`
-	// Its README.md when include_readme is true, null when it has none
-	Readme       Field[*string]                              `json:"readme,omitzero"`
+	// Its README.md, null when it has none
+	Readme Field[*string] `json:"readme,omitzero"`
+	// The reference as asked
+	ResolvedFrom Field[string]                               `json:"resolved_from,omitzero"`
 	Dependencies Field[[]EntryInspectAnswerDependenciesItem] `json:"dependencies,omitzero"`
 	HasDynamic   Field[bool]                                 `json:"has_dynamic,omitzero"`
 	AllSatisfied Field[bool]                                 `json:"all_satisfied,omitzero"`
@@ -9648,15 +9649,15 @@ type EntryListAnswerEntriesItem struct {
 	// r a reagent, t a tincture
 	Kind EntryListAnswerEntriesItemKind `json:"kind"`
 	// Its pinned reference, kind:publisher.name:version
-	EntryRef    string  `json:"entry_ref"`
-	Description *string `json:"description"`
+	EntryRef    string `json:"entry_ref"`
+	Description string `json:"description"`
 	// Its tags, as its manifest gives them
 	Tags          []json.RawMessage `json:"tags"`
 	Category      *string           `json:"category"`
 	License       *string           `json:"license"`
 	Digest        string            `json:"digest"`
 	ReleaseDigest string            `json:"release_digest"`
-	Size          *Int              `json:"size"`
+	Size          Int               `json:"size"`
 	// Null for a tincture
 	Exports json.RawMessage `json:"exports"`
 	// A reagent's functions document, null for a tincture
@@ -9668,7 +9669,7 @@ type EntryListAnswerEntriesItem struct {
 	Publisher         string          `json:"publisher"`
 	PublisherId       *string         `json:"publisher_id"`
 	Source            string          `json:"source"`
-	SignatureVerified *bool           `json:"signature_verified"`
+	SignatureVerified bool            `json:"signature_verified"`
 	SignerIdentity    *string         `json:"signer_identity"`
 	SignerIssuer      *string         `json:"signer_issuer"`
 	AthanorId         string          `json:"athanor_id"`
@@ -9717,10 +9718,10 @@ type EntryPullAnswer struct {
 	EntryRef       string                     `json:"entry_ref"`
 	Digest         Field[string]              `json:"digest,omitzero"`
 	ManifestDigest Field[string]              `json:"manifest_digest,omitzero"`
-	Size           Field[*Int]                `json:"size,omitzero"`
+	Size           Field[Int]                 `json:"size,omitzero"`
 	Kind           Field[EntryPullAnswerKind] `json:"kind,omitzero"`
 	Source         Field[string]              `json:"source,omitzero"`
-	// Said when a cached manifest answered for an unreachable registry
+	// That the cached manifest may be stale
 	Warning            Field[string]   `json:"warning,omitzero"`
 	PulledDependencies Field[[]string] `json:"pulled_dependencies,omitzero"`
 	// Missing dependencies that could not be fetched
@@ -9934,7 +9935,7 @@ type EntrySearchAnswerEntriesItem struct {
 	Manifest          Field[json.RawMessage] `json:"manifest,omitzero"`
 	PublisherId       Field[*string]         `json:"publisher_id,omitzero"`
 	Source            Field[string]          `json:"source,omitzero"`
-	SignatureVerified Field[*bool]           `json:"signature_verified,omitzero"`
+	SignatureVerified Field[bool]            `json:"signature_verified,omitzero"`
 	SignerIdentity    Field[*string]         `json:"signer_identity,omitzero"`
 	SignerIssuer      Field[*string]         `json:"signer_issuer,omitzero"`
 	AthanorId         Field[string]          `json:"athanor_id,omitzero"`
@@ -9969,14 +9970,16 @@ type EntryStatusAnswer struct {
 	Provenance Field[EntryStatusAnswerProvenance] `json:"provenance,omitzero"`
 	// Newest first
 	ShippedVersions Field[[]string] `json:"shipped_versions,omitzero"`
+	// The entry it was copied from
+	ForkedFrom Field[string] `json:"forked_from,omitzero"`
+	// Whether a newer version of that entry is here
+	UpstreamSuperseded Field[bool] `json:"upstream_superseded,omitzero"`
 	// How a copy CYFR ships differs from what it shipped
 	Drift Field[EntryStatusAnswerDrift] `json:"drift,omitzero"`
-	// The paths an edited copy changed
-	Diff               Field[EntryStatusAnswerDiff]          `json:"diff,omitzero"`
-	ForkedFrom         Field[string]                         `json:"forked_from,omitzero"`
-	UpstreamSuperseded Field[bool]                           `json:"upstream_superseded,omitzero"`
-	Entries            Field[[]EntryStatusAnswerEntriesItem] `json:"entries,omitzero"`
-	Counts             Field[EntryStatusAnswerCounts]        `json:"counts,omitzero"`
+	// The paths the edits changed
+	Diff    Field[EntryStatusAnswerDiff]          `json:"diff,omitzero"`
+	Entries Field[[]EntryStatusAnswerEntriesItem] `json:"entries,omitzero"`
+	Counts  Field[EntryStatusAnswerCounts]        `json:"counts,omitzero"`
 }
 
 // UnmarshalJSON reads a required field's presence and ignores a field it does not name.
@@ -10246,7 +10249,7 @@ type RegistryReportAnswer = json.RawMessage
 type RegistrySyncAnswer struct {
 	// The sign-in request that carries it (`Prima.SignIn`)
 	Request Field[RegistrySyncAnswerRequest] `json:"request,omitzero"`
-	// The account pages' sign page, where the person's passkey signs it; absent for a device, whose terminal signs it
+	// The account pages' sign page, where the passkey signs it
 	Url Field[string] `json:"url,omitzero"`
 	// The personal namespace the registry names, null when it names none
 	PersonalNamespace Field[*string] `json:"personal_namespace,omitzero"`
@@ -10386,7 +10389,7 @@ func (answer *RegistryTokensRevokeAnswer) UnmarshalJSON(data []byte) error {
 type RegistryVerifyPublisherAnswer struct {
 	// The sign-in request that carries it (`Prima.SignIn`)
 	Request Field[RegistryVerifyPublisherAnswerRequest] `json:"request,omitzero"`
-	// The account pages' sign page, where the person's passkey signs it; absent for a device, whose terminal signs it
+	// The account pages' sign page, where the passkey signs it
 	Url  Field[string] `json:"url,omitzero"`
 	Slug Field[string] `json:"slug,omitzero"`
 	// Whether the founding member's push token was minted and stored
@@ -10505,10 +10508,10 @@ func (answer *RegistryWhoamiAnswer) UnmarshalJSON(data []byte) error {
 }
 
 type RegistryWhoamiAnswerPushTokensItem struct {
-	Namespace *string `json:"namespace"`
-	Label     *string `json:"label"`
+	Namespace string `json:"namespace"`
+	Label     string `json:"label"`
 	// ISO 8601
-	IssuedAt *string `json:"issued_at"`
+	IssuedAt string `json:"issued_at"`
 }
 
 // UnmarshalJSON reads a required field's presence and ignores a field it does not name.
