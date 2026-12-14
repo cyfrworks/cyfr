@@ -475,7 +475,7 @@ defmodule PrismWeb.LoginLive do
   end
 
   # What a completed registry request did, in the person's words.
-  defp done(%{operation: "tokens.mint"}, _result), do: "Your push tokens are synced."
+  defp done(%{operation: "tokens.mint"}, _result), do: "You have a new push token."
 
   defp done(%{operation: "appeal.file"}, _result),
     do: "Your appeal is filed. Moderators review every appeal."

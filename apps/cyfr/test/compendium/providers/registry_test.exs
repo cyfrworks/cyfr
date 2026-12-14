@@ -1115,7 +1115,7 @@ defmodule Compendium.Providers.RegistryTest do
       assert Refusals.classify(reason) == %Prima.Refusal{
                class: :setup_required,
                reason: :no_push_token,
-               message: "You hold no push token yet: sync your push tokens on the Registry page.",
+               message: "You hold no push token yet: get a push token on the Registry page.",
                stage: :execution
              }
     end

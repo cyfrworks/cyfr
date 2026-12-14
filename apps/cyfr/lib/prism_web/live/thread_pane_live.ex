@@ -299,6 +299,7 @@ defmodule PrismWeb.ThreadPaneLive do
        when is_binary(id) and id != "" do
     actor = Sanctum.Context.actor(ctx)
     Cyfr.Bus.subscribe(actor, Cyfr.Bus.notify(actor))
+    Cyfr.Bus.subscribe(actor, Cyfr.Bus.agents(actor))
 
     if is_binary(ctx.user_id),
       do: Cyfr.Bus.subscribe(actor, Cyfr.Bus.threads(actor, ctx.user_id))
@@ -1087,6 +1088,23 @@ defmodule PrismWeb.ThreadPaneLive do
   # the newest row shown once it shows again.
   def handle_info({:in_sight, in_sight}, socket) when is_boolean(in_sight),
     do: {:noreply, socket |> assign(:in_sight, in_sight) |> mark_seen()}
+
+  # Aqua or its crew changed (`Cyfr.Bus.AgentsChanged`), Aqua's crew
+  # member chosen among them: whether Aqua can answer is read again, one
+  # read per notice, so the empty thread's "isn't set up yet" goes as soon
+  # as it is. While the athanor is still being prepared there is nothing
+  # to read yet; the fill's own notice reads it.
+  def handle_info(%Cyfr.Bus.AgentsChanged{}, socket) do
+    if socket.assigns.preparing?,
+      do: {:noreply, socket},
+      else:
+        {:noreply,
+         assign(
+           socket,
+           :model_ready,
+           model_ready(socket.assigns.context, agents(socket.assigns.context))
+         )}
+  end
 
   # The athanor's row changed. When it was the fill completing, the reads
   # skipped at mount are made now and the pane stops saying "preparing".
@@ -2694,7 +2712,7 @@ defmodule PrismWeb.ThreadPaneLive do
           </div>
         <% else %>
           <span class="whitespace-pre-wrap">{@display_content}</span>
-          <span :if={@words} id={@id <> "-words"} class="block whitespace-pre-wrap">{@words}</span>
+          <.said_words :if={@words} id={@id <> "-words"} words={@words} />
         <% end %>
         <div :if={@pictures != []} class="mt-1 flex flex-wrap gap-1">
           <%= for {a, large} <- @pictures do %>

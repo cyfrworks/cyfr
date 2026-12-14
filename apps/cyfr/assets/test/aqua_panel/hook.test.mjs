@@ -320,6 +320,33 @@ describe("in the hand", () => {
     gesture(p, HANDLE, [195, 205], [195, 500])
     assert.deepEqual(p.pushed, [{event: "close", payload: {}}])
   })
+
+  // N22: a press of Change height switches the sheet once, between rest
+  // and full, whether the browser sends the press's click to the sheet
+  // that captured the pointer (a mouse) or to the handle (a touch); Enter
+  // or Space on the handle, a click with no press, switches it too.
+  test("a press of its handle switches it between rest and full, once", () => {
+    const p = panel()
+    const press = (clickOn) => {
+      p.fire("pointerdown", {target: HANDLE, clientX: 195, clientY: 205})
+      p.fire("pointerup", {target: HANDLE, clientX: 195, clientY: 206})
+      p.fire("click", {target: clickOn})
+    }
+    press(OUTSIDE)
+    assert.deepEqual(p.drawn(), {x: 0, y: 0, w: 390, h: 800})
+    press(HANDLE)
+    assert.deepEqual(p.drawn(), {x: 0, y: 200, w: 390, h: 600})
+    p.fire("click", {target: HANDLE, detail: 0})
+    assert.deepEqual(p.drawn(), {x: 0, y: 0, w: 390, h: 800})
+    // A tap that makes no click leaves Enter its own switch.
+    p.fire("pointerdown", {target: HANDLE, clientX: 195, clientY: 5})
+    p.fire("pointerup", {target: HANDLE, clientX: 195, clientY: 5})
+    assert.deepEqual(p.drawn(), {x: 0, y: 200, w: 390, h: 600})
+    p.fire("click", {target: HANDLE, detail: 0})
+    assert.deepEqual(p.drawn(), {x: 0, y: 0, w: 390, h: 800})
+    assert.equal(p.captured(), null)
+    assert.deepEqual(p.pushed, [])
+  })
 })
 
 describe("Ctrl+J", () => {

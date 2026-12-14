@@ -70,6 +70,7 @@ defmodule Cyfr.Bus do
     Build,
     CallerInvalidated,
     Cards,
+    AgentsChanged,
     Attention,
     Connections,
     Entries,
@@ -337,6 +338,18 @@ defmodule Cyfr.Bus do
       reason:
         "a file under the athanor's data/ as a committed write or delete left it, and an " <>
           "offer waiting for its person, for its canvases; never a file's contents"
+    },
+    %{
+      key: :agents,
+      scope: :tenant,
+      struct: AgentsChanged,
+      match: {:exact, "bus:agents"},
+      template: "tenant:<athanor_id>:bus:agents",
+      producers: ["Aqua.Files.Index"],
+      consumers: ["PrismWeb.ThreadPaneLive"],
+      reason:
+        "Aqua or a crew member of the athanor changed, after the agents index's rewrite " <>
+          "committed, so an open thread reads again whether Aqua can answer; it names nothing"
     },
     %{
       key: :packs,
@@ -1017,6 +1030,10 @@ defmodule Cyfr.Bus do
   @doc "The athanor's recent files and waiting offers (`Cyfr.Bus.FileListed`)."
   @spec files(Actor.t()) :: String.t()
   def files(actor), do: prefix(actor) <> "bus:files"
+
+  @doc "The athanor's Aqua or crew changed (`Cyfr.Bus.AgentsChanged`)."
+  @spec agents(Actor.t()) :: String.t()
+  def agents(actor), do: prefix(actor) <> "bus:agents"
 
   @doc "The athanor's packs of scrolls changed (`Cyfr.Bus.PacksChanged`)."
   @spec packs(Actor.t()) :: String.t()

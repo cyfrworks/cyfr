@@ -610,7 +610,7 @@ defmodule PrismWeb.LoginLiveTest do
       {:ok, view, _html} = live(asked.conn, ~p"/login")
       render_hook(view, "account_answer", %{"answer" => signed_at_pages(asked)})
 
-      assert {"/", %{"info" => "Your push tokens are synced."}} =
+      assert {"/", %{"info" => "You have a new push token."}} =
                assert_redirect(view, @answered_ms)
 
       assert_received {:registry_request, %{method: "POST", path: "/v1/tokens/mint"}}
@@ -645,7 +645,7 @@ defmodule PrismWeb.LoginLiveTest do
 
         render_hook(view, "account_answer", %{"answer" => signed_at_pages(asked)})
 
-        assert {"/", %{"info" => "Your push tokens are synced."}} =
+        assert {"/", %{"info" => "You have a new push token."}} =
                  assert_redirect(view, @answered_ms)
 
         assert_received {:registry_request, %{method: "POST", path: "/v1/tokens/mint"}}
@@ -717,7 +717,7 @@ defmodule PrismWeb.LoginLiveTest do
         send(stub, :release)
       end
 
-      assert {"/", %{"info" => "Your push tokens are synced."}} =
+      assert {"/", %{"info" => "You have a new push token."}} =
                assert_redirect(view, @answered_ms)
 
       assert_received {:registry_request, %{path: "/v1/tokens/mint"}}
@@ -893,7 +893,7 @@ defmodule PrismWeb.LoginLiveTest do
     # The tab went back with the act's success and said nothing more.
     defp went_back!(view) do
       ExUnit.CaptureLog.capture_log(fn ->
-        assert {"/", %{"info" => "Your push tokens are synced."}} =
+        assert {"/", %{"info" => "You have a new push token."}} =
                  assert_redirect(view, @answered_ms)
       end)
     end
@@ -1002,7 +1002,7 @@ defmodule PrismWeb.LoginLiveTest do
       html = notice!(view)
 
       assert text(html) ==
-               "Your push tokens are synced. The account service's terms changed on 10 November 2026. " <>
+               "You have a new push token. The account service's terms changed on 10 November 2026. " <>
                  "They are now version 2026-11, and using the account service means you accept them. " <>
                  "Read the terms Continue"
 

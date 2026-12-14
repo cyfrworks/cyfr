@@ -127,7 +127,7 @@ cyfr run r:local.my-api api#greet --args '{"name": "world"}'
 
 A reagent is a Cargo crate for `wasm32-wasip2`. `cyfr new` scaffolds it in your athanor's storage, and `cyfr build compile` builds it in Locus and registers it. Edit, compile, run: that is the loop. Compile with `--resolve` after you change a dependency.
 
-**Push** on a version in Compendium publishes it to the registry under your name at cyfr.run (`r:local.my-api` becomes `r:<your-name>.my-api`), once **Sync push tokens** on the **Registry** page has stored your push tokens. [reagent-guide.md](reagent-guide.md) is the full guide.
+**Push** on a version in Compendium publishes it to the registry under your name at cyfr.run (`r:local.my-api` becomes `r:<your-name>.my-api`), once **Get a push token** on the **Registry** page has stored one. [reagent-guide.md](reagent-guide.md) is the full guide.
 
 ### Tinctures
 

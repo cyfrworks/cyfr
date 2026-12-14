@@ -70,8 +70,43 @@ defmodule PrismWeb.CoreComponents do
     assigns = assign(assigns, sentence: sentence, words: words)
 
     ~H"""
-    {@sentence}<span :if={@words} id={@id <> "-words"} class="block whitespace-pre-wrap">{@words}</span>
+    {@sentence}<.said_words :if={@words} id={@id <> "-words"} words={@words} />
     """
+  end
+
+  @doc """
+  The words a line of CYFR's carries (`said_line/1`), as text in an
+  element of their own. The first RFC 3339 instant in them, as a
+  program's driver names when its limit lifts (Locus's
+  `brainwire.UntilWords`), is shown in the person's own zone, as the
+  page's other times are (`timed/1`, under a `LocalTimes` hook of its
+  own); the rest is shown as given.
+  """
+  attr :id, :string, required: true
+  attr :words, :string, required: true
+
+  def said_words(assigns) do
+    assigns = assign(assigns, :timed, instant_parts(assigns.words))
+
+    ~H"""
+    <span :if={@timed} id={@id} phx-hook="LocalTimes" class="block whitespace-pre-wrap"><.timed words={
+      @timed
+    } /></span><span
+      :if={!@timed}
+      id={@id}
+      class="block whitespace-pre-wrap"
+    >{@words}</span>
+    """
+  end
+
+  defp instant_parts(words) do
+    case Regex.split(~r/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z/, words,
+           parts: 2,
+           include_captures: true
+         ) do
+      [before, at, rest] -> {before, at, rest}
+      _none -> nil
+    end
   end
 
   @doc """

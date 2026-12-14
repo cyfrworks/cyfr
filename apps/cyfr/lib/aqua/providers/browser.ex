@@ -410,7 +410,7 @@ defmodule Aqua.Providers.Browser do
         Operation.new(
           "browser",
           "turn_off",
-          "Stop Aqua using the browser",
+          "Turn the browser setting off",
           [],
           [kind: :write, reduces_authority: true, answers: [setting_answer]] ++ setting
         )

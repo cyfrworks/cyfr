@@ -1881,7 +1881,7 @@ defmodule Compendium.ProviderTest do
                  })
 
         assert Sanctum.Refusals.render(reason) ==
-                 "This CYFR holds no push token for alice: sync your push tokens on the Registry page."
+                 "This CYFR holds no push token for alice: get a push token on the Registry page."
       end
     end
 

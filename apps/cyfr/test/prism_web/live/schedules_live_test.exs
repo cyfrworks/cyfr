@@ -64,6 +64,56 @@ defmodule PrismWeb.SchedulesLiveTest do
     refute :sys.get_state(view.pid).socket.assigns.show_create
   end
 
+  # N25: the schedules' table is drawn as the shared table is: no
+  # sideways scroll and no cell held to one line; while the page is
+  # narrower than its nine columns each row stacks its cells under their
+  # labels, Missed Runs' form and the row's actions among them; a name or
+  # reference cut short in the wide table is whole on hover.
+  test "a schedule's row stacks under its labels and nothing scrolls sideways",
+       %{view: view, params: params} do
+    render_submit(view, "create", params)
+
+    [table] =
+      view
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query("table")
+      |> Enum.filter(&(LazyHTML.text(&1) =~ "Missed Runs"))
+
+    html = LazyHTML.to_html(table)
+    refute html =~ "whitespace-nowrap"
+    refute view |> element("#schedule-rows") |> render() =~ "overflow-x-auto"
+    rows = table
+    classes = table |> LazyHTML.attribute("class") |> hd() |> String.split()
+    assert "block" in classes and "@5xl:table" in classes
+
+    [row] = rows |> LazyHTML.query("tbody tr") |> Enum.to_list()
+
+    assert row |> LazyHTML.query("td") |> Enum.flat_map(&LazyHTML.attribute(&1, "data-label")) ==
+             [
+               "Name",
+               "Reference",
+               "Schedule",
+               "Missed Runs",
+               "Status",
+               "Next Run",
+               "Last Success",
+               "Results"
+             ]
+
+    for cell <- LazyHTML.query(row, "td") do
+      assert "[overflow-wrap:anywhere]" in (cell
+                                            |> LazyHTML.attribute("class")
+                                            |> hd()
+                                            |> String.split())
+    end
+
+    assert row |> LazyHTML.query(~s(span[title="#{params["name"]}"])) |> Enum.count() == 1
+    assert row |> LazyHTML.query(~s(span[title="r:local.schedule-target"])) |> Enum.count() == 1
+    assert row |> LazyHTML.query(~s(form.flex-wrap)) |> Enum.count() == 1
+    assert row |> LazyHTML.query(~s(td:last-child div.flex-wrap button)) |> Enum.count() >= 3
+  end
+
   # The arguments' text first enters CYFR here: a repeated member is
   # refused with its path, never resolved to one of its values.
   test "malformed, non-object and repeated-member arguments refuse without creating a schedule",

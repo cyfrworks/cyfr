@@ -2702,6 +2702,41 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
+  # N31: an open pane hears Aqua's crew member chosen, from the agents
+  # index that records it, and stops saying Aqua isn't set up without a
+  # message sent or a reload.
+  test "an open pane learns Aqua can answer when its crew member is chosen",
+       %{athanor: athanor, user: user, conn: conn} do
+    ctx = connected!(athanor, user)
+    soul = Aqua.agent_soul_type()
+
+    {:ok, %{guides: guides}} =
+      PrismWeb.Ops.call_tool(ctx, "aqua", %{"action" => "list", "detail" => true})
+
+    member = Enum.find_value(guides, &(&1.type == soul && &1[:member]))
+    assert is_binary(member)
+
+    {:ok, _} =
+      Cyfr.Test.AquaTool.call(ctx, %{"action" => "update", "name" => "aqua", "member" => nil})
+
+    pane = empty_pane(conn, athanor)
+    unset = Prima.Refusal.message({:aqua_runs_on, :none, nil})
+    assert has_element?(pane, ~s([data-test="model-unseated"]), unset)
+
+    {:ok, _} =
+      Cyfr.Test.AquaTool.call(ctx, %{"action" => "update", "name" => "aqua", "member" => member})
+
+    Prima.Test.Wait.wait_until(
+      fn ->
+        render(pane) =~ "anything." and not has_element?(pane, ~s([data-test="model-unseated"]))
+      end,
+      2_000,
+      "the pane to hear Aqua's crew member chosen"
+    )
+
+    Cyfr.Test.Sandbox.end_views()
+  end
+
   # Before its socket connects the pane has read no model: its first render
   # says the status is pending, never that a ready athanor has no model, and
   # the connected mount reads it.
@@ -3690,6 +3725,40 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       refute has_element?(pane, ~s(#{selector} a))
       refute has_element?(pane, ~s(#{selector} img))
       refute has_element?(pane, ~s(#{selector} i))
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # N9: when a program's limit lifts is said in the person's own zone,
+    # as the page's other times are, and the program's own words after it
+    # stand as given.
+    test "a failed reply's lift time is shown in the person's own zone", %{
+      conn: conn,
+      athanor: athanor,
+      here: here,
+      thread: room
+    } do
+      {:ok, child} = Threads.crew_thread(Sanctum.Context.actor(here), room.id, "explorer")
+      request = request!(here, room, "explorer", "Build the site")
+
+      words =
+        "OpenCode reported a usage or rate limit; it lifts at 2026-12-14T13:32:00Z: " <>
+          "Internal error: Free usage limit reached."
+
+      line = Prima.Refusal.message({:harness, "explorer", {:provider, "rate_limited", words}})
+      reply = reply!(here, room, request, child, line, [], "failed")
+      pane = open_pane(conn, athanor, room)
+      said = ~s([id$="-reply-#{reply.id}"] [id$="-words"])
+
+      assert has_element?(pane, said <> ~s([phx-hook="LocalTimes"]))
+
+      assert has_element?(
+               pane,
+               said <> ~s( time[datetime="2026-12-14T13:32:00Z"][data-local="clock"])
+             )
+
+      assert has_element?(pane, said, "OpenCode reported a usage or rate limit; it lifts at")
+      assert has_element?(pane, said, ": Internal error: Free usage limit reached.")
 
       Cyfr.Test.Sandbox.end_views()
     end

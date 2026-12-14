@@ -260,7 +260,7 @@ async function heldKey(keys) {
   return credential ? { kid: passkeyKid(credential.privateKey), credentialIdB64url: b64url(credential.credentialId) } : {};
 }
 
-// "Sync push tokens" on A's Registry page: a registry request the passkey
+// "Get a push token" on A's Registry page: a registry request the passkey
 // signs at the sign page in the tab the system layer opens; the tab comes
 // back to A, which completes the request and says what it did. Answers
 // what the sign page asked and the tab's flash.
@@ -269,7 +269,7 @@ async function sync(desk, keys, registryPage) {
   await connected(desk);
   const [tab] = await Promise.all([
     desk.context().waitForEvent("page", { timeout: 60_000 }),
-    desk.locator("button", { hasText: "Sync push tokens" }).click(),
+    desk.locator("button", { hasText: "Get a push token" }).click(),
   ]);
   try {
     const asked = await usePasskey(tab, keys);
@@ -482,8 +482,8 @@ async function main(chromium) {
   await park(desk);
   record.sync = synced;
   row("sync", synced.landed && /^Create a publishing token named “.+” at registry\.test$/.test(synced.what ?? "") &&
-    synced.flash.includes("Your push tokens are synced."),
-  "Sync push tokens at A: the sign page shows the registry request in words, the passkey signs it, and A completes it", synced);
+    synced.flash.includes("You have a new push token."),
+  "Get a push token at A: the sign page shows the registry request in words, the passkey signs it, and A completes it", synced);
 
   // The sign page's completion reads the registry's terms version inside
   // the act, bounded at 3 s, and a person with none recorded has it

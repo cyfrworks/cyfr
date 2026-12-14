@@ -68,6 +68,29 @@ defmodule PrismWeb.LegalLiveTest do
     assert LazyHTML.attribute(element, "data-flow") == [""]
   end
 
+  # N32: a policy that opens with its own heading is named once, by it;
+  # one with none is named by the title its page answers.
+  test "a policy's heading is shown once", %{conn: conn} do
+    RegistryStub.start!(fn %{method: "GET", path: "/v1/legal/" <> name} ->
+      md = if name == "terms", do: "# Terms of Service\n\nThe terms.", else: "The policy."
+
+      {200,
+       RegistryStub.answer(%{
+         "name" => name,
+         "title" => "Title #{name}",
+         "content_markdown" => md
+       })}
+    end)
+
+    {view, _html} = mount_athanor(conn, "/legal")
+    assert has_element?(view, "#legal-md-terms")
+    refute render(view) =~ "Title terms"
+
+    render_click(view, "select-tab", %{"name" => "privacy"})
+    assert has_element?(view, "#legal-md-privacy")
+    assert has_element?(view, "h3", "Title privacy")
+  end
+
   test "Privacy opens with who can read what on this CYFR, and no other tab does", %{conn: conn} do
     registry!()
     {view, _html} = mount_athanor(conn, "/legal")

@@ -405,7 +405,7 @@ func TestAUsageLimitSaysWhenItLifts(t *testing.T) {
 			errs = append(errs, e)
 		}
 	}
-	want := "OpenAI Codex reported a usage or rate limit; it lifts at 11:16 UTC on 24 November 2026: HARNESS-WORDS You've hit your usage limit. Try again at 11:16 AM."
+	want := "OpenAI Codex reported a usage or rate limit; it lifts at 2026-11-24T11:16:15Z: HARNESS-WORDS You've hit your usage limit. Try again at 11:16 AM."
 	if len(errs) != 1 || errs[0]["type"] != "rate_limited" || errs[0]["message"] != want {
 		t.Fatalf("one error, a rate limit's, saying when it lifts: %v", errs)
 	}

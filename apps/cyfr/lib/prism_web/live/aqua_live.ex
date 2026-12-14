@@ -170,6 +170,8 @@ defmodule PrismWeb.AquaLive do
       Cyfr.Bus.subscribe(actor, Cyfr.Bus.notify(actor))
       Cyfr.Bus.subscribe(actor, Cyfr.Bus.vault_changed(actor))
       Cyfr.Bus.subscribe(actor, Cyfr.Bus.packs(actor))
+      Cyfr.Bus.subscribe(actor, Cyfr.Bus.connections(actor))
+      Cyfr.Bus.subscribe(actor, Cyfr.Bus.program_rows(actor))
       user_id = socket.assigns.context.user_id
 
       if is_binary(user_id) and user_id != "",
@@ -455,6 +457,18 @@ defmodule PrismWeb.AquaLive do
   def handle_info(%Cyfr.Bus.PacksChanged{}, socket) do
     unless socket.assigns.loading,
       do: send_update(ScrollsComponent, id: "aqua-scrolls-section", heard: true)
+
+    {:noreply, socket}
+  end
+
+  # A connection or a program row changed, one added or removed among
+  # them: the servers' groups of what Aqua may use read the rows again,
+  # one read per notice, so a removed server's group says it is no longer
+  # here without a reload.
+  def handle_info(%struct{}, socket)
+      when struct in [Cyfr.Bus.Connections, Cyfr.Bus.ProgramRows] do
+    unless socket.assigns.loading,
+      do: send_update(AgentsComponent, id: "aqua-agents", servers_moved: true)
 
     {:noreply, socket}
   end

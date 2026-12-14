@@ -240,11 +240,13 @@ func StrictUnmarshal(data []byte, v any) error {
 }
 
 // UntilWords say when a limit lifts by a reset the program gave as a
-// field, `resets` its Unix time in seconds: "it lifts at 11:16 UTC on 24
-// November 2026". The person's time zone is not the box's to know, so the
-// time is UTC. A driver asks it only of a reset the program named.
+// field, `resets` its Unix time in seconds: "it lifts at
+// 2026-11-24T11:16:15Z". The person's time zone is not the box's to know,
+// so the instant is RFC 3339 in UTC, which a page shows in the person's
+// own zone as it shows its other times (Prism's `said_words`). A driver
+// asks it only of a reset the program named.
 func UntilWords(resets int64) string {
-	return "it lifts at " + time.Unix(resets, 0).UTC().Format("15:04 UTC on 2 January 2006")
+	return "it lifts at " + time.Unix(resets, 0).UTC().Format(time.RFC3339)
 }
 
 // Reason is the text of a refusal or a turn's error: the driver's one-line

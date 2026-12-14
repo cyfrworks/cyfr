@@ -193,6 +193,25 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
     {:ok, socket}
   end
 
+  # The athanor's servers moved (`Cyfr.Bus.Connections`,
+  # `Cyfr.Bus.ProgramRows`): their rows are read again and a server added
+  # since is asked; before the first load there is nothing to read again.
+  def update(%{servers_moved: true}, %{assigns: %{loaded: true}} = socket) do
+    {:noreply, socket} =
+      CyfrWeb.ContextGuard.guard(socket, fn socket ->
+        {:noreply,
+         socket
+         |> assign(:servers, mcp_servers(socket.assigns.context))
+         |> settle_answers()
+         |> ask_servers()
+         |> judge()}
+      end)
+
+    {:ok, socket}
+  end
+
+  def update(%{servers_moved: true}, socket), do: {:ok, socket}
+
   # The ask card's yes (`PrismWeb.SystemLayer.ask/3`): the act it named.
   def update(%{asked: {event, params}}, socket) do
     {:noreply, socket} = handle_event(event, params, socket)
@@ -667,7 +686,11 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
            }) do
         {:ok, _} ->
           send(self(), {:refresh, :agents})
-          {:noreply, assign(socket, :editor_editing_prompt, nil)}
+
+          {:noreply,
+           socket
+           |> assign(:editor_editing_prompt, nil)
+           |> say(:prompt_saved, :ok, "Prompt saved.")}
 
         {:error, reason} ->
           {:noreply, say(socket, :prompt_save, :error, "Save failed: #{error_message(reason)}")}
@@ -2018,6 +2041,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         >
           Edit prompt
         </button>
+        <.notice said={@said[:prompt_saved]} />
         <div :if={@soul} id="aqua-card-aqua" class="basis-full space-y-1">
           <.member_line
             myself={@myself}

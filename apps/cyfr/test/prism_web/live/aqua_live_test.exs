@@ -214,6 +214,14 @@ defmodule PrismWeb.AquaLiveTest do
     # The group's header says what a turn would have: Aqua's browser is not
     # added, and where to add it.
     browser = "#aqua-group-family-browser"
+
+    # N19: ticked, turning it off reads as what Aqua may do, never as Aqua
+    # already stopped.
+    assert texts(
+             view,
+             browser <> ~s( [data-key="browser.turn_off"] [data-test="aqua-entry-name"])
+           ) == ["Turn the browser setting off"]
+
     assert has_element?(view, browser <> " summary", "not added yet")
 
     assert has_element?(
@@ -6336,6 +6344,26 @@ defmodule PrismWeb.AquaLiveTest do
       )
     end
 
+    # N19: Edit prompt's Save closes the editor and says the prompt was
+    # saved, beside the button that opened it.
+    test "Edit prompt's Save says the prompt was saved", %{conn: conn, ctx: ctx} do
+      aqua_shipped!(ctx)
+      {view, _html} = mount_athanor(conn, "/aqua")
+      view |> element("#aqua-header [phx-click=editor_edit_prompt]") |> render_click()
+
+      view
+      |> form(~s(form[phx-submit="editor_save_prompt"]))
+      |> render_submit(%{"content" => "Keep it warm."})
+
+      refute has_element?(view, ~s(form[phx-submit="editor_save_prompt"]))
+
+      assert has_element?(
+               view,
+               ~s(#aqua-header [data-test="notice"][role="status"]),
+               "Prompt saved."
+             )
+    end
+
     # Each MCP server of the athanor is a group of its own: its tools, then
     # its resources and its prompts, off until the person switches them on
     # there, one entry or the whole group in one update; an entry that
@@ -6732,6 +6760,54 @@ defmodule PrismWeb.AquaLiveTest do
 
       :ok = Agent.update(hold, fn _ -> false end)
       for {:holding, "held", stub} <- drain_holding(), do: send(stub, :go)
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # N3: a page left open hears a server removed, on the topics that
+    # announce it, a connection's and a program row's, and says the
+    # server's entries still on the list are no longer here, without a
+    # reload.
+    test "a page left open says a removed server's tools are no longer here",
+         %{conn: conn, ctx: ctx} do
+      offering_server!(ctx, "docs", ["search", "fetch"])
+      offering_server!(ctx, "more", ["read"])
+
+      {:ok, _} =
+        Cyfr.Test.AquaTool.call(ctx, %{
+          "action" => "update",
+          "name" => "aqua",
+          "tools_add" => ["docs:search", "more:read"]
+        })
+
+      docs = "#aqua-group-server-docs"
+      more = "#aqua-group-server-more"
+      {view, _html} = mount_athanor(conn, "/aqua")
+      settled(fn -> has_element?(view, docs <> ~s([data-state="answered"])) end, "answered")
+      settled(fn -> has_element?(view, more <> ~s([data-state="answered"])) end, "answered")
+
+      # Removed through its operation, which says so on the connections'
+      # topic.
+      assert {:ok, %{deleted: "docs"}} =
+               Opus.ToolServers.Provider.handle("connections", ctx, %{
+                 "action" => "delete",
+                 "name" => "docs"
+               })
+
+      settled(fn -> has_element?(view, docs <> ~s([data-state="gone"])) end, "docs gone")
+      assert has_element?(view, docs <> " summary", "no longer here")
+      assert entries(view, docs) == [{"docs:search", true}]
+
+      # A program row's notice is heard the same way.
+      actor = Sanctum.Context.actor(ctx)
+      {:ok, _} = Arca.ConnectionStorage.delete(actor, "more")
+
+      Cyfr.Bus.broadcast(
+        actor,
+        Cyfr.Bus.program_rows(actor),
+        Cyfr.Bus.ProgramRows.new(actor, :changed)
+      )
+
+      settled(fn -> has_element?(view, more <> ~s([data-state="gone"])) end, "more gone")
       Cyfr.Test.Sandbox.end_views()
     end
 

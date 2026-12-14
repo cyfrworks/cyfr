@@ -26,12 +26,12 @@ defmodule PrismWeb.MyReportsLiveTest do
     {view, _html} = mount_athanor(conn, "/reports")
 
     Prima.Test.Wait.wait_until(
-      fn -> has_element?(view, "a", "Sync push tokens") end,
+      fn -> has_element?(view, "a", "Get a push token") end,
       5_000,
       "the page to offer the sync"
     )
 
-    assert has_element?(view, ~s(a[href$="/registry"]), "Sync push tokens")
+    assert has_element?(view, ~s(a[href$="/registry"]), "Get a push token")
 
     html = render(view)
     assert html =~ "Your reports are read with a push token, and you hold none yet."

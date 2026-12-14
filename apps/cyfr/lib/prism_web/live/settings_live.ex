@@ -1879,64 +1879,34 @@ defmodule PrismWeb.SettingsLive do
             >
               <.timed words={MemoryWords.silent(@memory.unanswered)} />
             </p>
-            <div
-              :if={is_map(@memory) and @memory.days != []}
-              id="memory-days"
-              class="sm:overflow-x-auto"
-            >
-              <%!-- Four columns from the width they fit at, where only a
-                   name too long for them scrolls the table in its frame.
-                   Below it a row stacks: its day and person on a line,
-                   then what, then what it used, so nothing scrolls
-                   sideways. --%>
-              <table id="memory-day-rows" class="block w-full sm:table">
-                <thead class="hidden sm:table-header-group">
-                  <tr>
-                    <th
-                      :for={label <- ["Day (UTC)", "Person", "What", "Used"]}
-                      class="px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500"
-                    >
-                      {label}
-                    </th>
-                  </tr>
-                </thead>
-                <tbody class="block divide-y divide-gray-800 border-t border-gray-800 sm:table-row-group">
-                  <tr
-                    :for={d <- shown_days(@memory.days, @memory_shown)}
-                    class="block space-y-1 py-3 text-sm text-gray-300 sm:table-row sm:space-y-0 sm:py-0"
+            <%!-- The shared table (`CoreComponents.table/1`): four columns
+                 while the page holds them, every cell's words wrapping inside
+                 the card; narrower, each row stacks its cells under their
+                 labels. Nothing scrolls sideways. --%>
+            <div :if={is_map(@memory) and @memory.days != []} id="memory-days">
+              <.table id="memory-day-rows" rows={shown_days(@memory.days, @memory_shown)}>
+                <:col :let={d} label="Day (UTC)">
+                  <span class="whitespace-nowrap">{Date.to_iso8601(d.day)}</span>
+                </:col>
+                <:col :let={d} label="Person">{person_name(d.person)}</:col>
+                <:col :let={d} label="What">
+                  <span :if={d.name} class="block">{d.name}</span>
+                  <span class={["block", d.name && "text-xs text-gray-500"]}>
+                    {MemoryWords.kind(d.kind)}
+                  </span>
+                </:col>
+                <:col :let={d} label="Used">
+                  <span
+                    :for={{line, at} <- Enum.with_index(MemoryWords.used(d))}
+                    class={["block", at > 0 && "text-xs text-gray-500"]}
                   >
-                    <td class="inline-block pr-3 text-gray-500 sm:table-cell sm:px-4 sm:py-3 sm:text-gray-300 sm:whitespace-nowrap">
-                      {Date.to_iso8601(d.day)}
-                    </td>
-                    <td class="inline-block max-w-full break-words sm:table-cell sm:px-4 sm:py-3 sm:whitespace-nowrap">
-                      {person_name(d.person)}
-                    </td>
-                    <td class="block break-words sm:table-cell sm:px-4 sm:py-3 sm:whitespace-nowrap">
-                      <span :if={d.name} class="block">{d.name}</span>
-                      <span class={["block", d.name && "text-xs text-gray-500"]}>
-                        {MemoryWords.kind(d.kind)}
-                      </span>
-                    </td>
-                    <td class="block sm:table-cell sm:px-4 sm:py-3">
-                      <span
-                        :for={{line, at} <- Enum.with_index(MemoryWords.used(d))}
-                        class={[
-                          "block",
-                          if(at > 0, do: "text-xs text-gray-500", else: "sm:whitespace-nowrap")
-                        ]}
-                      >
-                        {line}
-                      </span>
-                      <span
-                        :if={MemoryWords.ended(d.ended) != []}
-                        class="block text-xs text-amber-400"
-                      >
-                        Ended for memory: {Enum.join(MemoryWords.ended(d.ended), "; ")}
-                      </span>
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
+                    {line}
+                  </span>
+                  <span :if={MemoryWords.ended(d.ended) != []} class="block text-xs text-amber-400">
+                    Ended for memory: {Enum.join(MemoryWords.ended(d.ended), "; ")}
+                  </span>
+                </:col>
+              </.table>
             </div>
             <.button
               :if={is_map(@memory) and more_days?(@memory.days, @memory_shown)}

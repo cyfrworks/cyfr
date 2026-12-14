@@ -826,11 +826,17 @@ defmodule PrismWeb.CanvasLive do
   # `hidden` class, never the attribute (which the stylesheet hides with
   # `!important`), is what `JS.toggle`'s inline display overrides, and a
   # patch keeps what the toggle set, More's `aria-expanded` with it. Every
-  # choice from the menu shuts it through `shut_menu/2`. The menu stays
+  # choice from the menu shuts it through `shut_menu/2`, and so does Escape
+  # typed on More or on an item of the menu (`escape_menu/1`), which hands
+  # the keyboard back to More and closes no window (the desktop leaves a key typed on a button alone,
+  # `shell_page.js`'s `desktopKey`). The menu stays
   # inside the screen at every width, above the shelf, and scrolls inside
   # itself; a name cut short is whole in its item's accessible name.
   defp iframe_capsule(assigns) do
-    assigns = assign(assigns, :menu, capsule_menu(assigns.frame.id))
+    assigns =
+      assigns
+      |> assign(:menu, capsule_menu(assigns.frame.id))
+      |> assign(:escape, escape_menu(assigns.frame.id))
 
     ~H"""
     <div
@@ -855,6 +861,8 @@ defmodule PrismWeb.CanvasLive do
         aria-controls={@menu}
         aria-expanded="false"
         data-canvas-action="more"
+        phx-keydown={@escape}
+        phx-key="Escape"
         phx-click={
           JS.toggle(to: "##{@menu}")
           |> JS.toggle_attribute({"aria-expanded", "true", "false"})
@@ -887,6 +895,8 @@ defmodule PrismWeb.CanvasLive do
         <button
           type="button"
           role="menuitem"
+          phx-keydown={@escape}
+          phx-key="Escape"
           data-canvas-menu="minimise"
           phx-click={shut_menu(@frame.id) |> JS.push("frame_minimise", value: %{frame: @frame.id})}
           class="block w-full px-3 py-2 text-left hover:bg-white/10 hover:text-text-primary"
@@ -897,6 +907,8 @@ defmodule PrismWeb.CanvasLive do
           :if={@window}
           type="button"
           role="menuitem"
+          phx-keydown={@escape}
+          phx-key="Escape"
           data-canvas-menu="window"
           phx-click={shut_menu(@window, @frame.id)}
           class="block w-full px-3 py-2 text-left hover:bg-white/10 hover:text-text-primary"
@@ -907,6 +919,8 @@ defmodule PrismWeb.CanvasLive do
           :if={is_nil(@frame.share)}
           type="button"
           role="menuitem"
+          phx-keydown={@escape}
+          phx-key="Escape"
           data-canvas-menu="share"
           phx-click={shut_menu(@frame.id) |> JS.push("share_tincture", value: %{frame: @frame.id})}
           class="block w-full px-3 py-2 text-left hover:bg-white/10 hover:text-text-primary"
@@ -916,6 +930,8 @@ defmodule PrismWeb.CanvasLive do
         <button
           type="button"
           role="menuitem"
+          phx-keydown={@escape}
+          phx-key="Escape"
           data-canvas-menu="close"
           phx-click={
             shut_menu(@frame.id) |> JS.push("close_active_tincture", value: %{frame: @frame.id})
@@ -929,6 +945,8 @@ defmodule PrismWeb.CanvasLive do
           :for={other <- @others}
           type="button"
           role="menuitem"
+          phx-keydown={@escape}
+          phx-key="Escape"
           data-canvas-menu-app={other.ref}
           phx-click={shut_menu(other.push, @frame.id)}
           aria-label={other.title}
@@ -944,6 +962,12 @@ defmodule PrismWeb.CanvasLive do
   end
 
   defp capsule_menu(frame_id), do: "capsule-menu-#{frame_id}"
+
+  # Escape typed on More or on an item of its menu: the menu shut and the
+  # keyboard back on More. LiveView hears a key on the element that has
+  # it, so each of them carries it.
+  defp escape_menu(frame_id),
+    do: shut_menu(frame_id) |> JS.focus(to: "#capsule-#{frame_id} [data-canvas-action=more]")
 
   # The capsule's menu of frame `frame_id` shut, after `js`: hidden, and More
   # told it is collapsed. A patch keeps both, as it keeps what More's own

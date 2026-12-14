@@ -66,6 +66,20 @@ defmodule PrismWeb.WebhooksLiveTest do
       # The form names the target reagent and its function, and no profile.
       refute has_element?(view, ~s(#webhook-form [name="profile_id"]))
 
+      # N10: an empty replay header's box says it is empty, its grey words
+      # never read as a header already in it.
+      for header <- ~w(timestamp_header idempotency_key_header) do
+        [placeholder] =
+          view
+          |> element(~s(#webhook-form input[name="#{header}"]))
+          |> render()
+          |> LazyHTML.from_fragment()
+          |> LazyHTML.query("input")
+          |> LazyHTML.attribute("placeholder")
+
+        assert placeholder =~ ~r/^None set, for example X-Cyfr-/
+      end
+
       render_submit(view, "submit", %{
         "name" => name,
         "target_ref" => "r:local.hook-target",
@@ -334,6 +348,9 @@ defmodule PrismWeb.WebhooksLiveTest do
       view
       |> form("#webhook-form", %{"args_template" => ~s({"n":1.0}), "description" => "after"})
       |> render_submit()
+
+      # N19: a saved Edit says so.
+      assert render(view) =~ "Webhook updated."
 
       {:ok, hook} = Sanctum.Webhook.get(ctx, name)
       assert hook.description == "after"
