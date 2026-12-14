@@ -65,11 +65,17 @@ defmodule Sanctum.Providers.Session do
           auth: :anonymous,
           reduces_authority: true,
           kind: :write,
-          planes: [:external]
+          planes: [:external],
+          answers: [
+            Arg.new("logged_out", {:record, [text("message")]},
+              description: "The caller's session ended"
+            )
+          ]
         ),
         Operation.new("session", "whoami", "Whoami session", [],
           kind: :read,
-          planes: [:external]
+          planes: [:external],
+          answers: [identity_answer()]
         ),
         Operation.new(
           "session",
@@ -83,7 +89,12 @@ defmodule Sanctum.Providers.Session do
           ],
           kind: :write,
           planes: [:external],
-          consent: :interactive
+          consent: :interactive,
+          answers: [
+            Arg.new("name", {:record, [text("name", description: "The name recorded here")]},
+              description: "The person's name here"
+            )
+          ]
         ),
         Operation.new(
           "session",
@@ -92,7 +103,8 @@ defmodule Sanctum.Providers.Session do
           [],
           kind: :read,
           planes: [:external],
-          consent: :interactive
+          consent: :interactive,
+          answers: [keys_answer()]
         ),
         Operation.new(
           "session",
@@ -101,13 +113,18 @@ defmodule Sanctum.Providers.Session do
           [
             Arg.new("session_id", :string,
               required: true,
-              description: "end: the session, by its session_id from session.list"
+              description: "The session, by its session_id"
             )
           ],
           reduces_authority: true,
           kind: :destructive,
           planes: [:external],
-          consent: :interactive
+          consent: :interactive,
+          answers: [
+            Arg.new("ended", {:record, [Arg.new("ended", :boolean, required: true)]},
+              description: "The session signed out"
+            )
+          ]
         ),
         Operation.new(
           "session",
@@ -120,7 +137,8 @@ defmodule Sanctum.Providers.Session do
             )
           ],
           kind: :write,
-          planes: [:external]
+          planes: [:external],
+          answers: unlock_answers()
         ),
         Operation.new(
           "session",
@@ -129,12 +147,25 @@ defmodule Sanctum.Providers.Session do
           [
             Arg.new("proof", :json,
               required: true,
-              description: "lock: the device's lock proof for the session its unlock reserved"
+              description: "The device's signed lock of the browser session it reserved"
             )
           ],
           reduces_authority: true,
           kind: :write,
-          planes: [:external]
+          planes: [:external],
+          answers: [
+            Arg.new(
+              "locked",
+              {:record,
+               [
+                 Arg.new("locked", :boolean,
+                   required: true,
+                   description: "True, the session retired, even when it was already gone"
+                 )
+               ]},
+              description: "The session locked"
+            )
+          ]
         ),
         # The admission of an MCP `resources/read` of the caller's own
         # self-description (`Sanctum.Provider.resources/0`).
@@ -152,13 +183,133 @@ defmodule Sanctum.Providers.Session do
           kind: :read,
           planes: [:external],
           recovery: :replay_safe,
-          resource_schemes: ["sanctum"]
+          resource_schemes: ["sanctum"],
+          answers: [
+            Arg.new(
+              "resource",
+              {:record,
+               [
+                 text("content", description: "The self-description, JSON text"),
+                 text("mimeType")
+               ]},
+              description: "The caller's own self-description"
+            )
+          ]
         )
       ],
       description:
         "Manage user sessions — logout, get local identity, list your account's keys and sessions here and sign one out, or unlock and lock a protected device's session. Registry identity (push tokens, namespaces) is a separate `registry` tool under Compendium.",
       title: "Session Management"
     )
+  end
+
+  # What session's actions answer. No word of an entry names an action: a
+  # view of the tool shows these to a caller shown only some of its actions.
+  defp text(name, opts \\ []), do: Prima.Arg.new(name, :string, [required: true] ++ opts)
+
+  defp identity_answer do
+    Prima.Arg.new(
+      "identity",
+      {:record,
+       [
+         text("user_id", nullable: true),
+         text("email", nullable: true),
+         text("provider", nullable: true),
+         text("athanor_id", nullable: true),
+         Prima.Arg.new("platform_admin", :boolean,
+           required: true,
+           description: "Whether this call carries the operator capability"
+         ),
+         text("session_expires_at",
+           nullable: true,
+           description: "RFC 3339, null for a call with no session"
+         ),
+         text("key_name",
+           nullable: true,
+           description: "The API key that made the call, null for any other"
+         ),
+         text("name", description: "The caller as the screen shows them"),
+         text("role", enum: ["administrator", "person"])
+       ]},
+      description: "The caller here"
+    )
+  end
+
+  defp keys_answer do
+    session =
+      {:record,
+       [
+         text("session_id"),
+         text("browser", nullable: true),
+         text("system", nullable: true),
+         text("signed_in_at", description: "ISO 8601"),
+         text("last_seen_at", description: "ISO 8601"),
+         Prima.Arg.new("current", :boolean,
+           required: true,
+           description: "Whether this is the caller's own session"
+         )
+       ]}
+
+    key =
+      {:record,
+       [
+         text("kid"),
+         text("kind", enum: ["passkey", "device"]),
+         text("code", description: "The key's short code"),
+         text("added_at", description: "ISO 8601"),
+         text("maker", nullable: true),
+         text("name", nullable: true, description: "A device's label, null for a passkey"),
+         Prima.Arg.new("sessions", {:array, Prima.Arg.new(nil, session)},
+           required: true,
+           description: "Its sessions here"
+         )
+       ]}
+
+    Prima.Arg.new(
+      "keys",
+      {:record,
+       [
+         Prima.Arg.new("keys", {:array, Prima.Arg.new(nil, key)},
+           required: true,
+           description: "Every key the account's log lists"
+         ),
+         text("account_page", description: "Where a key is removed from the account")
+       ]},
+      description: "The account's keys and their sessions here"
+    )
+  end
+
+  # An unlock with no arguments answers the challenge the device signs; one
+  # with its proof, the ticket the device's browser redeems. The challenge
+  # is Prima.DeviceCert's own JSON, which the device reads and checks
+  # itself.
+  defp unlock_answers do
+    [
+      Prima.Arg.new(
+        "challenge",
+        {:record,
+         [
+           Prima.Arg.new("challenge", :json,
+             required: true,
+             description: "The challenge the device signs, as the device proof protocol writes it"
+           )
+         ]},
+        description: "Given no arguments: the challenge to sign"
+      ),
+      Prima.Arg.new(
+        "ticket",
+        {:record,
+         [
+           text("ticket", description: "The single-use ticket the device's browser redeems"),
+           text("session_id", description: "The session it reserved"),
+           Prima.Arg.new("expires_at", :integer,
+             required: true,
+             description: "When the ticket expires, Unix milliseconds"
+           )
+         ]},
+        description: "Given its proof: the ticket for the reserved session"
+      )
+    ]
   end
 
   def handle(%Context{} = ctx, %{"action" => "whoami"}) do

@@ -24,6 +24,7 @@ defmodule Sanctum.Providers.Key do
   # handler they gate; Sanctum.Provider assembles its roster from these.
   def definition do
     alias Prima.{Arg, Operation}
+    text = &text/2
 
     Operation.tool(
       [
@@ -48,12 +49,17 @@ defmodule Sanctum.Providers.Key do
                   "made; omitted, it runs any tool"
             ),
             Arg.new("ip_allowlist", {:array, Arg.new(nil, :string)},
-              description: "List of allowed IPs/CIDRs (e.g., ['192.168.1.0/24', '10.0.0.1'])"
+              description: "Allowed IPs or CIDRs (e.g., ['192.168.1.0/24', '10.0.0.1'])"
             )
           ],
           kind: :write,
           planes: [:external],
           permission: :admin,
+          answers: [
+            Arg.new("created", {:record, secret_fields() ++ [text.("created_at", [])]},
+              description: "The key made, with its secret"
+            )
+          ],
           words: %{
             title: "Make the API key",
             sentence: "Whoever holds it acts as you, within its scope, until you revoke it.",
@@ -75,12 +81,29 @@ defmodule Sanctum.Providers.Key do
           ],
           kind: :read,
           planes: [:external],
-          permission: :admin
+          permission: :admin,
+          answers: [
+            Arg.new("key", {:record, key_fields()}, description: "The key, without its secret")
+          ]
         ),
         Operation.new("key", "list", "List key", [],
           kind: :read,
           planes: [:external],
-          permission: :admin
+          permission: :admin,
+          answers: [
+            Arg.new(
+              "keys",
+              {:record,
+               [
+                 Arg.new("keys", {:array, Arg.new(nil, {:record, key_fields()})},
+                   required: true,
+                   description: "The keys not revoked, oldest first, without their secrets"
+                 ),
+                 Arg.new("count", :integer, required: true)
+               ]},
+              description: "The athanor's keys"
+            )
+          ]
         ),
         Operation.new(
           "key",
@@ -94,14 +117,26 @@ defmodule Sanctum.Providers.Key do
             Arg.new("key_id", :string,
               required: true,
               description:
-                "The key's id, as key.list answers it: only that key is revoked, and nothing " <>
-                  "when the name now names another key"
+                "The key's id: only that key is revoked, and nothing when the name now names " <>
+                  "another key"
             )
           ],
           reduces_authority: true,
           kind: :write,
           planes: [:external],
           permission: :admin,
+          answers: [
+            Arg.new(
+              "receipt",
+              {:record,
+               [
+                 Arg.new("revoked", :boolean, required: true),
+                 text.("name", []),
+                 text.("message", description: "What went, in a sentence")
+               ]},
+              description: "The key revoked"
+            )
+          ],
           destroys: "name",
           words: %{
             title: "Revoke the API key",
@@ -123,6 +158,11 @@ defmodule Sanctum.Providers.Key do
           kind: :write,
           planes: [:external],
           permission: :admin,
+          answers: [
+            Arg.new("rotated", {:record, secret_fields() ++ [text.("rotated_at", [])]},
+              description: "The key with its new secret"
+            )
+          ],
           words: %{
             title: "Replace the secret of the API key",
             sentence: "The old secret stops working now: whoever uses the key needs the new one."
@@ -135,14 +175,26 @@ defmodule Sanctum.Providers.Key do
           [
             Arg.new("key_id", :string,
               required: true,
-              description:
-                "The id of your key that restoring this CYFR from a backup suspended (key.list shows it)"
+              description: "The id of your key that restoring this CYFR from a backup suspended"
             )
           ],
           kind: :write,
           planes: [:external],
           permission: :admin,
           consent: :interactive,
+          answers: [
+            Arg.new(
+              "reenabled",
+              {:record,
+               [
+                 Arg.new("reenabled", {:record, key_fields()},
+                   required: true,
+                   description: "The key, without its secret"
+                 )
+               ]},
+              description: "The key re-enabled"
+            )
+          ],
           words: %{
             title: "Re-enable the API key",
             sentence:
@@ -157,6 +209,53 @@ defmodule Sanctum.Providers.Key do
         "Manage API keys - create, get, list, revoke, rotate, or re-enable a key a restore suspended",
       title: "API Key Management"
     )
+  end
+
+  # What key's actions answer. No word of an entry names an action: a view
+  # of the tool shows these to a caller shown only some of its actions.
+  defp text(name, opts), do: Prima.Arg.new(name, :string, [required: true] ++ opts)
+
+  # A key as it is read back (`Sanctum.ApiKey`'s redacted view), never its
+  # secret.
+  defp key_fields do
+    strings = Prima.Arg.new(nil, :string)
+
+    [
+      text("id", []),
+      text("name", []),
+      text("key_prefix", description: "The secret's first characters, to tell keys apart"),
+      Prima.Arg.new("suspended", :boolean,
+        required: true,
+        description: "Suspended when this CYFR was restored from a backup"
+      ),
+      Prima.Arg.new("scope", {:array, strings}, required: true),
+      Prima.Arg.new("tools", {:array, strings},
+        required: true,
+        description: "The only tools it may run; empty, any"
+      ),
+      Prima.Arg.new("scope_unreadable", :boolean,
+        required: true,
+        description: "The stored scope cannot be read, so scope and tools are empty"
+      ),
+      Prima.Arg.new("ip_allowlist", {:array, strings}, required: true, nullable: true),
+      text("created_at", nullable: true, description: "ISO 8601"),
+      text("rotated_at", nullable: true, description: "ISO 8601, null until it is rotated")
+    ]
+  end
+
+  # A key's secret, answered once, when it is made or rotated.
+  defp secret_fields do
+    strings = Prima.Arg.new(nil, :string)
+
+    [
+      text("api_key", description: "The key's secret, answered this once and never again"),
+      text("name", []),
+      Prima.Arg.new("scope", {:array, strings}, required: true),
+      Prima.Arg.new("tools", {:array, strings},
+        required: true,
+        description: "The only tools it may run; empty, any"
+      )
+    ]
   end
 
   def handle(%Context{} = ctx, %{"action" => "list"}) do

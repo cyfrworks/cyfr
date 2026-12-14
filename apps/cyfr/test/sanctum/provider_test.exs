@@ -327,6 +327,135 @@ defmodule Sanctum.ProviderTest do
     end
   end
 
+  # Each success is held to the entry its action declares
+  # (`Prima.Operation`'s `answers`), required fields and all.
+  describe "what the keys and sign-in tools answer" do
+    @answering ~w(key oauth pairing session vault webhook athanor)
+
+    test "every action of the keys and sign-in tools declares what it answers" do
+      tools = Enum.filter(Provider.tools(), &(&1.name in @answering))
+      assert length(tools) == 7
+
+      for tool <- tools,
+          op <- tool.operations,
+          do: assert(match?([_ | _], op.answers), "#{tool.name}.#{op.action}")
+    end
+
+    # A caller shown one action learns of no other from the words of its
+    # arguments and its answers. The permission vocabulary's words, which
+    # key's scope quotes, are `Sanctum.ApiKey`'s own ("List OAuth clients"
+    # names oauth's listing, not key's).
+    test "a view of one action names no other action in an argument's or an answer's words" do
+      vocabulary = Enum.map(Sanctum.ApiKey.permissions(), fn {_name, what} -> what end)
+
+      for tool <- Provider.tools(), tool.name in @answering do
+        actions = Enum.map(tool.operations, & &1.action)
+
+        for action <- actions do
+          view = Prima.Operation.restrict(tool, [action])
+
+          words =
+            [view.input_schema, Map.get(view, :output_schema)]
+            |> descriptions()
+            |> Enum.join(" ")
+            |> String.replace(vocabulary, "")
+            |> String.downcase()
+            |> String.split(~r/[^a-z_]+/)
+
+          assert Enum.filter(actions -- [action], &(&1 in words)) == [],
+                 "#{tool.name}.#{action}"
+        end
+      end
+    end
+
+    test "key's successes are their declared entries", %{ctx: ctx} do
+      ctx = Sanctum.TestContext.issuer!(ctx)
+      held = &Prima.Test.Answers.assert_answer(Provider, "key", &1, &2, &3)
+
+      held.(
+        "create",
+        "created",
+        key_tool(ctx, %{
+          "action" => "create",
+          "name" => "answers",
+          "ip_allowlist" => ["10.0.0.1"]
+        })
+      )
+
+      held.("get", "key", key_tool(ctx, %{"action" => "get", "name" => "answers"}))
+      assert %{keys: [_]} = held.("list", "keys", key_tool(ctx, %{"action" => "list"}))
+      held.("rotate", "rotated", key_tool(ctx, %{"action" => "rotate", "name" => "answers"}))
+      # A rotation stands the key on a row of its own.
+      {:ok, %{id: id}} = Sanctum.ApiKey.get(ctx, "answers")
+
+      Ecto.Query.from(k in Arca.Schemas.ApiKey, where: k.id == ^id)
+      |> Arca.Repo.update_all(set: [suspended: true])
+
+      held.(
+        "reenable",
+        "reenabled",
+        key_tool(ctx, %{"action" => "reenable", "key_id" => id})
+      )
+
+      held.(
+        "revoke",
+        "receipt",
+        key_tool(ctx, %{"action" => "revoke", "name" => "answers", "key_id" => id})
+      )
+    end
+
+    test "session's successes are their declared entries", %{ctx: ctx} do
+      held = &Prima.Test.Answers.assert_answer(Provider, "session", &1, &2, &3)
+
+      held.("whoami", "identity", Provider.handle("session", ctx, %{"action" => "whoami"}))
+
+      for uri <- ["sanctum://identity", "sanctum://permissions"],
+          do: held.("read_resource", "resource", read(ctx, uri))
+
+      {person, user} = Sanctum.TestContext.person!(ctx)
+
+      issuer =
+        Sanctum.TestContext.issuer!(%{person | athanor_id: Sanctum.Test.People.athanor!(user).id})
+
+      address = Sanctum.private_address(instance())
+      {:ok, own} = Sanctum.Session.create(issuer, address: address)
+      {:ok, other} = Sanctum.Session.create(issuer, address: address)
+      {:ok, rows} = Arca.SessionStorage.list_live(instance(), issuer.user_id)
+      other_hash = Sanctum.Session.token_hash(other.token)
+      other_id = Enum.find(rows, &(&1.token_hash == other_hash)).id
+
+      signed_in = %{
+        issuer
+        | session_token_hash: Sanctum.Session.token_hash(own.token),
+          session_address: address,
+          auth_method: :session
+      }
+
+      held.(
+        "end",
+        "ended",
+        Provider.handle("session", signed_in, %{"action" => "end", "session_id" => other_id})
+      )
+
+      held.(
+        "logout",
+        "logged_out",
+        Provider.handle("session", signed_in, %{"action" => "logout"})
+      )
+    end
+  end
+
+  # Every description a schema carries, at any depth.
+  defp descriptions(%{} = schema) do
+    Enum.flat_map(schema, fn
+      {"description", text} when is_binary(text) -> [text]
+      {_key, value} -> descriptions(value)
+    end)
+  end
+
+  defp descriptions(list) when is_list(list), do: Enum.flat_map(list, &descriptions/1)
+  defp descriptions(_other), do: []
+
   describe "secret tool" do
     test "there is no secret tool to route to: the vault tool owns credentials", %{ctx: ctx} do
       {:error, msg} = Provider.handle("secret", ctx, %{"action" => "list"})

@@ -57,7 +57,7 @@ defmodule Sanctum.Providers.Webhook do
             ),
             Arg.new("timestamp_header", :string,
               description:
-                "HTTP header carrying a unix-seconds timestamp for replay protection. When set, HMAC payload becomes '<ts>.<raw_body>' (Stripe-style) and requests outside ±5 min are rejected. Without it (and without idempotency_key_header) a captured delivery replays indefinitely — a signature stays valid forever — so create refuses unless you pass replay_protection: 'none'. Set it to whatever the sender emits ('stripe-signature' carries its own; GitHub has no timestamp header). Empty string clears the field."
+                "HTTP header carrying a unix-seconds timestamp for replay protection. When set, HMAC payload becomes '<ts>.<raw_body>' (Stripe-style) and requests outside ±5 min are rejected. Without it (and without idempotency_key_header) a captured delivery replays indefinitely — a signature stays valid forever — so a webhook with neither is refused unless you pass replay_protection: 'none'. Set it to whatever the sender emits ('stripe-signature' carries its own; GitHub has no timestamp header). Empty string clears the field."
             ),
             Arg.new("idempotency_key_header", :string,
               description:
@@ -65,7 +65,7 @@ defmodule Sanctum.Providers.Webhook do
             ),
             Arg.new("replay_protection", :string,
               description:
-                "Required on create when NEITHER timestamp_header NOR idempotency_key_header is set, and on any update that would clear the last one: pass 'none' to state that this webhook accepts replayed deliveries. There is no default — the decision has to be made rather than fallen into.",
+                "Required when NEITHER timestamp_header NOR idempotency_key_header would be set: pass 'none' to state that this webhook accepts replayed deliveries. There is no default — the decision has to be made rather than fallen into.",
               enum: ["none"]
             ),
             Arg.new("description", :string,
@@ -79,6 +79,7 @@ defmodule Sanctum.Providers.Webhook do
           kind: :write,
           planes: [:external],
           permission: :admin,
+          answers: [created_answer()],
           words: %{
             title: "Make the webhook",
             sentence: "Whoever holds its secret can start its run."
@@ -87,7 +88,21 @@ defmodule Sanctum.Providers.Webhook do
         Operation.new("webhook", "list", "List webhook", [],
           kind: :read,
           planes: [:external, :in_chain],
-          permission: :storage_read
+          permission: :storage_read,
+          answers: [
+            Arg.new(
+              "webhooks",
+              {:record,
+               [
+                 Arg.new("webhooks", {:array, Arg.new(nil, {:record, hook_fields()})},
+                   required: true,
+                   description: "The webhooks not revoked, oldest first, without their secrets"
+                 ),
+                 Arg.new("count", :integer, required: true)
+               ]},
+              description: "The athanor's webhooks"
+            )
+          ]
         ),
         Operation.new(
           "webhook",
@@ -101,7 +116,8 @@ defmodule Sanctum.Providers.Webhook do
           ],
           kind: :read,
           planes: [:external, :in_chain],
-          permission: :storage_read
+          permission: :storage_read,
+          answers: [hook_answer()]
         ),
         Operation.new(
           "webhook",
@@ -130,7 +146,7 @@ defmodule Sanctum.Providers.Webhook do
             ),
             Arg.new("timestamp_header", :string,
               description:
-                "HTTP header carrying a unix-seconds timestamp for replay protection. When set, HMAC payload becomes '<ts>.<raw_body>' (Stripe-style) and requests outside ±5 min are rejected. Without it (and without idempotency_key_header) a captured delivery replays indefinitely — a signature stays valid forever — so create refuses unless you pass replay_protection: 'none'. Set it to whatever the sender emits ('stripe-signature' carries its own; GitHub has no timestamp header). Empty string clears the field."
+                "HTTP header carrying a unix-seconds timestamp for replay protection. When set, HMAC payload becomes '<ts>.<raw_body>' (Stripe-style) and requests outside ±5 min are rejected. Without it (and without idempotency_key_header) a captured delivery replays indefinitely — a signature stays valid forever — so a webhook with neither is refused unless you pass replay_protection: 'none'. Set it to whatever the sender emits ('stripe-signature' carries its own; GitHub has no timestamp header). Empty string clears the field."
             ),
             Arg.new("idempotency_key_header", :string,
               description:
@@ -138,7 +154,7 @@ defmodule Sanctum.Providers.Webhook do
             ),
             Arg.new("replay_protection", :string,
               description:
-                "Required on create when NEITHER timestamp_header NOR idempotency_key_header is set, and on any update that would clear the last one: pass 'none' to state that this webhook accepts replayed deliveries. There is no default — the decision has to be made rather than fallen into.",
+                "Required when NEITHER timestamp_header NOR idempotency_key_header would be set: pass 'none' to state that this webhook accepts replayed deliveries. There is no default — the decision has to be made rather than fallen into.",
               enum: ["none"]
             ),
             Arg.new("description", :string,
@@ -151,7 +167,8 @@ defmodule Sanctum.Providers.Webhook do
           ],
           kind: :write,
           planes: [:external],
-          permission: :admin
+          permission: :admin,
+          answers: [hook_answer()]
         ),
         Operation.new(
           "webhook",
@@ -167,6 +184,21 @@ defmodule Sanctum.Providers.Webhook do
           kind: :write,
           planes: [:external],
           permission: :admin,
+          answers: [
+            Arg.new(
+              "receipt",
+              {:record,
+               [
+                 Arg.new("revoked", :boolean, required: true),
+                 Arg.new("name", :string, required: true),
+                 Arg.new("message", :string,
+                   required: true,
+                   description: "What went, in a sentence"
+                 )
+               ]},
+              description: "The webhook revoked"
+            )
+          ],
           destroys: "name",
           words: %{
             title: "Revoke the webhook",
@@ -188,6 +220,7 @@ defmodule Sanctum.Providers.Webhook do
           kind: :write,
           planes: [:external],
           permission: :admin,
+          answers: [rotated_answer()],
           words: %{
             title: "Replace the secret of the webhook",
             sentence:
@@ -204,13 +237,14 @@ defmodule Sanctum.Providers.Webhook do
             Arg.new("webhook_id", :string,
               required: true,
               description:
-                "The id of your webhook that restoring this CYFR from a backup suspended (webhook.list shows it)"
+                "The id of your webhook that restoring this CYFR from a backup suspended"
             )
           ],
           kind: :write,
           planes: [:external],
           permission: :admin,
           consent: :interactive,
+          answers: [reenabled_answer()],
           words: %{
             title: "Re-enable the webhook",
             sentence:
@@ -224,6 +258,122 @@ defmodule Sanctum.Providers.Webhook do
       description:
         "Manage inbound webhooks — stable URLs that accept HMAC-SHA256-signed POSTs and call a function of a target reagent. Secrets are returned plaintext exactly once on create/rotate.",
       title: "Webhook Management"
+    )
+  end
+
+  # What webhook's actions answer. No word of an entry names an action: a
+  # view of the tool shows these to a caller shown only some of its actions.
+  defp text(name, opts \\ []), do: Prima.Arg.new(name, :string, [required: true] ++ opts)
+
+  defp iso8601(name, opts \\ []), do: text(name, [description: "ISO 8601"] ++ opts)
+
+  defp template,
+    do:
+      Prima.Arg.new("args_template", {:map, Prima.Arg.new(nil, :json)},
+        required: true,
+        description: "The function's arguments every delivery passes, by parameter name"
+      )
+
+  # A webhook as it is read back (`Sanctum.Webhook`'s public view), never
+  # its secret.
+  defp hook_fields do
+    [
+      text("id"),
+      text("name"),
+      text("slug", description: "Its address's last part, /hooks/<slug>"),
+      text("url", nullable: true),
+      text("target_ref"),
+      text("function"),
+      text("signature_header"),
+      text("timestamp_header", nullable: true),
+      text("idempotency_key_header", nullable: true),
+      template(),
+      text("description", nullable: true),
+      Prima.Arg.new("enabled", :boolean, required: true),
+      Prima.Arg.new("suspended", :boolean,
+        required: true,
+        description: "Suspended when this CYFR was restored from a backup"
+      ),
+      text("rate_limit", nullable: true),
+      iso8601("created_at", nullable: true),
+      iso8601("rotated_at", nullable: true)
+    ]
+  end
+
+  defp hook_answer,
+    do:
+      Prima.Arg.new("webhook", {:record, hook_fields()}, description: "The webhook as it stands")
+
+  defp secret,
+    do: text("secret", description: "The signing secret, answered this once and never again")
+
+  defp created_answer do
+    Prima.Arg.new(
+      "created",
+      {:record,
+       [
+         text("name"),
+         text("slug", description: "Its address's last part, /hooks/<slug>"),
+         secret(),
+         text("url"),
+         text("target_ref"),
+         text("function"),
+         template(),
+         text("signature_header"),
+         text("replay_protection",
+           enum: ["none", "timestamp", "idempotency_key", "timestamp+idempotency_key"],
+           description: "What refuses a replayed delivery"
+         ),
+         iso8601("created_at")
+       ]},
+      description: "The webhook made, with its secret"
+    )
+  end
+
+  defp rotated_answer do
+    Prima.Arg.new(
+      "rotated",
+      {:record,
+       [
+         text("name"),
+         text("slug", description: "Its address's last part, /hooks/<slug>"),
+         secret(),
+         text("url", nullable: true),
+         iso8601("rotated_at"),
+         iso8601("previous_expires_at",
+           description: "ISO 8601: until then the old secret signs deliveries too"
+         )
+       ]},
+      description: "The webhook with its new secret"
+    )
+  end
+
+  defp reenabled_answer do
+    Prima.Arg.new(
+      "reenabled",
+      {:record,
+       [
+         Prima.Arg.new(
+           "reenabled",
+           {:record,
+            [
+              text("id"),
+              text("name"),
+              text("slug", description: "Its address's last part, /hooks/<slug>"),
+              text("url", nullable: true),
+              text("target_ref"),
+              text("function"),
+              text("description", nullable: true),
+              Prima.Arg.new("enabled", :boolean, required: true),
+              Prima.Arg.new("suspended", :boolean, required: true),
+              iso8601("created_at", nullable: true),
+              iso8601("rotated_at", nullable: true)
+            ]},
+           required: true,
+           description: "The webhook, without its secret"
+         )
+       ]},
+      description: "The webhook re-enabled"
     )
   end
 

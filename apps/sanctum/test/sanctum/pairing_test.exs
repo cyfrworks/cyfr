@@ -656,6 +656,59 @@ defmodule Sanctum.PairingTest do
     end
   end
 
+  # Each success is held to the entry its action declares
+  # (`Prima.Operation`'s `answers`), as the tool answers it.
+  describe "what the tool answers a device" do
+    test "a renewal, a removal, an allowing again, the list and the waiting passkeys are " <>
+           "their declared entries",
+         %{account: account, dir: dir, device: device, session_ctx: session_ctx} do
+      held = &Prima.Test.Answers.assert_answer(Sanctum.Provider, "pairing", &1, &2, &3)
+      call = &Sanctum.Providers.Pairing.handle(&1, &2)
+      challenge = challenge(device, :renew)
+      renewal = renewal(device, challenge)
+
+      held.(
+        "renew",
+        "renewed",
+        call.(renewing!(device, challenge), %{
+          "action" => "renew",
+          "client_id" => renewal.client_id,
+          "device_key" => Prima.Identity.Encoding.b64(renewal.device_key),
+          "proof" => renewal.proof
+        })
+      )
+
+      held.("list", "clients", call.(session_ctx, %{"action" => "list"}))
+      held.("waiting", "waiting", call.(session_ctx, %{"action" => "waiting"}))
+
+      account = DirectoryServer.add_device!(dir.dir, account)
+      other = Devices.admitted!(account, List.last(account.devices))
+      by_id = %{"client_id" => device.client_id}
+
+      assert %{standing: "removed"} =
+               held.(
+                 "remove",
+                 "standing",
+                 device_confirmed!(
+                   session_ctx,
+                   other,
+                   &call.(&1, Map.put(by_id, "action", "remove"))
+                 )
+               )
+
+      assert %{standing: "revoked"} =
+               held.(
+                 "allow_again",
+                 "standing",
+                 device_confirmed!(
+                   session_ctx,
+                   other,
+                   &call.(&1, Map.put(by_id, "action", "allow_again"))
+                 )
+               )
+    end
+  end
+
   describe "list/1" do
     test "the person's active clients in the athanor, marking the one asking", %{
       device: device

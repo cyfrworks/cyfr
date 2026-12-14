@@ -1285,6 +1285,36 @@ defmodule Sanctum.ProvisioningTest do
       assert_received {:fill_requested, ^id, "provision", false}
     end
 
+    # Each success is held to the entry its action declares
+    # (`Prima.Operation`'s `answers`), a failed fill's record included.
+    test "athanor's successes are their declared entries", %{bundle_dir: bundle_dir} do
+      write_bundle!(bundle_dir)
+      n = System.unique_integer([:positive])
+      ctx = %{Sanctum.TestContext.local() | user_id: "github|https://github.com|creator-#{n}"}
+      held = &Prima.Test.Answers.assert_answer(Sanctum.Provider, "athanor", &1, "athanor", &2)
+      call = &Sanctum.Providers.Athanor.handle(ctx, Map.put(&2, "action", &1))
+
+      failed = unfilled!(ctx.user_id, "Failed #{n}")
+      {_result, _log} = with_log(fn -> Filler.provision(instance(), failed, :no_context) end)
+
+      assert %{provisioned: false, provisioning_failure: %{step: _}} =
+               held.("get", call.("get", %{"athanor" => failed.id}))
+
+      # A person holds one athanor: the second is another person's.
+      ctx = %{ctx | user_id: "github|https://github.com|creator-#{n}-held"}
+      call = &Sanctum.Providers.Athanor.handle(ctx, Map.put(&2, "action", &1))
+      athanor = unfilled!(ctx.user_id, "Held #{n}")
+      assert %{provisioning_failure: nil} = held.("get", call.("get", %{"athanor" => athanor.id}))
+
+      held.(
+        "settings",
+        call.("settings", %{"athanor" => athanor.id, "settings" => %{"held" => %{"n" => 1}}})
+      )
+
+      assert %{provisioned: true} =
+               held.("provision", call.("provision", %{"athanor" => athanor.id}))
+    end
+
     test "athanor.provision refused for ownership answers the ownership refusal and fills nothing",
          %{bundle_dir: bundle_dir} do
       write_bundle!(bundle_dir)

@@ -23,6 +23,7 @@ defmodule Sanctum.Providers.OAuth do
   # handler they gate; Sanctum.Provider assembles its roster from these.
   def definition do
     alias Prima.{Arg, Operation}
+    text = fn name, opts -> Arg.new(name, :string, [required: true] ++ opts) end
     # External only, like every other credential write (key.create,
     # vault.create, webhook.create). This one writes the operator's
     # OAuth *client* secret, so a reagent reaching it from inside
@@ -64,6 +65,18 @@ defmodule Sanctum.Providers.OAuth do
           kind: :write,
           planes: [:external],
           consent: :interactive,
+          answers: [
+            Arg.new(
+              "stored",
+              {:record,
+               [
+                 text.("status", enum: ["ok"]),
+                 text.("provider", []),
+                 text.("message", description: "What was stored, in a sentence")
+               ]},
+              description: "The client stored"
+            )
+          ],
           words: %{
             title: "Set the sign-in app of the provider",
             sentence: "Accounts at this provider connect through the app you entered.",
@@ -73,7 +86,40 @@ defmodule Sanctum.Providers.OAuth do
         Operation.new("oauth", "list", "List oauth", [],
           kind: :read,
           planes: [:external],
-          permission: :vault_read
+          permission: :vault_read,
+          answers: [
+            Arg.new(
+              "clients",
+              {:record,
+               [
+                 Arg.new(
+                   "providers",
+                   {:array,
+                    Arg.new(
+                      nil,
+                      {:record,
+                       [
+                         text.("id", description: "The stored client's id (opc_…)"),
+                         text.("provider", []),
+                         text.("created_by", nullable: true, description: "Who stored it"),
+                         text.("updated_at", description: "ISO 8601")
+                       ]}
+                    )},
+                   required: true,
+                   description: "The providers with a client stored, never its secret"
+                 ),
+                 Arg.new("count", :integer, required: true),
+                 text.("redirect_uri",
+                   description: "The return address a provider's client registers"
+                 ),
+                 Arg.new("presets", {:array, Arg.new(nil, :string)},
+                   required: true,
+                   description: "The providers whose endpoints are preset"
+                 )
+               ]},
+              description: "The stored clients and what setting one needs"
+            )
+          ]
         ),
         Operation.new(
           "oauth",
@@ -87,13 +133,25 @@ defmodule Sanctum.Providers.OAuth do
             Arg.new("id", :string,
               required: true,
               description:
-                "The stored client's id (opc_…), as list answers it: a client set over " <>
-                  "it since is another and is not removed"
+                "The stored client's id (opc_…): a client set over it since is another " <>
+                  "and is not removed"
             )
           ],
           kind: :destructive,
           planes: [:external],
           consent: :interactive,
+          answers: [
+            Arg.new(
+              "receipt",
+              {:record,
+               [
+                 text.("status", enum: ["deleted"]),
+                 text.("provider", []),
+                 text.("id", description: "The removed client's id")
+               ]},
+              description: "The client removed"
+            )
+          ],
           destroys: "provider",
           describe: {__MODULE__, :described_delete_client},
           words: %{
