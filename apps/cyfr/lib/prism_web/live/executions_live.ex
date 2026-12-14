@@ -442,7 +442,10 @@ defmodule PrismWeb.ExecutionsLive do
       >
         <%!-- Fixed to the card's width: each column keeps its share, a long
               reference or function is cut with its whole text on hover, and
-              the rest wraps, so no row runs past the card. --%>
+              the rest wraps, so no row runs past the card. Below the page's
+              @xl width (its main, a size container) Duration, Execution and
+              Started are left out: the run's row above says its count, time
+              and age, and a row's detail its ids. --%>
         <table class="w-full table-fixed">
           <thead class="border-b border-gray-800 bg-gray-900/60">
             <tr>
@@ -455,13 +458,13 @@ defmodule PrismWeb.ExecutionsLive do
               <th class="w-[10%] px-4 py-2 text-left text-[10px] font-medium uppercase tracking-wider text-gray-500">
                 Status
               </th>
-              <th class="w-[10%] px-4 py-2 text-left text-[10px] font-medium uppercase tracking-wider text-gray-500">
+              <th class="hidden w-[10%] px-4 py-2 text-left text-[10px] font-medium uppercase tracking-wider text-gray-500 @xl:table-cell">
                 Duration
               </th>
-              <th class="w-[16%] px-4 py-2 text-left text-[10px] font-medium uppercase tracking-wider text-gray-500">
+              <th class="hidden w-[16%] px-4 py-2 text-left text-[10px] font-medium uppercase tracking-wider text-gray-500 @xl:table-cell">
                 Execution
               </th>
-              <th class="w-[12%] px-4 py-2 text-left text-[10px] font-medium uppercase tracking-wider text-gray-500">
+              <th class="hidden w-[12%] px-4 py-2 text-left text-[10px] font-medium uppercase tracking-wider text-gray-500 @xl:table-cell">
                 Started
               </th>
             </tr>
@@ -548,13 +551,13 @@ defmodule PrismWeb.ExecutionsLive do
                         cancel
                       </button>
                     </td>
-                    <td class="px-4 py-2 text-sm text-gray-300 break-words">
+                    <td class="hidden px-4 py-2 text-sm text-gray-300 break-words @xl:table-cell">
                       {format_duration(f(exec, :duration_ms))}
                     </td>
-                    <td class="px-4 py-2 text-sm break-words">
+                    <td class="hidden px-4 py-2 text-sm break-words @xl:table-cell">
                       <span class="text-blue-400 font-mono text-xs" title={eid}>{short(eid)}</span>
                     </td>
-                    <td class="px-4 py-2 text-sm break-words">
+                    <td class="hidden px-4 py-2 text-sm break-words @xl:table-cell">
                       <span class="text-xs text-gray-400">
                         <.ago at={f(exec, :started_at)} />
                       </span>

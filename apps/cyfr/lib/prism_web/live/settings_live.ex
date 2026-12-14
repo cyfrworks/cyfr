@@ -1359,7 +1359,7 @@ defmodule PrismWeb.SettingsLive do
                   </div>
                 </:col>
                 <:col :let={r} label="Asked by">{asked_by(r)}</:col>
-                <:col :let={r} label="Identifier" class="hidden sm:table-cell">{r.value}</:col>
+                <:col :let={r} label="Identifier">{r.value}</:col>
               </.table>
             </div>
 
@@ -1406,7 +1406,7 @@ defmodule PrismWeb.SettingsLive do
               </:col>
               <:col :let={e} label="Kind">{e.kind}</:col>
               <:col :let={e} label="Note">{e.note || "-"}</:col>
-              <:col :let={e} label="Entry" class="hidden sm:table-cell">{e.value}</:col>
+              <:col :let={e} label="Entry">{e.value}</:col>
             </.table>
 
             <div id="admins" class="mt-6">
