@@ -209,7 +209,6 @@ func TestDestroyAsk_AnActOnlyAPersonMakesIsAskedNothing(t *testing.T) {
 			term.lines <- []byte("ledgr")
 			out, err := runCLI(t, srv, "call", tool, args)
 			if len(term.lines) != 1 {
-				<-term.lines
 				t.Fatalf("the terminal was asked: %q (%v)", out, err)
 			}
 			<-term.lines
