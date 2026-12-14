@@ -8137,6 +8137,47 @@ defmodule Aqua.ProgramTest do
       end
     end
 
+    # A turn's call of an outside tool stands on the server's revision the
+    # turn read: once the server changed, the call is refused before
+    # anything reaches it, and its step closes as a refusal in the table's
+    # sentence, never as the server's own failure.
+    @tag harness: :api
+    test "a call of a server changed since the turn read it is refused, and closes as a " <>
+           "refusal in its own words",
+         %{ctx: ctx, thread: thread} do
+      stub = HTTPStub.open()
+      served!(ctx, stub, "gh", [search_tool("Search my code")], path: "/a")
+      offer!(ctx, ["gh:search"])
+
+      turn =
+        api_turn!(ctx, thread, "search for it", [
+          {:probe, self()},
+          asking([{"ask-1", "gh__search", %{"q" => "cyfr"}}]),
+          answer("Done.")
+        ])
+
+      loop = run(ctx, turn)
+      assert_receive {:scripted_probe, model, _child}, 30_000
+
+      {:ok, _} =
+        Arca.ConnectionStorage.update(Sanctum.Context.actor(ctx), "gh", %{
+          url: "http://127.0.0.1:#{stub.port}/b"
+        })
+
+      send(model, :continue)
+      assert :completed = Task.await(loop, 60_000)
+
+      {:ok, steps} = Tape.steps(ctx, turn)
+      step = Enum.find(steps, &(&1.tool == "gh:search"))
+      said = Prima.Refusal.message({:server_moved, "gh"})
+
+      assert {step.tool, step.dispatch_state, step.outcome, step.error} ==
+               {"gh:search", "closed", "denied", said}
+
+      assert %Prima.Refusal{class: :conflict} = Prima.Refusal.classify({:server_moved, "gh"})
+      refute_received {:called, _path, %{"name" => "search"}}
+    end
+
     # A member's settings moved while a start discovers its servers: the
     # turn's start finds its pinned settings gone and says so from the
     # refusal table, never as the reason's name.

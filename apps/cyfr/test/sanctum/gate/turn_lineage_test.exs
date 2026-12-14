@@ -418,15 +418,22 @@ defmodule Sanctum.Gate.TurnLineageTest do
       assert {:ok, %{"content" => [_]}} = call.(server_digest: offered)
       assert_received :tools_call
 
-      assert {:error, %Refusal{stage: :admission, reason: {:conflict, _}}} = call.([])
+      assert {:error, %Refusal{stage: :admission, reason: {:server_moved, "upstream"}}} =
+               call.([])
+
       refute_received :tools_call
 
       {:ok, _} = Arca.ConnectionStorage.update(actor, "upstream", %{url: url <> "?moved=1"})
 
-      assert {:error, %Refusal{stage: :admission, reason: {:conflict, message}}} =
-               call.(server_digest: offered)
+      assert {:error,
+              %Refusal{
+                stage: :admission,
+                class: :conflict,
+                reason: {:server_moved, "upstream"},
+                message: message
+              }} = call.(server_digest: offered)
 
-      assert message =~ "Server 'upstream' changed since this turn read its tools"
+      assert message =~ "Server 'upstream' changed since its tools were read"
       refute_received :tools_call
     end
 

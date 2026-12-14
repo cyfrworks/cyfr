@@ -426,8 +426,8 @@ defmodule Opus.ToolServers.Proxy do
   then names exactly that revision; without it the row is read here, once.
   `digest:`, given, is the revision a turn's call was offered under: a row
   of another revision, or a condition naming none, is refused
-  `{:conflict, _}` before anything else of the row is judged. It never
-  admits what the row's own checks would refuse.
+  `{:server_moved, server_name}` before anything else of the row is
+  judged. It never admits what the row's own checks would refuse.
   """
   @impl Sanctum.Proxy
   @spec resolve(String.t(), Context.t(), :in_chain | :external, keyword()) ::
@@ -469,11 +469,7 @@ defmodule Opus.ToolServers.Proxy do
       {:ok, digest} ->
         if is_binary(digest) and row_digest(server) == digest,
           do: :ok,
-          else:
-            {:error,
-             {:conflict,
-              "Server '#{server_name}' changed since this turn read its tools — " <>
-                "the next turn reads it again"}}
+          else: {:error, {:server_moved, server_name}}
     end
   end
 
@@ -725,9 +721,9 @@ defmodule Opus.ToolServers.Proxy do
 
       # Another configuration's process stands under the name: the call was
       # admitted for a revision no process serves, so it is refused as a
-      # server whose configuration moved since it was granted.
+      # server whose configuration moved since its tools were read.
       {:error, :configuration_moved} ->
-        {:error, :tool_server_not_granted}
+        {:error, {:server_moved, server_name}}
 
       # The start failure's reason may carry the row's configuration, its
       # credentials among them: the log names the server and reports the

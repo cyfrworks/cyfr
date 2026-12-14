@@ -2028,7 +2028,8 @@ defmodule Aqua.Loop do
   defp normalise(other), do: other
 
   # The step's result row and outcome: `ok`, `error`, `denied` for a
-  # refusal by the policy or the chain, `skipped` for a call not started,
+  # refusal by the policy, the chain or an outside server's owner,
+  # `skipped` for a call not started,
   # or `uncertain` for a call closed with its outcome unknown — with the
   # threads the result carries, joined in the same transaction.
   defp close(%State{} = state, step, call, result, threads \\ []) do
@@ -2051,6 +2052,15 @@ defmodule Aqua.Loop do
 
         {:error, %Prima.Refusal{stage: :admission, reason: {:invoke_denied, _}} = refusal} ->
           {"denied", refusal.message, true}
+
+        # An outside server that moved since the turn read its tools: its
+        # call is refused before anything reaches the server, in the
+        # table's sentence, never as the server's own failure.
+        {:error, %Prima.Refusal{reason: {:server_moved, _}} = refusal} ->
+          {"denied", refusal.message, true}
+
+        {:error, {:server_moved, _} = moved} ->
+          {"denied", Prima.Refusal.message(moved), true}
 
         {:error, {:launch, reason}} ->
           {"error", describe(reason), true}

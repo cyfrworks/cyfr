@@ -102,9 +102,9 @@ defmodule Sanctum.Proxy do
   target then names; without it the row is read once. `opts[:digest]`,
   given, is a condition the call stands on, a turn's
   (`Sanctum.Gate.call_in_turn/4`): the digest of the server revision it
-  was offered under, refused `{:conflict, _}` when the row's
-  (`Sanctum.ToolServerDigest.from_server/1`) is another or the condition
-  names none. It only refuses: a call it lets through resolves as one
+  was offered under, refused `{:server_moved, server_name}` when the
+  row's (`Sanctum.ToolServerDigest.from_server/1`) is another or the
+  condition names none. It only refuses: a call it lets through resolves as one
   without it.
   """
   @callback resolve(name :: String.t(), Context.t(), plane(), opts :: keyword()) ::

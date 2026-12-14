@@ -693,7 +693,7 @@ defmodule Opus.ToolServers.ProxyTest do
       target = %{server: row, server_name: "revised", remote_tool: "probe"}
 
       assert Proxy.dispatch(target, ctx, %{"q" => 1}, :external) ==
-               {:error, :tool_server_not_granted}
+               {:error, {:server_moved, "revised"}}
     end
   end
 

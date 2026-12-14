@@ -315,8 +315,9 @@ defmodule Sanctum.Dispatch do
 
   An outside tool (`server:tool`) is called under the condition
   `opts[:server_digest]`, the digest of the server's revision the call
-  was offered under: the server's owner refuses the call when the server
-  it reads now is of another revision, or when the call names none
+  was offered under: the server's owner refuses the call
+  `{:server_moved, server}`, class conflict, when the server it reads now
+  is of another revision, or when the call names none
   (`c:Sanctum.Proxy.resolve/4`). The condition can only refuse: the call
   it lets through is decided as one without it.
 
