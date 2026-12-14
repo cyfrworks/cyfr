@@ -430,7 +430,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       args = %{"action" => "reset", "name" => name, "shown" => params["shown"]}
 
       case call_aqua(socket.assigns.context, args) do
-        {:ok, %{reverted: reverted}} ->
+        {:ok, %{reverted: reverted, kept: kept}} ->
           send(self(), {:refresh, :agents})
 
           {:noreply,
@@ -438,7 +438,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
              socket,
              {:member, name},
              :info,
-             "Restored to what ships: #{Enum.join(reverted, ", ")}."
+             "Restored to what ships: #{paths_or_nothing(reverted)}. Kept: #{paths_or_nothing(kept)}."
            )}
 
         {:error, reason} ->
@@ -829,6 +829,9 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   # it: a crew member's row, the form that makes one, Aqua's prompt, what
   # Aqua may use, or a shipped canvas's row. A later one said there
   # replaces it.
+  defp paths_or_nothing([]), do: "nothing"
+  defp paths_or_nothing(paths), do: Enum.join(paths, ", ")
+
   defp say(socket, place, kind, text),
     do: update(socket, :said, &Map.put(&1, place, {kind, text}))
 

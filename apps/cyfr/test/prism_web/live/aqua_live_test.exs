@@ -2062,18 +2062,29 @@ defmodule PrismWeb.AquaLiveTest do
       assert has_element?(view, "#aqua-restore-result", "scout.md")
       assert has_element?(view, "#aqua-restore-result", "Kept (0)")
 
-      {:ok, %{"content_digest" => digest}} = get_agent(ctx, "aqua")
+      # A crew member of a seed of the test's own, held and then edited:
+      # its card offers Revert to shipped, a reset by its name.
+      seed = Cyfr.Test.SeedBundle.isolate_from!(Application.fetch_env!(:arca, :seed_path))
+      File.mkdir_p!(Path.join(seed, "aqua/crew"))
+      File.write!(Path.join(seed, "aqua/crew/guide.md"), "---\ntitle: Guide\n---\n")
+      {:ok, _} = Cyfr.Test.AquaTool.call(ctx, %{"action" => "reset", "name" => "guide"})
 
       {:ok, _} =
-        Cyfr.Test.AquaTool.call(ctx, %{
-          "action" => "update",
-          "name" => "aqua",
-          "content" => "Answer in French.",
-          "expected_digest" => digest
-        })
+        Cyfr.Test.AquaTool.call(ctx, %{"action" => "update", "name" => "guide", "title" => "Mine"})
 
-      view |> with_target("#aqua-agents") |> render_click("editor_revert", %{"name" => "aqua"})
-      assert render(view) =~ "Restored to what ships: aqua/aqua.md. Kept: nothing."
+      {view, _html} = mount_athanor(conn, "/aqua")
+      edit!(view, "guide")
+
+      view
+      |> element("#aqua-card-guide button[phx-click=ask_removal]", "Revert to shipped")
+      |> render_click()
+
+      answer_ask(view)
+
+      settled(
+        fn -> render(view) =~ "Restored to what ships: aqua/crew/guide.md. Kept: nothing." end,
+        "the named reset's receipt"
+      )
     end
 
     test "a crew member made here is offered the soul's tools and holds none of its own",

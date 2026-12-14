@@ -175,7 +175,7 @@ defmodule PrismWeb.AquaLive.RestoreComponent do
               {path}
             </code>
           </p>
-          <p :if={not @reset_result.all?} class="text-gray-500">
+          <p class="text-gray-500">
             Kept ({length(@reset_result.kept)}):
             <span :if={@reset_result.kept == []} class="text-gray-600">
               nothing this athanor made
