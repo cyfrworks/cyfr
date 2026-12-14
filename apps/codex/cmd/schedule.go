@@ -4,9 +4,12 @@
 package cmd
 
 import (
+	"context"
+	"errors"
 	"fmt"
-	"github.com/cyfr/codex/internal/ops"
 
+	"github.com/cyfr/codex/internal/mcp"
+	"github.com/cyfr/codex/internal/ops"
 	"github.com/cyfr/codex/internal/output"
 
 	"github.com/spf13/cobra"
@@ -56,9 +59,14 @@ var scheduleListCmd = &cobra.Command{
 		if err := renderResult(result); err != nil {
 			return err
 		}
-		// The page is not the whole: the owner says when more remain.
-		if more, _ := result["more"].(bool); more && !flagJSON {
-			fmt.Printf("More schedules remain: cyfr schedule list --offset %v\n", result["next_offset"])
+		// The page is not the whole: the owner says when more remain, and
+		// where the next page starts.
+		var page ops.ScheduleListAnswer
+		if err := ops.ReadAnswer(result, &page); err != nil {
+			return errors.New("CYFR's answer to schedule.list is not the shape this command line reads; it is shown above as given.")
+		}
+		if page.More && page.NextOffset != nil && !flagJSON {
+			fmt.Printf("More schedules remain: cyfr schedule list --offset %d\n", *page.NextOffset)
 		}
 		return nil
 	},
@@ -96,16 +104,14 @@ var scheduleUpdateCmd = &cobra.Command{
 	RunE: func(cmd *cobra.Command, args []string) error {
 		client := newClient()
 
-		read, err := client.CallTool(cmd.Context(), ops.Schedule, ops.ScheduleGetArgs{ScheduleId: args[0]})
+		read, err := readSchedule(cmd.Context(), client, args[0])
 		if err != nil {
-			return handleToolError(err)
+			return err
 		}
-		definition, _ := read["definition"].(string)
-		id, _ := read["schedule_id"].(string)
 
 		// The schedule read, by its id: never the name again, which a
 		// schedule made since under it would answer to.
-		toolArgs := ops.ScheduleUpdateArgs{ScheduleId: id, Definition: definition}
+		toolArgs := ops.ScheduleUpdateArgs{ScheduleId: read.ScheduleId, Definition: read.Definition}
 		if cmd.Flags().Changed("name") {
 			v, _ := cmd.Flags().GetString("name")
 			toolArgs.Name = ops.Value(v)
@@ -195,21 +201,32 @@ var scheduleDeleteCmd = &cobra.Command{
 		// the call sends the id. What went is the ask's own line with no
 		// terminal, and the owner's answer below on both roads.
 		client := newClient()
-		read, err := client.CallTool(cmd.Context(), ops.Schedule, ops.ScheduleGetArgs{ScheduleId: args[0]})
+		read, err := readSchedule(cmd.Context(), client, args[0])
 		if err != nil {
-			return handleToolError(err)
-		}
-		id, _ := read["schedule_id"].(string)
-		if id == "" {
-			return fmt.Errorf("the schedule %s names no schedule id", args[0])
+			return err
 		}
 
-		result, err := client.CallToolShowing(cmd.Context(), ops.Schedule, ops.ScheduleDeleteArgs{ScheduleId: id}, args[0])
+		result, err := client.CallToolShowing(cmd.Context(), ops.Schedule, ops.ScheduleDeleteArgs{ScheduleId: read.ScheduleId}, args[0])
 		if err != nil {
 			return handleToolError(err)
 		}
 		return renderResult(result)
 	},
+}
+
+// readSchedule reads the schedule an update or a delete acts on, by the id or
+// name given. A read the command line cannot read as schedule.get's answer,
+// or one whose id or definition is empty, stops the command before any write.
+func readSchedule(ctx context.Context, client *mcp.Client, schedule string) (ops.ScheduleGetAnswer, error) {
+	var read ops.ScheduleGetAnswer
+	result, err := client.CallTool(ctx, ops.Schedule, ops.ScheduleGetArgs{ScheduleId: schedule})
+	if err != nil {
+		return read, handleToolError(err)
+	}
+	if err := ops.ReadAnswer(result, &read); err != nil || read.ScheduleId == "" || read.Definition == "" {
+		return read, errors.New("CYFR's answer to schedule.get is not the shape this command line reads; nothing was changed.")
+	}
+	return read, nil
 }
 
 // addMissedRunsFlags declares a schedule's missed-run policy on create and

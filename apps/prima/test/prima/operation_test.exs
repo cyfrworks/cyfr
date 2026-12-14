@@ -615,4 +615,232 @@ defmodule Prima.OperationTest do
     assert Operation.restrict(definition, ["unknown"]) == nil
     assert Operation.valid_planes() == [:external, :in_chain]
   end
+
+  describe "answers" do
+    defp record(name, fields), do: Arg.new(name, {:record, fields})
+    defp text(name, opts \\ []), do: Arg.new(name, :string, [required: true] ++ opts)
+
+    defp answering(action, answers, opts \\ []) do
+      Operation.new(
+        "answering",
+        action,
+        "Answer #{action}",
+        [],
+        Keyword.merge([kind: :read, planes: [:external, :in_chain], answers: answers], opts)
+      )
+    end
+
+    test "an action declares named entries of any type; a wait gets the woken string from here" do
+      op = answering("one", [record("one", [text("id")])])
+      assert [%Arg{name: "one"}] = op.answers
+
+      waits =
+        answering("wait", [record("done", [text("id")])], recovery: :replay_safe, waits: true)
+
+      assert [%Arg{name: "done"}] = waits.answers
+
+      assert [%Arg{name: "done"}, %Arg{name: "woken", type: :string} = woken] =
+               Operation.entries(waits)
+
+      assert Arg.check(woken, Operation.woken_answer()) == nil
+      assert answering("json", [Arg.new("own", :json)]).answers |> hd() |> Map.get(:type) == :json
+
+      for bad <- [[], [record("x", [])] ++ [record("x", [])], [:not_an_arg]] do
+        assert_raise ArgumentError, fn -> answering("bad", bad) end
+      end
+
+      assert_raise ArgumentError, ~r/woken/, fn -> answering("bad", [text("woken")]) end
+
+      assert_raise ArgumentError, ~r/different types/, fn ->
+        answering("bad", [record("a", [text("id")]), record("b", [Arg.new("id", :integer)])])
+      end
+    end
+
+    test "a tool's output schema is the answers of the actions a view keeps, only when all are objects" do
+      read = answering("read", [record("item", [text("id")])])
+      list = answering("list", [record("page", [text("next")])])
+      write = answering("write", [record("receipt", [text("gone")])], kind: :write)
+
+      whole = Operation.tool([read, list, write])
+
+      assert %{"type" => "object", "anyOf" => schemas} = whole.output_schema
+      assert Enum.map(schemas, &Map.keys(&1["properties"])) == [["id"], ["next"], ["gone"]]
+
+      reads = Operation.restrict(whole, ["read", "list"])
+
+      assert Enum.map(reads.output_schema["anyOf"], &Map.keys(&1["properties"])) == [
+               ["id"],
+               ["next"]
+             ]
+
+      assert Operation.restrict(whole, ["read"]).output_schema ==
+               Arg.value_schema(hd(read.answers))
+
+      waits =
+        answering("wait", [record("done", [text("id")])], recovery: :replay_safe, waits: true)
+
+      own = answering("own", [Arg.new("own", :json)])
+
+      undeclared =
+        Operation.new("answering", "plain", "Plain", [], kind: :read, planes: [:external])
+
+      for other <- [waits, own, undeclared] do
+        tool = Operation.tool([read, other])
+        refute Map.has_key?(tool, :output_schema), other.action
+        assert Operation.restrict(tool, ["read"]).output_schema["properties"]["id"]
+      end
+
+      assert_raise ArgumentError, ~r/unknown tool metadata/, fn ->
+        Operation.tool([read], output_schema: %{"type" => "object"})
+      end
+    end
+
+    test "answer_error/3 holds the answer as the wire carries it to the one entry named" do
+      op =
+        answering("refresh", [
+          record("one", [text("refreshed")]),
+          record("all", [
+            text("refreshed"),
+            Arg.new("failed", {:array, Arg.new(nil, :string)}, required: true)
+          ])
+        ])
+
+      assert Operation.answer_error(op, "one", %{refreshed: "r"}) == nil
+      assert Operation.answer_error(op, "all", %{refreshed: "r", failed: []}) == nil
+      assert Operation.answer_error(op, "all", %{refreshed: "r"}) =~ "failed"
+      assert Operation.answer_error(op, "one", %{refreshed: "r", failed: []}) =~ "failed"
+      assert Operation.answer_error(op, "some", %{}) =~ "no answer named some"
+      assert Operation.answer_error(op, "one", %{refreshed: self()}) =~ "not JSON"
+    end
+
+    test "example_answer/3 builds every entry as its handler answers it, full and least" do
+      op =
+        answering("get", [
+          record("item", [
+            text("id"),
+            text("state", enum: ["on", "off"]),
+            Arg.new("note", :string),
+            Arg.new("next", :integer, required: true, nullable: true),
+            Arg.new("tags", {:array, Arg.new(nil, :string)}, required: true),
+            Arg.new("own", :json, required: true),
+            Arg.new("by", {:map, Arg.new(nil, :boolean)}, required: true)
+          ])
+        ])
+
+      assert Operation.example_answer(op, "item", :full) == %{
+               id: "x",
+               state: "on",
+               note: "x",
+               next: 1,
+               tags: ["x"],
+               own: %{"n" => 9_007_199_254_740_993, "f" => 1.0},
+               by: %{"k" => true}
+             }
+
+      assert Operation.example_answer(op, "item", :least) ==
+               %{id: "x", state: "on", next: nil, tags: [], own: nil, by: %{}}
+
+      for size <- [:full, :least] do
+        assert Operation.answer_error(op, "item", Operation.example_answer(op, "item", size)) ==
+                 nil
+      end
+    end
+
+    test "a wait declares its own answers, and woken is on every wait however it was built" do
+      wait = &answering("wait", &1, recovery: :replay_safe, waits: true)
+      assert_raise ArgumentError, fn -> wait.([]) end
+
+      read = answering("read", [record("done", [text("id")])], recovery: :replay_safe)
+      rebuilt = %{read | waits: true}
+      assert [%Arg{name: "done"}, %Arg{name: "woken"}] = Operation.entries(rebuilt)
+      refute Map.has_key?(Operation.tool([rebuilt]), :output_schema)
+    end
+
+    test "an answer's enum lists strings alone, and no constraint is declared that an example cannot meet" do
+      for field <- [
+            Arg.new("code", :integer, enum: [1, 2], required: true),
+            Arg.new("status", :string, nullable: true, enum: ["active", nil], required: true),
+            Arg.new("digits", :string, required: true, pattern: "^[0-9]+$"),
+            Arg.new("one", {:record, [Arg.new("optional", :string)]}, required: true, min: 1)
+          ] do
+        assert_raise ArgumentError, ~r/answer/, fn -> answering("bad", [record("r", [field])]) end
+      end
+
+      reply = answering("reply", [Arg.new("reply", :string, nullable: true)])
+      assert Operation.example_answer(reply, "reply", :least) == nil
+
+      for {name, type, opts} <- [
+            {"empty", :string, [max: 0]},
+            {"empty_list", {:array, Arg.new(nil, :integer)}, [max: 0]},
+            {"empty_map", {:map, Arg.new(nil, :string)}, [max: 0]},
+            {"bound", :integer, [min: 1.5]}
+          ],
+          op = answering(name, [Arg.new(name, type, opts)]),
+          size <- [:full, :least] do
+        assert Operation.answer_error(op, name, Operation.example_answer(op, name, size)) == nil,
+               "#{name} #{size}"
+      end
+    end
+
+    # Jason raises, rather than answering an error, for a map key that is
+    # no string and for an improper list: such an answer is the check's
+    # sentence like any other it cannot encode.
+    test "answer_error/3 answers its sentence for an answer whose encoding raises" do
+      op = answering("write", [Arg.new("own", :json)], kind: :write)
+
+      for answer <- [%{entry: %{{:key, 1} => 12}}, %{items: [1 | 2]}] do
+        assert Operation.answer_error(op, "own", answer) =~ "not JSON", inspect(answer)
+      end
+    end
+
+    test "a wait's woken entry is checked and built as a declared one is" do
+      wait =
+        answering("wait", [record("done", [text("id")])], recovery: :replay_safe, waits: true)
+
+      woken = Operation.woken_answer()
+      assert Operation.answer_error(wait, "woken", woken) == nil
+      assert Operation.answer_error(wait, "woken", "slept") =~ "answer"
+      assert Operation.example_answer(wait, "woken", :full) == woken
+      assert Operation.example_answer(wait, "woken", :least) == woken
+    end
+
+    # A declaration is validated where it is built; narrowing a listing
+    # rebuilds the views of operations already validated, so it runs no
+    # example and no check. The kept operation here was changed after it
+    # was built into one validate!/1 refuses: restrict/2 serves it as it is.
+    test "restrict/2 validates nothing again" do
+      read = answering("read", [record("item", [text("id")])])
+      list = answering("list", [record("page", [text("next")])])
+      tool = Operation.tool([read, list])
+
+      refused = %{read | answers: [record("item", [text("id", pattern: "^[0-9]+$")])]}
+      assert_raise ArgumentError, fn -> Operation.validate!(refused) end
+
+      narrowed = Operation.restrict(%{tool | operations: [refused, list]}, ["read"])
+      assert narrowed.output_schema["properties"]["id"]["pattern"] == "^[0-9]+$"
+    end
+
+    # The generator makes no string a pattern accepts: such a field carries
+    # its own example, held to the field's declaration like every other.
+    test "a constrained field carries its own example, which its declaration must accept" do
+      hex = "^[a-f0-9]{64}$"
+      digest = String.duplicate("a", 64)
+
+      op =
+        answering("get", [
+          record("soul", [text("content_digest", pattern: hex, example: digest)])
+        ])
+
+      for size <- [:full, :least] do
+        assert Operation.example_answer(op, "soul", size) == %{content_digest: digest}
+
+        assert Operation.answer_error(op, "soul", Operation.example_answer(op, "soul", size)) ==
+                 nil
+      end
+
+      assert_raise ArgumentError, ~r/example/, fn ->
+        answering("get", [record("soul", [text("content_digest", pattern: hex, example: "x")])])
+      end
+    end
+  end
 end

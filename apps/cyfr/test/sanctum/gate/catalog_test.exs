@@ -117,9 +117,37 @@ defmodule Sanctum.Gate.CatalogTest do
         assert tool ==
                  Prima.Operation.tool(
                    tool.operations,
-                   Map.to_list(Map.take(tool, ~w(description title icons output_schema)a))
+                   Map.to_list(Map.take(tool, ~w(description title icons)a))
                  )
       end
+    end
+
+    # A reader of an answer is shown what it does with the least answer
+    # its declaration allows: the tool keeps its name and declarations,
+    # every call answers that entry, and the configured provider serves
+    # again once the block returns.
+    test "a provider's tools answer their least answers for a block, under their own names" do
+      ctx = Sanctum.TestContext.local()
+      [tool] = Opus.Schedules.Provider.tools()
+      get = Enum.find(tool.operations, &(&1.action == "get"))
+      least = Prima.Operation.example_answer(get, "schedule", :least)
+
+      Cyfr.Test.LeastAnswers.serve(Opus.Schedules.Provider, fn ->
+        assert {:ok, ^least} =
+                 Sanctum.Gate.call_external("schedule", ctx, %{
+                   "action" => "get",
+                   "schedule_id" => "nightly"
+                 })
+
+        assert {:ok, %{operations: operations}} = Catalog.get_tool("schedule")
+        assert operations == tool.operations
+      end)
+
+      assert {:error, {:not_found, "Schedule", "nightly"}} =
+               Sanctum.Gate.call_external("schedule", ctx, %{
+                 "action" => "get",
+                 "schedule_id" => "nightly"
+               })
     end
 
     test "tools are sorted by name" do

@@ -260,6 +260,114 @@ defmodule Opus.Schedules.ProviderTest do
     end
   end
 
+  # Each success is held to the entry its action declares
+  # (`Prima.Operation`'s `answers`), required fields and all.
+  describe "what each action answers" do
+    test "every action of schedule declares what it answers" do
+      [tool] = Provider.tools()
+      assert Enum.all?(tool.operations, &match?([_ | _], &1.answers))
+    end
+
+    # A caller shown one action of schedule learns of no other from the
+    # tool's words: no description, of the tool, an argument or an answer,
+    # names another action.
+    test "a view of one action names no other action in any description" do
+      [tool] = Provider.tools()
+      actions = Enum.map(tool.operations, & &1.action)
+
+      for action <- actions do
+        view = Prima.Operation.restrict(tool, [action])
+
+        words =
+          [view.description, view.input_schema, Map.get(view, :output_schema)]
+          |> Jason.encode!()
+          |> String.downcase()
+          |> String.split(~r/[^a-z_]+/)
+
+        assert Enum.filter(actions -- [action], &(&1 in words)) == [], action
+      end
+    end
+
+    test "each success is its declared entry", %{ctx: ctx} do
+      call = fn action, args ->
+        Provider.handle("schedule", ctx, Map.put(args, "action", action))
+      end
+
+      held = &Prima.Test.Answers.assert_answer(Provider, "schedule", &1, &2, &3)
+
+      created =
+        held.(
+          "create",
+          "schedule",
+          call.("create", %{
+            "name" => "answers",
+            "cron_expression" => "*/5 * * * *",
+            "reference" => "r:local.test:1.0.0",
+            "input" => @call,
+            "metadata" => %{"by" => "test"}
+          })
+        )
+
+      id = created.schedule_id
+      by_id = %{"schedule_id" => id}
+
+      held.("get", "schedule", call.("get", by_id))
+
+      # A second schedule, so a page of one has more after it.
+      {:ok, _second} =
+        call.("create", %{
+          "name" => "answers-2",
+          "cron_expression" => "*/5 * * * *",
+          "reference" => "r:local.test:1.0.0",
+          "input" => @call
+        })
+
+      held.("list", "page", call.("list", %{}))
+      assert %{more: true, next_offset: 1} = held.("list", "page", call.("list", %{"limit" => 1}))
+
+      held.(
+        "update",
+        "schedule",
+        call.("update", %{
+          "schedule_id" => id,
+          "name" => "answers-renamed",
+          "definition" => read!(ctx, id)
+        })
+      )
+
+      held.("pause", "schedule", call.("pause", by_id))
+      held.("resume", "schedule", call.("resume", by_id))
+      held.("re_resolve", "schedule", call.("re_resolve", by_id))
+      held.("delete", "receipt", call.("delete", by_id))
+    end
+
+    # A receipt reads only what its entry requires: handed a least answer
+    # naming the schedule, the card shows the schedule.
+    test "the receipts of create and delete read their least answers", %{ctx: ctx} do
+      {:ok, %{schedule_id: id}} =
+        Provider.handle("schedule", ctx, %{
+          "action" => "create",
+          "name" => "least-receipt",
+          "cron_expression" => "*/5 * * * *",
+          "reference" => "r:local.test:1.0.0",
+          "input" => @call
+        })
+
+      [tool] = Provider.tools()
+
+      for {action, entry, receipt} <- [
+            {"create", "schedule", &Provider.described_create/3},
+            {"delete", "receipt", &Provider.described_delete/3}
+          ] do
+        op = Enum.find(tool.operations, &(&1.action == action))
+        least = %{Prima.Operation.example_answer(op, entry, :least) | schedule_id: id}
+
+        assert {:ok, %{details: %{"schedule" => "least-receipt"}, kept: %{schedule_id: ^id}}} =
+                 receipt.(ctx, %{}, least)
+      end
+    end
+  end
+
   describe "tools/0" do
     test "returns schedule tool definition" do
       tools = Provider.tools()

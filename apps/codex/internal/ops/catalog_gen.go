@@ -947,6 +947,30 @@ func ArgsFor(tool, action string) any {
 	return nil
 }
 
+// AnswerFor answers a new value of the answer type of tool's action, nil
+// for an action that declares no answer or that the catalog does not serve.
+func AnswerFor(tool, action string) any {
+	switch tool + "." + action {
+	case "schedule.create":
+		return &ScheduleCreateAnswer{}
+	case "schedule.delete":
+		return &ScheduleDeleteAnswer{}
+	case "schedule.get":
+		return &ScheduleGetAnswer{}
+	case "schedule.list":
+		return &ScheduleListAnswer{}
+	case "schedule.pause":
+		return &SchedulePauseAnswer{}
+	case "schedule.re_resolve":
+		return &ScheduleReResolveAnswer{}
+	case "schedule.resume":
+		return &ScheduleResumeAnswer{}
+	case "schedule.update":
+		return &ScheduleUpdateAnswer{}
+	}
+	return nil
+}
+
 // AquaCreateArgs carries arguments for aqua.create.
 type AquaCreateArgs struct {
 	// Soul ('aqua'), crew member or guide (for get/update/delete/reset), a scroll by its pack and its name, like 'mine:research' (for the other skill_* actions), or a pack's own name, like 'review' (for skill_pack)
@@ -6176,23 +6200,23 @@ func (args *RetentionSetArgsSettings) UnmarshalJSON(data []byte) error {
 
 // ScheduleCreateArgs carries arguments for schedule.create.
 type ScheduleCreateArgs struct {
-	// Human-readable schedule name, unique within the athanor (create/update)
+	// Human-readable schedule name, unique within the athanor
 	Name string `json:"name"`
-	// Cron expression, read in UTC, e.g. '*/5 * * * *' (create/update): a cron_expression or an at. Minimum 1-minute interval. A time of day a person names is in their own time zone: write it in UTC.
+	// Cron expression, read in UTC, e.g. '*/5 * * * *': a cron_expression or an at. Minimum 1-minute interval. A time of day a person names is in their own time zone: write it in UTC.
 	CronExpression Field[string] `json:"cron_expression,omitzero"`
-	// Instead of cron_expression, the one time it fires, ISO 8601 with its offset, e.g. '2026-11-26T09:00:00+01:00' (create/update): at least a minute and at most a year ahead, rounded up to the minute. It fires once, however late, and is then removed.
+	// Instead of cron_expression, the one time it fires, ISO 8601 with its offset, e.g. '2026-11-26T09:00:00+01:00': at least a minute and at most a year ahead, rounded up to the minute. It fires once, however late, and is then removed.
 	At Field[string] `json:"at,omitzero"`
-	// The reagent's reference (e.g. 'r:local.http'), or agent:local.aqua for a line for Aqua (create/update)
+	// The reagent's reference (e.g. 'r:local.http'), or agent:local.aqua for a line for Aqua
 	Reference string `json:"reference"`
-	// For a reagent, the call each fire runs: {"function": name, "args": {…}}, the function by its canonical name (e.g. 'api#fetch') and its arguments; for a line for Aqua (reference agent:local.aqua), {"line": text} (create/update)
+	// For a reagent, the call each fire runs: {"function": name, "args": {…}}, the function by its canonical name (e.g. 'api#fetch') and its arguments; for a line for Aqua (reference agent:local.aqua), {"line": text}
 	Input map[string]any `json:"input"`
-	// Optional metadata (create/update); an empty object is none, and clears it at update. `keep_outcome: true` files every completed run's output as a note in the schedule's athanor, named by `note_name` or, when unset, by the schedule's id; each run replaces the note before it.
+	// Optional metadata; an empty object is none, and clears what the schedule held. `keep_outcome: true` files every completed run's output as a note in the schedule's athanor, named by `note_name` or, when unset, by the schedule's id; each run replaces the note before it.
 	Metadata Field[map[string]any] `json:"metadata,omitzero"`
 	// Whether a due occurrence runs while another of this schedule is still open (default forbid)
 	Concurrency Field[string] `json:"concurrency,omitzero"`
-	// What becomes of due times the server missed (create/update): skip them (default), or catch_up on up to catch_up_limit of them, oldest first
+	// What becomes of due times the server missed: skip them (default), or catch_up on up to catch_up_limit of them, oldest first
 	MissedRuns Field[string] `json:"missed_runs,omitzero"`
-	// How many missed times one catch-up fires, 1 to 24 (create/update; required with catch_up, refused with skip; null is no limit)
+	// How many missed times one catch-up fires, 1 to 24 (required with catch_up, refused with skip; null is no limit)
 	CatchUpLimit Field[*int] `json:"catch_up_limit,omitzero"`
 }
 
@@ -6218,7 +6242,7 @@ func (args *ScheduleCreateArgs) UnmarshalJSON(data []byte) error {
 
 // ScheduleDeleteArgs carries arguments for schedule.delete.
 type ScheduleDeleteArgs struct {
-	// Schedule ID or name (get/update/pause/resume/delete)
+	// Schedule ID or name
 	ScheduleId string `json:"schedule_id"`
 }
 
@@ -6244,7 +6268,7 @@ func (args *ScheduleDeleteArgs) UnmarshalJSON(data []byte) error {
 
 // ScheduleGetArgs carries arguments for schedule.get.
 type ScheduleGetArgs struct {
-	// Schedule ID or name (get/update/pause/resume/delete)
+	// Schedule ID or name
 	ScheduleId string `json:"schedule_id"`
 }
 
@@ -6270,11 +6294,11 @@ func (args *ScheduleGetArgs) UnmarshalJSON(data []byte) error {
 
 // ScheduleListArgs carries arguments for schedule.list.
 type ScheduleListArgs struct {
-	// Maximum results to return (list), at least 1 and at most 1000
+	// Maximum results to return, at least 1 and at most 1000
 	Limit Field[int] `json:"limit,omitzero"`
-	// How many schedules to pass over before the first one listed (list); a list that has more answers more: true and the next_offset to ask for
+	// How many schedules to pass over before the first one listed; a page that has more answers more: true and the next_offset to ask for
 	Offset Field[int] `json:"offset,omitzero"`
-	// made (default): newest made first; next_run: the active schedules that will run, soonest first (list)
+	// made (default): newest made first; next_run: the active schedules that will run, soonest first
 	Order Field[string] `json:"order,omitzero"`
 }
 
@@ -6300,7 +6324,7 @@ func (args *ScheduleListArgs) UnmarshalJSON(data []byte) error {
 
 // SchedulePauseArgs carries arguments for schedule.pause.
 type SchedulePauseArgs struct {
-	// Schedule ID or name (get/update/pause/resume/delete)
+	// Schedule ID or name
 	ScheduleId string `json:"schedule_id"`
 }
 
@@ -6326,7 +6350,7 @@ func (args *SchedulePauseArgs) UnmarshalJSON(data []byte) error {
 
 // ScheduleReResolveArgs carries arguments for schedule.re_resolve.
 type ScheduleReResolveArgs struct {
-	// Schedule ID or name (get/update/pause/resume/delete)
+	// Schedule ID or name
 	ScheduleId string `json:"schedule_id"`
 }
 
@@ -6352,7 +6376,7 @@ func (args *ScheduleReResolveArgs) UnmarshalJSON(data []byte) error {
 
 // ScheduleResumeArgs carries arguments for schedule.resume.
 type ScheduleResumeArgs struct {
-	// Schedule ID or name (get/update/pause/resume/delete)
+	// Schedule ID or name
 	ScheduleId string `json:"schedule_id"`
 }
 
@@ -6378,27 +6402,27 @@ func (args *ScheduleResumeArgs) UnmarshalJSON(data []byte) error {
 
 // ScheduleUpdateArgs carries arguments for schedule.update.
 type ScheduleUpdateArgs struct {
-	// Schedule ID or name (get/update/pause/resume/delete)
+	// Schedule ID or name
 	ScheduleId string `json:"schedule_id"`
-	// Human-readable schedule name, unique within the athanor (create/update)
+	// Human-readable schedule name, unique within the athanor
 	Name Field[string] `json:"name,omitzero"`
-	// Cron expression, read in UTC, e.g. '*/5 * * * *' (create/update): a cron_expression or an at. Minimum 1-minute interval. A time of day a person names is in their own time zone: write it in UTC.
+	// Cron expression, read in UTC, e.g. '*/5 * * * *': a cron_expression or an at. Minimum 1-minute interval. A time of day a person names is in their own time zone: write it in UTC.
 	CronExpression Field[string] `json:"cron_expression,omitzero"`
-	// Instead of cron_expression, the one time it fires, ISO 8601 with its offset, e.g. '2026-11-26T09:00:00+01:00' (create/update): at least a minute and at most a year ahead, rounded up to the minute. It fires once, however late, and is then removed.
+	// Instead of cron_expression, the one time it fires, ISO 8601 with its offset, e.g. '2026-11-26T09:00:00+01:00': at least a minute and at most a year ahead, rounded up to the minute. It fires once, however late, and is then removed.
 	At Field[string] `json:"at,omitzero"`
 	// The reagent's reference to run, or agent:local.aqua for a line for Aqua
 	Reference Field[string] `json:"reference,omitzero"`
-	// For a reagent, the call each fire runs: {"function": name, "args": {…}}, the function by its canonical name (e.g. 'api#fetch') and its arguments; for a line for Aqua (reference agent:local.aqua), {"line": text} (create/update)
+	// For a reagent, the call each fire runs: {"function": name, "args": {…}}, the function by its canonical name (e.g. 'api#fetch') and its arguments; for a line for Aqua (reference agent:local.aqua), {"line": text}
 	Input Field[map[string]any] `json:"input,omitzero"`
-	// Optional metadata (create/update); an empty object is none, and clears it at update. `keep_outcome: true` files every completed run's output as a note in the schedule's athanor, named by `note_name` or, when unset, by the schedule's id; each run replaces the note before it.
+	// Optional metadata; an empty object is none, and clears what the schedule held. `keep_outcome: true` files every completed run's output as a note in the schedule's athanor, named by `note_name` or, when unset, by the schedule's id; each run replaces the note before it.
 	Metadata Field[map[string]any] `json:"metadata,omitzero"`
 	// Whether a due occurrence runs while another of this schedule is still open (default forbid)
 	Concurrency Field[string] `json:"concurrency,omitzero"`
-	// What becomes of due times the server missed (create/update): skip them (default), or catch_up on up to catch_up_limit of them, oldest first
+	// What becomes of due times the server missed: skip them (default), or catch_up on up to catch_up_limit of them, oldest first
 	MissedRuns Field[string] `json:"missed_runs,omitzero"`
-	// How many missed times one catch-up fires, 1 to 24 (create/update; required with catch_up, refused with skip; null is no limit)
+	// How many missed times one catch-up fires, 1 to 24 (required with catch_up, refused with skip; null is no limit)
 	CatchUpLimit Field[*int] `json:"catch_up_limit,omitzero"`
-	// The schedule's definition as read: get or list it first and send the definition it answers. The update is refused as changed when the schedule it names is another, or anything an update writes moved since: its name, time, reference, input, chat, metadata, overlapping runs or missed-run policy; a fire or a pause does not move it
+	// The schedule's definition as read: read the schedule first and send the definition its answer carries. The update is refused as changed when the schedule it names is another, or anything an update writes moved since: its name, time, reference, input, chat, metadata, overlapping runs or missed-run policy; a fire, or pausing it, does not move it
 	Definition string `json:"definition"`
 }
 
@@ -8727,4 +8751,509 @@ func (args *WorkspaceOpenArgsAttachmentsItem) UnmarshalJSON(data []byte) error {
 	}
 	*args = WorkspaceOpenArgsAttachmentsItem(value)
 	return nil
+}
+
+// ScheduleCreateAnswer is what schedule.create answers.
+type ScheduleCreateAnswer struct {
+	ScheduleId        string  `json:"schedule_id"`
+	Name              string  `json:"name"`
+	CronExpression    string  `json:"cron_expression"`
+	Once              bool    `json:"once"`
+	Maker             *string `json:"maker"`
+	ThreadId          *string `json:"thread_id"`
+	Reference         string  `json:"reference"`
+	ResolvedReference string  `json:"resolved_reference"`
+	// The schedule's definition as read
+	Definition   string                          `json:"definition"`
+	Input        json.RawMessage                 `json:"input"`
+	Metadata     json.RawMessage                 `json:"metadata"`
+	Status       ScheduleCreateAnswerStatus      `json:"status"`
+	Concurrency  ScheduleCreateAnswerConcurrency `json:"concurrency"`
+	MissedRuns   ScheduleCreateAnswerMissedRuns  `json:"missed_runs"`
+	CatchUpLimit *Int                            `json:"catch_up_limit"`
+	// ISO 8601
+	NextRunAt *string `json:"next_run_at"`
+	// ISO 8601
+	LastRunAt       *string `json:"last_run_at"`
+	LastExecutionId *string `json:"last_execution_id"`
+	RunCount        Int     `json:"run_count"`
+	ErrorCount      Int     `json:"error_count"`
+	LastError       *string `json:"last_error"`
+	// ISO 8601
+	CreatedAt string `json:"created_at"`
+	// ISO 8601
+	UpdatedAt string `json:"updated_at"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *ScheduleCreateAnswer) UnmarshalJSON(data []byte) error {
+	type fields ScheduleCreateAnswer
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = ScheduleCreateAnswer(value)
+	return nil
+}
+
+// ScheduleCreateAnswerStatus is one of "active", "paused".
+type ScheduleCreateAnswerStatus string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *ScheduleCreateAnswerStatus) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "active", "paused")
+}
+
+// ScheduleCreateAnswerConcurrency is one of "forbid", "allow".
+type ScheduleCreateAnswerConcurrency string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *ScheduleCreateAnswerConcurrency) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "forbid", "allow")
+}
+
+// ScheduleCreateAnswerMissedRuns is one of "skip", "catch_up".
+type ScheduleCreateAnswerMissedRuns string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *ScheduleCreateAnswerMissedRuns) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "skip", "catch_up")
+}
+
+// ScheduleDeleteAnswer is what schedule.delete answers.
+type ScheduleDeleteAnswer struct {
+	Deleted    bool   `json:"deleted"`
+	ScheduleId string `json:"schedule_id"`
+	Name       string `json:"name"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *ScheduleDeleteAnswer) UnmarshalJSON(data []byte) error {
+	type fields ScheduleDeleteAnswer
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = ScheduleDeleteAnswer(value)
+	return nil
+}
+
+// ScheduleGetAnswer is what schedule.get answers.
+type ScheduleGetAnswer struct {
+	ScheduleId        string  `json:"schedule_id"`
+	Name              string  `json:"name"`
+	CronExpression    string  `json:"cron_expression"`
+	Once              bool    `json:"once"`
+	Maker             *string `json:"maker"`
+	ThreadId          *string `json:"thread_id"`
+	Reference         string  `json:"reference"`
+	ResolvedReference string  `json:"resolved_reference"`
+	// The schedule's definition as read
+	Definition   string                       `json:"definition"`
+	Input        json.RawMessage              `json:"input"`
+	Metadata     json.RawMessage              `json:"metadata"`
+	Status       ScheduleGetAnswerStatus      `json:"status"`
+	Concurrency  ScheduleGetAnswerConcurrency `json:"concurrency"`
+	MissedRuns   ScheduleGetAnswerMissedRuns  `json:"missed_runs"`
+	CatchUpLimit *Int                         `json:"catch_up_limit"`
+	// ISO 8601
+	NextRunAt *string `json:"next_run_at"`
+	// ISO 8601
+	LastRunAt       *string `json:"last_run_at"`
+	LastExecutionId *string `json:"last_execution_id"`
+	RunCount        Int     `json:"run_count"`
+	ErrorCount      Int     `json:"error_count"`
+	LastError       *string `json:"last_error"`
+	// ISO 8601
+	CreatedAt string `json:"created_at"`
+	// ISO 8601
+	UpdatedAt string `json:"updated_at"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *ScheduleGetAnswer) UnmarshalJSON(data []byte) error {
+	type fields ScheduleGetAnswer
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = ScheduleGetAnswer(value)
+	return nil
+}
+
+// ScheduleGetAnswerStatus is one of "active", "paused".
+type ScheduleGetAnswerStatus string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *ScheduleGetAnswerStatus) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "active", "paused")
+}
+
+// ScheduleGetAnswerConcurrency is one of "forbid", "allow".
+type ScheduleGetAnswerConcurrency string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *ScheduleGetAnswerConcurrency) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "forbid", "allow")
+}
+
+// ScheduleGetAnswerMissedRuns is one of "skip", "catch_up".
+type ScheduleGetAnswerMissedRuns string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *ScheduleGetAnswerMissedRuns) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "skip", "catch_up")
+}
+
+// ScheduleListAnswer is what schedule.list answers.
+type ScheduleListAnswer struct {
+	Schedules []ScheduleListAnswerSchedulesItem `json:"schedules"`
+	More      bool                              `json:"more"`
+	// The offset of the next page, null when no more remain
+	NextOffset *Int `json:"next_offset"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *ScheduleListAnswer) UnmarshalJSON(data []byte) error {
+	type fields ScheduleListAnswer
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = ScheduleListAnswer(value)
+	return nil
+}
+
+type ScheduleListAnswerSchedulesItem struct {
+	ScheduleId        string  `json:"schedule_id"`
+	Name              string  `json:"name"`
+	CronExpression    string  `json:"cron_expression"`
+	Once              bool    `json:"once"`
+	Maker             *string `json:"maker"`
+	ThreadId          *string `json:"thread_id"`
+	Reference         string  `json:"reference"`
+	ResolvedReference string  `json:"resolved_reference"`
+	// The schedule's definition as read
+	Definition   string                                     `json:"definition"`
+	Input        json.RawMessage                            `json:"input"`
+	Metadata     json.RawMessage                            `json:"metadata"`
+	Status       ScheduleListAnswerSchedulesItemStatus      `json:"status"`
+	Concurrency  ScheduleListAnswerSchedulesItemConcurrency `json:"concurrency"`
+	MissedRuns   ScheduleListAnswerSchedulesItemMissedRuns  `json:"missed_runs"`
+	CatchUpLimit *Int                                       `json:"catch_up_limit"`
+	// ISO 8601
+	NextRunAt *string `json:"next_run_at"`
+	// ISO 8601
+	LastRunAt       *string `json:"last_run_at"`
+	LastExecutionId *string `json:"last_execution_id"`
+	RunCount        Int     `json:"run_count"`
+	ErrorCount      Int     `json:"error_count"`
+	LastError       *string `json:"last_error"`
+	// ISO 8601
+	CreatedAt string `json:"created_at"`
+	// ISO 8601
+	UpdatedAt string `json:"updated_at"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *ScheduleListAnswerSchedulesItem) UnmarshalJSON(data []byte) error {
+	type fields ScheduleListAnswerSchedulesItem
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = ScheduleListAnswerSchedulesItem(value)
+	return nil
+}
+
+// ScheduleListAnswerSchedulesItemStatus is one of "active", "paused".
+type ScheduleListAnswerSchedulesItemStatus string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *ScheduleListAnswerSchedulesItemStatus) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "active", "paused")
+}
+
+// ScheduleListAnswerSchedulesItemConcurrency is one of "forbid", "allow".
+type ScheduleListAnswerSchedulesItemConcurrency string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *ScheduleListAnswerSchedulesItemConcurrency) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "forbid", "allow")
+}
+
+// ScheduleListAnswerSchedulesItemMissedRuns is one of "skip", "catch_up".
+type ScheduleListAnswerSchedulesItemMissedRuns string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *ScheduleListAnswerSchedulesItemMissedRuns) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "skip", "catch_up")
+}
+
+// SchedulePauseAnswer is what schedule.pause answers.
+type SchedulePauseAnswer struct {
+	ScheduleId        string  `json:"schedule_id"`
+	Name              string  `json:"name"`
+	CronExpression    string  `json:"cron_expression"`
+	Once              bool    `json:"once"`
+	Maker             *string `json:"maker"`
+	ThreadId          *string `json:"thread_id"`
+	Reference         string  `json:"reference"`
+	ResolvedReference string  `json:"resolved_reference"`
+	// The schedule's definition as read
+	Definition   string                         `json:"definition"`
+	Input        json.RawMessage                `json:"input"`
+	Metadata     json.RawMessage                `json:"metadata"`
+	Status       SchedulePauseAnswerStatus      `json:"status"`
+	Concurrency  SchedulePauseAnswerConcurrency `json:"concurrency"`
+	MissedRuns   SchedulePauseAnswerMissedRuns  `json:"missed_runs"`
+	CatchUpLimit *Int                           `json:"catch_up_limit"`
+	// ISO 8601
+	NextRunAt *string `json:"next_run_at"`
+	// ISO 8601
+	LastRunAt       *string `json:"last_run_at"`
+	LastExecutionId *string `json:"last_execution_id"`
+	RunCount        Int     `json:"run_count"`
+	ErrorCount      Int     `json:"error_count"`
+	LastError       *string `json:"last_error"`
+	// ISO 8601
+	CreatedAt string `json:"created_at"`
+	// ISO 8601
+	UpdatedAt string `json:"updated_at"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *SchedulePauseAnswer) UnmarshalJSON(data []byte) error {
+	type fields SchedulePauseAnswer
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = SchedulePauseAnswer(value)
+	return nil
+}
+
+// SchedulePauseAnswerStatus is one of "active", "paused".
+type SchedulePauseAnswerStatus string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *SchedulePauseAnswerStatus) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "active", "paused")
+}
+
+// SchedulePauseAnswerConcurrency is one of "forbid", "allow".
+type SchedulePauseAnswerConcurrency string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *SchedulePauseAnswerConcurrency) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "forbid", "allow")
+}
+
+// SchedulePauseAnswerMissedRuns is one of "skip", "catch_up".
+type SchedulePauseAnswerMissedRuns string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *SchedulePauseAnswerMissedRuns) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "skip", "catch_up")
+}
+
+// ScheduleReResolveAnswer is what schedule.re_resolve answers.
+type ScheduleReResolveAnswer struct {
+	ScheduleId        string  `json:"schedule_id"`
+	Name              string  `json:"name"`
+	CronExpression    string  `json:"cron_expression"`
+	Once              bool    `json:"once"`
+	Maker             *string `json:"maker"`
+	ThreadId          *string `json:"thread_id"`
+	Reference         string  `json:"reference"`
+	ResolvedReference string  `json:"resolved_reference"`
+	// The schedule's definition as read
+	Definition   string                             `json:"definition"`
+	Input        json.RawMessage                    `json:"input"`
+	Metadata     json.RawMessage                    `json:"metadata"`
+	Status       ScheduleReResolveAnswerStatus      `json:"status"`
+	Concurrency  ScheduleReResolveAnswerConcurrency `json:"concurrency"`
+	MissedRuns   ScheduleReResolveAnswerMissedRuns  `json:"missed_runs"`
+	CatchUpLimit *Int                               `json:"catch_up_limit"`
+	// ISO 8601
+	NextRunAt *string `json:"next_run_at"`
+	// ISO 8601
+	LastRunAt       *string `json:"last_run_at"`
+	LastExecutionId *string `json:"last_execution_id"`
+	RunCount        Int     `json:"run_count"`
+	ErrorCount      Int     `json:"error_count"`
+	LastError       *string `json:"last_error"`
+	// ISO 8601
+	CreatedAt string `json:"created_at"`
+	// ISO 8601
+	UpdatedAt string `json:"updated_at"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *ScheduleReResolveAnswer) UnmarshalJSON(data []byte) error {
+	type fields ScheduleReResolveAnswer
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = ScheduleReResolveAnswer(value)
+	return nil
+}
+
+// ScheduleReResolveAnswerStatus is one of "active", "paused".
+type ScheduleReResolveAnswerStatus string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *ScheduleReResolveAnswerStatus) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "active", "paused")
+}
+
+// ScheduleReResolveAnswerConcurrency is one of "forbid", "allow".
+type ScheduleReResolveAnswerConcurrency string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *ScheduleReResolveAnswerConcurrency) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "forbid", "allow")
+}
+
+// ScheduleReResolveAnswerMissedRuns is one of "skip", "catch_up".
+type ScheduleReResolveAnswerMissedRuns string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *ScheduleReResolveAnswerMissedRuns) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "skip", "catch_up")
+}
+
+// ScheduleResumeAnswer is what schedule.resume answers.
+type ScheduleResumeAnswer struct {
+	ScheduleId        string  `json:"schedule_id"`
+	Name              string  `json:"name"`
+	CronExpression    string  `json:"cron_expression"`
+	Once              bool    `json:"once"`
+	Maker             *string `json:"maker"`
+	ThreadId          *string `json:"thread_id"`
+	Reference         string  `json:"reference"`
+	ResolvedReference string  `json:"resolved_reference"`
+	// The schedule's definition as read
+	Definition   string                          `json:"definition"`
+	Input        json.RawMessage                 `json:"input"`
+	Metadata     json.RawMessage                 `json:"metadata"`
+	Status       ScheduleResumeAnswerStatus      `json:"status"`
+	Concurrency  ScheduleResumeAnswerConcurrency `json:"concurrency"`
+	MissedRuns   ScheduleResumeAnswerMissedRuns  `json:"missed_runs"`
+	CatchUpLimit *Int                            `json:"catch_up_limit"`
+	// ISO 8601
+	NextRunAt *string `json:"next_run_at"`
+	// ISO 8601
+	LastRunAt       *string `json:"last_run_at"`
+	LastExecutionId *string `json:"last_execution_id"`
+	RunCount        Int     `json:"run_count"`
+	ErrorCount      Int     `json:"error_count"`
+	LastError       *string `json:"last_error"`
+	// ISO 8601
+	CreatedAt string `json:"created_at"`
+	// ISO 8601
+	UpdatedAt string `json:"updated_at"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *ScheduleResumeAnswer) UnmarshalJSON(data []byte) error {
+	type fields ScheduleResumeAnswer
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = ScheduleResumeAnswer(value)
+	return nil
+}
+
+// ScheduleResumeAnswerStatus is one of "active", "paused".
+type ScheduleResumeAnswerStatus string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *ScheduleResumeAnswerStatus) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "active", "paused")
+}
+
+// ScheduleResumeAnswerConcurrency is one of "forbid", "allow".
+type ScheduleResumeAnswerConcurrency string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *ScheduleResumeAnswerConcurrency) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "forbid", "allow")
+}
+
+// ScheduleResumeAnswerMissedRuns is one of "skip", "catch_up".
+type ScheduleResumeAnswerMissedRuns string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *ScheduleResumeAnswerMissedRuns) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "skip", "catch_up")
+}
+
+// ScheduleUpdateAnswer is what schedule.update answers.
+type ScheduleUpdateAnswer struct {
+	ScheduleId        string  `json:"schedule_id"`
+	Name              string  `json:"name"`
+	CronExpression    string  `json:"cron_expression"`
+	Once              bool    `json:"once"`
+	Maker             *string `json:"maker"`
+	ThreadId          *string `json:"thread_id"`
+	Reference         string  `json:"reference"`
+	ResolvedReference string  `json:"resolved_reference"`
+	// The schedule's definition as read
+	Definition   string                          `json:"definition"`
+	Input        json.RawMessage                 `json:"input"`
+	Metadata     json.RawMessage                 `json:"metadata"`
+	Status       ScheduleUpdateAnswerStatus      `json:"status"`
+	Concurrency  ScheduleUpdateAnswerConcurrency `json:"concurrency"`
+	MissedRuns   ScheduleUpdateAnswerMissedRuns  `json:"missed_runs"`
+	CatchUpLimit *Int                            `json:"catch_up_limit"`
+	// ISO 8601
+	NextRunAt *string `json:"next_run_at"`
+	// ISO 8601
+	LastRunAt       *string `json:"last_run_at"`
+	LastExecutionId *string `json:"last_execution_id"`
+	RunCount        Int     `json:"run_count"`
+	ErrorCount      Int     `json:"error_count"`
+	LastError       *string `json:"last_error"`
+	// ISO 8601
+	CreatedAt string `json:"created_at"`
+	// ISO 8601
+	UpdatedAt string `json:"updated_at"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *ScheduleUpdateAnswer) UnmarshalJSON(data []byte) error {
+	type fields ScheduleUpdateAnswer
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = ScheduleUpdateAnswer(value)
+	return nil
+}
+
+// ScheduleUpdateAnswerStatus is one of "active", "paused".
+type ScheduleUpdateAnswerStatus string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *ScheduleUpdateAnswerStatus) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "active", "paused")
+}
+
+// ScheduleUpdateAnswerConcurrency is one of "forbid", "allow".
+type ScheduleUpdateAnswerConcurrency string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *ScheduleUpdateAnswerConcurrency) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "forbid", "allow")
+}
+
+// ScheduleUpdateAnswerMissedRuns is one of "skip", "catch_up".
+type ScheduleUpdateAnswerMissedRuns string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *ScheduleUpdateAnswerMissedRuns) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "skip", "catch_up")
 }

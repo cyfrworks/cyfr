@@ -20,6 +20,11 @@ defmodule Prima.Arg do
   binary, a file's text) rather than a value a reader of the call needs:
   `logged/2` is the call as a log records it, each bulk value replaced by
   its size and digest, so no log holds the content itself.
+
+  An answer's field the example generator cannot make a value for (a
+  string a pattern constrains) carries its own `example`, which the
+  examples use in its place and its declaration must accept
+  (`Prima.Operation.example_answer/3`).
   """
 
   @enforce_keys [:name, :type]
@@ -31,6 +36,7 @@ defmodule Prima.Arg do
     :min,
     :max,
     :pattern,
+    :example,
     required: false,
     nullable: false,
     bulk: false,
@@ -56,6 +62,7 @@ defmodule Prima.Arg do
           min: number() | nil,
           max: number() | nil,
           pattern: String.t() | nil,
+          example: term(),
           bulk: boolean(),
           default: term()
         }
@@ -223,6 +230,14 @@ defmodule Prima.Arg do
 
   defp present(map, _key, nil), do: map
   defp present(map, key, value), do: Map.put(map, key, value)
+
+  @doc """
+  Why `value` is not what `arg` declares, or nil when it is: the value
+  check the cast runs, its path `answer`. Unlike `cast/2` it holds a value
+  of any type, and normalizes nothing.
+  """
+  @spec check(t(), term()) :: String.t() | nil
+  def check(%__MODULE__{} = arg, value), do: value_error(arg, value, "answer")
 
   defp cast_record(args, input, parent) when is_map(input) do
     names = Enum.map(args, & &1.name)

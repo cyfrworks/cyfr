@@ -388,7 +388,9 @@ defmodule Prima.MCP.Message do
   declaration: `/mcp`'s `tools/list` and the `tools.list` operation, whose
   callers read MCP's shape, project with it after every narrowing.
   `title`, `icons`, `outputSchema` and `annotations` are present only
-  when the declaration carries them. A CYFR tool's annotations are served
+  when the declaration carries them; `outputSchema` is derived from what
+  the tool's operations declare they answer, as narrowed
+  (`Prima.Operation.output_schema/1`). A CYFR tool's annotations are served
   as it declares them; an outside server's hints under MCP's own names,
   so its tool reads as the server's listing named it.
   """

@@ -141,10 +141,10 @@ defmodule Opus.Schedules.Provider do
   @input_description "For a reagent, the call each fire runs: " <>
                        "{\"function\": name, \"args\": {…}}, the function by its canonical " <>
                        "name (e.g. 'api#fetch') and its arguments; for a line for Aqua " <>
-                       "(reference agent:local.aqua), {\"line\": text} (create/update)"
+                       "(reference agent:local.aqua), {\"line\": text}"
 
-  @metadata_description "Optional metadata (create/update); an empty object is none, and " <>
-                          "clears it at update. `keep_outcome: true` files every completed " <>
+  @metadata_description "Optional metadata; an empty object is none, and clears what the " <>
+                          "schedule held. `keep_outcome: true` files every completed " <>
                           "run's output as a note in the schedule's athanor, named by " <>
                           "`note_name` or, when unset, by the schedule's id; each run replaces " <>
                           "the note before it."
@@ -200,21 +200,20 @@ defmodule Opus.Schedules.Provider do
             [
               Arg.new("name", :string,
                 required: true,
-                description:
-                  "Human-readable schedule name, unique within the athanor (create/update)"
+                description: "Human-readable schedule name, unique within the athanor"
               ),
               Arg.new("cron_expression", :string,
                 description:
-                  "Cron expression, read in UTC, e.g. '*/5 * * * *' (create/update): a cron_expression or an at. Minimum 1-minute interval. A time of day a person names is in their own time zone: write it in UTC."
+                  "Cron expression, read in UTC, e.g. '*/5 * * * *': a cron_expression or an at. Minimum 1-minute interval. A time of day a person names is in their own time zone: write it in UTC."
               ),
               Arg.new("at", :string,
                 description:
-                  "Instead of cron_expression, the one time it fires, ISO 8601 with its offset, e.g. '2026-11-26T09:00:00+01:00' (create/update): at least a minute and at most a year ahead, rounded up to the minute. It fires once, however late, and is then removed."
+                  "Instead of cron_expression, the one time it fires, ISO 8601 with its offset, e.g. '2026-11-26T09:00:00+01:00': at least a minute and at most a year ahead, rounded up to the minute. It fires once, however late, and is then removed."
               ),
               Arg.new("reference", :string,
                 required: true,
                 description:
-                  "The reagent's reference (e.g. 'r:local.http'), or agent:local.aqua for a line for Aqua (create/update)"
+                  "The reagent's reference (e.g. 'r:local.http'), or agent:local.aqua for a line for Aqua"
               ),
               Arg.new("input", {:map, Arg.new(nil, :json)},
                 required: true,
@@ -230,18 +229,19 @@ defmodule Opus.Schedules.Provider do
               ),
               Arg.new("missed_runs", :string,
                 description:
-                  "What becomes of due times the server missed (create/update): skip them (default), or catch_up on up to catch_up_limit of them, oldest first",
+                  "What becomes of due times the server missed: skip them (default), or catch_up on up to catch_up_limit of them, oldest first",
                 enum: ["skip", "catch_up"]
               ),
               Arg.new("catch_up_limit", :integer,
                 nullable: true,
                 description:
-                  "How many missed times one catch-up fires, 1 to #{Opus.Schedules.Scheduler.max_catch_up()} (create/update; required with catch_up, refused with skip; null is no limit)"
+                  "How many missed times one catch-up fires, 1 to #{Opus.Schedules.Scheduler.max_catch_up()} (required with catch_up, refused with skip; null is no limit)"
               )
             ],
             kind: :write,
             planes: [:external, :in_chain],
             permission: :execute,
+            answers: [schedule_answer()],
             describe: {__MODULE__, :described_create},
             words: %{
               title: "Create the schedule",
@@ -256,25 +256,26 @@ defmodule Opus.Schedules.Provider do
             "List schedule",
             [
               Arg.new("limit", :integer,
-                description: "Maximum results to return (list), at least 1 and at most 1000",
+                description: "Maximum results to return, at least 1 and at most 1000",
                 default: 25,
                 min: 1
               ),
               Arg.new("offset", :integer,
                 description:
-                  "How many schedules to pass over before the first one listed (list); a list that has more answers more: true and the next_offset to ask for",
+                  "How many schedules to pass over before the first one listed; a page that has more answers more: true and the next_offset to ask for",
                 default: 0,
                 min: 0
               ),
               Arg.new("order", :string,
                 description:
-                  "made (default): newest made first; next_run: the active schedules that will run, soonest first (list)",
+                  "made (default): newest made first; next_run: the active schedules that will run, soonest first",
                 enum: ["made", "next_run"]
               )
             ],
             kind: :read,
             planes: [:external, :in_chain],
-            permission: :execute
+            permission: :execute,
+            answers: [page_answer()]
           ),
           Operation.new(
             "schedule",
@@ -283,12 +284,13 @@ defmodule Opus.Schedules.Provider do
             [
               Arg.new("schedule_id", :string,
                 required: true,
-                description: "Schedule ID or name (get/update/pause/resume/delete)"
+                description: "Schedule ID or name"
               )
             ],
             kind: :read,
             planes: [:external, :in_chain],
-            permission: :execute
+            permission: :execute,
+            answers: [schedule_answer()]
           ),
           Operation.new(
             "schedule",
@@ -297,19 +299,18 @@ defmodule Opus.Schedules.Provider do
             [
               Arg.new("schedule_id", :string,
                 required: true,
-                description: "Schedule ID or name (get/update/pause/resume/delete)"
+                description: "Schedule ID or name"
               ),
               Arg.new("name", :string,
-                description:
-                  "Human-readable schedule name, unique within the athanor (create/update)"
+                description: "Human-readable schedule name, unique within the athanor"
               ),
               Arg.new("cron_expression", :string,
                 description:
-                  "Cron expression, read in UTC, e.g. '*/5 * * * *' (create/update): a cron_expression or an at. Minimum 1-minute interval. A time of day a person names is in their own time zone: write it in UTC."
+                  "Cron expression, read in UTC, e.g. '*/5 * * * *': a cron_expression or an at. Minimum 1-minute interval. A time of day a person names is in their own time zone: write it in UTC."
               ),
               Arg.new("at", :string,
                 description:
-                  "Instead of cron_expression, the one time it fires, ISO 8601 with its offset, e.g. '2026-11-26T09:00:00+01:00' (create/update): at least a minute and at most a year ahead, rounded up to the minute. It fires once, however late, and is then removed."
+                  "Instead of cron_expression, the one time it fires, ISO 8601 with its offset, e.g. '2026-11-26T09:00:00+01:00': at least a minute and at most a year ahead, rounded up to the minute. It fires once, however late, and is then removed."
               ),
               Arg.new("reference", :string,
                 description:
@@ -326,23 +327,24 @@ defmodule Opus.Schedules.Provider do
               ),
               Arg.new("missed_runs", :string,
                 description:
-                  "What becomes of due times the server missed (create/update): skip them (default), or catch_up on up to catch_up_limit of them, oldest first",
+                  "What becomes of due times the server missed: skip them (default), or catch_up on up to catch_up_limit of them, oldest first",
                 enum: ["skip", "catch_up"]
               ),
               Arg.new("catch_up_limit", :integer,
                 nullable: true,
                 description:
-                  "How many missed times one catch-up fires, 1 to #{Opus.Schedules.Scheduler.max_catch_up()} (create/update; required with catch_up, refused with skip; null is no limit)"
+                  "How many missed times one catch-up fires, 1 to #{Opus.Schedules.Scheduler.max_catch_up()} (required with catch_up, refused with skip; null is no limit)"
               ),
               Arg.new("definition", :string,
                 required: true,
                 description:
-                  "The schedule's definition as read: get or list it first and send the definition it answers. The update is refused as changed when the schedule it names is another, or anything an update writes moved since: its name, time, reference, input, chat, metadata, overlapping runs or missed-run policy; a fire or a pause does not move it"
+                  "The schedule's definition as read: read the schedule first and send the definition its answer carries. The update is refused as changed when the schedule it names is another, or anything an update writes moved since: its name, time, reference, input, chat, metadata, overlapping runs or missed-run policy; a fire, or pausing it, does not move it"
               )
             ],
             kind: :write,
             planes: [:external, :in_chain],
-            permission: :execute
+            permission: :execute,
+            answers: [schedule_answer()]
           ),
           Operation.new(
             "schedule",
@@ -351,12 +353,13 @@ defmodule Opus.Schedules.Provider do
             [
               Arg.new("schedule_id", :string,
                 required: true,
-                description: "Schedule ID or name (get/update/pause/resume/delete)"
+                description: "Schedule ID or name"
               )
             ],
             kind: :write,
             planes: [:external, :in_chain],
-            permission: :execute
+            permission: :execute,
+            answers: [schedule_answer()]
           ),
           Operation.new(
             "schedule",
@@ -365,12 +368,13 @@ defmodule Opus.Schedules.Provider do
             [
               Arg.new("schedule_id", :string,
                 required: true,
-                description: "Schedule ID or name (get/update/pause/resume/delete)"
+                description: "Schedule ID or name"
               )
             ],
             kind: :write,
             planes: [:external, :in_chain],
-            permission: :execute
+            permission: :execute,
+            answers: [schedule_answer()]
           ),
           Operation.new(
             "schedule",
@@ -379,12 +383,13 @@ defmodule Opus.Schedules.Provider do
             [
               Arg.new("schedule_id", :string,
                 required: true,
-                description: "Schedule ID or name (get/update/pause/resume/delete)"
+                description: "Schedule ID or name"
               )
             ],
             kind: :destructive,
             planes: [:external, :in_chain],
             permission: :execute,
+            answers: [receipt_answer()],
             describe: {__MODULE__, :described_delete},
             destroys: "schedule_id",
             words: %{
@@ -400,18 +405,92 @@ defmodule Opus.Schedules.Provider do
             [
               Arg.new("schedule_id", :string,
                 required: true,
-                description: "Schedule ID or name (get/update/pause/resume/delete)"
+                description: "Schedule ID or name"
               )
             ],
             kind: :write,
             planes: [:external],
-            permission: :execute
+            permission: :execute,
+            answers: [schedule_answer()]
           )
         ],
         description:
           "Manage the athanor's schedules: a run of a reagent's function, or a line for Aqua, at a cron time or once",
         title: "Cron Schedule"
       )
+    ]
+  end
+
+  # What schedule's actions answer: the schedule as `format_schedule/1`
+  # builds it, a page of them, and a delete's receipt. No word of an
+  # entry names an action: a view of the tool shows these to a caller
+  # shown only some of its actions.
+  defp schedule_answer,
+    do:
+      Prima.Arg.new("schedule", {:record, schedule_fields()},
+        description: "The schedule as it stands"
+      )
+
+  defp page_answer do
+    Prima.Arg.new(
+      "page",
+      {:record,
+       [
+         Prima.Arg.new("schedules", {:array, Prima.Arg.new(nil, {:record, schedule_fields()})},
+           required: true
+         ),
+         Prima.Arg.new("more", :boolean, required: true),
+         Prima.Arg.new("next_offset", :integer,
+           required: true,
+           nullable: true,
+           description: "The offset of the next page, null when no more remain"
+         )
+       ]},
+      description: "A page of schedules"
+    )
+  end
+
+  defp receipt_answer do
+    Prima.Arg.new(
+      "receipt",
+      {:record,
+       [
+         Prima.Arg.new("deleted", :boolean, required: true),
+         Prima.Arg.new("schedule_id", :string, required: true),
+         Prima.Arg.new("name", :string, required: true)
+       ]},
+      description: "The schedule removed"
+    )
+  end
+
+  defp schedule_fields do
+    text = fn name, opts -> Prima.Arg.new(name, :string, [required: true] ++ opts) end
+
+    [
+      text.("schedule_id", []),
+      text.("name", []),
+      text.("cron_expression", []),
+      Prima.Arg.new("once", :boolean, required: true),
+      text.("maker", nullable: true),
+      text.("thread_id", nullable: true),
+      text.("reference", []),
+      text.("resolved_reference", []),
+      text.("definition", description: "The schedule's definition as read"),
+      # The caller's own, null when the stored value cannot be read.
+      Prima.Arg.new("input", :json, required: true, nullable: true),
+      Prima.Arg.new("metadata", :json, required: true, nullable: true),
+      text.("status", enum: Arca.CronSchedule.statuses() -- ["deleted"]),
+      text.("concurrency", enum: ["forbid", "allow"]),
+      text.("missed_runs", enum: ["skip", "catch_up"]),
+      Prima.Arg.new("catch_up_limit", :integer, required: true, nullable: true),
+      text.("next_run_at", nullable: true, description: "ISO 8601"),
+      text.("last_run_at", nullable: true, description: "ISO 8601"),
+      text.("last_execution_id", nullable: true),
+      Prima.Arg.new("run_count", :integer, required: true),
+      Prima.Arg.new("error_count", :integer, required: true),
+      text.("last_error", nullable: true),
+      text.("created_at", description: "ISO 8601"),
+      text.("updated_at", description: "ISO 8601")
     ]
   end
 

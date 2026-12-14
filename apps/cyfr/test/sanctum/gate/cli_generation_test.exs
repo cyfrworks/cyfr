@@ -43,6 +43,137 @@ defmodule Sanctum.Gate.CliGenerationTest do
     refute Cli.current?({:ok, rendered}, Cli.render([changed]))
   end
 
+  test "an operation's answers determine its Go answer type, and AnswerFor names it" do
+    item = Arg.new(nil, {:record, [Arg.new("name", :string, required: true)]})
+
+    operation =
+      Operation.new("example", "refresh", "Refresh example", [],
+        kind: :write,
+        planes: [:external],
+        answers: [
+          Arg.new(
+            "one",
+            {:record,
+             [
+               Arg.new("refreshed", :string, required: true),
+               Arg.new("state", :string, required: true, enum: ["on", "off"]),
+               Arg.new("next", :integer, required: true, nullable: true),
+               Arg.new("own", :json, required: true),
+               Arg.new("items", {:array, item}, required: true)
+             ]}
+          ),
+          Arg.new(
+            "all",
+            {:record,
+             [
+               Arg.new("refreshed", :string, required: true),
+               Arg.new("failed", {:array, Arg.new(nil, :string)}, required: true)
+             ]}
+          )
+        ]
+      )
+
+    own = %{operation | action: "own", answers: [Arg.new("own", :json)]}
+    undeclared = %{operation | action: "plain", answers: nil}
+
+    rendered = Cli.render([operation, own, undeclared])
+
+    assert rendered =~ "type ExampleRefreshAnswer struct"
+    # Required only where every entry requires it.
+    assert rendered =~ ~s(Refreshed string `json:"refreshed"`)
+    assert rendered =~ ~s(State Field[ExampleRefreshAnswerState] `json:"state,omitzero"`)
+    assert rendered =~ ~s(Failed Field[[]string] `json:"failed,omitzero"`)
+    assert rendered =~ ~s(Next Field[*Int] `json:"next,omitzero"`)
+    assert rendered =~ ~s(Own Field[json.RawMessage] `json:"own,omitzero"`)
+    assert rendered =~ "Items Field[[]ExampleRefreshAnswerItemsItem]"
+    assert rendered =~ ~s[decodeEnum(data, (*string)(value), "on", "off")]
+    assert rendered =~ "decodeAnswer(data, &value)"
+    assert rendered =~ "type ExampleOwnAnswer = json.RawMessage"
+    assert rendered =~ ~s(case "example.refresh":\n\t\treturn &ExampleRefreshAnswer{})
+    refute rendered =~ "ExamplePlainAnswer"
+  end
+
+  test "the vector carries each declared entry's full and least example, as the wire carries it" do
+    operation =
+      Operation.new("example", "get", "Get example", [],
+        kind: :read,
+        planes: [:external],
+        answers: [
+          Arg.new(
+            "item",
+            {:record, [Arg.new("id", :string, required: true), Arg.new("own", :json)]}
+          )
+        ]
+      )
+
+    [vectored] = Jason.decode!(Cli.vector([operation]))["operations"]
+
+    assert vectored["answers"] == %{
+             "item" => %{
+               "full" => %{"id" => "x", "own" => %{"n" => 9_007_199_254_740_993, "f" => 1.0}},
+               "least" => %{"id" => "x"},
+               "whole" => %{"id" => "x", "own" => %{"n" => 9_007_199_254_740_993, "f" => 1.0}}
+             }
+           }
+
+    [plain] =
+      Jason.decode!(Cli.vector([%{operation | answers: nil}]))["operations"]
+
+    refute Map.has_key?(plain, "answers")
+  end
+
+  # The whole example writes an integer as a float only where the float
+  # holds it exactly; past 2^53 the integer is written as it is, so the
+  # example still meets its own declaration.
+  test "the whole example keeps an integer a float cannot hold" do
+    big = 9_007_199_254_740_993
+
+    operation =
+      Operation.new("example", "count", "Count example", [],
+        kind: :read,
+        planes: [:external],
+        answers: [
+          Arg.new(
+            "count",
+            {:record,
+             [
+               Arg.new("total", :integer, required: true, min: big),
+               Arg.new("small", :integer, required: true)
+             ]}
+          )
+        ]
+      )
+
+    [vectored] = Jason.decode!(Cli.vector([operation]))["operations"]
+    whole = vectored["answers"]["count"]["whole"]
+
+    assert whole == %{"total" => big, "small" => 1.0}
+    assert Operation.answer_error(operation, "count", whole) == nil
+  end
+
+  # A wait's woken string is one of its entries wherever an entry is read:
+  # the vector carries its examples and its Go answer type is the raw value
+  # a string-or-record answer reads as.
+  test "a wait's woken entry is in its vector and its Go answer type" do
+    done = Arg.new("done", {:record, [Arg.new("id", :string, required: true)]})
+
+    wait =
+      Operation.new("example", "wait", "Wait example", [],
+        kind: :read,
+        planes: [:external],
+        recovery: :replay_safe,
+        waits: true,
+        answers: [done]
+      )
+
+    [vectored] = Jason.decode!(Cli.vector([wait]))["operations"]
+    woken = Operation.woken_answer()
+
+    assert vectored["answers"]["woken"] == %{"full" => woken, "least" => woken, "whole" => woken}
+    assert Map.has_key?(vectored["answers"], "done")
+    assert Cli.render([wait]) =~ "type ExampleWaitAnswer = json.RawMessage"
+  end
+
   test "an operation that declares what it destroys is in Destroys with its argument and sentence" do
     destroying =
       Operation.new(
