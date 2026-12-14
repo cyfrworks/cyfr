@@ -340,6 +340,41 @@ defmodule PrismWeb.CompendiumLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    # A search beside the list says which rows are held only once the page
+    # knows what it holds: while it reads, no row is offered a Pull it may
+    # already hold.
+    test "a search while the page reads offers no Pull for what it may hold", %{conn: conn} do
+      stub = Cyfr.Test.HTTPStub.open()
+      Prima.Test.Env.put_app_env(:cyfr, :registry_url, "127.0.0.1:#{stub.port}")
+
+      Cyfr.Test.HTTPStub.expect_once(stub, "GET", "/v1/entries", fn conn ->
+        conn
+        |> Plug.Conn.put_resp_header("content-type", "application/json")
+        |> Plug.Conn.resp(200, Jason.encode!(%{"entries" => [], "total" => 0}))
+      end)
+
+      hold_reads(nil)
+      {view, _html} = mount_athanor(conn, "/compendium")
+      reader = held_read(view)
+      row = ~s(tr[phx-click="toggle_search_expand"])
+
+      view |> form(~s(form[phx-submit="search"]), %{"query" => "shelf"}) |> render_submit()
+      assert has_element?(view, row, "shelf-tool")
+      refute has_element?(view, ~s(button[phx-click="pull"]))
+      refute has_element?(view, row, "Up to date")
+
+      release_read(reader)
+      listed(view)
+      assert has_element?(view, row, "Up to date")
+
+      refute has_element?(
+               view,
+               ~s(button[phx-click="pull"][phx-value-ref="r:local.shelf-tool:1.0.0"])
+             )
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     # The guard keeps an answer from a page whose session cannot be
     # checked; the read ends all the same, as a list that could not be
     # read, and the next refresh reads again.

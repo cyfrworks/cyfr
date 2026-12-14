@@ -697,7 +697,13 @@ defmodule PrismWeb.CompendiumLive do
 
   # --- Data helpers ---
 
-  defp search_install_status(entry, installed_refs, installed_digests) do
+  # While the page reads what it holds (`@loading`), whether a row is
+  # held is not known: no status and no Pull are offered on a list that
+  # may be out of date.
+  defp search_install_status(_entry, true = _loading, _installed_refs, _installed_digests),
+    do: :unknown
+
+  defp search_install_status(entry, false = _loading, installed_refs, installed_digests) do
     ref = build_search_ref(entry)
 
     cond do
@@ -1022,7 +1028,8 @@ defmodule PrismWeb.CompendiumLive do
               <tbody class="divide-y divide-gray-800">
                 <%= for group <- @search_results do %>
                   <% latest_ref = build_search_ref(group.latest) %>
-                  <% status = search_install_status(group.latest, @installed_refs, @installed_digests) %>
+                  <% status =
+                    search_install_status(group.latest, @loading, @installed_refs, @installed_digests) %>
                   <tr
                     class={"cursor-pointer hover:bg-gray-800/50 #{if @search_expanded == group.name, do: "bg-gray-800/40"}"}
                     phx-click="toggle_search_expand"
@@ -1094,7 +1101,7 @@ defmodule PrismWeb.CompendiumLive do
                         <%= for ver <- group.versions do %>
                           <% ver_ref = build_search_ref(ver) %>
                           <% ver_status =
-                            search_install_status(ver, @installed_refs, @installed_digests) %>
+                            search_install_status(ver, @loading, @installed_refs, @installed_digests) %>
                           <div class="flex items-center justify-between py-1.5">
                             <span class="font-mono text-xs text-gray-300">
                               {entry_field(ver, :version)}
@@ -1108,7 +1115,7 @@ defmodule PrismWeb.CompendiumLive do
                               </span>
                               <.button
                                 :if={
-                                  ver_status != :installed &&
+                                  ver_status in [:not_installed, :update_available] &&
                                     !MapSet.member?(@pulling, ver_ref)
                                 }
                                 variant="ghost"
