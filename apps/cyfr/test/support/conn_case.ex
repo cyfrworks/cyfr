@@ -55,8 +55,9 @@ defmodule CyfrWeb.ConnCase do
   Puts the bearer of a new API key on `conn`: a key of the person who owns
   the test athanor (`Sanctum.TestContext.owner!/0`), holding every
   permission a key may hold (`Sanctum.ApiKey.permissions/0`), made as the
-  API Keys page makes one, signed in on the screen and confirmed by the
-  person (`Sanctum.TestContext.create_key/2`), so the fixtures a test
+  API Keys page makes one, signed in on the screen
+  (`Sanctum.TestContext.signed_in!/1`) and confirmed by the person
+  (`Sanctum.TestContext.create_key/2`), so the fixtures a test
   writes through `Sanctum.TestContext.local/0` are the key's athanor's. It
   replaces any Authorization header, and `recycle/1` carries it to the next
   request.
@@ -65,8 +66,8 @@ defmodule CyfrWeb.ConnCase do
   def with_key(%Plug.Conn{} = conn, instance \\ Arca.Test.SuiteBoot.instance()) do
     person = Sanctum.TestContext.owner!()
 
-    {:ok, %{api_key: key}} =
-      Sanctum.TestContext.create_key(
+    signed_in =
+      Sanctum.TestContext.signed_in!(
         Sanctum.Context.build(
           instance: instance,
           user_id: person.id,
@@ -74,9 +75,13 @@ defmodule CyfrWeb.ConnCase do
           athanor_id: Sanctum.TestContext.athanor_id(),
           permissions: Sanctum.Context.person_permissions(),
           auth_method: :session,
-          authenticated: true,
           via: :screen
-        ),
+        )
+      )
+
+    {:ok, %{api_key: key}} =
+      Sanctum.TestContext.create_key(
+        signed_in,
         %{
           name: "conn-case-#{System.unique_integer([:positive])}",
           scope: Enum.map(Sanctum.ApiKey.permissions(), &elem(&1, 0))

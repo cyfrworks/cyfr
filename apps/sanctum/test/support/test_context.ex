@@ -1120,13 +1120,28 @@ defmodule Sanctum.TestContext do
         athanor_id: Sanctum.Test.People.athanor!(user).id,
         permissions: Context.person_permissions(),
         auth_method: :session,
-        authenticated: true,
         via: :screen
       )
 
     scope = Enum.map(Sanctum.ApiKey.permissions(), &elem(&1, 0))
-    {:ok, %{api_key: key}} = create_key(ctx, %{name: "client", scope: scope})
+    {:ok, %{api_key: key}} = create_key(signed_in!(ctx), %{name: "client", scope: scope})
     key
+  end
+
+  @doc """
+  `ctx`'s person signed in on the screen, as a console sign-in signs them
+  in: a session made for `ctx` at its CYFR's private address
+  (`create_session/1`), established through `Sanctum.Caller.establish/3`
+  at the loopback entry. The context a person on the API Keys page mints
+  a key from.
+  """
+  def signed_in!(%Context{} = ctx) do
+    {:ok, %{token: token}} = create_session(ctx)
+
+    {:ok, signed_in} =
+      Sanctum.Caller.establish(ctx.instance, {:session, token}, entry: :loopback, via: :screen)
+
+    signed_in
   end
 
   defmodule Authenticator do
