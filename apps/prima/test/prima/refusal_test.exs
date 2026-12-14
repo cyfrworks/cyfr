@@ -303,7 +303,6 @@ defmodule Prima.RefusalTest do
     {{:limit_reached, :mint_per_hour, 10}, :rate_limited},
     {{:limit_reached, :max_athanors, 100}, :rate_limited},
     {{:limit_reached, :athanor_storage_bytes, 100}, :invalid_argument},
-    {:invalid_bearer, :unauthenticated},
     {{:session_ended, :denied}, :unauthenticated},
     {{:session_ended, :device_removed}, :unauthenticated},
     {{:session_ended, :signed_out}, :unauthenticated},
@@ -1132,7 +1131,7 @@ defmodule Prima.RefusalTest do
   end
 
   test "the presented-credential rows keep their auth_invalid code" do
-    for reason <- [:invalid_bearer, :invalid_api_key, :api_key_revoked] do
+    for reason <- [:invalid_api_key, :api_key_revoked] do
       assert Refusal.code_override(reason) == :auth_invalid
       assert Refusal.code_override(Refusal.classify(reason)) == :auth_invalid
     end

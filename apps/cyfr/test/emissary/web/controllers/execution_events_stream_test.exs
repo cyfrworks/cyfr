@@ -4,9 +4,8 @@
 defmodule Emissary.Web.ExecutionEventsStreamTest do
   use CyfrWeb.ConnCase, async: false
 
-  @moduletag auth: :person
+  @moduletag auth: :key
 
-  import Ecto.Query, only: [from: 2]
   import Prima.Test.Wait
 
   alias Emissary.Web.ExecutionEventsController
@@ -211,46 +210,44 @@ defmodule Emissary.Web.ExecutionEventsStreamTest do
   end
 
   describe "an open stream holds its credential to its standing" do
-    # The person signed in works in their own athanor, where their
-    # execution runs.
+    # The person's key works in their own athanor, where their execution
+    # runs.
     setup do
       {person, user} = Sanctum.TestContext.person!(Sanctum.TestContext.local(:api))
       own = Sanctum.Test.People.athanor!(user)
       ctx = Sanctum.TestContext.issuer!(%{person | athanor_id: own.id})
 
-      {:ok, session} =
-        Sanctum.Session.create(ctx,
-          address: Sanctum.private_address(Arca.Test.SuiteBoot.instance())
-        )
+      {:ok, %{api_key: key}} =
+        Sanctum.TestContext.create_key(ctx, %{name: "stream", scope: ["storage_read"]})
 
-      {:ok, session: session, person: ctx, exec: admit!(ctx)}
+      {:ok, key: key, person: ctx, exec: admit!(ctx)}
     end
 
-    defp bearer_stream(conn, exec, token) do
+    defp bearer_stream(conn, exec, key) do
       Task.async(fn ->
         started = System.monotonic_time(:millisecond)
 
         conn =
           conn
-          |> put_req_header("authorization", "Bearer " <> token)
+          |> put_req_header("authorization", "Bearer " <> key)
           |> get("/api/executions/#{exec.id}/events")
 
         {conn, System.monotonic_time(:millisecond) - started}
       end)
     end
 
-    test "a revocation announced for the caller ends the stream before its deadline", %{
-      conn: conn,
-      exec: exec,
-      session: session,
-      person: person
-    } do
-      task = bearer_stream(conn, exec, session.token)
+    test "the key's athanor archived, announced, ends the stream before its deadline and " <>
+           "delivers nothing after it",
+         %{
+           conn: conn,
+           exec: exec,
+           key: key,
+           person: person
+         } do
+      task = bearer_stream(conn, exec, key)
       await_live(task)
 
-      {:ok, _} =
-        Sanctum.Session.revoke_all_for_user(Arca.Test.SuiteBoot.instance(), person.user_id)
-
+      Sanctum.TestContext.archive!(person.athanor_id)
       {:ok, "1.1"} = Events.push(exec.id, %{"i" => 1}, producer(exec), origin: "host")
 
       {conn, elapsed} = Task.await(task, 10_000)
@@ -259,17 +256,16 @@ defmodule Emissary.Web.ExecutionEventsStreamTest do
       refute "1.1" in ids(conn.resp_body)
     end
 
-    test "a revocation nobody announced ends the stream at its periodic recheck", %{
+    test "a key revoked ends the stream at its periodic recheck", %{
       conn: conn,
       exec: exec,
-      session: session
+      key: key,
+      person: person
     } do
-      task = bearer_stream(conn, exec, session.token)
+      task = bearer_stream(conn, exec, key)
       await_live(task)
 
-      hash = Sanctum.Session.token_hash(session.token)
-
-      Arca.Repo.delete_all(from(s in Arca.Schemas.Session, where: s.token_hash == ^hash))
+      :ok = Sanctum.TestContext.revoke_key(person, "stream")
 
       # The recheck the stream arms for itself every thirty seconds, now.
       send(task.pid, CyfrWeb.ContextGuard.recheck_message())
@@ -281,9 +277,9 @@ defmodule Emissary.Web.ExecutionEventsStreamTest do
     test "a standing caller's recheck keeps delivering", %{
       conn: conn,
       exec: exec,
-      session: session
+      key: key
     } do
-      task = bearer_stream(conn, exec, session.token)
+      task = bearer_stream(conn, exec, key)
       await_live(task)
 
       send(task.pid, CyfrWeb.ContextGuard.recheck_message())

@@ -449,6 +449,7 @@ defmodule Opus.Programs.McpTest do
   end
 
   describe "a key narrowed to a program's tool" do
+    @forbidden %{"cyfr/refusalClass" => "forbidden"}
     @not_named "This API key may run only the tools named when it was made, and this is " <>
                  "not one of them."
 
@@ -497,7 +498,8 @@ defmodule Opus.Programs.McpTest do
       assert {:ok, %{"isError" => false}} = call(key, "gh:search")
 
       for name <- ["gh:issues", "gh:pulls"] do
-        assert {name, call(key, name)} == {name, {:error, :insufficient_permissions, @not_named}}
+        assert {name, call(key, name)} ==
+                 {name, {:error, :insufficient_permissions, @not_named, @forbidden}}
       end
     end
 
@@ -511,7 +513,8 @@ defmodule Opus.Programs.McpTest do
       assert listed(key) == []
 
       for name <- ["gh:search", "gh:issues", "gh:pulls"] do
-        assert {name, call(key, name)} == {name, {:error, :insufficient_permissions, @not_named}}
+        assert {name, call(key, name)} ==
+                 {name, {:error, :insufficient_permissions, @not_named, @forbidden}}
       end
 
       # The name the key holds is admitted as written, and the program

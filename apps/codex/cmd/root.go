@@ -7,6 +7,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -23,6 +24,7 @@ import (
 	"github.com/cyfr/codex/internal/mcp"
 	"github.com/cyfr/codex/internal/output"
 	"github.com/cyfr/codex/internal/prompt"
+	"github.com/cyfr/codex/internal/refusal"
 	"github.com/cyfr/codex/internal/version"
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
@@ -206,7 +208,12 @@ func Execute(ctx context.Context) error {
 	if i := (interruption{}); errors.As(err, &i) {
 		fmt.Fprintln(os.Stderr, i)
 	}
-	if err != nil && !errors.Is(err, prompt.ErrAborted) && !errors.As(err, new(handedOver)) {
+	if refused := (*refusal.Error)(nil); flagJSON && errors.As(err, &refused) {
+		// A script reads a refusal's class beside its sentence, the
+		// refusal's own and never the words wrapped around it.
+		encoded, _ := json.Marshal(refused)
+		fmt.Fprintln(os.Stderr, string(encoded))
+	} else if err != nil && !errors.Is(err, prompt.ErrAborted) && !errors.As(err, new(handedOver)) {
 		err = forAPerson(err)
 		fmt.Fprintln(os.Stderr, "Error:", err)
 		// The one line SilenceErrors swallows beyond the error itself:
@@ -273,9 +280,9 @@ func clientAt(address string) *mcp.Client {
 	}).around
 
 	if flagToken != "" {
-		client.SessionID = flagToken
+		client.APIKey = flagToken
 	} else {
-		client.SessionID = os.Getenv("CYFR_TOKEN")
+		client.APIKey = os.Getenv("CYFR_TOKEN")
 	}
 
 	return client

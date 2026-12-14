@@ -111,18 +111,21 @@ defmodule Emissary.MCP.ResourceAdmissionTest do
 
       # Refused at the gate, before any read, for the permission it lacks.
       for uri <- ["arca://files/data/reach.txt", "opus://executions/exec_none"] do
-        assert {:error, :insufficient_permissions, message} = read(entry_key, uri)
+        assert {:error, :insufficient_permissions, message, %{"cyfr/refusalClass" => "forbidden"}} =
+                 read(entry_key, uri)
+
         assert message =~ "missing required permission 'storage_read'"
       end
 
-      assert {:error, :insufficient_permissions, message} =
+      assert {:error, :insufficient_permissions, message, %{"cyfr/refusalClass" => "forbidden"}} =
                read(storage_key, "compendium://entries/r:local.none:1.0.0")
 
       assert message =~ "missing required permission 'entry_read'"
 
       # Admitted, and the domain answers what is there — by the class of its
       # refusal: an entry the registry does not hold is not found.
-      assert {:error, :resource_not_found, "Entry not found: r:local.none:1.0.0"} =
+      assert {:error, :resource_not_found, "Entry not found: r:local.none:1.0.0",
+              %{"cyfr/refusalClass" => "not_found"}} =
                read(entry_key, "compendium://entries/r:local.none:1.0.0")
 
       assert {:ok, %{"contents" => [%{"blob" => blob}]}} =
@@ -130,7 +133,7 @@ defmodule Emissary.MCP.ResourceAdmissionTest do
 
       assert Base.decode64!(blob) == "data bytes"
 
-      assert {:error, :resource_not_found, message} =
+      assert {:error, :resource_not_found, message, %{"cyfr/refusalClass" => "not_found"}} =
                read(storage_key, "opus://executions/exec_none")
 
       assert message =~ "not found"
@@ -149,7 +152,8 @@ defmodule Emissary.MCP.ResourceAdmissionTest do
                    "uri" => uri
                  })
 
-        assert {:error, :auth_required, _message} = read(anonymous(), uri)
+        assert {:error, :auth_required, _message, %{"cyfr/refusalClass" => "unauthenticated"}} =
+                 read(anonymous(), uri)
       end
     end
 
@@ -168,7 +172,9 @@ defmodule Emissary.MCP.ResourceAdmissionTest do
             {"arca://files/data/../threads/thread_r/reach.bin", "Invalid path"},
             {"arca://files/", "Forbidden path: /"}
           ] do
-        assert {:error, :invalid_params, message} = read(storage_key, uri)
+        assert {:error, :invalid_params, message, %{"cyfr/refusalClass" => "invalid_argument"}} =
+                 read(storage_key, uri)
+
         assert message =~ refusal, "#{uri}: #{message}"
       end
 
@@ -209,7 +215,9 @@ defmodule Emissary.MCP.ResourceAdmissionTest do
         assert {:error, %Prima.Refusal{stage: :admission, reason: {:guest_plane_call, ^tool}}} =
                  Sanctum.Gate.call_external(tool, guest, %{"action" => action, "uri" => uri})
 
-        assert {:error, :insufficient_permissions, message} = read(guest, uri)
+        assert {:error, :insufficient_permissions, message, %{"cyfr/refusalClass" => "forbidden"}} =
+                 read(guest, uri)
+
         assert message =~ "a call from inside a running reagent cannot call"
       end
     end
@@ -327,7 +335,9 @@ defmodule Emissary.MCP.ResourceAdmissionTest do
         assert {:error, %Prima.Refusal{stage: :admission, reason: :control_plane_lost}} =
                  Sanctum.Gate.call_external(tool, ctx, %{"action" => action, "uri" => uri})
 
-        assert {:error, :not_owner, message} = read(ctx, uri)
+        assert {:error, :not_owner, message, %{"cyfr/refusalClass" => "not_owner"}} =
+                 read(ctx, uri)
+
         assert message == Prima.Refusal.message(:control_plane_lost)
       end
 
@@ -377,7 +387,9 @@ defmodule Emissary.MCP.ResourceAdmissionTest do
       assert Jason.decode!(permissions) == %{"permissions" => []}
       refute_received {:query, _}
 
-      assert {:error, :invalid_params, message} = read(caller, "sanctum://sessions")
+      assert {:error, :invalid_params, message, %{"cyfr/refusalClass" => "invalid_argument"}} =
+               read(caller, "sanctum://sessions")
+
       assert message =~ "Unknown resource URI"
     end
   end

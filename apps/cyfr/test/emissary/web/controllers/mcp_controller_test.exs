@@ -4,7 +4,7 @@
 defmodule Emissary.Web.MCPControllerTest do
   use Emissary.Web.ConnCase, async: false
 
-  @moduletag auth: :person
+  @moduletag auth: :key
 
   describe "POST /mcp - tool calls" do
     test "lists available tools", %{conn: conn} do
