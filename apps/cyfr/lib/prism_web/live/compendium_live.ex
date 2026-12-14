@@ -371,7 +371,7 @@ defmodule PrismWeb.CompendiumLive do
 
   @impl true
   def handle_params(_params, _uri, socket) do
-    # Paint first; :load fetches.
+    # Paint first; :load starts the read.
     if connected?(socket), do: send(self(), :load)
 
     {:noreply, socket}
@@ -385,7 +385,7 @@ defmodule PrismWeb.CompendiumLive do
     do: CyfrWeb.ContextGuard.deliver(socket, tag, &handle_info(message, &1))
 
   def handle_info(:load, socket) do
-    {:noreply, socket |> fetch_entries() |> assign(:loading, false)}
+    {:noreply, fetch_entries(socket)}
   end
 
   # The expansion's data, fetched off the event path. Guarded by the ref
@@ -593,15 +593,40 @@ defmodule PrismWeb.CompendiumLive do
   defp progress_phase_color(:error), do: "bg-red-400"
   defp progress_phase_color(_), do: "bg-gray-600"
 
+  # The page's read of what the athanor holds, off the page's process, as
+  # the registry page reads (`PrismWeb.RegistryLive`): a thousand rows take
+  # their time, and meanwhile the page answers its events and the views
+  # nested in it, whose mount waits on it. A read still in flight is
+  # stopped, since only the newest is shown; the read is linked to the
+  # page and ends with it. The list shown stays until the read lands.
   defp fetch_entries(socket) do
-    assigns = socket.assigns
+    ctx = socket.assigns.context
+    tag = CyfrWeb.ContextGuard.capture(ctx)
     args = %{"action" => "list", "limit" => 1000}
-    args = if assigns.kind_filter, do: Map.put(args, "kind", assigns.kind_filter), else: args
 
+    args =
+      if kind = socket.assigns.kind_filter, do: Map.put(args, "kind", kind), else: args
+
+    socket
+    |> cancel_async(:entries)
+    |> start_async(:entries, fn -> {tag, call_tool(ctx, "entry", args)} end,
+      supervisor: Prism.TaskSupervisor
+    )
+  end
+
+  @impl true
+  def handle_async(:entries, {:ok, {tag, read}}, socket),
+    do: CyfrWeb.ContextGuard.deliver(socket, tag, &{:noreply, entries_read(&1, read)})
+
+  # A read that fails is answered, as a refusal, above; only the next read
+  # stops one.
+  def handle_async(:entries, {:exit, _reason}, socket), do: {:noreply, socket}
+
+  defp entries_read(socket, read) do
     # A list that could not be read is said as that, never drawn as an
     # athanor holding nothing.
     {all_entries, refusal} =
-      case call_tool(socket, "entry", args) do
+      case read do
         {:ok, %{entries: list}} -> {list, nil}
         {:error, reason} -> {[], error_message(reason)}
       end
@@ -615,6 +640,7 @@ defmodule PrismWeb.CompendiumLive do
     installed_digests = Map.new(all_entries, &{entry_ref(&1), entry_field(&1, :digest)})
 
     socket
+    |> assign(:loading, false)
     |> assign(:all_entries, all_entries)
     |> assign(:entries_refusal, refusal)
     |> assign(:installed_refs, installed_refs)
