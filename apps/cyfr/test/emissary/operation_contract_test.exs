@@ -539,8 +539,8 @@ defmodule Emissary.OperationContractTest do
   defp names?(driver, %{"named" => true}) when driver in [:wire, :assistant, :frame_state],
     do: false
 
-  # The screen, a turn and a chain do not refuse it yet.
-  defp names?(driver, %{"named" => true}) when driver in [:screen, :turn, :chain], do: false
+  # The screen and a turn do not refuse it yet.
+  defp names?(driver, %{"named" => true}) when driver in [:screen, :turn], do: false
   defp names?(_driver, _example), do: true
 
   # nil when the example arrived as the vector says, or the failure. A
@@ -657,7 +657,7 @@ defmodule Emissary.OperationContractTest do
         recorded =
           if driver == :device, do: [{"refused", "invalid_argument", "external", "device"}]
 
-        {:before_gate, "invalid_argument", @second_action, List.wrap(recorded)}
+        {:before_gate, named_class(driver), @second_action, List.wrap(recorded)}
 
       # The turn names the call as the model called it, the mirror's tool.
       driver == :turn and example["canonical"] != nil ->
@@ -691,6 +691,10 @@ defmodule Emissary.OperationContractTest do
         {:passed, arrived, logged, door, plane, driver}
     end
   end
+
+  # The host answers a guest error whose type is the refusal's class.
+  defp named_class(:chain), do: {:host, "invalid_argument"}
+  defp named_class(_driver), do: "invalid_argument"
 
   # `recorded` is what the door itself records of a refusal it makes
   # before the gate, never an admission.
@@ -951,7 +955,8 @@ defmodule Emissary.OperationContractTest do
   defp drive(fixture, :chain, tool, action, args) do
     case Cyfr.Test.AttemptFixtures.call(fixture.chain, "tool_call", %{
            "name" => tool,
-           "args" => Map.put(args, "action", action)
+           "action" => action,
+           "args" => args
          }) do
       %{"ok" => result} ->
         {:ok, result}

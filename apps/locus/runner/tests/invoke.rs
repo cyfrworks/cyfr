@@ -843,7 +843,7 @@ fn tool_calls_answer_cyfrs_results_and_refusals_as_they_are() {
     service.assign(
         &job,
         Box::new(|call, job| match call.op.as_str() {
-            "tool_call" => match call.args["args"]["action"].as_str() {
+            "tool_call" => match call.args["action"].as_str() {
                 Some("search") => Reply::Ok(json!({"hits": [{"n": 1}]})),
                 Some("denied") => Reply::Error(
                     "guest_error",
@@ -871,14 +871,49 @@ fn tool_calls_answer_cyfrs_results_and_refusals_as_they_are() {
     );
     let tools = calls(&service, "tool_call", &job);
     assert_eq!(tools.len(), 4, "{:?}", service.ops());
-    // Wire-dependent: the tool's name, and its args with the action among
-    // them.
+    // Wire-dependent: the tool's name and action beside its args, which
+    // are as the guest gave them.
     assert_eq!(
         tools[0].args,
-        json!({"args": {"q": 1, "action": "search"}, "name": "entry"})
+        json!({"action": "search", "args": {"q": 1}, "name": "entry"})
     );
     // The lost answer leaves what the run did unknown.
     assert_eq!(last["clean"], json!(false), "{last}");
+}
+
+#[test]
+fn a_tool_calls_action_is_sent_beside_its_args_and_an_action_among_them_is_left_to_cyfr() {
+    // The runner reads none of a tool's args: an "action" the guest put
+    // among them reaches CYFR as given, which refuses it as a second
+    // action, and the guest reads CYFR's type and sentence as they are.
+    let second = "An operation's arguments name no action: its name does.";
+    let mut service = Service::start();
+    let job = probe(
+        "in-turn",
+        json!({"ops": [tool("entry", "search", &json!({"action": "create", "q": 1}))]}),
+    );
+    service.assign(
+        &job,
+        Box::new(move |call, job| match call.op.as_str() {
+            "tool_call" if call.args["args"].get("action").is_some() => Reply::Error(
+                "guest_error",
+                json!({"type": "invalid_argument", "message": second}),
+            ),
+            "tool_call" => Reply::Ok(json!({"hits": []})),
+            _ => standard(call, job),
+        }),
+    );
+    let last = Seen::default().last(&service);
+    assert_eq!(last["type"], "complete", "{last}");
+    assert_eq!(
+        results(&service, &job),
+        [refused("invalid_argument", second)]
+    );
+    let tools = calls(&service, "tool_call", &job);
+    assert_eq!(
+        tools[0].args,
+        json!({"action": "search", "args": {"action": "create", "q": 1}, "name": "entry"})
+    );
 }
 
 #[test]
@@ -892,7 +927,7 @@ fn a_tool_call_its_guest_drops_whose_answer_comes_after_its_run_leaves_the_runne
     service.assign(
         &job,
         Box::new(|call, job| match call.op.as_str() {
-            "tool_call" if call.args["args"]["action"] == "work" => {
+            "tool_call" if call.args["action"] == "work" => {
                 Reply::Later(Duration::from_secs(3), json!(true))
             }
             "tool_call" => Reply::Ok(json!(true)),
@@ -942,7 +977,7 @@ fn each_child_and_tool_call_is_an_event_under_the_run_that_made_it_whatever_it_a
                     json!({"type": "tool_denied", "message": "Denied by edge_only"}),
                 ),
             },
-            "tool_call" => match call.args["args"]["action"].as_str() {
+            "tool_call" => match call.args["action"].as_str() {
                 Some("denied") => Reply::Error(
                     "guest_error",
                     json!({"type": "tool_denied", "message": "Not granted"}),
@@ -1136,9 +1171,12 @@ fn args_on_each_side_of_one_host_calls_room_are_sent_or_refused_at_the_import() 
     // Whatever the node's max_request_size says, a child's or a tool's
     // call is at most one host call's body: the largest args that seal
     // within it are sent, one byte more refused before anything is posted.
-    let tool_fits = largest_args("tool_call", |mut args| {
-        args.insert("action".to_owned(), json!("search"));
-        cyfr_runner::imports::args([("args", Value::Object(args)), ("name", json!("entry"))])
+    let tool_fits = largest_args("tool_call", |args| {
+        cyfr_runner::imports::args([
+            ("action", json!("search")),
+            ("args", Value::Object(args)),
+            ("name", json!("entry")),
+        ])
     });
     let child_fits = largest_args("admit_child", |args| {
         cyfr_runner::imports::args([

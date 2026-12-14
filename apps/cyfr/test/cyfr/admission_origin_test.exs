@@ -242,7 +242,8 @@ defmodule Cyfr.AdmissionOriginTest do
       with_probe(fn ->
         AttemptFixtures.call(fixture, "tool_call", %{
           "name" => Probe.tool(),
-          "args" => %{"action" => "peek", "origin" => "interactive"},
+          "action" => "peek",
+          "args" => %{"origin" => "interactive"},
           "origin" => "interactive"
         })
       end)

@@ -162,10 +162,12 @@ fn first_poll_tool(
             words::INVOKE_TOO_LARGE.to_owned(),
         ));
     }
-    let mut tool_args = object(args_json, "args")?;
-    tool_args.insert("action".to_owned(), Value::String(action));
+    // The action goes beside the args, never among them: CYFR reads the
+    // name and action as one operation and refuses an "action" the guest
+    // put among its args.
     let call = args([
-        ("args", Value::Object(tool_args)),
+        ("action", Value::String(action)),
+        ("args", Value::Object(object(args_json, "args")?)),
         ("name", Value::String(name)),
     ]);
     if crate::host::sealed_len("tool_call", &call) > crate::host::MAX_BODY_BYTES {

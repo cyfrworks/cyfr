@@ -236,8 +236,13 @@ defmodule Opus.Host.ToolReadThreadsTest do
         "ask_no" => System.unique_integer([:positive])
       })
 
-  defp tool(fixture, name, args),
-    do: AttemptFixtures.call(fixture, "tool_call", %{"name" => name, "args" => args})
+  defp tool(fixture, name, action, args),
+    do:
+      AttemptFixtures.call(fixture, "tool_call", %{
+        "name" => name,
+        "action" => action,
+        "args" => args
+      })
 
   defp admit_child!(fixture) do
     assert %{"ok" => answer} =
@@ -277,7 +282,7 @@ defmodule Opus.Host.ToolReadThreadsTest do
     assert read_threads(fixture) == ["thr_secret"]
 
     assert %{"error" => "guest_error", "message" => message} =
-             tool(fixture, @tool, %{"q" => "restricted"})
+             tool(fixture, @tool, "echo", %{"q" => "restricted"})
 
     assert message =~ Prima.Authority.Transition.deny_message(:tool_not_granted)
     refute_received {:called, "echo", _args}
@@ -291,14 +296,14 @@ defmodule Opus.Host.ToolReadThreadsTest do
       child = admit_child!(fixture)
 
       assert %{"ok" => %{"threads" => ["thr_b", "thr_a"]}} =
-               tool(child, "thread_probe", %{"action" => "read", "threads" => ["thr_b", "thr_a"]})
+               tool(child, "thread_probe", "read", %{"threads" => ["thr_b", "thr_a"]})
 
       assert read_threads(child) == ["thr_a", "thr_b"]
       assert read_threads(fixture) == ["thr_a", "thr_b"]
 
       # An answer that names no thread joins none.
       assert %{"ok" => %{"threads" => []}} =
-               tool(fixture, "thread_probe", %{"action" => "read", "threads" => []})
+               tool(fixture, "thread_probe", "read", %{"threads" => []})
 
       assert read_threads(fixture) == ["thr_a", "thr_b"]
     end)
@@ -312,8 +317,7 @@ defmodule Opus.Host.ToolReadThreadsTest do
       child = admit_child!(fixture)
 
       assert %{"error" => "unavailable"} =
-               tool(child, "thread_probe", %{
-                 "action" => "read",
+               tool(child, "thread_probe", "read", %{
                  "threads" => ["thr_gone"],
                  "gone" => child.execution_id
                })
@@ -378,7 +382,7 @@ defmodule Opus.Host.ToolReadThreadsTest do
 
         result =
           Cyfr.Test.LeastAnswers.serve(provider, %{name => entry.name}, fn ->
-            tool(fixture, tool, Map.put(args, "action", action))
+            tool(fixture, tool, action, args)
           end)
 
         if :in_chain in operation.planes do

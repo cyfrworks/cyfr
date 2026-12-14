@@ -541,10 +541,10 @@
         "ts": 1789305249702,
         "nonce": "n_host_tool_call"
       },
-      "body": "{\"v\":4,\"op\":\"tool_call\",\"args\":{\"args\":{\"query\":\"vector\"},\"name\":\"entry.search\"}}",
+      "body": "{\"v\":4,\"op\":\"tool_call\",\"args\":{\"action\":\"search\",\"args\":{\"query\":\"vector\"},\"name\":\"entry\"}}",
       "body_iv_hex": "a0efc20ed41f0df62daef7b9",
-      "body_sealed": "oO_CDtQfDfYtrve5GznN1ORD2wDuBvmU-pQr8B1VfnAhgx6tjwHzs5n8EEODdhP3bWHERInHILB7tVDOqtbLjL3wc_rNZ3rS0L1Tcqd8z6lsbgzFxfr6Zzfz6qEnlHMcOF_cw_DDSeTRMVyfqw",
-      "header": "v1 kind=call athanor_id=ath_01a09fee-045b-770b-b745-a62792bb8798 execution_id=exec_01a09fee-07cc-791f-a598-e7f90608c9e2 attempt=att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42 fence=2 generation=7 service=wrk_4f3c2a1e9d8b7c6a boot=boot_01a09fee-2e4f-7a5b-9c6d-7e8f9a0b1c2d runner=run_01a09fee-1c2d-7e3f-8a4b-5c6d7e8f9a0b member=cyfr@10.0.0.1#boot_01a09fee-5d7e-7f80-91a2-b3c4d5e6f708 ts=1789305249702 nonce=n_host_tool_call body=649243391f86b72217cb4f7a629daf9ee3062624635327cccb63f05ee5b43390 mac=BZ9aUREhNy6qIR57V7R0-iD6cJKYFP6Mklr4ldVTdmk",
+      "body_sealed": "oO_CDtQfDfYtrve52zUn0dfGpBOQUZlbaCUMLh1VfnAhgx6tjwHzs5n8EEODdhP3bWHERInHILB7tVDOqtban6e9J6PVNHzSw7YSIKcmiKtqZg3Fgq36eCP7_fo_jDQEKU7RgvGEVbqQNx-Ps0oA3gbFaNLpPA8f",
+      "header": "v1 kind=call athanor_id=ath_01a09fee-045b-770b-b745-a62792bb8798 execution_id=exec_01a09fee-07cc-791f-a598-e7f90608c9e2 attempt=att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42 fence=2 generation=7 service=wrk_4f3c2a1e9d8b7c6a boot=boot_01a09fee-2e4f-7a5b-9c6d-7e8f9a0b1c2d runner=run_01a09fee-1c2d-7e3f-8a4b-5c6d7e8f9a0b member=cyfr@10.0.0.1#boot_01a09fee-5d7e-7f80-91a2-b3c4d5e6f708 ts=1789305249702 nonce=n_host_tool_call body=abf2aad4a6ecf80a99e5674cdd6f1ee3ce8d98b4866225ae36e19716b270cd11 mac=R7cl8azKBxvpuODvD1pj8d61ZYhKzIvdFBl-ayeBYKI",
       "answer": "{\"v\":4,\"ok\":{\"results\":[]}}",
       "answer_iv_hex": "cc51e55072e45c5502cfd605",
       "answer_sealed": "zFHlUHLkXFUCz9YFFj8sl37iXRC-j1tFQzkZoUnz_f7aqUBb4uTRTpw3XXcSZ5CiFQ2dm0q2yQ",
