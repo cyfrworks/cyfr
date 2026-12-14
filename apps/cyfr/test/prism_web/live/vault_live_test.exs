@@ -295,10 +295,22 @@ defmodule PrismWeb.VaultLiveTest do
     assert texts(view, ~s(#vault-create-form textarea[name="fields"])) == [""]
     refute has_element?(view, ~s(#vault-create-form input[name="disclose"][checked]))
 
+    # The Fields box is drawn as the form's other boxes are, with a border.
+    assert has_element?(view, ~s(#vault-create-form textarea[name="fields"].border))
+
+    # Aqua's Add key opens the form with a need: it offers the way to
+    # Aqua's page, said as where it goes, since no history is kept.
+    assert view |> element(~s([data-test="go-to-aqua"])) |> render() =~ "Go to Aqua"
+    assert has_element?(view, ~s(a[data-test="go-to-aqua"][href$="/aqua"]))
+
     # A reference that does not resolve opens the plain form.
     {plain, _html} = mount_athanor(conn, "/vault?need=r:local.nothing-here:1.0.0")
     assert has_element?(plain, "#vault-create-form")
     refute has_element?(plain, ~s([data-test="need-hint"]))
+    assert has_element?(plain, ~s([data-test="go-to-aqua"]))
+
+    {opened, _html} = mount_athanor(conn, "/vault")
+    refute has_element?(opened, ~s([data-test="go-to-aqua"]))
     Cyfr.Test.Sandbox.end_views()
   end
 
@@ -1997,6 +2009,13 @@ defmodule PrismWeb.VaultLiveTest do
                label: "Revoke share"
              }
 
+      # The card says what a revoke leaves: a tincture's saved data stays
+      # its owner's, and its line in a chat stays but opens nothing
+      # (`Arca.Shares`: a revoke keeps the line as history).
+      assert ask_card(terry_view).sentence =~
+               "What a shared tincture saved stays yours, and its link in a chat stays but " <>
+                 "opens nothing."
+
       answer_ask(terry_view)
 
       assert has_element?(terry_view, by_you(share) <> ~s([data-status="revoked"]))
@@ -2277,6 +2296,46 @@ defmodule PrismWeb.VaultLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    # A share's label is its own whatever was revoked since: the page and
+    # the delete's card name the same two active shares alike.
+    test "the delete card names the same two active shares as Shared by you after a revoke" do
+      %{terry: terry, traders: traders, alice: alice} = traders!()
+      instance = Arca.Test.SuiteBoot.instance()
+      owner = terry.user.user_id
+      market = key!(terry, "market key", @market)
+      first = share!(terry, market, %{"audience" => "thread", "thread_id" => traders.id})
+      {:ok, %{ended: false}} = Sanctum.SharedThreads.leave(instance, owner, traders.id, false)
+      {view, _} = vault!(terry)
+      view |> element(by_you(first) <> ~s( [data-test="share-revoke"])) |> render_click()
+      answer_ask(view)
+      assert has_element?(view, by_you(first) <> ~s([data-status="revoked"]))
+
+      [second, third] =
+        for name <- ["Buyers", "Sellers"] do
+          {:ok, chat} = Sanctum.SharedThreads.create(instance, owner, name)
+
+          {:ok, :added} =
+            Sanctum.SharedThreads.add(instance, owner, chat.id, user_id: alice.user.user_id)
+
+          share = share!(terry, market, %{"audience" => "thread", "thread_id" => chat.id})
+          {:ok, %{ended: false}} = Sanctum.SharedThreads.leave(instance, owner, chat.id, false)
+          share
+        end
+
+      {view, _} = vault!(terry)
+
+      for {share, nth} <- [{second, "second"}, {third, "third"}] do
+        assert has_element?(view, by_you(share), "made #{nth}")
+      end
+
+      render_click(view, "ask_delete", %{"id" => market.id})
+      sentence = ask_card(view).sentence
+      refute sentence =~ "made first"
+      assert sentence =~ "made second"
+      assert sentence =~ "made third"
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     # A key shared with two threads its owner has since left, others still
     # in them: the owner reads neither thread, so each share is named by
     # what it recorded when made, and the two never read alike.
@@ -2302,8 +2361,8 @@ defmodule PrismWeb.VaultLiveTest do
       {view, _} = vault!(terry)
       made = Calendar.strftime(first.created_at, "%-d %B")
 
-      for {share, nth} <- [{first, 1}, {second, 2}] do
-        named = "market key, shared on #{made} with a thread you are no longer in (#{nth} of 2)"
+      for {share, nth} <- [{first, "first"}, {second, "second"}] do
+        named = "market key, shared on #{made} with a thread you are no longer in (made #{nth})"
 
         assert texts(view, by_you(share) <> ~s( [data-test="share-line"])) ==
                  [named <> ", 0 today, no cap"]
@@ -2341,7 +2400,8 @@ defmodule PrismWeb.VaultLiveTest do
       made = Calendar.strftime(first.created_at, "%-d %B")
 
       named =
-        for nth <- [1, 2], do: "a chat you are no longer in, shared on #{made} (#{nth} of 2)"
+        for nth <- ["first", "second"],
+            do: "a chat you are no longer in, shared on #{made} (made #{nth})"
 
       render_click(view, "ask_delete", %{"id" => market.id})
       card = ask_card(view).sentence

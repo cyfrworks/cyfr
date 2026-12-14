@@ -78,14 +78,19 @@ defmodule PrismWeb.BuildsLive do
     end
   end
 
+  # Validate's answer, a refusal too, is Output's whole content: it
+  # replaces whatever Output said before, an earlier answer or a finished
+  # build's log, and is never drawn beside it. A build still running keeps
+  # its log.
   def handle_event("validate", %{"wasm_base64" => wasm_base64}, socket) do
-    case call_tool(socket, "build/validate", %{"wasm_base64" => wasm_base64}) do
-      {:ok, result} ->
-        {:noreply, assign(socket, :build_output, result)}
+    answer =
+      case call_tool(socket, "build/validate", %{"wasm_base64" => wasm_base64}) do
+        {:ok, result} -> result
+        {:error, reason} -> %{refused: error_message(reason)}
+      end
 
-      {:error, reason} ->
-        {:noreply, put_flash(socket, :error, "Validation failed: #{error_message(reason)}")}
-    end
+    socket = if socket.assigns.building, do: socket, else: assign(socket, :build_log, [])
+    {:noreply, assign(socket, :build_output, answer)}
   end
 
   @impl true
@@ -219,6 +224,28 @@ defmodule PrismWeb.BuildsLive do
     end
   end
 
+  # Validate's answer as the command line prints it: a component by its
+  # size and digest, and an invalid binary by the refusal's sentence, or
+  # its tag where the refusal table has none; a validate refused before
+  # any binary was read (bad base64, too large, the rate) as that refusal.
+  defp validate_words(%{valid: true, size: size, digest: digest} = answer) do
+    exports =
+      case answer[:exports] do
+        [_ | _] = names -> " Its exports: #{Enum.join(names, ", ")}."
+        _none -> ""
+      end
+
+    "Valid: a WebAssembly component of #{size} bytes, digest #{digest}." <> exports
+  end
+
+  defp validate_words(%{refused: refusal}), do: "Validate was refused: " <> refusal
+
+  defp validate_words(%{valid: false, message: message}) when is_binary(message),
+    do: "Not valid: " <> message
+
+  defp validate_words(%{valid: false, reason: reason}),
+    do: "Not valid: " <> String.replace(to_string(reason), "_", " ")
+
   defp build_phase_color(:preparing), do: "bg-yellow-400"
   defp build_phase_color(:compiling), do: "bg-blue-400"
   defp build_phase_color(:validating), do: "bg-purple-400"
@@ -305,6 +332,16 @@ defmodule PrismWeb.BuildsLive do
               class="text-xs font-mono text-red-400 break-words pt-1"
             >
               Build failed: {error_message(@build_output.error)}
+            </p>
+            <p
+              :if={match?(%{valid: _}, @build_output) or match?(%{refused: _}, @build_output)}
+              data-test="validate-answer"
+              class={[
+                "text-xs font-mono break-words pt-1",
+                if(@build_output[:valid], do: "text-green-400", else: "text-red-400")
+              ]}
+            >
+              {validate_words(@build_output)}
             </p>
             <div :if={@building} class="flex items-center gap-2 text-xs text-blue-400 pt-1">
               <span class="inline-block w-2 h-2 rounded-full bg-blue-400 animate-pulse" /> Building...

@@ -95,4 +95,49 @@ defmodule PrismWeb.BuildsLiveTest do
     html = view |> form(~s(form[phx-submit="compile"])) |> render_submit()
     assert html =~ "Please select an entry first."
   end
+
+  # Validate's answer is drawn in Output, valid or not and why, as the
+  # command line prints it: a component by its size and digest, a core
+  # module refused in the sentence registration refuses it with.
+  test "Validate shows its answer in Output: a component is valid, a core module is not, and why",
+       %{view: view} do
+    Prima.Test.RateLimiter.reset!()
+    component = <<0x00, 0x61, 0x73, 0x6D, 0x0D, 0x00, 0x01, 0x00>>
+
+    view
+    |> form(~s(form[phx-submit="validate"]), %{"wasm_base64" => Base.encode64(component)})
+    |> render_submit()
+
+    valid = view |> element(~s([data-test="validate-answer"])) |> render()
+    assert valid =~ "Valid: a WebAssembly component of 8 bytes"
+    assert valid =~ Prima.Digest.sha256(component)
+
+    core = <<0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00>>
+
+    view
+    |> form(~s(form[phx-submit="validate"]), %{"wasm_base64" => Base.encode64(core)})
+    |> render_submit()
+
+    invalid = view |> element(~s([data-test="validate-answer"])) |> render()
+    assert invalid =~ "Not valid: The binary is a core WebAssembly module, not a component"
+    refute invalid =~ "Valid: a WebAssembly component"
+  end
+
+  # A refused validate is drawn in Output as the refusal it was, in place
+  # of any earlier answer.
+  test "Validate replaces the last success with the owner's refusal", %{view: view} do
+    Prima.Test.RateLimiter.reset!()
+    render_submit(view, "validate", %{"wasm_base64" => "AGFzbQ0AAQA="})
+    assert has_element?(view, "#build-log", "Valid: a WebAssembly component")
+    render_submit(view, "validate", %{"wasm_base64" => "!"})
+    refute has_element?(view, "#build-log", "Valid: a WebAssembly component")
+    assert has_element?(view, "#build-log", "Invalid base64 encoding")
+  end
+
+  test "Validate shows the first refusal in Output", %{view: view} do
+    Prima.Test.RateLimiter.reset!()
+    render_submit(view, "validate", %{"wasm_base64" => "!"})
+    refute render(view) =~ "No build output yet"
+    assert has_element?(view, "#build-log", "Invalid base64 encoding")
+  end
 end

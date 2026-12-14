@@ -49,7 +49,7 @@ defmodule PrismWeb.InviteLive do
      socket
      # The CYFR the route admitted, read where `connect_info` is readable.
      |> assign(:instance, CyfrWeb.Ingress.instance!(socket))
-     |> assign(:page_title, "You are invited to CYFR")
+     |> assign(:page_title, "An invitation to CYFR")
      |> assign(:browser_binding, session["_csrf_token"])
      |> assign(:client_ip, PrismWeb.AuthHelpers.socket_client_ip(socket))
      # The listener this page came in by: its sign-in request is minted
@@ -140,8 +140,10 @@ defmodule PrismWeb.InviteLive do
             alt="Aqua"
             class="h-14 w-14 rounded-full mx-auto ring-2 ring-indigo-400/30"
           />
-          <h1 class="text-2xl font-bold tracking-tight text-indigo-200">
-            You are invited to CYFR
+          <%!-- Said only of an invitation that still admits: a link that can no
+                longer be used, or one still being read, is not one. --%>
+          <h1 data-test="invite-heading" class="text-2xl font-bold tracking-tight text-indigo-200">
+            {if @step == :invited, do: "You are invited to CYFR", else: "An invitation to CYFR"}
           </h1>
         </div>
 
