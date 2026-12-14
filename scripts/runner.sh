@@ -7,7 +7,9 @@
 #                             error, the crate's tests, and its tests of a
 #                             run's posts in flight together again with each
 #                             runner held to one processor (taskset), a
-#                             runner's default
+#                             runner's default, one test at a time: the
+#                             tests hold every runner to the same first
+#                             processor, which two runners never share
 #   scripts/runner.sh build   the release binary and its stamp beside it,
 #                             the pair; prints the binary's path
 #   scripts/runner.sh stamp   prints the stamp of the checkout's sources
@@ -76,7 +78,7 @@ case "$1" in
     cargo fmt --check || exit
     cargo clippy --locked --all-targets -- -D warnings || exit
     cargo test --locked || exit
-    CYFR_TEST_RUNNER_CPUS=1 cargo test --locked --test posts
+    CYFR_TEST_RUNNER_CPUS=1 cargo test --locked --test posts -- --test-threads=1
     ;;
   build)
     built=$(stamp) || exit
