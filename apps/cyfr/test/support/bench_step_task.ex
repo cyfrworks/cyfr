@@ -8,7 +8,7 @@ defmodule Mix.Tasks.Cyfr.Bench.Step do
   Runs model steps through the real turn loop and execution path against
   a streaming stub model reagent and prints the p50, p95 and p99 of each step's
   spans (`Opus.StepSpans`): admission, the guest's first delta,
-  time to first delta, completion and the whole `run_child`, with the
+  time to first delta, completion and the whole call, with the
   commit, the mode, the storage adapter in use and what the bench's
   upstream received. Before its first delta every step makes one
   request for one byte to an upstream the bench serves on loopback;

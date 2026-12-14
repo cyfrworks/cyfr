@@ -6,24 +6,27 @@ defmodule Opus.AttemptSlotWaitTest do
   A run whose row ends while it is queued for its execution slot leaves the
   queue when the row ends, and is never started.
 
-  The runs are dispatched for real (`Opus.Dispatch.run/4`) to the
-  scripted worker service behind a gate that tells the test every `start`
-  and `kill` it is asked for, with every free slot of the boot's
-  `Opus.Slots` held by the test, so a run is queued until the
-  test frees one. A cancel is `Opus.cancel/2`. What a queued task
-  holds is counted at each host-side authority: the node's budget count,
-  the reservation's charge rows and the execution slots.
+  A task is a child admitted as a reagent's runner asks for one
+  (`Opus.admit_child/5`): its attempt waits for its slot in the admitting
+  process, and is claimed for and handed to a runner of the scripted
+  worker service once it holds one. A root is dispatched for real
+  (`Opus.run_root/4`) to that service. The service sits behind a gate
+  that tells the test every `start` and `kill` it is asked for, with every
+  free slot of the boot's `Opus.Slots` held by the test, so a run is
+  queued until the test frees one. A cancel is `Opus.cancel/2`. What a
+  queued task holds is counted at each host-side authority: the node's
+  budget count, the reservation's charge rows and the execution slots.
 
   The cancel and the grant race in three orders, each forced by holding one
-  side: the cancel whole before the grant; the grant between the cancel's
-  terminal write and its stop; and the grant whole before the cancel, which
-  lands while the start is on its way to the worker service. In each the
-  slot goes back once, nothing of a sibling's goes with it, and no runner
-  attaches to the cancelled run.
+  side: the cancel whole before a task's grant; the grant between the
+  cancel's terminal write and its stop; and the grant whole before the
+  cancel of a root, which lands while its start is on its way to the
+  worker service. In each the slot goes back once and no runner claims
+  the cancelled run, and a task's sibling keeps what it holds.
 
   A queued task leaves the same way when its parent's end settles its
-  row and when its waiter is killed, and gives back what it held when it
-  waits its slot wait out. An attempt whose row ended before it was asked
+  row and when its admitting process is killed, and gives back what it
+  held when it waits its slot wait out. An attempt whose row ended before it was asked
   for its slot does not queue. And a background root cancelled while it
   is queued under its athanor's full share leaves its place to the next
   in line.
@@ -31,7 +34,7 @@ defmodule Opus.AttemptSlotWaitTest do
 
   use ExUnit.Case, async: false
 
-  import Cyfr.Test.TwoServices, only: [root!: 3, run_child!: 5, run_child!: 6, with_child_id: 1]
+  import Cyfr.Test.TwoServices, only: [root!: 3, with_child_id: 2]
   import Prima.Test.Wait
 
   alias Opus.{Attempt, Dispatch, Record}
@@ -44,6 +47,7 @@ defmodule Opus.AttemptSlotWaitTest do
   @node "r:local.slot-wait"
   @ref "r:local.slot-wait:1.0.0"
   @slots Opus.Slots
+  @runner "runner_slot_wait"
   @cancelled "Execution cancelled"
   @lapsed "Execution terminated: runner stopped without cleanup"
 
@@ -191,31 +195,19 @@ defmodule Opus.AttemptSlotWaitTest do
 
   describe "a task queued for its execution slot" do
     setup %{ctx: ctx} do
-      serve!([:hang, :hang])
+      serve!([])
       authority = slot_authority()
-      root = root!(ctx, authority, cap: 2)
+      root = root!(ctx, authority, 2)
       before = Slots.status(@slots).child_active
 
-      # A sibling of the same root, attached and holding its slot, its
-      # budget slot and its charge row throughout. Its waiter is linked to
-      # the test, and ends with it.
-      test = self()
-
-      Task.async(fn ->
-        run_child!(ctx, authority, root, @ref, input(), notify: test)
-      end)
-
-      assert_receive {:child_admitted, sibling}, 10_000
-      assert_receive {:start, ^sibling, _handler}, 10_000
-      wait_until(fn -> attached?(sibling) end, 10_000, "the sibling's runner attached")
+      # A sibling of the same root, claimed for its runner and holding its
+      # slot, its budget slot and its charge row throughout.
+      assert {{:ok, _claimed}, sibling} = admit!(ctx, authority, root)
+      assert %{state: "running", claimed_by: @runner} = attempt(ctx, sibling)
 
       filler = fill_slots!()
-
-      waiter =
-        Task.async(fn ->
-          run_child!(ctx, authority, root, @ref, input(), notify: test)
-        end)
-
+      test = self()
+      waiter = Task.async(fn -> admit!(ctx, authority, root, notify: test) end)
       assert_receive {:child_admitted, queued}, 10_000
 
       wait_until(
@@ -240,7 +232,7 @@ defmodule Opus.AttemptSlotWaitTest do
        filler: filler}
     end
 
-    test "cancelled, it gives back its budget slot and charge row at the cancel, takes no slot freed later and is never started",
+    test "cancelled, it gives back its budget slot and charge row at the cancel, takes no slot freed later and is never claimed",
          %{ctx: ctx, held: held, sibling: sibling, queued: queued, waiter: waiter, filler: filler} do
       assert {:ok, %{cancelled: true}} = Opus.cancel(ctx, queued)
 
@@ -268,10 +260,11 @@ defmodule Opus.AttemptSlotWaitTest do
 
       assert_accounting(%{held | children: held.children - 1}, [sibling], 1)
 
-      # No worker service was asked anything of the cancelled run.
+      # No worker service was asked anything of the cancelled run, and none
+      # started a runner for a task: each runs in its parent's.
       refute_received {:start, ^queued, _handler}
       refute_received {:kill, ^queued}
-      assert [%{execution_id: ^sibling}] = ScriptedWorker.calls()
+      assert ScriptedWorker.calls() == []
     end
 
     test "cancelled twice, and stopped again, it gives back once: its sibling keeps what it holds, and one more task fits",
@@ -299,18 +292,12 @@ defmodule Opus.AttemptSlotWaitTest do
       # (the queued task's hold came back), not one over (the sibling's did
       # not come back with it).
       release_slots!(filler, filler.held)
-      test = self()
 
-      Task.async(fn ->
-        run_child!(ctx, authority, root, @ref, input(), notify: test)
-      end)
-
-      assert_receive {:child_admitted, third}, 10_000
-
-      wait_until(fn -> attached?(third) end, 10_000, "a third task's runner attached")
+      assert {{:ok, _claimed}, third} = admit!(ctx, authority, root)
+      assert %{state: "running", claimed_by: @runner} = attempt(ctx, third)
 
       assert {{:error, {:invoke_denied, :invoke_budget_exhausted}}, _refused} =
-               run_child!(ctx, authority, root, @ref, input())
+               admit!(ctx, authority, root)
 
       assert_accounting(%{held | children: held.children - filler.held}, [sibling, third], 2)
     end
@@ -323,7 +310,7 @@ defmodule Opus.AttemptSlotWaitTest do
       assert %{queued: 1} = Slots.status(@slots)
 
       # The grant: the attempt reads its row before it answers, and the
-      # slot goes back instead of starting a runner.
+      # slot goes back instead of being claimed for a runner.
       release_slots!(filler, 1)
       assert {{:error, @cancelled}, ^queued} = Task.await(waiter, 10_000)
 
@@ -346,64 +333,24 @@ defmodule Opus.AttemptSlotWaitTest do
       assert_accounting(%{held | children: held.children - 1}, [sibling], 1)
       assert_slots(%{available: 1, queued: 0})
 
-      refute_received {:start, ^queued, _handler}
-      assert [%{execution_id: ^sibling}] = ScriptedWorker.calls()
-    end
-
-    test "granted its slot and cancelled while its start is on its way gives the slot back once, and its runner's attach is refused",
-         %{ctx: ctx, held: held, sibling: sibling, queued: queued, waiter: waiter, filler: filler} do
-      # The grant first: the row is live, so the start sets off, and is held
-      # at the worker service's door.
-      Gate.close()
-      release_slots!(filler, 1)
-      assert_receive {:start, ^queued, handler}, 10_000
-      held = %{held | children: held.children - 1}
-      assert_accounting(held, [sibling, queued], 2)
-
-      # The cancel lands on an attempt that holds its slot and has no
-      # runner yet: it gives back what the run held, once, and kills
-      # nothing, since the start it would reach has not answered.
-      assert {:ok, %{cancelled: true}} = Opus.cancel(ctx, queued)
-
-      wait_until(
-        fn -> Attempt.whereis(instance(), queued) == nil end,
-        10_000,
-        "the cancelled attempt stopped"
-      )
-
-      assert_accounting(held, [sibling], 1)
-      assert_slots(%{available: 1})
-      refute_received {:kill, ^queued}
-
-      # The start arrives after all. The row refuses its runner's claim, so
-      # no runner attaches, and the waiter answers the row and has the
-      # runner killed.
-      Gate.open(handler)
-      assert {{:error, @cancelled}, ^queued} = Task.await(waiter, 10_000)
-      assert_receive {:kill, ^queued}, 10_000
-
-      wait_until(
-        fn -> match?({:ok, %{attempts: [_sibling]}}, ScriptedWorker.status()) end,
-        10_000
-      )
-
-      assert [%{execution_id: ^sibling}] = ScriptedWorker.calls()
       assert %{state: "cancelled", claimed_by: nil} = attempt(ctx, queued)
-      assert_accounting(held, [sibling], 1)
-      assert_slots(%{available: 1, queued: 0})
+      refute_received {:start, ^queued, _handler}
+      refute_received {:kill, ^queued}
     end
 
     test "whose parent is cancelled leaves the queue with its parent's end, and takes no slot the kill of its sibling's runner frees",
          %{ctx: ctx, held: held, root: root, sibling: sibling, queued: queued, waiter: waiter} do
       ended = "Parent execution ended"
 
-      # The sibling's attempt, told its row ended, kills its runner, and
-      # that kill is held at the worker service: the queued task leaves the
-      # queue with its parent's end while the sibling still holds its slot,
-      # and the slot that kill frees is offered to no one queued.
+      # The sibling's runner is killed, once by its attempt, told its row
+      # ended, and once by the cancel's stop before it answers
+      # (`Opus.Dispatch.stop/2`), and each kill is held at the worker
+      # service: the queued task leaves the queue with its parent's end
+      # while the sibling still holds its slot, and the slot those kills
+      # free is offered to no one queued.
       Gate.hold_kill(sibling)
-      assert {:ok, %{cancelled: true}} = Opus.cancel(ctx, root.id)
-      assert_receive {:killed, ^sibling, handler}, 10_000
+      cancel = Task.async(fn -> Opus.cancel(ctx, root.id) end)
+      assert_receive {:killed, ^sibling, first}, 10_000
 
       wait_until(
         fn -> Slots.status(@slots).queued == 0 end,
@@ -412,7 +359,10 @@ defmodule Opus.AttemptSlotWaitTest do
       )
 
       assert is_pid(Attempt.whereis(instance(), sibling))
-      send(handler, :proceed)
+      send(first, :proceed)
+      assert_receive {:killed, ^sibling, second}, 10_000
+      send(second, :proceed)
+      assert {:ok, %{cancelled: true}} = Task.await(cancel, 10_000)
 
       wait_until(
         fn -> Attempt.whereis(instance(), sibling) == nil end,
@@ -420,8 +370,8 @@ defmodule Opus.AttemptSlotWaitTest do
         "the sibling's attempt stopped"
       )
 
-      # Its row had ended by then: the slot went back, and no runner was
-      # started for it.
+      # Its row had ended by then: the slot went back, and it was claimed
+      # for no runner.
       assert {{:error, ^ended}, ^queued} = Task.await(waiter, 10_000)
 
       wait_until(
@@ -440,7 +390,7 @@ defmodule Opus.AttemptSlotWaitTest do
       refute_received {:kill, ^queued}
     end
 
-    test "whose waiter is killed gives back at the kill, with no slot freed",
+    test "whose admitting process is killed gives back at the kill, with no slot freed",
          %{ctx: ctx, held: held, sibling: sibling, queued: queued, waiter: waiter} do
       assert Task.shutdown(waiter, :brutal_kill) == nil
 
@@ -477,7 +427,9 @@ defmodule Opus.AttemptSlotWaitTest do
       assert {{:error, @cancelled}, ^queued} = Task.await(waiter, 10_000)
 
       assert {{:error, refusal}, timed_out} =
-               with_child_id(fn -> run_within(ctx, authority, root, 1_000) end)
+               admit!(ctx, authority, root,
+                 parent_deadline: System.system_time(:millisecond) + 1_000
+               )
 
       assert refusal == Slots.refusal(:timeout)
 
@@ -491,6 +443,70 @@ defmodule Opus.AttemptSlotWaitTest do
       assert_accounting(held, [sibling], 1)
       assert_slots(%{available: 0, queued: 0})
       refute_received {:start, ^timed_out, _handler}
+    end
+  end
+
+  # ---------------------------------------------------------------------------
+  # A root granted its slot
+  # ---------------------------------------------------------------------------
+
+  describe "a root queued for its execution slot" do
+    setup do
+      serve!([:hang])
+      :ok
+    end
+
+    test "granted its slot and cancelled while its start is on its way gives the slot back once, and its runner's attach is refused",
+         %{ctx: ctx} do
+      roots = Slots.status(@slots).root_active
+      filler = fill_slots!()
+      id = Prima.UUID7.execution_id()
+      waiter = Task.async(fn -> Opus.run_root(ctx, @ref, input(), execution_id: id) end)
+
+      wait_until(
+        fn -> Slots.status(@slots).queued_by_class.root == 1 end,
+        10_000,
+        "a queued root"
+      )
+
+      # The grant first: the row is live, so the start sets off, and is held
+      # at the worker service's door. A root takes no slot of the children's
+      # reserve, so one more than the reserve is freed.
+      reserve = Slots.status(@slots).child_reserve
+      Gate.close()
+      release_slots!(filler, reserve + 1)
+      assert_receive {:start, ^id, handler}, 10_000
+      assert_slots(%{available: reserve, root_active: roots + 1})
+
+      # The cancel lands on an attempt that holds its slot and has no
+      # runner yet: it gives back the slot, once, and kills nothing, since
+      # the start it would reach has not answered.
+      assert {:ok, %{cancelled: true}} = Opus.cancel(ctx, id)
+
+      wait_until(
+        fn -> Attempt.whereis(instance(), id) == nil end,
+        10_000,
+        "the cancelled attempt stopped"
+      )
+
+      assert_slots(%{available: reserve + 1, root_active: roots})
+      refute_received {:kill, ^id}
+
+      # The start arrives after all. The row refuses its runner's claim, so
+      # no runner attaches, and the waiter answers the row and has the
+      # runner killed.
+      Gate.open(handler)
+      assert {:error, @cancelled} = Task.await(waiter, 10_000)
+      assert_receive {:kill, ^id}, 10_000
+
+      wait_until(
+        fn -> match?({:ok, %{attempts: []}}, ScriptedWorker.status()) end,
+        10_000
+      )
+
+      assert ScriptedWorker.calls() == []
+      assert %{state: "cancelled", claimed_by: nil} = attempt(ctx, id)
+      assert_slots(%{available: reserve + 1, queued: 0, root_active: roots})
     end
   end
 
@@ -597,19 +613,41 @@ defmodule Opus.AttemptSlotWaitTest do
     )
   end
 
-  # A task of `root` whose parent's deadline leaves it `ms`, and so a slot
-  # wait as long.
-  defp run_within(ctx, authority, root, ms) do
-    Opus.run_child(authority, @ref, nil, input(),
-      ctx: ctx,
-      parent_execution_id: root.id,
-      attempt: root.attempt,
-      declared_needs: [],
-      parent_deadline: System.system_time(:millisecond) + ms
+  # A task of `root`, asked for as a reagent's runner asks
+  # (`Opus.admit_child/5`): its step charges the root's budget, its charge
+  # row is taken in the root's reservation, and its attempt waits in the
+  # calling process for a child's execution slot, then is claimed for and
+  # handed to a runner of the scripted service, which runs nothing. A
+  # `:parent_deadline` caps its timeout, and so its slot wait. With
+  # `:notify`, that process is told `{:child_admitted, id}` at its
+  # admission. Answers what the admission answered and the task's id, nil
+  # for one refused before its admission.
+  defp admit!(ctx, authority, root, opts \\ []) do
+    {:ok, worker} = Dispatch.worker(@ref)
+
+    with_child_id(
+      fn ->
+        Opus.admit_child(
+          authority,
+          @ref,
+          nil,
+          input(),
+          [
+            ctx: ctx,
+            parent_execution_id: root.id,
+            attempt: root.attempt,
+            declared_needs: [],
+            child_key: "key_#{System.unique_integer([:positive])}",
+            runner: @runner,
+            service_id: worker.service,
+            boot_id: worker.boot,
+            worker: worker.endpoint
+          ] ++ Keyword.take(opts, [:parent_deadline])
+        )
+      end,
+      Keyword.get(opts, :notify)
     )
   end
-
-  defp attached?(id), do: Enum.any?(ScriptedWorker.calls(), &(&1.execution_id == id))
 
   defp background(ctx, id) do
     Opus.run_root(ctx, @ref, input(),

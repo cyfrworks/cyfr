@@ -13,7 +13,7 @@ defmodule Cyfr.ChainTest do
   import Prima.Test.Wait, only: [wait_until: 2]
 
   alias Prima.Authority
-  alias Prima.Authority.Blob
+  alias Prima.Authority.{Blob, Budget}
   alias Cyfr.Test.{CallerHost, TwoServices}
   alias Sanctum.Context
 
@@ -57,7 +57,7 @@ defmodule Cyfr.ChainTest do
       })
 
     # Give the target a distinct manifest digest so the call cannot match self-invocation.
-    {:ok, target_entry} =
+    {:ok, _target_entry} =
       publish!(admin_ctx, %{
         name: "chain-target",
         version: "0.1.0",
@@ -80,7 +80,7 @@ defmodule Cyfr.ChainTest do
 
     Cyfr.Test.Sandbox.stop_work_on_exit()
 
-    {:ok, ctx: ctx, root: root_entry, target: target_entry}
+    {:ok, ctx: ctx, root: root_entry}
   end
 
   @root_node "r:local.chain-root"
@@ -231,7 +231,7 @@ defmodule Cyfr.ChainTest do
     end
   end
 
-  describe "run_child/5" do
+  describe "admit_child/5" do
     defp authority_with_edges(edges) do
       {:ok, blob} = Blob.parse(Jason.decode!(blob_json(edges)))
 
@@ -246,8 +246,9 @@ defmodule Cyfr.ChainTest do
     end
 
     # A child inherits the grant its parent's attempt stores, and is
-    # admitted under that attempt: the parent is a real row, a root holding
-    # `auth`'s reservation.
+    # admitted under that attempt, asked for under a key of its own as a
+    # runner asks: the parent is a real row, a root holding `auth`'s
+    # reservation.
     defp child_opts(ctx, auth, overrides \\ []) do
       parent = Cyfr.Test.AttemptFixtures.lineage!(ctx, %{authority: auth})
 
@@ -256,34 +257,11 @@ defmodule Cyfr.ChainTest do
           ctx: Context.enter_guest(ctx),
           parent_execution_id: parent.parent_execution_id,
           attempt: parent.attempt,
-          activation_digest: @root_activation
+          activation_digest: @root_activation,
+          child_key: "key_#{System.unique_integer([:positive])}"
         ],
         overrides
       )
-    end
-
-    test "a bound child executes under the edge's authority with host lineage", %{
-      ctx: ctx,
-      target: target
-    } do
-      auth = authority_with_edges(%{@target_node => %{}})
-
-      {_result, execution_id} =
-        TwoServices.with_child_id(fn ->
-          Opus.run_child(auth, "#{@target_node}:0.1.0", nil, @run, child_opts(ctx, auth))
-        end)
-
-      authority = entered!(execution_id)
-      assert authority.cursor == {:bound, @target_node}
-      assert authority.depth == 1
-      assert authority.chain == [@root_node, @target_node]
-      assert Map.get(target, :release_digest) != nil
-
-      row = Arca.Repo.get(Arca.Schemas.Execution, execution_id)
-      # A child carries its root's activation digest, no graph.
-      assert row.activation_digest == @root_activation
-      assert row.activation_graph == nil
-      assert row.parent_execution_id != nil
     end
 
     test "an invoke no edge of the caller's manifest declares is refused, and nothing runs", %{
@@ -293,7 +271,7 @@ defmodule Cyfr.ChainTest do
       opts = child_opts(ctx, auth)
 
       assert {:error, {:invoke_denied, :edge_only}} =
-               Opus.run_child(auth, "#{@target_node}:0.1.0", nil, @run, opts)
+               Opus.admit_child(auth, "#{@target_node}:0.1.0", nil, @run, opts)
 
       refute Arca.Repo.get_by(Arca.Schemas.Execution,
                parent_execution_id: opts[:parent_execution_id]
@@ -308,7 +286,7 @@ defmodule Cyfr.ChainTest do
       auth = authority_with_edges(%{"r:local.gone" => %{}})
 
       assert {:error, {:not_found, {:entry, "r:local.gone:1.0.0"}}} =
-               Opus.run_child(auth, "r:local.gone:1.0.0", nil, @run, child_opts(ctx, auth))
+               Opus.admit_child(auth, "r:local.gone:1.0.0", nil, @run, child_opts(ctx, auth))
 
       assert Sanctum.TestContext.invoke_budget(auth).in_flight == 0
     end
@@ -373,6 +351,7 @@ defmodule Cyfr.ChainTest do
       authority = entered!(child_id)
       assert authority.cursor == {:bound, @target_node}
       assert authority.depth == 1
+      assert authority.chain == [@root_node, @target_node]
 
       assert ^child_id = release!(host, admitted)
 
@@ -390,7 +369,9 @@ defmodule Cyfr.ChainTest do
       assert row.parent_execution_id == parent_id
       assert row.root_execution_id != "exec_forged_root"
       assert row.status == "failed"
+      # A child carries its root's activation digest, no graph.
       assert row.activation_digest == @root_act
+      assert row.activation_graph == nil
     end
 
     test "an omitted need is rejected when the reagent's node declares needs", %{ctx: ctx} do
@@ -428,6 +409,19 @@ defmodule Cyfr.ChainTest do
       assert is_binary(message)
       wait_until(fn -> Sanctum.TestContext.invoke_budget(auth).in_flight == 0 end, 5_000)
       assert %{status: "failed"} = Arca.Repo.get!(Arca.Schemas.Execution, child_id)
+
+      # Its close posted again, as a runner posts a close whose answer was
+      # lost, gives back nothing more: a sibling admitted since keeps its
+      # slot and its charge row.
+      assert {:ok, sibling} = CallerHost.admit_child(host, "#{@target_node}:0.1.0")
+      assert [^child_id, sibling_id] = admitted(host.execution_id)
+      assert {:error, "ended", _fields} = CallerHost.call(child, :fail, %{"outcome" => outcome})
+      assert Sanctum.TestContext.invoke_budget(auth).in_flight == 1
+
+      assert {:ok, [%{holder_execution_id: ^sibling_id}]} =
+               Arca.BudgetReservations.charges(Context.actor(ctx), auth.budget.id)
+
+      assert ^sibling_id = release!(host, sibling)
     end
 
     test "a reagent's emit is answered under the node's authority", %{ctx: ctx} do
@@ -447,81 +441,41 @@ defmodule Cyfr.ChainTest do
     end
   end
 
-  describe "run_child/5 and the invoke budget" do
-    test "a child holds the slot for its run and releases it on return", %{ctx: ctx} do
-      auth = authority_with_edges(%{@target_node => %{}})
-      assert Sanctum.TestContext.invoke_budget(auth).in_flight == 0
-
-      _result =
-        Opus.run_child(
-          auth,
-          "#{@target_node}:0.1.0",
-          nil,
-          @run,
-          child_opts(ctx, auth)
-        )
-
-      assert Sanctum.TestContext.invoke_budget(auth).in_flight == 0
-    end
-
-    test "a child under its parent's attempt holds a row, taken before the run and given back after",
+  describe "admit_child/5 and the invoke budget" do
+    test "a child under its parent's attempt holds a row, taken at its admission and given back at its close",
          %{ctx: ctx} do
-      auth = authority_with_edges(%{@target_node => %{}})
+      auth = %{authority_with_edges(%{@target_node => %{}}) | budget: Budget.new(1)}
+      host = fork!(ctx, auth)
+      actor = Context.actor(ctx)
 
-      {:ok, %{execution: root, attempt: root_attempt}} =
-        Arca.Execution.admit(
-          ctx.instance,
-          %{
-            id: "exec_charge_root_#{System.unique_integer([:positive])}",
-            reference: "r:local.root:1.0.0",
-            function: "api#run",
-            user_id: ctx.user_id,
-            athanor_id: ctx.athanor_id,
-            origin: :programmatic
-          },
-          reservation: %{budget_id: auth.budget.id, cap: 1},
-          grant: Cyfr.Test.AttemptFixtures.grant(ctx.athanor_id),
-          verify: &Sanctum.ExecutionStanding.verify(ctx.instance, &1)
-        )
+      assert {:ok, admitted} = CallerHost.admit_child(host, "#{@target_node}:0.1.0")
+      assert [child_id] = admitted(host.execution_id)
+      assert %{charged: 1} = Arca.BudgetReservations.lookup(actor, auth.budget.id)
 
-      under_root = [
-        parent_execution_id: root.id,
-        attempt: root_attempt.attempt
-      ]
+      assert {:ok, [%{holder_execution_id: ^child_id}]} =
+               Arca.BudgetReservations.charges(actor, auth.budget.id)
 
-      _result =
-        Opus.run_child(
-          auth,
-          "#{@target_node}:0.1.0",
-          nil,
-          @run,
-          child_opts(ctx, auth, under_root)
-        )
+      assert ^child_id = release!(host, admitted)
+      wait_until(fn -> Sanctum.TestContext.invoke_budget(auth).in_flight == 0 end, 5_000)
+      assert %{charged: 0} = Arca.BudgetReservations.lookup(actor, auth.budget.id)
+      assert {:ok, []} = Arca.BudgetReservations.charges(actor, auth.budget.id)
 
-      assert Sanctum.TestContext.invoke_budget(auth).in_flight == 0
-
-      assert %{charged: 0} =
-               Arca.BudgetReservations.lookup(Sanctum.Context.actor(ctx), auth.budget.id)
-
-      assert {:ok, []} =
-               Arca.BudgetReservations.charges(Sanctum.Context.actor(ctx), auth.budget.id)
-
-      # A full reservation refuses the run and gives the slot back.
+      # A full reservation refuses the next child and gives the slot back.
       :ok =
         Arca.BudgetReservations.charge(
-          Sanctum.Context.actor(ctx),
+          actor,
           auth.budget.id,
-          %{id: "other", attempt: root_attempt.attempt, holder_execution_id: nil},
+          %{id: "other", attempt: host.attempt, holder_execution_id: nil},
           1
         )
 
       assert {:error, {:invoke_denied, :invoke_budget_exhausted}} =
-               Opus.run_child(
-                 auth,
-                 "#{@target_node}:0.1.0",
-                 nil,
-                 @run,
-                 child_opts(ctx, auth, under_root)
+               Opus.admit_child(auth, "#{@target_node}:0.1.0", nil, @run,
+                 ctx: Context.enter_guest(ctx),
+                 parent_execution_id: host.execution_id,
+                 attempt: host.attempt,
+                 activation_digest: @root_act,
+                 child_key: "key_#{System.unique_integer([:positive])}"
                )
 
       assert Sanctum.TestContext.invoke_budget(auth).in_flight == 0
@@ -549,7 +503,7 @@ defmodule Cyfr.ChainTest do
       Cyfr.Test.StoreRefusal.expire_holds!()
 
       assert {:error, _} =
-               Opus.run_child(
+               Opus.admit_child(
                  auth,
                  "#{@target_node}:0.1.0",
                  nil,
