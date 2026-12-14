@@ -1013,6 +1013,8 @@ defmodule Aqua.Files.ProviderToolTest do
     # naming it.
     test "reset everything leaves Aqua on no member it deleted, and its card says so",
          %{ctx: ctx} do
+      # Aqua's own file as it ships, so only the member it runs on is new.
+      {:ok, _} = Cyfr.Test.AquaTool.call(ctx, %{"action" => "reset", "all" => true})
       {:ok, _} = Cyfr.Test.AquaTool.call(ctx, %{"action" => "create", "name" => "skipper"})
 
       {:ok, _} =
