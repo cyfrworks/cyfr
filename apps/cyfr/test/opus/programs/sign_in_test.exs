@@ -280,10 +280,10 @@ defmodule Opus.Programs.SignInTest do
 
   # The command line calls with a key, and a brain's program is checked
   # only for a person at a screen: its list says what the last check
-  # answered, as the Aqua page's Check says it, and its test says where the
-  # check is made instead of calling the program unavailable.
+  # answered, as the Aqua page's Check says it, and its test says who may
+  # check it instead of calling the program unavailable.
   test "a key's list says a brain's last check as the Aqua page reads it, and a key's test " <>
-         "of it is told where the check is made, starting nothing",
+         "of it is told who may check it, starting nothing",
        %{fake: fake, ctx: ctx, row: row} do
     # The person's key, made as the API Keys page makes one, presented as
     # the command line presents it.
