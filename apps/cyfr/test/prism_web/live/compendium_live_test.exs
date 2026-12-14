@@ -1550,9 +1550,9 @@ defmodule PrismWeb.CompendiumLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
-    # A newer search stops the older one as it is asked: the older answer
-    # never lands.
-    test "a newer search stops the older one as it is asked", %{conn: conn} do
+    # A newer search replaces the older one as it is asked: the older
+    # answer, landing after the newer, is never shown.
+    test "a newer search replaces the older one as it is asked", %{conn: conn} do
       registry!([%{"name" => "weather", "kind" => "r", "namespace_slug" => "alice"}])
       {view, _html} = listed_page(conn)
       hold_reads(view.pid)
@@ -1562,13 +1562,17 @@ defmodule PrismWeb.CompendiumLiveTest do
       watch = Process.monitor(older)
 
       view |> form(~s(form[phx-submit="search"]), %{"query" => "weather"}) |> render_submit()
-      assert_receive {:DOWN, ^watch, :process, ^older, _reason}, @listed_ms
-      newer = held_read(view)
+      [newer] = held_reads(view)
       refute has_element?(view, ~s(button[phx-click="pull"]))
 
       release_read(newer)
       listed(view)
       assert has_element?(view, ~s(button[phx-click="pull"][phx-value-ref="r:alice.weather"]))
+
+      release_read(older)
+      assert_receive {:DOWN, ^watch, :process, ^older, _reason}, @listed_ms
+      assert has_element?(view, ~s(button[phx-click="pull"][phx-value-ref="r:alice.weather"]))
+      refute has_element?(view, @row, "shelf-tool")
 
       Cyfr.Test.Sandbox.end_views()
     end

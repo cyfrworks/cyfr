@@ -521,16 +521,16 @@ defmodule PrismWeb.CompendiumLive do
   # process as its listing is read: the registry can take its time, and
   # meanwhile the page answers. Its rows say which versions the person
   # holds and whether the registry has a newer one, as the owner decides
-  # them. A search still out is stopped as the next is asked, so only the
-  # newest is shown; the task is linked to the page and ends with it.
+  # them. A newer search replaces one still out at once: the older call
+  # runs to its end, so the gate closes the call it recorded, and its
+  # answer is dropped, since only the task started last under this name
+  # is answered. The task is linked to the page and ends with it.
   defp search(socket) do
     ctx = socket.assigns.context
     tag = CyfrWeb.ContextGuard.capture(ctx)
     args = %{"action" => "search", "query" => socket.assigns.search_query, "limit" => 30}
 
-    socket
-    |> cancel_async(:search)
-    |> start_async(:search, fn -> {tag, call_tool(ctx, "entry", args)} end,
+    start_async(socket, :search, fn -> {tag, call_tool(ctx, "entry", args)} end,
       supervisor: Prism.TaskSupervisor
     )
   end
@@ -543,9 +543,10 @@ defmodule PrismWeb.CompendiumLive do
   defp refresh_search(socket),
     do: socket |> assign(:search_refreshing, true) |> search()
 
+  # A search still out when the box is cleared lands on nothing
+  # (`handle_async/3`).
   defp clear_search(socket) do
     socket
-    |> cancel_async(:search)
     |> assign(:search_query, "")
     |> assign(:search_results, nil)
     |> assign(:search_note, nil)
@@ -656,7 +657,11 @@ defmodule PrismWeb.CompendiumLive do
   def handle_async(:entries, {:exit, _reason}, socket), do: {:noreply, socket}
 
   # An answer the guard keeps from the page ends the search all the same,
-  # as one that could not be run.
+  # as one that could not be run; one that lands after the box was
+  # cleared is dropped.
+  def handle_async(:search, {:ok, _answer}, %{assigns: %{search_query: ""}} = socket),
+    do: {:noreply, socket}
+
   def handle_async(:search, {:ok, {tag, answer}}, socket) do
     case CyfrWeb.ContextGuard.deliver(socket, tag, &{:searched, searched(&1, answer)}) do
       {:searched, socket} -> {:noreply, socket}
