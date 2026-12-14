@@ -1048,6 +1048,7 @@ defmodule PrismWeb.SchedulesLive do
                     <span
                       class="block text-xs font-normal text-gray-500 truncate"
                       data-test="schedule-maker"
+                      title={maker_label(sched)}
                     >
                       {maker_label(sched)}
                     </span>

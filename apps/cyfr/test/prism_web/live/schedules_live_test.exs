@@ -373,6 +373,23 @@ defmodule PrismWeb.SchedulesLiveTest do
       assert row_text(view, preset) =~ "Every hour — 0 * * * *"
     end
 
+    # N25: a "Set by" line cut short in its cell is whole on hover.
+    test "a long schedule maker can be read whole", %{conn: conn, ctx: ctx} do
+      maker = "family-travel-reminder-planner-for-the-school-holidays-2026"
+      line!(ctx, "Packing", %{maker: maker})
+      {view, _} = mount_athanor(conn, "/schedules")
+
+      row =
+        view
+        |> element("[data-test=schedule-maker]", maker)
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.query("[data-test=schedule-maker]")
+
+      assert not (LazyHTML.attribute(row, "class") |> hd() |> String.contains?("truncate")) or
+               LazyHTML.attribute(row, "title") == ["Set by " <> maker]
+    end
+
     test "each row names its maker and, for a line for Aqua, its room; one set for one time reads Once and stays once when edited",
          %{conn: conn, ctx: ctx} do
       mine = line!(ctx, "Mine", %{})
