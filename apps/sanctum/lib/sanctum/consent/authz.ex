@@ -16,7 +16,7 @@ defmodule Sanctum.Consent.Authz do
 
   | Caller | May make it |
   |---|---|
-  | A Sanctum session (`:session`) | yes — Prism web and the CLI land here |
+  | A Sanctum session (`:session`) | yes — the person signed in on the screen |
   | A paired device (`:device`), naming its paired client | yes — the person's own interactive client, on its device channel |
   | An API key, a tincture token, webhook, cron, system, or unauthenticated caller | no |
   | Anything on the guest plane | no, whatever else it carries |

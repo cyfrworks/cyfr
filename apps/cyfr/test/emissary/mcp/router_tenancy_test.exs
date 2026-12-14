@@ -50,16 +50,27 @@ defmodule Emissary.MCP.RouterTenancyTest do
   # of them mistakes a dead promise for a working door.
   # The gate's own refusal, as opposed to a tool that ran and answered with
   # an error of its own (a missing argument, an unreachable registry).
-  defp auth_refused?({:error, :auth_required, _}), do: true
+  defp auth_refused?({:error, :auth_required, _, %{"cyfr/refusalClass" => "unauthenticated"}}),
+    do: true
+
   defp auth_refused?(_), do: false
 
   defp refused?(result) do
     case result do
-      {:error, :auth_required, _} -> true
-      {:error, :insufficient_permissions, message} -> message =~ "Unauthorized"
-      {:error, message} when is_binary(message) -> message =~ "Unauthorized"
-      {:ok, %{"isError" => true, "content" => [%{"text" => text} | _]}} -> text =~ "Unauthorized"
-      _ -> false
+      {:error, :auth_required, _, %{"cyfr/refusalClass" => "unauthenticated"}} ->
+        true
+
+      {:error, :insufficient_permissions, message, %{"cyfr/refusalClass" => "forbidden"}} ->
+        message =~ "Unauthorized"
+
+      {:error, message} when is_binary(message) ->
+        message =~ "Unauthorized"
+
+      {:ok, %{"isError" => true, "content" => [%{"text" => text} | _]}} ->
+        text =~ "Unauthorized"
+
+      _ ->
+        false
     end
   end
 

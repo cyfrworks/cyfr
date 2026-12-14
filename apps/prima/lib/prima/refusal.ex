@@ -563,7 +563,7 @@ defmodule Prima.Refusal do
   @spec code_override(t() | term()) :: atom() | nil
   def code_override(%__MODULE__{reason: reason}), do: code_override(reason)
 
-  def code_override(reason) when reason in [:invalid_bearer, :invalid_api_key, :api_key_revoked],
+  def code_override(reason) when reason in [:invalid_api_key, :api_key_revoked],
     do: :auth_invalid
 
   def code_override(_reason), do: nil
@@ -1361,17 +1361,6 @@ defmodule Prima.Refusal do
   # (`Prima.Caps`): refused, and not the caller's to fix.
   defp row({:cap_unverifiable, key}) when is_atom(key),
     do: {:unavailable, "A limit on this account could not be checked — retry shortly"}
-
-  # A presented session credential that opens nothing. A revocation
-  # deletes the session it ended, so what ended it is unknown here: the
-  # sentence names every case, the same for every caller, and confirms
-  # nothing about who is let in.
-  defp row(:invalid_bearer),
-    do:
-      {:unauthenticated,
-       "This sign-in no longer stands: it expired or was signed out, or this device or " <>
-         "your access was removed. Sign in again; if you are refused, ask the person who " <>
-         "runs this CYFR."}
 
   # A page whose own session a retirement ended, told why
   # (`Cyfr.Bus.Session.reasons/0`), or only that it ended.

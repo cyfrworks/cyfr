@@ -834,7 +834,7 @@ defmodule Emissary.OperationContractTest do
     response =
       build_conn()
       |> Map.put(:remote_ip, client_address())
-      |> put_req_header("authorization", "Bearer " <> fixture.token)
+      |> put_req_header("authorization", "Bearer " <> fixture.key)
       |> mcp_post(body)
       |> Map.fetch!(:resp_body)
       |> Jason.decode!()
@@ -990,7 +990,7 @@ defmodule Emissary.OperationContractTest do
   end
 
   # The person who owns the test athanor, signed in: their context as the
-  # console holds it, the bearer the wire carries, and a running turn of
+  # console holds it, their API key the wire carries, and a running turn of
   # their Aqua and a running chain, each under an authority that grants
   # every mirrored action.
   defp fixture! do
@@ -1012,6 +1012,8 @@ defmodule Emissary.OperationContractTest do
 
     {:ok, ctx} = Sanctum.Caller.establish(instance, token, entry: :loopback, via: :screen)
     ctx = %{ctx | origin: :interactive}
+    scope = Enum.map(Sanctum.ApiKey.permissions(), &elem(&1, 0))
+    {:ok, %{api_key: key}} = Sanctum.TestContext.create_key(ctx, %{name: "wire", scope: scope})
     guest = Context.enter_guest(ctx)
     authority = granting()
 
@@ -1032,7 +1034,7 @@ defmodule Emissary.OperationContractTest do
       state_frame: state_frame!(ctx),
       ctx: ctx,
       guest: guest,
-      token: token,
+      key: key,
       authority: authority,
       turn: turn,
       chain: chain,

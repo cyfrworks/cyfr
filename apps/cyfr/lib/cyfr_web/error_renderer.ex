@@ -19,8 +19,8 @@ defmodule CyfrWeb.ErrorRenderer do
 
   `code` is the refusal: a reason term or a `%Prima.Refusal{}`. Each renderer
   maps it to whatever its wire format calls an error code — its class for
-  `ApiError`, its JSON-RPC code for `MCPError`, which also takes a code name
-  from `Prima.MCP.Message`'s tables as itself.
+  `ApiError`, its JSON-RPC code and its class for `MCPError`
+  (`Emissary.MCP.refusal_error/2`).
 
   The full rejection vocabulary, for every surface:
 

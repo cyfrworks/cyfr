@@ -1074,8 +1074,8 @@ defmodule Sanctum.TestContext do
 
   @doc """
   The token of a new session of a new person (`Sanctum.Test.People.linked/1`),
-  in their own athanor: what a request presents as its bearer, as the
-  token a sign-in hands a client.
+  in their own athanor, made at the screen: what the console's cookie
+  session holds, which `Sanctum.Caller.establish/3` reads.
   """
   def session_token! do
     {:ok, user} =
@@ -1097,6 +1097,51 @@ defmodule Sanctum.TestContext do
 
     {:ok, %{token: token}} = create_session(ctx)
     token
+  end
+
+  @doc """
+  A new API key of a new person (`Sanctum.Test.People.linked/1`), in their
+  own athanor, holding every permission a key may hold
+  (`Sanctum.ApiKey.permissions/0`), made as the API Keys page makes one
+  (`create_key/2`): what a client presents to `/mcp` as its bearer.
+  """
+  def key! do
+    {:ok, user} =
+      Sanctum.Test.People.linked(%{
+        id: "local|local|key-#{System.unique_integer([:positive])}",
+        provider: "local"
+      })
+
+    ctx =
+      Context.build(
+        instance: SuiteBoot.instance(),
+        user_id: user.id,
+        provider: "local",
+        athanor_id: Sanctum.Test.People.athanor!(user).id,
+        permissions: Context.person_permissions(),
+        auth_method: :session,
+        via: :screen
+      )
+
+    scope = Enum.map(Sanctum.ApiKey.permissions(), &elem(&1, 0))
+    {:ok, %{api_key: key}} = create_key(signed_in!(ctx), %{name: "client", scope: scope})
+    key
+  end
+
+  @doc """
+  `ctx`'s person signed in on the screen, as a console sign-in signs them
+  in: a session made for `ctx` at its CYFR's private address
+  (`create_session/1`), established through `Sanctum.Caller.establish/3`
+  at the loopback entry. The context a person on the API Keys page mints
+  a key from.
+  """
+  def signed_in!(%Context{} = ctx) do
+    {:ok, %{token: token}} = create_session(ctx)
+
+    {:ok, signed_in} =
+      Sanctum.Caller.establish(ctx.instance, {:session, token}, entry: :loopback, via: :screen)
+
+    signed_in
   end
 
   defmodule Authenticator do
