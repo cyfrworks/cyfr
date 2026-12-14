@@ -80,7 +80,7 @@ defmodule Sanctum.Providers.Door do
               "allowlist",
               {:record,
                [
-                 Arg.new("entries", {:array, Arg.new(nil, {:record, entry_fields()})},
+                 Arg.new("entries", {:array, Arg.new(nil, {:record, entry_fields(:listed)})},
                    required: true,
                    description: "Newest first, asked-for ones among them"
                  ),
@@ -116,7 +116,7 @@ defmodule Sanctum.Providers.Door do
               "asked",
               {:record,
                [
-                 Arg.new("requests", {:array, Arg.new(nil, {:record, entry_fields()})},
+                 Arg.new("requests", {:array, Arg.new(nil, {:record, entry_fields(:requested)})},
                    required: true,
                    description: "Oldest first"
                  ),
@@ -155,10 +155,12 @@ defmodule Sanctum.Providers.Door do
             Arg.new(
               "entry",
               {:record,
-               entry_fields() ++
+               entry_fields(:allowed) ++
                  [
                    said(),
                    Arg.new("restored", :integer,
+                     min: 1,
+                     max: 1,
                      description:
                        "Present when a person kept out before got their own athanor back; " <>
                          "note then says so"
@@ -198,14 +200,17 @@ defmodule Sanctum.Providers.Door do
             Arg.new(
               "entry",
               {:record,
-               entry_fields() ++
+               entry_fields(:denied) ++
                  [
                    Arg.new("ejected", :integer,
                      required: true,
+                     min: 0,
+                     max: 1,
                      description: "How many people were signed out"
                    ),
                    Arg.new("invites_withdrawn", :integer,
                      required: true,
+                     min: 0,
                      description: "How many invitations they held went"
                    ),
                    said()
@@ -246,10 +251,13 @@ defmodule Sanctum.Providers.Door do
                  Arg.new("removed", :boolean, required: true),
                  Arg.new("ejected", :integer,
                    required: true,
+                   min: 0,
                    description: "How many people the door no longer admits were signed out"
                  ),
                  said(),
                  Arg.new("restored", :integer,
+                   min: 1,
+                   max: 1,
                    description:
                      "Present when a person kept out before got their own athanor back; " <>
                        "note then says so"
@@ -276,7 +284,7 @@ defmodule Sanctum.Providers.Door do
           kind: :write,
           planes: [:external],
           answers: [
-            Arg.new("entry", {:record, entry_fields()},
+            Arg.new("entry", {:record, entry_fields(:resolved)},
               description: "The identifier let in, by that decision: its entry"
             ),
             Arg.new(
@@ -346,31 +354,105 @@ defmodule Sanctum.Providers.Door do
   # three always written), the sentence a change says, and an
   # administrator's mark. No word of an entry names an action: a view of
   # the tool shows these to a caller shown only some of its actions.
-  defp entry_fields do
-    text = fn name, opts -> Arg.new(name, :string, opts) end
+  # Each operation declares the entry its handler guarantees
+  # (`render/2` below): a request is an identifier asked for; an allow
+  # names an identifier or *, a deny a person or an identifier
+  # (`Arca.Doors.kinds/1`); only a deny names the person it keeps out,
+  # and an allow written by resolving a request names who asked and who
+  # let them in. The full list's effect and status are plain strings:
+  # their values are `Arca.Schemas.ServerAllowlistEntry`'s, which Arca's
+  # boundary does not export.
+  defp entry_fields(:listed),
+    do:
+      entry_fields(
+        kind: Arca.Doors.kinds(),
+        effect: nil,
+        status: nil,
+        person: true,
+        asked_by: true
+      )
+
+  defp entry_fields(:requested),
+    do:
+      entry_fields(
+        kind: ["identifier"],
+        effect: ["allow"],
+        status: ["requested"],
+        requested_by: :present,
+        asked_by: true
+      )
+
+  defp entry_fields(:allowed),
+    do:
+      entry_fields(
+        kind: Arca.Doors.kinds("allow"),
+        effect: ["allow"],
+        status: ["allowed"],
+        asked_by: true
+      )
+
+  defp entry_fields(:denied),
+    do:
+      entry_fields(
+        kind: Arca.Doors.kinds("deny"),
+        effect: ["deny"],
+        status: ["allowed"],
+        person: true
+      )
+
+  defp entry_fields(:resolved),
+    do:
+      entry_fields(
+        kind: ["identifier"],
+        effect: ["allow"],
+        status: ["allowed"],
+        requested_by: :present,
+        added_by: :present,
+        asked_by: true
+      )
+
+  defp entry_fields(opts) do
+    text = fn name, more -> Arg.new(name, :string, more) end
+
+    vocabulary = fn name, values, description ->
+      if values,
+        do: text.(name, required: true, enum: values),
+        else: text.(name, required: true, description: description)
+    end
+
+    present = fn key -> if opts[key] == :present, do: [], else: [nullable: true] end
 
     [
       text.("id", required: true),
-      text.("kind", required: true, enum: ["identifier", "wildcard", "person"]),
+      vocabulary.("kind", opts[:kind], nil),
       text.("value",
         required: true,
         description: "*, an identifier (per_…) or a user id (usr_…)"
       ),
-      text.("effect", required: true, enum: ["allow", "deny"]),
-      text.("status", required: true, enum: ["allowed", "requested"]),
-      text.("requested_by",
-        required: true,
-        nullable: true,
-        description: "Who asked to be let in"
+      vocabulary.("effect", opts[:effect], nil),
+      vocabulary.("status", opts[:status], "allowed or requested"),
+      text.(
+        "requested_by",
+        [required: true, description: "Who asked to be let in"] ++ present.(:requested_by)
       ),
-      text.("added_by", required: true, nullable: true),
+      text.("added_by", [required: true] ++ present.(:added_by)),
       text.("note", required: true, nullable: true),
       text.("created_at", required: true, description: "ISO 8601"),
       text.("label", description: "The handle it was written by, without its @"),
-      text.("name", description: "The name it is shown by, without its @"),
-      text.("person", description: "The user id of the person it keeps out, when one is here"),
-      text.("asked_by_name", description: "The name of the person who asked, when one did")
-    ]
+      text.("name", description: "The name it is shown by, without its @")
+    ] ++
+      if(opts[:person],
+        do: [
+          text.("person", description: "The user id of the person it keeps out, when one is here")
+        ],
+        else: []
+      ) ++
+      if(opts[:asked_by],
+        do: [
+          text.("asked_by_name", description: "The name of the person who asked, when one did")
+        ],
+        else: []
+      )
   end
 
   defp said,

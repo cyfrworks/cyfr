@@ -37,7 +37,11 @@ defmodule Sanctum.Providers.SharedThread do
   def definition do
     Operation.tool(
       [
-        op("create", "Create shared thread", [title(true)], :write, answers: [thread_answer()]),
+        op("create", "Create shared thread", [title(true)], :write,
+          answers: [
+            thread_answer(kind: ["shared"], status: ["active"], titled: true, with: :none)
+          ]
+        ),
         op(
           "pair",
           "Pair shared thread",
@@ -49,7 +53,7 @@ defmodule Sanctum.Providers.SharedThread do
           ],
           :write,
           consent: :interactive,
-          answers: [thread_answer()]
+          answers: [thread_answer(kind: ["pair"], with: :required)]
         ),
         op("get", "Get shared thread", [thread()], :read, answers: [named_answer()]),
         op("list", "List shared thread", [], :read,
@@ -69,7 +73,7 @@ defmodule Sanctum.Providers.SharedThread do
           ]
         ),
         op("rename", "Rename shared thread", [thread(), title(true)], :write,
-          answers: [thread_answer()]
+          answers: [thread_answer(kind: ["shared"], titled: true, with: :none)]
         ),
         op("archive", "Archive shared thread", [thread()], :write, answers: [thread_answer()]),
         op("unarchive", "Bring back shared thread", [thread()], :write,
@@ -101,6 +105,7 @@ defmodule Sanctum.Providers.SharedThread do
                  ),
                  Arg.new("visits_revoked", :integer,
                    required: true,
+                   min: 0,
                    description: "How many of your open windows of it closed"
                  )
                ]},
@@ -204,6 +209,9 @@ defmodule Sanctum.Providers.SharedThread do
                       Arg.new("handle", :string, description: "Without its @")
                     ]},
                    required: true,
+                   min: 1,
+                   max: 1,
+                   example: %{user_id: "x"},
                    description: "The person as named: one of user_id, identifier or handle"
                  ),
                  state("added")
@@ -279,7 +287,7 @@ defmodule Sanctum.Providers.SharedThread do
           "Post to shared thread",
           [thread(), Arg.new("content", :string, required: true, description: "post: the words")],
           :write,
-          answers: [message_answer()]
+          answers: [message_answer(said: true, files: false)]
         ),
         op(
           "messages",
@@ -375,8 +383,11 @@ defmodule Sanctum.Providers.SharedThread do
   # where a read gives one; a seat or invitation; a line said. Times are
   # ISO 8601. No word of an entry names an action: a view of the tool
   # shows these to a caller shown only some of its actions.
-  defp thread_answer,
-    do: Arg.new("thread", {:record, thread_fields()}, description: "The thread as it stands")
+  # Each write narrows what its handler guarantees: a thread made or
+  # renamed is a titled shared one with no other person; a pair names its
+  # other person.
+  defp thread_answer(opts \\ []),
+    do: Arg.new("thread", {:record, thread_fields(opts)}, description: "The thread as it stands")
 
   defp named_answer,
     do:
@@ -384,20 +395,28 @@ defmodule Sanctum.Providers.SharedThread do
         description: "The thread as it stands, with the name it shows"
       )
 
-  defp message_answer,
-    do: Arg.new("message", {:record, message_fields()}, description: "The line as it was said")
+  # A line posted carries words and no files; one with files may carry
+  # either.
+  defp message_answer(opts \\ []),
+    do:
+      Arg.new("message", {:record, message_fields(opts)}, description: "The line as it was said")
 
   defp state(value), do: Arg.new("state", :string, required: true, enum: [value])
 
-  defp thread_fields do
+  defp thread_fields(opts \\ []) do
     text = fn name, opts -> Arg.new(name, :string, [required: true] ++ opts) end
+
+    title =
+      if opts[:titled],
+        do: text.("title", []),
+        else: text.("title", nullable: true, description: "Null for a thread of two")
 
     [
       text.("id", []),
-      text.("kind", enum: ["shared", "pair"]),
-      text.("title", nullable: true, description: "Null for a thread of two"),
+      text.("kind", enum: Keyword.get(opts, :kind, ["shared", "pair"])),
+      title,
       text.("status",
-        enum: ["active", "archived"],
+        enum: Keyword.get(opts, :status, ["active", "archived"]),
         description: "archived when it closed for everyone"
       ),
       text.("created_by", description: "The user id of the person who made it"),
@@ -407,14 +426,22 @@ defmodule Sanctum.Providers.SharedThread do
         required: true,
         description: "Whether you put it away for yourself alone"
       ),
-      text.("last_message_at", nullable: true, description: "ISO 8601; null before any line"),
+      text.("last_message_at", nullable: true, description: "ISO 8601; null before any line")
+    ] ++ with_field(Keyword.get(opts, :with, :optional))
+  end
+
+  defp with_field(:none), do: []
+
+  defp with_field(presence),
+    do: [
       Arg.new(
         "with",
-        {:record, [text.("user_id", []), text.("name", [])]},
+        {:record,
+         [Arg.new("user_id", :string, required: true), Arg.new("name", :string, required: true)]},
+        required: presence == :required,
         description: "The other person, present for a thread of two alone"
       )
     ]
-  end
 
   defp named_fields,
     do:
@@ -438,20 +465,27 @@ defmodule Sanctum.Providers.SharedThread do
         description: "A seat's person's handle, null when none is read"
       ),
       Arg.new("identifier", :string, description: "An invitation's identifier (per_…)"),
-      Arg.new("status", :string, required: true, enum: ["active", "invited"]),
+      # Its values are `Arca.Schemas.SharedThreadMember.statuses/0`, which
+      # Arca's boundary does not export: a plain string, not a copy.
+      Arg.new("status", :string, required: true, description: "active or invited"),
       Arg.new("since", :string, required: true, description: "ISO 8601"),
       Arg.new("tell_aqua", :boolean, description: "On your own seat alone")
     ]
   end
 
-  defp message_fields do
+  defp message_fields(opts \\ []) do
     text = fn name, opts -> Arg.new(name, :string, [required: true] ++ opts) end
+
+    content =
+      if opts[:said],
+        do: text.("content", min: 1),
+        else: text.("content", description: "Empty when files went alone")
 
     [
       text.("id", []),
-      Arg.new("seq", :integer, required: true),
+      Arg.new("seq", :integer, required: true, min: 1),
       text.("author", description: "The user id of who said it"),
-      text.("content", description: "Empty when files went alone"),
+      content,
       Arg.new(
         "attachments",
         {:array,
@@ -465,7 +499,8 @@ defmodule Sanctum.Providers.SharedThread do
               Arg.new("size", :integer, required: true)
             ]}
          )},
-        required: true
+        required: true,
+        max: if(opts[:files] == false, do: 0)
       ),
       Arg.new("shared_agent", :boolean,
         required: true,

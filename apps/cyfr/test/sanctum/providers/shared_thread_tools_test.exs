@@ -493,4 +493,57 @@ defmodule Sanctum.Providers.SharedThreadToolsTest do
 
   defp descriptions(list) when is_list(list), do: Enum.flat_map(list, &descriptions/1)
   defp descriptions(_value), do: []
+
+  # Each write declares what its own handler guarantees, not the record
+  # its neighbours share.
+  describe "what each write guarantees" do
+    test "a pair names its other person, whether made or found", %{alice: alice, bob: bob} do
+      operation = operation("pair")
+
+      for _ <- 1..2 do
+        {:ok, %{kind: "pair", with: %{user_id: ^bob}} = pair} =
+          call(ctx(alice), %{"action" => "pair", "user" => bob})
+
+        assert Prima.Operation.answer_error(operation, "thread", pair) == nil
+        assert Prima.Operation.answer_error(operation, "thread", Map.delete(pair, :with))
+        assert Prima.Operation.answer_error(operation, "thread", %{pair | kind: "shared"})
+      end
+    end
+
+    test "a thread made or renamed is a titled shared one with no other person",
+         %{alice: alice} do
+      a = ctx(alice)
+      {:ok, made} = call(a, %{"action" => "create", "title" => "Morning"})
+      {:ok, renamed} = call(a, %{"action" => "rename", "thread" => made.id, "title" => "Noon"})
+
+      for {action, answer} <- [{"create", made}, {"rename", renamed}] do
+        operation = operation(action)
+        assert Prima.Operation.answer_error(operation, "thread", answer) == nil
+        assert Prima.Operation.answer_error(operation, "thread", %{answer | title: nil}), action
+        assert Prima.Operation.answer_error(operation, "thread", %{answer | kind: "pair"}), action
+
+        with_other = Map.put(answer, :with, %{user_id: "x", name: "x"})
+        assert Prima.Operation.answer_error(operation, "thread", with_other), action
+      end
+    end
+
+    test "a person added is named by exactly one of user id, identifier or handle",
+         %{alice: alice, bob: bob} do
+      a = ctx(alice)
+      thread = thread!(a)
+      {:ok, added} = call(a, %{"action" => "add", "thread" => thread.id, "user_id" => bob})
+      operation = operation("add")
+      assert Prima.Operation.answer_error(operation, "added", added) == nil
+
+      for person <- [%{}, Map.put(added.person, :handle, "other")] do
+        assert Prima.Operation.answer_error(operation, "added", %{added | person: person})
+      end
+
+      for size <- [:full, :least] do
+        assert map_size(Prima.Operation.example_answer(operation, "added", size).person) == 1
+      end
+    end
+  end
+
+  defp operation(action), do: Enum.find(tool().operations, &(&1.action == action))
 end

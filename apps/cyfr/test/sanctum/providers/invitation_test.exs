@@ -232,4 +232,16 @@ defmodule Sanctum.Providers.InvitationTest do
 
   defp descriptions(list) when is_list(list), do: Enum.flat_map(list, &descriptions/1)
   defp descriptions(_value), do: []
+
+  test "an invitation revoked answers revoked, never pending", %{ops: ops} do
+    admin = ctx(ops, platform_admin: true)
+    {:ok, %{invitation: %{id: id}}} = call(admin, %{"action" => "create"})
+    {:ok, revoked} = call(admin, %{"action" => "revoke", "invitation_id" => id})
+    operation = Enum.find(declared_tool().operations, &(&1.action == "revoke"))
+    assert Prima.Operation.answer_error(operation, "revoked", revoked) == nil
+    pending = put_in(revoked, [:invitation, :state], "pending")
+    assert Prima.Operation.answer_error(operation, "revoked", pending)
+    least = Prima.Operation.example_answer(operation, "revoked", :least)
+    assert least.invitation.state == "revoked"
+  end
 end

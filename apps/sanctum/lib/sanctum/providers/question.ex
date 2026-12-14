@@ -287,7 +287,9 @@ defmodule Sanctum.Providers.Question do
       text.("share_id", nullable: true),
       text.("declaration_digest", []),
       text.("caller", description: "any, or a caller's text"),
-      text.("effect", enum: ["allow", "deny"]),
+      # Its values are `Arca.Schemas.QuestionAnswer`'s, which Arca's
+      # boundary does not export: a plain string, not a copy.
+      text.("effect", description: "allow or deny"),
       text.("until", nullable: true, description: "ISO 8601; null for always"),
       text.("answered_at", description: "ISO 8601"),
       text.("question_ref",

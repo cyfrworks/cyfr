@@ -641,4 +641,15 @@ defmodule Sanctum.Providers.ShareTest do
 
   defp descriptions(list) when is_list(list), do: Enum.flat_map(list, &descriptions/1)
   defp descriptions(_value), do: []
+
+  test "a share just made is active and has had no use", %{terry: terry, entry: entry} do
+    args = %{"action" => "create", "entry_id" => entry.id, "audience" => "everyone"}
+    {:ok, made} = TestContext.confirming(terry.ctx, &call(&1, args))
+    operation = operation("create")
+    assert Prima.Operation.answer_error(operation, "made", made) == nil
+
+    for share <- [%{made.share | status: "revoked"}, %{made.share | used_today: 1}] do
+      assert Prima.Operation.answer_error(operation, "made", %{made | share: share})
+    end
+  end
 end

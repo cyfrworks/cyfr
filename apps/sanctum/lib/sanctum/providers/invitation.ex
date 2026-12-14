@@ -66,7 +66,7 @@ defmodule Sanctum.Providers.Invitation do
               "issued",
               {:record,
                [
-                 Arg.new("invitation", {:record, invitation_fields()}, required: true),
+                 Arg.new("invitation", {:record, invitation_fields(["pending"])}, required: true),
                  Arg.new("code", :string,
                    required: true,
                    description: "The invitation's code, given once"
@@ -107,7 +107,7 @@ defmodule Sanctum.Providers.Invitation do
               "revoked",
               {:record,
                [
-                 Arg.new("invitation", {:record, invitation_fields()}, required: true),
+                 Arg.new("invitation", {:record, invitation_fields(["revoked"])}, required: true),
                  Arg.new("message", :string,
                    required: true,
                    description: "The sentence of what went"
@@ -125,9 +125,13 @@ defmodule Sanctum.Providers.Invitation do
               "invitations",
               {:record,
                [
-                 Arg.new("invitations", {:array, Arg.new(nil, {:record, invitation_fields()})},
-                   required: true
-                 ),
+                 Arg.new(
+                   "invitations",
+                   {:array,
+                    Arg.new(
+                      nil,
+                      {:record, invitation_fields(["pending", "expired", "redeemed", "revoked"])}
+                    )}, required: true),
                  Arg.new("count", :integer, required: true)
                ]},
               description: "The invitations the caller may see, newest first"
@@ -143,13 +147,14 @@ defmodule Sanctum.Providers.Invitation do
 
   # An invitation as `Sanctum.Invitations` shows it to its issuer or the
   # administrator, `expires_at` written as ISO 8601: a key it has no value
-  # for is absent, never null.
-  defp invitation_fields do
+  # for is absent, never null. Each operation names the states its
+  # handler answers: one issued is pending, one revoked is revoked.
+  defp invitation_fields(states) do
     text = fn name, opts -> Arg.new(name, :string, opts) end
 
     [
       text.("id", required: true),
-      text.("state", required: true, enum: ["pending", "expired", "redeemed", "revoked"]),
+      text.("state", required: true, enum: states),
       text.("issued_by", required: true, description: "The issuer's user id"),
       text.("expires_at", required: true, description: "ISO 8601"),
       text.("thread_id", description: "The shared thread it seats the newcomer in"),

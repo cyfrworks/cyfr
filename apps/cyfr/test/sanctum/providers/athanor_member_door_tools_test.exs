@@ -1159,4 +1159,63 @@ defmodule Sanctum.Providers.AthanorMemberDoorToolsTest do
 
   defp descriptions(list) when is_list(list), do: Enum.flat_map(list, &descriptions/1)
   defp descriptions(_value), do: []
+
+  # Each operation declares the entry its own handler guarantees.
+  describe "what each door action guarantees" do
+    test "a deny answers a deny, never an allow", %{ops: ops, ctx: ctx, n: n} do
+      admin = ctx.(ops, Sanctum.TestContext.athanor_id(), platform_admin: true)
+      value = "per_" <> Prima.Digest.sha256_hex("door-deny-#{n}")
+
+      {:ok, %{effect: "deny"} = denied} =
+        call(admin, "door", %{"action" => "deny", "value" => value})
+
+      operation = door_operation("deny")
+      assert Prima.Operation.answer_error(operation, "entry", denied) == nil
+      assert Prima.Operation.answer_error(operation, "entry", %{denied | effect: "allow"})
+      assert Prima.Operation.answer_error(operation, "entry", %{denied | kind: "wildcard"})
+    end
+
+    test "a request is an identifier asked for, never an entry written",
+         %{ops: ops, ctx: ctx, n: n} do
+      admin = ctx.(ops, Sanctum.TestContext.athanor_id(), platform_admin: true)
+      asked = "per_" <> Prima.Digest.sha256_hex("door-asked-#{n}")
+      {:error, {:door, :not_allowed}} = Sanctum.Door.sign_in_identifier(instance(), asked, nil)
+      {:ok, %{requests: requests}} = call(admin, "door", %{"action" => "requests"})
+      row = Enum.find(requests, &(&1.value == asked))
+      operation = door_operation("requests")
+      answer = %{requests: [row], count: 1}
+      assert Prima.Operation.answer_error(operation, "asked", answer) == nil
+
+      for wrong <- [
+            %{row | status: "allowed"},
+            %{row | kind: "wildcard"},
+            %{row | effect: "deny"}
+          ] do
+        assert Prima.Operation.answer_error(operation, "asked", %{answer | requests: [wrong]})
+      end
+    end
+
+    # A view of several actions shows one description for an argument
+    # they share: main's words are written for allow and deny at once.
+    test "the full door schema says a user id may be named to keep someone out", %{ops: ops} do
+      admin = %{Sanctum.TestContext.local() | user_id: ops, platform_admin: true}
+
+      {:ok, %{"tools" => tools}} =
+        Emissary.MCP.Router.dispatch(admin, %Prima.MCP.Message{
+          type: :request,
+          id: 1,
+          method: "tools/list",
+          params: nil
+        })
+
+      door = Enum.find(tools, &(&1["name"] == "door"))
+      assert "deny" in door["inputSchema"]["properties"]["action"]["enum"]
+      assert door["inputSchema"]["properties"]["value"]["description"] =~ "usr_"
+    end
+  end
+
+  defp door_operation(action) do
+    {:ok, {_module, tool}} = Sanctum.Catalog.lookup("door")
+    Enum.find(tool.operations, &(&1.action == action))
+  end
 end

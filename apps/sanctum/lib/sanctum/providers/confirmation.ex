@@ -167,7 +167,13 @@ defmodule Sanctum.Providers.Confirmation do
           planes: [:external],
           consent: :interactive,
           answers: [
-            Arg.new("ended", {:record, [Arg.new("ref", :string, required: true), state()]},
+            Arg.new(
+              "ended",
+              {:record,
+               [
+                 Arg.new("ref", :string, required: true),
+                 Arg.new("state", :string, required: true, enum: ["cancelled"])
+               ]},
               description: "The record, ended"
             )
           ]
@@ -208,6 +214,8 @@ defmodule Sanctum.Providers.Confirmation do
       text.("expires_at", description: "ISO 8601"),
       Arg.new("methods", {:array, Arg.new(nil, :string, enum: ["passkey", "device"])},
         required: true,
+        min: 1,
+        max: 1,
         description: "The proof this client gives"
       ),
       Arg.new(

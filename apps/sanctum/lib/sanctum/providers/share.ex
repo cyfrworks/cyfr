@@ -138,7 +138,7 @@ defmodule Sanctum.Providers.Share do
             answers: [
               Arg.new(
                 "made",
-                {:record, [Arg.new("share", {:record, share_fields()}, required: true)]},
+                {:record, [Arg.new("share", {:record, share_fields(:made)}, required: true)]},
                 description: "The share as it stands"
               )
             ]
@@ -158,7 +158,7 @@ defmodule Sanctum.Providers.Share do
                   "shares",
                   {:record,
                    [
-                     Arg.new("shares", {:array, Arg.new(nil, {:record, share_fields()})},
+                     Arg.new("shares", {:array, Arg.new(nil, {:record, share_fields(:listed)})},
                        required: true,
                        description: "Oldest first, revoked ones among them"
                      )
@@ -329,7 +329,7 @@ defmodule Sanctum.Providers.Share do
                            [
                              Arg.new("user_id", :string, required: true),
                              day(),
-                             Arg.new("count", :integer, required: true),
+                             Arg.new("count", :integer, required: true, min: 1),
                              Arg.new("display_name", :string, required: true)
                            ]}
                         )},
@@ -341,7 +341,7 @@ defmodule Sanctum.Providers.Share do
                        {:array,
                         Arg.new(
                           nil,
-                          {:record, [day(), Arg.new("count", :integer, required: true)]}
+                          {:record, [day(), Arg.new("count", :integer, required: true, min: 1)]}
                         )},
                        required: true,
                        description: "The share's count by day"
@@ -388,9 +388,20 @@ defmodule Sanctum.Providers.Share do
   # receipt and a day's use. Times are ISO 8601, a day YYYY-MM-DD. No word
   # of an entry names an action: a view of the tool shows these to a
   # caller shown only some of its actions.
-  defp share_fields do
+  # A share just made is active and has had no use; a listed one may be
+  # revoked, its status a plain string there: the values are
+  # `Arca.StatusTransitions.statuses(:shares)`, which Arca's boundary does
+  # not export.
+  defp share_fields(made_or_listed) do
     alias Prima.Arg
     text = fn name, opts -> Arg.new(name, :string, [required: true] ++ opts) end
+
+    {status, used} =
+      case made_or_listed do
+        :made -> {text.("status", enum: ["active"]), [min: 0, max: 0]}
+        :listed -> {text.("status", description: "active or revoked"), [min: 0]}
+      end
+
     cap = fn name -> Arg.new(name, :integer, required: true, nullable: true) end
 
     [
@@ -402,8 +413,8 @@ defmodule Sanctum.Providers.Share do
       text.("thread_id", nullable: true, description: "Null for everyone"),
       cap.("person_daily"),
       cap.("total_daily"),
-      text.("status", enum: ["active", "revoked"]),
-      Arg.new("used_today", :integer, required: true),
+      status,
+      Arg.new("used_today", :integer, [required: true] ++ used),
       text.("created_at", description: "ISO 8601")
     ]
   end

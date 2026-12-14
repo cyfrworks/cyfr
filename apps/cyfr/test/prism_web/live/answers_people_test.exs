@@ -27,6 +27,20 @@ defmodule PrismWeb.AnswersPeopleTest do
 
   defp assigns(view), do: :sys.get_state(view.pid).socket.assigns
 
+  # A flash's sentence, without its close button's ×.
+  defp flash(view, selector),
+    do: view |> text(selector) |> String.replace("×", "") |> String.trim()
+
+  # The text the page shows in the one element `selector` names.
+  defp text(view, selector) do
+    view
+    |> element(selector)
+    |> render()
+    |> LazyHTML.from_fragment()
+    |> LazyHTML.text()
+    |> String.trim()
+  end
+
   describe "the settings page" do
     setup %{conn: conn} do
       ops = test_user()
@@ -42,7 +56,7 @@ defmodule PrismWeb.AnswersPeopleTest do
         render_click(view, "invitation_create", %{"name" => "", "request" => ""})
       end)
 
-      assert %{link: ^link, local: false, name: nil} = assigns(view).new_invitation
+      assert text(view, ~s([data-test="invitation-link"])) == link
     end
 
     test "an invitation revoked answered its least says what went", %{view: view} do
@@ -52,7 +66,7 @@ defmodule PrismWeb.AnswersPeopleTest do
         render_click(view, "invitation_revoke", %{"id" => "inv_least"})
       end)
 
-      assert assigns(view).flash["info"] == message
+      assert flash(view, "#flash-info") == message
     end
 
     test "a change of the door answered its least says what it did, or that it was resolved",
@@ -74,7 +88,7 @@ defmodule PrismWeb.AnswersPeopleTest do
 
         LeastAnswers.serve(Sanctum.Provider, fn -> render_click(view, event, params) end)
 
-        assert assigns(view).flash["info"] == message, action
+        assert flash(view, "#flash-info") == message, action
       end
 
       # A resolve answers no sentence of its own, under either decision.
@@ -83,7 +97,7 @@ defmodule PrismWeb.AnswersPeopleTest do
           render_click(view, "door_resolve", %{"id" => "door_least", "decision" => decision})
         end)
 
-        assert assigns(view).flash["info"] == "Request resolved.", decision
+        assert flash(view, "#flash-info") == "Request resolved.", decision
       end
     end
 
@@ -103,11 +117,13 @@ defmodule PrismWeb.AnswersPeopleTest do
         Sanctum.TestContext.prove!(person, ref)
 
         wait_until(
-          fn -> render(view) && assigns(view).flash["info"] == message end,
+          fn -> render(view) && has_element?(view, "#flash-info") end,
           5_000,
           "the mark's sentence"
         )
       end)
+
+      assert flash(view, "#flash-info") == message
     end
 
     # The layer opens the account pages with a proof's request when its
@@ -156,7 +172,7 @@ defmodule PrismWeb.AnswersPeopleTest do
         render_click(pane, "remove", %{"user-id" => bob.user_id})
       end)
 
-      assert assigns(pane).flash["info"] == "#{person} was removed."
+      assert flash(pane, "#shared-flash-info") == "#{person} was removed."
     end
 
     test "an archive and its undoing answered their least show the thread as answered",
@@ -165,7 +181,10 @@ defmodule PrismWeb.AnswersPeopleTest do
         answered = least("shared_thread", action, "thread")
         LeastAnswers.serve(Sanctum.Provider, fn -> render_click(pane, action, %{}) end)
         assert assigns(pane).thread == answered, action
-        assert render(pane) =~ "Thread"
+        # No name answered: the header calls it Thread, and offers what
+        # the answered archived_by_you allows.
+        assert text(pane, "#shared-title") == "Thread", action
+        assert has_element?(pane, "#shared-archive"), action
       end
     end
 
@@ -182,7 +201,7 @@ defmodule PrismWeb.AnswersPeopleTest do
         render(pane)
       end)
 
-      assert assigns(pane).thread.name == name
+      assert text(pane, "#shared-title") == name
     end
 
     test "a leave answered its least says the seat went", %{pane: pane} do
@@ -190,7 +209,7 @@ defmodule PrismWeb.AnswersPeopleTest do
         render_click(pane, "leave", %{"last" => false})
       end)
 
-      assert assigns(pane).flash["info"] =~ "You left"
+      assert flash(pane, "#shared-flash-info") =~ ~r/^You left .+\.$/
     end
 
     test "an invitation made answered its least shows its link", %{pane: pane} do
@@ -200,7 +219,7 @@ defmodule PrismWeb.AnswersPeopleTest do
         render_click(pane, "invite_link", %{"name" => "", "request" => ""})
       end)
 
-      assert %{link: ^link, local: false, app: nil} = assigns(pane).invite_made
+      assert text(pane, "#shared-invite-link span.select-all") == link
     end
   end
 

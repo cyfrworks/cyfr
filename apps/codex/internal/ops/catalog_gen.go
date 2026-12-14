@@ -2091,7 +2091,7 @@ func (args *CardActArgsActsItemSet) UnmarshalJSON(data []byte) error {
 
 // ConfirmationCancelArgs carries arguments for confirmation.cancel.
 type ConfirmationCancelArgs struct {
-	// The confirmation's ref, as the prompt.changes stream names it
+	// The pending confirmation's ref, as confirmation.pending and the prompt.changes stream name it
 	Ref string `json:"ref"`
 }
 
@@ -2117,9 +2117,9 @@ func (args *ConfirmationCancelArgs) UnmarshalJSON(data []byte) error {
 
 // ConfirmationConfirmArgs carries arguments for confirmation.confirm.
 type ConfirmationConfirmArgs struct {
-	// The confirmation's ref, as the prompt.changes stream names it
+	// The pending confirmation's ref, as confirmation.pending and the prompt.changes stream name it
 	Ref string `json:"ref"`
-	// The signed answer, from a passkey at the account pages or from your device
+	// confirm: the answer to the confirmation's request, from a passkey at the account pages or from your device
 	Answer any `json:"answer"`
 }
 
@@ -2145,7 +2145,7 @@ func (args *ConfirmationConfirmArgs) UnmarshalJSON(data []byte) error {
 
 // ConfirmationPendingArgs carries arguments for confirmation.pending.
 type ConfirmationPendingArgs struct {
-	// One confirmation's ref, to read that record alone
+	// pending: one pending confirmation's ref, to read that request's record alone
 	Request Field[string] `json:"request,omitzero"`
 }
 
@@ -2171,7 +2171,7 @@ func (args *ConfirmationPendingArgs) UnmarshalJSON(data []byte) error {
 
 // ConfirmationRequestArgs carries arguments for confirmation.request.
 type ConfirmationRequestArgs struct {
-	// The confirmation's ref, as the prompt.changes stream names it
+	// The pending confirmation's ref, as confirmation.pending and the prompt.changes stream name it
 	Ref string `json:"ref"`
 }
 
@@ -2641,11 +2641,11 @@ func (args *DecisionListGlobalArgs) UnmarshalJSON(data []byte) error {
 
 // DoorAllowArgs carries arguments for door.allow.
 type DoorAllowArgs struct {
-	// A person identifier (per_…), a handle (@name) or *. A handle is resolved at the registry and its identifier written, labelled with the handle
+	// A person identifier (per_…), a handle (@name) or * to allow; a person's id (usr_…), a person identifier or a handle to deny. A handle is resolved at the registry and its identifier written, labelled with the handle (allow, deny)
 	Value string `json:"value"`
-	// Why
+	// Why (allow, deny)
 	Note Field[*string] `json:"note,omitzero"`
-	// What value named when the change was asked about: the identifier a handle named, else value itself. A value that names something else now is refused and nothing is written
+	// What value named when the change was asked about: the identifier a handle named, else value itself. A value that names something else now is refused and nothing is written (allow, deny)
 	Resolved Field[string] `json:"resolved,omitzero"`
 }
 
@@ -2671,7 +2671,7 @@ func (args *DoorAllowArgs) UnmarshalJSON(data []byte) error {
 
 // DoorClearAdminArgs carries arguments for door.clear_admin.
 type DoorClearAdminArgs struct {
-	// A person of this CYFR: their id (usr_…), their account's identifier (per_…) or the name they hold here (@name)
+	// A person of this CYFR: their id (usr_…), their account's identifier (per_…) or the name they hold here (@name) (mark_admin, clear_admin)
 	Person string `json:"person"`
 }
 
@@ -2697,11 +2697,11 @@ func (args *DoorClearAdminArgs) UnmarshalJSON(data []byte) error {
 
 // DoorDenyArgs carries arguments for door.deny.
 type DoorDenyArgs struct {
-	// A person's id (usr_…), a person identifier (per_…) or a handle (@name). A handle is resolved at the registry and its identifier written, labelled with the handle
+	// A person identifier (per_…), a handle (@name) or * to allow; a person's id (usr_…), a person identifier or a handle to deny. A handle is resolved at the registry and its identifier written, labelled with the handle (allow, deny)
 	Value string `json:"value"`
-	// Why
+	// Why (allow, deny)
 	Note Field[*string] `json:"note,omitzero"`
-	// What value named when the change was asked about: the identifier a handle named, else value itself. A value that names something else now is refused and nothing is written
+	// What value named when the change was asked about: the identifier a handle named, else value itself. A value that names something else now is refused and nothing is written (allow, deny)
 	Resolved Field[string] `json:"resolved,omitzero"`
 }
 
@@ -2751,7 +2751,7 @@ func (args *DoorListArgs) UnmarshalJSON(data []byte) error {
 
 // DoorMarkAdminArgs carries arguments for door.mark_admin.
 type DoorMarkAdminArgs struct {
-	// A person of this CYFR: their id (usr_…), their account's identifier (per_…) or the name they hold here (@name)
+	// A person of this CYFR: their id (usr_…), their account's identifier (per_…) or the name they hold here (@name) (mark_admin, clear_admin)
 	Person string `json:"person"`
 }
 
@@ -2777,9 +2777,9 @@ func (args *DoorMarkAdminArgs) UnmarshalJSON(data []byte) error {
 
 // DoorRemoveArgs carries arguments for door.remove.
 type DoorRemoveArgs struct {
-	// Entry id
+	// Entry id (remove, resolve)
 	Id string `json:"id"`
-	// The entry's effect as the allowlist shows it: only an entry still of that effect is removed
+	// The entry's effect as door.list shows it: only an entry still of that effect is removed (remove)
 	Effect string `json:"effect"`
 }
 
@@ -2829,9 +2829,9 @@ func (args *DoorRequestsArgs) UnmarshalJSON(data []byte) error {
 
 // DoorResolveArgs carries arguments for door.resolve.
 type DoorResolveArgs struct {
-	// Entry id
+	// Entry id (remove, resolve)
 	Id string `json:"id"`
-	// Whether the identifier is let in or its ask dropped
+	// For resolve
 	Decision string `json:"decision"`
 }
 
@@ -4007,11 +4007,11 @@ func (args *FileWriteArgs) UnmarshalJSON(data []byte) error {
 
 // InvitationCreateArgs carries arguments for invitation.create.
 type InvitationCreateArgs struct {
-	// The shared thread the newcomer is seated in, which you sit in. Left out, the invitation seats them in no thread: the platform administrator's alone
+	// The shared thread the newcomer is seated in, which you sit in. Left out, the invitation seats them in no thread: the platform administrator's alone (create)
 	ThreadId Field[string] `json:"thread_id,omitzero"`
-	// The name offered to the newcomer, filled in on their invitation page; they may choose another
+	// The name offered to the newcomer, filled in on their invitation page; they may choose another (create)
 	Name Field[string] `json:"name,omitzero"`
-	// A private invitation: the request the newcomer's CYFR app shows, cyfr-join/1/<key>. That installation alone reaches this CYFR through its link until the invitation is used, and is among the newcomer's devices after
+	// A private invitation: the request the newcomer's CYFR app shows, cyfr-join/1/<key>. That installation alone reaches this CYFR through its link until the invitation is used, and is on the newcomer's device list after (create)
 	Request Field[string] `json:"request,omitzero"`
 }
 
@@ -4061,7 +4061,7 @@ func (args *InvitationListArgs) UnmarshalJSON(data []byte) error {
 
 // InvitationRevokeArgs carries arguments for invitation.revoke.
 type InvitationRevokeArgs struct {
-	// The invitation's id
+	// The invitation's id, as list answers it (revoke)
 	InvitationId string `json:"invitation_id"`
 }
 
@@ -5424,9 +5424,9 @@ func (args *ProgramsUpgradeArgs) UnmarshalJSON(data []byte) error {
 
 // QuestionAnswerArgs carries arguments for question.answer.
 type QuestionAnswerArgs struct {
-	// The question's ref, as the prompt.changes stream names it
+	// The question's ref, as question.pending and the prompt.changes stream name it
 	Ref string `json:"ref"`
-	// {effect: allow or deny, lasts: once, always or {until: a UTC time}, covers: any_caller or this_caller}
+	// answer: {effect: allow or deny, lasts: once, always or {until: a UTC time}, covers: any_caller or this_caller}
 	Answer any `json:"answer"`
 	// For a credential or secret line's allow: the entry it uses, {vault_entry_id: an own entry's id} or {share_id: a share's id}
 	Entry Field[any] `json:"entry,omitzero"`
@@ -5482,7 +5482,7 @@ func (args *QuestionAnswersArgs) UnmarshalJSON(data []byte) error {
 
 // QuestionForgetArgs carries arguments for question.forget.
 type QuestionForgetArgs struct {
-	// The permission's id
+	// forget: the permission's id, as question.answers lists it
 	Id string `json:"id"`
 }
 
@@ -5508,7 +5508,7 @@ func (args *QuestionForgetArgs) UnmarshalJSON(data []byte) error {
 
 // QuestionPendingArgs carries arguments for question.pending.
 type QuestionPendingArgs struct {
-	// One question's ref, to read that question alone
+	// pending: one question's ref, to read that question alone
 	Ref Field[string] `json:"ref,omitzero"`
 }
 
@@ -5538,11 +5538,11 @@ type QuestionSetArgs struct {
 	Publisher string `json:"publisher"`
 	// The reagent's name
 	Name string `json:"name"`
-	// The line, as http <host>, credential <need> <host or provider>, storage <act> <declared path>, secret <need> or ask <action>
+	// set: the line, as http <host>, credential <need> <host or provider>, storage <act> <declared path>, secret <need> or ask <action>
 	Line string `json:"line"`
-	// For an ask line, the digest of the action's name and title as you were shown them; for any other line, the SHA-256 of the line's text (64 lowercase hexadecimal characters)
+	// set: for an ask line, the digest of the action's name and title as you were shown them; for any other line, the SHA-256 of the line's text (64 lowercase hexadecimal characters)
 	DeclarationDigest string `json:"declaration_digest"`
-	// {effect: allow or deny, until: null or a UTC time, caller: any or a caller; any only for an ask line}
+	// set: {effect: allow or deny, until: null or a UTC time, caller: any or a caller; any only for an ask line}
 	Standing any `json:"standing"`
 	// For a credential or secret line's allow: the entry it uses, {vault_entry_id: an own entry's id} or {share_id: a share's id}
 	Entry Field[any] `json:"entry,omitzero"`
@@ -6824,13 +6824,13 @@ type ShareCreateArgs struct {
 	EntryId Field[string] `json:"entry_id,omitzero"`
 	// A tincture of yours, as t:<publisher>.<name>; none for an entry
 	Tincture Field[string] `json:"tincture,omitzero"`
-	// Who may use it: everyone on this CYFR, or the people of one shared thread
+	// Who it is offered to: everyone on this CYFR, or the people of one shared thread
 	Audience string `json:"audience"`
 	// The shared thread a thread audience names, one you sit in; none for everyone
 	ThreadId Field[string] `json:"thread_id,omitzero"`
-	// Requests one person may make through it each day; 0 admits none; null, or leaving it out when sharing, is no limit
+	// Requests one person may make through it each day; 0 admits none; null, or omitted at create, is no limit
 	PersonDaily Field[*int] `json:"person_daily,omitzero"`
-	// Requests everyone together may make through it each day; 0 admits none; null, or leaving it out when sharing, is no limit
+	// Requests everyone together may make through it each day; 0 admits none; null, or omitted at create, is no limit
 	TotalDaily Field[*int] `json:"total_daily,omitzero"`
 }
 
@@ -6952,7 +6952,7 @@ func (args *ShareRevokeArgsExpected) UnmarshalJSON(data []byte) error {
 type ShareSetAudienceArgs struct {
 	// Share id (shr_…)
 	ShareId string `json:"share_id"`
-	// Who may use it: everyone on this CYFR, or the people of one shared thread
+	// Who it is offered to: everyone on this CYFR, or the people of one shared thread
 	Audience string `json:"audience"`
 	// The shared thread a thread audience names, one you sit in; none for everyone
 	ThreadId Field[string] `json:"thread_id,omitzero"`
@@ -7002,9 +7002,9 @@ func (args *ShareSetAudienceArgsExpected) UnmarshalJSON(data []byte) error {
 type ShareSetCapsArgs struct {
 	// Share id (shr_…)
 	ShareId string `json:"share_id"`
-	// Requests one person may make through it each day; 0 admits none; null, or leaving it out when sharing, is no limit
+	// Requests one person may make through it each day; 0 admits none; null, or omitted at create, is no limit
 	PersonDaily *int `json:"person_daily"`
-	// Requests everyone together may make through it each day; 0 admits none; null, or leaving it out when sharing, is no limit
+	// Requests everyone together may make through it each day; 0 admits none; null, or omitted at create, is no limit
 	TotalDaily *int `json:"total_daily"`
 }
 
@@ -7060,11 +7060,11 @@ func (args *ShareUsageArgs) UnmarshalJSON(data []byte) error {
 type SharedThreadAddArgs struct {
 	// The shared thread's id (sth_…)
 	Thread string `json:"thread"`
-	// The person's user id, when already on this CYFR
+	// The person's user id, when already on this CYFR (add)
 	UserId Field[string] `json:"user_id,omitzero"`
-	// The person's identifier (per_…), in place of a user id
+	// The person's identifier (per_…), in place of a user id (add)
 	Identifier Field[string] `json:"identifier,omitzero"`
-	// The person's handle at the registry (@name or name), in place of a user id or identifier
+	// The person's handle at the registry (@name or name), in place of a user id or identifier (add)
 	Handle Field[string] `json:"handle,omitzero"`
 }
 
@@ -7118,9 +7118,9 @@ func (args *SharedThreadArchiveArgs) UnmarshalJSON(data []byte) error {
 type SharedThreadAttachArgs struct {
 	// The shared thread's id (sth_…)
 	Thread string `json:"thread"`
-	// Words to go with the files
+	// attach: words to go with the files
 	Content Field[string] `json:"content,omitzero"`
-	// The files as {filename, media_type, data} with base64 data, sent as one message
+	// attach: the files as {filename, media_type, data} with base64 data, posted as one message
 	Files []SharedThreadAttachArgsFilesItem `json:"files"`
 }
 
@@ -7163,7 +7163,7 @@ func (args *SharedThreadAttachArgsFilesItem) UnmarshalJSON(data []byte) error {
 
 // SharedThreadCreateArgs carries arguments for shared_thread.create.
 type SharedThreadCreateArgs struct {
-	// The thread's title
+	// The thread's title (create, rename)
 	Title string `json:"title"`
 }
 
@@ -7217,7 +7217,7 @@ func (args *SharedThreadGetArgs) UnmarshalJSON(data []byte) error {
 type SharedThreadLeaveArgs struct {
 	// The shared thread's id (sth_…)
 	Thread string `json:"thread"`
-	// True when you are the last person in it, as its seats show, so leaving closes it for everyone; false when others remain. Refused when that moved
+	// leave: true when you are the last person in it, as people shows, so leaving closes it for everyone; false when others remain. The leave is refused when that moved
 	Last bool `json:"last"`
 }
 
@@ -7269,9 +7269,9 @@ func (args *SharedThreadListArgs) UnmarshalJSON(data []byte) error {
 type SharedThreadMessagesArgs struct {
 	// The shared thread's id (sth_…)
 	Thread string `json:"thread"`
-	// Only those after this seq (default 0)
+	// messages: only those after this seq (default 0)
 	AfterSeq Field[int] `json:"after_seq,omitzero"`
-	// Page size (default and ceiling 500)
+	// messages: page size (default and ceiling 500)
 	Limit Field[int] `json:"limit,omitzero"`
 }
 
@@ -7297,7 +7297,7 @@ func (args *SharedThreadMessagesArgs) UnmarshalJSON(data []byte) error {
 
 // SharedThreadPairArgs carries arguments for shared_thread.pair.
 type SharedThreadPairArgs struct {
-	// The other person's user id — anyone on this CYFR
+	// pair: the other person's user id — anyone on this CYFR
 	User string `json:"user"`
 }
 
@@ -7349,7 +7349,7 @@ func (args *SharedThreadPeopleArgs) UnmarshalJSON(data []byte) error {
 
 // SharedThreadPeopleHereArgs carries arguments for shared_thread.people_here.
 type SharedThreadPeopleHereArgs struct {
-	// Only those whose name holds this text, letters in either case
+	// people_here: only the people whose name holds this text, letters in either case
 	Name Field[string] `json:"name,omitzero"`
 }
 
@@ -7377,7 +7377,7 @@ func (args *SharedThreadPeopleHereArgs) UnmarshalJSON(data []byte) error {
 type SharedThreadPostArgs struct {
 	// The shared thread's id (sth_…)
 	Thread string `json:"thread"`
-	// The words
+	// post: the words
 	Content string `json:"content"`
 }
 
@@ -7405,7 +7405,7 @@ func (args *SharedThreadPostArgs) UnmarshalJSON(data []byte) error {
 type SharedThreadRemoveArgs struct {
 	// The shared thread's id (sth_…)
 	Thread string `json:"thread"`
-	// The user id of the person to take out, someone else seated in it
+	// remove: the user id of the person to take out, someone else seated in it; an invitation goes by withdraw, and you go by leave
 	UserId string `json:"user_id"`
 }
 
@@ -7433,7 +7433,7 @@ func (args *SharedThreadRemoveArgs) UnmarshalJSON(data []byte) error {
 type SharedThreadRenameArgs struct {
 	// The shared thread's id (sth_…)
 	Thread string `json:"thread"`
-	// The thread's title
+	// The thread's title (create, rename)
 	Title string `json:"title"`
 }
 
@@ -7461,7 +7461,7 @@ func (args *SharedThreadRenameArgs) UnmarshalJSON(data []byte) error {
 type SharedThreadTellAquaArgs struct {
 	// The shared thread's id (sth_…)
 	Thread string `json:"thread"`
-	// True to tell your Aqua when anyone, you among them, changes this thread's state; false to stop
+	// tell_aqua: true to tell your Aqua when anyone, you among them, changes this thread's state; false to stop
 	On bool `json:"on"`
 }
 
@@ -7515,7 +7515,7 @@ func (args *SharedThreadUnarchiveArgs) UnmarshalJSON(data []byte) error {
 type SharedThreadWithdrawArgs struct {
 	// The shared thread's id (sth_…)
 	Thread string `json:"thread"`
-	// The identifier (per_…) whose invitation goes
+	// withdraw: the identifier (per_…) whose invitation goes
 	Identifier string `json:"identifier"`
 }
 
@@ -8843,9 +8843,8 @@ func (args *WorkspaceOpenArgsAttachmentsItem) UnmarshalJSON(data []byte) error {
 
 // ConfirmationCancelAnswer is what confirmation.cancel answers.
 type ConfirmationCancelAnswer struct {
-	Ref string `json:"ref"`
-	// The record's state
-	State string `json:"state"`
+	Ref   string                        `json:"ref"`
+	State ConfirmationCancelAnswerState `json:"state"`
 }
 
 // UnmarshalJSON reads a required field's presence and ignores a field it does not name.
@@ -8857,6 +8856,14 @@ func (answer *ConfirmationCancelAnswer) UnmarshalJSON(data []byte) error {
 	}
 	*answer = ConfirmationCancelAnswer(value)
 	return nil
+}
+
+// ConfirmationCancelAnswerState is one of "cancelled".
+type ConfirmationCancelAnswerState string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *ConfirmationCancelAnswerState) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "cancelled")
 }
 
 // ConfirmationConfirmAnswer is what confirmation.confirm answers.
@@ -8988,8 +8995,6 @@ type DoorAllowAnswer struct {
 	Label Field[string] `json:"label,omitzero"`
 	// The name it is shown by, without its @
 	Name Field[string] `json:"name,omitzero"`
-	// The user id of the person it keeps out, when one is here
-	Person Field[string] `json:"person,omitzero"`
 	// The name of the person who asked, when one did
 	AskedByName Field[string] `json:"asked_by_name,omitzero"`
 	// The sentence of what it did
@@ -9009,28 +9014,28 @@ func (answer *DoorAllowAnswer) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// DoorAllowAnswerKind is one of "identifier", "wildcard", "person".
+// DoorAllowAnswerKind is one of "identifier", "wildcard".
 type DoorAllowAnswerKind string
 
 // UnmarshalJSON reads only the values the declaration lists.
 func (value *DoorAllowAnswerKind) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "identifier", "wildcard", "person")
+	return decodeEnum(data, (*string)(value), "identifier", "wildcard")
 }
 
-// DoorAllowAnswerEffect is one of "allow", "deny".
+// DoorAllowAnswerEffect is one of "allow".
 type DoorAllowAnswerEffect string
 
 // UnmarshalJSON reads only the values the declaration lists.
 func (value *DoorAllowAnswerEffect) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "allow", "deny")
+	return decodeEnum(data, (*string)(value), "allow")
 }
 
-// DoorAllowAnswerStatus is one of "allowed", "requested".
+// DoorAllowAnswerStatus is one of "allowed".
 type DoorAllowAnswerStatus string
 
 // UnmarshalJSON reads only the values the declaration lists.
 func (value *DoorAllowAnswerStatus) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "allowed", "requested")
+	return decodeEnum(data, (*string)(value), "allowed")
 }
 
 // DoorClearAdminAnswer is what door.clear_admin answers.
@@ -9072,8 +9077,6 @@ type DoorDenyAnswer struct {
 	Name Field[string] `json:"name,omitzero"`
 	// The user id of the person it keeps out, when one is here
 	Person Field[string] `json:"person,omitzero"`
-	// The name of the person who asked, when one did
-	AskedByName Field[string] `json:"asked_by_name,omitzero"`
 	// How many people were signed out
 	Ejected Int `json:"ejected"`
 	// How many invitations they held went
@@ -9093,28 +9096,28 @@ func (answer *DoorDenyAnswer) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// DoorDenyAnswerKind is one of "identifier", "wildcard", "person".
+// DoorDenyAnswerKind is one of "person", "identifier".
 type DoorDenyAnswerKind string
 
 // UnmarshalJSON reads only the values the declaration lists.
 func (value *DoorDenyAnswerKind) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "identifier", "wildcard", "person")
+	return decodeEnum(data, (*string)(value), "person", "identifier")
 }
 
-// DoorDenyAnswerEffect is one of "allow", "deny".
+// DoorDenyAnswerEffect is one of "deny".
 type DoorDenyAnswerEffect string
 
 // UnmarshalJSON reads only the values the declaration lists.
 func (value *DoorDenyAnswerEffect) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "allow", "deny")
+	return decodeEnum(data, (*string)(value), "deny")
 }
 
-// DoorDenyAnswerStatus is one of "allowed", "requested".
+// DoorDenyAnswerStatus is one of "allowed".
 type DoorDenyAnswerStatus string
 
 // UnmarshalJSON reads only the values the declaration lists.
 func (value *DoorDenyAnswerStatus) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "allowed", "requested")
+	return decodeEnum(data, (*string)(value), "allowed")
 }
 
 // DoorListAnswer is what door.list answers.
@@ -9141,9 +9144,10 @@ type DoorListAnswerEntriesItem struct {
 	Id   string                        `json:"id"`
 	Kind DoorListAnswerEntriesItemKind `json:"kind"`
 	// *, an identifier (per_…) or a user id (usr_…)
-	Value  string                          `json:"value"`
-	Effect DoorListAnswerEntriesItemEffect `json:"effect"`
-	Status DoorListAnswerEntriesItemStatus `json:"status"`
+	Value  string `json:"value"`
+	Effect string `json:"effect"`
+	// allowed or requested
+	Status string `json:"status"`
 	// Who asked to be let in
 	RequestedBy *string `json:"requested_by"`
 	AddedBy     *string `json:"added_by"`
@@ -9177,22 +9181,6 @@ type DoorListAnswerEntriesItemKind string
 // UnmarshalJSON reads only the values the declaration lists.
 func (value *DoorListAnswerEntriesItemKind) UnmarshalJSON(data []byte) error {
 	return decodeEnum(data, (*string)(value), "identifier", "wildcard", "person")
-}
-
-// DoorListAnswerEntriesItemEffect is one of "allow", "deny".
-type DoorListAnswerEntriesItemEffect string
-
-// UnmarshalJSON reads only the values the declaration lists.
-func (value *DoorListAnswerEntriesItemEffect) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "allow", "deny")
-}
-
-// DoorListAnswerEntriesItemStatus is one of "allowed", "requested".
-type DoorListAnswerEntriesItemStatus string
-
-// UnmarshalJSON reads only the values the declaration lists.
-func (value *DoorListAnswerEntriesItemStatus) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "allowed", "requested")
 }
 
 type DoorListAnswerAdminsItem struct {
@@ -9282,7 +9270,7 @@ type DoorRequestsAnswerRequestsItem struct {
 	Effect DoorRequestsAnswerRequestsItemEffect `json:"effect"`
 	Status DoorRequestsAnswerRequestsItemStatus `json:"status"`
 	// Who asked to be let in
-	RequestedBy *string `json:"requested_by"`
+	RequestedBy string  `json:"requested_by"`
 	AddedBy     *string `json:"added_by"`
 	Note        *string `json:"note"`
 	// ISO 8601
@@ -9291,8 +9279,6 @@ type DoorRequestsAnswerRequestsItem struct {
 	Label Field[string] `json:"label,omitzero"`
 	// The name it is shown by, without its @
 	Name Field[string] `json:"name,omitzero"`
-	// The user id of the person it keeps out, when one is here
-	Person Field[string] `json:"person,omitzero"`
 	// The name of the person who asked, when one did
 	AskedByName Field[string] `json:"asked_by_name,omitzero"`
 }
@@ -9308,28 +9294,28 @@ func (answer *DoorRequestsAnswerRequestsItem) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// DoorRequestsAnswerRequestsItemKind is one of "identifier", "wildcard", "person".
+// DoorRequestsAnswerRequestsItemKind is one of "identifier".
 type DoorRequestsAnswerRequestsItemKind string
 
 // UnmarshalJSON reads only the values the declaration lists.
 func (value *DoorRequestsAnswerRequestsItemKind) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "identifier", "wildcard", "person")
+	return decodeEnum(data, (*string)(value), "identifier")
 }
 
-// DoorRequestsAnswerRequestsItemEffect is one of "allow", "deny".
+// DoorRequestsAnswerRequestsItemEffect is one of "allow".
 type DoorRequestsAnswerRequestsItemEffect string
 
 // UnmarshalJSON reads only the values the declaration lists.
 func (value *DoorRequestsAnswerRequestsItemEffect) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "allow", "deny")
+	return decodeEnum(data, (*string)(value), "allow")
 }
 
-// DoorRequestsAnswerRequestsItemStatus is one of "allowed", "requested".
+// DoorRequestsAnswerRequestsItemStatus is one of "requested".
 type DoorRequestsAnswerRequestsItemStatus string
 
 // UnmarshalJSON reads only the values the declaration lists.
 func (value *DoorRequestsAnswerRequestsItemStatus) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "allowed", "requested")
+	return decodeEnum(data, (*string)(value), "requested")
 }
 
 // DoorResolveAnswer is what door.resolve answers.
@@ -9341,8 +9327,8 @@ type DoorResolveAnswer struct {
 	Effect Field[DoorResolveAnswerEffect] `json:"effect,omitzero"`
 	Status Field[DoorResolveAnswerStatus] `json:"status,omitzero"`
 	// Who asked to be let in
-	RequestedBy Field[*string] `json:"requested_by,omitzero"`
-	AddedBy     Field[*string] `json:"added_by,omitzero"`
+	RequestedBy Field[string]  `json:"requested_by,omitzero"`
+	AddedBy     Field[string]  `json:"added_by,omitzero"`
 	Note        Field[*string] `json:"note,omitzero"`
 	// ISO 8601
 	CreatedAt Field[string] `json:"created_at,omitzero"`
@@ -9350,8 +9336,6 @@ type DoorResolveAnswer struct {
 	Label Field[string] `json:"label,omitzero"`
 	// The name it is shown by, without its @
 	Name Field[string] `json:"name,omitzero"`
-	// The user id of the person it keeps out, when one is here
-	Person Field[string] `json:"person,omitzero"`
 	// The name of the person who asked, when one did
 	AskedByName Field[string] `json:"asked_by_name,omitzero"`
 	Rejected    Field[bool]   `json:"rejected,omitzero"`
@@ -9368,28 +9352,28 @@ func (answer *DoorResolveAnswer) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// DoorResolveAnswerKind is one of "identifier", "wildcard", "person".
+// DoorResolveAnswerKind is one of "identifier".
 type DoorResolveAnswerKind string
 
 // UnmarshalJSON reads only the values the declaration lists.
 func (value *DoorResolveAnswerKind) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "identifier", "wildcard", "person")
+	return decodeEnum(data, (*string)(value), "identifier")
 }
 
-// DoorResolveAnswerEffect is one of "allow", "deny".
+// DoorResolveAnswerEffect is one of "allow".
 type DoorResolveAnswerEffect string
 
 // UnmarshalJSON reads only the values the declaration lists.
 func (value *DoorResolveAnswerEffect) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "allow", "deny")
+	return decodeEnum(data, (*string)(value), "allow")
 }
 
-// DoorResolveAnswerStatus is one of "allowed", "requested".
+// DoorResolveAnswerStatus is one of "allowed".
 type DoorResolveAnswerStatus string
 
 // UnmarshalJSON reads only the values the declaration lists.
 func (value *DoorResolveAnswerStatus) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "allowed", "requested")
+	return decodeEnum(data, (*string)(value), "allowed")
 }
 
 // InvitationCreateAnswer is what invitation.create answers.
@@ -9442,12 +9426,12 @@ func (answer *InvitationCreateAnswerInvitation) UnmarshalJSON(data []byte) error
 	return nil
 }
 
-// InvitationCreateAnswerInvitationState is one of "pending", "expired", "redeemed", "revoked".
+// InvitationCreateAnswerInvitationState is one of "pending".
 type InvitationCreateAnswerInvitationState string
 
 // UnmarshalJSON reads only the values the declaration lists.
 func (value *InvitationCreateAnswerInvitationState) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "pending", "expired", "redeemed", "revoked")
+	return decodeEnum(data, (*string)(value), "pending")
 }
 
 // InvitationListAnswer is what invitation.list answers.
@@ -9549,12 +9533,12 @@ func (answer *InvitationRevokeAnswerInvitation) UnmarshalJSON(data []byte) error
 	return nil
 }
 
-// InvitationRevokeAnswerInvitationState is one of "pending", "expired", "redeemed", "revoked".
+// InvitationRevokeAnswerInvitationState is one of "revoked".
 type InvitationRevokeAnswerInvitationState string
 
 // UnmarshalJSON reads only the values the declaration lists.
 func (value *InvitationRevokeAnswerInvitationState) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "pending", "expired", "redeemed", "revoked")
+	return decodeEnum(data, (*string)(value), "revoked")
 }
 
 // QuestionAnswerAnswer is what question.answer answers.
@@ -9611,8 +9595,9 @@ type QuestionAnswersAnswerAnswersItem struct {
 	ShareId           *string `json:"share_id"`
 	DeclarationDigest string  `json:"declaration_digest"`
 	// any, or a caller's text
-	Caller string                                 `json:"caller"`
-	Effect QuestionAnswersAnswerAnswersItemEffect `json:"effect"`
+	Caller string `json:"caller"`
+	// allow or deny
+	Effect string `json:"effect"`
 	// ISO 8601; null for always
 	Until *string `json:"until"`
 	// ISO 8601
@@ -9630,14 +9615,6 @@ func (answer *QuestionAnswersAnswerAnswersItem) UnmarshalJSON(data []byte) error
 	}
 	*answer = QuestionAnswersAnswerAnswersItem(value)
 	return nil
-}
-
-// QuestionAnswersAnswerAnswersItemEffect is one of "allow", "deny".
-type QuestionAnswersAnswerAnswersItemEffect string
-
-// UnmarshalJSON reads only the values the declaration lists.
-func (value *QuestionAnswersAnswerAnswersItemEffect) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "allow", "deny")
 }
 
 // QuestionForgetAnswer is what question.forget answers.
@@ -9786,8 +9763,9 @@ type QuestionSetAnswer struct {
 	ShareId           *string `json:"share_id"`
 	DeclarationDigest string  `json:"declaration_digest"`
 	// any, or a caller's text
-	Caller string                  `json:"caller"`
-	Effect QuestionSetAnswerEffect `json:"effect"`
+	Caller string `json:"caller"`
+	// allow or deny
+	Effect string `json:"effect"`
 	// ISO 8601; null for always
 	Until *string `json:"until"`
 	// ISO 8601
@@ -9805,14 +9783,6 @@ func (answer *QuestionSetAnswer) UnmarshalJSON(data []byte) error {
 	}
 	*answer = QuestionSetAnswer(value)
 	return nil
-}
-
-// QuestionSetAnswerEffect is one of "allow", "deny".
-type QuestionSetAnswerEffect string
-
-// UnmarshalJSON reads only the values the declaration lists.
-func (value *QuestionSetAnswerEffect) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "allow", "deny")
 }
 
 // ScheduleCreateAnswer is what schedule.create answers.
@@ -10374,12 +10344,12 @@ func (value *ShareCreateAnswerShareAudience) UnmarshalJSON(data []byte) error {
 	return decodeEnum(data, (*string)(value), "everyone", "thread")
 }
 
-// ShareCreateAnswerShareStatus is one of "active", "revoked".
+// ShareCreateAnswerShareStatus is one of "active".
 type ShareCreateAnswerShareStatus string
 
 // UnmarshalJSON reads only the values the declaration lists.
 func (value *ShareCreateAnswerShareStatus) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "active", "revoked")
+	return decodeEnum(data, (*string)(value), "active")
 }
 
 // ShareListAnswer is what share.list answers.
@@ -10409,11 +10379,12 @@ type ShareListAnswerSharesItem struct {
 	Link     *string                           `json:"link"`
 	Audience ShareListAnswerSharesItemAudience `json:"audience"`
 	// Null for everyone
-	ThreadId    *string                         `json:"thread_id"`
-	PersonDaily *Int                            `json:"person_daily"`
-	TotalDaily  *Int                            `json:"total_daily"`
-	Status      ShareListAnswerSharesItemStatus `json:"status"`
-	UsedToday   Int                             `json:"used_today"`
+	ThreadId    *string `json:"thread_id"`
+	PersonDaily *Int    `json:"person_daily"`
+	TotalDaily  *Int    `json:"total_daily"`
+	// active or revoked
+	Status    string `json:"status"`
+	UsedToday Int    `json:"used_today"`
 	// ISO 8601
 	CreatedAt string `json:"created_at"`
 }
@@ -10435,14 +10406,6 @@ type ShareListAnswerSharesItemAudience string
 // UnmarshalJSON reads only the values the declaration lists.
 func (value *ShareListAnswerSharesItemAudience) UnmarshalJSON(data []byte) error {
 	return decodeEnum(data, (*string)(value), "everyone", "thread")
-}
-
-// ShareListAnswerSharesItemStatus is one of "active", "revoked".
-type ShareListAnswerSharesItemStatus string
-
-// UnmarshalJSON reads only the values the declaration lists.
-func (value *ShareListAnswerSharesItemStatus) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "active", "revoked")
 }
 
 // ShareOfferedAnswer is what share.offered answers.
@@ -10828,10 +10791,9 @@ func (answer *SharedThreadAttachAnswerAttachmentsItem) UnmarshalJSON(data []byte
 
 // SharedThreadCreateAnswer is what shared_thread.create answers.
 type SharedThreadCreateAnswer struct {
-	Id   string                       `json:"id"`
-	Kind SharedThreadCreateAnswerKind `json:"kind"`
-	// Null for a thread of two
-	Title *string `json:"title"`
+	Id    string                       `json:"id"`
+	Kind  SharedThreadCreateAnswerKind `json:"kind"`
+	Title string                       `json:"title"`
 	// archived when it closed for everyone
 	Status SharedThreadCreateAnswerStatus `json:"status"`
 	// The user id of the person who made it
@@ -10844,8 +10806,6 @@ type SharedThreadCreateAnswer struct {
 	ArchivedByYou bool `json:"archived_by_you"`
 	// ISO 8601; null before any line
 	LastMessageAt *string `json:"last_message_at"`
-	// The other person, present for a thread of two alone
-	With Field[SharedThreadCreateAnswerWith] `json:"with,omitzero"`
 }
 
 // UnmarshalJSON reads a required field's presence and ignores a field it does not name.
@@ -10859,36 +10819,20 @@ func (answer *SharedThreadCreateAnswer) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// SharedThreadCreateAnswerKind is one of "shared", "pair".
+// SharedThreadCreateAnswerKind is one of "shared".
 type SharedThreadCreateAnswerKind string
 
 // UnmarshalJSON reads only the values the declaration lists.
 func (value *SharedThreadCreateAnswerKind) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "shared", "pair")
+	return decodeEnum(data, (*string)(value), "shared")
 }
 
-// SharedThreadCreateAnswerStatus is one of "active", "archived".
+// SharedThreadCreateAnswerStatus is one of "active".
 type SharedThreadCreateAnswerStatus string
 
 // UnmarshalJSON reads only the values the declaration lists.
 func (value *SharedThreadCreateAnswerStatus) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "active", "archived")
-}
-
-type SharedThreadCreateAnswerWith struct {
-	UserId string `json:"user_id"`
-	Name   string `json:"name"`
-}
-
-// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
-func (answer *SharedThreadCreateAnswerWith) UnmarshalJSON(data []byte) error {
-	type fields SharedThreadCreateAnswerWith
-	var value fields
-	if err := decodeAnswer(data, &value); err != nil {
-		return err
-	}
-	*answer = SharedThreadCreateAnswerWith(value)
-	return nil
+	return decodeEnum(data, (*string)(value), "active")
 }
 
 // SharedThreadGetAnswer is what shared_thread.get answers.
@@ -11152,7 +11096,7 @@ type SharedThreadPairAnswer struct {
 	// ISO 8601; null before any line
 	LastMessageAt *string `json:"last_message_at"`
 	// The other person, present for a thread of two alone
-	With Field[SharedThreadPairAnswerWith] `json:"with,omitzero"`
+	With SharedThreadPairAnswerWith `json:"with"`
 }
 
 // UnmarshalJSON reads a required field's presence and ignores a field it does not name.
@@ -11166,12 +11110,12 @@ func (answer *SharedThreadPairAnswer) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// SharedThreadPairAnswerKind is one of "shared", "pair".
+// SharedThreadPairAnswerKind is one of "pair".
 type SharedThreadPairAnswerKind string
 
 // UnmarshalJSON reads only the values the declaration lists.
 func (value *SharedThreadPairAnswerKind) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "shared", "pair")
+	return decodeEnum(data, (*string)(value), "pair")
 }
 
 // SharedThreadPairAnswerStatus is one of "active", "archived".
@@ -11225,8 +11169,9 @@ type SharedThreadPeopleAnswerPeopleItem struct {
 	// A seat's person's handle, null when none is read
 	Handle Field[*string] `json:"handle,omitzero"`
 	// An invitation's identifier (per_…)
-	Identifier Field[string]                            `json:"identifier,omitzero"`
-	Status     SharedThreadPeopleAnswerPeopleItemStatus `json:"status"`
+	Identifier Field[string] `json:"identifier,omitzero"`
+	// active or invited
+	Status string `json:"status"`
 	// ISO 8601
 	Since string `json:"since"`
 	// On your own seat alone
@@ -11242,14 +11187,6 @@ func (answer *SharedThreadPeopleAnswerPeopleItem) UnmarshalJSON(data []byte) err
 	}
 	*answer = SharedThreadPeopleAnswerPeopleItem(value)
 	return nil
-}
-
-// SharedThreadPeopleAnswerPeopleItemStatus is one of "active", "invited".
-type SharedThreadPeopleAnswerPeopleItemStatus string
-
-// UnmarshalJSON reads only the values the declaration lists.
-func (value *SharedThreadPeopleAnswerPeopleItemStatus) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "active", "invited")
 }
 
 // SharedThreadPeopleHereAnswer is what shared_thread.people_here answers.
@@ -11276,8 +11213,7 @@ type SharedThreadPostAnswer struct {
 	Id  string `json:"id"`
 	Seq Int    `json:"seq"`
 	// The user id of who said it
-	Author string `json:"author"`
-	// Empty when files went alone
+	Author      string                                  `json:"author"`
 	Content     string                                  `json:"content"`
 	Attachments []SharedThreadPostAnswerAttachmentsItem `json:"attachments"`
 	// True for a line an Aqua said aloud
@@ -11345,10 +11281,9 @@ func (value *SharedThreadRemoveAnswerState) UnmarshalJSON(data []byte) error {
 
 // SharedThreadRenameAnswer is what shared_thread.rename answers.
 type SharedThreadRenameAnswer struct {
-	Id   string                       `json:"id"`
-	Kind SharedThreadRenameAnswerKind `json:"kind"`
-	// Null for a thread of two
-	Title *string `json:"title"`
+	Id    string                       `json:"id"`
+	Kind  SharedThreadRenameAnswerKind `json:"kind"`
+	Title string                       `json:"title"`
 	// archived when it closed for everyone
 	Status SharedThreadRenameAnswerStatus `json:"status"`
 	// The user id of the person who made it
@@ -11361,8 +11296,6 @@ type SharedThreadRenameAnswer struct {
 	ArchivedByYou bool `json:"archived_by_you"`
 	// ISO 8601; null before any line
 	LastMessageAt *string `json:"last_message_at"`
-	// The other person, present for a thread of two alone
-	With Field[SharedThreadRenameAnswerWith] `json:"with,omitzero"`
 }
 
 // UnmarshalJSON reads a required field's presence and ignores a field it does not name.
@@ -11376,12 +11309,12 @@ func (answer *SharedThreadRenameAnswer) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// SharedThreadRenameAnswerKind is one of "shared", "pair".
+// SharedThreadRenameAnswerKind is one of "shared".
 type SharedThreadRenameAnswerKind string
 
 // UnmarshalJSON reads only the values the declaration lists.
 func (value *SharedThreadRenameAnswerKind) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "shared", "pair")
+	return decodeEnum(data, (*string)(value), "shared")
 }
 
 // SharedThreadRenameAnswerStatus is one of "active", "archived".
@@ -11390,22 +11323,6 @@ type SharedThreadRenameAnswerStatus string
 // UnmarshalJSON reads only the values the declaration lists.
 func (value *SharedThreadRenameAnswerStatus) UnmarshalJSON(data []byte) error {
 	return decodeEnum(data, (*string)(value), "active", "archived")
-}
-
-type SharedThreadRenameAnswerWith struct {
-	UserId string `json:"user_id"`
-	Name   string `json:"name"`
-}
-
-// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
-func (answer *SharedThreadRenameAnswerWith) UnmarshalJSON(data []byte) error {
-	type fields SharedThreadRenameAnswerWith
-	var value fields
-	if err := decodeAnswer(data, &value); err != nil {
-		return err
-	}
-	*answer = SharedThreadRenameAnswerWith(value)
-	return nil
 }
 
 // SharedThreadTellAquaAnswer is what shared_thread.tell_aqua answers.
