@@ -1163,10 +1163,10 @@ defmodule PrismWeb.SharedThreadLive do
             data-thread={@thread_id}
             phx-change="update_input"
             rows="1"
-            placeholder={"Write to " <> title(@thread)}
+            placeholder="Write a message"
             aria-label={"Write to " <> title(@thread)}
             aria-describedby={@thread.kind == "pair" && "shared-pair-note"}
-            class="max-h-40 flex-1 resize-none overflow-y-auto rounded-md border border-gray-700 bg-gray-950 px-3 py-1.5 text-sm text-white placeholder-gray-500 placeholder:truncate focus:border-blue-500 focus:outline-none"
+            class="max-h-40 flex-1 resize-none overflow-y-auto rounded-md border border-gray-700 bg-gray-950 px-3 py-1.5 text-sm text-white placeholder-gray-500 focus:border-blue-500 focus:outline-none"
           >{@input}</textarea>
           <button
             type="submit"

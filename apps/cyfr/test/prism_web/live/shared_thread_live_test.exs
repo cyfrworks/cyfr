@@ -791,7 +791,12 @@ defmodule PrismWeb.SharedThreadLiveTest do
        %{conn: conn, alice: alice, bob: bob, thread: thread} do
     pane = open!(conn, alice, thread.id)
     words = "Write to " <> thread.title
-    assert has_element?(pane, ~s(#shared-input[aria-label="#{words}"][placeholder="#{words}"]))
+    # Its placeholder is short enough for one line at a phone's width: the
+    # chat's name stands in its header and in the box's label.
+    assert has_element?(
+             pane,
+             ~s(#shared-input[aria-label="#{words}"][placeholder="Write a message"])
+           )
 
     # The composer's hook, as Aqua's box has it: Enter sends, Shift+Enter
     # breaks the line, and the draft is kept as this person's, for this
