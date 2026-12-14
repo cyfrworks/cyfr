@@ -256,6 +256,7 @@ defmodule Cyfr.Bus do
       consumers: [
         "PrismWeb.ProgramsLive",
         "PrismWeb.McpServersLive",
+        "PrismWeb.AquaLive",
         "Emissary.MCP.Subscriptions"
       ],
       reason: "the athanor's programs, or the tool lists of those CYFR talks MCP to, changed"
@@ -267,7 +268,7 @@ defmodule Cyfr.Bus do
       match: {:exact, "bus:connections"},
       template: "tenant:<athanor_id>:bus:connections",
       producers: ["Opus.ToolServers.Provider"],
-      consumers: ["PrismWeb.McpServersLive", "Emissary.MCP.Subscriptions"],
+      consumers: ["PrismWeb.McpServersLive", "PrismWeb.AquaLive", "Emissary.MCP.Subscriptions"],
       reason: "the athanor's connections changed"
     },
     %{
