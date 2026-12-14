@@ -1074,8 +1074,8 @@ defmodule Sanctum.TestContext do
 
   @doc """
   The token of a new session of a new person (`Sanctum.Test.People.linked/1`),
-  in their own athanor: what a request presents as its bearer, as the
-  token a sign-in hands a client.
+  in their own athanor, made at the screen: what the console's cookie
+  session holds, which `Sanctum.Caller.establish/3` reads.
   """
   def session_token! do
     {:ok, user} =
