@@ -707,11 +707,12 @@ defmodule Sanctum.Vault do
           {:ok, impact()} | {:error, term()}
   def impact(%Context{} = ctx, id, act) when act in [:revoke, :delete] do
     with {:ok, entry} <- held(ctx, id, act),
-         {:ok, shares} <- Arca.Shares.of_entry(Context.actor(ctx), id) do
+         {:ok, shares} <- Arca.Shares.of_entry(Context.actor(ctx), id),
+         {:ok, made} <- made(ctx, id) do
       {:ok,
        %{
          name: entry.name,
-         shares: shared(ctx, shares),
+         shares: shared(ctx, shares, made),
          affected: affected(ctx, id)
        }}
     end
@@ -760,10 +761,19 @@ defmodule Sanctum.Vault do
   # What a committed revoke or delete took: the entry by the name its
   # transaction found, and the shares it ended, each named by the
   # audience its row held as that transaction revoked it.
+  # The shares are ordered among the entry's every share as its card
+  # ordered them; a read of them that fails after the commit orders them
+  # among the ended ones alone, and never fails the act's answer.
   defp took(ctx, id, name, ended) do
+    made =
+      case made(ctx, id) do
+        {:ok, made} -> made
+        {:error, _unread} -> ended
+      end
+
     %{
       name: name,
-      shares: shared(ctx, ended),
+      shares: shared(ctx, ended, made),
       affected: affected(ctx, id)
     }
   end
@@ -771,16 +781,26 @@ defmodule Sanctum.Vault do
   # An entry's shares, each by who it is offered to
   # (`Sanctum.Shares.audience_named/2`), in the order they were made; two
   # that read alike, chats the owner has left, are told apart by the day
-  # each was made and then by their order (`made_order/1`),
-  # from the share rows alone.
-  defp shared(ctx, shares) do
+  # each was made and then by their order (`Prima.ShareOrder`) among every
+  # share of the entry ever made, `made`, revoked ones included, as the
+  # Vault page orders them, from the share rows alone.
+  defp shared(ctx, shares, made) do
     named =
-      shares
+      made
       |> Enum.sort_by(&{DateTime.to_unix(&1.inserted_at, :microsecond), &1.id})
       |> Enum.map(&{&1, Sanctum.Shares.audience_named(ctx, &1)})
 
-    for {share, words} <- named do
+    for share <- Enum.sort_by(shares, &{DateTime.to_unix(&1.inserted_at, :microsecond), &1.id}) do
+      words = Sanctum.Shares.audience_named(ctx, share)
       %{id: share.id, audience: apart(share, words, named)}
+    end
+  end
+
+  # Every share of the entry `id`, revoked ones included, which an alike
+  # share's order is counted among.
+  defp made(ctx, id) do
+    with {:ok, all} <- Arca.Shares.list(Context.actor(ctx)) do
+      {:ok, for(%{vault_entry_id: ^id} = share <- all, do: share)}
     end
   end
 
@@ -799,30 +819,9 @@ defmodule Sanctum.Vault do
             told
 
           _ ->
-            "#{told} (#{made_order(Enum.find_index(same, &(&1.id == share.id)) + 1)})"
+            "#{told} (#{Prima.ShareOrder.made(share.id, Enum.map(same, &%{id: &1.id, made_at: &1.inserted_at}))})"
         end
     end
-  end
-
-  # Two shares alike in every other way, told apart by the order they were
-  # made in, `nth` counting from 1: "made first", "made 4th". Never "1 of
-  # 2", which reads as a page count. The Vault page says the same
-  # (`PrismWeb.VaultLive`).
-  defp made_order(1), do: "made first"
-  defp made_order(2), do: "made second"
-  defp made_order(3), do: "made third"
-
-  defp made_order(nth) do
-    suffix =
-      cond do
-        rem(nth, 100) in 11..13 -> "th"
-        rem(nth, 10) == 1 -> "st"
-        rem(nth, 10) == 2 -> "nd"
-        rem(nth, 10) == 3 -> "rd"
-        true -> "th"
-      end
-
-    "made #{nth}#{suffix}"
   end
 
   # The reagents whose standing answer names the entry, by name-level ref,

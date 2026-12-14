@@ -456,7 +456,7 @@ defmodule PrismWeb.SettingsLiveTest do
     # shown there under its label, which the cell carries.
     assert has_element?(
              view,
-             ~s(#allowlist thead[class~="hidden"][class~="@3xl:table-header-group"])
+             ~s(#allowlist thead[class~="sr-only"][class~="@3xl:not-sr-only"])
            )
 
     assert has_element?(view, ~s(#allowlist td:last-child[data-label="Entry"][class~="block"]))

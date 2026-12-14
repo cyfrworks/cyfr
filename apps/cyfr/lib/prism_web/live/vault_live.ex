@@ -25,7 +25,7 @@ defmodule PrismWeb.VaultLive do
   Nothing is filled in from it and nothing of it is stored; a reference
   that names no reagent, or does not resolve, opens the plain form. Aqua's
   page is the one that links here with a need (its Add key and Change
-  key), so a form opened with one offers the way back to Aqua.
+  key), so a form opened with one offers the way to Aqua.
 
   The create form makes an entry of whatever the person names, whether
   or not an entry is installed: a name, its kind (`API key` or `Bundle
@@ -995,7 +995,7 @@ defmodule PrismWeb.VaultLive do
   # made, never by a fresh read: a tincture by its publisher, a thread the
   # person no longer sits in (whose name they may not read) by the day the
   # share was made, and two still alike by the order they were made in
-  # (`made_order/1`).
+  # (`Prima.ShareOrder`).
   defp share_name(share, shares, entries, threads) do
     alike =
       Enum.filter(
@@ -1017,30 +1017,9 @@ defmodule PrismWeb.VaultLive do
             told
 
           same ->
-            "#{told} (#{made_order(Enum.find_index(same, &(&1.id == share.id)) + 1)})"
+            "#{told} (#{Prima.ShareOrder.made(share.id, Enum.map(same, &%{id: &1.id, made_at: &1.created_at}))})"
         end
     end
-  end
-
-  # Two shares alike in every other way, told apart by the order they were
-  # made in, `nth` counting from 1: "made first", "made 4th". Never "1 of
-  # 2", which reads as a page count. `Sanctum.Vault` says the same in a
-  # delete's answer.
-  defp made_order(1), do: "made first"
-  defp made_order(2), do: "made second"
-  defp made_order(3), do: "made third"
-
-  defp made_order(nth) do
-    suffix =
-      cond do
-        rem(nth, 100) in 11..13 -> "th"
-        rem(nth, 10) == 1 -> "st"
-        rem(nth, 10) == 2 -> "nd"
-        rem(nth, 10) == 3 -> "rd"
-        true -> "th"
-      end
-
-    "made #{nth}#{suffix}"
   end
 
   defp plain_name(share, entries, threads),
@@ -1387,14 +1366,15 @@ defmodule PrismWeb.VaultLive do
 
       <!-- Add: sealed fields -->
       <.card :if={@show_add == "fields"}>
-        <%!-- Only Aqua's Add key and Change key open the form with a need. --%>
+        <%!-- Aqua's Add key and Change key open the form with a need; the
+              page tracks no history, so the link says where it goes. --%>
         <.link
           :if={@from_aqua}
           navigate={PrismWeb.Focus.path(assigns[:athanor_route], "/aqua")}
-          data-test="back-to-aqua"
+          data-test="go-to-aqua"
           class="mb-4 inline-block text-sm text-blue-400 hover:underline"
         >
-          ← Back to Aqua
+          Go to Aqua
         </.link>
         <form
           id={create_form()}

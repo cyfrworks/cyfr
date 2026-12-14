@@ -659,6 +659,14 @@ defmodule PrismWeb.ExecutionsLive do
               do: "—"}
           </dd>
         </div>
+        <%!-- The table leaves Duration out on a narrow page; a run's own
+              detail always says it. --%>
+        <div class="min-w-0">
+          <dt class="text-xs text-gray-500 uppercase">Duration</dt>
+          <dd class="text-white mt-0.5 text-xs truncate" data-test="execution-duration">
+            {format_duration(f(@detail, :duration_ms))}
+          </dd>
+        </div>
       </dl>
 
       <div :if={@has_input or @has_right} class="grid gap-4 md:grid-cols-2">

@@ -595,12 +595,13 @@ defmodule PrismWeb.CoreComponents do
 
   # A table only while the page (its main, a size container) holds its
   # columns, never by the window's width: beside Aqua's docked panel a
-  # wide screen's page is narrow. Narrower, the heading goes and each row
-  # stacks its cells, each under its column's label (drawn from
+  # wide screen's page is narrow. Narrower, the heading is hidden from
+  # sight only (a screen reader still reads each column's header) and
+  # each row stacks its cells, each under its column's label (drawn from
   # `data-label`, so it is no text of the row), so every cell of a row,
   # its actions among them, is in view with no sideways scroll at every
-  # width. A cell's text wraps; a long token such as an id breaks where its
-  # own markup lets it.
+  # width. A cell's text wraps, a long unbroken value (a name of 64
+  # letters) anywhere, so no value pushes the actions past the card.
   slot :col, required: true do
     attr :label, :string, required: true
   end
@@ -608,7 +609,7 @@ defmodule PrismWeb.CoreComponents do
   def table(assigns) do
     ~H"""
     <table class="block w-full divide-y divide-gray-800 @3xl:table @3xl:min-w-full">
-      <thead class="hidden @3xl:table-header-group">
+      <thead class="sr-only @3xl:not-sr-only">
         <tr>
           <th
             :for={col <- @col}
@@ -630,7 +631,7 @@ defmodule PrismWeb.CoreComponents do
           <td
             :for={col <- @col}
             data-label={col[:label]}
-            class="block px-4 py-1 text-sm text-gray-300 break-words before:block before:text-xs before:uppercase before:tracking-wider before:text-gray-500 before:content-[attr(data-label)] @3xl:table-cell @3xl:py-3 @3xl:before:content-none"
+            class="block px-4 py-1 text-sm text-gray-300 [overflow-wrap:anywhere] before:block before:text-xs before:uppercase before:tracking-wider before:text-gray-500 before:content-[attr(data-label)] @3xl:table-cell @3xl:py-3 @3xl:before:content-none"
           >
             {render_slot(col, row)}
           </td>

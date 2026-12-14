@@ -298,19 +298,19 @@ defmodule PrismWeb.VaultLiveTest do
     # The Fields box is drawn as the form's other boxes are, with a border.
     assert has_element?(view, ~s(#vault-create-form textarea[name="fields"].border))
 
-    # Only Aqua's Add key opens the form with a need: it offers the way
-    # back to Aqua's page.
-    assert view |> element(~s([data-test="back-to-aqua"])) |> render() =~ "Back to Aqua"
-    assert has_element?(view, ~s(a[data-test="back-to-aqua"][href$="/aqua"]))
+    # Aqua's Add key opens the form with a need: it offers the way to
+    # Aqua's page, said as where it goes, since no history is kept.
+    assert view |> element(~s([data-test="go-to-aqua"])) |> render() =~ "Go to Aqua"
+    assert has_element?(view, ~s(a[data-test="go-to-aqua"][href$="/aqua"]))
 
     # A reference that does not resolve opens the plain form.
     {plain, _html} = mount_athanor(conn, "/vault?need=r:local.nothing-here:1.0.0")
     assert has_element?(plain, "#vault-create-form")
     refute has_element?(plain, ~s([data-test="need-hint"]))
-    assert has_element?(plain, ~s([data-test="back-to-aqua"]))
+    assert has_element?(plain, ~s([data-test="go-to-aqua"]))
 
     {opened, _html} = mount_athanor(conn, "/vault")
-    refute has_element?(opened, ~s([data-test="back-to-aqua"]))
+    refute has_element?(opened, ~s([data-test="go-to-aqua"]))
     Cyfr.Test.Sandbox.end_views()
   end
 
