@@ -102,24 +102,30 @@ defmodule Cyfr.Test.OperationContractMirror do
     answer =
       case :ets.take(@queue, {tool, action}) do
         [{_key, queued}] -> queued
-        [] -> least(tool, action) || %{"received" => args}
+        [] -> unqueued(operation(tool, action), args)
       end
 
     :ets.insert(@table, {System.unique_integer([:monotonic]), {tool, args, answer}})
     {:ok, answer}
   end
 
-  # The least example of the first entry the mirrored action declares, as
-  # the wire carries it, or nil for an action that declares none.
-  defp least(tool, action) do
-    with %Operation{} = operation <- operation(tool, action),
-         [first | _] <- Operation.entries(operation) do
-      operation
-      |> Operation.example_answer(first.name, :least)
-      |> Jason.encode!()
-      |> Jason.decode!()
-    else
-      _none -> nil
+  @doc """
+  What the mirror answers a call of `operation` that received `args` with
+  nothing queued: the least example of the first entry it declares, as the
+  wire carries it, whatever it is (null and false among them), or for an
+  action that declares none (or none found) what it received.
+  """
+  @spec unqueued(Operation.t() | nil, map()) :: term()
+  def unqueued(operation, args) do
+    case operation && Operation.entries(operation) do
+      [first | _] ->
+        operation
+        |> Operation.example_answer(first.name, :least)
+        |> Jason.encode!()
+        |> Jason.decode!()
+
+      _undeclared ->
+        %{"received" => args}
     end
   end
 

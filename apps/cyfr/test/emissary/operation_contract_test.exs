@@ -353,6 +353,45 @@ defmodule Emissary.OperationContractTest do
     end)
   end
 
+  # An unqueued call answers the least answer of the first entry its
+  # action declares, whatever it is: null and false are answers, not the
+  # absence of one.
+  test "an unqueued call answers its first declared entry's least answer, null and false included" do
+    output = fn type -> [answers: [Prima.Arg.new("output", type)]] end
+    declared = &Prima.Operation.new("t", "a", "d", [], [kind: :read, planes: [:external]] ++ &1)
+
+    assert Mirror.unqueued(declared.(output.(:json)), %{"x" => 1}) == nil
+    assert Mirror.unqueued(declared.(output.(:boolean)), %{"x" => 1}) == false
+    assert Mirror.unqueued(declared.([]), %{"x" => 1}) == %{"received" => %{"x" => 1}}
+    assert Mirror.unqueued(nil, %{"x" => 1}) == %{"received" => %{"x" => 1}}
+
+    vector = vector!()
+    :ok = Mirror.start()
+
+    Sanctum.Catalog.with_providers([Mirror, Mirror.Asked], fn ->
+      fixture = fixture!()
+
+      declared =
+        for operation <- vector["operations"],
+            operation["answers"] != nil,
+            "external" in operation["planes"],
+            do: operation
+
+      assert declared != []
+
+      for operation <- declared do
+        example = answered_example!(operation, :external, :screen)
+        tool = Mirror.tool(operation["tool"])
+        args = Map.put(example["args"], "action", operation["action"])
+        {:ok, answer} = drive(fixture, :screen, tool, args)
+        least = for {_entry, %{"least" => least}} <- operation["answers"], do: least
+        assert [{^tool, _args, ^answer}] = Mirror.received()
+        assert answer in least, "#{tool}.#{operation["action"]} answered #{inspect(answer)}"
+        receipt(tool)
+      end
+    end)
+  end
+
   # `/mcp`'s listing serves each mirrored tool's output schema as
   # `Prima.Operation.output_schema/1` derives it from the actions the
   # caller is shown, and none where it derives none.
