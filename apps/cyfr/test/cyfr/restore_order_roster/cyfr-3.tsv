@@ -40,6 +40,6 @@ apps/cyfr/test/integration/runtime/secret_audit_test.exs	1	pending
 apps/cyfr/test/integration/runtime/security_test.exs	1	pending
 apps/cyfr/test/integration/runtime/timeout_test.exs	1	pending
 apps/cyfr/test/integration/runtime/worker_service_test.exs	1	pending
-apps/cyfr/test/integration/shared_limits_test.exs	3	pending
+apps/cyfr/test/integration/shared_limits_test.exs	2	pending
 apps/cyfr/test/integration/two_workers_test.exs	2	pending
 apps/cyfr/test/integration/webhook_flow_test.exs	2	pending
