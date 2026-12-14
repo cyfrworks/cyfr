@@ -3,7 +3,6 @@
 
 Code.require_file("support/caller_host_helper.exs", __DIR__)
 Code.require_file("support/nested_execution_helper.exs", __DIR__)
-Code.require_file("support/visit_helper.exs", __DIR__)
 
 defmodule Cyfr.GoneEntryWordsTest do
   @moduledoc """

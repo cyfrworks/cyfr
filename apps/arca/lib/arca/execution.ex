@@ -179,8 +179,10 @@ defmodule Arca.Execution do
     `{:error, :share_not_admitted}`, and a share whose set cap is reached
     `{:error, :connection_cap}`, each with nothing written.
 
-  A root's `:visitor_id` attr names the person who visited the share its
-  run was admitted through (`:share_use`); no other row names one.
+  A visit's root names its visitor (`visitor_id`): the person whose use
+  of the share (`:share_use`) the admitting transaction verified. It is
+  derived here and never named by the caller, whatever the attrs carry,
+  and no other row names one.
 
   A row's tree's root (`root_execution_id`) is derived here and never
   named by the caller, whatever the attrs carry: a row that names no
@@ -297,6 +299,7 @@ defmodule Arca.Execution do
       # credential and the share as this transaction reads them, never an
       # earlier read.
       share_used!(actor, Keyword.get(opts, :share_use))
+      attrs = visited(attrs, Keyword.get(opts, :share_use))
 
       # Who holds the attempt: a worker service's boot, or, held here, the
       # owner of the slot this transaction verifies, which a `:boot_id` the
@@ -404,6 +407,18 @@ defmodule Arca.Execution do
       }
     end)
     |> taken()
+  end
+
+  # The person a visit's root runs for: the visitor of the share use just
+  # verified, on a root alone; any visitor the attrs name is dropped.
+  defp visited(attrs, share_use) do
+    visitor =
+      case {Map.get(attrs, :parent_execution_id), share_use} do
+        {nil, %{user_id: visitor}} -> visitor
+        _child_or_no_visit -> nil
+      end
+
+    Map.put(attrs, :visitor_id, visitor)
   end
 
   # One use of a visit's share, under its caps, or the admission's

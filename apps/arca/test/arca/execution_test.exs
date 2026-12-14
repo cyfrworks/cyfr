@@ -1395,8 +1395,7 @@ defmodule Arca.ExecutionTest do
             user_id: terry.user.id,
             athanor_id: terry.athanor.id,
             function: "api#run",
-            origin: :interactive,
-            visitor_id: visitor
+            origin: :interactive
           },
           [
             grant: Arca.Test.Actor.grant(terry.athanor.id),
@@ -1437,6 +1436,49 @@ defmodule Arca.ExecutionTest do
       assert %{visitor_id: visitor, athanor_id: athanor} = Arca.Repo.get!(Row, id)
       assert {visitor, athanor} == {alice.id, terry.athanor.id}
       assert used(terry, share) == 1
+    end
+
+    # Whom a visit's questions go to is the visitor of the use this
+    # admission verified: a visitor the attrs name is not written, beside a
+    # use, without one, or on a child.
+    test "names the visitor of the use it verified and no other, and no other row names one",
+         %{terry: terry, alice: alice, share: share, frame: frame} do
+      bob = "usr_bob_#{System.unique_integer([:positive])}"
+
+      admit = fn attrs, opts ->
+        id = "exec_named_#{System.unique_integer([:positive])}"
+
+        {:ok, _admitted} =
+          Execution.admit(
+            Arca.Test.Actor.instance(),
+            Map.merge(
+              %{
+                id: id,
+                reference: "r:local.demo:1.0.0",
+                user_id: terry.user.id,
+                athanor_id: terry.athanor.id,
+                function: "api#run",
+                origin: :interactive,
+                visitor_id: bob
+              },
+              attrs
+            ),
+            [grant: Arca.Test.Actor.grant(terry.athanor.id), verify: &Arca.Test.Actor.admits/1] ++
+              opts
+          )
+
+        Arca.Repo.get!(Row, id)
+      end
+
+      use = %{share_id: share.id, user_id: alice.id, admitted: @everyone, credential_id: frame.id}
+      visit = admit.(%{}, share_use: use)
+      assert visit.visitor_id == alice.id
+      assert admit.(%{}, []).visitor_id == nil
+
+      child =
+        admit.(%{parent_execution_id: visit.id}, parent_attempt: visit.current_attempt)
+
+      assert child.visitor_id == nil
     end
 
     test "refused at admission after its claim, it leaves the use: nothing written or counted",

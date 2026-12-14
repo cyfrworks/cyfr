@@ -3,12 +3,17 @@
 
 defmodule Cyfr.Test.Visit do
   @moduledoc """
-  A visit as a runtime test starts one, the way `Opus.Tincture` admits it:
-  the owner's tincture `t:local.<name>` whose one static dependency is the
-  reagent `app`, the owner's share of it with everyone, and the visitor's
-  frame of it naming that share. `open!/4` answers the tincture's
-  reference and the share use `Opus.run_root_edge/5` takes, whose visitor
-  the run's row names as the person it runs for.
+  A visit's use of its share, as a test admits a visit's root with it.
+
+  `open!/4` is a visit as a runtime test starts one, the way
+  `Opus.Tincture` admits it: the owner's tincture `t:local.<name>` whose
+  one static dependency is the reagent `app`, the owner's share of it with
+  everyone, and the visitor's frame of it naming that share. It answers
+  the tincture's reference and the share use `Opus.run_root_edge/5` takes.
+  `use!/2` is a use alone, for a fixture that admits a visit's root below
+  the entries (`Arca.Test.Shares.use!/3`). Either way the store verifies
+  the use and names its visitor on the root's row as the person the run
+  is for.
   """
 
   @version "1.0.0"
@@ -62,5 +67,17 @@ defmodule Cyfr.Test.Visit do
        admitted: %{audience: share.audience, thread_id: share.thread_id},
        credential_id: frame.id
      }}
+  end
+
+  @doc """
+  A use of a share of `owner`'s athanor by the person `visitor_id`, from a
+  live frame credential in the visitor's own athanor.
+  """
+  @spec use!(Sanctum.Context.t(), String.t()) :: map()
+  def use!(%Sanctum.Context{} = owner, visitor_id) when is_binary(visitor_id) do
+    visitor =
+      Prima.Actor.in_athanor(owner.instance, Sanctum.Test.People.athanor!(visitor_id).id)
+
+    Arca.Test.Shares.use!(Sanctum.Context.actor(owner), visitor, visitor_id)
   end
 end

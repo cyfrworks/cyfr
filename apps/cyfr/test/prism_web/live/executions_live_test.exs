@@ -282,7 +282,8 @@ defmodule PrismWeb.ExecutionsLiveTest do
   end
 
   # A running root of `reference` in `ctx`'s athanor: a visit's when
-  # `visitor_id` names its visitor.
+  # `visitor_id` names its visitor, admitted with that person's use of a
+  # share (`Cyfr.Test.Visit.use!/2`).
   defp root!(ctx, reference, visitor_id) do
     id = Prima.UUID7.execution_id()
 
@@ -305,13 +306,14 @@ defmodule PrismWeb.ExecutionsLiveTest do
           user_id: ctx.user_id,
           athanor_id: ctx.athanor_id,
           function: "api#run",
-          origin: :interactive,
-          visitor_id: visitor_id
+          origin: :interactive
         },
-        boot_id: "node@test",
-        lease_until: DateTime.add(DateTime.utc_now(), 120, :second),
-        grant: grant,
-        verify: &Sanctum.ExecutionStanding.verify(ctx.instance, &1)
+        [
+          boot_id: "node@test",
+          lease_until: DateTime.add(DateTime.utc_now(), 120, :second),
+          grant: grant,
+          verify: &Sanctum.ExecutionStanding.verify(ctx.instance, &1)
+        ] ++ if(visitor_id, do: [share_use: Cyfr.Test.Visit.use!(ctx, visitor_id)], else: [])
       )
 
     id

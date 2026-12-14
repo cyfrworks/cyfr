@@ -67,7 +67,9 @@ defmodule Cyfr.Test.AttemptFixtures do
     inputs its guest's children are stepped with (default `[]` and none);
   - `:release_digest` — the release admission selected the artifact from,
     which the run's questions are bound to (default none);
-  - `:visitor_id` — the person a visit's root runs for (`Opus.Tincture`);
+  - `:share_use` — a visit's use of its share (`Arca.Test.Shares.use!/3`),
+    which the store verifies and whose visitor the root's row names as
+    the person it runs for (`Opus.Tincture`);
   - `:parent_execution_id` and `:parent_attempt` — a child's parent,
     admitted already (`lineage!/2`), and the parent's attempt it is
     admitted under: the row is that child's, its root its parent's;
@@ -95,7 +97,7 @@ defmodule Cyfr.Test.AttemptFixtures do
     input = Keyword.get(opts, :input, %{"function" => "api#run", "args" => %{}})
     {:ok, grant} = Sanctum.ExecutionStanding.capture(ctx)
 
-    lineage = Keyword.take(opts, [:visitor_id, :parent_execution_id])
+    lineage = Keyword.take(opts, [:parent_execution_id])
     record = Record.new(ctx, entry_ref, input, [function: input["function"]] ++ lineage)
 
     service_id = Keyword.get(opts, :service_id, "wrk_fixture")
@@ -109,6 +111,7 @@ defmodule Cyfr.Test.AttemptFixtures do
         grant: grant,
         parent_attempt: Keyword.get(opts, :parent_attempt),
         reservation: reservation(authority, opts),
+        share_use: Keyword.get(opts, :share_use),
         service_id: service_id,
         boot_id: boot_id
       )

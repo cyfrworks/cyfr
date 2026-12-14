@@ -576,10 +576,6 @@ defmodule Opus.Admission do
       |> maybe_put(:launch, opts[:launch])
       |> maybe_put(:caller, opts[:caller])
       |> maybe_put(:aqua, if(is_nil(opts[:parent_execution_id]), do: opts[:aqua]))
-      # A visit's root names its visitor, the person its share use names,
-      # which the store verifies in the admitting transaction; a run with
-      # no share use, a child among them, names none.
-      |> maybe_put(:visitor_id, visitor(opts[:share_use]))
 
     ctx
     |> Record.new(reference, call, record_opts)
@@ -1244,7 +1240,4 @@ defmodule Opus.Admission do
 
   defp maybe_put(opts, _key, nil), do: opts
   defp maybe_put(opts, key, value), do: Keyword.put(opts, key, value)
-
-  defp visitor(%{user_id: visitor}), do: visitor
-  defp visitor(nil), do: nil
 end
