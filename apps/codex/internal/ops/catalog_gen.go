@@ -3109,7 +3109,7 @@ type EntryListArgs struct {
 	Kind Field[string] `json:"kind,omitzero"`
 	// Only the reagents of this athanor that another reagent may embed as a library: one that asks for nothing and imports only WASI 0.2
 	Embeddable Field[bool] `json:"embeddable,omitzero"`
-	// Maximum results to return
+	// Maximum results to return; more than 1000 is taken as 1000
 	Limit Field[int] `json:"limit,omitzero"`
 }
 

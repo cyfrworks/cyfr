@@ -186,7 +186,10 @@ defmodule Compendium.Providers.Entry do
           [
             Arg.new("kind", :string, description: @kind_filter_doc, enum: Prima.EntryRef.kinds()),
             Arg.new("embeddable", :boolean, description: @embeddable_doc),
-            Arg.new("limit", :integer, description: "Maximum results to return", default: 20)
+            Arg.new("limit", :integer,
+              description: "Maximum results to return; more than 1000 is taken as 1000",
+              default: 1000
+            )
           ],
           kind: :read,
           planes: [:external, :in_chain],

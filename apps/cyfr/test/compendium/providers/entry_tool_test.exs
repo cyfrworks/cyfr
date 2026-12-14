@@ -89,6 +89,27 @@ defmodule Compendium.Providers.EntryToolTest do
              ["r:local.weather:0.1.0", "t:local.weather:0.1.0"]
   end
 
+  # The declared default is what a call that sends no limit gets: the
+  # gate inserts no default, so the handler's own is the one shown.
+  test "a list sent no limit answers as many rows as its declared default allows", %{ctx: ctx} do
+    for n <- 1..20 do
+      unit =
+        Arca.Test.UnitFixtures.tenant_entry!(ctx, "r", "local", "many-#{n}", "0.1.0",
+          manifest: %{"name" => "many-#{n}", "version" => "0.1.0"},
+          wasm: Cyfr.Test.Guests.wasm(:reagent)
+        )
+
+      {:ok, _} = Compendium.Registry.register_from_arca(ctx, unit)
+    end
+
+    list = Enum.find(tool().operations, &(&1.action == "list"))
+    %Prima.Arg{default: default} = Enum.find(list.args, &(&1.name == "limit"))
+
+    assert {:ok, %{entries: entries}} = entry(ctx, %{"action" => "list"})
+    assert length(entries) == 22
+    assert length(entries) <= default
+  end
+
   test "inspect lists a reagent's functions, each with its schemas", %{ctx: ctx} do
     assert {:ok, inspected} =
              entry(ctx, %{"action" => "inspect", "reference" => "r:local.weather:0.1.0"})
