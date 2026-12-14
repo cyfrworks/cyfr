@@ -393,14 +393,17 @@ cannot answer is `-33103`, never a missing resource.
 A call refused before its tool ran is a JSON-RPC error by the class of its
 refusal: a failed validation of the arguments, an unknown tool or a missing
 `name` is `-32602` at HTTP 400. An authentication, permission or confirmation
-refusal keeps its code wherever it was raised. Everything else a tool refuses
+refusal keeps its code wherever it was raised. Each of these errors names its
+refusal's class in `error.data["cyfr/refusalClass"]` too, a credential refused
+before the call was read among them; a pending confirmation's `error.data` is
+its signal, whose tag is its class. Everything else a tool refuses
 once it ran arrives as a **successful** JSON-RPC response whose
 `result.isError` is `true`, whose content carries the sentence, and whose
 `result._meta["cyfr/refusalClass"]` names the refusal's class, such as
 `invalid_argument`, `not_found` or `unavailable` — including an entry that
 does not resolve and a registry that is unreachable. Branch on
 `result.isError` and that class for those, not on a code. Under `--json` the
-command line prints such a refusal on standard error as one object,
+command line prints either kind of refusal on standard error as one object,
 `{"class": "unavailable", "message": "..."}`, and exits 1 as it does without;
 a refusal `cyfr shell` meets on its device channel prints the same way.
 

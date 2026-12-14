@@ -54,6 +54,11 @@ type wireVectors struct {
 		Class    string          `json:"class"`
 		Response json.RawMessage `json:"response"`
 	} `json:"tool_errors"`
+	ProtocolErrors []struct {
+		Why      string          `json:"why"`
+		Class    string          `json:"class"`
+		Response json.RawMessage `json:"response"`
+	} `json:"protocol_errors"`
 }
 
 func readWireVectors(t *testing.T) wireVectors {
@@ -69,7 +74,7 @@ func readWireVectors(t *testing.T) wireVectors {
 		t.Fatalf("decode shared fixture: %v", err)
 	}
 	if vectors.ProtocolVersion == "" || len(vectors.HeaderValues) == 0 || len(vectors.NamedSubject) == 0 ||
-		len(vectors.ConsentErrors) == 0 || len(vectors.ToolErrors) == 0 {
+		len(vectors.ConsentErrors) == 0 || len(vectors.ToolErrors) == 0 || len(vectors.ProtocolErrors) == 0 {
 		t.Fatalf("the fixture carries no MCP wire vectors: %+v", vectors)
 	}
 	return vectors
@@ -260,6 +265,48 @@ func TestWireVectors_ToolErrors(t *testing.T) {
 		}
 		if refused.Message != want.Result.Content[0].Text {
 			t.Errorf("%s: sentence %q, the vector says %q", c.Why, refused.Message, want.Result.Content[0].Text)
+		}
+	}
+}
+
+// A JSON-RPC error reaches its caller as refusal.Error when its data names
+// its class under CYFR's own key, its message the sentence and the error
+// itself, and the auth code's sentinel, reachable inside it; with no class
+// there it is the JSON-RPC error alone.
+func TestWireVectors_ProtocolErrors(t *testing.T) {
+	for _, c := range readWireVectors(t).ProtocolErrors {
+		var want struct {
+			Error JSONRPCError `json:"error"`
+		}
+		if err := json.Unmarshal(c.Response, &want); err != nil {
+			t.Fatalf("%s: the vector's response carries no error: %v", c.Why, err)
+		}
+
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write(c.Response)
+		}))
+		_, err := NewClient(srv.URL).CallTool(t.Context(), "weather.get", nil)
+		srv.Close()
+
+		var refused *refusal.Error
+		classified := errors.As(err, &refused)
+		switch {
+		case c.Class == "" && classified:
+			t.Errorf("%s: read as refusal %+v, though its data names no class", c.Why, refused)
+		case c.Class == "":
+		case !classified:
+			t.Errorf("%s: read as %v, not a refusal", c.Why, err)
+		case refused.Class != c.Class || refused.Message != want.Error.Message:
+			t.Errorf("%s: refusal %q %q, the vector says %q %q", c.Why, refused.Class, refused.Message, c.Class, want.Error.Message)
+		}
+		var rpc *JSONRPCError
+		if want.Error.Code != -33001 && (!errors.As(err, &rpc) || rpc.Code != want.Error.Code) {
+			t.Errorf("%s: the JSON-RPC error %d is not reachable in %v", c.Why, want.Error.Code, err)
+		}
+		if want.Error.Code == -33001 && !errors.Is(err, ErrAuthRequired) {
+			t.Errorf("%s: %v does not hold ErrAuthRequired", c.Why, err)
 		}
 	}
 }

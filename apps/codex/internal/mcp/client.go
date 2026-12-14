@@ -553,15 +553,31 @@ func confirmationError(e *JSONRPCError) *ConfirmationError {
 	return &ConfirmationError{Tag: tag, Message: e.Message, Payload: payload}
 }
 
-// rpcError preserves typed error identity for JSON-RPC errors regardless of HTTP status.
+// rpcError preserves typed error identity for JSON-RPC errors regardless of
+// HTTP status. One whose data names its refusal's class under
+// RefusalClassKey is a refusal.Error carrying that class, the JSON-RPC
+// error, or ErrAuthRequired for -33001, reachable inside it.
 func rpcError(e *JSONRPCError) error {
-	if e.Code == -33001 {
-		return fmt.Errorf("%w: %s", ErrAuthRequired, e.Message)
-	}
-	if _, ok := consentTagByCode[e.Code]; ok {
+	var err error = e
+	switch _, consent := consentTagByCode[e.Code]; {
+	case e.Code == -33001:
+		err = fmt.Errorf("%w: %s", ErrAuthRequired, e.Message)
+	case consent:
 		return confirmationError(e)
 	}
-	return e
+	if class, ok := protocolRefusalClass(e); ok {
+		return &refusal.Error{Class: class, Message: e.Message, Err: err}
+	}
+	return err
+}
+
+// protocolRefusalClass is the class a JSON-RPC error's data names under
+// RefusalClassKey, CYFR's own key for it, as a string; ok is false when
+// its data names none there.
+func protocolRefusalClass(e *JSONRPCError) (string, bool) {
+	data, _ := e.Data.(map[string]any)
+	class, ok := data[RefusalClassKey].(string)
+	return class, ok
 }
 
 // ProgressFunc receives the params of a notifications/progress sent while a

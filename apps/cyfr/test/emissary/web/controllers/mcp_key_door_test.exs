@@ -142,7 +142,8 @@ defmodule Emissary.Web.MCPKeyDoorTest do
           "config" => %{"url" => "https://mcp.example.com/mcp"}
         })
 
-      assert %{"error" => %{"message" => message}} = json_response(refused, 403)
+      assert %{"error" => %{"message" => message, "data" => data}} = json_response(refused, 403)
+      assert data == %{"cyfr/refusalClass" => "forbidden"}
       assert message == Sanctum.Consent.Authz.message({:surface_not_permitted, :api_key})
       assert {:error, :not_found} = Arca.ConnectionStorage.get(Context.actor(ctx), "relay")
     end

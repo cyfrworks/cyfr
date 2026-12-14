@@ -314,6 +314,15 @@ defmodule Prima.MCP.Message do
   defp stamp_result(result, _kind), do: result
 
   @doc """
+  The `data` of a JSON-RPC error that answers `refusal`: its class, as its
+  string, under `Prima.MCP.Protocol.meta_refusal_class_key/0`. The class is
+  the refusal's own; no adapter chooses it.
+  """
+  @spec refusal_data(Prima.Refusal.t()) :: %{String.t() => String.t()}
+  def refusal_data(%Prima.Refusal{class: class}),
+    do: %{Protocol.meta_refusal_class_key() => Atom.to_string(class)}
+
+  @doc """
   Encode an error response.
 
   Accepts either an atom error code (from standard codes) or a numeric code.

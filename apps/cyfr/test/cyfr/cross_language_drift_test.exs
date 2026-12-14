@@ -672,9 +672,9 @@ defmodule Cyfr.CrossLanguageDriftTest do
     ],
     "mcp_wire.json" => [
       {"apps/codex/internal/mcp/wire_vectors_test.go",
-       ~w(protocol_version supported meta header_values named_subject error_codes consent_tags consent_errors tool_errors)},
+       ~w(protocol_version supported meta header_values named_subject error_codes consent_tags consent_errors tool_errors protocol_errors)},
       {"apps/prima/test/prima/mcp/wire_vectors_test.exs",
-       ~w(protocol_version supported meta header_values header_refused named_subject error_codes consent_tags consent_errors tool_errors)}
+       ~w(protocol_version supported meta header_values header_refused named_subject error_codes consent_tags consent_errors tool_errors protocol_errors)}
     ],
     "model_chat.json" => [
       {"apps/cyfr/test/aqua/model_chat_test.exs", ~w(calls results normalizations)},

@@ -22,7 +22,8 @@ defmodule Emissary.MCP.Router do
   before it casts the remaining fields, so an unauthorized caller
   receives the access refusal rather than a schema-detail error. What the
   gate refused before any handler ran (`stage: :admission`) is answered
-  as a JSON-RPC error by its class; what the tool itself answered is a
+  as a JSON-RPC error by its class, the class itself in `error.data`
+  under the same key; what the tool itself answered is a
   failed tool result carrying its refusal's class in `_meta`
   (`Prima.MCP.Protocol.meta_refusal_class_key/0`), except an
   authentication or permission refusal or a pending confirmation, which
@@ -405,9 +406,11 @@ defmodule Emissary.MCP.Router do
     do: Sanctum.Unauthorized.reason?(reason) or Prima.ConsentSignal.signal?(reason)
 
   # A refusal answered as a JSON-RPC error: the code its class (or its
-  # row's override, or the confirmation signal's tag) answers with, and its
+  # row's override, or the confirmation signal's tag) answers with, its
   # sentence as `Sanctum.Refusals.classify/2` chooses it for the caller's
-  # credential — a pending confirmation's with its `error.data`.
+  # credential, and its class in `error.data` (`Message.refusal_data/1`) —
+  # a pending confirmation's `error.data` is its signal's, whose tag is its
+  # class.
   defp protocol_error(ctx, reason, where) do
     refusal = Sanctum.Refusals.classify(reason, ctx.auth_method)
     code = Message.refusal_code(refusal, where, Sanctum.Refusals.code_override(refusal))
@@ -415,7 +418,7 @@ defmodule Emissary.MCP.Router do
 
     if Prima.ConsentSignal.signal?(inner),
       do: {:error, code, refusal.message, Prima.ConsentSignal.data(inner)},
-      else: {:error, code, refusal.message}
+      else: {:error, code, refusal.message, Message.refusal_data(refusal)}
   end
 
   defp encode_content(%{content: content}) when is_binary(content), do: content

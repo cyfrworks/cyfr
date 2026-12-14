@@ -124,3 +124,62 @@ func TestJSONLeavesOtherFailuresAndSuccessAlone(t *testing.T) {
 		t.Errorf("a success under --json wrote %q and %q (exit %d)", out, errOut, status)
 	}
 }
+
+// rpcRefusal is a JSON-RPC error with code and sentence, its data data
+// (none when nil).
+func rpcRefusal(code int, sentence string, data any) string {
+	e := map[string]any{"code": code, "message": sentence}
+	if data != nil {
+		e["data"] = data
+	}
+	body, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "error": e})
+	return string(body)
+}
+
+// A refusal answered as a JSON-RPC error prints the same one object under
+// --json when its data names its class under CYFR's own key: the gate's,
+// the key entry's and a call that carried no key. Without --json each
+// prints as it did, and a class under any other key sets nothing.
+func TestJSONProtocolRefusalPrintsItsClass(t *testing.T) {
+	const own = "cyfr/refusalClass"
+	needsKey := "Error: This command needs an API key: make one on CYFR's API Keys page and pass it with --token or CYFR_TOKEN.\n"
+	for _, c := range []struct {
+		why             string
+		status, code    int
+		data            any
+		sentence, class string
+		plainPrefix     string
+	}{
+		{"the gate's", http.StatusForbidden, -33004, map[string]any{own: "forbidden"},
+			"This key may not do that", "forbidden", "Error: Failed: This key may not do that (request id cli-"},
+		{"the key entry's", http.StatusUnauthorized, -33002, map[string]any{own: "unauthenticated"},
+			"Invalid API key", "unauthenticated", "Error: Failed: Invalid API key (request id cli-"},
+		{"no key's", http.StatusUnauthorized, -33001, map[string]any{own: "unauthenticated"},
+			"Unauthorized: tool 'program' requires authentication", "unauthenticated", needsKey},
+	} {
+		address := answering(t, c.status, rpcRefusal(c.code, c.sentence, c.data))
+
+		_, plain, plainStatus := run(t, address, "programs", "list")
+		_, withJSON, status := run(t, address, "programs", "list", "--json")
+
+		want, _ := json.Marshal(map[string]string{"class": c.class, "message": c.sentence})
+		if withJSON != string(want)+"\n" {
+			t.Errorf("%s: --json wrote %q, want %q", c.why, withJSON, string(want)+"\n")
+		}
+		if !strings.HasPrefix(plain, c.plainPrefix) {
+			t.Errorf("%s: without --json wrote %q, want it to start %q", c.why, plain, c.plainPrefix)
+		}
+		if status != plainStatus || status != exitFailure {
+			t.Errorf("%s: exit %d under --json and %d without, want %d", c.why, status, plainStatus, exitFailure)
+		}
+	}
+
+	// Only CYFR's own key names a class: any other is no refusal's.
+	elsewhere := answering(t, http.StatusForbidden,
+		rpcRefusal(-33004, "Not yours", map[string]any{"class": "forbidden", "refusalClass": "forbidden"}))
+	_, plain, _ := run(t, elsewhere, "programs", "list")
+	_, withJSON, _ := run(t, elsewhere, "programs", "list", "--json")
+	if !strings.HasPrefix(withJSON, "Error: Failed: Not yours (request id cli-") || !strings.HasPrefix(plain, "Error: Failed: Not yours") {
+		t.Errorf("a class under another key: --json wrote %q, without %q", withJSON, plain)
+	}
+}

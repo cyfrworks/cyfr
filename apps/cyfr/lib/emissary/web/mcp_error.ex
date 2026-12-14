@@ -36,12 +36,13 @@ defmodule Emissary.Web.MCPError do
 
   `code` is a numeric code, a code name from `Prima.MCP.Message`'s
   tables, or a refusal — a `%Prima.Refusal{}` or a reason term — answered
-  with its class's code (`Prima.MCP.Message.refusal_code/3`).
+  with its class's code (`Prima.MCP.Message.refusal_code/3`) and its class
+  in the error's `data` (`Prima.MCP.Message.refusal_data/1`).
   """
   @impl true
   def send(%Plug.Conn{} = conn, status, code, message) do
     conn = CyfrWeb.Plugs.CallIdentity.refused(conn, code)
-    {code, message} = wire(code, message)
+    {code, message, data} = wire(code, message)
 
     conn
     # Declared here rather than at each call site: every rejection from the
@@ -49,18 +50,18 @@ defmodule Emissary.Web.MCPError do
     |> put_resp_header(@protocol_version_header, @protocol_version)
     |> challenge(status)
     |> put_status(status)
-    |> Phoenix.Controller.json(Message.encode_error(request_id(conn), code, message))
+    |> Phoenix.Controller.json(Message.encode_error(request_id(conn), code, message, data))
   end
 
-  defp wire(code, message) when is_integer(code), do: {code, message}
+  defp wire(code, message) when is_integer(code), do: {code, message, nil}
 
   defp wire(code, message) do
     if Message.code?(code) do
-      {code, message}
+      {code, message, nil}
     else
       refusal = Sanctum.Refusals.classify(code)
       code = Message.refusal_code(refusal, :transport, Sanctum.Refusals.code_override(refusal))
-      {code, message || refusal.message}
+      {code, message || refusal.message, Message.refusal_data(refusal)}
     end
   end
 

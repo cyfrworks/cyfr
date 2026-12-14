@@ -105,7 +105,13 @@ defmodule CyfrWeb.Plugs.AuthenticateTest do
       wrong_key = answer(conn, "Bearer cyfr_sk_invalid123456789012345678")
 
       assert [
-               {401, %{"error" => %{"message" => "Invalid API key"}}, ["Bearer"]},
+               {401,
+                %{
+                  "error" => %{
+                    "message" => "Invalid API key",
+                    "data" => %{"cyfr/refusalClass" => "unauthenticated"}
+                  }
+                }, ["Bearer"]},
                {401, %{"code" => "unauthenticated", "message" => "Invalid API key"}, ["Bearer"]}
              ] = wrong_key
 
