@@ -955,8 +955,9 @@ defmodule Aqua.Providers.Aqua do
 
   # Updating rewrites the manifest alone, under the pack's draft: the
   # fields the call leaves out are read from the manifest as it is at the
-  # moment of the write, so two concurrent updates cannot lose one. The
-  # scroll's other files stay.
+  # moment of the write, so two concurrent updates cannot lose one, and
+  # every other field of the manifest (disable-model-invocation among
+  # them) is kept as read. The scroll's other files stay.
   def handle(%Context{} = ctx, %{"action" => "skill_update", "name" => name} = args) do
     with {:ok, _pack, scroll} <- scroll_name(ctx, name) do
       rewrite = fn current ->
@@ -964,7 +965,8 @@ defmodule Aqua.Providers.Aqua do
           skill_manifest_bytes(
             scroll,
             Map.get(args, "description", meta["description"]),
-            Map.get(args, "content", body)
+            Map.get(args, "content", body),
+            Map.drop(meta, ["name", "description"])
           )
         end
       end
@@ -1621,7 +1623,7 @@ defmodule Aqua.Providers.Aqua do
   # and the whole is within the bound every harness carries
   # (`Aqua.Files.Packs`). Values are JSON-encoded, the one YAML
   # scalar spelling that survives any description.
-  defp skill_manifest_bytes(name, description, content) do
+  defp skill_manifest_bytes(name, description, content, kept \\ %{}) do
     description = if is_binary(description), do: String.trim(description), else: ""
     content = if is_binary(content), do: String.trim(content), else: ""
 
@@ -1645,6 +1647,7 @@ defmodule Aqua.Providers.Aqua do
             "description: ",
             Jason.encode!(description),
             "\n",
+            kept_fields(kept),
             "---\n\n",
             content,
             "\n"
@@ -1654,6 +1657,20 @@ defmodule Aqua.Providers.Aqua do
           do: {:ok, manifest},
           else: {:error, {:invalid_argument, too_large(name)}}
     end
+  end
+
+  # The manifest's other fields as read, in key order, each value
+  # JSON-encoded as name and description are.
+  defp kept_fields(kept) do
+    kept
+    |> Enum.sort_by(fn {key, _value} -> to_string(key) end)
+    |> Enum.map(fn {key, value} ->
+      [field_key(to_string(key)), ": ", Jason.encode!(value), "\n"]
+    end)
+  end
+
+  defp field_key(key) do
+    if Regex.match?(~r/\A[A-Za-z_][A-Za-z0-9_-]*\z/, key), do: key, else: Jason.encode!(key)
   end
 
   defp too_large(name),
