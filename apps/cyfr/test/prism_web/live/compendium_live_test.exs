@@ -180,6 +180,14 @@ defmodule PrismWeb.CompendiumLiveTest do
     reader
   end
 
+  # Every task the page now waits on (its read of the entries and the
+  # questions a search row asks), each held at its query.
+  defp held_reads(view) do
+    {:ok, readers} = Phoenix.LiveView.Channel.async_pids(view.pid)
+    for reader <- readers, do: assert_receive({:read_held, ^reader}, @listed_ms)
+    readers
+  end
+
   defp release_read(reader), do: send(reader, :release)
 
   defp expanded_html(conn) do
@@ -336,41 +344,6 @@ defmodule PrismWeb.CompendiumLiveTest do
       listed(view)
       assert has_element?(view, ~s(tr[phx-value-ref="r:local.shelf-tool"]), "2v")
       refute has_element?(view, @reset)
-
-      Cyfr.Test.Sandbox.end_views()
-    end
-
-    # A search beside the list says which rows are held only once the page
-    # knows what it holds: while it reads, no row is offered a Pull it may
-    # already hold.
-    test "a search while the page reads offers no Pull for what it may hold", %{conn: conn} do
-      stub = Cyfr.Test.HTTPStub.open()
-      Prima.Test.Env.put_app_env(:cyfr, :registry_url, "127.0.0.1:#{stub.port}")
-
-      Cyfr.Test.HTTPStub.expect_once(stub, "GET", "/v1/entries", fn conn ->
-        conn
-        |> Plug.Conn.put_resp_header("content-type", "application/json")
-        |> Plug.Conn.resp(200, Jason.encode!(%{"entries" => [], "total" => 0}))
-      end)
-
-      hold_reads(nil)
-      {view, _html} = mount_athanor(conn, "/compendium")
-      reader = held_read(view)
-      row = ~s(tr[phx-click="toggle_search_expand"])
-
-      view |> form(~s(form[phx-submit="search"]), %{"query" => "shelf"}) |> render_submit()
-      assert has_element?(view, row, "shelf-tool")
-      refute has_element?(view, ~s(button[phx-click="pull"]))
-      refute has_element?(view, row, "Up to date")
-
-      release_read(reader)
-      listed(view)
-      assert has_element?(view, row, "Up to date")
-
-      refute has_element?(
-               view,
-               ~s(button[phx-click="pull"][phx-value-ref="r:local.shelf-tool:1.0.0"])
-             )
 
       Cyfr.Test.Sandbox.end_views()
     end
@@ -1425,9 +1398,10 @@ defmodule PrismWeb.CompendiumLiveTest do
   end
 
   describe "Search Registry" do
+    # The search's rows, once the owner has answered whether each is held.
     defp search!(view, query) do
       view |> form(~s(form[phx-submit="search"]), %{"query" => query}) |> render_submit()
-      render(view)
+      render_async(view, @listed_ms)
     end
 
     @empty ~s(The registry lists nothing matching "shelf".)
@@ -1504,20 +1478,25 @@ defmodule PrismWeb.CompendiumLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
-    # What the person holds is the page's own fact, apart from the list it
-    # shows: a search row is offered a Pull only when the page knows the
-    # person does not hold it. The page open on a search for "shelf" that
-    # finds the held shelf-tool, and the registry's `rows` beside it.
-    defp held_search!(conn, rows \\ []) do
+    # The registry answering each search with `rows`.
+    defp registry!(rows) do
       stub = Cyfr.Test.HTTPStub.open()
       Prima.Test.Env.put_app_env(:cyfr, :registry_url, "127.0.0.1:#{stub.port}")
 
-      Cyfr.Test.HTTPStub.expect_once(stub, "GET", "/v1/entries", fn conn ->
+      Cyfr.Test.HTTPStub.expect(stub, "GET", "/v1/entries", fn conn ->
         conn
         |> Plug.Conn.put_resp_header("content-type", "application/json")
         |> Plug.Conn.resp(200, Jason.encode!(%{"entries" => rows, "total" => length(rows)}))
       end)
+    end
 
+    # Whether the person holds what a search row shows is the owner's
+    # answer, asked for the rows on screen: a search row is offered a Pull
+    # only when the owner answered that the person does not hold it. The
+    # page open on a search for "shelf" that finds the held shelf-tool, and
+    # the registry's `rows` beside it.
+    defp held_search!(conn, rows \\ []) do
+      registry!(rows)
       {view, _html} = listed_page(conn)
       search!(view, "shelf")
       assert has_element?(view, ~s(tr[phx-click="toggle_search_expand"]), "Up to date")
@@ -1525,20 +1504,68 @@ defmodule PrismWeb.CompendiumLiveTest do
     end
 
     @held_pull ~s(button[phx-click="pull"][phx-value-ref^="r:local.shelf-tool"])
+    @row ~s(tr[phx-click="toggle_search_expand"])
 
-    test "a read kept from the page after a reset offers no Pull for the copy still held", %{
-      conn: conn,
-      ctx: ctx
-    } do
+    # While the questions are out no row is offered a Pull it may already
+    # hold, and none says it is held.
+    test "a search whose questions are out offers no Pull for what it may hold", %{conn: conn} do
+      registry!([])
+      {view, _html} = listed_page(conn)
+      hold_reads(view.pid)
+
+      view |> form(~s(form[phx-submit="search"]), %{"query" => "shelf"}) |> render_submit()
+      reader = held_read(view)
+      assert has_element?(view, @row, "shelf-tool")
+      refute has_element?(view, ~s(button[phx-click="pull"]))
+      refute has_element?(view, @row, "Up to date")
+
+      release_read(reader)
+      listed(view)
+      assert has_element?(view, @row, "Up to date")
+      refute has_element?(view, @held_pull)
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # A newer search stops the older one's questions: the older answer
+    # never lands, and the rows wait on the newer one's.
+    test "a newer search stops the older one's questions", %{conn: conn} do
+      registry!([%{"name" => "weather", "kind" => "r", "namespace_slug" => "alice"}])
+      {view, _html} = listed_page(conn)
+      hold_reads(view.pid)
+
+      view |> form(~s(form[phx-submit="search"]), %{"query" => "shelf"}) |> render_submit()
+      older = held_read(view)
+      watch = Process.monitor(older)
+
+      view |> form(~s(form[phx-submit="search"]), %{"query" => "weather"}) |> render_submit()
+      assert_receive {:DOWN, ^watch, :process, ^older, _reason}, @listed_ms
+      newer = held_read(view)
+      refute has_element?(view, ~s(button[phx-click="pull"]))
+
+      release_read(newer)
+      listed(view)
+      assert has_element?(view, ~s(button[phx-click="pull"][phx-value-ref="r:alice.weather"]))
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # A write makes every row unknown until the owner answers again; an
+    # answer the guard keeps from the page leaves them so.
+    test "after a reset, questions whose answer is kept from the page offer no Pull for the copy still held",
+         %{conn: conn, ctx: ctx} do
       view = held_search!(conn)
       hold_reads(view.pid)
       render_click(view, "reset", %{"ref" => "r:local.shelf-tool:1.0.0"})
-      reader = held_read(view)
+      readers = held_reads(view)
+      assert length(readers) == 2
+      refute has_element?(view, @held_pull)
+      refute has_element?(view, @row, "Up to date")
       Arca.Repo.query!("ALTER TABLE sessions RENAME TO sessions_unavailable")
 
       html =
         try do
-          release_read(reader)
+          Enum.each(readers, &release_read/1)
           listed(view)
         after
           Arca.Repo.query!("ALTER TABLE sessions_unavailable RENAME TO sessions")
@@ -1550,6 +1577,32 @@ defmodule PrismWeb.CompendiumLiveTest do
                Compendium.Registry.get_latest(ctx, "shelf-tool", "local", "r")
 
       refute has_element?(view, @held_pull)
+      refute has_element?(view, @row, "Up to date")
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # A version removed with the search open is offered again once the
+    # owner answers that the person no longer holds it.
+    test "a version removed with the search open is offered Pull", %{conn: conn, ctx: ctx} do
+      own_tool!(ctx, "1.0.0")
+      registry!([])
+      {view, _html} = listed_page(conn)
+      search!(view, "own-tool")
+      row = ~s(tr[phx-click="toggle_search_expand"][phx-value-name="own-tool"])
+      assert has_element?(view, row, "Up to date")
+
+      render_click(view, "toggle_expand", %{"ref" => "r:local.own-tool"})
+      press_remove!(view, "1.0.0")
+      answer_ask(view)
+      listed(view)
+
+      assert has_element?(
+               view,
+               ~s(button[phx-click="pull"][phx-value-ref="r:local.own-tool:1.0.0"])
+             )
+
+      refute has_element?(view, row, "Up to date")
 
       Cyfr.Test.Sandbox.end_views()
     end
@@ -1591,52 +1644,6 @@ defmodule PrismWeb.CompendiumLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
-    # The list shown under a filter and what search says is held come from
-    # one read: an entry that lands while the read is out is in neither.
-    test "a filtered list and the search rows agree on an entry that lands while the list is read",
-         %{conn: conn, ctx: ctx} do
-      remote = %{
-        "name" => "shelf-remote",
-        "version" => "1.0.0",
-        "kind" => "r",
-        "namespace_slug" => "alice"
-      }
-
-      view = held_search!(conn, [remote])
-      hold_reads(view.pid)
-
-      render_click(view, "filter_kind", %{"kind" => "r"})
-      reader = held_read(view)
-
-      {:ok, _} =
-        Compendium.Registry.publish_bytes(
-          ctx,
-          @valid_wasm,
-          %{name: "shelf-remote", publisher: "alice", version: "1.0.0", manifest: "{}"},
-          origin: :remote,
-          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
-        )
-
-      # Nothing announced it: the read held is still the page's.
-      assert {:ok, [^reader]} = Phoenix.LiveView.Channel.async_pids(view.pid)
-      release_read(reader)
-      listed(view)
-
-      listed_here =
-        has_element?(
-          view,
-          ~s(tr[phx-click="toggle_expand"][phx-value-ref="r:alice.shelf-remote"])
-        )
-
-      offered =
-        has_element?(view, ~s(button[phx-click="pull"][phx-value-ref^="r:alice.shelf-remote"]))
-
-      refute listed_here
-      assert offered
-
-      Cyfr.Test.Sandbox.end_views()
-    end
-
     # A search row's digest is the search's own copy of the local one, not
     # the registry's: after a reset the restored version is held, not an
     # update, and neither the row nor its version offers Pull.
@@ -1664,19 +1671,18 @@ defmodule PrismWeb.CompendiumLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
-    # A listing cut at its cap cannot say an entry is absent, and the page
-    # offers it all the same: an offer the person already holds is
-    # answered by the owner, while no offer at all would leave them unable
-    # to pull.
+    # The listing is capped at a thousand versions and the owner is not: a
+    # held entry the listing leaves out is held, one not held is offered.
     @tag timeout: 300_000
-    test "a full listing still offers Pull for an entry not held, and keeps a held one held",
+    test "an entry held beyond the listing's cap is held, and one not held is offered",
          %{conn: conn, ctx: ctx} do
-      for n <- 1..999 do
+      # Newer than shelf-tool and named before it, each spacer lists first.
+      for n <- 1..1000 do
         {:ok, _} =
           Compendium.Registry.publish_bytes(
             ctx,
             @valid_wasm,
-            %{name: "spacer", publisher: "alice", version: "1.0.#{n}", manifest: "{}"},
+            %{name: "a-spacer", publisher: "alice", version: "1.0.#{n}", manifest: "{}"},
             origin: :remote,
             unit_files: Cyfr.Test.Guests.unit_files(:reagent)
           )
@@ -1690,7 +1696,9 @@ defmodule PrismWeb.CompendiumLiveTest do
       }
 
       view = held_search!(conn, [remote])
-      assert length(:sys.get_state(view.pid).socket.assigns.all_entries) == 1000
+      listing = :sys.get_state(view.pid).socket.assigns.all_entries
+      assert length(listing) == 1000
+      refute Enum.any?(listing, &(&1.name == "shelf-tool"))
 
       assert has_element?(
                view,
