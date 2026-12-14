@@ -1801,7 +1801,7 @@ describe("the first steps", () => {
 
   test("Aqua's setup stays offered while no model is connected, ready members and no seat among it, and leaves once one is connected, hidden or not", async () => {
     const [aqua, canvases] = STEPS
-    const status = (fields) => ({kind: "changed", health: "ok", crew_ready: 2, crew_total: 2, ...fields})
+    const status = (fields) => ({kind: "changed", health: "ok", crew_ready: 2, crew: ["Ada", "Lin"], ...fields})
     // Until the status is told, Aqua's setup is neither offered nor kept hidden.
     assert.deepEqual(firstSteps(EMPTY), {offered: [], hidden: []})
     const hiddenUntold = canvas(bound(EMPTY, daily), {prefs: {document: {canvas: {hide_aqua_setup: true}}, revision: 1}})

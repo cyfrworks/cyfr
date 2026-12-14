@@ -1316,7 +1316,7 @@ defmodule Compendium.CanvasTest do
       assert Enum.sort(Map.keys(file_fields)) == ~w(at changed_at from id kind name revision type)
 
       assert Enum.sort(Map.keys(system_fields)) ==
-               ~w(at crew_ready crew_total health kind model_connected revision storage_cap storage_used update_available version)
+               ~w(at crew crew_ready health kind model_connected revision storage_cap storage_used update_available version)
 
       assert Enum.sort(Map.keys(activity_fields)) ==
                ~w(asked_by at id kind member revision since status title)

@@ -208,7 +208,7 @@ defmodule Cyfr.BusPayloadTest do
         storage_cap: nil,
         model_connected: true,
         crew_ready: 1,
-        crew_total: 3,
+        crew: ["claude", "explorer", "scout"],
         version: "0.6.0",
         update_available: false
       )

@@ -101,6 +101,10 @@ export interface State {
   delivery: Delivery | null;
   // The sentence the stream's open was refused with.
   refusal: string | null;
+  // How the person's CYFR stands (`system.changes`, one whole status), of
+  // which the village reads who the crew are; null before it is read, and
+  // once it is no longer granted.
+  system: Item | null;
 }
 
 // The stream's state besides live (the delivery contract,
@@ -113,6 +117,7 @@ export interface Delivery {
 }
 
 export const CARDS = "cards.changes";
+export const SYSTEM = "system.changes";
 // The kinds of item a picture of the cards holds. When the thread's cards
 // move, the page hears a `resync` and a fresh picture, never an item of the
 // move.
@@ -136,6 +141,7 @@ export const EMPTY: State = {
   told: false,
   delivery: null,
   refusal: null,
+  system: null,
 };
 
 // Opens the stream and hands `onChange` each new state. Calls `ready()`
@@ -159,7 +165,20 @@ export function start(sdk: Sdk, onChange: (state: State) => void): () => void {
     refused: (error) => change(refused(state, error)),
   });
 
-  cards.first.then(() => {
+  // The status is one whole item, each change replacing it. Only its crew
+  // is read: while it cannot be read, the village draws the members seen
+  // in the jobs, and says nothing of why.
+  const system = follow(sdk, SYSTEM, {
+    change: (item) => change(status(state, item)),
+    resync: () => {},
+    snapshot: () => {},
+    delivery: (kind) => {
+      if (kind === "denied") change(status(state, null));
+    },
+    refused: () => {},
+  });
+
+  Promise.allSettled([cards.first, system.first]).then(() => {
     if (!stopped) sdk.ready();
   });
 
@@ -167,7 +186,13 @@ export function start(sdk: Sdk, onChange: (state: State) => void): () => void {
     stopped = true;
     if (off) off();
     cards.stop();
+    system.stop();
   };
+}
+
+// The status as it now stands, or none.
+export function status(state: State, item: Item | null): State {
+  return { ...state, system: item };
 }
 
 // The canvas's open, and each `canvas` event after it: the person's time
@@ -523,11 +548,15 @@ export function village(state: State, now: number = Date.now()): Village {
   // A card whose `inside` loops back to itself stands in the thread.
   walk(cards.filter((card) => !seen.has(text(card.id))), []);
 
-  // The crew: each member seen in the jobs or named at work by the thread,
-  // at work first, then asked, then free, each group by their latest job.
+  // The crew: each member seen in the jobs or named at work by the thread
+  // who is still on the crew, at work first, then asked, then free, each
+  // group by their latest job. A member deleted is no longer on the crew,
+  // though the jobs it did stay; while the status is not read, every
+  // member seen is drawn.
   const latest = (job: Job) => Math.max(job.asked ?? 0, job.start ?? 0, job.end ?? 0);
+  const onCrew = state.system && Array.isArray(state.system.crew) ? state.system.crew.map(text).filter(Boolean) : null;
   const named = Array.isArray(own.at_work) ? own.at_work.map(text).filter(Boolean) : [];
-  const names = unique([...jobs.map((job) => job.member).filter(Boolean), ...named]);
+  const names = unique([...jobs.map((job) => job.member).filter(Boolean), ...named]).filter((name) => onCrew === null || onCrew.includes(name));
   const onWhat = (job: Job) => {
     const card = byId.get(job.card);
     if (!card) return job.title;

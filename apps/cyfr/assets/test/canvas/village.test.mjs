@@ -40,11 +40,13 @@ import {
   scaleFor,
   snapshotted,
   start,
+  status,
+  SYSTEM,
   village
-} from "../../../../../seed/entries/local/t/village/1.2.0/src/model.ts"
-import * as model from "../../../../../seed/entries/local/t/village/1.2.0/src/model.ts"
+} from "../../../../../seed/entries/local/t/village/1.3.0/src/model.ts"
+import * as model from "../../../../../seed/entries/local/t/village/1.3.0/src/model.ts"
 
-const VERSION = new URL("../../../../../seed/entries/local/t/village/1.2.0/", import.meta.url)
+const VERSION = new URL("../../../../../seed/entries/local/t/village/1.3.0/", import.meta.url)
 const SCAFFOLD = new URL("../../../lib/compendium/scaffold.ex", import.meta.url)
 
 const read = (path) => readFileSync(new URL(path, VERSION), "utf8")
@@ -127,7 +129,7 @@ const keyed = (view) => view.things.map((t) => [t.card.key, t.look, t.label])
 const thingOf = (view, key) => view.things.find((t) => t.card.key === key)
 
 describe("the stream", () => {
-  test("is the thread's cards alone, read by the vector's envelope, opened once; ready() follows its open, a refused one too", async () => {
+  test("is the thread's cards and how the CYFR stands, read by the vector's envelope, each opened once; ready() follows both opens, refused ones too", async () => {
     assert.equal(vector.stream, CARDS)
     assert.equal(vector.envelope.key, "id")
     assert.deepEqual(vector.envelope.reread, ["reset"])
@@ -137,25 +139,35 @@ describe("the stream", () => {
     const opened = sdk()
     const states = []
     const stop = start(opened.cyfr, (s) => states.push(s))
-    assert.deepEqual(opened.opens.map((o) => [o.name, o.subject]), [[CARDS, null]])
+    assert.deepEqual(opened.opens.map((o) => [o.name, o.subject]), [[CARDS, null], [SYSTEM, null]])
     assert.equal(opened.calls.ready, 0)
     opened.opens[0].accept()
+    await settle()
+    assert.equal(opened.calls.ready, 0)
+    opened.opens[1].accept()
     await settle()
     assert.equal(opened.calls.ready, 1)
     for (const it of workspace.picture) opened.opens[0].send(CARDS, it)
     opened.opens[0].send("snapshot")
+    opened.opens[1].send(SYSTEM, {kind: "changed", crew: ["Ada"]})
     assert.equal(states.at(-1).told, true)
     assert.equal(village(states.at(-1), NOW).title, "Move the blog")
+    assert.deepEqual(village(states.at(-1), NOW).crew.map((m) => m.name), ["Ada"])
+    // A status no longer granted names no crew: every member seen is drawn.
+    opened.opens[1].send("denied")
+    assert.equal(states.at(-1).system, null)
+    assert.deepEqual(village(states.at(-1), NOW).crew.map((m) => m.name).sort(), ["Ada", "Lin"])
     stop()
 
     const refused = sdk()
     const later = []
     start(refused.cyfr, (s) => later.push(s))
     refused.opens[0].refuse(new Error("This canvas may not read the thread's cards."))
+    refused.opens[1].refuse(new Error("This canvas may not read how your CYFR stands."))
     await settle()
     assert.equal(refused.calls.ready, 1)
     assert.equal(later.at(-1).refusal, "This canvas may not read the thread's cards.")
-    assert.equal(refused.opens.length, 1)
+    assert.equal(refused.opens.length, 2)
   })
 })
 
@@ -285,6 +297,17 @@ describe("the crew", () => {
     // at work; at a thing, and free, it is their name.
     const label = (name, camp) => memberLabel(view.crew.find((m) => m.name === name), camp)
     assert.deepEqual([label("Kai", true), label("Lin", true), label("Mira", false)], ["Kai · at work", "Lin", "Mira"])
+  })
+
+  test("a member no longer on the crew is drawn nowhere, by the fire nor at work, though what it built stands (S61)", () => {
+    const own = {...OWN, revision: 300, at_work: ["Ada", "Sol"]}
+    const items = [...workspace.picture.filter((it) => it.kind !== "thread"), own]
+    const all = village(pictured(items), NOW)
+    assert.deepEqual(all.crew.map((m) => m.name).sort(), ["Ada", "Lin", "Sol"])
+    // Lin and Sol deleted: the crew the status names now is Ada alone.
+    const view = village(status(pictured(items), {kind: "changed", crew: ["Ada"]}), NOW)
+    assert.deepEqual(view.crew.map((m) => m.name), ["Ada"])
+    assert.deepEqual(keyed(view), keyed(all))
   })
 
   test("a member's colour is their name's alone: a new name sorting in moves no one's", () => {
@@ -611,15 +634,15 @@ describe("a card's links", () => {
 })
 
 describe("the manifest", () => {
-  test("is the village at 1.2.0, reading the thread's cards alone, with an answer, a dismissal and a change of a card's words its only acts", () => {
+  test("is the village at 1.3.0, reading the thread's cards and how the CYFR stands, with an answer, a dismissal and a change of a card's words its only acts", () => {
     const m = manifest()
     assert.equal(m.name, "village")
-    assert.equal(m.version, "1.2.0")
+    assert.equal(m.version, "1.3.0")
     assert.equal(m.type, undefined)
     const block = m.tincture
     assert.deepEqual(Object.keys(block).sort(), ["build", "canvas", "entry", "icon", "tagline"])
     assert.deepEqual(Object.keys(block.canvas).sort(), ["acts", "data"])
-    assert.deepEqual(block.canvas.data, [CARDS])
+    assert.deepEqual(block.canvas.data, [CARDS, SYSTEM])
     assert.deepEqual(block.canvas.acts, ["answer.words", "dismiss", "change.words"])
   })
 

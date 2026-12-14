@@ -13,8 +13,9 @@ defmodule Cyfr.Bus.SystemStatus do
     * `storage_used` and `storage_cap` — the athanor's stored bytes and
       its cap, nil when no cap is set.
     * `model_connected` — Aqua's own brain can answer.
-    * `crew_ready` and `crew_total` — the crew members whose brain can
-      answer, of all of them.
+    * `crew_ready` — how many crew members have a brain that can answer.
+    * `crew` — the names of the crew members as they stand now, so a
+      member deleted is no longer among them.
     * `version` — the running CYFR's version.
     * `update_available` — the release channel `cyfr update` reads lists
       a release newer than this one, nil while it has not been read.
@@ -35,7 +36,7 @@ defmodule Cyfr.Bus.SystemStatus do
     :storage_cap,
     :model_connected,
     :crew_ready,
-    :crew_total,
+    :crew,
     :version,
     :update_available
   ]
@@ -56,7 +57,7 @@ defmodule Cyfr.Bus.SystemStatus do
           storage_cap: pos_integer() | nil,
           model_connected: boolean() | nil,
           crew_ready: non_neg_integer() | nil,
-          crew_total: non_neg_integer() | nil,
+          crew: [String.t()] | nil,
           version: String.t() | nil,
           update_available: boolean() | nil
         }

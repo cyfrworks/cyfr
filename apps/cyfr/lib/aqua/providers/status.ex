@@ -58,7 +58,7 @@ defmodule Aqua.Providers.Status do
           "storage_cap",
           "model_connected",
           "crew_ready",
-          "crew_total",
+          "crew",
           "version",
           "update_available" | Prima.Provider.Stream.delivery_fields()
         ],
@@ -66,7 +66,7 @@ defmodule Aqua.Providers.Status do
         shape: Prima.Provider.Stream.delivered(shape()),
         reads:
           "reads how your CYFR stands: its health, its storage, whether its model is " <>
-            "connected, how many of its crew are ready, its version and whether an update waits",
+            "connected, who its crew are and how many of them are ready, its version and whether an update waits",
         refresh: {__MODULE__, :status},
         stale_after: @stale_after
       }
@@ -107,7 +107,12 @@ defmodule Aqua.Providers.Status do
         "storage_cap" => count,
         "model_connected" => %{"type" => "boolean", "nullable" => true},
         "crew_ready" => count,
-        "crew_total" => count,
+        "crew" => %{
+          "type" => "list",
+          "of" => %{"type" => "string"},
+          "max" => 1000,
+          "nullable" => true
+        },
         "version" => %{"type" => "string"},
         "update_available" => %{"type" => "boolean", "nullable" => true}
       },
@@ -118,7 +123,7 @@ defmodule Aqua.Providers.Status do
         "storage_cap",
         "model_connected",
         "crew_ready",
-        "crew_total",
+        "crew",
         "version",
         "update_available"
       ]

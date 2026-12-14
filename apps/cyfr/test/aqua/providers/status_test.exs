@@ -66,7 +66,7 @@ defmodule Aqua.Providers.StatusTest do
       assert stream.topic == :system
 
       assert stream.projection ==
-               ~w(kind health storage_used storage_cap model_connected crew_ready crew_total version update_available revision at)
+               ~w(kind health storage_used storage_cap model_connected crew_ready crew version update_available revision at)
 
       # One item, the status, and its picture read again every five minutes.
       assert {stream.key, stream.removal, stream.reread, stream.stale_after} ==
@@ -127,7 +127,7 @@ defmodule Aqua.Providers.StatusTest do
                # that member, a worker too (`Cyfr.Test.SeedBundle.seat!/2`).
                "model_connected" => false,
                "crew_ready" => 0,
-               "crew_total" => 2,
+               "crew" => ["claude", "explorer"],
                "version" => Prima.Version.current(),
                # The suite's release channel never reads.
                "update_available" => nil
@@ -154,13 +154,13 @@ defmodule Aqua.Providers.StatusTest do
 
       # Aqua's brain is the brain of the crew member it runs on, which is
       # a ready worker too.
-      assert [%{"model_connected" => true, "crew_ready" => 1, "crew_total" => 2}] =
+      assert [%{"model_connected" => true, "crew_ready" => 1, "crew" => ["claude", "explorer"]}] =
                refreshed(ctx)
 
       # The explorer's brain.
       Sanctum.TestContext.key!(ctx, "r:local.openrouter", %{"OPENROUTER_API_KEY" => "g-test"})
 
-      assert [%{"model_connected" => true, "crew_ready" => 2, "crew_total" => 2}] =
+      assert [%{"model_connected" => true, "crew_ready" => 2, "crew" => ["claude", "explorer"]}] =
                refreshed(ctx)
 
       # The same counts the crew index names.
@@ -168,6 +168,19 @@ defmodule Aqua.Providers.StatusTest do
 
       assert {:ok, [%{"name" => "claude"}, %{"name" => "explorer"}]} =
                Aqua.Crew.index(ctx, roster)
+    end
+
+    test "names the crew members as they stand: one deleted is no longer among them", %{ctx: ctx} do
+      {:ok, _} =
+        Aqua.Providers.Aqua.handle("aqua", ctx, %{"action" => "create", "name" => "scout"})
+
+      assert [%{"crew" => crew}] = refreshed(ctx)
+      assert Enum.sort(crew) == ["claude", "explorer", "scout"]
+
+      assert {:ok, %{deleted: "scout"}} =
+               Aqua.Providers.Aqua.handle("aqua", ctx, %{"action" => "delete", "name" => "scout"})
+
+      assert [%{"crew" => ["claude", "explorer"]}] = refreshed(ctx)
     end
 
     test "leaves the brains unread when they cannot be read, and answers the rest", %{ctx: ctx} do
@@ -178,7 +191,7 @@ defmodule Aqua.Providers.StatusTest do
                %{
                  "model_connected" => nil,
                  "crew_ready" => nil,
-                 "crew_total" => nil,
+                 "crew" => nil,
                  "version" => version
                }
              ] = refreshed(guest)

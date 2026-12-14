@@ -3,7 +3,7 @@
 
 defmodule Compendium.ShippedTincturesTest do
   @moduledoc """
-  The shipped tinctures that are not desktops, vault 0.3.0 and
+  The shipped tinctures that are not desktops, vault 0.4.0 and
   weather-lookup 0.4.0, each ship one version under `seed/entries/local/t`,
   and a fill registers each as the tincture `t:local.<name>:<version>` with
   the manifest it ships. weather-lookup reaches wttr.in through the shipped
@@ -16,7 +16,7 @@ defmodule Compendium.ShippedTincturesTest do
   alias Arca.EntryStorage
 
   @repo_tinctures Path.expand("../../../../seed/entries/local/t", __DIR__)
-  @shipped [{"vault", "0.3.0"}, {"weather-lookup", "0.4.0"}]
+  @shipped [{"vault", "0.4.0"}, {"weather-lookup", "0.4.0"}]
 
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
@@ -133,7 +133,7 @@ defmodule Compendium.ShippedTincturesTest do
   end
 
   test "the vault tincture says where entries change in the product's words" do
-    dir = Path.join([@repo_tinctures, "vault", "0.3.0"])
+    dir = Path.join([@repo_tinctures, "vault", "0.4.0"])
 
     words =
       for file <- ["index.html", "vault.js", "cyfr-manifest.json"],

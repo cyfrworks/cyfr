@@ -390,15 +390,15 @@ defmodule Aqua.Crew do
   @type brains :: %{
           model_connected: boolean(),
           crew_ready: non_neg_integer(),
-          crew_total: non_neg_integer()
+          crew: [String.t()]
         }
 
   @doc """
   How the athanor's brains stand: whether the soul's brain reads ready,
-  the rule the chat's empty state applies, and how many of the roster's
-  crew members read ready of all of them, by the readiness `index/2` and
-  `ready/2` apply. A roster or a brain lookup that cannot be read is
-  `{:error, {:unavailable, _}}`, never a count of nobody.
+  the rule the chat's empty state applies, how many of the roster's crew
+  members read ready, by the readiness `index/2` and `ready/2` apply, and
+  the names of the roster's crew members. A roster or a brain lookup that
+  cannot be read is `{:error, {:unavailable, _}}`, never a crew of nobody.
   """
   @spec brains(Context.t()) :: {:ok, brains()} | {:error, {:unavailable, String.t()}}
   def brains(%Context{} = ctx) do
@@ -410,7 +410,7 @@ defmodule Aqua.Crew do
        %{
          model_connected: Enum.any?(soul, &ready_brain?(status[&1["name"]])),
          crew_ready: Enum.count(members, &ready_brain?(status[&1["name"]])),
-         crew_total: length(members)
+         crew: Enum.map(members, & &1["name"])
        }}
     end
   end

@@ -83,7 +83,7 @@ export interface State {
   // The sentence the cards stream's open was refused with.
   refusal: string | null;
   // How the person's CYFR stands (`system.changes`, one whole status), of
-  // which the overview reads the size of the crew; null before it is read,
+  // which the overview reads who the crew are; null before it is read,
   // and once it is no longer granted.
   system: Item | null;
 }
@@ -146,9 +146,9 @@ export function start(sdk: Sdk, onChange: (state: State) => void): () => void {
     delivery: (kind, at) => change(delivered(state, kind, at)),
     refused: (error) => change(refused(state, error)),
   });
-  // The status is one whole item, each change replacing it. Only its size
-  // of the crew is read: while it cannot be read, the overview says no
-  // crew size, and says nothing of why.
+  // The status is one whole item, each change replacing it. Only its crew
+  // is read: while it cannot be read, the overview says no crew size and
+  // lists the members seen in the jobs, and says nothing of why.
   const system = follow(sdk, SYSTEM, {
     change: (item) => change(status(state, item)),
     resync: () => {},
@@ -370,8 +370,9 @@ export interface Overview {
   todayCount: number;
   earlier: CardView[];
   earlierCount: number;
-  // The crew members seen in the thread's jobs, at work first; and how many
-  // of the crew have no job in it, null while the crew's size is not read.
+  // The crew members seen in the thread's jobs who are still on the crew,
+  // at work first; and how many of the crew have no job in it, null while
+  // the crew is not read.
   crew: Member[];
   // Each of them by name, and their colour.
   hues: Record<string, number>;
@@ -501,10 +502,15 @@ export function overview(state: State, now: number = Date.now()): Overview {
   const todayCount = finishedCount(todays) + (daily ? closedMore : 0);
   const earlierCount = finishedCount(earlier) + (daily ? 0 : closedMore);
 
-  const crewTotal = state.system && typeof state.system.crew_total === "number" ? state.system.crew_total : null;
+  // The crew as it stands: a member deleted is no longer on it, though the
+  // jobs it did stay. Null while the status is not read.
+  const onCrew = state.system && Array.isArray(state.system.crew) ? state.system.crew.map(text).filter(Boolean) : null;
+  const crewTotal = onCrew === null ? null : onCrew.length;
   const hues = huesOf(jobs);
-  const crew = members(jobs, byId, hues, now, today, zone);
-  const atWork = Array.isArray(own.at_work) ? unique(own.at_work.map(text).filter(Boolean)) : crew.filter((m) => m.state === "at_work").map((m) => m.name);
+  const crew = members(jobs, byId, hues, now, today, zone).filter((member) => onCrew === null || onCrew.includes(member.name));
+  const atWork = (Array.isArray(own.at_work) ? unique(own.at_work.map(text).filter(Boolean)) : crew.filter((m) => m.state === "at_work").map((m) => m.name)).filter(
+    (name) => onCrew === null || onCrew.includes(name),
+  );
   const dayStart = startOfDay(now, zone);
   const worked = jobs
     .map((job) => ({ job, ran: overlap(job, dayStart, now) }))

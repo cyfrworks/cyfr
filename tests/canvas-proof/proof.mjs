@@ -2278,10 +2278,13 @@ async function onShipped(shell, name, cards, drawn, body, ctx = shell.context())
     ws.onMessage((message) => {
       let sent = null;
       try { sent = JSON.parse(message); } catch (_error) { sent = null; }
-      if (!sent || sent.type !== "subscribe" || sent.stream !== "cards.changes") return server.send(message);
+      if (!sent || sent.type !== "subscribe" || !["cards.changes", "system.changes"].includes(sent.stream)) return server.send(message);
       ws.send(JSON.stringify({ v: 1, type: "subscribed", sub: sent.sub }));
-      cards.forEach((data, i) =>
-        ws.send(JSON.stringify({ v: 1, type: "event", sub: sent.sub, stream: "cards.changes", subject: null, id: i + 1, data })));
+      // The status names the members of the cards' jobs as the crew, so a
+      // canvas that draws only those still on the crew draws them all.
+      const items = sent.stream === "cards.changes" ? cards : [{ kind: "changed", crew: [...new Set(cards.filter((c) => c.kind === "job").map((c) => c.member))] }];
+      items.forEach((data, i) =>
+        ws.send(JSON.stringify({ v: 1, type: "event", sub: sent.sub, stream: sent.stream, subject: null, id: i + 1, data })));
       ws.send(JSON.stringify({ v: 1, type: "snapshot", sub: sent.sub, at: new Date().toISOString() }));
     });
   });
@@ -2582,7 +2585,7 @@ const overviewLayout = (frame) =>
 // that instant at whatever hour the proof runs, a midnight between building
 // and drawing included. Noon, not the hour it runs at, keeps every offset of
 // today's cards and jobs on the instant's day. No time the server stamps
-// reaches the overview's days; it reads only the crew's size of the status.
+// reaches the overview's days; it reads only the crew of the status.
 async function stepOverviewLayout(shell, name, viewport) {
   const now = Date.now();
   const at = now - (now % 86_400_000) + 43_200_000;

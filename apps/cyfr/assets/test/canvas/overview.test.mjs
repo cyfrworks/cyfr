@@ -28,10 +28,10 @@ import {
   snapshotted,
   start,
   status
-} from "../../../../../seed/entries/local/t/overview/1.2.0/src/model.ts"
-import * as model from "../../../../../seed/entries/local/t/overview/1.2.0/src/model.ts"
+} from "../../../../../seed/entries/local/t/overview/1.3.0/src/model.ts"
+import * as model from "../../../../../seed/entries/local/t/overview/1.3.0/src/model.ts"
 
-const VERSION = new URL("../../../../../seed/entries/local/t/overview/1.2.0/", import.meta.url)
+const VERSION = new URL("../../../../../seed/entries/local/t/overview/1.3.0/", import.meta.url)
 const SCAFFOLD = new URL("../../../lib/compendium/scaffold.ex", import.meta.url)
 
 const read = (path) => readFileSync(new URL(path, VERSION), "utf8")
@@ -112,7 +112,7 @@ const LATER = [
   job("ov_kai", 306, {card: "ov_in1", member: "Kai", title: "Turn it off", status: "done", asked_at: "2026-12-05T09:29:00Z", delivered_at: "2026-12-05T09:30:00Z", ended_at: "2026-12-05T09:38:00Z"}),
   job("ov_mira", 307, {card: wire("Old addresses keep working").id, member: "Mira", status: "asked", asked_at: "2026-12-05T09:44:00Z"})
 ]
-const STATUS = {kind: "changed", health: "ok", storage_used: 10, storage_cap: null, model_connected: true, crew_ready: 6, crew_total: 6, version: "0.6.0", update_available: false}
+const STATUS = {kind: "changed", health: "ok", storage_used: 10, storage_cap: null, model_connected: true, crew_ready: 6, crew: ["Ada", "Kai", "Lin", "Mira", "Noor", "Ravi"], version: "0.6.0", update_available: false}
 
 // The picture heard whole, as after an open: each item at its own
 // revision, then its snapshot; the person's zone told; the status read.
@@ -339,9 +339,21 @@ describe("the crew", () => {
     assert.deepEqual(view.lanes.lanes.map((l) => [l.name, l.hue]), [["Lin", 2], ["Ada", 0], ["Kai", 1]])
   })
 
+  test("lists no member who is no longer on the crew, though the jobs it did stay (S61)", () => {
+    // Lin, deleted: the crew the status names now is Ada alone.
+    const view = overview(pictured(workspace.picture, {...STATUS, crew: ["Ada"]}), NOW)
+    assert.deepEqual(view.crew.map((m) => m.name), ["Ada"])
+    assert.equal(view.figures.find((f) => f.id === "at_work").unit, "of 1 crew")
+    assert.equal(view.unseen, 0)
+    // Its work today is still drawn on its lane.
+    assert.deepEqual(view.lanes.lanes.map((l) => l.name).sort(), ["Ada", "Lin"])
+    // While the status is not read, every member seen in the jobs is listed.
+    assert.deepEqual(overview(pictured(workspace.picture, null), NOW).crew.map((m) => m.name).sort(), ["Ada", "Lin"])
+  })
+
   test("counts the crew members with no job in the thread, and never names them (X5)", () => {
     assert.equal(overview(pictured(), NOW).unseen, 6 - 2)
-    assert.equal(overview(pictured(workspace.picture, {...STATUS, crew_total: 1}), NOW).unseen, 0)
+    assert.equal(overview(pictured(workspace.picture, {...STATUS, crew: ["Ada", "Lin"]}), NOW).unseen, 0)
     assert.equal(overview(pictured(workspace.picture, null), NOW).unseen, null)
   })
 })
@@ -394,10 +406,10 @@ describe("the acts", () => {
 })
 
 describe("the manifest", () => {
-  test("is the overview at 1.2.0, reading the cards and the status, with an answer and a dismissal its only acts", () => {
+  test("is the overview at 1.3.0, reading the cards and the status, with an answer and a dismissal its only acts", () => {
     const m = manifest()
     assert.equal(m.name, "overview")
-    assert.equal(m.version, "1.2.0")
+    assert.equal(m.version, "1.3.0")
     assert.equal(m.type, undefined)
     const block = m.tincture
     assert.deepEqual(Object.keys(block).sort(), ["build", "canvas", "entry", "icon", "tagline"])

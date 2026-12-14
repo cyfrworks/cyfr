@@ -15,7 +15,7 @@ defmodule Aqua.Status do
   | `health` | `low_storage` while the storage reserve is spent (`Arca.StorageReserve.depleted?/1`); otherwise the gate's own `system.status`, `ok` when it answers `ok` and `degraded` for any other answer |
   | `storage_used` | the athanor's stored bytes (`Arca.Usage.athanor_bytes/1`) |
   | `storage_cap` | the athanor storage cap (`Sanctum.Tenancy.Caps.get/1`), nil when off |
-  | `model_connected`, `crew_ready`, `crew_total` | the brains (`Aqua.Crew.brains/1`) |
+  | `model_connected`, `crew_ready`, `crew` | the brains (`Aqua.Crew.brains/1`) |
   | `version` | `Prima.Version.current/0` |
   | `update_available` | the release channel (`Cyfr.ReleaseChannel.update_available/0`) |
 
@@ -79,7 +79,7 @@ defmodule Aqua.Status do
       storage_cap: answered(Sanctum.Tenancy.Caps.get(ctx.instance, :athanor_storage_bytes)),
       model_connected: brains[:model_connected],
       crew_ready: brains[:crew_ready],
-      crew_total: brains[:crew_total],
+      crew: brains[:crew],
       version: Prima.Version.current(),
       update_available: Cyfr.ReleaseChannel.update_available(),
       at: began

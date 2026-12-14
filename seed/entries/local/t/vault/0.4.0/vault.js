@@ -17,6 +17,14 @@ const status = document.getElementById("status")
 
 const state = {entries: [], busy: false}
 
+// A read that is refused is tried again, the wait doubling from a second
+// to ten: a window hidden behind another is refused until it is shown
+// again (its frame is suspended), and it gives no sign when it is, so the
+// next try after that reads and clears what the refusal said.
+const RETRY_FIRST_MS = 1000
+const RETRY_MOST_MS = 10000
+const retry = {timer: null, wait: RETRY_FIRST_MS}
+
 function say(text) {
   status.textContent = text || ""
 }
@@ -37,13 +45,20 @@ function changed(at) {
 // ---- reading -------------------------------------------------------------
 
 async function load() {
+  clearTimeout(retry.timer)
+  retry.timer = null
   try {
     const answer = await cyfr.action("vault.status", {})
     state.entries = Array.isArray(answer && answer.entries) ? answer.entries : []
     render()
+    retry.wait = RETRY_FIRST_MS
     return true
   } catch (error) {
     say(`The vault could not be read: ${error.message}`)
+    retry.timer = setTimeout(async () => {
+      if (await load()) say("")
+    }, retry.wait)
+    retry.wait = Math.min(retry.wait * 2, RETRY_MOST_MS)
     return false
   }
 }
