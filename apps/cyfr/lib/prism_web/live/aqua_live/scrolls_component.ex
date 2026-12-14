@@ -156,6 +156,15 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
        |> assign(:editor, %{pack: pack, scroll: nil, description: "", content: ""})
        |> assign(:scroll_open, nil)}
 
+  # A scroll an earlier one shadows is named to its owner by the earlier
+  # one's name: it is never edited through it.
+  def handle_event(
+        "scroll_edit",
+        _params,
+        %{assigns: %{scroll_open: %{shadowed: true}}} = socket
+      ),
+      do: {:noreply, socket}
+
   def handle_event("scroll_edit", _params, %{assigns: %{scroll_open: scroll}} = socket)
       when is_map(scroll) do
     {:noreply,
@@ -932,8 +941,11 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
             <div class="flex flex-wrap items-center justify-between gap-2">
               <span class="font-mono text-xs text-gray-200">{@scroll_open.name}</span>
               <div class="flex shrink-0 items-center gap-1">
+                <%!-- A scroll an earlier one shadows shares its name, which
+                      names the earlier one to the owner: it offers no Edit
+                      and no Delete. --%>
                 <button
-                  :if={@scroll_open.origin == "own"}
+                  :if={@scroll_open.origin == "own" and not @scroll_open.shadowed}
                   type="button"
                   phx-click="scroll_edit"
                   phx-target={@myself}
@@ -941,8 +953,6 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
                 >
                   Edit
                 </button>
-                <%!-- A scroll an earlier one shadows shares its name, which
-                      names the earlier one to the owner: it offers no Delete. --%>
                 <button
                   :if={@scroll_open.origin == "own" and not @scroll_open.shadowed}
                   type="button"
@@ -975,6 +985,12 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
               </div>
             </div>
             <p :if={@scroll_open.kept} class="text-[11px] text-gray-500">used when named</p>
+            <p
+              :if={@scroll_open.origin == "own" and @scroll_open.shadowed}
+              class="text-[11px] text-amber-400"
+            >
+              Another scroll of that name comes first; Files can still remove it.
+            </p>
             <pre class="whitespace-pre-wrap font-mono text-xs text-gray-300">{@scroll_open.body}</pre>
             <ul :if={@scroll_open.files != []} class="text-[11px] text-gray-500">
               <li :for={file <- @scroll_open.files} class="font-mono">
