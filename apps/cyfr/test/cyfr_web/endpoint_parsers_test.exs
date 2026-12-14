@@ -440,7 +440,7 @@ defmodule CyfrWeb.EndpointParsersTest.MCPTest do
   describe "an authenticated caller" do
     test "keeps the endpoint's length: a body past a host call's is read whole and reaches the gate",
          _context do
-      bearer = "Bearer " <> Sanctum.TestContext.session_token!()
+      bearer = "Bearer " <> Sanctum.TestContext.key!()
       extra = :binary.copy(<<?x>>, 2 * Prima.HostAPI.max_body_bytes())
 
       body =
@@ -562,7 +562,7 @@ defmodule CyfrWeb.EndpointParsersTest.MCPTransportTest do
   end
 
   test "the authenticated boundary accepts exactly 28 million bytes", _context do
-    bearer = "Bearer " <> Sanctum.TestContext.session_token!()
+    bearer = "Bearer " <> Sanctum.TestContext.key!()
     payload = padded_body(28_000_000)
 
     conn =
@@ -580,7 +580,7 @@ defmodule CyfrWeb.EndpointParsersTest.MCPTransportTest do
   end
 
   test "an authenticated declared length above 28 million bytes is refused unread", _context do
-    bearer = "Bearer " <> Sanctum.TestContext.session_token!()
+    bearer = "Bearer " <> Sanctum.TestContext.key!()
 
     conn =
       request(:post, "/mcp", body(), "application/json")
@@ -638,7 +638,7 @@ defmodule CyfrWeb.EndpointParsersTest.MCPTransportTest do
     test "an authenticated large chunked call keeps its connection for the next call", %{
       port: port
     } do
-      bearer = "Bearer " <> Sanctum.TestContext.session_token!()
+      bearer = "Bearer " <> Sanctum.TestContext.key!()
       socket = connect(port)
       payload = padded_body(2 * Prima.HostAPI.max_body_bytes())
 
@@ -668,7 +668,7 @@ defmodule CyfrWeb.EndpointParsersTest.MCPTransportTest do
            port: port
          } do
       Cyfr.Test.Settings.put("mcp_subscription_max_ms", 150)
-      bearer = "Bearer " <> Sanctum.TestContext.session_token!()
+      bearer = "Bearer " <> Sanctum.TestContext.key!()
       socket = connect(port)
       payload = body("subscriptions/listen", %{"notifications" => %{"toolsListChanged" => true}})
       send_json(socket, payload, bearer, "subscriptions/listen")
@@ -886,7 +886,7 @@ defmodule CyfrWeb.EndpointParsersTest.UnauthenticatedBodyTest do
     test "holding a valid credential, is held to a host call's body where the pipeline " <>
            "authenticates after the read",
          %{flood: flood} do
-      bearer = "Bearer " <> Sanctum.TestContext.session_token!()
+      bearer = "Bearer " <> Sanctum.TestContext.key!()
 
       {status, _headers} =
         :delete

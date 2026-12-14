@@ -34,14 +34,15 @@ defmodule Emissary.Web.MCPError do
   @doc """
   Render a JSON-RPC error, echoing the request id when the body carried one.
 
-  `code` is a numeric code, a code name from `Prima.MCP.Message`'s
-  tables, or a refusal — a `%Prima.Refusal{}` or a reason term — answered
-  with its class's code (`Prima.MCP.Message.refusal_code/3`).
+  `reason` is the refusal, a `%Prima.Refusal{}` or a reason term,
+  answered as every error on `/mcp` is (`Emissary.MCP.refusal_error/2`):
+  its code, `message` or else its own sentence, and its class in the
+  error's `data`.
   """
   @impl true
-  def send(%Plug.Conn{} = conn, status, code, message) do
-    conn = CyfrWeb.Plugs.CallIdentity.refused(conn, code)
-    {code, message} = wire(code, message)
+  def send(%Plug.Conn{} = conn, status, reason, message) do
+    conn = CyfrWeb.Plugs.CallIdentity.refused(conn, reason)
+    {code, message, data} = Emissary.MCP.refusal_error(reason, message: message)
 
     conn
     # Declared here rather than at each call site: every rejection from the
@@ -49,23 +50,11 @@ defmodule Emissary.Web.MCPError do
     |> put_resp_header(@protocol_version_header, @protocol_version)
     |> challenge(status)
     |> put_status(status)
-    |> Phoenix.Controller.json(Message.encode_error(request_id(conn), code, message))
+    |> Phoenix.Controller.json(Message.encode_error(request_id(conn), code, message, data))
   end
 
-  defp wire(code, message) when is_integer(code), do: {code, message}
-
-  defp wire(code, message) do
-    if Message.code?(code) do
-      {code, message}
-    else
-      refusal = Sanctum.Refusals.classify(code)
-      code = Message.refusal_code(refusal, :transport, Sanctum.Refusals.code_override(refusal))
-      {code, message || refusal.message}
-    end
-  end
-
-  # HTTP 401 requires a WWW-Authenticate challenge (RFC 9110).
-  # Advertise Bearer for API keys and Sanctum session tokens.
+  # HTTP 401 requires a WWW-Authenticate challenge (RFC 9110): Bearer, for
+  # an API key.
   defp challenge(conn, 401), do: Plug.Conn.put_resp_header(conn, "www-authenticate", "Bearer")
   defp challenge(conn, _status), do: conn
 
@@ -73,9 +62,9 @@ defmodule Emissary.Web.MCPError do
   Render a JSON-RPC error and halt the pipeline. The plug form of `send/4`.
   """
   @impl true
-  def halt(%Plug.Conn{} = conn, status, code, message) do
+  def halt(%Plug.Conn{} = conn, status, reason, message) do
     conn
-    |> __MODULE__.send(status, code, message)
+    |> __MODULE__.send(status, reason, message)
     |> Plug.Conn.halt()
   end
 

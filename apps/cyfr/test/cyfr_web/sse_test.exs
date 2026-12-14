@@ -31,21 +31,21 @@ defmodule CyfrWeb.SSETest do
     Cyfr.Test.Sandbox.setup!(tags)
     Cyfr.Test.Settings.put("mcp_subscription_max_concurrent", 1)
     Cyfr.Test.Settings.put("opus_events_max_concurrent", 1)
-    {:ok, ctx: session("ath_sse_#{System.unique_integer([:positive])}")}
+    {:ok, ctx: key("ath_sse_#{System.unique_integer([:positive])}")}
   end
 
-  # A person's session context in `athanor`.
-  defp session(athanor) do
+  # A person's API key context in `athanor`.
+  defp key(athanor) do
     Context.build(
       instance: Arca.Test.SuiteBoot.instance(),
       user_id: "usr_sse",
       athanor_id: athanor,
       scope: :athanor,
-      auth_method: :session,
-      session_token_hash: :crypto.strong_rand_bytes(32),
+      auth_method: :api_key,
+      api_key_id: "key_" <> Base.encode16(:crypto.strong_rand_bytes(8), case: :lower),
       authenticated: true,
       validated_at: DateTime.utc_now(),
-      via: :screen
+      via: :mcp
     )
   end
 
@@ -54,9 +54,9 @@ defmodule CyfrWeb.SSETest do
     assert :ok = SSE.claim_slot(@listen_tag, ctx, @listen_limit)
     assert {:error, :stream_limit} = SSE.claim_slot(@listen_tag, ctx, @listen_limit)
 
-    # The same person's other session has a budget of its own, and so has
+    # The same person's other key has a budget of its own, and so has
     # the other surface.
-    other = %{ctx | session_token_hash: :crypto.strong_rand_bytes(32)}
+    other = %{ctx | api_key_id: "key_other"}
     assert :ok = SSE.claim_slot(@listen_tag, other, @listen_limit)
     assert :ok = SSE.claim_slot(:sse_slot, ctx, :opus_events_max_concurrent)
 
@@ -64,7 +64,7 @@ defmodule CyfrWeb.SSETest do
     assert :ok = SSE.claim_slot(@listen_tag, ctx, @listen_limit)
   end
 
-  # B holds the same athanor, person and session ids, and the same limit
+  # B holds the same athanor, person and key ids, and the same limit
   # in its own settings: each CYFR's slots are its own budget.
   test "a credential at its limit in A leaves B's same credential its own budget",
        %{ctx: ctx} = tags do

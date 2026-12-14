@@ -154,7 +154,9 @@ defmodule Emissary.MCP.RouterTest do
         params: nil
       }
 
-      assert {:error, :method_not_found, message} = Router.dispatch(ctx, msg)
+      assert {:error, :method_not_found, message, %{"cyfr/refusalClass" => "not_found"}} =
+               Router.dispatch(ctx, msg)
+
       assert message =~ "ping"
     end
   end
@@ -191,7 +193,9 @@ defmodule Emissary.MCP.RouterTest do
           ] do
         msg = %Message{type: :request, id: 5, method: "tools/list", params: %{"cursor" => cursor}}
 
-        assert {:error, :invalid_params, "Invalid cursor"} = Router.dispatch(ctx, msg),
+        assert {:error, :invalid_params, "Invalid cursor",
+                %{"cyfr/refusalClass" => "invalid_argument"}} =
+                 Router.dispatch(ctx, msg),
                inspect(cursor)
       end
     end
@@ -227,7 +231,9 @@ defmodule Emissary.MCP.RouterTest do
         }
       }
 
-      assert {:error, :invalid_params, message} = Router.dispatch(ctx, msg)
+      assert {:error, :invalid_params, message, %{"cyfr/refusalClass" => "not_found"}} =
+               Router.dispatch(ctx, msg)
+
       assert message =~ "Unknown tool: nonexistent/tool"
     end
 
@@ -239,7 +245,9 @@ defmodule Emissary.MCP.RouterTest do
         params: %{"arguments" => %{}}
       }
 
-      assert {:error, :invalid_params, message} = Router.dispatch(ctx, msg)
+      assert {:error, :invalid_params, message, %{"cyfr/refusalClass" => "invalid_argument"}} =
+               Router.dispatch(ctx, msg)
+
       assert message =~ "Missing required field: name"
     end
 
@@ -253,7 +261,9 @@ defmodule Emissary.MCP.RouterTest do
           params: %{"name" => "system", "arguments" => bad_arguments}
         }
 
-        assert {:error, :invalid_params, message} = Router.dispatch(ctx, msg)
+        assert {:error, :invalid_params, message, %{"cyfr/refusalClass" => "invalid_argument"}} =
+                 Router.dispatch(ctx, msg)
+
         assert message =~ "must be an object"
       end
     end
@@ -272,7 +282,7 @@ defmodule Emissary.MCP.RouterTest do
       # Should not crash — returns validation error if schema requires fields,
       # or succeeds if tool has no required fields
       result = Router.dispatch(ctx, msg)
-      assert match?({:ok, _}, result) or match?({:error, :invalid_params, _}, result)
+      assert match?({:ok, _}, result) or match?({:error, :invalid_params, _, _}, result)
     end
   end
 
@@ -294,19 +304,22 @@ defmodule Emissary.MCP.RouterTest do
     test "the gate's refusals are protocol errors by class", %{context: ctx} do
       Sanctum.Catalog.with_providers([Sanctum.Gate.Probe.Refusing], fn ->
         # A declared argument the gate cannot cast.
-        assert {:error, :invalid_params, message} =
+        assert {:error, :invalid_params, message, %{"cyfr/refusalClass" => "invalid_argument"}} =
                  call(ctx, "refusing_probe", %{"action" => "invalid", "n" => "x"})
 
         assert message =~ "integer"
 
         # An undeclared argument, an undeclared action, no action at all.
-        assert {:error, :invalid_params, "Unknown field: extra"} =
+        assert {:error, :invalid_params, "Unknown field: extra",
+                %{"cyfr/refusalClass" => "invalid_argument"}} =
                  call(ctx, "refusing_probe", %{"action" => "invalid", "extra" => 1})
 
-        assert {:error, :invalid_params, "Unknown action: refusing_probe.dance"} =
+        assert {:error, :invalid_params, "Unknown action: refusing_probe.dance",
+                %{"cyfr/refusalClass" => "invalid_argument"}} =
                  call(ctx, "refusing_probe", %{"action" => "dance"})
 
-        assert {:error, :invalid_params, "Missing required argument: action"} =
+        assert {:error, :invalid_params, "Missing required argument: action",
+                %{"cyfr/refusalClass" => "invalid_argument"}} =
                  call(ctx, "refusing_probe", %{})
       end)
 
@@ -314,12 +327,12 @@ defmodule Emissary.MCP.RouterTest do
       # a caller with no credential, and one without the declared permission.
       anonymous = %{ctx | authenticated: false}
 
-      assert {:error, :auth_required, _message} =
+      assert {:error, :auth_required, _message, %{"cyfr/refusalClass" => "unauthenticated"}} =
                call(anonymous, "entry", %{"action" => "list", "extra" => 1})
 
       no_admin = %{ctx | permissions: MapSet.new([:execute])}
 
-      assert {:error, :insufficient_permissions, message} =
+      assert {:error, :insufficient_permissions, message, %{"cyfr/refusalClass" => "forbidden"}} =
                call(no_admin, "system", %{"action" => "notify"})
 
       assert message ==
@@ -334,7 +347,8 @@ defmodule Emissary.MCP.RouterTest do
 
         assert text == "the handler refused this argument"
 
-        assert {:error, :insufficient_permissions, _message} =
+        assert {:error, :insufficient_permissions, _message,
+                %{"cyfr/refusalClass" => "forbidden"}} =
                  call(ctx, "refusing_probe", %{"action" => "forbidden"})
       end)
     end
@@ -399,8 +413,12 @@ defmodule Emissary.MCP.RouterTest do
       ]
 
       assert answers == [
-               gate: {:error, :insufficient_permissions, expected},
-               tool: {:error, :insufficient_permissions, expected}
+               gate:
+                 {:error, :insufficient_permissions, expected,
+                  %{"cyfr/refusalClass" => "forbidden"}},
+               tool:
+                 {:error, :insufficient_permissions, expected,
+                  %{"cyfr/refusalClass" => "forbidden"}}
              ]
     end
 
@@ -694,7 +712,8 @@ defmodule Emissary.MCP.RouterTest do
 
       assert call(key, "greeter:hello", %{}) ==
                {:error, :insufficient_permissions,
-                Sanctum.Unauthorized.message({:missing_permission, :execute}, :api_key)}
+                Sanctum.Unauthorized.message({:missing_permission, :execute}, :api_key),
+                %{"cyfr/refusalClass" => "forbidden"}}
 
       refute_received {:tools_call, _}
     end
@@ -776,7 +795,7 @@ defmodule Emissary.MCP.RouterTest do
         assert call(key, "greeter:hello", %{}) ==
                  {:error, :insufficient_permissions,
                   "This API key may run only the tools named when it was made, and this is " <>
-                    "not one of them."}
+                    "not one of them.", %{"cyfr/refusalClass" => "forbidden"}}
 
         refute_received {:tools_call, _}
       end
@@ -840,7 +859,7 @@ defmodule Emissary.MCP.RouterTest do
                  {name,
                   {:error, :insufficient_permissions,
                    "This API key may run only the tools named when it was made, and this is " <>
-                     "not one of them."}}
+                     "not one of them.", %{"cyfr/refusalClass" => "forbidden"}}}
       end
 
       refute_received {:tools_call, _}
@@ -874,14 +893,16 @@ defmodule Emissary.MCP.RouterTest do
       assert call(ctx, "inside-only:hello", %{}) ==
                {:error, :invalid_params,
                 "Tool 'hello' on server 'inside-only' is reachable only from inside a " <>
-                  "chain — set \"console\": true in the server's config to call it from the console"}
+                  "chain — set \"console\": true in the server's config to call it from the console",
+                %{"cyfr/refusalClass" => "invalid_argument"}}
 
       refute_received {:tools_call, _}
     end
 
     test "a name no server answers is an unknown tool", %{context: ctx} do
       assert call(ctx, "nobody:hello", %{}) ==
-               {:error, :invalid_params, "Unknown tool: nobody:hello"}
+               {:error, :invalid_params, "Unknown tool: nobody:hello",
+                %{"cyfr/refusalClass" => "not_found"}}
     end
   end
 
@@ -940,7 +961,9 @@ defmodule Emissary.MCP.RouterTest do
       }
 
       # An argument refusal answers by its class: invalid params.
-      assert {:error, :invalid_params, message} = Router.dispatch(ctx, msg)
+      assert {:error, :invalid_params, message, %{"cyfr/refusalClass" => "invalid_argument"}} =
+               Router.dispatch(ctx, msg)
+
       assert message =~ "No provider found for scheme: unknown"
     end
 
@@ -952,7 +975,9 @@ defmodule Emissary.MCP.RouterTest do
         params: %{"uri" => "invalid-uri-no-scheme"}
       }
 
-      assert {:error, :invalid_params, message} = Router.dispatch(ctx, msg)
+      assert {:error, :invalid_params, message, %{"cyfr/refusalClass" => "invalid_argument"}} =
+               Router.dispatch(ctx, msg)
+
       assert message =~ "Invalid URI format"
     end
 
@@ -994,7 +1019,9 @@ defmodule Emissary.MCP.RouterTest do
           params: unquote(Macro.escape(params))
         }
 
-        assert {:error, :invalid_params, message} = Router.dispatch(ctx, msg)
+        assert {:error, :invalid_params, message, %{"cyfr/refusalClass" => "invalid_argument"}} =
+                 Router.dispatch(ctx, msg)
+
         assert message =~ "uri"
       end
     end
@@ -1054,7 +1081,9 @@ defmodule Emissary.MCP.RouterTest do
         params: nil
       }
 
-      assert {:error, :method_not_found, message} = Router.dispatch(ctx, msg)
+      assert {:error, :method_not_found, message, %{"cyfr/refusalClass" => "not_found"}} =
+               Router.dispatch(ctx, msg)
+
       assert message =~ "Unknown method"
     end
   end

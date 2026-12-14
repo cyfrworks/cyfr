@@ -485,7 +485,6 @@
 0.5	apps/cyfr/test/emissary/web/controllers/mcp_confirmation_repeat_test.exs
 2.6	apps/cyfr/test/emissary/web/controllers/mcp_controller_test.exs
 0.2	apps/cyfr/test/emissary/web/controllers/mcp_listen_slot_release_test.exs
-5.8	apps/cyfr/test/emissary/web/controllers/mcp_session_door_test.exs
 6.1	apps/cyfr/test/emissary/web/controllers/mcp_transport_test.exs
 0.5	apps/cyfr/test/emissary/web/controllers/oauth_callback_controller_test.exs
 11.6	apps/cyfr/test/emissary/web/controllers/tincture_controller_test.exs

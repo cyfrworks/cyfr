@@ -772,8 +772,8 @@ run() {
 value() { printf '%s\n' "$2" | sed -n "s/^$1=//p"; }
 
 # files FUNCTION ARGUMENTS_JSON: one call of the shipped files reagent's
-# api#FUNCTION through the server's /mcp as the person CYFR_TOKEN signs
-# in. Prints the function's ok value as JSON, or else the refusal, the
+# api#FUNCTION through the server's /mcp under the person's API key,
+# CYFR_TOKEN. Prints the function's ok value as JSON, or else the refusal, the
 # failure or the reagent's err result, and fails.
 files() {
   local body answer

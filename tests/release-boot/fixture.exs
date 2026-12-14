@@ -147,6 +147,13 @@
 #       (`tests/locus-backends-image/e2e.py`). Answers the entry's id and
 #       name.
 #
+#   key SESSION_TOKEN NAME
+#       An API key NAME of the session's person, holding every permission a
+#       key may hold (`Sanctum.ApiKey.permissions/0`), made as the API Keys
+#       page makes one (`key/create`, the sensitive change confirmed by
+#       their own device, `confirmed`): what a proof presents to `/mcp`,
+#       which takes a key and nothing else. Answers the key and its name.
+#
 # Every command given a SESSION_TOKEN establishes it at the proxy listener
 # where the server has a browser address, the one a browser proof's homes
 # are reached at, and at the loopback listener where it has none.
@@ -925,6 +932,14 @@ fn args ->
              ) do
           %{ok: %{entry: entry}} -> answer.(%{id: entry.id, name: entry.name})
           refused -> raise "the vault entry #{name} was not entered: #{inspect(refused)}"
+        end
+
+      ["key", token, name] ->
+        scope = Enum.map(Sanctum.ApiKey.permissions(), &elem(&1, 0))
+
+        case confirmed_call.(token, "key/create", %{"name" => name, "scope" => scope}, false) do
+          %{ok: %{api_key: key, name: ^name}} -> answer.(%{key: key, name: name})
+          refused -> raise "the API key #{name} was not made: #{inspect(refused)}"
         end
 
       ["thread", user_id, text] ->

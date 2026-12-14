@@ -4,7 +4,7 @@
 defmodule Emissary.Web.ExecutionEventsControllerTest do
   use CyfrWeb.ConnCase, async: false
 
-  @moduletag auth: :person
+  @moduletag auth: :key
 
   # Execution-event access requires authentication, `storage_read`, and a
   # tenant-scoped read of the execution. Unknown and another athanor's ids

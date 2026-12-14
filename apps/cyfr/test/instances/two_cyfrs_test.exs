@@ -174,52 +174,6 @@ defmodule Cyfr.Instances.TwoCyfrsTest do
     end
   end
 
-  describe "a session's bearer token" do
-    setup do
-      # The establish memo on, as the server runs it: a warm memo is what
-      # a later request at the other CYFR would find.
-      Prima.Test.Env.put_app_env(:sanctum, :caller_memo_ttl_ms, 60_000)
-      :ok
-    end
-
-    test "minted at A, B holding none, reads at A and nothing at B once A's memo is warm",
-         %{a: a, b: b} do
-      admin!(a)
-      token = session!(a, :a)
-      before = snapshot(b)
-
-      assert {:ok, %{"settings" => _}} = settings(:a, token, %{"action" => "list"})
-      assert settings(:b, token, %{"action" => "list"}) == {:status, 401}
-      unchanged!(b, before)
-    end
-
-    # The same token hash in both files, of A's administrator in A and of
-    # a person who is no administrator in B: by design B's session is
-    # valid at B, and acts as B's person there.
-    test "held by each file for its own person acts as each one's person, both ways round",
-         %{a: a, b: b} do
-      admin!(a)
-
-      for first <- [:a, :b] do
-        token = session!(a, :a)
-        twin_session!(token, b, :b)
-        before = snapshot(b)
-        set = %{"action" => "set", "key" => @setting, "value" => "77", "revision" => revision(a)}
-
-        for side <- if(first == :a, do: [:a, :b], else: [:b, :a]) do
-          answer = settings(side, token, set)
-
-          case side do
-            :a -> assert match?({:ok, %{"value" => 77}}, answer)
-            :b -> assert refused?(answer)
-          end
-        end
-
-        unchanged!(b, before)
-      end
-    end
-  end
-
   describe "an API key" do
     test "minted at A, B holding none, lists at A and is refused at B", %{a: a, b: b} do
       raw = key!(a, ["execute"])
@@ -948,37 +902,4 @@ defmodule Cyfr.Instances.TwoCyfrsTest do
   defp at_console(side, session) do
     build_conn() |> at(side) |> init_test_session(session) |> get("/") |> sent()
   end
-
-  # The settings tool called over MCP at `side` with `token`'s bearer.
-  # Answers the tool's decoded result, `{:refused, _}` for a tool error,
-  # or `{:status, status}` for a refused request.
-  defp settings(side, token, arguments) do
-    conn =
-      build_conn()
-      |> at(side)
-      |> Plug.Conn.put_req_header("authorization", "Bearer " <> token)
-      |> mcp_post(%{
-        "jsonrpc" => "2.0",
-        "id" => 1,
-        "method" => "tools/call",
-        "params" => %{"name" => "settings", "arguments" => arguments}
-      })
-      |> sent()
-
-    case conn.status do
-      200 -> tool_answer(Jason.decode!(conn.resp_body))
-      status -> {:status, status}
-    end
-  end
-
-  defp tool_answer(%{"result" => %{"isError" => true} = result}), do: {:refused, result}
-
-  defp tool_answer(%{"result" => %{"content" => [%{"text" => text} | _]}}),
-    do: {:ok, Jason.decode!(text)}
-
-  defp tool_answer(%{"error" => %{"code" => code}}), do: {:refused, code}
-
-  defp refused?({:refused, _}), do: true
-  defp refused?({:status, status}), do: status in [401, 403]
-  defp refused?(_answer), do: false
 end
