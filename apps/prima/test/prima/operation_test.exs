@@ -715,6 +715,18 @@ defmodule Prima.OperationTest do
   end
 
   describe "answers" do
+    # Every operation declares what it answers: a provider whose tools
+    # build one without it raises, and the catalog refuses the boot.
+    test "an operation without answers, or with none, is not built" do
+      assert_raise ArgumentError, ~r/answers/, fn ->
+        Operation.new("t", "a", "d", [], kind: :read, planes: [:external])
+      end
+
+      assert_raise ArgumentError, ~r/answers are a non-empty list/, fn ->
+        Operation.new("t", "a", "d", [], kind: :read, planes: [:external], answers: [])
+      end
+    end
+
     defp record(name, fields), do: Arg.new(name, {:record, fields})
     defp text(name, opts \\ []), do: Arg.new(name, :string, [required: true] ++ opts)
 
