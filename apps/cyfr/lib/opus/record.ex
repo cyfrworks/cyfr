@@ -180,7 +180,8 @@ defmodule Opus.Record do
   - `:child_key` - The key the parent's runner minted for this child, which
     the row carries so a repeated admission under it answers this child.
   - `:visitor_id` - The person a visit's root runs for, in its owner's
-    athanor (`Opus.Tincture`); a child names none.
+    athanor: its share use's visitor (`Opus.Admission`); a child names
+    none.
 
   A root's read threads are seeded from what admitted it: a launch's stamp
   (`:launch`, `%{read_threads}`, which `Opus.Admission` takes off the

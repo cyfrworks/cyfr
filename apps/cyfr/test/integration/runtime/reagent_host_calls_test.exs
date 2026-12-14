@@ -3,6 +3,7 @@
 
 Code.require_file("support/caller_host_helper.exs", __DIR__)
 Code.require_file("support/nested_execution_helper.exs", __DIR__)
+Code.require_file("support/visit_helper.exs", __DIR__)
 
 defmodule Cyfr.ReagentHostCallsTest do
   @moduledoc """
@@ -736,10 +737,8 @@ defmodule Cyfr.ReagentHostCallsTest do
       app = publish_app!(person, probe)
       caller = {:tincture, "local.mail"}
 
-      opts = [
-        caller: {:tincture, %{publisher: "local", name: "mail"}},
-        visitor_id: visitor.user_id
-      ]
+      {tincture, share_use} = Cyfr.Test.Visit.open!(person, visitor, "mail", app)
+      opts = [caller: {:tincture, %{publisher: "local", name: "mail"}}, share_use: share_use]
 
       work = entry!(person, port, "Work", @entry_secrets["Work"])
       home = entry!(person, port, "Home", @entry_secrets["Home"])
@@ -782,7 +781,7 @@ defmodule Cyfr.ReagentHostCallsTest do
         ])
 
       owner = Sanctum.Tenancy.Users.public_name(person.instance, person.user_id)
-      assert {:error, reason} = Opus.run_root(person, app <> ":1.0.0", steps, opts)
+      assert {:error, reason} = Opus.run_root_edge(person, tincture, app <> ":1.0.0", steps, opts)
       assert reason == Opus.Close.visit_stopped_at_line(owner)
       refute reason =~ "always"
       TwoServices.settled!()
@@ -794,7 +793,9 @@ defmodule Cyfr.ReagentHostCallsTest do
       assert {:ok, _} = Sanctum.Questions.answer(person, ref, always, %{vault_entry_id: home.id})
       assert {:ok, []} = Sanctum.Questions.pending(person)
 
-      assert {:error, ^reason} = Opus.run_root(person, app <> ":1.0.0", steps, opts)
+      assert {:error, ^reason} =
+               Opus.run_root_edge(person, tincture, app <> ":1.0.0", steps, opts)
+
       TwoServices.settled!()
       assert {:ok, [%{ref: again, state: "left"}]} = Sanctum.Questions.pending(person)
       refute again == ref

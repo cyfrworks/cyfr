@@ -486,6 +486,29 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
     refute Arca.Repo.get_by(Arca.Schemas.Execution, parent_execution_id: root_id)
   end
 
+  # Whom a visit's questions go to is the visitor its share use names,
+  # which the store verifies (`Opus.Tincture`): no caller names that
+  # person, so a root entry given one is refused before anything is
+  # admitted.
+  test "a root naming the person it runs for is refused, admitting nothing", %{ctx: ctx} do
+    start_supervised!({ScriptedWorker, ref: @scripted, script: [%{"content" => []}]})
+    named = [visitor_id: "usr_someone_else"]
+
+    assert_raise ArgumentError, ~r/visitor_id/, fn ->
+      Opus.run_root(ctx, "#{@scripted}:1.0.0", @call, named)
+    end
+
+    assert_raise ArgumentError, ~r/visitor_id/, fn ->
+      Opus.start_root(ctx, "#{@scripted}:1.0.0", @call, named)
+    end
+
+    assert_raise ArgumentError, ~r/visitor_id/, fn ->
+      Opus.run_root_edge(ctx, "t:local.frame", "#{@scripted}:1.0.0", @call, named)
+    end
+
+    assert ScriptedWorker.calls() == []
+  end
+
   test "a child naming another root as its own is refused, and a child's attempt charges no other root's reservation",
        fx do
     %{ctx: ctx, root_id: root_id} = fx
