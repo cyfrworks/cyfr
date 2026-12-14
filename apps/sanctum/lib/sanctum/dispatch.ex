@@ -126,6 +126,11 @@ defmodule Sanctum.Dispatch do
   # A lineage that names no caller of its entry's kind.
   @unnamed_caller {:invalid_argument, "An in-chain call names the execution that makes it"}
 
+  # A chain's call is made from inside its run, on the guest plane
+  # (`Opus.Attempt` enters every one as a guest): any other context makes
+  # none.
+  @outside_a_run {:invalid_argument, "An in-chain call is made from inside the run that makes it"}
+
   @doc """
   Call a tool from the **external plane** — an ingress outside any running
   reagent: the HTTP MCP surface, console LiveViews, the CLI.
@@ -195,7 +200,9 @@ defmodule Sanctum.Dispatch do
   of its `parent_execution_id` in the caller's athanor, and the grant it
   stores must stand (`Sanctum.ExecutionStanding.verify/2`). A lineage
   that names no attempt, a mismatched one, or a grant whose athanor was
-  archived admits nothing; nothing in `args` can supply it. The
+  archived admits nothing; nothing in `args` can supply it. A context
+  that is not a guest's, which no run makes its calls in, is refused at
+  the head, as an invalid argument. The
   discovery predicates (`Sanctum.Catalog.in_chain_view/1`,
   `Sanctum.Catalog.chain_reachable?/2`) read no lineage and admit no call.
 
@@ -220,6 +227,10 @@ defmodule Sanctum.Dispatch do
   """
   def call_in_chain(name, ctx, args, authority, opts \\ []),
     do: in_chain(name, ctx, args, authority, Keyword.validate!(opts, @in_chain_opts))
+
+  defp in_chain(name, %Context{plane: plane} = ctx, _args, %Prima.Authority{}, opts)
+       when plane != :guest,
+       do: head_refused(name, ctx, opts, :in_chain, Refusals.admission(@outside_a_run))
 
   defp in_chain(name, %Context{} = ctx, args, %Prima.Authority{} = authority, opts)
        when is_map(args) do

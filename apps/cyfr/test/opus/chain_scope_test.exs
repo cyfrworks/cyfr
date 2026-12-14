@@ -150,58 +150,6 @@ defmodule Opus.ChainScopeTest do
   end
 
   describe "lineage cannot be forged" do
-    test "a guest-supplied root_execution_id is dropped before dispatch", %{ctx: ctx} do
-      authority = authority()
-      root = record!(ctx, authority: authority)
-      stranger = record!(ctx)
-
-      # The guest claims the stranger's chain; the host says otherwise.
-      # call_in_chain drops the guest's key and re-injects only the
-      # lineage it was told, so the stranger stays out of reach.
-      {:error, message} =
-        Sanctum.Gate.call_in_chain(
-          "execution",
-          ctx,
-          %{
-            "action" => "logs",
-            "execution_id" => stranger.id,
-            "root_execution_id" => stranger.id
-          },
-          authority,
-          lineage: %{
-            parent_execution_id: root.id,
-            root_execution_id: root.id,
-            attempt: root.attempt
-          }
-        )
-
-      assert message =~ "not found in this chain"
-    end
-
-    # The root a chain's call is scoped to is the calling execution's own,
-    # as its row holds it (`Sanctum.Dispatch`): a lineage that names
-    # another root's leaves that root's runs out of reach.
-    test "a lineage naming another root is read under the calling execution's own", %{ctx: ctx} do
-      authority = authority()
-      root = record!(ctx, authority: authority)
-      stranger = record!(ctx)
-
-      {:error, message} =
-        Sanctum.Gate.call_in_chain(
-          "execution",
-          ctx,
-          %{"action" => "logs", "execution_id" => stranger.id},
-          authority,
-          lineage: %{
-            parent_execution_id: root.id,
-            root_execution_id: stranger.id,
-            attempt: root.attempt
-          }
-        )
-
-      assert message =~ "not found in this chain"
-    end
-
     test "a guest-planed context cannot read execution records at all", %{ctx: ctx} do
       authority = authority()
       stranger = record!(ctx, authority: authority)

@@ -794,6 +794,30 @@ defmodule Sanctum.Gate.ProviderTest do
       assert Enum.uniq(refusals) == [refused]
     end
 
+    # A run makes its calls on the guest plane: a context that is not a
+    # guest's is refused at the chain's head, as an invalid argument, and
+    # its listing, which would carry outside entries no chain is granted, is
+    # never built.
+    test "a chain's call from a context that is not a guest's is refused at its head" do
+      Process.register(self(), Sanctum.Gate.ProviderTest.Listener)
+      ctx = %{Sanctum.TestContext.local() | origin: :programmatic}
+      authority = chain_authority()
+      lineage = Cyfr.Test.AttemptFixtures.lineage!(ctx, %{authority: authority})
+
+      assert {:error,
+              %Prima.Refusal{
+                stage: :admission,
+                class: :invalid_argument,
+                message: message
+              }} =
+               Sanctum.Gate.call_in_chain("tools", ctx, %{"action" => "list"}, authority,
+                 lineage: lineage
+               )
+
+      assert message =~ "made from inside the run that makes it"
+      refute_received :outside_servers_asked
+    end
+
     test "a chain's listing asks no outside server for its tools, which no authority grants" do
       Process.register(self(), Sanctum.Gate.ProviderTest.Listener)
       ctx = Sanctum.Context.enter_guest(%{Sanctum.TestContext.local() | origin: :programmatic})
