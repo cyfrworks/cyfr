@@ -388,13 +388,15 @@ defmodule Aqua.Notes do
   @type page(entry) :: %{notes: [entry], more: boolean(), next: String.t() | nil}
 
   @doc """
-  The note names — a page of them (`t:page/1`). `opts`: `:limit`
+  The filed notes' names — a page of them (`t:page/1`). The pinned page is
+  a slot, not a note, and is left out before the page is counted, so a
+  page holds its limit of filed notes. `opts`: `:limit`
   (default #{@page_limit}, at most #{@page_max}), `:after` (a cursor from
   a previous page).
   """
   @spec list(Context.t(), keyword()) :: {:ok, page(%{name: String.t()})} | {:error, refusal()}
   def list(%Context{} = ctx, opts \\ []) do
-    walk(ctx, opts, fn name -> [%{name: name}] end)
+    walk(ctx, opts, fn name -> if pinned?(name), do: [], else: [%{name: name}] end)
   end
 
   # One walk for `list/2` and `search/3`: the names sorted, resumed after
@@ -468,8 +470,10 @@ defmodule Aqua.Notes do
           with :ok <- read_by_run(ctx, name, 0, opts),
                do: {:error, {:not_found, "note", name}}
 
+        # A note the store could not give is said as such, never as
+        # one that is not there.
         :unreadable ->
-          {:error, {:not_found, "note", name}}
+          {:error, {:unavailable, "Notes"}}
       end
     end
   end

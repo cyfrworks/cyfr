@@ -36,7 +36,6 @@ defmodule Aqua.FacadeTest do
     model_status: 2,
     models: 1,
     models: 2,
-    note_pinned?: 1,
     offered_pack_sheet: 2,
     offered_share: 2,
     offerings: 3,
@@ -160,11 +159,8 @@ defmodule Aqua.FacadeTest do
     end
   end
 
-  test "the pinned page's bounds and names are Aqua.Notes'" do
+  test "the pinned page's bound and a note's result words are Aqua.Notes'" do
     assert Aqua.pin_max_bytes() == Aqua.Notes.pin_max_bytes()
-
-    for name <- ["about-you", "notes", ""],
-        do: assert(Aqua.note_pinned?(name) == Aqua.Notes.pinned?(name))
 
     assert Aqua.describe_note_result(:not_a_write) == nil
   end

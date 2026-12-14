@@ -370,6 +370,36 @@ defmodule Aqua.Providers.NotesTest do
             }} = in_chain(ctx, args, granting([{"notes", "read"}]))
   end
 
+  # The pinned page is a slot, not a note: left out after the page was
+  # cut, a page held one fewer note than its limit and a note past it
+  # was never offered.
+  test "a list leaves the pinned page out before it counts the page", %{ctx: ctx} do
+    {:ok, _} =
+      call(ctx, %{"action" => "pin", "name" => "about-you", "content" => "Me.", "revision" => 0})
+
+    for name <- ~w(a1 b1),
+        do: {:ok, _} = call(ctx, %{"action" => "keep", "name" => name, "content" => "x"})
+
+    assert {:ok, %{notes: notes, more: false, next: nil}} =
+             call(ctx, %{"action" => "list", "limit" => 2})
+
+    assert Enum.map(notes, & &1.name) == ["a1", "b1"]
+  end
+
+  # The command line asks for the name typed before it, and the Aqua page
+  # shows the owner's sentence: forget declares what it destroys, and its
+  # answer names what went.
+  test "forget declares what it destroys and answers what went", %{ctx: ctx} do
+    {_provider, meta} = Map.fetch!(Sanctum.Catalog.operations(), "notes")
+    forget = Enum.find(meta.operations, &(&1.action == "forget"))
+
+    assert %{destroys: "name", words: %{title: "Forget the note", sentence: sentence}} = forget
+    assert sentence =~ "cannot be brought back"
+
+    {:ok, _} = call(ctx, %{"action" => "keep", "name" => "plan", "content" => "x"})
+    assert {:ok, %{forgot: "plan"}} = call(ctx, %{"action" => "forget", "name" => "plan"})
+  end
+
   test "list and search answer pages", %{ctx: ctx} do
     for prefix <- ~w(e m),
         n <- 1..3,

@@ -8,8 +8,9 @@
 //
 //	cyfr-stub <tool>…
 //
-// Each argument is one tool as JSON, `{"name", "description"?,
-// "inputSchema"?}`; `tools/list` answers them in order. A `tools/call`
+// Each argument is one tool as JSON in the brain wire's own form,
+// `{"name", "description"?, "parameters"?}`; `tools/list` answers them in
+// order, in MCP's form, the parameters as its `inputSchema`. A `tools/call`
 // answers the `result` member of the call's arguments as its text content,
 // or the `error` member with `isError`, and nothing else: the harness asks
 // its driver before it calls a tool of the stub's (Claude Code under
@@ -23,8 +24,9 @@
 //
 // The tools are the brain driver's, asked of its socket, the abstract Unix
 // socket <name> (production passes the toolsock package's Name). Each
-// `tools/list` asks the socket for its list, so a session's later listing
-// shows the tools the session holds then; a `tools/call` passes the call's
+// `tools/list` asks the socket for its list, the wire's own tools, and
+// answers them in MCP's form, so a session's later listing shows the tools
+// the session holds then; a `tools/call` passes the call's
 // name and arguments whole to the socket, and answers its result as text
 // content, with `isError` when the result is an error. The socket answers a
 // call once CYFR has, with no clock, so each call is answered in its own
@@ -44,6 +46,8 @@ import (
 	"io"
 	"os"
 	"sync"
+
+	"github.com/cyfr/locus/keeper/internal/brainwire"
 )
 
 // maxLineBytes bounds one message from the harness: a call's input with
@@ -57,11 +61,17 @@ const ungated = "This call did not pass CYFR's gate, so CYFR did not run it. Ask
 // cannot be reached: the words the model reads.
 const unreachable = "CYFR's tools are not reachable from this session right now, so CYFR has no answer to this request."
 
-// tool is one tool as `tools/list` answers it.
+// tool is one tool as `tools/list` answers it, in MCP's form.
 type tool struct {
 	Name        string          `json:"name"`
 	Description string          `json:"description,omitempty"`
 	InputSchema json.RawMessage `json:"inputSchema"`
+}
+
+// listed is a tool in the brain wire's own form as `tools/list` answers
+// it: the stub is the one place a tool takes MCP's form.
+func listed(t brainwire.Tool) tool {
+	return tool{Name: t.Name, Description: t.Description, InputSchema: t.Parameters}
 }
 
 func main() {
@@ -88,8 +98,8 @@ func main() {
 }
 
 // parseTools reads one tool from each argument: a name of 1 to 128
-// characters, given once, an optional description and an input schema
-// that is a JSON object (`{"type": "object"}` when absent).
+// characters, given once, an optional description and parameters that
+// are a JSON object (`{"type": "object"}` when absent).
 func parseTools(args []string) ([]tool, error) {
 	tools := make([]tool, 0, len(args))
 	seen := make(map[string]bool, len(args))
@@ -97,7 +107,7 @@ func parseTools(args []string) ([]tool, error) {
 		var raw struct {
 			Name        *string         `json:"name"`
 			Description *string         `json:"description"`
-			InputSchema json.RawMessage `json:"inputSchema"`
+			Parameters  json.RawMessage `json:"parameters"`
 		}
 		if err := json.Unmarshal([]byte(arg), &raw); err != nil {
 			return nil, fmt.Errorf("argument %d is not a tool as JSON", i+1)
@@ -109,17 +119,16 @@ func parseTools(args []string) ([]tool, error) {
 			return nil, fmt.Errorf("argument %d names the tool %q a second time", i+1, *raw.Name)
 		}
 		seen[*raw.Name] = true
-		schema := raw.InputSchema
-		if len(schema) == 0 || string(schema) == "null" {
-			schema = json.RawMessage(`{"type":"object"}`)
-		} else if !isObject(schema) {
-			return nil, fmt.Errorf("argument %d: the input schema of %q is not an object", i+1, *raw.Name)
+		t := brainwire.Tool{Name: *raw.Name, Parameters: raw.Parameters}
+		if len(t.Parameters) == 0 || string(t.Parameters) == "null" {
+			t.Parameters = json.RawMessage(`{"type":"object"}`)
+		} else if !isObject(t.Parameters) {
+			return nil, fmt.Errorf("argument %d: the parameters of %q are not an object", i+1, *raw.Name)
 		}
-		t := tool{Name: *raw.Name, InputSchema: schema}
 		if raw.Description != nil {
 			t.Description = *raw.Description
 		}
-		tools = append(tools, t)
+		tools = append(tools, listed(t))
 	}
 	return tools, nil
 }

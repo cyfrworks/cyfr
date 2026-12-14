@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cyfr/locus/keeper/internal/brainwire"
 	"github.com/cyfr/locus/keeper/internal/toolsock"
 )
 
@@ -100,29 +101,34 @@ func (s *stub) close(t *testing.T) {
 	}
 }
 
-func TestSocketModeListsWhatTheDriverListsAtEachListing(t *testing.T) {
+func TestSocketModeListsWhatTheDriverListsAtEachListingInMCPsForm(t *testing.T) {
 	name, l := driver(t)
 	s := startStub(t, name)
-	for _, tools := range [][]toolsock.Tool{
-		{{Name: "files", Description: "Read the athanor's files", InputSchema: json.RawMessage(`{"type":"object"}`)}},
-		{{Name: "files", Description: "Read the athanor's files", InputSchema: json.RawMessage(`{"type":"object"}`)},
-			{Name: "github__create_issue", Description: "Open an issue", InputSchema: json.RawMessage(`{"type":"object","properties":{"title":{"type":"string"}}}`)}},
+	for _, c := range []struct {
+		tools []brainwire.Tool
+		want  string
+	}{
+		{nil, `[]`},
+		{[]brainwire.Tool{{Name: "files", Description: "Read the athanor's files", Parameters: json.RawMessage(`{"type":"object"}`)}},
+			`[{"name":"files","description":"Read the athanor's files","inputSchema":{"type":"object"}}]`},
+		{[]brainwire.Tool{{Name: "files", Description: "Read the athanor's files", Parameters: json.RawMessage(`{"type":"object"}`)},
+			{Name: "github__create_issue", Description: "Open an issue", Parameters: json.RawMessage(`{"type":"object","properties":{"title":{"type":"string"}}}`)}},
+			`[{"name":"files","description":"Read the athanor's files","inputSchema":{"type":"object"}},{"name":"github__create_issue","description":"Open an issue","inputSchema":{"type":"object","properties":{"title":{"type":"string"}}}}]`},
 	} {
 		s.send(t, `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}`)
 		r, conn := held(t, l)
 		if r.Op != "list" {
 			t.Fatalf("a listing asks the socket for a list: %+v", r)
 		}
-		if err := toolsock.WriteAnswer(conn, toolsock.Listing{Tools: tools}); err != nil {
+		if err := toolsock.WriteAnswer(conn, toolsock.Listing{Tools: c.tools}); err != nil {
 			t.Fatal(err)
 		}
 		listed, _ := json.Marshal(s.next(t)["result"].(map[string]any)["tools"])
-		want, _ := json.Marshal(tools)
 		var a, b any
 		_ = json.Unmarshal(listed, &a)
-		_ = json.Unmarshal(want, &b)
+		_ = json.Unmarshal([]byte(c.want), &b)
 		if fmt.Sprint(a) != fmt.Sprint(b) {
-			t.Fatalf("listed %s, the driver answered %s", listed, want)
+			t.Fatalf("listed %s, the driver's tools in MCP's form are %s", listed, c.want)
 		}
 	}
 	s.close(t)

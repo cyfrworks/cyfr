@@ -156,6 +156,15 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
        |> assign(:editor, %{pack: pack, scroll: nil, description: "", content: ""})
        |> assign(:scroll_open, nil)}
 
+  # A scroll an earlier one shadows is named to its owner by the earlier
+  # one's name: it is never edited through it.
+  def handle_event(
+        "scroll_edit",
+        _params,
+        %{assigns: %{scroll_open: %{shadowed: true}}} = socket
+      ),
+      do: {:noreply, socket}
+
   def handle_event("scroll_edit", _params, %{assigns: %{scroll_open: scroll}} = socket)
       when is_map(scroll) do
     {:noreply,
@@ -175,23 +184,16 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
     end)
   end
 
-  # A scroll goes as Files deletes a folder of a pack: its pack refuses it
-  # when the pack is not the person's own.
-  def handle_event("ask_scroll_delete", %{"pack" => pack, "folder" => folder} = params, socket) do
-    name =
-      case socket.assigns.scroll_open do
-        %{pack: ^pack, folder: ^folder, name: name} -> name
-        _other -> folder
-      end
-
+  # A scroll goes through its owner, `aqua.skill_delete`, by its name,
+  # asked in the owner's words: its pack refuses it when the pack is not
+  # the person's own.
+  def handle_event("ask_scroll_delete", %{"name" => name}, socket) do
     {:noreply,
-     PrismWeb.SystemLayer.ask(socket, %{
-       title: "Delete the scroll #{name}?",
-       sentence: "It leaves the pack #{pack}. It cannot be brought back.",
-       label: "Delete scroll",
-       event: "scroll_delete",
-       params: Map.take(params, ["pack", "folder"])
-     })}
+     PrismWeb.SystemLayer.ask(
+       socket,
+       PrismWeb.Ops.asked("aqua.skill_delete", name)
+       |> Map.merge(%{label: "Delete scroll", event: "scroll_delete", params: %{"name" => name}})
+     )}
   end
 
   def handle_event("ask_pack_remove", %{"pack" => pack}, socket) do
@@ -205,19 +207,17 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
      })}
   end
 
-  def handle_event("scroll_delete", %{"pack" => pack, "folder" => folder}, socket) do
+  def handle_event("scroll_delete", %{"name" => name}, socket) do
     CyfrWeb.ContextGuard.guard(socket, fn socket ->
-      path = Enum.join(Aqua.pack_dir(pack) ++ ["skills", folder], "/")
-
-      case call_tool(socket.assigns.context, "file/delete", %{"path" => path}) do
-        {:ok, _} ->
+      case call_aqua(socket.assigns.context, %{"action" => "skill_delete", "name" => name}) do
+        {:ok, %{deleted: deleted}} ->
           send(self(), {:refresh, :skills})
 
           {:noreply,
            socket
            |> assign(:scroll_open, nil)
            |> load_packs()
-           |> put_flash(:info, "Deleted the scroll '#{folder}' from #{pack}.")}
+           |> put_flash(:info, "Deleted the scroll #{deleted}.")}
 
         {:error, reason} ->
           {:noreply,
@@ -419,12 +419,8 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
     name = editor.pack <> ":" <> scroll
     action = if editor.scroll, do: "skill_update", else: "skill_create"
 
-    args = %{
-      "action" => action,
-      "name" => name,
-      "description" => params["description"],
-      "content" => params["content"]
-    }
+    args =
+      Map.merge(%{"action" => action, "name" => name}, written(editor, params))
 
     args = if kind == :new_pack, do: Map.put(args, "new_pack", true), else: args
 
@@ -436,6 +432,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
          socket
          |> assign(:editor, nil)
          |> assign(:pack_open, editor.pack)
+         |> reread_open()
          |> load_packs()
          |> put_flash(:info, saved_words(kind, editor.pack, name))}
 
@@ -444,6 +441,35 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
          put_flash(socket, :error, "Could not keep that scroll: #{error_message(reason)}")}
     end
   end
+
+  # The open scroll read again after a save, so its Edit opens on what
+  # was saved; one that can no longer be read closes.
+  defp reread_open(%{assigns: %{scroll_open: %{pack: pack, folder: folder}}} = socket) do
+    case Aqua.scroll_view(socket.assigns.context, pack, folder) do
+      {:ok, scroll} -> assign(socket, :scroll_open, scroll)
+      {:error, _} -> assign(socket, :scroll_open, nil)
+    end
+  end
+
+  defp reread_open(socket), do: socket
+
+  # What a save writes: a new scroll its description and body; an edit
+  # only the fields the person changed since the editor opened, so a field
+  # left as it was keeps what stands, whatever was written there since.
+  # A field is compared as the browser gives it back: a text area answers
+  # its lines ended with LF whatever they were drawn with.
+  defp written(%{scroll: nil}, params),
+    do: %{"description" => params["description"], "content" => params["content"]}
+
+  defp written(editor, params) do
+    for {field, key} <- [{"description", :description}, {"content", :content}],
+        is_binary(params[field]),
+        as_sent(params[field]) != as_sent(Map.fetch!(editor, key)),
+        into: %{},
+        do: {field, params[field]}
+  end
+
+  defp as_sent(text), do: text |> String.replace("\r\n", "\n") |> String.replace("\r", "\n")
 
   defp saved_words(:new_pack, pack, name), do: "Made the pack #{pack} with the scroll #{name}."
   defp saved_words(:scroll, _pack, name), do: "Kept the scroll #{name}."
@@ -800,8 +826,11 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
             </div>
           </form>
 
-          <%!-- The packs as cards: one column at narrow width, two beside each other at wider. --%>
-          <div class="grid grid-cols-1 gap-2 md:grid-cols-2">
+          <%!-- The packs as cards, as many columns as the section holds at
+                15rem each, read from the section's width and not the
+                window's: beside the open panel the section is narrow at
+                any window. --%>
+          <div class="grid grid-cols-[repeat(auto-fill,minmax(15rem,1fr))] gap-2">
             <div
               :for={pack <- @packs}
               id={"aqua-pack-" <> pack.name}
@@ -813,7 +842,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
                   phx-click="pack_open"
                   phx-target={@myself}
                   phx-value-pack={pack.name}
-                  class="min-w-0 text-left"
+                  class="min-w-0 flex-1 text-left"
                 >
                   <span data-test="pack-name" class="font-mono text-xs text-gray-200 wrap-anywhere">
                     {pack.name}
@@ -927,8 +956,11 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
             <div class="flex flex-wrap items-center justify-between gap-2">
               <span class="font-mono text-xs text-gray-200">{@scroll_open.name}</span>
               <div class="flex shrink-0 items-center gap-1">
+                <%!-- A scroll an earlier one shadows shares its name, which
+                      names the earlier one to the owner: it offers no Edit
+                      and no Delete. --%>
                 <button
-                  :if={@scroll_open.origin == "own"}
+                  :if={@scroll_open.origin == "own" and not @scroll_open.shadowed}
                   type="button"
                   phx-click="scroll_edit"
                   phx-target={@myself}
@@ -937,12 +969,11 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
                   Edit
                 </button>
                 <button
-                  :if={@scroll_open.origin == "own"}
+                  :if={@scroll_open.origin == "own" and not @scroll_open.shadowed}
                   type="button"
                   phx-click="ask_scroll_delete"
                   phx-target={@myself}
-                  phx-value-pack={@scroll_open.pack}
-                  phx-value-folder={@scroll_open.folder}
+                  phx-value-name={@scroll_open.name}
                   class="rounded px-2 py-1 text-[11px] text-gray-500 hover:bg-red-900/40 hover:text-red-300"
                 >
                   Delete
@@ -969,6 +1000,12 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
               </div>
             </div>
             <p :if={@scroll_open.kept} class="text-[11px] text-gray-500">used when named</p>
+            <p
+              :if={@scroll_open.origin == "own" and @scroll_open.shadowed}
+              class="text-[11px] text-amber-400"
+            >
+              Another scroll of that name comes first; Files can still remove it.
+            </p>
             <pre class="whitespace-pre-wrap font-mono text-xs text-gray-300">{@scroll_open.body}</pre>
             <ul :if={@scroll_open.files != []} class="text-[11px] text-gray-500">
               <li :for={file <- @scroll_open.files} class="font-mono">

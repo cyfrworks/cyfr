@@ -876,7 +876,7 @@ defmodule Aqua.Files.ProviderToolTest do
         })
 
       {:ok, %{reset: true, reverted: reverted, kept: kept}} =
-        Tool.handle("aqua", ctx, %{"action" => "reset"})
+        Tool.handle("aqua", ctx, reset_args(ctx, %{"all" => false}))
 
       assert "aqua/crew/keeper.md" in kept
       refute Enum.any?(kept ++ reverted, &String.starts_with?(&1, "aqua/scrolls/"))
@@ -884,10 +884,218 @@ defmodule Aqua.Files.ProviderToolTest do
       assert Arca.exists?(Sanctum.Context.actor(ctx), ["aqua", "crew", "keeper.md"])
 
       {:ok, %{reset: true, kept: []}} =
-        Tool.handle("aqua", ctx, %{"action" => "reset", "all" => true})
+        Tool.handle("aqua", ctx, reset_args(ctx, %{"all" => true}))
 
       refute Arca.exists?(Sanctum.Context.actor(ctx), ["aqua", "crew", "keeper.md"])
       assert {:ok, %{name: "mine:pdf"}} = Aqua.Files.Packs.skill(ctx, "mine:pdf")
+    end
+
+    # A reset with no selector restored the whole set, and a name beat
+    # `all`: each is refused now, and nothing changes.
+    test "a reset names exactly one of name or all, and is refused otherwise", %{ctx: ctx} do
+      actor = Sanctum.Context.actor(ctx)
+      :ok = Arca.put(actor, ["aqua", "crew", "keeper.md"], "---\ntitle: Keeper\n---\n")
+      {:ok, %{files: before}} = Tool.handle("aqua", ctx, %{"action" => "status"})
+
+      for args <- [
+            %{},
+            %{"name" => "aqua", "all" => true},
+            %{"name" => "aqua", "all" => false},
+            %{"all" => "yes"},
+            %{"name" => nil, "all" => nil}
+          ] do
+        assert {:error, {:invalid_argument, said}} =
+                 Tool.handle("aqua", ctx, Map.put(args, "action", "reset")),
+               inspect(args)
+
+        assert said =~ "exactly one of name"
+      end
+
+      assert {:ok, %{files: ^before}} = Tool.handle("aqua", ctx, %{"action" => "status"})
+      assert %{state: "bundled_modified"} = Enum.find(before, &(&1.path == "aqua/aqua.md"))
+      assert Arca.exists?(actor, ["aqua", "crew", "keeper.md"])
+    end
+
+    # What a tincture's request shows of a reset is what the reset then
+    # takes: with all, the crew it deletes stands under What goes.
+    test "a reset's owner names what it restores, deletes and keeps before it, and what it took after",
+         %{ctx: ctx} do
+      actor = Sanctum.Context.actor(ctx)
+      :ok = Arca.put(actor, ["aqua", "crew", "keeper.md"], "---\ntitle: Keeper\n---\n")
+
+      assert {:ok, %{details: kept_set, takes: %{"shown" => "sha256:" <> _}}} =
+               Sanctum.Catalog.describe(ctx, "aqua.reset", %{"all" => false})
+
+      assert kept_set["consequences"] == ["aqua/aqua.md goes back to what ships"]
+      assert "aqua/crew/keeper.md" in kept_set["keeps"]
+
+      assert {:ok, %{details: all_set}} =
+               Sanctum.Catalog.describe(ctx, "aqua.reset", %{"all" => true})
+
+      assert ["aqua/aqua.md goes back to what ships" | deleted] = all_set["consequences"]
+      # The fixture's Aqua runs on claude-code, which the reset deletes.
+      assert Enum.sort(deleted) ==
+               Enum.sort([
+                 "Aqua no longer runs on claude-code"
+                 | Enum.map(kept_set["keeps"], &"#{&1} is deleted")
+               ])
+
+      refute Map.has_key?(all_set, "keeps")
+
+      assert {:error, {:invalid_argument, _}} = Sanctum.Catalog.describe(ctx, "aqua.reset", %{})
+
+      assert {:error, {:invalid_argument, own}} =
+               Sanctum.Catalog.describe(ctx, "aqua.reset", %{"name" => "keeper"})
+
+      assert own =~ "has no shipped version"
+
+      args = reset_args(ctx, %{"all" => true})
+      {:ok, ran} = Tool.handle("aqua", ctx, args)
+
+      assert {:ok, %{details: %{"reverted" => reverted, "kept" => ["Nothing"]}}} =
+               Sanctum.Catalog.receipt(ctx, "aqua.reset", args, ran)
+
+      assert Enum.sort(reverted) == Enum.sort(["aqua/aqua.md" | kept_set["keeps"]])
+      refute Arca.exists?(actor, ["aqua", "crew", "keeper.md"])
+    end
+
+    # A press took whatever stood at the moment of the act, past what its
+    # card showed: the describe answers one fingerprint of what the reset
+    # takes, and a reset carrying it is refused whole once anything in it
+    # was edited, added or removed.
+    test "a reset carrying what it was shown is refused with nothing taken once that changed",
+         %{ctx: ctx} do
+      actor = Sanctum.Context.actor(ctx)
+
+      for {args, change} <- [
+            {%{"all" => false},
+             fn ->
+               :ok = Arca.put(actor, ["aqua", "crew", "keeper.md"], "---\ntitle: K\n---\n")
+             end},
+            {%{"all" => true},
+             fn ->
+               :ok = Arca.put(actor, ["aqua", "crew", "keeper.md"], "---\ntitle: L\n---\n")
+             end},
+            {%{"name" => "aqua"},
+             fn ->
+               :ok = Arca.put(actor, ["aqua", "aqua.md"], "---\ntitle: Aqua\n---\nOther.\n")
+             end}
+          ] do
+        assert {:ok, %{takes: %{"shown" => "sha256:" <> _ = shown}}} =
+                 Sanctum.Catalog.describe(ctx, "aqua.reset", args)
+
+        change.()
+        {:ok, %{files: before}} = Tool.handle("aqua", ctx, %{"action" => "status"})
+
+        assert {:error, {:conflict, said}} =
+                 Tool.handle(
+                   "aqua",
+                   ctx,
+                   Map.merge(args, %{"action" => "reset", "shown" => shown})
+                 ),
+               inspect(args)
+
+        assert said =~ "changed since you were shown it"
+        assert {:ok, %{files: ^before}} = Tool.handle("aqua", ctx, %{"action" => "status"})
+
+        {:ok, %{takes: %{"shown" => again}}} = Sanctum.Catalog.describe(ctx, "aqua.reset", args)
+
+        assert {:ok, %{reset: true}} =
+                 Tool.handle(
+                   "aqua",
+                   ctx,
+                   Map.merge(args, %{"action" => "reset", "shown" => again})
+                 )
+      end
+    end
+
+    # A reset with no fingerprint took whatever stood: the cast refuses it,
+    # and nothing changes.
+    test "a reset without what it was shown is refused with nothing taken", %{ctx: ctx} do
+      actor = Sanctum.Context.actor(ctx)
+      :ok = Arca.put(actor, ["aqua", "crew", "keeper.md"], "---\ntitle: K\n---\n")
+      {:ok, %{files: before}} = Tool.handle("aqua", ctx, %{"action" => "status"})
+
+      for args <- [%{"all" => true}, %{"all" => false}, %{"name" => "aqua"}] do
+        assert {:error, refusal} =
+                 Cyfr.Test.AquaTool.call(ctx, Map.put(args, "action", "reset")),
+               inspect(args)
+
+        assert Sanctum.Refusals.render(refusal) =~ "Missing required field: shown"
+      end
+
+      assert {:ok, %{files: ^before}} = Tool.handle("aqua", ctx, %{"action" => "status"})
+      assert Arca.exists?(actor, ["aqua", "crew", "keeper.md"])
+    end
+
+    # Reset everything deleted the member Aqua runs on and left Aqua
+    # naming it.
+    test "reset everything leaves Aqua on no member it deleted, and its card says so",
+         %{ctx: ctx} do
+      # Aqua's own file as it ships, so only the member it runs on is new.
+      {:ok, _} = Cyfr.Test.AquaTool.call(ctx, reset_args(ctx, %{"all" => true}))
+      {:ok, _} = Cyfr.Test.AquaTool.call(ctx, %{"action" => "create", "name" => "skipper"})
+
+      {:ok, _} =
+        Cyfr.Test.AquaTool.call(ctx, %{
+          "action" => "update",
+          "name" => "aqua",
+          "member" => "skipper"
+        })
+
+      assert {:ok, %{"member" => "skipper"}} =
+               Cyfr.Test.AquaTool.call(ctx, %{"action" => "get", "name" => "aqua"})
+
+      assert {:ok, %{details: %{"consequences" => goes}}} =
+               Sanctum.Catalog.describe(ctx, "aqua.reset", %{"all" => true})
+
+      assert "Aqua no longer runs on skipper" in goes
+
+      assert {:ok, %{"reverted" => reverted}} =
+               Cyfr.Test.AquaTool.call(ctx, reset_args(ctx, %{"all" => true}))
+
+      assert "aqua/crew/skipper.md" in reverted
+
+      assert {:ok, %{"member" => nil}} =
+               Cyfr.Test.AquaTool.call(ctx, %{"action" => "get", "name" => "aqua"})
+    end
+
+    test "a named reset describes exactly the unit it restores", %{ctx: ctx} do
+      assert {:ok, %{details: %{"consequences" => ["aqua/aqua.md goes back to what ships"]}}} =
+               Sanctum.Catalog.describe(ctx, "aqua.reset", %{"name" => "aqua"})
+    end
+
+    # The command line asks for the name typed before each of these, and
+    # every page shows the owner's sentence: each declares what it
+    # destroys, and its answer names what it removed.
+    test "a crew member's and a scroll's delete declare what they destroy and answer what went",
+         %{ctx: ctx} do
+      for operation <- ["aqua.delete", "aqua.skill_delete"] do
+        [tool, action] = String.split(operation, ".")
+        {_provider, meta} = Map.fetch!(Sanctum.Catalog.operations(), tool)
+        op = Enum.find(meta.operations, &(&1.action == action))
+        assert %{destroys: "name", words: %{sentence: sentence, labels: labels}} = op
+        assert sentence =~ "cannot be brought back"
+        assert labels == %{"deleted" => "Deleted"}
+      end
+
+      {:ok, _} = Tool.handle("aqua", ctx, %{"action" => "create", "name" => "scout"})
+
+      assert {:ok, %{deleted: "scout"}} =
+               Tool.handle("aqua", ctx, %{"action" => "delete", "name" => "scout"})
+
+      {:ok, _} =
+        Tool.handle("aqua", ctx, %{
+          "action" => "skill_create",
+          "name" => "mine:pdf",
+          "description" => "d",
+          "content" => "c"
+        })
+
+      assert {:ok, %{deleted: "mine:pdf"}} =
+               Tool.handle("aqua", ctx, %{"action" => "skill_delete", "name" => "mine:pdf"})
+
+      assert {:error, _} = Aqua.Files.Packs.skill(ctx, "mine:pdf")
     end
 
     test "skill_list and skill_get serve the scrolls by their full names, CYFR's and the person's own",
@@ -1090,14 +1298,14 @@ defmodule Aqua.Files.ProviderToolTest do
       assert err_msg(msg) =~ "cannot be deleted"
       assert err_msg(msg) =~ "disabled=true"
 
-      {:ok, %{restored: "courier"}} =
-        Tool.handle("aqua", ctx, %{"action" => "reset", "name" => "courier"})
+      {:ok, %{reverted: ["aqua/crew/courier.md"], kept: []}} =
+        Tool.handle("aqua", ctx, reset_args(ctx, %{"name" => "courier"}))
 
       {:ok, %{files: files}} = Tool.handle("aqua", ctx, %{"action" => "status"})
       assert %{state: "bundled"} = Enum.find(files, &(&1.path == "aqua/crew/courier.md"))
 
-      {:ok, %{restored: "courier"}} =
-        Tool.handle("aqua", ctx, %{"action" => "reset", "name" => "courier"})
+      {:ok, %{reverted: ["aqua/crew/courier.md"], kept: []}} =
+        Tool.handle("aqua", ctx, reset_args(ctx, %{"name" => "courier"}))
 
       {:error, msg} = Tool.handle("aqua", ctx, %{"action" => "delete", "name" => "courier"})
       assert err_msg(msg) =~ "cannot be deleted"
@@ -1119,11 +1327,11 @@ defmodule Aqua.Files.ProviderToolTest do
 
     test "a restore refused for ownership answers the ownership refusal and keeps the edit",
          %{ctx: ctx} do
+      args = reset_args(ctx, %{"name" => "aqua"})
       on_exit(fn -> Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :unclaimed) end)
       Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :lost)
 
-      assert {:error, :not_owner} =
-               Tool.handle("aqua", ctx, %{"action" => "reset", "name" => "aqua"})
+      assert {:error, :not_owner} = Tool.handle("aqua", ctx, args)
 
       Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :unclaimed)
       {:ok, %{files: files}} = Tool.handle("aqua", ctx, %{"action" => "status"})
@@ -1174,7 +1382,7 @@ defmodule Aqua.Files.ProviderToolTest do
       {:ok, %{deleted: "my_agent"} = result} =
         Tool.handle("aqua", ctx, %{"action" => "delete", "name" => "my_agent"})
 
-      refute Map.has_key?(result, :restored)
+      refute Map.has_key?(result, :reverted)
 
       {:error, msg} = Tool.handle("aqua", ctx, %{"action" => "get", "name" => "my_agent"})
       assert err_msg(msg) =~ "crew member or guide not found"
@@ -1226,5 +1434,12 @@ defmodule Aqua.Files.ProviderToolTest do
   defp err_msg(reason) do
     Sanctum.Refusals.render(reason) ||
       flunk("unrenderable refusal: #{inspect(reason)}")
+  end
+
+  # A reset as a card presses it: what the reset's describe answers it
+  # takes, carried back as `shown`.
+  defp reset_args(ctx, args) do
+    {:ok, %{takes: %{"shown" => shown}}} = Sanctum.Catalog.describe(ctx, "aqua.reset", args)
+    Map.merge(args, %{"action" => "reset", "shown" => shown})
   end
 end

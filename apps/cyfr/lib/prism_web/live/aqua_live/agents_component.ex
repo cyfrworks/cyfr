@@ -389,6 +389,16 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   # system layer's card.
   def handle_event("ask_removal", %{"name" => name}, socket) do
     case removal(member(socket, name)) do
+      {_button, :reset, event} ->
+        {:noreply,
+         PrismWeb.AquaLive.RestoreComponent.ask_reset(socket, %{"name" => name},
+           title: name,
+           label: "Revert to shipped",
+           event: event,
+           params: %{"name" => name},
+           failed: &say(&1, {:member, name}, :error, &2)
+         )}
+
       {_button, ask, event} ->
         {:noreply,
          PrismWeb.SystemLayer.ask(
@@ -404,9 +414,9 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   def handle_event("editor_delete", %{"name" => name}, socket) do
     CyfrWeb.ContextGuard.guard(socket, fn socket ->
       case call_aqua(socket.assigns.context, %{"action" => "delete", "name" => name}) do
-        {:ok, _} ->
+        {:ok, %{deleted: deleted}} ->
           send(self(), {:refresh, :agents})
-          {:noreply, say(socket, "crew", :info, "Deleted the crew member '#{name}'.")}
+          {:noreply, say(socket, "crew", :info, "Deleted the crew member '#{deleted}'.")}
 
         {:error, reason} ->
           {:noreply,
@@ -415,10 +425,12 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
     end)
   end
 
-  def handle_event("editor_revert", %{"name" => name}, socket) do
+  def handle_event("editor_revert", %{"name" => name} = params, socket) do
     CyfrWeb.ContextGuard.guard(socket, fn socket ->
-      case call_aqua(socket.assigns.context, %{"action" => "reset", "name" => name}) do
-        {:ok, _} ->
+      args = %{"action" => "reset", "name" => name, "shown" => params["shown"]}
+
+      case call_aqua(socket.assigns.context, args) do
+        {:ok, %{reverted: reverted, kept: kept}} ->
           send(self(), {:refresh, :agents})
 
           {:noreply,
@@ -426,7 +438,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
              socket,
              {:member, name},
              :info,
-             "Reverted '#{name}' to what ships with the server."
+             "Restored to what ships: #{paths_or_nothing(reverted)}. Kept: #{paths_or_nothing(kept)}."
            )}
 
         {:error, reason} ->
@@ -817,6 +829,9 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   # it: a crew member's row, the form that makes one, Aqua's prompt, what
   # Aqua may use, or a shipped canvas's row. A later one said there
   # replaces it.
+  defp paths_or_nothing([]), do: "nothing"
+  defp paths_or_nothing(paths), do: Enum.join(paths, ", ")
+
   defp say(socket, place, kind, text),
     do: update(socket, :said, &Map.put(&1, place, {kind, text}))
 
@@ -1911,27 +1926,19 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   # asks of a member by its name, event — read from its provenance: the athanor's
   # own member is deleted, an edited copy of a shipped one is restored, an
   # unedited shipped member and the soul offer nothing. A provenance the
-  # page could not read offers nothing either.
+  # page could not read offers nothing either. Each asks in its owner's
+  # words (`aqua.delete`'s, `aqua.reset`'s), never the page's own.
   defp removal(agent) do
     cond do
       agent["type"] == Aqua.agent_soul_type() ->
         nil
 
       agent["provenance"] == "user" ->
-        {"Delete",
-         &%{
-           title: "Delete the crew member #{&1}?",
-           sentence: "Aqua no longer hands it work. It cannot be brought back.",
-           label: "Delete crew member"
-         }, "editor_delete"}
+        {"Delete", &Map.put(PrismWeb.Ops.asked("aqua.delete", &1), :label, "Delete crew member"),
+         "editor_delete"}
 
       agent["provenance"] == "bundled_modified" ->
-        {"Revert to shipped",
-         &%{
-           title: "Revert the crew member #{&1} to what shipped?",
-           sentence: "Your edits to it are lost.",
-           label: "Revert to shipped"
-         }, "editor_revert"}
+        {"Revert to shipped", :reset, "editor_revert"}
 
       true ->
         nil

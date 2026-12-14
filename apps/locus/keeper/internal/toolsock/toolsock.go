@@ -14,8 +14,8 @@
 //
 // Each connection carries one request and its answer, one JSON object a
 // line each way: `{"op":"list"}` is answered `{"tools":[…]}`, each tool
-// `{name, description, inputSchema}` as MCP lists it, the tools the
-// session's start named; `{"op":"call","name":…,"arguments":{…}}` is
+// the brain wire's own, `{name, description, parameters}`, the tools the
+// session's start named, which the stub lists in MCP's form; `{"op":"call","name":…,"arguments":{…}}` is
 // answered `{"text":…,"is_error":…}` once CYFR has answered the call,
 // which the driver shows the holder as an ask and holds until then, with
 // no clock of its own. A connection whose peer is not of the listener's
@@ -31,6 +31,8 @@ import (
 	"os"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/cyfr/locus/keeper/internal/brainwire"
 )
 
 // Name is the socket's abstract name in every space.
@@ -47,16 +49,9 @@ type Request struct {
 	Arguments json.RawMessage `json:"arguments,omitempty"`
 }
 
-// Tool is one tool as `tools/list` answers it.
-type Tool struct {
-	Name        string          `json:"name"`
-	Description string          `json:"description"`
-	InputSchema json.RawMessage `json:"inputSchema"`
-}
-
 // Listing answers a list.
 type Listing struct {
-	Tools []Tool `json:"tools"`
+	Tools []brainwire.Tool `json:"tools"`
 }
 
 // Result answers a call.

@@ -19,10 +19,11 @@ func (s socket) list() (any, *rpcError) {
 	if err := toolsock.Ask(string(s), toolsock.Request{Op: "list"}, &listing); err != nil {
 		return nil, &rpcError{Code: -32603, Message: unreachable}
 	}
-	if listing.Tools == nil {
-		listing.Tools = []toolsock.Tool{}
+	tools := make(given, 0, len(listing.Tools))
+	for _, t := range listing.Tools {
+		tools = append(tools, listed(t))
 	}
-	return listing, nil
+	return tools.list()
 }
 
 func (s socket) call(params json.RawMessage) (callResult, *rpcError) {
