@@ -81,7 +81,7 @@ defmodule Aqua.MemberListingTest do
 
     # A preview of another reagent's view is not a member's to read.
     assert %{outcome: "error", content: refused} = step_result(ctx, turn, "c2")
-    assert refused =~ "it lists the tools it is offered"
+    assert refused =~ "tools.list takes no arguments: it lists the tools this member is offered"
   end
 
   # ---------------------------------------------------------------------------

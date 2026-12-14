@@ -1856,8 +1856,14 @@ defmodule Aqua.Loop do
       empty when map_size(empty) == 0 ->
         {:ok, %{tools: Enum.map(spec.tools, &listed/1)}}
 
+      # The caller's mistake, refused as the gate refuses an argument an
+      # operation does not declare.
       _args ->
-        {:error, "a member's tools.list takes no arguments: it lists the tools it is offered"}
+        reason =
+          {:invalid_argument,
+           "tools.list takes no arguments: it lists the tools this member is offered"}
+
+        {:error, %{Sanctum.Refusals.classify(reason) | stage: :admission}}
     end
   end
 
