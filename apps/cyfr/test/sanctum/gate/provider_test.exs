@@ -760,6 +760,40 @@ defmodule Sanctum.Gate.ProviderTest do
       assert Enum.uniq(refusals) == [refused]
     end
 
+    # The store asks a chain's stored grant before its row: the caller's own
+    # attempt, stamped before its athanor's archive and reopen, naming
+    # another run as its parent reads as a missing attempt does.
+    test "an own attempt whose grant no longer stands reads as a missing one, whatever parent it names" do
+      ctx = Sanctum.Context.enter_guest(%{Sanctum.TestContext.local() | origin: :programmatic})
+      authority = chain_authority()
+
+      list =
+        &Sanctum.Gate.call_in_chain("tools", ctx, %{"action" => "list"}, authority, lineage: &1)
+
+      open = Cyfr.Test.AttemptFixtures.lineage!(ctx, %{authority: authority})
+      assert {:ok, _listing} = list.(open)
+
+      Arca.Test.Actor.archive!(ctx.athanor_id)
+      assert %{status: "active"} = Arca.Test.Actor.reopen!(ctx.athanor_id)
+
+      lineages = [
+        open,
+        %{open | parent_execution_id: "exec_missing"},
+        %{open | attempt: "att_missing"}
+      ]
+
+      assert [refused | _] = refusals = Enum.map(lineages, list)
+
+      assert {:error,
+              %Prima.Refusal{
+                stage: :admission,
+                class: :conflict,
+                reason: :calling_run_not_running
+              }} = refused
+
+      assert Enum.uniq(refusals) == [refused]
+    end
+
     test "a chain's listing asks no outside server for its tools, which no authority grants" do
       Process.register(self(), Sanctum.Gate.ProviderTest.Listener)
       ctx = Sanctum.Context.enter_guest(%{Sanctum.TestContext.local() | origin: :programmatic})

@@ -526,7 +526,7 @@ defmodule Opus.ArchiveFenceTest do
       lineage = AttemptFixtures.lineage!(ctx)
       archive!(athanor)
 
-      assert {:error, %Prima.Refusal{stage: :admission, reason: :archived}} =
+      assert {:error, %Prima.Refusal{stage: :admission, reason: :calling_run_not_running}} =
                status(guest, authority, lineage)
     end
   end
