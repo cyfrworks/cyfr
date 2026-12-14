@@ -137,33 +137,13 @@ defmodule Emissary.OperationContractTest do
              ~w(Alias Capture Direct Expanded FixedApply UnderLibTest VariableApply)
   end
 
-  test "every example reaches the owner through every caller as the cast decided" do
-    vector = vector!()
-    :ok = Mirror.start()
-
-    Sanctum.Catalog.with_providers([Mirror, Mirror.Asked], fn ->
-      fixture = fixture!()
-
-      failures =
-        for {_module, drivers} <- @drivers,
-            {door, plane, driver} <- drivers,
-            operation <- vector["operations"],
-            # A driver sends what its plane reaches, as the catalog declares
-            # it: the mirror declares both planes for every action.
-            Atom.to_string(plane) in operation["planes"],
-            reaches?(driver, operation),
-            example <- operation["examples"],
-            failure = check(fixture, {door, plane, driver}, operation, example),
-            do: failure
-
-      assert failures == [],
-             failures
-             |> Enum.group_by(&hd(String.split(&1, " ", parts: 2)))
-             |> Enum.map_join("\n", fn {driver, failed} ->
-               "#{driver}: #{length(failed)} failed\n  " <>
-                 Enum.join(Enum.take(failed, 5), "\n  ")
-             end)
-    end)
+  # One test for each driver, so each is held to the suite's timeout on
+  # its own.
+  for {module, drivers} <- @drivers, {door, plane, driver} <- drivers do
+    @tag driver: driver
+    test "every example reaches the owner through #{inspect(module)} (#{driver}) as the cast decided" do
+      check_driver!({unquote(door), unquote(plane), unquote(driver)})
+    end
   end
 
   test "a driver that adds a default fails the check" do
@@ -180,6 +160,29 @@ defmodule Emissary.OperationContractTest do
       planted = fn tool, args -> drive(fixture, :screen, tool, Map.put(args, "limit", 20)) end
 
       assert check(fixture, {:screen, :external, planted}, operation, example) =~ "limit"
+    end)
+  end
+
+  # Every example the driver's plane reaches, through the driver.
+  defp check_driver!({_door, plane, driver} = through) do
+    vector = vector!()
+    :ok = Mirror.start()
+
+    Sanctum.Catalog.with_providers([Mirror, Mirror.Asked], fn ->
+      fixture = fixture!()
+
+      failures =
+        for operation <- vector["operations"],
+            # A driver sends what its plane reaches, as the catalog declares
+            # it: the mirror declares both planes for every action.
+            Atom.to_string(plane) in operation["planes"],
+            reaches?(driver, operation),
+            example <- operation["examples"],
+            failure = check(fixture, through, operation, example),
+            do: failure
+
+      assert failures == [],
+             "#{length(failures)} failed\n  " <> Enum.join(Enum.take(failures, 5), "\n  ")
     end)
   end
 
