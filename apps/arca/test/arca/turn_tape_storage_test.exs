@@ -193,6 +193,7 @@ defmodule Arca.TurnTapeStorageTest do
           parent_execution_id: parent.id,
           root_execution_id: parent.root_execution_id
         },
+        parent_attempt: parent.current_attempt,
         grant: Arca.ExecutionStanding.stored(actor, parent.current_attempt),
         verify: &Arca.Test.Actor.admits/1
       )
@@ -871,21 +872,8 @@ defmodule Arca.TurnTapeStorageTest do
       assert done.status == "completed"
       assert %DateTime{} = done.ended_at
 
-      # A turn is no execution: none was written for it, and none of kind
-      # `turn` can be.
+      # A turn is no execution: none was written for it.
       assert [] = Arca.Repo.all(from(e in Arca.Schemas.Execution, where: e.turn_id == ^turn.id))
-
-      refute Arca.Schemas.Execution.start_changeset(%{
-               id: "exec_turn_kind",
-               reference: "agent:local.aqua",
-               user_id: actor.user_id,
-               athanor_id: actor.athanor_id,
-               started_at: DateTime.utc_now(),
-               status: "running",
-               root_execution_id: "exec_turn_kind",
-               kind: "turn",
-               turn_id: turn.id
-             }).valid?
 
       assert {:error, :already_finished} =
                TurnStorage.finish(actor, turn.id, "failed", %{
@@ -1023,7 +1011,7 @@ defmodule Arca.TurnTapeStorageTest do
         TurnStorage.dispatch_step(actor, step.id, Map.put(@standing, :fence, turn.fence))
 
       run = turn_run!(actor, turn, step)
-      assert %{parent_execution_id: nil, turn_id: turn_id, kind: "reagent"} = run
+      assert %{parent_execution_id: nil, turn_id: turn_id} = run
       assert run.root_execution_id == run.id
       assert turn_id == turn.id
       assert {:ok, %{execution_id: bound}} = TurnStorage.step(actor, step.id)
@@ -1136,8 +1124,8 @@ defmodule Arca.TurnTapeStorageTest do
                TurnStorage.close_step(actor, next.id, "ok", Map.put(live, :fence, newer.fence))
     end
 
-    test "standing?/4 holds for a running turn at its fence, and not for a moved fence, a " <>
-           "moved generation or an ended turn",
+    test "standing?/4 holds for its person's running turn at its fence, and not for another " <>
+           "person, a moved fence, a moved generation or an ended turn",
          %{actor: actor, thread: thread} do
       %{turn: turn} = accept_turn!(actor, thread, "@aqua go")
       turn = start!(actor, turn)
@@ -1145,6 +1133,11 @@ defmodule Arca.TurnTapeStorageTest do
 
       assert TurnStorage.standing?(actor, turn.id, turn.fence, stored)
       refute TurnStorage.standing?(actor, turn.id, turn.fence + 1, stored)
+
+      # The turn is its person's: another person of the athanor, or an
+      # actor that is no person, stands in none.
+      refute TurnStorage.standing?(%{actor | user_id: "usr_other"}, turn.id, turn.fence, stored)
+      refute TurnStorage.standing?(%{actor | user_id: nil}, turn.id, turn.fence, stored)
 
       assert {:error, :missing_grant} =
                TurnStorage.standing?(actor, turn.id, turn.fence, grant: :stored)

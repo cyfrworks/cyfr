@@ -3,8 +3,8 @@
 
 defmodule Sanctum.Authority.BudgetCounter do
   @moduledoc """
-  The slots behind a `Prima.Authority.Budget`, and so its count, for every
-  CYFR this BEAM serves.
+  The slots behind a `Prima.Authority.Budget`, and so its count, and
+  behind a turn's places (`t:count/0`), for every CYFR this BEAM serves.
 
   Each held slot is one row of a table that outlives
   `Sanctum.Authority.BudgetGuard`: `{{instance_id, budget_id, key},
@@ -30,14 +30,28 @@ defmodule Sanctum.Authority.BudgetCounter do
   while no guard is running to.
   """
 
-  alias Prima.Authority.Budget
   alias Prima.Instance
 
   @table __MODULE__
 
-  @typedoc "A held slot: its CYFR's id, its budget's id, its key, its holder, its charge and the guard's monitor on the holder."
+  @typedoc """
+  What a count of slots is kept under: a run's budget, by its id
+  (`Prima.Authority.Budget`), or a turn's places at one fence,
+  `{:turn, turn_id, fence}` (`Sanctum.Authority.take_turn_place/4`), a
+  term no budget's id can equal.
+  """
+  @type count :: String.t() | {:turn, String.t(), integer()}
+
+  @typedoc "A count and its cap: a `Prima.Authority.Budget`, or a turn's places."
+  @type slots :: %{
+          required(:id) => count(),
+          required(:cap) => non_neg_integer(),
+          optional(atom()) => term()
+        }
+
+  @typedoc "A held slot: its CYFR's id, its count, its key, its holder, its charge and the guard's monitor on the holder."
   @type slot ::
-          {instance_id :: String.t(), budget_id :: String.t(), key :: String.t(), holder :: pid(),
+          {instance_id :: String.t(), budget_id :: count(), key :: String.t(), holder :: pid(),
            charge :: term(), monitor_ref :: reference() | nil}
 
   @doc """
@@ -62,11 +76,11 @@ defmodule Sanctum.Authority.BudgetCounter do
   reach its cap, and when the key holds a slot an earlier opening of the
   CYFR took, which is not this one's to take.
   """
-  @spec take(Instance.t(), Budget.t(), String.t(), pid(), term()) ::
+  @spec take(Instance.t(), slots(), String.t(), pid(), term()) ::
           :ok | :held | {:error, :invoke_budget_exhausted}
   def take(
         %Instance{id: instance_id, activation: activation},
-        %Budget{id: id, cap: cap},
+        %{id: id, cap: cap},
         key,
         holder,
         charge
@@ -94,7 +108,7 @@ defmodule Sanctum.Authority.BudgetCounter do
   The holder, charge and monitor of `instance`'s slot of `budget_id` under
   `key`, or `nil`, also when another opening of the CYFR took it.
   """
-  @spec lookup(Instance.t(), String.t(), String.t()) :: {pid(), term(), reference() | nil} | nil
+  @spec lookup(Instance.t(), count(), String.t()) :: {pid(), term(), reference() | nil} | nil
   def lookup(%Instance{id: instance_id, activation: activation}, budget_id, key) do
     case :ets.lookup(@table, {instance_id, budget_id, key}) do
       [{_slot, holder, charge, ref, ^activation, _written}] -> {holder, charge, ref}
@@ -140,7 +154,7 @@ defmodule Sanctum.Authority.BudgetCounter do
   guard's own monitor, which watches a slot it took or found and asks no
   opening.
   """
-  @spec watched(String.t(), String.t(), String.t()) :: {pid(), term(), reference() | nil} | nil
+  @spec watched(String.t(), count(), String.t()) :: {pid(), term(), reference() | nil} | nil
   def watched(instance_id, budget_id, key) do
     case :ets.lookup(@table, {instance_id, budget_id, key}) do
       [{_slot, holder, charge, ref, _activation, _written}] -> {holder, charge, ref}
@@ -152,7 +166,7 @@ defmodule Sanctum.Authority.BudgetCounter do
   Name `holder` and the guard's monitor `ref` on it as the slot's own;
   `:gone` when the slot was taken out first.
   """
-  @spec watch(String.t(), String.t(), String.t(), pid(), reference()) :: :ok | :gone
+  @spec watch(String.t(), count(), String.t(), pid(), reference()) :: :ok | :gone
   def watch(instance_id, budget_id, key, holder, ref) do
     if :ets.update_element(@table, {instance_id, budget_id, key}, [{2, holder}, {4, ref}]),
       do: :ok,
@@ -163,7 +177,7 @@ defmodule Sanctum.Authority.BudgetCounter do
   Take `instance`'s slot of `budget_id` under `key` out; a key of no slot,
   or of one another opening of the CYFR took, takes out nothing.
   """
-  @spec release(Instance.t(), String.t(), String.t()) :: :ok
+  @spec release(Instance.t(), count(), String.t()) :: :ok
   def release(%Instance{id: instance_id, activation: activation}, budget_id, key) do
     :ets.match_delete(@table, {{instance_id, budget_id, key}, :_, :_, :_, activation, :_})
     :ok
@@ -175,7 +189,7 @@ defmodule Sanctum.Authority.BudgetCounter do
   already, or one handed to another holder, is not this monitor's, and
   `:none` is taken out.
   """
-  @spec release_watched(String.t(), String.t(), String.t(), reference()) :: {:ok, term()} | :none
+  @spec release_watched(String.t(), count(), String.t(), reference()) :: {:ok, term()} | :none
   def release_watched(instance_id, budget_id, key, ref) do
     slot = {instance_id, budget_id, key}
 
@@ -196,7 +210,7 @@ defmodule Sanctum.Authority.BudgetCounter do
   end
 
   @doc "How many slots of the CYFR `instance_id`'s budget `budget_id` are held."
-  @spec in_flight(String.t(), String.t()) :: non_neg_integer()
+  @spec in_flight(String.t(), count()) :: non_neg_integer()
   def in_flight(instance_id, budget_id) do
     :ets.select_count(@table, [{{{instance_id, budget_id, :_}, :_, :_, :_, :_, :_}, [], [true]}])
   end

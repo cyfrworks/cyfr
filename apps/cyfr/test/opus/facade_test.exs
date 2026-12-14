@@ -4,8 +4,7 @@
 defmodule Opus.FacadeTest do
   @moduledoc """
   The execution domain's door for callers outside it is an exact roster:
-  an entry added without a roster change fails here. The lease keeper's
-  entries answer as `Opus.LeaseWatch` does; `list_by_request/3` and
+  an entry added without a roster change fails here. `list_by_request/3` and
   `count_by_request/2` are the call log's correlation reads, the
   executions a request id ran, which `PrismWeb.ActivitiesLive` calls
   under its context beside `Sanctum.PolicyLog`'s own reads.
@@ -46,7 +45,6 @@ defmodule Opus.FacadeTest do
     # `Aqua.Runner`) announce them as a run's end announces its own.
     questions_closed: 3,
     read_threads: 2,
-    resume_lease_watch: 1,
     run_child: 5,
     run_root: 4,
     run_root_edge: 5,
@@ -57,12 +55,8 @@ defmodule Opus.FacadeTest do
     # bounds at every write: one wording for both.
     schedule_fire_text: 2,
     service: 0,
-    start_lease_watch: 3,
-    start_lease_watch: 4,
     start_root: 4,
-    stop_lease_watch: 1,
     subscribe_events: 2,
-    suspend_lease_watch: 1,
     unsubscribe_events: 2
   ]
 
@@ -73,33 +67,5 @@ defmodule Opus.FacadeTest do
       |> Enum.sort()
 
     assert exported == @roster
-  end
-
-  test "a lease keeper started through the root stops without touching its holder" do
-    # This process holds the keeper, so a kill the stop let through would
-    # end the test with it.
-    assert {:ok, keeper} =
-             Opus.start_lease_watch(Arca.Test.SuiteBoot.instance(), "exe_facade", "att_facade",
-               tick_ms: 60_000
-             )
-
-    # The keeper watches its holder from its own process: the stop waits
-    # for that watch, so it lands after it.
-    Prima.Test.Wait.wait_until(fn -> keeper in monitors(self()) end)
-
-    ref = Process.monitor(keeper)
-    assert :ok = Opus.stop_lease_watch(keeper)
-    assert_receive {:DOWN, ^ref, :process, ^keeper, :killed}
-
-    # A dying process signals its links before it drops its monitors, so
-    # once the keeper's watch is gone, an exit the stop let through has
-    # reached this process.
-    Prima.Test.Wait.wait_until(fn -> keeper not in monitors(self()) end)
-  end
-
-  # The processes monitoring `pid`.
-  defp monitors(pid) do
-    {:monitored_by, monitors} = Process.info(pid, :monitored_by)
-    monitors
   end
 end

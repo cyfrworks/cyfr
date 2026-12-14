@@ -37,10 +37,8 @@ defmodule Opus.Telemetry do
 
   Every lifecycle event carries:
   - `execution_id` - Unique execution identifier (exec_<uuid7>)
-  - `reference` - The run's reference: a reagent's (`r:`), or a turn's
-    agent or a tool call's server; its kind is its own
-  - `function` - The function a reagent's run calls (`Prima.Call`); nil
-    for a turn or a tool call
+  - `reference` - The run's reference, a reagent's (`r:`)
+  - `function` - The function the run calls (`Prima.Call`)
   - `user_id` - User who initiated the execution
   - `athanor_id` - The athanor the execution runs in
   - `started_at` - When the row was admitted (UTC)

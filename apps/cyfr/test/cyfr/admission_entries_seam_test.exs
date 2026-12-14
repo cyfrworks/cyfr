@@ -75,6 +75,7 @@ defmodule Cyfr.AdmissionEntriesSeamTest do
   @drivers %{
     {Sanctum.Gate, :call_external} => :gate_external_head,
     {Sanctum.Gate, :call_in_chain} => :gate_in_chain_head,
+    {Sanctum.Gate, :call_in_turn} => :gate_in_turn_head,
     {Sanctum.Gate, :open_stream} => :gate_stream_undeclared,
     {Emissary.MCP.Router, :dispatch} => :router_unknown_tool,
     {Emissary.Web.MCPController, :handle} => :mcp_batch,
@@ -237,6 +238,15 @@ defmodule Cyfr.AdmissionEntriesSeamTest do
                %Prima.Authority{},
                []
              )
+
+    {{:request, request_id}, refused("invalid_argument", {:established, "screen"})}
+  end
+
+  def gate_in_turn_head(_conn, ctx) do
+    request_id = Prima.UUID7.request_id()
+
+    assert {:error, %Prima.Refusal{stage: :admission, class: :invalid_argument}} =
+             Sanctum.Gate.call_in_turn("system", %{ctx | request_id: request_id}, "not an object")
 
     {{:request, request_id}, refused("invalid_argument", {:established, "screen"})}
   end

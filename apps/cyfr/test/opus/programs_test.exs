@@ -1814,7 +1814,7 @@ defmodule Opus.ProgramsTest do
 
       Scripted.refuse_once(fake, "open", {"capacity", held})
 
-      # As the proxy reaches it (`Opus.ToolServers.Proxy.dispatch_external/5`).
+      # As the proxy reaches it (`Opus.ToolServers.Proxy.dispatch/4`).
       assert {:ok, pid} = Mcp.started(row, ctx)
 
       assert {:error, reason} = Mcp.call_tool(pid, "search", %{})

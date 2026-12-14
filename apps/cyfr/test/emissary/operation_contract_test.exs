@@ -57,7 +57,11 @@ defmodule Emissary.OperationContractTest do
   @tincture_version "1.0.0"
   @desk_app "operation-contract-app"
 
-  @gate [{Sanctum.Gate, :call_external}, {Sanctum.Gate, :call_in_chain}]
+  @gate [
+    {Sanctum.Gate, :call_external},
+    {Sanctum.Gate, :call_in_chain},
+    {Sanctum.Gate, :call_in_turn}
+  ]
   @root Path.expand("../..", File.cwd!())
 
   setup do
@@ -576,14 +580,13 @@ defmodule Emissary.OperationContractTest do
   defp drive(fixture, :assistant, tool, args), do: Aqua.Ops.call_tool(tool, fixture.ctx, args)
 
   # A turn's model call: read as the loop reads one (`Aqua.Loop.Binding`),
-  # then dispatched in-chain under the turn's lineage.
+  # then dispatched through the gate's turn entry under the turn's lineage.
   defp drive(fixture, :turn, tool, args) do
     {action, args} = Map.pop!(args, "action")
 
     with {:ok, call} <- Aqua.Loop.Binding.resolve(tool <> "." <> action, args) do
       Aqua.Loop.Binding.dispatch(call, %{
         ctx: fixture.guest,
-        authority: fixture.authority,
         turn: fixture.turn,
         step: %{id: "step_contract", generation: 0}
       })

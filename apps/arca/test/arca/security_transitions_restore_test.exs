@@ -370,6 +370,7 @@ defmodule Arca.SecurityTransitionsRestoreTest do
     insert!(Schemas.Execution, %{
       id: execution,
       reference: "local:acme/tool",
+      function: "api#run",
       user_id: user_id,
       athanor_id: athanor_id,
       status: status,

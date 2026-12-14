@@ -259,10 +259,9 @@ defmodule Aqua.ShareOfferTest do
       "usage" => %{"input_tokens" => 10, "output_tokens" => 5}
     }
 
-  # A turn's in-chain call of the offer under the soul's authority, with
-  # no thread when `thread` is nil.
+  # A turn's call of the offer, with no thread when `thread` is nil.
   defp offer(ctx, tincture, thread, lineage) do
-    Sanctum.Gate.call_in_chain(
+    Sanctum.Gate.call_in_turn(
       "aqua",
       Sanctum.Context.enter_guest(ctx),
       Prima.MapUtil.put_present(
@@ -270,7 +269,6 @@ defmodule Aqua.ShareOfferTest do
         "thread",
         thread
       ),
-      Prima.Authority.turn(Prima.AgentRef.ref("aqua"), ["aqua.share_offer"], [], :automatic),
       lineage: lineage
     )
   end

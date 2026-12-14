@@ -285,7 +285,7 @@ defmodule Opus.Provider do
     lines = [
       "=== Execution #{record.id} ===",
       "Status: #{record.status}",
-      "Function: #{record.function || "none"}",
+      "Function: #{record.function}",
       "Digest: #{record.reference_digest || "unknown"}",
       "Started: #{Prima.Time.iso8601(record.started_at)}",
       "Completed: #{Prima.Time.iso8601(record.completed_at) || "N/A"}",

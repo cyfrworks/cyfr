@@ -117,12 +117,13 @@ defmodule Opus.CallDocumentTest do
     kept = %{"function" => "api#echo", "args" => %{"number" => 2.5}}
 
     {:ok, %{authority: authority}} = Opus.Admission.root(ctx, @echo)
-    lineage = Cyfr.Test.AttemptFixtures.lineage!(ctx)
+    lineage = Cyfr.Test.AttemptFixtures.lineage!(ctx, %{authority: authority})
 
     assert {:ok, %{status: :completed, output: received, metadata: %{execution_id: id}}} =
              Opus.run_child(authority, @echo, nil, sent,
                ctx: Context.enter_guest(ctx),
                parent_execution_id: lineage.parent_execution_id,
+               attempt: lineage.attempt,
                retained_input: kept
              )
 

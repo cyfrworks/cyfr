@@ -21,7 +21,6 @@ defmodule Sanctum.Authority.StepTest do
   @reagent "r:local.ta"
 
   defp tool(name, action), do: {:tool, %{tool: name, action: action}}
-  defp external(digest, tool), do: {:external_tool, %{server_digest: digest, tool: tool}}
 
   # ============================================================================
   # Root budget
@@ -141,12 +140,8 @@ defmodule Sanctum.Authority.StepTest do
 
       Sanctum.Authority.release_invoke(Arca.Test.SuiteBoot.instance(), auth.budget.id, "chg_tool")
 
-      assert {:allow_tool, _} =
-               step(
-                 auth,
-                 :call,
-                 external(Fixtures.server_digest(), "repo_get")
-               )
+      # Released, the slot is free for the next dispatch.
+      assert {:allow_tool, _} = step(auth, :call, tool("storage", "read"))
     end
 
     test "a called tool dispatch takes a slot until it is released" do
@@ -202,10 +197,8 @@ defmodule Sanctum.Authority.StepTest do
   defp valid_outcome?({:deny, :edge_only}), do: true
   defp valid_outcome?({:deny, {:need, kind}}), do: kind in [:required, :undeclared]
   defp valid_outcome?({:deny, :tool_not_granted}), do: true
-  defp valid_outcome?({:deny, :tool_server_not_granted}), do: true
   defp valid_outcome?({:deny, :unbound_control_plane}), do: true
   defp valid_outcome?({:allow_tool, {:tools, action}}), do: is_binary(action)
-  defp valid_outcome?({:allow_tool, {:tool_server, digest}}), do: is_binary(digest)
 
   defp valid_outcome?({:allow_emit, {:attributed, node}}), do: is_binary(node)
   defp valid_outcome?({:allow_emit, :untrusted}), do: true

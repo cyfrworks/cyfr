@@ -683,7 +683,6 @@ defmodule PrismWeb.TopbarLiveTest do
           function: "api#run",
           user_id: ctx.user_id,
           athanor_id: ctx.athanor_id,
-          kind: "reagent",
           turn_id: turn.id,
           origin: :interactive
         },

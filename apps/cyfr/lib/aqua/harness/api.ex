@@ -563,10 +563,9 @@ defmodule Aqua.Harness.Api do
     end
   end
 
-  # The request offers web search when the policy turns it on, the turn's
-  # authority carries it and the model has the tool.
-  defp offers_search?(spec),
-    do: Request.offers_search?(spec.offered, spec.authority, spec.capabilities)
+  # The request offers web search when the member is offered it and the
+  # model has the tool.
+  defp offers_search?(spec), do: Request.offers_search?(spec.offered, spec.capabilities)
 
   # The brain runs as a root of its own, started host-side in a worker,
   # on the manifest of the release the turn pinned (`Aqua.Loop.Turn`),

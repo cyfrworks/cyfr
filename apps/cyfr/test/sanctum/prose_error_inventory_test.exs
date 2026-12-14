@@ -26,7 +26,7 @@ defmodule Sanctum.ProseErrorInventoryTest do
   @inventory %{
     {"apps/sanctum/lib/sanctum/api_key.ex", "Sanctum.ApiKey.create/3"} => 1,
     {"apps/sanctum/lib/sanctum/catalog.ex", "Sanctum.Catalog.in_chain_reachability/2"} => 1,
-    {"apps/sanctum/lib/sanctum/dispatch.ex", "Sanctum.Dispatch.in_chain_target/3"} => 1,
+    {"apps/sanctum/lib/sanctum/dispatch.ex", "Sanctum.Dispatch.in_chain_target/2"} => 1,
     {"apps/sanctum/lib/sanctum/provider.ex", "Sanctum.Provider.handle/3"} => 1,
     {"apps/sanctum/lib/sanctum/provider_credentials.ex",
      "Sanctum.ProviderCredentials.fetch_for_oauth/3"} => 1,

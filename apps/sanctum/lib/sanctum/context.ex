@@ -892,11 +892,11 @@ defmodule Sanctum.Context do
 
   An `:external` call (the default) never authorizes from inside a WASM
   closure — a guest-planed context is refused regardless of permissions,
-  even a `:*` wildcard. An `:in_chain` call is authorized by the chain's
-  authority **and** the caller's identity: the authority conjunct is
-  applied at the dispatch chokepoint before any provider runs, so here
-  only the identity conjunct is checked, for a guest-planed context and an
-  external one alike.
+  even a `:*` wildcard. An `:in_chain` call is authorized by the caller's
+  identity, and a chain's call by the chain's authority as well: that
+  conjunct is applied at the dispatch chokepoint before any provider
+  runs, and a turn's call carries none. Here only the identity conjunct
+  is checked, for a guest-planed context and an external one alike.
 
   ## Examples
 

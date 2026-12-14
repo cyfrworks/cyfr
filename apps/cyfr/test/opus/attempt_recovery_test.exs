@@ -57,7 +57,6 @@ defmodule Opus.AttemptRecoveryTest do
              )
 
     assert %{status: "failed", output: nil} = Arca.Repo.get!(Arca.Schemas.Execution, record.id)
-    assert :lost = Record.renew_lease(instance(), record.id, record.attempt)
   end
 
   test "an attempt's lease is written and read on the cell's clock, never the member's", %{

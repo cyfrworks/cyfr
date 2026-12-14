@@ -2038,7 +2038,8 @@ defmodule Opus.HostTest do
           parent_execution_id: fixture.execution_id,
           root_execution_id: fixture.execution_id
         },
-        Cyfr.Test.AttemptFixtures.standing(fixture.athanor_id)
+        [parent_attempt: fixture.attempt] ++
+          Cyfr.Test.AttemptFixtures.standing(fixture.athanor_id)
       )
 
     child.id

@@ -23,8 +23,7 @@ defmodule Prima.Authority.Transition do
   The `:invoke` target carries `activation_digest` (the target's resolved
   release digest) and `declared_needs` (the named needs declared by the
   **current node's** manifest — the caller's, since needs name the caller's
-  dependency roles), and the `:external_tool` target carries
-  `server_digest`. These are **resolver-supplied**: the host resolves them
+  dependency roles). These are **resolver-supplied**: the host resolves them
   from the registry, never from the guest request. Plumbing
   them from guest input would hand the guest control of the need-rejection
   and self-invocation gates.
@@ -50,7 +49,7 @@ defmodule Prima.Authority.Transition do
   alias Prima.Authority.Blob
 
   @guest_functions [:call, :emit]
-  @target_tags [:invoke, :tool, :external_tool, :event]
+  @target_tags [:invoke, :tool, :event]
   @cursor_tags [:bound, :unbound]
 
   @type guest_fn :: :call | :emit
@@ -65,8 +64,6 @@ defmodule Prima.Authority.Transition do
   @type target ::
           {:invoke, invoke_target()}
           | {:tool, %{required(:tool) => String.t(), required(:action) => String.t()}}
-          | {:external_tool,
-             %{required(:server_digest) => String.t(), required(:tool) => String.t()}}
           | {:event, map()}
 
   @type deny_reason ::
@@ -75,13 +72,12 @@ defmodule Prima.Authority.Transition do
           | :edge_only
           | {:need, :required | :undeclared}
           | :tool_not_granted
-          | :tool_server_not_granted
           | :unbound_control_plane
 
   @type outcome ::
           {:child, Authority.t()}
           | {:deny, deny_reason()}
-          | {:allow_tool, {:tools, String.t()} | {:tool_server, String.t()}}
+          | {:allow_tool, {:tools, String.t()}}
           | {:allow_emit, {:attributed, String.t()} | :untrusted}
           | {:invalid, {:malformed_target, guest_fn(), atom()}}
 
@@ -114,9 +110,6 @@ defmodule Prima.Authority.Transition do
   def deny_message({:need, :undeclared}), do: "the named need is not declared by this node"
   def deny_message(:tool_not_granted), do: "the tool is not among this node's tools"
 
-  def deny_message(:tool_server_not_granted),
-    do: "the tool server is not among this node's tools"
-
   def deny_message(:unbound_control_plane),
     do: "an unbound context cannot reach the control plane"
 
@@ -145,7 +138,6 @@ defmodule Prima.Authority.Transition do
              :invoke_budget_exhausted,
              :edge_only,
              :tool_not_granted,
-             :tool_server_not_granted,
              :unbound_control_plane,
              :connection_not_granted,
              :stale_attempt,
@@ -172,20 +164,16 @@ defmodule Prima.Authority.Transition do
     # --- call ---------------------------------------------------------------
     {:bound, :call, :invoke} => :invoke_bound,
     {:bound, :call, :tool} => :tool_bound,
-    {:bound, :call, :external_tool} => :external_bound,
     {:bound, :call, :event} => :reject_malformed,
     {:unbound, :call, :invoke} => :invoke_unbound,
     {:unbound, :call, :tool} => :control_plane_unbound,
-    {:unbound, :call, :external_tool} => :control_plane_unbound,
     {:unbound, :call, :event} => :reject_malformed,
     # --- emit ---------------------------------------------------------------
     {:bound, :emit, :invoke} => :reject_malformed,
     {:bound, :emit, :tool} => :reject_malformed,
-    {:bound, :emit, :external_tool} => :reject_malformed,
     {:bound, :emit, :event} => :emit_bound,
     {:unbound, :emit, :invoke} => :reject_malformed,
     {:unbound, :emit, :tool} => :reject_malformed,
-    {:unbound, :emit, :external_tool} => :reject_malformed,
     {:unbound, :emit, :event} => :emit_unbound
   }
 
@@ -197,7 +185,7 @@ defmodule Prima.Authority.Transition do
   Apply one guest function to a target under an Authority.
 
   Total over the closed vocabulary: any `(authority, guest_fn, target)`
-  where `guest_fn` is one of the two and `target` one of the four shapes
+  where `guest_fn` is one of the two and `target` one of the three shapes
   has a defined outcome. A term outside the vocabulary is a caller bug and
   raises `ArgumentError`.
   """
@@ -214,7 +202,7 @@ defmodule Prima.Authority.Transition do
   @spec guest_functions() :: [guest_fn()]
   def guest_functions, do: @guest_functions
 
-  @doc "The four target tags."
+  @doc "The three target tags."
   @spec target_tags() :: [atom()]
   def target_tags, do: @target_tags
 
@@ -237,9 +225,6 @@ defmodule Prima.Authority.Transition do
   defp apply_handler(:invoke_bound, auth, _fun, {:invoke, inv}), do: invoke_bound(auth, inv)
   defp apply_handler(:invoke_unbound, auth, _fun, {:invoke, inv}), do: invoke_unbound(auth, inv)
   defp apply_handler(:tool_bound, auth, _fun, {:tool, t}), do: tool_bound(auth, t)
-
-  defp apply_handler(:external_bound, auth, _fun, {:external_tool, t}),
-    do: external_bound(auth, t)
 
   defp apply_handler(:control_plane_unbound, _auth, _fun, _target),
     do: {:deny, :unbound_control_plane}
@@ -334,37 +319,11 @@ defmodule Prima.Authority.Transition do
 
   def tool_granted?(%Authority{}, _tool, _action), do: false
 
-  @doc """
-  Does the authority's edge grant this remote tool on this server digest?
-
-  The membership half of the external-tool verdict, public for the same
-  reason as `tool_granted?/3`. Patterns match the remote tool name — the
-  edge names the server by digest, never by prefix.
-  """
-  @spec external_tool_granted?(Authority.t(), String.t() | nil, String.t()) :: boolean()
-  def external_tool_granted?(%Authority{resources: %{tool_servers: servers}}, digest, tool)
-      when is_list(servers) do
-    case Enum.find(servers, &(&1.server_digest == digest)) do
-      %{tool_patterns: patterns} -> Enum.any?(patterns, &Prima.ToolPattern.matches?(&1, tool))
-      nil -> false
-    end
-  end
-
-  def external_tool_granted?(%Authority{}, _digest, _tool), do: false
-
   defp tool_bound(auth, %{tool: tool, action: action}) do
     if tool_granted?(auth, tool, action) do
       {:allow_tool, {:tools, tool <> "." <> action}}
     else
       {:deny, :tool_not_granted}
-    end
-  end
-
-  defp external_bound(auth, %{server_digest: digest, tool: tool}) do
-    if external_tool_granted?(auth, digest, tool) do
-      {:allow_tool, {:tool_server, digest}}
-    else
-      {:deny, :tool_server_not_granted}
     end
   end
 
@@ -386,10 +345,6 @@ defmodule Prima.Authority.Transition do
   defp target_tag({:tool, %{tool: tool, action: action}})
        when is_binary(tool) and is_binary(action),
        do: :tool
-
-  defp target_tag({:external_tool, %{server_digest: digest, tool: tool}})
-       when is_binary(digest) and is_binary(tool),
-       do: :external_tool
 
   defp target_tag({:event, %{} = payload}) when not is_struct(payload), do: :event
 

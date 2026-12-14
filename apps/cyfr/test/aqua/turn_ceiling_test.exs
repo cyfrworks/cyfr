@@ -3,13 +3,11 @@
 
 defmodule Aqua.TurnCeilingTest do
   @moduledoc """
-  A turn reaches exactly what its soul's tool list names. At the turn: a
-  person's message to Aqua is admitted and its turn runs to its answer.
-  At the gate: under the turn's authority
-  (`Aqua.Loop.Turn.authority/2`) and its lineage, a catalog action the
-  soul's list names passes, and the same action is refused by the gate
-  once the list no longer names it. A crew member reaches no more than the
-  soul: its own file that names tools is refused, and its turn runs
+  A turn is offered exactly what its soul's tool list names. At the turn:
+  a person's message to Aqua is admitted and its turn runs to its answer.
+  At the gate: with the turn's lineage, a catalog action passes
+  (`Sanctum.Gate.call_in_turn/4`). A crew member is offered no more than
+  the soul: its own file that names tools is refused, and its turn runs
   nothing.
   """
 
@@ -19,7 +17,6 @@ defmodule Aqua.TurnCeilingTest do
   alias Arca.ThreadStorage, as: Threads
   alias Cyfr.Bus.ThreadEvent
   alias Cyfr.Test.{AthanorFixture, Instances, ScriptedWorker}
-  alias Prima.Refusal
 
   @model "r:local.openai"
 
@@ -83,17 +80,9 @@ defmodule Aqua.TurnCeilingTest do
     }
   end
 
-  defp soul_tools(ctx) do
-    {:ok, %{agent: %{tools: tools}}} = Aqua.Files.Index.snapshot(ctx, "aqua")
-    tools
-  end
-
-  # `notes.list` called from the turn `lineage` names, under the authority
-  # of a turn whose soul lists `tools`.
-  defp list_notes(guest, tools, lineage) do
-    authority = Aqua.Loop.Turn.authority(tools, [])
-    Aqua.Ops.call_in_chain("notes", guest, %{"action" => "list"}, authority, lineage: lineage)
-  end
+  # `notes.list` called from the turn `lineage` names.
+  defp list_notes(guest, lineage),
+    do: Aqua.Ops.call_in_turn("notes", guest, %{"action" => "list"}, lineage: lineage)
 
   test "at the turn: a person's message to Aqua is admitted and its turn runs to its answer",
        %{ctx: ctx, thread: thread} do
@@ -110,22 +99,12 @@ defmodule Aqua.TurnCeilingTest do
     refute Enum.any?(rows, &(&1.kind == "system"))
   end
 
-  test "at the gate: under the turn's authority and lineage, a catalog action the soul's list " <>
-         "names passes, and the gate refuses it once the list no longer names it",
+  test "at the gate: with the turn's lineage, a catalog action passes",
        %{ctx: ctx, thread: thread} do
     lineage = running_turn!(ctx, thread)
     guest = Sanctum.Context.enter_guest(ctx)
 
-    listed = soul_tools(ctx)
-    assert "notes.list" in listed
-    assert {:ok, _notes} = list_notes(guest, listed, lineage)
-
-    :ok = Cyfr.Test.AquaTool.switch!(ctx, "notes.list")
-    unlisted = soul_tools(ctx)
-    refute "notes.list" in unlisted
-
-    assert {:error, %Refusal{stage: :admission, reason: {:invoke_denied, :tool_not_granted}}} =
-             list_notes(guest, unlisted, lineage)
+    assert {:ok, _notes} = list_notes(guest, lineage)
   end
 
   test "a crew member's own file that names tools is refused, and its turn runs nothing",

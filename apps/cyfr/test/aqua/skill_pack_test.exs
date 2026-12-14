@@ -298,13 +298,12 @@ defmodule Aqua.SkillPackTest do
       "usage" => %{"input_tokens" => 10, "output_tokens" => 5}
     }
 
-  # A turn's in-chain call of the offer under the soul's authority.
+  # A turn's call of the offer.
   defp offer(ctx, args, lineage) do
-    Sanctum.Gate.call_in_chain(
+    Sanctum.Gate.call_in_turn(
       "aqua",
       Sanctum.Context.enter_guest(ctx),
       Map.put(args, "action", "skill_pack"),
-      Prima.Authority.turn(Prima.AgentRef.ref("aqua"), ["aqua.skill_pack"], [], :automatic),
       lineage: lineage
     )
   end

@@ -57,14 +57,41 @@ defmodule Opus.ChargeTest do
 
     refute Map.has_key?(Keyword.fetch!(opts, :charge), :generation)
 
-    # A charge the options carry is discarded: under an attempt one is
-    # minted in its place, under none there is none.
+    # A charge the options carry is discarded: one is minted in its place,
+    # and there is none without an attempt to mint it under.
     named = %{id: "chg_named", attempt: attempt, holder_execution_id: "exec_x"}
     opts = Sanctum.Authority.charge_identity([charge: named], attempt)
     assert %{id: "chg_" <> minted, attempt: ^attempt} = Keyword.fetch!(opts, :charge)
     refute "chg_" <> minted == named.id
-    assert [] = Sanctum.Authority.charge_identity([charge: named], nil)
-    assert [ctx: nil] = Sanctum.Authority.charge_identity([ctx: nil], nil)
+
+    assert_raise FunctionClauseError, fn ->
+      apply(Sanctum.Authority, :charge_identity, [[charge: named], nil])
+    end
+  end
+
+  test "a child that names no parent, or no parent's attempt, is refused alike and admits nothing",
+       %{ctx: ctx, auth: auth, root_id: root_id, attempt: attempt} do
+    for unnamed <- [[attempt: attempt], [parent_execution_id: root_id]] do
+      assert_raise ArgumentError, "a child names its parent and the parent's attempt", fn ->
+        Opus.run_child(auth, @child, nil, @call, [ctx: ctx, declared_needs: []] ++ unnamed)
+      end
+
+      assert_raise ArgumentError, "a child names its parent and the parent's attempt", fn ->
+        Opus.admit_child(
+          auth,
+          @child,
+          nil,
+          @call,
+          [ctx: ctx, declared_needs: [], child_key: "key_unnamed"] ++ unnamed
+        )
+      end
+    end
+
+    assert [] =
+             Arca.Repo.all(Arca.Schemas.ExecutionAttempt)
+             |> Enum.reject(&(&1.execution_id == root_id))
+
+    assert Sanctum.TestContext.invoke_budget(auth).in_flight == 0
   end
 
   test "a full reservation refuses an unnamed child before anything runs", %{

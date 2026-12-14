@@ -629,6 +629,15 @@ defmodule Prima.Refusal do
 
   defp row({:conflict, message}) when is_binary(message), do: {:conflict, message}
 
+  # An outside tool server whose configuration moved since the call was
+  # offered or admitted (`Opus.ToolServers.Proxy`): the call is refused
+  # before anything reaches the server, and only a fresh read of the
+  # server's tools can offer it again.
+  defp row({:server_moved, server}) when is_binary(server),
+    do:
+      {:conflict,
+       "Server '#{server}' changed since its tools were read, so nothing was sent to it."}
+
   defp row({:unavailable, what}) when is_binary(what),
     do: {:unavailable, "#{what} is unavailable — retry shortly"}
 

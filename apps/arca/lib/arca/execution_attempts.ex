@@ -25,8 +25,8 @@ defmodule Arca.ExecutionAttempts do
   `{:error, :no_athanor}`, a `!` function raises. The empty string is an
   identity that was never resolved, so a guard that took it would filter
   on `athanor_id == ""`, match nothing and answer an ordinary empty
-  result where the refusal belongs. The sweeps — `renew/4`, `lapse/4`,
-  `list_stale/3` and the two retention primitives — carry no actor: they
+  result where the refusal belongs. The sweeps — `lapse/4`, `list_stale/3`
+  and the two retention primitives — carry no actor: they
   take first the CYFR whose file they read (a `t:Prima.Instance.t/0`), and
   say why where they stand.
 
@@ -221,58 +221,6 @@ defmodule Arca.ExecutionAttempts do
     case Keyword.get(opts, :attempt) do
       nil -> nil
       attempt -> Prima.Instance.Wire.local!(attempt, :attempt)
-    end
-  end
-
-  @doc """
-  Renew the lease `attempt` holds, under its grant (`grant:` and
-  `verify:`, `Arca.ExecutionStanding`). `{:ok, until}` when the attempt
-  still owns its running execution and its grant stands; `:lost` when the
-  store answered and it does not (it ended, lapsed, or its grant was
-  refused or missing); `:unavailable` when
-  the store, or the check, could not answer, or `instance`'s opening is
-  not open here.
-  """
-  @spec renew(Prima.Instance.t(), String.t(), DateTime.t(), keyword()) ::
-          {:ok, DateTime.t()} | :lost | :unavailable
-  def renew(%Prima.Instance{} = instance, attempt, %DateTime{} = until, opts)
-      when is_binary(attempt) and is_list(opts) do
-    # Fail-open default: a store that cannot answer is `:unavailable`, which the holder tolerates only inside its lease.
-    Arca.Repo.Errors.on_file(instance, "Arca.ExecutionAttempts.renew", :unavailable, fn ->
-      case Arca.ExecutionStanding.inputs(opts, fn ->
-             Arca.ExecutionStanding.stored(:any, attempt)
-           end) do
-        {:ok, nil, _verify} -> :lost
-        {:ok, grant, verify} -> renew_standing(attempt, until, grant, verify)
-        {:error, :missing_grant} -> :lost
-      end
-    end)
-    |> Arca.Data.project()
-  end
-
-  # arca:unscoped-ok the runner renews the attempt it holds; the id comes
-  # from trusted runtime state, never from a request, and the grant names
-  # its athanor.
-  defp renew_standing(attempt, until, grant, verify) do
-    fn ->
-      Arca.ExecutionStanding.verify!(grant, verify)
-
-      {count, _} =
-        from(a in ExecutionAttempt,
-          where: a.attempt == ^attempt and a.state == "running",
-          where: a.athanor_id == ^grant.athanor_id and a.athanor_generation == ^grant.generation,
-          where: a.attempt in subquery(owner(attempt))
-        )
-        |> Arca.Repo.update_all(set: [lease_until: until])
-
-      count
-    end
-    |> Arca.Repo.locking_transaction()
-    |> case do
-      {:ok, 1} -> {:ok, until}
-      {:ok, _count} -> :lost
-      {:error, :unavailable} -> :unavailable
-      {:error, _refused} -> :lost
     end
   end
 

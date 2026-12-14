@@ -4,12 +4,12 @@ defmodule Prima.Test.AuthorityFixtures do
   @moduledoc """
   Shared fixtures for the Authority test suite: a small graph as its
   manifests build it (`Sanctum.Authority.Manifest`), with named needs, an
-  unnamed edge, a privileged onward edge (for trampoline tests) and
-  tool/tool-server resources.
+  unnamed edge, a privileged onward edge (for trampoline tests) and tool
+  resources.
 
   Graph:
 
-      daily-report ─@ingress→ (tools: storage.read, tool server gh)
+      daily-report ─@ingress→ (tools: storage.read)
       daily-report ─|source→ supabase (need key, attached, egress, storage tools)
       daily-report ─|dest──→ supabase (need key, disclose-only)
       daily-report ────────→ ta       (invocation-only, unnamed slot)
@@ -23,11 +23,9 @@ defmodule Prima.Test.AuthorityFixtures do
   @callee "r:supabase.com.database"
   @http "r:local.http"
   @reagent "r:local.ta"
-  @server_digest "sha256:github-server"
 
   def caller_ref, do: @caller
   def callee_ref, do: @callee
-  def server_digest, do: @server_digest
 
   @doc "An attach rule's wire map: the bearer header."
   def attach_map,
@@ -55,18 +53,7 @@ defmodule Prima.Test.AuthorityFixtures do
           "limits" => limits_map(),
           "edges" => %{
             "@ingress" => %{
-              "tools" => ["storage.read"],
-              "tool_servers" => [
-                %{
-                  "server_digest" => @server_digest,
-                  "server_name" => "github",
-                  "tool_patterns" => ["issues.*", "repo_get"],
-                  "record" => %{
-                    "address" => "https://api.github.example/mcp",
-                    "headers" => [%{"name" => "authorization", "entry" => "github"}]
-                  }
-                }
-              ]
+              "tools" => ["storage.read"]
             },
             "#{@callee}|source" => %{
               "needs" => %{"key" => Map.put(need(), "attach", attach_map())},

@@ -18,8 +18,8 @@ defmodule Aqua.Loop.Policy do
        or `execution.run_stream`, an outside server's tool by its
        `server:tool`.
     3. **Run, or ask first.** Under the soul's `tools_mode` `automatic`
-       every offered call runs. Under `manual` (`:tools_mode`, the turn's
-       authority's `ask`) each asks first, `{:ask, key, then}`: `key` its
+       every offered call runs. Under `manual` (`:tools_mode`) each asks
+       first, `{:ask, key, then}`: `key` its
        key as the offered set holds it, `then` what it does once its
        person allows it. The loop asks the `tool <key>` question for the
        call's step (`Sanctum.Questions.ask_step/3`), which a standing

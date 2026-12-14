@@ -45,10 +45,6 @@ defmodule Arca.Execution do
   @spec terminal_statuses() :: [String.t()]
   def terminal_statuses, do: @terminal_statuses
 
-  @doc "Every kind an execution row can carry."
-  @spec kinds() :: [String.t()]
-  def kinds, do: Row.kinds()
-
   @doc "The columns a start writes, for the write path to pin its attrs against."
   @spec start_fields() :: [atom()]
   def start_fields, do: Row.start_fields()
@@ -151,9 +147,9 @@ defmodule Arca.Execution do
     child is admitted under; the parent barrier holds it while it owns its
     running parent, running with no cancel asked of it
     (`Arca.ExecutionAttempts.hold_for_child!/3`), and admission is refused
-    `{:error, :parent_ended}` otherwise. The barrier applies to every row
-    that names a parent: without the option it holds the parent's current
-    attempt, read in the transaction.
+    `{:error, :parent_ended}` otherwise. A row names a parent and its
+    attempt together, or neither: one without the other is refused
+    `{:error, :parent_ended}`.
   - `:payloads` — staged payloads (`Arca.ExecutionPayloads.Staged`)
     committed for the attempt in the same transaction; one that cannot
     be kept refuses admission `{:error, {:payload_not_retained, why}}`.
@@ -345,21 +341,12 @@ defmodule Arca.Execution do
           {nil, nil} ->
             nil
 
-          {parent_id, parent_attempt} when is_binary(parent_id) ->
-            parent_attempt = parent_attempt || current_attempt_of(athanor_id, parent_id)
-
-            if is_nil(parent_attempt) or
-                 Arca.ExecutionAttempts.hold_for_child!(
-                   actor,
-                   parent_id,
-                   parent_attempt,
-                   grant
-                 ) != 1,
-               do: Arca.Repo.rollback(:parent_ended)
-
+          {parent_id, parent_attempt} when is_binary(parent_id) and is_binary(parent_attempt) ->
+            held = Arca.ExecutionAttempts.hold_for_child!(actor, parent_id, parent_attempt, grant)
+            if held != 1, do: Arca.Repo.rollback(:parent_ended)
             parent_attempt
 
-          {nil, _declared} ->
+          _one_without_the_other ->
             Arca.Repo.rollback(:parent_ended)
         end
 
@@ -439,18 +426,6 @@ defmodule Arca.Execution do
     end
   end
 
-  # The attempt that owns `parent_id` now, read in the admission's
-  # transaction: the one a child that declared none is held against.
-  # arca:db-raise-ok inside the caller's transaction
-  defp current_attempt_of(athanor_id, parent_id) do
-    Arca.Repo.one(
-      from(e in Row,
-        where: e.athanor_id == ^athanor_id and e.id == ^parent_id,
-        select: e.current_attempt
-      )
-    )
-  end
-
   # A root records the origin its caller names; a child carries its
   # parent's, read in the admitting transaction, and one naming another is
   # refused. No default stands in for an origin: a root naming none, or a
@@ -507,7 +482,7 @@ defmodule Arca.Execution do
   Lists the recent executions of the actor's athanor, newest first, with
   optional filters, each with what a run's listing reads of it: who
   started it (`origin`) and who (`caller`), and what `execution.retry`'s
-  rule reads (`kind`, `schedule_id`, `current_attempt`). An actor without
+  rule reads (`schedule_id`, `current_attempt`). An actor without
   an athanor is
   `{:error, :no_athanor}`.
 
@@ -619,7 +594,6 @@ defmodule Arca.Execution do
             :resolver_digest,
             :activation_digest,
             :origin,
-            :kind,
             :schedule_id,
             :current_attempt,
             :caller,

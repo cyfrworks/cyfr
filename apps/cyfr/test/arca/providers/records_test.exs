@@ -192,6 +192,7 @@ defmodule Arca.Providers.RecordsTest do
             athanor_id: ctx.athanor_id,
             user_id: ctx.user_id,
             reference: "r:local.pay:0.1.0",
+            function: "api#run",
             status: "completed",
             started_at: now
           }
@@ -237,6 +238,7 @@ defmodule Arca.Providers.RecordsTest do
             athanor_id: ctx.athanor_id,
             user_id: ctx.user_id,
             reference: "r:local.pay:0.1.0",
+            function: "api#run",
             status: "running",
             started_at: DateTime.utc_now(),
             current_attempt: "att_1"

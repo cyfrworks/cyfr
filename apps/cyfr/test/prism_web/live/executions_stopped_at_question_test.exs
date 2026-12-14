@@ -105,6 +105,7 @@ defmodule PrismWeb.ExecutionsStoppedAtQuestionTest do
         attached(setup,
           ctx: root.ctx,
           parent_execution_id: root.execution_id,
+          parent_attempt: root.attempt,
           root_execution_id: root.execution_id
         )
 

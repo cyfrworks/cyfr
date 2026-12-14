@@ -599,8 +599,8 @@ defmodule Opus.Host.AttachedFetchTest do
 
   # A root of the scenario's reagent at its release, naming the entry
   # `:connection` names, or none: a visit's when `:visitor_id` names its
-  # visitor, and a root's child with `:parent_execution_id` and
-  # `:root_execution_id`.
+  # visitor, and a root's child with `:parent_execution_id`,
+  # `:parent_attempt` and `:root_execution_id`.
   defp attempt!(ctx, scenario, opts) do
     AttemptFixtures.attached!(
       [
@@ -611,7 +611,13 @@ defmodule Opus.Host.AttachedFetchTest do
         limits: scenario.limits,
         connection: Keyword.get(opts, :connection),
         timeout_ms: Keyword.get(opts, :timeout_ms, 60_000)
-      ] ++ Keyword.take(opts, [:visitor_id, :parent_execution_id, :root_execution_id])
+      ] ++
+        Keyword.take(opts, [
+          :visitor_id,
+          :parent_execution_id,
+          :parent_attempt,
+          :root_execution_id
+        ])
     )
   end
 
@@ -1731,6 +1737,7 @@ defmodule Opus.Host.AttachedFetchTest do
 
         attempt!(ctx, scenario,
           parent_execution_id: root.execution_id,
+          parent_attempt: root.attempt,
           root_execution_id: root.execution_id
         )
       end
@@ -1762,6 +1769,7 @@ defmodule Opus.Host.AttachedFetchTest do
       child =
         attempt!(ctx, scenario,
           parent_execution_id: root.execution_id,
+          parent_attempt: root.attempt,
           root_execution_id: root.execution_id
         )
 

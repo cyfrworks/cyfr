@@ -25,7 +25,7 @@ defmodule Sanctum.Proxy do
   A proxied call is admitted before it runs, like any other. The gate
   asks `c:resolve/4` first — is there such a tool the caller may reach
   from its plane — and records its decision on the answer; only an
-  admitted call is then run through `c:dispatch/5`, with the target
+  admitted call is then run through `c:dispatch/4`, with the target
   `c:resolve/4` answered. The target is the implementation's own and the
   gate never looks inside it.
 
@@ -37,7 +37,7 @@ defmodule Sanctum.Proxy do
   unknown. Every other refusal either callback makes is a reason
   `Sanctum.Refusals.classify/1` knows, or a `%Prima.Refusal{}` already
   built, never a bare sentence: `c:resolve/4`'s are the admission's,
-  `c:dispatch/5`'s the call's.
+  `c:dispatch/4`'s the call's.
 
   ## Fail closed
 
@@ -98,8 +98,13 @@ defmodule Sanctum.Proxy do
   it exposes (its patterns select a tool, and a reserved name, `@resources`
   or `@prompts`, is exposed while the server declares that offering), and
   the plane one the server is reachable from.
-  `opts[:server]` is the server row the caller already judged, which the
-  target then names; without it the row is read once.
+  The row is read once, and the target names that revision.
+  `opts[:digest]`, given, is a condition the call stands on, a turn's
+  (`Sanctum.Gate.call_in_turn/4`): the digest of the server revision it
+  was offered under, refused `{:server_moved, server_name}` when the
+  row's (`Sanctum.ToolServerDigest.from_server/1`) is another or the
+  condition names none. It only refuses: a call it lets through resolves as one
+  without it.
   """
   @callback resolve(name :: String.t(), Context.t(), plane(), opts :: keyword()) ::
               {:ok, target()} | {:error, reason()}
@@ -107,12 +112,9 @@ defmodule Sanctum.Proxy do
   @doc """
   Run the call `target` names from `plane`: the call an admitted
   `c:resolve/4` answer names, a tool's call or, for a reserved name, the
-  read its `method` names of the server's resources or prompts. `opts`
-  carries what the gate derived for an in-chain call under its chain's
-  attempt, which its row is admitted under: `:execution_id`, the id the
-  gate minted, and `:hold`, the charge it took.
+  read its `method` names of the server's resources or prompts.
   """
-  @callback dispatch(target(), Context.t(), args :: map(), plane(), opts :: keyword()) ::
+  @callback dispatch(target(), Context.t(), args :: map(), plane()) ::
               {:ok, map()} | {:error, reason()}
 
   @typedoc """
@@ -157,14 +159,14 @@ defmodule Sanctum.Proxy do
   @doc """
   The listings of the caller's athanor's servers named `server_names`
   that answer, read now, starting and asking no other server: what a turn
-  hands (`Aqua.Loop.Turn`) and what its start holds the grant to, each
-  narrowed by the servers' exposure as one reading (`Aqua.Loop`). A server
+  hands (`Aqua.Loop.Turn`) and the revision each call of it stands on,
+  each narrowed by the servers' exposure as one reading (`Aqua.Loop`). A server
   that does not answer is absent.
   """
   @callback list_external_tools(Context.t(), server_names :: [String.t()]) :: [server_listing()]
 
   @doc """
-  The argument names a proxied call's `c:dispatch/5` never carries to its
+  The argument names a proxied call's `c:dispatch/4` never carries to its
   server: the action the gate routed on and the lineage the host stamps.
   A third-party server is told none of them, so a tool whose parameters
   name one is never handed to a model (`Aqua.Loop.Request`).

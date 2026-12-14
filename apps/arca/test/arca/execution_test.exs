@@ -33,7 +33,7 @@ defmodule Arca.ExecutionTest do
       assert changeset.valid?
     end
 
-    test "a reagent's run names the function it calls, canonically, a tool call names none, and no row is a turn" do
+    test "a run names the function it calls, canonically" do
       base = %{
         id: "exec_function_check",
         root_execution_id: "exec_function_check",
@@ -44,8 +44,7 @@ defmodule Arca.ExecutionTest do
         status: "running"
       }
 
-      # A row is a reagent's run unless it says otherwise, and that run
-      # must name its function.
+      # A run must name its function.
       refute Row.start_changeset(base).valid?
       assert {"can't be blank", _} = Row.start_changeset(base).errors[:function]
 
@@ -58,15 +57,6 @@ defmodule Arca.ExecutionTest do
         refute changeset.valid?, function
         assert {"is not a canonical function name", _} = changeset.errors[:function]
       end
-
-      assert Row.start_changeset(Map.put(base, :kind, "tool_call")).valid?
-
-      changeset = Row.start_changeset(Map.merge(base, %{kind: "tool_call", function: "api#run"}))
-      refute changeset.valid?
-      assert {"is named only by a reagent's run", _} = changeset.errors[:function]
-
-      # A turn is Aqua's, never an execution.
-      refute Row.start_changeset(Map.put(base, :kind, "turn")).valid?
     end
 
     test "keeps an absent caller absent and refuses a supplied one the codec refuses" do
@@ -172,23 +162,6 @@ defmodule Arca.ExecutionTest do
       assert {:status, _} = hd(changeset.errors)
     end
 
-    test "validates kind inclusion" do
-      attrs = %{
-        id: "exec_test123",
-        root_execution_id: "exec_test123",
-        reference: ~s({"local": "./test.wasm"}),
-        user_id: "user_abc",
-        athanor_id: @athanor,
-        started_at: DateTime.utc_now(),
-        status: "running",
-        kind: "entry"
-      }
-
-      changeset = Row.start_changeset(attrs)
-      refute changeset.valid?
-      assert [kind: _] = changeset.errors
-    end
-
     test "accepts optional fields" do
       attrs = %{
         id: "exec_test123",
@@ -247,10 +220,20 @@ defmodule Arca.ExecutionTest do
           },
           attrs
         ),
-        grant: Arca.Test.Actor.grant(@athanor),
-        verify: &Arca.Test.Actor.admits/1
+        parent_attempt(attrs) ++
+          [grant: Arca.Test.Actor.grant(@athanor), verify: &Arca.Test.Actor.admits/1]
       )
     end
+
+    # A child is admitted under the attempt that owns its parent's row.
+    defp parent_attempt(%{parent_execution_id: parent}) when is_binary(parent) do
+      case Arca.Repo.get(Row, parent) do
+        %{current_attempt: attempt} -> [parent_attempt: attempt]
+        nil -> []
+      end
+    end
+
+    defp parent_attempt(_root), do: []
 
     test "a root records the origin its caller names, and one naming none is refused" do
       assert {:ok, %{execution: root}} = admit_origin(%{origin: :programmatic})
@@ -547,7 +530,7 @@ defmodule Arca.ExecutionTest do
           },
           attrs
         ),
-        Arca.Test.Actor.standing(@athanor)
+        parent_attempt(attrs) ++ Arca.Test.Actor.standing(@athanor)
       )
     end
   end
@@ -1079,6 +1062,30 @@ defmodule Arca.ExecutionTest do
       {id, attempt.attempt}
     end
 
+    # The attempt claimed by a runner, and the holder that renews it
+    # (`Arca.ExecutionAttempts.renew_held/4`).
+    defp held!(attempt) do
+      :ok =
+        Arca.ExecutionAttempts.claim(
+          Arca.Test.Actor.in_athanor(@athanor),
+          attempt,
+          1,
+          "r",
+          Arca.Test.Actor.stored()
+        )
+
+      %{service_id: nil, boot_id: "node@test", runner: "r"}
+    end
+
+    defp renew(attempt, holder) do
+      Arca.ExecutionAttempts.renew_held(
+        Arca.Test.Actor.in_athanor(@athanor),
+        attempt,
+        holder,
+        Arca.Test.Actor.stored()
+      )
+    end
+
     test "returns running executions whose lease has lapsed, with the attempt beside the row" do
       {id, attempt} = running!(DateTime.add(DateTime.utc_now(), -60, :second))
 
@@ -1115,15 +1122,8 @@ defmodule Arca.ExecutionTest do
 
       assert observed.attempt == live
 
-      renewed_until = DateTime.add(DateTime.utc_now(), 180, :second)
-
-      assert {:ok, ^renewed_until} =
-               Arca.ExecutionAttempts.renew(
-                 Arca.Test.Actor.instance(),
-                 live,
-                 renewed_until,
-                 Arca.Test.Actor.stored()
-               )
+      holder = held!(live)
+      assert {:ok, %DateTime{}} = renew(live, holder)
 
       assert {0, _, _, []} =
                Execution.mark_failed_if_running(
@@ -1137,13 +1137,7 @@ defmodule Arca.ExecutionTest do
                )
 
       # A stale attempt can neither renew nor finish the row…
-      assert :lost =
-               Arca.ExecutionAttempts.renew(
-                 Arca.Test.Actor.instance(),
-                 "att_stale",
-                 renewed_until,
-                 Arca.Test.Actor.stored()
-               )
+      assert :lost = renew("att_stale", holder)
 
       assert {:error, :not_running} =
                Execution.record_end(
@@ -1172,14 +1166,9 @@ defmodule Arca.ExecutionTest do
 
     test "a renewed lease takes an execution out of the sweep" do
       {id, attempt} = running!(DateTime.add(DateTime.utc_now(), -60, :second))
+      holder = held!(attempt)
 
-      assert {:ok, _} =
-               Arca.ExecutionAttempts.renew(
-                 Arca.Test.Actor.instance(),
-                 attempt,
-                 DateTime.add(DateTime.utc_now(), 180, :second),
-                 Arca.Test.Actor.stored()
-               )
+      assert {:ok, _} = renew(attempt, holder)
 
       stale_ids =
         Execution.list_stale_running(Arca.Test.Actor.instance(), DateTime.utc_now())
@@ -1198,13 +1187,7 @@ defmodule Arca.ExecutionTest do
           Arca.Test.Actor.stored()
         )
 
-      assert :lost =
-               Arca.ExecutionAttempts.renew(
-                 Arca.Test.Actor.instance(),
-                 attempt,
-                 DateTime.add(DateTime.utc_now(), 180, :second),
-                 Arca.Test.Actor.stored()
-               )
+      assert :lost = renew(attempt, holder)
     end
 
     test "a sweep fails the lapsed attempt's row and retires the attempt" do

@@ -8,8 +8,8 @@ defmodule Prima.Authority.Blob do
   A blob is one JSON document: a map of graph nodes (name-level entry
   refs) to their resolved limits and outgoing edges. Edges are keyed by
   target ref plus named-need slot and carry the exact resources that edge
-  grants — egress, storage, expanded tool actions, tool servers and
-  unbound credential needs. The reserved `"@ingress"` edge carries the
+  grants — egress, storage, expanded tool actions and unbound credential
+  needs. The reserved `"@ingress"` edge carries the
   resources the source node receives when invoked directly.
 
   Parsing is a fail-closed allowlist: unknown keys anywhere, malformed
@@ -61,26 +61,14 @@ defmodule Prima.Authority.Blob do
             required(:attach) => attach(),
             optional(:disclose) => boolean()
           }
-    @typedoc """
-    A tool server a grant names: the digest it is pinned to, its name,
-    the patterns granted and the `record` of what it reaches (`Prima.Authority.Blob.server_record?/1`).
-    """
-    @type tool_server :: %{
-            server_digest: String.t(),
-            server_name: String.t(),
-            tool_patterns: [String.t()],
-            record: map()
-          }
-
     @type t :: %__MODULE__{
             egress: egress() | nil,
             storage: storage() | nil,
             tools: [String.t()],
-            tool_servers: [tool_server()],
             needs: %{optional(String.t()) => need()}
           }
 
-    defstruct egress: nil, storage: nil, tools: [], tool_servers: [], needs: %{}
+    defstruct egress: nil, storage: nil, tools: [], needs: %{}
 
     # A nil edge (an authority with `resources: :none`) and a nil resource
     # group read as empty lists, and an empty list grants nothing.
@@ -236,13 +224,6 @@ defmodule Prima.Authority.Blob do
     |> put_resource("egress", edge.egress && string_lists_to_map(edge.egress))
     |> put_resource("storage", edge.storage && string_lists_to_map(edge.storage))
     |> put_resource("tools", if(edge.tools == [], do: nil, else: edge.tools))
-    |> put_resource(
-      "tool_servers",
-      if(edge.tool_servers == [],
-        do: nil,
-        else: Enum.map(edge.tool_servers, &tool_server_to_map/1)
-      )
-    )
     |> put_resource("needs", if(edge.needs == %{}, do: nil, else: needs_to_map(edge.needs)))
   end
 
@@ -267,15 +248,6 @@ defmodule Prima.Authority.Blob do
     map
     |> Enum.reject(fn {_k, v} -> is_nil(v) end)
     |> Map.new(fn {k, v} -> {Atom.to_string(k), v} end)
-  end
-
-  defp tool_server_to_map(server) do
-    %{
-      "server_digest" => server.server_digest,
-      "server_name" => server.server_name,
-      "tool_patterns" => server.tool_patterns,
-      "record" => server.record
-    }
   end
 
   # ============================================================================
@@ -458,7 +430,6 @@ defmodule Prima.Authority.Blob do
     "egress" => :egress,
     "storage" => :storage,
     "tools" => :tools,
-    "tool_servers" => :tool_servers,
     "needs" => :needs
   }
 
@@ -533,20 +504,6 @@ defmodule Prima.Authority.Blob do
     end
   end
 
-  defp validate_resource(:tool_servers, raw) when is_list(raw) do
-    raw
-    |> Enum.reduce_while({:ok, []}, fn server_raw, {:ok, acc} ->
-      case validate_tool_server(server_raw) do
-        {:ok, server} -> {:cont, {:ok, [server | acc]}}
-        {:error, _} = err -> {:halt, err}
-      end
-    end)
-    |> case do
-      {:ok, servers} -> {:ok, Enum.reverse(servers)}
-      {:error, _} = err -> err
-    end
-  end
-
   defp validate_resource(:needs, raw) when is_map(raw) and map_size(raw) > 0 do
     Enum.reduce_while(raw, {:ok, %{}}, fn {name, need_raw}, {:ok, acc} ->
       case validate_need(name, need_raw) do
@@ -585,98 +542,6 @@ defmodule Prima.Authority.Blob do
         error -> error
       end
     end)
-  end
-
-  # Match grants by server digest. server_name identifies configuration
-  # drift; record is what the server reaches as the grant recorded it.
-  defp validate_tool_server(raw) when is_map(raw) do
-    with :ok <-
-           keys_or_reason(raw, [
-             "server_digest",
-             "server_name",
-             "tool_patterns",
-             "record"
-           ]),
-         {:ok, digest} <- required_string(raw, "server_digest"),
-         {:ok, name} <- required_string(raw, "server_name"),
-         {:ok, patterns} <- required_string_list(raw, "tool_patterns"),
-         :ok <- validate_tool_patterns(patterns),
-         true <- server_record?(raw["record"]) || {:error, "record is not a server record"} do
-      {:ok,
-       %{
-         server_digest: digest,
-         server_name: name,
-         tool_patterns: patterns,
-         record: raw["record"]
-       }}
-    end
-  end
-
-  defp validate_tool_server(_raw), do: {:error, "tool server must be an object"}
-
-  @doc """
-  Whether `record` is what a grant records of a tool server
-  (`Sanctum.ToolServerDigest.recorded/1`): its `address`, a non-empty
-  string, and exactly one of `headers` (an http server's) and `env` (a
-  program's), each a list sorted by name, each name once, of
-  `%{"name", "entry"}` with an optional `"scheme"` for a value naming a
-  vault entry, or `%{"name", "literal" => true}` for a literal, whose
-  value is never recorded. A program's record also holds its `folder`,
-  `"kept"` or `"scratch"`, and, each absent (never null) when unset, its
-  `hosts` (non-empty names, sorted, each once; `[]` reaches none, absent
-  every public host), and its `home_max_bytes` (a positive integer); an
-  http server's holds none of them. Any other member, a program's memory
-  bound among them, is no record.
-  """
-  @spec server_record?(term()) :: boolean()
-  def server_record?(%{"address" => address, "headers" => headers} = record)
-      when is_binary(address) and address != "" and map_size(record) == 2,
-      do: record_values?(headers)
-
-  def server_record?(%{"address" => address, "env" => env, "folder" => folder} = record)
-      when is_binary(address) and address != "" and folder in ["kept", "scratch"] do
-    record_values?(env) and
-      Enum.all?(Map.drop(record, ["address", "env", "folder"]), &program_setting?/1)
-  end
-
-  def server_record?(_record), do: false
-
-  defp program_setting?({"hosts", hosts}) when is_list(hosts),
-    do: Enum.all?(hosts, &nonempty?/1) and hosts == Enum.sort(Enum.uniq(hosts))
-
-  defp program_setting?({"home_max_bytes", bytes}), do: is_integer(bytes) and bytes > 0
-
-  defp program_setting?(_other), do: false
-
-  defp record_values?(values) when is_list(values) do
-    names = Enum.map(values, &(is_map(&1) && Map.get(&1, "name")))
-
-    Enum.all?(values, &record_value?/1) and names == Enum.sort(Enum.uniq(names))
-  end
-
-  defp record_values?(_values), do: false
-
-  defp record_value?(%{"name" => name, "literal" => true} = value) when map_size(value) == 2,
-    do: nonempty?(name)
-
-  defp record_value?(%{"name" => name, "entry" => entry} = value) do
-    nonempty?(name) and nonempty?(entry) and
-      case Map.keys(value) -- ["name", "entry"] do
-        [] -> true
-        ["scheme"] -> nonempty?(value["scheme"])
-        _other -> false
-      end
-  end
-
-  defp record_value?(_value), do: false
-
-  defp nonempty?(value), do: is_binary(value) and value != ""
-
-  defp validate_tool_patterns(patterns) do
-    case Enum.reject(patterns, &Prima.ToolPattern.valid?/1) do
-      [] -> :ok
-      bad -> {:error, "invalid tool patterns: #{Enum.join(bad, ", ")}"}
-    end
   end
 
   defp string_list_resource(raw, keys) do

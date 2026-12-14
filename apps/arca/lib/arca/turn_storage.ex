@@ -6083,9 +6083,12 @@ defmodule Arca.TurnStorage do
   @doc """
   Whether the turn `turn_id` still stands at `fence` under its standing
   (`opts`: `grant:` — `:stored` for the turn's own stamp — and `verify:`,
-  `Arca.ExecutionStanding`): the turn is `running` at that fence in the
-  actor's athanor, carries the grant's generation, and the check accepts
-  it, asked in one locking transaction. The gate admits a turn's in-chain
+  `Arca.ExecutionStanding`): the turn is the actor's own, `running` at
+  that fence in the actor's athanor, carries the grant's generation, and
+  the check accepts it, asked in one locking transaction. A turn runs as
+  the person who asked it (`requested_by`), so another person of the same
+  athanor naming it stands in no turn, nor does an actor that is no
+  person. The gate admits a turn's in-chain
   call on this (`Sanctum.Dispatch`). `false` for a turn that is not so,
   or has no stamp; the check's own refusal, `{:error, :missing_grant}`
   without both inputs, `{:error, :not_standing}` for a grant of another
@@ -6093,9 +6096,14 @@ defmodule Arca.TurnStorage do
   """
   @spec standing?(Prima.Actor.t(), String.t(), integer(), keyword()) ::
           boolean() | {:error, atom()}
-  def standing?(%Prima.Actor{athanor_id: athanor_id} = actor, turn_id, fence, opts)
-      when is_binary(athanor_id) and athanor_id != "" and is_binary(turn_id) and
-             is_integer(fence) and is_list(opts) do
+  def standing?(
+        %Prima.Actor{athanor_id: athanor_id, user_id: user_id} = actor,
+        turn_id,
+        fence,
+        opts
+      )
+      when is_binary(athanor_id) and athanor_id != "" and is_binary(user_id) and
+             is_binary(turn_id) and is_integer(fence) and is_list(opts) do
     Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.standing?", fn ->
       stored = fn ->
         from(t in Turn, where: t.athanor_id == ^athanor_id and t.id == ^turn_id)
@@ -6117,6 +6125,7 @@ defmodule Arca.TurnStorage do
             Arca.Repo.exists?(
               from(t in Turn,
                 where: t.athanor_id == ^athanor_id and t.id == ^turn_id and t.fence == ^fence,
+                where: t.requested_by == ^user_id,
                 where: t.status == "running" and t.athanor_generation == ^grant.generation
               )
             )
@@ -6135,6 +6144,10 @@ defmodule Arca.TurnStorage do
       end
     end)
   end
+
+  def standing?(%Prima.Actor{athanor_id: athanor_id}, _turn_id, _fence, _opts)
+      when is_binary(athanor_id) and athanor_id != "",
+      do: false
 
   def standing?(%Prima.Actor{}, _turn_id, _fence, _opts), do: {:error, :no_athanor}
 

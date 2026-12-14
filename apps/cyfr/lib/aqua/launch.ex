@@ -6,7 +6,7 @@ defmodule Aqua.Launch do
   The one dispatcher of a launch: an `execution.run` of something that is
   neither a hand nor an agent, which becomes an external-plane
   `execution.run` as a person, so the application roots on its own
-  manifest and the turn's authority is never widened into it. A launch is
+  manifest and nothing the turn was offered widens it. A launch is
   an offered `execution.run` a member called (`Aqua.Loop.Policy`), run
   (`run/3`) as the turn's person and held to what that decision read
   (`t:decided/0`).
