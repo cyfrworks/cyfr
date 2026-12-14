@@ -110,20 +110,22 @@ func TestWebhookUpdate_SendsFunctionAndArgsTemplate(t *testing.T) {
 // server returns.
 
 // A rotation says until when the old secret keeps working, the time the
-// answer carries and the span from now to it, and how to end it now; an
-// answer that names no such time claims none.
+// answer carries and the span from now to it, and how to end it now; a time
+// it cannot read claims none.
 func TestRenderWebhookRotated(t *testing.T) {
 	saved := webhookNow
 	t.Cleanup(func() { webhookNow = saved })
 	webhookNow = func() time.Time { return time.Date(2026, 11, 14, 6, 0, 0, 0, time.UTC) }
-	result := map[string]any{
-		"name":                "github-push",
-		"url":                 "https://cyfr.example.com/hooks/wh_abc",
-		"secret":              "whsec_newvalue",
-		"previous_expires_at": "2026-11-15T06:00:00.123456Z",
+	url := "https://cyfr.example.com/hooks/wh_abc"
+	rotated := ops.WebhookRotateAnswer{
+		Name:              "github-push",
+		Slug:              "wh_abc",
+		Url:               &url,
+		Secret:            "whsec_newvalue",
+		PreviousExpiresAt: "2026-11-15T06:00:00.123456Z",
 	}
 
-	out := captureStdout(t, func() { renderWebhookRotated(result) })
+	out := captureStdout(t, func() { renderWebhookRotated(rotated) })
 
 	head := "Webhook 'github-push' rotated.\n\n" +
 		"  URL:    https://cyfr.example.com/hooks/wh_abc\n" +
@@ -134,10 +136,88 @@ func TestRenderWebhookRotated(t *testing.T) {
 		t.Errorf("rotate printed:\n%s\nwant:\n%s", out, want)
 	}
 
-	delete(result, "previous_expires_at")
-	if out := captureStdout(t, func() { renderWebhookRotated(result) }); out != head {
-		t.Errorf("rotate with no end time printed:\n%s\nwant:\n%s", out, head)
+	rotated.PreviousExpiresAt = "soon"
+	if out := captureStdout(t, func() { renderWebhookRotated(rotated) }); out != head {
+		t.Errorf("rotate with no end time it reads printed:\n%s\nwant:\n%s", out, head)
 	}
+}
+
+// A rotation is done, and its secret is shown this once whatever its answer
+// looks like: an answer carrying only what its entry requires shows the
+// secret, with the webhook's path when it names no address.
+func TestWebhookRotate_ShowsTheSecretOfItsLeastAnswer(t *testing.T) {
+	answer := contractAnswer(t, "webhook.rotate", "rotated", "least",
+		map[string]any{"name": "ci", "slug": "wh_ci", "secret": "whsec_least"})
+	out, err := runCLI(t, newCLIServer(t, "", answer), "webhook", "rotate", "ci")
+	if err != nil || strings.Count(out, "whsec_least") != 1 || !strings.Contains(out, "New secret: whsec_least") ||
+		!strings.Contains(out, "Path:   /hooks/wh_ci") {
+		t.Errorf("printed %q, err = %v; want the secret once and the path", out, err)
+	}
+}
+
+// An answer to a rotation this command line cannot read is printed whole,
+// once, its secret included, with one line saying so, and the command
+// exits 0: the secret it was given is never lost, nor shown twice.
+func TestWebhookRotate_AnAnswerItCannotReadIsShownWholeOnce(t *testing.T) {
+	answer := `{"name":"ci","slug":"wh_ci","url":null,"signing_secret":"whsec_renamed",` +
+		`"rotated_at":"2026-11-14T06:00:00Z","previous_expires_at":"2026-11-15T06:00:00Z"}`
+	// What the command printed, stdout and stderr together.
+	out, err := runCLI(t, newCLIServer(t, "", answer), "webhook", "rotate", "ci")
+	if err != nil {
+		t.Fatalf("a completed rotation failed the command: %v", err)
+	}
+	if strings.Count(out, "whsec_renamed") != 1 {
+		t.Errorf("the secret is not shown exactly once: %q", out)
+	}
+	if want := "cyfr: CYFR's answer to webhook.rotate is not the shape this command line reads; shown as given."; !strings.Contains(out, want) {
+		t.Errorf("printed %q, want %q in it", out, want)
+	}
+}
+
+// A webhook and the list are read as their entries declare them: the least
+// answers show the webhook, and an answer that is not one is the command's
+// error.
+func TestWebhookGetAndList_ReadTheirAnswers(t *testing.T) {
+	hook := contractAnswer(t, "webhook.get", "webhook", "least",
+		map[string]any{"name": "ci", "slug": "wh_ci", "target_ref": "r:local.on-push", "function": "api#on-push"})
+	out, err := runCLI(t, newCLIServer(t, "", hook), "webhook", "get", "ci")
+	if err != nil || !strings.Contains(out, "Webhook: ci") || !strings.Contains(out, "Path:   /hooks/wh_ci") ||
+		!strings.Contains(out, "Target:           r:local.on-push") {
+		t.Errorf("get printed %q, err = %v", out, err)
+	}
+
+	out, err = runCLI(t, newCLIServer(t, "", webhookList(t, "ci")), "webhook", "list")
+	if err != nil || !strings.Contains(out, "ci") || strings.Contains(out, "No webhooks") {
+		t.Errorf("list printed %q, err = %v", out, err)
+	}
+
+	for _, args := range [][]string{{"webhook", "get", "ci"}, {"webhook", "list"}} {
+		if _, err := runCLI(t, newCLIServer(t, "", `{"webhooks":[{"name":"ci"}],"name":"ci"}`), args...); err == nil ||
+			!strings.Contains(err.Error(), "is not the shape this command line reads") {
+			t.Errorf("cyfr %v read an answer it cannot read: err = %v", args, err)
+		}
+	}
+}
+
+// webhookList is the declaration's least webhook list holding one least
+// webhook for each name, as a server answers it.
+func webhookList(t *testing.T, names ...string) string {
+	t.Helper()
+	var item map[string]any
+	if err := json.Unmarshal([]byte(contractAnswer(t, "webhook.get", "webhook", "least", nil)), &item); err != nil {
+		t.Fatal(err)
+	}
+	hooks := make([]any, 0, len(names))
+	for _, name := range names {
+		hook := map[string]any{}
+		for key, value := range item {
+			hook[key] = value
+		}
+		hook["name"] = name
+		hooks = append(hooks, hook)
+	}
+	return contractAnswer(t, "webhook.list", "webhooks", "least",
+		map[string]any{"webhooks": hooks, "count": len(hooks)})
 }
 
 // A span reads to the nearest minute, in hours and minutes.
@@ -172,12 +252,7 @@ func TestWebhookHelpSaysWhenTheOldSecretEnds(t *testing.T) {
 }
 
 func TestRenderWebhookList_Empty(t *testing.T) {
-	result := map[string]any{
-		"webhooks": []any{},
-		"count":    float64(0),
-	}
-
-	out := captureStdout(t, func() { renderWebhookList(result) })
+	out := captureStdout(t, func() { renderWebhookList(nil) })
 
 	if !strings.Contains(out, "No webhooks") {
 		t.Errorf("expected empty-state message, got:\n%s", out)
@@ -185,24 +260,23 @@ func TestRenderWebhookList_Empty(t *testing.T) {
 }
 
 func TestRenderWebhookList_TableFormat(t *testing.T) {
-	result := map[string]any{
-		"webhooks": []any{
-			map[string]any{
-				"name":       "github-push",
-				"target_ref": "r:local.gh",
-				"url":        "https://cyfr.example.com/hooks/wh_a",
-				"created_at": "2026-05-04T10:00:00Z",
-			},
-			map[string]any{
-				"name":       "stripe",
-				"target_ref": "r:local.stripe",
-				"url":        "https://cyfr.example.com/hooks/wh_b",
-				"created_at": "2026-05-04T11:00:00Z",
-			},
+	text := func(value string) *string { return &value }
+	hooks := []ops.WebhookListAnswerWebhooksItem{
+		{
+			Name:      "github-push",
+			TargetRef: "r:local.gh",
+			Url:       text("https://cyfr.example.com/hooks/wh_a"),
+			CreatedAt: text("2026-05-04T10:00:00Z"),
+		},
+		{
+			Name:      "stripe",
+			TargetRef: "r:local.stripe",
+			Url:       text("https://cyfr.example.com/hooks/wh_b"),
+			CreatedAt: text("2026-05-04T11:00:00Z"),
 		},
 	}
 
-	out := captureStdout(t, func() { renderWebhookList(result) })
+	out := captureStdout(t, func() { renderWebhookList(hooks) })
 
 	for _, want := range []string{"NAME", "TARGET", "URL", "github-push", "r:local.gh", "stripe"} {
 		if !strings.Contains(out, want) {
@@ -214,22 +288,21 @@ func TestRenderWebhookList_TableFormat(t *testing.T) {
 // get prints every header the webhook reads: the signature's, and the
 // timestamp and idempotency headers when set.
 func TestRenderWebhookDetail(t *testing.T) {
-	result := map[string]any{
-		"name":                   "with-template",
-		"url":                    "https://cyfr.example.com/hooks/wh_x",
-		"target_ref":             "r:local.h",
-		"function":               "api#on-push",
-		"signature_header":       "x-cyfr-signature",
-		"timestamp_header":       "x-cyfr-timestamp",
-		"idempotency_key_header": "x-github-delivery",
-		"rate_limit":             "100/1m",
-		"created_at":             "2026-05-04T10:00:00Z",
-		"args_template": map[string]any{
-			"channel": "alerts",
-		},
+	text := func(value string) *string { return &value }
+	hook := ops.WebhookGetAnswer{
+		Name:                 "with-template",
+		Url:                  text("https://cyfr.example.com/hooks/wh_x"),
+		TargetRef:            "r:local.h",
+		Function:             "api#on-push",
+		SignatureHeader:      "x-cyfr-signature",
+		TimestampHeader:      text("x-cyfr-timestamp"),
+		IdempotencyKeyHeader: text("x-github-delivery"),
+		RateLimit:            text("100/1m"),
+		CreatedAt:            text("2026-05-04T10:00:00Z"),
+		ArgsTemplate:         map[string]json.RawMessage{"channel": json.RawMessage(`"alerts"`)},
 	}
 
-	out := captureStdout(t, func() { renderWebhookDetail(result) })
+	out := captureStdout(t, func() { renderWebhookDetail(hook) })
 
 	want := "Webhook: with-template\n\n" +
 		"  URL:    https://cyfr.example.com/hooks/wh_x\n" +
@@ -245,9 +318,8 @@ func TestRenderWebhookDetail(t *testing.T) {
 		t.Errorf("get printed:\n%s\nwant:\n%s", out, want)
 	}
 
-	delete(result, "timestamp_header")
-	delete(result, "idempotency_key_header")
-	out = captureStdout(t, func() { renderWebhookDetail(result) })
+	hook.TimestampHeader, hook.IdempotencyKeyHeader = nil, nil
+	out = captureStdout(t, func() { renderWebhookDetail(hook) })
 	if strings.Contains(out, "Timestamp header") || strings.Contains(out, "Idempotency key") {
 		t.Errorf("get printed headers the webhook does not read:\n%s", out)
 	}

@@ -855,6 +855,101 @@ func TestLock_RetiresEachSessionAndUnlockNeedsTheSecretAgain(t *testing.T) {
 	}
 }
 
+// leastTicket is the least ticket session.unlock declares (the operation
+// contract's vector), for the session it reserved.
+func leastTicket(t *testing.T, session string) map[string]any {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "tests", "fixtures", "operation_contract.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var vector struct {
+		Operations []struct {
+			Tool    string                                `json:"tool"`
+			Action  string                                `json:"action"`
+			Answers map[string]map[string]json.RawMessage `json:"answers"`
+		} `json:"operations"`
+	}
+	if err := json.Unmarshal(raw, &vector); err != nil {
+		t.Fatal(err)
+	}
+	for _, op := range vector.Operations {
+		if op.Tool == "session" && op.Action == "unlock" {
+			var least map[string]any
+			if err := json.Unmarshal(op.Answers["ticket"]["least"], &least); err != nil {
+				t.Fatal(err)
+			}
+			least["session_id"] = session
+			return least
+		}
+	}
+	t.Fatal("the vector holds no session.unlock")
+	return nil
+}
+
+// An unlock CYFR answered its least ticket for the session it reserved goes
+// on to that ticket.
+func TestUnlock_GoesOnToTheLeastTicket(t *testing.T) {
+	home := newFakeHome(t)
+	b := newBox(t, home, t.TempDir())
+	setUpAndOpen(t, home, b)
+	var issued string
+	home.mu.Lock()
+	home.ticket = func(session string) map[string]any {
+		least := leastTicket(t, session)
+		issued = least["ticket"].(string)
+		return least
+	}
+	home.mu.Unlock()
+	if ticket := ticketOf(t, b.post("/open", nil), home); ticket == "" || ticket != issued {
+		t.Fatalf("the unlock went on to %q, want the ticket issued, %q", ticket, issued)
+	}
+}
+
+// A ticket CYFR issued that this device cannot read as the ticket for the
+// session it reserved (no expiry, no ticket, another session's) is no
+// refusal of the device's proof: the screen says it could not read it, the
+// ticket is in no sentence, and the lock kept before the ticket was asked
+// for still retires the session reserved.
+func TestUnlock_AnIssuedTicketItCannotReadIsNotARefusal(t *testing.T) {
+	for name, answer := range map[string]func(session string) map[string]any{
+		"no expiry": func(session string) map[string]any {
+			return map[string]any{"ticket": "TICKET-unread", "session_id": session}
+		},
+		"no ticket": func(session string) map[string]any {
+			return map[string]any{"session_id": session, "expires_at": 1}
+		},
+		"another session's": func(string) map[string]any {
+			return map[string]any{"ticket": "TICKET-unread", "session_id": "ses_other", "expires_at": 1}
+		},
+		"a quoted expiry": func(session string) map[string]any {
+			return map[string]any{"ticket": "TICKET-unread", "session_id": session, "expires_at": "1"}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			home := newFakeHome(t)
+			b := newBox(t, home, t.TempDir())
+			setUpAndOpen(t, home, b)
+			home.mu.Lock()
+			home.ticket = answer
+			home.mu.Unlock()
+
+			b.post("/open", nil)
+			page := b.page()
+			if strings.Contains(page, "did not accept this device's proof") ||
+				!strings.Contains(page, "CYFR answered this unlock in a way this device does not read") ||
+				strings.Contains(page, "TICKET-unread") {
+				t.Fatalf("the screen says:\n%s", page)
+			}
+
+			b.post("/lock", nil)
+			if !slices.Equal(home.locked, []string{"ses_1", "ses_2"}) {
+				t.Fatalf("locked %v: the reservation of the unread ticket was not retired", home.locked)
+			}
+		})
+	}
+}
+
 // A standing the CYFR ends locks the box, saying why, and drops the
 // certificate: the next unlock says hello again, with no setup token, and
 // the CYFR's door decides.

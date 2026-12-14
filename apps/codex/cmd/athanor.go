@@ -4,6 +4,9 @@
 package cmd
 
 import (
+	"bytes"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/cyfr/codex/internal/ops"
 	"slices"
@@ -56,20 +59,39 @@ func showAthanor(cmd *cobra.Command, args []string) error {
 		output.JSON(result)
 		return nil
 	}
-	fmt.Printf("%s (%s) — %s\n", str(result["name"]), str(result["route"]), str(result["status"]))
-	if settings, _ := result["settings"].(map[string]any); len(settings) > 0 {
+	var athanor ops.AthanorGetAnswer
+	if err := ops.ReadAnswer(result, &athanor); err != nil {
+		return errors.New("CYFR's answer to athanor.get is not the shape this command line reads.")
+	}
+	fmt.Printf("%s (%s) — %s\n", athanor.Name, athanor.Route, athanor.Status)
+	if settings := settingValues(athanor.Settings); len(settings) > 0 {
 		fmt.Println("  settings:")
 		for _, line := range settingLines(settings) {
 			fmt.Println("    " + line)
 		}
 	}
-	if provisioned, _ := result["provisioned"].(bool); !provisioned {
+	if !athanor.Provisioned {
 		fmt.Println("  not provisioned yet: retry it from the Aqua panel in CYFR")
-		if failure, _ := result["provisioning_failure"].(map[string]any); failure != nil {
-			fmt.Printf("  the last attempt failed at %s: %s\n", str(failure["step"]), str(failure["detail"]))
+		if failure := athanor.ProvisioningFailure; failure != nil {
+			fmt.Printf("  the last attempt failed at %s: %s\n", failure.Step, failure.Detail)
 		}
 	}
 	return nil
+}
+
+// settingValues is each setting's JSON value as the client reads one, its
+// numbers kept as written.
+func settingValues(settings map[string]json.RawMessage) map[string]any {
+	values := make(map[string]any, len(settings))
+	for key, raw := range settings {
+		var value any
+		decoder := json.NewDecoder(bytes.NewReader(raw))
+		decoder.UseNumber()
+		if decoder.Decode(&value) == nil {
+			values[key] = value
+		}
+	}
+	return values
 }
 
 // settingLines is settings as key=value lines, one level deep, sorted by

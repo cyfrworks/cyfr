@@ -21,7 +21,7 @@ func TestRevokePickers_AskOnlyTheCatalogsQuestion(t *testing.T) {
 		command, list, own string
 	}{
 		{"key", `{"keys":[{"name":"ci","id":"selected_key"}]}`, "Revoke key"},
-		{"webhook", `{"webhooks":[{"name":"ci"}]}`, "Revoke webhook"},
+		{"webhook", webhookList(t, "ci"), "Revoke webhook"},
 	} {
 		t.Run(c.command, func(t *testing.T) {
 			t.Setenv("HOME", t.TempDir())
@@ -67,6 +67,42 @@ func TestRevokePickers_AskOnlyTheCatalogsQuestion(t *testing.T) {
 			}
 			if strings.Contains(drawn.String(), c.own) {
 				t.Errorf("the picker asked a question of its own: %q", drawn.String())
+			}
+		})
+	}
+}
+
+// The picker before a revoke or a rotation names what is acted on: a list
+// it cannot read stops the command, non-zero, before it acts.
+func TestWebhookPicker_StopsOnAListItCannotRead(t *testing.T) {
+	for _, command := range []string{"revoke", "rotate"} {
+		t.Run(command, func(t *testing.T) {
+			t.Setenv("HOME", t.TempDir())
+			t.Setenv("CYFR_TOKEN", "cyfr-test-session")
+			t.Setenv("CYFR_NO_INTERACTIVE", "")
+			srv := newCLIServer(t, "", `{"webhooks":[{"name":"ci"}]}`, `{"revoked":true}`)
+			onPseudoTerminal(t)
+			var drawn bytes.Buffer
+			t.Cleanup(prompt.UseTerminal(strings.NewReader("\r"), &drawn))
+
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			t.Cleanup(func() {
+				flagJSON, flagURL, flagContext, flagNoInteractive, flagToken = false, "", "", false, ""
+				rootCmd.SetArgs(nil)
+			})
+			rootCmd.SetContext(nil)
+			for _, sub := range rootCmd.Commands() {
+				sub.SetContext(nil)
+				for _, leaf := range sub.Commands() {
+					leaf.SetContext(nil)
+				}
+			}
+			rootCmd.SetArgs([]string{"webhook", command, "--url", srv.URL})
+			err := Execute(ctx)
+
+			if err == nil || !strings.Contains(err.Error(), "nothing was changed") || srv.count() != 1 {
+				t.Errorf("%d calls, err = %v; want a stop after the list", srv.count(), err)
 			}
 		})
 	}
