@@ -2019,15 +2019,20 @@ defmodule Compendium.Providers.Entry do
 
   # A registry row the Compendium can name: its reference parses in the
   # one grammar `entry.inspect` reads (`Prima.EntryRef.normalize_flexible/1`).
-  defp nameable?(row) do
-    case ensure_entry_ref(row) do
-      %{entry_ref: ref} when is_binary(ref) ->
-        match?({:ok, _ref}, Prima.EntryRef.normalize_flexible(ref))
+  # Each field a reference is built from is a string first (a version may
+  # be absent or null), so no reference is built from anything else.
+  defp nameable?(%{name: name, publisher: publisher, kind: kind} = row)
+       when is_binary(name) and is_binary(publisher) and is_binary(kind) do
+    version = row[:version]
 
-      _unnamed ->
-        false
-    end
+    (is_nil(version) or is_binary(version)) and
+      match?(
+        {:ok, _ref},
+        row |> ensure_entry_ref() |> Map.get(:entry_ref) |> Prima.EntryRef.normalize_flexible()
+      )
   end
+
+  defp nameable?(_row), do: false
 
   defp merge_search_results({:ok, local}, remote_entries) do
     local_entries = local[:entries] || []

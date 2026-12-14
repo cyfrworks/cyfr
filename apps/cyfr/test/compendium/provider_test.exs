@@ -615,6 +615,45 @@ defmodule Compendium.ProviderTest do
       assert answer.note =~ "1 entry whose reference CYFR cannot read; it is not shown."
     end
 
+    # A field a reference is built from that is not a string (a version
+    # neither a string nor null) leaves its row out, never the answer.
+    test "6. a registry row with a field of the wrong type is left out, and the rest answered",
+         %{ctx: ctx} do
+      hold!(ctx, "zephyr", "1.0.0")
+
+      row = %{
+        "name" => "zephyr-wind",
+        "version" => "1.0.0",
+        "kind" => "r",
+        "namespace_slug" => "alice"
+      }
+
+      rows = [
+        row,
+        %{row | "version" => %{"major" => 1, "minor" => 0}},
+        %{row | "name" => 5},
+        %{row | "kind" => ["r"]},
+        %{row | "namespace_slug" => %{"slug" => "alice"}}
+      ]
+
+      stub = HTTPStub.open()
+      Prima.Test.Env.put_app_env(:cyfr, :registry_url, "127.0.0.1:#{stub.port}")
+
+      HTTPStub.expect(stub, "GET", "/v1/entries", fn conn ->
+        conn
+        |> Plug.Conn.put_resp_header("content-type", "application/json")
+        |> Plug.Conn.resp(200, Jason.encode!(%{"entries" => rows, "total" => length(rows)}))
+      end)
+
+      answer = answer!(ctx, "zephyr")
+
+      assert Enum.sort(Enum.map(answer.entries, &{&1.name, &1.version})) ==
+               [{"zephyr", "1.0.0"}, {"zephyr-wind", "1.0.0"}]
+
+      assert answer.incomplete == true
+      assert answer.note =~ "4 entries whose reference CYFR cannot read; they are not shown."
+    end
+
     test "the registry's half is held to the limit asked", %{ctx: ctx} do
       registry!([{"gust", "1.0.0"}, {"breeze", "1.0.0"}, {"squall", "1.0.0"}])
 
