@@ -185,8 +185,7 @@ func TestDestroyAsk_WithNoTerminalEachActPrintsItsOwnersAnswer(t *testing.T) {
 
 // The gate's refusal of an act only a signed-in person makes, to an API
 // key (Sanctum.Consent.Authz.message/1).
-const keyRefused = "Consent needs an interactive sign-in, which an API key cannot give: " +
-	"make this change in CYFR signed in."
+const keyRefused = "Only a person signed in to CYFR can do this; an API key cannot."
 
 // An act only a signed-in person makes (its consent: :interactive, the
 // gate's own source) is asked nothing at a terminal: the command line

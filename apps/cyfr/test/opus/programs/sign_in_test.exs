@@ -278,6 +278,93 @@ defmodule Opus.Programs.SignInTest do
     assert Task.await(task, 10_000) == {:ok, %{name: "claude-code", status: "ready"}}
   end
 
+  # The command line calls with a key, and a brain's program is checked
+  # only for a person at a screen: its list says what the last check
+  # answered, as the Aqua page's Check says it, and its test says who may
+  # check it instead of calling the program unavailable.
+  test "a key's list says a brain's last check as the Aqua page reads it, and a key's test " <>
+         "of it is told who may check it, starting nothing",
+       %{fake: fake, ctx: ctx, row: row} do
+    # The person's key, made as the API Keys page makes one, presented as
+    # the command line presents it.
+    {:ok, %{api_key: raw}} =
+      Sanctum.TestContext.create_key(Sanctum.TestContext.issuer!(ctx), %{
+        name: "cli",
+        scope: ["admin"]
+      })
+
+    key = fn ->
+      {:ok, key} =
+        Sanctum.Caller.establish(ctx.instance, {:api_key, raw}, client_ip: "127.0.0.1", via: :mcp)
+
+      key
+    end
+
+    status = fn ->
+      {:ok, %{programs: programs} = answer} =
+        Sanctum.Gate.call_external("programs", key.(), %{"action" => "list"})
+
+      held("list", "programs", {:ok, answer})
+      Enum.find_value(programs, &(&1.name == row.name && &1.status))
+    end
+
+    assert status.() == "not checked"
+
+    # The sentence names no control: a row turned off, or a brain the Aqua
+    # page does not list, has no Check there, and one never checked has no
+    # answer to read.
+    {:ok, custom} =
+      Arca.ProgramStorage.insert(Sanctum.Context.actor(ctx), %{
+        cap: 0,
+        name: "personal",
+        talk: "brain",
+        home: "kept",
+        command: "cyfr-opencode ~/.opencode/bin/opencode",
+        env: %{}
+      })
+
+    {:ok, off} =
+      Arca.ProgramStorage.insert(Sanctum.Context.actor(ctx), %{
+        cap: 0,
+        name: "opencode",
+        talk: "brain",
+        home: "kept",
+        command: "cyfr-opencode ~/.opencode/bin/opencode",
+        enabled: false,
+        env: %{}
+      })
+
+    for name <- [row.name, custom.name, off.name] do
+      assert Sanctum.Gate.call_external("programs", key.(), %{"action" => "test", "name" => name}) ==
+               {:error,
+                {:conflict,
+                 "CYFR checks #{name} only when a person signed in at a screen asks, and this " <>
+                   "call is not from one."}}
+    end
+
+    refute_received {:session, "open", _open, _fields}
+
+    # The person's check, as the page's Check again sends it.
+    check = fn reply ->
+      task =
+        Task.async(fn ->
+          Sanctum.Gate.call_external("programs", ctx, %{"action" => "test", "name" => row.name})
+        end)
+
+      assert %{"t" => "check", "id" => id} = driver!(fake, row)
+      say(fake, row, Map.put(reply, "id", id))
+      Task.await(task, 10_000)
+    end
+
+    assert check.(%{"t" => "ready"}) == {:ok, %{name: "claude-code", status: "ready"}}
+    assert status.() == "ready"
+
+    assert {:error, {:conflict, _words}} =
+             check.(%{"t" => "refused", "reason" => "Claude Code did not answer CYFR's check"})
+
+    assert status.() == "check failed"
+  end
+
   # The driver ships in the image of the part that runs programs, and
   # `cyfr update` brings that part and CYFR to one release: a hello of
   # another wire version says which side is behind and what brings it on.

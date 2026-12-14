@@ -900,8 +900,8 @@ defmodule Emissary.MCP.RouterTest do
 
       assert call(ctx, "inside-only:hello", %{}) ==
                {:error, :invalid_params,
-                "Tool 'hello' on server 'inside-only' is reachable only from inside a " <>
-                  "chain — set \"console\": true in the server's config to call it from the console",
+                "Server 'inside-only' takes no calls from outside a chain: its box " <>
+                  "\"Its tools may be called from the command line (cyfr call)\" is not ticked.",
                 %{"cyfr/refusalClass" => "invalid_argument"}}
 
       refute_received {:tools_call, _}

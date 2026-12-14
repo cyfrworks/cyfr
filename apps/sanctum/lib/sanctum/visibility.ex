@@ -9,18 +9,20 @@ defmodule Sanctum.Visibility do
   The gate (`Sanctum.Catalog`) asks `authorize/4` before a handler runs,
   and discovery asks it of every action it lists, so a caller is shown
   exactly the doors dispatch would open for them. It reads the
-  annotation's `auth`, `scope`, `permission` and `consent`, in that order,
-  and the first that refuses names the refusal:
+  annotation's `auth`, `scope`, `consent` and `permission`, in that order,
+  and the first that refuses names the refusal: a caller no permission
+  would admit, a key at an act only a person signed in makes, is told
+  that, never a permission to add.
 
   - `auth: :anonymous` serves everyone, `:signed_in` an authenticated
     caller or a session that has not claimed its namespace yet, and
     `:required` (the default) an authenticated caller.
   - `scope: :platform` serves a platform administrator alone.
-  - `permission:` requires the named permission.
   - `consent:` requires a surface `Sanctum.Consent.Authz` admits:
     `:interactive` a person's signed-in session or a paired device, and inside a
     running chain the session alone; `:staging` those or an API key, and
     never inside a chain.
+  - `permission:` requires the named permission.
 
   Discovery also serves a caller outside a running chain only actions whose
   planes include `:external`, as dispatch does; a running chain's view is
@@ -46,7 +48,7 @@ defmodule Sanctum.Visibility do
   authorization of a declared action
   (`Sanctum.Catalog.authorize_annotated_action/5`) and of a stream open,
   and discovery's of every action it lists: `auth`, then `scope`,
-  `permission` and `consent`, the first refusal answered. `name` is the
+  `consent` and `permission`, the first refusal answered. `name` is the
   operation the authentication refusal names; `in_chain?` asks the consent
   class as a call inside a running chain is asked.
   """
@@ -56,8 +58,8 @@ defmodule Sanctum.Visibility do
       when is_map(annotation) and is_boolean(in_chain?) do
     with :ok <- check_auth(name, ctx, annotation),
          :ok <- check_scope(ctx, annotation),
-         :ok <- check_permission(ctx, annotation) do
-      check_consent(ctx, annotation, in_chain?)
+         :ok <- check_consent(ctx, annotation, in_chain?) do
+      check_permission(ctx, annotation)
     end
   end
 

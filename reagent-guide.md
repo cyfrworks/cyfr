@@ -143,7 +143,7 @@ world reagent {
 }
 ```
 
-It runs at once: `cyfr run r:local.my-api api#greet --args '{"name": "world"}'` answers `"Hello, world!"`.
+It runs once it is compiled, the last of the next steps `cyfr new` prints: `cyfr build compile r:local.my-api:0.1.0` builds it and registers what it built. Then `cyfr run r:local.my-api api#greet --args '{"name": "world"}'` answers `"Hello, world!"`.
 
 You can also set up the directory by hand — the sections below describe each file.
 
