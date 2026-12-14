@@ -2486,13 +2486,11 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
-
-    @tag :review
     test "a key makes a pane ready without reopening", %{conn: conn, athanor: athanor, here: here} do
-      pane = empty_pane(conn,athanor)
+      pane = empty_pane(conn, athanor)
       assert render(pane) =~ "has no model yet"
       Sanctum.TestContext.key!(here, "r:local.openai", %{"OPENAI_API_KEY" => "sk-test"})
-      fresh = empty_pane(conn,athanor)
+      fresh = empty_pane(conn, athanor)
       assert render(fresh) =~ "anything."
       Prima.Test.Wait.wait_until(fn -> render(pane) =~ "anything." end, 2_000, "pane after key")
     end
@@ -2528,18 +2526,42 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     # the row of that name, and one that stands as a brain's is never no
     # model; Aqua holds no grant of its own, so it is then ready.
 
-    @tag :review
-    test "an installed program makes an open pane ready", %{conn: conn, athanor: athanor, here: here} do
+    test "an installed program makes an open pane ready", %{
+      conn: conn,
+      athanor: athanor,
+      here: here
+    } do
       actor = Sanctum.Context.actor(here)
       :ok = soul_on_program!(actor)
       {:ok, _} = Aqua.Files.Index.sync(here)
-      pane = empty_pane(conn,athanor)
+      pane = empty_pane(conn, athanor)
       assert has_element?(pane, ~s([data-test="model-program"]))
-      {:ok, _} = Arca.ProgramStorage.insert(actor, %{cap: 0, name: "claude", talk: "brain", home: "kept", command: "cyfr-claude-code claude", env: %{}})
-      :ok = Cyfr.Bus.broadcast(actor,Cyfr.Bus.program_rows(actor),Cyfr.Bus.ProgramRows.new(actor,:changed))
-      fresh = empty_pane(conn,athanor)
+
+      {:ok, _} =
+        Arca.ProgramStorage.insert(actor, %{
+          cap: 0,
+          name: "claude",
+          talk: "brain",
+          home: "kept",
+          command: "cyfr-claude-code claude",
+          env: %{}
+        })
+
+      :ok =
+        Cyfr.Bus.broadcast(
+          actor,
+          Cyfr.Bus.program_rows(actor),
+          Cyfr.Bus.ProgramRows.new(actor, :changed)
+        )
+
+      fresh = empty_pane(conn, athanor)
       assert render(fresh) =~ "anything."
-      Prima.Test.Wait.wait_until(fn -> render(pane) =~ "anything." end, 2_000, "pane after install")
+
+      Prima.Test.Wait.wait_until(
+        fn -> render(pane) =~ "anything." end,
+        2_000,
+        "pane after install"
+      )
     end
 
     test "a soul whose brain is a program reads the row of its name standing, and is ready",
@@ -2728,11 +2750,11 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
-
-  @tag :review
-  test "a single readiness read on a change", %{conn: conn, athanor: athanor, user: user} do
-    ctx = connected!(athanor,user)
-    view = empty_pane(conn,athanor)
+  # N31: each notice of what decides whether Aqua can answer makes one
+  # read of it, under the pane's own context, and nothing else.
+  test "each readiness notice makes one read of it", %{conn: conn, athanor: athanor, user: user} do
+    ctx = connected!(athanor, user)
+    view = empty_pane(conn, athanor)
     assert render(view) =~ "anything."
     pid = view.pid
 
@@ -2742,24 +2764,36 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     :trace.function(session, {PrismWeb.Ops, :call_tool, 3}, true, [])
     :trace.function(session, {Aqua, :model_status, 2}, true, [])
     agent = Sanctum.Context.actor(ctx)
-    for {topic, notice, expected} <- [{Cyfr.Bus.agents(agent), Cyfr.Bus.AgentsChanged.new(agent), ["aqua", :model_status]}] do
-      :ok = Cyfr.Bus.broadcast(agent,topic,notice)
+
+    for {topic, notice} <- [
+          {Cyfr.Bus.agents(agent), Cyfr.Bus.AgentsChanged.new(agent)},
+          {Cyfr.Bus.vault_changed(agent), Cyfr.Bus.VaultEntryChanged.new(agent, :create)},
+          {Cyfr.Bus.entries(agent), Cyfr.Bus.Entries.new(agent, :installed)},
+          {Cyfr.Bus.program_rows(agent), Cyfr.Bus.ProgramRows.new(agent, :changed)}
+        ] do
+      expected = ["aqua", :model_status]
+      :ok = Cyfr.Bus.broadcast(agent, topic, notice)
       render(view)
       render(view)
-      marker = :trace.delivered(session,pid)
+      marker = :trace.delivered(session, pid)
       assert_receive {:trace_delivered, ^pid, ^marker}, 2_000
-      calls = for {:trace, ^pid, :call, {mod, fun, [context, op | _]}} <- elem(Process.info(self(), :messages),1) do
-        assert context.athanor_id == ctx.athanor_id
-        assert context.user_id == ctx.user_id
-        assert context.instance.id == ctx.instance.id
-        if {mod,fun} == {Aqua,:model_status}, do: :model_status, else: op
-      end
-      IO.inspect({notice.__struct__,calls},label: "one notice")
+
+      calls =
+        for {:trace, ^pid, :call, {mod, fun, [context, op | _]}} <-
+              elem(Process.info(self(), :messages), 1) do
+          assert context.athanor_id == ctx.athanor_id
+          assert context.user_id == ctx.user_id
+          assert context.instance.id == ctx.instance.id
+          if {mod, fun} == {Aqua, :model_status}, do: :model_status, else: op
+        end
+
       assert calls == expected
+
       for _ <- calls do
-        assert_receive {:trace,^pid,:call,_}, 1_000
+        assert_receive {:trace, ^pid, :call, _}, 1_000
       end
     end
+
     Cyfr.Test.Sandbox.end_views()
   end
 

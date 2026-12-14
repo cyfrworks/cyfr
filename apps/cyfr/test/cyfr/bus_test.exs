@@ -21,6 +21,68 @@ defmodule Cyfr.BusTest do
     VaultEntry
   }
 
+  test "the three notices reach only the actor's own athanor and CYFR" do
+    a = %{actor("ath_A") | user_id: "usr_a"}
+    other = %{actor("ath_B") | user_id: "usr_b"}
+
+    twin = %{
+      other
+      | athanor_id: a.athanor_id,
+        instance: %Prima.Instance{
+          id: Prima.Instance.new_id(),
+          activation: Prima.Instance.new_activation()
+        }
+    }
+
+    for {topic, data} <- [
+          {&Bus.agents/1, Bus.AgentsChanged.new(a)},
+          {&Bus.connections/1, Bus.Connections.new(a, :changed)},
+          {&Bus.program_rows/1, Bus.ProgramRows.new(a, :changed)}
+        ] do
+      parent = self()
+
+      bystanders =
+        for who <- [other, twin] do
+          pid =
+            spawn_link(fn ->
+              :ok = Bus.subscribe(who, topic.(who))
+              {:error, :cross_tenant} = Bus.subscribe(who, topic.(a))
+              send(parent, {:ready, self()})
+
+              receive do
+                :check -> send(parent, {:heard, self(), Process.info(self(), :messages)})
+              after
+                4_000 -> raise "check missing"
+              end
+            end)
+
+          assert_receive {:ready, ^pid}, 2_000
+          pid
+        end
+
+      :ok = Bus.subscribe(a, topic.(a))
+      :ok = Bus.broadcast(a, topic.(a), data)
+      expected = %{data | instance: a.instance}
+      assert_receive ^expected, 1_000
+      refute_received ^expected
+
+      assert Map.from_struct(expected) == %{
+               instance: a.instance,
+               athanor_id: a.athanor_id,
+               kind: :changed
+             }
+
+      for pid <- bystanders do
+        send(pid, :check)
+        assert_receive {:heard, ^pid, {:messages, []}}, 1_000
+      end
+
+      IO.inspect({data.__struct__, 1, 0, 0},
+        label: "owner, other person, twin athanor in different CYFR"
+      )
+    end
+  end
+
   defp instance, do: Arca.Test.SuiteBoot.instance()
   defp actor(athanor_id), do: Prima.Actor.in_athanor(instance(), athanor_id)
 
