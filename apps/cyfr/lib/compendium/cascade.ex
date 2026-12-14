@@ -37,6 +37,9 @@ defmodule Compendium.Cascade do
 
   @root hd(Prima.EntryPath.base_prefix())
 
+  @source_goes "Its files leave the disk with it, its source folder among them, and CYFR " <>
+                 "keeps no other copy."
+
   @typedoc "A schedule, feed, webhook or share, by its kind and its name."
   @type registration :: %{kind: String.t(), name: String.t()}
 
@@ -69,8 +72,9 @@ defmodule Compendium.Cascade do
   the same way, naming nothing. `sentences` says it, as the store will do it:
   a schedule or feed is deleted, a webhook is revoked and its name is not
   used again (`Arca.WebhookStorage`), a share is revoked so no one visits
-  the tincture through it, and a last version's standing answers are
-  forgotten.
+  the tincture through it, a last version's standing answers are
+  forgotten, and a local entry's files leave the disk with its source
+  folder when it has one.
   """
   @spec related(Context.t(), String.t()) :: {:ok, preview()} | {:error, term()}
   def related(%Context{} = ctx, reference) when is_binary(reference) do
@@ -88,25 +92,9 @@ defmodule Compendium.Cascade do
          {:ok, _entry} <-
            Compendium.Registry.removable(ctx, ref.name, version, publisher, ref.kind),
          {:ok, rows} <-
-           Arca.EntryStorage.list_entries(actor, name: ref.name, kind: ref.kind, limit: :none) do
-      if others_remain?(rows, publisher, version) do
-        {:ok, %{last: false, related: [], sentences: sentences(false, []), shares: nil}}
-      else
-        name_ref = Prima.EntryRef.build(ref.kind, publisher, ref.name)
-
-        with {:ok, schedules} <- schedules_of(ctx, name_ref),
-             {:ok, hooks} <- Sanctum.Webhook.for_entry(ctx, name_ref),
-             {:ok, %{shares: shares, digest: digest}} <-
-               shares_of(ctx, ref.kind, publisher, ref.name) do
-          related =
-            Enum.map(schedules, &with_id/1) ++
-              Enum.map(hooks, &with_id(&1, "webhook")) ++
-              Enum.map(shares, &%{id: &1.id, kind: "share", name: &1.audience})
-
-          {:ok,
-           %{last: true, related: related, sentences: sentences(true, related), shares: digest}}
-        end
-      end
+           Arca.EntryStorage.list_entries(actor, name: ref.name, kind: ref.kind, limit: :none),
+         {:ok, source} <- source_goes(ctx, ref.kind, publisher, ref.name, version) do
+      preview(ctx, ref, publisher, version, rows, source)
     else
       {:ok, %{version: nil}} -> {:error, {:invalid_argument, "a version is required"}}
       {:error, reason} when is_binary(reason) -> {:error, {:invalid_argument, reason}}
@@ -114,15 +102,60 @@ defmodule Compendium.Cascade do
     end
   end
 
+  defp preview(ctx, ref, publisher, version, rows, source) do
+    files = if source, do: [@source_goes], else: []
+
+    if others_remain?(rows, publisher, version) do
+      {:ok, %{last: false, related: [], sentences: sentences(false, [], files), shares: nil}}
+    else
+      name_ref = Prima.EntryRef.build(ref.kind, publisher, ref.name)
+
+      with {:ok, schedules} <- schedules_of(ctx, name_ref),
+           {:ok, hooks} <- Sanctum.Webhook.for_entry(ctx, name_ref),
+           {:ok, %{shares: shares, digest: digest}} <-
+             shares_of(ctx, ref.kind, publisher, ref.name) do
+        related =
+          Enum.map(schedules, &with_id/1) ++
+            Enum.map(hooks, &with_id(&1, "webhook")) ++
+            Enum.map(shares, &%{id: &1.id, kind: "share", name: &1.audience})
+
+        {:ok,
+         %{
+           last: true,
+           related: related,
+           sentences: sentences(true, related, files),
+           shares: digest
+         }}
+      end
+    end
+  end
+
+  # The delete removes the release's whole folder from the disk
+  # (`Compendium.Registry`'s cleanup). A local entry's source folder is
+  # the only copy of what its person wrote, so the card says it goes, and
+  # only for such an entry: a pulled one is pulled again. A folder that
+  # could not be read refuses the preview, never shown as no source.
+  defp source_goes(ctx, kind, publisher, name, version) do
+    if EntryPath.local_publisher?(publisher) do
+      case Arca.list(Context.actor(ctx), EntryPath.version_dir(kind, publisher, name, version)) do
+        {:ok, names} -> {:ok, "src" in names}
+        {:error, _reason} = unread -> unread
+      end
+    else
+      {:ok, false}
+    end
+  end
+
   # A version removed while another remains takes nothing; a name's last
   # version takes its schedules and feeds, revokes its webhooks for good
-  # and its shares, and forgets the standing answers given for it.
-  defp sentences(false, []),
-    do: [
-      "It is deleted from this athanor. Its other versions stay, and nothing else goes with it."
-    ]
+  # and its shares, and forgets the standing answers given for it. Either
+  # says its files leave the disk when its source goes with them (`files`).
+  defp sentences(false, [], files),
+    do:
+      ["It is deleted from this athanor."] ++
+        files ++ ["Its other versions stay, and nothing else goes with it."]
 
-  defp sentences(true, related) do
+  defp sentences(true, related, files) do
     {hooks, rest} = Enum.split_with(related, &(&1.kind == "webhook"))
     {shares, schedules} = Enum.split_with(rest, &(&1.kind == "share"))
 
@@ -148,7 +181,8 @@ defmodule Compendium.Cascade do
 
     nothing = if related == [], do: ["Nothing else goes with it."], else: []
 
-    [deleted | revoked] ++
+    [deleted | files] ++
+      revoked ++
       unshared ++
       nothing ++ ["The standing answers given for it in this athanor are forgotten."]
   end

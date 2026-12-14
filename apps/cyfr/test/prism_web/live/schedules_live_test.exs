@@ -648,9 +648,13 @@ defmodule PrismWeb.SchedulesLiveTest do
       assert {:ok, %{id: again}} = schedule(ctx, params)
       refute again == id
 
+      # The press is refused in a person's words, never with the gone id
+      # (the walk's S69), and acts on nothing.
       answer_ask(view)
       assert {:ok, %{status: "active"}} = Arca.CronSchedule.get(actor, again)
-      assert :sys.get_state(view.pid).socket.assigns.flash["error"] =~ "not found"
+
+      assert :sys.get_state(view.pid).socket.assigns.flash["error"] ==
+               "The schedule this card was drawn for is gone, so nothing was deleted."
     end
 
     test "a delete answered says what went, by name", %{view: view, ctx: ctx, params: params} do

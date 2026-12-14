@@ -212,6 +212,47 @@ defmodule PrismWeb.CompendiumLiveTest do
       assert {:ok, []} = Arca.WebhookStorage.list_webhooks(actor)
     end
 
+    # The receipt said "Deleted own-tool 1.0.0" after a card that named
+    # the schedule and the webhook (the walk's S67): it says what the
+    # owner's answer says it took, as cyfr remove does.
+    test "the receipt names what the removal took with it", %{conn: conn, ctx: ctx} do
+      own_tool!(ctx, "1.0.0")
+      schedule!(ctx, "nightly", "r:local.own-tool")
+
+      {:ok, _} =
+        Sanctum.TestContext.create_webhook(ctx, %{
+          name: "on-push",
+          replay_protection: "none",
+          target_ref: "r:local.own-tool",
+          function: "api#run"
+        })
+
+      html = answer_ask(ask_remove!(conn, "1.0.0"))
+
+      assert html =~ "Removed own-tool 1.0.0 with its schedule nightly and webhook on-push."
+    end
+
+    # Removing a local entry erased its source folder and the card did
+    # not say so (the walk's S77): the owner's sentence says so for an
+    # entry whose source goes with it, and only then (the cards above
+    # name none for an entry with no source).
+    test "of a local entry with its source says the files leave the disk",
+         %{conn: conn, ctx: ctx} do
+      {:ok, _} =
+        Compendium.Registry.publish_bytes(
+          ctx,
+          @valid_wasm,
+          %{name: "own-tool", version: "1.0.0"},
+          unit_files:
+            Cyfr.Test.Guests.unit_files(:reagent) ++ [{["src", "lib.rs"], "// the source\n"}]
+        )
+
+      assert ask_card(ask_remove!(conn, "1.0.0")).sentence ==
+               "It is deleted from this athanor. Its files leave the disk with it, its " <>
+                 "source folder among them, and CYFR keeps no other copy. Nothing else " <>
+                 "goes with it. The standing answers given for it in this athanor are forgotten."
+    end
+
     test "says when nothing else goes with it", %{conn: conn, ctx: ctx} do
       own_tool!(ctx, "1.0.0")
 

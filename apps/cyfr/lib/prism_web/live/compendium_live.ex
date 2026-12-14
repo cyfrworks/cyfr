@@ -325,17 +325,18 @@ defmodule PrismWeb.CompendiumLive do
 
   # The confirm sends what its card showed, and the delete takes only
   # that: whatever else is related by then stays under its own
-  # governance. A version already gone is said to be gone.
+  # governance. Its receipt says what the delete answered it took, as
+  # `cyfr remove` does. A version already gone is said to be gone.
   def handle_event("remove", %{"ref" => ref, "shown" => shown}, socket) do
     args = %{"action" => "delete", "reference" => ref, "shown" => shown}
 
     case call_tool(socket, "entry", args) do
-      {:ok, _} ->
+      {:ok, result} ->
         {:noreply,
          socket
          |> collapse()
          |> fetch_entries()
-         |> put_flash(:info, "Deleted #{named(ref)}")}
+         |> put_flash(:info, removed(ref, result))}
 
       {:error, {:not_found, _what, ^ref}} ->
         {:noreply,
@@ -772,6 +773,20 @@ defmodule PrismWeb.CompendiumLive do
 
   defp removal_failed(socket, reason),
     do: put_flash(socket, :error, "Failed to remove: " <> error_message(reason))
+
+  # A removal's receipt: the entry, and what the delete answered it took
+  # with it (`removed_with`), each by its kind and its name.
+  defp removed(ref, %{removed_with: [_ | _] = went}) do
+    listed =
+      case Enum.map(went, &"#{&1.kind} #{&1.name}") do
+        [one] -> one
+        many -> Enum.join(Enum.drop(many, -1), ", ") <> " and " <> List.last(many)
+      end
+
+    "Removed #{named(ref)} with its #{listed}."
+  end
+
+  defp removed(ref, _result), do: "Removed #{named(ref)}."
 
   defp named(ref) when is_binary(ref) do
     case Prima.EntryRef.parse(ref) do

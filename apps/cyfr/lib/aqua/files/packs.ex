@@ -222,7 +222,8 @@ defmodule Aqua.Files.Packs do
           files: [String.t()],
           delivered: non_neg_integer(),
           carried: boolean(),
-          kept: boolean()
+          kept: boolean(),
+          content_digest: String.t()
         }
 
   # ---------------------------------------------------------------------------
@@ -591,7 +592,8 @@ defmodule Aqua.Files.Packs do
          files: others,
          delivered: delivered,
          carried: fits?(byte_size(binary), description) and delivered <= @max_bytes,
-         kept: meta["disable-model-invocation"] == true
+         kept: meta["disable-model-invocation"] == true,
+         content_digest: Prima.Digest.sha256_hex(binary)
        }}
     end
   end

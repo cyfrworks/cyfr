@@ -304,11 +304,20 @@ defmodule PrismWeb.SchedulesLive do
   end
 
   # The press carries the arguments the owner bound when it described the
-  # row the card names, so it acts on that row, by its id.
+  # row the card names, so it acts on that row, by its id; that row gone
+  # since, even with another made under its name, it acts on nothing.
   def handle_event("delete", %{"schedule_id" => id}, socket) do
     case call_tool(socket, "schedule", %{"action" => "delete", "schedule_id" => id}) do
       {:ok, %{name: name}} ->
         {:noreply, fetch_schedules(socket) |> put_flash(:info, "Deleted the schedule #{name}")}
+
+      {:error, {:not_found, "Schedule", ^id}} ->
+        {:noreply,
+         fetch_schedules(socket)
+         |> put_flash(
+           :error,
+           "The schedule this card was drawn for is gone, so nothing was deleted."
+         )}
 
       {:error, reason} ->
         {:noreply, put_flash(socket, :error, "Failed: #{error_message(reason)}")}

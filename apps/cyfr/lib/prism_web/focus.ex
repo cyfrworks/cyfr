@@ -40,7 +40,7 @@ defmodule PrismWeb.Focus do
       {:error, :not_found} ->
         {:halt,
          socket
-         |> put_flash(:error, "There is no athanor at #{segment}.")
+         |> put_flash(:error, "You have no athanor at #{segment}.")
          |> redirect(to: "/")}
 
       {:error, :unavailable} ->
