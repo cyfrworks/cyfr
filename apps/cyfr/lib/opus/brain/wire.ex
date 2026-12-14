@@ -452,8 +452,8 @@ defmodule Opus.Brain.Wire do
   @doc """
   The stub's argument for `tool`, as the driver writes it (Go's
   `brainwire.Marshal`): the wire's own tool, `{description, name,
-  parameters}`, its strings with U+2028 and U+2029 escaped, its
-  parameters the line's own bytes.
+  parameters}`, U+2028 and U+2029 escaped in every string, those of
+  its parameters included, as Go's encoder escapes them.
   """
   @spec stub_argument(map()) :: String.t()
   def stub_argument(%{"name" => name, "description" => description, "parameters" => parameters}) do
@@ -463,7 +463,7 @@ defmodule Opus.Brain.Wire do
       ~s(,"name":),
       Jason.encode_to_iodata!(name, escape: :javascript_safe),
       ~s(,"parameters":),
-      Jason.encode_to_iodata!(parameters),
+      Jason.encode_to_iodata!(parameters, escape: :javascript_safe),
       "}"
     ])
   end
