@@ -648,9 +648,13 @@ defmodule PrismWeb.SchedulesLiveTest do
       assert {:ok, %{id: again}} = schedule(ctx, params)
       refute again == id
 
+      # The press is refused in a person's words, never with the gone id
+      # (the walk's S69), and acts on nothing.
       answer_ask(view)
       assert {:ok, %{status: "active"}} = Arca.CronSchedule.get(actor, again)
-      assert :sys.get_state(view.pid).socket.assigns.flash["error"] =~ "not found"
+
+      assert :sys.get_state(view.pid).socket.assigns.flash["error"] ==
+               "The schedule this card was drawn for is gone, so nothing was deleted."
     end
 
     test "a delete answered says what went, by name", %{view: view, ctx: ctx, params: params} do
@@ -743,6 +747,15 @@ defmodule PrismWeb.SchedulesLiveTest do
       refute render(view) =~ feed.id
       assert {:error, :not_found} = Arca.CronSchedule.get_feed(actor, feed.id)
       assert :sys.get_state(view.pid).socket.assigns.flash["info"] == "Removed the feed btc"
+    end
+
+    # A Remove pressed after its feed went named the gone id; it says so in
+    # a person's words, as a schedule's Delete does, and acts on nothing.
+    test "a feed's Remove pressed after the feed went says it is gone", %{view: view} do
+      render_click(view, "remove_feed", %{"binding" => "feed_gone"})
+
+      assert :sys.get_state(view.pid).socket.assigns.flash["error"] ==
+               "The feed this card was drawn for is gone, so nothing was removed."
     end
   end
 

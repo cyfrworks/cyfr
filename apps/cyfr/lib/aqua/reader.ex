@@ -191,15 +191,33 @@ defmodule Aqua.Reader do
   (`token/1`), its body as written and then its other files' names; or,
   where nothing is handed to a model (nil), the same words under a plain
   heading and no frame. A scroll a job carries and a scroll a turn reads
-  (`aqua.skill_get`) read alike.
+  (`aqua.skill_get`) read alike, the one a turn read with the revision a
+  change of it names.
   """
-  @spec scroll(String.t() | nil, %{name: String.t(), body: String.t(), files: [String.t()]}) ::
-          String.t()
-  def scroll(frames, %{name: name, body: body, files: files}) do
+  @spec scroll(String.t() | nil, %{
+          required(:name) => String.t(),
+          required(:body) => String.t(),
+          required(:files) => [String.t()],
+          optional(:revision) => String.t() | nil
+        }) :: String.t()
+  def scroll(frames, %{name: name, body: body, files: files} = scroll) do
     files =
       case files do
         [] -> ""
         names -> "\n\n[The scroll's files: " <> Enum.join(names, ", ") <> "]"
+      end
+
+    # A scroll read by `aqua.skill_get` carries the revision a change of it
+    # names (`expected_digest`): without it no turn could change it.
+    files =
+      case scroll[:revision] do
+        revision when is_binary(revision) ->
+          files <>
+            "\n\n[To change this scroll, aqua.skill_update names expected_digest " <>
+            "\"#{revision}\"]"
+
+        _none ->
+          files
       end
 
     case frames do
@@ -228,7 +246,12 @@ defmodule Aqua.Reader do
 
     case Tape.payload(row)["frame"] do
       %{"kind" => "scroll", "name" => name} = frame ->
-        scroll(frames, %{name: name, body: text, files: List.wrap(frame["files"])})
+        scroll(frames, %{
+          name: name,
+          body: text,
+          files: List.wrap(frame["files"]),
+          revision: frame["content_digest"]
+        })
 
       %{"kind" => "outside", "name" => name} ->
         outside(frames, name, text)
