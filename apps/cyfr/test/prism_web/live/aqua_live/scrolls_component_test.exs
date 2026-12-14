@@ -323,6 +323,94 @@ defmodule PrismWeb.AquaLive.ScrollsComponentTest do
     assert {:ok, %{name: "cyfr:research"}} = Aqua.skill(ctx, "cyfr:research")
   end
 
+  @tag :astra
+  test "S78 the first scroll appears in an empty mine pack", %{conn: conn, ctx: ctx} do
+    :ok = Aqua.Files.Packs.settle(ctx, fill: true)
+    {view, _} = mount_athanor(conn, "/aqua")
+    settled(fn -> has_element?(view, "#aqua-pack-mine", "0 scrolls") end, "empty mine")
+
+    {:ok, _} =
+      Cyfr.Test.AquaTool.call(ctx, %{
+        "action" => "skill_create",
+        "name" => "mine:studio-standup",
+        "description" => "Status",
+        "content" => "Standup."
+      })
+
+    settled(fn -> has_element?(view, "#aqua-pack-mine", "1 scroll") end, "new scroll")
+    view |> section() |> render_click("pack_open", %{"pack" => "mine"})
+    assert has_element?(view, "#aqua-pack-mine", "studio-standup")
+  end
+
+  @tag :astra
+  test "S78 one switch should not cause two extra status calls", %{conn: conn, ctx: ctx} do
+    :ok = Aqua.Files.Packs.settle(ctx, fill: true)
+    {view, _} = mount_athanor(conn, "/aqua")
+    settled(fn -> has_element?(view, "#aqua-pack-mine", "0 scrolls") end, "empty mine")
+
+    statuses = fn ->
+      {:ok, calls} = Sanctum.CallLog.list(ctx, tool: "aqua")
+      Enum.count(calls, &(&1.action == "status"))
+    end
+
+    before = statuses.()
+    view |> section() |> render_click("pack_switch", %{"pack" => "mine", "on" => "false"})
+    assert has_element?(view, "#aqua-pack-mine [role=switch][aria-checked=false]")
+    render(view)
+    assert statuses.() - before <= 1
+  end
+
+  # Bring in commits through the packs' one door and is heard in a second
+  # tab; a write into a pack through Files is another owner's and is not
+  # (a limit, named in the pull request): the second tab shows it at its
+  # next reload.
+  test "a second tab hears Bring in, and not a write into a pack through Files",
+       %{conn: conn, ctx: ctx, actor: actor} do
+    :ok = Aqua.Files.Packs.settle(ctx, fill: true)
+    {one, _} = mount_athanor(conn, "/aqua")
+    {two, _} = mount_athanor(conn, "/aqua")
+    settled(fn -> has_element?(two, "#aqua-pack-mine", "0 scrolls") end, "empty mine")
+    upload!(one, "srv.tar.gz", servers_pack())
+    one |> element("#aqua-sheet-confirm") |> render_click()
+    settled(fn -> has_element?(one, "#aqua-pack-srv") end, "brought pack")
+    settled(fn -> has_element?(two, "#aqua-pack-srv") end, "the second tab hears it")
+
+    {:ok, _} =
+      Arca.Files.write(
+        actor,
+        "aqua/scrolls/mine/skills/ivy/SKILL.md",
+        "---\nname: ivy\ndescription: d\n---\n\nClimb.\n"
+      )
+
+    assert {:ok, _} = Aqua.skill(ctx, "mine:ivy")
+    {fresh, _} = mount_athanor(conn, "/aqua")
+    assert has_element?(fresh, "#aqua-pack-mine", "1 scroll")
+    assert has_element?(two, "#aqua-pack-mine", "0 scrolls")
+  end
+
+  # A scroll Aqua writes while the page is open shows there at once: the
+  # page hears the write, with no reload (the walk's S78).
+  test "a scroll written while the page is open shows in its pack without a reload",
+       %{conn: conn, ctx: ctx} do
+    create = fn name ->
+      {:ok, _} =
+        Cyfr.Test.AquaTool.call(ctx, %{
+          "action" => "skill_create",
+          "name" => "mine:" <> name,
+          "description" => "Climb walls",
+          "content" => "Climb."
+        })
+    end
+
+    create.("ivy")
+    {view, _html} = mount_athanor(conn, "/aqua")
+    mine = "#aqua-pack-mine"
+    settled(fn -> has_element?(view, mine, "1 scroll") end, "mine read, with ivy")
+
+    create.("fern")
+    settled(fn -> has_element?(view, mine, "2 scrolls") end, "mine read again, with fern")
+  end
+
   # A scroll edited in two windows of one person: the second Save wrote
   # over the first with no word (the walk's S29). Each window saves
   # against what it opened; the later one is refused, says so and shows

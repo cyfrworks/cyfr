@@ -214,6 +214,18 @@ defmodule Opus.Programs.Definition do
 
   def browser?(_row), do: false
 
+  @doc """
+  Whether the program a kept row's command runs lives in the row's own
+  folder: a word of its command is a path beginning `~/`, where its
+  vendor's installer leaves it (`opencode`'s, `@brains`). Emptying the
+  folder then takes the program too.
+  """
+  @spec in_folder?(map()) :: boolean()
+  def in_folder?(%{home: "kept", command: command}) when is_binary(command),
+    do: command |> String.split() |> Enum.any?(&String.starts_with?(&1, "~/"))
+
+  def in_folder?(_row), do: false
+
   # The program brains CYFR ships a driver for: the row's name, the title a
   # person reads, and the command its install form is prefilled with, the
   # driver first and then the program where its vendor's installer leaves

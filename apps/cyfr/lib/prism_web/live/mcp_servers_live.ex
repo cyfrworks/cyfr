@@ -681,8 +681,14 @@ defmodule PrismWeb.McpServersLive do
         <textarea
           name="tool_patterns"
           rows="3"
+          aria-describedby="tool-patterns-rule"
           class="w-full rounded-lg bg-gray-800 border border-gray-700 px-4 py-2 text-sm text-white placeholder-gray-500 focus:border-blue-500 focus:ring-1 focus:ring-blue-500 font-mono"
         >{@prefill["tool_patterns"]}</textarea>
+        <p id="tool-patterns-rule" data-test="tool-patterns-rule" class="mt-1 text-xs text-gray-500">
+          Each line is <code class="font-mono">*</code>, a tool's exact name, or a prefix that ends in <code class="font-mono">.*</code>, like <code class="font-mono">issues.*</code>. A
+          <code class="font-mono">*</code>
+          anywhere else is refused.
+        </p>
       </div>
       <div>
         <label class="block text-xs text-gray-500 uppercase mb-1">

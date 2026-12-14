@@ -2329,6 +2329,35 @@ defmodule Opus.BrowserTest do
     end
   end
 
+  @tag :astra
+  test "S32 when the program list is unreadable a turn gets a failure, not a name collision",
+       %{ctx: ctx, lineage: lineage} do
+    Arca.Repo.query!("ALTER TABLE programs RENAME TO unreadable_programs")
+
+    try do
+      assert {:error, :unavailable} = Opus.Browser.row(ctx.instance, ctx.athanor_id)
+      assert {:error, _} = call(ctx, lineage, "status")
+    after
+      Arca.Repo.query!("ALTER TABLE unreadable_programs RENAME TO programs")
+    end
+  end
+
+  @tag :astra
+  test "S32 a turn gets the same browser status as the screen, in JSON",
+       %{ctx: ctx, lineage: lineage} do
+    assert {:ok, %{browser: "added", apart: "not added"}} = result = call(ctx, lineage, "status")
+    assert ^result = Provider.handle("browser", ctx, %{"action" => "status"})
+    c = %Aqua.Loop.Binding.Call{kind: :catalog, tool: "browser", action: "status", args: %{}}
+    assert %{text: text, is_error: false} = Aqua.Loop.Binding.render(c, result)
+
+    assert Jason.decode!(text) == %{
+             "on" => true,
+             "browser" => "added",
+             "apart" => "not added",
+             "running" => false
+           }
+  end
+
   describe "the second Chrome" do
     # A workspace thread opened apart, a turn running in it, and the row of
     # the person's second browser beside their own.
@@ -2379,7 +2408,7 @@ defmodule Opus.BrowserTest do
       refute_received {:session, "open", _open, _fields}
       assert browser_sessions(ctx) == []
 
-      assert {:ok, %{browser: "added", apart: "not_added"}} =
+      assert {:ok, %{browser: "added", apart: "not added"}} =
                Provider.handle("browser", ctx, %{"action" => "status"})
     end
 

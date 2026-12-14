@@ -41,6 +41,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
     {:ok,
      socket
      |> assign(:loaded, false)
+     |> assign(:fresh, false)
      |> assign(:packs, [])
      |> assign(:pack_open, nil)
      |> assign(:scroll_open, nil)
@@ -80,6 +81,21 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
 
     {:ok, socket}
   end
+
+  # A pack changed (`Cyfr.Bus.PacksChanged`): read again, unless this
+  # section's own press made the change and read it already, which the
+  # one notice it then hears finds marked fresh.
+  def update(%{heard: true}, %{assigns: %{fresh: true}} = socket),
+    do: {:ok, assign(socket, :fresh, false)}
+
+  def update(%{heard: true}, %{assigns: %{loaded: true}} = socket) do
+    {:noreply, socket} =
+      CyfrWeb.ContextGuard.guard(socket, &{:noreply, load_packs(&1)})
+
+    {:ok, socket}
+  end
+
+  def update(%{heard: true}, socket), do: {:ok, socket}
 
   def update(%{load: true} = assigns, socket) do
     socket = assign(socket, Map.delete(assigns, :load))
@@ -132,8 +148,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
 
       case Aqua.switch_pack(socket.assigns.context, pack, on?) do
         :ok ->
-          send(self(), {:refresh, :skills})
-          {:noreply, load_packs(socket)}
+          {:noreply, read_own(socket)}
 
         {:error, reason} ->
           {:noreply,
@@ -248,9 +263,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
 
       case Aqua.copy_scroll(socket.assigns.context, name, mine) do
         :ok ->
-          send(self(), {:refresh, :skills})
-
-          {:noreply, socket |> load_packs() |> put_flash(:info, "Copied #{name} into #{mine}.")}
+          {:noreply, socket |> read_own() |> put_flash(:info, "Copied #{name} into #{mine}.")}
 
         {:error, reason} ->
           {:noreply,
@@ -311,13 +324,11 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
 
       case Aqua.bring_in_pack(socket.assigns.context, bring.bytes, bring.filename, params) do
         {:ok, name} ->
-          send(self(), {:refresh, :skills})
-
           {:noreply,
            socket
            |> assign(:bring, nil)
            |> assign(:pack_open, name)
-           |> load_packs()
+           |> read_own()
            |> put_flash(
              :info,
              if(sheet.update, do: "Updated #{name}.", else: "Brought in #{name}.")
@@ -356,6 +367,11 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
   # ============================================================================
   # Reads and writes
   # ============================================================================
+
+  # The packs read again after this section's own write through
+  # `Aqua.Files.Packs`, which announces it: the notice it then hears reads
+  # nothing more.
+  defp read_own(socket), do: socket |> load_packs() |> assign(:fresh, true)
 
   defp load_packs(socket) do
     packs =
@@ -420,14 +436,12 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
 
     case call_aqua(socket.assigns.context, args) do
       {:ok, _} ->
-        send(self(), {:refresh, :skills})
-
         {:noreply,
          socket
          |> assign(:editor, nil)
          |> assign(:pack_open, editor.pack)
          |> reread_open()
-         |> load_packs()
+         |> read_own()
          |> put_flash(:info, saved_words(kind, editor.pack, name))}
 
       {:error, {:conflict, _changed}} when editor.scroll != nil ->

@@ -186,7 +186,9 @@ defmodule PrismWeb.AquaLiveTest do
     {view, _html} = mount_athanor(conn, "/aqua", mine)
     switch = ~s([data-test="aqua-browser-switch"])
 
-    assert has_element?(view, switch <> ~s([aria-checked="true"]), "On")
+    # Not added, the header offers the one thing to do, Add it, and no
+    # switch reads On beside it.
+    refute has_element?(view, switch)
 
     assert has_element?(
              view,
@@ -219,6 +221,21 @@ defmodule PrismWeb.AquaLiveTest do
              browser <> ~s( a[href*="programs?add=browser&"]),
              "Add it"
            )
+
+    # Added, the switch stands for the setting, which is on.
+    {:ok, _row} =
+      Arca.ProgramStorage.insert(Sanctum.Context.actor(ctx), %{
+        cap: 0,
+        name: Opus.Programs.Definition.browser_name(),
+        talk: "browser",
+        home: "kept",
+        command: "cyfr-browser",
+        env: %{}
+      })
+
+    {view, _html} = mount_athanor(conn, "/aqua", mine)
+    assert has_element?(view, switch <> ~s([aria-checked="true"]), "On")
+    refute has_element?(view, browser <> " summary", "not added yet")
 
     # Off, the group has none of its entries on; on again, all of them.
     view |> element(switch) |> render_click()
@@ -2001,6 +2018,81 @@ defmodule PrismWeb.AquaLiveTest do
       assert has_element?(view, "#aqua-restore-result", "aqua/rules.md")
     end
 
+    @tag :astra
+    test "S25 full reset after editing the prompt tells the truth about switched-off tools",
+         %{conn: conn, ctx: ctx} do
+      aqua_shipped!(ctx)
+      {view, _} = mount_athanor(conn, "/aqua")
+
+      view
+      |> element(entry_box("#aqua-group-family-execution", "execution.run"))
+      |> render_click()
+
+      view
+      |> with_target("#aqua-agents")
+      |> render_click("editor_edit_prompt", %{"name" => "aqua"})
+
+      view |> form("#prompt-editor form", %{"content" => "# Mine"}) |> render_submit()
+      assert {:ok, %{"tools" => before, "content" => "# Mine"}} = get_agent(ctx, "aqua")
+      refute "execution.run" in before
+
+      view |> element("#aqua-restore button[phx-click=ask_restore_all]") |> render_click()
+      promise = ask_card(view).sentence
+      assert promise =~ "aqua/aqua.md goes back to what ships"
+      answer_ask(view)
+      assert has_element?(view, "#aqua-restore-result")
+      assert {:ok, %{"tools" => restored}} = get_agent(ctx, "aqua")
+
+      refute "execution.run" in restored and promise =~ "what Aqua may use, are kept",
+             "Run execution came back on after the card said " <> promise
+    end
+
+    @tag :astra
+    test "S32 with just the second browser added the person can turn it off",
+         %{conn: conn, ctx: ctx} do
+      {:ok, _} =
+        Arca.ProgramStorage.insert(Sanctum.Context.actor(ctx), %{
+          cap: 0,
+          name: Opus.Programs.Definition.browser_name(:apart),
+          talk: "browser",
+          home: "kept",
+          command: "cyfr-browser",
+          env: %{}
+        })
+
+      assert {:ok, true} = Aqua.BrowserSetting.allowed?(ctx)
+      assert {:ok, _} = Opus.Browser.row(ctx.instance, ctx.athanor_id, :apart)
+      {view, _} = mount_athanor(conn, "/aqua")
+
+      assert has_element?(
+               view,
+               ~s(#aqua-group-family-browser a[href*="programs?add=browser&"]),
+               "Add it"
+             )
+
+      assert has_element?(view, ~s([phx-click="browser_set"]))
+      view |> element(~s([phx-click="browser_set"])) |> render_click()
+      assert {:ok, false} = Aqua.BrowserSetting.allowed?(ctx)
+    end
+
+    @tag :astra
+    test "S25 the reset promise when only the crew member and tool choice have changed",
+         %{conn: conn, ctx: ctx} do
+      soul_on_open!(ctx)
+      :ok = Cyfr.Test.AquaTool.switch!(ctx, "execution.run")
+      assert {:ok, %{"tools" => before}} = get_agent(ctx, "aqua")
+      refute "execution.run" in before
+      {view, _} = mount_athanor(conn, "/aqua")
+      view |> element("#aqua-restore button[phx-click=ask_restore_all]") |> render_click()
+      promise = ask_card(view).sentence
+      answer_ask(view)
+      assert has_element?(view, "#aqua-restore-result")
+      assert {:ok, %{"tools" => restored}} = get_agent(ctx, "aqua")
+
+      refute "execution.run" in restored and promise =~ "what Aqua may use, are kept",
+             "Run execution came back on after the card said " <> promise
+    end
+
     test "removing everything the athanor made deletes a crew member it made too",
          %{conn: conn, ctx: ctx} do
       {:ok, _} =
@@ -2141,6 +2233,12 @@ defmodule PrismWeb.AquaLiveTest do
       {view, html} = mount_athanor(conn, "/aqua")
       assert html =~ "About you"
       assert html =~ "Nothing pinned yet."
+
+      # The page read the page nothing has written yet, and the call log
+      # holds that read as answered, never as a failed one.
+      {:ok, reads} = Sanctum.CallLog.list(ctx, tool: "notes")
+      assert [%{status: "success"} | _] = Enum.filter(reads, &(&1.action == "read"))
+      assert Enum.reject(reads, &(&1.status == "success")) == []
 
       view |> with_target("#aqua-notes-section") |> render_click("about_edit", %{})
 
@@ -7568,7 +7666,8 @@ defmodule PrismWeb.AquaLiveTest do
       title: "Restore what ships?",
       sentence:
         "What goes is lost: an edited copy goes back to what ships with the server, and a " <>
-          "crew member listed as deleted cannot be brought back. Packs of scrolls are kept. " <>
+          "crew member listed as deleted cannot be brought back. Packs of scrolls, and what Aqua " <>
+          "may use, are kept. " <>
           facts,
       label: label
     }
