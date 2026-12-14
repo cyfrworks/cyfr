@@ -72,11 +72,6 @@ defmodule Opus.ProviderTest do
   # Each success is held to the entry its action declares
   # (`Prima.Operation`'s `answers`), required fields and all.
   describe "what each action answers" do
-    test "every action of execution declares what it answers" do
-      [tool] = Provider.tools()
-      assert Enum.all?(tool.operations, &match?([_ | _], Prima.Operation.entries(&1)))
-    end
-
     # An answer's words name no action of the tool, its own included: a caller
     # shown one action learns of no other from what it answers.
     test "no answer's description names an action of execution" do

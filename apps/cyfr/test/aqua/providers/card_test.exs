@@ -1601,11 +1601,6 @@ defmodule Aqua.Providers.CardTest do
       end
     end
 
-    test "every action of card declares what it answers" do
-      [tool] = Card.tools()
-      assert Enum.all?(tool.operations, &match?([_ | _], Prima.Operation.entries(&1)))
-    end
-
     # A caller shown one action of card learns of no other from the words
     # of its answers.
     test "a view of one action names no other action in an answer's description" do

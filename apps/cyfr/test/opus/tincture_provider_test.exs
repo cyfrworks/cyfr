@@ -77,11 +77,6 @@ defmodule Opus.Providers.TinctureTest do
       refute Sanctum.Catalog.chain_reachable?("tincture", "invoke_protected")
     end
 
-    test "every action of tincture declares what it answers" do
-      [tool] = Tincture.tools()
-      assert Enum.all?(tool.operations, &match?([_ | _], Prima.Operation.entries(&1)))
-    end
-
     # An answer's words name no action of the tool, its own included: a caller
     # shown one action learns of no other from what it answers.
     test "no answer's description names an action of tincture" do

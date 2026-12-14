@@ -38,7 +38,11 @@ defmodule Sanctum.Gate.ProviderContractTest do
     def tools do
       [
         Operation.tool([
-          Operation.new("bad_kind_probe", "peek", "Peek", [], kind: :read, planes: [:external])
+          Operation.new("bad_kind_probe", "peek", "Peek", [],
+            kind: :read,
+            planes: [:external],
+            answers: [Arg.new("empty", {:record, []})]
+          )
         ])
       ]
     end
@@ -65,7 +69,13 @@ defmodule Sanctum.Gate.ProviderContractTest do
           [
             Operation.new("mock", "echo", "Echo an input", [Arg.new("input", :string)],
               kind: :read,
-              planes: [:external]
+              planes: [:external],
+              answers: [
+                Arg.new(
+                  "echoed",
+                  {:record, [Arg.new("echoed", :string, required: true, nullable: true)]}
+                )
+              ]
             )
           ],
           description: "A mock tool for testing"
@@ -371,6 +381,9 @@ defmodule Sanctum.Gate.ProviderContractTest do
 
       {:ok, blob} = Prima.Authority.Blob.parse(graph)
 
+      # The probes send their handler's input here.
+      Process.register(self(), :probe_input_observer)
+
       {:ok, authority} =
         Prima.Authority.root(AuthorityFixtures.spec(), blob, ceiling: AuthorityFixtures.ceiling())
 
@@ -382,18 +395,38 @@ defmodule Sanctum.Gate.ProviderContractTest do
         ctx = %{ctx | session_token_hash: "hash-that-must-not-leak"}
 
         for runner <- [:inline, :supervised] do
-          assert {:ok, %{input: input}} =
+          assert {:ok, %{peeked: true}} =
                    Sanctum.Gate.call_external("actor_probe", ctx, %{"action" => "peek"},
                      runner: runner
                    )
 
+          assert_receive {:input, input}
           actor_only!(input, ctx, :external)
           refute inspect(input) =~ "hash-that-must-not-leak"
         end
 
         # A :context provider is still given the context the gate decided with.
-        assert {:ok, %{input: %Sanctum.Context{session_token_hash: "hash-that-must-not-leak"}}} =
+        assert {:ok, %{peeked: true}} =
                  Sanctum.Gate.call_external("context_probe", ctx, %{"action" => "peek"})
+
+        assert_receive {:input, %Sanctum.Context{session_token_hash: "hash-that-must-not-leak"}}
+      end)
+    end
+
+    # A test-only declaration says what its handler gives: each probe's
+    # reply is one of the entries it declares.
+    test "each probe's reply is an answer its declaration holds", %{ctx: ctx} do
+      Catalog.with_providers([Probe.Input.Actor, Probe.Input.Context], fn ->
+        for name <- ["actor_probe", "context_probe"] do
+          assert {:ok, answer} = Sanctum.Gate.call_external(name, ctx, %{"action" => "peek"})
+          {:ok, {_provider, %{operations: [op]}}} = Catalog.lookup(name)
+
+          errors =
+            for entry <- Prima.Operation.entries(op),
+                do: Prima.Operation.answer_error(op, entry.name, answer)
+
+          assert nil in errors, "#{name}: #{inspect(errors)}"
+        end
       end)
     end
 
@@ -402,11 +435,12 @@ defmodule Sanctum.Gate.ProviderContractTest do
       authority: authority
     } do
       Catalog.with_providers([Probe.Input.Actor, Probe.Input.Context], fn ->
-        assert {:ok, %{input: input}} = chain("actor_probe", ctx, authority)
+        assert {:ok, %{peeked: true}} = chain("actor_probe", ctx, authority)
+        assert_receive {:input, input}
         actor_only!(input, ctx, :guest)
 
-        assert {:ok, %{input: %Sanctum.Context{plane: :guest}}} =
-                 chain("context_probe", ctx, authority)
+        assert {:ok, %{peeked: true}} = chain("context_probe", ctx, authority)
+        assert_receive {:input, %Sanctum.Context{plane: :guest}}
       end)
     end
 

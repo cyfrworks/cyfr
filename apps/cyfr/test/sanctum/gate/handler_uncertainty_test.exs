@@ -34,6 +34,7 @@ defmodule Sanctum.Gate.HandlerUncertaintyTest do
     @impl true
     def service, do: "probe"
 
+    # Its handler never succeeds.
     @impl true
     def tools do
       args = [Arg.new("mode", :string, required: true, enum: ~w(raise exit block))]
@@ -42,12 +43,14 @@ defmodule Sanctum.Gate.HandlerUncertaintyTest do
         Operation.tool([
           Operation.new("uncertainty_probe", "effect", "Act, then fail", args,
             kind: :write,
-            planes: [:external, :in_chain]
+            planes: [:external, :in_chain],
+            answers: [Arg.new("answer", :json)]
           ),
           Operation.new("uncertainty_probe", "peek", "Read, then fail", args,
             kind: :read,
             planes: [:external, :in_chain],
-            recovery: :replay_safe
+            recovery: :replay_safe,
+            answers: [Arg.new("answer", :json)]
           )
         ])
       ]

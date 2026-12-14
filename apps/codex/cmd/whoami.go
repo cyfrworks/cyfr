@@ -43,22 +43,32 @@ a registry failure preserves the local identity and adds a warning.`,
 			return err
 		}
 
-		session, sessionErr := client.CallTool(cmd.Context(), ops.Session, ops.SessionWhoamiArgs{})
+		result, sessionErr := client.CallTool(cmd.Context(), ops.Session, ops.SessionWhoamiArgs{})
 		if sessionErr != nil {
 			return handleToolError(sessionErr)
 		}
+		var session ops.SessionWhoamiAnswer
+		if err := ops.ReadAnswer(result, &session); err != nil {
+			return unreadable("session.whoami", ".")
+		}
 
-		registry, registryErr := client.CallTool(cmd.Context(), ops.Registry, ops.RegistryWhoamiArgs{})
-		// Don't abort on registry errors — the local identity is still useful.
-
-		composed := composeWhoami(client.BaseURL, session, registry, registryErr)
+		// A registry failure keeps the local identity; an answer this
+		// command line cannot read is its error, as session.whoami's is.
+		held, registryErr := client.CallTool(cmd.Context(), ops.Registry, ops.RegistryWhoamiArgs{})
+		var registry *ops.RegistryWhoamiAnswer
+		if registryErr == nil {
+			registry = &ops.RegistryWhoamiAnswer{}
+			if err := ops.ReadAnswer(held, registry); err != nil {
+				return unreadable("registry.whoami", ".")
+			}
+		}
 
 		if flagJSON {
-			output.JSON(composed)
+			output.JSON(composeWhoami(client.BaseURL, result, held, registryErr))
 			return nil
 		}
 
-		renderWhoami(composed, registryErr)
+		renderWhoami(client.BaseURL, session, registry, registryErr)
 		return nil
 	},
 }
@@ -72,12 +82,10 @@ func composeWhoami(address string, session, registry map[string]any, registryErr
 		"session": session,
 	}
 
-	if registry != nil {
-		out["registry"] = registry
-	}
-
 	if registryErr != nil {
 		out["registry_error"] = registryErr.Error()
+	} else {
+		out["registry"] = registry
 	}
 
 	return out
@@ -92,49 +100,48 @@ func composeWhoami(address string, session, registry map[string]any, registryErr
 // The push-token lines are left out when this CYFR holds none of the
 // person's push tokens, which only the Registry page of a CYFR in dev mode
 // makes; `Registry push tokens: (not read)` says registry.whoami failed.
-func renderWhoami(composed map[string]any, registryErr error) {
-	session, _ := composed["session"].(map[string]any)
-	registry, hasRegistry := composed["registry"].(map[string]any)
+func renderWhoami(address string, session ops.SessionWhoamiAnswer, registry *ops.RegistryWhoamiAnswer, registryErr error) {
+	text := func(value *string) string {
+		if value == nil {
+			return ""
+		}
+		return *value
+	}
 
-	userID, _ := session["user_id"].(string)
-	email, _ := session["email"].(string)
-	provider, _ := session["provider"].(string)
-
-	address, _ := composed["address"].(string)
-	if keyName, _ := session["key_name"].(string); keyName != "" {
+	if keyName := text(session.KeyName); keyName != "" {
 		fmt.Printf("Key: %s\n", keyName)
 	}
-	if name, _ := session["name"].(string); name != "" {
-		fmt.Printf("Name: %s\n", name)
+	if session.Name != "" {
+		fmt.Printf("Name: %s\n", session.Name)
 	}
-	if role, _ := session["role"].(string); role != "" {
-		fmt.Printf("Role: %s\n", role)
+	if session.Role != "" {
+		fmt.Printf("Role: %s\n", session.Role)
 	}
 	if address != "" {
 		fmt.Printf("Address: %s\n", address)
 	}
 
-	if hasRegistry {
-		for _, line := range heldTokenLines(registry) {
+	if registry != nil {
+		for _, line := range heldTokenLines(*registry) {
 			fmt.Println(line)
 		}
 	} else {
 		fmt.Println("Registry push tokens: (not read)")
 	}
 
-	if provider != "" {
+	if provider := text(session.Provider); provider != "" {
 		fmt.Printf("Provider: %s\n", prettyProvider(provider))
 	}
-	if email != "" {
+	if email := text(session.Email); email != "" {
 		fmt.Printf("Email: %s\n", email)
 	}
-	if athanor, _ := session["athanor_id"].(string); athanor != "" {
+	if athanor := text(session.AthanorId); athanor != "" {
 		fmt.Printf("Athanor: %s\n", athanor)
 	}
 
-	fmt.Printf("User ID: %s\n", userID)
+	fmt.Printf("User ID: %s\n", text(session.UserId))
 
-	if !hasRegistry && registryErr != nil {
+	if registry == nil && registryErr != nil {
 		fmt.Fprintf(os.Stderr, "(registry.whoami failed: %v)\n", registryErr)
 	}
 }
@@ -143,14 +150,22 @@ func renderWhoami(composed map[string]any, registryErr error) {
 // it names: the namespaces whose push tokens this CYFR holds, in the
 // answer's order, and the stored rows that do not open, by id. Nothing for
 // an answer that holds neither.
-func heldTokenLines(registry map[string]any) []string {
+func heldTokenLines(registry ops.RegistryWhoamiAnswer) []string {
 	label := registryLabel(registry)
 
 	var lines []string
-	if held := rowTexts(registry["push_tokens"], "namespace"); len(held) > 0 {
+	if len(registry.PushTokens) > 0 {
+		held := make([]string, 0, len(registry.PushTokens))
+		for _, token := range registry.PushTokens {
+			held = append(held, token.Namespace)
+		}
 		lines = append(lines, fmt.Sprintf("%s push tokens held here: %s", label, strings.Join(held, ", ")))
 	}
-	if damaged := rowTexts(registry["damaged_credentials"], "id"); len(damaged) > 0 {
+	if len(registry.DamagedCredentials) > 0 {
+		damaged := make([]string, 0, len(registry.DamagedCredentials))
+		for _, row := range registry.DamagedCredentials {
+			damaged = append(damaged, row.Id)
+		}
 		lines = append(lines, fmt.Sprintf("%s push tokens that do not open: %s", label, strings.Join(damaged, ", ")))
 	}
 	return lines
@@ -158,24 +173,11 @@ func heldTokenLines(registry map[string]any) []string {
 
 // registryLabel is the registry an answer names, or "Registry" when it
 // names none.
-func registryLabel(registry map[string]any) string {
-	if label, _ := registry["registry"].(string); label != "" {
-		return label
+func registryLabel(registry ops.RegistryWhoamiAnswer) string {
+	if registry.Registry != "" {
+		return registry.Registry
 	}
 	return "Registry"
-}
-
-// rowTexts reads one text field of each object of a list.
-func rowTexts(rows any, key string) []string {
-	list, _ := rows.([]any)
-	values := make([]string, 0, len(list))
-	for _, row := range list {
-		object, _ := row.(map[string]any)
-		if value, _ := object[key].(string); value != "" {
-			values = append(values, value)
-		}
-	}
-	return values
 }
 
 // prettyProvider renders how the session was signed for: the server's own

@@ -180,10 +180,6 @@ defmodule Aqua.Providers.NotesTest do
   # Each success is held to the entry its action declares
   # (`Prima.Operation`'s `answers`), required fields and all.
   describe "what each action answers" do
-    test "every action of notes declares what it answers" do
-      assert Enum.all?(Tool.definition().operations, &match?([_ | _], &1.answers))
-    end
-
     # A caller shown one action of notes learns of no other from what its
     # answers say of themselves.
     test "a view of one action names no other action in an answer's words" do

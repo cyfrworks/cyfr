@@ -19,7 +19,10 @@ defmodule Emissary.Web.MCPConfirmationRepeatTest.Probe do
       Operation.tool([
         Operation.new("confirmation_probe", "carried", "Report the context's confirmation", [],
           kind: :read,
-          planes: [:external]
+          planes: [:external],
+          answers: [
+            Arg.new("reported", {:record, [Arg.new("reported", :boolean, required: true)]})
+          ]
         ),
         Operation.new(
           "confirmation_probe",
@@ -29,7 +32,18 @@ defmodule Emissary.Web.MCPConfirmationRepeatTest.Probe do
           kind: :read,
           planes: [:external],
           recovery: :replay_safe,
-          resource_schemes: ["cyfrprobe"]
+          resource_schemes: ["cyfrprobe"],
+          answers: [
+            Arg.new(
+              "content",
+              {:record,
+               [
+                 Arg.new("content", {:record, [Arg.new("uri", :string, required: true)]},
+                   required: true
+                 )
+               ]}
+            )
+          ]
         )
       ])
     ]

@@ -100,7 +100,9 @@ defmodule Cyfr.Integration.Runtime.UncertainPostsTest do
         Operation.tool([
           Operation.new("act_then_raise", "effect", "Act, then raise", [],
             kind: :write,
-            planes: [:in_chain]
+            planes: [:in_chain],
+            # Its handler never succeeds.
+            answers: [Prima.Arg.new("answer", :json)]
           )
         ])
       ]

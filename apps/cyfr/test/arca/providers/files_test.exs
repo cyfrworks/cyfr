@@ -124,9 +124,8 @@ defmodule Arca.Providers.FilesTest do
 
   # Each success is held to the entry its action declares
   # (`Prima.Operation`'s `answers`), required fields and all.
-  test "every action of file declares what it answers, whose answers name no other action" do
+  test "the answers of file's actions name no other action" do
     [tool] = Tool.tools()
-    assert Enum.all?(tool.operations, &match?([_ | _], Prima.Operation.entries(&1)))
     assert tool.output_schema
     actions = Enum.map(tool.operations, & &1.action)
 

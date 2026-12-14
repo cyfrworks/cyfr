@@ -2339,6 +2339,12 @@ func (s *Shell) Draw(ctx context.Context, ref string) {
 	}
 	p, err := s.pending(ctx, ref)
 	if err != nil {
+		// A confirmation read again and not readable now is no longer
+		// shown: only what was read this time may be signed.
+		if (errors.Is(err, errNoConfirmation) || errors.Is(err, errUnreadableConfirmation)) &&
+			s.current() && s.confirm != nil && s.confirm.Ref == ref {
+			s.confirm = nil
+		}
 		s.say("%s", s.sentence(err))
 		return
 	}
@@ -2354,6 +2360,14 @@ func (s *Shell) Draw(ctx context.Context, ref string) {
 	s.confirm = p
 }
 
+// errNoConfirmation is a confirmation.pending answer that holds no record
+// by the name asked: none, several, or another's.
+var errNoConfirmation = errors.New("CYFR holds no open confirmation by that name")
+
+// errUnreadableConfirmation is a confirmation.pending answer this device
+// cannot read: a confirmation waits, and nothing of it is drawn or signed.
+var errUnreadableConfirmation = errors.New("CYFR holds a confirmation by that name that this device cannot read. Nothing is shown, and nothing is signed.")
+
 // pending reads ref's record from the CYFR: what this device draws
 // before it signs.
 func (s *Shell) pending(ctx context.Context, ref string) (*PendingConfirm, error) {
@@ -2361,21 +2375,42 @@ func (s *Shell) pending(ctx context.Context, ref string) (*PendingConfirm, error
 	if err != nil {
 		return nil, err
 	}
-	var got struct {
-		Confirmations []struct {
-			Ref       string         `json:"ref"`
-			Operation string         `json:"operation"`
-			Preview   map[string]any `json:"preview"`
-			Asker     map[string]any `json:"asker"`
-			Words     *Words         `json:"words"`
-		} `json:"confirmations"`
+	var got ops.ConfirmationPendingAnswer
+	if err := json.Unmarshal(raw, &got); err != nil {
+		return nil, errUnreadableConfirmation
 	}
-	if err := json.Unmarshal(raw, &got); err != nil || len(got.Confirmations) != 1 || got.Confirmations[0].Ref != ref {
-		return nil, errors.New("CYFR holds no open confirmation by that name")
+	if len(got.Confirmations) != 1 || got.Confirmations[0].Ref != ref {
+		return nil, errNoConfirmation
 	}
 	r := got.Confirmations[0]
-	return &PendingConfirm{Ref: ref, Operation: r.Operation, Preview: r.Preview, Asker: r.Asker,
-		Words: r.Words, drawn: s.cfg.Now()}, nil
+	preview, err := values(r.Preview)
+	if err != nil {
+		return nil, errUnreadableConfirmation
+	}
+	asker, err := values(r.Asker)
+	if err != nil {
+		return nil, errUnreadableConfirmation
+	}
+	var words *Words
+	if r.Words != nil {
+		words = &Words{Title: r.Words.Title, Sentence: r.Words.Sentence, Labels: r.Words.Labels}
+	}
+	return &PendingConfirm{Ref: ref, Operation: r.Operation, Preview: preview, Asker: asker,
+		Words: words, drawn: s.cfg.Now()}, nil
+}
+
+// values reads each JSON value of an object the CYFR stored as given; a
+// value this device cannot read (a number past float64) reads nothing.
+func values(object map[string]json.RawMessage) (map[string]any, error) {
+	read := make(map[string]any, len(object))
+	for key, raw := range object {
+		var value any
+		if err := json.Unmarshal(raw, &value); err != nil {
+			return nil, err
+		}
+		read[key] = value
+	}
+	return read, nil
 }
 
 // answer confirms the record ref by key (Prima.SignIn): the CYFR's
@@ -2388,13 +2423,14 @@ func (s *Shell) answer(ctx context.Context, ref string, key Signer) error {
 	if err != nil {
 		return err
 	}
-	var got struct {
-		Request any `json:"request"`
-	}
-	if err := json.Unmarshal(raw, &got); err != nil {
+	// The request is Prima.SignIn's own JSON, which ReadRequest reads and
+	// checks; nothing is signed without it.
+	var got ops.ConfirmationRequestAnswer
+	var request any
+	if err := json.Unmarshal(raw, &got); err != nil || json.Unmarshal(got.Request, &request) != nil {
 		return errors.New("CYFR answered no request to sign")
 	}
-	r, err := account.ReadRequest(got.Request)
+	r, err := account.ReadRequest(request)
 	if err != nil || r.Purpose != "confirm" || r.Audience != s.cfg.Address {
 		return errors.New("CYFR answered no request to sign")
 	}

@@ -370,7 +370,10 @@ defmodule Emissary.Web.MCPControllerTest do
             kind: :read,
             planes: [:external],
             recovery: :replay_safe,
-            resource_schemes: ["refusingprobe"]
+            resource_schemes: ["refusingprobe"],
+            answers: [
+              Arg.new("content", {:record, [Arg.new("content", {:record, []}, required: true)]})
+            ]
           )
         ])
       ]

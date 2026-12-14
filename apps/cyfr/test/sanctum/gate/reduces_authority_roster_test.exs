@@ -70,14 +70,28 @@ defmodule Sanctum.Gate.ReducesAuthorityRosterTest do
 
   test "the declaration refuses a flag that is not a boolean, or one on a read" do
     assert_raise ArgumentError, fn ->
-      Operation.new("t", "a", "A", [], kind: :write, planes: [:external], reduces_authority: :yes)
+      Operation.new("t", "a", "A", [],
+        kind: :write,
+        planes: [:external],
+        reduces_authority: :yes,
+        answers: [Prima.Arg.new("answer", :json)]
+      )
     end
 
     assert_raise ArgumentError, "a read takes no authority away", fn ->
-      Operation.new("t", "a", "A", [], kind: :read, planes: [:external], reduces_authority: true)
+      Operation.new("t", "a", "A", [],
+        kind: :read,
+        planes: [:external],
+        reduces_authority: true,
+        answers: [Prima.Arg.new("answer", :json)]
+      )
     end
 
-    refute Operation.new("t", "a", "A", [], kind: :write, planes: [:external]).reduces_authority
+    refute Operation.new("t", "a", "A", [],
+             kind: :write,
+             planes: [:external],
+             answers: [Prima.Arg.new("answer", :json)]
+           ).reduces_authority
   end
 
   test "the flag is the gate's metadata, absent from the annotation view" do
@@ -85,7 +99,8 @@ defmodule Sanctum.Gate.ReducesAuthorityRosterTest do
       Operation.new("t", "a", "A", [],
         kind: :destructive,
         planes: [:external],
-        reduces_authority: true
+        reduces_authority: true,
+        answers: [Prima.Arg.new("answer", :json)]
       )
 
     refute Map.has_key?(Operation.annotations(op), :reduces_authority)

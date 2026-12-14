@@ -5,6 +5,10 @@ defmodule Prima.OperationTest do
   use ExUnit.Case, async: true
   alias Prima.{Arg, Operation}
 
+  # What a success of an action declared here answers: no handler runs, so
+  # any JSON value, and no output schema.
+  @answers [Arg.new("answer", :json)]
+
   defp tool do
     Operation.tool(
       [
@@ -15,12 +19,14 @@ defmodule Prima.OperationTest do
           [Arg.new("name", :string, required: true)],
           kind: :write,
           planes: [:external],
-          permission: :execute
+          permission: :execute,
+          answers: @answers
         ),
         Operation.new("sample", "list", "List samples", [Arg.new("limit", :integer, min: 0)],
           kind: :read,
           planes: [:external, :in_chain],
-          recovery: :replay_safe
+          recovery: :replay_safe,
+          answers: @answers
         )
       ],
       description: "Manage samples",
@@ -91,7 +97,8 @@ defmodule Prima.OperationTest do
           )
         ],
         kind: :write,
-        planes: [:external]
+        planes: [:external],
+        answers: @answers
       )
 
     decline =
@@ -101,7 +108,8 @@ defmodule Prima.OperationTest do
         "Decline",
         [Arg.new("scope", :string, enum: ["never"], nullable: true, min: 2, max: 9)],
         kind: :write,
-        planes: [:external]
+        planes: [:external],
+        answers: @answers
       )
 
     schema = Operation.schema([approve, decline])
@@ -116,7 +124,8 @@ defmodule Prima.OperationTest do
     conflict =
       Operation.new("card", "count", "Count", [Arg.new("scope", :integer)],
         kind: :read,
-        planes: [:external]
+        planes: [:external],
+        answers: @answers
       )
 
     assert_raise ArgumentError, ~r/different types/, fn ->
@@ -125,25 +134,37 @@ defmodule Prima.OperationTest do
   end
 
   test "duplicates, an action argument and undeclared policy fields refuse at declaration time" do
-    op = Operation.new("sample", "list", "List", [], kind: :read, planes: [:external])
+    op =
+      Operation.new("sample", "list", "List", [],
+        kind: :read,
+        planes: [:external],
+        answers: @answers
+      )
+
     assert_raise ArgumentError, fn -> Operation.tool([op, op]) end
 
     assert_raise ArgumentError, fn ->
       Operation.new("sample", "bad", "Bad", [Arg.new("action", :string)],
         kind: :read,
-        planes: [:external]
+        planes: [:external],
+        answers: @answers
       )
     end
 
     assert_raise ArgumentError, fn ->
-      Operation.new("sample", "bad", "Bad", [], kind: :read, planes: [:unknown])
+      Operation.new("sample", "bad", "Bad", [],
+        kind: :read,
+        planes: [:unknown],
+        answers: @answers
+      )
     end
 
     assert_raise ArgumentError, fn ->
       Operation.new("sample", "bad", "Bad", [],
         kind: :write,
         planes: [:external],
-        recovery: :replay_safe
+        recovery: :replay_safe,
+        answers: @answers
       )
     end
   end
@@ -155,11 +176,18 @@ defmodule Prima.OperationTest do
       Operation.new("execution", "run", "Run", [],
         kind: :execute,
         planes: [:external],
-        host: :intercepted
+        host: :intercepted,
+        answers: @answers
       )
     end
 
-    op = Operation.new("execution", "run", "Run", [], kind: :execute, planes: [:external])
+    op =
+      Operation.new("execution", "run", "Run", [],
+        kind: :execute,
+        planes: [:external],
+        answers: @answers
+      )
+
     refute Map.has_key?(op, :host)
     refute Map.has_key?(Operation.tool([op]).annotations.actions["run"], :host)
   end
@@ -171,13 +199,19 @@ defmodule Prima.OperationTest do
       labels: %{"scope" => "What it may do"}
     }
 
-    op = Operation.new("key", "create", "Create key", [], kind: :write, planes: [:external])
+    op =
+      Operation.new("key", "create", "Create key", [],
+        kind: :write,
+        planes: [:external],
+        answers: @answers
+      )
 
     worded =
       Operation.new("key", "create", "Create key", [],
         kind: :write,
         planes: [:external],
-        words: words
+        words: words,
+        answers: @answers
       )
 
     assert op.words == nil
@@ -202,14 +236,21 @@ defmodule Prima.OperationTest do
   test "describe is {module, function}, declared with words, and absent from the views" do
     words = %{title: "Accept the files", sentence: "A copy lands in the folder."}
     args = [Prima.Arg.new("offer_id", :string, required: true)]
-    op = Operation.new("file", "accept", "Accept", args, kind: :write, planes: [:external])
+
+    op =
+      Operation.new("file", "accept", "Accept", args,
+        kind: :write,
+        planes: [:external],
+        answers: @answers
+      )
 
     described =
       Operation.new("file", "accept", "Accept", args,
         kind: :write,
         planes: [:external],
         words: words,
-        describe: {__MODULE__, :described}
+        describe: {__MODULE__, :described},
+        answers: @answers
       )
 
     assert described.describe == {__MODULE__, :described}
@@ -236,7 +277,13 @@ defmodule Prima.OperationTest do
       Prima.Arg.new("count", :integer, required: true)
     ]
 
-    op = Operation.new("vault", "delete", "Delete", args, kind: :destructive, planes: [:external])
+    op =
+      Operation.new("vault", "delete", "Delete", args,
+        kind: :destructive,
+        planes: [:external],
+        answers: @answers
+      )
+
     destroying = %{op | words: words, destroys: "name"}
 
     assert Operation.validate!(destroying) == :ok
@@ -257,7 +304,13 @@ defmodule Prima.OperationTest do
   end
 
   test "materialization validates modified declarations before publishing their views" do
-    op = Operation.new("sample", "list", "List", [], kind: :read, planes: [:external])
+    op =
+      Operation.new("sample", "list", "List", [],
+        kind: :read,
+        planes: [:external],
+        answers: @answers
+      )
+
     assert_raise ArgumentError, fn -> Operation.tool([%{op | kind: :unknown}]) end
 
     assert_raise ArgumentError, fn ->
@@ -279,7 +332,8 @@ defmodule Prima.OperationTest do
           planes: [:external],
           permission: :storage_read,
           recovery: :replay_safe,
-          resource_schemes: ["sample"]
+          resource_schemes: ["sample"],
+          answers: @answers
         ],
         Keyword.delete(opts, :args)
       )
@@ -288,7 +342,13 @@ defmodule Prima.OperationTest do
 
   describe "resource_schemes" do
     test "default to none, and stay out of the annotation and discovery views" do
-      plain = Operation.new("sample", "list", "List", [], kind: :read, planes: [:external])
+      plain =
+        Operation.new("sample", "list", "List", [],
+          kind: :read,
+          planes: [:external],
+          answers: @answers
+        )
+
       assert plain.resource_schemes == []
 
       op = resource_read()
@@ -314,13 +374,18 @@ defmodule Prima.OperationTest do
     end
 
     test "only the browser tool's in-chain actions follow the person's setting, and none unless it says so" do
-      refute Operation.new("probe", "peek", "Peek", [], kind: :read, planes: [:external]).follows_setting
+      refute Operation.new("probe", "peek", "Peek", [],
+               kind: :read,
+               planes: [:external],
+               answers: @answers
+             ).follows_setting
 
       assert %Operation{follows_setting: true} =
                Operation.new("browser", "open", "Open", [],
                  kind: :external,
                  planes: [:in_chain],
-                 follows_setting: true
+                 follows_setting: true,
+                 answers: @answers
                )
 
       for {tool, planes} <- [
@@ -334,7 +399,8 @@ defmodule Prima.OperationTest do
                        Operation.new(tool, "open", "Open", [],
                          kind: :external,
                          planes: planes,
-                         follows_setting: true
+                         follows_setting: true,
+                         answers: @answers
                        )
                      end
       end
@@ -343,20 +409,28 @@ defmodule Prima.OperationTest do
         Operation.new("browser", "open", "Open", [],
           kind: :external,
           planes: [:in_chain],
-          follows_setting: nil
+          follows_setting: nil,
+          answers: @answers
         )
       end
     end
 
     test "only a read may go unrecorded, and every action is recorded unless it says otherwise" do
-      read = Operation.new("probe", "peek", "Peek", [], kind: :read, planes: [:external])
+      read =
+        Operation.new("probe", "peek", "Peek", [],
+          kind: :read,
+          planes: [:external],
+          answers: @answers
+        )
+
       assert read.recorded
 
       assert %Operation{recorded: false} =
                Operation.new("probe", "peek", "Peek", [],
                  kind: :read,
                  recorded: false,
-                 planes: [:external]
+                 planes: [:external],
+                 answers: @answers
                )
 
       for kind <- [:write, :execute, :destructive, :external] do
@@ -364,7 +438,8 @@ defmodule Prima.OperationTest do
           Operation.new("probe", "act", "Act", [],
             kind: kind,
             recorded: false,
-            planes: [:external]
+            planes: [:external],
+            answers: @answers
           )
         end
       end
@@ -373,13 +448,20 @@ defmodule Prima.OperationTest do
         Operation.new("probe", "peek", "Peek", [],
           kind: :read,
           recorded: nil,
-          planes: [:external]
+          planes: [:external],
+          answers: @answers
         )
       end
     end
 
     test "only a replay-safe read may wait, and no action waits unless it says so" do
-      read = Operation.new("probe", "peek", "Peek", [], kind: :read, planes: [:in_chain])
+      read =
+        Operation.new("probe", "peek", "Peek", [],
+          kind: :read,
+          planes: [:in_chain],
+          answers: @answers
+        )
+
       refute read.waits
 
       assert %Operation{waits: true} =
@@ -387,12 +469,19 @@ defmodule Prima.OperationTest do
                  kind: :read,
                  planes: [:in_chain],
                  recovery: :replay_safe,
-                 waits: true
+                 waits: true,
+                 answers: @answers
                )
 
       for opts <- [[kind: :read], [kind: :write], [kind: :execute]] do
         assert_raise ArgumentError, "only a replay-safe read may wait", fn ->
-          Operation.new("probe", "act", "Act", [], opts ++ [planes: [:in_chain], waits: true])
+          Operation.new(
+            "probe",
+            "act",
+            "Act",
+            [],
+            opts ++ [planes: [:in_chain], waits: true, answers: @answers]
+          )
         end
       end
 
@@ -401,7 +490,8 @@ defmodule Prima.OperationTest do
           kind: :read,
           planes: [:in_chain],
           recovery: :replay_safe,
-          waits: nil
+          waits: nil,
+          answers: @answers
         )
       end
 
@@ -413,7 +503,8 @@ defmodule Prima.OperationTest do
             kind: :read,
             planes: [:in_chain],
             recovery: :replay_safe,
-            waits: true
+            waits: true,
+            answers: @answers
           )
         ])
 
@@ -443,7 +534,8 @@ defmodule Prima.OperationTest do
         Operation.new("sample", "list", "List", [],
           kind: :read,
           planes: [:external],
-          resource_scheme: ["sample"]
+          resource_scheme: ["sample"],
+          answers: @answers
         )
       end
     end
@@ -459,7 +551,10 @@ defmodule Prima.OperationTest do
         Arg.new("content", :string, required: true),
         Arg.new("overwrite", :boolean)
       ]),
-      Keyword.merge([kind: :write, planes: [:external, :in_chain]], Keyword.delete(opts, :args))
+      Keyword.merge(
+        [kind: :write, planes: [:external, :in_chain], answers: @answers],
+        Keyword.delete(opts, :args)
+      )
     )
   end
 
@@ -476,7 +571,8 @@ defmodule Prima.OperationTest do
         Operation.new("http", "get", "Fetch a URL", [Arg.new("domain", :string)],
           kind: :external,
           planes: [:external],
-          resource: {"domain", :egress_domain}
+          resource: {"domain", :egress_domain},
+          answers: @answers
         )
 
       assert fetch.resource == {"domain", :egress_domain}
@@ -487,7 +583,8 @@ defmodule Prima.OperationTest do
         Operation.new("execution", "run", "Run a reagent", [Arg.new("connection", :string)],
           kind: :execute,
           planes: [:external, :in_chain],
-          resource: {"connection", :vault_entry}
+          resource: {"connection", :vault_entry},
+          answers: @answers
         )
       end
     end
@@ -542,7 +639,8 @@ defmodule Prima.OperationTest do
         Operation.new("sample", "list", "List samples", [],
           kind: :read,
           planes: [:in_chain],
-          threads: threads
+          threads: threads,
+          answers: @answers
         )
 
     def threads_answer(_actor, %{threads: ids}), do: ids
@@ -617,6 +715,33 @@ defmodule Prima.OperationTest do
   end
 
   describe "answers" do
+    # Every operation declares what it answers: a provider whose tools
+    # build one without it raises, and the catalog refuses the boot.
+    test "an operation without answers, or with none, is not built" do
+      assert_raise ArgumentError, ~r/answers/, fn ->
+        Operation.new("t", "a", "d", [], kind: :read, planes: [:external])
+      end
+
+      assert_raise ArgumentError, ~r/answers are a non-empty list/, fn ->
+        Operation.new("t", "a", "d", [], kind: :read, planes: [:external], answers: [])
+      end
+    end
+
+    # The key itself is required, before any value is judged: a literal
+    # without it does not compile, and a build without it names it ahead
+    # of an identity it would also refuse.
+    test "a declaration without the answers key is refused for the key" do
+      assert_raise ArgumentError, ~r/answers/, fn ->
+        Code.compile_string(
+          ~S|%Prima.Operation{tool: "t", action: "a", description: "d", args: [], kind: :read, planes: [:external]}|
+        )
+      end
+
+      assert_raise ArgumentError, ~r/answers/, fn ->
+        Operation.new("t", "a", "", [], kind: :read, planes: [:external])
+      end
+    end
+
     defp record(name, fields), do: Arg.new(name, {:record, fields})
     defp text(name, opts \\ []), do: Arg.new(name, :string, [required: true] ++ opts)
 
@@ -682,7 +807,11 @@ defmodule Prima.OperationTest do
       own = answering("own", [Arg.new("own", :json)])
 
       undeclared =
-        Operation.new("answering", "plain", "Plain", [], kind: :read, planes: [:external])
+        Operation.new("answering", "plain", "Plain", [],
+          kind: :read,
+          planes: [:external],
+          answers: [Arg.new("text", :string)]
+        )
 
       for other <- [waits, own, undeclared] do
         tool = Operation.tool([read, other])

@@ -332,15 +332,6 @@ defmodule Sanctum.ProviderTest do
   describe "what the keys and sign-in tools answer" do
     @answering ~w(key oauth pairing session vault webhook athanor)
 
-    test "every action of the keys and sign-in tools declares what it answers" do
-      tools = Enum.filter(Provider.tools(), &(&1.name in @answering))
-      assert length(tools) == 7
-
-      for tool <- tools,
-          op <- tool.operations,
-          do: assert(match?([_ | _], Prima.Operation.entries(op)), "#{tool.name}.#{op.action}")
-    end
-
     # A caller shown one action learns of no other from the words of its
     # answers: no entry's or field's description names another action.
     test "a view of one action names no other action in its answers' words" do

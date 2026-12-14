@@ -20,7 +20,8 @@ func TestRevokePickers_AskOnlyTheCatalogsQuestion(t *testing.T) {
 	for _, c := range []struct {
 		command, list, own string
 	}{
-		{"key", `{"keys":[{"name":"ci","id":"selected_key"}]}`, "Revoke key"},
+		{"key", contractAnswer(t, "key.list", "keys", "full", map[string]any{"count": 1,
+			"keys": declaredRows(t, "key.list", "keys", "keys", map[string]any{"name": "ci", "id": "selected_key"})}), "Revoke key"},
 		{"webhook", webhookList(t, "ci"), "Revoke webhook"},
 	} {
 		t.Run(c.command, func(t *testing.T) {

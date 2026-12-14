@@ -115,8 +115,8 @@ defmodule Prima.Operation do
   tool's output schema derives from it (`output_schema/1`), narrowed as
   its input schema is, and `answer_error/3` and `example_answer/3` hold
   an answer to it and build one from it; nothing at the gate checks an
-  answer. An action that declares none is not yet declared, and its
-  tool shows no output schema.
+  answer. Every action declares it: an operation without `answers` is
+  not built.
 
   `destroys` names the argument whose value names what a call of the
   action destroys, one of its own required string arguments. The command
@@ -129,7 +129,7 @@ defmodule Prima.Operation do
 
   alias Prima.Arg
 
-  @enforce_keys [:tool, :action, :description, :args, :kind, :planes]
+  @enforce_keys [:tool, :action, :description, :args, :kind, :planes, :answers]
   defstruct [
     :tool,
     :action,
@@ -177,7 +177,7 @@ defmodule Prima.Operation do
           words: words() | nil,
           describe: {module(), atom()} | nil,
           destroys: String.t() | nil,
-          answers: [Arg.t(), ...] | nil
+          answers: [Arg.t(), ...]
         }
 
   @typedoc "What a person reads of a change waiting for their confirmation."
@@ -284,10 +284,9 @@ defmodule Prima.Operation do
   @doc """
   Every entry a success of `op` may take: its declared `answers`, and on
   an action that waits the `"woken"` string after them, however the
-  operation was built. Nil for an action that declares none.
+  operation was built.
   """
-  @spec entries(t()) :: [Arg.t()] | nil
-  def entries(%__MODULE__{answers: nil}), do: nil
+  @spec entries(t()) :: [Arg.t(), ...]
   def entries(%__MODULE__{waits: true, answers: answers}), do: answers ++ [woken()]
   def entries(%__MODULE__{answers: answers}), do: answers
 
@@ -346,8 +345,6 @@ defmodule Prima.Operation do
     validate_destroys!(op)
     validate_answers!(op)
   end
-
-  defp validate_answers!(%__MODULE__{answers: nil}), do: :ok
 
   defp validate_answers!(%__MODULE__{answers: [_ | _] = answers} = op) do
     unless Enum.all?(answers, &is_struct(&1, Arg)),
@@ -579,7 +576,7 @@ defmodule Prima.Operation do
 
   @doc """
   The output schema of `operations`, the actions a caller is shown of one
-  tool: nil unless every one declares what it answers and every entry,
+  tool: nil unless every entry of every one,
   a wait's woken one included, is an object (a record or a map, not
   nullable); one entry in all, its schema; more, an object whose `anyOf`
   lists each distinct entry's schema. `tool/2` derives it, so every
@@ -588,7 +585,7 @@ defmodule Prima.Operation do
   """
   @spec output_schema([t()]) :: map() | nil
   def output_schema(operations) when is_list(operations) do
-    entries = Enum.flat_map(operations, &(entries(&1) || [nil]))
+    entries = Enum.flat_map(operations, &entries/1)
 
     if entries != [] and Enum.all?(entries, &object_entry?/1) do
       case entries |> Enum.map(&Arg.value_schema/1) |> Enum.uniq() do
@@ -612,7 +609,7 @@ defmodule Prima.Operation do
   """
   @spec answer_error(t(), String.t(), term()) :: String.t() | nil
   def answer_error(%__MODULE__{} = op, entry, answer) when is_binary(entry) do
-    case Enum.find(entries(op) || [], &(&1.name == entry)) do
+    case Enum.find(entries(op), &(&1.name == entry)) do
       nil ->
         "#{op.tool}.#{op.action} declares no answer named #{entry}"
 
@@ -639,7 +636,7 @@ defmodule Prima.Operation do
   """
   @spec example_answer(t(), String.t(), :full | :least) :: term()
   def example_answer(%__MODULE__{} = op, entry, size) when size in [:full, :least] do
-    case Enum.find(entries(op) || [], &(&1.name == entry)) do
+    case Enum.find(entries(op), &(&1.name == entry)) do
       nil -> raise ArgumentError, "#{op.tool}.#{op.action} declares no answer named #{entry}"
       declared when size == :full -> example(%{declared | nullable: false}, size)
       declared -> example(declared, size)

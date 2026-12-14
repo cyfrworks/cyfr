@@ -25,7 +25,8 @@ defmodule Sanctum.Gate.CliGenerationTest do
           Arg.new("input", {:map, Arg.new(nil, :json)})
         ],
         kind: :write,
-        planes: [:external]
+        planes: [:external],
+        answers: [Arg.new("answer", :json)]
       )
 
     rendered = Cli.render([operation])
@@ -74,9 +75,7 @@ defmodule Sanctum.Gate.CliGenerationTest do
       )
 
     own = %{operation | action: "own", answers: [Arg.new("own", :json)]}
-    undeclared = %{operation | action: "plain", answers: nil}
-
-    rendered = Cli.render([operation, own, undeclared])
+    rendered = Cli.render([operation, own])
 
     assert rendered =~ "type ExampleRefreshAnswer struct"
     # Required only where every entry requires it.
@@ -90,7 +89,6 @@ defmodule Sanctum.Gate.CliGenerationTest do
     assert rendered =~ "decodeAnswer(data, &value)"
     assert rendered =~ "type ExampleOwnAnswer = json.RawMessage"
     assert rendered =~ ~s(case "example.refresh":\n\t\treturn &ExampleRefreshAnswer{})
-    refute rendered =~ "ExamplePlainAnswer"
   end
 
   test "the vector carries each declared entry's full and least example, as the wire carries it" do
@@ -115,11 +113,6 @@ defmodule Sanctum.Gate.CliGenerationTest do
                "whole" => %{"id" => "x", "own" => %{"n" => 9_007_199_254_740_993, "f" => 1.0}}
              }
            }
-
-    [plain] =
-      Jason.decode!(Cli.vector([%{operation | answers: nil}]))["operations"]
-
-    refute Map.has_key?(plain, "answers")
   end
 
   # The whole example writes an integer as a float only where the float
@@ -188,10 +181,16 @@ defmodule Sanctum.Gate.CliGenerationTest do
           title: "Delete the example",
           sentence: "The example and its \"files\" are gone.",
           labels: %{"name" => "Example", "count" => "Files removed"}
-        }
+        },
+        answers: [Arg.new("answer", :json)]
       )
 
-    kept = Operation.new("example", "list", "List", [], kind: :read, planes: [:external])
+    kept =
+      Operation.new("example", "list", "List", [],
+        kind: :read,
+        planes: [:external],
+        answers: [Arg.new("answer", :json)]
+      )
 
     rendered = Cli.render([destroying, kept])
 
@@ -216,7 +215,8 @@ defmodule Sanctum.Gate.CliGenerationTest do
         planes: [:external],
         consent: :interactive,
         destroys: "name",
-        words: %{title: "Revoke the example", sentence: "The example stops working."}
+        words: %{title: "Revoke the example", sentence: "The example stops working."},
+        answers: [Arg.new("answer", :json)]
       )
 
     assert Operation.annotations(by_person)[:consent] == :interactive

@@ -3847,4 +3847,44 @@ defmodule Aqua.LoopTest do
       assert %{outcome: "ok"} = step!(ctx, turn, page.id)
     end
   end
+
+  # A launch's close reads execution.run's least answer: the turn
+  # completes, the launch step closes ok, and its message holds the answer
+  # whole.
+  test "a launch answered execution.run's least answer closes ok and keeps it whole", %{
+    ctx: ctx,
+    thread: thread
+  } do
+    app = quiet_app!(ctx)
+
+    run_args = %{
+      "action" => "run",
+      "reference" => app <> ":1.0.0",
+      "function" => "api#run",
+      "args" => %{}
+    }
+
+    start_supervised!(
+      {ScriptedWorker,
+       ref: [@model, app],
+       script: [calls([{"c1", "execution", run_args}]), reply("after the launch")]}
+    )
+
+    [tool] = Opus.Provider.tools()
+    operation = Enum.find(tool.operations, &(&1.action == "run"))
+    least = Prima.Operation.example_answer(operation, "run", :least)
+    turn = accept!(ctx, thread, "@aqua run it")
+
+    Cyfr.Test.LeastAnswers.serve(Opus.Provider, fn ->
+      assert :completed = Task.await(run(ctx, turn), 60_000)
+    end)
+
+    assert {:ok, steps} = Tape.steps(ctx, turn)
+
+    assert %{outcome: "ok", dispatch_state: "closed", result_message_id: id} =
+             Enum.find(steps, &(&1.kind == "launch"))
+
+    assert {:ok, %{content: text}} = Tape.message(ctx, id)
+    assert Jason.decode!(text) == Jason.decode!(Jason.encode!(least))
+  end
 end

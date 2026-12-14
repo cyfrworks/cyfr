@@ -51,18 +51,21 @@ defmodule Opus.Host.ChildrenTest do
     @impl true
     def service, do: "probe"
 
+    # Its handler never succeeds.
     @impl true
     def tools do
       [
         Operation.tool([
           Operation.new("act_then_raise", "effect", "Act, then raise", [],
             kind: :write,
-            planes: [:in_chain]
+            planes: [:in_chain],
+            answers: [Prima.Arg.new("answer", :json)]
           ),
           Operation.new("act_then_raise", "peek", "Read, then raise", [],
             kind: :read,
             planes: [:in_chain],
-            recovery: :replay_safe
+            recovery: :replay_safe,
+            answers: [Prima.Arg.new("answer", :json)]
           )
         ])
       ]

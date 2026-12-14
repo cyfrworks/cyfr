@@ -290,7 +290,8 @@ defmodule Sanctum.Gate.TurnLineageTest do
           for action <- ~w(hold raise) do
             Operation.new("turn_place_probe", action, "Turn place probe", [],
               kind: :read,
-              planes: [:in_chain]
+              planes: [:in_chain],
+              answers: [Prima.Arg.new("empty", {:record, []})]
             )
           end
         )

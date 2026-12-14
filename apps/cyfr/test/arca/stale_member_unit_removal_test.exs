@@ -48,7 +48,13 @@ defmodule Arca.StaleMemberUnitRemovalTest do
             "Remove a unit",
             [Prima.Arg.new("unit", :string, required: true)],
             kind: :write,
-            planes: [:external]
+            planes: [:external],
+            answers: [
+              Prima.Arg.new(
+                "removed",
+                {:record, [Prima.Arg.new("removed", :boolean, required: true)]}
+              )
+            ]
           )
         ])
       ]

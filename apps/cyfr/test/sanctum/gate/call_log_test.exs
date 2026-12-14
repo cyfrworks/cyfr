@@ -26,7 +26,10 @@ defmodule Sanctum.Gate.CallLogTest.Patterned do
             Prima.Arg.new("label", :string)
           ],
           kind: :read,
-          planes: [:external, :in_chain]
+          planes: [:external, :in_chain],
+          answers: [
+            Prima.Arg.new("found", {:record, [Prima.Arg.new("found", :boolean, required: true)]})
+          ]
         )
       ])
     ]
@@ -388,6 +391,25 @@ defmodule Sanctum.Gate.CallLogTest do
 
       [%{"text" => text}] = decode_json(output)["content"]
       assert text == "all services healthy"
+    end
+
+    # The gate closes a call with its owner's native answer: webhook.rotate's
+    # whole declared answer is stored, its secret redacted.
+    test "stores webhook.rotate's full answer with its secret redacted", %{ctx: ctx} do
+      {:ok, {_module, tool}} = Sanctum.Catalog.lookup("webhook")
+      rotate = Enum.find(tool.operations, &(&1.action == "rotate"))
+      [entry] = Prima.Operation.entries(rotate)
+      answer = Prima.Operation.example_answer(rotate, entry.name, :full)
+      secret = "whsec_" <> String.duplicate("q", 32)
+
+      stored = decode_json(closed_output(ctx, %{answer | secret: secret}))
+
+      refute inspect(stored) =~ secret
+
+      assert Map.delete(stored, "secret") ==
+               answer |> Map.delete(:secret) |> Jason.encode!() |> Jason.decode!()
+
+      assert Map.has_key?(stored, "secret")
     end
   end
 

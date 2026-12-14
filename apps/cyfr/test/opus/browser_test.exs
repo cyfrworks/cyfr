@@ -298,10 +298,6 @@ defmodule Opus.BrowserTest do
   # Each success is held to the entry its action declares
   # (`Prima.Operation`'s `answers`), required fields and all.
   describe "what each action answers" do
-    test "every action of browser declares what it answers" do
-      assert Enum.all?(Provider.definition().operations, &match?([_ | _], &1.answers))
-    end
-
     test "each action of a turn is its declared entry", %{ctx: ctx, lineage: lineage} = context do
       held = &Prima.Test.Answers.assert_answer(Provider, "browser", &1, &2, &3)
 

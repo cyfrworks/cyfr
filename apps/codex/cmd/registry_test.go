@@ -5,6 +5,7 @@ package cmd
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -50,8 +51,8 @@ func TestRegistryDiscover_AsksByNamespace(t *testing.T) {
 // authentication; holding none, it says so.
 func TestRegistryWhoami_SaysWhatThisCYFRHolds(t *testing.T) {
 	srv := newCLIServer(t, "",
-		`{"registry":"cyfr.run","push_tokens":[{"namespace":"alice","label":"box","issued_at":"2026-12-01T10:00:00Z"},{"namespace":"acme.com","label":"box","issued_at":"2026-12-02T10:00:00Z"}],"damaged_credentials":[{"id":"rtk_9","status":"corrupt"}]}`,
-		`{"registry":"cyfr.run","push_tokens":[],"damaged_credentials":[]}`,
+		`{"registry":"cyfr.run","name":null,"push_tokens":[{"namespace":"alice","label":"box","issued_at":"2026-12-01T10:00:00Z"},{"namespace":"acme.com","label":"box","issued_at":"2026-12-02T10:00:00Z"}],"damaged_credentials":[{"id":"rtk_9","status":"corrupt"}]}`,
+		`{"registry":"cyfr.run","name":null,"push_tokens":[],"damaged_credentials":[]}`,
 	)
 
 	out, err := runCLI(t, srv, "registry", "whoami")
@@ -74,5 +75,21 @@ func TestRegistryWhoami_SaysWhatThisCYFRHolds(t *testing.T) {
 
 	if name, args := srv.call(0); name != "registry" || !reflect.DeepEqual(args, map[string]any{"action": "whoami"}) {
 		t.Errorf("expected registry whoami, got %s %v", name, args)
+	}
+}
+
+// An answer without its push tokens is the command's error, with and
+// without --json, never "push tokens held here: none".
+func TestRegistryWhoami_AnAnswerWithoutItsPushTokensIsItsError(t *testing.T) {
+	for _, mode := range [][]string{{"registry", "whoami"}, {"registry", "whoami", "--json"}} {
+		srv := newCLIServer(t, "", `{"registry":"cyfr.run","name":null,"damaged_credentials":[]}`)
+		out, err := runCLI(t, srv, mode...)
+		want := "CYFR's answer to registry.whoami is not the shape this command line reads."
+		if err == nil || err.Error() != want {
+			t.Errorf("%v answered %v, want %q\n%s", mode, err, want, out)
+		}
+		if strings.Contains(out, "none") || strings.Contains(out, "cyfr.run") {
+			t.Errorf("%v printed the answer it could not read:\n%s", mode, out)
+		}
 	}
 }

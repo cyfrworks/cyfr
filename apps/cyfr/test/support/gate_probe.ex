@@ -21,7 +21,7 @@ defmodule Sanctum.Gate.Probe.Crashing do
   """
   @behaviour Prima.Provider
 
-  alias Prima.Operation
+  alias Prima.{Arg, Operation}
 
   @tool "crash_barrier_test_tool"
 
@@ -38,7 +38,8 @@ defmodule Sanctum.Gate.Probe.Crashing do
         for action <- ~w(raise exit unauthorized ok) do
           Operation.new(@tool, action, "Crash barrier probe", [],
             kind: if(action == "ok", do: :read, else: :execute),
-            planes: [:external]
+            planes: [:external],
+            answers: [Arg.new("ok", {:record, [Arg.new("ok", :boolean, required: true)]})]
           )
         end
       )
@@ -60,8 +61,8 @@ defmodule Sanctum.Gate.Probe.Blocking do
   Stays in flight. It announces its own pid to the process registered as
   `:catalog_blocking_observer` first, so a test can assert on the
   dispatcher's bookkeeping while the call is provably still running.
-  Asked to, it answers at once with the process it ran on, crashes, or
-  raises the refusal a handler's tenant gate raises.
+  Asked to, it answers at once, first sending the observer the process it
+  ran on, crashes, or raises the refusal a handler's tenant gate raises.
   """
   @behaviour Prima.Provider
 
@@ -89,7 +90,10 @@ defmodule Sanctum.Gate.Probe.Blocking do
             Arg.new("release", :boolean)
           ],
           kind: :execute,
-          planes: [:external]
+          planes: [:external],
+          answers: [
+            Arg.new("released", {:record, [Arg.new("released", :boolean, required: true)]})
+          ]
         )
       ])
     ]
@@ -101,7 +105,10 @@ defmodule Sanctum.Gate.Probe.Blocking do
   def handle(_tool, _ctx, %{"refuse" => true}),
     do: raise(Sanctum.UnauthorizedError, reason: :missing_tenant)
 
-  def handle(_tool, _ctx, %{"release" => true}), do: {:ok, %{ran_on: self()}}
+  def handle(_tool, _ctx, %{"release" => true}) do
+    send(:catalog_blocking_observer, {:ran_on, self()})
+    {:ok, %{released: true}}
+  end
 
   def handle(_tool, _ctx, _args) do
     send(:catalog_blocking_observer, {:handler_running, self()})
@@ -118,6 +125,9 @@ defmodule Sanctum.Gate.Probe.Typed do
   @behaviour Prima.Provider
 
   alias Prima.{Arg, Operation}
+
+  # Every action answers the arguments the gate cast.
+  @echoed [Arg.new("args", {:map, Arg.new(nil, :json)})]
 
   @impl true
   def service, do: "probe"
@@ -150,11 +160,13 @@ defmodule Sanctum.Gate.Probe.Typed do
             Arg.new("mode", :string, enum: ["auto", "ask"])
           ],
           kind: :read,
-          planes: [:external, :in_chain]
+          planes: [:external, :in_chain],
+          answers: @echoed
         ),
         Operation.new("typed_probe", "empty", "No arguments", [],
           kind: :read,
-          planes: [:external, :in_chain]
+          planes: [:external, :in_chain],
+          answers: @echoed
         ),
         Operation.new(
           "typed_probe",
@@ -163,7 +175,8 @@ defmodule Sanctum.Gate.Probe.Typed do
           [Arg.new("secret", :string, required: true)],
           kind: :read,
           planes: [:external, :in_chain],
-          permission: :admin
+          permission: :admin,
+          answers: @echoed
         )
       ])
     ]
@@ -217,11 +230,17 @@ defmodule Sanctum.Gate.Probe.Ingress do
       Operation.tool([
         Operation.new("ingress_probe", "echo", "Echo", [Arg.new("id", :string)],
           kind: :read,
-          planes: [:external]
+          planes: [:external],
+          answers: [Arg.new("ok", {:record, [Arg.new("ok", :boolean, required: true)]})]
         )
       ]),
       Operation.tool([
-        Operation.new("ingress_probe_bare", "echo", "Echo", [], kind: :read, planes: [:external])
+        # Its handler never succeeds.
+        Operation.new("ingress_probe_bare", "echo", "Echo", [],
+          kind: :read,
+          planes: [:external],
+          answers: [Arg.new("answer", :json)]
+        )
       ])
     ]
   end
@@ -242,7 +261,7 @@ defmodule Sanctum.Gate.Probe.List do
   """
   @behaviour Prima.Provider
 
-  alias Prima.Operation
+  alias Prima.{Arg, Operation}
 
   @impl true
   def service, do: "probe"
@@ -254,12 +273,24 @@ defmodule Sanctum.Gate.Probe.List do
         for action <- ~w(wrapped shapeless refused) do
           Operation.new("helper_list_probe", action, "List probe", [],
             kind: :read,
-            planes: [:external]
+            planes: [:external],
+            answers: answers(action)
           )
         end
       )
     ]
   end
+
+  defp answers("wrapped") do
+    item = Arg.new(nil, {:record, [Arg.new("id", :integer, required: true)]})
+    [Arg.new("wrapped", {:record, [Arg.new("items", {:array, item}, required: true)]})]
+  end
+
+  defp answers("shapeless"),
+    do: [Arg.new("shapeless", {:record, [Arg.new("count", :integer, required: true)]})]
+
+  # Its handler never succeeds.
+  defp answers("refused"), do: [Arg.new("answer", :json)]
 
   @impl true
   def handle("helper_list_probe", _ctx, %{"action" => "wrapped"}),
@@ -271,22 +302,31 @@ end
 
 defmodule Sanctum.Gate.Probe.Input do
   @moduledoc """
-  Answers the input the gate handed its handler, on both planes: as an
-  `:actor` provider (`Sanctum.Gate.Probe.Input.Actor`, tool `actor_probe`) or
-  a `:context` one (`Sanctum.Gate.Probe.Input.Context`, tool
-  `context_probe`).
+  Sends the input the gate handed its handler to the test registered as
+  `:probe_input_observer`, as `{:input, input}`, and answers
+  `%{peeked: true}`, on both planes: as an `:actor` provider
+  (`Sanctum.Gate.Probe.Input.Actor`, tool `actor_probe`) or a `:context` one
+  (`Sanctum.Gate.Probe.Input.Context`, tool `context_probe`). An actor or a
+  context is no JSON answer, so it reaches the test as a message.
   """
 
-  alias Prima.Operation
+  alias Prima.{Arg, Operation}
 
   @doc "The one `peek` action a probe named `name` declares."
   def tool(name) do
     Operation.tool([
       Operation.new(name, "peek", "Answer the handler's input", [],
         kind: :read,
-        planes: [:external, :in_chain]
+        planes: [:external, :in_chain],
+        answers: [Arg.new("peeked", {:record, [Arg.new("peeked", :boolean, required: true)]})]
       )
     ])
+  end
+
+  @doc "Sends the test the handler's input and answers the declared entry."
+  def peek(input) do
+    send(:probe_input_observer, {:input, input})
+    {:ok, %{peeked: true}}
   end
 end
 
@@ -304,7 +344,7 @@ defmodule Sanctum.Gate.Probe.Input.Actor do
   def tools, do: [Sanctum.Gate.Probe.Input.tool("actor_probe")]
 
   @impl true
-  def handle(_name, input, _args), do: {:ok, %{input: input}}
+  def handle(_name, input, _args), do: Sanctum.Gate.Probe.Input.peek(input)
 end
 
 defmodule Sanctum.Gate.Probe.Input.Context do
@@ -318,7 +358,7 @@ defmodule Sanctum.Gate.Probe.Input.Context do
   def tools, do: [Sanctum.Gate.Probe.Input.tool("context_probe")]
 
   @impl true
-  def handle(_name, input, _args), do: {:ok, %{input: input}}
+  def handle(_name, input, _args), do: Sanctum.Gate.Probe.Input.peek(input)
 end
 
 defmodule Sanctum.Gate.Probe.Refusing do
@@ -350,7 +390,9 @@ defmodule Sanctum.Gate.Probe.Refusing do
               Arg.new("n", :integer)
             ],
             kind: :read,
-            planes: [:external]
+            planes: [:external],
+            # Its handler never succeeds.
+            answers: [Arg.new("answer", :json)]
           )
         end
       )

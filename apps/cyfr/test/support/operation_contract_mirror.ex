@@ -12,8 +12,7 @@ defmodule Cyfr.Test.OperationContractMirror do
 
   What it answers is the answer queued for its action (`queue_answer/3`),
   else the `least` example of the action's first declared entry as the
-  wire carries it, else, for an action that declares no answer, what it
-  received (`%{"received" => args}`).
+  wire carries it.
 
   What decides whether a call is admitted besides its arguments and
   planes is simplified alike for every action: each is a change
@@ -102,7 +101,7 @@ defmodule Cyfr.Test.OperationContractMirror do
     answer =
       case :ets.take(@queue, {tool, action}) do
         [{_key, queued}] -> queued
-        [] -> unqueued(operation(tool, action), args)
+        [] -> unqueued(operation(tool, action))
       end
 
     :ets.insert(@table, {System.unique_integer([:monotonic]), {tool, args, answer}})
@@ -110,30 +109,23 @@ defmodule Cyfr.Test.OperationContractMirror do
   end
 
   @doc """
-  What the mirror answers a call of `operation` that received `args` with
-  nothing queued: the least example of the first entry it declares, as the
-  wire carries it, whatever it is (null and false among them), or for an
-  action that declares none (or none found) what it received.
+  What the mirror answers a call of `operation` with nothing queued: the
+  least example of the first entry it declares, as the wire carries it,
+  whatever it is (null and false among them).
   """
-  @spec unqueued(Operation.t() | nil, map()) :: term()
-  def unqueued(operation, args) do
-    case operation && Operation.entries(operation) do
-      [first | _] ->
-        operation
-        |> Operation.example_answer(first.name, :least)
-        |> Jason.encode!()
-        |> Jason.decode!()
+  @spec unqueued(Operation.t()) :: term()
+  def unqueued(operation) do
+    [first | _] = Operation.entries(operation)
 
-      _undeclared ->
-        %{"received" => args}
-    end
+    operation
+    |> Operation.example_answer(first.name, :least)
+    |> Jason.encode!()
+    |> Jason.decode!()
   end
 
   defp operation(tool, action) do
-    case Sanctum.Catalog.get_tool(tool) do
-      {:ok, definition} -> Enum.find(definition.operations, &(&1.action == action))
-      {:error, :not_found} -> nil
-    end
+    {:ok, definition} = Sanctum.Catalog.get_tool(tool)
+    Enum.find(definition.operations, &(&1.action == action))
   end
 
   defmodule Asked do

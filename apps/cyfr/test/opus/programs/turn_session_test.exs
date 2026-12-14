@@ -832,11 +832,6 @@ defmodule Opus.Programs.TurnSessionTest do
   end
 
   describe "what the tool declares" do
-    test "every action of program declares what it answers" do
-      [tool] = Provider.tools()
-      assert Enum.all?(tool.operations, &match?([_ | _], Prima.Operation.entries(&1)))
-    end
-
     # An answer's words name no action of the tool, its own included: a caller
     # shown one action learns of no other from what it answers. The words
     # read are the tool's own; its wait's woken entry is Prima's.

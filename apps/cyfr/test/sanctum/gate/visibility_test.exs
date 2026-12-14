@@ -233,6 +233,12 @@ defmodule Sanctum.Gate.VisibilityTest do
       for perms <- [[], [:admin], [:*]] do
         ctx = ctx_with(perms, :api_key)
         assert visible_actions("vault", ctx) == ["list", "status"]
+
+        # Its output schema is the answers of those two actions alone.
+        [shown] = Visibility.filter_for_context([live_tool("vault")], ctx)
+        kept = Enum.filter(live_tool("vault").operations, &(&1.action in ["list", "status"]))
+        assert shown.output_schema == Prima.Operation.output_schema(kept)
+        assert %{"anyOf" => [_, _]} = shown.output_schema
       end
     end
 

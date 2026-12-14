@@ -72,11 +72,6 @@ defmodule Opus.Programs.OperationsTest do
     fake
   end
 
-  test "every action of programs declares what it answers" do
-    [tool] = Operations.tools()
-    assert Enum.all?(tool.operations, &match?([_ | _], Prima.Operation.entries(&1)))
-  end
-
   # An answer's words name no action of the tool, its own included: a caller
   # shown one action learns of no other from what it answers.
   test "no answer's description names an action of programs" do
