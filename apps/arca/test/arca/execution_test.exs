@@ -183,6 +183,34 @@ defmodule Arca.ExecutionTest do
     end
   end
 
+  describe "the row's shape" do
+    # A run's start writes every column of its row but those its
+    # completion writes, so no column is left for a later write to fill.
+    test "a start writes every column of a run but its completion's" do
+      completion = [
+        :completed_at,
+        :duration_ms,
+        :error_message,
+        :error_class,
+        :output,
+        :uncertain_posts
+      ]
+
+      params =
+        Map.new(Execution.fields(), fn field ->
+          {field,
+           case Row.__schema__(:type, field) do
+             :utc_datetime_usec -> DateTime.utc_now()
+             :integer -> 7
+             :string -> "a #{field}"
+           end}
+        end)
+
+      written = params |> Row.start_changeset() |> Map.fetch!(:changes) |> Map.keys()
+      assert Enum.sort(written) == Enum.sort(Execution.fields() -- completion)
+    end
+  end
+
   describe "the admitting call" do
     test "a start keeps the call id of the admission it was started under" do
       Arca.Test.Actor.athanor!()
