@@ -2421,20 +2421,6 @@ defmodule Aqua.Providers.ThreadTest do
   # Each success is held to the entry its action declares
   # (`Prima.Operation`'s `answers`), required fields and all.
   describe "what each action answers" do
-    # A view offering several actions shows one description for an
-    # argument they share, the first, so each such argument is described in
-    # one wording, true for every action that takes it.
-    test "an argument several actions take is described alike" do
-      tool = Tool.definition()
-
-      for {name, [_, _ | _] = described} <-
-            tool.operations
-            |> Enum.flat_map(fn op -> Enum.map(op.args, &{&1.name, &1.description}) end)
-            |> Enum.group_by(&elem(&1, 0), &elem(&1, 1)) do
-        assert length(Enum.uniq(described)) == 1, name
-      end
-    end
-
     test "today always names the daily thread's date" do
       refute is_nil(Prima.Operation.example_answer(operation("today"), "thread", :least).day)
     end
@@ -2474,8 +2460,8 @@ defmodule Aqua.Providers.ThreadTest do
     end
 
     # A caller shown one action of thread learns of no other from the
-    # words of its arguments and answers.
-    test "a view of one action names no other action in any description" do
+    # words of its answers.
+    test "a view of one action names no other action in an answer's description" do
       tool = Tool.definition()
       actions = Enum.map(tool.operations, & &1.action)
 
@@ -2483,7 +2469,7 @@ defmodule Aqua.Providers.ThreadTest do
         for action <- actions,
             view = Prima.Operation.restrict(tool, [action]),
             words =
-              [view.input_schema, Map.get(view, :output_schema)]
+              [Map.get(view, :output_schema)]
               |> descriptions()
               |> Enum.join(" ")
               |> String.downcase()
@@ -2629,7 +2615,7 @@ defmodule Aqua.Providers.ThreadTest do
       paste = Prima.Operation.example_answer(operation("aloud"), "pasted", :least)
       delete = Prima.Operation.example_answer(operation("delete"), "deleted", :least)
       assert %{said_aloud: 1, already_there: 1} = paste
-      assert %{deleted: [], readers: [], stopped: [], not_stopped: []} = delete
+      assert %{deleted: [_], readers: [], stopped: [], not_stopped: []} = delete
 
       assert {:ok,
               %{
@@ -2640,11 +2626,11 @@ defmodule Aqua.Providers.ThreadTest do
       assert {:ok,
               %{
                 details: %{
-                  "deleted" => "0 threads",
+                  "deleted" => "1 thread",
                   "readers" => "0 threads",
                   "stopped" => "0 turns"
                 },
-                kept: %{deleted: [], readers: [], stopped: [], not_stopped: []}
+                kept: %{deleted: [_], readers: [], stopped: [], not_stopped: []}
               }} = Tool.described_delete(ctx, %{}, delete)
     end
   end

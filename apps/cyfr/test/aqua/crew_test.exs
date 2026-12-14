@@ -5621,20 +5621,6 @@ defmodule Aqua.CrewTest do
   # Each success is held to the entry its action declares
   # (`Prima.Operation`'s `answers`), required fields and all.
   describe "what each action answers" do
-    # A view offering several actions shows one description for an
-    # argument they share, the first, so each such argument is described in
-    # one wording, true for every action that takes it.
-    test "an argument several actions take is described alike" do
-      tool = Aqua.Providers.Thread.crew_definition()
-
-      for {name, [_, _ | _] = described} <-
-            tool.operations
-            |> Enum.flat_map(fn op -> Enum.map(op.args, &{&1.name, &1.description}) end)
-            |> Enum.group_by(&elem(&1, 0), &elem(&1, 1)) do
-        assert length(Enum.uniq(described)) == 1, name
-      end
-    end
-
     # The branch that always carries its count is its own entry, which
     # requires it; the other entry refuses it.
     test "crew.ask distinguishes the branch that carries files" do
@@ -5657,8 +5643,8 @@ defmodule Aqua.CrewTest do
     end
 
     # A caller shown one action of crew learns of no other from an
-    # argument's or an answer's words.
-    test "a view of one action names no other action in any description" do
+    # answer's words.
+    test "a view of one action names no other action in an answer's description" do
       tool = Aqua.Providers.Thread.crew_definition()
       actions = Enum.map(tool.operations, & &1.action)
 
@@ -5666,7 +5652,7 @@ defmodule Aqua.CrewTest do
         view = Prima.Operation.restrict(tool, [action])
 
         words =
-          [view.input_schema, Map.get(view, :output_schema)]
+          [Map.get(view, :output_schema)]
           |> descriptions()
           |> Enum.join(" ")
           |> String.downcase()

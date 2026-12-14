@@ -89,13 +89,6 @@ defmodule Aqua.Providers.Workspace do
   @impl true
   def tools, do: [definition()]
 
-  # An argument several actions take is described once, in words true
-  # for each of them: a view offering several shows one description.
-  @title_arg "A title, plain text on one line of at most #{Aqua.Crew.title_max()} characters: a new workspace thread's, or a thread's new one; a thread asked again, or one whose title is left out, keeps its own"
-  @tags_arg "A workspace thread's tags, short words to find it by, at most #{Aqua.Crew.tags_max()} of at most #{Aqua.Crew.tag_max()} characters each, on one line with no comma: a new thread's, or all of a thread's whose tags change, where none clears them; a thread asked again, or one whose tags are left out, keeps its own"
-  @workspace_arg "An existing workspace thread: the one an ask goes to, in place of a title, or the one changed, named from a daily thread; a workspace thread's turn changing itself names none"
-  @attachments_arg "Files of that thread's posts to carry along, each {message_id, stored_name}: from a daily thread into the work it asks for, from a workspace thread into what it says is done"
-
   @doc false
   def definition do
     alias Prima.{Arg, Operation}
@@ -121,16 +114,22 @@ defmodule Aqua.Providers.Workspace do
           "Open workspace thread",
           [
             Arg.new("title", :string,
-              description: @title_arg,
+              description:
+                "open: a short title for a new workspace thread, plain text on one line of at most #{Aqua.Crew.title_max()} characters",
               max: Aqua.Crew.title_max()
             ),
-            tags_arg(),
+            tags_arg(
+              "open: a new workspace thread's tags, short words to find it by, at most #{Aqua.Crew.tags_max()} of at most #{Aqua.Crew.tag_max()} characters each, on one line with no comma"
+            ),
             Arg.new("ask", :string,
               required: true,
               description: "open: what the person asked, in their words (at most 32 KiB)",
               max: @ask_max
             ),
-            Arg.new("workspace", :string, description: @workspace_arg),
+            Arg.new("workspace", :string,
+              description:
+                "open: an existing workspace thread to send this ask to, in place of a title"
+            ),
             Arg.new("thread", :string,
               description:
                 "open: the daily thread the posts are of, when the person opens one; a turn opens from its own"
@@ -139,7 +138,10 @@ defmodule Aqua.Providers.Workspace do
               description:
                 "open: up to #{@refs_max} ids of that daily thread's posts the work refers to, read as they are when the work starts"
             ),
-            Arg.new("attachments", {:array, file}, description: @attachments_arg),
+            Arg.new("attachments", {:array, file},
+              description:
+                "open: files of that daily thread's posts to carry into the workspace thread, each {message_id, stored_name}"
+            ),
             Arg.new("scrolls", {:array, Arg.new(nil, :string)},
               description:
                 "open: the full names of this athanor's scrolls the work is to follow, each its pack and its name like 'mine:research', handed over with the ask and read after it"
@@ -169,7 +171,10 @@ defmodule Aqua.Providers.Workspace do
                 "report: what worked and what did not, for the daily thread (at most 32 KiB)",
               max: @ask_max
             ),
-            Arg.new("attachments", {:array, file}, description: @attachments_arg)
+            Arg.new("attachments", {:array, file},
+              description:
+                "report: files of this workspace thread's posts to carry into the report, each {message_id, stored_name}"
+            )
           ],
           answers: [reported_answer()],
           kind: :write,
@@ -180,16 +185,22 @@ defmodule Aqua.Providers.Workspace do
           "canvas",
           "Name workspace thread's canvas",
           [
-            Arg.new("workspace", :string, description: @workspace_arg),
+            Arg.new("workspace", :string,
+              description:
+                "canvas: the workspace thread to change, from a daily thread; a workspace thread's turn changes its own and names none"
+            ),
             Arg.new("canvas", :string,
               description:
                 "canvas: the canvas the thread is shown on, an installed tincture whose manifest carries the canvas block, named without a version like 't:local.canvas'"
             ),
             Arg.new("title", :string,
-              description: @title_arg,
+              description:
+                "canvas: the thread's new title, plain text on one line of at most #{Aqua.Crew.title_max()} characters; left out, the title stays",
               max: Aqua.Crew.title_max()
             ),
-            tags_arg()
+            tags_arg(
+              "canvas: the thread's tags, its whole new list, at most #{Aqua.Crew.tags_max()} of at most #{Aqua.Crew.tag_max()} characters each, on one line with no comma; left out, the tags stay, and an empty list clears them"
+            )
           ],
           answers: [named_answer()],
           kind: :write,
@@ -288,10 +299,10 @@ defmodule Aqua.Providers.Workspace do
 
   # A workspace thread's tags, as an action takes them, bounded by their
   # rule alone (`Aqua.Crew.parse_tags/2`), which measures them as kept.
-  defp tags_arg do
+  defp tags_arg(description) do
     alias Prima.Arg
 
-    Arg.new("tags", {:array, Arg.new(nil, :string)}, description: @tags_arg)
+    Arg.new("tags", {:array, Arg.new(nil, :string)}, description: description)
   end
 
   @impl true

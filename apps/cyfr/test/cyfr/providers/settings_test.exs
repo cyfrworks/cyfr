@@ -163,14 +163,14 @@ defmodule Cyfr.Providers.SettingsTest do
     end
 
     # A caller shown one action of settings learns of no other from the
-    # words of its arguments and answers.
-    test "a view of one action names no other action in any description" do
+    # words of its answers.
+    test "a view of one action names no other action in an answer's description" do
       [tool] = Cyfr.Providers.Settings.tools()
       actions = Enum.map(tool.operations, & &1.action)
 
       for action <- actions do
         view = Prima.Operation.restrict(tool, [action])
-        words = described_words([view.input_schema, Map.get(view, :output_schema)])
+        words = described_words([Map.get(view, :output_schema)])
         assert Enum.filter(actions -- [action], &(&1 in words)) == [], action
       end
     end

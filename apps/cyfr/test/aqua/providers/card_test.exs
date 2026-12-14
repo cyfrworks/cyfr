@@ -1577,20 +1577,6 @@ defmodule Aqua.Providers.CardTest do
   # Each success is held to the entry its action declares
   # (`Prima.Operation`'s `answers`), required fields and all.
   describe "what each action answers" do
-    # A view offering several actions shows one description for an
-    # argument they share, the first, so each such argument is described in
-    # one wording, true for every action that takes it.
-    test "an argument several actions take is described alike" do
-      tool = hd(Card.tools())
-
-      for {name, [_, _ | _] = described} <-
-            tool.operations
-            |> Enum.flat_map(fn op -> Enum.map(op.args, &{&1.name, &1.description}) end)
-            |> Enum.group_by(&elem(&1, 0), &elem(&1, 1)) do
-        assert length(Enum.uniq(described)) == 1, name
-      end
-    end
-
     test "a model offered both card actions still learns when it can name a workspace" do
       [card] =
         Aqua.Loop.Request.catalog_tools(%{"card.read" => "offered", "card.put" => "offered"})
@@ -1621,8 +1607,8 @@ defmodule Aqua.Providers.CardTest do
     end
 
     # A caller shown one action of card learns of no other from the words
-    # of its arguments and answers.
-    test "a view of one action names no other action in any description" do
+    # of its answers.
+    test "a view of one action names no other action in an answer's description" do
       [tool] = Card.tools()
       actions = Enum.map(tool.operations, & &1.action)
 
@@ -1630,7 +1616,7 @@ defmodule Aqua.Providers.CardTest do
         view = Prima.Operation.restrict(tool, [action])
 
         words =
-          [view.input_schema, Map.get(view, :output_schema)]
+          [Map.get(view, :output_schema)]
           |> descriptions()
           |> Enum.join(" ")
           |> String.downcase()

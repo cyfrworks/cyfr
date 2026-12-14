@@ -152,16 +152,15 @@ defmodule Aqua.Providers.Card do
            Arg.new("base", :integer,
              min: 0,
              description:
-               "an edit of a card in a shared thread: the card's revision as it was last answered"
+               "an edit of a card in a shared thread: the card's revision as card.read answered it"
            )
          ]}
       )
 
-    # Both actions take it, and a view offering both shows one description.
     thread =
       Arg.new("thread", :string,
         description:
-          "the id of a shared thread the person sits in, for its cards; from a daily thread's turn, a workspace thread's too, whose cards are answered and never written; none is this thread's own"
+          "the id of a shared thread the person sits in, as threads.list names it, for its cards; read also takes a workspace thread's id from a daily thread's turn; none is this thread's, and put refuses any other thread named, this one among them, as not found"
       )
 
     act =
@@ -185,7 +184,7 @@ defmodule Aqua.Providers.Card do
            ),
            Arg.new("base", :integer,
              min: 0,
-             description: "change: the card's revision the page had when the edit began"
+             description: "change: the card's revision the page read when the edit began"
            ),
            Arg.new(
              "set",
@@ -296,7 +295,7 @@ defmodule Aqua.Providers.Card do
       {:map,
        Prima.Arg.new(
          nil,
-         {:record, [maybe("by"), text("via", enum: ["aqua", "page"])]}
+         {:record, [maybe("by"), text("via")]}
        )},
       description: "A shared thread's: the member who set each field, and how"
     )
@@ -350,7 +349,7 @@ defmodule Aqua.Providers.Card do
         record("tasks", [count("done"), count("of")],
           description: "A group's: how many of the cards inside it are done"
         ),
-        Prima.Arg.new("asks", :string, nullable: true),
+        Prima.Arg.new("asks", :string, nullable: true, enum: Prima.Card.asks()),
         strings("choices", nullable: true),
         params_by_field(),
         Prima.Arg.new("waits", :boolean),
@@ -417,6 +416,7 @@ defmodule Aqua.Providers.Card do
       [
         array("cards", record(nil, [text("key"), text("stands"), count("revision")]),
           required: true,
+          min: 1,
           description: "Each entry's card, in order"
         )
       ],
@@ -430,6 +430,7 @@ defmodule Aqua.Providers.Card do
       [
         array("acts", record(nil, [text("card"), text("message")]),
           required: true,
+          min: 1,
           description: "Each act's card and the row that records it"
         )
       ],

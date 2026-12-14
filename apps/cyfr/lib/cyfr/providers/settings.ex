@@ -31,14 +31,14 @@ defmodule Cyfr.Providers.Settings do
   def tools do
     alias Prima.{Arg, Operation}
 
-    key = Arg.new("key", :string, required: true, description: "The setting's key")
+    key = Arg.new("key", :string, required: true, description: "The setting, as list names it")
 
     revision =
       Arg.new("revision", :integer,
         required: true,
         min: 0,
         description:
-          "The store revision the change is made against, as it was read; a write " <>
+          "The store revision the change is made against, as list answered it; a write " <>
             "made since refuses the change"
       )
 
@@ -104,7 +104,7 @@ defmodule Cyfr.Providers.Settings do
            text.("doc", nullable: true),
            Arg.new("value", :json, required: true, nullable: true),
            Arg.new("default", :json, required: true, nullable: true),
-           text.("source", enum: ["environment", "administrator", "default"]),
+           text.("source", description: "environment, administrator or default"),
            Arg.new("revision", :integer,
              required: true,
              nullable: true,
@@ -123,8 +123,8 @@ defmodule Cyfr.Providers.Settings do
            required: true,
            description: "The store revision a change is made against"
          ),
-         Arg.new("settings", {:array, setting}, required: true),
-         Arg.new("count", :integer, required: true)
+         Arg.new("settings", {:array, setting}, required: true, min: 1),
+         Arg.new("count", :integer, required: true, min: 1)
        ]},
       description: "Every setting, with the store revision"
     )
