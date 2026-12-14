@@ -554,6 +554,7 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
           function: "api#run",
           parent_execution_id: other.parent_execution_id
         },
+        parent_attempt: other.attempt,
         grant: AttemptFixtures.grant(ctx.athanor_id),
         verify: &Sanctum.ExecutionStanding.verify(ctx.instance, &1)
       )

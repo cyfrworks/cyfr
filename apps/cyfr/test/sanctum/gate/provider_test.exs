@@ -29,7 +29,7 @@ defmodule Sanctum.Gate.ProviderTest.ChainPort do
   def resolve(_name, _ctx, _plane, _opts), do: {:error, :not_external}
 
   @impl true
-  def dispatch(_target, _ctx, _args, _plane, _opts), do: {:error, :not_external}
+  def dispatch(_target, _ctx, _args, _plane), do: {:error, :not_external}
 
   @impl true
   def list_external_tools(_ctx),

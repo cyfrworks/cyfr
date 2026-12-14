@@ -235,6 +235,7 @@ defmodule Arca.ExecutionAttemptsTest do
                  parent_execution_id: root.id,
                  root_execution_id: root.id
                },
+               parent_attempt: root_attempt.attempt,
                charge: %{reservation_id: reservation.id, id: "chg_child"},
                grant: Arca.Test.Actor.grant(actor.athanor_id),
                verify: &Arca.Test.Actor.admits/1
@@ -270,6 +271,7 @@ defmodule Arca.ExecutionAttemptsTest do
                  parent_execution_id: root.id,
                  root_execution_id: root.id
                },
+               parent_attempt: root_attempt.attempt,
                charge: %{reservation_id: reservation.id, id: "chg_late"},
                grant: Arca.Test.Actor.grant(actor.athanor_id),
                verify: &Arca.Test.Actor.admits/1

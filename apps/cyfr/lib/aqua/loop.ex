@@ -3048,10 +3048,10 @@ defmodule Aqua.Loop do
   # the gate's own bound (`Sanctum.Dispatch`, "A handler that does not
   # answer"). The `ui` event and the step's own rows are host calls under
   # the store's bounds. A person's cancel stops the holder at once
-  # (`abort/4`), a lost lease kills it (`Opus.LeaseWatch`), and the
-  # holder's death stops its workers (`Aqua.Loop.Worker`). What the turn's
-  # harness tells of its work meanwhile (`harness_event/2`) is taken while
-  # the call runs, and the state answered goes on with it.
+  # (`abort/4`), and the holder's death stops its workers
+  # (`Aqua.Loop.Worker`). What the turn's harness tells of its work
+  # meanwhile (`harness_event/2`) is taken while the call runs, and the
+  # state answered goes on with it.
   defp worker(%State{} = state, fun), do: awaiting(state, Aqua.Loop.Worker.async(fun))
 
   defp awaiting(%State{} = state, %Aqua.Loop.Worker.Handle{ref: ref} = task) do

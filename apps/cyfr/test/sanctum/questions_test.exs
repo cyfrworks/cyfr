@@ -146,10 +146,10 @@ defmodule Sanctum.QuestionsTest do
     parent = Keyword.get(opts, :parent)
     root = if parent, do: parent.root_execution_id, else: id
 
-    lineage =
+    {lineage, under} =
       if parent,
-        do: %{parent_execution_id: parent.execution_id},
-        else: %{visitor_id: Keyword.get(opts, :visitor_id)}
+        do: {%{parent_execution_id: parent.execution_id}, [parent_attempt: parent.attempt_id]},
+        else: {%{visitor_id: Keyword.get(opts, :visitor_id)}, []}
 
     {:ok, grant} =
       Sanctum.ExecutionStanding.capture(
@@ -168,10 +168,13 @@ defmodule Sanctum.QuestionsTest do
           function: "api#run",
           origin: :interactive
         }),
-        boot_id: "node@test",
-        lease_until: DateTime.add(DateTime.utc_now(), 120, :second),
-        grant: grant,
-        verify: &Sanctum.ExecutionStanding.verify(ctx.instance, &1)
+        under ++
+          [
+            boot_id: "node@test",
+            lease_until: DateTime.add(DateTime.utc_now(), 120, :second),
+            grant: grant,
+            verify: &Sanctum.ExecutionStanding.verify(ctx.instance, &1)
+          ]
       )
 
     %{
@@ -2452,6 +2455,7 @@ defmodule Sanctum.QuestionsTest do
       child =
         attached.(
           parent_execution_id: parent.execution_id,
+          parent_attempt: parent.attempt,
           root_execution_id: parent.execution_id
         )
 

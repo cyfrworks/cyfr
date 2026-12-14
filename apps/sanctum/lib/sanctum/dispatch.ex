@@ -111,8 +111,8 @@ defmodule Sanctum.Dispatch do
 
   # What each entry accepts of its caller, checked at its head: any other
   # option is refused with an `ArgumentError` before anything is decided
-  # or recorded. What says whose a place is (a charge, a slot, a hold, an
-  # outbound call's execution id, the chain's root) is derived inside.
+  # or recorded. What says whose a place is (a charge, a slot, a hold, the
+  # chain's root) is derived inside.
   @external_opts [:call_id, :cancel_handle, :runner]
   @in_chain_opts [:call_id, :cancel_handle, :holder_window_ms, :lineage, :runner]
   @in_turn_opts [:call_id, :cancel_handle, :lineage, :runner, :server_digest]
@@ -225,23 +225,13 @@ defmodule Sanctum.Dispatch do
        when is_map(args) do
     case chain_lineage(ctx, Keyword.get(opts, :lineage)) do
       {:ok, %{attempt: attempt} = lineage} ->
-        # An outbound call under a chain's attempt is an execution of its
-        # own: its id is minted here, before the charge, so the hold names
-        # it as its holder and admission can stamp the hold admitted. A
-        # catalog call is no execution: its charge has no holder.
-        opts =
-          if String.contains?(name, ":"),
-            do: Keyword.put(opts, :execution_id, Prima.UUID7.execution_id()),
-            else: opts
-
         opts =
           opts
           |> Keyword.put(:lineage, lineage)
           |> Keyword.put(:arm, :chain)
           |> Keyword.put_new(:runner, :supervised)
-          # The call holds a charge Sanctum mints, held by its outbound
-          # execution or else by its window, and its slot is held under
-          # the charge's id.
+          # The call holds a charge Sanctum mints, held by its window, and
+          # its slot is held under the charge's id.
           |> Sanctum.Authority.charge_identity(attempt)
           |> then(&Keyword.put(&1, :slot, &1[:charge].id))
           # The authority is conjoined at the gate (`route/5`), after the
@@ -425,11 +415,6 @@ defmodule Sanctum.Dispatch do
         {:error, :archived}
     end
   end
-
-  # The hold an outbound execution's admission stamps: the reservation the
-  # chain's authority was minted with and the charge row taken at the gate.
-  defp hold_of(%Prima.Authority{budget: %{id: reservation_id}}, %{id: id}),
-    do: %{reservation_id: reservation_id, id: id}
 
   defp release_row(%Context{athanor_id: athanor_id} = ctx, authority, opts)
        when is_binary(athanor_id) do
@@ -892,7 +877,6 @@ defmodule Sanctum.Dispatch do
       :ok ->
         dispatch_opts =
           opts
-          |> Keyword.put(:hold, hold_of(authority, Keyword.get(opts, :charge)))
           |> held_until(window_ms && started + window_ms - @give_back_margin_ms)
           |> Keyword.drop([:charge, :slot, :authority, :holder_window_ms])
 
@@ -999,10 +983,7 @@ defmodule Sanctum.Dispatch do
         admitted(opts, args, fn ->
           result =
             execute_tool_call(name, ctx, opts, fn ->
-              proxy.dispatch(target, ctx, args, plane,
-                execution_id: Keyword.get(opts, :execution_id),
-                hold: Keyword.get(opts, :hold)
-              )
+              proxy.dispatch(target, ctx, args, plane)
             end)
 
           {result, %{routed_to: "external:#{name}"}}

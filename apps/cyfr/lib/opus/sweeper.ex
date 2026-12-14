@@ -9,13 +9,11 @@ defmodule Opus.Sweeper do
 
   Runs every 60 seconds. A running row's attempt carries a lease
   (`execution_attempts.lease_until`) that its runner renews while the work
-  runs, or, for an outbound call, the keeper its caller starts
-  (`Opus.start_lease_watch/4`); a lapsed lease means nothing
-  renewed it — the runner or its worker service is gone, a partition
-  outlasted the lease, or a boot restarted. Each such execution is lapsed
-  (`Opus.Lapse`), wherever it was dispatched, and the attempt
-  process still open for it is stopped (`Opus.Attempt.stop_unclosed/3`),
-  so its waiter answers the lapsed row.
+  runs; a lapsed lease means nothing renewed it — the runner or its
+  worker service is gone, a partition outlasted the lease, or a boot
+  restarted. Each such execution is lapsed (`Opus.Lapse`), wherever it
+  was dispatched, and the attempt process still open for it is stopped
+  (`Opus.Attempt.stop_unclosed/3`), so its waiter answers the lapsed row.
 
   A tick sweeps each open CYFR (`Cyfr.Instances.open_instances/0`) whose
   opening acts (`Arca.ControlPlane.owner/1`: it holds the lease and has

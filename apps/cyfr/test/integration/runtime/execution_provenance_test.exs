@@ -57,9 +57,12 @@ defmodule Cyfr.ExecutionProvenanceTest do
   test "a child a turn dispatched keeps its result under chat_step, an envelope on the row", %{
     ctx: ctx
   } do
+    parent = Cyfr.Test.AttemptFixtures.lineage!(ctx)
+
     {row, output} =
       run(ctx,
-        parent_execution_id: Cyfr.Test.AttemptFixtures.lineage!(ctx).parent_execution_id,
+        parent_execution_id: parent.parent_execution_id,
+        parent_attempt: parent.attempt,
         retention_class: "chat_step"
       )
 

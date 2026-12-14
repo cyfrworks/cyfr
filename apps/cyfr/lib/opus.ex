@@ -795,32 +795,6 @@ defmodule Opus do
   end
 
   @doc """
-  Keep the lease of `attempt` of `instance`'s execution `execution_id`,
-  held outside the engine by the calling process, exiting that process
-  when the lease is lost (`Opus.LeaseWatch.start/4`).
-  """
-  @spec start_lease_watch(Prima.Instance.t(), String.t(), String.t(), keyword()) :: {:ok, pid()}
-  defdelegate start_lease_watch(instance, execution_id, attempt, opts \\ []),
-    to: Opus.LeaseWatch,
-    as: :start
-
-  @doc """
-  Suspend a lease keeper before its holder moves the attempt out of
-  `running`, a terminal write included; answers once the keeper will renew
-  nothing more (`Opus.LeaseWatch.suspend/1`).
-  """
-  @spec suspend_lease_watch(pid()) :: :ok
-  defdelegate suspend_lease_watch(keeper), to: Opus.LeaseWatch, as: :suspend
-
-  @doc "Resume a suspended lease keeper whose move did not happen (`Opus.LeaseWatch.resume/1`)."
-  @spec resume_lease_watch(pid()) :: :ok
-  defdelegate resume_lease_watch(keeper), to: Opus.LeaseWatch, as: :resume
-
-  @doc "Stop a lease keeper; a keeper that is gone answers `:ok` (`Opus.LeaseWatch.stop/1`)."
-  @spec stop_lease_watch(pid()) :: :ok
-  defdelegate stop_lease_watch(keeper), to: Opus.LeaseWatch, as: :stop
-
-  @doc """
   Whether a program row's driver loads the athanor's packs as its
   program's own skills, from its driver word
   (`Opus.Programs.Definition.loads_packs?/1`).
@@ -832,7 +806,7 @@ defmodule Opus do
   Opus's modules that hold work for an opening of a CYFR between requests
   or have work due for it (`Prima.InstanceParticipant`), for the owner of
   the openings: runs and their attempts, handed-over and admitted runs,
-  their leases, event buffers and sequences, the sweeps, the
+  event buffers and sequences, the sweeps, the
   worker and archive watches, usage reads, brain-row cleanup, browsers,
   terminals, programs and their MCP clients, the connections' processes
   and their reconciler, and schedules.
@@ -842,7 +816,6 @@ defmodule Opus do
     [
       Opus.Attempt,
       Opus.Dispatch,
-      Opus.LeaseWatch,
       Opus.Events,
       Opus.Events.Sequence,
       Opus.Sweeper,

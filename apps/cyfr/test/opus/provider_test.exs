@@ -622,7 +622,6 @@ defmodule Opus.ProviderTest do
     %{
       status: row.status,
       error: {row.error_class, row.error_message},
-      kind: row.kind,
       reference: row.reference,
       attempts: attempts,
       reservation: reservation,
@@ -1009,15 +1008,15 @@ defmodule Opus.ProviderTest do
   # ============================================================================
 
   describe "an execution row stored damaged" do
-    # A row its writer admitted, then given a kind outside the set the
-    # row's writers stamp: every read of it is refused as damage.
+    # A row its writer admitted, then given a caller the codec refuses:
+    # every read of it is refused as damage.
     setup %{ctx: ctx} do
       record = Opus.Record.new(ctx, "r:local.damaged:1.0.0", @call, function: "api#run")
       {:ok, _} = Opus.Record.write_started(ctx, record)
 
       {1, _} =
         from(e in "executions", where: e.id == ^record.id)
-        |> Arca.Repo.update_all(set: [kind: "widget"])
+        |> Arca.Repo.update_all(set: [caller: "any"])
 
       {:ok, damaged: record.id}
     end
@@ -1121,7 +1120,9 @@ defmodule Opus.ProviderTest do
         )
 
       {:ok, grant} = Opus.Record.inherited_grant(ctx.instance, ctx.athanor_id, first.id)
-      {:ok, _} = Opus.Record.write_started(ctx, child, grant: grant)
+
+      {:ok, _} =
+        Opus.Record.write_started(ctx, child, parent_attempt: first.attempt, grant: grant)
 
       lineage = %{
         "turn_id" => "turn_scope",

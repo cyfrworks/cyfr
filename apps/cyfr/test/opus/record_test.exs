@@ -79,7 +79,7 @@ defmodule Opus.RecordTest do
       {:ok, _} = Record.write_started(ctx, root)
 
       child = reagent_run(ctx, parent_execution_id: root.id)
-      {:ok, _} = Record.write_started(ctx, child, grant: inherited!(ctx, root.id))
+      {:ok, _} = Record.write_started(ctx, child, as_child!(ctx, root.id))
 
       # The child's row stores its parent's origin; the record does not
       # take it for the child's own.
@@ -141,7 +141,7 @@ defmodule Opus.RecordTest do
       # What it starts is its child, and reads its caller.
       child = reagent_run(ctx, parent_execution_id: brain.id)
 
-      assert {:ok, _} = Record.write_started(ctx, child, grant: inherited!(ctx, brain.id))
+      assert {:ok, _} = Record.write_started(ctx, child, as_child!(ctx, brain.id))
       assert Arca.Repo.get!(Arca.Schemas.Execution, child.id).caller == nil
       assert {:ok, %Record{admitted: %{caller: nil}} = read} = Record.get(ctx, child.id)
       assert Record.caller(read) == {:ok, {:agent, "aqua"}}
@@ -157,7 +157,7 @@ defmodule Opus.RecordTest do
         reagent_run(key, parent_execution_id: root.id, caller: {:webhook, "wh_rec"})
 
       assert child.admitted.caller == nil
-      {:ok, _} = Record.write_started(key, child, grant: inherited!(ctx, root.id))
+      {:ok, _} = Record.write_started(key, child, as_child!(ctx, root.id))
 
       assert Arca.Repo.get!(Arca.Schemas.Execution, child.id).caller == nil
       assert {:ok, read} = Record.get(ctx, child.id)
@@ -176,7 +176,7 @@ defmodule Opus.RecordTest do
 
       child = reagent_run(ctx, parent_execution_id: root)
 
-      {:ok, _} = Record.write_started(ctx, child, grant: inherited!(ctx, root))
+      {:ok, _} = Record.write_started(ctx, child, as_child!(ctx, root))
 
       assert {:ok, listed} = Record.list(ctx, limit: 100)
       listed = Map.new(listed, &{&1.id, &1})
@@ -219,7 +219,7 @@ defmodule Opus.RecordTest do
     end
 
     test "a stored caller the codec refuses is damage", %{ctx: ctx} do
-      id = insert_row!(ctx, reference: @ref, kind: "reagent", function: @function, caller: "any")
+      id = insert_row!(ctx, reference: @ref, function: @function, caller: "any")
 
       assert {:error, {:corrupt, {:execution, ^id}}} =
                ExUnit.CaptureLog.with_log(fn -> Record.get(ctx, id) end) |> elem(0)
@@ -253,10 +253,10 @@ defmodule Opus.RecordTest do
       assert record.user_id == ctx.user_id
     end
 
-    test "is a reagent's run by default, naming the function its call names", %{ctx: ctx} do
+    test "names the function its call names", %{ctx: ctx} do
       record = Record.new(ctx, @ref, call(@function, %{}), function: @function)
 
-      assert {record.kind, record.function} == {"reagent", @function}
+      assert record.function == @function
     end
 
     # The longest local id the worker wire carries under its CYFR's id
@@ -276,11 +276,10 @@ defmodule Opus.RecordTest do
       end
     end
 
-    test "a turn's run is a reagent's run that names its turn", %{ctx: ctx} do
+    test "a turn's run is a root that names its turn", %{ctx: ctx} do
       record = reagent_run(ctx, turn_id: "turn_rec")
 
-      assert {record.kind, record.turn_id, record.parent_execution_id} ==
-               {"reagent", "turn_rec", nil}
+      assert {record.turn_id, record.parent_execution_id} == {"turn_rec", nil}
     end
 
     test "accepts parent_execution_id option", %{ctx: ctx} do
@@ -599,8 +598,7 @@ defmodule Opus.RecordTest do
       record = reagent_run(ctx, function: @chat)
       {:ok, _} = Record.write_started(ctx, record)
 
-      assert %{kind: "reagent", function: @chat} =
-               Arca.Repo.get(Arca.Schemas.Execution, record.id)
+      assert %{function: @chat} = Arca.Repo.get(Arca.Schemas.Execution, record.id)
     end
 
     test "includes reference_digest in record", %{ctx: ctx} do
@@ -617,7 +615,7 @@ defmodule Opus.RecordTest do
 
       record = reagent_run(ctx, parent_execution_id: parent)
 
-      {:ok, _} = Record.write_started(ctx, record, grant: inherited!(ctx, parent))
+      {:ok, _} = Record.write_started(ctx, record, as_child!(ctx, parent))
 
       db_record = Arca.Repo.get(Arca.Schemas.Execution, record.id)
       assert db_record.parent_execution_id == parent
@@ -834,7 +832,7 @@ defmodule Opus.RecordTest do
 
       record = reagent_run(ctx, parent_execution_id: parent)
 
-      {:ok, _} = Record.write_started(ctx, record, grant: inherited!(ctx, parent))
+      {:ok, _} = Record.write_started(ctx, record, as_child!(ctx, parent))
 
       {:ok, loaded} = Record.get(ctx, record.id)
       assert loaded.parent_execution_id == parent
@@ -1112,45 +1110,14 @@ defmodule Opus.RecordTest do
     end
   end
 
-  describe "a row's kind" do
-    test "a read-back row carries its kind and function: a reagent's run its function",
-         %{ctx: ctx} do
+  describe "a row's function" do
+    test "a read-back row carries the function its run calls", %{ctx: ctx} do
       run = reagent_run(ctx, ref: "r:local.demo:1.0.0")
       {:ok, _} = Record.write_started(ctx, run)
-      assert {:ok, %{kind: "reagent", function: @function}} = Record.get(ctx, run.id)
+      assert {:ok, %{function: @function}} = Record.get(ctx, run.id)
 
       assert {:ok, listed} = Record.list(ctx)
-
-      assert Map.new(listed, &{&1.id, {&1.kind, &1.function}}) == %{
-               run.id => {"reagent", @function}
-             }
-    end
-
-    test "an MCP tool call's row reads back as a tool_call naming no function, with nothing " <>
-           "logged",
-         %{ctx: ctx} do
-      id = insert_row!(ctx, kind: "tool_call")
-
-      log =
-        ExUnit.CaptureLog.capture_log(fn ->
-          assert {:ok, %{kind: "tool_call", function: nil}} = Record.get(ctx, id)
-          assert {:ok, records} = Record.list(ctx)
-          assert [%{kind: "tool_call", function: nil}] = Enum.filter(records, &(&1.id == id))
-        end)
-
-      refute log =~ "stored damaged"
-    end
-
-    for kind <- ["entry", "widget"] do
-      @tag capture_log: true
-      test "a row of kind #{inspect(kind)}, outside Arca.Execution.kinds/0, reads as damaged",
-           %{ctx: ctx} do
-        refute unquote(kind) in Arca.Execution.kinds()
-        id = insert_row!(ctx, kind: unquote(kind))
-
-        assert {:error, {:corrupt, {:execution, ^id}}} = Record.get(ctx, id)
-        assert {:error, {:corrupt, {:execution, ^id}}} = Record.list(ctx)
-      end
+      assert Map.new(listed, &{&1.id, &1.function}) == %{run.id => @function}
     end
   end
 
@@ -1213,9 +1180,9 @@ defmodule Opus.RecordTest do
     ]
   end
 
-  # A row as a writer outside `Opus.Record` stamps it (`Opus.ToolServers.Proxy`
-  # writes an MCP tool call's), with `attrs` over its columns. With no parent
-  # it is a root, and carries its own id as its root, as `Record.new/4` stamps one.
+  # A row written straight into the table, with `attrs` over its columns.
+  # With no parent it is a root, and carries its own id as its root, as
+  # `Record.new/4` stamps one.
   defp insert_row!(ctx, attrs) do
     id = Prima.UUID7.execution_id()
 
@@ -1227,7 +1194,7 @@ defmodule Opus.RecordTest do
             root_execution_id: id,
             athanor_id: ctx.athanor_id,
             user_id: ctx.user_id,
-            reference: "mcp-server:remote_tool",
+            reference: @ref,
             started_at: NaiveDateTime.utc_now(),
             status: "running"
           },
@@ -1297,10 +1264,12 @@ defmodule Opus.RecordTest do
     end
   end
 
-  # The stamp a child of `parent` is admitted under, as admission names it.
-  defp inherited!(ctx, parent) do
+  # What a child of `parent` is admitted under, as admission names it: the
+  # attempt that owns the parent's row, and the grant that attempt stores.
+  defp as_child!(ctx, parent) do
     {:ok, grant} = Record.inherited_grant(ctx.instance, ctx.athanor_id, parent)
-    grant
+    attempt = Arca.Repo.get!(Arca.Schemas.Execution, parent).current_attempt
+    [parent_attempt: attempt, grant: grant]
   end
 
   # A parent row, admitted with its attempt: a child inherits the grant it

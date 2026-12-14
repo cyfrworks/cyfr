@@ -9,14 +9,13 @@ defmodule Arca.Schemas.Execution do
 
   - `id` - Execution ID (exec_<uuid7>)
   - `request_id` - The ingress request's ID (req_<uuid7>) for cross-entity correlation
-  - `reference` - the run's reference: a reagent's (`r:`), or a tool
-    server's
-  - `function` - the canonical name of the function a reagent's run calls
-    (`Prima.Call`); nil for a tool call
+  - `reference` - the run's reference, a reagent's (`r:`)
+  - `function` - the canonical name of the function the run calls
+    (`Prima.Call`)
   - `input_hash` - SHA256 hash of input JSON (for deduplication)
   - `user_id` - User who initiated the execution
-  - `reference_digest` - the digest of what the row's reference names: a
-    reagent's WebAssembly binary, or a tool server's configuration
+  - `reference_digest` - the digest of what the row's reference names, a
+    reagent's WebAssembly binary
   - `started_at` - When execution started
   - `completed_at` - When execution finished (nil if running)
   - `duration_ms` - Execution duration in milliseconds
@@ -44,9 +43,6 @@ defmodule Arca.Schemas.Execution do
   # starts "running" and ends in exactly one of the terminal three.
   @statuses Prima.ExecutionState.statuses()
   @terminal_statuses Prima.ExecutionState.terminal_statuses()
-  # What a row is: a reagent's run or an outbound tool call. A turn is no
-  # execution (`Arca.TurnStorage`).
-  @kinds ["reagent", "tool_call"]
 
   @type t :: %__MODULE__{}
 
@@ -58,9 +54,6 @@ defmodule Arca.Schemas.Execution do
   (`Prima.ExecutionState.terminal_statuses/0`).
   """
   def terminal_statuses, do: @terminal_statuses
-
-  @doc "Every kind an execution row can carry."
-  def kinds, do: @kinds
 
   @doc "The classes a failed row's error is kept under (`Prima.Refusal.classes/0`)."
   def error_classes, do: Enum.map(Prima.Refusal.classes(), &Atom.to_string/1)
@@ -95,9 +88,6 @@ defmodule Arca.Schemas.Execution do
     field :resolver_digest, :string
     field :activation_digest, :string
     field :activation_graph, :string
-    # What the row is: a `reagent`'s run or an outbound `tool_call`. Only a
-    # reagent's run names a function.
-    field :kind, :string, default: "reagent"
     # The turn this run belongs to: written at the admission of a run a
     # turn starts, copied into every descendant's row at its admission.
     # The schedule that fired it.
@@ -154,7 +144,6 @@ defmodule Arca.Schemas.Execution do
     :resolver_digest,
     :activation_digest,
     :activation_graph,
-    :kind,
     :turn_id,
     :schedule_id,
     :visitor_id,
@@ -185,7 +174,6 @@ defmodule Arca.Schemas.Execution do
       :root_execution_id
     ])
     |> validate_inclusion(:status, @statuses)
-    |> validate_inclusion(:kind, @kinds)
     |> validate_inclusion(:origin, Prima.Origin.spellings())
     |> validate_function()
     |> validate_child_key()
@@ -242,25 +230,17 @@ defmodule Arca.Schemas.Execution do
     end
   end
 
-  # A reagent's run calls one function, named canonically
+  # A run calls one function, named canonically
   # (`Prima.TinctureWire.function_name?/1`, the grammar `Prima.Call`
-  # reads); an outbound tool call calls none.
+  # reads).
   defp validate_function(changeset) do
-    case get_field(changeset, :kind) do
-      "reagent" ->
-        changeset
-        |> validate_required([:function])
-        |> validate_change(:function, fn :function, function ->
-          if Prima.TinctureWire.function_name?(function),
-            do: [],
-            else: [function: "is not a canonical function name"]
-        end)
-
-      _tool_call ->
-        validate_change(changeset, :function, fn :function, _function ->
-          [function: "is named only by a reagent's run"]
-        end)
-    end
+    changeset
+    |> validate_required([:function])
+    |> validate_change(:function, fn :function, function ->
+      if Prima.TinctureWire.function_name?(function),
+        do: [],
+        else: [function: "is not a canonical function name"]
+    end)
   end
 
   @doc """

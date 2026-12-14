@@ -474,8 +474,8 @@ defmodule Sanctum.Gate.TurnLineageTest do
         )
       end)
 
-      # The arguments as the gate hands them to the proxy: a run's lineage,
-      # which admits the call's row, and a turn's keys beside it.
+      # The arguments as the gate hands them to the proxy: a run's lineage
+      # and a turn's keys beside it.
       run = Cyfr.Test.AttemptFixtures.lineage!(ctx)
 
       args = %{
@@ -491,7 +491,7 @@ defmodule Sanctum.Gate.TurnLineageTest do
       assert {:ok, target} = Opus.ToolServers.Proxy.resolve("upstream:probe", ctx, :in_chain)
 
       assert {:ok, %{"content" => [_]}} =
-               Opus.ToolServers.Proxy.dispatch(target, ctx, args, :in_chain, [])
+               Opus.ToolServers.Proxy.dispatch(target, ctx, args, :in_chain)
 
       assert_received {:tools_call, %{"params" => %{"name" => "probe", "arguments" => sent}}}
       assert sent == %{"q" => 1}

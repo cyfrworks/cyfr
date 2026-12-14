@@ -1206,8 +1206,7 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :input_hash, :string
       add :user_id, :string, null: false
       add :reference_digest, :string
-      # The canonical name of the function a reagent's run calls
-      # (`Prima.Call`); null for a turn or a tool call.
+      # The canonical name of the function the run calls (`Prima.Call`).
       add :function, :string
       add :started_at, :utc_datetime_usec, null: false
       add :completed_at, :utc_datetime_usec
@@ -1244,8 +1243,6 @@ defmodule Arca.Repo.Migrations.Baseline do
       # The person visiting the run's tincture through a share, on a
       # visit's root, whose run is its owner's; null otherwise.
       add :visitor_id, :string
-      # reagent | tool_call
-      add :kind, :string, null: false, default: "reagent"
       # The attempt that currently owns the row (`execution_attempts`).
       add :current_attempt, :string
       # The durable event counter, allocated in the writer's transaction.
@@ -1292,7 +1289,6 @@ defmodule Arca.Repo.Migrations.Baseline do
     create index(:executions, [:athanor_id, :started_at])
     create index(:executions, [:athanor_id, :user_id, :started_at])
     create index(:executions, [:athanor_id, :status, :started_at])
-    create index(:executions, [:athanor_id, :kind, :status])
 
     # The fence: one row per attempt at an execution.
     # The athanor standing an attempt was admitted under

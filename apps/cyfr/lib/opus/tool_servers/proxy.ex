@@ -14,7 +14,8 @@ defmodule Opus.ToolServers.Proxy do
   external plane only on a server whose row opts in with its `console`
   column (`resolve/4`) — see `Sanctum.Proxy`. An upstream catalogue is
   unbounded and changes without us, so it carries no compile-time
-  annotation; what bounds it instead is what a chain's authority holds.
+  annotation; what bounds it instead is its server's patterns and the
+  revision a turn's call was offered under (`resolve/4`).
 
   A server's resources and prompts, when it declares them, are two more
   names of it, its reserved names `server:@resources` and `server:@prompts`
@@ -39,7 +40,6 @@ defmodule Opus.ToolServers.Proxy do
 
   @behaviour Sanctum.Proxy
 
-  alias Opus.Record
   alias Opus.ToolServers.Servers
   alias Sanctum.Context
   require Logger
@@ -398,7 +398,7 @@ defmodule Opus.ToolServers.Proxy do
   Resolve a `server_name:tool_name` call from `plane`: the server of that
   name in the caller's athanor, enabled, exposing the tool through its
   patterns, and reachable from the caller's plane. Answers the target
-  `dispatch/5` calls — `%{server: row, server_name: name, remote_tool:
+  `dispatch/4` calls — `%{server: row, server_name: name, remote_tool:
   tool}` — or why not.
 
   `{:error, :not_external}` when the name does not match an external
@@ -408,7 +408,7 @@ defmodule Opus.ToolServers.Proxy do
   a chain-only server are `{:invalid_argument, _}`; a server row that
   cannot be read is the store's own refusal.
 
-  `plane` is the caller's plane — `:in_chain` from a running chain,
+  `plane` is the caller's plane — `:in_chain` from inside a turn,
   `:external` from the console or any other direct caller. There is
   deliberately no default: proxied tools are in-chain by declaration
   (`Sanctum.Proxy`), and an external-plane call is
@@ -514,188 +514,21 @@ defmodule Opus.ToolServers.Proxy do
   end
 
   @doc """
-  Run the call a `resolve/4` target names, from `plane`.
-
-  A reagent's in-chain call is an execution of its own, which
-  `Opus.Record` admits under the caller's lineage before the call and
-  closes after it (the row's admission refuses a caller whose grant no
-  longer stands, and says so in the admission's own class). A turn's call writes no row: the turn's
-  step is its record, and the gate admitted it while the turn stood at
-  its fence. An external-plane call writes no row.
-  An upstream server's own error sentence is classified as it arrives.
-  `opts` carries what the gate derived for an in-chain call, which its
-  row is admitted under, and nothing else: `:execution_id` and `:hold`
-  (`c:Sanctum.Proxy.dispatch/5`); any other option is refused with an
-  `ArgumentError`. The row's parent is the calling execution the gate
-  stamped on the args and verified, and its root the one the store
-  derives from that parent.
+  Run the call a `resolve/4` target names, from `plane`. No call writes a
+  row: a turn's step is its record, and the gate admitted it while the
+  turn stood at its fence; an external-plane call is the console's. An
+  upstream server's own error sentence is classified as it arrives.
   """
   @impl Sanctum.Proxy
-  @spec dispatch(map(), Context.t(), map(), :in_chain | :external, keyword()) ::
+  @spec dispatch(map(), Context.t(), map(), :in_chain | :external) ::
           {:ok, map()} | {:error, Sanctum.Proxy.reason()}
-  def dispatch(target, ctx, args, plane, opts \\ [])
-
   def dispatch(
         %{server: server, server_name: server_name, remote_tool: remote_tool},
         %Context{} = ctx,
         args,
-        :in_chain,
-        opts
-      ) do
-    opts = Keyword.validate!(opts, [:execution_id, :hold])
-
-    if turn_call?(args),
-      do: dispatch_external(server, server_name, remote_tool, ctx, args),
-      else:
-        attempted(ctx, server, server_name, remote_tool, args, opts, fn ->
-          dispatch_external(server, server_name, remote_tool, ctx, args)
-        end)
-  end
-
-  def dispatch(
-        %{server: server, server_name: server_name, remote_tool: remote_tool},
-        %Context{} = ctx,
-        args,
-        :external,
-        _opts
-      ) do
-    dispatch_external(server, server_name, remote_tool, ctx, args)
-  end
-
-  # A turn's call carries the gate's turn lineage, and a reagent's its
-  # run's; the gate stamps the one and drops a guest's copy of both.
-  defp turn_call?(%{"turn_id" => turn_id} = args) when is_binary(turn_id),
-    do: not Map.has_key?(args, "parent_execution_id")
-
-  defp turn_call?(_args), do: false
-
-  # Whether the server's tools may be called from the external plane (the
-  # console). Off by default — the in-chain default holds unless the row
-  # says otherwise.
-  defp console_reachable?(server), do: server.console == true
-
-  # An outbound call from a reagent's chain is an execution of its own: a
-  # row of kind `tool_call` with an attempt, which `Opus.Record` writes as
-  # it writes every run's. It is admitted under the caller's lineage before
-  # the call — under the id the gate minted for it, the hold the gate
-  # charged as admission's barrier — its
-  # input retained with admission, its lease kept while the call is in
-  # flight, its result retained and the row closed after. A cancel asked
-  # of the attempt, or a lease lost, exits the caller mid-call
-  # (`Opus.start_lease_watch/3`) — the step that made the call closes
-  # uncertain, never with a result that arrived after. Once the call
-  # answers, the keeper is suspended before the row is closed, so no
-  # renewal finds the row closed and exits the caller after it. The answer
-  # is the caller's only once it is kept and the row is closed: a result
-  # that cannot be kept is `result_lost`, a close that cannot be written
-  # `not_recorded`, and neither hands the answer back. A console call
-  # writes no row.
-  #
-  # The row runs under its caller's grant: the stamp its parent's current
-  # attempt stores, inherited unchanged (`Opus.Record.inherited_grant/3`)
-  # and checked again as it is admitted and as it completes. A call whose
-  # caller's athanor was archived is not admitted; one whose athanor was
-  # archived while the call was in flight is never recorded as a success —
-  # its attempt closes `uncertain` and the answer is not handed back.
-  defp attempted(ctx, server, server_name, remote_tool, args, opts, call) do
-    class = Record.default_retention_class(ctx)
-
-    with {:ok, parent} <- parent_of(args),
-         {:ok, grant} <- Record.inherited_grant(ctx.instance, ctx.athanor_id, parent),
-         {:ok, record} <-
-           Record.write_started(
-             ctx,
-             tool_call(ctx, server, server_name, remote_tool, args, opts, parent),
-             maybe_put([grant: grant, retention_class: class], :charge, Keyword.get(opts, :hold))
-           ) do
-      {:ok, watch} = Opus.start_lease_watch(ctx.instance, record.id, record.attempt)
-
-      try do
-        answer = call.()
-        Opus.suspend_lease_watch(watch)
-        close(record, grant, class, answer)
-      after
-        Opus.stop_lease_watch(watch)
-      end
-    else
-      # Nothing ran: the refusal keeps the admission's own class, and says
-      # which call it was.
-      {:error, reason} ->
-        refusal = Sanctum.Refusals.classify(reason)
-
-        {:error,
-         %Prima.Refusal{
-           refusal
-           | message:
-               "Call to #{remote_tool} on server '#{server_name}' not admitted: " <>
-                 refusal.message
-         }}
-    end
-  end
-
-  # A call row is a child of the chain that made it. A call with no parent
-  # row has no grant to run under and is not admitted.
-  defp parent_of(%{"parent_execution_id" => parent}) when is_binary(parent), do: {:ok, parent}
-  defp parent_of(_args), do: {:error, :missing_grant}
-
-  # The call's row: under the id the gate minted for it, a child of the
-  # calling execution, its root the one the store derives from that parent
-  # (`Opus.Record.write_started/3`), and its digest that of the server row
-  # the call was resolved on.
-  defp tool_call(ctx, server, server_name, remote_tool, args, opts, parent) do
-    record =
-      Record.new(ctx, "#{server_name}:#{remote_tool}", upstream_args(args),
-        kind: "tool_call",
-        execution_id: Keyword.get(opts, :execution_id),
-        parent_execution_id: parent
+        plane
       )
-
-    %{record | reference_digest: row_digest(server)}
-  end
-
-  # The answer is kept as the row's result and the row closed completed,
-  # and handed back only once both are written. A refusal from the server
-  # closes the row failed with its sentence and its class; an uncertain
-  # one closes its attempt uncertain too.
-  defp close(record, grant, class, {:ok, answer} = result) do
-    case Record.write_completed(Record.complete(record, answer),
-           grant: grant,
-           retention_class: class
-         ) do
-      {:ok, _read_threads} ->
-        result
-
-      {:error, :not_standing} ->
-        {:error, {:not_recorded, "the call answered, but its athanor is no longer active"}}
-
-      {:error, {:result_lost, _reason}} ->
-        {:error, {:result_lost, "the call answered, but its result could not be kept"}}
-
-      {:error, {:not_recorded, _reason}} ->
-        {:error,
-         {:not_recorded, "the call answered, but neither its result nor its ending could be kept"}}
-
-      {:error, reason} ->
-        {:error,
-         {:not_recorded,
-          "the call's ending could not be recorded: " <> Sanctum.Refusals.render(reason)}}
-    end
-  end
-
-  defp close(record, grant, _class, {:error, reason} = refused) do
-    %Prima.Refusal{message: message, class: class} = Sanctum.Refusals.classify(reason)
-    failed = Record.fail(record, message, class)
-
-    _ =
-      case reason do
-        {:uncertain, _sentence} -> Record.write_uncertain(failed, grant: grant)
-        _refused -> Record.write_failed(failed, grant: grant)
-      end
-
-    refused
-  end
-
-  defp dispatch_external(server, server_name, remote_tool, ctx, args) do
+      when plane in [:in_chain, :external] do
     client = if program?(server), do: Opus.Programs.Mcp, else: Opus.ToolServers.Server
 
     case started(server, ctx) do
@@ -730,6 +563,11 @@ defmodule Opus.ToolServers.Proxy do
         {:error, {:unavailable, "Server '#{server_name}'"}}
     end
   end
+
+  # Whether the server's tools may be called from the external plane (the
+  # console). Off by default — the in-chain default holds unless the row
+  # says otherwise.
+  defp console_reachable?(server), do: server.console == true
 
   # The arguments a server sees: the guest's own, without what the host
   # stamped (`Sanctum.Proxy.host_stamped/0`).
@@ -824,8 +662,4 @@ defmodule Opus.ToolServers.Proxy do
   end
 
   defp classified(answer), do: answer
-
-  # An option is kept only when it carries a value.
-  defp maybe_put(opts, _key, nil), do: opts
-  defp maybe_put(opts, key, value), do: Keyword.put(opts, key, value)
 end

@@ -72,7 +72,7 @@ defmodule Arca.BudgetReservationsTest do
           parent_execution_id: root.id,
           root_execution_id: root.id
         },
-        Arca.Test.Actor.standing(actor.athanor_id)
+        [parent_attempt: root.current_attempt] ++ Arca.Test.Actor.standing(actor.athanor_id)
       )
 
     attempt

@@ -5,9 +5,8 @@ defmodule Opus.Record do
   @moduledoc """
   Struct and storage for execution records.
 
-  Execution records capture the complete state of a run for auditing,
-  debugging, and forensic replay purposes: a reagent's run or an outbound
-  tool call (`kind`).
+  Execution records capture the complete state of a reagent's run for
+  auditing, debugging, and forensic replay purposes.
 
   ## Storage
 
@@ -60,12 +59,6 @@ defmodule Opus.Record do
   """
   @type json :: map() | list() | String.t() | number() | boolean() | nil
 
-  @typedoc """
-  What a row is (`Arca.Schemas.Execution`): a reagent's run or an
-  outbound tool call (`Opus.ToolServers.Proxy`).
-  """
-  @type kind :: String.t()
-
   @type t :: %__MODULE__{
           id: String.t(),
           instance: Prima.Instance.t(),
@@ -93,7 +86,6 @@ defmodule Opus.Record do
           activation_digest: String.t() | nil,
           activation_graph: String.t() | nil,
           attempt: String.t() | nil,
-          kind: kind(),
           turn_id: String.t() | nil,
           schedule_id: String.t() | nil,
           visitor_id: String.t() | nil,
@@ -119,8 +111,8 @@ defmodule Opus.Record do
     :athanor_id,
     :reference,
     :resolved_from,
-    # The canonical name of the function a reagent's run calls, from its
-    # call document (`Prima.Call`); nil for a tool call.
+    # The canonical name of the function the run calls, from its call
+    # document (`Prima.Call`).
     :function,
     :reference_digest,
     :input,
@@ -145,10 +137,8 @@ defmodule Opus.Record do
     # The attempt that owns the row (`Arca.ExecutionAttempts`): minted with
     # the record, opened at admission, named by every later write.
     :attempt,
-    # What the row is (`reagent | tool_call`) and the turn of Aqua's it
-    # belongs to: the one a root names at its admission, copied into each
-    # descendant's row at its own.
-    :kind,
+    # The turn of Aqua's the run belongs to: the one a root names at its
+    # admission, copied into each descendant's row at its own.
     :turn_id,
     # The schedule or feed this root runs for (`Opus.Schedules`), when
     # the scheduler fired it; nil otherwise.
@@ -177,7 +167,6 @@ defmodule Opus.Record do
   Create a new execution record when starting execution.
 
   Options:
-  - `:kind` - What the row is: `"reagent"`, the default.
   - `:turn_id` - The turn of Aqua's a root runs for.
   - `:aqua` - `true` for a root Aqua starts outside any turn: a brain's
     reads the console shows (`Aqua.Models`), whose caller is Aqua as a
@@ -250,7 +239,6 @@ defmodule Opus.Record do
       child_key: Keyword.get(opts, :child_key),
       root_execution_id: root_execution_id,
       attempt: Arca.ExecutionAttempts.generate_id(),
-      kind: Keyword.get(opts, :kind, "reagent"),
       turn_id: Keyword.get(opts, :turn_id),
       schedule_id: Keyword.get(opts, :schedule_id),
       visitor_id: if(is_nil(parent_execution_id), do: Keyword.get(opts, :visitor_id)),
@@ -589,7 +577,6 @@ defmodule Opus.Record do
              resolver_digest: record.resolver_digest,
              activation_digest: record.activation_digest,
              activation_graph: record.activation_graph,
-             kind: record.kind,
              turn_id: record.turn_id,
              schedule_id: record.schedule_id,
              visitor_id: record.visitor_id,
@@ -645,37 +632,6 @@ defmodule Opus.Record do
 
   defp stage(ctx, %__MODULE__{} = record, kind, bytes, class),
     do: Arca.ExecutionPayloads.stage(Sanctum.Context.actor(ctx), record.id, kind, bytes, class)
-
-  @doc "A fresh lease expiry from now, by the clock of `instance`'s file."
-  @spec lease_until(Prima.Instance.t()) :: DateTime.t()
-  def lease_until(%Prima.Instance{} = instance), do: Arca.ExecutionAttempts.lease_until(instance)
-
-  @doc """
-  Renew the lease this attempt holds on its running execution.
-
-  `{:ok, until}` is the new expiry the attempt now carries. `:lost` means
-  the store answered and the attempt no longer owns its execution — it
-  finished, was cancelled or lapsed — or its grant no longer stands (its athanor was archived), and the runner
-  stops authorized work at once. `:unavailable` means the store could not
-  answer; the runner keeps working only while the lease it last held
-  still holds.
-  """
-  @spec renew_lease(Prima.Instance.t(), String.t(), String.t()) ::
-          {:ok, DateTime.t()} | :lost | :unavailable
-  def renew_lease(%Prima.Instance{} = instance, execution_id, attempt)
-      when is_binary(execution_id) and is_binary(attempt) do
-    Arca.ExecutionAttempts.renew(instance, attempt, lease_until(instance),
-      grant: :stored,
-      verify: &Sanctum.ExecutionStanding.verify(instance, &1)
-    )
-  rescue
-    e ->
-      Logger.warning(
-        "[Opus.Record] lease renewal failed for #{execution_id}: #{Prima.LogFilter.exception_message(e)}"
-      )
-
-      :unavailable
-  end
 
   @doc """
   Close the row as completed, answering `{:ok, read_threads}`: the run's
@@ -969,9 +925,7 @@ defmodule Opus.Record do
   def retriable(%__MODULE__{status: status}) when status != :failed,
     do: {:error, {:conflict, "Only a failed run can be retried."}}
 
-  def retriable(
-        %__MODULE__{parent_execution_id: nil, kind: "reagent", schedule_id: schedule} = record
-      )
+  def retriable(%__MODULE__{parent_execution_id: nil, schedule_id: schedule} = record)
       when is_binary(schedule),
       do: known_failed(record)
 
@@ -1193,8 +1147,7 @@ defmodule Opus.Record do
   # Private - Struct Conversion
   # ===========================================================================
 
-  # A row's stored status and kind are closed sets (the status CHECK, and
-  # the kinds its writers stamp, `Arca.Execution.kinds/0`), its input,
+  # A row's stored status is a closed set (the status CHECK), its input,
   # output and host policy are JSON or SQL NULL, and its uncertain posts a
   # list of posts or SQL NULL; a row holding anything else is damaged,
   # refused `{:corrupt, {:execution, id}}` rather than read as something it
@@ -1203,7 +1156,6 @@ defmodule Opus.Record do
           {:ok, t()} | {:error, {:corrupt, {:execution, String.t()}}}
   defp from_row(result, %Prima.Instance{} = instance) when is_map(result) do
     with {:ok, status} <- parse_status(result.status),
-         {:ok, kind} <- parse_kind(result[:kind]),
          {:ok, input} <- stored_json(result, :input),
          {:ok, output} <- stored_json(result, :output),
          {:ok, host_policy} <- stored_json(result, :host_policy),
@@ -1218,12 +1170,12 @@ defmodule Opus.Record do
         uncertain_posts: uncertain
       }
 
-      {:ok, %{record_of(result, status, kind, json, caller) | instance: instance}}
+      {:ok, %{record_of(result, status, json, caller) | instance: instance}}
     else
       :error ->
         Logger.error(
           "[Opus.Record] execution #{result.id} is stored damaged: status " <>
-            "#{inspect(result.status)}, kind #{inspect(result[:kind])}"
+            inspect(result.status)
         )
 
         {:error, {:corrupt, {:execution, result.id}}}
@@ -1254,7 +1206,7 @@ defmodule Opus.Record do
     end
   end
 
-  defp record_of(result, status, kind, json, caller) do
+  defp record_of(result, status, json, caller) do
     %__MODULE__{
       id: result.id,
       request_id: result.request_id,
@@ -1288,7 +1240,6 @@ defmodule Opus.Record do
       # decoded and re-encoded, which could break its canonical form.
       activation_graph: result[:activation_graph],
       attempt: result[:current_attempt],
-      kind: kind,
       turn_id: result[:turn_id],
       schedule_id: result[:schedule_id],
       visitor_id: result[:visitor_id],
@@ -1499,11 +1450,6 @@ defmodule Opus.Record do
       {:error, _none} -> nil
     end
   end
-
-  @kinds Arca.Execution.kinds()
-
-  defp parse_kind(kind) when kind in @kinds, do: {:ok, kind}
-  defp parse_kind(_kind), do: :error
 
   # Rebuild a minimal context from execution record fields for tenant-scoped writes.
   # namespace is identity-only and not path-bearing, so it is omitted — the

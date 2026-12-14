@@ -238,9 +238,10 @@ defmodule Sanctum.Authority do
   @doc """
   The options of a child or a call under `attempt` with the charge this
   module mints for it (`%{id, attempt, holder_execution_id}`), held by
-  `opts[:execution_id]` (none for a call its window holds). A charge
-  `opts` already carries is discarded: a charge's id is minted here
-  alone, once per dispatch, so no two dispatches hold one key.
+  `opts[:execution_id]`, a child's own; a call names none, and its window
+  holds its charge. A charge `opts` already carries is discarded: a
+  charge's id is minted here alone, once per dispatch, so no two
+  dispatches hold one key.
   """
   @spec charge_identity(keyword(), String.t()) :: keyword()
   def charge_identity(opts, attempt) when is_list(opts) and is_binary(attempt) do

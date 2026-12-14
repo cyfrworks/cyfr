@@ -13,63 +13,22 @@ defmodule Opus.ToolServers.ProxyTest do
     {:ok, ctx: ctx}
   end
 
-  # An in-chain call comes from a real execution: the catalog stamps its
-  # row and the attempt that owns it into the call's arguments, and the
-  # call's own row inherits that attempt's grant.
-  defp chained(ctx, args) do
-    lineage = Cyfr.Test.AttemptFixtures.lineage!(ctx)
-
-    Map.merge(args, %{
-      "parent_execution_id" => lineage.parent_execution_id,
-      "root_execution_id" => lineage.root_execution_id,
-      "attempt" => lineage.attempt
-    })
-  end
-
   # A proxied call as the gate makes one: resolved — the admission's
   # question — then, when it resolves, dispatched.
-  defp call(name, ctx, args, plane, opts \\ []) do
+  defp call(name, ctx, args, plane) do
     with {:ok, target} <- Proxy.resolve(name, ctx, plane) do
-      Proxy.dispatch(target, ctx, args, plane, opts)
+      Proxy.dispatch(target, ctx, args, plane)
     end
   end
 
-  @probe_attempts 3
-
-  # The keeper's state at a call's attempt-ending write, which the probe
-  # reads from inside that write (`Cyfr.Test.KeeperProbe`). `:unknown` is
-  # no evidence either way, and a later look says nothing about that write:
-  # the call is made again, a fresh write, up to the bound, and the failure
-  # at the bound names the inconclusive observations.
-  defp assert_keeper_suspended(call_once) do
-    inconclusive =
-      Enum.reduce_while(1..@probe_attempts, [], fn attempt, inconclusive ->
-        call_once.()
-        assert_received {:attempt_ended, state}
-        refute_received {:attempt_ended, _}
-
-        case state do
-          :suspended -> {:halt, :suspended}
-          :unknown -> {:cont, [attempt | inconclusive]}
-          other -> flunk("the keeper was #{inspect(other)} at the call's attempt-ending write")
-        end
-      end)
-
-    if inconclusive != :suspended do
-      flunk(
-        "the probe saw the keeper settle at none of #{@probe_attempts} attempt-ending writes: " <>
-          "attempts #{inconclusive |> Enum.reverse() |> Enum.join(", ")} each answered :unknown"
-      )
-    end
-  end
-
-  # The outbound calls' own rows, apart from the chains that made them.
-  defp tool_calls do
+  # The execution rows that name `reference`: a call's row would name the
+  # tool it called.
+  defp rows(reference) do
     import Ecto.Query
-    Arca.Repo.all(from(e in Arca.Schemas.Execution, where: e.kind == "tool_call"))
+    Arca.Repo.all(from(e in Arca.Schemas.Execution, where: e.reference == ^reference))
   end
 
-  describe "resolve/4, then dispatch/5" do
+  describe "resolve/4, then dispatch/4" do
     test "a resolvable name answers the target dispatch speaks to", %{ctx: ctx} do
       {:ok, _stored} =
         Arca.ConnectionStorage.insert(Sanctum.Context.actor(ctx), %{
@@ -84,7 +43,7 @@ defmodule Opus.ToolServers.ProxyTest do
 
     test "returns :not_external for non-namespaced tools", %{ctx: ctx} do
       assert {:error, :not_external} =
-               call("regular_tool", ctx, chained(ctx, %{}), :in_chain)
+               call("regular_tool", ctx, %{}, :in_chain)
     end
 
     test "returns :not_external when server doesn't exist", %{ctx: ctx} do
@@ -92,7 +51,7 @@ defmodule Opus.ToolServers.ProxyTest do
                call(
                  "nonexistent:some_tool",
                  ctx,
-                 chained(ctx, %{}),
+                 %{},
                  :in_chain
                )
     end
@@ -106,7 +65,7 @@ defmodule Opus.ToolServers.ProxyTest do
       })
 
       assert {:error, {:invalid_argument, "Server 'disabled-srv' is disabled"}} =
-               call("disabled-srv:tool", ctx, chained(ctx, %{}), :in_chain)
+               call("disabled-srv:tool", ctx, %{}, :in_chain)
     end
 
     test "refuses a tool the server's patterns do not expose, in the table's words", %{ctx: ctx} do
@@ -118,7 +77,7 @@ defmodule Opus.ToolServers.ProxyTest do
       })
 
       assert {:error, {:invalid_argument, "Tool 'write_page' is not exposed by server 'narrow'"}} =
-               call("narrow:write_page", ctx, chained(ctx, %{}), :in_chain)
+               call("narrow:write_page", ctx, %{}, :in_chain)
     end
 
     test "refuses an external-plane call unless the server opts in", %{ctx: ctx} do
@@ -232,7 +191,7 @@ defmodule Opus.ToolServers.ProxyTest do
 
       # The dispatch should auto-start the server (connection will fail, but process starts)
       result =
-        call("autostart:some_tool", ctx, chained(ctx, %{}), :in_chain)
+        call("autostart:some_tool", ctx, %{}, :in_chain)
 
       # The server process should now exist (started by the dispatch)
       assert [{_pid, _}] =
@@ -279,7 +238,7 @@ defmodule Opus.ToolServers.ProxyTest do
                call(
                  "dispatch-test:tool",
                  ctx,
-                 chained(ctx, %{}),
+                 %{},
                  :in_chain
                )
 
@@ -375,7 +334,7 @@ defmodule Opus.ToolServers.ProxyTest do
                )
              )
 
-      assert [] = tool_calls()
+      assert [] = rows("reserve-chain:probe")
     end
   end
 
@@ -415,65 +374,11 @@ defmodule Opus.ToolServers.ProxyTest do
     authority
   end
 
-  describe "an outbound call's own row" do
-    test "an in-chain call is admitted as a tool_call under the caller's lineage and closed after",
-         %{ctx: ctx} do
-      Arca.ConnectionStorage.insert(Sanctum.Context.actor(ctx), %{
-        cap: 0,
-        name: "rowed",
-        url: "https://localhost:9/mcp"
-      })
-
-      lineage = Cyfr.Test.AttemptFixtures.lineage!(ctx)
-      parent = lineage.parent_execution_id
-      # The gate hands the call the context of its own admission.
-      call_id = Prima.UUID7.generate_id("call")
-
-      assert {:error, _unreachable} =
-               call(
-                 "rowed:probe",
-                 %{ctx | call_id: call_id},
-                 %{"x" => 1, "parent_execution_id" => parent, "attempt" => lineage.attempt},
-                 :in_chain
-               )
-
-      assert [row] = tool_calls()
-      assert row.kind == "tool_call"
-      assert row.function == nil
-      assert row.reference == "rowed:probe"
-      assert row.parent_execution_id == parent
-      assert row.root_execution_id == parent
-      assert row.status == "failed"
-      assert is_binary(row.error_message)
-      assert is_binary(row.reference_digest)
-      # The row is the execution of the in-chain call that made it.
-      assert row.call_id == call_id
-
-      # The row keeps an envelope of the input, not the input.
-      assert %{"envelope" => "v1", "reference" => "rowed:probe", "keys" => ["x"]} =
-               Jason.decode!(row.input)
-
-      # Held by this BEAM, not dispatched: its holder is the opening that
-      # holds the lease, so a new opening finds it abandoned.
-      {:ok, activation} = Arca.ControlPlane.owner(Arca.Test.SuiteBoot.instance())
-
-      assert %{state: "failed", outcome: "error", service_id: nil, boot_id: ^activation} =
-               Arca.ExecutionAttempts.current(Sanctum.Context.actor(ctx), row.id)
-
-      Opus.ToolServers.ServerSupervisor.stop(
-        Arca.Test.SuiteBoot.instance(),
-        "rowed",
-        ctx.athanor_id
-      )
-    end
-
-    # A turn's call carries the turn lineage the gate stamps and names no
-    # parent execution, so it has no run to inherit a grant from: the gate
+  describe "a call writes no row" do
+    # A turn's call carries the turn lineage the gate stamps: the gate
     # admitted it while the turn stood at its fence, and its step is its
-    # record. It reaches the server and writes no row, where a reagent's
-    # call writes one.
-    test "a turn's in-chain call reaches its server and writes no row; a reagent's writes one",
-         %{ctx: ctx} do
+    # record. It reaches the server and writes no row.
+    test "a turn's in-chain call reaches its server and writes no row", %{ctx: ctx} do
       stub = HTTPStub.open()
 
       {:ok, _} =
@@ -518,18 +423,10 @@ defmodule Opus.ToolServers.ProxyTest do
       }
 
       assert {:ok, %{"content" => [_]}} =
-               call("turn-rowless:probe", ctx, Map.put(turn, "x", 1), :in_chain,
-                 execution_id: Prima.UUID7.execution_id()
-               )
+               call("turn-rowless:probe", ctx, Map.put(turn, "x", 1), :in_chain)
 
       assert_received :tools_call
-      assert [] = tool_calls()
-
-      assert {:ok, %{"content" => [_]}} =
-               call("turn-rowless:probe", ctx, chained(ctx, %{"x" => 1}), :in_chain)
-
-      assert_received :tools_call
-      assert [%{reference: "turn-rowless:probe", status: "completed"}] = tool_calls()
+      assert [] = rows("turn-rowless:probe")
 
       Opus.ToolServers.ServerSupervisor.stop(
         Arca.Test.SuiteBoot.instance(),
@@ -549,7 +446,7 @@ defmodule Opus.ToolServers.ProxyTest do
       assert {:error, _unreachable} =
                call("console-rowless:probe", ctx, %{}, :external)
 
-      assert [] = tool_calls()
+      assert [] = rows("console-rowless:probe")
 
       Opus.ToolServers.ServerSupervisor.stop(
         Arca.Test.SuiteBoot.instance(),
@@ -565,9 +462,9 @@ defmodule Opus.ToolServers.ProxyTest do
       {:ok, stub: stub, url: "http://127.0.0.1:#{stub.port}/mcp"}
     end
 
-    # The host stamps the chain's lineage into an in-chain call's arguments
-    # for its own records; the backend is a third party and is told none of
-    # it, nor the action the gate routed on.
+    # The host stamps its lineage into an in-chain call's arguments for its
+    # own records; the backend is a third party and is told none of it, nor
+    # the action the gate routed on.
     test "carries the guest's arguments and nothing the host stamped", %{
       ctx: ctx,
       stub: stub,
@@ -607,15 +504,20 @@ defmodule Opus.ToolServers.ProxyTest do
         )
       end)
 
-      args =
-        chained(ctx, %{
-          "q" => 1,
-          "action" => "probe",
-          "thread_id" => "thr_stamped",
-          "call_id" => "call_stamped",
-          "parent_call_id" => "call_parent_stamped",
-          "called_by_page" => true
-        })
+      args = %{
+        "q" => 1,
+        "action" => "probe",
+        "parent_execution_id" => "exec_stamped",
+        "root_execution_id" => "exec_stamped",
+        "attempt" => "att_stamped",
+        "turn_id" => "turn_stamped",
+        "fence" => 1,
+        "step_id" => "stp_stamped",
+        "thread_id" => "thr_stamped",
+        "call_id" => "call_stamped",
+        "parent_call_id" => "call_parent_stamped",
+        "called_by_page" => true
+      }
 
       assert {:ok, %{"content" => [_]}} = call("upstream:probe", ctx, args, :in_chain)
 
@@ -915,7 +817,7 @@ defmodule Opus.ToolServers.ProxyTest do
            "prompts listed and got with their roles",
          %{ctx: ctx} do
       offering!(ctx, HTTPStub.open(), "docs", "/docs", ["resources", "prompts"])
-      read = &call(&1, ctx, chained(ctx, &2), :in_chain)
+      read = &call(&1, ctx, &2, :in_chain)
 
       assert read.("docs:@resources", %{"method" => "list"}) ==
                {:ok,
@@ -1007,7 +909,7 @@ defmodule Opus.ToolServers.ProxyTest do
                call(
                  "docs:@resources",
                  ctx,
-                 chained(ctx, %{"method" => "read", "uri" => "file:///x"}),
+                 %{"method" => "read", "uri" => "file:///x"},
                  :in_chain
                )
 
@@ -1365,44 +1267,8 @@ defmodule Opus.ToolServers.ProxyTest do
       do: {:reply, {:ok, answer}, answer}
   end
 
-  defmodule RefusingStore do
-    @moduledoc false
-    @behaviour Arca.ExecutionPayloads.Store
-    @impl true
-    def put(_ctx, _segments, _bytes), do: {:error, :disk_full}
-    @impl true
-    def get(_ctx, _segments), do: {:error, :not_found}
-    @impl true
-    def delete(_ctx, _segments), do: :ok
-  end
-
-  # A store that keeps the first put and refuses the rest.
-  defmodule OnceStore do
-    @moduledoc false
-    @behaviour Arca.ExecutionPayloads.Store
-
-    def reset, do: :persistent_term.put({__MODULE__, :puts}, 0)
-
-    @impl true
-    def put(ctx, segments, bytes) do
-      n = :persistent_term.get({__MODULE__, :puts}, 0)
-      :persistent_term.put({__MODULE__, :puts}, n + 1)
-
-      if n == 0,
-        do: Arca.ExecutionPayloads.Store.Overlay.put(ctx, segments, bytes),
-        else: {:error, :disk_full}
-    end
-
-    @impl true
-    def get(ctx, segments), do: Arca.ExecutionPayloads.Store.Overlay.get(ctx, segments)
-    @impl true
-    def delete(ctx, segments), do: Arca.ExecutionPayloads.Store.Overlay.delete(ctx, segments)
-  end
-
-  describe "an outbound call's payloads and identity" do
+  describe "an upstream's answer" do
     setup %{ctx: ctx} do
-      on_exit(fn -> Application.delete_env(:arca, :execution_payload_store) end)
-
       {:ok, server} =
         Arca.ConnectionStorage.insert(Sanctum.Context.actor(ctx), %{
           cap: 0,
@@ -1413,91 +1279,12 @@ defmodule Opus.ToolServers.ProxyTest do
       {:ok, server: server}
     end
 
-    test "the row is the execution the gate minted when it hands one in, its input retained under the caller's class",
-         %{ctx: ctx} do
-      id = Prima.UUID7.execution_id()
-
-      assert {:error, _unreachable} =
-               call("kept:probe", ctx, chained(ctx, %{"x" => 1}), :in_chain, execution_id: id)
-
-      assert %{id: ^id, kind: "tool_call"} = Arca.Repo.get(Arca.Schemas.Execution, id)
-
-      assert {:ok, %{retention_class: class}, bytes} =
-               Arca.ExecutionPayloads.get(Sanctum.Context.actor(ctx), id, "input")
-
-      assert class == Arca.Retention.default_class(Sanctum.Context.actor(ctx))
-
-      assert Jason.decode!(bytes) == %{"x" => 1}
-
-      assert {:error, :not_found} =
-               Arca.ExecutionPayloads.get(Sanctum.Context.actor(ctx), id, "result")
-
-      Opus.ToolServers.ServerSupervisor.stop(
-        Arca.Test.SuiteBoot.instance(),
-        "kept",
-        ctx.athanor_id
-      )
-    end
-
-    test "a call with no step is admitted under a minted id, in the caller's default class",
-         %{ctx: ctx} do
-      assert {:error, _unreachable} =
-               call("kept:probe", ctx, chained(ctx, %{}), :in_chain)
-
-      assert [row] = tool_calls()
-
-      assert {:ok, %{retention_class: class}, _} =
-               Arca.ExecutionPayloads.get(Sanctum.Context.actor(ctx), row.id, "input")
-
-      assert class == Arca.Retention.default_class(Sanctum.Context.actor(ctx))
-
-      Opus.ToolServers.ServerSupervisor.stop(
-        Arca.Test.SuiteBoot.instance(),
-        "kept",
-        ctx.athanor_id
-      )
-    end
-
-    test "a hold the barrier cannot find refuses admission, and an option the gate does not hand in is refused",
-         %{ctx: ctx} do
-      assert {:error, %Prima.Refusal{message: why}} =
-               call("kept:probe", ctx, chained(ctx, %{}), :in_chain,
-                 hold: %{reservation_id: "bgt_gone", id: "chg_gone"}
-               )
-
-      assert why =~ "Call to probe on server 'kept' not admitted: "
-
-      assert_raise ArgumentError, ~r/step/, fn ->
-        call("kept:probe", ctx, chained(ctx, %{}), :in_chain,
-          step: %{id: "stp_gone", generation: 0}
-        )
-      end
-
-      assert [] = tool_calls()
-    end
-
-    test "an input the store cannot keep admits nothing", %{ctx: ctx} do
-      args = chained(ctx, %{"x" => 1})
-      Application.put_env(:arca, :execution_payload_store, __MODULE__.RefusingStore)
-
-      assert {:error,
-              %Prima.Refusal{class: :unavailable, reason: {:payload_not_retained, _}} = why} =
-               call("kept:probe", ctx, args, :in_chain)
-
-      assert why.message =~ "not admitted"
-      assert [] = tool_calls()
-    end
-
-    test "an upstream server's own error sentence comes back classified, and closes the row failed",
+    test "an upstream server's own error sentence comes back classified",
          %{ctx: ctx, server: server} do
       {:ok, pid} = __MODULE__.AnsweringServer.start(ctx, server, {:refuse, "quota exhausted"})
-      id = Prima.UUID7.execution_id()
 
       assert {:error, %Prima.Refusal{class: :internal, message: "quota exhausted"}} =
-               call("kept:probe", ctx, chained(ctx, %{}), :in_chain, execution_id: id)
-
-      assert %{status: "failed", error_message: "quota exhausted"} =
-               Arca.Repo.get(Arca.Schemas.Execution, id)
+               call("kept:probe", ctx, %{}, :in_chain)
 
       GenServer.stop(pid)
     end
@@ -1511,78 +1298,7 @@ defmodule Opus.ToolServers.ProxyTest do
 
       # The unknown outcome stays one, for the caller that reads it as such.
       assert {:error, {:uncertain, "cut off"}} =
-               call("kept:probe", ctx, chained(ctx, %{}), :in_chain)
-
-      GenServer.stop(pid)
-    end
-
-    test "the answer is the caller's once its result is kept and the row closed", %{
-      ctx: ctx,
-      server: server
-    } do
-      {:ok, pid} =
-        __MODULE__.AnsweringServer.start(ctx, server, %{
-          "content" => [%{"type" => "text", "text" => "hi"}]
-        })
-
-      id = Prima.UUID7.execution_id()
-
-      assert {:ok, %{"content" => [_]} = answer} =
-               call(
-                 "kept:probe",
-                 ctx,
-                 chained(ctx, %{"q" => 1}),
-                 :in_chain,
-                 execution_id: id
-               )
-
-      assert %{status: "completed"} = row = Arca.Repo.get(Arca.Schemas.Execution, id)
-
-      assert {:ok, _, bytes} =
-               Arca.ExecutionPayloads.get(Sanctum.Context.actor(ctx), id, "result")
-
-      assert Jason.decode!(bytes) == answer
-      assert %{"output_hash" => hash} = Jason.decode!(row.output)
-      assert hash == Prima.Digest.sha256(bytes)
-      GenServer.stop(pid)
-    end
-
-    test "the call's keeper renews nothing once the call answers, so no renewal finds its row closed",
-         %{ctx: ctx, server: server} do
-      {:ok, pid} = __MODULE__.AnsweringServer.start(ctx, server, %{"content" => []})
-      answers = [{%{"content" => []}, :ok}, {{:refuse, "quota exhausted"}, :error}]
-      Cyfr.Test.KeeperProbe.watch()
-
-      for {answer, kind} <- answers do
-        :sys.replace_state(pid, fn _ -> answer end)
-
-        assert_keeper_suspended(fn ->
-          assert {^kind, _} = call("kept:probe", ctx, chained(ctx, %{}), :in_chain)
-        end)
-      end
-
-      GenServer.stop(pid)
-    end
-
-    test "a result the store cannot keep closes the attempt result_lost and hands nothing back",
-         %{ctx: ctx, server: server} do
-      {:ok, pid} = __MODULE__.AnsweringServer.start(ctx, server, %{"content" => []})
-      args = chained(ctx, %{})
-      __MODULE__.OnceStore.reset()
-      Application.put_env(:arca, :execution_payload_store, __MODULE__.OnceStore)
-      id = Prima.UUID7.execution_id()
-
-      assert {:error, {:result_lost, _}} =
-               call("kept:probe", ctx, args, :in_chain, execution_id: id)
-
-      assert %{status: "failed", error_message: "result not retained"} =
-               Arca.Repo.get(Arca.Schemas.Execution, id)
-
-      assert %{state: "failed", outcome: "result_lost"} =
-               Arca.ExecutionAttempts.current(Sanctum.Context.actor(ctx), id)
-
-      assert {:error, :not_found} =
-               Arca.ExecutionPayloads.get(Sanctum.Context.actor(ctx), id, "result")
+               call("kept:probe", ctx, %{}, :in_chain)
 
       GenServer.stop(pid)
     end

@@ -33,7 +33,7 @@ defmodule Arca.ExecutionTest do
       assert changeset.valid?
     end
 
-    test "a reagent's run names the function it calls, canonically, a tool call names none, and no row is a turn" do
+    test "a run names the function it calls, canonically" do
       base = %{
         id: "exec_function_check",
         root_execution_id: "exec_function_check",
@@ -44,8 +44,7 @@ defmodule Arca.ExecutionTest do
         status: "running"
       }
 
-      # A row is a reagent's run unless it says otherwise, and that run
-      # must name its function.
+      # A run must name its function.
       refute Row.start_changeset(base).valid?
       assert {"can't be blank", _} = Row.start_changeset(base).errors[:function]
 
@@ -58,15 +57,6 @@ defmodule Arca.ExecutionTest do
         refute changeset.valid?, function
         assert {"is not a canonical function name", _} = changeset.errors[:function]
       end
-
-      assert Row.start_changeset(Map.put(base, :kind, "tool_call")).valid?
-
-      changeset = Row.start_changeset(Map.merge(base, %{kind: "tool_call", function: "api#run"}))
-      refute changeset.valid?
-      assert {"is named only by a reagent's run", _} = changeset.errors[:function]
-
-      # A turn is Aqua's, never an execution.
-      refute Row.start_changeset(Map.put(base, :kind, "turn")).valid?
     end
 
     test "keeps an absent caller absent and refuses a supplied one the codec refuses" do
@@ -172,23 +162,6 @@ defmodule Arca.ExecutionTest do
       assert {:status, _} = hd(changeset.errors)
     end
 
-    test "validates kind inclusion" do
-      attrs = %{
-        id: "exec_test123",
-        root_execution_id: "exec_test123",
-        reference: ~s({"local": "./test.wasm"}),
-        user_id: "user_abc",
-        athanor_id: @athanor,
-        started_at: DateTime.utc_now(),
-        status: "running",
-        kind: "entry"
-      }
-
-      changeset = Row.start_changeset(attrs)
-      refute changeset.valid?
-      assert [kind: _] = changeset.errors
-    end
-
     test "accepts optional fields" do
       attrs = %{
         id: "exec_test123",
@@ -247,10 +220,20 @@ defmodule Arca.ExecutionTest do
           },
           attrs
         ),
-        grant: Arca.Test.Actor.grant(@athanor),
-        verify: &Arca.Test.Actor.admits/1
+        parent_attempt(attrs) ++
+          [grant: Arca.Test.Actor.grant(@athanor), verify: &Arca.Test.Actor.admits/1]
       )
     end
+
+    # A child is admitted under the attempt that owns its parent's row.
+    defp parent_attempt(%{parent_execution_id: parent}) when is_binary(parent) do
+      case Arca.Repo.get(Row, parent) do
+        %{current_attempt: attempt} -> [parent_attempt: attempt]
+        nil -> []
+      end
+    end
+
+    defp parent_attempt(_root), do: []
 
     test "a root records the origin its caller names, and one naming none is refused" do
       assert {:ok, %{execution: root}} = admit_origin(%{origin: :programmatic})
@@ -547,7 +530,7 @@ defmodule Arca.ExecutionTest do
           },
           attrs
         ),
-        Arca.Test.Actor.standing(@athanor)
+        parent_attempt(attrs) ++ Arca.Test.Actor.standing(@athanor)
       )
     end
   end

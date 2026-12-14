@@ -95,7 +95,6 @@ defmodule Opus.ProviderRetryTest do
                status: :completed,
                reference: @pinned,
                parent_execution_id: nil,
-               kind: "reagent",
                schedule_id: nil
              } = rerun
 

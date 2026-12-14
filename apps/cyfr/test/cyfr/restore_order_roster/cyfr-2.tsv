@@ -14,7 +14,6 @@ apps/cyfr/test/compendium/registry_remove_cascade_test.exs	1	pending
 apps/cyfr/test/compendium/registry_test.exs	1	pending
 apps/cyfr/test/compendium/scaffold_test.exs	1	pending
 apps/cyfr/test/compendium/tincture_validator_test.exs	1	pending
-apps/cyfr/test/opus/tool_servers/proxy_test.exs	4	pending
 apps/cyfr/test/opus/tool_servers/reconciler_test.exs	1	pending
 apps/cyfr/test/opus/tool_servers/server_test.exs	3	pending
 apps/cyfr/test/emissary/web/controllers/canvas_controller_test.exs	2	pending

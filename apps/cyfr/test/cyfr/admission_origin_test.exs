@@ -455,7 +455,8 @@ defmodule Cyfr.AdmissionOriginTest do
       {:ok, grant} =
         Opus.Record.inherited_grant(interactive.instance, interactive.athanor_id, root.id)
 
-      {:ok, _} = Opus.Record.write_started(interactive, child, grant: grant)
+      {:ok, _} =
+        Opus.Record.write_started(interactive, child, parent_attempt: root.attempt, grant: grant)
 
       assert row_origin(root.id) == :schedule
       assert row_origin(child.id) == :schedule

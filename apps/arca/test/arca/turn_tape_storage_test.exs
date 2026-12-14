@@ -193,6 +193,7 @@ defmodule Arca.TurnTapeStorageTest do
           parent_execution_id: parent.id,
           root_execution_id: parent.root_execution_id
         },
+        parent_attempt: parent.current_attempt,
         grant: Arca.ExecutionStanding.stored(actor, parent.current_attempt),
         verify: &Arca.Test.Actor.admits/1
       )
@@ -1023,7 +1024,7 @@ defmodule Arca.TurnTapeStorageTest do
         TurnStorage.dispatch_step(actor, step.id, Map.put(@standing, :fence, turn.fence))
 
       run = turn_run!(actor, turn, step)
-      assert %{parent_execution_id: nil, turn_id: turn_id, kind: "reagent"} = run
+      assert %{parent_execution_id: nil, turn_id: turn_id} = run
       assert run.root_execution_id == run.id
       assert turn_id == turn.id
       assert {:ok, %{execution_id: bound}} = TurnStorage.step(actor, step.id)

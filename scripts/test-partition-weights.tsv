@@ -584,7 +584,6 @@
 11.8	apps/cyfr/test/opus/host_listener_test.exs
 13.1	apps/cyfr/test/opus/host_test.exs
 0.0	apps/cyfr/test/opus/keys_test.exs
-0.6	apps/cyfr/test/opus/lease_watch_test.exs
 0.5	apps/cyfr/test/opus/mcp_ingress_test.exs
 1.2	apps/cyfr/test/opus/memory_openings_test.exs
 11.4	apps/cyfr/test/opus/memory_test.exs
@@ -618,7 +617,6 @@
 0.8	apps/cyfr/test/opus/telemetry_test.exs
 1.0	apps/cyfr/test/opus/tincture_provider_test.exs
 3.3	apps/cyfr/test/opus/tincture_test.exs
-0.1	apps/cyfr/test/opus/tool_servers/in_chain_probe_test.exs
 1.6	apps/cyfr/test/opus/tool_servers/provider_test.exs
 3.7	apps/cyfr/test/opus/tool_servers/proxy_test.exs
 2.1	apps/cyfr/test/opus/tool_servers/reconciler_test.exs

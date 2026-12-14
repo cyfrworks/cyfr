@@ -25,7 +25,7 @@ defmodule Sanctum.Proxy do
   A proxied call is admitted before it runs, like any other. The gate
   asks `c:resolve/4` first — is there such a tool the caller may reach
   from its plane — and records its decision on the answer; only an
-  admitted call is then run through `c:dispatch/5`, with the target
+  admitted call is then run through `c:dispatch/4`, with the target
   `c:resolve/4` answered. The target is the implementation's own and the
   gate never looks inside it.
 
@@ -37,7 +37,7 @@ defmodule Sanctum.Proxy do
   unknown. Every other refusal either callback makes is a reason
   `Sanctum.Refusals.classify/1` knows, or a `%Prima.Refusal{}` already
   built, never a bare sentence: `c:resolve/4`'s are the admission's,
-  `c:dispatch/5`'s the call's.
+  `c:dispatch/4`'s the call's.
 
   ## Fail closed
 
@@ -112,12 +112,9 @@ defmodule Sanctum.Proxy do
   @doc """
   Run the call `target` names from `plane`: the call an admitted
   `c:resolve/4` answer names, a tool's call or, for a reserved name, the
-  read its `method` names of the server's resources or prompts. `opts`
-  carries what the gate derived for an in-chain call under its chain's
-  attempt, which its row is admitted under: `:execution_id`, the id the
-  gate minted, and `:hold`, the charge it took.
+  read its `method` names of the server's resources or prompts.
   """
-  @callback dispatch(target(), Context.t(), args :: map(), plane(), opts :: keyword()) ::
+  @callback dispatch(target(), Context.t(), args :: map(), plane()) ::
               {:ok, map()} | {:error, reason()}
 
   @typedoc """
@@ -169,7 +166,7 @@ defmodule Sanctum.Proxy do
   @callback list_external_tools(Context.t(), server_names :: [String.t()]) :: [server_listing()]
 
   @doc """
-  The argument names a proxied call's `c:dispatch/5` never carries to its
+  The argument names a proxied call's `c:dispatch/4` never carries to its
   server: the action the gate routed on and the lineage the host stamps.
   A third-party server is told none of them, so a tool whose parameters
   name one is never handed to a model (`Aqua.Loop.Request`).

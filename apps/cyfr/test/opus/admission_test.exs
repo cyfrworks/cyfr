@@ -676,9 +676,9 @@ defmodule Opus.AdmissionTest do
     # The record is read by a person of the athanor: the run's own context
     # holds `execute` alone, not the read a record asks for.
     test "names its function on the run's row and its record", %{execution_id: id} do
-      assert %{function: "api#run", kind: "reagent"} = Arca.Repo.get!(Arca.Schemas.Execution, id)
+      assert %{function: "api#run"} = Arca.Repo.get!(Arca.Schemas.Execution, id)
 
-      assert {:ok, %Opus.Record{function: "api#run", kind: "reagent"}} =
+      assert {:ok, %Opus.Record{function: "api#run"}} =
                Opus.get(Sanctum.TestContext.local(), id)
     end
 
