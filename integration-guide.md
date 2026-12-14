@@ -393,9 +393,11 @@ cannot answer is `-33103`, never a missing resource.
 A call refused before its tool ran is a JSON-RPC error by the class of its
 refusal: a failed validation of the arguments, an unknown tool or a missing
 `name` is `-32602` at HTTP 400. An authentication, permission or confirmation
-refusal keeps its code wherever it was raised. Each of these errors names its
-refusal's class in `error.data["cyfr/refusalClass"]` too, a credential refused
-before the call was read among them; a pending confirmation's `error.data` is
+refusal keeps its code wherever it was raised. Every JSON-RPC error `/mcp`
+answers names its refusal's class in `error.data["cyfr/refusalClass"]` too: a
+credential refused before the call was read, a request that could not be read
+(`invalid_argument`) and an unknown method (`not_found`) among them, on the
+listen stream as on any other answer; a pending confirmation's `error.data` is
 its signal, whose tag is its class. Everything else a tool refuses
 once it ran arrives as a **successful** JSON-RPC response whose
 `result.isError` is `true`, whose content carries the sentence, and whose
@@ -418,7 +420,7 @@ a refusal `cyfr shell` meets on its device channel prints the same way.
 | -32603 | `internal_error` | 500 | The request's handler failed before it could answer |
 | -32002 | `resource_not_found` | 400 | `resources/read` of a resource that does not exist |
 | -32020 | `header_mismatch` | 400 | A required MCP header is missing or disagrees with the body ([Required Headers](#required-headers)) |
-| -32022 | `unsupported_protocol_version` | 400 | `error.data.supported` lists the revisions the server speaks |
+| -32022 | `unsupported_protocol_version` | 400 | The message lists the revisions the server speaks |
 
 > **MCP Tool Reference**: For a complete mapping of CLI commands to MCP tool/action pairs (useful when building HTTP integrations), see [CLI → MCP Tool Reference](reagent-guide.md#cli--mcp-tool-reference) in the Reagent Guide.
 

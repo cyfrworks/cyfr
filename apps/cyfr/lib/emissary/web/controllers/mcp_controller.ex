@@ -135,18 +135,16 @@ defmodule Emissary.Web.MCPController do
       # `Exception.message/1`: the struct bakes its prose at raise time
       # without the auth method, and only the vocabulary can add the
       # API-key remediation hint.
-      refusal = Sanctum.Refusals.classify(e.reason, conn.assigns.context.auth_method)
-      code = Message.refusal_code(refusal, :transport, Sanctum.Refusals.code_override(refusal))
+      {code, message, data} =
+        MCP.refusal_error(e.reason, auth_method: conn.assigns.context.auth_method)
 
       # Rendered through the renderer, which records it as the request's
       # refusal; on a stream already open the refusal is its last frame.
-      message = refusal.message
-
       case conn.state do
         :chunked ->
           conn
           |> CyfrWeb.Plugs.CallIdentity.refused(e.reason)
-          |> respond_error(code, Message.encode_error(params["id"], code, message))
+          |> respond_error(code, Message.encode_error(params["id"], code, message, data))
 
         _unsent ->
           Emissary.Web.MCPError.send(conn, http_status_for(code), e.reason, message)
@@ -189,9 +187,11 @@ defmodule Emissary.Web.MCPController do
   # the error its refusal is, by the refusal's class.
   defp withdrawal(context, params) do
     {:error, reason} = Sanctum.Consent.withdraw(context)
-    refusal = Sanctum.Refusals.classify(reason, context.auth_method)
-    code = Message.refusal_code(refusal, :tools_call, Sanctum.Refusals.code_override(refusal))
-    {:error, code, refusal.message, params["id"]}
+
+    {code, message, data} =
+      MCP.refusal_error(reason, where: :tools_call, auth_method: context.auth_method)
+
+    {:error, code, message, data, params["id"]}
   end
 
   defp handle_message(conn, context, params, request_id, start_time) do
@@ -225,14 +225,6 @@ defmodule Emissary.Web.MCPController do
       {:error, code, message, data, id} ->
         emit_telemetry(start_time, context, Map.put(telemetry, :status, :error))
         respond_error(conn, code, Message.encode_error(id, code, message, data))
-
-      {:error, code, message, id} ->
-        emit_telemetry(start_time, context, Map.put(telemetry, :status, :error))
-        respond_error(conn, code, Message.encode_error(id, code, message))
-
-      {:error, code, message} ->
-        emit_telemetry(start_time, context, Map.put(telemetry, :status, :error))
-        respond_error(conn, code, Message.encode_error(nil, code, message))
     end
   end
 
@@ -327,10 +319,9 @@ defmodule Emissary.Web.MCPController do
   # A refusal of the listen itself, before any stream opens: rendered
   # through the renderer, which records it once as the request's refused
   # decision and echoes the request's JSON-RPC id. `reason` is the
-  # refusal's term; its class picks the code and the HTTP status.
+  # refusal's term; its code picks the HTTP status.
   defp listen_error(conn, request_id, reason, message) do
-    refusal = Sanctum.Refusals.classify(reason)
-    code = Message.refusal_code(refusal, :transport, Sanctum.Refusals.code_override(refusal))
+    {code, _message, _data} = MCP.refusal_error(reason)
 
     conn
     |> put_resp_header("x-request-id", request_id)
@@ -411,41 +402,23 @@ defmodule Emissary.Web.MCPController do
     end
   end
 
-  # The listen request answered with the refusal its credential now earns:
-  # retryable when the store could not answer, a sign-in otherwise.
-  defp refuse_stream(conn, id, :unavailable) do
-    refusal = Sanctum.Refusals.classify(:auth_provider_error)
-
-    sse_event(
-      conn,
-      Message.encode_error(
-        id,
-        Message.refusal_code(refusal, :transport, Sanctum.Refusals.code_override(refusal)),
-        refusal.message
-      )
-    )
-  end
-
-  defp refuse_stream(conn, id, %Prima.Refusal{} = refusal) do
-    sse_event(
-      conn,
-      Message.encode_error(
-        id,
-        Message.refusal_code(refusal, :transport, Sanctum.Refusals.code_override(refusal)),
-        refusal.message
-      )
-    )
-  end
+  # The listen request answered, as its last frame, with the refusal its
+  # credential now earns: retryable when the store could not answer, the
+  # listener's own refusal when it fell behind, and otherwise one sign-in
+  # refusal, whatever revalidation found (`Sanctum.Caller.revalidate_session/1`),
+  # so the frame says no more than that the credential no longer stands.
+  defp refuse_stream(conn, id, :unavailable), do: stream_refusal(conn, id, :auth_provider_error)
+  defp refuse_stream(conn, id, %Prima.Refusal{} = refusal), do: stream_refusal(conn, id, refusal)
 
   defp refuse_stream(conn, id, _refused) do
-    sse_event(
-      conn,
-      Message.encode_error(
-        id,
-        :auth_required,
-        "Unauthorized: the credential behind this subscription no longer stands"
-      )
+    stream_refusal(conn, id, :unauthenticated,
+      message: "Unauthorized: the credential behind this subscription no longer stands"
     )
+  end
+
+  defp stream_refusal(conn, id, reason, opts \\ []) do
+    {code, message, data} = MCP.refusal_error(reason, opts)
+    sse_event(conn, Message.encode_error(id, code, message, data))
   end
 
   # Ending on the server's own initiative means answering the original request.
@@ -535,7 +508,7 @@ defmodule Emissary.Web.MCPController do
             "[MCPController] request handler did not start: #{Prima.LogFilter.inspect_reason(reason)}"
           )
 
-          {conn, {:error, :internal_error, "Request handler could not start"}}
+          {conn, internal_error("Request handler could not start")}
       end
 
     stop_progress(topic, request_id)
@@ -619,7 +592,7 @@ defmodule Emissary.Web.MCPController do
           "[MCPController] request handler exited: #{Prima.LogFilter.inspect_reason(reason)}"
         )
 
-        {conn, {:error, :internal_error, "Request handler exited unexpectedly"}}
+        {conn, internal_error("Request handler exited unexpectedly")}
     after
       @keep_alive_ms ->
         case keep_alive(conn) do
@@ -706,6 +679,13 @@ defmodule Emissary.Web.MCPController do
   # ============================================================================
   # Private Helpers
   # ============================================================================
+
+  # A server fault met while answering: the JSON-RPC internal error, a
+  # refusal of class `internal`.
+  defp internal_error(message) do
+    {code, message, data} = MCP.refusal_error(:internal_error, message: message)
+    {:error, code, message, data, nil}
+  end
 
   # Return 404 with -32601 for an unimplemented method. Clients use the
   # status and body to distinguish a missing method from a missing endpoint.

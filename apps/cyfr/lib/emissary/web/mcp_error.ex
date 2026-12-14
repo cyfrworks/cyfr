@@ -34,15 +34,15 @@ defmodule Emissary.Web.MCPError do
   @doc """
   Render a JSON-RPC error, echoing the request id when the body carried one.
 
-  `code` is a numeric code, a code name from `Prima.MCP.Message`'s
-  tables, or a refusal — a `%Prima.Refusal{}` or a reason term — answered
-  with its class's code (`Prima.MCP.Message.refusal_code/3`) and its class
-  in the error's `data` (`Prima.MCP.Message.refusal_data/1`).
+  `reason` is the refusal, a `%Prima.Refusal{}` or a reason term,
+  answered as every error on `/mcp` is (`Emissary.MCP.refusal_error/2`):
+  its code, `message` or else its own sentence, and its class in the
+  error's `data`.
   """
   @impl true
-  def send(%Plug.Conn{} = conn, status, code, message) do
-    conn = CyfrWeb.Plugs.CallIdentity.refused(conn, code)
-    {code, message, data} = wire(code, message)
+  def send(%Plug.Conn{} = conn, status, reason, message) do
+    conn = CyfrWeb.Plugs.CallIdentity.refused(conn, reason)
+    {code, message, data} = Emissary.MCP.refusal_error(reason, message: message)
 
     conn
     # Declared here rather than at each call site: every rejection from the
@@ -51,18 +51,6 @@ defmodule Emissary.Web.MCPError do
     |> challenge(status)
     |> put_status(status)
     |> Phoenix.Controller.json(Message.encode_error(request_id(conn), code, message, data))
-  end
-
-  defp wire(code, message) when is_integer(code), do: {code, message, nil}
-
-  defp wire(code, message) do
-    if Message.code?(code) do
-      {code, message, nil}
-    else
-      refusal = Sanctum.Refusals.classify(code)
-      code = Message.refusal_code(refusal, :transport, Sanctum.Refusals.code_override(refusal))
-      {code, message || refusal.message, Message.refusal_data(refusal)}
-    end
   end
 
   # HTTP 401 requires a WWW-Authenticate challenge (RFC 9110): Bearer, for
@@ -74,9 +62,9 @@ defmodule Emissary.Web.MCPError do
   Render a JSON-RPC error and halt the pipeline. The plug form of `send/4`.
   """
   @impl true
-  def halt(%Plug.Conn{} = conn, status, code, message) do
+  def halt(%Plug.Conn{} = conn, status, reason, message) do
     conn
-    |> __MODULE__.send(status, code, message)
+    |> __MODULE__.send(status, reason, message)
     |> Plug.Conn.halt()
   end
 

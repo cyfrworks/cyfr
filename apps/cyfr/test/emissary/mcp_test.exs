@@ -68,7 +68,9 @@ defmodule Emissary.MCPTest do
         "method" => "ping"
       }
 
-      assert {:error, :method_not_found, message, 3} = MCP.handle_message(ctx, params)
+      assert {:error, :method_not_found, message, %{"cyfr/refusalClass" => "not_found"}, 3} =
+               MCP.handle_message(ctx, params)
+
       assert message =~ "ping"
     end
 
@@ -90,7 +92,9 @@ defmodule Emissary.MCPTest do
         "method" => "unknown/method"
       }
 
-      {:error, :method_not_found, message, 5} = MCP.handle_message(ctx, params)
+      {:error, :method_not_found, message, %{"cyfr/refusalClass" => "not_found"}, 5} =
+        MCP.handle_message(ctx, params)
+
       assert message =~ "Unknown method"
     end
 
@@ -101,7 +105,9 @@ defmodule Emissary.MCPTest do
         "method" => "tools/list"
       }
 
-      {:error, :invalid_request, message} = MCP.handle_message(ctx, params)
+      {:error, :invalid_request, message, %{"cyfr/refusalClass" => "invalid_argument"}, nil} =
+        MCP.handle_message(ctx, params)
+
       assert message =~ "jsonrpc version"
     end
   end

@@ -283,7 +283,14 @@ defmodule Emissary.Web.MCPTransportTest do
 
       {conn, elapsed} = Task.await(task, 10_000)
       assert elapsed < 4_000
-      assert %{"id" => 11, "error" => %{"code" => -33001}} = last_frame(conn)
+
+      assert %{
+               "id" => 11,
+               "error" => %{
+                 "code" => -33001,
+                 "data" => %{"cyfr/refusalClass" => "unauthenticated"}
+               }
+             } = last_frame(conn)
     end
 
     test "a key revoked ends the stream at its periodic recheck", %{
@@ -301,7 +308,14 @@ defmodule Emissary.Web.MCPTransportTest do
 
       {conn, elapsed} = Task.await(task, 10_000)
       assert elapsed < 4_000
-      assert %{"id" => 14, "error" => %{"code" => -33001}} = last_frame(conn)
+
+      assert %{
+               "id" => 14,
+               "error" => %{
+                 "code" => -33001,
+                 "data" => %{"cyfr/refusalClass" => "unauthenticated"}
+               }
+             } = last_frame(conn)
     end
 
     test "a standing caller's recheck keeps the stream open to its end", %{

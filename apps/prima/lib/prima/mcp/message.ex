@@ -120,8 +120,10 @@ defmodule Prima.MCP.Message do
 
   @doc """
   The code name a refusal answers with: `override` when the refusal's row
-  carries one, a consent signal's own tag, and otherwise its class's code
-  (`class_code/2`).
+  carries one, a consent signal's own tag, the reason itself when it is
+  one of this module's code names (a refusal of the JSON-RPC envelope,
+  `:parse_error` or `:method_not_found`, answers with the code the
+  protocol names for it), and otherwise its class's code (`class_code/2`).
 
   `override` is required: the caller that classified the refusal reads
   it from the row (`Sanctum.Refusals.code_override/1`), and a row's override —
@@ -136,6 +138,7 @@ defmodule Prima.MCP.Message do
     cond do
       override -> override
       Prima.ConsentSignal.signal?(refusal.reason) -> elem(refusal.reason, 0)
+      code?(refusal.reason) -> refusal.reason
       true -> class_code(refusal.class, where)
     end
   end
@@ -315,12 +318,16 @@ defmodule Prima.MCP.Message do
 
   @doc """
   The `data` of a JSON-RPC error that answers `refusal`: its class, as its
-  string, under `Prima.MCP.Protocol.meta_refusal_class_key/0`. The class is
-  the refusal's own; no adapter chooses it.
+  string, under `Prima.MCP.Protocol.meta_refusal_class_key/0`, or a
+  pending confirmation's own payload (`Prima.ConsentSignal.data/1`), whose
+  tag is its class. The class is the refusal's own; no adapter chooses it.
   """
-  @spec refusal_data(Prima.Refusal.t()) :: %{String.t() => String.t()}
-  def refusal_data(%Prima.Refusal{class: class}),
-    do: %{Protocol.meta_refusal_class_key() => Atom.to_string(class)}
+  @spec refusal_data(Prima.Refusal.t()) :: map()
+  def refusal_data(%Prima.Refusal{reason: reason, class: class}) do
+    if Prima.ConsentSignal.signal?(reason),
+      do: Prima.ConsentSignal.data(reason),
+      else: %{Protocol.meta_refusal_class_key() => Atom.to_string(class)}
+  end
 
   @doc """
   Encode an error response.

@@ -86,7 +86,9 @@ defmodule Emissary.MCP.RouterTest do
         params: nil
       }
 
-      assert {:error, :method_not_found, message} = Router.dispatch(ctx, msg)
+      assert {:error, :method_not_found, message, %{"cyfr/refusalClass" => "not_found"}} =
+               Router.dispatch(ctx, msg)
+
       assert message =~ "ping"
     end
   end
@@ -123,7 +125,9 @@ defmodule Emissary.MCP.RouterTest do
           ] do
         msg = %Message{type: :request, id: 5, method: "tools/list", params: %{"cursor" => cursor}}
 
-        assert {:error, :invalid_params, "Invalid cursor"} = Router.dispatch(ctx, msg),
+        assert {:error, :invalid_params, "Invalid cursor",
+                %{"cyfr/refusalClass" => "invalid_argument"}} =
+                 Router.dispatch(ctx, msg),
                inspect(cursor)
       end
     end
@@ -159,7 +163,9 @@ defmodule Emissary.MCP.RouterTest do
         }
       }
 
-      assert {:error, :invalid_params, message} = Router.dispatch(ctx, msg)
+      assert {:error, :invalid_params, message, %{"cyfr/refusalClass" => "not_found"}} =
+               Router.dispatch(ctx, msg)
+
       assert message =~ "Unknown tool: nonexistent/tool"
     end
 
@@ -171,7 +177,9 @@ defmodule Emissary.MCP.RouterTest do
         params: %{"arguments" => %{}}
       }
 
-      assert {:error, :invalid_params, message} = Router.dispatch(ctx, msg)
+      assert {:error, :invalid_params, message, %{"cyfr/refusalClass" => "invalid_argument"}} =
+               Router.dispatch(ctx, msg)
+
       assert message =~ "Missing required field: name"
     end
 
@@ -819,7 +827,9 @@ defmodule Emissary.MCP.RouterTest do
           params: unquote(Macro.escape(params))
         }
 
-        assert {:error, :invalid_params, message} = Router.dispatch(ctx, msg)
+        assert {:error, :invalid_params, message, %{"cyfr/refusalClass" => "invalid_argument"}} =
+                 Router.dispatch(ctx, msg)
+
         assert message =~ "uri"
       end
     end
@@ -879,7 +889,9 @@ defmodule Emissary.MCP.RouterTest do
         params: nil
       }
 
-      assert {:error, :method_not_found, message} = Router.dispatch(ctx, msg)
+      assert {:error, :method_not_found, message, %{"cyfr/refusalClass" => "not_found"}} =
+               Router.dispatch(ctx, msg)
+
       assert message =~ "Unknown method"
     end
   end
