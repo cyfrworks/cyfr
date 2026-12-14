@@ -195,8 +195,15 @@ defmodule Sanctum.Gate.VisibilityTest do
       assert Map.keys(actions) == ["get"]
       assert Enum.map(shown.operations, & &1.action) == ["get"]
 
-      assert Map.drop(shown, [:input_schema, :annotations, :operations]) ==
-               Map.drop(retention, [:input_schema, :annotations, :operations])
+      # It is shown what that one read answers, and nothing a write or a
+      # cleanup answers.
+      [get] = shown.operations
+      assert shown.output_schema == Prima.Operation.output_schema([get])
+      assert shown.output_schema != retention.output_schema
+      refute Jason.encode!(shown.output_schema) =~ "would_delete"
+
+      assert Map.drop(shown, [:input_schema, :output_schema, :annotations, :operations]) ==
+               Map.drop(retention, [:input_schema, :output_schema, :annotations, :operations])
 
       whole = ctx_with([:storage_read, :storage_write, :admin])
       assert Visibility.filter_for_context([retention], whole) == [retention]
