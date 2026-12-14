@@ -90,7 +90,8 @@
 #            `Cyfr.Release.mark_restore/0`, its one CYFR's line and the
 #            count 1), then booted: the boot consumes
 #            the marker before its gate opens, so the pre-backup key is
-#            suspended and refused at /mcp, the person's vault entry answers `entry_unavailable`
+#            suspended and refused at /mcp, the pre-backup session is
+#            refused on the console, the person's vault entry answers `entry_unavailable`
 #            to a host-side read, and the standing allow the person gave
 #            before the backup is gone.
 #            The copy, handed at start-up the switch the sandboxed suite
@@ -864,6 +865,15 @@ status="$(mcp_status)" || fail "/mcp did not answer"
 [ "$status" = 401 ] ||
   fail "the pre-backup key was not refused after a declared restore: $status $(head -c 300 "$WORK/mcp")"
 echo "the pre-backup key, suspended: POST /mcp -> 401"
+
+# The person's pre-backup session, on the console, the door a session comes
+# in by: the restore retired it, so the console's call establishes nobody
+# and answers nothing (`fixture_raised` names where it stopped).
+refused_console="$(server_fixture "$COPY" console "$token" session/whoami '{}' 2>"$WORK/console.err")" ||
+  refused_console=""
+[ -z "$refused_console" ] && fixture_raised "$WORK/console.err" | grep -q "MatchError" ||
+  fail "the pre-backup session acted on the console after a declared restore: ${refused_console:-$(fixture_raised "$WORK/console.err")}"
+echo "the pre-backup session: refused on the console"
 
 read_entry="$(cell_cyfr "$COPY" rpc \
   "[instance] = Cyfr.Instances.open_instances()

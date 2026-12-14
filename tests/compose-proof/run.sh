@@ -58,7 +58,9 @@
 #          node), which is the peer on the loopback listener and on the
 #          proxy listener from an untrusted peer, and the client the proxy
 #          names through it, each listener's probes carrying the person's
-#          API key; and through the proxy an
+#          API key; the private address's session cookie sent to /login at
+#          the proxy listener, with forged identity headers as without; and
+#          through the proxy an
 #          anonymous MCP request is refused 401 with the auth error and a
 #          page request
 #          sent to /login, with every forged forwarding and identity
@@ -1687,10 +1689,17 @@ probe_serve() {
 # The forged-header checks of kind `$1`, on both listeners and through its
 # proxy.
 forged_checks() {
-  local kind="$1"
+  local kind="$1" plain forged_answer why
   probe_attach
   PROBE_PORT="$(proxy_port)"
   browser_sign_in
+  # A session is good only at the address it was made at: the private
+  # address's cookie opens no page at the proxy listener.
+  plain="$(private_cookie_at_proxy page "")"
+  forged_answer="$(private_cookie_at_proxy page "" "${FORGED_IDENTITY[@]}")"
+  why="$(anonymous_refused page "$plain" "$forged_answer")" ||
+    fail "$kind, the private address's session cookie at the proxy listener: $why"
+  ok "$kind: the private address's session cookie is sent to /login at the proxy listener"
   forged "$kind, the loopback listener" probe_loopback
   # Each probe from a container runs a container of its own, whose address
   # its answer names (IP=).
@@ -1737,6 +1746,16 @@ anonymous_pairs() {
     why="$(anonymous_refused "$kind" "$plain" "$forged_answer" "$request")" || fail "$what, an anonymous $kind request: $why"
   done
   ok "$what: an anonymous MCP request is refused 401 with the auth error and a page request sent to /login, with forged identity headers as without"
+}
+# The home's root page at the proxy listener from the edge network, with
+# the private address's session cookie (sign_in's) and headers `$3...`,
+# in anonymous_pairs' probe form.
+private_cookie_at_proxy() {
+  local args=() h
+  shift 2
+  for h in "$@"; do args+=(-H "$h"); done
+  from_network edge -H "host: $(env_value CYFR_HOST)" -H "cookie: _cyfr_key=$COOKIE" \
+    ${args[@]+"${args[@]}"} "http://cyfr:$PROBE_PORT/"
 }
 anonymous_caddy() {
   local kind="$1" request="$2" args=() h
