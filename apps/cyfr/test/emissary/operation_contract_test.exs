@@ -41,7 +41,7 @@ defmodule Emissary.OperationContractTest do
   @drivers %{
     PrismWeb.Ops => [{:screen, :external, :screen}, {:screen, :external, :request}],
     Aqua.Ops => [{:assistant, :external, :assistant}, {:turn, :in_chain, :turn}],
-    Opus.Host.Children => [{:screen, :in_chain, :chain}],
+    Opus.Host.Children => [{:run, :in_chain, :chain}],
     Emissary.MCP.Router => [{:mcp, :external, :wire}],
     Emissary.Web.DeviceChannel => [{:device, :external, :device}],
     Emissary.Web.TinctureDataController => [{:frame, :external, :frame_action}],
@@ -346,7 +346,8 @@ defmodule Emissary.OperationContractTest do
       refusal(got.answer) not in [
         {class, message},
         {{:code, code(class)}, message},
-        {{:word, class}, nil}
+        {{:word, class}, nil},
+        {{:host, "dispatch_error"}, message}
       ] ->
         {:error, "was answered #{inspect(got.answer)}, not refused #{class}: #{message}"}
 
@@ -406,6 +407,7 @@ defmodule Emissary.OperationContractTest do
   defp refusal({:closed, code, reason}), do: {{:close, code}, reason}
   defp refusal({:refused, {:code, code}, message}), do: {{:code, code}, message}
   defp refusal({:refused, {:word, word}, nil}), do: {{:word, word}, nil}
+  defp refusal({:refused, {:host, type}, message}), do: {{:host, type}, message}
   defp refusal({:refused, class, message}), do: {class, message}
 
   defp refusal({:error, reason}) do
@@ -491,14 +493,22 @@ defmodule Emissary.OperationContractTest do
     end
   end
 
-  # A running chain's call, as its host makes it (`Opus.Host.Children`):
-  # the in-chain entry under the chain's authority and the lineage the host
-  # reads off the calling execution. This is the one place the check calls
-  # `Sanctum.Gate.call_in_chain/5`.
+  # A running chain's call: a `tool_call` to the host from a running
+  # attempt (`Opus.Host.call/2`), which the host's children make in-chain
+  # (`Opus.Host.Children`) under the chain's authority and the lineage it
+  # reads off the calling execution. This driver is the one place the
+  # check drives `Sanctum.Gate.call_in_chain/5`, through the host.
   defp drive(fixture, :chain, tool, args) do
-    Sanctum.Gate.call_in_chain(tool, fixture.guest, args, fixture.authority,
-      lineage: fixture.chain_lineage
-    )
+    case Cyfr.Test.AttemptFixtures.call(fixture.chain, "tool_call", %{
+           "name" => tool,
+           "args" => args
+         }) do
+      %{"ok" => result} -> {:ok, result}
+      # The host answers every refusal a guest error of one type, with the
+      # refusal's sentence: its class is the receipt's.
+      %{"error" => "guest_error", "type" => type, "message" => message} ->
+        {:refused, {:host, type}, message}
+    end
   end
 
   # The wire: a `tools/call` to `/mcp`, from an address of its own so the
@@ -691,10 +701,13 @@ defmodule Emissary.OperationContractTest do
     guest = Context.enter_guest(ctx)
     authority = granting()
 
-    chain_lineage =
-      ctx
-      |> Cyfr.Test.AttemptFixtures.lineage!(%{authority: authority})
-      |> Map.take([:parent_execution_id, :root_execution_id, :attempt])
+    chain =
+      Cyfr.Test.AttemptFixtures.attached!(
+        ctx: ctx,
+        authority: authority,
+        entry_ref: "r:local.operation-contract:1.0.0",
+        reservation: true
+      )
 
     turn = turn!(ctx)
 
@@ -707,9 +720,13 @@ defmodule Emissary.OperationContractTest do
       token: token,
       authority: authority,
       turn: turn,
-      chain_lineage: chain_lineage,
+      chain: chain,
       stamps: %{
-        chain: Map.new(chain_lineage, fn {key, value} -> {Atom.to_string(key), value} end),
+        chain: %{
+          "parent_execution_id" => chain.execution_id,
+          "root_execution_id" => chain.record.root_execution_id,
+          "attempt" => chain.attempt
+        },
         turn: %{
           "turn_id" => turn.id,
           "fence" => turn.fence,
