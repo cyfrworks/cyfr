@@ -59,7 +59,7 @@ defmodule Opus.ChargeTest do
 
     # A charge the options carry is discarded: under an attempt one is
     # minted in its place, under none there is none.
-    named = %{id: "chg_named", attempt: attempt, generation: 0, holder_execution_id: "exec_x"}
+    named = %{id: "chg_named", attempt: attempt, holder_execution_id: "exec_x"}
     opts = Sanctum.Authority.charge_identity([charge: named], attempt)
     assert %{id: "chg_" <> minted, attempt: ^attempt} = Keyword.fetch!(opts, :charge)
     refute "chg_" <> minted == named.id
@@ -78,7 +78,7 @@ defmodule Opus.ChargeTest do
       Arca.BudgetReservations.charge(
         Sanctum.Context.actor(ctx),
         auth.budget.id,
-        %{id: "other", attempt: attempt, generation: 0, holder_execution_id: nil},
+        %{id: "other", attempt: attempt, holder_execution_id: nil},
         1
       )
 
@@ -123,7 +123,7 @@ defmodule Opus.ChargeTest do
       Arca.BudgetReservations.charge(
         Sanctum.Context.actor(ctx),
         auth.budget.id,
-        %{id: "other", attempt: attempt, generation: 0, holder_execution_id: nil},
+        %{id: "other", attempt: attempt, holder_execution_id: nil},
         1
       )
 

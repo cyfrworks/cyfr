@@ -87,7 +87,7 @@ defmodule Sanctum.Authority.BudgetGuardTest do
       Arca.BudgetReservations.charge(
         actor,
         budget.id,
-        %{id: "chg_w", attempt: attempt.attempt, generation: 0, holder_execution_id: nil},
+        %{id: "chg_w", attempt: attempt.attempt, holder_execution_id: nil},
         1
       )
 
@@ -391,7 +391,7 @@ defmodule Sanctum.Authority.BudgetGuardTest do
              Arca.BudgetReservations.charge(
                actor,
                budget.id,
-               %{id: "chg_next", attempt: attempt, generation: 0, holder_execution_id: nil},
+               %{id: "chg_next", attempt: attempt, holder_execution_id: nil},
                1
              )
 

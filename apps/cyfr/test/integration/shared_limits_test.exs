@@ -173,7 +173,7 @@ defmodule Cyfr.SharedLimitsTest do
              Arca.BudgetReservations.charge(
                Sanctum.Context.actor(ctx),
                authority.budget.id,
-               %{id: "probe", attempt: root.attempt, generation: 0, holder_execution_id: nil},
+               %{id: "probe", attempt: root.attempt, holder_execution_id: nil},
                1
              )
 

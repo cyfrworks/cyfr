@@ -594,7 +594,7 @@ defmodule Arca.ExecutionTest do
         Arca.BudgetReservations.charge(
           actor,
           budget_id,
-          %{id: charge_id, attempt: parent_attempt, generation: 0, holder_execution_id: id},
+          %{id: charge_id, attempt: parent_attempt, holder_execution_id: id},
           1
         )
 
@@ -899,7 +899,6 @@ defmodule Arca.ExecutionTest do
           %{
             id: late_charge,
             attempt: tree.grandchild.current_attempt,
-            generation: 0,
             holder_execution_id: late
           },
           1

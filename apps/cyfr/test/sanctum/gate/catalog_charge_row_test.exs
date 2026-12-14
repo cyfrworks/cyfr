@@ -86,7 +86,6 @@ defmodule Sanctum.Gate.CatalogChargeRowTest do
     seed = %{
       id: "chg_seed",
       attempt: root_attempt.attempt,
-      generation: 0,
       holder_execution_id: nil
     }
 

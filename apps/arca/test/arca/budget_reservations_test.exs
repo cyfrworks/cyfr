@@ -49,7 +49,6 @@ defmodule Arca.BudgetReservationsTest do
       %{
         id: id,
         attempt: attempt,
-        generation: Keyword.get(opts, :generation, 0),
         holder_execution_id: Keyword.get(opts, :holder)
       },
       1,
@@ -286,19 +285,19 @@ defmodule Arca.BudgetReservationsTest do
     assert charged(actor, budget) == 0
   end
 
-  test "a new generation is a new charge, and the old generation's release cannot touch it", %{
+  test "two charges of one attempt are two rows, and the release of one leaves the other", %{
     actor: actor,
     budget: budget,
     attempt: attempt
   } do
     a = attempt.attempt
-    :ok = charge(actor, budget, a, "call:t:1:c1:g0", holder: "exec_g0")
-    :ok = charge(actor, budget, a, "call:t:1:c1:g1", generation: 1, holder: "exec_g1")
+    :ok = charge(actor, budget, a, "chg_first", holder: "exec_first")
+    :ok = charge(actor, budget, a, "chg_second", holder: "exec_second")
     assert charged(actor, budget) == 2
 
-    assert :ok = BudgetReservations.release(actor, budget, "call:t:1:c1:g0")
+    assert :ok = BudgetReservations.release(actor, budget, "chg_first")
 
-    assert {:ok, [%{id: "call:t:1:c1:g1"}]} =
+    assert {:ok, [%{id: "chg_second"}]} =
              BudgetReservations.charges(actor, budget)
 
     assert charged(actor, budget) == 1

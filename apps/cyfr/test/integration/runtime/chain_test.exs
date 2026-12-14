@@ -509,7 +509,7 @@ defmodule Cyfr.ChainTest do
         Arca.BudgetReservations.charge(
           Sanctum.Context.actor(ctx),
           auth.budget.id,
-          %{id: "other", attempt: root_attempt.attempt, generation: 0, holder_execution_id: nil},
+          %{id: "other", attempt: root_attempt.attempt, holder_execution_id: nil},
           1
         )
 
