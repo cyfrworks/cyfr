@@ -892,7 +892,8 @@ defmodule Opus.ToolServers.ServerEraTest do
       }
 
     # A peer of `era` listing `listing`, which sends the test the
-    # `mcp-param-*` headers each `tools/call` carries.
+    # `mcp-param-*` headers each `tools/call` carries, and then all its
+    # headers.
     defp mirroring_peer(stub, test_pid, era, listing \\ [@mirrored]) do
       HTTPStub.expect(stub, "POST", "/mcp", fn conn ->
         {body, conn} = read_body(conn)
@@ -928,6 +929,7 @@ defmodule Opus.ToolServers.ServerEraTest do
                   do: {name, value}
 
             send(test_pid, {:mirrored, Enum.sort(mirrored)})
+            send(test_pid, {:call_headers, Map.new(conn.req_headers)})
             json(conn, %{"jsonrpc" => "2.0", "id" => body["id"], "result" => %{"found" => 1}})
         end
       end)
@@ -1066,6 +1068,49 @@ defmodule Opus.ToolServers.ServerEraTest do
         assert {:ok, _} = Server.call_tool(pid, name, arguments)
         assert_received {:mirrored, []}, name
       end
+    end
+
+    test "a header the connection's configuration sets never replaces one that mirrors the body",
+         %{stub: stub, url: url} do
+      mirroring_peer(stub, self(), :modern)
+
+      config = [
+        name: "configured-mirror-peer",
+        url: url,
+        instance: Arca.Test.SuiteBoot.instance(),
+        athanor_id: "ath_test",
+        headers: %{
+          "Mcp-Param-Region" => "east",
+          "Mcp-Param-Zone" => "north",
+          "Mcp-Method" => "tools/list",
+          "Mcp-Name" => "other",
+          "MCP-Protocol-Version" => "2024-11-05",
+          "X-Team" => "blue"
+        }
+      ]
+
+      pid = start_supervised!({Server, config}, id: "configured-mirror-peer")
+
+      ExUnit.CaptureLog.capture_log(fn ->
+        assert {:ok, [_tool]} = GenServer.call(pid, :get_tools, 5_000)
+        assert {:ok, %{"found" => 1}} = Server.call_tool(pid, "search", @arguments)
+      end)
+
+      assert_received {:mirrored,
+                       [
+                         {"mcp-param-count", "3"},
+                         {"mcp-param-region", "=?base64?WsO8cmljaA==?="}
+                       ]}
+
+      assert_received {:call_headers, headers}
+
+      assert %{
+               "mcp-method" => "tools/call",
+               "mcp-name" => "search",
+               "x-team" => "blue"
+             } = headers
+
+      assert headers[Protocol.protocol_version_header()] == Protocol.version()
     end
   end
 end

@@ -134,6 +134,17 @@ defmodule Prima.MCP.Protocol do
   @spec param_header_prefix() :: String.t()
   def param_header_prefix, do: @param_header_prefix
 
+  @doc """
+  Whether the lower-cased header `name` mirrors the request body: the
+  protocol version, the method, the named subject or a tool argument
+  (`Mcp-Param-*`). A client derives each from the body it sends, so no
+  other source may set one: a peer refuses a header that disagrees with
+  the body.
+  """
+  @spec body_mirror?(String.t()) :: boolean()
+  def body_mirror?(name),
+    do: name in @request_headers or String.starts_with?(name, @param_header_prefix)
+
   @doc "The `_meta` key carrying this server's identity."
   @spec meta_server_info_key() :: String.t()
   def meta_server_info_key, do: @meta_server_info

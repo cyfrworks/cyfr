@@ -1181,7 +1181,12 @@ defmodule Opus.ToolServers.Server do
     |> String.trim()
   end
 
-  # Operator-configured headers, merged over the ones this client sets.
+  # Operator-configured headers, merged over the ones this client sets,
+  # but for the headers that mirror the request body
+  # (`Prima.MCP.Protocol.body_mirror?/1`): the protocol version, the
+  # method, the named subject and every `Mcp-Param-*`, which this client
+  # derives from the body alone, so a configured one is dropped rather
+  # than sent to disagree with it.
   #
   # Two things are checked because the values do not all come from the
   # operator's own typing: a `vault:` reference resolves to whatever the
@@ -1196,18 +1201,28 @@ defmodule Opus.ToolServers.Server do
       name = k |> to_string() |> String.downcase()
       value = to_string(v)
 
-      if valid_header_name?(name) and not control_chars?(value) do
-        # keystore, not cons: an operator's content-type REPLACES the
-        # client's base header, so the request carries one value and the
-        # upstream has no second one to choose.
-        List.keystore(acc, name, 0, {name, value})
-      else
-        Logger.warning(
-          "[Opus.ToolServers.Server] refusing header #{inspect(name)}: a header name must be an HTTP " <>
-            "token and neither name nor value may carry control characters"
-        )
+      cond do
+        Protocol.body_mirror?(name) ->
+          Logger.warning(
+            "[Opus.ToolServers.Server] refusing header #{inspect(name)}: it mirrors the request " <>
+              "body, which this client derives from the body itself"
+          )
 
-        acc
+          acc
+
+        valid_header_name?(name) and not control_chars?(value) ->
+          # keystore, not cons: an operator's content-type REPLACES the
+          # client's base header, so the request carries one value and the
+          # upstream has no second one to choose.
+          List.keystore(acc, name, 0, {name, value})
+
+        true ->
+          Logger.warning(
+            "[Opus.ToolServers.Server] refusing header #{inspect(name)}: a header name must be an HTTP " <>
+              "token and neither name nor value may carry control characters"
+          )
+
+          acc
       end
     end)
   end
