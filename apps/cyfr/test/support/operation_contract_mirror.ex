@@ -97,7 +97,6 @@ defmodule Cyfr.Test.OperationContractMirror do
         )
 
     @impl true
-    def handle(_tool, _ctx, _args),
-      do: {:error, {:invalid_argument, "Nothing calls an asked mirror."}}
+    defdelegate handle(tool, ctx, args), to: Mirror
   end
 end

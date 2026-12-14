@@ -25,6 +25,9 @@ defmodule Emissary.OperationContractTest do
   use Emissary.Web.ConnCase, async: false
 
   import Ecto.Query, only: [from: 2]
+  import Phoenix.LiveViewTest
+
+  require PrismWeb.ConnCase
 
   alias Cyfr.Test.FrameSocket, as: Socket
   alias Cyfr.Test.OperationContractMirror, as: Mirror
@@ -52,6 +55,7 @@ defmodule Emissary.OperationContractTest do
   # real owner: its driver reaches that operation and no other.
   @frame_state {"state", "put"}
   @tincture_version "1.0.0"
+  @desk_app "operation-contract-app"
 
   @gate [{Sanctum.Gate, :call_external}, {Sanctum.Gate, :call_in_chain}]
   @root Path.expand("../..", File.cwd!())
@@ -233,7 +237,13 @@ defmodule Emissary.OperationContractTest do
   defp check(fixture, {door, plane, driver}, operation, example) do
     # The frame's stream connection reaches the real owner; every other
     # driver the mirror's tool.
-    tool = if driver == :frame_state, do: operation["tool"], else: Mirror.tool(operation["tool"])
+    tool =
+      case driver do
+        :frame_state -> operation["tool"]
+        :request -> Mirror.Asked.tool(operation["tool"])
+        _driver -> Mirror.tool(operation["tool"])
+      end
+
     action = operation["action"]
     args = example["args"]
 
@@ -306,12 +316,14 @@ defmodule Emissary.OperationContractTest do
       driver == :turn and example["canonical"] == false ->
         {:before_gate, "invalid_argument"}
 
-      refused = outcome["refused"] ->
-        stage = if driver == :request, do: :before_gate, else: :gate
-        {:refused, stage, refused["class"], refused["message"], door, plane}
+      # A request refused before the person is asked answers its frame
+      # one class whatever the cause, and no sentence (`PrismWeb.ShellLive`):
+      # why is the person's, never a fact the frame learns.
+      driver == :request and (outcome["refused"] || preview) ->
+        {:refused, :before_gate, {:unasked, "invalid_argument"}, nil, door, plane}
 
-      preview ->
-        {:refused, :before_gate, elem(preview, 0), elem(preview, 1), door, plane}
+      refused = outcome["refused"] ->
+        {:refused, :gate, refused["class"], refused["message"], door, plane}
 
       true ->
         # The gate stamps the chain's lineage before the call is logged.
@@ -403,6 +415,12 @@ defmodule Emissary.OperationContractTest do
   end
 
   # The class and sentence of a refusal, nil for an answer.
+  defp refusal({:answer, {"decided", %{"outcome" => "approved"}}}), do: nil
+
+  defp refusal({:answer, {"decided", %{"outcome" => "refused", "reason" => word}}}),
+    do: {{:unasked, word}, nil}
+
+  defp refusal({:answer, other}), do: {:answer, other}
   defp refusal({:ok, _}), do: nil
   defp refusal({:closed, code, reason}), do: {{:close, code}, reason}
   defp refusal({:refused, {:code, code}, message}), do: {{:code, code}, message}
@@ -416,6 +434,8 @@ defmodule Emissary.OperationContractTest do
   end
 
   # The JSON-RPC code the wire answers a refusal of `class` with.
+  defp code({:unasked, _word}), do: nil
+
   defp code(class),
     do:
       class
@@ -457,21 +477,37 @@ defmodule Emissary.OperationContractTest do
   # The console's call (`PrismWeb.Ops.call_tool/4`).
   defp drive(fixture, :screen, tool, args), do: PrismWeb.Ops.call_tool(fixture.ctx, tool, args)
 
-  # A tincture's request: CYFR reads the asked act and its preview
-  # (`Compendium.desktop_request/3`), and the card the person approves
-  # calls what it read through the console's call. Confirmation is the
-  # mirror's to simplify: the asked act is declared confirmed, the card's
-  # call is the plain mirror's.
-  defp drive(fixture, :request, "mirror_" <> catalog_tool = tool, args) do
+  # A tincture's request as the person meets it: the canvas frame's
+  # `request` verb on the person's desktop (`PrismWeb.ShellLive`), which
+  # CYFR reads (`Compendium.desktop_request/3`) and shows as a card, then
+  # the card's approve, which calls the act the request named as the
+  # person approved it (`PrismWeb.SystemLayer`). The asked act is the asked
+  # mirror's, declared confirmed: confirmation is the mirror's to simplify.
+  defp drive(fixture, :request, "mirror_ask_" <> catalog_tool, args) do
     {action, args} = Map.pop!(args, "action")
-    asked = Mirror.Asked.tool(catalog_tool) <> "." <> action
+    %{view: view, frame: frame} = fixture.desk
+    call = System.unique_integer([:positive, :monotonic])
 
-    case Compendium.desktop_request(fixture.ctx, asked, args) do
-      {:ok, {:asks, ask}} ->
-        PrismWeb.Ops.call_tool(fixture.ctx, tool, Map.put(ask.args, "action", action))
+    render_hook(view, "frame_verb", %{
+      "frame" => frame,
+      "message" =>
+        TinctureWire.shell_message(:request, frame, %{
+          "operation" => Mirror.Asked.tool(catalog_tool) <> "." <> action,
+          "args" => args,
+          "call" => call
+        })
+    })
 
-      {:error, reason} ->
-        {:error, reason}
+    case desk_answer(view, frame) do
+      {"requested", %{"request" => _request}} ->
+        view
+        |> element(~s(#system-layer-desktop-dialog button[data-test="request-approve"]))
+        |> render_click()
+
+        {:answer, desk_answer(view, frame)}
+
+      other ->
+        {:answer, other}
     end
   end
 
@@ -712,6 +748,7 @@ defmodule Emissary.OperationContractTest do
     turn = turn!(ctx)
 
     %{
+      desk: desk!(),
       device: device!(person),
       frames: frames!(ctx),
       state_frame: state_frame!(ctx),
@@ -735,6 +772,118 @@ defmodule Emissary.OperationContractTest do
         }
       }
     }
+  end
+
+  # A person signed in on the console, their desktop mounted and its
+  # daily canvas, a tincture of their athanor, the frame that asks.
+  defp desk! do
+    user = PrismWeb.ConnCase.test_user()
+    conn = PrismWeb.ConnCase.log_in_user(build_conn(), user)
+    athanor = PrismWeb.ConnCase.seated_athanor()
+    ctx = %{Sanctum.TestContext.local() | athanor_id: athanor.id}
+    name = "operation-contract-desk"
+    block = %{"canvas" => %{"data" => []}}
+
+    # The canvas's files, laid where the suite's storage reads them; the
+    # restore is registered before the change.
+    base = Path.join(System.tmp_dir!(), "operation_contract_#{System.unique_integer([:positive])}")
+    on_exit(fn -> File.rm_rf(base) end)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, base})
+
+    laid!(ctx, name, block)
+    laid!(ctx, @desk_app, %{})
+    actor = Context.actor(ctx)
+    {:ok, token} = Arca.StorageProjectionChanges.snapshot(actor, "entries")
+
+    {:ok, :acknowledged} =
+      Arca.StorageProjectionChanges.replace(actor, "entries", token, fn -> :acknowledged end)
+
+    Prism.TinctureRegistry.reload_athanor(Arca.Test.SuiteBoot.instance(), athanor.id)
+    key = Prima.EntryRef.canvas_key("local", name)
+
+    {:ok, _} =
+      Arca.CanvasVersions.publish(
+        actor,
+        key,
+        Map.merge(Arca.CanvasVersions.empty(), %{working: @tincture_version}),
+        0
+      )
+
+    person = %{
+      Context.build(
+        instance: Arca.Test.SuiteBoot.instance(),
+        user_id: user.user_id,
+        athanor_id: athanor.id,
+        permissions: Context.person_permissions(),
+        scope: :athanor,
+        auth_method: :session,
+        authenticated: true,
+        via: :screen
+      )
+      | origin: :interactive
+    }
+
+    {:ok, %{revision: revision}} = Compendium.Providers.Layout.read(person)
+    daily = "t:local." <> name
+
+    {:ok, _} =
+      Compendium.Providers.Layout.handle("layout", person, %{
+        "action" => "edit",
+        "document" => %{"version" => 4, "daily" => daily, "workspace" => daily, "postures" => %{}},
+        "revision" => revision
+      })
+
+    {view, _html} = PrismWeb.ConnCase.mount_desktop(conn)
+
+    Prima.Test.Wait.wait_until(
+      fn ->
+        render(view)
+        desk_assigns(view).frames |> Prism.Frames.get({:canvas, "daily"}) != nil
+      end,
+      2_000,
+      "the daily canvas: " <> inspect(Map.take(desk_assigns(view), [:showing, :fallbacks]))
+    )
+
+    # An app opened from the canvas, over it: a frame the person sees,
+    # which may ask.
+    canvas = view |> desk_assigns() |> Map.fetch!(:frames) |> Prism.Frames.get({:canvas, "daily"})
+
+    render_hook(view, "frame_verb", %{
+      "frame" => canvas.id,
+      "message" =>
+        TinctureWire.shell_message(:open, canvas.id, %{"ref" => "t:local." <> @desk_app, "call" => 1})
+    })
+
+    %{id: app, visible: true} =
+      view |> desk_assigns() |> Map.fetch!(:frames) |> Prism.Frames.get({:app, "daily", "t:local." <> @desk_app})
+
+    %{view: view, frame: app}
+  end
+
+  # A tincture version of the person's athanor declaring `block`, its
+  # files where the suite's storage reads them and its entry row.
+  defp laid!(ctx, name, block) do
+    tincture = Map.merge(%{"entry" => "index.html"}, block)
+
+    Arca.Test.UnitFixtures.tenant_entry!(ctx, "t", "local", name, @tincture_version,
+      manifest: %{
+        "name" => name,
+        "version" => @tincture_version,
+        "publisher" => "local",
+        "tincture" => tincture
+      },
+      files: [{"index.html", "<html><head></head><body>#{name}</body></html>"}]
+    )
+
+    tincture!(ctx, name, block)
+  end
+
+  defp desk_assigns(%Phoenix.LiveViewTest.View{pid: pid}), do: :sys.get_state(pid).socket.assigns
+
+  # The next answer the desktop sends `frame`, as `{verb, args}`.
+  defp desk_answer(view, frame) do
+    assert_push_event(view, "canvas_answer", %{frame: ^frame, verb: verb, args: args}, 5_000)
+    {verb, args}
   end
 
   # A running turn of the person's Aqua in a thread of their own.
