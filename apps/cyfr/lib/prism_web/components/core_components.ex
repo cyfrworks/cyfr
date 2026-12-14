@@ -601,7 +601,8 @@ defmodule PrismWeb.CoreComponents do
   # `data-label`, so it is no text of the row), so every cell of a row,
   # its actions among them, is in view with no sideways scroll at every
   # width. A cell's text wraps, a long unbroken value (a name of 64
-  # letters) anywhere, so no value pushes the actions past the card.
+  # letters) anywhere, so no value pushes the actions past the card; a
+  # button's words never break inside a word.
   slot :col, required: true do
     attr :label, :string, required: true
   end
@@ -631,7 +632,7 @@ defmodule PrismWeb.CoreComponents do
           <td
             :for={col <- @col}
             data-label={col[:label]}
-            class="block px-4 py-1 text-sm text-gray-300 [overflow-wrap:anywhere] before:block before:text-xs before:uppercase before:tracking-wider before:text-gray-500 before:content-[attr(data-label)] @3xl:table-cell @3xl:py-3 @3xl:before:content-none"
+            class="block px-4 py-1 text-sm text-gray-300 [overflow-wrap:anywhere] [&_button]:[overflow-wrap:normal] before:block before:text-xs before:uppercase before:tracking-wider before:text-gray-500 before:content-[attr(data-label)] @3xl:table-cell @3xl:py-3 @3xl:before:content-none"
           >
             {render_slot(col, row)}
           </td>
