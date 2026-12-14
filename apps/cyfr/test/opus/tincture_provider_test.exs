@@ -76,6 +76,18 @@ defmodule Opus.Providers.TinctureTest do
     test "the action is not reachable from a running chain" do
       refute Sanctum.Catalog.chain_reachable?("tincture", "invoke_protected")
     end
+
+    test "every action of tincture declares what it answers" do
+      [tool] = Tincture.tools()
+      assert Enum.all?(tool.operations, &match?([_ | _], Prima.Operation.entries(&1)))
+    end
+
+    # The reagent's answer is any JSON at its top, so the tool shows no
+    # output schema.
+    test "the tool carries no output schema" do
+      [tool] = Tincture.tools()
+      refute Map.get(tool, :output_schema)
+    end
   end
 
   describe "discovery" do
@@ -278,6 +290,29 @@ defmodule Opus.Providers.TinctureTest do
       assert Jason.decode!(text) == %{"answer" => 3}
       assert [%{authority: authority}] = ScriptedWorker.calls()
       assert authority.source_ref == node
+    end
+
+    # Through the gate, the handler's success is the reagent's answer,
+    # held to the one entry the action declares.
+    test "a run's success is its declared output", %{ctx: ctx} do
+      tincture!(ctx, "tinc-gate-run")
+      start_supervised!({ScriptedWorker, ref: @dep_ref, script: [%{"answer" => 3}]})
+      ScriptedWorker.fresh_limits!(ctx, [@dep_ref])
+
+      result =
+        Sanctum.Gate.call_external(
+          "tincture",
+          ctx,
+          args(%{"tincture_name" => "tinc-gate-run", "reference" => @dep_ref})
+        )
+
+      assert Prima.Test.Answers.assert_answer(
+               Tincture,
+               "tincture",
+               "invoke_protected",
+               "output",
+               result
+             ) == %{"answer" => 3}
     end
   end
 

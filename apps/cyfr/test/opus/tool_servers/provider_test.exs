@@ -159,6 +159,8 @@ defmodule Opus.ToolServers.ProviderTest do
       assert {:ok, %{name: "test-save", id: id, url: "https://localhost:9/mcp", epoch: 1}} =
                result
 
+      held("create", "connection", result)
+
       # Verify it was persisted
       assert {:ok, server} = Arca.ConnectionStorage.get(Sanctum.Context.actor(ctx), "test-save")
       assert server.id == id
@@ -210,13 +212,16 @@ defmodule Opus.ToolServers.ProviderTest do
 
       {:ok, %{epoch: epoch}} = Arca.ConnectionStorage.get(Sanctum.Context.actor(ctx), "kept")
 
-      assert {:ok, %{status: "disabled", epoch: new_epoch}} =
-               Provider.handle("connections", ctx, %{
-                 "action" => "update",
-                 "name" => "kept",
-                 "epoch" => epoch,
-                 "config" => %{"url" => "https://localhost:8/mcp", "timeout_ms" => 5_000}
-               })
+      updated =
+        Provider.handle("connections", ctx, %{
+          "action" => "update",
+          "name" => "kept",
+          "epoch" => epoch,
+          "config" => %{"url" => "https://localhost:8/mcp", "timeout_ms" => 5_000}
+        })
+
+      assert {:ok, %{status: "disabled", epoch: new_epoch}} = updated
+      held("update", "connection", updated)
 
       assert new_epoch == epoch + 1
       assert {:ok, server} = Arca.ConnectionStorage.get(Sanctum.Context.actor(ctx), "kept")
@@ -675,11 +680,14 @@ defmodule Opus.ToolServers.ProviderTest do
           url: "https://x.com/mcp"
         })
 
-      assert {:ok, %{deleted: "to-delete", id: ^id}} =
-               Provider.handle("connections", ctx, %{
-                 "action" => "delete",
-                 "name" => "to-delete"
-               })
+      deleted =
+        Provider.handle("connections", ctx, %{
+          "action" => "delete",
+          "name" => "to-delete"
+        })
+
+      assert {:ok, %{deleted: "to-delete", id: ^id}} = deleted
+      held("delete", "removed", deleted)
 
       assert {:error, :not_found} =
                Arca.ConnectionStorage.get(Sanctum.Context.actor(ctx), "to-delete")
@@ -711,8 +719,9 @@ defmodule Opus.ToolServers.ProviderTest do
 
   describe "handle/3 - list" do
     test "returns empty list when no servers configured", %{ctx: ctx} do
-      assert {:ok, %{connections: [], count: 0}} =
-               Provider.handle("connections", ctx, %{"action" => "list"})
+      listed = Provider.handle("connections", ctx, %{"action" => "list"})
+      assert {:ok, %{connections: [], count: 0}} = listed
+      held("list", "connections", listed)
     end
 
     test "returns configured servers", %{ctx: ctx} do
@@ -728,8 +737,9 @@ defmodule Opus.ToolServers.ProviderTest do
         url: "https://b.com/mcp"
       })
 
-      assert {:ok, %{connections: servers, count: 2}} =
-               Provider.handle("connections", ctx, %{"action" => "list"})
+      listed = Provider.handle("connections", ctx, %{"action" => "list"})
+      assert {:ok, %{connections: servers, count: 2}} = listed
+      held("list", "connections", listed)
 
       names = Enum.map(servers, & &1.name)
       assert "s1" in names
@@ -1046,11 +1056,14 @@ defmodule Opus.ToolServers.ProviderTest do
         url: "https://x.com/mcp"
       })
 
-      assert {:ok, %{name: "get-test", url: "https://x.com/mcp"}} =
-               Provider.handle("connections", ctx, %{
-                 "action" => "get",
-                 "name" => "get-test"
-               })
+      got =
+        Provider.handle("connections", ctx, %{
+          "action" => "get",
+          "name" => "get-test"
+        })
+
+      assert {:ok, %{name: "get-test", url: "https://x.com/mcp"}} = got
+      held("get", "connection", got)
     end
   end
 
@@ -1097,8 +1110,9 @@ defmodule Opus.ToolServers.ProviderTest do
     end
 
     test "all: true refreshes every enabled connection, none here", %{ctx: ctx} do
-      assert {:ok, %{refreshed: [], failed: []}} =
-               Provider.handle("connections", ctx, %{"action" => "refresh", "all" => true})
+      refreshed = Provider.handle("connections", ctx, %{"action" => "refresh", "all" => true})
+      assert {:ok, %{refreshed: [], failed: []}} = refreshed
+      held("refresh", "all", refreshed)
     end
 
     # An omitted or blank name is not the batch: a call that names neither
@@ -1148,11 +1162,14 @@ defmodule Opus.ToolServers.ProviderTest do
         url: "https://x.com/mcp"
       })
 
-      assert {:ok, %{enabled: false}} =
-               Provider.handle("connections", ctx, %{
-                 "action" => "disable",
-                 "name" => "toggle"
-               })
+      disabled =
+        Provider.handle("connections", ctx, %{
+          "action" => "disable",
+          "name" => "toggle"
+        })
+
+      assert {:ok, %{enabled: false}} = disabled
+      held("disable", "toggled", disabled)
 
       assert {:ok, server} = Arca.ConnectionStorage.get(Sanctum.Context.actor(ctx), "toggle")
       assert server.enabled == false
@@ -1166,13 +1183,114 @@ defmodule Opus.ToolServers.ProviderTest do
         enabled: false
       })
 
-      assert {:ok, %{enabled: true}} =
-               Provider.handle("connections", ctx, %{
-                 "action" => "enable",
-                 "name" => "toggle2"
-               })
+      enabled =
+        Provider.handle("connections", ctx, %{
+          "action" => "enable",
+          "name" => "toggle2"
+        })
+
+      assert {:ok, %{enabled: true}} = enabled
+      held("enable", "toggled", enabled)
     end
   end
+
+  # Each success is held to the entry its action declares
+  # (`Prima.Operation`'s `answers`), required fields and all.
+  describe "what each action answers" do
+    setup %{ctx: ctx} do
+      stub = HTTPStub.open()
+
+      on_exit(fn ->
+        Opus.ToolServers.ServerSupervisor.stop(
+          Arca.Test.SuiteBoot.instance(),
+          "answers",
+          ctx.athanor_id
+        )
+      end)
+
+      {:ok, stub: stub, url: "http://127.0.0.1:#{stub.port}/mcp"}
+    end
+
+    test "every action of connections declares what it answers" do
+      [tool] = Provider.tools()
+      assert Enum.all?(tool.operations, &match?([_ | _], Prima.Operation.entries(&1)))
+    end
+
+    # A server that starts and lists one tool: its create, get, test and
+    # refreshes answer as a ready connection's do.
+    test "a ready connection's every success is its declared entry",
+         %{ctx: ctx, stub: stub, url: url} do
+      ready_upstream(stub)
+      call = &Provider.handle("connections", ctx, Map.put(&2, "action", &1))
+      by_name = %{"name" => "answers"}
+
+      created =
+        held(
+          "create",
+          "connection",
+          call.("create", Map.put(by_name, "config", %{"url" => url}))
+        )
+
+      assert %{status: "ready", tools_discovered: 1, tool_names: ["echo"]} = created
+
+      assert %{status: "ready", tools: [%{"name" => "echo"}]} =
+               held("get", "connection", call.("get", by_name))
+
+      assert %{connections: [%{name: "answers"}], count: 1} =
+               held("list", "connections", call.("list", %{}))
+
+      assert %{status: "ready", tool_count: 1} = held("test", "tested", call.("test", by_name))
+      assert %{refreshed: ["answers"]} = held("refresh", "one", call.("refresh", by_name))
+
+      assert %{refreshed: ["answers"], failed: []} =
+               held("refresh", "all", call.("refresh", %{"all" => true}))
+
+      assert %{action: "disabled", changed: true} =
+               held("disable", "toggled", call.("disable", by_name))
+
+      {:ok, %{epoch: epoch}} = Arca.ConnectionStorage.get(Sanctum.Context.actor(ctx), "answers")
+
+      assert %{status: "disabled", widened: []} =
+               held(
+                 "update",
+                 "connection",
+                 call.(
+                   "update",
+                   Map.merge(by_name, %{"epoch" => epoch, "config" => %{"url" => url}})
+                 )
+               )
+
+      assert %{action: "enabled", changed: true} =
+               held("enable", "toggled", call.("enable", by_name))
+
+      assert %{deleted: "answers", id: id} = held("delete", "removed", call.("delete", by_name))
+      assert id == created.id
+    end
+
+    # An upstream of the current revision that offers tools and lists one.
+    defp ready_upstream(stub) do
+      HTTPStub.stub(stub, "POST", "/mcp", fn conn ->
+        {:ok, body, conn} = Plug.Conn.read_body(conn)
+        request = Jason.decode!(body)
+
+        result =
+          case request["method"] do
+            "server/discover" -> %{"capabilities" => %{"tools" => %{}}}
+            "tools/list" -> %{"tools" => [%{"name" => "echo", "inputSchema" => %{}}]}
+          end
+
+        conn
+        |> Plug.Conn.put_resp_content_type("application/json")
+        |> Plug.Conn.resp(
+          200,
+          Jason.encode!(%{"jsonrpc" => "2.0", "id" => request["id"], "result" => result})
+        )
+      end)
+    end
+  end
+
+  defp held(action, entry, result),
+    do: Prima.Test.Answers.assert_answer(Provider, "connections", action, entry, result)
 
   defp create(ctx, name) do
     Provider.handle("connections", ctx, %{

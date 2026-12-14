@@ -68,7 +68,7 @@ defmodule Opus.Providers.Feed do
     binding =
       Arg.new("binding", :string,
         required: true,
-        description: "remove, press: the feed's binding id, as bind and list answer it"
+        description: "The feed's binding id"
       )
 
     Operation.tool(
@@ -81,41 +81,42 @@ defmodule Opus.Providers.Feed do
             Arg.new("name", :string,
               required: true,
               description:
-                "bind: the feed's name, unique among the athanor's live feeds; a canvas reads " <>
+                "The feed's name, unique among the athanor's live feeds; a canvas reads " <>
                   "the feed by it"
             ),
-            Arg.new("label", :string, required: true, description: "bind: the feed's label"),
+            Arg.new("label", :string, required: true, description: "The feed's label"),
             Arg.new("reference", :string,
               required: true,
               description:
-                "bind: the reagent, versionless (e.g. 'r:local.http'); its installed version is pinned"
+                "The reagent, versionless (e.g. 'r:local.http'); its installed version is pinned"
             ),
             Arg.new("function", :string,
               required: true,
               description:
-                "bind: the function the feed calls, by its canonical name (e.g. 'api#forecast'), " <>
+                "The function the feed calls, by its canonical name (e.g. 'api#forecast'), " <>
                   "one the reagent's manifest declares a result shape for: the shape of its result"
             ),
             Arg.new("args", :json,
               required: true,
-              description: "bind: the function's fixed arguments, a JSON object"
+              description: "The function's fixed arguments, a JSON object"
             ),
             Arg.new("interval_minutes", :integer,
               required: true,
               description:
-                "bind: how often the feed runs, in minutes: " <>
+                "How often the feed runs, in minutes: " <>
                   Enum.map_join(Prima.Feed.intervals(), ", ", &Integer.to_string/1)
             ),
             Arg.new("actions", :json,
               required: true,
               description:
-                "bind: up to #{Prima.Feed.Binding.max_actions()} labelled actions the person " <>
-                  "may press, [{name, label, kind}]: a refresh reruns the feed; a run " <>
+                "Up to #{Prima.Feed.Binding.max_actions()} labelled actions the person " <>
+                  "may choose, [{name, label, kind}]: a refresh reruns the feed; a run " <>
                   "calls its own function with its own args and publishes nothing, and may name " <>
-                  "in pick the one argument of its function, absent from its args, that a " <>
-                  "press's picked value fills"
+                  "in pick the one argument of its function, absent from its args, that the " <>
+                  "value the person picks fills"
             )
           ],
+          answers: [bound_answer()],
           kind: :external,
           planes: [:external, :in_chain],
           permission: :execute
@@ -125,6 +126,7 @@ defmodule Opus.Providers.Feed do
           "list",
           "List feeds",
           [],
+          answers: [feeds_answer()],
           kind: :read,
           planes: [:external, :in_chain]
         ),
@@ -133,6 +135,7 @@ defmodule Opus.Providers.Feed do
           "remove",
           "Remove a feed",
           [binding],
+          answers: [removed_answer()],
           kind: :write,
           planes: [:external, :in_chain],
           permission: :execute,
@@ -152,14 +155,15 @@ defmodule Opus.Providers.Feed do
             binding,
             Arg.new("action_name", :string,
               required: true,
-              description: "press: the name of one of the feed's actions"
+              description: "The name of one of the feed's actions"
             ),
             Arg.new("pick", :string,
               description:
-                "press: the value picked, which fills the argument the action's pick names; " <>
+                "The value picked, which fills the argument the action's pick names; " <>
                   "given exactly when the action names a pick"
             )
           ],
+          answers: pressed_answers(),
           kind: :execute,
           planes: [:external],
           permission: :execute
@@ -171,6 +175,119 @@ defmodule Opus.Providers.Feed do
           "declared action.",
       title: "Feed"
     )
+  end
+
+  # What each action answers (`Prima.Operation`'s `answers`), as
+  # `Opus.Feeds` and `listed/1` build it.
+  defp action_answer do
+    Prima.Arg.new(
+      nil,
+      {:record,
+       [
+         Prima.Arg.new("name", :string, required: true),
+         Prima.Arg.new("label", :string, required: true),
+         Prima.Arg.new("kind", :string, required: true, enum: ["refresh", "run"])
+       ]}
+    )
+  end
+
+  defp bound_answer do
+    alias Prima.Arg
+
+    Arg.new(
+      "feed",
+      {:record,
+       [
+         Arg.new("binding", :string, required: true),
+         Arg.new("feed", :string, required: true),
+         Arg.new("label", :string, required: true),
+         Arg.new("interval_minutes", :integer, required: true),
+         Arg.new("actions", {:array, action_answer()}, required: true)
+       ]},
+      description: "The feed bound"
+    )
+  end
+
+  defp feeds_answer do
+    alias Prima.Arg
+
+    feed =
+      Arg.new(
+        nil,
+        {:record,
+         [
+           Arg.new("binding", :string, required: true),
+           Arg.new("feed", :string, required: true),
+           Arg.new("label", :string, required: true),
+           Arg.new("reference", :string, required: true),
+           Arg.new("function", :string, required: true),
+           Arg.new("interval_minutes", :integer, required: true),
+           Arg.new("result_shape", :json,
+             required: true,
+             description: "The shape of the function's result, as its manifest declares it"
+           ),
+           Arg.new("actions", {:array, action_answer()}, required: true),
+           Arg.new("revision", :integer,
+             required: true,
+             description: "The latest accepted result's number, 0 before the first"
+           ),
+           Arg.new("at", :string,
+             required: true,
+             nullable: true,
+             description: "When the latest result was accepted"
+           )
+         ]}
+      )
+
+    Arg.new("feeds", {:record, [Arg.new("feeds", {:array, feed}, required: true)]},
+      description: "The athanor's live feeds"
+    )
+  end
+
+  defp removed_answer do
+    alias Prima.Arg
+
+    Arg.new(
+      "receipt",
+      {:record,
+       [
+         Arg.new("removed", :boolean, required: true),
+         Arg.new("binding", :string, required: true),
+         Arg.new("feed", :string, required: true)
+       ]},
+      description: "The feed removed"
+    )
+  end
+
+  defp pressed_answers do
+    alias Prima.Arg
+
+    [
+      Arg.new(
+        "refresh",
+        {:record,
+         [
+           Arg.new("binding", :string, required: true),
+           Arg.new("action", :string, required: true),
+           Arg.new("revision", :integer,
+             required: true,
+             description: "The result accepted, by its number"
+           )
+         ]},
+        description: "A refresh's press: the result it accepted"
+      ),
+      Arg.new(
+        "run",
+        {:record,
+         [
+           Arg.new("binding", :string, required: true),
+           Arg.new("action", :string, required: true),
+           Arg.new("execution_id", :string, required: true),
+           Arg.new("status", :string, required: true)
+         ]},
+        description: "A run's press: the run it made, never its output"
+      )
+    ]
   end
 
   @impl true

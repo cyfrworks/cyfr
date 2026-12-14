@@ -345,6 +345,18 @@ defmodule Opus.Programs.McpTest do
     refute_received {:invoke, "prompts/" <> _, _fields}
   end
 
+  # The programs tool's test and refresh of one mcp program start it again
+  # and ask for its tools, each answering the entry its action declares
+  # (`Prima.Operation`'s `answers`).
+  test "a test and a refresh of an mcp program answer its tools and its name",
+       %{ctx: ctx, row: row} do
+    act = &Opus.Programs.Operations.handle("programs", ctx, %{"action" => &1, "name" => row.name})
+    held = &Prima.Test.Answers.assert_answer(Opus.Programs.Operations, "programs", &1, &2, &3)
+
+    assert %{name: "gh", status: "ready", tool_count: 3} = held.("test", "tested", act.("test"))
+    assert %{refreshed: ["gh"]} = held.("refresh", "one", act.("refresh"))
+  end
+
   # A key narrowed to a program's tool names it as discovery lists it,
   # `<row>:<tool>`, compared as written (`Sanctum.ApiKey.admit_tool/2`).
   describe "vault revisions" do

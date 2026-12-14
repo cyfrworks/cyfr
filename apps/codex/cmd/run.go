@@ -109,7 +109,10 @@ func runWork(cmd *cobra.Command, args []string, reached *runReached) error {
 			output.JSON(result)
 			return nil
 		}
-		rows := runRows(result)
+		rows, err := runRows(result)
+		if err != nil {
+			return err
+		}
 		if len(rows) == 0 {
 			fmt.Println("Nothing is running.")
 			return nil
@@ -213,21 +216,23 @@ func runWork(cmd *cobra.Command, args []string, reached *runReached) error {
 // runHeaders are the columns of `cyfr run --list`.
 var runHeaders = []string{"execution_id", "reference", "status", "started_at"}
 
-// runRows are the listed executions as table rows.
-func runRows(result map[string]any) []map[string]string {
-	listed, _ := result["executions"].([]any)
-	rows := make([]map[string]string, 0, len(listed))
-	for _, item := range listed {
-		run, _ := item.(map[string]any)
-		row := map[string]string{}
-		for _, h := range runHeaders {
-			if v, ok := run[h].(string); ok {
-				row[h] = v
-			}
-		}
-		rows = append(rows, row)
+// runRows are the listed executions as table rows, or the error of an
+// answer this command line cannot read.
+func runRows(result map[string]any) ([]map[string]string, error) {
+	var answer ops.ExecutionListAnswer
+	if err := ops.ReadAnswer(result, &answer); err != nil {
+		return nil, unreadable("execution.list", ".")
 	}
-	return rows
+	rows := make([]map[string]string, 0, len(answer.Executions))
+	for _, run := range answer.Executions {
+		rows = append(rows, map[string]string{
+			"execution_id": run.ExecutionId,
+			"reference":    run.Reference,
+			"status":       run.Status,
+			"started_at":   run.StartedAt,
+		})
+	}
+	return rows, nil
 }
 
 // runArgs is a run's --args: a JSON object of the function's arguments by

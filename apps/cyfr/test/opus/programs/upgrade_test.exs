@@ -91,6 +91,18 @@ defmodule Opus.Programs.UpgradeTest do
 
   defp say(fake, row, event), do: Scripted.write(fake, row.id, Jason.encode!(event))
 
+  # A success held to the entry its action declares (`Prima.Operation`'s
+  # `answers`), required fields and all.
+  defp held(action, entry, result),
+    do:
+      Prima.Test.Answers.assert_answer(
+        Opus.Programs.Operations,
+        "programs",
+        action,
+        entry,
+        result
+      )
+
   defp refute_ran, do: refute_received({:session, "open", _open, _fields})
 
   # A press that must run nothing: no driver opens while it is answered,
@@ -179,8 +191,10 @@ defmodule Opus.Programs.UpgradeTest do
     task = Task.async(fn -> upgrade(ctx, row.name, row.id, row.epoch) end)
     assert %{"t" => "update", "id" => id} = driver!(fake, row)
     say(fake, row, %{"t" => "updated", "id" => id, "after" => "2.1.339"})
+    installed = Task.await(task, 10_000)
+    held("upgrade", "versions", installed)
 
-    assert Task.await(task, 10_000) ==
+    assert installed ==
              {:ok, %{name: "claude-code", before: nil, after: "2.1.339"}}
   end
 
@@ -194,8 +208,10 @@ defmodule Opus.Programs.UpgradeTest do
     task = Task.async(fn -> upgrade(ctx, "claude-code", mine.id, mine.epoch) end)
     assert %{"t" => "update", "id" => id} = driver!(fake, mine)
     say(fake, mine, %{"t" => "updated", "id" => id, "before" => "2.1.323", "after" => "2.1.337"})
+    updated = Task.await(task, 10_000)
+    held("upgrade", "versions", updated)
 
-    assert Task.await(task, 10_000) ==
+    assert updated ==
              {:ok, %{name: "claude-code", before: "2.1.323", after: "2.1.337"}}
 
     assert runs_nothing(fn -> upgrade(ctx, "claude-code", theirs.id, theirs.epoch) end) ==

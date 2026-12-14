@@ -77,19 +77,20 @@ defmodule Opus.Programs.Provider do
     session =
       Arg.new("session", :string,
         required: true,
-        description: "send, read, wait, stop: the session start answered"
+        description: "The session, by the id its program's run answered"
       )
 
     after_arg =
       Arg.new("after", :integer,
         min: 0,
         description:
-          "read, wait: the offset to read on from, the `next` an earlier answer gave (0 from the start)"
+          "The offset to go on from, the `next` an earlier answer gave (0 from the beginning)"
       )
 
     Operation.tool(
       [
         Operation.new("program", "list", "List programs", [],
+          answers: [programs_answer()],
           kind: :read,
           planes: [:in_chain],
           consent: :interactive,
@@ -102,26 +103,27 @@ defmodule Opus.Programs.Provider do
           [
             Arg.new("program", :string,
               required: true,
-              description: "start: the id of the program to run, as list answers it"
+              description: "The id of the program to run, as the listing answers it"
             ),
             Arg.new("epoch", :integer,
               required: true,
               min: 1,
               description:
-                "start: the program's epoch, as list answers it; a program changed since is not started"
+                "The program's epoch, as the listing answers it; a program changed since does not run"
             ),
             Arg.new("terminal_args", {:array, Arg.new(nil, :string, max: @max_word_chars)},
               max: @max_words,
               description:
-                "start: the words to follow the program's command, each one argument, at most #{@max_words} of at most #{@max_word_chars} characters"
+                "The words to follow the program's command, each one argument, at most #{@max_words} of at most #{@max_word_chars} characters"
             ),
             Arg.new("wait_ms", :integer,
               min: 0,
               max: @start_max_ms,
               description:
-                "start: how long to wait for what it prints before answering (default #{@start_wait_ms})"
+                "How long to hold the answer for what it prints (default #{@start_wait_ms})"
             )
           ],
+          answers: [transcript_answer()],
           kind: :execute,
           resource: {"program", :program_row},
           planes: [:in_chain],
@@ -136,15 +138,17 @@ defmodule Opus.Programs.Provider do
             Arg.new("terminal_input", :string,
               required: true,
               description:
-                "send: the text to type, as typed (at most #{div(Prima.LocusBackends.max_chunk_bytes(), 1024)} KiB)"
+                "The text to type, as typed (at most #{div(Prima.LocusBackends.max_chunk_bytes(), 1024)} KiB)"
             ),
-            Arg.new("enter", :boolean, description: "send: press Enter after the text")
+            Arg.new("enter", :boolean, description: "Press Enter after the text")
           ],
+          answers: [sent_answer()],
           kind: :execute,
           planes: [:in_chain],
           consent: :interactive
         ),
         Operation.new("program", "read", "Read a program", [session, after_arg],
+          answers: [transcript_answer()],
           kind: :read,
           planes: [:in_chain],
           consent: :interactive,
@@ -160,9 +164,10 @@ defmodule Opus.Programs.Provider do
             Arg.new("ms", :integer,
               min: 0,
               description:
-                "wait: how long to wait at most, in milliseconds, up to #{@longest_wait_ms}; leave it out to wait as long as it takes"
+                "How long to hold the answer at most, in milliseconds, up to #{@longest_wait_ms}; leave it out to hold it as long as it takes"
             )
           ],
+          answers: [transcript_answer()],
           kind: :read,
           planes: [:in_chain],
           consent: :interactive,
@@ -170,6 +175,7 @@ defmodule Opus.Programs.Provider do
           waits: true
         ),
         Operation.new("program", "stop", "Stop a program", [session],
+          answers: [stopped_answer()],
           kind: :write,
           planes: [:in_chain],
           consent: :interactive,
@@ -245,11 +251,97 @@ defmodule Opus.Programs.Provider do
        next: transcript.next,
        dropped: transcript.dropped,
        running: transcript.running,
-       ended: transcript.ended && Atom.to_string(transcript.ended)
+       ended: ended(transcript.ended)
      }}
   end
 
   defp shown(_session, {:error, reason}), do: refused({:error, reason})
+
+  # How the program ended, in one word: a memory limit's end is `memory`
+  # whichever limit it was (`Opus.Programs.Terminal`'s `{:ended_by, cause}`).
+  defp ended(nil), do: nil
+  defp ended({:ended_by, _cause}), do: "memory"
+  defp ended(reason) when is_atom(reason), do: Atom.to_string(reason)
+
+  # What each action answers (`Prima.Operation`'s `answers`), as
+  # `dispatch/3` builds it.
+  defp programs_answer do
+    alias Prima.Arg
+
+    row =
+      Arg.new(
+        nil,
+        {:record,
+         [
+           Arg.new("id", :string, required: true),
+           Arg.new("name", :string, required: true),
+           Arg.new("command", :string, required: true),
+           Arg.new("epoch", :integer, required: true)
+         ]}
+      )
+
+    Arg.new("programs", {:record, [Arg.new("programs", {:array, row}, required: true)]},
+      description: "The programs this turn may run"
+    )
+  end
+
+  defp transcript_answer do
+    alias Prima.Arg
+
+    Arg.new(
+      "transcript",
+      {:record,
+       [
+         Arg.new("session", :string, required: true),
+         Arg.new("program", :string, required: true),
+         Arg.new("output", :string, required: true, description: "What it printed, as text"),
+         Arg.new("next", :integer,
+           required: true,
+           description: "The offset to go on from next time"
+         ),
+         Arg.new("dropped", :integer,
+           required: true,
+           description: "Bytes before the offset asked for that are no longer kept"
+         ),
+         Arg.new("running", :boolean, required: true),
+         Arg.new("ended", :string,
+           required: true,
+           nullable: true,
+           enum: ~w(exited restarted memory idle row_changed standing),
+           description: "How it ended, null while it runs"
+         )
+       ]},
+      description: "What the program printed past the offset, and whether it still runs"
+    )
+  end
+
+  defp sent_answer do
+    alias Prima.Arg
+
+    Arg.new(
+      "sent",
+      {:record,
+       [
+         Arg.new("session", :string, required: true),
+         Arg.new("sent", :integer, required: true, description: "The bytes typed")
+       ]},
+      description: "The text typed"
+    )
+  end
+
+  defp stopped_answer do
+    alias Prima.Arg
+
+    Arg.new(
+      "stopped",
+      {:record,
+       [
+         Arg.new("session", :string, required: true),
+         Arg.new("stopped", :string, required: true, enum: ["closed", "already_gone"])
+       ]},
+      description: "The session ended"
+    )
+  end
 
   @doc """
   The text a turn reads of what a terminal printed: escape sequences

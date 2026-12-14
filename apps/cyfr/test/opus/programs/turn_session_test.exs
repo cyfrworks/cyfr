@@ -130,13 +130,16 @@ defmodule Opus.Programs.TurnSessionTest do
       Provider.handle("program", guest(ctx), Map.merge(args, Map.put(lineage, "action", action)))
 
   defp start!(ctx, lineage, row, args \\ %{}) do
-    assert {:ok, %{session: id} = answer} =
-             call(
-               ctx,
-               lineage,
-               "start",
-               Map.merge(%{"program" => row.id, "epoch" => row.epoch, "wait_ms" => 0}, args)
-             )
+    started =
+      call(
+        ctx,
+        lineage,
+        "start",
+        Map.merge(%{"program" => row.id, "epoch" => row.epoch, "wait_ms" => 0}, args)
+      )
+
+    assert {:ok, %{session: id} = answer} = started
+    held("start", "transcript", started)
 
     key = key_of(id)
     assert_receive {:session, "open", %{"key" => ^key} = open, _fields}, 2_000
@@ -176,6 +179,11 @@ defmodule Opus.Programs.TurnSessionTest do
         truthy
     end
   end
+
+  # A success held to the entry its action declares (`Prima.Operation`'s
+  # `answers`), required fields and all.
+  defp held(action, entry, result),
+    do: Prima.Test.Answers.assert_answer(Provider, "program", action, entry, result)
 
   # A gate answer's body, keyed by strings as a wire reader reads it.
   defp jsonish({:ok, answer}), do: {:ok, answer |> Jason.encode!() |> Jason.decode!()}
@@ -304,7 +312,9 @@ defmodule Opus.Programs.TurnSessionTest do
           headers: %{}
         })
 
-      assert {:ok, %{programs: [listed]}} = call(ctx, lineage, "list", %{})
+      programs = call(ctx, lineage, "list", %{})
+      assert {:ok, %{programs: [listed]}} = programs
+      held("list", "programs", programs)
       assert listed == %{id: row.id, name: "gh", command: "gh", epoch: row.epoch}
     end
   end
@@ -499,8 +509,9 @@ defmodule Opus.Programs.TurnSessionTest do
 
       assert message == "This turn already runs 4 programs; stop one first"
 
-      assert {:ok, %{stopped: :already_gone}} =
-               call(ctx, lineage, "stop", %{"session" => hd(sessions)})
+      stopped = call(ctx, lineage, "stop", %{"session" => hd(sessions)})
+      assert {:ok, %{stopped: :already_gone}} = stopped
+      held("stop", "stopped", stopped)
 
       start!(ctx, lineage, row)
     end
@@ -526,7 +537,9 @@ defmodule Opus.Programs.TurnSessionTest do
                  call(ctx, lineage, "stop", %{"session" => hd(sessions)})
 
         {running, _open, _answer} = start!(ctx, lineage, row)
-        assert {:ok, %{stopped: :closed}} = call(ctx, lineage, "stop", %{"session" => running})
+        stopped = call(ctx, lineage, "stop", %{"session" => running})
+        assert {:ok, %{stopped: :closed}} = stopped
+        held("stop", "stopped", stopped)
         start!(ctx, lineage, row)
       after
         :sys.resume(partition)
@@ -583,16 +596,18 @@ defmodule Opus.Programs.TurnSessionTest do
       Scripted.write(fake, row.id, "\e[1mOwner\e[0m: cyfr")
       written(id, 1)
 
-      assert {:ok, %{output: "Owner: cyfr\n", next: next, running: true}} =
-               call(ctx, lineage, "wait", %{"session" => id, "after" => 0, "ms" => 5_000})
+      waited = call(ctx, lineage, "wait", %{"session" => id, "after" => 0, "ms" => 5_000})
+      assert {:ok, %{output: "Owner: cyfr\n", next: next, running: true}} = waited
+      held("wait", "transcript", waited)
 
       Scripted.write(fake, row.id, "Stars: 3")
 
       assert {:ok, %{output: "Stars: 3\n", running: true}} =
                call(ctx, lineage, "wait", %{"session" => id, "after" => next, "ms" => 5_000})
 
-      assert {:ok, %{output: "Owner: cyfr\nStars: 3\n"}} =
-               call(ctx, lineage, "read", %{"session" => id})
+      read = call(ctx, lineage, "read", %{"session" => id})
+      assert {:ok, %{output: "Owner: cyfr\nStars: 3\n"}} = read
+      held("read", "transcript", read)
     end
 
     test "a wait with nothing new answers when its time passes", %{
@@ -622,7 +637,9 @@ defmodule Opus.Programs.TurnSessionTest do
 
       Scripted.end_sessions(fake, row.id, 0)
 
-      assert {:ok, %{output: "", running: false, ended: "exited"}} = Task.await(wait, 5_000)
+      waited = Task.await(wait, 5_000)
+      assert {:ok, %{output: "", running: false, ended: "exited"}} = waited
+      held("wait", "transcript", waited)
     end
 
     test "a wait may name a time past thirty seconds",
@@ -712,12 +729,15 @@ defmodule Opus.Programs.TurnSessionTest do
       {id, open, _answer} = start!(ctx, lineage, row)
       session = open["session"]
 
-      assert {:ok, %{sent: 2}} =
-               call(ctx, lineage, "send", %{
-                 "session" => id,
-                 "terminal_input" => "y",
-                 "enter" => true
-               })
+      sent =
+        call(ctx, lineage, "send", %{
+          "session" => id,
+          "terminal_input" => "y",
+          "enter" => true
+        })
+
+      assert {:ok, %{sent: 2}} = sent
+      held("send", "sent", sent)
 
       encoded = Base.encode64("y\r")
       assert_receive {:session, "input", %{"session" => ^session, "bytes" => ^encoded}, _}, 2_000
@@ -763,6 +783,24 @@ defmodule Opus.Programs.TurnSessionTest do
       assert_receive {:DOWN, ^ref, :process, ^pid, :normal}, 2_000
     end
 
+    # A memory limit's end is read as `memory`, whichever limit it was. Its
+    # terminal stops as it ends, so the wait held on it is what reads it.
+    test "a wait held on a program a memory limit ends answers it ended by memory",
+         %{ctx: ctx, row: row, lineage: lineage, fake: fake} do
+      {id, _open, _answer} = start!(ctx, lineage, row)
+      wait = Task.async(fn -> call(ctx, lineage, "wait", %{"session" => id, "after" => 0}) end)
+      [_waiter] = eventually(fn -> waiters(id) end, "wait")
+
+      Scripted.end_sessions_for_memory(fake, row.id, :cap)
+
+      waited = Task.await(wait, 5_000)
+      assert {:ok, %{ended: "memory", running: false}} = waited
+      held("wait", "transcript", waited)
+
+      assert_receive %Cyfr.Bus.Program{kind: :ended, session: ^id, reason: {:ended_by, :cap}},
+                     3_000
+    end
+
     test "the turn's end ends a running session, and leaves another turn's",
          %{ctx: ctx, row: row, lineage: lineage, turn: turn} do
       {id, open, _answer} = start!(ctx, lineage, row)
@@ -790,6 +828,25 @@ defmodule Opus.Programs.TurnSessionTest do
 
       send(terminal(id), :standing)
       assert_receive {:session, "close", %{"session" => ^session}, _}, 2_000
+    end
+  end
+
+  describe "what the tool declares" do
+    test "every action of program declares what it answers" do
+      [tool] = Provider.tools()
+      assert Enum.all?(tool.operations, &match?([_ | _], Prima.Operation.entries(&1)))
+    end
+
+    # Its wait may answer the woken string, no object, so neither the tool
+    # as declared nor a chain's listing of it carries an output schema.
+    test "the program tool carries no output schema, as declared or in a chain's listing" do
+      [tool] = Provider.tools()
+      refute Map.get(tool, :output_schema)
+      assert Prima.Operation.output_schema(tool.operations) == nil
+
+      assert [view] = Sanctum.Catalog.in_chain_view([tool])
+      assert "wait" in Enum.map(view.operations, & &1.action)
+      refute Map.get(view, :output_schema)
     end
   end
 

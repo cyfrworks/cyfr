@@ -175,9 +175,13 @@ func TestRun_NamesTheFunctionAndTheKind(t *testing.T) {
 // table, and says so when nothing runs.
 func TestRunList_RunningOnlyAsATable(t *testing.T) {
 	forgetRunFlags(t)
-	srv := newCLIServer(t, "", `{"executions":[`+
-		`{"execution_id":"exec_1","reference":"r:local.math:0.1.0","status":"running",`+
-		`"started_at":"2026-11-14T08:00:00Z","input":{"a":1},"duration_ms":null}],"count":1,"user_id":"u1"}`)
+	srv := newCLIServer(t, "", contractAnswer(t, "execution.list", "executions", "least", map[string]any{
+		"executions": []any{map[string]any{"execution_id": "exec_1", "request_id": nil, "parent_execution_id": nil,
+			"reference": "r:local.math:0.1.0", "status": "running", "function": nil, "started_at": "2026-11-14T08:00:00Z",
+			"completed_at": nil, "input": map[string]any{"a": 1}, "duration_ms": nil, "error": nil, "visitor_id": nil}},
+		"count":   1,
+		"user_id": "u1",
+	}))
 
 	out, err := runCLI(t, srv, "run", "--list")
 	if err != nil {
@@ -195,7 +199,7 @@ func TestRunList_RunningOnlyAsATable(t *testing.T) {
 	}
 
 	forgetRunFlags(t)
-	idle := newCLIServer(t, "", `{"executions":[],"count":0,"user_id":"u1"}`)
+	idle := newCLIServer(t, "", contractAnswer(t, "execution.list", "executions", "least", map[string]any{"user_id": "u1"}))
 	if out, err := runCLI(t, idle, "run", "--list"); err != nil || out != "Nothing is running.\n" {
 		t.Fatalf("an idle list printed %q (%v)", out, err)
 	}

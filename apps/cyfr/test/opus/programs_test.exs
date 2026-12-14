@@ -81,6 +81,11 @@ defmodule Opus.ProgramsTest do
 
   defp supervise_controller(opts), do: Scripted.supervise_controller(opts)
 
+  # A success held to the entry its action declares (`Prima.Operation`'s
+  # `answers`), required fields and all.
+  defp held_answer(action, entry, result),
+    do: Prima.Test.Answers.assert_answer(Operations, "programs", action, entry, result)
+
   # An open's deadline: Unix milliseconds, here a window no case outlasts.
   defp soon, do: System.system_time(:millisecond) + 25_000
 
@@ -772,13 +777,16 @@ defmodule Opus.ProgramsTest do
     end
 
     test "delete commits, then releases", %{ctx: ctx, row: row, admin: admin} do
-      assert {:ok, %{deleted: "stoppable"}} =
-               Sanctum.TestContext.confirming(admin, fn person ->
-                 Operations.handle("programs", person, %{
-                   "action" => "delete",
-                   "name" => "stoppable"
-                 })
-               end)
+      deleted =
+        Sanctum.TestContext.confirming(admin, fn person ->
+          Operations.handle("programs", person, %{
+            "action" => "delete",
+            "name" => "stoppable"
+          })
+        end)
+
+      held_answer("delete", "removed", deleted)
+      assert {:ok, %{deleted: "stoppable"}} = deleted
 
       assert_released(row, 1)
 
@@ -799,11 +807,14 @@ defmodule Opus.ProgramsTest do
     end
 
     test "restart releases and syncs again at the next epoch", %{row: row, admin: admin} do
-      assert {:ok, %{action: "restarted", epoch: 2, status: "ready"}} =
-               Operations.handle("programs", admin, %{
-                 "action" => "restart",
-                 "name" => "stoppable"
-               })
+      restarted =
+        Operations.handle("programs", admin, %{
+          "action" => "restart",
+          "name" => "stoppable"
+        })
+
+      held_answer("restart", "program", restarted)
+      assert {:ok, %{action: "restarted", epoch: 2, status: "ready"}} = restarted
 
       assert_released(row, 1)
       assert_receive {:control, "sync", %{"e" => 2}, _fields}, 2_000
@@ -1435,17 +1446,21 @@ defmodule Opus.ProgramsTest do
     connect(ctx, row)
     admin = %{ctx | permissions: MapSet.new([:*])}
 
+    described =
+      Operations.handle("programs", admin, %{
+        "action" => "get",
+        "name" => "described"
+      })
+
+    held_answer("get", "program", described)
+
     assert {:ok,
             %{
               talk: "mcp",
               epoch: 1,
               status: "ready",
               programs: [%{"name" => "program"}]
-            }} =
-             Operations.handle("programs", admin, %{
-               "action" => "get",
-               "name" => "described"
-             })
+            }} = described
 
     assert_receive {:control, "status", %{"owners" => [%{"server" => server}]}, _fields}, 2_000
     assert server == row.id
@@ -1472,14 +1487,17 @@ defmodule Opus.ProgramsTest do
 
     log =
       capture_log(fn ->
-        assert {:ok, %{status: "ready", warnings: [^warning]}} =
-                 Sanctum.TestContext.confirming(admin, fn person ->
-                   Operations.handle("programs", person, %{
-                     "action" => "create",
-                     "name" => "expanding",
-                     "config" => Map.put(config.(expanding), "talk", "mcp")
-                   })
-                 end)
+        created =
+          Sanctum.TestContext.confirming(admin, fn person ->
+            Operations.handle("programs", person, %{
+              "action" => "create",
+              "name" => "expanding",
+              "config" => Map.put(config.(expanding), "talk", "mcp")
+            })
+          end)
+
+        held_answer("create", "program", created)
+        assert {:ok, %{status: "ready", warnings: [^warning]}} = created
       end)
 
     # The definition is stored as written, its program runs with the value
@@ -1508,8 +1526,9 @@ defmodule Opus.ProgramsTest do
     end
 
     assert capture_log(fn ->
-             assert {:ok, %{status: "ready", warnings: [^warning], epoch: 2}} =
-                      update.(1, expanding <> " --stdio")
+             updated = update.(1, expanding <> " --stdio")
+             held_answer("update", "program", updated)
+             assert {:ok, %{status: "ready", warnings: [^warning], epoch: 2}} = updated
            end) =~ "starts with a warning"
 
     refute capture_log(fn ->

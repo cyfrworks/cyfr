@@ -45,6 +45,11 @@ defmodule Opus.Programs.OperationsTest do
     row
   end
 
+  # A success held to the entry its action declares (`Prima.Operation`'s
+  # `answers`), required fields and all.
+  defp held(action, entry, result),
+    do: Prima.Test.Answers.assert_answer(Operations, "programs", action, entry, result)
+
   # A programs controller against the scripted backends service, its
   # control plane put back however the test ends, registered before it is
   # taken.
@@ -65,6 +70,11 @@ defmodule Opus.Programs.OperationsTest do
 
     assert_receive {:control, "reconcile", _reconcile, _fields}, 2_000
     fake
+  end
+
+  test "every action of programs declares what it answers" do
+    [tool] = Operations.tools()
+    assert Enum.all?(tool.operations, &match?([_ | _], Prima.Operation.entries(&1)))
   end
 
   test "a program is refused while no backends service is configured", %{ctx: ctx} do
@@ -195,6 +205,7 @@ defmodule Opus.Programs.OperationsTest do
     beside_start = reset.()
     assert_receive {:control, "home", %{"op" => "reset", "home_id" => ^kept}, _fields}, 2_000
     after_start = reset.()
+    held("reset_home", "reset", after_start)
     Cyfr.Test.ScriptedBackends.down(fake)
     service_down = reset.()
 
@@ -268,13 +279,17 @@ defmodule Opus.Programs.OperationsTest do
     {:ok, %{epoch: epoch}} = Arca.ProgramStorage.get(actor, "gh")
     toggle = &Operations.handle("programs", ctx, %{"action" => &1, "name" => "gh"})
 
-    assert {:ok, %{changed: false, enabled: true, epoch: ^epoch}} = toggle.("enable")
+    enabled = toggle.("enable")
+    held("enable", "toggled", enabled)
+    assert {:ok, %{changed: false, enabled: true, epoch: ^epoch}} = enabled
     assert {:ok, %{epoch: ^epoch}} = Arca.ProgramStorage.get(actor, "gh")
 
     # A disable that moves it raises the epoch once and names what it
     # ended: nothing ran here.
     moved = epoch + 1
-    assert {:ok, %{changed: true, enabled: false, epoch: ^moved, ended: []}} = toggle.("disable")
+    disabled = toggle.("disable")
+    held("disable", "toggled", disabled)
+    assert {:ok, %{changed: true, enabled: false, epoch: ^moved, ended: []}} = disabled
     assert {:ok, %{changed: false, enabled: false, epoch: ^moved}} = toggle.("disable")
     assert {:ok, %{epoch: ^moved, enabled: false}} = Arca.ProgramStorage.get(actor, "gh")
   end
@@ -331,8 +346,9 @@ defmodule Opus.Programs.OperationsTest do
       )
     end
 
-    assert {:ok, %{warnings: [warning]}} =
-             Operations.handle("programs", ctx, %{"action" => "get", "name" => "warned"})
+    warned = Operations.handle("programs", ctx, %{"action" => "get", "name" => "warned"})
+    held("get", "program", warned)
+    assert {:ok, %{warnings: [warning]}} = warned
 
     assert warning ==
              "The command expands GITHUB_PERSONAL_ACCESS_TOKEN, a vault-bound env name: " <>
@@ -420,8 +436,9 @@ defmodule Opus.Programs.OperationsTest do
   test "list names the talk and the vault entries the env reads", %{ctx: ctx} do
     insert!(ctx, Map.merge(@program_row, %{name: "listed", talk: "mcp"}))
 
-    assert {:ok, %{programs: [program], count: 1}} =
-             Operations.handle("programs", ctx, %{"action" => "list"})
+    listed = Operations.handle("programs", ctx, %{"action" => "list"})
+    held("list", "programs", listed)
+    assert {:ok, %{programs: [program], count: 1}} = listed
 
     assert %{name: "listed", talk: "mcp", vault_refs: ["gh-token"]} = program
     refute Map.has_key?(program, :url)
@@ -432,8 +449,9 @@ defmodule Opus.Programs.OperationsTest do
        %{ctx: ctx} do
     insert!(ctx, Map.merge(@program_row, %{name: "scratchy", talk: "terminal"}))
 
-    assert {:ok, %{refreshed: [], failed: []}} =
-             Operations.handle("programs", ctx, %{"action" => "refresh", "all" => true})
+    refreshed = Operations.handle("programs", ctx, %{"action" => "refresh", "all" => true})
+    held("refresh", "all", refreshed)
+    assert {:ok, %{refreshed: [], failed: []}} = refreshed
 
     assert {:error, {:invalid_argument, @untalked}} =
              Operations.handle("programs", ctx, %{"action" => "refresh", "name" => "scratchy"})

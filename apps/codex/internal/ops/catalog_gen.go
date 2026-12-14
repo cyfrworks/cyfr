@@ -951,6 +951,80 @@ func ArgsFor(tool, action string) any {
 // for an action that declares no answer or that the catalog does not serve.
 func AnswerFor(tool, action string) any {
 	switch tool + "." + action {
+	case "connections.create":
+		return &ConnectionsCreateAnswer{}
+	case "connections.delete":
+		return &ConnectionsDeleteAnswer{}
+	case "connections.disable":
+		return &ConnectionsDisableAnswer{}
+	case "connections.enable":
+		return &ConnectionsEnableAnswer{}
+	case "connections.get":
+		return &ConnectionsGetAnswer{}
+	case "connections.list":
+		return &ConnectionsListAnswer{}
+	case "connections.refresh":
+		return &ConnectionsRefreshAnswer{}
+	case "connections.test":
+		return &ConnectionsTestAnswer{}
+	case "connections.update":
+		return &ConnectionsUpdateAnswer{}
+	case "execution.cancel":
+		return &ExecutionCancelAnswer{}
+	case "execution.list":
+		return &ExecutionListAnswer{}
+	case "execution.logs":
+		return &ExecutionLogsAnswer{}
+	case "execution.read_resource":
+		return &ExecutionReadResourceAnswer{}
+	case "execution.retry":
+		return &ExecutionRetryAnswer{}
+	case "execution.run":
+		return &ExecutionRunAnswer{}
+	case "execution.run_stream":
+		return &ExecutionRunStreamAnswer{}
+	case "execution.status":
+		return &ExecutionStatusAnswer{}
+	case "feed.bind":
+		return &FeedBindAnswer{}
+	case "feed.list":
+		return &FeedListAnswer{}
+	case "feed.press":
+		return &FeedPressAnswer{}
+	case "feed.remove":
+		return &FeedRemoveAnswer{}
+	case "programs.create":
+		return &ProgramsCreateAnswer{}
+	case "programs.delete":
+		return &ProgramsDeleteAnswer{}
+	case "programs.disable":
+		return &ProgramsDisableAnswer{}
+	case "programs.enable":
+		return &ProgramsEnableAnswer{}
+	case "programs.get":
+		return &ProgramsGetAnswer{}
+	case "programs.list":
+		return &ProgramsListAnswer{}
+	case "programs.open":
+		return &ProgramsOpenAnswer{}
+	case "programs.refresh":
+		return &ProgramsRefreshAnswer{}
+	case "programs.remove_disk":
+		return &ProgramsRemoveDiskAnswer{}
+	case "programs.reset_home":
+		return &ProgramsResetHomeAnswer{}
+	case "programs.restart":
+		return &ProgramsRestartAnswer{}
+	case "programs.sign_in":
+		return &ProgramsSignInAnswer{}
+	case "programs.sign_in_code":
+		return &ProgramsSignInCodeAnswer{}
+	case "programs.test":
+		return &ProgramsTestAnswer{}
+	case "programs.update":
+		return &ProgramsUpdateAnswer{}
+	case "programs.upgrade":
+		return &ProgramsUpgradeAnswer{}
 	case "schedule.create":
 		return &ScheduleCreateAnswer{}
 	case "schedule.delete":
@@ -967,6 +1041,8 @@ func AnswerFor(tool, action string) any {
 		return &ScheduleResumeAnswer{}
 	case "schedule.update":
 		return &ScheduleUpdateAnswer{}
+	case "tincture.invoke_protected":
+		return &TinctureInvokeProtectedAnswer{}
 	}
 	return nil
 }
@@ -2109,9 +2185,9 @@ func (args *ConfirmationRequestArgs) UnmarshalJSON(data []byte) error {
 
 // ConnectionsCreateArgs carries arguments for connections.create.
 type ConnectionsCreateArgs struct {
-	// The connection's name (required for every action but list; refresh takes it or all)
+	// The connection's name
 	Name string `json:"name"`
-	// The connection's configuration (required for create; update replaces it whole, but tool_patterns: absent keeps what stands, null is the default)
+	// The connection's configuration (a change replaces it whole, but tool_patterns: absent keeps what stands, null is the default)
 	Config ConnectionsCreateArgsConfig `json:"config"`
 }
 
@@ -2142,7 +2218,7 @@ type ConnectionsCreateArgsConfig struct {
 	Headers Field[map[string]string] `json:"headers,omitzero"`
 	// Request timeout in milliseconds (default: 30000)
 	TimeoutMs Field[int] `json:"timeout_ms,omitzero"`
-	// The tools the connection may offer (default: all). An update without it keeps what stands; null is the default.
+	// The tools the connection may offer (default: all). A change without it keeps what stands; null is the default.
 	ToolPatterns Field[*[]string] `json:"tool_patterns,omitzero"`
 	// Allow this connection's tools to be called from the console (external plane). Default false: proxied tools are reachable only from inside a chain.
 	Console Field[bool] `json:"console,omitzero"`
@@ -2161,7 +2237,7 @@ func (args *ConnectionsCreateArgsConfig) UnmarshalJSON(data []byte) error {
 
 // ConnectionsDeleteArgs carries arguments for connections.delete.
 type ConnectionsDeleteArgs struct {
-	// The connection's name (required for every action but list; refresh takes it or all)
+	// The connection's name
 	Name string `json:"name"`
 	// The connection's id (cnx_…) as the caller read it: another connection of the name is refused and nothing is taken
 	Id Field[string] `json:"id,omitzero"`
@@ -2189,7 +2265,7 @@ func (args *ConnectionsDeleteArgs) UnmarshalJSON(data []byte) error {
 
 // ConnectionsDisableArgs carries arguments for connections.disable.
 type ConnectionsDisableArgs struct {
-	// The connection's name (required for every action but list; refresh takes it or all)
+	// The connection's name
 	Name string `json:"name"`
 }
 
@@ -2215,7 +2291,7 @@ func (args *ConnectionsDisableArgs) UnmarshalJSON(data []byte) error {
 
 // ConnectionsEnableArgs carries arguments for connections.enable.
 type ConnectionsEnableArgs struct {
-	// The connection's name (required for every action but list; refresh takes it or all)
+	// The connection's name
 	Name string `json:"name"`
 }
 
@@ -2241,7 +2317,7 @@ func (args *ConnectionsEnableArgs) UnmarshalJSON(data []byte) error {
 
 // ConnectionsGetArgs carries arguments for connections.get.
 type ConnectionsGetArgs struct {
-	// The connection's name (required for every action but list; refresh takes it or all)
+	// The connection's name
 	Name string `json:"name"`
 }
 
@@ -2291,7 +2367,7 @@ func (args *ConnectionsListArgs) UnmarshalJSON(data []byte) error {
 
 // ConnectionsRefreshArgs carries arguments for connections.refresh.
 type ConnectionsRefreshArgs struct {
-	// The connection's name (required for every action but list; refresh takes it or all)
+	// One connection's name, or all instead
 	Name Field[string] `json:"name,omitzero"`
 	// true refreshes every enabled connection; named instead of a name
 	All Field[bool] `json:"all,omitzero"`
@@ -2319,7 +2395,7 @@ func (args *ConnectionsRefreshArgs) UnmarshalJSON(data []byte) error {
 
 // ConnectionsTestArgs carries arguments for connections.test.
 type ConnectionsTestArgs struct {
-	// The connection's name (required for every action but list; refresh takes it or all)
+	// The connection's name
 	Name string `json:"name"`
 }
 
@@ -2345,13 +2421,13 @@ func (args *ConnectionsTestArgs) UnmarshalJSON(data []byte) error {
 
 // ConnectionsUpdateArgs carries arguments for connections.update.
 type ConnectionsUpdateArgs struct {
-	// The connection's name (required for every action but list; refresh takes it or all)
+	// The connection's name
 	Name string `json:"name"`
-	// The connection's configuration (required for create; update replaces it whole, but tool_patterns: absent keeps what stands, null is the default)
+	// The connection's configuration (a change replaces it whole, but tool_patterns: absent keeps what stands, null is the default)
 	Config ConnectionsUpdateArgsConfig `json:"config"`
-	// The epoch the caller read with get (required for update; refused when the connection has changed since)
+	// The epoch the caller read (refused when the connection has changed since)
 	Epoch int `json:"epoch"`
-	// Headers that keep the value stored at that epoch, which get shows as [set] and never answers; a name kept is not also given in config.headers
+	// Headers that keep the value stored at that epoch, which a read shows as [set] and never answers; a name kept is not also given in config.headers
 	KeepHeaders Field[[]string] `json:"keep_headers,omitzero"`
 	// The connection's id (cnx_…) as the caller read it: another connection of the name is refused and nothing is taken
 	Id Field[string] `json:"id,omitzero"`
@@ -2384,7 +2460,7 @@ type ConnectionsUpdateArgsConfig struct {
 	Headers Field[map[string]string] `json:"headers,omitzero"`
 	// Request timeout in milliseconds (default: 30000)
 	TimeoutMs Field[int] `json:"timeout_ms,omitzero"`
-	// The tools the connection may offer (default: all). An update without it keeps what stands; null is the default.
+	// The tools the connection may offer (default: all). A change without it keeps what stands; null is the default.
 	ToolPatterns Field[*[]string] `json:"tool_patterns,omitzero"`
 	// Allow this connection's tools to be called from the console (external plane). Default false: proxied tools are reachable only from inside a chain.
 	Console Field[bool] `json:"console,omitzero"`
@@ -3273,7 +3349,7 @@ func (args *EntryYankArgs) UnmarshalJSON(data []byte) error {
 
 // ExecutionCancelArgs carries arguments for execution.cancel.
 type ExecutionCancelArgs struct {
-	// Execution ID (logs/cancel actions)
+	// Execution ID
 	ExecutionId string `json:"execution_id"`
 }
 
@@ -3299,9 +3375,9 @@ func (args *ExecutionCancelArgs) UnmarshalJSON(data []byte) error {
 
 // ExecutionListArgs carries arguments for execution.list.
 type ExecutionListArgs struct {
-	// Maximum results to return (list action)
+	// Maximum results to return
 	Limit Field[int] `json:"limit,omitzero"`
-	// Filter by status (list action)
+	// Filter by status
 	Status Field[string] `json:"status,omitzero"`
 }
 
@@ -3327,7 +3403,7 @@ func (args *ExecutionListArgs) UnmarshalJSON(data []byte) error {
 
 // ExecutionLogsArgs carries arguments for execution.logs.
 type ExecutionLogsArgs struct {
-	// Execution ID (logs/cancel actions)
+	// Execution ID
 	ExecutionId string `json:"execution_id"`
 }
 
@@ -3379,7 +3455,7 @@ func (args *ExecutionReadResourceArgs) UnmarshalJSON(data []byte) error {
 
 // ExecutionRetryArgs carries arguments for execution.retry.
 type ExecutionRetryArgs struct {
-	// retry: the failed run to run again, one a schedule or a feed started; it runs as a new run with the same reagent and call, answered accepted with the new run's id once it starts
+	// The failed run to run again, one a schedule or a feed started; it runs as a new run with the same reagent and call, answered accepted with the new run's id once it starts
 	ExecutionId string `json:"execution_id"`
 }
 
@@ -3411,7 +3487,7 @@ type ExecutionRunArgs struct {
 	Function string `json:"function"`
 	// The function's arguments, a JSON object keyed by parameter name; an optional parameter may be left out. Omitted is {}
 	Args Field[map[string]any] `json:"args,omitzero"`
-	// Optional signature verification requirements (run action)
+	// Optional signature verification requirements
 	Verify Field[ExecutionRunArgsVerify] `json:"verify,omitzero"`
 	// The vault entry the run uses where a credential need it fits is asked for, by its name: one of your own entries. A name that is none of them is refused `connection_not_granted`; a revoked entry's name passes, and its credential line asks, unless your standing "don't allow" for that caller refuses it. Omitted names none.
 	Connection Field[string] `json:"connection,omitzero"`
@@ -3463,7 +3539,7 @@ type ExecutionRunStreamArgs struct {
 	Function string `json:"function"`
 	// The function's arguments, a JSON object keyed by parameter name; an optional parameter may be left out. Omitted is {}
 	Args Field[map[string]any] `json:"args,omitzero"`
-	// Optional signature verification requirements (run action)
+	// Optional signature verification requirements
 	Verify Field[ExecutionRunStreamArgsVerify] `json:"verify,omitzero"`
 }
 
@@ -3531,19 +3607,19 @@ func (args *ExecutionStatusArgs) UnmarshalJSON(data []byte) error {
 
 // FeedBindArgs carries arguments for feed.bind.
 type FeedBindArgs struct {
-	// bind: the feed's name, unique among the athanor's live feeds; a canvas reads the feed by it
+	// The feed's name, unique among the athanor's live feeds; a canvas reads the feed by it
 	Name string `json:"name"`
-	// bind: the feed's label
+	// The feed's label
 	Label string `json:"label"`
-	// bind: the reagent, versionless (e.g. 'r:local.http'); its installed version is pinned
+	// The reagent, versionless (e.g. 'r:local.http'); its installed version is pinned
 	Reference string `json:"reference"`
-	// bind: the function the feed calls, by its canonical name (e.g. 'api#forecast'), one the reagent's manifest declares a result shape for: the shape of its result
+	// The function the feed calls, by its canonical name (e.g. 'api#forecast'), one the reagent's manifest declares a result shape for: the shape of its result
 	Function string `json:"function"`
-	// bind: the function's fixed arguments, a JSON object
+	// The function's fixed arguments, a JSON object
 	Args any `json:"args"`
-	// bind: how often the feed runs, in minutes: 1, 2, 3, 4, 5, 6, 10, 12, 15, 20, 30, 60
+	// How often the feed runs, in minutes: 1, 2, 3, 4, 5, 6, 10, 12, 15, 20, 30, 60
 	IntervalMinutes int `json:"interval_minutes"`
-	// bind: up to 8 labelled actions the person may press, [{name, label, kind}]: a refresh reruns the feed; a run calls its own function with its own args and publishes nothing, and may name in pick the one argument of its function, absent from its args, that a press's picked value fills
+	// Up to 8 labelled actions the person may choose, [{name, label, kind}]: a refresh reruns the feed; a run calls its own function with its own args and publishes nothing, and may name in pick the one argument of its function, absent from its args, that the value the person picks fills
 	Actions any `json:"actions"`
 }
 
@@ -3593,11 +3669,11 @@ func (args *FeedListArgs) UnmarshalJSON(data []byte) error {
 
 // FeedPressArgs carries arguments for feed.press.
 type FeedPressArgs struct {
-	// remove, press: the feed's binding id, as bind and list answer it
+	// The feed's binding id
 	Binding string `json:"binding"`
-	// press: the name of one of the feed's actions
+	// The name of one of the feed's actions
 	ActionName string `json:"action_name"`
-	// press: the value picked, which fills the argument the action's pick names; given exactly when the action names a pick
+	// The value picked, which fills the argument the action's pick names; given exactly when the action names a pick
 	Pick Field[string] `json:"pick,omitzero"`
 }
 
@@ -3623,7 +3699,7 @@ func (args *FeedPressArgs) UnmarshalJSON(data []byte) error {
 
 // FeedRemoveArgs carries arguments for feed.remove.
 type FeedRemoveArgs struct {
-	// remove, press: the feed's binding id, as bind and list answer it
+	// The feed's binding id
 	Binding string `json:"binding"`
 }
 
@@ -4822,9 +4898,9 @@ func (args *PolicyLogListArgs) UnmarshalJSON(data []byte) error {
 
 // ProgramsCreateArgs carries arguments for programs.create.
 type ProgramsCreateArgs struct {
-	// The program's name (required for every action but list; refresh takes it or all)
+	// The program's name
 	Name string `json:"name"`
-	// The program's configuration (update replaces it whole, but hosts, tool_patterns and home_max_bytes: absent keeps what stands, null is the default)
+	// The program's configuration (a change replaces it whole, but hosts, tool_patterns and home_max_bytes: absent keeps what stands, null is the default)
 	Config ProgramsCreateArgsConfig `json:"config"`
 }
 
@@ -4849,7 +4925,7 @@ func (args *ProgramsCreateArgs) UnmarshalJSON(data []byte) error {
 }
 
 type ProgramsCreateArgsConfig struct {
-	// How CYFR talks to the program: terminal, its terminal alone; mcp, CYFR speaks MCP to it and offers its tools; brain, a crew member's brain drives it; browser, Aqua's browser. Required to add one; an update names none, since it never changes.
+	// How CYFR talks to the program: terminal, its terminal alone; mcp, CYFR speaks MCP to it and offers its tools; brain, a crew member's brain drives it; browser, Aqua's browser. Required when the program is added; a change names none, since it never changes.
 	Talk Field[string] `json:"talk,omitzero"`
 	// The program's command, run by a shell on the backends service. It never names a vault entry.
 	Command Field[string] `json:"command,omitzero"`
@@ -4859,13 +4935,13 @@ type ProgramsCreateArgsConfig struct {
 	Console Field[bool] `json:"console,omitzero"`
 	// Request timeout in milliseconds (default: 30000)
 	TimeoutMs Field[int] `json:"timeout_ms,omitzero"`
-	// The tools an mcp program may offer (default: all). An update without it keeps what stands; null is the default.
+	// The tools an mcp program may offer (default: all). A change without it keeps what stands; null is the default.
 	ToolPatterns Field[*[]string] `json:"tool_patterns,omitzero"`
 	// The program's home: scratch (default), scrubbed at retirement, or kept, the program's own folder, kept until the program is deleted.
 	Home Field[string] `json:"home,omitzero"`
-	// A kept home's disk bound in bytes (default: none beyond the homes volume). An update without it keeps what stands; null is the default.
+	// A kept home's disk bound in bytes (default: none beyond the homes volume). A change without it keeps what stands; null is the default.
 	HomeMaxBytes Field[*int] `json:"home_max_bytes,omitzero"`
-	// The program's network list: the only hosts it reaches beside the deployment's private hosts, at most 32 exact hostnames (no wildcard, scheme or port), resolved each time it starts. A name sharing an address with another admits that other. Default: every public host. An update without it keeps what stands; null is the default.
+	// The program's network list: the only hosts it reaches beside the deployment's private hosts, at most 32 exact hostnames (no wildcard, scheme or port), resolved each time it starts. A name sharing an address with another admits that other. Default: every public host. A change without it keeps what stands; null is the default.
 	Hosts Field[*[]string] `json:"hosts,omitzero"`
 }
 
@@ -4882,7 +4958,7 @@ func (args *ProgramsCreateArgsConfig) UnmarshalJSON(data []byte) error {
 
 // ProgramsDeleteArgs carries arguments for programs.delete.
 type ProgramsDeleteArgs struct {
-	// The program's name (required for every action but list; refresh takes it or all)
+	// The program's name
 	Name string `json:"name"`
 	// The program's id (prg_…) as the caller read it: another program of the name is refused and nothing is taken
 	Id Field[string] `json:"id,omitzero"`
@@ -4910,7 +4986,7 @@ func (args *ProgramsDeleteArgs) UnmarshalJSON(data []byte) error {
 
 // ProgramsDisableArgs carries arguments for programs.disable.
 type ProgramsDisableArgs struct {
-	// The program's name (required for every action but list; refresh takes it or all)
+	// The program's name
 	Name string `json:"name"`
 }
 
@@ -4936,7 +5012,7 @@ func (args *ProgramsDisableArgs) UnmarshalJSON(data []byte) error {
 
 // ProgramsEnableArgs carries arguments for programs.enable.
 type ProgramsEnableArgs struct {
-	// The program's name (required for every action but list; refresh takes it or all)
+	// The program's name
 	Name string `json:"name"`
 }
 
@@ -4962,7 +5038,7 @@ func (args *ProgramsEnableArgs) UnmarshalJSON(data []byte) error {
 
 // ProgramsGetArgs carries arguments for programs.get.
 type ProgramsGetArgs struct {
-	// The program's name (required for every action but list; refresh takes it or all)
+	// The program's name
 	Name string `json:"name"`
 }
 
@@ -5046,7 +5122,7 @@ func (args *ProgramsOpenArgs) UnmarshalJSON(data []byte) error {
 
 // ProgramsRefreshArgs carries arguments for programs.refresh.
 type ProgramsRefreshArgs struct {
-	// The program's name (required for every action but list; refresh takes it or all)
+	// One program's name, or all instead
 	Name Field[string] `json:"name,omitzero"`
 	// true refreshes every enabled mcp program; named instead of a name
 	All Field[bool] `json:"all,omitzero"`
@@ -5128,7 +5204,7 @@ func (args *ProgramsResetHomeArgs) UnmarshalJSON(data []byte) error {
 
 // ProgramsRestartArgs carries arguments for programs.restart.
 type ProgramsRestartArgs struct {
-	// The program's name (required for every action but list; refresh takes it or all)
+	// The program's name
 	Name string `json:"name"`
 }
 
@@ -5216,7 +5292,7 @@ func (args *ProgramsSignInCodeArgs) UnmarshalJSON(data []byte) error {
 
 // ProgramsTestArgs carries arguments for programs.test.
 type ProgramsTestArgs struct {
-	// The program's name (required for every action but list; refresh takes it or all)
+	// The program's name
 	Name string `json:"name"`
 }
 
@@ -5242,11 +5318,11 @@ func (args *ProgramsTestArgs) UnmarshalJSON(data []byte) error {
 
 // ProgramsUpdateArgs carries arguments for programs.update.
 type ProgramsUpdateArgs struct {
-	// The program's name (required for every action but list; refresh takes it or all)
+	// The program's name
 	Name string `json:"name"`
-	// The program's configuration (update replaces it whole, but hosts, tool_patterns and home_max_bytes: absent keeps what stands, null is the default)
+	// The program's configuration (a change replaces it whole, but hosts, tool_patterns and home_max_bytes: absent keeps what stands, null is the default)
 	Config ProgramsUpdateArgsConfig `json:"config"`
-	// The epoch the caller read with get (refused when the program has changed since)
+	// The epoch the caller read (refused when the program has changed since)
 	Epoch int `json:"epoch"`
 	// The program's id (prg_…) as the caller read it: another program of the name is refused and nothing is taken
 	Id Field[string] `json:"id,omitzero"`
@@ -5273,7 +5349,7 @@ func (args *ProgramsUpdateArgs) UnmarshalJSON(data []byte) error {
 }
 
 type ProgramsUpdateArgsConfig struct {
-	// How CYFR talks to the program: terminal, its terminal alone; mcp, CYFR speaks MCP to it and offers its tools; brain, a crew member's brain drives it; browser, Aqua's browser. Required to add one; an update names none, since it never changes.
+	// How CYFR talks to the program: terminal, its terminal alone; mcp, CYFR speaks MCP to it and offers its tools; brain, a crew member's brain drives it; browser, Aqua's browser. Required when the program is added; a change names none, since it never changes.
 	Talk Field[string] `json:"talk,omitzero"`
 	// The program's command, run by a shell on the backends service. It never names a vault entry.
 	Command Field[string] `json:"command,omitzero"`
@@ -5283,13 +5359,13 @@ type ProgramsUpdateArgsConfig struct {
 	Console Field[bool] `json:"console,omitzero"`
 	// Request timeout in milliseconds (default: 30000)
 	TimeoutMs Field[int] `json:"timeout_ms,omitzero"`
-	// The tools an mcp program may offer (default: all). An update without it keeps what stands; null is the default.
+	// The tools an mcp program may offer (default: all). A change without it keeps what stands; null is the default.
 	ToolPatterns Field[*[]string] `json:"tool_patterns,omitzero"`
 	// The program's home: scratch (default), scrubbed at retirement, or kept, the program's own folder, kept until the program is deleted.
 	Home Field[string] `json:"home,omitzero"`
-	// A kept home's disk bound in bytes (default: none beyond the homes volume). An update without it keeps what stands; null is the default.
+	// A kept home's disk bound in bytes (default: none beyond the homes volume). A change without it keeps what stands; null is the default.
 	HomeMaxBytes Field[*int] `json:"home_max_bytes,omitzero"`
-	// The program's network list: the only hosts it reaches beside the deployment's private hosts, at most 32 exact hostnames (no wildcard, scheme or port), resolved each time it starts. A name sharing an address with another admits that other. Default: every public host. An update without it keeps what stands; null is the default.
+	// The program's network list: the only hosts it reaches beside the deployment's private hosts, at most 32 exact hostnames (no wildcard, scheme or port), resolved each time it starts. A name sharing an address with another admits that other. Default: every public host. A change without it keeps what stands; null is the default.
 	Hosts Field[*[]string] `json:"hosts,omitzero"`
 }
 
@@ -8753,6 +8829,1223 @@ func (args *WorkspaceOpenArgsAttachmentsItem) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// ConnectionsCreateAnswer is what connections.create answers.
+type ConnectionsCreateAnswer struct {
+	Id     string                        `json:"id"`
+	Name   string                        `json:"name"`
+	Url    string                        `json:"url"`
+	Epoch  Int                           `json:"epoch"`
+	Status ConnectionsCreateAnswerStatus `json:"status"`
+	// How many tools the server offered once it started
+	ToolsDiscovered Field[Int]      `json:"tools_discovered,omitzero"`
+	ToolNames       Field[[]string] `json:"tool_names,omitzero"`
+	// Why the server is not ready
+	Error Field[string] `json:"error,omitzero"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *ConnectionsCreateAnswer) UnmarshalJSON(data []byte) error {
+	type fields ConnectionsCreateAnswer
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = ConnectionsCreateAnswer(value)
+	return nil
+}
+
+// ConnectionsCreateAnswerStatus is one of "ready", "error".
+type ConnectionsCreateAnswerStatus string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *ConnectionsCreateAnswerStatus) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "ready", "error")
+}
+
+// ConnectionsDeleteAnswer is what connections.delete answers.
+type ConnectionsDeleteAnswer struct {
+	// The connection's name
+	Deleted string `json:"deleted"`
+	Id      string `json:"id"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *ConnectionsDeleteAnswer) UnmarshalJSON(data []byte) error {
+	type fields ConnectionsDeleteAnswer
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = ConnectionsDeleteAnswer(value)
+	return nil
+}
+
+// ConnectionsDisableAnswer is what connections.disable answers.
+type ConnectionsDisableAnswer struct {
+	Name    string                         `json:"name"`
+	Enabled bool                           `json:"enabled"`
+	Epoch   Int                            `json:"epoch"`
+	Action  ConnectionsDisableAnswerAction `json:"action"`
+	// false when the connection already stood so
+	Changed bool `json:"changed"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *ConnectionsDisableAnswer) UnmarshalJSON(data []byte) error {
+	type fields ConnectionsDisableAnswer
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = ConnectionsDisableAnswer(value)
+	return nil
+}
+
+// ConnectionsDisableAnswerAction is one of "enabled", "disabled".
+type ConnectionsDisableAnswerAction string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *ConnectionsDisableAnswerAction) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "enabled", "disabled")
+}
+
+// ConnectionsEnableAnswer is what connections.enable answers.
+type ConnectionsEnableAnswer struct {
+	Name    string                        `json:"name"`
+	Enabled bool                          `json:"enabled"`
+	Epoch   Int                           `json:"epoch"`
+	Action  ConnectionsEnableAnswerAction `json:"action"`
+	// false when the connection already stood so
+	Changed bool `json:"changed"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *ConnectionsEnableAnswer) UnmarshalJSON(data []byte) error {
+	type fields ConnectionsEnableAnswer
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = ConnectionsEnableAnswer(value)
+	return nil
+}
+
+// ConnectionsEnableAnswerAction is one of "enabled", "disabled".
+type ConnectionsEnableAnswerAction string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *ConnectionsEnableAnswerAction) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "enabled", "disabled")
+}
+
+// ConnectionsGetAnswer is what connections.get answers.
+type ConnectionsGetAnswer struct {
+	Id         string                     `json:"id"`
+	Name       string                     `json:"name"`
+	Url        string                     `json:"url"`
+	Epoch      Int                        `json:"epoch"`
+	Enabled    bool                       `json:"enabled"`
+	Config     ConnectionsGetAnswerConfig `json:"config"`
+	Status     string                     `json:"status"`
+	ServerInfo json.RawMessage            `json:"server_info"`
+	// The tools the server offers, as it describes them
+	Tools []json.RawMessage `json:"tools"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *ConnectionsGetAnswer) UnmarshalJSON(data []byte) error {
+	type fields ConnectionsGetAnswer
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = ConnectionsGetAnswer(value)
+	return nil
+}
+
+type ConnectionsGetAnswerConfig struct {
+	// Each header's vault reference, or [set] for a literal
+	Headers      map[string]string `json:"headers"`
+	TimeoutMs    Int               `json:"timeout_ms"`
+	ToolPatterns Field[[]string]   `json:"tool_patterns,omitzero"`
+	Console      Field[bool]       `json:"console,omitzero"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *ConnectionsGetAnswerConfig) UnmarshalJSON(data []byte) error {
+	type fields ConnectionsGetAnswerConfig
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = ConnectionsGetAnswerConfig(value)
+	return nil
+}
+
+// ConnectionsListAnswer is what connections.list answers.
+type ConnectionsListAnswer struct {
+	Connections []ConnectionsListAnswerConnectionsItem `json:"connections"`
+	Count       Int                                    `json:"count"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *ConnectionsListAnswer) UnmarshalJSON(data []byte) error {
+	type fields ConnectionsListAnswer
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = ConnectionsListAnswer(value)
+	return nil
+}
+
+type ConnectionsListAnswerConnectionsItem struct {
+	Name      string   `json:"name"`
+	Id        string   `json:"id"`
+	Epoch     Int      `json:"epoch"`
+	Url       string   `json:"url"`
+	Enabled   bool     `json:"enabled"`
+	Status    string   `json:"status"`
+	ToolCount Int      `json:"tool_count"`
+	VaultRefs []string `json:"vault_refs"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *ConnectionsListAnswerConnectionsItem) UnmarshalJSON(data []byte) error {
+	type fields ConnectionsListAnswerConnectionsItem
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = ConnectionsListAnswerConnectionsItem(value)
+	return nil
+}
+
+// ConnectionsRefreshAnswer is what connections.refresh answers.
+type ConnectionsRefreshAnswer struct {
+	Refreshed []string                                    `json:"refreshed"`
+	Failed    Field[[]ConnectionsRefreshAnswerFailedItem] `json:"failed,omitzero"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *ConnectionsRefreshAnswer) UnmarshalJSON(data []byte) error {
+	type fields ConnectionsRefreshAnswer
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = ConnectionsRefreshAnswer(value)
+	return nil
+}
+
+type ConnectionsRefreshAnswerFailedItem struct {
+	Name  string `json:"name"`
+	Error string `json:"error"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *ConnectionsRefreshAnswerFailedItem) UnmarshalJSON(data []byte) error {
+	type fields ConnectionsRefreshAnswerFailedItem
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = ConnectionsRefreshAnswerFailedItem(value)
+	return nil
+}
+
+// ConnectionsTestAnswer is what connections.test answers.
+type ConnectionsTestAnswer struct {
+	Name      string `json:"name"`
+	Status    string `json:"status"`
+	ToolCount Int    `json:"tool_count"`
+	// What the server says of itself, as given
+	ServerInfo json.RawMessage `json:"server_info"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *ConnectionsTestAnswer) UnmarshalJSON(data []byte) error {
+	type fields ConnectionsTestAnswer
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = ConnectionsTestAnswer(value)
+	return nil
+}
+
+// ConnectionsUpdateAnswer is what connections.update answers.
+type ConnectionsUpdateAnswer struct {
+	Id     string                        `json:"id"`
+	Name   string                        `json:"name"`
+	Url    string                        `json:"url"`
+	Epoch  Int                           `json:"epoch"`
+	Status ConnectionsUpdateAnswerStatus `json:"status"`
+	// How many tools the server offered once it started
+	ToolsDiscovered Field[Int]      `json:"tools_discovered,omitzero"`
+	ToolNames       Field[[]string] `json:"tool_names,omitzero"`
+	// Why the server is not ready
+	Error Field[string] `json:"error,omitzero"`
+	// What the change opened that the connection held closed
+	Widened []string `json:"widened"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *ConnectionsUpdateAnswer) UnmarshalJSON(data []byte) error {
+	type fields ConnectionsUpdateAnswer
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = ConnectionsUpdateAnswer(value)
+	return nil
+}
+
+// ConnectionsUpdateAnswerStatus is one of "ready", "error", "disabled".
+type ConnectionsUpdateAnswerStatus string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *ConnectionsUpdateAnswerStatus) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "ready", "error", "disabled")
+}
+
+// ExecutionCancelAnswer is what execution.cancel answers.
+type ExecutionCancelAnswer struct {
+	Cancelled   bool   `json:"cancelled"`
+	ExecutionId string `json:"execution_id"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *ExecutionCancelAnswer) UnmarshalJSON(data []byte) error {
+	type fields ExecutionCancelAnswer
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = ExecutionCancelAnswer(value)
+	return nil
+}
+
+// ExecutionListAnswer is what execution.list answers.
+type ExecutionListAnswer struct {
+	Executions []ExecutionListAnswerExecutionsItem `json:"executions"`
+	Count      Int                                 `json:"count"`
+	UserId     *string                             `json:"user_id"`
+	// Why a turn's listing is empty: the turn has no runs, or none match
+	Note Field[string] `json:"note,omitzero"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *ExecutionListAnswer) UnmarshalJSON(data []byte) error {
+	type fields ExecutionListAnswer
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = ExecutionListAnswer(value)
+	return nil
+}
+
+type ExecutionListAnswerExecutionsItem struct {
+	ExecutionId       string  `json:"execution_id"`
+	RequestId         *string `json:"request_id"`
+	ParentExecutionId *string `json:"parent_execution_id"`
+	Status            string  `json:"status"`
+	Reference         string  `json:"reference"`
+	Function          *string `json:"function"`
+	StartedAt         string  `json:"started_at"`
+	CompletedAt       *string `json:"completed_at"`
+	DurationMs        *Int    `json:"duration_ms"`
+	Error             *string `json:"error"`
+	VisitorId         *string `json:"visitor_id"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *ExecutionListAnswerExecutionsItem) UnmarshalJSON(data []byte) error {
+	type fields ExecutionListAnswerExecutionsItem
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = ExecutionListAnswerExecutionsItem(value)
+	return nil
+}
+
+// ExecutionLogsAnswer is what execution.logs answers.
+type ExecutionLogsAnswer struct {
+	ExecutionId     string          `json:"execution_id"`
+	RequestId       *string         `json:"request_id"`
+	UserId          string          `json:"user_id"`
+	Status          string          `json:"status"`
+	StartedAt       string          `json:"started_at"`
+	CompletedAt     *string         `json:"completed_at"`
+	DurationMs      *Int            `json:"duration_ms"`
+	Error           *string         `json:"error"`
+	Function        *string         `json:"function"`
+	ReferenceDigest *string         `json:"reference_digest"`
+	Reference       string          `json:"reference"`
+	Input           json.RawMessage `json:"input"`
+	Output          json.RawMessage `json:"output"`
+	// The run's record as text
+	Logs string `json:"logs"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *ExecutionLogsAnswer) UnmarshalJSON(data []byte) error {
+	type fields ExecutionLogsAnswer
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = ExecutionLogsAnswer(value)
+	return nil
+}
+
+// ExecutionReadResourceAnswer is what execution.read_resource answers.
+type ExecutionReadResourceAnswer struct {
+	Content  string `json:"content"`
+	Mimetype string `json:"mimeType"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *ExecutionReadResourceAnswer) UnmarshalJSON(data []byte) error {
+	type fields ExecutionReadResourceAnswer
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = ExecutionReadResourceAnswer(value)
+	return nil
+}
+
+// ExecutionRetryAnswer is what execution.retry answers.
+type ExecutionRetryAnswer struct {
+	Status ExecutionRetryAnswerStatus `json:"status"`
+	// The new run
+	ExecutionId string `json:"execution_id"`
+	// The run it repeats
+	RetryOf string `json:"retry_of"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *ExecutionRetryAnswer) UnmarshalJSON(data []byte) error {
+	type fields ExecutionRetryAnswer
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = ExecutionRetryAnswer(value)
+	return nil
+}
+
+// ExecutionRetryAnswerStatus is one of "accepted".
+type ExecutionRetryAnswerStatus string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *ExecutionRetryAnswerStatus) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "accepted")
+}
+
+// ExecutionRunAnswer is what execution.run answers.
+type ExecutionRunAnswer struct {
+	Status      string `json:"status"`
+	ExecutionId string `json:"execution_id"`
+	// What the function returned, as it returned it
+	Result          json.RawMessage `json:"result"`
+	DurationMs      *Int            `json:"duration_ms"`
+	ReferenceDigest *string         `json:"reference_digest"`
+	UserId          *string         `json:"user_id"`
+	Reference       string          `json:"reference"`
+	PolicyApplied   json.RawMessage `json:"policy_applied"`
+	// The threads the run read, which its result carries
+	ReadThreads []string `json:"read_threads"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *ExecutionRunAnswer) UnmarshalJSON(data []byte) error {
+	type fields ExecutionRunAnswer
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = ExecutionRunAnswer(value)
+	return nil
+}
+
+// ExecutionRunStreamAnswer is what execution.run_stream answers.
+type ExecutionRunStreamAnswer struct {
+	ExecutionId string `json:"execution_id"`
+	// The run's events, as server-sent events
+	StreamUrl string `json:"stream_url"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *ExecutionRunStreamAnswer) UnmarshalJSON(data []byte) error {
+	type fields ExecutionRunStreamAnswer
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = ExecutionRunStreamAnswer(value)
+	return nil
+}
+
+// ExecutionStatusAnswer is what execution.status answers.
+type ExecutionStatusAnswer struct {
+	Max              Int            `json:"max"`
+	Active           Int            `json:"active"`
+	Available        Int            `json:"available"`
+	ChildReserve     Int            `json:"child_reserve"`
+	KeyMax           Int            `json:"key_max"`
+	RootActive       Int            `json:"root_active"`
+	ChildActive      Int            `json:"child_active"`
+	BackgroundActive Int            `json:"background_active"`
+	Queued           Int            `json:"queued"`
+	QueuedByClass    map[string]Int `json:"queued_by_class"`
+	// Present when the slots could not be read
+	Error       Field[string]                             `json:"error,omitzero"`
+	KeyActive   Field[Int]                                `json:"key_active,omitzero"`
+	KeyUnreaped Field[Int]                                `json:"key_unreaped,omitzero"`
+	Holders     Field[[]ExecutionStatusAnswerHoldersItem] `json:"holders,omitzero"`
+	Keys        Field[map[string]Int]                     `json:"keys,omitzero"`
+	Unreaped    Field[map[string]Int]                     `json:"unreaped,omitzero"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *ExecutionStatusAnswer) UnmarshalJSON(data []byte) error {
+	type fields ExecutionStatusAnswer
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = ExecutionStatusAnswer(value)
+	return nil
+}
+
+type ExecutionStatusAnswerHoldersItem struct {
+	Pid    string `json:"pid"`
+	Alive  bool   `json:"alive"`
+	HeldMs Int    `json:"held_ms"`
+	Class  string `json:"class"`
+	// The athanor holding it
+	Key string `json:"key"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *ExecutionStatusAnswerHoldersItem) UnmarshalJSON(data []byte) error {
+	type fields ExecutionStatusAnswerHoldersItem
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = ExecutionStatusAnswerHoldersItem(value)
+	return nil
+}
+
+// FeedBindAnswer is what feed.bind answers.
+type FeedBindAnswer struct {
+	Binding         string                      `json:"binding"`
+	Feed            string                      `json:"feed"`
+	Label           string                      `json:"label"`
+	IntervalMinutes Int                         `json:"interval_minutes"`
+	Actions         []FeedBindAnswerActionsItem `json:"actions"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *FeedBindAnswer) UnmarshalJSON(data []byte) error {
+	type fields FeedBindAnswer
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = FeedBindAnswer(value)
+	return nil
+}
+
+type FeedBindAnswerActionsItem struct {
+	Name  string                        `json:"name"`
+	Label string                        `json:"label"`
+	Kind  FeedBindAnswerActionsItemKind `json:"kind"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *FeedBindAnswerActionsItem) UnmarshalJSON(data []byte) error {
+	type fields FeedBindAnswerActionsItem
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = FeedBindAnswerActionsItem(value)
+	return nil
+}
+
+// FeedBindAnswerActionsItemKind is one of "refresh", "run".
+type FeedBindAnswerActionsItemKind string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *FeedBindAnswerActionsItemKind) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "refresh", "run")
+}
+
+// FeedListAnswer is what feed.list answers.
+type FeedListAnswer struct {
+	Feeds []FeedListAnswerFeedsItem `json:"feeds"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *FeedListAnswer) UnmarshalJSON(data []byte) error {
+	type fields FeedListAnswer
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = FeedListAnswer(value)
+	return nil
+}
+
+type FeedListAnswerFeedsItem struct {
+	Binding         string `json:"binding"`
+	Feed            string `json:"feed"`
+	Label           string `json:"label"`
+	Reference       string `json:"reference"`
+	Function        string `json:"function"`
+	IntervalMinutes Int    `json:"interval_minutes"`
+	// The shape of the function's result, as its manifest declares it
+	ResultShape json.RawMessage                      `json:"result_shape"`
+	Actions     []FeedListAnswerFeedsItemActionsItem `json:"actions"`
+	// The latest accepted result's number, 0 before the first
+	Revision Int `json:"revision"`
+	// When the latest result was accepted
+	At *string `json:"at"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *FeedListAnswerFeedsItem) UnmarshalJSON(data []byte) error {
+	type fields FeedListAnswerFeedsItem
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = FeedListAnswerFeedsItem(value)
+	return nil
+}
+
+type FeedListAnswerFeedsItemActionsItem struct {
+	Name  string                                 `json:"name"`
+	Label string                                 `json:"label"`
+	Kind  FeedListAnswerFeedsItemActionsItemKind `json:"kind"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *FeedListAnswerFeedsItemActionsItem) UnmarshalJSON(data []byte) error {
+	type fields FeedListAnswerFeedsItemActionsItem
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = FeedListAnswerFeedsItemActionsItem(value)
+	return nil
+}
+
+// FeedListAnswerFeedsItemActionsItemKind is one of "refresh", "run".
+type FeedListAnswerFeedsItemActionsItemKind string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *FeedListAnswerFeedsItemActionsItemKind) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "refresh", "run")
+}
+
+// FeedPressAnswer is what feed.press answers.
+type FeedPressAnswer struct {
+	Binding string `json:"binding"`
+	Action  string `json:"action"`
+	// The result accepted, by its number
+	Revision    Field[Int]    `json:"revision,omitzero"`
+	ExecutionId Field[string] `json:"execution_id,omitzero"`
+	Status      Field[string] `json:"status,omitzero"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *FeedPressAnswer) UnmarshalJSON(data []byte) error {
+	type fields FeedPressAnswer
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = FeedPressAnswer(value)
+	return nil
+}
+
+// FeedRemoveAnswer is what feed.remove answers.
+type FeedRemoveAnswer struct {
+	Removed bool   `json:"removed"`
+	Binding string `json:"binding"`
+	Feed    string `json:"feed"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *FeedRemoveAnswer) UnmarshalJSON(data []byte) error {
+	type fields FeedRemoveAnswer
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = FeedRemoveAnswer(value)
+	return nil
+}
+
+// ProgramsCreateAnswer is what programs.create answers.
+type ProgramsCreateAnswer struct {
+	Id     string                     `json:"id"`
+	Name   string                     `json:"name"`
+	Talk   string                     `json:"talk"`
+	Home   string                     `json:"home"`
+	Epoch  Int                        `json:"epoch"`
+	Status ProgramsCreateAnswerStatus `json:"status"`
+	// How many tools an mcp program offered once it started
+	ToolsDiscovered Field[Int]      `json:"tools_discovered,omitzero"`
+	ToolNames       Field[[]string] `json:"tool_names,omitzero"`
+	// Why the program is not ready, in its own words
+	Error Field[string] `json:"error,omitzero"`
+	// What the definition does that is told
+	Warnings []string `json:"warnings"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *ProgramsCreateAnswer) UnmarshalJSON(data []byte) error {
+	type fields ProgramsCreateAnswer
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = ProgramsCreateAnswer(value)
+	return nil
+}
+
+// ProgramsCreateAnswerStatus is one of "ready", "error".
+type ProgramsCreateAnswerStatus string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *ProgramsCreateAnswerStatus) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "ready", "error")
+}
+
+// ProgramsDeleteAnswer is what programs.delete answers.
+type ProgramsDeleteAnswer struct {
+	// The program's name
+	Deleted string `json:"deleted"`
+	Id      string `json:"id"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *ProgramsDeleteAnswer) UnmarshalJSON(data []byte) error {
+	type fields ProgramsDeleteAnswer
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = ProgramsDeleteAnswer(value)
+	return nil
+}
+
+// ProgramsDisableAnswer is what programs.disable answers.
+type ProgramsDisableAnswer struct {
+	Name    string                      `json:"name"`
+	Enabled bool                        `json:"enabled"`
+	Epoch   Int                         `json:"epoch"`
+	Action  ProgramsDisableAnswerAction `json:"action"`
+	// false when the program already stood so
+	Changed bool `json:"changed"`
+	// The sessions a change ended
+	Ended Field[[]ProgramsDisableAnswerEndedItem] `json:"ended,omitzero"`
+	// The sessions that did not confirm their end in time
+	Unconfirmed Field[[]ProgramsDisableAnswerUnconfirmedItem] `json:"unconfirmed,omitzero"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *ProgramsDisableAnswer) UnmarshalJSON(data []byte) error {
+	type fields ProgramsDisableAnswer
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = ProgramsDisableAnswer(value)
+	return nil
+}
+
+// ProgramsDisableAnswerAction is one of "enabled", "disabled".
+type ProgramsDisableAnswerAction string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *ProgramsDisableAnswerAction) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "enabled", "disabled")
+}
+
+type ProgramsDisableAnswerEndedItem struct {
+	Session string `json:"session"`
+	By      string `json:"by"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *ProgramsDisableAnswerEndedItem) UnmarshalJSON(data []byte) error {
+	type fields ProgramsDisableAnswerEndedItem
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = ProgramsDisableAnswerEndedItem(value)
+	return nil
+}
+
+type ProgramsDisableAnswerUnconfirmedItem struct {
+	Session string `json:"session"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *ProgramsDisableAnswerUnconfirmedItem) UnmarshalJSON(data []byte) error {
+	type fields ProgramsDisableAnswerUnconfirmedItem
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = ProgramsDisableAnswerUnconfirmedItem(value)
+	return nil
+}
+
+// ProgramsEnableAnswer is what programs.enable answers.
+type ProgramsEnableAnswer struct {
+	Name    string                     `json:"name"`
+	Enabled bool                       `json:"enabled"`
+	Epoch   Int                        `json:"epoch"`
+	Action  ProgramsEnableAnswerAction `json:"action"`
+	// false when the program already stood so
+	Changed bool `json:"changed"`
+	// The sessions a change ended
+	Ended Field[[]ProgramsEnableAnswerEndedItem] `json:"ended,omitzero"`
+	// The sessions that did not confirm their end in time
+	Unconfirmed Field[[]ProgramsEnableAnswerUnconfirmedItem] `json:"unconfirmed,omitzero"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *ProgramsEnableAnswer) UnmarshalJSON(data []byte) error {
+	type fields ProgramsEnableAnswer
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = ProgramsEnableAnswer(value)
+	return nil
+}
+
+// ProgramsEnableAnswerAction is one of "enabled", "disabled".
+type ProgramsEnableAnswerAction string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *ProgramsEnableAnswerAction) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "enabled", "disabled")
+}
+
+type ProgramsEnableAnswerEndedItem struct {
+	Session string `json:"session"`
+	By      string `json:"by"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *ProgramsEnableAnswerEndedItem) UnmarshalJSON(data []byte) error {
+	type fields ProgramsEnableAnswerEndedItem
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = ProgramsEnableAnswerEndedItem(value)
+	return nil
+}
+
+type ProgramsEnableAnswerUnconfirmedItem struct {
+	Session string `json:"session"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *ProgramsEnableAnswerUnconfirmedItem) UnmarshalJSON(data []byte) error {
+	type fields ProgramsEnableAnswerUnconfirmedItem
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = ProgramsEnableAnswerUnconfirmedItem(value)
+	return nil
+}
+
+// ProgramsGetAnswer is what programs.get answers.
+type ProgramsGetAnswer struct {
+	Id      string `json:"id"`
+	Name    string `json:"name"`
+	Talk    string `json:"talk"`
+	Home    string `json:"home"`
+	Epoch   Int    `json:"epoch"`
+	Enabled bool   `json:"enabled"`
+	// The definition as stored, its settings with it
+	Config     ProgramsGetAnswerConfig `json:"config"`
+	Status     string                  `json:"status"`
+	ServerInfo json.RawMessage         `json:"server_info"`
+	// The tools an mcp program offers, as it describes them
+	Tools []json.RawMessage `json:"tools"`
+	// What the backends service reports of it, null while nothing runs it
+	Programs json.RawMessage `json:"programs"`
+	Warnings []string        `json:"warnings"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *ProgramsGetAnswer) UnmarshalJSON(data []byte) error {
+	type fields ProgramsGetAnswer
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = ProgramsGetAnswer(value)
+	return nil
+}
+
+type ProgramsGetAnswerConfig struct {
+	Command      Field[string]            `json:"command,omitzero"`
+	Env          Field[map[string]string] `json:"env,omitzero"`
+	TimeoutMs    Field[Int]               `json:"timeout_ms,omitzero"`
+	ToolPatterns Field[[]string]          `json:"tool_patterns,omitzero"`
+	Console      Field[bool]              `json:"console,omitzero"`
+	Talk         Field[string]            `json:"talk,omitzero"`
+	Home         Field[string]            `json:"home,omitzero"`
+	HomeMaxBytes Field[Int]               `json:"home_max_bytes,omitzero"`
+	Hosts        Field[[]string]          `json:"hosts,omitzero"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *ProgramsGetAnswerConfig) UnmarshalJSON(data []byte) error {
+	type fields ProgramsGetAnswerConfig
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = ProgramsGetAnswerConfig(value)
+	return nil
+}
+
+// ProgramsListAnswer is what programs.list answers.
+type ProgramsListAnswer struct {
+	Programs []ProgramsListAnswerProgramsItem `json:"programs"`
+	Count    Int                              `json:"count"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *ProgramsListAnswer) UnmarshalJSON(data []byte) error {
+	type fields ProgramsListAnswer
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = ProgramsListAnswer(value)
+	return nil
+}
+
+type ProgramsListAnswerProgramsItem struct {
+	Name      string   `json:"name"`
+	Id        string   `json:"id"`
+	Epoch     Int      `json:"epoch"`
+	Brain     bool     `json:"brain"`
+	Talk      string   `json:"talk"`
+	Home      string   `json:"home"`
+	Enabled   bool     `json:"enabled"`
+	Status    string   `json:"status"`
+	ToolCount Int      `json:"tool_count"`
+	VaultRefs []string `json:"vault_refs"`
+	// A brain's version, as its last start reported it
+	Version Field[*string] `json:"version,omitzero"`
+	// A brain's account, as its last start reported it
+	Account Field[*ProgramsListAnswerProgramsItemAccount] `json:"account,omitzero"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *ProgramsListAnswerProgramsItem) UnmarshalJSON(data []byte) error {
+	type fields ProgramsListAnswerProgramsItem
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = ProgramsListAnswerProgramsItem(value)
+	return nil
+}
+
+// ProgramsListAnswerProgramsItemAccount is one of "signed_in", "signed_out".
+type ProgramsListAnswerProgramsItemAccount string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *ProgramsListAnswerProgramsItemAccount) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "signed_in", "signed_out")
+}
+
+// ProgramsOpenAnswer is what programs.open answers.
+type ProgramsOpenAnswer struct {
+	Session string `json:"session"`
+	Program string `json:"program"`
+	// true when a running session was attached, false when one started
+	Attached bool `json:"attached"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *ProgramsOpenAnswer) UnmarshalJSON(data []byte) error {
+	type fields ProgramsOpenAnswer
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = ProgramsOpenAnswer(value)
+	return nil
+}
+
+// ProgramsRefreshAnswer is what programs.refresh answers.
+type ProgramsRefreshAnswer struct {
+	Refreshed []string                                 `json:"refreshed"`
+	Failed    Field[[]ProgramsRefreshAnswerFailedItem] `json:"failed,omitzero"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *ProgramsRefreshAnswer) UnmarshalJSON(data []byte) error {
+	type fields ProgramsRefreshAnswer
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = ProgramsRefreshAnswer(value)
+	return nil
+}
+
+type ProgramsRefreshAnswerFailedItem struct {
+	Name  string `json:"name"`
+	Error string `json:"error"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *ProgramsRefreshAnswerFailedItem) UnmarshalJSON(data []byte) error {
+	type fields ProgramsRefreshAnswerFailedItem
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = ProgramsRefreshAnswerFailedItem(value)
+	return nil
+}
+
+// ProgramsRemoveDiskAnswer is what programs.remove_disk answers.
+type ProgramsRemoveDiskAnswer struct {
+	Person  string                       `json:"person"`
+	Disk    ProgramsRemoveDiskAnswerDisk `json:"disk"`
+	Message string                       `json:"message"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *ProgramsRemoveDiskAnswer) UnmarshalJSON(data []byte) error {
+	type fields ProgramsRemoveDiskAnswer
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = ProgramsRemoveDiskAnswer(value)
+	return nil
+}
+
+// ProgramsRemoveDiskAnswerDisk is one of "removed", "removing".
+type ProgramsRemoveDiskAnswerDisk string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *ProgramsRemoveDiskAnswerDisk) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "removed", "removing")
+}
+
+// ProgramsResetHomeAnswer is what programs.reset_home answers.
+type ProgramsResetHomeAnswer struct {
+	// The program's name
+	Reset string `json:"reset"`
+	Id    string `json:"id"`
+	// The folder emptied
+	Emptied string `json:"emptied"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *ProgramsResetHomeAnswer) UnmarshalJSON(data []byte) error {
+	type fields ProgramsResetHomeAnswer
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = ProgramsResetHomeAnswer(value)
+	return nil
+}
+
+// ProgramsRestartAnswer is what programs.restart answers.
+type ProgramsRestartAnswer struct {
+	Id     string                      `json:"id"`
+	Name   string                      `json:"name"`
+	Talk   string                      `json:"talk"`
+	Home   string                      `json:"home"`
+	Epoch  Int                         `json:"epoch"`
+	Status ProgramsRestartAnswerStatus `json:"status"`
+	// How many tools an mcp program offered once it started
+	ToolsDiscovered Field[Int]      `json:"tools_discovered,omitzero"`
+	ToolNames       Field[[]string] `json:"tool_names,omitzero"`
+	// Why the program is not ready, in its own words
+	Error  Field[string]               `json:"error,omitzero"`
+	Action ProgramsRestartAnswerAction `json:"action"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *ProgramsRestartAnswer) UnmarshalJSON(data []byte) error {
+	type fields ProgramsRestartAnswer
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = ProgramsRestartAnswer(value)
+	return nil
+}
+
+// ProgramsRestartAnswerStatus is one of "ready", "error".
+type ProgramsRestartAnswerStatus string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *ProgramsRestartAnswerStatus) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "ready", "error")
+}
+
+// ProgramsRestartAnswerAction is one of "restarted".
+type ProgramsRestartAnswerAction string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *ProgramsRestartAnswerAction) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "restarted")
+}
+
+// ProgramsSignInAnswer is what programs.sign_in answers.
+type ProgramsSignInAnswer struct {
+	Name string `json:"name"`
+	Way  string `json:"way"`
+	// The sign-in's page
+	AuthLink string `json:"auth_link"`
+	// The code the page asks for, for a sign-in that shows one
+	Code *string `json:"code"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *ProgramsSignInAnswer) UnmarshalJSON(data []byte) error {
+	type fields ProgramsSignInAnswer
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = ProgramsSignInAnswer(value)
+	return nil
+}
+
+// ProgramsSignInCodeAnswer is what programs.sign_in_code answers.
+type ProgramsSignInCodeAnswer struct {
+	Name    string                          `json:"name"`
+	Account ProgramsSignInCodeAnswerAccount `json:"account"`
+	Plan    *string                         `json:"plan"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *ProgramsSignInCodeAnswer) UnmarshalJSON(data []byte) error {
+	type fields ProgramsSignInCodeAnswer
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = ProgramsSignInCodeAnswer(value)
+	return nil
+}
+
+// ProgramsSignInCodeAnswerAccount is one of "signed_in".
+type ProgramsSignInCodeAnswerAccount string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *ProgramsSignInCodeAnswerAccount) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "signed_in")
+}
+
+// ProgramsTestAnswer is what programs.test answers.
+type ProgramsTestAnswer struct {
+	Name       string                 `json:"name"`
+	Status     string                 `json:"status"`
+	ToolCount  Field[Int]             `json:"tool_count,omitzero"`
+	ServerInfo Field[json.RawMessage] `json:"server_info,omitzero"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *ProgramsTestAnswer) UnmarshalJSON(data []byte) error {
+	type fields ProgramsTestAnswer
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = ProgramsTestAnswer(value)
+	return nil
+}
+
+// ProgramsUpdateAnswer is what programs.update answers.
+type ProgramsUpdateAnswer struct {
+	Id     string                     `json:"id"`
+	Name   string                     `json:"name"`
+	Talk   string                     `json:"talk"`
+	Home   string                     `json:"home"`
+	Epoch  Int                        `json:"epoch"`
+	Status ProgramsUpdateAnswerStatus `json:"status"`
+	// How many tools an mcp program offered once it started
+	ToolsDiscovered Field[Int]      `json:"tools_discovered,omitzero"`
+	ToolNames       Field[[]string] `json:"tool_names,omitzero"`
+	// Why the program is not ready, in its own words
+	Error Field[string] `json:"error,omitzero"`
+	// What the definition does that is told
+	Warnings []string `json:"warnings"`
+	// What the change opened that the program held closed
+	Widened []string `json:"widened"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *ProgramsUpdateAnswer) UnmarshalJSON(data []byte) error {
+	type fields ProgramsUpdateAnswer
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = ProgramsUpdateAnswer(value)
+	return nil
+}
+
+// ProgramsUpdateAnswerStatus is one of "ready", "error", "disabled".
+type ProgramsUpdateAnswerStatus string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *ProgramsUpdateAnswerStatus) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "ready", "error", "disabled")
+}
+
+// ProgramsUpgradeAnswer is what programs.upgrade answers.
+type ProgramsUpgradeAnswer struct {
+	Name string `json:"name"`
+	// The version before, null when it was not installed
+	Before *string `json:"before"`
+	After  string  `json:"after"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *ProgramsUpgradeAnswer) UnmarshalJSON(data []byte) error {
+	type fields ProgramsUpgradeAnswer
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = ProgramsUpgradeAnswer(value)
+	return nil
+}
+
 // ScheduleCreateAnswer is what schedule.create answers.
 type ScheduleCreateAnswer struct {
 	ScheduleId        string  `json:"schedule_id"`
@@ -9257,3 +10550,6 @@ type ScheduleUpdateAnswerMissedRuns string
 func (value *ScheduleUpdateAnswerMissedRuns) UnmarshalJSON(data []byte) error {
 	return decodeEnum(data, (*string)(value), "skip", "catch_up")
 }
+
+// TinctureInvokeProtectedAnswer is what tincture.invoke_protected answers, a JSON value kept whole.
+type TinctureInvokeProtectedAnswer = json.RawMessage

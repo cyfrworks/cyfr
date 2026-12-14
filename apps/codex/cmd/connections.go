@@ -9,6 +9,7 @@ import (
 
 	"github.com/cyfr/codex/internal/mcp"
 	"github.com/cyfr/codex/internal/ops"
+	"github.com/cyfr/codex/internal/output"
 	"github.com/cyfr/codex/internal/prompt"
 	"github.com/spf13/cobra"
 )
@@ -45,7 +46,19 @@ var connectionsListCmd = &cobra.Command{
 		if err != nil {
 			return handleToolError(err)
 		}
-		printRows(result, "connections", "No connections.")
+		if flagJSON {
+			output.JSON(result)
+			return nil
+		}
+		listed, err := connectionRows(result, ".")
+		if err != nil {
+			return err
+		}
+		rows := make([]listedRow, 0, len(listed))
+		for _, c := range listed {
+			rows = append(rows, listedRow{Name: c.Name, Status: c.Status, Enabled: c.Enabled, ToolCount: c.ToolCount})
+		}
+		printRows(rows, "No connections.")
 		return nil
 	},
 }
@@ -95,7 +108,14 @@ var connectionsEnableCmd = &cobra.Command{
 	Args:    cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		result, err := newClient().CallTool(cmd.Context(), ops.Connections, ops.ConnectionsEnableArgs{Name: args[0]})
-		return printToggled(result, err, "Connection", args[0], "enabled")
+		if err != nil {
+			return handleToolError(err)
+		}
+		var answer ops.ConnectionsEnableAnswer
+		if !answered("connections.enable", result, &answer) {
+			return nil
+		}
+		return printToggled(result, toggle{changed: answer.Changed}, "Connection", args[0], "enabled")
 	},
 }
 
@@ -106,7 +126,14 @@ var connectionsDisableCmd = &cobra.Command{
 	Args:    cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		result, err := newClient().CallTool(cmd.Context(), ops.Connections, ops.ConnectionsDisableArgs{Name: args[0]})
-		return printToggled(result, err, "Connection", args[0], "disabled")
+		if err != nil {
+			return handleToolError(err)
+		}
+		var answer ops.ConnectionsDisableAnswer
+		if !answered("connections.disable", result, &answer) {
+			return nil
+		}
+		return printToggled(result, toggle{changed: answer.Changed}, "Connection", args[0], "disabled")
 	},
 }
 
@@ -128,7 +155,16 @@ var connectionsRefreshCmd = &cobra.Command{
 		if err != nil {
 			return handleToolError(err)
 		}
-		printRefreshed(result)
+		var answer ops.ConnectionsRefreshAnswer
+		if !answered("connections.refresh", result, &answer) {
+			return nil
+		}
+		failed, _ := answer.Failed.Get()
+		failures := make([]failure, 0, len(failed))
+		for _, f := range failed {
+			failures = append(failures, failure{Name: f.Name, Error: f.Error})
+		}
+		printRefreshed(result, answer.Refreshed, failures)
 		return nil
 	},
 }
@@ -157,16 +193,19 @@ var connectionsRemoveCmd = &cobra.Command{
 				return connectionIDs(ctx, newClient(), names)
 			},
 			Normalize: func(ctx context.Context, name string) (string, error) {
-				read, err := newClient().CallTool(ctx, ops.Connections, ops.ConnectionsGetArgs{Name: name})
+				result, err := newClient().CallTool(ctx, ops.Connections, ops.ConnectionsGetArgs{Name: name})
 				if err != nil {
 					return "", handleToolError(err)
 				}
-				id, _ := read["id"].(string)
-				if id == "" {
+				var read ops.ConnectionsGetAnswer
+				if err := ops.ReadAnswer(result, &read); err != nil {
+					return "", unreadable("connections.get", "; nothing was changed.")
+				}
+				if read.Id == "" {
 					return "", fmt.Errorf("the connection %s names no connection id", name)
 				}
-				names[id] = name
-				return id, nil
+				names[read.Id] = name
+				return read.Id, nil
 			},
 		})
 		if err != nil || id == "" {
@@ -188,18 +227,17 @@ func connectionIDs(ctx context.Context, client *mcp.Client, names map[string]str
 	if err != nil {
 		return nil, err
 	}
-	rows, _ := result["connections"].([]any)
+	rows, err := connectionRows(result, "; nothing was changed.")
+	if err != nil {
+		return nil, err
+	}
 	opts := make([]prompt.Option, 0, len(rows))
-	for _, r := range rows {
-		row, _ := r.(map[string]any)
-		name, _ := row["name"].(string)
-		id, _ := row["id"].(string)
-		if name == "" || id == "" {
+	for _, row := range rows {
+		if row.Name == "" || row.Id == "" {
 			continue
 		}
-		status, _ := row["status"].(string)
-		names[id] = name
-		opts = append(opts, prompt.Option{Label: fmt.Sprintf("%s (%s)", name, status), Value: id})
+		names[row.Id] = row.Name
+		opts = append(opts, prompt.Option{Label: fmt.Sprintf("%s (%s)", row.Name, row.Status), Value: row.Id})
 	}
 	return opts, nil
 }
@@ -211,11 +249,37 @@ func pickConnection(ctx context.Context, args []string, verb, title string) (str
 		Empty: "No connections.",
 		Usage: "Usage: cyfr connections " + verb + " <name>",
 		Fetch: func(ctx context.Context) ([]prompt.Option, error) {
-			result, err := newClient().CallTool(ctx, ops.Connections, ops.ConnectionsListArgs{})
-			if err != nil {
-				return nil, err
-			}
-			return rowOptions(result, "connections"), nil
+			return connectionOptions(ctx, newClient())
 		},
 	})
+}
+
+// connectionOptions are the listed connections as a picker offers them,
+// each by its name with its status; a list this command line cannot read
+// stops the command before it acts.
+func connectionOptions(ctx context.Context, client *mcp.Client) ([]prompt.Option, error) {
+	result, err := client.CallTool(ctx, ops.Connections, ops.ConnectionsListArgs{})
+	if err != nil {
+		return nil, err
+	}
+	listed, err := connectionRows(result, "; nothing was changed.")
+	if err != nil {
+		return nil, err
+	}
+	rows := make([]listedRow, 0, len(listed))
+	for _, c := range listed {
+		rows = append(rows, listedRow{Name: c.Name, Status: c.Status, Enabled: c.Enabled, ToolCount: c.ToolCount})
+	}
+	return rowOptions(rows), nil
+}
+
+// connectionRows are the rows of connections.list's answer, or the error of
+// an answer this command line cannot read, tail saying what became of the
+// command.
+func connectionRows(result map[string]any, tail string) ([]ops.ConnectionsListAnswerConnectionsItem, error) {
+	var answer ops.ConnectionsListAnswer
+	if err := ops.ReadAnswer(result, &answer); err != nil {
+		return nil, unreadable("connections.list", tail)
+	}
+	return answer.Connections, nil
 }

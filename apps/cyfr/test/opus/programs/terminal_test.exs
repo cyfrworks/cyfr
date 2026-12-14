@@ -106,6 +106,11 @@ defmodule Opus.Programs.TerminalTest do
   end
 
   # The backend's id of the session the terminal `id` was given.
+  # A success held to the entry its action declares (`Prima.Operation`'s
+  # `answers`), required fields and all.
+  defp held(action, entry, result),
+    do: Prima.Test.Answers.assert_answer(Operations, "programs", action, entry, result)
+
   defp backend_session(id), do: :sys.get_state(terminal(id)).session
 
   # The key the terminal `id` opened under: its one lifetime's.
@@ -843,14 +848,17 @@ defmodule Opus.Programs.TerminalTest do
       ctx: ctx,
       row: row
     } do
-      assert {:ok, %{session: id, program: "claude"}} =
-               Operations.handle("programs", ctx, %{
-                 "action" => "open",
-                 "name" => "claude",
-                 "terminal_args" => ["--version"],
-                 "rows" => 40,
-                 "cols" => 120
-               })
+      opened =
+        Operations.handle("programs", ctx, %{
+          "action" => "open",
+          "name" => "claude",
+          "terminal_args" => ["--version"],
+          "rows" => 40,
+          "cols" => 120
+        })
+
+      held("open", "session", opened)
+      assert {:ok, %{session: id, program: "claude"}} = opened
 
       home = Wire.encode_home(ctx.instance, row.id)
 
@@ -908,7 +916,9 @@ defmodule Opus.Programs.TerminalTest do
       assert {:ok, %{session: first, attached: false}} = open.(%{"reuse" => true})
       assert_receive {:session, "open", %{"mode" => "terminal"}, _fields}, 2_000
 
-      assert {:ok, %{session: ^first, attached: true}} = open.(%{"reuse" => true})
+      attached = open.(%{"reuse" => true})
+      held("open", "session", attached)
+      assert {:ok, %{session: ^first, attached: true}} = attached
       refute_received {:session, "open", _message, _fields}
 
       assert {:ok, %{session: second, attached: false}} = open.(%{})
