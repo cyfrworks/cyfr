@@ -422,10 +422,7 @@ defmodule Sanctum.Providers.Vault do
   defp strings, do: {:array, Prima.Arg.new(nil, :string)}
 
   defp entry_status,
-    do:
-      text("status",
-        enum: Arca.StatusTransitions.statuses(:credentials) -- ["tombstoned"]
-      )
+    do: text("status")
 
   defp kind, do: text("kind", enum: Prima.CredentialKinds.all())
 

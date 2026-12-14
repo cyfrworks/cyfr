@@ -239,7 +239,7 @@ defmodule Sanctum.Providers.Pairing do
       {:record,
        [
          text("client_id"),
-         text("standing", enum: Arca.Schemas.PairedClient.standings(), description: description)
+         text("standing", description: description)
        ]},
       description: "The client's standing now"
     )
@@ -252,9 +252,8 @@ defmodule Sanctum.Providers.Pairing do
       {:record,
        [
          text("client_id"),
-         text("standing", enum: Arca.Schemas.PairedClient.standings()),
+         text("standing"),
          text("source",
-           enum: Arca.Schemas.PairedClient.source_kinds(),
            description: "The credential it stands on"
          ),
          text("paired_at", description: "ISO 8601"),

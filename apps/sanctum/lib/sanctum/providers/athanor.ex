@@ -97,7 +97,7 @@ defmodule Sanctum.Providers.Athanor do
          text.("name", []),
          text.("slug", []),
          text.("route", description: "@ and its slug"),
-         text.("status", enum: Arca.Schemas.Athanor.statuses()),
+         text.("status", []),
          Prima.Arg.new("settings", {:map, Prima.Arg.new(nil, :json)}, required: true),
          Prima.Arg.new("provisioned", :boolean,
            required: true,

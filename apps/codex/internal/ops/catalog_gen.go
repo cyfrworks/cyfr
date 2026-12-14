@@ -8850,7 +8850,7 @@ type AthanorGetAnswer struct {
 	Slug string `json:"slug"`
 	// @ and its slug
 	Route    string                     `json:"route"`
-	Status   AthanorGetAnswerStatus     `json:"status"`
+	Status   string                     `json:"status"`
 	Settings map[string]json.RawMessage `json:"settings"`
 	// Whether its fill finished
 	Provisioned bool `json:"provisioned"`
@@ -8869,14 +8869,6 @@ func (answer *AthanorGetAnswer) UnmarshalJSON(data []byte) error {
 	}
 	*answer = AthanorGetAnswer(value)
 	return nil
-}
-
-// AthanorGetAnswerStatus is one of "active", "archived".
-type AthanorGetAnswerStatus string
-
-// UnmarshalJSON reads only the values the declaration lists.
-func (value *AthanorGetAnswerStatus) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "active", "archived")
 }
 
 type AthanorGetAnswerProvisioningFailure struct {
@@ -8903,9 +8895,9 @@ type AthanorProvisionAnswer struct {
 	Name string `json:"name"`
 	Slug string `json:"slug"`
 	// @ and its slug
-	Route    string                       `json:"route"`
-	Status   AthanorProvisionAnswerStatus `json:"status"`
-	Settings map[string]json.RawMessage   `json:"settings"`
+	Route    string                     `json:"route"`
+	Status   string                     `json:"status"`
+	Settings map[string]json.RawMessage `json:"settings"`
 	// Whether its fill finished
 	Provisioned bool `json:"provisioned"`
 	// Where its last fill failed, null when none did
@@ -8923,14 +8915,6 @@ func (answer *AthanorProvisionAnswer) UnmarshalJSON(data []byte) error {
 	}
 	*answer = AthanorProvisionAnswer(value)
 	return nil
-}
-
-// AthanorProvisionAnswerStatus is one of "active", "archived".
-type AthanorProvisionAnswerStatus string
-
-// UnmarshalJSON reads only the values the declaration lists.
-func (value *AthanorProvisionAnswerStatus) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "active", "archived")
 }
 
 type AthanorProvisionAnswerProvisioningFailure struct {
@@ -8957,9 +8941,9 @@ type AthanorSettingsAnswer struct {
 	Name string `json:"name"`
 	Slug string `json:"slug"`
 	// @ and its slug
-	Route    string                      `json:"route"`
-	Status   AthanorSettingsAnswerStatus `json:"status"`
-	Settings map[string]json.RawMessage  `json:"settings"`
+	Route    string                     `json:"route"`
+	Status   string                     `json:"status"`
+	Settings map[string]json.RawMessage `json:"settings"`
 	// Whether its fill finished
 	Provisioned bool `json:"provisioned"`
 	// Where its last fill failed, null when none did
@@ -8977,14 +8961,6 @@ func (answer *AthanorSettingsAnswer) UnmarshalJSON(data []byte) error {
 	}
 	*answer = AthanorSettingsAnswer(value)
 	return nil
-}
-
-// AthanorSettingsAnswerStatus is one of "active", "archived".
-type AthanorSettingsAnswerStatus string
-
-// UnmarshalJSON reads only the values the declaration lists.
-func (value *AthanorSettingsAnswerStatus) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "active", "archived")
 }
 
 type AthanorSettingsAnswerProvisioningFailure struct {
@@ -9335,7 +9311,7 @@ func (value *OauthSetClientAnswerStatus) UnmarshalJSON(data []byte) error {
 type PairingAllowAgainAnswer struct {
 	ClientId string `json:"client_id"`
 	// revoked: its next hello pairs it anew
-	Standing PairingAllowAgainAnswerStanding `json:"standing"`
+	Standing string `json:"standing"`
 }
 
 // UnmarshalJSON reads a required field's presence and ignores a field it does not name.
@@ -9349,19 +9325,11 @@ func (answer *PairingAllowAgainAnswer) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// PairingAllowAgainAnswerStanding is one of "active", "suspended", "revoked", "removed".
-type PairingAllowAgainAnswerStanding string
-
-// UnmarshalJSON reads only the values the declaration lists.
-func (value *PairingAllowAgainAnswerStanding) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "active", "suspended", "revoked", "removed")
-}
-
 // PairingApproveAnswer is what pairing.approve answers.
 type PairingApproveAnswer struct {
 	ClientId string `json:"client_id"`
 	// active: the link serves it from now on
-	Standing PairingApproveAnswerStanding `json:"standing"`
+	Standing string `json:"standing"`
 }
 
 // UnmarshalJSON reads a required field's presence and ignores a field it does not name.
@@ -9373,14 +9341,6 @@ func (answer *PairingApproveAnswer) UnmarshalJSON(data []byte) error {
 	}
 	*answer = PairingApproveAnswer(value)
 	return nil
-}
-
-// PairingApproveAnswerStanding is one of "active", "suspended", "revoked", "removed".
-type PairingApproveAnswerStanding string
-
-// UnmarshalJSON reads only the values the declaration lists.
-func (value *PairingApproveAnswerStanding) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "active", "suspended", "revoked", "removed")
 }
 
 // PairingInstallsAnswer is what pairing.installs answers.
@@ -9439,10 +9399,10 @@ func (answer *PairingListAnswer) UnmarshalJSON(data []byte) error {
 }
 
 type PairingListAnswerClientsItem struct {
-	ClientId string                               `json:"client_id"`
-	Standing PairingListAnswerClientsItemStanding `json:"standing"`
+	ClientId string `json:"client_id"`
+	Standing string `json:"standing"`
 	// The credential it stands on
-	Source PairingListAnswerClientsItemSource `json:"source"`
+	Source string `json:"source"`
 	// ISO 8601
 	PairedAt string `json:"paired_at"`
 	// ISO 8601
@@ -9467,22 +9427,6 @@ func (answer *PairingListAnswerClientsItem) UnmarshalJSON(data []byte) error {
 	}
 	*answer = PairingListAnswerClientsItem(value)
 	return nil
-}
-
-// PairingListAnswerClientsItemStanding is one of "active", "suspended", "revoked", "removed".
-type PairingListAnswerClientsItemStanding string
-
-// UnmarshalJSON reads only the values the declaration lists.
-func (value *PairingListAnswerClientsItemStanding) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "active", "suspended", "revoked", "removed")
-}
-
-// PairingListAnswerClientsItemSource is one of "session", "api_key", "device_cert", "passkey", "install".
-type PairingListAnswerClientsItemSource string
-
-// UnmarshalJSON reads only the values the declaration lists.
-func (value *PairingListAnswerClientsItemSource) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "session", "api_key", "device_cert", "passkey", "install")
 }
 
 // PairingListAnswerClientsItemHolderKind is one of "chip", "software".
@@ -9513,7 +9457,7 @@ func (answer *PairingListAnswerClientsItemStorage) UnmarshalJSON(data []byte) er
 type PairingRemoveAnswer struct {
 	ClientId string `json:"client_id"`
 	// removed for a device, revoked for a passkey
-	Standing PairingRemoveAnswerStanding `json:"standing"`
+	Standing string `json:"standing"`
 }
 
 // UnmarshalJSON reads a required field's presence and ignores a field it does not name.
@@ -9525,14 +9469,6 @@ func (answer *PairingRemoveAnswer) UnmarshalJSON(data []byte) error {
 	}
 	*answer = PairingRemoveAnswer(value)
 	return nil
-}
-
-// PairingRemoveAnswerStanding is one of "active", "suspended", "revoked", "removed".
-type PairingRemoveAnswerStanding string
-
-// UnmarshalJSON reads only the values the declaration lists.
-func (value *PairingRemoveAnswerStanding) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "active", "suspended", "revoked", "removed")
 }
 
 // PairingRenewAnswer is what pairing.renew answers.
@@ -10365,10 +10301,10 @@ type VaultCreateAnswerEntry struct {
 	Name string                     `json:"name"`
 	Kind VaultCreateAnswerEntryKind `json:"kind"`
 	// Empty when the entry names none
-	ProviderHint string                       `json:"provider_hint"`
-	Status       VaultCreateAnswerEntryStatus `json:"status"`
-	FieldNames   []string                     `json:"field_names"`
-	OauthScopes  []string                     `json:"oauth_scopes"`
+	ProviderHint string   `json:"provider_hint"`
+	Status       string   `json:"status"`
+	FieldNames   []string `json:"field_names"`
+	OauthScopes  []string `json:"oauth_scopes"`
 	// Where its material may go
 	Destination *VaultCreateAnswerEntryDestination `json:"destination"`
 	AttachOnly  bool                               `json:"attach_only"`
@@ -10399,14 +10335,6 @@ type VaultCreateAnswerEntryKind string
 // UnmarshalJSON reads only the values the declaration lists.
 func (value *VaultCreateAnswerEntryKind) UnmarshalJSON(data []byte) error {
 	return decodeEnum(data, (*string)(value), "api_key", "oauth", "bundle")
-}
-
-// VaultCreateAnswerEntryStatus is one of "active", "needs_reauth", "revoked".
-type VaultCreateAnswerEntryStatus string
-
-// UnmarshalJSON reads only the values the declaration lists.
-func (value *VaultCreateAnswerEntryStatus) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "active", "needs_reauth", "revoked")
 }
 
 type VaultCreateAnswerEntryDestination struct {
@@ -10535,10 +10463,10 @@ type VaultListAnswerEntriesItem struct {
 	Name string                         `json:"name"`
 	Kind VaultListAnswerEntriesItemKind `json:"kind"`
 	// Empty when the entry names none
-	ProviderHint string                           `json:"provider_hint"`
-	Status       VaultListAnswerEntriesItemStatus `json:"status"`
-	FieldNames   []string                         `json:"field_names"`
-	OauthScopes  []string                         `json:"oauth_scopes"`
+	ProviderHint string   `json:"provider_hint"`
+	Status       string   `json:"status"`
+	FieldNames   []string `json:"field_names"`
+	OauthScopes  []string `json:"oauth_scopes"`
 	// Where its material may go
 	Destination *VaultListAnswerEntriesItemDestination `json:"destination"`
 	AttachOnly  bool                                   `json:"attach_only"`
@@ -10569,14 +10497,6 @@ type VaultListAnswerEntriesItemKind string
 // UnmarshalJSON reads only the values the declaration lists.
 func (value *VaultListAnswerEntriesItemKind) UnmarshalJSON(data []byte) error {
 	return decodeEnum(data, (*string)(value), "api_key", "oauth", "bundle")
-}
-
-// VaultListAnswerEntriesItemStatus is one of "active", "needs_reauth", "revoked".
-type VaultListAnswerEntriesItemStatus string
-
-// UnmarshalJSON reads only the values the declaration lists.
-func (value *VaultListAnswerEntriesItemStatus) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "active", "needs_reauth", "revoked")
 }
 
 type VaultListAnswerEntriesItemDestination struct {
@@ -10825,10 +10745,10 @@ func (answer *VaultStatusAnswer) UnmarshalJSON(data []byte) error {
 }
 
 type VaultStatusAnswerEntriesItem struct {
-	Id     string                             `json:"id"`
-	Name   string                             `json:"name"`
-	Kind   VaultStatusAnswerEntriesItemKind   `json:"kind"`
-	Status VaultStatusAnswerEntriesItemStatus `json:"status"`
+	Id     string                           `json:"id"`
+	Name   string                           `json:"name"`
+	Kind   VaultStatusAnswerEntriesItemKind `json:"kind"`
+	Status string                           `json:"status"`
 	// ISO 8601
 	CreatedAt string `json:"created_at"`
 	// ISO 8601
@@ -10854,14 +10774,6 @@ type VaultStatusAnswerEntriesItemKind string
 // UnmarshalJSON reads only the values the declaration lists.
 func (value *VaultStatusAnswerEntriesItemKind) UnmarshalJSON(data []byte) error {
 	return decodeEnum(data, (*string)(value), "api_key", "oauth", "bundle")
-}
-
-// VaultStatusAnswerEntriesItemStatus is one of "active", "needs_reauth", "revoked".
-type VaultStatusAnswerEntriesItemStatus string
-
-// UnmarshalJSON reads only the values the declaration lists.
-func (value *VaultStatusAnswerEntriesItemStatus) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "active", "needs_reauth", "revoked")
 }
 
 // WebhookCreateAnswer is what webhook.create answers.
