@@ -729,6 +729,8 @@ defmodule CyfrWeb.ContextGuardTest do
       bound!(2_000)
       {conn, token, _hash} = signed_in(conn, test_user())
       {view, _html} = mount_athanor(conn, "/compendium")
+      # The page's own read of its entries lands before the store goes.
+      render_async(view, 30_000)
       observer = self()
       reference = "r:local.review-result:1.0.0"
 
@@ -779,6 +781,7 @@ defmodule CyfrWeb.ContextGuardTest do
     test "a page drops a task's answer computed for another focus", %{conn: conn} do
       {conn, _token, _hash} = signed_in(conn, test_user())
       {view, _html} = mount_athanor(conn, "/compendium")
+      render_async(view, 30_000)
 
       pulled = fn -> :sys.get_state(view.pid).socket.assigns.pull_receipts end
       answer = fn ref -> {:ok, %{entry_ref: ref}} end
@@ -802,6 +805,8 @@ defmodule CyfrWeb.ContextGuardTest do
 
       _ = render(view)
       assert [%{receipt: %{entry: "r:local.b:1.0.0"}}] = pulled.()
+      # The answer taken reads the page's entries again, to its end.
+      Cyfr.Test.Sandbox.end_views()
     end
   end
 

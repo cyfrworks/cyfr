@@ -446,9 +446,9 @@ defmodule Opus.Browser do
   browser starts when none runs, after `start` (as `act/4`'s) says it
   may, and the window's images are scaled to fit `size`. Answers the
   watch, whose messages carry its reference (moduledoc), or `:not_owned`
-  for any other caller, which starts nothing: a key, a frame, a paired
-  device's channel, the command line's session (origin `programmatic`), a
-  person who no longer stands; `:too_many_watches`, `:turned_off`,
+  for any other caller, which starts nothing: a key (the command line's
+  among them), a frame, a paired device's channel, a person who no longer
+  stands; `:too_many_watches`, `:turned_off`,
   `:unavailable`, and `:closing` while its CYFR closes and no holder runs.
   """
   @spec watch(

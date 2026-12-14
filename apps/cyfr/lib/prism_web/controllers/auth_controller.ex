@@ -11,8 +11,8 @@ defmodule PrismWeb.AuthController do
 
   - `POST /auth/logout` - Browser sign-out (cookie session, forgery-guarded)
 
-  An API caller's sign-out and session read, by bearer token, are the
-  HTTP API's, not the browser's.
+  The HTTP API takes an API key alone, so it has no session to sign out:
+  `key.revoke` retires a key.
   """
 
   use PrismWeb, :controller
