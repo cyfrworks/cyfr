@@ -1466,6 +1466,34 @@ defmodule Sanctum.Gate.CatalogTest do
         do: {name, value}
   end
 
+  # Each reader moved to the one name refuses what is no operation's name
+  # before it reads the catalog: with the catalog unloaded, the old
+  # readers, which split on a dot and looked the tool up, raise.
+  describe "a reader of the one name, with the catalog unloaded" do
+    test "a tincture's request rule refuses a hyphened name" do
+      unloaded(fn ->
+        assert {:error, {:invalid_tincture, _}} = Compendium.tincture_request_operation("a-b.c")
+      end)
+    end
+
+    test "an outside key with a dot in it is offered without a setting looked up" do
+      unloaded(fn ->
+        assert %{"srv:x.y" => "offered"} = Aqua.Offered.resolve(["srv:x.y"], {:ok, false})
+      end)
+    end
+
+    test "a hyphened name has no words, reduces no authority and describes nothing" do
+      ctx = Sanctum.TestContext.local()
+
+      unloaded(fn ->
+        refute Catalog.reduces_authority?("a-b.c")
+        assert is_nil(Catalog.words("a-b.c"))
+        assert :none = Catalog.receipt(ctx, "a-b.c", %{}, %{})
+        assert {:ok, %{details: %{}, takes: %{}}} = Catalog.describe(ctx, "a-b.c", %{})
+      end)
+    end
+  end
+
   defp following?(name) do
     [tool, action] = String.split(name, ".", parts: 2)
     Catalog.follows_setting?(tool, action)

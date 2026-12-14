@@ -1213,6 +1213,29 @@ defmodule Emissary.Web.DeviceChannelTest do
                ]
     end
 
+    test "a lapsed certificate closes the channel 4408 at its next intent, a second action in it or not",
+         %{session_ctx: session_ctx} do
+      Sanctum.Test.Settings.put("device_cert_seconds", 1)
+      device = pair!(session_ctx)
+      state = proven(device)
+      past_expiry(device.cert)
+
+      # Knowing who is calling comes before the name is taken apart: the
+      # certificate's re-read refuses first, as for any intent.
+      for args <- [
+            %{"stream" => "prompt.changes", "action" => nil},
+            %{"stream" => "prompt.changes"}
+          ] do
+        assert {:stop, :normal, {4408, "unauthenticated"}, [{:text, json}], closed} =
+                 send_frame(state, intent_message("x1", "streams.open", args))
+
+        assert {:answer, %{id: "x1", error: %{"class" => "unauthenticated"}}} = decoded(json)
+        assert closed.closed
+        refute closed.standing
+        assert closed.grants == %{}
+      end
+    end
+
     test "a connection holds at most 16 grants", %{session_ctx: session_ctx} do
       state = proven(pair!(session_ctx))
 

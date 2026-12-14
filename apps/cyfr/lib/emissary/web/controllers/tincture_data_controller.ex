@@ -69,7 +69,9 @@ defmodule Emissary.Web.TinctureDataController do
 
   Each request is charged the invocation rate of its frame credential
   (`Emissary.Web.FrameAdmission.charge/1`), refused over its bound with a
-  typed refusal.
+  typed refusal. An action whose arguments name an action, its operation
+  naming it (`Prima.OperationName.call/2`), is refused `invalid_argument`
+  once its frame is known and before it is charged or checked.
 
   Every answer, a refusal included, is the wire's own shape; a refusal
   made here is the request's one recorded decision
