@@ -810,10 +810,11 @@ func pointed(root any, pointer string) any {
 	return node
 }
 
-// StubArgument is a tool as the stub's one argument: its name,
-// description and parameters as the stub's inputSchema.
+// StubArgument is a tool as the stub's one argument: the wire's own tool,
+// `{description, name, parameters}` in that order (Opus.Brain.Wire
+// measures the same bytes), which the stub lists in MCP's form.
 func StubArgument(t Tool) ([]byte, error) {
-	return Marshal(map[string]any{"name": t.Name, "description": t.Description, "inputSchema": t.Parameters})
+	return Marshal(map[string]any{"name": t.Name, "description": t.Description, "parameters": t.Parameters})
 }
 
 // ToolsBytes is what tools take as the stub's arguments, each a JSON

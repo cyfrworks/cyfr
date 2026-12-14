@@ -10,7 +10,8 @@ import (
 	"testing"
 )
 
-const files = `{"name":"files","description":"Read the athanor's files","inputSchema":{"type":"object","properties":{"path":{"type":"string"}},"additionalProperties":false}}`
+// files is a tool as the stub's argument, in the brain wire's own form.
+const files = `{"name":"files","description":"Read the athanor's files","parameters":{"type":"object","properties":{"path":{"type":"string"}},"additionalProperties":false}}`
 
 // exchange sends each message to a stub serving tools and answers what it
 // wrote back, one decoded response per line.
@@ -82,7 +83,7 @@ func TestListsTheToolsItWasGivenInOrder(t *testing.T) {
 	schema, _ := json.Marshal(first["inputSchema"])
 	if first["name"] != "files" || first["description"] != "Read the athanor's files" ||
 		string(schema) != `{"additionalProperties":false,"properties":{"path":{"type":"string"}},"type":"object"}` {
-		t.Fatalf("the first tool as given: %v", first)
+		t.Fatalf("the first tool as given, its parameters as MCP's inputSchema: %v", first)
 	}
 	second := listed[1].(map[string]any)
 	if second["name"] != "github__create_issue" || second["inputSchema"].(map[string]any)["type"] != "object" {
@@ -150,7 +151,7 @@ func TestAToolListThatIsNoToolListIsRefused(t *testing.T) {
 		{`{"name":""}`},
 		{`[1,2]`},
 		{`{"name":"a"}`, `{"name":"a"}`},
-		{`{"name":"a","inputSchema":"object"}`},
+		{`{"name":"a","parameters":"object"}`},
 		{`{"name":"` + strings.Repeat("n", 129) + `"}`},
 	} {
 		if _, err := parseTools(args); err == nil {

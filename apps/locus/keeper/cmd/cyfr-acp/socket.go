@@ -85,12 +85,8 @@ func (d *driver) socketRequest(s *toolSocket, conn net.Conn, r toolsock.Request)
 		return nil
 	}
 	if r.Op == "list" {
-		tools := make([]toolsock.Tool, 0, len(d.tools))
-		for _, t := range d.tools {
-			tools = append(tools, toolsock.Tool{Name: t.Name, Description: t.Description, InputSchema: t.Parameters})
-		}
 		// A listing its client was not handed does not qualify the start.
-		if reply(conn, toolsock.Listing{Tools: tools}) != nil {
+		if reply(conn, toolsock.Listing{Tools: d.tools}) != nil {
 			return nil
 		}
 		d.listed = true

@@ -12,6 +12,8 @@ import (
 	"os"
 	"testing"
 	"time"
+
+	"github.com/cyfr/locus/keeper/internal/brainwire"
 )
 
 func listen(t *testing.T) (string, *net.UnixListener) {
@@ -52,7 +54,7 @@ func serveOne(l *net.UnixListener, answer any) (<-chan Request, <-chan error) {
 
 func TestAListAndACallCrossTheSocket(t *testing.T) {
 	name, l := listen(t)
-	tools := []Tool{{Name: "files", Description: "Read the athanor's files", InputSchema: json.RawMessage(`{"type":"object"}`)}}
+	tools := []brainwire.Tool{{Name: "files", Description: "Read the athanor's files", Parameters: json.RawMessage(`{"type":"object"}`)}}
 	requests, errs := serveOne(l, Listing{Tools: tools})
 	var listing Listing
 	if err := Ask(name, Request{Op: "list"}, &listing); err != nil {
@@ -65,7 +67,7 @@ func TestAListAndACallCrossTheSocket(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(listing.Tools) != 1 || listing.Tools[0].Name != "files" || listing.Tools[0].Description != "Read the athanor's files" ||
-		string(listing.Tools[0].InputSchema) != `{"type":"object"}` {
+		string(listing.Tools[0].Parameters) != `{"type":"object"}` {
 		t.Fatalf("the listing as answered: %+v", listing)
 	}
 
