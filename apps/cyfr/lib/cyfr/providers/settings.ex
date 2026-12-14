@@ -31,14 +31,14 @@ defmodule Cyfr.Providers.Settings do
   def tools do
     alias Prima.{Arg, Operation}
 
-    key = Arg.new("key", :string, required: true, description: "The setting, as list names it")
+    key = Arg.new("key", :string, required: true, description: "The setting's key")
 
     revision =
       Arg.new("revision", :integer,
         required: true,
         min: 0,
         description:
-          "The store revision the change is made against, as list answered it; a write " <>
+          "The store revision the change is made against, as it was read; a write " <>
             "made since refuses the change"
       )
 
@@ -47,6 +47,7 @@ defmodule Cyfr.Providers.Settings do
         [
           Operation.new("settings", "list", "List platform settings", [],
             scope: :platform,
+            answers: [listing_answer()],
             kind: :read,
             planes: [:external]
           ),
@@ -63,11 +64,13 @@ defmodule Cyfr.Providers.Settings do
               revision
             ],
             scope: :platform,
+            answers: [setting_answer("The setting as written")],
             kind: :write,
             planes: [:external]
           ),
           Operation.new("settings", "reset", "Reset a platform setting", [key, revision],
             scope: :platform,
+            answers: [setting_answer("The setting back on its default")],
             kind: :write,
             planes: [:external]
           )
@@ -79,6 +82,70 @@ defmodule Cyfr.Providers.Settings do
         title: "Platform Settings"
       )
     ]
+  end
+
+  # What settings' actions answer, as `Cyfr.Platform.Settings` builds it.
+  # A value is the setting's own JSON. No word of an entry names an
+  # action.
+  defp listing_answer do
+    alias Prima.Arg
+
+    text = fn name, opts -> Arg.new(name, :string, [required: true] ++ opts) end
+
+    setting =
+      Arg.new(
+        nil,
+        {:record,
+         [
+           text.("key", []),
+           text.("group", []),
+           text.("stale", description: "How work in flight takes a change"),
+           text.("variable", description: "The environment variable that pins it"),
+           text.("doc", nullable: true),
+           Arg.new("value", :json, required: true, nullable: true),
+           Arg.new("default", :json, required: true, nullable: true),
+           text.("source", enum: ["environment", "administrator", "default"]),
+           Arg.new("revision", :integer,
+             required: true,
+             nullable: true,
+             description: "The stored row's, null for none"
+           ),
+           text.("set_by", nullable: true),
+           text.("set_at", nullable: true, description: "ISO 8601")
+         ]}
+      )
+
+    Arg.new(
+      "listing",
+      {:record,
+       [
+         Arg.new("revision", :integer,
+           required: true,
+           description: "The store revision a change is made against"
+         ),
+         Arg.new("settings", {:array, setting}, required: true),
+         Arg.new("count", :integer, required: true)
+       ]},
+      description: "Every setting, with the store revision"
+    )
+  end
+
+  defp setting_answer(description) do
+    alias Prima.Arg
+
+    Arg.new(
+      "setting",
+      {:record,
+       [
+         Arg.new("key", :string, required: true),
+         Arg.new("value", :json, required: true, nullable: true),
+         Arg.new("revision", :integer,
+           required: true,
+           description: "The store revision after the change"
+         )
+       ]},
+      description: description
+    )
   end
 
   @impl true

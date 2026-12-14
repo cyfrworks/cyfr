@@ -307,11 +307,13 @@ defmodule Aqua.Providers.Thread do
     Operation.tool(
       [
         Operation.new("thread", "today", "Today's thread", [],
+          answers: [thread_answer("thread", "Today's daily thread, made if there was none")],
           kind: :write,
           planes: [:external],
           consent: :interactive
         ),
         Operation.new("thread", "list", "List thread", [],
+          answers: [threads_answer()],
           kind: :read,
           planes: [:external],
           consent: :interactive
@@ -323,8 +325,11 @@ defmodule Aqua.Providers.Thread do
           [
             Arg.new("thread", :string,
               required: true,
-              description: "Thread id (all actions except today and list)"
+              description: "The thread's id"
             )
+          ],
+          answers: [
+            thread_answer("thread", "The thread, and whether a turn runs in it", waiting_fields())
           ],
           kind: :read,
           planes: [:external],
@@ -337,7 +342,7 @@ defmodule Aqua.Providers.Thread do
           [
             Arg.new("thread", :string,
               description:
-                "send: a workspace thread; with none, or a daily thread, the send joins today's daily thread"
+                "send: a workspace thread; with none, or a daily thread, the message joins the daily thread of the day it is accepted"
             ),
             Arg.new("message", :string,
               description:
@@ -357,7 +362,8 @@ defmodule Aqua.Providers.Thread do
                     Arg.new("size", :integer, required: true)
                   ]}
                )},
-              description: "send: the refs `attach` answered for this message id"
+              description:
+                "send: the refs the files stored under this message id were answered with"
             ),
             Arg.new("client_id", :string,
               required: true,
@@ -369,7 +375,7 @@ defmodule Aqua.Providers.Thread do
             ),
             Arg.new("id", :string,
               description:
-                "send: a pre-minted message id (mint one, attach the files under it, then send)"
+                "send: a pre-minted message id, under which its files were stored first"
             ),
             Arg.new("model", :string, description: "send: a model override for this turn"),
             Arg.new(
@@ -383,6 +389,7 @@ defmodule Aqua.Providers.Thread do
                 "send: the shared thread the question is asked beside (shared_thread_id, title), bound into the turn it opens: that turn's threads reads address that chat alone"
             )
           ],
+          answers: [accepted_answer()],
           kind: :write,
           planes: [:external],
           consent: :interactive
@@ -394,11 +401,11 @@ defmodule Aqua.Providers.Thread do
           [
             Arg.new("thread", :string,
               required: true,
-              description: "Thread id (all actions except today and list)"
+              description: "The thread's id"
             ),
             Arg.new("message_id", :string,
               required: true,
-              description: "attach: the message the files belong to"
+              description: "The message the files belong to"
             ),
             Arg.new(
               "files",
@@ -413,9 +420,10 @@ defmodule Aqua.Providers.Thread do
                   ]}
                )},
               required: true,
-              description: "attach: the files as {filename, media_type, data} with base64 data"
+              description: "The files as {filename, media_type, data} with base64 data"
             )
           ],
+          answers: [attached_answer()],
           kind: :write,
           planes: [:external],
           consent: :interactive
@@ -427,14 +435,14 @@ defmodule Aqua.Providers.Thread do
           [
             Arg.new("thread", :string,
               required: true,
-              description: "Thread id (all actions except today and list)"
+              description: "The thread's id"
             ),
             Arg.new("message_id", :string,
               required: true,
-              description:
-                "discard: the unsent message whose files this session attached, which go"
+              description: "The unsent message whose files this session stored, which go"
             )
           ],
+          answers: [discarded_answer()],
           kind: :write,
           planes: [:external],
           consent: :interactive
@@ -446,9 +454,10 @@ defmodule Aqua.Providers.Thread do
           [
             Arg.new("thread", :string,
               required: true,
-              description: "Thread id (all actions except today and list)"
+              description: "The thread's id"
             )
           ],
+          answers: [stopped_answer()],
           kind: :write,
           planes: [:external],
           consent: :interactive
@@ -460,15 +469,22 @@ defmodule Aqua.Providers.Thread do
           [
             Arg.new("thread", :string,
               required: true,
-              description: "Thread id (all actions except today and list)"
+              description: "The thread's id"
             ),
             Arg.new("after_seq", :integer,
-              description:
-                "events: replay messages after this seq. Omit to start from the beginning."
+              description: "Replay messages after this seq. Omit to start from the beginning."
             ),
             Arg.new("limit", :integer,
               description:
-                "events: rows per page (default and ceiling 500; in a turn, posts only, at most #{@read_page_max}). Page by passing the returned cursor as after_seq."
+                "Rows per page (default and ceiling 500; in a turn, posts only, at most #{@read_page_max}). Page by passing the answered cursor as after_seq."
+            )
+          ],
+          answers: [
+            messages_answer("messages", "The thread's messages, read outside a turn", []),
+            messages_answer(
+              "turn_messages",
+              "The thread's posts, read in a turn, with the threads they carry",
+              [read_threads_field()]
             )
           ],
           kind: :read,
@@ -486,16 +502,23 @@ defmodule Aqua.Providers.Thread do
               required: true,
               max: @query_max,
               description:
-                "search: the words to find in past posts and cards of the daily and workspace threads, matched as written, case ignored (at most #{@query_max} bytes)"
+                "The words to find in past posts and cards of the daily and workspace threads, matched as written, case ignored (at most #{@query_max} bytes)"
             ),
             Arg.new("limit", :integer,
               min: 1,
               max: @search_max,
-              description:
-                "search: how many posts to answer at most (default and ceiling #{@search_max})"
+              description: "How many posts to answer at most (default and ceiling #{@search_max})"
             ),
             Arg.new("before", :string,
-              description: "search: the next a previous answer gave, for older posts"
+              description: "The next a previous answer gave, for older posts"
+            )
+          ],
+          answers: [
+            results_answer("results", "The posts found, outside a turn", []),
+            results_answer(
+              "turn_results",
+              "The posts found in a turn, with the threads they carry",
+              [read_threads_field()]
             )
           ],
           kind: :read,
@@ -511,16 +534,16 @@ defmodule Aqua.Providers.Thread do
           [
             Arg.new("thread", :string,
               required: true,
-              description: "Thread id (all actions except today and list)"
+              description: "The thread's id"
             ),
             Arg.new("message_ids", {:array, Arg.new(nil, :string)},
               required: true,
               description:
-                "aloud: your own messages to copy, in any order — or your assistant's replies to you in your own athanor"
+                "Your own messages to copy, in any order — or your assistant's replies to you in your own athanor"
             ),
             Arg.new("target_thread", :string,
               required: true,
-              description: "aloud: the shared thread (sth_…) to say them in, which you sit in"
+              description: "The shared thread (sth_…) to say them in, which you sit in"
             ),
             Arg.new("client_id", :string,
               required: true,
@@ -528,9 +551,10 @@ defmodule Aqua.Providers.Thread do
               # An id of white space names nothing a retry could find.
               pattern: "\\S",
               description:
-                "aloud: the caller's own id for this paste, kept for every retry of it, so a retry posts no line twice; a new paste carries a new one"
+                "The caller's own id for this paste, kept for every retry of it, so a retry says no line twice; a new paste carries a new one"
             )
           ],
+          answers: [pasted_answer()],
           kind: :write,
           planes: [:external],
           consent: :interactive,
@@ -557,8 +581,16 @@ defmodule Aqua.Providers.Thread do
           [
             Arg.new("thread", :string,
               required: true,
-              description: "Thread id (all actions except today and list)"
+              description: "The thread's id"
             )
+          ],
+          answers: [
+            thread_answer("archived", "A daily or workspace thread, archived", [
+              Arg.new("archived", :boolean, required: true)
+            ]),
+            thread_answer("retired", "A crew member's thread, retired", [
+              Arg.new("retired", :boolean, required: true)
+            ])
           ],
           kind: :write,
           planes: [:external],
@@ -577,16 +609,17 @@ defmodule Aqua.Providers.Thread do
           [
             Arg.new("thread", :string,
               required: true,
-              description: "Thread id (all actions except today and list)"
+              description: "The thread's id"
             ),
             # Bounded by their rule alone (`Aqua.Crew.parse_tags/2`), which
             # measures them as kept.
             Arg.new("tags", {:array, Arg.new(nil, :string)},
               required: true,
               description:
-                "tags: a workspace thread's tags, its whole new list, at most #{Aqua.Crew.tags_max()} of at most #{Aqua.Crew.tag_max()} characters each, on one line with no comma; an empty list clears them"
+                "A workspace thread's tags, all of them, at most #{Aqua.Crew.tags_max()} of at most #{Aqua.Crew.tag_max()} characters each, on one line with no comma; none clears them"
             )
           ],
+          answers: [thread_answer("thread", "The workspace thread with its new tags")],
           kind: :write,
           planes: [:external],
           consent: :interactive
@@ -597,7 +630,7 @@ defmodule Aqua.Providers.Thread do
           "Post in thread",
           [
             Arg.new("text", :string,
-              description: "post: the post's text (at most 32 KiB)",
+              description: "The text (at most 32 KiB)",
               max: 32768
             ),
             Arg.new(
@@ -612,8 +645,7 @@ defmodule Aqua.Providers.Thread do
                     Arg.new("data", :string, required: true, bulk: true)
                   ]}
                )},
-              description:
-                "post: files the post carries, as {filename, media_type, data} with base64 data"
+              description: "Files it carries, as {filename, media_type, data} with base64 data"
             ),
             Arg.new(
               "links",
@@ -626,18 +658,19 @@ defmodule Aqua.Providers.Thread do
                     Arg.new("title", :string)
                   ]}
                )},
-              description: "post: links the post shows, each {url, title}; never fetched"
+              description: "Links it shows, each {url, title}; never fetched"
             ),
             Arg.new("screenshot", :string,
               max: 64,
               description:
-                "post: the message_id a browser.screenshot of this turn answered; the post shows that picture"
+                "The message_id a screenshot this turn took answered; it shows that picture"
             ),
             Arg.new("card", :string,
               description:
-                "post: the key of a card of this thread the post is on, like C17; its files then stand on that card"
+                "The key of a card of this thread it is on, like C17; its files then stand on that card"
             )
           ],
+          answers: [posted_answer()],
           kind: :write,
           planes: [:in_chain]
         ),
@@ -648,9 +681,10 @@ defmodule Aqua.Providers.Thread do
           [
             Arg.new("thread", :string,
               required: true,
-              description: "Thread id (all actions except today and list)"
+              description: "The thread's id"
             )
           ],
+          answers: [deletion_answer()],
           kind: :read,
           planes: [:external],
           consent: :interactive
@@ -662,24 +696,25 @@ defmodule Aqua.Providers.Thread do
           [
             Arg.new("thread", :string,
               required: true,
-              description: "Thread id (all actions except today and list)"
+              description: "The thread's id"
             ),
             Arg.new("shown_threads", {:array, Arg.new(nil, :string)},
               required: true,
               description:
-                "delete: the ids of the threads that go, as thread.deletion answers them; the delete is refused when they moved"
+                "The ids of the threads that go, as shown before; refused when they moved"
             ),
             Arg.new("shown_readers", {:array, Arg.new(nil, :string)},
               required: true,
               description:
-                "delete: the ids of the threads that read them, as thread.deletion answers them; the delete is refused when they moved"
+                "The ids of the threads that read them, as shown before; refused when they moved"
             ),
             Arg.new("shown_working", {:array, Arg.new(nil, :string)},
               required: true,
               description:
-                "delete: the ids of the work it ends, as thread.deletion answers them (working); the delete is refused when it would end work not among them"
+                "The ids of the work it ends, as shown before (working); refused when it would end work not among them"
             )
           ],
+          answers: [deleted_answer()],
           kind: :destructive,
           planes: [:external],
           consent: :interactive,
@@ -727,39 +762,40 @@ defmodule Aqua.Providers.Thread do
           [
             Arg.new("member", :string,
               required: true,
-              description: "ask: the crew member to hand the job to (crew.list names them)"
+              description: "The crew member to hand the job to, by name"
             ),
             Arg.new("task", :string,
               required: true,
-              description:
-                "ask: the job, with everything the member needs to do it (at most 32 KiB)",
+              description: "The job, with everything the member needs to do it (at most 32 KiB)",
               max: 32768
             ),
             Arg.new("title", :string,
               description:
-                "ask: a short title for the job, plain text on one line of at most #{Aqua.Crew.title_max()} characters, that a canvas shows for it; omit for none",
+                "A short title for the job, plain text on one line of at most #{Aqua.Crew.title_max()} characters, that a canvas shows for it; omit for none",
               max: Aqua.Crew.title_max()
             ),
             Arg.new("card", :string,
               description:
-                "ask: the key of a card of this thread the job is on, like C17; the member reads its title and text as they are now, after the job"
+                "The key of a card of this thread the job is on, like C17; the member reads its title and text as they are now, after the job"
             ),
             Arg.new("scrolls", {:array, Arg.new(nil, :string)},
               description:
-                "ask: the full names of this athanor's scrolls the member is to follow, each its pack and its name like 'mine:research', handed over with the job and read after it"
+                "The full names of this athanor's scrolls the member is to follow, each its pack and its name like 'mine:research', handed over with the job and read after it"
             ),
             Arg.new("options", {:map, Arg.new(nil, :json)},
-              description: "ask: options for the member's brain, those it declares"
+              description: "Options for the member's brain, those it declares"
             ),
             Arg.new("files", :boolean,
               description:
-                "ask: true to pass on with the job every file of the message this turn answers, which the member finds in its own thread; the answer says how many went"
+                "True to pass on with the job every file of the message this turn answers, which the member finds in its own thread; the answer says how many went"
             )
           ],
+          answers: [asked_answer()],
           kind: :write,
           planes: [:in_chain]
         ),
         Operation.new("crew", "list", "List crew", [],
+          answers: [members_answer()],
           kind: :read,
           planes: [:in_chain],
           recovery: :replay_safe
@@ -778,13 +814,14 @@ defmodule Aqua.Providers.Thread do
     thread =
       Arg.new("thread", :string,
         description:
-          "page, state, put: the id of a shared thread the person sits in, as threads.list names it, and for a question asked beside a chat that chat alone; state and put without it act on this thread's own state, the Daily shelf's from a daily thread; any other thread named, this one among them, is not found"
+          "The id of a shared thread the person sits in, and for a question asked beside a chat that chat alone; without it, this thread's own, the Daily shelf's from a daily thread; any other thread named, this one among them, is not found"
       )
 
     # In a chain only; page, state and put from the soul's own step alone.
     Operation.tool(
       [
         Operation.new("threads", "list", "List threads", [],
+          answers: [shared_threads_answer()],
           kind: :read,
           planes: [:in_chain],
           recovery: :replay_safe
@@ -796,7 +833,15 @@ defmodule Aqua.Providers.Thread do
           [
             Arg.new("thread", :string,
               required: true,
-              description: "read: the thread's id, as threads.list names it"
+              description: "The shared thread's id"
+            )
+          ],
+          answers: [
+            excerpt_answer(
+              "excerpt",
+              "The thread's newest lines",
+              "unread",
+              "How many of its lines the person has not seen"
             )
           ],
           kind: :read,
@@ -810,14 +855,21 @@ defmodule Aqua.Providers.Thread do
           [
             Arg.new("thread", :string,
               required: true,
-              description: "search: the thread's id, as threads.list names it"
+              description: "The shared thread's id"
             ),
             Arg.new("q", :string,
               required: true,
               min: 1,
               max: 256,
-              description:
-                "search: the words a line holds, matched as they are written, case folded"
+              description: "The words a line holds, matched as they are written, case folded"
+            )
+          ],
+          answers: [
+            excerpt_answer(
+              "found",
+              "The thread's lines that hold the words",
+              "count",
+              "How many lines hold them"
             )
           ],
           kind: :read,
@@ -836,6 +888,7 @@ defmodule Aqua.Providers.Thread do
                 "the canvas page places: one of the person's canvas versions, its reference with its version, like t:publisher.name:1.0.0"
             )
           ],
+          answers: [placed_answer()],
           kind: :write,
           planes: [:in_chain]
         ),
@@ -847,9 +900,10 @@ defmodule Aqua.Providers.Thread do
             thread,
             Arg.new("key", :string,
               description:
-                "state: one key; none reads every key that fits the answer's 16 KiB, newest first"
+                "One key; none answers every key that fits the answer's 16 KiB, newest first"
             )
           ],
+          answers: [state_answer()],
           kind: :read,
           planes: [:in_chain],
           recovery: :replay_safe
@@ -860,19 +914,20 @@ defmodule Aqua.Providers.Thread do
           "Put a thread's state",
           [
             thread,
-            Arg.new("key", :string, required: true, description: "put: the key written"),
+            Arg.new("key", :string, required: true, description: "The key written"),
             Arg.new("value", :string,
               required: true,
               bulk: true,
-              description: "put: the key's new value as JSON text; null removes the key"
+              description: "The key's new value as JSON text; null removes the key"
             ),
             Arg.new("base", :integer,
               required: true,
               min: 0,
               description:
-                "put: the key's revision as state answered it, 0 for a key it did not hold"
+                "The key's revision as it was read, 0 for a key the thread did not hold"
             )
           ],
+          answers: [written_answer()],
           kind: :write,
           planes: [:in_chain]
         )
@@ -881,6 +936,304 @@ defmodule Aqua.Providers.Thread do
         "The person's shared threads, the ones they sit in with other people: list names each with its people, when it last moved, how many of its messages the person has not seen and whether the person archived it; read gives a thread's newest lines, each by who said it, with those the person has not seen marked (unread); search gives up to 20 of its lines that hold the words asked, newest first. Reading marks nothing read and writes nothing. Read a thread only when the person's question needs it. A question asked beside a chat addresses that chat alone: list names only it, marked asked_here, and any other thread named is refused. page places one of the person's canvases as a shared thread's page; state reads a thread's state, newest first, each key with who set it, by a page or by an Aqua, as many as fit 16 KiB, an answer cut short naming in left_out how many keys it left out; put writes one key. Place a page, or put a shared thread's state, only when the person asks; nothing here writes a line.",
       title: "Shared threads"
     )
+  end
+
+  # What thread's, crew's and threads' actions answer, as their handlers
+  # build it below. No word of an entry names an action: a view of a tool
+  # shows these to a caller shown only some of its actions. An entry
+  # sharing a field with another of its action's declares it alike.
+
+  defp text(name, opts \\ []), do: Prima.Arg.new(name, :string, [required: true] ++ opts)
+  defp count(name, opts \\ []), do: Prima.Arg.new(name, :integer, [required: true] ++ opts)
+  defp flag(name, opts \\ []), do: Prima.Arg.new(name, :boolean, [required: true] ++ opts)
+  defp record(name, fields, opts), do: Prima.Arg.new(name, {:record, fields}, opts)
+
+  defp list_of(name, item, opts \\ []),
+    do: Prima.Arg.new(name, {:array, item}, [required: true] ++ opts)
+
+  defp ids(name, opts \\ []), do: list_of(name, Prima.Arg.new(nil, :string), opts)
+
+  defp read_threads_field,
+    do: ids("read_threads", description: "The threads whose posts the answer carries")
+
+  # A thread as `render_thread/1` answers it.
+  defp thread_fields do
+    [
+      text("id"),
+      text("title"),
+      text("kind"),
+      ids("tags"),
+      text("day", nullable: true, description: "A daily thread's date, ISO 8601"),
+      text("parent_id", nullable: true),
+      text("agent", nullable: true, description: "A crew member's thread's member"),
+      text("archived_at", nullable: true, description: "ISO 8601"),
+      text("retired_at", nullable: true, description: "ISO 8601"),
+      text("created_by"),
+      text("last_message_at", nullable: true, description: "ISO 8601"),
+      text("at", description: "When it was made, ISO 8601")
+    ]
+  end
+
+  # Whether a turn runs in the thread and how many wait behind it
+  # (`waiting/2`).
+  defp waiting_fields, do: [flag("sent"), flag("running"), count("queued")]
+
+  defp thread_answer(name, description, more \\ []),
+    do: record(name, thread_fields() ++ more, description: description)
+
+  defp threads_answer do
+    record(
+      "threads",
+      [list_of("threads", record(nil, thread_fields(), [])), count("count")],
+      description: "The person's threads"
+    )
+  end
+
+  defp accepted_answer do
+    record(
+      "accepted",
+      [
+        flag("accepted"),
+        text("message_id"),
+        count("seq"),
+        text("turn_id", nullable: true),
+        flag("replayed", description: "Whether its client id was accepted before"),
+        text("admitted",
+          enum: ["turn", "steer", "content"],
+          description:
+            "How it was taken: a turn of its own, a steer of the running one, or content"
+        ),
+        text("thread", description: "The thread it joined")
+      ] ++ waiting_fields(),
+      description: "The message accepted"
+    )
+  end
+
+  # `Aqua.Attachments.store/4`'s ref of one stored file.
+  defp stored_file do
+    record(
+      nil,
+      [text("filename"), text("stored_name"), text("media_type"), count("size")],
+      []
+    )
+  end
+
+  defp attached_answer do
+    record("attached", [text("message_id"), list_of("attachments", stored_file())],
+      description: "The files stored under the message, as its send names them"
+    )
+  end
+
+  defp discarded_answer do
+    record("discarded", [text("message_id"), ids("discarded", description: "Stored names")],
+      description: "The files of the unsent message that went"
+    )
+  end
+
+  defp stopped_answer, do: record("stopped", [flag("stopped")], description: "The turn stopped")
+
+  # A message as `render/1` answers it; in a turn its content is worded
+  # as `Aqua.Reader` reads it to a model.
+  defp message_record do
+    record(
+      nil,
+      [
+        text("id"),
+        count("seq"),
+        text("author"),
+        text("kind"),
+        text("content"),
+        text("status", nullable: true),
+        text("sent_by"),
+        text("reply_to", nullable: true),
+        text("outcome", nullable: true),
+        text("workspace", nullable: true),
+        text("at", description: "ISO 8601")
+      ],
+      []
+    )
+  end
+
+  defp messages_answer(name, description, more) do
+    record(
+      name,
+      [
+        text("thread"),
+        list_of("messages", message_record()),
+        count("cursor",
+          nullable: true,
+          description: "The seq of the last message answered, to read on after; null for none"
+        )
+      ] ++ more,
+      description: description
+    )
+  end
+
+  # One post found (`pointer/2`): a daily thread's by its day, any other's
+  # by its title.
+  defp found_post do
+    record(
+      nil,
+      [
+        text("thread"),
+        text("kind"),
+        text("message"),
+        count("seq"),
+        text("by"),
+        text("at", description: "ISO 8601"),
+        text("snippet"),
+        Prima.Arg.new("day", :string, description: "A daily thread's date, ISO 8601"),
+        Prima.Arg.new("title", :string, description: "Any other thread's title")
+      ],
+      []
+    )
+  end
+
+  defp results_answer(name, description, more) do
+    record(
+      name,
+      [
+        list_of("results", found_post()),
+        count("count"),
+        text("next", nullable: true, description: "Where older posts start; null for none")
+      ] ++ more,
+      description: description
+    )
+  end
+
+  defp pasted_answer do
+    record(
+      "pasted",
+      [
+        count("said_aloud", description: "Lines said now"),
+        count("already_there", description: "Lines a paste sent again found there already"),
+        text("target_thread")
+      ],
+      description: "The lines said aloud into the shared thread"
+    )
+  end
+
+  defp posted_answer do
+    record(
+      "posted",
+      [
+        text("posted", description: "The post's id"),
+        text("thread"),
+        count("seq"),
+        count("files", description: "How many files it carries")
+      ],
+      description: "The turn's post"
+    )
+  end
+
+  defp named(fields), do: record(nil, fields, [])
+
+  defp deletion_answer do
+    record(
+      "deletion",
+      [
+        text("thread"),
+        list_of("threads", named([text("id"), text("name")]), description: "The threads that go"),
+        list_of("readers", named([text("id"), text("name")]),
+          description: "The threads that forget them"
+        ),
+        list_of("working", named([text("id"), text("thread")]),
+          description: "The work it ends, by the thread it runs in"
+        )
+      ],
+      description: "What deleting the thread takes"
+    )
+  end
+
+  defp deleted_answer do
+    record(
+      "deleted",
+      [
+        text("thread"),
+        ids("deleted", description: "The threads that went"),
+        ids("readers", description: "The threads that forgot them"),
+        ids("stopped", description: "The turns stopped"),
+        ids("not_stopped", description: "The turns not confirmed stopped")
+      ],
+      description: "What went"
+    )
+  end
+
+  defp asked_answer do
+    record(
+      "asked",
+      [
+        text("request", description: "The request's id"),
+        text("member"),
+        text("status"),
+        text("note"),
+        Prima.Arg.new("files", :integer, description: "How many files went with the job")
+      ],
+      description: "The job handed over"
+    )
+  end
+
+  defp members_answer do
+    member = named([text("name"), text("brain"), text("good_at"), text("avoid")])
+
+    record("members", [list_of("members", member), count("count")],
+      description: "The crew members whose brain is ready"
+    )
+  end
+
+  defp shared_threads_answer do
+    shared =
+      named([
+        text("id"),
+        text("title", nullable: true),
+        ids("people"),
+        text("last_activity", description: "ISO 8601"),
+        count("unread"),
+        flag("archived"),
+        Prima.Arg.new("asked_here", :boolean,
+          description: "Present for a question asked beside this chat"
+        )
+      ])
+
+    record("threads", [list_of("threads", shared), count("count")],
+      description: "The shared threads the person sits in"
+    )
+  end
+
+  defp excerpt_answer(name, description, counted, counted_description) do
+    record(name, [text("thread"), count(counted, description: counted_description), text("text")],
+      description: description
+    )
+  end
+
+  defp placed_answer do
+    record("placed", [text("thread"), text("page", description: "The canvas version placed")],
+      description: "The shared thread's page"
+    )
+  end
+
+  defp state_answer do
+    item =
+      named([
+        text("key"),
+        Prima.Arg.new("value", :json, required: true, nullable: true),
+        count("revision"),
+        text("by", nullable: true),
+        text("via", enum: ["aqua", "page"])
+      ])
+
+    record(
+      "state",
+      [
+        list_of("items", item, description: "Newest first"),
+        Prima.Arg.new("left_out", :integer, description: "How many keys did not fit")
+      ],
+      description: "The thread's state"
+    )
+  end
+
+  defp written_answer do
+    record("written", [text("key"), count("revision")], description: "The key written")
   end
 
   @impl true
