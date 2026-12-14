@@ -123,8 +123,7 @@ defmodule Arca.Schemas.Execution do
     field :uncertain_posts, :string
   end
 
-  # Every column a start writes — the write path's half of the row shape,
-  # exposed so the engine's record layer can pin its attrs against it.
+  # Every column a start writes: all but those its completion writes.
   @start_fields [
     :id,
     :reference,
