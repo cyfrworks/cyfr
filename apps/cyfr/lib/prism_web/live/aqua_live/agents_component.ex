@@ -425,9 +425,11 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
     end)
   end
 
-  def handle_event("editor_revert", %{"name" => name}, socket) do
+  def handle_event("editor_revert", %{"name" => name} = params, socket) do
     CyfrWeb.ContextGuard.guard(socket, fn socket ->
-      case call_aqua(socket.assigns.context, %{"action" => "reset", "name" => name}) do
+      args = %{"action" => "reset", "name" => name, "shown" => params["shown"]}
+
+      case call_aqua(socket.assigns.context, args) do
         {:ok, %{reverted: reverted}} ->
           send(self(), {:refresh, :agents})
 

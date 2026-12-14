@@ -923,7 +923,7 @@ defmodule Aqua.Files.ProviderToolTest do
       actor = Sanctum.Context.actor(ctx)
       :ok = Arca.put(actor, ["aqua", "crew", "keeper.md"], "---\ntitle: Keeper\n---\n")
 
-      assert {:ok, %{details: kept_set, takes: %{}}} =
+      assert {:ok, %{details: kept_set, takes: %{"shown" => "sha256:" <> _}}} =
                Sanctum.Catalog.describe(ctx, "aqua.reset", %{"all" => false})
 
       assert kept_set["consequences"] == ["aqua/aqua.md goes back to what ships"]
@@ -933,7 +933,13 @@ defmodule Aqua.Files.ProviderToolTest do
                Sanctum.Catalog.describe(ctx, "aqua.reset", %{"all" => true})
 
       assert ["aqua/aqua.md goes back to what ships" | deleted] = all_set["consequences"]
-      assert Enum.sort(deleted) == Enum.map(Enum.sort(kept_set["keeps"]), &"#{&1} is deleted")
+      # The fixture's Aqua runs on claude-code, which the reset deletes.
+      assert Enum.sort(deleted) ==
+               Enum.sort([
+                 "Aqua no longer runs on claude-code"
+                 | Enum.map(kept_set["keeps"], &"#{&1} is deleted")
+               ])
+
       refute Map.has_key?(all_set, "keeps")
 
       assert {:error, {:invalid_argument, _}} = Sanctum.Catalog.describe(ctx, "aqua.reset", %{})

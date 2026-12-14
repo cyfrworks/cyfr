@@ -56,17 +56,21 @@ defmodule PrismWeb.AquaLive.RestoreComponent do
      )}
   end
 
-  def handle_event("restore_shipped", _params, socket),
-    do: CyfrWeb.ContextGuard.guard(socket, fn socket -> restore(socket, false) end)
+  def handle_event("restore_shipped", params, socket),
+    do: CyfrWeb.ContextGuard.guard(socket, fn socket -> restore(socket, false, params) end)
 
-  def handle_event("restore_all", _params, socket),
-    do: CyfrWeb.ContextGuard.guard(socket, fn socket -> restore(socket, true) end)
+  def handle_event("restore_all", params, socket),
+    do: CyfrWeb.ContextGuard.guard(socket, fn socket -> restore(socket, true, params) end)
 
   def handle_event("restore_dismiss", _params, socket),
     do: {:noreply, assign(socket, :reset_result, nil)}
 
-  defp restore(socket, all?) do
-    case call_aqua(socket.assigns.context, %{"action" => "reset", "all" => all?}) do
+  # The press carries what its card showed (`shown`): a reset whose files
+  # changed since is refused by its owner with nothing taken.
+  defp restore(socket, all?, params) do
+    args = %{"action" => "reset", "all" => all?, "shown" => params["shown"]}
+
+    case call_aqua(socket.assigns.context, args) do
       {:ok, %{reverted: reverted, kept: kept}} ->
         send(self(), {:refresh, :agents})
         send(self(), {:refresh, :skills})
@@ -84,7 +88,8 @@ defmodule PrismWeb.AquaLive.RestoreComponent do
   it when given, and its sentence followed by what the owner reads the
   reset would take (`Sanctum.Catalog.describe/3`), each detail under its
   label, so the scope stands on the card before the press. The press
-  sends `opts[:event]` with `opts[:params]`. A reset the owner refuses
+  sends `opts[:event]` with `opts[:params]` and what the owner bound
+  (its `shown`), so the reset takes no more than the card showed. A reset the owner refuses
   to describe asks nothing: `opts[:failed]` is handed the socket and the
   refusal's sentence.
   """
@@ -93,7 +98,7 @@ defmodule PrismWeb.AquaLive.RestoreComponent do
     %{title: title, sentence: sentence, labels: labels} = Sanctum.Catalog.words("aqua.reset")
 
     case Sanctum.Catalog.describe(socket.assigns.context, "aqua.reset", args) do
-      {:ok, %{details: details}} ->
+      {:ok, %{details: details, takes: takes}} ->
         named = if opts[:title], do: "#{title}: #{opts[:title]}?", else: "#{title}?"
 
         facts =
@@ -106,7 +111,7 @@ defmodule PrismWeb.AquaLive.RestoreComponent do
           sentence: Enum.join([sentence | facts], " "),
           label: Keyword.fetch!(opts, :label),
           event: Keyword.fetch!(opts, :event),
-          params: Keyword.get(opts, :params, %{})
+          params: Map.merge(Keyword.get(opts, :params, %{}), takes)
         })
 
       {:error, reason} ->

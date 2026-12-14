@@ -282,6 +282,10 @@ defmodule Aqua.Providers.Aqua do
             Arg.new("all", :boolean,
               description:
                 "false restores every edited copy of a shipped file and keeps the crew members the athanor made; true also DELETES them, so the soul, the rules file and the crew become exactly the shipped set. Exactly one of name or all. Reset never touches a pack of scrolls"
+            ),
+            Arg.new("shown", :string,
+              description:
+                "What the person was shown, the fingerprint the reset's describe answers: anything edited, added or removed since refuses the reset with nothing taken. Absent: no card was drawn"
             )
           ],
           kind: :destructive,
@@ -785,10 +789,14 @@ defmodule Aqua.Providers.Aqua do
   # names what it restored and what it kept, as the reset took them.
 
   def handle(%Context{} = ctx, %{"action" => "reset"} = args) do
-    with {:ok, scope} <- reset_scope(args) do
+    with {:ok, scope} <- reset_scope(args),
+         {:ok, shown} <- reset_shown(args) do
       case scope do
-        {:name, name} -> restore_unit(ctx, AquaPath.agent_file(name), "Aqua or crew member", name)
-        {:all, all?} -> reset_all(ctx, all?)
+        {:name, name} ->
+          restore_unit(ctx, AquaPath.agent_file(name), "Aqua or crew member", name, shown)
+
+        {:all, all?} ->
+          reset_all(ctx, all?, shown)
       end
     end
   end
@@ -1322,9 +1330,12 @@ defmodule Aqua.Providers.Aqua do
           "disable it instead (update name=#{name} disabled=true)"
   end
 
+  @reset_changed "What this reset takes changed since you were shown it, so nothing was " <>
+                   "restored or deleted. Look again to see what it takes now."
+
   # One unit back to what ships; the athanor's own work refuses in words.
-  defp restore_unit(ctx, unit, noun, name) do
-    case Aqua.Files.Template.restore(ctx, unit) do
+  defp restore_unit(ctx, unit, noun, name, shown) do
+    case Aqua.Files.Template.restore(ctx, unit, shown) do
       :ok ->
         resync_index(ctx)
         {:ok, %{reset: true, reverted: [Enum.join(unit, "/")], kept: []}}
@@ -1341,6 +1352,7 @@ defmodule Aqua.Providers.Aqua do
         "#{noun} '#{name}' is this athanor's own and has no shipped version to restore"}}
 
   defp restore_refusal(:not_found, noun, name), do: {:error, {:not_found, noun, name}}
+  defp restore_refusal(:changed, _noun, _name), do: {:error, {:conflict, @reset_changed}}
   defp restore_refusal(:not_owner, _noun, _name), do: {:error, :not_owner}
 
   defp restore_refusal(reason, _noun, name) do
@@ -1348,8 +1360,8 @@ defmodule Aqua.Providers.Aqua do
     {:error, {:unavailable, "Storage"}}
   end
 
-  defp reset_all(ctx, all?) do
-    case Aqua.Files.Template.reset(ctx, all?) do
+  defp reset_all(ctx, all?, shown) do
+    case Aqua.Files.Template.reset(ctx, all?, shown) do
       {:ok, %{reverted: reverted, kept: kept}} ->
         resync_index(ctx)
         files = Enum.map(Aqua.Files.Template.files(ctx.instance), &Enum.join(&1, "/"))
@@ -1360,6 +1372,9 @@ defmodule Aqua.Providers.Aqua do
       {:error, :not_owner} = refused ->
         refused
 
+      {:error, :changed} ->
+        {:error, {:conflict, @reset_changed}}
+
       {:error, reason} ->
         Logger.error("[Aqua.Providers.Aqua] aqua.reset failed: #{inspect(reason)}")
         {:error, {:unavailable, "Storage"}}
@@ -1369,6 +1384,17 @@ defmodule Aqua.Providers.Aqua do
   @reset_scope "aqua.reset names exactly one of name, the soul or one crew member, or all: " <>
                  "false restores every edited copy and keeps the crew this athanor made, " <>
                  "true deletes that crew too"
+
+  # What the person was shown, when a card was drawn.
+  defp reset_shown(args) do
+    case Map.get(args, "shown") do
+      shown when is_binary(shown) or is_nil(shown) ->
+        {:ok, shown}
+
+      _other ->
+        {:error, {:invalid_argument, "shown is the fingerprint the reset's describe answered"}}
+    end
+  end
 
   # What a reset takes, read from its one selector.
   defp reset_scope(args) do
@@ -1388,8 +1414,9 @@ defmodule Aqua.Providers.Aqua do
   What `aqua.reset` with `args` takes, read before it as the reset reads
   it (`Aqua.Files.Template.plan/2`, `restorable/2`): under What goes each
   file restored to what ships and each crew member deleted, and under
-  Kept what stays as the athanor made it. The selector refused is the
-  reset's own refusal.
+  Kept what stays as the athanor made it; the fingerprint of that set
+  is what it takes (`shown`), which the press carries back. The selector
+  refused is the reset's own refusal.
   """
   @spec described_reset(Context.t(), map()) :: {:ok, map()} | {:error, term()}
   def described_reset(%Context{} = ctx, args) when is_map(args) do
@@ -1398,15 +1425,18 @@ defmodule Aqua.Providers.Aqua do
         {:name, name} ->
           unit = AquaPath.agent_file(name)
 
-          case Aqua.Files.Template.restorable(ctx, unit) do
-            :ok -> {:ok, %{details: %{"consequences" => [restores(unit)]}, takes: %{}}}
-            {:error, reason} -> restore_refusal(reason, "Aqua or crew member", name)
+          case Aqua.Files.Template.restore_plan(ctx, unit) do
+            {:ok, %{shown: shown}} ->
+              {:ok, %{details: %{"consequences" => [restores(unit)]}, takes: %{"shown" => shown}}}
+
+            {:error, reason} ->
+              restore_refusal(reason, "Aqua or crew member", name)
           end
 
         {:all, all?} ->
           case Aqua.Files.Template.plan(ctx, all?) do
             {:ok, plan} ->
-              {:ok, %{details: reset_details(plan), takes: %{}}}
+              {:ok, %{details: reset_details(plan), takes: %{"shown" => plan.shown}}}
 
             {:error, reason} ->
               Logger.error("[Aqua.Providers.Aqua] aqua.reset plan failed: #{inspect(reason)}")
@@ -1429,10 +1459,11 @@ defmodule Aqua.Providers.Aqua do
      }}
   end
 
-  defp reset_details(%{restores: restores, deletes: deletes, keeps: keeps}) do
+  defp reset_details(%{restores: restores, deletes: deletes, keeps: keeps} = plan) do
     goes =
       Enum.map(restores, &restores(String.split(&1, "/"))) ++
-        Enum.map(deletes, &"#{&1} is deleted")
+        Enum.map(deletes, &"#{&1} is deleted") ++
+        if(plan.unseats, do: ["Aqua no longer runs on #{plan.unseats}"], else: [])
 
     details = %{"consequences" => nothing_or(goes)}
     if keeps == [], do: details, else: Map.put(details, "keeps", keeps)
