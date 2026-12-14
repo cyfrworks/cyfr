@@ -53,7 +53,7 @@ defmodule Prima.OperationName do
   @spec name(String.t(), String.t()) :: t()
   def name(tool, action) do
     unless part?(tool) and part?(action),
-      do: raise(ArgumentError, "not an operation's tool and action: #{inspect({tool, action})}")
+      do: raise(ArgumentError, "not an operation's tool and action")
 
     tool <> "." <> action
   end
@@ -88,5 +88,5 @@ defmodule Prima.OperationName do
 
   defp shown(name) when is_binary(name), do: name
   defp shown({tool, action}) when is_binary(tool) and is_binary(action), do: tool <> "." <> action
-  defp shown(other), do: inspect(other)
+  defp shown(_other), do: "What was sent"
 end

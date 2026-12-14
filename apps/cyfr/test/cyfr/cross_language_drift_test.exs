@@ -396,7 +396,8 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"apps/codex/internal/prompt/fetch_test.go", ~w(operations)},
       {"apps/codex/internal/shell/shell_test.go", ~w(operations)},
       {"apps/cyfr/test/emissary/operation_contract_test.exs", ~w(operations)},
-      {"apps/cyfr/test/sanctum/gate/answer_views_test.exs", ~w(operations)}
+      {"apps/cyfr/test/sanctum/gate/answer_views_test.exs", ~w(operations)},
+      {"apps/prima/test/prima/operation_name_test.exs", ~w(operations)}
     ],
     "reagent_features.json" => [
       {"apps/locus/runner/tests/engine.rs", ~w(refused families sentences cases)},

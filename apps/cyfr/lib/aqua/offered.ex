@@ -56,7 +56,8 @@ defmodule Aqua.Offered do
   def offered?(offered, key) when is_map(offered), do: Map.get(offered, key) == "offered"
 
   # Each entry as its exact key: an action a catalogued tool does not
-  # have dropped, anything else as written.
+  # have dropped, and a dotted key that is no operation's name (a
+  # wildcard among them); an outside tool's and a bare name as written.
   defp expand(tools) do
     tools
     |> Enum.flat_map(fn key ->
@@ -67,7 +68,7 @@ defmodule Aqua.Offered do
             else: [key]
 
         :error ->
-          [key]
+          if String.contains?(key, ".") and not String.contains?(key, ":"), do: [], else: [key]
       end
     end)
     |> Enum.uniq()

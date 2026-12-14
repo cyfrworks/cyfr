@@ -86,8 +86,8 @@ defmodule Prima.OperationNameTest do
             {"srv:x", "srv:x"},
             {"a.b.c", "a.b.c"},
             {{"a.b", "c"}, "a.b.c"},
-            {{"a", 1}, ~s({"a", 1})},
-            {nil, "nil"}
+            {{"a", 1}, "What was sent"},
+            {nil, "What was sent"}
           ] do
         assert OperationName.call(sent, %{}) ==
                  {:error,
