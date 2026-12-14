@@ -836,11 +836,16 @@ defmodule PrismWeb.SharedThreadLive do
         class="space-y-2 border-b border-gray-800 px-4 py-2"
         aria-label="Thread"
       >
-        <div class="flex items-center gap-2">
-          <h2 id="shared-title" class="min-w-0 flex-1 truncate text-sm font-medium text-gray-200">
+        <%!-- The title keeps at least 8rem: beside the docked panel the
+              actions wrap onto a line of their own below it. --%>
+        <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <h2
+            id="shared-title"
+            class="min-w-32 flex-1 truncate text-sm font-medium text-gray-200"
+          >
             {if @thread, do: title(@thread), else: "Thread"}
           </h2>
-          <div :if={@thread != nil and is_nil(@gone)} class="flex shrink-0 items-center gap-1">
+          <div :if={@thread != nil and is_nil(@gone)} class="flex flex-wrap items-center gap-1">
             <button
               :if={not pair?(@thread)}
               type="button"
@@ -889,11 +894,11 @@ defmodule PrismWeb.SharedThreadLive do
           </div>
         </div>
 
-        <%!-- One line at every width, not wrapping, its words within a
-      phone's 288 pixels: the chat below follows its newest post through
-      a narrowing only while this header's height holds, so nothing more
-      is drawn here on point, focus or tap; the rest of what it means is
-      the switch's described-by text. --%>
+        <%!-- One line at every width, not wrapping, its words whole within
+      a phone's 288 pixels and the docked panel's at 1024: the chat below
+      follows its newest post through a narrowing only while this header's
+      height holds, so nothing more is drawn here on point, focus or tap;
+      the rest of what it means is the switch's described-by text. --%>
         <button
           :if={@thread != nil and is_nil(@gone)}
           type="button"
@@ -903,7 +908,7 @@ defmodule PrismWeb.SharedThreadLive do
           aria-describedby="shared-tell-aqua-note"
           phx-click="tell_aqua"
           class={[
-            "truncate whitespace-nowrap rounded px-2 py-0.5 text-xs",
+            "max-w-full truncate whitespace-nowrap rounded px-1.5 py-0.5 text-[11px]",
             if(tell_aqua?(assigns),
               do: "bg-blue-600 text-white",
               else: "border border-gray-700 text-gray-400 hover:bg-gray-800"
@@ -1185,7 +1190,7 @@ defmodule PrismWeb.SharedThreadLive do
             data-thread={@thread_id}
             phx-change="update_input"
             rows="1"
-            placeholder="Write a message"
+            placeholder="Message"
             aria-label={"Write to " <> title(@thread)}
             aria-describedby={@thread.kind == "pair" && "shared-pair-note"}
             class="max-h-40 flex-1 resize-none overflow-y-auto rounded-md border border-gray-700 bg-gray-950 px-3 py-1.5 text-sm text-white placeholder-gray-500 focus:border-blue-500 focus:outline-none"

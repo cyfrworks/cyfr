@@ -2108,10 +2108,11 @@ defmodule PrismWeb.AquaPanelLive do
           <span class="block h-1 w-10 rounded-full bg-text-muted"></span>
         </button>
         <%!-- An External thread's header wraps: what tells its chat apart
-              takes a line of the header's whole width (`external_name/1`). --%>
+              takes a line of the header's whole width (`external_name/1`),
+              two at most, held clear of the header's edge. --%>
         <header class={[
           "flex min-h-[42px] shrink-0 items-center border-b border-border-default pl-3 pr-2",
-          if(@external, do: "flex-wrap content-center gap-x-2", else: "gap-2")
+          if(@external, do: "flex-wrap content-center gap-x-2 py-1", else: "gap-2")
         ]}>
           <%!-- In the hand, back to the list. --%>
           <button
@@ -2488,7 +2489,7 @@ defmodule PrismWeb.AquaPanelLive do
     ]}>{@head}</span><span
       :if={@tells != ""}
       id="aqua-panel-external-tells"
-      class="order-last line-clamp-2 basis-full break-words text-[11px] leading-3 text-text-secondary"
+      class="order-last line-clamp-2 basis-full break-words text-[11px] leading-[14px] text-text-secondary"
     >{@tells}</span></span>
     """
   end
