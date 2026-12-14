@@ -49,31 +49,19 @@ defmodule Sanctum.Providers.Vault do
         "destination",
         {:record,
          [
-           Arg.new("hosts", {:array, Arg.new(nil, :string)},
+           destination_field("hosts",
              required: true,
-             min: 1,
-             max: Prima.Destination.max_entries(),
              description: "Hosts the material may go to: exact names, or *. and a name"
            ),
-           Arg.new("scheme", :string,
-             enum: ["http", "https"],
-             description: "https unless http is stated"
-           ),
-           Arg.new("port", :integer,
-             min: 1,
-             max: 65_535,
-             description: "The port; the scheme's default when absent"
-           ),
-           Arg.new("methods", {:array, Arg.new(nil, :string, enum: Prima.Destination.methods())},
-             min: 1,
+           destination_field("scheme", description: "https unless http is stated"),
+           destination_field("port", description: "The port; the scheme's default when absent"),
+           destination_field("methods",
              nullable: true,
              description:
                "HTTP methods admitted; null for any; a rebind names it, a new entry " <>
                  "admits any when absent"
            ),
-           Arg.new("paths", {:array, Arg.new(nil, :string)},
-             min: 1,
-             max: Prima.Destination.max_entries(),
+           destination_field("paths",
              nullable: true,
              description:
                "Path prefixes admitted, each beginning with /; null for any; a rebind " <>
@@ -415,9 +403,28 @@ defmodule Sanctum.Providers.Vault do
     )
   end
 
+  # A destination's fields as `Prima.Destination`'s grammar bounds them: one
+  # definition for the argument that sets a destination and the answer that
+  # shows one, each giving its own presence and words.
+  defp destination_field(name, opts) do
+    alias Prima.Arg
+
+    {type, bounds} =
+      case name do
+        "hosts" -> {{:array, Arg.new(nil, :string)}, min: 1, max: Prima.Destination.max_entries()}
+        "scheme" -> {:string, enum: ["http", "https"]}
+        "port" -> {:integer, min: 1, max: 65_535}
+        "methods" -> {{:array, Arg.new(nil, :string, enum: Prima.Destination.methods())}, min: 1}
+        "paths" -> {{:array, Arg.new(nil, :string)}, min: 1, max: Prima.Destination.max_entries()}
+      end
+
+    Arg.new(name, type, bounds ++ opts)
+  end
+
   # What vault's actions answer, never a value or a field's material. No
   # word of an entry names an action: a view of the tool shows these to a
   # caller shown only some of its actions.
+
   defp text(name, opts \\ []), do: Prima.Arg.new(name, :string, [required: true] ++ opts)
 
   defp strings, do: {:array, Prima.Arg.new(nil, :string)}
@@ -445,16 +452,11 @@ defmodule Sanctum.Providers.Vault do
          "destination",
          {:record,
           [
-            Prima.Arg.new("hosts", strings(), required: true, min: 1),
-            text("scheme"),
-            Prima.Arg.new("port", :integer, description: "Absent, the scheme's default"),
-            Prima.Arg.new(
-              "methods",
-              {:array, Prima.Arg.new(nil, :string, enum: Prima.Destination.methods())},
-              min: 1,
-              description: "Absent, any"
-            ),
-            Prima.Arg.new("paths", strings(), min: 1, description: "Absent, any")
+            destination_field("hosts", required: true, example: ["example.org"]),
+            destination_field("scheme", required: true),
+            destination_field("port", description: "Absent, the scheme's default"),
+            destination_field("methods", description: "Absent, any"),
+            destination_field("paths", example: ["/"], description: "Absent, any")
           ]},
          required: true,
          nullable: not created,

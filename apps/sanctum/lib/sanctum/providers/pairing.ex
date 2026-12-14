@@ -110,7 +110,7 @@ defmodule Sanctum.Providers.Pairing do
           planes: [:external],
           consent: :interactive,
           answers: [
-            standing_answer("removed for a device, revoked for a passkey")
+            standing_answer(["removed", "revoked"], "removed for a device, revoked for a passkey")
           ],
           words: %{
             title: "Remove the device",
@@ -125,7 +125,7 @@ defmodule Sanctum.Providers.Pairing do
           kind: :write,
           planes: [:external],
           consent: :interactive,
-          answers: [standing_answer("revoked: its next hello pairs it anew")],
+          answers: [standing_answer(["revoked"], "revoked: its next hello pairs it anew")],
           words: %{
             title: "Allow the removed device",
             sentence: "It reaches this CYFR again."
@@ -144,7 +144,7 @@ defmodule Sanctum.Providers.Pairing do
           kind: :write,
           planes: [:external],
           consent: :interactive,
-          answers: [standing_answer("active: the link serves it from now on")],
+          answers: [standing_answer(["active"], "active: the link serves it from now on")],
           words: %{
             title: "Allow the device",
             sentence: "It joins this CYFR's devices and reaches what you reach here."
@@ -233,13 +233,13 @@ defmodule Sanctum.Providers.Pairing do
         description: "The way its connection takes now, null while it is not connected"
       )
 
-  defp standing_answer(description) do
+  defp standing_answer(standings, description) do
     Arg.new(
       "standing",
       {:record,
        [
          text("client_id"),
-         text("standing", description: description)
+         text("standing", enum: standings, description: description)
        ]},
       description: "The client's standing now"
     )

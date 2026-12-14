@@ -116,7 +116,8 @@ defmodule Sanctum.Providers.OAuth do
                    "presets",
                    {:array, Arg.new(nil, :string, enum: Sanctum.Vault.OAuth.preset_providers())},
                    required: true,
-                   min: 1,
+                   min: length(Sanctum.Vault.OAuth.preset_providers()),
+                   max: length(Sanctum.Vault.OAuth.preset_providers()),
                    example: Sanctum.Vault.OAuth.preset_providers(),
                    description: "The providers whose endpoints are preset"
                  )

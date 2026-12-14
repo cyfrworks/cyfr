@@ -9394,7 +9394,7 @@ func (value *OauthSetClientAnswerStatus) UnmarshalJSON(data []byte) error {
 type PairingAllowAgainAnswer struct {
 	ClientId string `json:"client_id"`
 	// revoked: its next hello pairs it anew
-	Standing string `json:"standing"`
+	Standing PairingAllowAgainAnswerStanding `json:"standing"`
 }
 
 // UnmarshalJSON reads a required field's presence and ignores a field it does not name.
@@ -9408,11 +9408,19 @@ func (answer *PairingAllowAgainAnswer) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// PairingAllowAgainAnswerStanding is one of "revoked".
+type PairingAllowAgainAnswerStanding string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *PairingAllowAgainAnswerStanding) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "revoked")
+}
+
 // PairingApproveAnswer is what pairing.approve answers.
 type PairingApproveAnswer struct {
 	ClientId string `json:"client_id"`
 	// active: the link serves it from now on
-	Standing string `json:"standing"`
+	Standing PairingApproveAnswerStanding `json:"standing"`
 }
 
 // UnmarshalJSON reads a required field's presence and ignores a field it does not name.
@@ -9424,6 +9432,14 @@ func (answer *PairingApproveAnswer) UnmarshalJSON(data []byte) error {
 	}
 	*answer = PairingApproveAnswer(value)
 	return nil
+}
+
+// PairingApproveAnswerStanding is one of "active".
+type PairingApproveAnswerStanding string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *PairingApproveAnswerStanding) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "active")
 }
 
 // PairingInstallsAnswer is what pairing.installs answers.
@@ -9556,7 +9572,7 @@ func (value *PairingListAnswerClientsItemStorageData) UnmarshalJSON(data []byte)
 type PairingRemoveAnswer struct {
 	ClientId string `json:"client_id"`
 	// removed for a device, revoked for a passkey
-	Standing string `json:"standing"`
+	Standing PairingRemoveAnswerStanding `json:"standing"`
 }
 
 // UnmarshalJSON reads a required field's presence and ignores a field it does not name.
@@ -9568,6 +9584,14 @@ func (answer *PairingRemoveAnswer) UnmarshalJSON(data []byte) error {
 	}
 	*answer = PairingRemoveAnswer(value)
 	return nil
+}
+
+// PairingRemoveAnswerStanding is one of "removed", "revoked".
+type PairingRemoveAnswerStanding string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *PairingRemoveAnswerStanding) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "removed", "revoked")
 }
 
 // PairingRenewAnswer is what pairing.renew answers.
@@ -11055,8 +11079,8 @@ func (value *VaultCreateAnswerEntryStatus) UnmarshalJSON(data []byte) error {
 }
 
 type VaultCreateAnswerEntryDestination struct {
-	Hosts  []string `json:"hosts"`
-	Scheme string   `json:"scheme"`
+	Hosts  []string                                `json:"hosts"`
+	Scheme VaultCreateAnswerEntryDestinationScheme `json:"scheme"`
 	// Absent, the scheme's default
 	Port Field[Int] `json:"port,omitzero"`
 	// Absent, any
@@ -11074,6 +11098,14 @@ func (answer *VaultCreateAnswerEntryDestination) UnmarshalJSON(data []byte) erro
 	}
 	*answer = VaultCreateAnswerEntryDestination(value)
 	return nil
+}
+
+// VaultCreateAnswerEntryDestinationScheme is one of "http", "https".
+type VaultCreateAnswerEntryDestinationScheme string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *VaultCreateAnswerEntryDestinationScheme) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "http", "https")
 }
 
 // VaultCreateAnswerEntryDestinationMethodsItem is one of "DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT".
@@ -11217,8 +11249,8 @@ func (value *VaultListAnswerEntriesItemKind) UnmarshalJSON(data []byte) error {
 }
 
 type VaultListAnswerEntriesItemDestination struct {
-	Hosts  []string `json:"hosts"`
-	Scheme string   `json:"scheme"`
+	Hosts  []string                                    `json:"hosts"`
+	Scheme VaultListAnswerEntriesItemDestinationScheme `json:"scheme"`
 	// Absent, the scheme's default
 	Port Field[Int] `json:"port,omitzero"`
 	// Absent, any
@@ -11236,6 +11268,14 @@ func (answer *VaultListAnswerEntriesItemDestination) UnmarshalJSON(data []byte) 
 	}
 	*answer = VaultListAnswerEntriesItemDestination(value)
 	return nil
+}
+
+// VaultListAnswerEntriesItemDestinationScheme is one of "http", "https".
+type VaultListAnswerEntriesItemDestinationScheme string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *VaultListAnswerEntriesItemDestinationScheme) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "http", "https")
 }
 
 // VaultListAnswerEntriesItemDestinationMethodsItem is one of "DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT".
