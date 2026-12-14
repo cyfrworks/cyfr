@@ -1291,6 +1291,51 @@ func TestConfirm_ARecordItCannotReadIsNotDrawn(t *testing.T) {
 	}
 }
 
+// A preview holding a number this box cannot read is not drawn: what the
+// page shows before a person signs is what CYFR stored, or nothing.
+func TestConfirm_APreviewNumberItCannotReadIsNotDrawn(t *testing.T) {
+	for _, count := range []string{"100", "1" + strings.Repeat("0", 310)} {
+		home, b, _ := confirmable(t)
+		home.mu.Lock()
+		home.pending["cnr_1"]["preview"].(map[string]any)["details"] = map[string]any{"count": json.Number(count)}
+		home.mu.Unlock()
+		page := body(b.do(http.MethodGet, "/confirm?ref=cnr_1", "", nil))
+		drawn := strings.Contains(page, "Add the credential github?")
+		if drawn && !strings.Contains(page, count) {
+			t.Errorf("a preview counting %d digits was drawn without its count:\n%s", len(count), page)
+		}
+		if len(count) == 3 && !drawn {
+			t.Errorf("a preview counting 100 was not drawn:\n%s", page)
+		}
+		if !drawn && !strings.Contains(page, "CYFR holds no open confirmation by that name") {
+			t.Errorf("a preview counting %d digits was neither drawn nor said:\n%s", len(count), page)
+		}
+	}
+}
+
+// A drawn confirmation read again as a record this box cannot read is no
+// longer shown: the page says only that it holds none by that name, and
+// nothing is asked or signed for it.
+func TestConfirm_ARefreshItCannotReadTakesTheQuestionAway(t *testing.T) {
+	home, b, p := confirmable(t)
+	if page := body(b.do(http.MethodGet, "/confirm?ref=cnr_1", "", nil)); !strings.Contains(page, "Add the credential github?") {
+		t.Fatalf("the confirmation was not drawn:\n%s", page)
+	}
+	home.mu.Lock()
+	delete(home.pending["cnr_1"]["words"].(map[string]any), "sentence")
+	home.mu.Unlock()
+	page := body(b.do(http.MethodGet, "/confirm?ref=cnr_1", "", nil))
+	if !strings.Contains(page, "CYFR holds no open confirmation by that name") || strings.Contains(page, "Add the credential github?") {
+		t.Fatalf("a refresh the box cannot read left the question drawn:\n%s", page)
+	}
+	b.post("/confirm/decide", url.Values{"ref": {"cnr_1"}, "decision": {"confirm"}, "secret": {p}})
+	home.mu.Lock()
+	defer home.mu.Unlock()
+	if len(home.asked) != 0 || len(home.confirmed) != 0 {
+		t.Fatalf("a confirmation the box could not read was asked %d times and confirmed %d times", len(home.asked), len(home.confirmed))
+	}
+}
+
 // newPasskey is a passkey as a browser makes one: a P-256 point,
 // uncompressed, and a random credential id.
 func newPasskey(t *testing.T) account.Key {

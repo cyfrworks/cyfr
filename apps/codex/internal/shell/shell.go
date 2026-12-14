@@ -2339,6 +2339,11 @@ func (s *Shell) Draw(ctx context.Context, ref string) {
 	}
 	p, err := s.pending(ctx, ref)
 	if err != nil {
+		// A confirmation read again and not readable now is no longer
+		// shown: only what was read this time may be signed.
+		if errors.Is(err, errNoConfirmation) && s.current() && s.confirm != nil && s.confirm.Ref == ref {
+			s.confirm = nil
+		}
 		s.say("%s", s.sentence(err))
 		return
 	}
@@ -2354,6 +2359,10 @@ func (s *Shell) Draw(ctx context.Context, ref string) {
 	s.confirm = p
 }
 
+// errNoConfirmation is a confirmation.pending answer this device cannot
+// read as the one record it asked for.
+var errNoConfirmation = errors.New("CYFR holds no open confirmation by that name")
+
 // pending reads ref's record from the CYFR: what this device draws
 // before it signs.
 func (s *Shell) pending(ctx context.Context, ref string) (*PendingConfirm, error) {
@@ -2363,26 +2372,37 @@ func (s *Shell) pending(ctx context.Context, ref string) (*PendingConfirm, error
 	}
 	var got ops.ConfirmationPendingAnswer
 	if err := json.Unmarshal(raw, &got); err != nil || len(got.Confirmations) != 1 || got.Confirmations[0].Ref != ref {
-		return nil, errors.New("CYFR holds no open confirmation by that name")
+		return nil, errNoConfirmation
 	}
 	r := got.Confirmations[0]
+	preview, err := values(r.Preview)
+	if err != nil {
+		return nil, errNoConfirmation
+	}
+	asker, err := values(r.Asker)
+	if err != nil {
+		return nil, errNoConfirmation
+	}
 	var words *Words
 	if r.Words != nil {
 		words = &Words{Title: r.Words.Title, Sentence: r.Words.Sentence, Labels: r.Words.Labels}
 	}
-	return &PendingConfirm{Ref: ref, Operation: r.Operation, Preview: values(r.Preview), Asker: values(r.Asker),
+	return &PendingConfirm{Ref: ref, Operation: r.Operation, Preview: preview, Asker: asker,
 		Words: words, drawn: s.cfg.Now()}, nil
 }
 
-// values reads each JSON value of an object the CYFR stored as given.
-func values(object map[string]json.RawMessage) map[string]any {
+// values reads each JSON value of an object the CYFR stored as given; a
+// value this device cannot read (a number past float64) reads nothing.
+func values(object map[string]json.RawMessage) (map[string]any, error) {
 	read := make(map[string]any, len(object))
 	for key, raw := range object {
 		var value any
-		_ = json.Unmarshal(raw, &value)
+		if err := json.Unmarshal(raw, &value); err != nil {
+			return nil, err
+		}
 		read[key] = value
 	}
-	return read
+	return read, nil
 }
 
 // answer confirms the record ref by key (Prima.SignIn): the CYFR's

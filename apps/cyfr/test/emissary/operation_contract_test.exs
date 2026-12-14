@@ -251,6 +251,14 @@ defmodule Emissary.OperationContractTest do
     end
   end
 
+  # Every operation in the vector declares what it answers: one without
+  # fails the check that meets it, never passes it unchecked.
+  defp declared!(%{"answers" => answers}) when is_map(answers) and map_size(answers) > 0,
+    do: true
+
+  defp declared!(operation),
+    do: flunk("#{operation["tool"]}.#{operation["action"]} declares no answer")
+
   # Each entry's full, least and whole example, queued in turn for an
   # example the cast passes on the driver's plane.
   defp check_answers!({_door, plane, driver} = through) do
@@ -262,7 +270,7 @@ defmodule Emissary.OperationContractTest do
 
       sent =
         for operation <- vector["operations"],
-            operation["answers"] != nil,
+            declared!(operation),
             Atom.to_string(plane) in operation["planes"],
             example = answered_example!(operation, plane, driver),
             {entry, sizes} <- Enum.sort(operation["answers"]),
@@ -371,7 +379,7 @@ defmodule Emissary.OperationContractTest do
 
       declared =
         for operation <- vector["operations"],
-            operation["answers"] != nil,
+            declared!(operation),
             "external" in operation["planes"],
             do: operation
 

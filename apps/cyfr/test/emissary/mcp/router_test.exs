@@ -1037,6 +1037,9 @@ defmodule Emissary.MCP.RouterTest do
 
         assert entry["uri"] == uri
         assert entry["mimeType"] == Map.get(least, :mimeType, Prima.MediaType.json())
+
+        assert holds_content?(entry, least),
+               "#{scheme}: #{tool}.#{action} answered #{inspect(entry)}"
       end
     end
 
@@ -1163,4 +1166,16 @@ defmodule Emissary.MCP.RouterTest do
       assert :ok = Router.dispatch(ctx, msg)
     end
   end
+
+  # A resource entry holds its least answer's content: a binary content as
+  # given, any other as the JSON it is.
+  defp holds_content?(entry, %{content: content}) when is_binary(content),
+    do: (entry["blob"] || entry["text"]) == content
+
+  defp holds_content?(entry, %{content: content}),
+    do: Jason.decode!(entry["text"]) == json(content)
+
+  defp holds_content?(entry, least), do: Jason.decode!(entry["text"]) == json(least)
+
+  defp json(value), do: value |> Jason.encode!() |> Jason.decode!()
 end

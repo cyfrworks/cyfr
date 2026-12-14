@@ -727,6 +727,21 @@ defmodule Prima.OperationTest do
       end
     end
 
+    # The key itself is required, before any value is judged: a literal
+    # without it does not compile, and a build without it names it ahead
+    # of an identity it would also refuse.
+    test "a declaration without the answers key is refused for the key" do
+      assert_raise ArgumentError, ~r/answers/, fn ->
+        Code.compile_string(
+          ~S|%Prima.Operation{tool: "t", action: "a", description: "d", args: [], kind: :read, planes: [:external]}|
+        )
+      end
+
+      assert_raise ArgumentError, ~r/answers/, fn ->
+        Operation.new("t", "a", "", [], kind: :read, planes: [:external])
+      end
+    end
+
     defp record(name, fields), do: Arg.new(name, {:record, fields})
     defp text(name, opts \\ []), do: Arg.new(name, :string, [required: true] ++ opts)
 

@@ -302,10 +302,12 @@ end
 
 defmodule Sanctum.Gate.Probe.Input do
   @moduledoc """
-  Answers the input the gate handed its handler, on both planes: as an
-  `:actor` provider (`Sanctum.Gate.Probe.Input.Actor`, tool `actor_probe`) or
-  a `:context` one (`Sanctum.Gate.Probe.Input.Context`, tool
-  `context_probe`).
+  Sends the input the gate handed its handler to the test registered as
+  `:probe_input_observer`, as `{:input, input}`, and answers
+  `%{peeked: true}`, on both planes: as an `:actor` provider
+  (`Sanctum.Gate.Probe.Input.Actor`, tool `actor_probe`) or a `:context` one
+  (`Sanctum.Gate.Probe.Input.Context`, tool `context_probe`). An actor or a
+  context is no JSON answer, so it reaches the test as a message.
   """
 
   alias Prima.{Arg, Operation}
@@ -316,9 +318,15 @@ defmodule Sanctum.Gate.Probe.Input do
       Operation.new(name, "peek", "Answer the handler's input", [],
         kind: :read,
         planes: [:external, :in_chain],
-        answers: [Arg.new("input", {:record, [Arg.new("input", :json, required: true)]})]
+        answers: [Arg.new("peeked", {:record, [Arg.new("peeked", :boolean, required: true)]})]
       )
     ])
+  end
+
+  @doc "Sends the test the handler's input and answers the declared entry."
+  def peek(input) do
+    send(:probe_input_observer, {:input, input})
+    {:ok, %{peeked: true}}
   end
 end
 
@@ -336,7 +344,7 @@ defmodule Sanctum.Gate.Probe.Input.Actor do
   def tools, do: [Sanctum.Gate.Probe.Input.tool("actor_probe")]
 
   @impl true
-  def handle(_name, input, _args), do: {:ok, %{input: input}}
+  def handle(_name, input, _args), do: Sanctum.Gate.Probe.Input.peek(input)
 end
 
 defmodule Sanctum.Gate.Probe.Input.Context do
@@ -350,7 +358,7 @@ defmodule Sanctum.Gate.Probe.Input.Context do
   def tools, do: [Sanctum.Gate.Probe.Input.tool("context_probe")]
 
   @impl true
-  def handle(_name, input, _args), do: {:ok, %{input: input}}
+  def handle(_name, input, _args), do: Sanctum.Gate.Probe.Input.peek(input)
 end
 
 defmodule Sanctum.Gate.Probe.Refusing do

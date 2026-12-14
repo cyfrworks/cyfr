@@ -158,10 +158,10 @@ defmodule Opus.Host.ToolReadThreadsTest do
     do: Cyfr.Test.ScriptedBackends.set(fake, :calls, %{server.id => answer})
 
   # The edge a run reads executions under: `execution.logs`, the thread
-  # probe, data/ storage and egress to one host.
-  defp edge(_server) do
+  # probe (or the tools named), data/ storage and egress to one host.
+  defp edge(_server, tools) do
     %{
-      "tools" => ["execution.logs", "thread_probe.read"],
+      "tools" => tools,
       "storage" => %{"paths" => ["data/"], "actions" => ["read"]},
       "egress" => %{
         "domains" => ["api.example.test"],
@@ -172,11 +172,11 @@ defmodule Opus.Host.ToolReadThreadsTest do
     }
   end
 
-  defp authority(server) do
+  defp authority(server, tools \\ ["execution.logs", "thread_probe.read"]) do
     nodes = %{
       @caller => %{
         "limits" => Graph.limits_map(),
-        "edges" => %{"@ingress" => edge(server), @target => edge(server)}
+        "edges" => %{"@ingress" => edge(server, tools), @target => edge(server, tools)}
       },
       @target => %{"limits" => Graph.limits_map(), "edges" => %{}}
     }
@@ -347,5 +347,49 @@ defmodule Opus.Host.ToolReadThreadsTest do
              })
 
     assert read_threads(fixture) == ["thr_secret"]
+  end
+
+  # Each read that declares threads, handed every entry's least answer as
+  # its provider gives it natively: a read a guest may make reaches the
+  # guest whole and joins no thread to the run; one only the screen makes
+  # is refused.
+  test "each read's least answer reaches the guest whole and joins no thread", %{
+    ctx: ctx,
+    server: server
+  } do
+    reads = [
+      {"card.read", %{}},
+      {"thread.search", %{"q" => "x"}},
+      {"thread.events", %{"thread" => "x"}},
+      {"execution.list", %{}},
+      {"execution.logs", %{"execution_id" => "x"}},
+      {"file.read", %{"path" => "x"}}
+    ]
+
+    fixture = caller!(ctx, authority(server, Enum.map(reads, &elem(&1, 0))))
+
+    for {name, args} <- reads do
+      [tool, action] = String.split(name, ".")
+      {:ok, {provider, definition}} = Sanctum.Catalog.lookup(tool)
+      operation = Enum.find(definition.operations, &(&1.action == action))
+
+      for entry <- Prima.Operation.entries(operation) do
+        least = Prima.Operation.example_answer(operation, entry.name, :least)
+
+        result =
+          Cyfr.Test.LeastAnswers.serve(provider, %{name => entry.name}, fn ->
+            tool(fixture, tool, Map.put(args, "action", action))
+          end)
+
+        if :in_chain in operation.planes do
+          assert Map.fetch!(result, "ok") == Jason.decode!(Jason.encode!(least)),
+                 "#{name} #{entry.name}: #{inspect(result)}"
+
+          assert read_threads(fixture) == []
+        else
+          assert %{"error" => _} = result, "#{name} #{entry.name}: #{inspect(result)}"
+        end
+      end
+    end
   end
 end
