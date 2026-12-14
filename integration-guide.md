@@ -13,7 +13,7 @@ CYFR exposes a single HTTP endpoint that speaks [MCP](https://modelcontextprotoc
 ```
 Your App                         CYFR Server                    Sandbox
 ───────                         ───────────                    ───────
-POST /mcp  ──────────────────>  Authenticate (API key / session)
+POST /mcp  ──────────────────>  Authenticate (API key)
   Authorization: Bearer            │
   cyfr_sk_...                      ├── Resolve entry reference
                                    ├── Load its manifest's ceiling (domains, rate limits)
@@ -401,7 +401,8 @@ once it ran arrives as a **successful** JSON-RPC response whose
 does not resolve and a registry that is unreachable. Branch on
 `result.isError` and that class for those, not on a code. Under `--json` the
 command line prints such a refusal on standard error as one object,
-`{"class": "unavailable", "message": "..."}`, and exits 1 as it does without.
+`{"class": "unavailable", "message": "..."}`, and exits 1 as it does without;
+a refusal `cyfr shell` meets on its device channel prints the same way.
 
 **Standard codes.** JSON-RPC's own, and the ones MCP reserves:
 
@@ -427,14 +428,13 @@ one annotation. It is short:
 
 | Tool | Actions | Why Public |
 |------|---------|------------|
-| `session` | `logout`, `read_resource` | `logout` ends only the caller's own session; `read_resource` tells a caller only its own identity and permissions. A protected device introduces itself on its own channel and spends its unlock's ticket at its own HTTP entry, never through these ([devices-guide.md](devices-guide.md)) |
+| `session` | `logout`, `read_resource` | `logout` ends only the caller's own session, which a caller of `/mcp` never holds: a key's call is told so; `read_resource` tells a caller only its own identity and permissions. A protected device introduces itself on its own channel and spends its unlock's ticket at its own HTTP entry, never through these ([devices-guide.md](devices-guide.md)) |
 | `system` | `status` | Health checks |
 
 That is the whole list, and it does **not** widen on a server without an
 auth provider: a request with no credential is an unauthenticated context
 either way. In particular `entry.search`/`inspect`/`categories`,
-`aqua.list`/`get`, and the `registry` identity actions all need a session
-or an API key.
+`aqua.list`/`get`, and the `registry` identity actions all need an API key.
 
 MCP resources follow the same rule. `resources/list` and
 `resources/templates/list` are open metadata, but a `resources/read` is
@@ -450,12 +450,12 @@ an unknown scheme or a path outside the caller's roots `-32602` (invalid
 params); and any other refusal the code of its class in the table above.
 
 A second tier sits between public and fully authenticated: actions
-annotated `auth: :signed_in` serve a caller holding a live session that
+annotated `auth: :signed_in` serve an authenticated caller whose person
 has not yet claimed a namespace: the registry's policy reads
 (`registry.legal_version`, `registry.legal_page`). Those are not public —
-they need the session — but they do not need a claimed identity.
+they need a key — but they do not need a claimed identity.
 
-Everything else — `execution.*`, `build.*`, `schedule.*`, `vault.*`, `oauth.*`, `key.*`, `webhook.*`, `question.*`, `record.*`, `call_log.*`, `policy_log.*`, `decision.*`, `retention.*`, `entry.push`, `entry.pull`, `entry.create`, `entry.delete`, `entry.get_blob`, `entry.discover`, `entry.read_resource`, `resource.read`, `system.notify` — returns error code `-33001` (`auth_required`) if the session is not authenticated.
+Everything else — `execution.*`, `build.*`, `schedule.*`, `vault.*`, `oauth.*`, `key.*`, `webhook.*`, `question.*`, `record.*`, `call_log.*`, `policy_log.*`, `decision.*`, `retention.*`, `entry.push`, `entry.pull`, `entry.create`, `entry.delete`, `entry.get_blob`, `entry.discover`, `entry.read_resource`, `resource.read`, `system.notify` — returns error code `-33001` (`auth_required`) to a call that carries no API key.
 
 ---
 

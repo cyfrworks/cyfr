@@ -64,8 +64,8 @@ defmodule Emissary.Web.MCPError do
     end
   end
 
-  # HTTP 401 requires a WWW-Authenticate challenge (RFC 9110).
-  # Advertise Bearer for API keys and Sanctum session tokens.
+  # HTTP 401 requires a WWW-Authenticate challenge (RFC 9110): Bearer, for
+  # an API key.
   defp challenge(conn, 401), do: Plug.Conn.put_resp_header(conn, "www-authenticate", "Bearer")
   defp challenge(conn, _status), do: conn
 
