@@ -6822,7 +6822,6 @@ defmodule PrismWeb.AquaLiveTest do
             if {mod, fun} == {Aqua, :model_status}, do: :model_status, else: op
           end
 
-        IO.inspect({notice.__struct__, calls}, label: "one notice")
         assert calls == expected
 
         for _ <- calls do

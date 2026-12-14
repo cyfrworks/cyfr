@@ -76,10 +76,6 @@ defmodule Cyfr.BusTest do
         send(pid, :check)
         assert_receive {:heard, ^pid, {:messages, []}}, 1_000
       end
-
-      IO.inspect({data.__struct__, 1, 0, 0},
-        label: "owner, other person, twin athanor in different CYFR"
-      )
     end
   end
 
