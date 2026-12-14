@@ -956,31 +956,127 @@ defmodule Opus.ToolServers.Server do
 
   # `x-mcp-header` lets a server ask for specific tool arguments to be mirrored
   # into `Mcp-Param-*`. Supporting it is required of clients, and the value is
-  # taken from the arguments actually being sent so it cannot disagree with them.
+  # taken from the arguments actually being sent so it cannot disagree with them:
+  # the value at each marked property's path, no header where there is none.
+  # A schema whose marks MCP does not allow (`marks/1`) mirrors nothing.
   defp param_headers(%{"method" => "tools/call", "params" => %{"name" => name} = params}, tools) do
-    case Enum.find(tools, &(&1["name"] == name)) do
-      %{"inputSchema" => %{} = schema} -> mirrored_params(schema, params["arguments"] || %{})
+    with %{"inputSchema" => %{} = schema} <- Enum.find(tools, &(&1["name"] == name)),
+         {:ok, marks} <- marks(schema) do
+      for {path, header} <- marks,
+          {:ok, value} <- [header_value(value_at(params["arguments"], path))],
+          do:
+            {Protocol.param_header_prefix() <> String.downcase(header),
+             Protocol.encode_header_value(value)}
+    else
       _ -> []
     end
   end
 
   defp param_headers(_body, _tools), do: []
 
-  defp mirrored_params(schema, arguments) do
-    schema
-    |> Map.get("properties", %{})
-    |> Enum.flat_map(fn {property, spec} ->
-      with header when is_binary(header) <- is_map(spec) && spec["x-mcp-header"],
-           {:ok, value} <- header_value(arguments[property]) do
-        [
-          {Protocol.param_header_prefix() <> String.downcase(header),
-           Protocol.encode_header_value(value)}
-        ]
-      else
-        _ -> []
+  # The arguments a tool's schema marks with `x-mcp-header`, each by its
+  # property path and header name, or `{:invalid, why}`, why MCP does not
+  # allow its marks, in words for a log and never a caller's refusal: a
+  # mark sits on a property reached from the root through `properties`
+  # keys alone, names an HTTP token, case-insensitively once in the
+  # schema, and marks a property whose `type` is `string`, `integer` or
+  # `boolean` (a list of those, `null` beside them, too). A mark anywhere
+  # else, the root, `items`, a composition, a branch or a `$ref` among
+  # them, makes the schema's marks invalid.
+  defp marks(schema) do
+    with :ok <- unmarked(Map.take(schema, ["x-mcp-header"]), "the schema's root"),
+         {:ok, marks} <- marks_below(schema, []),
+         :ok <- marked_once(marks) do
+      {:ok, marks}
+    end
+  end
+
+  # Keywords whose values are instances, not schemas, so a key named
+  # `x-mcp-header` in them is data and marks nothing.
+  @instance_keywords ~w(const default enum examples)
+
+  defp marks_below(schema, path) do
+    Enum.reduce_while(schema, {:ok, []}, fn {key, value}, {:ok, marks} ->
+      result =
+        cond do
+          key == "properties" and is_map(value) -> property_marks(value, path)
+          key in ["x-mcp-header" | @instance_keywords] -> {:ok, []}
+          true -> with :ok <- unmarked(value, "#{key} at #{at(path)}"), do: {:ok, []}
+        end
+
+      case result do
+        {:ok, more} -> {:cont, {:ok, marks ++ more}}
+        error -> {:halt, error}
       end
     end)
   end
+
+  defp property_marks(properties, path) do
+    Enum.reduce_while(properties, {:ok, []}, fn
+      {name, %{} = property}, {:ok, marks} ->
+        with {:ok, own} <- own_mark(property, path ++ [name]),
+             {:ok, below} <- marks_below(property, path ++ [name]) do
+          {:cont, {:ok, marks ++ own ++ below}}
+        else
+          error -> {:halt, error}
+        end
+
+      {_name, _boolean_schema}, acc ->
+        {:cont, acc}
+    end)
+  end
+
+  defp own_mark(%{"x-mcp-header" => header} = property, path) do
+    cond do
+      not (is_binary(header) and valid_header_name?(String.downcase(header))) ->
+        {:invalid, "the x-mcp-header of #{at(path)} is not an HTTP token"}
+
+      not primitive?(property["type"]) ->
+        {:invalid, "#{at(path)} is marked but its type is not string, integer or boolean"}
+
+      true ->
+        {:ok, [{path, header}]}
+    end
+  end
+
+  defp own_mark(_property, _path), do: {:ok, []}
+
+  defp primitive?(type) when type in ["string", "integer", "boolean"], do: true
+
+  defp primitive?(types) when is_list(types),
+    do:
+      Enum.all?(types, &(&1 in ["string", "integer", "boolean", "null"])) and
+        types -- ["null"] != []
+
+  defp primitive?(_type), do: false
+
+  defp unmarked(term, where),
+    do: if(marked?(term), do: {:invalid, "#{where} holds an x-mcp-header"}, else: :ok)
+
+  defp marked?(%{} = map),
+    do: Map.has_key?(map, "x-mcp-header") or Enum.any?(Map.values(map), &marked?/1)
+
+  defp marked?(list) when is_list(list), do: Enum.any?(list, &marked?/1)
+  defp marked?(_term), do: false
+
+  defp marked_once(marks) do
+    marks
+    |> Enum.map(fn {_path, header} -> String.downcase(header) end)
+    |> Enum.frequencies()
+    |> Enum.find(fn {_header, count} -> count > 1 end)
+    |> case do
+      nil -> :ok
+      {header, _count} -> {:invalid, "the header name #{header} is marked more than once"}
+    end
+  end
+
+  defp at([]), do: "the root"
+  defp at(path), do: Enum.join(path, ".")
+
+  # The instance value at a property path, nil where there is none.
+  defp value_at(value, []), do: value
+  defp value_at(%{} = arguments, [key | rest]), do: value_at(Map.get(arguments, key), rest)
+  defp value_at(_value, _path), do: nil
 
   # JavaScript's safe integer range, the integers MCP lets a header carry.
   @max_safe_integer 9_007_199_254_740_991

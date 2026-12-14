@@ -996,5 +996,76 @@ defmodule Opus.ToolServers.ServerEraTest do
                          {"mcp-param-region", "west"}
                        ]}
     end
+
+    test "a marked property nested under properties is mirrored from the value at its path",
+         %{stub: stub, url: url} do
+      region = %{"type" => "string", "x-mcp-header" => "Region"}
+
+      tool =
+        search(%{
+          "filter" => %{
+            "type" => "object",
+            "properties" => %{
+              "place" => %{"type" => "object", "properties" => %{"region" => region}}
+            }
+          }
+        })
+
+      mirroring_peer(stub, self(), :modern, [tool])
+      {pid, {:ok, [_tool]}} = connect(url, "nested-mirror-peer")
+
+      assert {:ok, _} =
+               Server.call_tool(pid, "search", %{"filter" => %{"place" => %{"region" => "west"}}})
+
+      assert_received {:mirrored, [{"mcp-param-region", "west"}]}
+
+      for arguments <- [%{}, %{"filter" => "west"}, %{"filter" => %{"place" => nil}}] do
+        assert {:ok, _} = Server.call_tool(pid, "search", arguments)
+        assert_received {:mirrored, []}, inspect(arguments)
+      end
+    end
+
+    # Each schema below marks something MCP does not allow, so its tool's
+    # calls mirror nothing: no header is guessed from an invalid mark.
+    test "a schema whose marks MCP does not allow mirrors nothing", %{stub: stub, url: url} do
+      region = %{"type" => "string", "x-mcp-header" => "Region"}
+      named = fn name -> %{region | "x-mcp-header" => name} end
+      typed = fn type -> %{region | "type" => type} end
+
+      invalid = [
+        {"empty", %{"region" => named.("")}},
+        {"colon", %{"region" => named.("Re:gion")}},
+        {"newline", %{"region" => named.("Re\ngion")}},
+        {"twice", %{"region" => region, "zone" => named.("region")}},
+        {"number", %{"region" => typed.("number")}},
+        {"array", %{"region" => typed.("array")}},
+        {"object", %{"region" => typed.("object")}},
+        {"untyped", %{"region" => Map.delete(region, "type")}},
+        {"items", %{"regions" => %{"type" => "array", "items" => region}}},
+        {"composed", %{"where" => %{"anyOf" => [%{"properties" => %{"region" => region}}]}}}
+      ]
+
+      listing =
+        for {name, properties} <- invalid,
+            do: %{search(Map.put(properties, "query", %{"type" => "string"})) | "name" => name}
+
+      referenced = %{
+        "name" => "referenced",
+        "inputSchema" => %{
+          "type" => "object",
+          "$defs" => %{"where" => %{"type" => "object", "properties" => %{"region" => region}}},
+          "properties" => %{"where" => %{"$ref" => "#/$defs/where"}, "region" => region}
+        }
+      }
+
+      mirroring_peer(stub, self(), :modern, listing ++ [referenced])
+      {pid, {:ok, _listed}} = connect(url, "invalid-mirror-peer")
+
+      for name <- Enum.map(invalid, &elem(&1, 0)) ++ ["referenced"] do
+        arguments = %{"region" => "west", "zone" => "east", "regions" => ["west"], "query" => "q"}
+        assert {:ok, _} = Server.call_tool(pid, name, arguments)
+        assert_received {:mirrored, []}, name
+      end
+    end
   end
 end
