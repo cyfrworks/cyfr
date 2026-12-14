@@ -629,7 +629,8 @@ defmodule Emissary.Web.DeviceChannelTest do
 
       assert :stop = elem(answer, 0)
       assert {_code, _class} = elem(answer, 2)
-      assert_closed(elem(answer, tuple_size(answer) - 1))
+      state = elem(answer, tuple_size(answer) - 1)
+      assert_closed(state)
     end
 
     test "on a verified channel the glass renews under the certificate it stands under", %{

@@ -186,7 +186,7 @@ defmodule Sanctum.Providers.Vault do
           planes: [:external],
           consent: :interactive,
           answers: [
-            Arg.new("created", {:record, [Arg.new("entry", entry(), required: true)]},
+            Arg.new("created", {:record, [Arg.new("entry", entry(true), required: true)]},
               description: "The entry made, never its material"
             )
           ],
@@ -245,6 +245,7 @@ defmodule Sanctum.Providers.Vault do
                  text("id"),
                  Arg.new("payload_rev", :integer,
                    required: true,
+                   min: 1,
                    description: "The revision its material is at now"
                  )
                ]},
@@ -428,14 +429,16 @@ defmodule Sanctum.Providers.Vault do
 
   # An entry as `Sanctum.Vault` shows it: its metadata and binding, with
   # the standing answers that name it.
-  defp entry do
+  # A creation answers the entry it wrote: active, its destination, no
+  # uses and revision 0.
+  defp entry(created \\ false) do
     {:record,
      [
        text("id"),
        text("name"),
        kind(),
        text("provider_hint", description: "Empty when the entry names none"),
-       entry_status(),
+       if(created, do: text("status", enum: ["active"]), else: entry_status()),
        Prima.Arg.new("field_names", strings(), required: true),
        Prima.Arg.new("oauth_scopes", strings(), required: true),
        Prima.Arg.new(
@@ -454,13 +457,15 @@ defmodule Sanctum.Providers.Vault do
             Prima.Arg.new("paths", strings(), min: 1, description: "Absent, any")
           ]},
          required: true,
-         nullable: true,
+         nullable: not created,
          description: "Where its material may go"
        ),
        Prima.Arg.new("attach_only", :boolean, required: true),
-       Prima.Arg.new("payload_rev", :integer,
-         required: true,
-         description: "The revision its material is at"
+       Prima.Arg.new(
+         "payload_rev",
+         :integer,
+         [required: true, min: 0, description: "The revision its material is at"] ++
+           if(created, do: [max: 0], else: [])
        ),
        text("last_used_at", nullable: true, description: "ISO 8601"),
        text("created_at", description: "ISO 8601"),
@@ -468,7 +473,8 @@ defmodule Sanctum.Providers.Vault do
          "used_by",
          {:array, Prima.Arg.new(nil, {:record, [text("asker"), text("caller")]})},
          required: true,
-         nullable: true,
+         nullable: not created,
+         max: if(created, do: 0),
          description: "The standing answers that name it, null when they cannot be read"
        )
      ]}

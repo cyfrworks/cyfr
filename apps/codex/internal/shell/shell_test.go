@@ -1818,3 +1818,20 @@ func TestUnwatched_PermitsNoUnlock(t *testing.T) {
 	unwatched.Store("")
 	ticketOf(t, b.post("/unlock", url.Values{"secret": {p}}), home)
 }
+
+// A waiting passkey the CYFR lists without its code, its time, its key or
+// its ref is no request to draw: the box offers none.
+func TestPasskey_AnIncompleteWaitingRequestIsNotOffered(t *testing.T) {
+	for _, field := range []string{"code", "asked_at", "key", "ref"} {
+		t.Run(field, func(t *testing.T) {
+			home, b, _, _, _ := passkeyAsked(t)
+			home.mu.Lock()
+			delete(home.waiting["pkw_1"], field)
+			home.mu.Unlock()
+			page := body(b.do(http.MethodGet, "/passkey?ref=pkw_1", "", nil))
+			if strings.Contains(page, "<h1>Add a passkey to your account</h1>") {
+				t.Error("offered an incomplete request")
+			}
+		})
+	}
+}

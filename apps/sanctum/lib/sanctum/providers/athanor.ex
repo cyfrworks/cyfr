@@ -75,7 +75,7 @@ defmodule Sanctum.Providers.Athanor do
           ],
           kind: :write,
           planes: [:external],
-          answers: [athanor_answer()]
+          answers: [athanor_answer(true)]
         )
       ],
       description:
@@ -86,7 +86,8 @@ defmodule Sanctum.Providers.Athanor do
 
   # What athanor's actions answer: the athanor as it stands. No word of the
   # entry names an action.
-  defp athanor_answer do
+  # A fill that succeeded answers the athanor provisioned.
+  defp athanor_answer(provisioned \\ nil) do
     text = fn name, opts -> Prima.Arg.new(name, :string, [required: true] ++ opts) end
 
     Prima.Arg.new(
@@ -101,6 +102,7 @@ defmodule Sanctum.Providers.Athanor do
          Prima.Arg.new("settings", {:map, Prima.Arg.new(nil, :json)}, required: true),
          Prima.Arg.new("provisioned", :boolean,
            required: true,
+           example: provisioned,
            description: "Whether its fill finished"
          ),
          Prima.Arg.new(

@@ -338,7 +338,7 @@ defmodule Sanctum.ProviderTest do
 
       for tool <- tools,
           op <- tool.operations,
-          do: assert(match?([_ | _], op.answers), "#{tool.name}.#{op.action}")
+          do: assert(match?([_ | _], Prima.Operation.entries(op)), "#{tool.name}.#{op.action}")
     end
 
     # A caller shown one action learns of no other from the words of its

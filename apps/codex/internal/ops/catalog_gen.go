@@ -9245,7 +9245,7 @@ type OauthListAnswer struct {
 	// The return address a provider's client registers
 	RedirectUri string `json:"redirect_uri"`
 	// The providers whose endpoints are preset
-	Presets []string `json:"presets"`
+	Presets []OauthListAnswerPresetsItem `json:"presets"`
 }
 
 // UnmarshalJSON reads a required field's presence and ignores a field it does not name.
@@ -9278,6 +9278,14 @@ func (answer *OauthListAnswerProvidersItem) UnmarshalJSON(data []byte) error {
 	}
 	*answer = OauthListAnswerProvidersItem(value)
 	return nil
+}
+
+// OauthListAnswerPresetsItem is one of "google".
+type OauthListAnswerPresetsItem string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *OauthListAnswerPresetsItem) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "google")
 }
 
 // OauthSetClientAnswer is what oauth.set_client answers.
@@ -9438,8 +9446,8 @@ func (value *PairingListAnswerClientsItemHolderKind) UnmarshalJSON(data []byte) 
 }
 
 type PairingListAnswerClientsItemStorage struct {
-	Root string `json:"root"`
-	Data string `json:"data"`
+	Root PairingListAnswerClientsItemStorageRoot `json:"root"`
+	Data PairingListAnswerClientsItemStorageData `json:"data"`
 }
 
 // UnmarshalJSON reads a required field's presence and ignores a field it does not name.
@@ -9451,6 +9459,22 @@ func (answer *PairingListAnswerClientsItemStorage) UnmarshalJSON(data []byte) er
 	}
 	*answer = PairingListAnswerClientsItemStorage(value)
 	return nil
+}
+
+// PairingListAnswerClientsItemStorageRoot is one of "encrypted", "unencrypted", "unknown".
+type PairingListAnswerClientsItemStorageRoot string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *PairingListAnswerClientsItemStorageRoot) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "encrypted", "unencrypted", "unknown")
+}
+
+// PairingListAnswerClientsItemStorageData is one of "encrypted", "unencrypted", "unknown".
+type PairingListAnswerClientsItemStorageData string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *PairingListAnswerClientsItemStorageData) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "encrypted", "unencrypted", "unknown")
 }
 
 // PairingRemoveAnswer is what pairing.remove answers.
@@ -10187,8 +10211,8 @@ func (answer *SessionNameAnswer) UnmarshalJSON(data []byte) error {
 // SessionReadResourceAnswer is what session.read_resource answers.
 type SessionReadResourceAnswer struct {
 	// The self-description, JSON text
-	Content  string `json:"content"`
-	Mimetype string `json:"mimeType"`
+	Content  string                            `json:"content"`
+	Mimetype SessionReadResourceAnswerMimetype `json:"mimeType"`
 }
 
 // UnmarshalJSON reads a required field's presence and ignores a field it does not name.
@@ -10200,6 +10224,14 @@ func (answer *SessionReadResourceAnswer) UnmarshalJSON(data []byte) error {
 	}
 	*answer = SessionReadResourceAnswer(value)
 	return nil
+}
+
+// SessionReadResourceAnswerMimetype is one of "application/json".
+type SessionReadResourceAnswerMimetype string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *SessionReadResourceAnswerMimetype) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "application/json")
 }
 
 // SessionUnlockAnswer is what session.unlock answers.
@@ -10301,13 +10333,13 @@ type VaultCreateAnswerEntry struct {
 	Name string                     `json:"name"`
 	Kind VaultCreateAnswerEntryKind `json:"kind"`
 	// Empty when the entry names none
-	ProviderHint string   `json:"provider_hint"`
-	Status       string   `json:"status"`
-	FieldNames   []string `json:"field_names"`
-	OauthScopes  []string `json:"oauth_scopes"`
+	ProviderHint string                       `json:"provider_hint"`
+	Status       VaultCreateAnswerEntryStatus `json:"status"`
+	FieldNames   []string                     `json:"field_names"`
+	OauthScopes  []string                     `json:"oauth_scopes"`
 	// Where its material may go
-	Destination *VaultCreateAnswerEntryDestination `json:"destination"`
-	AttachOnly  bool                               `json:"attach_only"`
+	Destination VaultCreateAnswerEntryDestination `json:"destination"`
+	AttachOnly  bool                              `json:"attach_only"`
 	// The revision its material is at
 	PayloadRev Int `json:"payload_rev"`
 	// ISO 8601
@@ -10315,7 +10347,7 @@ type VaultCreateAnswerEntry struct {
 	// ISO 8601
 	CreatedAt string `json:"created_at"`
 	// The standing answers that name it, null when they cannot be read
-	UsedBy *[]VaultCreateAnswerEntryUsedByItem `json:"used_by"`
+	UsedBy []VaultCreateAnswerEntryUsedByItem `json:"used_by"`
 }
 
 // UnmarshalJSON reads a required field's presence and ignores a field it does not name.
@@ -10335,6 +10367,14 @@ type VaultCreateAnswerEntryKind string
 // UnmarshalJSON reads only the values the declaration lists.
 func (value *VaultCreateAnswerEntryKind) UnmarshalJSON(data []byte) error {
 	return decodeEnum(data, (*string)(value), "api_key", "oauth", "bundle")
+}
+
+// VaultCreateAnswerEntryStatus is one of "active".
+type VaultCreateAnswerEntryStatus string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *VaultCreateAnswerEntryStatus) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "active")
 }
 
 type VaultCreateAnswerEntryDestination struct {

@@ -98,7 +98,7 @@ defmodule Sanctum.Providers.Webhook do
                    required: true,
                    description: "The webhooks not revoked, oldest first, without their secrets"
                  ),
-                 Arg.new("count", :integer, required: true)
+                 Arg.new("count", :integer, required: true, min: 0)
                ]},
               description: "The athanor's webhooks"
             )
@@ -189,7 +189,7 @@ defmodule Sanctum.Providers.Webhook do
               "receipt",
               {:record,
                [
-                 Arg.new("revoked", :boolean, required: true),
+                 Arg.new("revoked", :boolean, required: true, example: true),
                  Arg.new("name", :string, required: true),
                  Arg.new("message", :string,
                    required: true,
@@ -289,7 +289,7 @@ defmodule Sanctum.Providers.Webhook do
       text("idempotency_key_header", nullable: true),
       template(),
       text("description", nullable: true),
-      Prima.Arg.new("enabled", :boolean, required: true),
+      Prima.Arg.new("enabled", :boolean, required: true, example: true),
       Prima.Arg.new("suspended", :boolean,
         required: true,
         description: "Suspended when this CYFR was restored from a backup"
@@ -361,8 +361,8 @@ defmodule Sanctum.Providers.Webhook do
               text("target_ref"),
               text("function"),
               text("description", nullable: true),
-              Prima.Arg.new("enabled", :boolean, required: true),
-              Prima.Arg.new("suspended", :boolean, required: true),
+              Prima.Arg.new("enabled", :boolean, required: true, example: true),
+              Prima.Arg.new("suspended", :boolean, required: true, example: false),
               iso8601("created_at"),
               iso8601("rotated_at", nullable: true)
             ]},

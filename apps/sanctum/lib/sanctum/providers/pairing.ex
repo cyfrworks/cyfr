@@ -246,7 +246,12 @@ defmodule Sanctum.Providers.Pairing do
   end
 
   defp clients_answer do
-    disk = &text/1
+    states =
+      for word <- Prima.DeviceCert.Storage.words().root,
+          {:ok, %{root: state}} = Prima.DeviceCert.Storage.read([word]),
+          do: to_string(state)
+
+    disk = &text(&1, enum: states)
 
     client =
       {:record,

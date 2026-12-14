@@ -41,12 +41,17 @@ defmodule PrismWeb.AnswersKeysTest do
       {:ok, view: view}
     end
 
-    test "a key made or rotated, answered its least answer, shows the secret it answered",
+    test "a key made, answered its least answer, shows the secret it answered",
          %{view: view} do
       %{api_key: made} = least("key", "create", "created")
       serve(fn -> render_click(view, "create", %{"name" => "least", "tools" => ""}) end)
       assert shown_secret(view) == made
+    end
 
+    # On a page that made no key, so only the rotation can show a secret.
+    test "a key rotated, answered its least answer, shows the secret it answered",
+         %{view: view} do
+      refute render(view) =~ "text-green-400 font-mono break-all"
       %{api_key: rotated} = least("key", "rotate", "rotated")
       serve(fn -> render_click(view, "rotate", %{"id" => "least"}) end)
       assert shown_secret(view) == rotated
@@ -87,8 +92,12 @@ defmodule PrismWeb.AnswersKeysTest do
          %{view: view} do
       %{secret: secret, url: url} = least("webhook", "rotate", "rotated")
       serve(fn -> render_click(view, "rotate", %{"id" => "least"}) end)
-      assert %{url: ^url} = assigns(view).new_secret
       assert shown_secret(view) == secret
+
+      assert [^url] =
+               Regex.run(
+                 ~r/text-blue-300 font-mono break-all">\s*([^<]*?)\s*<\/code>/,
+                 render(view), capture: :all_but_first)
     end
 
     test "a webhook revoked, answered its least receipt, says what went", %{view: view} do
@@ -113,7 +122,7 @@ defmodule PrismWeb.AnswersKeysTest do
         })
       end)
 
-      assert assigns(view).pending_grant == url
+      assert view |> element(~s(a[target="_blank"][href="#{url}"])) |> has_element?()
     end
   end
 
@@ -123,7 +132,7 @@ defmodule PrismWeb.AnswersKeysTest do
       {view, _html} = conn |> log_in_user(test_user()) |> mount_athanor("/settings")
       %{name: name} = least("session", "name", "name")
       serve(fn -> render_click(view, "identity_name", %{"name" => "least"}) end)
-      assert %{name: ^name, name_error: nil} = Map.take(assigns(view), [:name, :name_error])
+      assert view |> element(~s([data-test="identity-name"])) |> render() =~ ">@#{name}</p>"
     end
   end
 
@@ -138,7 +147,7 @@ defmodule PrismWeb.AnswersKeysTest do
           session: view_session(%{"athanor_id" => athanor.id, "test" => self()})
         )
 
-      %{check: check} = least("pairing", "resolve", "request")
+      %{check: check, request: request} = least("pairing", "resolve", "request")
 
       serve(fn ->
         send(
@@ -158,7 +167,11 @@ defmodule PrismWeb.AnswersKeysTest do
       end)
 
       assert view |> element(~s([data-test="pairing-install-check-value"])) |> render() =~ check
-      assert has_element?(view, ~s([data-test="pairing-install-approve"]))
+
+      assert has_element?(
+               view,
+               ~s([data-test="pairing-install-approve"][phx-value-request="#{request}"])
+             )
     end
   end
 end

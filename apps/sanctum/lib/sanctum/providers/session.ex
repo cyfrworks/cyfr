@@ -125,7 +125,9 @@ defmodule Sanctum.Providers.Session do
           planes: [:external],
           consent: :interactive,
           answers: [
-            Arg.new("ended", {:record, [Arg.new("ended", :boolean, required: true)]},
+            Arg.new(
+              "ended",
+              {:record, [Arg.new("ended", :boolean, required: true, example: true)]},
               description: "The session signed out"
             )
           ]
@@ -164,6 +166,7 @@ defmodule Sanctum.Providers.Session do
                [
                  Arg.new("locked", :boolean,
                    required: true,
+                   example: true,
                    description: "True, the session retired, even when it was already gone"
                  )
                ]},
@@ -194,7 +197,7 @@ defmodule Sanctum.Providers.Session do
               {:record,
                [
                  text("content", description: "The self-description, JSON text"),
-                 text("mimeType")
+                 text("mimeType", enum: [Prima.MediaType.json()])
                ]},
               description: "The caller's own self-description"
             )

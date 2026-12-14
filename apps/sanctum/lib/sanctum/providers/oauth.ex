@@ -108,12 +108,16 @@ defmodule Sanctum.Providers.OAuth do
                    required: true,
                    description: "The providers with a client stored, never its secret"
                  ),
-                 Arg.new("count", :integer, required: true),
+                 Arg.new("count", :integer, required: true, min: 0),
                  text.("redirect_uri",
                    description: "The return address a provider's client registers"
                  ),
-                 Arg.new("presets", {:array, Arg.new(nil, :string)},
+                 Arg.new(
+                   "presets",
+                   {:array, Arg.new(nil, :string, enum: Sanctum.Vault.OAuth.preset_providers())},
                    required: true,
+                   min: 1,
+                   example: Sanctum.Vault.OAuth.preset_providers(),
                    description: "The providers whose endpoints are preset"
                  )
                ]},

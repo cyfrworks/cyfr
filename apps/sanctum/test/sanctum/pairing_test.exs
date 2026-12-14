@@ -667,16 +667,20 @@ defmodule Sanctum.PairingTest do
       challenge = challenge(device, :renew)
       renewal = renewal(device, challenge)
 
-      held.(
-        "renew",
-        "renewed",
-        call.(renewing!(device, challenge), %{
-          "action" => "renew",
-          "client_id" => renewal.client_id,
-          "device_key" => Prima.Identity.Encoding.b64(renewal.device_key),
-          "proof" => renewal.proof
-        })
-      )
+      %{certificate: renewed} =
+        held.(
+          "renew",
+          "renewed",
+          call.(renewing!(device, challenge), %{
+            "action" => "renew",
+            "client_id" => renewal.client_id,
+            "device_key" => Prima.Identity.Encoding.b64(renewal.device_key),
+            "proof" => renewal.proof
+          })
+        )
+
+      # The certificate answered is the one the device stands on next.
+      assert {:ok, %Prima.DeviceCert{}} = Prima.DeviceCert.decode(renewed)
 
       held.("list", "clients", call.(session_ctx, %{"action" => "list"}))
       held.("waiting", "waiting", call.(session_ctx, %{"action" => "waiting"}))

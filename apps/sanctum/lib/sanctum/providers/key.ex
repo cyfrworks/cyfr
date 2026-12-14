@@ -99,7 +99,7 @@ defmodule Sanctum.Providers.Key do
                    required: true,
                    description: "The keys not revoked, oldest first, without their secrets"
                  ),
-                 Arg.new("count", :integer, required: true)
+                 Arg.new("count", :integer, required: true, min: 0)
                ]},
               description: "The athanor's keys"
             )
@@ -130,7 +130,7 @@ defmodule Sanctum.Providers.Key do
               "receipt",
               {:record,
                [
-                 Arg.new("revoked", :boolean, required: true),
+                 Arg.new("revoked", :boolean, required: true, example: true),
                  text.("name", []),
                  text.("message", description: "What went, in a sentence")
                ]},
@@ -188,7 +188,7 @@ defmodule Sanctum.Providers.Key do
               "reenabled",
               {:record,
                [
-                 Arg.new("reenabled", {:record, key_fields()},
+                 Arg.new("reenabled", {:record, key_fields(false)},
                    required: true,
                    description: "The key, without its secret"
                  )
@@ -222,7 +222,7 @@ defmodule Sanctum.Providers.Key do
 
   # A key as it is read back (`Sanctum.ApiKey`'s redacted view), never its
   # secret.
-  defp key_fields do
+  defp key_fields(suspended \\ nil) do
     strings = Prima.Arg.new(nil, :string)
 
     [
@@ -231,6 +231,7 @@ defmodule Sanctum.Providers.Key do
       text("key_prefix", description: "The secret's first characters, to tell keys apart"),
       Prima.Arg.new("suspended", :boolean,
         required: true,
+        example: suspended,
         description: "Suspended when this CYFR was restored from a backup"
       ),
       Prima.Arg.new("scope", {:array, permission()}, required: true),
@@ -240,6 +241,7 @@ defmodule Sanctum.Providers.Key do
       ),
       Prima.Arg.new("scope_unreadable", :boolean,
         required: true,
+        example: false,
         description: "The stored scope cannot be read, so scope and tools are empty"
       ),
       Prima.Arg.new("ip_allowlist", {:array, strings}, required: true, nullable: true),
