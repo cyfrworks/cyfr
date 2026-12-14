@@ -139,8 +139,10 @@ defmodule Arca.Execution do
     is taken), `:lease_until` (defaults from `Arca.ExecutionAttempts`).
   - `:reservation` — `%{budget_id, cap}` to mint the root's reservation.
   - `:charge` — `%{reservation_id, id}` of the hold this child was
-    charged under; the hold barrier stamps it admitted while it stands,
-    and admission is refused `{:error, :hold_expired}` otherwise.
+    charged under; the hold barrier stamps it admitted while it stands and
+    is this row's own, held for this execution under the parent attempt
+    the parent barrier verified, and admission is refused
+    `{:error, :hold_expired}` otherwise.
   - `:step` — `%{id, generation, athanor_id}` of the loop step this child
     belongs to; the step barrier binds the child to it while the step is
     dispatched, on its generation and not cancelled, and admission is
@@ -181,10 +183,10 @@ defmodule Arca.Execution do
   A root's `:visitor_id` attr names the person who visited the share its
   run was admitted through (`:share_use`); no other row names one.
 
-  A row that names no parent is a root, and its tree's root is itself
-  unless it names one; a child names its tree's root
-  (`root_execution_id`), and a child that names none is refused
-  `{:error, {:invalid, %{root_execution_id: _}}}` with nothing written.
+  A row's tree's root (`root_execution_id`) is derived here and never
+  named by the caller, whatever the attrs carry: a row that names no
+  parent is its own root, and a child's root is its parent's, as the
+  parent's row stands in the admission's transaction.
 
   The row's read threads (`read_threads/2`) are seeded in the same
   transaction. A root's are the `:read_threads` attr its admission path
@@ -281,7 +283,6 @@ defmodule Arca.Execution do
 
     attrs =
       attrs
-      |> rooted()
       |> Map.put(:started_at, started_at)
       |> Map.put(:status, "running")
       |> Map.put(:current_attempt, attempt_id)
@@ -339,32 +340,43 @@ defmodule Arca.Execution do
       # The barriers a row's own columns call for apply whether or not the
       # caller declared them: a child is held against its parent, and a
       # scheduled root against its occurrence.
-      case {execution.parent_execution_id, Keyword.get(opts, :parent_attempt)} do
-        {nil, nil} ->
-          :ok
+      parent_attempt =
+        case {execution.parent_execution_id, Keyword.get(opts, :parent_attempt)} do
+          {nil, nil} ->
+            nil
 
-        {parent_id, parent_attempt} when is_binary(parent_id) ->
-          parent_attempt = parent_attempt || current_attempt_of(athanor_id, parent_id)
+          {parent_id, parent_attempt} when is_binary(parent_id) ->
+            parent_attempt = parent_attempt || current_attempt_of(athanor_id, parent_id)
 
-          if is_nil(parent_attempt) or
-               Arca.ExecutionAttempts.hold_for_child!(
-                 actor,
-                 parent_id,
-                 parent_attempt,
-                 grant
-               ) != 1,
-             do: Arca.Repo.rollback(:parent_ended)
+            if is_nil(parent_attempt) or
+                 Arca.ExecutionAttempts.hold_for_child!(
+                   actor,
+                   parent_id,
+                   parent_attempt,
+                   grant
+                 ) != 1,
+               do: Arca.Repo.rollback(:parent_ended)
 
-        {nil, _declared} ->
-          Arca.Repo.rollback(:parent_ended)
-      end
+            parent_attempt
+
+          {nil, _declared} ->
+            Arca.Repo.rollback(:parent_ended)
+        end
 
       # The hold barrier after the parent barrier: a charge row comes after
-      # every attempt in the lock order (`settle_descendants!/2`).
+      # every attempt in the lock order (`settle_descendants!/2`). The hold
+      # is this row's own: held for this execution, under the parent attempt
+      # the barrier above verified.
       case Keyword.get(opts, :charge) do
         %{reservation_id: reservation_id, id: id} ->
-          if Arca.BudgetReservations.admit_hold!(actor, reservation_id, id) != 1,
-            do: Arca.Repo.rollback(:hold_expired)
+          if is_nil(parent_attempt) or
+               Arca.BudgetReservations.admit_hold!(
+                 actor,
+                 reservation_id,
+                 id,
+                 %{holder_execution_id: execution.id, attempt: parent_attempt}
+               ) != 1,
+             do: Arca.Repo.rollback(:hold_expired)
 
         nil ->
           :ok
@@ -764,23 +776,27 @@ defmodule Arca.Execution do
   # A row's read threads: its stored list.
   defp threads!(%Row{read_threads: stored}), do: Arca.ThreadStorage.threads_of(stored)
 
-  # The seed `admit/3` writes (see its doc): a root's read threads and
-  # turn as named; a child's its parent's read threads joined by what its
-  # admission names, which joins its ancestors first, their execution rows
-  # locked before any attempt row is, and its parent's turn.
+  # The seed `admit/3` writes (see its doc): a root is its own tree's
+  # root, with its read threads and turn as named; a child takes its
+  # parent's root and turn, and its parent's read threads joined by what
+  # its admission names, which joins its ancestors first, their execution
+  # rows locked before any attempt row is.
   # arca:db-raise-ok inside the caller's transaction
   defp seed!(%Prima.Actor{athanor_id: athanor_id}, attrs) do
     named = named_threads!(Map.get(attrs, :read_threads))
 
     case Map.get(attrs, :parent_execution_id) do
       nil ->
-        Map.put(attrs, :read_threads, Arca.ThreadStorage.threads_text(named))
+        attrs
+        |> Map.put(:root_execution_id, Map.get(attrs, :id))
+        |> Map.put(:read_threads, Arca.ThreadStorage.threads_text(named))
 
       parent_id ->
         %Row{} = parent = parent!(athanor_id, parent_id)
         if named != [], do: join_chain!(athanor_id, parent_id, named)
 
         attrs
+        |> Map.put(:root_execution_id, parent.root_execution_id)
         |> Map.put(:read_threads, Arca.ThreadStorage.threads_text(threads!(parent) ++ named))
         |> Map.put(:turn_id, parent.turn_id)
     end
@@ -802,15 +818,6 @@ defmodule Arca.Execution do
   defp parent!(athanor_id, parent_id) do
     Arca.Repo.one(from(e in Row, where: e.athanor_id == ^athanor_id and e.id == ^parent_id)) ||
       Arca.Repo.rollback(:parent_ended)
-  end
-
-  # A root is its own tree's root; a child's root is the one it names.
-  defp rooted(%{parent_execution_id: parent} = attrs) when is_binary(parent), do: attrs
-
-  defp rooted(attrs) do
-    if Map.get(attrs, :root_execution_id),
-      do: attrs,
-      else: Map.put(attrs, :root_execution_id, Map.get(attrs, :id))
   end
 
   # The row itself, for the writers here that act on it inside their own

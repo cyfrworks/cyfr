@@ -8,10 +8,13 @@ defmodule Sanctum.Authority.BudgetCounter do
 
   Each held slot is one row of a table that outlives
   `Sanctum.Authority.BudgetGuard`: `{{instance_id, budget_id, key},
-  holder, charge, monitor_ref, activation}`, keyed by the CYFR whose
-  budget it is, its holder the process whose death gives it back, its
-  charge the waiting call's row given back with it, the reference of the
-  guard's monitor on the holder, and the opening that took it. A budget
+  holder, charge, monitor_ref, activation, written}`, keyed by the CYFR
+  whose budget it is, its holder the process whose death gives it back,
+  its charge the waiting call's row given back with it, the reference of
+  the guard's monitor on the holder, the opening that took it, and
+  whether the charge row its key names has been written
+  (`charge_written/3`), which a settlement requires before it gives the
+  slot back (`Sanctum.Authority.release_settled/2`). A budget
   is its CYFR's: two CYFRs whose files name the same budget id each count
   only their own slots, and a key held in one is free in the other. A
   slot answers only to the opening that took it: a lookup, take or
@@ -69,7 +72,7 @@ defmodule Sanctum.Authority.BudgetCounter do
         charge
       ) do
     case :ets.lookup(@table, {instance_id, id, key}) do
-      [{_slot, _holder, _charge, _ref, ^activation}] ->
+      [{_slot, _holder, _charge, _ref, ^activation, _written}] ->
         :held
 
       [_an_earlier_openings] ->
@@ -79,7 +82,9 @@ defmodule Sanctum.Authority.BudgetCounter do
         if in_flight(instance_id, id) >= cap do
           {:error, :invoke_budget_exhausted}
         else
-          true = :ets.insert(@table, {{instance_id, id, key}, holder, charge, nil, activation})
+          true =
+            :ets.insert(@table, {{instance_id, id, key}, holder, charge, nil, activation, false})
+
           :ok
         end
     end
@@ -92,9 +97,41 @@ defmodule Sanctum.Authority.BudgetCounter do
   @spec lookup(Instance.t(), String.t(), String.t()) :: {pid(), term(), reference() | nil} | nil
   def lookup(%Instance{id: instance_id, activation: activation}, budget_id, key) do
     case :ets.lookup(@table, {instance_id, budget_id, key}) do
-      [{_slot, holder, charge, ref, ^activation}] -> {holder, charge, ref}
+      [{_slot, holder, charge, ref, ^activation, _written}] -> {holder, charge, ref}
       _none_or_another_openings -> nil
     end
+  end
+
+  @doc """
+  Mark `instance`'s slot of `budget_id` under `key` as one whose charge
+  row has been written; a key of no slot, or of one another opening of
+  the CYFR took, marks nothing. A slot is never unmarked: its row, once
+  written, is gone only by a give-back, a settlement or a sweep.
+  """
+  @spec charge_written(Instance.t(), String.t(), String.t()) :: :ok
+  def charge_written(%Instance{id: instance_id, activation: activation}, budget_id, key) do
+    slot = {instance_id, budget_id, key}
+
+    case :ets.lookup(@table, slot) do
+      [{_slot, _holder, _charge, _ref, ^activation, _written}] ->
+        true = :ets.update_element(@table, slot, {6, true})
+        :ok
+
+      _none_or_another_openings ->
+        :ok
+    end
+  end
+
+  @doc """
+  Whether `instance`'s slot of `budget_id` under `key` is held and its
+  charge row has been written (`charge_written/3`).
+  """
+  @spec charge_written?(Instance.t(), String.t(), String.t()) :: boolean()
+  def charge_written?(%Instance{id: instance_id, activation: activation}, budget_id, key) do
+    match?(
+      [{_slot, _holder, _charge, _ref, ^activation, true}],
+      :ets.lookup(@table, {instance_id, budget_id, key})
+    )
   end
 
   @doc """
@@ -106,7 +143,7 @@ defmodule Sanctum.Authority.BudgetCounter do
   @spec watched(String.t(), String.t(), String.t()) :: {pid(), term(), reference() | nil} | nil
   def watched(instance_id, budget_id, key) do
     case :ets.lookup(@table, {instance_id, budget_id, key}) do
-      [{_slot, holder, charge, ref, _activation}] -> {holder, charge, ref}
+      [{_slot, holder, charge, ref, _activation, _written}] -> {holder, charge, ref}
       [] -> nil
     end
   end
@@ -128,7 +165,7 @@ defmodule Sanctum.Authority.BudgetCounter do
   """
   @spec release(Instance.t(), String.t(), String.t()) :: :ok
   def release(%Instance{id: instance_id, activation: activation}, budget_id, key) do
-    :ets.match_delete(@table, {{instance_id, budget_id, key}, :_, :_, :_, activation})
+    :ets.match_delete(@table, {{instance_id, budget_id, key}, :_, :_, :_, activation, :_})
     :ok
   end
 
@@ -142,8 +179,8 @@ defmodule Sanctum.Authority.BudgetCounter do
   def release_watched(instance_id, budget_id, key, ref) do
     slot = {instance_id, budget_id, key}
 
-    with [{_slot, _holder, charge, ^ref, _activation}] <- :ets.lookup(@table, slot),
-         1 <- :ets.select_delete(@table, [{{slot, :_, :_, ref, :_}, [], [true]}]) do
+    with [{_slot, _holder, charge, ^ref, _activation, _written}] <- :ets.lookup(@table, slot),
+         1 <- :ets.select_delete(@table, [{{slot, :_, :_, ref, :_, :_}, [], [true]}]) do
       {:ok, charge}
     else
       _ -> :none
@@ -153,13 +190,14 @@ defmodule Sanctum.Authority.BudgetCounter do
   @doc "Every held slot, of every CYFR."
   @spec held() :: [slot()]
   def held do
-    for {{instance_id, id, key}, holder, charge, ref, _activation} <- :ets.tab2list(@table),
+    for {{instance_id, id, key}, holder, charge, ref, _activation, _written} <-
+          :ets.tab2list(@table),
         do: {instance_id, id, key, holder, charge, ref}
   end
 
   @doc "How many slots of the CYFR `instance_id`'s budget `budget_id` are held."
   @spec in_flight(String.t(), String.t()) :: non_neg_integer()
   def in_flight(instance_id, budget_id) do
-    :ets.select_count(@table, [{{{instance_id, budget_id, :_}, :_, :_, :_, :_}, [], [true]}])
+    :ets.select_count(@table, [{{{instance_id, budget_id, :_}, :_, :_, :_, :_, :_}, [], [true]}])
   end
 end

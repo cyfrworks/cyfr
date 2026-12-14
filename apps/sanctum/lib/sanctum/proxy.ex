@@ -108,8 +108,9 @@ defmodule Sanctum.Proxy do
   Run the call `target` names from `plane`: the call an admitted
   `c:resolve/4` answer names, a tool's call or, for a reserved name, the
   read its `method` names of the server's resources or prompts. `opts`
-  carries what an in-chain call is admitted under: `:execution_id`,
-  `:step`, `:hold` and `:retention_class`.
+  carries what the gate derived for an in-chain call under its chain's
+  attempt, which its row is admitted under: `:execution_id`, the id the
+  gate minted, and `:hold`, the charge it took.
   """
   @callback dispatch(target(), Context.t(), args :: map(), plane(), opts :: keyword()) ::
               {:ok, map()} | {:error, reason()}

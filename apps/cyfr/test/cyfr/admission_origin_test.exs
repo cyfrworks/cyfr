@@ -403,7 +403,7 @@ defmodule Cyfr.AdmissionOriginTest do
           origin: :interactive
         )
 
-      :ok = Opus.Record.write_started(scheduled(), root)
+      {:ok, _} = Opus.Record.write_started(scheduled(), root)
 
       # A child whose context says `interactive` is still its parent's.
       interactive = %{scheduled() | origin: :interactive}
@@ -414,14 +414,13 @@ defmodule Cyfr.AdmissionOriginTest do
           "r:local.origin-child:0.1.0",
           %{},
           function: "api#run",
-          parent_execution_id: root.id,
-          root_execution_id: root.id
+          parent_execution_id: root.id
         )
 
       {:ok, grant} =
         Opus.Record.inherited_grant(interactive.instance, interactive.athanor_id, root.id)
 
-      :ok = Opus.Record.write_started(interactive, child, grant: grant)
+      {:ok, _} = Opus.Record.write_started(interactive, child, grant: grant)
 
       assert row_origin(root.id) == :schedule
       assert row_origin(child.id) == :schedule

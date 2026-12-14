@@ -17,12 +17,11 @@ defmodule Prima.Authority.Budget do
   defstruct [:id, :cap]
 
   @doc """
-  A budget of `cap` slots. A fresh id counts from nothing in flight; a
-  given `id` names an existing reservation, so a rebuilt authority
-  charges the one its turn was admitted with.
+  A budget of `cap` slots, under a fresh id, counting from nothing in
+  flight.
   """
-  @spec new(non_neg_integer(), String.t() | nil) :: t()
-  def new(cap, id \\ nil) when is_integer(cap) and cap >= 0 do
-    %__MODULE__{id: id || Prima.UUID7.generate_id("bgt"), cap: cap}
+  @spec new(non_neg_integer()) :: t()
+  def new(cap) when is_integer(cap) and cap >= 0 do
+    %__MODULE__{id: Prima.UUID7.generate_id("bgt"), cap: cap}
   end
 end

@@ -169,18 +169,15 @@ defmodule Sanctum.Gate.WaitingCallTest do
         request_id: "req_waiting"
       })
 
-    charge = %{id: "call:w:1:c1:g0", attempt: attempt.attempt, generation: 0}
     lineage = %{parent_execution_id: root.id, attempt: attempt.attempt}
 
-    {:ok,
-     auth: auth, ctx: ctx, charge: Map.put(charge, :holder_execution_id, nil), lineage: lineage}
+    {:ok, auth: auth, ctx: ctx, lineage: lineage}
   end
 
-  defp call(%{auth: auth, ctx: ctx, charge: charge, lineage: lineage}, action) do
+  defp call(%{auth: auth, ctx: ctx, lineage: lineage}, action) do
     Task.async(fn ->
       Catalog.with_providers([Probe], fn ->
         Sanctum.Gate.call_in_chain(@tool, ctx, %{"action" => action}, auth,
-          charge: charge,
           lineage: lineage,
           holder_window_ms: @window_ms
         )
@@ -234,7 +231,6 @@ defmodule Sanctum.Gate.WaitingCallTest do
                setup.ctx,
                %{"action" => "wait", "until" => "2000-01-01T00:00:00Z"},
                setup.auth,
-               charge: setup.charge,
                lineage: setup.lineage
              )
 

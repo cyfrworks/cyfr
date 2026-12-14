@@ -162,7 +162,7 @@ defmodule Sanctum.Gate.CatalogThreadsTest do
         launch: %{read_threads: threads, execution_id: id, agent: "aqua"}
       )
 
-    :ok = Record.write_started(ctx, record)
+    {:ok, _} = Record.write_started(ctx, record)
     id
   end
 

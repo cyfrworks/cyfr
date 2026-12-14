@@ -88,9 +88,7 @@ defmodule Opus.Admission do
   the platform ceiling. Answers the authority and the stamp a root row
   records beside it, the graph and its digest.
 
-  Options: `:budget_id`, the reservation the authority's budget names (a
-  turn resumed or taken over charges the one it was admitted with), and
-  `:connection`, the vault entry the run uses, which must be one of the
+  Options: `:connection`, the vault entry the run uses, which must be one of the
   person's own entries (`connection/2`), refused
   `{:error, :connection_not_granted}` before anything else is read.
 
@@ -116,8 +114,7 @@ defmodule Opus.Admission do
            ),
          {:ok, authority} <-
            Authority.root(%{source_ref: name_ref, activation: running.graph}, blob,
-             ceiling: Sanctum.Policy.Ceiling.platform_ceiling(),
-             budget_id: Keyword.get(opts, :budget_id)
+             ceiling: Sanctum.Policy.Ceiling.platform_ceiling()
            ) do
       {:ok,
        %{
@@ -167,19 +164,14 @@ defmodule Opus.Admission do
   tincture invoking one of its dependencies. Answers the root (`root/3`
   of `source_ref`) and the decision for `reference` under it, bound to
   the source→dependency edge or denied exactly as the transition relation
-  decides. `opts[:need]` names the edge's need. The dependency runs as
-  the root execution, and a root holds no slot of its own budget, so the
-  step charges nothing.
+  decides. The dependency runs as the root execution, and a root holds no
+  slot of its own budget, so the step charges nothing.
   """
-  @spec root_edge(Context.t(), String.t(), String.t(), keyword()) ::
+  @spec root_edge(Context.t(), String.t(), String.t()) ::
           {:ok, %{root: root(), decision: child_decision()}} | {:error, term()}
-  def root_edge(%Context{} = ctx, source_ref, reference, opts) do
-    with {:ok, root} <- root(ctx, source_ref, Keyword.take(opts, [:budget_id])),
-         {:ok, decision} <-
-           step_invoke(root.authority, reference, Keyword.get(opts, :need),
-             ctx: ctx,
-             as_root: true
-           ) do
+  def root_edge(%Context{} = ctx, source_ref, reference) do
+    with {:ok, root} <- root(ctx, source_ref),
+         {:ok, decision} <- step_invoke(root.authority, reference, nil, ctx: ctx, as_root: true) do
       {:ok, %{root: root, decision: decision}}
     end
   end
@@ -202,7 +194,7 @@ defmodule Opus.Admission do
   (`opts[:charge]`) where it has one, so the settlement that gives back the
   charge gives back the slot, else a key of its own; the caller releases it
   (`Sanctum.Authority.release_invoke/2`). A denial charges nothing, and so
-  does `:as_root` (`root_edge/4`), whose decision's `slot` is nil: its
+  does `:as_root` (`root_edge/3`), whose decision's `slot` is nil: its
   child runs as the root, which holds no slot of its own budget.
   """
   @spec step_invoke(Authority.t(), String.t(), String.t() | nil, keyword()) ::
@@ -351,7 +343,7 @@ defmodule Opus.Admission do
   Options: `:authority` (required — admitting without one raises, and the
   raise closes the row failed), `:verify`, `:execution_id`,
   `:parent_execution_id`, `:child_key` (the key the parent's runner minted
-  for this child, which the row carries), `:root_execution_id`,
+  for this child, which the row carries),
   `:connection` (the vault entry the run uses, by name, which its attempt
   applies at a credential line and a child's key keeps),
   `:retention_class`, `:retained_input`, `:schedule_id`,
@@ -528,7 +520,6 @@ defmodule Opus.Admission do
         :ok =
           integrity_alarm([entry_ref], %{
             athanor_id: ctx.athanor_id,
-            root_execution_id: opts[:root_execution_id],
             parent_execution_id: opts[:parent_execution_id]
           })
 
@@ -580,7 +571,6 @@ defmodule Opus.Admission do
         function: call["function"],
         parent_execution_id: opts[:parent_execution_id],
         child_key: opts[:child_key],
-        root_execution_id: opts[:root_execution_id],
         schedule_id: opts[:schedule_id],
         # A root a turn started names its turn and is seeded with the
         # turn's read threads; a child is given its parent's where it is
@@ -603,8 +593,7 @@ defmodule Opus.Admission do
 
   # A root mints its invocation reservation at admission, from the budget
   # its authority was minted with; a child charges its root's. A root is a
-  # run with no parent, whether or not its caller named it its own root (a
-  # stream does, so its events are its own).
+  # run with no parent.
   defp reservation(opts) do
     case {opts[:parent_execution_id], opts[:authority]} do
       {nil, %Authority{budget: %Authority.Budget{id: id, cap: cap}}} -> %{budget_id: id, cap: cap}
@@ -985,16 +974,19 @@ defmodule Opus.Admission do
   # slot, with nothing written.
   defp admit_row(run) do
     with {:ok, activation} <- acting(run.ctx.instance),
-         :ok <-
+         {:ok, record} <-
            Record.write_started(
              run.ctx,
              run.close.record,
              held_by(run.close.admission, activation)
            ) do
-      Telemetry.execute_start(run.close.record)
+      Telemetry.execute_start(record)
 
       {:ok,
-       run |> put_in([:close, Access.key!(:started)], true) |> Map.put(:activation, activation)}
+       run
+       |> put_in([:close, Access.key!(:record)], record)
+       |> put_in([:close, Access.key!(:started)], true)
+       |> Map.put(:activation, activation)}
     end
   end
 
@@ -1014,7 +1006,8 @@ defmodule Opus.Admission do
   # The attempt opens last, once nothing after it can refuse the run.
   defp open_attempt(run, input) do
     record = run.close.record
-    root_execution_id = run.opts[:root_execution_id] || record.id
+    # The admitted row's root, as the store derived it.
+    root_execution_id = record.root_execution_id
 
     opened =
       Attempt.open(

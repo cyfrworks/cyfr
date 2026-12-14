@@ -222,10 +222,6 @@ defmodule Aqua do
   @spec pinned_note_page(Context.t()) :: {:ok, String.t()} | {:error, :not_found}
   defdelegate pinned_note_page(ctx), to: Notes, as: :pinned_page
 
-  @doc "Whether a note name is the pinned page (`Aqua.Notes.pinned?/1`)."
-  @spec note_pinned?(String.t()) :: boolean()
-  defdelegate note_pinned?(name), to: Notes, as: :pinned?
-
   @doc "Who is on the athanor's threads, the soul first (`Aqua.Roster.roster/1`)."
   @spec roster(Context.t()) :: [map()]
   defdelegate roster(ctx), to: Aqua.Roster

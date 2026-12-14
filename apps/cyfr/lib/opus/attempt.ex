@@ -202,7 +202,7 @@ defmodule Opus.Attempt do
 
   alias Prima.Authority
   alias Prima.Delta
-  alias Opus.{Charge, Close, Emit, Host, Lapse, StepSpans}
+  alias Opus.{Close, Emit, Host, Lapse, StepSpans}
   alias Prima.Outcome
   alias Prima.SecretMasker
   alias Prima.Slots
@@ -1398,7 +1398,13 @@ defmodule Opus.Attempt do
   # A charge row the store cannot give back now is reclaimed by the
   # sweeper's reservation sweep (`Opus.Sweeper`) once its holder has ended.
   defp give_back_charge(state) do
-    Charge.give_back(state.authority, charge: state.charge, ctx: state.ctx)
+    with %{id: id} <- state.charge,
+         do:
+           Sanctum.Authority.give_back_charge(
+             Context.actor(state.ctx),
+             state.authority.budget.id,
+             id
+           )
   catch
     :exit, reason ->
       Logger.error(

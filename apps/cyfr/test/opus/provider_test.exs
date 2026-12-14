@@ -315,7 +315,7 @@ defmodule Opus.ProviderTest do
       # An admitted run its attempt closes as asked.
       {:ok, grant} = Sanctum.ExecutionStanding.capture(ctx)
       record = Opus.Record.new(ctx, ref, @call, function: "api#run")
-      :ok = Opus.Record.write_started(ctx, record, grant: grant)
+      {:ok, _} = Opus.Record.write_started(ctx, record, grant: grant)
 
       close = %Opus.Close{
         ctx: ctx,
@@ -873,7 +873,7 @@ defmodule Opus.ProviderTest do
     test "a run that has not ended reads no duration, as the list's column does",
          %{ctx: ctx} do
       record = Opus.Record.new(ctx, "r:local.open:1.0.0", @call, function: "api#run")
-      :ok = Opus.Record.write_started(ctx, record)
+      {:ok, _} = Opus.Record.write_started(ctx, record)
 
       {:ok, %{logs: logs}} =
         Provider.handle("execution", ctx, %{"action" => "logs", "execution_id" => record.id})
@@ -902,12 +902,12 @@ defmodule Opus.ProviderTest do
   describe "execution tool - reading a run without storage_read" do
     test "logs, cancel and retry name the permission whatever the id", %{ctx: ctx} do
       own = Opus.Record.new(ctx, "r:local.reader:1.0.0", @call, function: "api#run")
-      :ok = Opus.Record.write_started(ctx, own)
+      {:ok, _} = Opus.Record.write_started(ctx, own)
 
       other = %{ctx | athanor_id: ctx.athanor_id <> "_other", user_id: ctx.user_id <> "_other"}
       Arca.Test.Actor.athanor!(other.athanor_id)
       foreign = Opus.Record.new(other, "r:local.reader:1.0.0", @call, function: "api#run")
-      :ok = Opus.Record.write_started(other, foreign)
+      {:ok, _} = Opus.Record.write_started(other, foreign)
 
       execute_only = %{ctx | permissions: MapSet.new([:execute])}
       guest = Context.enter_guest(execute_only)
@@ -1013,7 +1013,7 @@ defmodule Opus.ProviderTest do
     # row's writers stamp: every read of it is refused as damage.
     setup %{ctx: ctx} do
       record = Opus.Record.new(ctx, "r:local.damaged:1.0.0", @call, function: "api#run")
-      :ok = Opus.Record.write_started(ctx, record)
+      {:ok, _} = Opus.Record.write_started(ctx, record)
 
       {1, _} =
         from(e in "executions", where: e.id == ^record.id)
@@ -1075,9 +1075,9 @@ defmodule Opus.ProviderTest do
     test "outside the caller's chain it answers as any stranger's row does",
          %{ctx: ctx, damaged: id} do
       root = Opus.Record.new(ctx, "r:local.caller:1.0.0", @call, function: "api#run")
-      :ok = Opus.Record.write_started(ctx, root)
+      {:ok, _} = Opus.Record.write_started(ctx, root)
       intact = Opus.Record.new(ctx, "r:local.stranger:1.0.0", @call, function: "api#run")
-      :ok = Opus.Record.write_started(ctx, intact)
+      {:ok, _} = Opus.Record.write_started(ctx, intact)
       lineage = %{"root_execution_id" => root.id}
 
       for action <- ["logs", "cancel"], stranger <- [intact.id, id] do
@@ -1117,12 +1117,11 @@ defmodule Opus.ProviderTest do
       child =
         Opus.Record.new(ctx, "r:local.child:1.0.0", @call,
           function: "api#run",
-          parent_execution_id: first.id,
-          root_execution_id: first.id
+          parent_execution_id: first.id
         )
 
       {:ok, grant} = Opus.Record.inherited_grant(ctx.instance, ctx.athanor_id, first.id)
-      :ok = Opus.Record.write_started(ctx, child, grant: grant)
+      {:ok, _} = Opus.Record.write_started(ctx, child, grant: grant)
 
       lineage = %{
         "turn_id" => "turn_scope",
@@ -1241,7 +1240,7 @@ defmodule Opus.ProviderTest do
 
   defp turn_run!(ctx, opts) do
     record = Opus.Record.new(ctx, @test_ref, @call, [function: "api#run"] ++ opts)
-    :ok = Opus.Record.write_started(ctx, record)
+    {:ok, _} = Opus.Record.write_started(ctx, record)
     record
   end
 

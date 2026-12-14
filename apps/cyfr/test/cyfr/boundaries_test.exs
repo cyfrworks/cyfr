@@ -509,6 +509,7 @@ defmodule Cyfr.BoundariesTest do
                  Arca.DecisionLog Arca.CallLog Arca.PolicyLog
                  Arca.Invitations Arca.SecurityTransitions
                  Arca.SharedThreads Arca.SharedThreadMembers Arca.SharedMessages
+                 Arca.BudgetReservations
                ))
 
       for name <- Boundaries.sanctum_only_storage() do
@@ -1956,14 +1957,14 @@ defmodule Cyfr.BoundariesTest do
          defmodule Planted do
            def run(ctx, ref), do: Opus.authority_for(ctx, :default, ref)
            def admit(ctx, ref), do: Opus.Admission.authority_for(ctx, :default, ref, [])
-           def charge(authority), do: Opus.Charge.take(authority, [])
+           def claim(ctx, ref, call), do: Opus.Dispatch.claim(ctx, ref, call, [])
          end
          ''')}
       ]
 
       for row <- rows do
         assert Boundaries.surface_violations(row, planted) ==
-                 ["Opus.Admission", "Opus.Charge"]
+                 ["Opus.Admission", "Opus.Dispatch"]
       end
     end
 

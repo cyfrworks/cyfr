@@ -505,8 +505,12 @@ defmodule Opus.ToolServers.Proxy do
   step is its record, and the gate admitted it while the turn stood at
   its fence. An external-plane call writes no row.
   An upstream server's own error sentence is classified as it arrives.
-  `opts` carries what an in-chain call is admitted under:
-  `:execution_id`, `:step`, `:hold` and `:retention_class`.
+  `opts` carries what the gate derived for an in-chain call, which its
+  row is admitted under, and nothing else: `:execution_id` and `:hold`
+  (`c:Sanctum.Proxy.dispatch/5`); any other option is refused with an
+  `ArgumentError`. The row's parent is the calling execution the gate
+  stamped on the args and verified, and its root the one the store
+  derives from that parent.
   """
   @impl Sanctum.Proxy
   @spec dispatch(map(), Context.t(), map(), :in_chain | :external, keyword()) ::
@@ -520,6 +524,8 @@ defmodule Opus.ToolServers.Proxy do
         :in_chain,
         opts
       ) do
+    opts = Keyword.validate!(opts, [:execution_id, :hold])
+
     if turn_call?(args),
       do: dispatch_external(server, server_name, remote_tool, ctx, args),
       else:
@@ -556,8 +562,8 @@ defmodule Opus.ToolServers.Proxy do
   # An outbound call from a reagent's chain is an execution of its own: a
   # row of kind `tool_call` with an attempt, which `Opus.Record` writes as
   # it writes every run's. It is admitted under the caller's lineage before
-  # the call — under the id the caller allocated for its step when it did,
-  # the step and the hold the gate charged as admission's barriers — its
+  # the call — under the id the gate minted for it, the hold the gate
+  # charged as admission's barrier — its
   # input retained with admission, its lease kept while the call is in
   # flight, its result retained and the row closed after. A cancel asked
   # of the attempt, or a lease lost, exits the caller mid-call
@@ -577,18 +583,15 @@ defmodule Opus.ToolServers.Proxy do
   # archived while the call was in flight is never recorded as a success —
   # its attempt closes `uncertain` and the answer is not handed back.
   defp attempted(ctx, server, server_name, remote_tool, args, opts, call) do
-    class = Keyword.get(opts, :retention_class) || Record.default_retention_class(ctx)
+    class = Record.default_retention_class(ctx)
 
     with {:ok, parent} <- parent_of(args),
          {:ok, grant} <- Record.inherited_grant(ctx.instance, ctx.athanor_id, parent),
-         record = tool_call(ctx, server, server_name, remote_tool, args, opts, parent),
-         :ok <-
+         {:ok, record} <-
            Record.write_started(
              ctx,
-             record,
-             [grant: grant, retention_class: class]
-             |> maybe_put(:charge, Keyword.get(opts, :hold))
-             |> maybe_put(:step, Keyword.get(opts, :step))
+             tool_call(ctx, server, server_name, remote_tool, args, opts, parent),
+             maybe_put([grant: grant, retention_class: class], :charge, Keyword.get(opts, :hold))
            ) do
       {:ok, watch} = Opus.start_lease_watch(ctx.instance, record.id, record.attempt)
 
@@ -620,16 +623,16 @@ defmodule Opus.ToolServers.Proxy do
   defp parent_of(%{"parent_execution_id" => parent}) when is_binary(parent), do: {:ok, parent}
   defp parent_of(_args), do: {:error, :missing_grant}
 
-  # The call's row: under the id the caller allocated when it did, its
-  # root the lineage's, else its parent, and its digest that of the server
-  # row the call was resolved on.
+  # The call's row: under the id the gate minted for it, a child of the
+  # calling execution, its root the one the store derives from that parent
+  # (`Opus.Record.write_started/3`), and its digest that of the server row
+  # the call was resolved on.
   defp tool_call(ctx, server, server_name, remote_tool, args, opts, parent) do
     record =
       Record.new(ctx, "#{server_name}:#{remote_tool}", upstream_args(args),
         kind: "tool_call",
         execution_id: Keyword.get(opts, :execution_id),
-        parent_execution_id: parent,
-        root_execution_id: args["root_execution_id"] || parent
+        parent_execution_id: parent
       )
 
     %{record | reference_digest: row_digest(server)}

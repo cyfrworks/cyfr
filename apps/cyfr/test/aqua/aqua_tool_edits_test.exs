@@ -101,7 +101,10 @@ defmodule Aqua.AquaToolEditsTest do
     {:ok, rows} = Aqua.Files.Index.list(ctx)
     assert Enum.any?(rows, &(&1.name == "scout"))
 
-    assert {:ok, %{"reset" => true}} = call(ctx, %{"action" => "reset", "all" => true})
+    {:ok, %{takes: described}} = Sanctum.Catalog.describe(ctx, "aqua.reset", %{"all" => true})
+
+    assert {:ok, %{"reset" => true}} =
+             call(ctx, Map.merge(described, %{"action" => "reset", "all" => true}))
 
     {:ok, rows} = Aqua.Files.Index.list(ctx)
     refute Enum.any?(rows, &(&1.name == "scout"))
@@ -345,6 +348,39 @@ defmodule Aqua.AquaToolEditsTest do
     assert message =~ "changed since"
     {:ok, %{"content" => content}} = call(ctx, %{"action" => "get", "name" => "aqua"})
     assert content =~ "Look first."
+  end
+
+  # A prompt written with no digest wrote over whatever stood: it is
+  # refused, and only a patch of the soul's other fields names none.
+  test "a prompt save that names no version it read is refused, and nothing is written",
+       %{ctx: ctx} do
+    {:ok, %{"content" => prompt}} = call(ctx, %{"action" => "get", "name" => "aqua"})
+
+    assert {:error, {:invalid_argument, said}} =
+             call(ctx, %{"action" => "update", "name" => "aqua", "content" => "# Aqua\n\nBlind."})
+
+    assert said =~ "expected_digest"
+
+    assert {:ok, %{"content" => ^prompt}} = call(ctx, %{"action" => "get", "name" => "aqua"})
+
+    assert {:ok, _} =
+             call(ctx, %{"action" => "update", "name" => "aqua", "title" => "Aqua, renamed"})
+
+    # An empty prompt has a digest too, and a save names it.
+    {:ok, %{"content_digest" => digest}} = call(ctx, %{"action" => "get", "name" => "aqua"})
+
+    assert {:ok, _} =
+             call(ctx, %{
+               "action" => "update",
+               "name" => "aqua",
+               "content" => "",
+               "expected_digest" => digest
+             })
+
+    assert {:ok, %{"content" => "", "content_digest" => empty}} =
+             call(ctx, %{"action" => "get", "name" => "aqua"})
+
+    assert empty == Prima.Digest.sha256_hex("")
   end
 
   @tag :capture_log

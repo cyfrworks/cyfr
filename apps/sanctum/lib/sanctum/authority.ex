@@ -13,17 +13,25 @@ defmodule Sanctum.Authority do
       outcome into `{:deny, :invoke_budget_exhausted}`. A denied or
       malformed step consumes nothing. The slot is taken guarded, its
       holder the calling process, and goes back once: by its key
-      (`release_invoke/3`), when the work settles or the descendant that
-      holds it is settled, or by its holder's death.
+      (`release_invoke/3`) when the work settles, by its charge once a
+      settlement of the descendant that holds it has deleted the charge's
+      row (`release_settled/2`), or by its holder's death.
     * The invoke-budget slots (`Sanctum.Authority.BudgetCounter`) behind
       the budget id, whose count is the slots held, reached only through
-      the guard:
-      `guarded_acquire_invoke/4`, `take_over_invoke/4` and
-      `release_invoke/3`. A budget is one CYFR's state, so each takes the
-      opening it charges first (`Prima.Instance`), and its slots are held
-      under that CYFR's id. The id names the root's
+      the guard: `guarded_acquire_invoke/4`, `take_over_invoke/4`,
+      `release_invoke/3` and `release_settled/2`. A budget is one CYFR's
+      state, so each takes the opening it charges first (`Prima.Instance`),
+      and its slots are held under that CYFR's id. The id names the root's
       reservation row (`Arca.BudgetReservations`), which is the authority
       on what is in flight; the count on this node is a pre-check.
+    * The charge rows held against that reservation, one per child or
+      call under a chain's attempt, which nothing above this module names.
+      No caller names who owns a place: a charge's id, its holder, the
+      hold an admission stamps, a slot's key and a budget's id are minted
+      here or in Opus from the admitted attempt and its authority, or
+      checked by the store in the transaction that takes or admits them;
+      a settlement's list of charges gives back only the slots whose rows
+      were written and are gone.
   """
 
   alias Prima.Authority
@@ -49,7 +57,7 @@ defmodule Sanctum.Authority do
   holder stopped at any point after leaves no slot behind; it goes back
   with `release_invoke/3` under the same key. The key is the call's
   charge id where it has one, so a settlement that gives back the charge
-  gives back the slot (`Opus.Dispatch.settled/1`). With
+  gives back the slot (`release_settled/2`). With
   `{:guarded, key, charge}`, a call that waits, its charge's row is given
   back at the holder's death too (`Sanctum.Authority.BudgetGuard`).
   """
@@ -133,4 +141,158 @@ defmodule Sanctum.Authority do
   @spec release_invoke(Instance.t(), String.t(), BudgetGuard.key()) :: :ok
   def release_invoke(%Instance{} = instance, budget_id, key),
     do: BudgetGuard.release(instance, budget_id, key)
+
+  @doc """
+  Give back the slot of each of `charges` (`%{reservation_id, id}`, as a
+  settlement answers them, `Arca.Execution.settle_descendants!/2`) whose
+  charge row was written and is gone. A slot is marked once the store has
+  taken its row (`take_charge/5`), and the mark is read before the store
+  is, so a row absent after it was deleted, by the settlement in its
+  transaction, a give-back or a sweep, and its slot is owed back. A slot
+  with no mark is never given back here: neither one taken a moment
+  before its row is written nor a slot-only hold, which writes none. A
+  charge whose row stands is a live holder's, and a reservation
+  `actor`'s athanor does not hold names no charge of its own (a charge
+  stands only in its reservation's athanor): neither gives back
+  anything. A store that cannot answer gives back nothing of that
+  reservation and answers its error; each of its slots then goes back
+  with its holder.
+  """
+  @spec release_settled(Prima.Actor.t(), [%{reservation_id: String.t(), id: String.t()}]) ::
+          :ok | {:error, term()}
+  def release_settled(%Prima.Actor{} = actor, charges) when is_list(charges) do
+    charges
+    |> Enum.filter(&BudgetGuard.charge_written?(actor.instance, &1.reservation_id, &1.id))
+    |> Enum.group_by(& &1.reservation_id, & &1.id)
+    |> Enum.map(fn {budget_id, ids} -> release_gone(actor, budget_id, ids) end)
+    |> Enum.find(:ok, &match?({:error, _}, &1))
+  end
+
+  defp release_gone(actor, budget_id, ids) do
+    with %{} <- Arca.BudgetReservations.lookup(actor, budget_id),
+         {:ok, live} <- Arca.BudgetReservations.charges(actor, budget_id) do
+      standing = MapSet.new(live, & &1.id)
+
+      ids
+      |> Enum.reject(&MapSet.member?(standing, &1))
+      |> Enum.each(&release_invoke(actor.instance, budget_id, &1))
+    else
+      nil -> :ok
+      {:error, _} = error -> error
+    end
+  end
+
+  # ============================================================================
+  # Charge rows
+  # ============================================================================
+
+  @typedoc "What a refused charge answers, the same for a child and for a call."
+  @type charge_refusal ::
+          {:invoke_denied,
+           :invoke_budget_exhausted
+           | :stale_attempt
+           | :reservation_released
+           | :foreign_reservation}
+          | :control_plane_lost
+          | :no_athanor
+          | :unavailable
+
+  @doc """
+  The call's options with the charge this module mints for it
+  (`%{id, attempt, holder_execution_id}`): for a call under
+  `attempt`, a fresh one, held by `opts[:execution_id]` (none for a call
+  its window holds); a call under no attempt has none, its slot alone its
+  hold. A charge `opts` already carries is discarded either way: a
+  charge's id is minted here alone, once per dispatch, so no two
+  dispatches hold one key.
+  """
+  @spec charge_identity(keyword(), String.t() | nil) :: keyword()
+  def charge_identity(opts, attempt) when is_list(opts) do
+    opts = Keyword.delete(opts, :charge)
+
+    if is_binary(attempt),
+      do:
+        Keyword.put(opts, :charge, %{
+          id: Prima.UUID7.generate_id("chg"),
+          attempt: attempt,
+          holder_execution_id: Keyword.get(opts, :execution_id)
+        }),
+      else: opts
+  end
+
+  @doc """
+  Take `charge`'s row against the reservation of `authority`'s budget, in
+  `actor`'s athanor. A row with no holder is held for `window` ms on the
+  database's clock, from inside the transaction that writes it; with
+  `nil` it stands until its holder or its attempt ends. A row taken marks
+  the slot under `slot` as charged (`BudgetGuard.charge_written/3`), the
+  one mark a settlement gives a slot back by (`release_settled/2`). No
+  charge, or an actor with no athanor, takes no row and answers `:ok`.
+
+  A refused row gives back the slot the step took under `slot`, with its
+  guard, so the holder's later death gives back nothing twice; a slot
+  another process holds under the same key, which the step found taken
+  and took nothing of, is not this take's and stays
+  (`BudgetGuard.release_held/4`). A slot
+  lost under the charge's transaction is refused as admission refuses a
+  member that knew it (`:control_plane_lost`); an actor the store finds
+  no athanor for, as its credential (`:no_athanor`); any other failure of
+  the store, `:unavailable`.
+  """
+  @spec take_charge(
+          Prima.Actor.t(),
+          Authority.t(),
+          Arca.BudgetReservations.charge() | nil,
+          BudgetGuard.key(),
+          pos_integer() | nil
+        ) :: :ok | {:error, charge_refusal()}
+  def take_charge(
+        %Prima.Actor{athanor_id: athanor_id} = actor,
+        %Authority{budget: %Budget{id: budget_id}},
+        %{id: _} = charge,
+        slot,
+        window
+      )
+      when is_binary(athanor_id) do
+    case Arca.BudgetReservations.charge(actor, budget_id, charge, 1, holder_window_ms: window) do
+      :ok ->
+        BudgetGuard.charge_written(actor.instance, budget_id, slot)
+
+      refused ->
+        BudgetGuard.release_held(actor.instance, budget_id, slot, self())
+        {:error, charge_refusal(refused)}
+    end
+  end
+
+  def take_charge(%Prima.Actor{}, %Authority{}, _charge, _slot, _window), do: :ok
+
+  defp charge_refusal(:exhausted), do: {:invoke_denied, :invoke_budget_exhausted}
+  defp charge_refusal(:stale_attempt), do: {:invoke_denied, :stale_attempt}
+  defp charge_refusal(:released), do: {:invoke_denied, :reservation_released}
+  defp charge_refusal(:foreign_reservation), do: {:invoke_denied, :foreign_reservation}
+  defp charge_refusal({:error, :not_owner}), do: :control_plane_lost
+  defp charge_refusal({:error, :no_athanor}), do: :no_athanor
+  defp charge_refusal({:error, _}), do: :unavailable
+
+  @doc """
+  Give back the charge row `id` against the reservation `budget_id` (a
+  `Prima.Authority.Budget`'s id), in `actor`'s athanor, idempotently: a
+  row already given back, settled or swept answers `:ok`. A store that
+  cannot take it answers its error, and the row is reclaimed by
+  `sweep_charges/1` once its holder or its attempt has ended.
+  """
+  @spec give_back_charge(Prima.Actor.t(), String.t(), String.t()) :: :ok | {:error, term()}
+  def give_back_charge(%Prima.Actor{} = actor, budget_id, id)
+      when is_binary(budget_id) and is_binary(id),
+      do: Arca.BudgetReservations.release(actor, budget_id, id)
+
+  @doc """
+  Reclaim the charge rows of `actor`'s athanor that no live holder will
+  give back: a child's that never reached admission in time, one whose
+  admitted holder has ended, and one with no holder whose window has
+  passed or whose attempt has ended (`Arca.BudgetReservations.sweep/1`).
+  Answers how many were reclaimed.
+  """
+  @spec sweep_charges(Prima.Actor.t()) :: {:ok, non_neg_integer()} | {:error, term()}
+  def sweep_charges(%Prima.Actor{} = actor), do: Arca.BudgetReservations.sweep(actor)
 end

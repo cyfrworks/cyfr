@@ -33,10 +33,10 @@ defmodule Cyfr.DeclaredOperationsTest do
   # an owner's words strikes its own rows; the list only shrinks, and a
   # new requestable act declares words before it is requested.
   @requestable_unworded ~w(
-    aqua.create aqua.delete aqua.reset aqua.skill_create aqua.skill_delete aqua.skill_file
-    aqua.skill_update aqua.update browser.turn_off confirmation.cancel confirmation.confirm
+    aqua.create aqua.skill_create aqua.skill_file aqua.skill_update aqua.update
+    browser.turn_off confirmation.cancel confirmation.confirm
     entry.deprecate entry.push entry.yank feed.bind layout.arrange layout.edit
-    notes.forget notes.keep notes.pin pairing.renew pairing.resolve
+    notes.keep notes.pin pairing.renew pairing.resolve
     registry.members_add registry.members_update schedule.update session.end session.name
     share.set_caps shared_thread.pair thread.attach thread.discard thread.send thread.stop
     thread.tags thread.today vault.rename vault.set_default workspace.open
@@ -85,7 +85,7 @@ defmodule Cyfr.DeclaredOperationsTest do
             do: name
 
       assert Enum.sort(unworded) == Enum.sort(@requestable_unworded)
-      assert length(@requestable_unworded) == 38
+      assert length(@requestable_unworded) == 34
     end
 
     test "no mcp_servers operation is on the table: a program's are the programs tool's" do

@@ -497,9 +497,9 @@ defmodule Opus.Close do
 
   defp close_failed(%__MODULE__{started: false, record: record} = close, secrets, message, class) do
     case Record.write_started(close.ctx, record, close.admission) do
-      :ok ->
+      {:ok, record} ->
         Telemetry.execute_start(record)
-        close_failed(%{close | started: true}, secrets, message, class)
+        close_failed(%{close | started: true, record: record}, secrets, message, class)
 
       {:error, reason} ->
         if Arca.Execution.barrier_refusal?(reason) do

@@ -49,7 +49,6 @@ defmodule Arca.BudgetReservationsTest do
       %{
         id: id,
         attempt: attempt,
-        generation: Keyword.get(opts, :generation, 0),
         holder_execution_id: Keyword.get(opts, :holder)
       },
       1,
@@ -79,14 +78,11 @@ defmodule Arca.BudgetReservationsTest do
     attempt
   end
 
-  test "a charge counts once, the cap refuses the fourth, and release is idempotent", %{
-    actor: actor,
-    budget: budget,
-    attempt: attempt
-  } do
+  test "a charge counts once, a taken id is refused, the cap refuses the fourth, and release is idempotent",
+       %{actor: actor, budget: budget, attempt: attempt} do
     a = attempt.attempt
     assert :ok = charge(actor, budget, a, "c1")
-    assert :ok = charge(actor, budget, a, "c1")
+    assert {:error, :charge_taken} = charge(actor, budget, a, "c1")
     assert charged(actor, budget) == 1
 
     assert :ok = charge(actor, budget, a, "c2")
@@ -143,6 +139,62 @@ defmodule Arca.BudgetReservationsTest do
     assert Enum.count(results, &(&1 == :ok)) == 1
     assert Enum.count(results, &(&1 == :exhausted)) == 7
     assert charged(actor, budget) == 3
+  end
+
+  # A root admitted with a reservation of its own in the same athanor.
+  defp other_root!(actor) do
+    budget_id = "bgt_#{System.unique_integer([:positive])}"
+
+    {:ok, %{execution: root, attempt: attempt}} =
+      Arca.Execution.admit(
+        actor.instance,
+        %{
+          id: "exec_root_#{System.unique_integer([:positive])}",
+          reference: "r:local.demo:1.0.0",
+          user_id: actor.user_id,
+          athanor_id: actor.athanor_id,
+          function: "api#run",
+          origin: :programmatic
+        },
+        reservation: %{budget_id: budget_id, cap: 3},
+        grant: Arca.Test.Actor.grant(actor.athanor_id),
+        verify: &Arca.Test.Actor.admits/1
+      )
+
+    {root, attempt, budget_id}
+  end
+
+  test "an attempt charges only its own root's reservation, judged after its standing and the reservation's",
+       %{actor: actor, root: root, budget: budget} do
+    {_other, other_attempt, _other_budget} = other_root!(actor)
+
+    # Another root's attempt, live, against this root's open reservation.
+    assert :foreign_reservation = charge(actor, budget, other_attempt.attempt, "c_foreign")
+    assert charged(actor, budget) == 0
+    assert {:ok, []} = BudgetReservations.charges(actor, budget)
+
+    # A descendant of the root charges it.
+    child = child!(actor, root, "exec_child_#{System.unique_integer([:positive])}")
+    assert :ok = charge(actor, budget, child.attempt, "c_child")
+
+    # A stale attempt and a closed reservation are answered as themselves.
+    {_third, third_attempt, _third_budget} = other_root!(actor)
+
+    {:ok, _given} =
+      Arca.Repo.transaction(fn -> BudgetReservations.settle!(actor, [], [root.id]) end)
+
+    assert :released = charge(actor, budget, third_attempt.attempt, "c_released")
+
+    :ok =
+      ExecutionAttempts.close(
+        actor,
+        other_attempt.attempt,
+        "completed",
+        "ok",
+        Arca.Test.Actor.stored()
+      )
+
+    assert :stale_attempt = charge(actor, budget, other_attempt.attempt, "c_stale")
   end
 
   test "a stale authorizing attempt and a released reservation cannot charge", %{
@@ -233,19 +285,19 @@ defmodule Arca.BudgetReservationsTest do
     assert charged(actor, budget) == 0
   end
 
-  test "a new generation is a new charge, and the old generation's release cannot touch it", %{
+  test "two charges of one attempt are two rows, and the release of one leaves the other", %{
     actor: actor,
     budget: budget,
     attempt: attempt
   } do
     a = attempt.attempt
-    :ok = charge(actor, budget, a, "call:t:1:c1:g0", holder: "exec_g0")
-    :ok = charge(actor, budget, a, "call:t:1:c1:g1", generation: 1, holder: "exec_g1")
+    :ok = charge(actor, budget, a, "chg_first", holder: "exec_first")
+    :ok = charge(actor, budget, a, "chg_second", holder: "exec_second")
     assert charged(actor, budget) == 2
 
-    assert :ok = BudgetReservations.release(actor, budget, "call:t:1:c1:g0")
+    assert :ok = BudgetReservations.release(actor, budget, "chg_first")
 
-    assert {:ok, [%{id: "call:t:1:c1:g1"}]} =
+    assert {:ok, [%{id: "chg_second"}]} =
              BudgetReservations.charges(actor, budget)
 
     assert charged(actor, budget) == 1

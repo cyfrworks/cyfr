@@ -216,7 +216,6 @@ defmodule Arca.ExecutionAttemptsTest do
     charge = %{
       id: "chg_child",
       attempt: root_attempt.attempt,
-      generation: 0,
       holder_execution_id: "exec_child_1"
     }
 

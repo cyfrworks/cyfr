@@ -154,7 +154,7 @@ defmodule Cyfr.SecurityTest do
     test "execution cancellation is tenant-scoped", %{ctx: ctx} do
       # Create a running execution record directly (no WASM needed)
       record = Opus.Record.new(ctx, "r:local.test:0.1.0", @call, function: @call["function"])
-      :ok = Opus.Record.write_started(ctx, record)
+      {:ok, _} = Opus.Record.write_started(ctx, record)
 
       # A different tenant cannot cancel (tenant boundary enforced)
       other_ctx =

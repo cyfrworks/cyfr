@@ -161,7 +161,7 @@ defmodule Opus.ToolServers.InChainProbeTest do
     root =
       Opus.Record.new(ctx, "r:local.backends-e2e-chain:0.1.0", %{}, function: "api#run")
 
-    :ok = Opus.Record.write_started(ctx, root, grant: grant)
+    {:ok, _} = Opus.Record.write_started(ctx, root, grant: grant)
     lineage = %{"parent_execution_id" => root.id, "root_execution_id" => root.id}
 
     reply =

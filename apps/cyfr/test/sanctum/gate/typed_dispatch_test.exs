@@ -149,7 +149,10 @@ defmodule Sanctum.Gate.TypedDispatchTest do
         assert {:ok, ^normalized} = PrismWeb.Ops.call_tool(ctx, "typed_probe", args)
         # In a chain the host's lineage rides beside the normalized arguments.
         assert {:ok, chained} = chain(ctx, args, authority)
-        assert Map.drop(chained, ["parent_execution_id", "attempt"]) == normalized
+
+        assert Map.drop(chained, ["parent_execution_id", "root_execution_id", "attempt"]) ==
+                 normalized
+
         assert {:ok, %{"isError" => false, "content" => [%{"text" => json}]}} = wire(ctx, args)
         assert Jason.decode!(json) === normalized
       end
@@ -174,10 +177,11 @@ defmodule Sanctum.Gate.TypedDispatchTest do
     end)
   end
 
-  test "host lineage is applied after validation and replaces forged guest selectors", %{
-    ctx: ctx,
-    authority: authority
-  } do
+  test "host lineage is applied after validation and replaces forged guest selectors, its root the caller's own",
+       %{
+         ctx: ctx,
+         authority: authority
+       } do
     Catalog.with_providers([Probe.Typed], fn ->
       args = %{"action" => "empty", "parent_execution_id" => "forged", "attempt" => "forged"}
 
@@ -189,7 +193,7 @@ defmodule Sanctum.Gate.TypedDispatchTest do
 
       assert {:ok, result} = chain(ctx, args, authority, lineage: lineage)
       assert result["parent_execution_id"] == lineage.parent_execution_id
-      assert result["root_execution_id"] == "host-root"
+      assert result["root_execution_id"] == lineage.parent_execution_id
       assert result["attempt"] == lineage.attempt
       import Ecto.Query
 
@@ -201,7 +205,7 @@ defmodule Sanctum.Gate.TypedDispatchTest do
 
       input = Jason.decode!(logged.input)
       assert input["parent_execution_id"] == lineage.parent_execution_id
-      assert input["root_execution_id"] == "host-root"
+      assert input["root_execution_id"] == lineage.parent_execution_id
       assert input["attempt"] == lineage.attempt
 
       assert {:error, %Refusal{stage: :admission, reason: {:invalid_argument, _}}} =

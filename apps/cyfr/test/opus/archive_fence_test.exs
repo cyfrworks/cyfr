@@ -387,8 +387,7 @@ defmodule Opus.ArchiveFenceTest do
       child =
         Record.new(ctx, "r:local.fence-child:0.1.0", @call,
           function: @call["function"],
-          parent_execution_id: old.execution_id,
-          root_execution_id: old.execution_id
+          parent_execution_id: old.execution_id
         )
 
       assert {:error, :not_standing} =

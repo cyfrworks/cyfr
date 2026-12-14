@@ -612,19 +612,17 @@ defmodule Cyfr.ParentEndTest do
   end
 
   # A child of `root`, the probe held at its catalog call, run under
-  # `authority` by a waiter of its own, as a chain's child is.
+  # `authority` by a waiter of its own, as a chain's child is. Its id is
+  # CYFR's to mint: the held call names it.
   defp held_child!(ctx, authority, root) do
-    child_id = Prima.UUID7.execution_id()
-    TwoServices.hold!(:tool_call, child_id, once: true)
+    TwoServices.hold!(:tool_call, TwoServices.next_child_of(root.id), once: true)
 
     task =
       Task.async(fn ->
-        TwoServices.run_child!(ctx, authority, root, Probe.probe_ref(), held(),
-          execution_id: child_id
-        )
+        TwoServices.run_child!(ctx, authority, root, Probe.probe_ref(), held())
       end)
 
-    assert_receive {:held, ^child_id, conn}, 30_000
+    assert_receive {:held, child_id, conn}, 30_000
     Process.put({__MODULE__, :held}, [conn])
     {child_id, task}
   end
