@@ -9204,7 +9204,7 @@ func (answer *ExecutionReadResourceAnswer) UnmarshalJSON(data []byte) error {
 
 // ExecutionRetryAnswer is what execution.retry answers.
 type ExecutionRetryAnswer struct {
-	Status string `json:"status"`
+	Status ExecutionRetryAnswerStatus `json:"status"`
 	// The new execution
 	ExecutionId string `json:"execution_id"`
 	// The execution it repeats
@@ -9222,6 +9222,14 @@ func (answer *ExecutionRetryAnswer) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// ExecutionRetryAnswerStatus is one of "accepted".
+type ExecutionRetryAnswerStatus string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *ExecutionRetryAnswerStatus) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "accepted")
+}
+
 // ExecutionRunAnswer is what execution.run answers.
 type ExecutionRunAnswer struct {
 	Status      ExecutionRunAnswerStatus `json:"status"`
@@ -9233,7 +9241,7 @@ type ExecutionRunAnswer struct {
 	UserId          string          `json:"user_id"`
 	Reference       string          `json:"reference"`
 	// The edge and limits the execution was held to
-	PolicyApplied json.RawMessage `json:"policy_applied"`
+	PolicyApplied ExecutionRunAnswerPolicyApplied `json:"policy_applied"`
 	// The threads the execution read, which its result carries
 	ReadThreads []string `json:"read_threads"`
 }
@@ -9249,12 +9257,49 @@ func (answer *ExecutionRunAnswer) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// ExecutionRunAnswerStatus is one of "running", "completed", "failed", "cancelled".
+// ExecutionRunAnswerStatus is one of "completed".
 type ExecutionRunAnswerStatus string
 
 // UnmarshalJSON reads only the values the declaration lists.
 func (value *ExecutionRunAnswerStatus) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "running", "completed", "failed", "cancelled")
+	return decodeEnum(data, (*string)(value), "completed")
+}
+
+type ExecutionRunAnswerPolicyApplied struct {
+	AllowedDomains []string                                 `json:"allowed_domains"`
+	RateLimit      ExecutionRunAnswerPolicyAppliedRateLimit `json:"rate_limit"`
+	MaxMemoryBytes Int                                      `json:"max_memory_bytes"`
+	Timeout        string                                   `json:"timeout"`
+	AllowedTools   []string                                 `json:"allowed_tools"`
+	AllowedPaths   []string                                 `json:"allowed_paths"`
+	AllowedActions []string                                 `json:"allowed_actions"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *ExecutionRunAnswerPolicyApplied) UnmarshalJSON(data []byte) error {
+	type fields ExecutionRunAnswerPolicyApplied
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = ExecutionRunAnswerPolicyApplied(value)
+	return nil
+}
+
+type ExecutionRunAnswerPolicyAppliedRateLimit struct {
+	Requests Int    `json:"requests"`
+	Window   string `json:"window"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *ExecutionRunAnswerPolicyAppliedRateLimit) UnmarshalJSON(data []byte) error {
+	type fields ExecutionRunAnswerPolicyAppliedRateLimit
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = ExecutionRunAnswerPolicyAppliedRateLimit(value)
+	return nil
 }
 
 // ExecutionRunStreamAnswer is what execution.run_stream answers.
@@ -9286,7 +9331,7 @@ type ExecutionStatusAnswer struct {
 	ChildActive      Int                                       `json:"child_active"`
 	BackgroundActive Int                                       `json:"background_active"`
 	Queued           Int                                       `json:"queued"`
-	QueuedByClass    map[string]Int                            `json:"queued_by_class"`
+	QueuedByClass    ExecutionStatusAnswerQueuedByClass        `json:"queued_by_class"`
 	KeyActive        Field[Int]                                `json:"key_active,omitzero"`
 	KeyUnreaped      Field[Int]                                `json:"key_unreaped,omitzero"`
 	Holders          Field[[]ExecutionStatusAnswerHoldersItem] `json:"holders,omitzero"`
@@ -9304,6 +9349,23 @@ func (answer *ExecutionStatusAnswer) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	*answer = ExecutionStatusAnswer(value)
+	return nil
+}
+
+type ExecutionStatusAnswerQueuedByClass struct {
+	Root       Int `json:"root"`
+	Child      Int `json:"child"`
+	Background Int `json:"background"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *ExecutionStatusAnswerQueuedByClass) UnmarshalJSON(data []byte) error {
+	type fields ExecutionStatusAnswerQueuedByClass
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = ExecutionStatusAnswerQueuedByClass(value)
 	return nil
 }
 
@@ -9445,12 +9507,12 @@ func (answer *FeedPressAnswer) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// FeedPressAnswerStatus is one of "running", "completed", "failed", "cancelled".
+// FeedPressAnswerStatus is one of "completed".
 type FeedPressAnswerStatus string
 
 // UnmarshalJSON reads only the values the declaration lists.
 func (value *FeedPressAnswerStatus) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "running", "completed", "failed", "cancelled")
+	return decodeEnum(data, (*string)(value), "completed")
 }
 
 // FeedRemoveAnswer is what feed.remove answers.
@@ -9676,15 +9738,16 @@ func (value *ProgramsGetAnswerTalk) UnmarshalJSON(data []byte) error {
 }
 
 type ProgramsGetAnswerConfig struct {
-	Command      Field[string]                      `json:"command,omitzero"`
-	Env          Field[map[string]string]           `json:"env,omitzero"`
-	TimeoutMs    Field[Int]                         `json:"timeout_ms,omitzero"`
-	ToolPatterns Field[[]string]                    `json:"tool_patterns,omitzero"`
-	Console      Field[bool]                        `json:"console,omitzero"`
-	Talk         Field[ProgramsGetAnswerConfigTalk] `json:"talk,omitzero"`
-	Home         Field[string]                      `json:"home,omitzero"`
-	HomeMaxBytes Field[Int]                         `json:"home_max_bytes,omitzero"`
-	Hosts        Field[[]string]                    `json:"hosts,omitzero"`
+	Command      Field[string]               `json:"command,omitzero"`
+	Env          map[string]string           `json:"env"`
+	TimeoutMs    Int                         `json:"timeout_ms"`
+	ToolPatterns Field[[]string]             `json:"tool_patterns,omitzero"`
+	Console      Field[bool]                 `json:"console,omitzero"`
+	Talk         ProgramsGetAnswerConfigTalk `json:"talk"`
+	Home         string                      `json:"home"`
+	HomeMaxBytes Field[Int]                  `json:"home_max_bytes,omitzero"`
+	// The hosts it may reach, or their stored text when it does not read
+	Hosts Field[json.RawMessage] `json:"hosts,omitzero"`
 }
 
 // UnmarshalJSON reads a required field's presence and ignores a field it does not name.
@@ -9737,7 +9800,7 @@ type ProgramsListAnswerProgramsItem struct {
 	// A brain's version, as its last start reported it
 	Version Field[*string] `json:"version,omitzero"`
 	// A brain's account, as its last start reported it
-	Account Field[*string] `json:"account,omitzero"`
+	Account Field[*ProgramsListAnswerProgramsItemAccount] `json:"account,omitzero"`
 }
 
 // UnmarshalJSON reads a required field's presence and ignores a field it does not name.
@@ -9757,6 +9820,14 @@ type ProgramsListAnswerProgramsItemTalk string
 // UnmarshalJSON reads only the values the declaration lists.
 func (value *ProgramsListAnswerProgramsItemTalk) UnmarshalJSON(data []byte) error {
 	return decodeEnum(data, (*string)(value), "terminal", "mcp", "brain", "browser")
+}
+
+// ProgramsListAnswerProgramsItemAccount is one of "signed_in", "signed_out".
+type ProgramsListAnswerProgramsItemAccount string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *ProgramsListAnswerProgramsItemAccount) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "signed_in", "signed_out")
 }
 
 // ProgramsOpenAnswer is what programs.open answers.
@@ -9886,8 +9957,8 @@ func (value *ProgramsRestartAnswerTalk) UnmarshalJSON(data []byte) error {
 
 // ProgramsSignInAnswer is what programs.sign_in answers.
 type ProgramsSignInAnswer struct {
-	Name string `json:"name"`
-	Way  string `json:"way"`
+	Name string                  `json:"name"`
+	Way  ProgramsSignInAnswerWay `json:"way"`
 	// The sign-in's page
 	AuthLink string `json:"auth_link"`
 	// The code the page asks for, for a sign-in that shows one
@@ -9905,11 +9976,19 @@ func (answer *ProgramsSignInAnswer) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// ProgramsSignInAnswerWay is one of "link_code", "device_code", "link".
+type ProgramsSignInAnswerWay string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *ProgramsSignInAnswerWay) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "link_code", "device_code", "link")
+}
+
 // ProgramsSignInCodeAnswer is what programs.sign_in_code answers.
 type ProgramsSignInCodeAnswer struct {
-	Name    string  `json:"name"`
-	Account string  `json:"account"`
-	Plan    *string `json:"plan"`
+	Name    string                          `json:"name"`
+	Account ProgramsSignInCodeAnswerAccount `json:"account"`
+	Plan    *string                         `json:"plan"`
 }
 
 // UnmarshalJSON reads a required field's presence and ignores a field it does not name.
@@ -9921,6 +10000,14 @@ func (answer *ProgramsSignInCodeAnswer) UnmarshalJSON(data []byte) error {
 	}
 	*answer = ProgramsSignInCodeAnswer(value)
 	return nil
+}
+
+// ProgramsSignInCodeAnswerAccount is one of "signed_in", "signed_out".
+type ProgramsSignInCodeAnswerAccount string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *ProgramsSignInCodeAnswerAccount) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "signed_in", "signed_out")
 }
 
 // ProgramsTestAnswer is what programs.test answers.

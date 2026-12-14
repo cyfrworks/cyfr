@@ -320,7 +320,7 @@ defmodule PrismWeb.SetUpComponent do
     do: assign(socket, :sign_in, {:refused, error_message(reason)})
 
   # Ready is the account's answer alone; the plan is its label.
-  defp coded(socket, {:ok, %{account: "signed_in"} = signed}) do
+  defp coded(socket, {:ok, %{account: :signed_in} = signed}) do
     send(self(), {:set_up, :signed_in, socket.assigns.program.name})
     moved(socket)
     socket |> assign(sign_in: {:done, signed[:plan]}, finishing: false) |> check()
@@ -334,12 +334,6 @@ defmodule PrismWeb.SetUpComponent do
   defp answered(socket, {:ok, %{status: "ready"}}) do
     moved(socket)
     assign(socket, :check, {:done, DateTime.utc_now()})
-  end
-
-  # A check answered with any other status, not a refusal, says its status.
-  defp answered(socket, {:ok, %{status: status}}) do
-    moved(socket)
-    assign(socket, :check, {:refused, "Not ready: #{status}"})
   end
 
   # A check that failed is a refusal (`programs.test`), and it moved what

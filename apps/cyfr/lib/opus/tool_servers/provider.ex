@@ -227,13 +227,13 @@ defmodule Opus.ToolServers.Provider do
           permission: :admin
         ),
         Operation.new("connections", "enable", "Enable a connection", [name_arg],
-          answers: [toggled_answer()],
+          answers: [toggled_answer(true)],
           kind: :write,
           planes: [:external],
           permission: :admin
         ),
         Operation.new("connections", "disable", "Disable a connection", [name_arg],
-          answers: [toggled_answer()],
+          answers: [toggled_answer(false)],
           kind: :write,
           planes: [:external],
           permission: :admin
@@ -258,18 +258,20 @@ defmodule Opus.ToolServers.Provider do
   defp connection_answers(statuses, extra) do
     alias Prima.Arg
 
-    row = [
-      Arg.new("id", :string, required: true),
-      Arg.new("name", :string, required: true),
-      Arg.new("url", :string, required: true),
-      Arg.new("epoch", :integer, required: true, min: 1),
-      # `connect/2`'s and `summary/2`'s words, written in the handlers.
-      Arg.new("status", :string, required: true)
-    ]
+    row = fn status ->
+      [
+        Arg.new("id", :string, required: true),
+        Arg.new("name", :string, required: true),
+        Arg.new("url", :string, required: true),
+        Arg.new("epoch", :integer, required: true, min: 1),
+        # `connect/2`'s and `summary/2`'s words, written in the handlers.
+        Arg.new("status", :string, required: true, example: status)
+      ]
+    end
 
     entries = [
       {"connected",
-       row ++
+       row.("ready") ++
          [
            Arg.new("tools_discovered", :integer,
              required: true,
@@ -278,14 +280,14 @@ defmodule Opus.ToolServers.Provider do
            text_list("tool_names", required: true)
          ], "Saved, connected and offering its tools"},
       {"failed",
-       row ++
+       row.("error") ++
          [Arg.new("error", :string, required: true, description: "Why the server is not ready")],
        "Saved, but the server did not start or did not name its tools"}
     ]
 
     entries =
       if "disabled" in statuses,
-        do: entries ++ [{"disabled", row, "Saved, and off: nothing starts it"}],
+        do: entries ++ [{"disabled", row.("disabled"), "Saved, and off: nothing starts it"}],
         else: entries
 
     for {name, fields, description} <- entries,
@@ -326,7 +328,7 @@ defmodule Opus.ToolServers.Provider do
            Arg.new("epoch", :integer, required: true, min: 1),
            Arg.new("url", :string, required: true),
            Arg.new("enabled", :boolean, required: true),
-           Arg.new("status", :string, required: true),
+           Arg.new("status", :string, required: true, example: "ready"),
            Arg.new("tool_count", :integer, required: true),
            text_list("vault_refs", required: true)
          ]}
@@ -372,7 +374,7 @@ defmodule Opus.ToolServers.Provider do
          Arg.new("epoch", :integer, required: true, min: 1),
          Arg.new("enabled", :boolean, required: true),
          config,
-         Arg.new("status", :string, required: true),
+         Arg.new("status", :string, required: true, example: "ready"),
          Arg.new("server_info", :json, required: true, nullable: true),
          Arg.new("tools", {:array, Arg.new(nil, :json)},
            required: true,
@@ -391,7 +393,7 @@ defmodule Opus.ToolServers.Provider do
       {:record,
        [
          Arg.new("name", :string, required: true),
-         Arg.new("status", :string, required: true),
+         Arg.new("status", :string, required: true, example: "ready"),
          Arg.new("tool_count", :integer, required: true),
          Arg.new("server_info", :json,
            required: true,
@@ -414,7 +416,7 @@ defmodule Opus.ToolServers.Provider do
       )
 
     [
-      Arg.new("one", {:record, [text_list("refreshed", required: true)]},
+      Arg.new("one", {:record, [text_list("refreshed", required: true, example: ["github"])]},
         description: "The one connection named"
       ),
       Arg.new(
@@ -429,7 +431,7 @@ defmodule Opus.ToolServers.Provider do
     ]
   end
 
-  defp toggled_answer do
+  defp toggled_answer(enabled) do
     alias Prima.Arg
 
     Arg.new(
@@ -437,15 +439,18 @@ defmodule Opus.ToolServers.Provider do
       {:record,
        [
          Arg.new("name", :string, required: true),
-         Arg.new("enabled", :boolean, required: true),
+         Arg.new("enabled", :boolean, required: true, example: enabled),
          Arg.new("epoch", :integer, required: true, min: 1),
-         Arg.new("action", :string, required: true),
+         Arg.new("action", :string,
+           required: true,
+           example: if(enabled, do: "enabled", else: "disabled")
+         ),
          Arg.new("changed", :boolean,
            required: true,
            description: "false when the connection already stood so"
          )
        ]},
-      description: "The connection turned on or off"
+      description: if(enabled, do: "The connection turned on", else: "The connection turned off")
     )
   end
 

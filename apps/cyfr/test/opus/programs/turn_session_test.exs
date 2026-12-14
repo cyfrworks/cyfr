@@ -837,16 +837,17 @@ defmodule Opus.Programs.TurnSessionTest do
       assert Enum.all?(tool.operations, &match?([_ | _], Prima.Operation.entries(&1)))
     end
 
-    # An answer's words name no action of the tool but its own: a caller
-    # shown one action learns of no other from what it answers.
-    test "no answer's description names another action of program" do
+    # An answer's words name no action of the tool, its own included: a caller
+    # shown one action learns of no other from what it answers. The words
+    # read are the tool's own; its wait's woken entry is Prima's.
+    test "no answer's description names an action of program" do
       [tool] = Provider.tools()
       actions = Enum.map(tool.operations, & &1.action)
 
       for op <- tool.operations,
-          entry <- Prima.Operation.entries(op),
+          entry <- op.answers,
           word <- answer_words(entry) do
-        refute word in (actions -- [op.action]), "#{op.action} #{entry.name}: #{word}"
+        refute word in actions, "#{op.action} #{entry.name}: #{word}"
       end
     end
 

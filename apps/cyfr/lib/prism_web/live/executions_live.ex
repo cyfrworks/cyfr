@@ -151,9 +151,8 @@ defmodule PrismWeb.ExecutionsLive do
 
   def handle_event("cancel", %{"id" => id}, socket) do
     case call_tool(socket, "execution", %{"action" => "cancel", "execution_id" => id}) do
-      # The owner commits the cancel before it answers (`Opus.cancel/2`):
-      # an answer is the cancel done, whatever it carries.
-      {:ok, _cancelled} ->
+      # The owner commits the cancel before it answers (`Opus.cancel/2`).
+      {:ok, %{cancelled: true}} ->
         {:noreply, put_flash(socket, :info, "The run was cancelled.")}
 
       {:error, reason} ->

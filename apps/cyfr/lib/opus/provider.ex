@@ -525,7 +525,8 @@ defmodule Opus.Provider do
       "run",
       {:record,
        [
-         Arg.new("status", :string, required: true, enum: Prima.ExecutionState.statuses()),
+         # A run answers once it completed; any other end is its refusal.
+         Arg.new("status", :string, required: true, enum: ["completed"]),
          Arg.new("execution_id", :string, required: true),
          Arg.new("result", :json,
            required: true,
@@ -536,7 +537,7 @@ defmodule Opus.Provider do
          Arg.new("reference_digest", :string, required: true),
          Arg.new("user_id", :string, required: true),
          Arg.new("reference", :string, required: true),
-         Arg.new("policy_applied", :json,
+         Arg.new("policy_applied", {:record, policy_fields()},
            required: true,
            description: "The edge and limits the execution was held to"
          ),
@@ -547,6 +548,29 @@ defmodule Opus.Provider do
        ]},
       description: "The execution, ended, with what its function returned"
     )
+  end
+
+  # The policy a run was admitted under (`Opus.Admission`'s host policy).
+  defp policy_fields do
+    texts = fn name -> Arg.new(name, {:array, Arg.new(nil, :string)}, required: true) end
+
+    [
+      texts.("allowed_domains"),
+      Arg.new(
+        "rate_limit",
+        {:record,
+         [
+           Arg.new("requests", :integer, required: true),
+           Arg.new("window", :string, required: true, example: "1m")
+         ]},
+        required: true
+      ),
+      Arg.new("max_memory_bytes", :integer, required: true),
+      Arg.new("timeout", :string, required: true, example: "3m"),
+      texts.("allowed_tools"),
+      texts.("allowed_paths"),
+      texts.("allowed_actions")
+    ]
   end
 
   defp stream_answer do
@@ -584,21 +608,26 @@ defmodule Opus.Provider do
          ]}
       )
 
-    listing = [
-      Arg.new("executions", {:array, run}, required: true),
-      Arg.new("count", :integer, required: true),
-      Arg.new("user_id", :string, required: true)
-    ]
+    listing = fn empty ->
+      [
+        Arg.new("executions", {:array, run}, required: true, example: empty),
+        Arg.new("count", :integer, required: true, example: empty && 0),
+        Arg.new("user_id", :string, required: true)
+      ]
+    end
 
     [
-      Arg.new("executions", {:record, listing}, description: "The executions, newest first"),
+      Arg.new("executions", {:record, listing.(nil)},
+        description: "The executions, newest first"
+      ),
       Arg.new(
         "turn_empty",
         {:record,
-         listing ++
+         listing.([]) ++
            [
              Arg.new("note", :string,
                required: true,
+               example: "No runs in this turn",
                description: "Why the listing is empty: the turn has no executions, or none match"
              )
            ]},
@@ -636,7 +665,7 @@ defmodule Opus.Provider do
       "cancelled",
       {:record,
        [
-         Arg.new("cancelled", :boolean, required: true),
+         Arg.new("cancelled", :boolean, required: true, example: true),
          Arg.new("execution_id", :string, required: true)
        ]},
       description: "The execution cancelled"
@@ -649,7 +678,7 @@ defmodule Opus.Provider do
       {:record,
        [
          # The one word a retry answers, written in its handler.
-         Arg.new("status", :string, required: true),
+         Arg.new("status", :string, required: true, enum: ["accepted"]),
          Arg.new("execution_id", :string, required: true, description: "The new execution"),
          Arg.new("retry_of", :string, required: true, description: "The execution it repeats")
        ]},
@@ -658,24 +687,34 @@ defmodule Opus.Provider do
   end
 
   # The slots' counts as a person reads them, or, for the server's own
-  # contexts, with every athanor's holdings (`scoped_slot_status/2`).
+  # contexts, with every athanor's holdings (`scoped_slot_status/2`). Slots
+  # that could not be read answer every count 0 and nothing held
+  # (`Prima.Slots.status/1`).
   defp slots_answers do
-    counts = [
-      Arg.new("max", :integer, required: true),
-      Arg.new("active", :integer, required: true),
-      Arg.new("available", :integer, required: true),
-      Arg.new("child_reserve", :integer, required: true),
-      Arg.new("key_max", :integer, required: true),
-      Arg.new("root_active", :integer, required: true),
-      Arg.new("child_active", :integer, required: true),
-      Arg.new("background_active", :integer, required: true),
-      Arg.new("queued", :integer, required: true),
-      Arg.new("queued_by_class", {:map, Arg.new(nil, :integer)}, required: true)
-    ]
+    count = fn name, unread -> Arg.new(name, :integer, required: true, example: unread && 0) end
+
+    # Each class counted, 0 when none waits.
+    classes =
+      {:record,
+       for(class <- ~w(root child background), do: Arg.new(class, :integer, required: true))}
+
+    counts = fn unread ->
+      Enum.map(
+        ~w(max active available child_reserve key_max root_active child_active background_active queued),
+        &count.(&1, unread)
+      ) ++
+        [
+          Arg.new("queued_by_class", classes,
+            required: true,
+            example: unread && %{root: 0, child: 0, background: 0}
+          )
+        ]
+    end
 
     unread = [
       Arg.new("error", :string,
         required: true,
+        example: "unavailable",
         description: "The slots could not be read: every count is 0"
       )
     ]
@@ -693,28 +732,29 @@ defmodule Opus.Provider do
          ]}
       )
 
-    person = [
-      Arg.new("key_active", :integer, required: true),
-      Arg.new("key_unreaped", :integer, required: true)
-    ]
+    person = fn unread -> [count.("key_active", unread), count.("key_unreaped", unread)] end
 
-    instance = [
-      Arg.new("holders", {:array, holder}, required: true),
-      Arg.new("keys", {:map, Arg.new(nil, :integer)}, required: true),
-      Arg.new("unreaped", {:map, Arg.new(nil, :integer)}, required: true)
-    ]
+    instance = fn unread ->
+      none = if unread, do: %{}
+
+      [
+        Arg.new("holders", {:array, holder}, required: true, example: unread && []),
+        Arg.new("keys", {:map, Arg.new(nil, :integer)}, required: true, example: none),
+        Arg.new("unreaped", {:map, Arg.new(nil, :integer)}, required: true, example: none)
+      ]
+    end
 
     [
-      Arg.new("slots", {:record, counts ++ person},
+      Arg.new("slots", {:record, counts.(nil) ++ person.(nil)},
         description: "This CYFR's counts and the athanor in focus's"
       ),
-      Arg.new("instance", {:record, counts ++ instance},
+      Arg.new("instance", {:record, counts.(nil) ++ instance.(nil)},
         description: "This CYFR's counts with every athanor's, for the server's own contexts"
       ),
-      Arg.new("slots_unread", {:record, counts ++ person ++ unread},
+      Arg.new("slots_unread", {:record, counts.(true) ++ person.(true) ++ unread},
         description: "A person's counts while the slots could not be read"
       ),
-      Arg.new("instance_unread", {:record, counts ++ instance ++ unread},
+      Arg.new("instance_unread", {:record, counts.(true) ++ instance.(true) ++ unread},
         description: "The server's own counts while the slots could not be read"
       )
     ]

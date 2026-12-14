@@ -263,13 +263,13 @@ defmodule Opus.Programs.Operations do
           permission: :admin
         ),
         Operation.new("programs", "enable", "Turn a program on", [name],
-          answers: toggled_answers(),
+          answers: toggled_answers(true),
           kind: :write,
           planes: [:external],
           permission: :admin
         ),
         Operation.new("programs", "disable", "Turn a program off", [name],
-          answers: toggled_answers(),
+          answers: toggled_answers(false),
           kind: :write,
           planes: [:external],
           permission: :admin
@@ -498,19 +498,22 @@ defmodule Opus.Programs.Operations do
   # (`summary/2`, `connect/2`), one entry per branch: started with no tools
   # to discover (`ready`), an mcp program connected with its tools
   # (`connected`), one whose start or listing failed (`failed`) and, for a
-  # change that leaves it off, `disabled`.
+  # change that leaves it off, `disabled`. Each entry's example is one its
+  # branch gives: only an mcp program connects or fails to.
   defp written_entries(statuses) do
     alias Prima.Arg
 
-    row = [
-      Arg.new("id", :string, required: true),
-      Arg.new("name", :string, required: true),
-      Arg.new("talk", :string, required: true, enum: Definition.talks()),
-      Arg.new("home", :string, required: true),
-      Arg.new("epoch", :integer, required: true, min: 1),
-      # `connect/2`'s and `summary/2`'s words, written in the handlers.
-      Arg.new("status", :string, required: true)
-    ]
+    row = fn talk, status ->
+      [
+        Arg.new("id", :string, required: true),
+        Arg.new("name", :string, required: true),
+        Arg.new("talk", :string, required: true, enum: Definition.talks(), example: talk),
+        Arg.new("home", :string, required: true, example: "scratch"),
+        Arg.new("epoch", :integer, required: true, min: 1),
+        # `connect/2`'s and `summary/2`'s words, written in the handlers.
+        Arg.new("status", :string, required: true, example: status)
+      ]
+    end
 
     connected = [
       Arg.new("tools_discovered", :integer,
@@ -528,13 +531,15 @@ defmodule Opus.Programs.Operations do
     ]
 
     entries = [
-      {"ready", row, "Started, with no tools to discover"},
-      {"connected", row ++ connected, "An mcp program, started and offering its tools"},
-      {"failed", row ++ failed, "Saved, but it did not start or did not name its tools"}
+      {"ready", row.("terminal", "ready"), "Started, with no tools to discover"},
+      {"connected", row.("mcp", "ready") ++ connected,
+       "An mcp program, started and offering its tools"},
+      {"failed", row.("mcp", "error") ++ failed,
+       "Saved, but it did not start or did not name its tools"}
     ]
 
     if "disabled" in statuses,
-      do: entries ++ [{"disabled", row, "Saved, and off: nothing starts it"}],
+      do: entries ++ [{"disabled", row.("terminal", "disabled"), "Saved, and off: nothing starts it"}],
       else: entries
   end
 
@@ -567,7 +572,7 @@ defmodule Opus.Programs.Operations do
     for {name, fields, description} <- written_entries(~w(ready error)) do
       Prima.Arg.new(
         name,
-        {:record, fields ++ [Prima.Arg.new("action", :string, required: true)]},
+        {:record, fields ++ [Prima.Arg.new("action", :string, required: true, example: "restarted")]},
         description: description <> ", at its new epoch"
       )
     end
@@ -600,18 +605,19 @@ defmodule Opus.Programs.Operations do
            Arg.new("epoch", :integer, required: true, min: 1),
            Arg.new("brain", :boolean, required: true),
            Arg.new("talk", :string, required: true, enum: Definition.talks()),
-           Arg.new("home", :string, required: true),
+           Arg.new("home", :string, required: true, example: "scratch"),
            Arg.new("enabled", :boolean, required: true),
-           Arg.new("status", :string, required: true),
+           # `live_status/2`'s word: a terminal program is never connected.
+           Arg.new("status", :string, required: true, example: "disconnected"),
            Arg.new("tool_count", :integer, required: true),
            text_list("vault_refs", required: true),
            Arg.new("version", :string,
              nullable: true,
              description: "A brain's version, as its last start reported it"
            ),
-           # `Opus.Brain`'s account words, held by no function.
            Arg.new("account", :string,
              nullable: true,
+             enum: Opus.Brain.Wire.accounts(),
              description: "A brain's account, as its last start reported it"
            )
          ]}
@@ -637,16 +643,29 @@ defmodule Opus.Programs.Operations do
         {:record,
          [
            Arg.new("command", :string),
-           Arg.new("env", {:map, Arg.new(nil, :string)}),
-           Arg.new("timeout_ms", :integer),
+           Arg.new("env", {:map, Arg.new(nil, :string)}, required: true),
+           Arg.new("timeout_ms", :integer, required: true),
            text_list("tool_patterns"),
            Arg.new("console", :boolean),
-           Arg.new("talk", :string, enum: Definition.talks()),
-           Arg.new("home", :string),
+           Arg.new("talk", :string, required: true, enum: Definition.talks()),
+           Arg.new("home", :string, required: true, example: "scratch"),
            Arg.new("home_max_bytes", :integer),
-           text_list("hosts")
+           # The stored list, or its stored text when that does not read
+           # (`Opus.Programs.Definition.settings/1`).
+           Arg.new("hosts", :json,
+             description: "The hosts it may reach, or their stored text when it does not read",
+             example: ["example.com"]
+           )
          ]},
         required: true,
+        # Under its keys' own names, as `readable_config/1` answers it.
+        example: %{
+          "command" => "gh-server",
+          "env" => %{},
+          "timeout_ms" => 30_000,
+          "talk" => "terminal",
+          "home" => "scratch"
+        },
         description: "The definition as stored, its settings with it"
       )
 
@@ -657,11 +676,11 @@ defmodule Opus.Programs.Operations do
          Arg.new("id", :string, required: true),
          Arg.new("name", :string, required: true),
          Arg.new("talk", :string, required: true, enum: Definition.talks()),
-         Arg.new("home", :string, required: true),
+         Arg.new("home", :string, required: true, example: "scratch"),
          Arg.new("epoch", :integer, required: true, min: 1),
          Arg.new("enabled", :boolean, required: true),
          config,
-         Arg.new("status", :string, required: true),
+         Arg.new("status", :string, required: true, example: "disconnected"),
          Arg.new("server_info", :json, required: true, nullable: true),
          Arg.new("tools", {:array, Arg.new(nil, :json)},
            required: true,
@@ -687,7 +706,7 @@ defmodule Opus.Programs.Operations do
         {:record,
          [
            Arg.new("name", :string, required: true),
-           Arg.new("status", :string, required: true),
+           Arg.new("status", :string, required: true, example: "ready"),
            Arg.new("tool_count", :integer, required: true),
            Arg.new("server_info", :json, required: true, nullable: true)
          ]},
@@ -698,7 +717,7 @@ defmodule Opus.Programs.Operations do
         {:record,
          [
            Arg.new("name", :string, required: true),
-           Arg.new("status", :string, required: true)
+           Arg.new("status", :string, required: true, example: "ready")
          ]},
         description: "A brain's program, answering one short message"
       )
@@ -716,7 +735,7 @@ defmodule Opus.Programs.Operations do
       )
 
     [
-      Arg.new("one", {:record, [text_list("refreshed", required: true)]},
+      Arg.new("one", {:record, [text_list("refreshed", required: true, example: ["files"])]},
         description: "The one program named"
       ),
       Arg.new(
@@ -733,8 +752,8 @@ defmodule Opus.Programs.Operations do
 
   # An enable or a disable of a program already so changes nothing
   # (`unchanged`); one that moves it names the sessions it ended and those
-  # that did not confirm their end (`changed`).
-  defp toggled_answers do
+  # that did not confirm their end (`changed`), which an enable never has.
+  defp toggled_answers(enabled) do
     alias Prima.Arg
 
     ended =
@@ -747,34 +766,44 @@ defmodule Opus.Programs.Operations do
     unconfirmed =
       Arg.new(nil, {:record, [Arg.new("session", :string, required: true)]})
 
-    row = [
-      Arg.new("name", :string, required: true),
-      Arg.new("enabled", :boolean, required: true),
-      Arg.new("epoch", :integer, required: true, min: 1),
-      Arg.new("action", :string, required: true),
-      Arg.new("changed", :boolean,
-        required: true,
-        description: "false when the program already stood so"
-      )
-    ]
+    none = if enabled, do: [], else: nil
+
+    row = fn changed ->
+      [
+        Arg.new("name", :string, required: true),
+        Arg.new("enabled", :boolean, required: true, example: enabled),
+        Arg.new("epoch", :integer, required: true, min: 1),
+        Arg.new("action", :string,
+          required: true,
+          example: if(enabled, do: "enabled", else: "disabled")
+        ),
+        Arg.new("changed", :boolean,
+          required: true,
+          example: changed,
+          description: "false when the program already stood so"
+        )
+      ]
+    end
 
     [
-      Arg.new("unchanged", {:record, row}, description: "The program already stood so"),
+      Arg.new("unchanged", {:record, row.(false)}, description: "The program already stood so"),
       Arg.new(
         "changed",
         {:record,
-         row ++
+         row.(true) ++
            [
              Arg.new("ended", {:array, ended},
                required: true,
+               example: none,
                description: "The sessions the change ended"
              ),
              Arg.new("unconfirmed", {:array, unconfirmed},
                required: true,
+               example: none,
                description: "The sessions that did not confirm their end in time"
              )
            ]},
-        description: "The program turned on or off"
+        description: if(enabled, do: "The program turned on", else: "The program turned off")
       )
     ]
   end
@@ -824,7 +853,7 @@ defmodule Opus.Programs.Operations do
       {:record,
        [
          Arg.new("name", :string, required: true),
-         Arg.new("way", :string, required: true),
+         Arg.new("way", :string, required: true, enum: Opus.Brain.Wire.ways()),
          Arg.new("auth_link", :string, required: true, description: "The sign-in's page"),
          Arg.new("code", :string,
            required: true,
@@ -844,8 +873,12 @@ defmodule Opus.Programs.Operations do
       {:record,
        [
          Arg.new("name", :string, required: true),
-         # `Opus.Brain.code/4`'s one account word, held by no function.
-         Arg.new("account", :string, required: true),
+         # `Opus.Brain.code/4` answers the one account that signed in.
+         Arg.new("account", :string,
+           required: true,
+           enum: Opus.Brain.Wire.accounts(),
+           example: :signed_in
+         ),
          Arg.new("plan", :string, required: true, nullable: true)
        ]},
       description: "The program signed in"
@@ -1718,9 +1751,8 @@ defmodule Opus.Programs.Operations do
     with {:ok, name, row} <- shown_program(ctx, args),
          {:ok, code} <- code_arg(args) do
       case Opus.Brain.code(ctx, row.id, row.epoch, code) do
-        # The account in the answer's own spelling, as the wire carries it.
         {:ok, %{account: account, plan: plan}} ->
-          {:ok, %{name: name, account: Atom.to_string(account), plan: plan}}
+          {:ok, %{name: name, account: account, plan: plan}}
 
         {:error, reason} ->
           {:error, brain_refusal(reason, name, :sign_in)}

@@ -21,13 +21,72 @@ defmodule PrismWeb.AnswersRunsTest do
     {:ok, conn: log_in_user(conn, user), user: user, athanor: seated_athanor()}
   end
 
-  defp flash(view, kind), do: :sys.get_state(view.pid).socket.assigns.flash[kind]
   defp assigns(view), do: :sys.get_state(view.pid).socket.assigns
+
+  # What the page's flash of `kind` shows.
+  defp shown(view, kind, text) do
+    flash = "#flash-#{kind}"
+
+    assert has_element?(view, flash, text),
+           if(has_element?(view, flash), do: view |> element(flash) |> render(), else: "no flash")
+  end
 
   # The event pressed and its call's answer taken by the page.
   defp pressed(view, event, params) do
     render_click(view, event, params)
     render_async(view, @answered_ms)
+  end
+
+  # A toggle's call: the page says it is out, and once the answer is taken
+  # it says so no more and shows no error.
+  defp toggled(view, name, working) do
+    for enabled <- ["true", "false"] do
+      assert render_click(view, "toggle_enabled", %{"name" => name, "enabled" => enabled}) =~
+               "abling #{name}…"
+
+      render_async(view, @answered_ms)
+      refute has_element?(view, ~s([data-test="#{working}"]))
+      refute has_element?(view, "#flash-error")
+    end
+  end
+
+  # A row of `storage` stored for `user` in `athanor`, listed (under the
+  # page's `listed` assign) and read by the page at `path`, its form open
+  # on it.
+  defp editing(conn, {path, listed}, athanor, user, storage, row) do
+    actor =
+      Sanctum.Context.actor(
+        Sanctum.Context.build(
+          instance: Arca.Test.SuiteBoot.instance(),
+          user_id: user.user_id,
+          athanor_id: athanor.id,
+          permissions: [:*],
+          scope: :athanor,
+          auth_method: :session,
+          authenticated: true,
+          via: :screen
+        )
+      )
+
+    {:ok, _} = storage.insert(actor, Map.put(row, :cap, 0))
+    {view, _html} = mount_athanor(conn, path, athanor)
+
+    Prima.Test.Wait.wait_until(
+      fn -> Enum.any?(assigns(view)[listed], &(&1[:name] == row.name)) end,
+      @answered_ms,
+      "the page lists the row"
+    )
+
+    render_click(view, "toggle_expand", %{"name" => row.name})
+
+    Prima.Test.Wait.wait_until(
+      fn -> match?(%{name: _}, assigns(view).detail) end,
+      @answered_ms,
+      "the page reads the row's details"
+    )
+
+    render_click(view, "edit", %{"name" => row.name})
+    view
   end
 
   describe "the programs page" do
@@ -39,29 +98,26 @@ defmodule PrismWeb.AnswersRunsTest do
     test "each act answered its least answer says it is done", %{view: view} do
       LeastAnswers.serve(Opus.Programs.Operations, fn ->
         pressed(view, "test", %{"name" => "gh"})
-        assert flash(view, "info") == "Test gh: x"
+        shown(view, "info", "Test gh: ready")
 
         pressed(view, "refresh", %{"name" => "gh"})
-        assert flash(view, "info") == "Refreshed gh."
+        shown(view, "info", "Refreshed gh.")
 
         pressed(view, "restart", %{"name" => "gh"})
-        assert flash(view, "info") == "Restarted gh: x"
+        shown(view, "info", "Restarted gh: ready")
 
         pressed(view, "reset_home", %{"name" => "gh", "id" => "prg_1"})
-        assert flash(view, "info") == "Emptied x."
+        shown(view, "info", "Emptied x.")
 
+        # The line beside a brain's row: the list the page reads again
+        # after the call is the least one, so no row draws it.
         pressed(view, "upgrade", %{"name" => "gh", "id" => "prg_1", "epoch" => "1"})
         assert assigns(view).lines["prg_1"] == "Installed x"
 
-        # A toggle that changed nothing says nothing more, and the call ends.
-        for enabled <- ["true", "false"] do
-          pressed(view, "toggle_enabled", %{"name" => "gh", "enabled" => enabled})
-          assert assigns(view).working == nil
-          refute flash(view, "error")
-        end
+        toggled(view, "gh", "programs-working")
 
         pressed(view, "delete", %{"name" => "gh", "id" => "prg_1"})
-        assert flash(view, "info") == "'gh' removed."
+        shown(view, "info", "'gh' removed.")
 
         pressed(view, "add_program", %{
           "name" => "gh",
@@ -69,19 +125,52 @@ defmodule PrismWeb.AnswersRunsTest do
           "talk" => "terminal"
         })
 
-        assert flash(view, "info") == "'gh' added (x)."
+        shown(view, "info", "'gh' added (ready).")
 
         # A change of a row read: its hosts, saved.
         pressed(view, "toggle_expand", %{"name" => "x"})
         pressed(view, "set_hosts", %{"name" => "x", "hosts" => "api.example.com"})
-
-        assert flash(view, "info") ==
-                 "The program's hosts are saved; its next start resolves them."
+        shown(view, "info", "The program's hosts are saved; its next start resolves them.")
 
         render_click(view, "open", %{"name" => "gh"})
         render_async(view, @answered_ms)
         assert assert_patch(view) =~ "x"
       end)
+    end
+
+    test "a program's save answered its least answer says it is saved",
+         %{conn: conn, athanor: athanor, user: user} do
+      view =
+        editing(conn, {"/programs", :servers}, athanor, user, Arca.ProgramStorage, %{
+          name: "gh",
+          talk: "terminal",
+          command: "gh-server"
+        })
+
+      LeastAnswers.serve(Opus.Programs.Operations, fn ->
+        pressed(view, "add_program", %{"name" => "gh", "command" => "gh-server --v2"})
+      end)
+
+      shown(view, "info", "'gh' saved (ready).")
+    end
+
+    # The terminal Set up opens on this page stands in its window under
+    # the session the least answer named.
+    test "a Set up terminal's open answered its least answer shows that session's terminal",
+         %{view: view} do
+      render_click(view, "set_up", %{"program" => "claude-code"})
+
+      LeastAnswers.serve(Opus.Programs.Operations, fn ->
+        view |> with_target("#set-up") |> render_click("own_terminal", %{})
+
+        Prima.Test.Wait.wait_until(
+          fn -> has_element?(view, ~s(#set-up-window [id$="-screen"][data-session="x"])) end,
+          @answered_ms,
+          "the window shows the terminal"
+        )
+      end)
+
+      Cyfr.Test.Sandbox.end_views()
     end
   end
 
@@ -94,22 +183,18 @@ defmodule PrismWeb.AnswersRunsTest do
     test "each act on a connection answered its least answer says it is done", %{view: view} do
       LeastAnswers.serve(Opus.ToolServers.Provider, fn ->
         pressed(view, "add", %{"name" => "relay", "target" => "https://relay.example/mcp"})
-        assert flash(view, "info") == "'relay' added (x)."
+        shown(view, "info", "'relay' added (ready).")
 
         pressed(view, "test", %{"name" => "relay"})
-        assert flash(view, "info") == "Test relay: x"
+        shown(view, "info", "Test relay: ready")
 
         pressed(view, "refresh", %{"name" => "relay"})
-        assert flash(view, "info") == "Refreshed relay."
+        shown(view, "info", "Refreshed relay.")
 
-        for enabled <- ["true", "false"] do
-          pressed(view, "toggle_enabled", %{"name" => "relay", "enabled" => enabled})
-          assert assigns(view).working == nil
-          refute flash(view, "error")
-        end
+        toggled(view, "relay", "mcp-working")
 
         pressed(view, "delete", %{"name" => "relay", "id" => "cnx_1"})
-        assert flash(view, "info") == "'x' removed."
+        shown(view, "info", "'x' removed.")
       end)
     end
 
@@ -117,45 +202,12 @@ defmodule PrismWeb.AnswersRunsTest do
     # answered its least answer.
     test "a connection's save answered its least answer says it is saved",
          %{conn: conn, athanor: athanor, user: user} do
-      actor =
-        Sanctum.Context.actor(
-          Sanctum.Context.build(
-            instance: Arca.Test.SuiteBoot.instance(),
-            user_id: user.user_id,
-            athanor_id: athanor.id,
-            permissions: [:*],
-            scope: :athanor,
-            auth_method: :session,
-            authenticated: true,
-            via: :screen
-          )
-        )
-
-      {:ok, _} =
-        Arca.ConnectionStorage.insert(actor, %{
-          cap: 0,
+      view =
+        editing(conn, {"/mcp-servers", :rows}, athanor, user, Arca.ConnectionStorage, %{
           name: "notion",
           url: "https://mcp.notion.example",
           enabled: false
         })
-
-      {view, _html} = mount_athanor(conn, "/mcp-servers", athanor)
-
-      Prima.Test.Wait.wait_until(
-        fn -> Enum.any?(assigns(view).rows, &(&1[:name] == "notion")) end,
-        @answered_ms,
-        "the page lists the connection"
-      )
-
-      render_click(view, "toggle_expand", %{"name" => "notion"})
-
-      Prima.Test.Wait.wait_until(
-        fn -> match?(%{name: "notion"}, assigns(view).detail) end,
-        @answered_ms,
-        "the page reads the connection's details"
-      )
-
-      render_click(view, "edit", %{"name" => "notion"})
 
       LeastAnswers.serve(Opus.ToolServers.Provider, fn ->
         pressed(view, "save_connection", %{
@@ -164,14 +216,14 @@ defmodule PrismWeb.AnswersRunsTest do
         })
       end)
 
-      assert flash(view, "info") == "'notion' saved (x)."
+      shown(view, "info", "'notion' saved (ready).")
     end
 
     test "a program added from a command, answered its least answer, says it is added",
          %{view: view} do
       LeastAnswers.serve(Opus.Programs.Operations, fn ->
         pressed(view, "add", %{"name" => "gh", "target" => "npx -y gh-server"})
-        assert flash(view, "info") == "'gh' added (x)."
+        shown(view, "info", "'gh' added (ready).")
       end)
     end
   end
@@ -183,7 +235,7 @@ defmodule PrismWeb.AnswersRunsTest do
       render_click(view, "cancel", %{"id" => "exec_least"})
     end)
 
-    assert flash(view, "info") == "The run was cancelled."
+    shown(view, "info", "The run was cancelled.")
   end
 
   test "the schedules page says a feed removal answered its least receipt is done, by its name",
@@ -194,7 +246,7 @@ defmodule PrismWeb.AnswersRunsTest do
       render_click(view, "remove_feed", %{"binding" => "feed_least"})
     end)
 
-    assert flash(view, "info") == "Removed the feed x"
+    shown(view, "info", "Removed the feed x")
   end
 
   test "the settings page says a disk removal answered its least answer, in the owner's words" do
@@ -216,7 +268,7 @@ defmodule PrismWeb.AnswersRunsTest do
       )
     end)
 
-    assert flash(view, "info") == "x"
+    shown(view, "info", "x")
   end
 
   describe "the entry page" do
@@ -297,9 +349,9 @@ defmodule PrismWeb.AnswersRunsTest do
       |> Enum.map(&(&1 |> LazyHTML.text() |> String.trim()))
     end
 
-    # A ready program's Check again answered the least `tested` answer
-    # says, on the program's row, the status it answered.
-    test "Check again answered its least answer says the program's status on its row",
+    # A brain's Check again answered its least answer, ready, ends with
+    # nothing said against the program's row.
+    test "Check again answered its least answer ends with the row ready",
          %{conn: conn, athanor: athanor, user: user} do
       ctx = %{Sanctum.TestContext.local() | user_id: user.user_id, athanor_id: athanor.id}
 
@@ -314,15 +366,14 @@ defmodule PrismWeb.AnswersRunsTest do
         })
 
       view = aqua(conn, athanor)
-      said = ~s(#aqua-program-claude-code [data-test="row-said"])
 
-      LeastAnswers.serve(Opus.Programs.Operations, fn ->
+      LeastAnswers.serve(Opus.Programs.Operations, %{"programs.test" => "checked"}, fn ->
         view |> element(~s([data-test="check-all"]), "Check again") |> render_click()
 
         Prima.Test.Wait.wait_until(
-          fn -> has_element?(view, said, "Not ready: x") end,
+          fn -> has_element?(view, ~s|[data-test="check-all"]:not([disabled])|, "Check again") end,
           @answered_ms,
-          "the row says the check's answer"
+          "the check's run ends"
         )
       end)
 
@@ -358,7 +409,7 @@ defmodule PrismWeb.AnswersRunsTest do
     # read the row's id and epoch from `programs/list` before their call,
     # which the least list leaves empty, and the window draws a check's
     # answer only for a program installed and signed in, which none is here.
-    test "Set up's check answered its least answer says the program's status",
+    test "Set up's check answered its least answer says the program answered",
          %{conn: conn, athanor: athanor} do
       html =
         set_up_answered(
@@ -366,10 +417,11 @@ defmodule PrismWeb.AnswersRunsTest do
           "claude-code",
           %{row: :ready, installed: true, account: :signed_in},
           :check,
-          least("test", "tested")
+          least("test", "checked")
         )
 
-      assert text(html, ~s(#set-up-check [data-test="set-up-said"])) == ["Not ready: x"]
+      assert [state] = text(html, ~s(#set-up-check[data-done="true"] [data-test="set-up-state"]))
+      assert state =~ "Answered"
       assert_received {:set_up, :moved, "claude-code"}
     end
 
@@ -407,8 +459,8 @@ defmodule PrismWeb.AnswersRunsTest do
                ["The sign-in named a page CYFR does not open."]
     end
 
-    # A code answered the least `signed_in` answer, its account the one
-    # word `Opus.Brain.code/4` answers, signs the program in.
+    # A code answered the least `signed_in` answer, the account
+    # `Opus.Brain.code/4` answers, signs the program in.
     test "Set up's code answered its least answer is signed in",
          %{conn: conn, athanor: athanor} do
       html =
@@ -417,7 +469,7 @@ defmodule PrismWeb.AnswersRunsTest do
           "claude-code",
           %{row: :ready, installed: true},
           :code,
-          %{least("sign_in_code", "signed_in") | account: "signed_in"}
+          least("sign_in_code", "signed_in")
         )
 
       assert text(html, ~s(#set-up-sign-in[data-done="true"] [data-test="set-up-state"])) ==

@@ -270,10 +270,17 @@ func TestProgramsRestart_AnUnreadableAnswerIsShownOnceAndSucceeds(t *testing.T) 
 		}
 	}
 
-	srv := newCLIServer(t, "", contractAnswer(t, "programs.restart", "ready", "least", map[string]any{"epoch": 7, "status": "starting"}))
-	out, err := runCLI(t, srv, "programs", "restart", "gh")
-	if err != nil || !strings.Contains(out, "Program 'gh' restarted (starting, epoch 7).") {
-		t.Fatalf("a restart answered starting: err = %v, printed %q", err, out)
+	// A status this command line does not read is the restart done, its
+	// answer shown once as given under either output.
+	for _, args := range [][]string{{"programs", "restart", "gh"}, {"programs", "restart", "gh", "--json"}} {
+		srv := newCLIServer(t, "", contractAnswer(t, "programs.restart", "ready", "least", map[string]any{"epoch": 7, "action": "owner_marker", "status": "starting"}))
+		out, err := runCLI(t, srv, args...)
+		if err != nil || srv.count() != 1 {
+			t.Fatalf("%v: a restart answered starting: err = %v, %d calls", args, err, srv.count())
+		}
+		if strings.Count(out, "owner_marker") != 1 || strings.Count(out, "shown as given.") != 1 {
+			t.Errorf("%v: the answer is not shown once as given:\n%s", args, out)
+		}
 	}
 }
 
@@ -350,6 +357,20 @@ func TestProgramsAndConnections_UnreadableAnswers(t *testing.T) {
 			if _, err := runCLI(t, srv, args...); err == nil || !strings.Contains(err.Error(), "CYFR's answer to "+c.read) {
 				t.Errorf("%v: err = %v, want the unreadable %s", args, err, c.read)
 			}
+		}
+	}
+}
+
+// A program whose stored hosts do not read is answered with their stored
+// text, which the get's declaration holds: the get shows it, in either
+// output, and succeeds.
+func TestProgramsGet_StoredHostsThatDoNotReadAreShown(t *testing.T) {
+	config := map[string]any{"command": "hello", "home": "scratch", "talk": "terminal", "timeout_ms": 10000, "env": map[string]any{}, "hosts": "not a list"}
+	for _, args := range [][]string{{"programs", "get", "broken"}, {"programs", "get", "broken", "--json"}} {
+		srv := newCLIServer(t, "", contractAnswer(t, "programs.get", "program", "least", map[string]any{"config": config}))
+		out, err := runCLI(t, srv, args...)
+		if err != nil || !strings.Contains(out, "not a list") {
+			t.Errorf("%v: err = %v, printed %q", args, err, out)
 		}
 	}
 }

@@ -252,7 +252,7 @@ defmodule Opus.Providers.Feed do
       "receipt",
       {:record,
        [
-         Arg.new("removed", :boolean, required: true),
+         Arg.new("removed", :boolean, required: true, example: true),
          Arg.new("binding", :string, required: true),
          Arg.new("feed", :string, required: true)
        ]},
@@ -275,7 +275,7 @@ defmodule Opus.Providers.Feed do
              description: "The result accepted, by its number"
            )
          ]},
-        description: "A refresh's press: the result it accepted"
+        description: "A refresh action: the result it accepted"
       ),
       Arg.new(
         "run",
@@ -284,9 +284,10 @@ defmodule Opus.Providers.Feed do
            Arg.new("binding", :string, required: true),
            Arg.new("action", :string, required: true),
            Arg.new("execution_id", :string, required: true),
-           Arg.new("status", :string, required: true, enum: Prima.ExecutionState.statuses())
+           # A run answers once it completed; any other end is its refusal.
+           Arg.new("status", :string, required: true, enum: ["completed"])
          ]},
-        description: "A run's press: the run it made, never its output"
+        description: "A run action: the execution it made, never its output"
       )
     ]
   end

@@ -281,10 +281,6 @@ defmodule PrismWeb.AquaLive do
   defp checked(socket, {name, {:ok, %{error: sentence}}}) when is_binary(sentence),
     do: said(socket, name, :error, sentence)
 
-  # An answer that is not ready and says no reason says its status.
-  defp checked(socket, {name, {:ok, %{status: status}}}),
-    do: said(socket, name, :error, "Not ready: #{status}")
-
   defp checked(socket, {name, {:error, reason}}),
     do: said(socket, name, :error, error_message(reason))
 

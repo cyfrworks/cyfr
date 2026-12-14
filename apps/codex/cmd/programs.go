@@ -212,24 +212,30 @@ var programsRestartCmd = &cobra.Command{
 
 // printRestarted prints a restart's answer: the epoch moved whatever
 // followed. A program its owner answers in error after it says so, with
-// the owner's reason, and fails the command; any other status is the
-// restart done, and an answer this command line cannot read is shown as
-// given and succeeds, for the restart happened. Nothing is retried.
+// the owner's reason, and fails the command; a ready one is summarized;
+// any other status, which this command line does not read, and an answer
+// it cannot read at all, is shown once as given and succeeds, for the
+// restart happened. Nothing is retried.
 func printRestarted(name string, result map[string]any) error {
 	var answer ops.ProgramsRestartAnswer
 	if !answered("programs.restart", result, &answer) {
 		return nil
 	}
-	if flagJSON {
-		output.JSON(result)
-	}
 	if answer.Status == "error" {
+		if flagJSON {
+			output.JSON(result)
+		}
 		reason, _ := answer.Error.Get()
 		return fmt.Errorf("Program '%s' restarted at epoch %d, but it is not ready: %s", name, answer.Epoch, reason)
 	}
-	if !flagJSON {
-		fmt.Printf("Program '%s' restarted (%s, epoch %d).\n", name, answer.Status, answer.Epoch)
+	if answer.Status != "ready" {
+		shownAsGiven("programs.restart", result)
+		return nil
 	}
+	if flagJSON {
+		return renderResult(result)
+	}
+	fmt.Printf("Program '%s' restarted (%s, epoch %d).\n", name, answer.Status, answer.Epoch)
 	return nil
 }
 
