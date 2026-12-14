@@ -1070,6 +1070,41 @@ defmodule Opus.ToolServers.ServerEraTest do
       end
     end
 
+    # A key named x-mcp-header is a mark only where a schema holds it: one
+    # in instance data (an example, a default, a constant, an enum) or a
+    # property of that name marks nothing, and the schema's real mark is
+    # mirrored beside it.
+    test "a key named x-mcp-header in instance data, or a property of that name, marks nothing",
+         %{stub: stub, url: url} do
+      sample = %{"x-mcp-header" => "Sample"}
+
+      rows = %{
+        "type" => "array",
+        "items" => %{
+          "type" => "object",
+          "examples" => [sample],
+          "default" => sample,
+          "properties" => %{"x-mcp-header" => %{"type" => "string"}}
+        }
+      }
+
+      tool =
+        search(%{
+          "region" => %{"type" => "string", "x-mcp-header" => "Region"},
+          "rows" => rows,
+          "kind" => %{"type" => "object", "const" => sample, "enum" => [sample]},
+          "x-mcp-header" => %{"type" => "string"}
+        })
+
+      mirroring_peer(stub, self(), :modern, [tool])
+      {pid, {:ok, tools}} = connect(url, "data-not-marks-peer")
+      assert tools == [tool]
+
+      arguments = %{"region" => "west", "rows" => [sample], "x-mcp-header" => "data"}
+      assert {:ok, %{"found" => 1}} = Server.call_tool(pid, "search", arguments)
+      assert_received {:mirrored, [{"mcp-param-region", "west"}]}
+    end
+
     test "a header the connection's configuration sets never replaces one that mirrors the body",
          %{stub: stub, url: url} do
       mirroring_peer(stub, self(), :modern)
