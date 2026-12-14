@@ -149,7 +149,7 @@ defmodule PrismWeb.ActivitiesLiveTest do
     row = ~s(tr[data-call-id="#{long.call_id}"])
     html = view |> element(row) |> render()
 
-    refute html =~ "whitespace-nowrap"
+    assert html =~ "stream.schedule_runs.changes"
     [tr] = view |> render() |> LazyHTML.from_fragment() |> LazyHTML.query(row) |> Enum.to_list()
     cells = tr |> LazyHTML.query("td") |> Enum.to_list()
     classes = Enum.map(cells, &(&1 |> LazyHTML.attribute("class") |> hd() |> String.split()))
@@ -162,6 +162,9 @@ defmodule PrismWeb.ActivitiesLiveTest do
                                           |> hd()
                                           |> String.split())
 
+    # The cells in sight hold no word to one line; the three out of sight
+    # below @3xl hold theirs so they take no height.
+    for c <- classes, "invisible" not in c, do: refute("whitespace-nowrap" in c)
     assert Enum.count(classes, &("invisible" in &1 and "@3xl:visible" in &1)) == 3
     assert length(cells) == 7
   end
