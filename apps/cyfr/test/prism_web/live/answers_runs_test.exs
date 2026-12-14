@@ -140,7 +140,21 @@ defmodule PrismWeb.AnswersRunsTest do
         })
 
       {view, _html} = mount_athanor(conn, "/mcp-servers", athanor)
+
+      Prima.Test.Wait.wait_until(
+        fn -> Enum.any?(assigns(view).rows, &(&1[:name] == "notion")) end,
+        @answered_ms,
+        "the page lists the connection"
+      )
+
       render_click(view, "toggle_expand", %{"name" => "notion"})
+
+      Prima.Test.Wait.wait_until(
+        fn -> match?(%{name: "notion"}, assigns(view).detail) end,
+        @answered_ms,
+        "the page reads the connection's details"
+      )
+
       render_click(view, "edit", %{"name" => "notion"})
 
       LeastAnswers.serve(Opus.ToolServers.Provider, fn ->
