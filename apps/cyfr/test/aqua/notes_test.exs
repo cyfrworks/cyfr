@@ -129,6 +129,17 @@ defmodule Aqua.NotesStoreTest do
     assert {:error, {:not_found, "note", "flight"}} = Notes.forget(ctx, "flight")
   end
 
+  # A note the store could not give read as one not there, so the Aqua
+  # page offered a blank page to write over the one it could not read.
+  test "a note the store cannot give is unavailable, never not found", %{ctx: ctx} do
+    member!()
+    assert {:ok, _} = Notes.pin(ctx, "about-you", "We plan a trip.", [], revision: 0)
+    Arca.Repo.query!("DROP TABLE fenced_documents")
+
+    assert {:error, {:unavailable, "Notes"}} = Notes.read(ctx, "about-you")
+    assert {:error, {:unavailable, "Notes"}} = Notes.list(ctx)
+  end
+
   test "the pinned page is a note too: set, then cleared by pinning nothing", %{
     ctx: ctx,
     actor: actor

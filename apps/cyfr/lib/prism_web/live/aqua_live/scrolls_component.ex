@@ -175,23 +175,16 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
     end)
   end
 
-  # A scroll goes as Files deletes a folder of a pack: its pack refuses it
-  # when the pack is not the person's own.
-  def handle_event("ask_scroll_delete", %{"pack" => pack, "folder" => folder} = params, socket) do
-    name =
-      case socket.assigns.scroll_open do
-        %{pack: ^pack, folder: ^folder, name: name} -> name
-        _other -> folder
-      end
-
+  # A scroll goes through its owner, `aqua.skill_delete`, by its name,
+  # asked in the owner's words: its pack refuses it when the pack is not
+  # the person's own.
+  def handle_event("ask_scroll_delete", %{"name" => name}, socket) do
     {:noreply,
-     PrismWeb.SystemLayer.ask(socket, %{
-       title: "Delete the scroll #{name}?",
-       sentence: "It leaves the pack #{pack}. It cannot be brought back.",
-       label: "Delete scroll",
-       event: "scroll_delete",
-       params: Map.take(params, ["pack", "folder"])
-     })}
+     PrismWeb.SystemLayer.ask(
+       socket,
+       PrismWeb.Ops.asked("aqua.skill_delete", name)
+       |> Map.merge(%{label: "Delete scroll", event: "scroll_delete", params: %{"name" => name}})
+     )}
   end
 
   def handle_event("ask_pack_remove", %{"pack" => pack}, socket) do
@@ -205,19 +198,17 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
      })}
   end
 
-  def handle_event("scroll_delete", %{"pack" => pack, "folder" => folder}, socket) do
+  def handle_event("scroll_delete", %{"name" => name}, socket) do
     CyfrWeb.ContextGuard.guard(socket, fn socket ->
-      path = Enum.join(Aqua.pack_dir(pack) ++ ["skills", folder], "/")
-
-      case call_tool(socket.assigns.context, "file/delete", %{"path" => path}) do
-        {:ok, _} ->
+      case call_aqua(socket.assigns.context, %{"action" => "skill_delete", "name" => name}) do
+        {:ok, %{deleted: deleted}} ->
           send(self(), {:refresh, :skills})
 
           {:noreply,
            socket
            |> assign(:scroll_open, nil)
            |> load_packs()
-           |> put_flash(:info, "Deleted the scroll '#{folder}' from #{pack}.")}
+           |> put_flash(:info, "Deleted the scroll #{deleted}.")}
 
         {:error, reason} ->
           {:noreply,
@@ -419,12 +410,8 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
     name = editor.pack <> ":" <> scroll
     action = if editor.scroll, do: "skill_update", else: "skill_create"
 
-    args = %{
-      "action" => action,
-      "name" => name,
-      "description" => params["description"],
-      "content" => params["content"]
-    }
+    args =
+      Map.merge(%{"action" => action, "name" => name}, written(editor, params))
 
     args = if kind == :new_pack, do: Map.put(args, "new_pack", true), else: args
 
@@ -443,6 +430,19 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
         {:noreply,
          put_flash(socket, :error, "Could not keep that scroll: #{error_message(reason)}")}
     end
+  end
+
+  # What a save writes: a new scroll its description and body; an edit
+  # only the fields changed since the editor opened, so a field left as
+  # it was keeps what stands, whatever was written there since.
+  defp written(%{scroll: nil}, params),
+    do: %{"description" => params["description"], "content" => params["content"]}
+
+  defp written(editor, params) do
+    for {field, key} <- [{"description", :description}, {"content", :content}],
+        is_binary(params[field]) and params[field] != Map.fetch!(editor, key),
+        into: %{},
+        do: {field, params[field]}
   end
 
   defp saved_words(:new_pack, pack, name), do: "Made the pack #{pack} with the scroll #{name}."
@@ -936,13 +936,14 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
                 >
                   Edit
                 </button>
+                <%!-- A scroll an earlier one shadows shares its name, which
+                      names the earlier one to the owner: it offers no Delete. --%>
                 <button
-                  :if={@scroll_open.origin == "own"}
+                  :if={@scroll_open.origin == "own" and not @scroll_open.shadowed}
                   type="button"
                   phx-click="ask_scroll_delete"
                   phx-target={@myself}
-                  phx-value-pack={@scroll_open.pack}
-                  phx-value-folder={@scroll_open.folder}
+                  phx-value-name={@scroll_open.name}
                   class="rounded px-2 py-1 text-[11px] text-gray-500 hover:bg-red-900/40 hover:text-red-300"
                 >
                   Delete

@@ -226,7 +226,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponentTest do
     assert sheet =~ "This pack declares mcpServers CYFR could not read."
   end
 
-  test "New pack is one act, refused under cyfr or a name already here; New scroll, Edit, Delete and Remove are the Files writes",
+  test "New pack is one act, refused under cyfr or a name already here; New scroll and Edit write the scroll, Delete goes through its owner, Remove is the Files write",
        %{conn: conn, ctx: ctx, actor: actor} do
     {view, _html} = mount_athanor(conn, "/aqua")
 
@@ -292,13 +292,16 @@ defmodule PrismWeb.AquaLive.ScrollsComponentTest do
 
     assert {:ok, %{body: "Climb higher."}} = Aqua.skill(ctx, "garden:ivy")
 
-    # Delete: asked first, then the scroll's folder goes, as Files deletes it.
+    # Delete: asked first in the owner's words, then `aqua.skill_delete`
+    # takes the scroll by its name and says what it removed.
     view |> section() |> render_click("scroll_open", %{"pack" => "garden", "folder" => "ivy"})
     view |> element("#aqua-scroll-open button[phx-click=ask_scroll_delete]") |> render_click()
 
     assert ask_card(view) == %{
              title: "Delete the scroll garden:ivy?",
-             sentence: "It leaves the pack garden. It cannot be brought back.",
+             sentence:
+               "Its folder leaves its pack with every file in it, and Aqua no longer reads it. " <>
+                 "It cannot be brought back.",
              label: "Delete scroll"
            }
 
@@ -306,6 +309,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponentTest do
     answer_ask(view)
     # The act runs once the section has the answer; the open scroll then closes.
     refute has_element?(view, "#aqua-scroll-open")
+    assert render(view) =~ "Deleted the scroll garden:ivy."
     assert {:ok, []} = Arca.list_typed(actor, ~w(aqua scrolls garden skills ivy))
     assert {:error, :not_found} = Aqua.skill(ctx, "garden:ivy")
 
@@ -317,6 +321,37 @@ defmodule PrismWeb.AquaLive.ScrollsComponentTest do
              "cannot be deleted"
 
     assert {:ok, %{name: "cyfr:research"}} = Aqua.skill(ctx, "cyfr:research")
+  end
+
+  # The form sent its description and body together, so a description
+  # edit wrote back the body as it opened, over one written since.
+  test "an edit sends only the fields it changed, and keeps a body written since it opened",
+       %{conn: conn, ctx: ctx} do
+    {:ok, _} =
+      Cyfr.Test.AquaTool.call(ctx, %{
+        "action" => "skill_create",
+        "name" => "mine:ivy",
+        "description" => "Old line",
+        "content" => "Climb."
+      })
+
+    {view, _html} = mount_athanor(conn, "/aqua")
+    view |> section() |> render_click("scroll_open", %{"pack" => "mine", "folder" => "ivy"})
+    view |> section() |> render_click("scroll_edit", %{})
+
+    {:ok, _} =
+      Cyfr.Test.AquaTool.call(ctx, %{
+        "action" => "skill_update",
+        "name" => "mine:ivy",
+        "content" => "Climb higher, written elsewhere."
+      })
+
+    view
+    |> form("#aqua-scroll-editor", %{"description" => "New line", "content" => "Climb."})
+    |> render_submit()
+
+    assert {:ok, %{description: "New line", body: "Climb higher, written elsewhere."}} =
+             Aqua.skill(ctx, "mine:ivy")
   end
 
   test "a switch takes a pack out of the index, and a scroll past the bound says why",

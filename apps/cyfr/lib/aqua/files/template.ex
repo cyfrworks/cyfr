@@ -179,26 +179,21 @@ defmodule Aqua.Files.Template do
   what ships, and every
   shipped one the athanor does not hold is copied in. The packs of
   `aqua/scrolls/` are no part of it: `cyfr` follows CYFR's release (`Aqua.Files.Packs`), and
-  every other pack is the person's. By default athanor-made agents are KEPT
-  and reported, and so is the crew member Aqua runs on, the `member` its
-  restored file names; `all: true` deletes them too, so the tree is
-  exactly the shipped set. Either way the template's presence is checked
-  before anything changes: a broken install refuses rather than destroys.
+  every other pack is the person's. With `all` false athanor-made agents
+  are KEPT and reported, the crew member Aqua runs on among them; with
+  `all` true they are deleted too, so the tree is exactly the shipped
+  set. Either way the template's presence is checked before anything
+  changes: a broken install refuses rather than destroys. What it does is
+  what `plan/2` reads for the same `all`: one resolve for both.
   """
-  @spec reset(Context.t(), keyword()) ::
+  @spec reset(Context.t(), boolean()) ::
           {:ok, %{reverted: [String.t()], kept: [String.t()]}} | {:error, term()}
-  def reset(%Context{} = ctx, opts \\ []) do
-    Context.require_tenant!(ctx)
-    all? = Keyword.get(opts, :all, false)
-
-    with :ok <- seed_check(ctx.instance),
-         {:ok, statuses} <- agent_statuses(ctx) do
-      statuses
-      |> Enum.sort_by(fn {unit, _state} -> unit end)
-      |> Enum.reduce_while({:ok, %{reverted: [], kept: []}}, fn {unit, state}, {:ok, acc} ->
+  def reset(%Context{} = ctx, all?) when is_boolean(all?) do
+    with {:ok, steps} <- steps(ctx, all?) do
+      Enum.reduce_while(steps, {:ok, %{reverted: [], kept: []}}, fn {unit, step}, {:ok, acc} ->
         name = Enum.join(unit, "/")
 
-        case reset_unit(ctx, unit, state, all?) do
+        case take(ctx, unit, step, all?) do
           :reverted -> {:cont, {:ok, %{acc | reverted: acc.reverted ++ [name]}}}
           :kept -> {:cont, {:ok, %{acc | kept: acc.kept ++ [name]}}}
           :unchanged -> {:cont, {:ok, acc}}
@@ -209,56 +204,99 @@ defmodule Aqua.Files.Template do
   end
 
   @doc """
+  What `reset/2` with the same `all` would do, read before it: the units
+  it restores to what ships (an edited copy, or a shipped unit the
+  athanor lacks), the athanor-made units it deletes (with `all` true) and
+  those it keeps (with `all` false), each as its path under the athanor.
+  """
+  @spec plan(Context.t(), boolean()) ::
+          {:ok, %{restores: [String.t()], deletes: [String.t()], keeps: [String.t()]}}
+          | {:error, term()}
+  def plan(%Context{} = ctx, all?) when is_boolean(all?) do
+    with {:ok, steps} <- steps(ctx, all?) do
+      by = fn kind -> for {unit, ^kind} <- steps, do: Enum.join(unit, "/") end
+      {:ok, %{restores: by.(:revert) ++ by.(:pull), deletes: by.(:drop), keeps: by.(:keep)}}
+    end
+  end
+
+  # The one resolve of a reset, unit by unit in path order: an edited
+  # copy is reverted, a shipped unit the athanor lacks is pulled, and the
+  # athanor's own work is kept, or with `all` dropped. An unedited copy
+  # and a unit no one holds take no step.
+  defp steps(ctx, all?) do
+    Context.require_tenant!(ctx)
+
+    with :ok <- seed_check(ctx.instance),
+         {:ok, statuses} <- agent_statuses(ctx) do
+      statuses
+      |> Enum.sort_by(fn {unit, _state} -> unit end)
+      |> Enum.reduce_while({:ok, []}, fn {unit, state}, {:ok, acc} ->
+        case step(ctx, unit, state, all?) do
+          {:ok, nil} -> {:cont, {:ok, acc}}
+          {:ok, step} -> {:cont, {:ok, acc ++ [{unit, step}]}}
+          {:error, _} = error -> {:halt, error}
+        end
+      end)
+    end
+  end
+
+  defp step(ctx, unit, :shipped, _all?) do
+    with {:ok, edited?} <- edited?(ctx, unit), do: {:ok, if(edited?, do: :revert)}
+  end
+
+  defp step(_ctx, _unit, :available, _all?), do: {:ok, :pull}
+  defp step(_ctx, _unit, :own, true), do: {:ok, :drop}
+  defp step(_ctx, _unit, :own, false), do: {:ok, :keep}
+  defp step(_ctx, _unit, :absent, _all?), do: {:ok, nil}
+
+  @doc """
   Restore one shipped unit — the soul or a crew member — to the
   shipped bytes, whatever the athanor wrote into its copy; a shipped unit
   the athanor lacks is copied in. `{:error, :not_a_copy}` when the
   athanor made the unit itself, `{:error, :not_found}` when neither the
-  athanor nor the seed has it.
+  athanor nor the seed has it: `restorable/2`'s reading, which it acts on.
   """
   @spec restore(Context.t(), Arca.Storage.path()) ::
           :ok | {:error, :not_a_copy | :not_found | term()}
   def restore(%Context{} = ctx, unit) do
+    with :ok <- restorable(ctx, unit),
+         do: Arca.Overlay.pull_shipped(Sanctum.Context.actor(ctx), unit)
+  end
+
+  @doc """
+  Whether `restore/2` would restore `unit`: `:ok` for a shipped unit, held
+  or not, and the refusal `restore/2` answers otherwise.
+  """
+  @spec restorable(Context.t(), Arca.Storage.path()) ::
+          :ok | {:error, :not_a_copy | :not_found | term()}
+  def restorable(%Context{} = ctx, unit) do
     Context.require_tenant!(ctx)
 
     with :ok <- seed_check(ctx.instance),
          {:ok, status} <- Arca.Overlay.unit_status(Sanctum.Context.actor(ctx), unit) do
       case status do
-        held_or_offered when held_or_offered in [:shipped, :available] ->
-          Arca.Overlay.pull_shipped(Sanctum.Context.actor(ctx), unit)
-
-        :own ->
-          {:error, :not_a_copy}
-
-        :absent ->
-          {:error, :not_found}
+        held_or_offered when held_or_offered in [:shipped, :available] -> :ok
+        :own -> {:error, :not_a_copy}
+        :absent -> {:error, :not_found}
       end
     end
   end
 
-  # One unit's part of a reset: an edited copy is restored, a shipped unit
-  # the athanor lacks is copied in, and the athanor's own work is kept —
-  # or, with `all: true`, deleted so the shipped set is all that remains.
-  defp reset_unit(ctx, unit, :shipped, all?) do
-    case edited?(ctx, unit) do
-      {:ok, true} -> outcome(revert(ctx, unit, all?))
-      {:ok, false} -> :unchanged
-      {:error, _} = error -> error
-    end
-  end
+  # One step of a reset taken.
+  defp take(ctx, unit, :revert, all?), do: outcome(revert(ctx, unit, all?))
 
-  defp reset_unit(ctx, unit, :available, _all?),
+  defp take(ctx, unit, :pull, _all?),
     do: outcome(Arca.Overlay.pull_shipped(Sanctum.Context.actor(ctx), unit))
 
-  defp reset_unit(ctx, unit, :own, true) do
+  defp take(_ctx, _unit, :keep, _all?), do: :kept
+
+  defp take(ctx, unit, :drop, _all?) do
     case Arca.Overlay.drop_unit(Sanctum.Context.actor(ctx), unit) do
       {:ok, :deleted} -> :reverted
       {:error, :not_found} -> :unchanged
       {:error, _} = error -> error
     end
   end
-
-  defp reset_unit(_ctx, _unit, :own, false), do: :kept
-  defp reset_unit(_ctx, _unit, :absent, _all?), do: :unchanged
 
   defp outcome(:ok), do: :reverted
   defp outcome({:error, _} = error), do: error

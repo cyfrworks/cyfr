@@ -347,6 +347,39 @@ defmodule Aqua.AquaToolEditsTest do
     assert content =~ "Look first."
   end
 
+  # A prompt written with no digest wrote over whatever stood: it is
+  # refused, and only a patch of the soul's other fields names none.
+  test "a prompt save that names no version it read is refused, and nothing is written",
+       %{ctx: ctx} do
+    {:ok, %{"content" => prompt}} = call(ctx, %{"action" => "get", "name" => "aqua"})
+
+    assert {:error, {:invalid_argument, said}} =
+             call(ctx, %{"action" => "update", "name" => "aqua", "content" => "# Aqua\n\nBlind."})
+
+    assert said =~ "expected_digest"
+
+    assert {:ok, %{"content" => ^prompt}} = call(ctx, %{"action" => "get", "name" => "aqua"})
+
+    assert {:ok, _} =
+             call(ctx, %{"action" => "update", "name" => "aqua", "title" => "Aqua, renamed"})
+
+    # An empty prompt has a digest too, and a save names it.
+    {:ok, %{"content_digest" => digest}} = call(ctx, %{"action" => "get", "name" => "aqua"})
+
+    assert {:ok, _} =
+             call(ctx, %{
+               "action" => "update",
+               "name" => "aqua",
+               "content" => "",
+               "expected_digest" => digest
+             })
+
+    assert {:ok, %{"content" => "", "content_digest" => empty}} =
+             call(ctx, %{"action" => "get", "name" => "aqua"})
+
+    assert empty == Prima.Digest.sha256_hex("")
+  end
+
   @tag :capture_log
   test "a crew member whose writer died after its commit is published, and the index names it once the repair releases it",
        %{ctx: ctx} do

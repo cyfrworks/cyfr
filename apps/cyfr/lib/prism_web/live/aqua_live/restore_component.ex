@@ -5,10 +5,13 @@ defmodule PrismWeb.AquaLive.RestoreComponent do
   @moduledoc """
   The shipped files: what the server brought, and the way back to it. Two
   restores, two confirms — the first reverts edited copies of what ships
-  and keeps what the athanor made; the second also deletes every crew
-  member the athanor made. Neither touches the packs of scrolls, which
-  are kept on the Scrolls group. Either changes what the roster shows, so
-  both are asked of the page (`{:refresh, :agents}`, `{:refresh, :skills}`).
+  and keeps what the athanor made (`aqua.reset` with `all` false); the
+  second also deletes every crew member the athanor made (`all` true).
+  Neither touches the packs of scrolls, which are kept on the Scrolls
+  group. Each is asked in the owner's words with what the owner reads it
+  would take (`ask_reset/3`), and shows what the owner answers it took.
+  Either changes what the roster shows, so both are asked of the page
+  (`{:refresh, :agents}`, `{:refresh, :skills}`).
   """
 
   use PrismWeb, :live_component
@@ -37,27 +40,20 @@ defmodule PrismWeb.AquaLive.RestoreComponent do
   # the page shows both lists rather than a bare "done".
   def handle_event("ask_restore_shipped", _params, socket) do
     {:noreply,
-     PrismWeb.SystemLayer.ask(socket, %{
-       title: "Restore the shipped files?",
-       sentence:
-         "An edited copy of Aqua's own file or of the athanor's rules file, aqua/rules.md, " <>
-           "goes back to what ships with the server. Crew members this athanor made and your " <>
-           "packs of scrolls are kept.",
+     ask_reset(socket, %{"all" => false},
        label: "Restore shipped files",
-       event: "restore_shipped"
-     })}
+       event: "restore_shipped",
+       failed: &put_flash(&1, :error, &2)
+     )}
   end
 
   def handle_event("ask_restore_all", _params, socket) do
     {:noreply,
-     PrismWeb.SystemLayer.ask(socket, %{
-       title: "Remove everything this athanor made?",
-       sentence:
-         "Every edited copy goes back to what shipped, and every crew member this athanor " <>
-           "made is deleted. Your packs of scrolls are kept. This cannot be undone.",
+     ask_reset(socket, %{"all" => true},
        label: "Remove everything",
-       event: "restore_all"
-     })}
+       event: "restore_all",
+       failed: &put_flash(&1, :error, &2)
+     )}
   end
 
   def handle_event("restore_shipped", _params, socket),
@@ -79,6 +75,42 @@ defmodule PrismWeb.AquaLive.RestoreComponent do
 
       {:error, reason} ->
         {:noreply, put_flash(socket, :error, "Restore failed: #{error_message(reason)}")}
+    end
+  end
+
+  @doc """
+  Ask the person a reset of `args` (`aqua.reset`'s one selector) on the
+  page's card, in the owner's words: its title, with `opts[:title]` after
+  it when given, and its sentence followed by what the owner reads the
+  reset would take (`Sanctum.Catalog.describe/3`), each detail under its
+  label, so the scope stands on the card before the press. The press
+  sends `opts[:event]` with `opts[:params]`. A reset the owner refuses
+  to describe asks nothing: `opts[:failed]` is handed the socket and the
+  refusal's sentence.
+  """
+  @spec ask_reset(Phoenix.LiveView.Socket.t(), map(), keyword()) :: Phoenix.LiveView.Socket.t()
+  def ask_reset(socket, args, opts) do
+    %{title: title, sentence: sentence, labels: labels} = Sanctum.Catalog.words("aqua.reset")
+
+    case Sanctum.Catalog.describe(socket.assigns.context, "aqua.reset", args) do
+      {:ok, %{details: details}} ->
+        named = if opts[:title], do: "#{title}: #{opts[:title]}?", else: "#{title}?"
+
+        facts =
+          for key <- ["consequences", "keeps"], lines = details[key], lines != nil do
+            "#{labels[key]}: #{Enum.join(List.wrap(lines), "; ")}."
+          end
+
+        PrismWeb.SystemLayer.ask(socket, %{
+          title: named,
+          sentence: Enum.join([sentence | facts], " "),
+          label: Keyword.fetch!(opts, :label),
+          event: Keyword.fetch!(opts, :event),
+          params: Keyword.get(opts, :params, %{})
+        })
+
+      {:error, reason} ->
+        Keyword.fetch!(opts, :failed).(socket, "Restore failed: #{error_message(reason)}")
     end
   end
 

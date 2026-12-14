@@ -402,12 +402,15 @@ type Destroy struct {
 // Destroys holds each operation that declares what it destroys, by
 // tool.action.
 var Destroys = map[string]Destroy{
+	"aqua.delete":             {Arg: "name", Sentence: "Its file is deleted and Aqua no longer hands it work. It cannot be brought back.", Labels: map[string]string{"deleted": "Deleted"}},
+	"aqua.skill_delete":       {Arg: "name", Sentence: "Its folder leaves its pack with every file in it, and Aqua no longer reads it. It cannot be brought back.", Labels: map[string]string{"deleted": "Deleted"}},
 	"connections.delete":      {Arg: "name", Sentence: "It is removed with its address and headers, and its tools stop being offered.", Labels: map[string]string{"deleted": "Removed"}},
 	"door.clear_admin":        {Arg: "person", Sentence: "They no longer change this CYFR's settings for everyone on it, and keep their account here.", Labels: map[string]string{}},
 	"entry.reset":             {Arg: "reference", Sentence: "Its copy is replaced by the version CYFR ships, and every edit made to it is lost.", Labels: map[string]string{"replaced": "Replaced"}},
 	"feed.remove":             {Arg: "binding", Sentence: "It stops running, and no result of it arrives again.", Labels: map[string]string{"binding": "Binding", "feed": "Feed"}},
 	"invitation.revoke":       {Arg: "invitation_id", Sentence: "Its link admits no one from now on.", Labels: map[string]string{}},
 	"key.revoke":              {Arg: "name", Sentence: "Anything that calls this CYFR with it is refused from now on, and a revoked key never works again.", Labels: map[string]string{}},
+	"notes.forget":            {Arg: "name", Sentence: "It is gone for everyone here, and Aqua no longer reads it. It cannot be brought back.", Labels: map[string]string{"forgot": "Forgot"}},
 	"oauth.delete_client":     {Arg: "provider", Sentence: "Accounts at this provider that connect through it cannot refresh their tokens until another app is set.", Labels: map[string]string{"client_id": "Its client id", "provider": "Provider", "stored": "Its stored details"}},
 	"programs.reset_home":     {Arg: "name", Sentence: "Its sessions end, and its sign-in and everything it kept in its folder are removed for good.", Labels: map[string]string{"emptied": "Emptied"}},
 	"registry.members_remove": {Arg: "target_personal_slug", Sentence: "They stop being a member of the namespace, and every push token they made for it is revoked.", Labels: map[string]string{"namespace": "Namespace", "removed": "Removed member"}},
@@ -499,7 +502,7 @@ func (args AquaListArgs) MarshalJSON() ([]byte, error) {
 type AquaResetArgs struct {
 	// Soul ('aqua'), crew member or guide (for get/update/delete/reset), a scroll by its pack and its name, like 'mine:research' (for the other skill_* actions), or a pack's own name, like 'review' (for skill_pack)
 	Name Field[string] `json:"name,omitzero"`
-	// For reset: also DELETE the crew members the athanor made, so the soul, the rules file and the crew become exactly the shipped set (default false keeps them). Reset never touches a pack of scrolls
+	// false restores every edited copy of a shipped file and keeps the crew members the athanor made; true also DELETES them, so the soul, the rules file and the crew become exactly the shipped set. Exactly one of name or all. Reset never touches a pack of scrolls
 	All Field[bool] `json:"all,omitzero"`
 }
 
@@ -663,7 +666,7 @@ type AquaUpdateArgs struct {
 	Disabled Field[*bool] `json:"disabled,omitzero"`
 	// update only, the soul ('aqua'): the crew member Aqua runs on, whose brain, model and options it takes; null names none. The soul has no brain of its own.
 	Member Field[*string] `json:"member,omitzero"`
-	// update only: the content_digest that get answered for the soul's prompt being edited. The update is refused as a conflict when the prompt has changed since, so one edit never writes over another.
+	// update only, required with content: the content_digest that get answered for the soul's prompt being edited. The update is refused as a conflict when the prompt has changed since, so one edit never writes over another.
 	ExpectedDigest Field[string] `json:"expected_digest,omitzero"`
 }
 

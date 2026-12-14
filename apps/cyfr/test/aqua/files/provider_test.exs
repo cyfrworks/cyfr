@@ -876,7 +876,7 @@ defmodule Aqua.Files.ProviderToolTest do
         })
 
       {:ok, %{reset: true, reverted: reverted, kept: kept}} =
-        Tool.handle("aqua", ctx, %{"action" => "reset"})
+        Tool.handle("aqua", ctx, %{"action" => "reset", "all" => false})
 
       assert "aqua/crew/keeper.md" in kept
       refute Enum.any?(kept ++ reverted, &String.starts_with?(&1, "aqua/scrolls/"))
@@ -888,6 +888,102 @@ defmodule Aqua.Files.ProviderToolTest do
 
       refute Arca.exists?(Sanctum.Context.actor(ctx), ["aqua", "crew", "keeper.md"])
       assert {:ok, %{name: "mine:pdf"}} = Aqua.Files.Packs.skill(ctx, "mine:pdf")
+    end
+
+    # A reset with no selector restored the whole set, and a name beat
+    # `all`: each is refused now, and nothing changes.
+    test "a reset names exactly one of name or all, and is refused otherwise", %{ctx: ctx} do
+      actor = Sanctum.Context.actor(ctx)
+      :ok = Arca.put(actor, ["aqua", "crew", "keeper.md"], "---\ntitle: Keeper\n---\n")
+      {:ok, %{files: before}} = Tool.handle("aqua", ctx, %{"action" => "status"})
+
+      for args <- [
+            %{},
+            %{"name" => "aqua", "all" => true},
+            %{"name" => "aqua", "all" => false},
+            %{"all" => "yes"},
+            %{"name" => nil, "all" => nil}
+          ] do
+        assert {:error, {:invalid_argument, said}} =
+                 Tool.handle("aqua", ctx, Map.put(args, "action", "reset")),
+               inspect(args)
+
+        assert said =~ "exactly one of name"
+      end
+
+      assert {:ok, %{files: ^before}} = Tool.handle("aqua", ctx, %{"action" => "status"})
+      assert %{state: "bundled_modified"} = Enum.find(before, &(&1.path == "aqua/aqua.md"))
+      assert Arca.exists?(actor, ["aqua", "crew", "keeper.md"])
+    end
+
+    # What a tincture's request shows of a reset is what the reset then
+    # takes: with all, the crew it deletes stands under What goes.
+    test "a reset's owner names what it restores, deletes and keeps before it, and what it took after",
+         %{ctx: ctx} do
+      actor = Sanctum.Context.actor(ctx)
+      :ok = Arca.put(actor, ["aqua", "crew", "keeper.md"], "---\ntitle: Keeper\n---\n")
+
+      assert {:ok, %{details: kept_set, takes: %{}}} =
+               Sanctum.Catalog.describe(ctx, "aqua.reset", %{"all" => false})
+
+      assert kept_set["consequences"] == ["aqua/aqua.md goes back to what ships"]
+      assert "aqua/crew/keeper.md" in kept_set["keeps"]
+
+      assert {:ok, %{details: all_set}} =
+               Sanctum.Catalog.describe(ctx, "aqua.reset", %{"all" => true})
+
+      assert ["aqua/aqua.md goes back to what ships" | deleted] = all_set["consequences"]
+      assert Enum.sort(deleted) == Enum.map(Enum.sort(kept_set["keeps"]), &"#{&1} is deleted")
+      refute Map.has_key?(all_set, "keeps")
+
+      assert {:error, {:invalid_argument, _}} = Sanctum.Catalog.describe(ctx, "aqua.reset", %{})
+
+      assert {:error, {:invalid_argument, own}} =
+               Sanctum.Catalog.describe(ctx, "aqua.reset", %{"name" => "keeper"})
+
+      assert own =~ "has no shipped version"
+
+      args = %{"action" => "reset", "all" => true}
+      {:ok, ran} = Tool.handle("aqua", ctx, args)
+
+      assert {:ok, %{details: %{"reverted" => reverted, "kept" => ["Nothing"]}}} =
+               Sanctum.Catalog.receipt(ctx, "aqua.reset", args, ran)
+
+      assert Enum.sort(reverted) == Enum.sort(["aqua/aqua.md" | kept_set["keeps"]])
+      refute Arca.exists?(actor, ["aqua", "crew", "keeper.md"])
+    end
+
+    # The command line asks for the name typed before each of these, and
+    # every page shows the owner's sentence: each declares what it
+    # destroys, and its answer names what it removed.
+    test "a crew member's and a scroll's delete declare what they destroy and answer what went",
+         %{ctx: ctx} do
+      for operation <- ["aqua.delete", "aqua.skill_delete"] do
+        [tool, action] = String.split(operation, ".")
+        {_provider, meta} = Map.fetch!(Sanctum.Catalog.operations(), tool)
+        op = Enum.find(meta.operations, &(&1.action == action))
+        assert %{destroys: "name", words: %{sentence: sentence, labels: labels}} = op
+        assert sentence =~ "cannot be brought back"
+        assert labels == %{"deleted" => "Deleted"}
+      end
+
+      {:ok, _} = Tool.handle("aqua", ctx, %{"action" => "create", "name" => "scout"})
+
+      assert {:ok, %{deleted: "scout"}} =
+               Tool.handle("aqua", ctx, %{"action" => "delete", "name" => "scout"})
+
+      {:ok, _} =
+        Tool.handle("aqua", ctx, %{
+          "action" => "skill_create",
+          "name" => "mine:pdf",
+          "description" => "d",
+          "content" => "c"
+        })
+
+      assert {:ok, %{deleted: "mine:pdf"}} =
+               Tool.handle("aqua", ctx, %{"action" => "skill_delete", "name" => "mine:pdf"})
+
+      assert {:error, _} = Aqua.Files.Packs.skill(ctx, "mine:pdf")
     end
 
     test "skill_list and skill_get serve the scrolls by their full names, CYFR's and the person's own",
@@ -1090,13 +1186,13 @@ defmodule Aqua.Files.ProviderToolTest do
       assert err_msg(msg) =~ "cannot be deleted"
       assert err_msg(msg) =~ "disabled=true"
 
-      {:ok, %{restored: "courier"}} =
+      {:ok, %{reverted: ["aqua/crew/courier.md"], kept: []}} =
         Tool.handle("aqua", ctx, %{"action" => "reset", "name" => "courier"})
 
       {:ok, %{files: files}} = Tool.handle("aqua", ctx, %{"action" => "status"})
       assert %{state: "bundled"} = Enum.find(files, &(&1.path == "aqua/crew/courier.md"))
 
-      {:ok, %{restored: "courier"}} =
+      {:ok, %{reverted: ["aqua/crew/courier.md"], kept: []}} =
         Tool.handle("aqua", ctx, %{"action" => "reset", "name" => "courier"})
 
       {:error, msg} = Tool.handle("aqua", ctx, %{"action" => "delete", "name" => "courier"})
@@ -1174,7 +1270,7 @@ defmodule Aqua.Files.ProviderToolTest do
       {:ok, %{deleted: "my_agent"} = result} =
         Tool.handle("aqua", ctx, %{"action" => "delete", "name" => "my_agent"})
 
-      refute Map.has_key?(result, :restored)
+      refute Map.has_key?(result, :reverted)
 
       {:error, msg} = Tool.handle("aqua", ctx, %{"action" => "get", "name" => "my_agent"})
       assert err_msg(msg) =~ "crew member or guide not found"

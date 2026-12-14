@@ -239,7 +239,7 @@ defmodule Aqua.Providers.Aqua do
             ),
             Arg.new("expected_digest", :string,
               description:
-                "update only: the content_digest that get answered for the soul's prompt being edited. The update is refused as a conflict when the prompt has changed since, so one edit never writes over another."
+                "update only, required with content: the content_digest that get answered for the soul's prompt being edited. The update is refused as a conflict when the prompt has changed since, so one edit never writes over another."
             )
           ],
           kind: :write,
@@ -261,7 +261,14 @@ defmodule Aqua.Providers.Aqua do
           kind: :destructive,
           planes: [:external],
           consent: :interactive,
-          permission: :entry_manage
+          permission: :entry_manage,
+          destroys: "name",
+          words: %{
+            title: "Delete the crew member",
+            sentence:
+              "Its file is deleted and Aqua no longer hands it work. It cannot be brought back.",
+            labels: %{"deleted" => "Deleted"}
+          }
         ),
         Operation.new(
           "aqua",
@@ -274,13 +281,25 @@ defmodule Aqua.Providers.Aqua do
             ),
             Arg.new("all", :boolean,
               description:
-                "For reset: also DELETE the crew members the athanor made, so the soul, the rules file and the crew become exactly the shipped set (default false keeps them). Reset never touches a pack of scrolls"
+                "false restores every edited copy of a shipped file and keeps the crew members the athanor made; true also DELETES them, so the soul, the rules file and the crew become exactly the shipped set. Exactly one of name or all. Reset never touches a pack of scrolls"
             )
           ],
           kind: :destructive,
           planes: [:external],
           consent: :interactive,
-          permission: :entry_manage
+          permission: :entry_manage,
+          describe: {__MODULE__, :described_reset},
+          words: %{
+            title: "Restore what ships",
+            sentence:
+              "What goes is lost: an edited copy goes back to what ships with the server, and a crew member listed as deleted cannot be brought back. Packs of scrolls are kept.",
+            labels: %{
+              "consequences" => "What goes",
+              "keeps" => "Kept",
+              "reverted" => "Restored or deleted",
+              "kept" => "Kept"
+            }
+          }
         ),
         Operation.new("aqua", "status", "Where each of Aqua's files came from", [],
           kind: :read,
@@ -407,7 +426,14 @@ defmodule Aqua.Providers.Aqua do
           kind: :destructive,
           planes: [:external],
           consent: :interactive,
-          permission: :entry_manage
+          permission: :entry_manage,
+          destroys: "name",
+          words: %{
+            title: "Delete the scroll",
+            sentence:
+              "Its folder leaves its pack with every file in it, and Aqua no longer reads it. It cannot be brought back.",
+            labels: %{"deleted" => "Deleted"}
+          }
         ),
         # A turn's offer of a pack from a GitHub repository: a chain's
         # alone, and it fetches and writes nothing. The person's Read its
@@ -494,7 +520,7 @@ defmodule Aqua.Providers.Aqua do
         )
       ],
       description:
-        "The athanor's Aqua: one soul (the assistant, reserved name 'aqua', which runs on the brain of the crew member its member names), the crew it hands jobs to through crew.ask (each a brain with what it is good at and what to avoid, offered the soul's tools), the scrolls it has learned, and the documentation guides. Use 'list' to see the soul, crew and guides, 'get' to read one (the soul by name 'aqua'), 'create'/'update'/'delete' to manage crew members ('aqua' cannot be created or deleted — edit it, or reset), 'status' for per-file provenance, 'skill_list'/'skill_get' to read scrolls (Agent Skills kept in packs under aqua/scrolls/<pack>/, each named '<pack>:<scroll>'), 'skill_create'/'skill_update' to write one in a pack of the person's own (skill_create writes aqua/scrolls/<pack>/skills/<scroll>/SKILL.md and answers that path), 'skill_file' to write a file beside one there (a script or a reference), 'skill_delete' to remove one there, 'wait' to wait in a turn until a time (a message from the person ends the wait early), or 'reset' to restore edited copies of shipped files (one agent with name, else every one; crew members the athanor made are kept unless all=true; packs are not reset). 'skill_pack' offers a pack of scrolls from a GitHub repository the person names, which waits in the thread for the person to read on its sheet and bring in: read the scroll cyfr:packs first, which says how to choose the pack's folder and name it. When cyfr:packs cannot be read, since the person switched the cyfr pack off, say so and offer nothing. 'share_offer' offers to share one of the person's tinctures with a shared thread they sit in, or with everyone on this CYFR when no thread is named, which waits in the thread for the person to open its sheet and share it; it shares nothing itself.",
+        "The athanor's Aqua: one soul (the assistant, reserved name 'aqua', which runs on the brain of the crew member its member names), the crew it hands jobs to through crew.ask (each a brain with what it is good at and what to avoid, offered the soul's tools), the scrolls it has learned, and the documentation guides. Use 'list' to see the soul, crew and guides, 'get' to read one (the soul by name 'aqua'), 'create'/'update'/'delete' to manage crew members ('aqua' cannot be created or deleted — edit it, or reset), 'status' for per-file provenance, 'skill_list'/'skill_get' to read scrolls (Agent Skills kept in packs under aqua/scrolls/<pack>/, each named '<pack>:<scroll>'), 'skill_create'/'skill_update' to write one in a pack of the person's own (skill_create writes aqua/scrolls/<pack>/skills/<scroll>/SKILL.md and answers that path), 'skill_file' to write a file beside one there (a script or a reference), 'skill_delete' to remove one there, 'wait' to wait in a turn until a time (a message from the person ends the wait early), or 'reset' to restore edited copies of shipped files (exactly one of name, one agent, or all: false restores every edited copy and keeps the crew members the athanor made, true deletes them too; packs are not reset). 'skill_pack' offers a pack of scrolls from a GitHub repository the person names, which waits in the thread for the person to read on its sheet and bring in: read the scroll cyfr:packs first, which says how to choose the pack's folder and name it. When cyfr:packs cannot be read, since the person switched the cyfr pack off, say so and offer nothing. 'share_offer' offers to share one of the person's tinctures with a shared thread they sit in, or with everyone on this CYFR when no thread is named, which waits in the thread for the person to open its sheet and share it; it shares nothing itself.",
       title: "Aqua Agent System"
     )
   end
@@ -684,6 +710,7 @@ defmodule Aqua.Providers.Aqua do
     with :ok <- validate_name(name),
          :ok <- no_crew_tools(name, args),
          :ok <- no_crew_prompt(name, args),
+         :ok <- prompt_read(args),
          :ok <- no_seat_brain(name, args),
          :ok <- validate_member(name, args),
          :ok <- one_tools_argument(args),
@@ -751,30 +778,18 @@ defmodule Aqua.Providers.Aqua do
   end
 
   # --- reset ---
-  # With a name, one crew member's (or the soul's) edited copy is restored;
-  # without, every edited copy of a shipped unit.
-
-  def handle(%Context{} = ctx, %{"action" => "reset", "name" => name}) when is_binary(name) do
-    with :ok <- validate_name(name) do
-      restore_unit(ctx, AquaPath.agent_file(name), "Aqua or crew member", name)
-    end
-  end
+  # Exactly one selector names what a reset takes: `name`, one soul or
+  # crew member's edited copy restored, or `all`, every edited copy, with
+  # the crew the athanor made kept (false) or deleted (true). None, or
+  # both, is refused: no omission restores the whole set. Every answer
+  # names what it restored and what it kept, as the reset took them.
 
   def handle(%Context{} = ctx, %{"action" => "reset"} = args) do
-    case Aqua.Files.Template.reset(ctx, all: args["all"] == true) do
-      {:ok, %{reverted: reverted, kept: kept}} ->
-        resync_index(ctx)
-        files = Enum.map(Aqua.Files.Template.files(ctx.instance), &Enum.join(&1, "/"))
-        {:ok, %{reset: true, reverted: reverted, kept: kept, files: files}}
-
-      # A removal or a restore refused for this member's slot: the reset
-      # stopped there, and the refusal reads as itself.
-      {:error, :not_owner} = refused ->
-        refused
-
-      {:error, reason} ->
-        Logger.error("[Aqua.Providers.Aqua] aqua.reset failed: #{inspect(reason)}")
-        {:error, {:unavailable, "Storage"}}
+    with {:ok, scope} <- reset_scope(args) do
+      case scope do
+        {:name, name} -> restore_unit(ctx, AquaPath.agent_file(name), "Aqua or crew member", name)
+        {:all, all?} -> reset_all(ctx, all?)
+      end
     end
   end
 
@@ -1312,25 +1327,121 @@ defmodule Aqua.Providers.Aqua do
     case Aqua.Files.Template.restore(ctx, unit) do
       :ok ->
         resync_index(ctx)
-        {:ok, %{restored: name}}
+        {:ok, %{reset: true, reverted: [Enum.join(unit, "/")], kept: []}}
 
-      {:error, :not_a_copy} ->
-        {:error,
-         {:invalid_argument,
-          "#{noun} '#{name}' is this athanor's own and has no shipped version to restore"}}
+      {:error, reason} ->
+        restore_refusal(reason, noun, name)
+    end
+  end
 
-      {:error, :not_found} ->
-        {:error, {:not_found, noun, name}}
+  defp restore_refusal(:not_a_copy, noun, name),
+    do:
+      {:error,
+       {:invalid_argument,
+        "#{noun} '#{name}' is this athanor's own and has no shipped version to restore"}}
 
+  defp restore_refusal(:not_found, noun, name), do: {:error, {:not_found, noun, name}}
+  defp restore_refusal(:not_owner, _noun, _name), do: {:error, :not_owner}
+
+  defp restore_refusal(reason, _noun, name) do
+    Logger.error("[Aqua.Providers.Aqua] aqua restore #{name} failed: #{inspect(reason)}")
+    {:error, {:unavailable, "Storage"}}
+  end
+
+  defp reset_all(ctx, all?) do
+    case Aqua.Files.Template.reset(ctx, all?) do
+      {:ok, %{reverted: reverted, kept: kept}} ->
+        resync_index(ctx)
+        files = Enum.map(Aqua.Files.Template.files(ctx.instance), &Enum.join(&1, "/"))
+        {:ok, %{reset: true, reverted: reverted, kept: kept, files: files}}
+
+      # A removal or a restore refused for this member's slot: the reset
+      # stopped there, and the refusal reads as itself.
       {:error, :not_owner} = refused ->
         refused
 
       {:error, reason} ->
-        Logger.error("[Aqua.Providers.Aqua] aqua restore #{name} failed: #{inspect(reason)}")
-
+        Logger.error("[Aqua.Providers.Aqua] aqua.reset failed: #{inspect(reason)}")
         {:error, {:unavailable, "Storage"}}
     end
   end
+
+  @reset_scope "aqua.reset names exactly one of name, the soul or one crew member, or all: " <>
+                 "false restores every edited copy and keeps the crew this athanor made, " <>
+                 "true deletes that crew too"
+
+  # What a reset takes, read from its one selector.
+  defp reset_scope(args) do
+    case {Map.get(args, "name"), Map.get(args, "all")} do
+      {name, nil} when is_binary(name) ->
+        with :ok <- validate_name(name), do: {:ok, {:name, name}}
+
+      {nil, all?} when is_boolean(all?) ->
+        {:ok, {:all, all?}}
+
+      _none_or_both ->
+        {:error, {:invalid_argument, @reset_scope}}
+    end
+  end
+
+  @doc """
+  What `aqua.reset` with `args` takes, read before it as the reset reads
+  it (`Aqua.Files.Template.plan/2`, `restorable/2`): under What goes each
+  file restored to what ships and each crew member deleted, and under
+  Kept what stays as the athanor made it. The selector refused is the
+  reset's own refusal.
+  """
+  @spec described_reset(Context.t(), map()) :: {:ok, map()} | {:error, term()}
+  def described_reset(%Context{} = ctx, args) when is_map(args) do
+    with {:ok, scope} <- reset_scope(args) do
+      case scope do
+        {:name, name} ->
+          unit = AquaPath.agent_file(name)
+
+          case Aqua.Files.Template.restorable(ctx, unit) do
+            :ok -> {:ok, %{details: %{"consequences" => [restores(unit)]}, takes: %{}}}
+            {:error, reason} -> restore_refusal(reason, "Aqua or crew member", name)
+          end
+
+        {:all, all?} ->
+          case Aqua.Files.Template.plan(ctx, all?) do
+            {:ok, plan} ->
+              {:ok, %{details: reset_details(plan), takes: %{}}}
+
+            {:error, reason} ->
+              Logger.error("[Aqua.Providers.Aqua] aqua.reset plan failed: #{inspect(reason)}")
+              {:error, {:unavailable, "Storage"}}
+          end
+      end
+    end
+  end
+
+  @doc """
+  What a reset took, read from its answer: under Restored or deleted each
+  file it put back or deleted, and under Kept each it left.
+  """
+  @spec described_reset(Context.t(), map(), map()) :: {:ok, map()}
+  def described_reset(_ctx, _args, %{reverted: reverted, kept: kept}) do
+    {:ok,
+     %{
+       details: %{"reverted" => nothing_or(reverted), "kept" => nothing_or(kept)},
+       kept: %{reverted: reverted, kept: kept}
+     }}
+  end
+
+  defp reset_details(%{restores: restores, deletes: deletes, keeps: keeps}) do
+    goes =
+      Enum.map(restores, &restores(String.split(&1, "/"))) ++
+        Enum.map(deletes, &"#{&1} is deleted")
+
+    details = %{"consequences" => nothing_or(goes)}
+    if keeps == [], do: details, else: Map.put(details, "keeps", keeps)
+  end
+
+  defp restores(unit), do: "#{Enum.join(unit, "/")} goes back to what ships"
+
+  defp nothing_or([]), do: ["Nothing"]
+  defp nothing_or(lines), do: lines
 
   # The tree changed; the derived index follows it now, and the athanor's
   # consent caches with it. Never the write's failure: the write stamped
@@ -1670,6 +1781,22 @@ defmodule Aqua.Providers.Aqua do
            "A crew member is offered the soul's tools and has none of its own — edit the soul's"}},
        else: :ok
   end
+
+  # The soul's prompt is written over the version its writer read: a
+  # `content` names the `expected_digest` `get` answered for it, an empty
+  # prompt's included, and one without is refused, never written blind.
+  # A patch of the soul's other fields names none.
+  defp prompt_read(%{"content" => content} = args) when not is_nil(content) do
+    if is_binary(args["expected_digest"]),
+      do: :ok,
+      else:
+        {:error,
+         {:invalid_argument,
+          "aqua.update with content names expected_digest, the content_digest aqua.get " <>
+            "answered for the prompt being edited"}}
+  end
+
+  defp prompt_read(_args), do: :ok
 
   # A crew member has no prompt (`Aqua.Files.Agent`): a write that
   # gives one is refused, never dropped, with where its words belong.
