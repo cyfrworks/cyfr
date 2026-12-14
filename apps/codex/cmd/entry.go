@@ -63,13 +63,13 @@ var searchCmd = &cobra.Command{
 		if err != nil {
 			return handleToolError(err, "Search failed")
 		}
-		if flagJSON {
-			output.JSON(result)
-			return nil
-		}
 		var found ops.EntrySearchAnswer
 		if err := ops.ReadAnswer(result, &found); err != nil {
 			return errors.New("CYFR's answer to entry.search is not the shape this command line reads.")
+		}
+		if flagJSON {
+			output.JSON(result)
+			return nil
 		}
 		if len(found.Entries) == 0 {
 			fmt.Println("Nothing found.")
@@ -226,12 +226,13 @@ var pullCmd = &cobra.Command{
 		if err != nil {
 			return handleToolError(err, "Pull failed")
 		}
-		if flagJSON {
-			output.JSON(result)
+		var pulled ops.EntryPullAnswer
+		if !answered("entry.pull", result, &pulled) {
 			return nil
 		}
-		var pulled ops.EntryPullAnswer
-		if answered("entry.pull", result, &pulled) {
+		if flagJSON {
+			output.JSON(result)
+		} else {
 			printPullReceipt(pulled)
 		}
 		return nil
@@ -276,16 +277,16 @@ lockfile their build installs from.`,
 		if err != nil {
 			return handleToolError(err, "Scaffold failed")
 		}
+		var created ops.EntryCreateAnswer
+		if !answered("entry.create", result, &created) {
+			return nil
+		}
 		if flagJSON {
 			output.JSON(result)
 			return nil
 		}
-
-		var created ops.EntryCreateAnswer
-		if answered("entry.create", result, &created) {
-			fmt.Printf("Created %s\n", created.Reference)
-			printMade(created.Files, created.NextSteps)
-		}
+		fmt.Printf("Created %s\n", created.Reference)
+		printMade(created.Files, created.NextSteps)
 		return nil
 	},
 }
@@ -323,16 +324,16 @@ Copies its source, manifest and built files. The entry must carry its source
 		if err != nil {
 			return handleToolError(err, "Fork failed")
 		}
+		var forked ops.EntryForkAnswer
+		if !answered("entry.fork", result, &forked) {
+			return nil
+		}
 		if flagJSON {
 			output.JSON(result)
 			return nil
 		}
-
-		var forked ops.EntryForkAnswer
-		if answered("entry.fork", result, &forked) {
-			fmt.Printf("Forked %s → %s\n", forked.ForkedFrom, forked.Reference)
-			printMade(forked.Files, forked.NextSteps)
-		}
+		fmt.Printf("Forked %s → %s\n", forked.ForkedFrom, forked.Reference)
+		printMade(forked.Files, forked.NextSteps)
 		return nil
 	},
 }
@@ -361,15 +362,11 @@ var registryDiscoverCmd = &cobra.Command{
 		if err != nil {
 			return handleToolError(err, "Discover failed")
 		}
-		if flagJSON {
-			output.JSON(result)
-			return nil
-		}
 		var listed ops.EntryDiscoverAnswer
 		if err := ops.ReadAnswer(result, &listed); err != nil {
 			return errors.New("CYFR's answer to entry.discover is not the shape this command line reads.")
 		}
-		if len(listed.Entries) == 0 {
+		if !flagJSON && len(listed.Entries) == 0 {
 			fmt.Printf("%s lists nothing under %s.\n", listed.Registry, args[0])
 			return nil
 		}

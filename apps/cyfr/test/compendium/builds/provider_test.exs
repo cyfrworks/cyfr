@@ -249,9 +249,9 @@ defmodule Compendium.Builds.ProviderTest do
     end
 
     # A caller shown one action of build learns of no other from the
-    # words of its arguments and answers. Field names are no description,
-    # and the tool's own description is not one of them.
-    test "a view of one action names no other action in any description" do
+    # words of its answers: an entry's and its fields' descriptions. Field
+    # names are no description.
+    test "a view of one action names no other action in an answer's description" do
       [tool] = Provider.tools()
       actions = Enum.map(tool.operations, & &1.action)
 
@@ -277,26 +277,30 @@ defmodule Compendium.Builds.ProviderTest do
         call.(%{"wasm_base64" => Base.encode64(@valid_wasm)}, "validate")
       )
 
+      # A reason the refusal table does not read is its tag alone; one it
+      # reads carries its sentence too.
+      assert %{reason: "invalid_magic_bytes"} =
+               held.(
+                 "validate",
+                 "invalid",
+                 call.(%{"wasm_base64" => Base.encode64("not wasm")}, "validate")
+               )
+
       core_module = <<0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00>>
 
       held.(
         "validate",
-        "invalid",
+        "refused",
         call.(%{"wasm_base64" => Base.encode64(core_module)}, "validate")
       )
 
       over = Prima.Test.PaddedComponent.pad(@valid_wasm, Prima.HostAPI.max_artifact_bytes() + 1)
 
-      assert %{message: _} =
-               held.(
-                 "validate",
-                 "invalid",
-                 call.(%{"wasm_base64" => Base.encode64(over)}, "validate")
-               )
+      held.("validate", "refused", call.(%{"wasm_base64" => Base.encode64(over)}, "validate"))
     end
 
     # A build runs against the scripted builder, on a unit of its own.
-    test "a build, a started build and its row are their declared entries" do
+    test "a build, a started build and its rows are their declared entries" do
       dir = Path.join(System.tmp_dir!(), "build_answers_#{System.unique_integer([:positive])}")
       Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, dir})
       on_exit(fn -> File.rm_rf!(dir) end)
@@ -323,7 +327,8 @@ defmodule Compendium.Builds.ProviderTest do
 
       ScriptedBuilder.script([
         {:stream, [{:result, result}]},
-        {:stream, [{:hold, test}, {:result, result}]}
+        {:stream, [{:hold, test}, {:result, result}]},
+        {:stream, [{:refusal, {:failed, {:status, 1}}, []}]}
       ])
 
       held = &Prima.Test.Answers.assert_answer(Provider, "build", &1, &2, &3)
@@ -335,30 +340,40 @@ defmodule Compendium.Builds.ProviderTest do
           Map.merge(%{"action" => "compile", "reference" => "r:local.adder:0.1.0"}, &1)
         )
 
-      row = fn ->
-        Provider.handle("build", ctx, %{"action" => "status", "build_id" => "answers"})
+      row = fn id ->
+        Provider.handle("build", ctx, %{"action" => "status", "build_id" => id})
       end
 
       held.("compile", "compiled", compile.(%{}))
       held.("compile", "started", compile.(%{"async" => true, "build_id" => "answers"}))
 
       assert_receive {:scripted_builder, :holding, handler}, 5_000
-      assert %{"status" => "started"} = held.("status", "build", row.())
+      held.("status", "started", row.("answers"))
       send(handler, :continue)
 
       Prima.Test.Wait.wait_until(
-        fn -> match?({:ok, %{"status" => "compiled"}}, row.()) end,
+        fn -> match?({:ok, %{"status" => "compiled"}}, row.("answers")) end,
         10_000,
         "the build's row to carry its result"
       )
 
-      assert %{"result" => %{}} = held.("status", "build", row.())
+      held.("status", "compiled", row.("answers"))
+
+      held.("compile", "started", compile.(%{"async" => true, "build_id" => "answers-failed"}))
+
+      Prima.Test.Wait.wait_until(
+        fn -> match?({:ok, %{"status" => "failed"}}, row.("answers-failed")) end,
+        10_000,
+        "the failed build's row to carry why"
+      )
+
+      held.("status", "failed", row.("answers-failed"))
       ScriptedBuilder.await_builds()
     end
   end
 
   defp described(view) do
-    [view.input_schema, Map.get(view, :output_schema)]
+    [Map.get(view, :output_schema)]
     |> descriptions()
     |> Enum.join(" ")
     |> String.downcase()

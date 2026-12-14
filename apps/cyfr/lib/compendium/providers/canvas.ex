@@ -64,13 +64,18 @@ defmodule Compendium.Providers.Canvas do
           [
             Arg.new("canvas", :string,
               required: true,
-              description: "The canvas, its tincture's reference with no version (t:local.garden)"
+              description:
+                "versions: the canvas, its tincture's reference with no version (t:local.garden)"
             )
           ],
           kind: :read,
           planes: [:external, :in_chain],
           answers: [
-            document_answer("document", "The canvas's document and the revision it was read at")
+            document_answer(
+              "document",
+              "The canvas's document and the revision it was read at, 0 before any",
+              0
+            )
           ]
         ),
         Operation.new(
@@ -80,19 +85,19 @@ defmodule Compendium.Providers.Canvas do
           [
             Arg.new("name", :string,
               required: true,
-              description: "The canvas's name, an entry's name; a new name is a new canvas"
+              description: "write: the canvas's name, an entry's name; a new name is a new canvas"
             ),
             Arg.new("template", :string,
               required: true,
               enum: Compendium.Canvas.templates(),
               description:
-                "The page's template: vanilla (index.html and its own files) or " <>
+                "write: the page's template: vanilla (index.html and its own files) or " <>
                   "react (built with Vite from index.html, src/ and public/)"
             ),
             Arg.new("files", {:map, Arg.new(nil, :string, bulk: true)},
               required: true,
               description:
-                "The page's files, each relative path to its UTF-8 text, " <>
+                "write: the page's files, each relative path to its UTF-8 text, " <>
                   "index.html among them (at most #{Compendium.Canvas.max_files()} files and " <>
                   "#{Compendium.Canvas.max_bytes()} bytes together); a react page's files are " <>
                   "index.html and files under src/ and public/, which may also be " <>
@@ -100,39 +105,39 @@ defmodule Compendium.Providers.Canvas do
             ),
             Arg.new("data", :json,
               description:
-                "The canvas block's data, the canvas-readable streams the page " <>
-                  "opens, by name from the streams a canvas may read; omit when it opens none"
+                "write: the canvas block's data, the canvas-readable streams the page " <>
+                  "opens, by name from catalog's streams; omit when it opens none"
             ),
             Arg.new("feeds", :json,
               description:
-                "The canvas block's feeds, the names of the bound feeds the page " <>
+                "write: the canvas block's feeds, the names of the bound feeds the page " <>
                   "reads; omit when it reads none"
             ),
             Arg.new("prefs", :json,
               description:
-                "The canvas block's prefs, the schema of its preferences " <>
+                "write: the canvas block's prefs, the schema of its preferences " <>
                   "{widgets, canvas}; omit when it keeps none"
             ),
             Arg.new("chrome", :string,
               description:
-                "The canvas block's chrome, the path among files of its chrome.css; " <>
+                "write: the canvas block's chrome, the path among files of its chrome.css; " <>
                   "omit for the default chrome"
             ),
             Arg.new("params", :json,
               description:
-                "The canvas block's params, the shape of what the page reads of a " <>
+                "write: the canvas block's params, the shape of what the page reads of a " <>
                   "card's params, as a stream's shape is written; omit when it reads none"
             ),
             Arg.new("acts", :json,
               description:
-                "The canvas block's acts, the acts on a card the page sends, each once, " <>
+                "write: the canvas block's acts, the acts on a card the page sends, each once, " <>
                   "of " <>
                   Enum.join(Prima.Manifest.Tincture.card_acts(), ", ") <>
                   "; omit when it sends none"
             ),
             Arg.new("playground", :json,
               description:
-                "The canvas block's playground, where the thread's playground window " <>
+                "write: the canvas block's playground, where the thread's playground window " <>
                   "first opens over the canvas, {x, y, w, h} in hundredths of a percent; " <>
                   "omit for no playground window"
             )
@@ -149,20 +154,21 @@ defmodule Compendium.Providers.Canvas do
           [
             Arg.new("canvas", :string,
               required: true,
-              description: "The canvas, its tincture's reference with no version (t:local.garden)"
+              description:
+                "activate: the canvas, its tincture's reference with no version (t:local.garden)"
             ),
             Arg.new("version", :string,
               required: true,
-              description: "The version the device trialled, as the registry spells it"
+              description: "activate: the version the device trialled, as the registry spells it"
             ),
             Arg.new("frame", :string,
               required: true,
-              description: "The id of the frame the version was trialled in"
+              description: "activate: the id of the frame the version was trialled in"
             ),
             Arg.new("outcome", :string,
               required: true,
               enum: Compendium.Canvas.outcomes(),
-              description: "What the trial answered; only ready activates"
+              description: "activate: what the trial answered; only ready activates"
             )
           ],
           kind: :write,
@@ -176,12 +182,13 @@ defmodule Compendium.Providers.Canvas do
           [
             Arg.new("canvas", :string,
               required: true,
-              description: "The canvas, its tincture's reference with no version (t:local.garden)"
+              description:
+                "restore: the canvas, its tincture's reference with no version (t:local.garden)"
             )
           ],
           kind: :write,
           planes: [:external],
-          answers: [document_answer("restored", "The canvas's document as it now stands")]
+          answers: [document_answer("restored", "The canvas's document as it now stands", 1)]
         )
       ],
       description:
@@ -218,6 +225,7 @@ defmodule Compendium.Providers.Canvas do
            ),
            Prima.Arg.new("stale_after", :integer,
              required: true,
+             min: 1,
              description: "The seconds a picture stands"
            )
          ]}
@@ -247,14 +255,16 @@ defmodule Compendium.Providers.Canvas do
     ]
   end
 
-  defp document_answer(name, description) do
+  # A document read before any publish is at revision 0; one published is
+  # at 1 or later.
+  defp document_answer(name, description, least_revision) do
     Prima.Arg.new(
       name,
       {:record,
        [
          Prima.Arg.new("canvas", :string, required: true),
          document_field(),
-         Prima.Arg.new("revision", :integer, required: true)
+         Prima.Arg.new("revision", :integer, required: true, min: least_revision)
        ]},
       description: description
     )
@@ -287,7 +297,7 @@ defmodule Compendium.Providers.Canvas do
            required: true,
            description: "True only when the trial was ready and the version is the working one"
          ),
-         Prima.Arg.new("revision", :integer, required: true),
+         Prima.Arg.new("revision", :integer, required: true, min: 1),
          document_field()
        ]},
       description: "The trial recorded, and the canvas's document as it now stands"
@@ -322,6 +332,7 @@ defmodule Compendium.Providers.Canvas do
        [
          Prima.Arg.new("version", :integer,
            required: true,
+           min: 1,
            description: "The document's format, 1"
          ),
          version.("allocated"),

@@ -45,14 +45,13 @@ var listCmd = &cobra.Command{
 		if err != nil {
 			return handleToolError(err, "List failed")
 		}
-		if flagJSON {
-			output.JSON(result)
-			return nil
-		}
-
 		var listed ops.EntryListAnswer
 		if err := ops.ReadAnswer(result, &listed); err != nil {
 			return errors.New("CYFR's answer to entry.list is not the shape this command line reads.")
+		}
+		if flagJSON {
+			output.JSON(result)
+			return nil
 		}
 		if len(listed.Entries) == 0 {
 			if filtered {

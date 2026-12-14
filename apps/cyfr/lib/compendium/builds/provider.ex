@@ -42,16 +42,19 @@ defmodule Compendium.Builds.Provider do
               Arg.new("reference", :string,
                 required: true,
                 description:
-                  "The reference of the entry to build, a reagent or a built tincture, e.g. 'r:local.my-api:0.1.0'"
+                  "The reference of the entry to compile, a reagent or a built tincture, e.g. 'r:local.my-api:0.1.0' (compile action)"
               ),
               Arg.new("async", :boolean,
                 description:
-                  "Answer a build_id at once and run the build in the background: its row then carries the outcome, and the build:<id> topic its progress"
+                  "compile only: return a build_id immediately and run the build in the background; poll with action=status or subscribe to the build:<id> topic"
               ),
-              Arg.new("build_id", :string, description: "Build identifier, minted when absent"),
+              Arg.new("build_id", :string,
+                description:
+                  "Build identifier — optional for compile (minted when absent), required for status"
+              ),
               Arg.new("resolve", :boolean,
                 description:
-                  "For a reagent: resolve the crates afresh and keep the new Cargo.lock — needed after a dependency changes; otherwise a reagent with a Cargo.lock builds locked to it"
+                  "compile only, a reagent: resolve the crates afresh and keep the new Cargo.lock — needed after a dependency changes; otherwise a reagent with a Cargo.lock builds locked to it"
               )
             ],
             kind: :execute,
@@ -67,12 +70,12 @@ defmodule Compendium.Builds.Provider do
               Arg.new("wasm_base64", :string,
                 required: true,
                 bulk: true,
-                description: "Base64-encoded WASM binary"
+                description: "Base64-encoded WASM binary (validate action)"
               )
             ],
             kind: :read,
             planes: [:external, :in_chain],
-            answers: [valid_answer(), invalid_answer()]
+            answers: [valid_answer(), invalid_answer(), refused_answer()]
           ),
           Operation.new("build", "toolchains", "Toolchains build", [],
             kind: :read,
@@ -84,12 +87,16 @@ defmodule Compendium.Builds.Provider do
             "status",
             "Status build",
             [
-              Arg.new("build_id", :string, required: true, description: "Build identifier")
+              Arg.new("build_id", :string,
+                required: true,
+                description:
+                  "Build identifier — optional for compile (minted when absent), required for status"
+              )
             ],
             kind: :read,
             planes: [:external, :in_chain],
             permission: :execute,
-            answers: [row_answer()]
+            answers: [started_row_answer(), compiled_row_answer(), failed_row_answer()]
           )
         ],
         description: "Compile entries by reference and manage build toolchains",
@@ -104,9 +111,12 @@ defmodule Compendium.Builds.Provider do
   # entry names an action: a view of the tool shows these to a caller
   # shown only some of its actions.
 
-  # One top-level field keeps one declaration across an action's entries,
-  # so a result's status and a started build's list both values.
-  @build_statuses ["compiled", "started"]
+  # A build's statuses, as its row carries them (`Arca.BuildRecords`). One
+  # top-level field keeps one declaration across an action's entries, so a
+  # result's status and a started build's list both of the two a build
+  # answers before it ends; each row lists all three.
+  @row_statuses ["started", "compiled", "failed"]
+  @build_statuses @row_statuses -- ["failed"]
 
   defp compiled_answer do
     text = fn name, opts -> Prima.Arg.new(name, :string, [required: true] ++ opts) end
@@ -119,7 +129,7 @@ defmodule Compendium.Builds.Provider do
          text.("status", enum: @build_statuses, description: "compiled"),
          text.("reference", []),
          text.("digest", []),
-         Prima.Arg.new("size", :integer, required: true, description: "In bytes"),
+         Prima.Arg.new("size", :integer, required: true, min: 1, description: "In bytes"),
          names.("files",
            required: true,
            description: "A tincture's built files below its dist/; none for a reagent"
@@ -165,26 +175,44 @@ defmodule Compendium.Builds.Provider do
        [
          Prima.Arg.new("valid", :boolean, required: true, description: "true"),
          Prima.Arg.new("digest", :string, required: true),
-         Prima.Arg.new("size", :integer, required: true, description: "In bytes"),
+         Prima.Arg.new("size", :integer, required: true, min: 1, description: "In bytes"),
          Prima.Arg.new("exports", {:array, Prima.Arg.new(nil, :string)}, required: true)
        ]},
       description: "The bytes are a component a reagent may be"
     )
   end
 
+  # Bytes refused for a reason the refusal table reads (`Prima.Refusal`)
+  # always carry its sentence; any other reason never does.
   defp invalid_answer do
     Prima.Arg.new(
       "invalid",
-      {:record,
-       [
-         Prima.Arg.new("valid", :boolean, required: true, description: "false"),
-         Prima.Arg.new("reason", :string, required: true, description: "The refusal's tag"),
-         Prima.Arg.new("message", :string,
-           description: "The refusal's sentence, as registration refuses the same bytes"
-         )
-       ]},
-      description: "The bytes are no component a reagent may be, and why"
+      {:record, failure_fields()},
+      description: "The bytes are no component a reagent may be, by the refusal's tag alone"
     )
+  end
+
+  defp refused_answer do
+    Prima.Arg.new(
+      "refused",
+      {:record,
+       failure_fields() ++
+         [
+           Prima.Arg.new("message", :string,
+             required: true,
+             description: "The refusal's sentence, as registration refuses the same bytes"
+           )
+         ]},
+      description:
+        "The bytes are no component a reagent may be, by the refusal's tag and its sentence"
+    )
+  end
+
+  defp failure_fields do
+    [
+      Prima.Arg.new("valid", :boolean, required: true, description: "false"),
+      Prima.Arg.new("reason", :string, required: true, description: "The refusal's tag")
+    ]
   end
 
   defp toolchains_answer do
@@ -209,25 +237,50 @@ defmodule Compendium.Builds.Provider do
     )
   end
 
-  defp row_answer do
+  # A build's row (`Arca.BuildRecords`), one shape per status: a started
+  # row has no end yet, a compiled one always its stored result, a failed
+  # one always its reason.
+
+  defp started_row_answer do
+    row_answer("started", "A build's row while it runs", [])
+  end
+
+  defp compiled_row_answer do
+    row_answer("compiled", "A build's row once it compiled, with its result as it was stored", [
+      ended_field(),
+      Prima.Arg.new("result", :json,
+        required: true,
+        description: "The build's result as it was stored"
+      )
+    ])
+  end
+
+  defp failed_row_answer do
+    row_answer("failed", "A build's row once it failed, with why", [
+      ended_field(),
+      Prima.Arg.new("error", :string, required: true, description: "Why it failed")
+    ])
+  end
+
+  defp ended_field,
+    do: Prima.Arg.new("finished_at", :string, required: true, description: "ISO 8601")
+
+  defp row_answer(status, description, fields) do
     Prima.Arg.new(
-      "build",
+      status,
       {:record,
        [
          Prima.Arg.new("build_id", :string, required: true),
          Prima.Arg.new("reference", :string, required: true),
          Prima.Arg.new("status", :string,
            required: true,
-           enum: ["started", "compiled", "failed"]
+           enum: @row_statuses,
+           description: status
          ),
-         Prima.Arg.new("started_at", :string, required: true, description: "ISO 8601"),
-         Prima.Arg.new("finished_at", :string, description: "ISO 8601, once it ended"),
-         Prima.Arg.new("error", :string, description: "Why it failed"),
-         Prima.Arg.new("result", :json,
-           description: "The build's result as it was stored, once it was compiled"
-         )
+         Prima.Arg.new("started_at", :string, required: true, description: "ISO 8601")
+         | fields
        ]},
-      description: "A build's row"
+      description: description
     )
   end
 

@@ -125,7 +125,9 @@ func TestEntryReads_AnAnswerTheyCannotReadIsAnError(t *testing.T) {
 // entry it read (entry_ref).
 func TestInspect_SaysWhichVersionCYFRResolved(t *testing.T) {
 	forgetFlags(t, "inspect")
-	t.Setenv("CYFR_NO_INTERACTIVE", "1")
+	// Cobra keeps a command's first context; this test's ends with it, and
+	// the terminal helper forgets only the root's and run's.
+	t.Cleanup(func() { inspectCmd.SetContext(nil) })
 	answer := contractAnswer(t, "entry.inspect", "entry", "least",
 		map[string]any{"entry_ref": "r:acme.weather:2.0.0", "resolved_from": "r:acme.weather"})
 	out, err := runCLI(t, newCLIServer(t, "", answer), "inspect", "r:acme.weather")

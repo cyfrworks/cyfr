@@ -85,12 +85,13 @@ var removeCmd = &cobra.Command{
 		if err != nil {
 			return handleToolError(err, "Delete failed")
 		}
-		if flagJSON {
-			output.JSON(result)
+		var removed ops.EntryDeleteAnswer
+		if !answered("entry.delete", result, &removed) {
 			return nil
 		}
-		var removed ops.EntryDeleteAnswer
-		if answered("entry.delete", result, &removed) {
+		if flagJSON {
+			output.JSON(result)
+		} else {
 			fmt.Println(removedSentence(normalized, removed))
 		}
 		return nil

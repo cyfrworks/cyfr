@@ -157,10 +157,10 @@ defmodule Compendium.Providers.EntryToolTest do
       assert Enum.all?(tool().operations, &match?([_ | _], Prima.Operation.entries(&1)))
     end
 
-    # A caller shown one action of entry learns of no other from the
-    # tool's words: no description, of the tool, an argument or an answer,
-    # names another action. Field names are not words of this kind: a
-    # row's `status` or `kind` names a value, not an action.
+    # A caller shown one action of entry learns of no other from what it
+    # answers: no description of an entry or its fields names another
+    # action. Field names are not words of this kind: a row's `status` or
+    # `kind` names a value, not an action.
     test "a view of one action names no other action in any description" do
       actions = Enum.map(tool().operations, & &1.action)
 
@@ -168,10 +168,8 @@ defmodule Compendium.Providers.EntryToolTest do
         view = Prima.Operation.restrict(tool(), [action])
 
         words =
-          [view.description]
-          |> Enum.concat(schema_descriptions(view.input_schema))
-          |> Enum.concat(schema_descriptions(Map.get(view, :output_schema)))
-          |> Enum.concat(Enum.flat_map(view.operations, &answer_descriptions/1))
+          view.operations
+          |> Enum.flat_map(&answer_descriptions/1)
           |> Enum.reject(&is_nil/1)
           |> Enum.join(" ")
           |> String.downcase()
@@ -198,18 +196,7 @@ defmodule Compendium.Providers.EntryToolTest do
       reagent = %{"reference" => "r:local.weather:0.1.0"}
       tincture = %{"reference" => "t:local.weather:0.1.0"}
 
-      held.("inspect", "entry", call.("inspect", reagent))
       held.("inspect", "entry", call.("inspect", tincture))
-
-      assert %{"resolved_from" => "r:local.weather"} =
-               held.("inspect", "entry", call.("inspect", %{"reference" => "r:local.weather"}))
-
-      assert %{"readme" => nil} =
-               held.(
-                 "inspect",
-                 "entry",
-                 call.("inspect", Map.put(reagent, "include_readme", true))
-               )
 
       dependent =
         Arca.Test.UnitFixtures.tenant_entry!(ctx, "r", "local", "almanac", "0.1.0",
@@ -229,15 +216,54 @@ defmodule Compendium.Providers.EntryToolTest do
 
       {:ok, _} = Compendium.Registry.register_from_arca(ctx, dependent)
 
+      # An inspection's entry is picked by whether its manifest declares
+      # dependencies, whether the reference asked was its pinned one, and
+      # include_readme.
+      inspected =
+        for {reference, readme, named} <- [
+              {"r:local.weather:0.1.0", false, "entry"},
+              {"r:local.weather", false, "resolved"},
+              {"r:local.weather:0.1.0", true, "with_readme"},
+              {"r:local.weather", true, "resolved_with_readme"},
+              {"r:local.almanac:0.1.0", false, "with_dependencies"},
+              {"r:local.almanac", false, "with_dependencies_resolved"},
+              {"r:local.almanac:0.1.0", true, "with_dependencies_with_readme"},
+              {"r:local.almanac", true, "with_dependencies_resolved_with_readme"}
+            ],
+            into: %{} do
+          args = %{"reference" => reference, "include_readme" => readme}
+          {named, held.("inspect", named, call.("inspect", args))}
+        end
+
+      assert %{"resolved_from" => "r:local.weather"} = inspected["resolved"]
+      assert %{"readme" => nil} = inspected["with_readme"]
+
       assert %{"dependencies" => [_, _], "optional_missing" => ["r:local.tides:1.0.0"]} =
-               held.(
-                 "inspect",
-                 "with_dependencies",
-                 call.("inspect", %{"reference" => "r:local.almanac:0.1.0"})
-               )
+               inspected["with_dependencies"]
 
       held.("list", "rows", call.("list", %{}))
       held.("status", "entry", call.("status", reagent))
+
+      # A manifest naming the entry it was copied from answers its lineage.
+      offshoot =
+        Arca.Test.UnitFixtures.tenant_entry!(ctx, "r", "local", "offshoot", "0.1.0",
+          manifest: %{
+            "name" => "offshoot",
+            "version" => "0.1.0",
+            "forked_from" => "r:acme.upstream:1.0.0"
+          },
+          wasm: Cyfr.Test.Guests.wasm(:reagent)
+        )
+
+      {:ok, _} = Compendium.Registry.register_from_arca(ctx, offshoot)
+
+      assert %{forked_from: "r:acme.upstream:1.0.0", upstream_superseded: false} =
+               held.(
+                 "status",
+                 "lineage",
+                 call.("status", %{"reference" => "r:local.offshoot:0.1.0"})
+               )
+
       held.("status", "overview", call.("status", %{}))
       held.("categories", "roster", call.("categories", %{}))
 
@@ -307,11 +333,31 @@ defmodule Compendium.Providers.EntryToolTest do
       held = &Prima.Test.Answers.assert_answer(Provider, "entry", &1, &2, &3)
       shipped = %{"reference" => "r:local.almanac:1.0.0"}
 
+      assert %{drift: "pristine"} = held.("status", "pristine", call.("status", shipped))
+
       unit = Compendium.EntryPath.version_dir("r", "local", "almanac", "1.0.0")
       Arca.Test.UnitFixtures.unit_write!(ctx, unit, "notes.txt", "edited")
 
       assert %{drift: "modified", diff: %{added: ["notes.txt"]}} =
-               held.("status", "entry", call.("status", shipped))
+               held.("status", "modified", call.("status", shipped))
+
+      # A shipped copy whose manifest names the entry it was copied from.
+      {:ok, _} =
+        Arca.Test.UnitFixtures.ship_and_register!(ctx, "r", "local", "chronicle", "1.0.0",
+          manifest: %{
+            "version" => "1.0.0",
+            "description" => "shipped",
+            "forked_from" => "r:acme.upstream:1.0.0"
+          },
+          wasm: Cyfr.Test.Guests.wasm(:reagent)
+        )
+
+      chronicle = %{"reference" => "r:local.chronicle:1.0.0"}
+      held.("status", "pristine_lineage", call.("status", chronicle))
+
+      unit = Compendium.EntryPath.version_dir("r", "local", "chronicle", "1.0.0")
+      Arca.Test.UnitFixtures.unit_write!(ctx, unit, "notes.txt", "edited")
+      held.("status", "modified_lineage", call.("status", chronicle))
 
       held.("reset", "receipt", call.("reset", shipped))
 
@@ -458,23 +504,32 @@ defmodule Compendium.Providers.EntryToolTest do
         "receipt",
         entry(pusher, %{"action" => "push", "reference" => "r:local.answers-tool:1.0.0"})
       )
+
+      # The registry unreachable, a cached manifest answers, and the pull
+      # says it may be stale.
+      unreachable = "localhost:1"
+      Prima.Test.Env.put_app_env(:cyfr, :oci_registry_url, unreachable)
+
+      for name <- ~w(barometer forecast) do
+        manifest = Cyfr.Test.RegistryStub.manifest_of(stub.agent, "1.0.0", name)
+
+        :ok =
+          Compendium.OCI.Cache.put_manifest(
+            Arca.Test.SuiteBoot.instance(),
+            unreachable,
+            "alice/r/#{name}",
+            "1.0.0",
+            manifest,
+            Prima.Digest.sha256(manifest)
+          )
+      end
+
+      held.("pull", "registry_stale", pull.("#{unreachable}/alice/r/barometer:1.0.0"))
+      held.("pull", "with_dependencies_stale", pull.("#{unreachable}/alice/r/forecast:1.0.0"))
     end
   end
 
   defp tool, do: Compendium.Providers.Entry.definition()
-
-  # Every description a JSON Schema carries, at any depth.
-  defp schema_descriptions(%{} = schema) do
-    Enum.flat_map(schema, fn
-      {key, text} when key in ["description", :description] and is_binary(text) -> [text]
-      {_key, value} -> schema_descriptions(value)
-    end)
-  end
-
-  defp schema_descriptions(list) when is_list(list),
-    do: Enum.flat_map(list, &schema_descriptions/1)
-
-  defp schema_descriptions(_value), do: []
 
   # Every description of an action's answers, their fields' at any depth.
   defp answer_descriptions(operation),

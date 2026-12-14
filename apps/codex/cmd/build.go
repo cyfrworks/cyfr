@@ -67,13 +67,12 @@ resolve afresh and keep the new lock.`,
 		if err != nil {
 			return handleToolError(err, "Compile failed")
 		}
-		if flagJSON {
-			output.JSON(result)
-			return nil
-		}
-
 		var built ops.BuildCompileAnswer
 		if !answered("build.compile", result, &built) {
+			return nil
+		}
+		if flagJSON {
+			output.JSON(result)
 			return nil
 		}
 		fmt.Printf("Status: %s\n", built.Status)
@@ -102,14 +101,13 @@ var buildToolchainsCmd = &cobra.Command{
 		if err != nil {
 			return handleToolError(err, "Toolchains query failed")
 		}
-		if flagJSON {
-			output.JSON(result)
-			return nil
-		}
-
 		var answer ops.BuildToolchainsAnswer
 		if err := ops.ReadAnswer(result, &answer); err != nil {
 			return errors.New("CYFR's answer to build.toolchains is not the shape this command line reads.")
+		}
+		if flagJSON {
+			output.JSON(result)
+			return nil
 		}
 		tc := answer.Toolchains
 		printToolchain("rust", tc.Rust.Available, tc.Rust.Description)

@@ -55,6 +55,8 @@ defmodule PrismWeb.AnswersEntriesTest do
       assert flash(view, "info") == "Reset shelf-tool 1.0.0: replaced #{replaced}."
     end
 
+    # The least receipt took nothing with the entry and forgot one answer:
+    # the sentence names nothing taken and counts that one.
     test "a removal answered its least receipt says the entry went and the answers it forgot",
          %{view: view} do
       %{removed_with: [], answers_forgotten: 1} =
@@ -82,7 +84,7 @@ defmodule PrismWeb.AnswersEntriesTest do
 
   describe "a pull's receipt" do
     test "names the entry each least answer landed, and lists nothing it does not carry" do
-      for entry <- ~w(shipped registry with_dependencies) do
+      for entry <- ~w(shipped registry registry_stale with_dependencies with_dependencies_stale) do
         answer = least(Compendium.Provider, "entry", "pull", entry)
 
         assert PrismWeb.PullReceipt.read(answer) == %{
@@ -169,9 +171,14 @@ defmodule PrismWeb.AnswersEntriesTest do
       assert flash(view, "info") == "Removed #{handle} from #{slug}."
     end
 
+    # The page reads only `url` of the request, which the least answer
+    # lacks, so its sentence is the same for any answer without one: the
+    # call log's row of the sync is what shows the page sent it and was
+    # answered that request.
     test "a sync answered its least request, which names no sign page, still says it was asked",
          %{view: view} do
-      refute Map.has_key?(least(Compendium.Provider, "registry", "sync", "request"), :url)
+      request = least(Compendium.Provider, "registry", "sync", "request")
+      refute Map.has_key?(request, :url)
 
       Cyfr.Test.LeastAnswers.serve(Compendium.Provider, %{"registry.sync" => "request"}, fn ->
         render_click(view, "sync", %{})
@@ -181,6 +188,22 @@ defmodule PrismWeb.AnswersEntriesTest do
 
       assert flash(view, "info") ==
                "The request waits for your passkey, but CYFR named no page to sign it on here."
+
+      {:ok, rows} = Sanctum.CallLog.list(:sys.get_state(view.pid).socket.assigns.context, [])
+      assert [%{status: "success", output: output}] = Enum.filter(rows, &(&1.action == "sync"))
+      assert Map.keys(Jason.decode!(output)) == Enum.map(Map.keys(request), &Atom.to_string/1)
+    end
+
+    test "a sync answered its least sign page opens that page and says to sign there",
+         %{view: view} do
+      %{url: url} = least(Compendium.Provider, "registry", "sync", "sign_page")
+
+      Cyfr.Test.LeastAnswers.serve(Compendium.Provider, %{"registry.sync" => "sign_page"}, fn ->
+        render_click(view, "sync", %{})
+      end)
+
+      assert_push_event(view, "system_layer:hop", %{url: ^url})
+      assert flash(view, "info") == "Sign the sync with your passkey in the new tab."
     end
   end
 
@@ -222,17 +245,21 @@ defmodule PrismWeb.AnswersEntriesTest do
 
       {:ok, %{revision: revision}} = Compendium.Providers.Layout.read(person)
 
-      {:ok, _} =
-        Compendium.Providers.Layout.handle("layout", person, %{
-          "action" => "edit",
-          "document" => %{
-            "version" => 4,
-            "daily" => "t:local.board",
-            "workspace" => "t:local.board",
-            "postures" => %{"desk" => %{"tinctures" => [@notes]}}
-          },
-          "revision" => revision
-        })
+      # Published twice, so the layout the shell holds stands at a revision
+      # past the least answer's.
+      for published <- [revision, revision + 1] do
+        {:ok, %{revision: _}} =
+          Compendium.Providers.Layout.handle("layout", person, %{
+            "action" => "edit",
+            "document" => %{
+              "version" => 4,
+              "daily" => "t:local.board",
+              "workspace" => "t:local.board",
+              "postures" => %{"desk" => %{"tinctures" => [@notes]}}
+            },
+            "revision" => published
+          })
+      end
 
       {:ok, athanor: athanor, person: person}
     end
@@ -337,6 +364,8 @@ defmodule PrismWeb.AnswersEntriesTest do
         least(Compendium.Providers.Layout, "layout", "edit", "published")
 
       view = shell!(conn)
+      held = assigns(view).layout_base
+      assert held.revision != revision and held.digest != digest
       moved!(view, "daily")
 
       assert %{revision: ^revision, digest: ^digest} = assigns(view).layout_base
@@ -367,17 +396,23 @@ defmodule PrismWeb.AnswersEntriesTest do
           ])
         end)
 
-      {:ok, _} =
-        Compendium.Providers.Layout.handle("layout", person, %{
-          "action" => "arrange",
-          "thread" => thread,
-          "arrangement" => %{"postures" => %{"desk" => %{"tinctures" => [@notes]}}},
-          "revision" => 0
-        })
+      # Arranged twice, so the arrangement the shell holds stands at a
+      # revision past the least answer's.
+      for written <- [0, 1] do
+        {:ok, _} =
+          Compendium.Providers.Layout.handle("layout", person, %{
+            "action" => "arrange",
+            "thread" => thread,
+            "arrangement" => %{"postures" => %{"desk" => %{"tinctures" => [@notes]}}},
+            "revision" => written
+          })
+      end
 
       view = shell!(conn)
       Cyfr.Test.ShellAddress.address(view, %{"canvas" => thread})
       ready!(view)
+      assert %{base: %{revision: held}} = assigns(view).arrangements[thread]
+      assert held != revision
       moved!(view, thread)
 
       assert %{base: %{revision: ^revision}} = assigns(view).arrangements[thread]
@@ -386,6 +421,8 @@ defmodule PrismWeb.AnswersEntriesTest do
   end
 
   describe "a build's and a canvas trial's completion" do
+    # The flash is one sentence for every build that answered; what the
+    # page takes from the answer is its output, the answer it was handed.
     test "a build answered its least compiled answer says the build completed", %{conn: conn} do
       {view, _html} = mount_athanor(conn, "/builds")
       compiled = least(Compendium.Builds.Provider, "build", "compile", "compiled")
@@ -393,12 +430,18 @@ defmodule PrismWeb.AnswersEntriesTest do
       send(view.pid, {:build_complete, {:ok, compiled}})
 
       assert flash(view, "info") == "Build completed successfully."
+      assert :sys.get_state(view.pid).socket.assigns.build_output == compiled
     end
 
+    # `next/1` reads nothing of an activation: any answer shows the working
+    # version. What depends on the answer is that it is one, so a refusal
+    # in its place does not.
     test "a canvas trial answered its least activation shows the working version" do
       trial = least(Compendium.Providers.Canvas, "canvas", "activate", "trial")
+      refused = %Prima.Refusal{class: :not_owner, reason: :not_owner, message: "Not yours."}
 
       assert Prism.CanvasValidation.next({:ok, trial}) == {:show_working, :else_fallback}
+      refute Prism.CanvasValidation.next({:error, refused}) == {:show_working, :else_fallback}
     end
   end
 end

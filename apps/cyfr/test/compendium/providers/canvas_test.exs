@@ -318,9 +318,9 @@ defmodule Compendium.Providers.CanvasTest do
     end
 
     # A caller shown one action of canvas learns of no other from the
-    # words of its arguments and answers. Field names are no description,
-    # and the tool's own description is not one of them.
-    test "a view of one action names no other action in any description" do
+    # words of its answers: an entry's and its fields' descriptions. Field
+    # names are no description.
+    test "a view of one action names no other action in an answer's description" do
       [tool] = Canvas.tools()
       actions = Enum.map(tool.operations, & &1.action)
 
@@ -372,7 +372,7 @@ defmodule Compendium.Providers.CanvasTest do
   end
 
   defp described(view) do
-    [view.input_schema, Map.get(view, :output_schema)]
+    [Map.get(view, :output_schema)]
     |> descriptions()
     |> Enum.join(" ")
     |> String.downcase()

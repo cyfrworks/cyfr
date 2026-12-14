@@ -61,7 +61,7 @@ defmodule Compendium.Providers.Registry do
           consent: :interactive,
           planes: [:external],
           permission: :entry_manage,
-          answers: [request_answer("tokens.mint"), synced_answer()]
+          answers: request_answers("tokens.mint") ++ [synced_answer()]
         ),
         Operation.new(
           "registry",
@@ -78,10 +78,9 @@ defmodule Compendium.Providers.Registry do
           consent: :interactive,
           planes: [:external],
           permission: :entry_manage,
-          answers: [
-            request_answer("publisher.claim"),
-            registry_object("claimed", "With answer: the registry's answer to the claim")
-          ]
+          answers:
+            request_answers("publisher.claim") ++
+              [registry_object("claimed", "With answer: the registry's answer to the claim")]
         ),
         Operation.new(
           "registry",
@@ -98,7 +97,7 @@ defmodule Compendium.Providers.Registry do
           consent: :interactive,
           planes: [:external, :in_chain],
           permission: :entry_manage,
-          answers: [request_answer("publisher.verify"), verified_answer()]
+          answers: request_answers("publisher.verify") ++ [verified_answer()]
         ),
         Operation.new(
           "registry",
@@ -159,7 +158,7 @@ defmodule Compendium.Providers.Registry do
             ),
             Arg.new("token_id", :string,
               required: true,
-              description: "The push token's id"
+              description: "Token id (for tokens_revoke)"
             )
           ],
           kind: :destructive,
@@ -205,11 +204,11 @@ defmodule Compendium.Providers.Registry do
             ),
             Arg.new("target_personal_slug", :string,
               required: true,
-              description: "The member's personal namespace slug"
+              description: "Target user's personal namespace slug (for members_*)"
             ),
             Arg.new("role", :string,
               required: true,
-              description: "The member's role",
+              description: "Member role (for members_add / members_update)",
               enum: ["admin", "member"]
             )
           ],
@@ -230,11 +229,11 @@ defmodule Compendium.Providers.Registry do
             ),
             Arg.new("target_personal_slug", :string,
               required: true,
-              description: "The member's personal namespace slug"
+              description: "Target user's personal namespace slug (for members_*)"
             ),
             Arg.new("role", :string,
               required: true,
-              description: "The member's role",
+              description: "Member role (for members_add / members_update)",
               enum: ["admin", "member"]
             )
           ],
@@ -255,7 +254,7 @@ defmodule Compendium.Providers.Registry do
             ),
             Arg.new("target_personal_slug", :string,
               required: true,
-              description: "The member's personal namespace slug"
+              description: "Target user's personal namespace slug (for members_*)"
             )
           ],
           kind: :destructive,
@@ -311,7 +310,7 @@ defmodule Compendium.Providers.Registry do
           [
             Arg.new("category", :string,
               required: true,
-              description: "Abuse category",
+              description: "Abuse category (for report action)",
               enum: [
                 "impersonation",
                 "malware",
@@ -333,23 +332,21 @@ defmodule Compendium.Providers.Registry do
             Arg.new("details", :string,
               required: true,
               bulk: true,
-              description: "What the complaint is, at most 4096 characters"
+              description: "Report details (for report action; max 4096 chars)"
             ),
             Arg.new("target_namespace", :string,
               bulk: true,
               description:
-                "The namespace complained of; required when no target_entry_ref is given"
+                "Namespace being reported (for report action; required if no target_entry_ref)"
             ),
             Arg.new("target_entry_ref", :string,
               bulk: true,
               description:
-                "The entry complained of, by its reference, r: a reagent or t: a tincture; " <>
-                  "required when no target_namespace is given"
+                "The reported entry's reference, r: a reagent or t: a tincture (for report action; required if no target_namespace)"
             ),
             Arg.new("attestations_signed", :boolean,
               description:
-                "Whether the person ticked the sheet's three acknowledgements; a dmca complaint " <>
-                  "is refused without it, and no other category carries it"
+                "Whether the person ticked the report sheet's three acknowledgements; a dmca report is refused without it, and no other category carries it"
             )
           ],
           # Filed by a person from their own signed-in session alone. What
@@ -370,8 +367,12 @@ defmodule Compendium.Providers.Registry do
           "list_my_reports",
           "List my reports registry",
           [
-            Arg.new("limit", :integer, description: "Max rows to return (default 50, max 200)"),
-            Arg.new("offset", :integer, description: "Starting row offset (default 0)")
+            Arg.new("limit", :integer,
+              description: "Max rows to return (list_my_reports; default 50, max 200)"
+            ),
+            Arg.new("offset", :integer,
+              description: "Starting row offset (list_my_reports; default 0)"
+            )
           ],
           kind: :read,
           planes: [:external, :in_chain],
@@ -390,7 +391,7 @@ defmodule Compendium.Providers.Registry do
             Arg.new("name", :string,
               required: true,
               description:
-                "Policy name: terms / privacy / aup / content-policy / dmca / cookies / transparency"
+                "Policy name (for legal_page action: terms / privacy / aup / content-policy / dmca / cookies / transparency)"
             )
           ],
           auth: :signed_in,
@@ -419,27 +420,26 @@ defmodule Compendium.Providers.Registry do
           [
             Arg.new("action_type", :string,
               required: true,
-              description: "The kind of action contested",
+              description: "Appeal action_type (for appeal action)",
               enum: ["takedown", "ban"]
             ),
             Arg.new("action_ref", :string,
               required: true,
               description:
-                "The contested action's reference: the entry's id, or your identifier for a ban"
+                "Appeal action_ref — the entry's id, or your identifier for a ban (for appeal action)"
             ),
             Arg.new("argument", :string,
               required: true,
-              description: "The case for reversing it, ≤4000 bytes"
+              description: "Appeal argument, ≤4000 bytes (for appeal action)"
             ),
             answer_arg()
           ],
           kind: :external,
           consent: :interactive,
           planes: [:external, :in_chain],
-          answers: [
-            request_answer("appeal.file"),
-            registry_object("filed", "With answer: the registry's answer to the filing")
-          ]
+          answers:
+            request_answers("appeal.file") ++
+              [registry_object("filed", "With answer: the registry's answer to the filing")]
         )
       ],
       description:
@@ -467,7 +467,11 @@ defmodule Compendium.Providers.Registry do
   # the client decodes the body as it comes. No word of an entry names
   # an action: a view of the tool shows these to a caller shown only some
   # of its actions.
-  defp request_answer(operation) do
+  #
+  # The request's binding decides whether it names a sign page
+  # (`Sanctum.SignIn.request/4`): a device's channel never does, its
+  # terminal signs; a browser session always does. Each is its own entry.
+  defp request_answers(operation) do
     text = fn name, opts -> Prima.Arg.new(name, :string, [required: true] ++ opts) end
     ms = fn name -> Prima.Arg.new(name, :integer, required: true, description: "Unix ms") end
 
@@ -488,33 +492,41 @@ defmodule Compendium.Providers.Registry do
         description: "The registry request to sign, without signer or signature"
       )
 
-    Prima.Arg.new(
-      "request",
-      {:record,
-       [
-         Prima.Arg.new(
-           "request",
-           {:record,
-            [
-              text.("protocol", enum: [Prima.SignIn.protocol()]),
-              text.("purpose", enum: ["registry"]),
-              text.("audience", []),
-              text.("challenge", []),
-              ms.("expires_at"),
-              text.("return", []),
-              registry_request
-            ]},
-           required: true,
-           description: "The sign-in request that carries it (`Prima.SignIn`)"
-         ),
-         Prima.Arg.new("url", :string,
-           description:
-             "The account pages' sign page, where the person's passkey signs it; absent for a " <>
-               "device, whose terminal signs it"
-         )
-       ]},
-      description: "Without answer: the request to sign; nothing is sent"
-    )
+    request =
+      Prima.Arg.new(
+        "request",
+        {:record,
+         [
+           text.("protocol", enum: [Prima.SignIn.protocol()]),
+           text.("purpose", enum: ["registry"]),
+           text.("audience", []),
+           text.("challenge", []),
+           ms.("expires_at"),
+           text.("return", []),
+           registry_request
+         ]},
+        required: true,
+        description: "The sign-in request that carries it (`Prima.SignIn`)"
+      )
+
+    [
+      Prima.Arg.new("request", {:record, [request]},
+        description:
+          "Without answer, asked from a device: the request to sign, which its terminal " <>
+            "signs; nothing is sent"
+      ),
+      Prima.Arg.new(
+        "sign_page",
+        {:record,
+         [
+           request,
+           text.("url", description: "The account pages' sign page, where the passkey signs it")
+         ]},
+        description:
+          "Without answer, asked from a signed-in browser: the request to sign and the page " <>
+            "where the person's passkey signs it; nothing is sent"
+      )
+    ]
   end
 
   defp synced_answer do
@@ -592,9 +604,9 @@ defmodule Compendium.Providers.Registry do
               nil,
               {:record,
                [
-                 text.("namespace", nullable: true),
-                 text.("label", nullable: true),
-                 text.("issued_at", nullable: true, description: "ISO 8601")
+                 text.("namespace", []),
+                 text.("label", []),
+                 text.("issued_at", description: "ISO 8601")
                ]}
             )},
            required: true,

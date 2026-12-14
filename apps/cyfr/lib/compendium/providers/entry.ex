@@ -34,15 +34,12 @@ defmodule Compendium.Providers.Entry do
 
   # How every action names an entry, and the kind argument's meaning.
   @reference_doc "An entry's reference, kind:publisher.name:version, its kind r for a " <>
-                   "reagent or t for a tincture (e.g. r:moonmoon69.airtable:0.1.0): the " <>
-                   "entry_ref value each listed row carries."
-  @overview_doc @reference_doc <>
-                  " Omitted, the whole athanor's overview (provenance, shipped versions and " <>
-                  "superseded flags per entry)."
-  @kind_doc "An entry's kind: r for a reagent, t for a tincture"
-  @kind_filter_doc "Only entries of this kind: r for a reagent, t for a tincture"
-  @name_doc "Entry name, lowercase alphanumeric with hyphens"
-  @reason_doc "Why, shown to whoever pulls it. At most 256 characters."
+                   "reagent or t for a tincture (e.g. r:moonmoon69.airtable:0.1.0). Use the " <>
+                   "entry_ref value from search/list results. For status, omit it for a " <>
+                   "whole-athanor overview (provenance, shipped versions and superseded " <>
+                   "flags per entry)."
+  @kind_doc "An entry's kind: r for a reagent, t for a tincture (required for create; a " <>
+              "filter for search, list and discover)"
   @embeddable_doc "Only the reagents of this athanor that another reagent may embed as a " <>
                     "library: one that asks for nothing and imports only WASI 0.2"
 
@@ -59,23 +56,23 @@ defmodule Compendium.Providers.Entry do
           "search",
           "Search entries",
           [
-            Arg.new("query", :string,
-              description: "Text to find in an entry's name or description"
-            ),
-            Arg.new("kind", :string, description: @kind_filter_doc, enum: Prima.EntryRef.kinds()),
+            Arg.new("query", :string, description: "Search query (search action)"),
+            Arg.new("kind", :string, description: @kind_doc, enum: Prima.EntryRef.kinds()),
             Arg.new("embeddable", :boolean, description: @embeddable_doc),
-            Arg.new("category", :string, description: "Only entries of this category"),
+            Arg.new("category", :string, description: "Filter by category (search action)"),
             Arg.new("tags", {:array, Arg.new(nil, :string)},
-              description: "Only entries carrying every one of these tags"
+              description: "Filter by tags, AND logic (search action)"
             ),
             Arg.new("license", :string,
-              description: "Only entries under this license, an SPDX identifier"
+              description: "Filter by license, SPDX identifier (search action)"
             ),
-            Arg.new("limit", :integer, description: "Maximum results to return", default: 20),
+            Arg.new("limit", :integer,
+              description: "Maximum results to return (search action)",
+              default: 20
+            ),
             Arg.new("source", :string,
               description:
-                "Where to look: 'local' (this athanor only), 'remote' (the registry only), " <>
-                  "'all' (default, both)",
+                "Search scope: 'local' (skip remote), 'remote' (remote only), 'all' (default, both)",
               enum: ["local", "remote", "all"]
             )
           ],
@@ -93,7 +90,7 @@ defmodule Compendium.Providers.Entry do
               description: @reference_doc
             ),
             Arg.new("include_readme", :boolean,
-              description: "Include the entry's README.md in the answer (default false)"
+              description: "Include README.md content in inspect result (default false)"
             )
           ],
           kind: :read,
@@ -131,7 +128,7 @@ defmodule Compendium.Providers.Entry do
               description: @reference_doc
             ),
             Arg.new("registry", :string,
-              description: "OCI registry hostname to publish to (e.g., ghcr.io)"
+              description: "OCI registry hostname for push (e.g., ghcr.io)"
             ),
             Arg.new("progress_id", :string,
               description: "Correlation ID for transfer progress events"
@@ -157,7 +154,10 @@ defmodule Compendium.Providers.Entry do
           "get_blob",
           "Get a reagent's bytes",
           [
-            Arg.new("digest", :string, required: true, description: "A reagent's digest")
+            Arg.new("digest", :string,
+              required: true,
+              description: "A reagent's digest (get_blob action)"
+            )
           ],
           kind: :read,
           planes: [:external, :in_chain],
@@ -170,9 +170,9 @@ defmodule Compendium.Providers.Entry do
           "Discover entries",
           [
             Arg.new("namespace", :string,
-              description: "Only entries of this publisher namespace"
+              description: "Publisher namespace filter (discover action)"
             ),
-            Arg.new("kind", :string, description: @kind_filter_doc, enum: Prima.EntryRef.kinds())
+            Arg.new("kind", :string, description: @kind_doc, enum: Prima.EntryRef.kinds())
           ],
           kind: :read,
           planes: [:external, :in_chain],
@@ -184,7 +184,7 @@ defmodule Compendium.Providers.Entry do
           "list",
           "List entries",
           [
-            Arg.new("kind", :string, description: @kind_filter_doc, enum: Prima.EntryRef.kinds()),
+            Arg.new("kind", :string, description: @kind_doc, enum: Prima.EntryRef.kinds()),
             Arg.new("embeddable", :boolean, description: @embeddable_doc),
             Arg.new("limit", :integer,
               description: "Maximum results to return; more than 1000 is taken as 1000",
@@ -201,7 +201,7 @@ defmodule Compendium.Providers.Entry do
           "status",
           "An entry's status",
           [
-            Arg.new("reference", :string, description: @overview_doc)
+            Arg.new("reference", :string, description: @reference_doc)
           ],
           kind: :read,
           planes: [:external, :in_chain],
@@ -231,14 +231,14 @@ defmodule Compendium.Providers.Entry do
                  Arg.new("shares", :string,
                    description:
                      "The shares digest it answered, when it named a tincture's shares " <>
-                       "(absent: it showed none). The deletion is refused as changed " <>
+                       "(absent: it showed none). The removal is refused as changed " <>
                        "unless the shares stand exactly as shown."
                  )
                ]},
               required: true,
               description:
-                "What the person was shown goes with the entry, as the answer to what " <>
-                  "deleting it takes named it: only those registrations are taken, and the " <>
+                "What the person was shown goes with the entry (read it with " <>
+                  "action=removal first): only those registrations are taken, and the " <>
                   "standing answers are forgotten only when it said so and no version of " <>
                   "the name remains."
             )
@@ -294,13 +294,19 @@ defmodule Compendium.Providers.Entry do
           "create",
           "Create an entry",
           [
-            Arg.new("name", :string, required: true, description: @name_doc),
+            Arg.new("name", :string,
+              required: true,
+              description: "Entry name, lowercase alphanumeric with hyphens (create/fork action)"
+            ),
             Arg.new("kind", :string,
               required: true,
               description: @kind_doc,
               enum: Prima.EntryRef.kinds()
             ),
-            Arg.new("version", :string, description: "Semver version", default: "0.1.0"),
+            Arg.new("version", :string,
+              description: "Semver version (create/fork action)",
+              default: "0.1.0"
+            ),
             Arg.new("template", :string,
               description:
                 "Scaffold template (a tincture only): vanilla HTML/JS/CSS, Vite, or React on " <>
@@ -323,8 +329,10 @@ defmodule Compendium.Providers.Entry do
               required: true,
               description: @reference_doc
             ),
-            Arg.new("name", :string, description: @name_doc),
-            Arg.new("version", :string, description: "Semver version")
+            Arg.new("name", :string,
+              description: "Entry name, lowercase alphanumeric with hyphens (create/fork action)"
+            ),
+            Arg.new("version", :string, description: "Semver version (create/fork action)")
           ],
           kind: :write,
           planes: [:external, :in_chain],
@@ -346,7 +354,11 @@ defmodule Compendium.Providers.Entry do
               required: true,
               description: @reference_doc
             ),
-            Arg.new("reason", :string, required: true, description: @reason_doc)
+            Arg.new("reason", :string,
+              required: true,
+              description:
+                "Human-readable explanation surfaced to pullers (deprecate/yank). Required for deprecate; optional for yank. Max 256 chars."
+            )
           ],
           kind: :destructive,
           consent: :interactive,
@@ -363,7 +375,10 @@ defmodule Compendium.Providers.Entry do
               required: true,
               description: @reference_doc
             ),
-            Arg.new("reason", :string, description: @reason_doc)
+            Arg.new("reason", :string,
+              description:
+                "Human-readable explanation surfaced to pullers (deprecate/yank). Required for deprecate; optional for yank. Max 256 chars."
+            )
           ],
           kind: :destructive,
           consent: :interactive,
@@ -397,11 +412,10 @@ defmodule Compendium.Providers.Entry do
         Prima.Glossary.sentence(:entry) <>
           " " <>
           Prima.Glossary.sentence(:reference) <>
-          " Discovery and registry operations. Every row an answer lists carries an " <>
-          "entry_ref field (format: kind:publisher.name:version, e.g. " <>
-          "r:moonmoon69.airtable:0.1.0) usable directly as the reference argument. An " <>
-          "inspection lists a reagent's functions, each with the JSON Schemas of its " <>
-          "arguments and result.",
+          " Discovery and registry operations. Search/list results include an entry_ref " <>
+          "field (format: kind:publisher.name:version, e.g. r:moonmoon69.airtable:0.1.0) " <>
+          "usable directly as the reference argument for pull and inspect. Inspect lists a " <>
+          "reagent's functions, each with the JSON Schemas of its arguments and result.",
       title: "Entry"
     )
   end
@@ -442,7 +456,7 @@ defmodule Compendium.Providers.Entry do
       text("version"),
       text("kind", enum: Prima.EntryRef.kinds(), description: "r a reagent, t a tincture"),
       text("entry_ref", description: "Its pinned reference, kind:publisher.name:version"),
-      text("description", nullable: true),
+      text("description"),
       Prima.Arg.new("tags", {:array, Prima.Arg.new(nil, :json)},
         required: true,
         description: "Its tags, as its manifest gives them"
@@ -451,7 +465,7 @@ defmodule Compendium.Providers.Entry do
       text("license", nullable: true),
       text("digest"),
       text("release_digest"),
-      Prima.Arg.new("size", :integer, required: true, nullable: true),
+      Prima.Arg.new("size", :integer, required: true),
       Prima.Arg.new("exports", :json, required: true, description: "Null for a tincture"),
       Prima.Arg.new("functions", :json,
         required: true,
@@ -468,7 +482,7 @@ defmodule Compendium.Providers.Entry do
       text("publisher"),
       text("publisher_id", nullable: true),
       text("source"),
-      Prima.Arg.new("signature_verified", :boolean, required: true, nullable: true),
+      Prima.Arg.new("signature_verified", :boolean, required: true),
       text("signer_identity", nullable: true),
       text("signer_issuer", nullable: true),
       text("athanor_id"),
@@ -565,36 +579,62 @@ defmodule Compendium.Providers.Entry do
     ]
   end
 
-  defp inspect_answers do
-    entry =
-      row_fields() ++
-        [
-          text("resolved_from",
-            required: false,
-            description: "The versionless reference asked for, when one was"
-          ),
-          text("readme",
-            required: false,
-            nullable: true,
-            description: "Its README.md when include_readme is true, null when it has none"
-          )
-        ]
+  # A success that may carry groups of fields, each group answered on a
+  # branch of its own: one entry per combination of the groups, requiring
+  # what its branches always carry and declaring nothing they never do.
+  # Each group is its choices, `{suffix, sentence, fields}`, the absent
+  # one's suffix "". A combination is named by the base and its suffixes,
+  # the base `entry` giving way to the first suffix.
+  defp variants({name, sentence, fields}, groups) do
+    groups
+    |> Enum.reduce([{name, [sentence], fields}], fn choices, built ->
+      for {name, said, fields} <- built, {suffix, sentence, more} <- choices do
+        {join_name(name, suffix), said ++ [sentence], fields ++ more}
+      end
+    end)
+    |> Enum.map(fn {name, said, fields} ->
+      record(name, fields, description: Enum.join(said, "; "))
+    end)
+  end
 
-    [
-      record("entry", entry, description: "An entry whose manifest declares no dependencies"),
-      record(
-        "with_dependencies",
-        entry ++
-          [
-            rows("dependencies", dependency_fields(), required: true),
-            Prima.Arg.new("has_dynamic", :boolean, required: true),
-            Prima.Arg.new("all_satisfied", :boolean, required: true),
-            strings("missing", description: "Required dependencies not installed here"),
-            strings("optional_missing", description: "Optional dependencies not installed here")
-          ],
-        description: "An entry whose manifest declares dependencies, with their tree"
-      )
+  defp join_name(name, ""), do: name
+  defp join_name("entry", suffix), do: suffix
+  defp join_name(name, suffix), do: name <> "_" <> suffix
+
+  defp inspect_answers do
+    resolved = [
+      {"", "asked by its pinned reference", []},
+      {"resolved", "asked by another reference that resolved to it, a versionless one",
+       [
+         text("resolved_from", description: "The reference as asked")
+       ]}
     ]
+
+    readme = [
+      {"", "include_readme not true", []},
+      {"with_readme", "include_readme true",
+       [
+         text("readme", nullable: true, description: "Its README.md, null when it has none")
+       ]}
+    ]
+
+    dependencies = [
+      rows("dependencies", dependency_fields(), required: true),
+      Prima.Arg.new("has_dynamic", :boolean, required: true),
+      Prima.Arg.new("all_satisfied", :boolean, required: true),
+      strings("missing", description: "Required dependencies not installed here"),
+      strings("optional_missing", description: "Optional dependencies not installed here")
+    ]
+
+    variants(
+      {"entry", "An entry whose manifest declares no dependencies", row_fields()},
+      [resolved, readme]
+    ) ++
+      variants(
+        {"with_dependencies", "An entry whose manifest declares dependencies, with their tree",
+         row_fields() ++ dependencies},
+        [resolved, readme]
+      )
   end
 
   defp pull_answers do
@@ -605,35 +645,38 @@ defmodule Compendium.Providers.Entry do
         [
           text("digest"),
           text("manifest_digest"),
-          Prima.Arg.new("size", :integer, required: true, nullable: true),
+          Prima.Arg.new("size", :integer, required: true),
           text("kind", enum: Prima.EntryRef.kinds()),
-          text("source"),
-          text("warning",
-            required: false,
-            description: "Said when a cached manifest answered for an unreachable registry"
-          )
+          text("source")
         ]
+
+    stale = [
+      {"", "the registry confirmed its manifest", []},
+      {"stale", "the registry unreachable, a cached manifest answered",
+       [text("warning", description: "That the cached manifest may be stale")]}
+    ]
 
     [
       record("shipped", landed,
         description: "A reference of the local namespace: the version CYFR ships, copied"
-      ),
-      record("registry", registry,
-        description: "From the registry, its manifest declaring no dependencies"
-      ),
-      record(
-        "with_dependencies",
-        registry ++
-          [
-            strings("pulled_dependencies"),
-            strings("failed_pulls",
-              description: "Missing dependencies that could not be fetched"
-            ),
-            strings("optional_missing")
-          ],
-        description: "From the registry, with what its manifest's dependencies took"
       )
-    ]
+    ] ++
+      variants(
+        {"registry", "From the registry, its manifest declaring no dependencies", registry},
+        [stale]
+      ) ++
+      variants(
+        {"with_dependencies", "From the registry, with what its manifest's dependencies took",
+         registry ++
+           [
+             strings("pulled_dependencies"),
+             strings("failed_pulls",
+               description: "Missing dependencies that could not be fetched"
+             ),
+             strings("optional_missing")
+           ]},
+        [stale]
+      )
   end
 
   defp push_answer do
@@ -653,7 +696,7 @@ defmodule Compendium.Providers.Entry do
   defp categories_answer do
     record(
       "roster",
-      [rows("categories", [text("name"), text("description")], required: true)],
+      [rows("categories", [text("name"), text("description")], required: true, min: 1)],
       description: "The suggested values of a manifest's category"
     )
   end
@@ -695,56 +738,75 @@ defmodule Compendium.Providers.Entry do
   end
 
   defp status_answers do
-    [
-      record(
-        "entry",
-        [
-          text("reference"),
-          text("provenance", enum: ["bundled", "bundled_modified", "user", "remote"]),
-          strings("shipped_versions", description: "Newest first"),
-          text("drift",
-            required: false,
-            enum: ["pristine", "modified"],
-            description: "How a copy CYFR ships differs from what it shipped"
-          ),
-          record(
-            "diff",
-            [strings("added"), strings("removed"), strings("changed")],
-            description: "The paths an edited copy changed"
-          ),
-          text("forked_from", required: false),
-          Prima.Arg.new("upstream_superseded", :boolean)
-        ],
-        description: "A reference given: that entry's provenance and drift"
-      ),
-      record(
-        "overview",
-        [
-          rows(
-            "entries",
-            [
-              text("reference"),
-              text("provenance", enum: ["bundled", "user", "remote"]),
-              strings("shipped_versions"),
-              Prima.Arg.new("superseded", :boolean, required: true),
-              text("forked_from", nullable: true),
-              Prima.Arg.new("upstream_superseded", :boolean, required: true)
-            ],
-            required: true
-          ),
-          record(
-            "counts",
-            [
-              Prima.Arg.new("bundled", :integer, required: true),
-              Prima.Arg.new("user", :integer, required: true),
-              Prima.Arg.new("remote", :integer, required: true)
-            ],
-            required: true
-          )
-        ],
-        description: "No reference: every entry of the athanor"
+    drift =
+      text("drift",
+        enum: ["pristine", "modified"],
+        description: "How a copy CYFR ships differs from what it shipped"
       )
+
+    drifts = [
+      {"", "nothing CYFR ships backs it (provenance user or remote)", []},
+      {"pristine", "a copy CYFR ships, unedited", [drift]},
+      {"modified", "a copy CYFR ships, edited",
+       [
+         drift,
+         record("diff", [strings("added"), strings("removed"), strings("changed")],
+           required: true,
+           description: "The paths the edits changed"
+         )
+       ]}
     ]
+
+    lineage = [
+      {"", "its manifest names no entry it was copied from", []},
+      {"lineage", "its manifest names the entry it was copied from",
+       [
+         text("forked_from", description: "The entry it was copied from"),
+         Prima.Arg.new("upstream_superseded", :boolean,
+           required: true,
+           description: "Whether a newer version of that entry is here"
+         )
+       ]}
+    ]
+
+    variants(
+      {"entry", "A reference given: that entry's provenance",
+       [
+         text("reference"),
+         text("provenance", enum: ["bundled", "bundled_modified", "user", "remote"]),
+         strings("shipped_versions", description: "Newest first")
+       ]},
+      [drifts, lineage]
+    ) ++
+      [
+        record(
+          "overview",
+          [
+            rows(
+              "entries",
+              [
+                text("reference"),
+                text("provenance", enum: ["bundled", "user", "remote"]),
+                strings("shipped_versions"),
+                Prima.Arg.new("superseded", :boolean, required: true),
+                text("forked_from", nullable: true),
+                Prima.Arg.new("upstream_superseded", :boolean, required: true)
+              ],
+              required: true
+            ),
+            record(
+              "counts",
+              [
+                Prima.Arg.new("bundled", :integer, required: true),
+                Prima.Arg.new("user", :integer, required: true),
+                Prima.Arg.new("remote", :integer, required: true)
+              ],
+              required: true
+            )
+          ],
+          description: "No reference: every entry of the athanor"
+        )
+      ]
   end
 
   # A registration as `Compendium.Cascade` names it.
@@ -781,7 +843,7 @@ defmodule Compendium.Providers.Entry do
           required: true,
           description: "What would go with it"
         ),
-        strings("sentences", description: "What a person is shown, in order"),
+        strings("sentences", min: 1, description: "What a person is shown, in order"),
         text("shares",
           nullable: true,
           description: "The digest of a tincture's shares, null when none are bound"
@@ -805,8 +867,8 @@ defmodule Compendium.Providers.Entry do
       [
         text("status", enum: ["created"]),
         text("reference"),
-        strings("files", description: "In write order"),
-        strings("next_steps")
+        strings("files", min: 1, description: "In write order"),
+        strings("next_steps", min: 1)
       ],
       description: "The entry scaffolded"
     )
@@ -819,8 +881,8 @@ defmodule Compendium.Providers.Entry do
         text("status", enum: ["forked"]),
         text("reference"),
         text("forked_from"),
-        strings("files"),
-        strings("next_steps")
+        strings("files", min: 1),
+        strings("next_steps", min: 1)
       ],
       description: "The copy made under the local namespace"
     )

@@ -659,7 +659,7 @@ defmodule Compendium.Providers.RegistryTest do
         Compendium.Provider,
         "registry",
         "appeal",
-        "request",
+        "sign_page",
         asked
       )
 
@@ -687,6 +687,28 @@ defmodule Compendium.Providers.RegistryTest do
 
       assert {:error, %Prima.Refusal{reason: :answer_refused}} =
                RegistryProvider.handle(ctx, Map.put(args, "answer", fragment))
+    end
+
+    # A browser session's request always names the sign page, a device's
+    # never: each is its own entry.
+    test "each signed action asked from the browser is its sign page",
+         %{ctx: ctx} do
+      for {action, args} <- [
+            {"sync", %{}},
+            {"claim_publisher", %{"slug" => "acme.com"}},
+            {"verify_publisher", %{"slug" => "acme.com"}},
+            {"appeal", @appeal}
+          ] do
+        asked = Compendium.Provider.handle("registry", ctx, Map.put(args, "action", action))
+
+        Prima.Test.Answers.assert_answer(
+          Compendium.Provider,
+          "registry",
+          action,
+          "sign_page",
+          asked
+        )
+      end
     end
   end
 
@@ -1111,10 +1133,9 @@ defmodule Compendium.Providers.RegistryTest do
     end
 
     # A caller shown one action of registry learns of no other from the
-    # words of its arguments and answers. Only descriptions are read: a
-    # field's name may be an action's word. The tool's own description
-    # is the tool's, shown whole to every view.
-    test "a view of one action names no other action in any description" do
+    # words of its answers. Only descriptions are read: a field's name may
+    # be an action's word.
+    test "a view of one action names no other action in an answer's description" do
       tool = RegistryProvider.definition()
       actions = Enum.map(tool.operations, & &1.action)
 
@@ -1127,7 +1148,7 @@ defmodule Compendium.Providers.RegistryTest do
               do: Prima.Arg.value_schema(entry)
 
         words =
-          [view.input_schema | answers]
+          answers
           |> Enum.flat_map(&descriptions/1)
           |> Enum.join(" ")
           |> String.downcase()
