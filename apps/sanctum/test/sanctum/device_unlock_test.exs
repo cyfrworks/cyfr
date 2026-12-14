@@ -357,7 +357,12 @@ defmodule Sanctum.DeviceUnlockTest do
       %{session_id: session_id} =
         held.("unlock", "ticket", call.("unlock", %{"proof" => signed(challenge, private)}))
 
-      held.("lock", "locked", call.("lock", %{"proof" => lock_proof(device, session_id)}))
+      assert %{locked: true} =
+               held.(
+                 "lock",
+                 "locked",
+                 call.("lock", %{"proof" => lock_proof(device, session_id)})
+               )
     end
   end
 

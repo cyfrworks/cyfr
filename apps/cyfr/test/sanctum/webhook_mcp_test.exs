@@ -491,25 +491,31 @@ defmodule Sanctum.WebhookMCPTest do
         )
 
       assert created.replay_protection == "timestamp"
-      %{id: id} = held.("get", "webhook", handle(ctx, %{"action" => "get", "name" => "answers"}))
-      assert %{webhooks: [_]} = held.("list", "webhooks", handle(ctx, %{"action" => "list"}))
 
-      held.(
-        "update",
-        "webhook",
-        handle(ctx, %{"action" => "update", "name" => "answers", "rate_limit" => "10/1m"})
-      )
+      assert %{id: id, enabled: true} =
+               held.("get", "webhook", handle(ctx, %{"action" => "get", "name" => "answers"}))
+
+      assert %{webhooks: [%{enabled: true}]} =
+               held.("list", "webhooks", handle(ctx, %{"action" => "list"}))
+
+      assert %{enabled: true} =
+               held.(
+                 "update",
+                 "webhook",
+                 handle(ctx, %{"action" => "update", "name" => "answers", "rate_limit" => "10/1m"})
+               )
 
       held.("rotate", "rotated", handle(ctx, %{"action" => "rotate", "name" => "answers"}))
 
       Ecto.Query.from(w in Arca.Schemas.Webhook, where: w.id == ^id)
       |> Arca.Repo.update_all(set: [suspended: true])
 
-      held.(
-        "reenable",
-        "reenabled",
-        handle(ctx, %{"action" => "reenable", "webhook_id" => id})
-      )
+      assert %{reenabled: %{enabled: true, suspended: false}} =
+               held.(
+                 "reenable",
+                 "reenabled",
+                 handle(ctx, %{"action" => "reenable", "webhook_id" => id})
+               )
 
       held.("revoke", "receipt", handle(ctx, %{"action" => "revoke", "name" => "answers"}))
     end

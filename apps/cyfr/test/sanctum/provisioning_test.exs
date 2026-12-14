@@ -1311,7 +1311,7 @@ defmodule Sanctum.ProvisioningTest do
         call.("settings", %{"athanor" => athanor.id, "settings" => %{"held" => %{"n" => 1}}})
       )
 
-      assert %{provisioned: true} =
+      assert %{provisioned: true, provisioning_failure: nil} =
                held.("provision", call.("provision", %{"athanor" => athanor.id}))
     end
 
