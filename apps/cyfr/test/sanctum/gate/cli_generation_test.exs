@@ -65,12 +65,33 @@ defmodule Sanctum.Gate.CliGenerationTest do
     rendered = Cli.render([destroying, kept])
 
     assert rendered =~
-             ~s("example.delete": {Arg: "name", Sentence: "The example and its \\"files\\" are gone.", ) <>
+             ~s("example.delete": {Arg: "name", Person: false, ) <>
+               ~s(Sentence: "The example and its \\"files\\" are gone.", ) <>
                ~s(Labels: map[string]string{"count": "Files removed", "name": "Example"}},)
 
     refute rendered =~ ~s("example.list": {Arg:)
     assert Cli.render([kept]) =~ "var Destroys = map[string]Destroy{"
     refute Cli.render([kept]) =~ "{Arg:"
+  end
+
+  test "an act only a signed-in person makes is marked Person, from the consent the gate reads" do
+    by_person =
+      Operation.new(
+        "example",
+        "revoke",
+        "Revoke example",
+        [Arg.new("name", :string, required: true)],
+        kind: :destructive,
+        planes: [:external],
+        consent: :interactive,
+        destroys: "name",
+        words: %{title: "Revoke the example", sentence: "The example stops working."}
+      )
+
+    assert Operation.annotations(by_person)[:consent] == :interactive
+
+    assert Cli.render([by_person]) =~
+             ~s("example.revoke": {Arg: "name", Person: true, Sentence: "The example stops working.", )
   end
 
   test "drift comparison preserves literals, tokens and comment boundaries" do
