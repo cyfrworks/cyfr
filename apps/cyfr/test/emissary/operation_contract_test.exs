@@ -429,8 +429,9 @@ defmodule Emissary.OperationContractTest do
 
         want = schema && schema |> Jason.encode!() |> Jason.decode!()
 
-        assert shown["outputSchema"] == want,
-               "#{tool.name} lists #{inspect(shown["outputSchema"])}"
+        # No schema is no key at all, never an explicit null.
+        assert Map.fetch(shown, "outputSchema") == if(want, do: {:ok, want}, else: :error),
+               "#{tool.name} lists #{inspect(Map.fetch(shown, "outputSchema"))}"
       end
 
       assert listed[Mirror.tool("schedule")]["outputSchema"] != nil
