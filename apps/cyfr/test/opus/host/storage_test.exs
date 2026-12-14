@@ -193,7 +193,7 @@ defmodule Opus.Host.StorageTest do
 
   defp intents(fixture),
     do:
-      Arca.ExecutionAttempts.write_intents(
+      Arca.Test.StorageJournal.intents(
         Prima.Actor.in_athanor(instance(), fixture.athanor_id),
         fixture.attempt
       )

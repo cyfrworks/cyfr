@@ -176,7 +176,7 @@ defmodule Aqua.SkillPackTest do
              offer(ctx, @offer, Map.put(lineage, :called_by_page, true))
 
     # A paused turn's call is refused at the gate, its turn not standing.
-    assert {:error, %Prima.Refusal{reason: :archived}} =
+    assert {:error, %Prima.Refusal{reason: :calling_turn_not_running}} =
              offer(ctx, @offer, turn!(ctx, "paused"))
 
     assert {:ok, %{offered: "superpowers"}} = offer(ctx, @offer, lineage)

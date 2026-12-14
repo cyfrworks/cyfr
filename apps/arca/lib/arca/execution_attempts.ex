@@ -25,8 +25,8 @@ defmodule Arca.ExecutionAttempts do
   `{:error, :no_athanor}`, a `!` function raises. The empty string is an
   identity that was never resolved, so a guard that took it would filter
   on `athanor_id == ""`, match nothing and answer an ordinary empty
-  result where the refusal belongs. The sweeps — `lapse/4`, `list_stale/3`
-  and the two retention primitives — carry no actor: they
+  result where the refusal belongs. The sweeps — `lapse/4` and the two
+  retention primitives — carry no actor: they
   take first the CYFR whose file they read (a `t:Prima.Instance.t/0`), and
   say why where they stand.
 
@@ -161,9 +161,6 @@ defmodule Arca.ExecutionAttempts do
   # The ends an owner closes its attempt with; a lapse is the sweep's,
   # never the owner's.
   @closes Prima.ExecutionState.terminal_attempt_states() -- ["lapsed"]
-
-  @doc "The states an attempt that still owns work can be in (`Prima.ExecutionState`)."
-  def open_states, do: @open_states
 
   @doc "The states of an attempt that no longer owns work (`Prima.ExecutionState`)."
   def terminal_states, do: @terminal_states
@@ -571,24 +568,6 @@ defmodule Arca.ExecutionAttempts do
     end)
   end
 
-  @doc "The write intents of `attempt`, oldest first."
-  @spec write_intents(Prima.Actor.t(), String.t()) ::
-          [map()] | {:error, :no_athanor | :database_error | :instance_closed}
-  def write_intents(%Prima.Actor{athanor_id: athanor_id} = actor, attempt)
-      when is_binary(athanor_id) and athanor_id != "" and is_binary(attempt) do
-    Arca.Repo.Errors.on_file(actor, "Arca.ExecutionAttempts.write_intents", fn ->
-      Arca.Repo.all(
-        from(i in StorageWriteIntent,
-          where: i.athanor_id == ^athanor_id and i.attempt == ^attempt,
-          order_by: [asc: i.inserted_at, asc: i.id]
-        )
-      )
-    end)
-    |> Arca.Data.project()
-  end
-
-  def write_intents(%Prima.Actor{}, _attempt), do: {:error, :no_athanor}
-
   @doc """
   Delete an athanor's SETTLED write intents on `instance`'s file that were
   recorded before `cutoff` — the retention kind's write
@@ -990,31 +969,6 @@ defmodule Arca.ExecutionAttempts do
   end
 
   def get(%Prima.Actor{}, _attempt), do: {:error, :no_athanor}
-
-  @doc """
-  Running attempts on `instance`'s file whose lease lapsed before `now`
-  (the sweep): none when that opening is not open here. Spans every
-  tenant: the sweeper reaps what a crashed runner left when no tenant can
-  be reconstructed. System-internal only.
-
-  `now` is the database's clock, `Arca.ServerMetaStorage.now!/0`, the one
-  the leases are written on.
-  """
-  @spec list_stale(Prima.Instance.t(), DateTime.t(), pos_integer()) :: [map()]
-  def list_stale(%Prima.Instance{} = instance, %DateTime{} = now, limit \\ 50) do
-    Arca.Repo.Errors.on_file(instance, "Arca.ExecutionAttempts.list_stale", [], fn ->
-      # arca:unscoped-ok the sweeper reaps lapsed attempts across all
-      # tenants when no tenant can be reconstructed.
-      Arca.Repo.all(
-        from(a in ExecutionAttempt,
-          where: a.state == "running" and a.lease_until < ^now,
-          order_by: [asc: a.lease_until],
-          limit: ^limit
-        )
-      )
-    end)
-    |> Arca.Data.project()
-  end
 
   @doc "How long one lease is good for, in seconds."
   def lease_seconds, do: 180

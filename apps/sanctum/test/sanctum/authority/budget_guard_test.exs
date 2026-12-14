@@ -100,7 +100,8 @@ defmodule Sanctum.Authority.BudgetGuardTest do
     :ok = Supervisor.terminate_child(Sanctum.Supervisor, BudgetGuard)
   end
 
-  defp start_guard!, do: {:ok, _pid} = Supervisor.restart_child(Sanctum.Supervisor, BudgetGuard)
+  defp start_guard!,
+    do: {:ok, _pid} = Supervisor.restart_child(Sanctum.Supervisor, BudgetGuard)
 
   # A holder the test drives, killed when the test ends whether or not it
   # passed: an unlinked holder outlives a failed assertion otherwise. The
@@ -137,6 +138,29 @@ defmodule Sanctum.Authority.BudgetGuardTest do
         for key <- keys do
           {key, charge} = if is_binary(key), do: {key, nil}, else: key
           :ok = BudgetGuard.acquire(SuiteBoot.instance(), budget, key, self(), charge)
+        end
+
+        send(test_pid, :held)
+
+        receive do
+          :never -> :ok
+        end
+      end)
+
+    assert_receive :held, 1_000
+    holder
+  end
+
+  # A holder as `holding!/2` makes, which marks each of its slots as one
+  # whose charge row was written, as its take of the row does.
+  defp holding_marked!(budget, keys) do
+    test_pid = self()
+
+    holder =
+      spawn_holder(fn ->
+        for key <- keys do
+          :ok = BudgetGuard.acquire(SuiteBoot.instance(), budget, key, self())
+          :ok = BudgetGuard.charge_written(SuiteBoot.instance(), budget.id, key)
         end
 
         send(test_pid, :held)
@@ -398,6 +422,76 @@ defmodule Sanctum.Authority.BudgetGuardTest do
     :ok = BudgetGuard.release(SuiteBoot.instance(), budget.id, "chg_next")
   end
 
+  # The table is the guard's to write: its keeper hands it to the process
+  # registered as the guard and to no other, whether a guard runs or not.
+  test "the keeper hands its table to the registered guard alone: a stray's claim is refused, " <>
+         "with a guard running and with none" do
+    keeper = Process.whereis(BudgetCounter)
+    guard = Process.whereis(BudgetGuard)
+    assert :ets.info(BudgetCounter, :owner) == guard
+    assert stray_claim() == {{:error, :not_the_guard}, false}
+    assert :ets.info(BudgetCounter, :owner) == guard
+
+    stop_guard!()
+    assert :ets.info(BudgetCounter, :owner) == keeper
+    assert stray_claim() == {{:error, :not_the_guard}, false}
+    assert :ets.info(BudgetCounter, :owner) == keeper
+
+    start_guard!()
+    assert :ets.info(BudgetCounter, :owner) == Process.whereis(BudgetGuard)
+  end
+
+  # The keeper and the guard are restarted each on its own: a keeper that
+  # starts again while the guard owns the table is named its heir again,
+  # so neither the keeper's end nor the guard's after it loses a slot.
+  test "the keeper's end loses no slot, and the guard's end after it neither", %{budget: budget} do
+    holder = holding!(budget, ["chg_a", "chg_b"])
+    keeper = Process.whereis(BudgetCounter)
+    guard = Process.whereis(BudgetGuard)
+
+    ref = Process.monitor(keeper)
+    Process.exit(keeper, :kill)
+    assert_receive {:DOWN, ^ref, :process, ^keeper, :killed}, 1_000
+    wait_until(fn -> Process.whereis(BudgetCounter) not in [nil, keeper] end, 5_000, "a keeper")
+
+    assert Process.whereis(BudgetGuard) == guard
+    assert :ets.info(BudgetCounter, :owner) == guard
+
+    assert held(budget) == %{
+             in_flight: 2,
+             slots: [{"chg_a", holder, nil, true}, {"chg_b", holder, nil, true}]
+           }
+
+    assert BudgetGuard.acquire(SuiteBoot.instance(), budget, "chg_c", self()) ==
+             {:error, :invoke_budget_exhausted}
+
+    ref = Process.monitor(guard)
+    Process.exit(guard, :kill)
+    assert_receive {:DOWN, ^ref, :process, ^guard, :killed}, 1_000
+    wait_until(fn -> Process.whereis(BudgetGuard) not in [nil, guard] end, 5_000, "a guard")
+
+    assert held(budget) == %{
+             in_flight: 2,
+             slots: [{"chg_a", holder, nil, true}, {"chg_b", holder, nil, true}]
+           }
+
+    kill!(holder)
+    assert held(budget) == %{in_flight: 0, slots: []}
+  end
+
+  # A process that is not the guard asks the keeper for the table: what it
+  # was answered, and whether it then owned the table.
+  defp stray_claim do
+    test = self()
+
+    spawn(fn ->
+      send(test, {:claimed, BudgetCounter.claim(), :ets.info(BudgetCounter, :owner) == self()})
+    end)
+
+    assert_receive {:claimed, answer, owned}, 1_000
+    {answer, owned}
+  end
+
   test "a release with no guard running releases directly", %{budget: budget} do
     holder = holding!(budget, ["chg_a"])
     assert held(budget) == %{in_flight: 1, slots: [{"chg_a", holder, nil, true}]}
@@ -463,10 +557,7 @@ defmodule Sanctum.Authority.BudgetGuardTest do
     test "a mark stays with its slot through a guard's restart, and goes with it at its holder's death, once",
          %{budget: budget} do
       instance = SuiteBoot.instance()
-      holder = holding!(budget, ["chg_a"])
-      refute BudgetGuard.charge_written?(instance, budget.id, "chg_a")
-
-      :ok = BudgetGuard.charge_written(instance, budget.id, "chg_a")
+      holder = holding_marked!(budget, ["chg_a"])
       assert BudgetGuard.charge_written?(instance, budget.id, "chg_a")
 
       # The mark lives in the slot's row, which outlives the guard.
@@ -480,6 +571,48 @@ defmodule Sanctum.Authority.BudgetGuardTest do
       refute BudgetGuard.charge_written?(instance, budget.id, "chg_a")
       :ok = BudgetGuard.release(instance, budget.id, "chg_a")
       assert in_flight(budget) == 0
+    end
+
+    test "no process but the guard writes the table: a mark, a take or a give-back made elsewhere raises, and every slot stands",
+         %{budget: budget} do
+      instance = SuiteBoot.instance()
+      holder = holding!(budget, ["chg_a"])
+
+      assert_raise ArgumentError, fn ->
+        BudgetCounter.charge_written(instance, budget.id, "chg_a")
+      end
+
+      assert_raise ArgumentError, fn ->
+        :ets.update_element(BudgetCounter, {instance.id, budget.id, "chg_a"}, {6, true})
+      end
+
+      assert_raise ArgumentError, fn ->
+        BudgetCounter.take(instance, budget, "chg_b", self(), nil)
+      end
+
+      assert_raise ArgumentError, fn -> BudgetCounter.release(instance, budget.id, "chg_a") end
+
+      refute BudgetGuard.charge_written?(instance, budget.id, "chg_a")
+      assert held(budget) == %{in_flight: 1, slots: [{"chg_a", holder, nil, true}]}
+    end
+
+    # The guard marks a slot for its holder, which took the charge row the
+    # mark stands for (`Sanctum.Authority.take_charge/5`), and for no one
+    # else: a process holding nothing names another's key and marks nothing.
+    test "a mark is set only for a slot its asker holds", %{budget: budget} do
+      instance = SuiteBoot.instance()
+      holder = holding!(budget, ["chg_a"])
+
+      :ok = BudgetGuard.charge_written(instance, budget.id, "chg_a")
+      refute BudgetGuard.charge_written?(instance, budget.id, "chg_a")
+
+      marker = holding_marked!(budget, ["chg_b"])
+      assert BudgetGuard.charge_written?(instance, budget.id, "chg_b")
+
+      assert held(budget) == %{
+               in_flight: 2,
+               slots: [{"chg_a", holder, nil, true}, {"chg_b", marker, nil, true}]
+             }
     end
 
     test "a slot given back before its mark is not marked, and nothing is taken", %{

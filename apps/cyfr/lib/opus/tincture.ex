@@ -133,9 +133,9 @@ defmodule Opus.Tincture do
   # The run's context, the tincture it roots at and the options handed to
   # it. A visit's run is the owner's: the tincture's own context built
   # from the owner's, rooted at the release the frame pinned, its caller
-  # the tincture, naming the visitor and the share's use its admission
-  # counts, from the frame whose credential row the gate read, which the
-  # admission reads again. Any other frame's run is its tincture's: the tincture's own
+  # the tincture, naming the share's use its admission verifies and counts,
+  # its visitor the person the run is for, from the frame whose credential
+  # row the gate read, which the admission reads again. Any other frame's run is its tincture's: the tincture's own
   # context, correlated by the request the gate filed this call under and
   # started on the frame's admission path (the root's row records the
   # frame's origin, and its calls the frame's door), its caller the
@@ -153,7 +153,6 @@ defmodule Opus.Tincture do
     {run_ctx, Prima.EntryRef.build("t", tincture.publisher, tincture.name, tincture.version),
      [
        caller: {:tincture, %{publisher: tincture.publisher, name: tincture.name}},
-       visitor_id: ctx.user_id,
        share_use: %{
          share_id: share.id,
          user_id: ctx.user_id,

@@ -179,8 +179,6 @@ defmodule Opus.Record do
   - `:parent_execution_id` - The parent run of a child.
   - `:child_key` - The key the parent's runner minted for this child, which
     the row carries so a repeated admission under it answers this child.
-  - `:visitor_id` - The person a visit's root runs for, in its owner's
-    athanor (`Opus.Tincture`); a child names none.
 
   A root's read threads are seeded from what admitted it: a launch's stamp
   (`:launch`, `%{read_threads}`, which `Opus.Admission` takes off the
@@ -241,7 +239,7 @@ defmodule Opus.Record do
       attempt: Arca.ExecutionAttempts.generate_id(),
       turn_id: Keyword.get(opts, :turn_id),
       schedule_id: Keyword.get(opts, :schedule_id),
-      visitor_id: if(is_nil(parent_execution_id), do: Keyword.get(opts, :visitor_id)),
+      visitor_id: nil,
       read_threads: if(is_nil(parent_execution_id), do: root_seed(opts), else: [])
     }
   end
@@ -488,7 +486,9 @@ defmodule Opus.Record do
 
   Answers `{:ok, record}`, the record as admitted: its
   `root_execution_id` the one the store derived (a root's its own id, a
-  child's its parent's), which no caller names.
+  child's its parent's), and its `visitor_id` the visitor of the share use
+  the store verified (`:share_use`, a visit's root alone), which no caller
+  names.
   """
   @spec write_started(Context.t(), t(), keyword()) :: {:ok, t()} | {:error, term()}
   def write_started(%Context{} = admitted_ctx, %__MODULE__{} = record, opts \\ []) do
@@ -579,7 +579,6 @@ defmodule Opus.Record do
              activation_graph: record.activation_graph,
              turn_id: record.turn_id,
              schedule_id: record.schedule_id,
-             visitor_id: record.visitor_id,
              origin: origin,
              read_threads: record.read_threads,
              caller:
@@ -606,7 +605,11 @@ defmodule Opus.Record do
            )
          ) do
       {:ok, %{execution: execution}} ->
-        record = %{record | root_execution_id: execution.root_execution_id}
+        record = %{
+          record
+          | root_execution_id: execution.root_execution_id,
+            visitor_id: execution.visitor_id
+        }
 
         :ok =
           publish(record, "execution.started", execution.event_seq, %{

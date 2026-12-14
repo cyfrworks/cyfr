@@ -93,6 +93,11 @@ defmodule Sanctum.QuestionsTest do
     %{user: user, athanor: athanor, ctx: ctx, token: token}
   end
 
+  # A visit's use of a share of `ctx`'s athanor by `visitor_id`, as the
+  # admission of a visit's root names it (`Cyfr.Test.Visit.use!/2`).
+  defp visit(_ctx, nil), do: []
+  defp visit(ctx, visitor_id), do: [share_use: Cyfr.Test.Visit.use!(ctx, visitor_id)]
+
   defp session_ctx(user, athanor), do: elem(session!(user, athanor), 0)
 
   # A session of the person in their athanor: its context, as a page's
@@ -139,8 +144,9 @@ defmodule Sanctum.QuestionsTest do
 
   # A running root of the reagent in the person's athanor, with its
   # current attempt, as the host hands it to an ask: a visit's when
-  # `visitor_id` names its visitor, and with `parent`, a running root's
-  # child, its row naming no visitor.
+  # `visitor_id` names its visitor, admitted with that person's use of a
+  # share (`visit/2`), and with `parent`, a running root's child, its row
+  # naming no visitor.
   defp run!(%{ctx: ctx, release: release}, opts \\ []) do
     id = Prima.UUID7.execution_id()
     parent = Keyword.get(opts, :parent)
@@ -149,7 +155,7 @@ defmodule Sanctum.QuestionsTest do
     {lineage, under} =
       if parent,
         do: {%{parent_execution_id: parent.execution_id}, [parent_attempt: parent.attempt_id]},
-        else: {%{visitor_id: Keyword.get(opts, :visitor_id)}, []}
+        else: {%{}, visit(ctx, Keyword.get(opts, :visitor_id))}
 
     {:ok, grant} =
       Sanctum.ExecutionStanding.capture(
@@ -2437,7 +2443,7 @@ defmodule Sanctum.QuestionsTest do
         })
       end
 
-      root = attached.(visitor_id: visitor.user.id)
+      root = attached.(share_use: Cyfr.Test.Visit.use!(person.ctx, visitor.user.id))
       assert %{"error" => "asked"} = ask.(root)
       assert {:error, ^sentence} = Cyfr.Test.AttemptWaiter.await(root.pid, root.close)
 
@@ -2450,7 +2456,7 @@ defmodule Sanctum.QuestionsTest do
 
       # A child names no visitor; its root's row does, and its stop ends
       # the root with the same words.
-      parent = attached.(visitor_id: visitor.user.id)
+      parent = attached.(share_use: Cyfr.Test.Visit.use!(person.ctx, visitor.user.id))
 
       child =
         attached.(
