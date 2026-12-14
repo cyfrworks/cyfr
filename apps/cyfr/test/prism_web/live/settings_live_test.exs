@@ -2215,18 +2215,19 @@ defmodule PrismWeb.SettingsLiveTest do
                ]
              ]
 
-      # Below the width its four columns fit at, the table is no table:
-      # its heading goes and each row and cell stacks, so nothing scrolls
+      # Below the width its four columns fit at, the page's own and not the
+      # window's (the shared table's), the table is no table: its heading
+      # goes from sight and each row and cell stacks, so nothing scrolls
       # sideways and no column is held in place.
       classes = fn selector ->
         table |> LazyHTML.query(selector) |> Enum.flat_map(&LazyHTML.attribute(&1, "class"))
       end
 
       for {selector, narrow, wide} <- [
-            {"table", "block", "sm:table"},
-            {"thead", "hidden", "sm:table-header-group"},
-            {"tbody tr", "block", "sm:table-row"},
-            {"tbody td", ~r/\b(inline-)?block\b/, "sm:table-cell"}
+            {"table", "block", "@3xl:table"},
+            {"thead", "sr-only", "@3xl:not-sr-only"},
+            {"tbody tr", "block", "@3xl:table-row"},
+            {"tbody td", ~r/\bblock\b/, "@3xl:table-cell"}
           ],
           class <- classes.(selector) do
         assert class =~ narrow

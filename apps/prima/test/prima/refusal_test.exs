@@ -880,7 +880,7 @@ defmodule Prima.RefusalTest do
     end
 
     test "a push with no usable token names the sync that mints one" do
-      assert Refusal.message(:registry_token_missing) =~ "push tokens on the Registry page"
+      assert Refusal.message(:registry_token_missing) =~ "get a push token on the Registry page"
     end
 
     test "every registry refusal CYFR passes on is a reason of the table" do

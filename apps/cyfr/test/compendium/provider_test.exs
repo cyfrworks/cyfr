@@ -1019,7 +1019,7 @@ defmodule Compendium.ProviderTest do
                  "reference" => "r:local.pushed-tool:1.0.0"
                })
 
-      assert err_msg(reason) =~ "push tokens on the Registry page"
+      assert err_msg(reason) =~ "get a push token on the Registry page"
       refute_received {:registry_request, _}
     end
 
@@ -1044,7 +1044,7 @@ defmodule Compendium.ProviderTest do
                  "reference" => "r:local.pushed-tool:1.0.0"
                })
 
-      assert err_msg(reason) =~ "push tokens on the Registry page"
+      assert err_msg(reason) =~ "get a push token on the Registry page"
       assert {:error, :not_found} = Registry.CredentialStore.get(ctx, registry, "testns")
     end
 
