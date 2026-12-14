@@ -432,6 +432,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
          socket
          |> assign(:editor, nil)
          |> assign(:pack_open, editor.pack)
+         |> reread_open()
          |> load_packs()
          |> put_flash(:info, saved_words(kind, editor.pack, name))}
 
@@ -440,6 +441,17 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
          put_flash(socket, :error, "Could not keep that scroll: #{error_message(reason)}")}
     end
   end
+
+  # The open scroll read again after a save, so its Edit opens on what
+  # was saved; one that can no longer be read closes.
+  defp reread_open(%{assigns: %{scroll_open: %{pack: pack, folder: folder}}} = socket) do
+    case Aqua.scroll_view(socket.assigns.context, pack, folder) do
+      {:ok, scroll} -> assign(socket, :scroll_open, scroll)
+      {:error, _} -> assign(socket, :scroll_open, nil)
+    end
+  end
+
+  defp reread_open(socket), do: socket
 
   # What a save writes: a new scroll its description and body; an edit
   # only the fields the person changed since the editor opened, so a field
