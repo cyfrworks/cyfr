@@ -620,7 +620,9 @@ defmodule Mix.Tasks.Ops.Gen.Cli do
 
         type = if arg.required, do: type, else: "Field[#{type}]"
         tag = arg.name <> if(arg.required, do: "", else: ",omitzero")
-        {"#{comment(arg.description)}  #{ident(arg.name)} #{type} `json:#{Jason.encode!(tag)}`", nested}
+
+        {"#{comment(arg.description)}  #{ident(arg.name)} #{type} `json:#{Jason.encode!(tag)}`",
+         nested}
       end)
 
     definition = """
@@ -658,6 +660,7 @@ defmodule Mix.Tasks.Ops.Gen.Cli do
   end
 
   defp answer_go_type(%Prima.Arg{type: :json}, _name), do: {"json.RawMessage", ""}
+
   defp answer_go_type(%Prima.Arg{type: {:record, fields}}, name) do
     {definition, nested} = answer_record(name, fields)
     {name, definition <> nested}

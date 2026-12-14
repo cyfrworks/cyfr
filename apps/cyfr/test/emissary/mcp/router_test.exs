@@ -500,7 +500,10 @@ defmodule Emissary.MCP.RouterTest do
 
         assert result == %{
                  "content" => [
-                   %{"type" => "text", "text" => ~s({"error":"Tool returned non-serializable result"})}
+                   %{
+                     "type" => "text",
+                     "text" => ~s({"error":"Tool returned non-serializable result"})
+                   }
                  ],
                  "isError" => false
                }
