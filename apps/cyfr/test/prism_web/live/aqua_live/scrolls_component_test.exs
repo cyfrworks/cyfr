@@ -411,6 +411,59 @@ defmodule PrismWeb.AquaLive.ScrollsComponentTest do
     settled(fn -> has_element?(view, mine, "2 scrolls") end, "mine read again, with fern")
   end
 
+  # Aqua changed the scroll open on the page and its view kept the old
+  # body until it was closed and opened again (the walk's N1). The view
+  # reads again on the notice that reads the packs; an open Edit keeps
+  # what is in it and says the scroll changed.
+  test "a scroll Aqua changes reads again in its open view, and an open Edit keeps its words and says so",
+       %{conn: conn, ctx: ctx} do
+    # Aqua's write, over the revision it read.
+    update = fn content ->
+      {:ok, %{content_digest: read}} = Aqua.skill(ctx, "mine:ivy")
+
+      {:ok, _} =
+        Cyfr.Test.AquaTool.call(ctx, %{
+          "action" => "skill_update",
+          "name" => "mine:ivy",
+          "content" => content,
+          "expected_digest" => read
+        })
+    end
+
+    {:ok, _} =
+      Cyfr.Test.AquaTool.call(ctx, %{
+        "action" => "skill_create",
+        "name" => "mine:ivy",
+        "description" => "Climb walls",
+        "content" => "Climb."
+      })
+
+    {view, _html} = mount_athanor(conn, "/aqua")
+    open_scroll!(view, "ivy")
+
+    update.("Climb higher.")
+
+    settled(
+      fn -> view |> element("#aqua-scroll-open") |> render() =~ "Climb higher." end,
+      "the open scroll read again"
+    )
+
+    edit_scroll!(view)
+    refute render(view) =~ "This scroll changed since you opened it"
+    update.("Climb highest.")
+
+    settled(
+      fn -> view |> element("#aqua-scroll-open") |> render() =~ "Climb highest." end,
+      "the open scroll read again under its Edit"
+    )
+
+    assert view |> element("#aqua-scroll-editor textarea") |> render() =~ "Climb higher."
+
+    assert view |> element("#aqua-scroll-editor") |> render() =~
+             "This scroll changed since you opened it. It now reads as shown below; " <>
+               "a save from this form is refused."
+  end
+
   # A scroll edited in two windows of one person: the second Save wrote
   # over the first with no word (the walk's S29). Each window saves
   # against what it opened; the later one is refused, says so and shows

@@ -82,15 +82,19 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
     {:ok, socket}
   end
 
-  # A pack changed (`Cyfr.Bus.PacksChanged`): read again, unless this
-  # section's own press made the change and read it already, which the
-  # one notice it then hears finds marked fresh.
+  # A pack changed (`Cyfr.Bus.PacksChanged`): the packs and the open
+  # scroll read again, unless this section's own press made the change and
+  # read it already, which the one notice it then hears finds marked
+  # fresh. An open Edit keeps what is in it and says its scroll changed.
   def update(%{heard: true}, %{assigns: %{fresh: true}} = socket),
     do: {:ok, assign(socket, :fresh, false)}
 
   def update(%{heard: true}, %{assigns: %{loaded: true}} = socket) do
     {:noreply, socket} =
-      CyfrWeb.ContextGuard.guard(socket, &{:noreply, load_packs(&1)})
+      CyfrWeb.ContextGuard.guard(
+        socket,
+        &{:noreply, &1 |> load_packs() |> reread_open() |> note_changed()}
+      )
 
     {:ok, socket}
   end
@@ -501,6 +505,21 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
 
   defp reread_open(socket), do: socket
 
+  # The Edit of the open scroll after that scroll was read again: marked
+  # changed when it no longer holds the revision the Edit saves against.
+  defp note_changed(
+         %{
+           assigns: %{
+             editor: %{pack: pack, scroll: scroll, revision: revision} = editor,
+             scroll_open: %{pack: pack, scroll: scroll, content_digest: now}
+           }
+         } = socket
+       )
+       when now != revision,
+       do: assign(socket, :editor, Map.put(editor, :changed, true))
+
+  defp note_changed(socket), do: socket
+
   # What a save writes: a new scroll its description and body; an edit
   # only the fields the person changed since the editor opened, over the
   # version it opened (a scroll changed since refuses it), so a field left
@@ -834,6 +853,9 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
             <span :if={@editor.scroll} class="block font-mono text-xs text-gray-200">
               {@editor.pack}:{@editor.scroll}
             </span>
+            <p :if={@editor[:changed]} role="status" class="text-[11px] text-amber-300">
+              This scroll changed since you opened it. It now reads as shown below; a save from this form is refused.
+            </p>
             <span :if={@editor.pack && @editor.scroll == nil} class="block text-[11px] text-gray-500">
               A new scroll in {@editor.pack}
             </span>

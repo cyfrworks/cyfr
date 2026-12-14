@@ -791,11 +791,12 @@ defmodule PrismWeb.SharedThreadLiveTest do
        %{conn: conn, alice: alice, bob: bob, thread: thread} do
     pane = open!(conn, alice, thread.id)
     words = "Write to " <> thread.title
-    # Its placeholder is short enough for one line at a phone's width: the
-    # chat's name stands in its header and in the box's label.
+    # Its placeholder is one word, whole in the box beside the docked panel
+    # at 1024 as at a phone's width: the chat's name stands in its header
+    # and in the box's label.
     assert has_element?(
              pane,
-             ~s(#shared-input[aria-label="#{words}"][placeholder="Write a message"])
+             ~s(#shared-input[aria-label="#{words}"][placeholder="Message"])
            )
 
     # Its keys are said on the send control.

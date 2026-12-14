@@ -440,31 +440,36 @@ defmodule PrismWeb.ExecutionsLive do
         :if={!@loading && !@error && @groups != []}
         class="overflow-x-auto rounded-lg border border-gray-800 bg-gray-900"
       >
-        <%!-- Fixed to the card's width: each column keeps its share, a long
-              reference or function is cut with its whole text on hover, and
-              the rest wraps, so no row runs past the card. Below the page's
+        <%!-- Fixed to the card's width: Status is as wide as its longest
+              word ("completed"), Duration as a run of seconds ("15000ms", a
+              longer one wrapping inside it), Reference takes what the others
+              leave, a long reference or function is cut with its whole text
+              on hover, and the rest wraps, so no row runs past the card and
+              no cell's words run over the next. Below the page's
               @xl width (its main, a size container) Duration, Execution and
-              Started are left out: the run's row above says its count, time
-              and age, and a row's detail its ids. --%>
+              Started are left out, with no width or padding, since the group
+              row's six columns keep their places, and Reference takes 30%:
+              the run's row above says its count, time and age, and a row's
+              detail its ids. --%>
         <table class="w-full table-fixed">
           <thead class="border-b border-gray-800 bg-gray-900/60">
             <tr>
-              <th class="w-[32%] px-4 py-2 text-left text-[10px] font-medium uppercase tracking-wider text-gray-500">
+              <th class="w-[30%] px-4 py-2 text-left text-[10px] font-medium uppercase tracking-wider text-gray-500 @xl:w-auto">
                 Reference
               </th>
-              <th class="w-[20%] px-4 py-2 text-left text-[10px] font-medium uppercase tracking-wider text-gray-500">
+              <th class="w-[18%] px-4 py-2 text-left text-[10px] font-medium uppercase tracking-wider text-gray-500">
                 Function
               </th>
-              <th class="w-[10%] px-4 py-2 text-left text-[10px] font-medium uppercase tracking-wider text-gray-500">
+              <th class="w-32 px-4 py-2 text-left text-[10px] font-medium uppercase tracking-wider text-gray-500">
                 Status
               </th>
-              <th class="hidden w-[10%] px-4 py-2 text-left text-[10px] font-medium uppercase tracking-wider text-gray-500 @xl:table-cell">
+              <th class="hidden w-0 py-2 @xl:w-24 @xl:px-4 text-left text-[10px] font-medium uppercase tracking-wider text-gray-500 @xl:table-cell">
                 Duration
               </th>
-              <th class="hidden w-[16%] px-4 py-2 text-left text-[10px] font-medium uppercase tracking-wider text-gray-500 @xl:table-cell">
+              <th class="hidden w-0 py-2 @xl:w-[15%] @xl:px-4 text-left text-[10px] font-medium uppercase tracking-wider text-gray-500 @xl:table-cell">
                 Execution
               </th>
-              <th class="hidden w-[12%] px-4 py-2 text-left text-[10px] font-medium uppercase tracking-wider text-gray-500 @xl:table-cell">
+              <th class="hidden w-0 py-2 @xl:w-[11%] @xl:px-4 text-left text-[10px] font-medium uppercase tracking-wider text-gray-500 @xl:table-cell">
                 Started
               </th>
             </tr>
@@ -521,6 +526,7 @@ defmodule PrismWeb.ExecutionsLive do
                     <td
                       class="py-2 text-sm text-gray-300 truncate max-w-0"
                       style={depth_padding(depth)}
+                      title={format_ref(f(exec, :reference))}
                     >
                       <span :if={depth > 0} class="text-gray-600 mr-1">↳</span>
                       {format_ref(f(exec, :reference))}
