@@ -92,7 +92,8 @@ defmodule PrismWeb.AnswersEntriesTest do
                  pulled: [],
                  failed: [],
                  optional_missing: [],
-                 note: nil
+                 # A stale pull's note is the warning it carries.
+                 note: Map.get(answer, :warning)
                },
                entry
       end

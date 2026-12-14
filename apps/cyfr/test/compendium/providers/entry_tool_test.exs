@@ -311,13 +311,8 @@ defmodule Compendium.Providers.EntryToolTest do
     setup %{ctx: ctx} do
       Arca.Cache.init()
       seed = Path.join(System.tmp_dir!(), "entry_seed_#{System.unique_integer([:positive])}")
-      previous = Application.fetch_env!(:arca, :seed_path)
-      Application.put_env(:arca, :seed_path, seed)
-
-      on_exit(fn ->
-        Application.put_env(:arca, :seed_path, previous)
-        File.rm_rf!(seed)
-      end)
+      Prima.Test.Env.put_app_env(:arca, :seed_path, seed)
+      on_exit(fn -> File.rm_rf!(seed) end)
 
       {:ok, _} =
         Arca.Test.UnitFixtures.ship_and_register!(ctx, "r", "local", "almanac", "1.0.0",
