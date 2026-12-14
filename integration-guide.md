@@ -129,7 +129,7 @@ A key's permissions control what operations it can perform. Each is shown on the
 | Scope | On the Page | What It Allows |
 |-------|-------------|----------------|
 | `execute` | Run tools | Run reagents, manage schedules, compile builds |
-| `entry_read` | Download reagents and discover published reagents and tinctures | Get an entry's blobs, discover entries |
+| `entry_read` | Read reagents' and tinctures' metadata and files, discover published ones and list Aqua's models | Get an entry's blobs, discover entries |
 | `storage_read` | Read files, runs and logs | View execution records, a run's events and logs, call logs, enforcement logs, retention config; a key's own runs need it |
 | `entry_manage` | Build and publish reagents and tinctures | Pull, push, create, fork, delete, reset, deprecate and yank entries; claim and verify publishers, mint and manage registry push tokens and members; change Aqua souls, roles, guides and scrolls and their skills. A scroll is a set of written instructions Aqua follows. |
 | `storage_write` | Write files | Set retention policies; write, edit and delete an entry's source; write, delete, offer, accept, decline and withdraw files |

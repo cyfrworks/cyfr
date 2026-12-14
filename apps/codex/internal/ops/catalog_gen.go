@@ -371,7 +371,7 @@ var KeyDefaultPermissions = []string{"execute", "entry_read", "storage_read"}
 // then what it lets the key do, in reading order (Sanctum.ApiKey).
 var KeyPermissions = [][2]string{
 	{"execute", "Run tools"},
-	{"entry_read", "Download reagents and discover published reagents and tinctures"},
+	{"entry_read", "Read reagents' and tinctures' metadata and files, discover published ones and list Aqua's models"},
 	{"storage_read", "Read files, runs and logs"},
 	{"entry_manage", "Build and publish reagents and tinctures"},
 	{"storage_write", "Write files"},
@@ -4499,7 +4499,7 @@ func (args *InvitationRevokeArgs) UnmarshalJSON(data []byte) error {
 type KeyCreateArgs struct {
 	// Human-readable name for the key
 	Name string `json:"name"`
-	// What the key may do, fixed once it is made; omitted, the first preset's: execute (Run tools), entry_read (Download reagents and discover published reagents and tinctures), storage_read (Read files, runs and logs), entry_manage (Build and publish reagents and tinctures), storage_write (Write files), admin (Manage keys, webhooks and programs), vault_read (List OAuth clients)
+	// What the key may do, fixed once it is made; omitted, the first preset's: execute (Run tools), entry_read (Read reagents' and tinctures' metadata and files, discover published ones and list Aqua's models), storage_read (Read files, runs and logs), entry_manage (Build and publish reagents and tinctures), storage_write (Write files), admin (Manage keys, webhooks and programs), vault_read (List OAuth clients)
 	Scope Field[[]string] `json:"scope,omitzero"`
 	// The only tools the key may run, each an entry named without its version (r:local.my-tool) or an outside server's tool (server:tool), fixed once it is made; omitted, it runs any tool
 	Tools Field[[]string] `json:"tools,omitzero"`

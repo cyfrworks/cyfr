@@ -49,7 +49,7 @@ defmodule Sanctum.ApiKey do
   # equal.
   @permissions [
     {"execute", "Run tools"},
-    {"entry_read", "Download reagents and discover published reagents and tinctures"},
+    {"entry_read", "Read reagents' and tinctures' metadata and files, discover published ones and list Aqua's models"},
     {"storage_read", "Read files, runs and logs"},
     {"entry_manage", "Build and publish reagents and tinctures"},
     {"storage_write", "Write files"},
