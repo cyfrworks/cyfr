@@ -375,7 +375,7 @@ defmodule Emissary.OperationContractTest do
         {{:word, class}, nil},
         {{:host, "dispatch_error"}, message}
       ] ->
-        {:error, "was answered #{inspect(got.answer)}, not refused #{class}: #{message}"}
+        {:error, "was answered #{inspect(got.answer)}, not refused #{inspect({class, message})}"}
 
       got.received != [] ->
         {:error, "reached the owner: #{inspect(got.received)}"}
