@@ -291,7 +291,7 @@ expect fail "no answer with the cookie" cookie_holds "$unsigned" '{"error":"tls"
 # the two refusals the home gives an anonymous request: the MCP
 # controller's 401 and the protected mount's redirect to /login.
 listen_request='{"jsonrpc": "2.0", "id": 1, "method": "subscriptions/listen", "params": {"_meta": {}}}'
-rpc_envelope() { printf '{"jsonrpc":"2.0","id":%s,"error":{"code":%s,"message":"%s"}}' "${1:-1}" "${2:--33001}" "${3:-Unauthorized: subscriptions/listen requires authentication}"; }
+rpc_envelope() { printf '{"jsonrpc":"2.0","id":%s,"error":{"code":%s,"message":"%s","data":{"cyfr/refusalClass":"%s"}}}' "${1:-1}" "${2:--33001}" "${3:-Unauthorized: subscriptions/listen requires authentication}" "${4:-unauthenticated}"; }
 # A `standin fetch` answer: status `$1`, headers JSON `$2`, body `$3`.
 fetch_answer() { python3 -I -c 'import json, sys; print(json.dumps({"status": int(sys.argv[1]), "headers": json.loads(sys.argv[2]), "body": sys.argv[3]}))' "$@"; }
 # A from_network answer: curl's header dump `$1` (lines, CRLF-ended as
@@ -324,8 +324,12 @@ both "both MCP requests' auth error at 200" mcp "$(fetch_answer 200 "$mcp_header
 both "both MCP requests' auth error for another request id" mcp "$(fetch_answer 401 "$mcp_headers" "$(rpc_envelope 2)")"
 both "both MCP requests' auth error with a null id" mcp "$(fetch_answer 401 "$mcp_headers" "$(rpc_envelope null)")"
 both "both MCP requests' auth error with another message" mcp "$(fetch_answer 401 "$mcp_headers" "$(rpc_envelope 1 -33001 'Authentication required')")"
-both "both MCP requests' auth error with data added" mcp \
-  "$(fetch_answer 401 "$mcp_headers" '{"jsonrpc":"2.0","id":1,"error":{"code":-33001,"message":"Unauthorized: subscriptions/listen requires authentication","data":{}}}')"
+both "both MCP requests' auth error with another class in its data" mcp \
+  "$(fetch_answer 401 "$mcp_headers" "$(rpc_envelope 1 -33001 'Unauthorized: subscriptions/listen requires authentication' forbidden)")"
+both "both MCP requests' auth error with more in its data" mcp \
+  "$(fetch_answer 401 "$mcp_headers" '{"jsonrpc":"2.0","id":1,"error":{"code":-33001,"message":"Unauthorized: subscriptions/listen requires authentication","data":{"cyfr/refusalClass":"unauthenticated","detail":"x"}}}')"
+both "both MCP requests' auth error without its class" mcp \
+  "$(fetch_answer 401 "$mcp_headers" '{"jsonrpc":"2.0","id":1,"error":{"code":-33001,"message":"Unauthorized: subscriptions/listen requires authentication"}}')"
 both "both MCP requests' auth error with a result beside it" mcp \
   "$(fetch_answer 401 "$mcp_headers" '{"jsonrpc":"2.0","id":1,"result":{},"error":{"code":-33001,"message":"Unauthorized: subscriptions/listen requires authentication"}}')"
 both "both MCP requests' auth error with the id true" mcp "$(fetch_answer 401 "$mcp_headers" "$(rpc_envelope true)")"
