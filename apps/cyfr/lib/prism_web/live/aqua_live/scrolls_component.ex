@@ -433,17 +433,22 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
   end
 
   # What a save writes: a new scroll its description and body; an edit
-  # only the fields changed since the editor opened, so a field left as
-  # it was keeps what stands, whatever was written there since.
+  # only the fields the person changed since the editor opened, so a field
+  # left as it was keeps what stands, whatever was written there since.
+  # A field is compared as the browser gives it back: a text area answers
+  # its lines ended with LF whatever they were drawn with.
   defp written(%{scroll: nil}, params),
     do: %{"description" => params["description"], "content" => params["content"]}
 
   defp written(editor, params) do
     for {field, key} <- [{"description", :description}, {"content", :content}],
-        is_binary(params[field]) and params[field] != Map.fetch!(editor, key),
+        is_binary(params[field]),
+        as_sent(params[field]) != as_sent(Map.fetch!(editor, key)),
         into: %{},
         do: {field, params[field]}
   end
+
+  defp as_sent(text), do: text |> String.replace("\r\n", "\n") |> String.replace("\r", "\n")
 
   defp saved_words(:new_pack, pack, name), do: "Made the pack #{pack} with the scroll #{name}."
   defp saved_words(:scroll, _pack, name), do: "Kept the scroll #{name}."
