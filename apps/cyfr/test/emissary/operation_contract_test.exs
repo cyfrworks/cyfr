@@ -291,8 +291,9 @@ defmodule Emissary.OperationContractTest do
   # operation declares; the cast's verdict on what reached it decides.
   defp expected(_fixture, {door, plane, :frame_state}, action, example) do
     case TinctureWire.decode_message(frame_put(example["args"])) do
+      # The close carries its reason's word, as the protocol defines it.
       {:error, _sentence} ->
-        {:before_gate, {:close, TinctureWire.close_code(:unreadable)}}
+        {:before_gate, {:close, TinctureWire.close_code(:unreadable)}, "unreadable"}
 
       {:ok, {:put, fields}} ->
         reached = %{
@@ -323,8 +324,11 @@ defmodule Emissary.OperationContractTest do
       (driver == :request and outcome["passed"]) && unpreviewable(fixture, action, example)
 
     cond do
-      driver == :turn and example["canonical"] == false ->
-        {:before_gate, "invalid_argument"}
+      # The turn names the call as the model called it, the mirror's tool.
+      driver == :turn and example["canonical"] != nil ->
+        %{"class" => class, "message" => message} = example["canonical"]
+        named = example["tool"] <> "." <> action
+        {:before_gate, class, Mirror.tool(example["tool"]) <> "." <> action <> String.trim_leading(message, named)}
 
       # A request refused before the person is asked answers its frame
       # one class whatever the cause, and no sentence (`PrismWeb.ShellLive`):
@@ -351,10 +355,10 @@ defmodule Emissary.OperationContractTest do
     end
   end
 
-  defp compare({:before_gate, class}, %{answer: answer, received: received, receipt: receipt}) do
+  defp compare({:before_gate, class, message}, %{answer: answer, received: received, receipt: receipt}) do
     cond do
       refusal(answer) == nil -> {:error, "was answered #{inspect(answer)}, not refused"}
-      elem(refusal(answer), 0) != class -> {:error, "was refused #{inspect(refusal(answer))}"}
+      refusal(answer) !== {class, message} -> {:error, "was refused #{inspect(refusal(answer))}"}
       received != [] -> {:error, "reached the owner: #{inspect(received)}"}
       receipt != [] -> {:error, "the gate recorded #{inspect(receipt)}"}
       true -> :ok

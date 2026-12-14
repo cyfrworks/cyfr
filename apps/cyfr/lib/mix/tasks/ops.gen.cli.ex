@@ -299,8 +299,9 @@ defmodule Mix.Tasks.Ops.Gen.Cli do
   `in_chain`, the verdict on the in-chain plane when the example carries
   an argument the chain's host stamps (`stamped`,
   `Prima.Operation.host_stamped/0`), which the gate drops before the cast;
-  `canonical: false` when the canonical form refuses a value
-  (`Prima.JCS`), which a turn refuses before the gate; and `type_holds`,
+  `canonical` when the canonical form refuses a value (`Prima.JCS`): the
+  class and sentence a turn refuses it with before the gate, the call
+  named as the catalog names it; and `type_holds`,
   when the cast refuses only for a value constraint a generated argument
   type carries no check for (an `enum`, `min`, `max` or `pattern` at any
   depth), why the command line's type holds a value the cast refuses,
@@ -389,7 +390,9 @@ defmodule Mix.Tasks.Ops.Gen.Cli do
     |> put_if(:in_chain in operation.planes and stamped != %{}, "in_chain", fn ->
       outcome(operation, Map.drop(args, Map.keys(stamped)))
     end)
-    |> put_if(match?({:error, _}, Prima.JCS.encode(args)), "canonical", false)
+    |> put_if(match?({:error, _}, Prima.JCS.encode(args)), "canonical", fn ->
+      turn_refusal(operation, args)
+    end)
     |> put_if(
       Map.has_key?(outcome, "refused") and
         Map.has_key?(outcome(constrained(operation, []), args), "passed"),
@@ -426,6 +429,16 @@ defmodule Mix.Tasks.Ops.Gen.Cli do
     do: {kind, constrained(item, kept)}
 
   defp constrained_type(type, _kept), do: type
+
+  # How a turn refuses a call whose arguments the canonical form refuses,
+  # before the gate (`Aqua.Loop.Binding.resolve/3`), the call named as the
+  # catalog names it.
+  defp turn_refusal(operation, args) do
+    {:error, {class, message}} =
+      Aqua.Loop.Binding.resolve(operation.tool <> "." <> operation.action, args)
+
+    %{"class" => Atom.to_string(class), "message" => message}
+  end
 
   defp outcome(operation, args) do
     definition = %{name: operation.tool, operations: [operation]}
