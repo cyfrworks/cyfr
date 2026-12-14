@@ -28,7 +28,8 @@ defmodule Mix.Tasks.Ops.Gen.Cli do
   the command line reads its answer into (`ops.ReadAnswer`), and
   `AnswerFor` names it: a record a struct whose fields are required only
   when every record entry requires them, an optional field a `Field`, a
-  nullable one a pointer, a JSON value a `json.RawMessage` kept whole, a
+  nullable one a pointer, an integer an `Int` (a number with no fraction,
+  as the cast reads one), a JSON value a `json.RawMessage` kept whole, a
   string enum a string type that reads only its values; an answer with
   any entry not a record is a `json.RawMessage`.
 
@@ -339,7 +340,8 @@ defmodule Mix.Tasks.Ops.Gen.Cli do
 
   An operation that declares what it answers carries `answers`: for
   each entry by name, its `full` and `least` examples
-  (`Prima.Operation.example_answer/3`), as the wire carries them.
+  (`Prima.Operation.example_answer/3`), as the wire carries them, and
+  `whole`, the full one with every integer written with a zero fraction.
   """
   @spec vector([Prima.Operation.t()]) :: String.t()
   def vector(operations \\ all_operations()) do
@@ -385,14 +387,36 @@ defmodule Mix.Tasks.Ops.Gen.Cli do
   end
 
   defp answers(operation) do
-    Map.new(operation.answers, fn %Prima.Arg{name: entry} ->
+    Map.new(Prima.Operation.entries(operation), fn %Prima.Arg{name: entry} = declared ->
+      full = Prima.Operation.example_answer(operation, entry, :full)
+
       {entry,
        %{
-         "full" => Prima.Operation.example_answer(operation, entry, :full),
-         "least" => Prima.Operation.example_answer(operation, entry, :least)
+         "full" => full,
+         "least" => Prima.Operation.example_answer(operation, entry, :least),
+         "whole" => whole(declared, full)
        }}
     end)
   end
+
+  # The full example with every integer written as a number with a zero
+  # fraction (1.0), which every reader reads as that integer, as the
+  # cast does.
+  defp whole(%Prima.Arg{type: :integer}, value) when is_integer(value), do: value * 1.0
+
+  defp whole(%Prima.Arg{type: {:record, fields}}, %{} = record) do
+    Map.new(record, fn {key, value} ->
+      {key, whole(Enum.find(fields, &(&1.name == to_string(key))), value)}
+    end)
+  end
+
+  defp whole(%Prima.Arg{type: {:array, item}}, list) when is_list(list),
+    do: Enum.map(list, &whole(item, &1))
+
+  defp whole(%Prima.Arg{type: {:map, item}}, %{} = map),
+    do: Map.new(map, fn {key, value} -> {key, whole(item, value)} end)
+
+  defp whole(_declared, value), do: value
 
   defp changes(operation, %Prima.Arg{name: name} = arg, base) do
     absent = if arg.required, do: [{"#{name} absent", Map.delete(base, name)}], else: []
@@ -577,7 +601,8 @@ defmodule Mix.Tasks.Ops.Gen.Cli do
     ~s(\tcase "#{operation.tool}.#{operation.action}":\n\t\treturn &#{name}{})
   end
 
-  defp answer_type(%Prima.Operation{answers: answers} = operation) do
+  defp answer_type(%Prima.Operation{} = operation) do
+    answers = Prima.Operation.entries(operation)
     name = ident(operation.tool) <> ident(operation.action) <> "Answer"
     what = "#{operation.tool}.#{operation.action}"
 
@@ -660,6 +685,7 @@ defmodule Mix.Tasks.Ops.Gen.Cli do
   end
 
   defp answer_go_type(%Prima.Arg{type: :json}, _name), do: {"json.RawMessage", ""}
+  defp answer_go_type(%Prima.Arg{type: :integer}, _name), do: {"Int", ""}
 
   defp answer_go_type(%Prima.Arg{type: {:record, fields}}, name) do
     {definition, nested} = answer_record(name, fields)

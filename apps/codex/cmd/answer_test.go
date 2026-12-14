@@ -42,8 +42,14 @@ func contractAnswer(t *testing.T, operation, entry, size string, set map[string]
 		if !ok {
 			t.Fatalf("%s declares no %s answer %s", operation, size, entry)
 		}
+		if len(set) == 0 {
+			return string(example)
+		}
+		// Numbers kept as the vector writes them.
 		var answer any
-		if err := json.Unmarshal(example, &answer); err != nil {
+		decoder := json.NewDecoder(bytes.NewReader(example))
+		decoder.UseNumber()
+		if err := decoder.Decode(&answer); err != nil {
 			t.Fatal(err)
 		}
 		if record, ok := answer.(map[string]any); ok {
@@ -118,3 +124,30 @@ func TestAnswered_AnActsUnreadableAnswerIsShownAsGiven(t *testing.T) {
 		t.Errorf("a readable answer printed %q %q, read %+v", out, errOut, answer)
 	}
 }
+
+// What answered says it showed is on the screen, an empty object and null
+// included, under either output.
+func TestAnswered_ShowsAnEmptyOrNullAnswer(t *testing.T) {
+	t.Cleanup(func() { flagJSON = false })
+	for _, asJSON := range []bool{false, true} {
+		flagJSON = asJSON
+		for _, result := range []map[string]any{{}, nil} {
+			var answer ops.ScheduleDeleteAnswer
+			out, _ := outputs(t, func() { answered("schedule.delete", result, &answer) })
+			if strings.TrimSpace(out) == "" {
+				t.Errorf("--json=%v: nothing shown for %#v", asJSON, result)
+			}
+		}
+	}
+}
+
+// The examples reach a reader as the vector writes them, numbers kept.
+func TestContractAnswer_KeepsTheVectorsNumbers(t *testing.T) {
+	full := contractAnswer(t, "schedule.get", "schedule", "full", nil)
+	for _, number := range []string{"9007199254740993", "1.0"} {
+		if !strings.Contains(full, number) {
+			t.Errorf("the example lost %s: %s", number, full)
+		}
+	}
+}
+

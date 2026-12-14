@@ -83,7 +83,7 @@ defmodule Sanctum.Gate.CliGenerationTest do
     assert rendered =~ ~s(Refreshed string `json:"refreshed"`)
     assert rendered =~ ~s(State Field[ExampleRefreshAnswerState] `json:"state,omitzero"`)
     assert rendered =~ ~s(Failed Field[[]string] `json:"failed,omitzero"`)
-    assert rendered =~ ~s(Next Field[*int] `json:"next,omitzero"`)
+    assert rendered =~ ~s(Next Field[*Int] `json:"next,omitzero"`)
     assert rendered =~ ~s(Own Field[json.RawMessage] `json:"own,omitzero"`)
     assert rendered =~ "Items Field[[]ExampleRefreshAnswerItemsItem]"
     assert rendered =~ ~s[decodeEnum(data, (*string)(value), "on", "off")]
@@ -111,7 +111,8 @@ defmodule Sanctum.Gate.CliGenerationTest do
     assert vectored["answers"] == %{
              "item" => %{
                "full" => %{"id" => "x", "own" => %{"n" => 9_007_199_254_740_993, "f" => 1.0}},
-               "least" => %{"id" => "x"}
+               "least" => %{"id" => "x"},
+               "whole" => %{"id" => "x", "own" => %{"n" => 9_007_199_254_740_993, "f" => 1.0}}
              }
            }
 

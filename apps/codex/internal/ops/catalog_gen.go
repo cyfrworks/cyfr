@@ -8763,21 +8763,21 @@ type ScheduleCreateAnswer struct {
 	ThreadId          *string `json:"thread_id"`
 	Reference         string  `json:"reference"`
 	ResolvedReference string  `json:"resolved_reference"`
-	// What an update sends back to be refused if it moved
+	// The schedule's definition as read
 	Definition   string                          `json:"definition"`
 	Input        json.RawMessage                 `json:"input"`
 	Metadata     json.RawMessage                 `json:"metadata"`
 	Status       ScheduleCreateAnswerStatus      `json:"status"`
 	Concurrency  ScheduleCreateAnswerConcurrency `json:"concurrency"`
 	MissedRuns   ScheduleCreateAnswerMissedRuns  `json:"missed_runs"`
-	CatchUpLimit *int                            `json:"catch_up_limit"`
+	CatchUpLimit *Int                            `json:"catch_up_limit"`
 	// ISO 8601
 	NextRunAt *string `json:"next_run_at"`
 	// ISO 8601
 	LastRunAt       *string `json:"last_run_at"`
 	LastExecutionId *string `json:"last_execution_id"`
-	RunCount        int     `json:"run_count"`
-	ErrorCount      int     `json:"error_count"`
+	RunCount        Int     `json:"run_count"`
+	ErrorCount      Int     `json:"error_count"`
 	LastError       *string `json:"last_error"`
 	// ISO 8601
 	CreatedAt string `json:"created_at"`
@@ -8848,21 +8848,21 @@ type ScheduleGetAnswer struct {
 	ThreadId          *string `json:"thread_id"`
 	Reference         string  `json:"reference"`
 	ResolvedReference string  `json:"resolved_reference"`
-	// What an update sends back to be refused if it moved
+	// The schedule's definition as read
 	Definition   string                       `json:"definition"`
 	Input        json.RawMessage              `json:"input"`
 	Metadata     json.RawMessage              `json:"metadata"`
 	Status       ScheduleGetAnswerStatus      `json:"status"`
 	Concurrency  ScheduleGetAnswerConcurrency `json:"concurrency"`
 	MissedRuns   ScheduleGetAnswerMissedRuns  `json:"missed_runs"`
-	CatchUpLimit *int                         `json:"catch_up_limit"`
+	CatchUpLimit *Int                         `json:"catch_up_limit"`
 	// ISO 8601
 	NextRunAt *string `json:"next_run_at"`
 	// ISO 8601
 	LastRunAt       *string `json:"last_run_at"`
 	LastExecutionId *string `json:"last_execution_id"`
-	RunCount        int     `json:"run_count"`
-	ErrorCount      int     `json:"error_count"`
+	RunCount        Int     `json:"run_count"`
+	ErrorCount      Int     `json:"error_count"`
 	LastError       *string `json:"last_error"`
 	// ISO 8601
 	CreatedAt string `json:"created_at"`
@@ -8910,7 +8910,7 @@ type ScheduleListAnswer struct {
 	Schedules []ScheduleListAnswerSchedulesItem `json:"schedules"`
 	More      bool                              `json:"more"`
 	// The offset of the next page, null when no more remain
-	NextOffset *int `json:"next_offset"`
+	NextOffset *Int `json:"next_offset"`
 }
 
 // UnmarshalJSON reads a required field's presence and ignores a field it does not name.
@@ -8933,21 +8933,21 @@ type ScheduleListAnswerSchedulesItem struct {
 	ThreadId          *string `json:"thread_id"`
 	Reference         string  `json:"reference"`
 	ResolvedReference string  `json:"resolved_reference"`
-	// What an update sends back to be refused if it moved
+	// The schedule's definition as read
 	Definition   string                                     `json:"definition"`
 	Input        json.RawMessage                            `json:"input"`
 	Metadata     json.RawMessage                            `json:"metadata"`
 	Status       ScheduleListAnswerSchedulesItemStatus      `json:"status"`
 	Concurrency  ScheduleListAnswerSchedulesItemConcurrency `json:"concurrency"`
 	MissedRuns   ScheduleListAnswerSchedulesItemMissedRuns  `json:"missed_runs"`
-	CatchUpLimit *int                                       `json:"catch_up_limit"`
+	CatchUpLimit *Int                                       `json:"catch_up_limit"`
 	// ISO 8601
 	NextRunAt *string `json:"next_run_at"`
 	// ISO 8601
 	LastRunAt       *string `json:"last_run_at"`
 	LastExecutionId *string `json:"last_execution_id"`
-	RunCount        int     `json:"run_count"`
-	ErrorCount      int     `json:"error_count"`
+	RunCount        Int     `json:"run_count"`
+	ErrorCount      Int     `json:"error_count"`
 	LastError       *string `json:"last_error"`
 	// ISO 8601
 	CreatedAt string `json:"created_at"`
@@ -9000,21 +9000,21 @@ type SchedulePauseAnswer struct {
 	ThreadId          *string `json:"thread_id"`
 	Reference         string  `json:"reference"`
 	ResolvedReference string  `json:"resolved_reference"`
-	// What an update sends back to be refused if it moved
+	// The schedule's definition as read
 	Definition   string                         `json:"definition"`
 	Input        json.RawMessage                `json:"input"`
 	Metadata     json.RawMessage                `json:"metadata"`
 	Status       SchedulePauseAnswerStatus      `json:"status"`
 	Concurrency  SchedulePauseAnswerConcurrency `json:"concurrency"`
 	MissedRuns   SchedulePauseAnswerMissedRuns  `json:"missed_runs"`
-	CatchUpLimit *int                           `json:"catch_up_limit"`
+	CatchUpLimit *Int                           `json:"catch_up_limit"`
 	// ISO 8601
 	NextRunAt *string `json:"next_run_at"`
 	// ISO 8601
 	LastRunAt       *string `json:"last_run_at"`
 	LastExecutionId *string `json:"last_execution_id"`
-	RunCount        int     `json:"run_count"`
-	ErrorCount      int     `json:"error_count"`
+	RunCount        Int     `json:"run_count"`
+	ErrorCount      Int     `json:"error_count"`
 	LastError       *string `json:"last_error"`
 	// ISO 8601
 	CreatedAt string `json:"created_at"`
@@ -9067,21 +9067,21 @@ type ScheduleReResolveAnswer struct {
 	ThreadId          *string `json:"thread_id"`
 	Reference         string  `json:"reference"`
 	ResolvedReference string  `json:"resolved_reference"`
-	// What an update sends back to be refused if it moved
+	// The schedule's definition as read
 	Definition   string                             `json:"definition"`
 	Input        json.RawMessage                    `json:"input"`
 	Metadata     json.RawMessage                    `json:"metadata"`
 	Status       ScheduleReResolveAnswerStatus      `json:"status"`
 	Concurrency  ScheduleReResolveAnswerConcurrency `json:"concurrency"`
 	MissedRuns   ScheduleReResolveAnswerMissedRuns  `json:"missed_runs"`
-	CatchUpLimit *int                               `json:"catch_up_limit"`
+	CatchUpLimit *Int                               `json:"catch_up_limit"`
 	// ISO 8601
 	NextRunAt *string `json:"next_run_at"`
 	// ISO 8601
 	LastRunAt       *string `json:"last_run_at"`
 	LastExecutionId *string `json:"last_execution_id"`
-	RunCount        int     `json:"run_count"`
-	ErrorCount      int     `json:"error_count"`
+	RunCount        Int     `json:"run_count"`
+	ErrorCount      Int     `json:"error_count"`
 	LastError       *string `json:"last_error"`
 	// ISO 8601
 	CreatedAt string `json:"created_at"`
@@ -9134,21 +9134,21 @@ type ScheduleResumeAnswer struct {
 	ThreadId          *string `json:"thread_id"`
 	Reference         string  `json:"reference"`
 	ResolvedReference string  `json:"resolved_reference"`
-	// What an update sends back to be refused if it moved
+	// The schedule's definition as read
 	Definition   string                          `json:"definition"`
 	Input        json.RawMessage                 `json:"input"`
 	Metadata     json.RawMessage                 `json:"metadata"`
 	Status       ScheduleResumeAnswerStatus      `json:"status"`
 	Concurrency  ScheduleResumeAnswerConcurrency `json:"concurrency"`
 	MissedRuns   ScheduleResumeAnswerMissedRuns  `json:"missed_runs"`
-	CatchUpLimit *int                            `json:"catch_up_limit"`
+	CatchUpLimit *Int                            `json:"catch_up_limit"`
 	// ISO 8601
 	NextRunAt *string `json:"next_run_at"`
 	// ISO 8601
 	LastRunAt       *string `json:"last_run_at"`
 	LastExecutionId *string `json:"last_execution_id"`
-	RunCount        int     `json:"run_count"`
-	ErrorCount      int     `json:"error_count"`
+	RunCount        Int     `json:"run_count"`
+	ErrorCount      Int     `json:"error_count"`
 	LastError       *string `json:"last_error"`
 	// ISO 8601
 	CreatedAt string `json:"created_at"`
@@ -9201,21 +9201,21 @@ type ScheduleUpdateAnswer struct {
 	ThreadId          *string `json:"thread_id"`
 	Reference         string  `json:"reference"`
 	ResolvedReference string  `json:"resolved_reference"`
-	// What an update sends back to be refused if it moved
+	// The schedule's definition as read
 	Definition   string                          `json:"definition"`
 	Input        json.RawMessage                 `json:"input"`
 	Metadata     json.RawMessage                 `json:"metadata"`
 	Status       ScheduleUpdateAnswerStatus      `json:"status"`
 	Concurrency  ScheduleUpdateAnswerConcurrency `json:"concurrency"`
 	MissedRuns   ScheduleUpdateAnswerMissedRuns  `json:"missed_runs"`
-	CatchUpLimit *int                            `json:"catch_up_limit"`
+	CatchUpLimit *Int                            `json:"catch_up_limit"`
 	// ISO 8601
 	NextRunAt *string `json:"next_run_at"`
 	// ISO 8601
 	LastRunAt       *string `json:"last_run_at"`
 	LastExecutionId *string `json:"last_execution_id"`
-	RunCount        int     `json:"run_count"`
-	ErrorCount      int     `json:"error_count"`
+	RunCount        Int     `json:"run_count"`
+	ErrorCount      Int     `json:"error_count"`
 	LastError       *string `json:"last_error"`
 	// ISO 8601
 	CreatedAt string `json:"created_at"`

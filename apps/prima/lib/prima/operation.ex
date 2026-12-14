@@ -110,7 +110,8 @@ defmodule Prima.Operation do
   its `name` the variant's, unique within the action, its `description`
   saying which arguments pick it. Any type may stand at the top; a
   record is closed. An action that waits gets one more entry from here,
-  never written by its owner: `"woken"`, the string `woken_answer/0`. A
+  never written by its owner: `"woken"`, the string `woken_answer/0`
+  (`entries/1`, which every reader of the entries reads). A
   tool's output schema derives from it (`output_schema/1`), narrowed as
   its input schema is, and `answer_error/3` and `example_answer/3` hold
   an answer to it and build one from it; nothing at the gate checks an
@@ -276,17 +277,19 @@ defmodule Prima.Operation do
         Keyword.merge(opts, tool: tool, action: action, description: description, args: args)
       )
 
-    if is_list(op.answers) and Enum.any?(op.answers, &match?(%Arg{name: "woken"}, &1)),
-      do: raise(ArgumentError, "woken is the answer Prima.Operation adds to a wait")
-
-    op =
-      if op.waits == true and is_list(op.answers),
-        do: %{op | answers: op.answers ++ [woken()]},
-        else: op
-
     validate!(op)
     op
   end
+
+  @doc """
+  Every entry a success of `op` may take: its declared `answers`, and on
+  an action that waits the `"woken"` string after them, however the
+  operation was built. Nil for an action that declares none.
+  """
+  @spec entries(t()) :: [Arg.t()] | nil
+  def entries(%__MODULE__{answers: nil}), do: nil
+  def entries(%__MODULE__{waits: true, answers: answers}), do: answers ++ [woken()]
+  def entries(%__MODULE__{answers: answers}), do: answers
 
   defp woken,
     do:
@@ -346,12 +349,29 @@ defmodule Prima.Operation do
 
   defp validate_answers!(%__MODULE__{answers: nil}), do: :ok
 
-  defp validate_answers!(%__MODULE__{answers: [_ | _] = answers}) do
+  defp validate_answers!(%__MODULE__{answers: [_ | _] = answers} = op) do
     unless Enum.all?(answers, &is_struct(&1, Arg)),
       do: raise(ArgumentError, "answers are a non-empty list of value declarations")
 
+    if Enum.any?(answers, &(&1.name == "woken")),
+      do: raise(ArgumentError, "woken is the answer Prima.Operation adds to a wait")
+
     # The record check: unique non-empty names, each a valid declaration.
     _ = Arg.schema(answers)
+
+    Enum.each(answers, &validate_answer_enums!/1)
+
+    # Every example is one its entry's check accepts, or the declaration
+    # holds a constraint no example can be made for.
+    for %Arg{name: name} <- answers, size <- [:full, :least] do
+      if answer_error(op, name, example_answer(op, name, size)),
+        do:
+          raise(
+            ArgumentError,
+            "answer #{name} declares a constraint no #{size} example meets: " <>
+              "an answer's pattern, or bounds a record's fields cannot reach, are not supported"
+          )
+    end
 
     for {name, [_, _ | _] = types} <-
           answers
@@ -369,6 +389,24 @@ defmodule Prima.Operation do
 
   defp validate_answers!(%__MODULE__{}),
     do: raise(ArgumentError, "answers are a non-empty list of value declarations")
+
+  # The command line reads an answer's enum as a string type that lists
+  # its values, so an answer's enum lists strings alone.
+  defp validate_answer_enums!(%Arg{enum: enum, type: type} = arg) do
+    unless is_nil(enum) or (type == :string and Enum.all?(enum, &is_binary/1)),
+      do:
+        raise(
+          ArgumentError,
+          "answer field #{arg.name || "item"} declares an enum of other than strings, " <>
+            "which an answer does not support"
+        )
+
+    case type do
+      {:record, fields} -> Enum.each(fields, &validate_answer_enums!/1)
+      {kind, item} when kind in [:array, :map] -> validate_answer_enums!(item)
+      _scalar -> :ok
+    end
+  end
 
   # What one field is across a tool's answers: its type and constraints,
   # not its presence or its words.
@@ -543,7 +581,7 @@ defmodule Prima.Operation do
   """
   @spec output_schema([t()]) :: map() | nil
   def output_schema(operations) when is_list(operations) do
-    entries = Enum.flat_map(operations, &(&1.answers || [nil]))
+    entries = Enum.flat_map(operations, &(entries(&1) || [nil]))
 
     if entries != [] and Enum.all?(entries, &object_entry?/1) do
       case entries |> Enum.map(&Arg.value_schema/1) |> Enum.uniq() do
@@ -567,7 +605,7 @@ defmodule Prima.Operation do
   """
   @spec answer_error(t(), String.t(), term()) :: String.t() | nil
   def answer_error(%__MODULE__{} = op, entry, answer) when is_binary(entry) do
-    case Enum.find(op.answers || [], &(&1.name == entry)) do
+    case Enum.find(entries(op) || [], &(&1.name == entry)) do
       nil ->
         "#{op.tool}.#{op.action} declares no answer named #{entry}"
 
@@ -594,9 +632,10 @@ defmodule Prima.Operation do
   """
   @spec example_answer(t(), String.t(), :full | :least) :: term()
   def example_answer(%__MODULE__{} = op, entry, size) when size in [:full, :least] do
-    case Enum.find(op.answers || [], &(&1.name == entry)) do
+    case Enum.find(entries(op) || [], &(&1.name == entry)) do
       nil -> raise ArgumentError, "#{op.tool}.#{op.action} declares no answer named #{entry}"
-      declared -> example(%{declared | nullable: false}, size)
+      declared when size == :full -> example(%{declared | nullable: false}, size)
+      declared -> example(declared, size)
     end
   end
 
@@ -604,9 +643,13 @@ defmodule Prima.Operation do
   defp example(%Arg{enum: [first | _]}, _size), do: first
   defp example(%Arg{type: :json}, :least), do: nil
   defp example(%Arg{type: :json}, :full), do: @example_json
-  defp example(%Arg{type: :string} = arg, _size), do: String.duplicate("x", max(arg.min || 1, 1))
-  defp example(%Arg{type: :integer} = arg, _size), do: arg.min || min(1, arg.max || 1)
-  defp example(%Arg{type: :number} = arg, _size), do: arg.min || min(1.5, arg.max || 1.5)
+
+  defp example(%Arg{type: :string} = arg, _size),
+    do: String.duplicate("x", within(max(arg.min || 1, 1), arg.max))
+
+  defp example(%Arg{type: :integer, min: nil} = arg, _size), do: within(1, arg.max)
+  defp example(%Arg{type: :integer, min: low}, _size), do: ceil(low)
+  defp example(%Arg{type: :number} = arg, _size), do: arg.min || within(1.5, arg.max)
   defp example(%Arg{type: :boolean}, :least), do: false
   defp example(%Arg{type: :boolean}, :full), do: true
 
@@ -633,7 +676,10 @@ defmodule Prima.Operation do
   end
 
   defp items(%Arg{min: min}, :least), do: min || 0
-  defp items(%Arg{min: min}, :full), do: max(min || 1, 1)
+  defp items(%Arg{min: min, max: max}, :full), do: within(max(min || 1, 1), max)
+
+  defp within(value, nil), do: value
+  defp within(value, high), do: min(value, high)
 
   @doc "An action's access/effect annotations, with absent optional fields omitted."
   @spec annotations(t()) :: map()

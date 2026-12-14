@@ -32,7 +32,7 @@ defmodule Prima.Test.Answers do
     assert error == nil, "#{tool}.#{action} is not its #{entry} answer: #{error}"
 
     with %Prima.Arg{type: {:record, fields}} <-
-           Enum.find(operation.answers, &(&1.name == entry)),
+           Enum.find(Prima.Operation.entries(operation), &(&1.name == entry)),
          true <- is_map(answer) do
       for %Prima.Arg{required: true, name: name} <- fields do
         without = Map.reject(answer, fn {key, _value} -> to_string(key) == name end)

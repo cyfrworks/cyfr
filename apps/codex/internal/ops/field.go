@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"math/big"
 	"reflect"
 )
 
@@ -74,6 +75,30 @@ func ReadAnswer(result map[string]any, target any) error {
 	return decoder.Decode(target)
 }
 
+// Int is an answer's integer, read as Prima's cast reads one: a JSON number
+// with no fraction, so 25 and 25.0 are both 25.
+type Int int
+
+// UnmarshalJSON reads a number with no fraction that an int holds.
+func (value *Int) UnmarshalJSON(data []byte) error {
+	var number json.Number
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	if err := decoder.Decode(&number); err != nil {
+		return err
+	}
+	whole, ok := new(big.Float).SetString(number.String())
+	if !ok || !whole.IsInt() {
+		return fmt.Errorf("%s is not an integer", number)
+	}
+	read, accuracy := whole.Int64()
+	if accuracy != big.Exact || int64(int(read)) != read {
+		return fmt.Errorf("%s is out of range", number)
+	}
+	*value = Int(read)
+	return nil
+}
+
 // decodeEnum reads a string that must be one of values.
 func decodeEnum(data []byte, target *string, values ...string) error {
 	var value string
@@ -119,6 +144,22 @@ func decodeFields(data []byte, target any, strict bool) error {
 				return fmt.Errorf("field %s: %w", name, err)
 			}
 		}
+	}
+	if !strict {
+		// Go's decoder folds case, so a field the type does not name but
+		// spells like one it does would be read into it: only the fields
+		// named exactly are decoded.
+		named := make(map[string]json.RawMessage, len(raw))
+		for name, value := range raw {
+			if allowed[name] {
+				named[name] = value
+			}
+		}
+		filtered, err := json.Marshal(named)
+		if err != nil {
+			return err
+		}
+		data = filtered
 	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.UseNumber()

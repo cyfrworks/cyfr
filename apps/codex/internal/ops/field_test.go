@@ -4,7 +4,10 @@
 package ops
 
 import (
+	"bytes"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -159,5 +162,63 @@ func TestReadAnswerHoldsTheDeclaredShape(t *testing.T) {
 	}
 	if extra, ok := present.Extra.Get(); !ok || string(extra) != `{"k":[1]}` {
 		t.Errorf("an optional JSON value read %s, %v", extra, ok)
+	}
+}
+
+// An integer is read as Prima reads one: a number with no fraction is that
+// integer. A field the type does not name is ignored whatever its case.
+func TestReadAnswerReadsWholeNumbersAndIgnoresUnknownCase(t *testing.T) {
+	var page ScheduleListAnswer
+	if err := ReadAnswer(decoded(t, `{"schedules":[],"more":true,"next_offset":25.0,"Next_offset":"x"}`), &page); err != nil {
+		t.Fatal(err)
+	}
+	if page.NextOffset == nil || *page.NextOffset != 25 {
+		t.Errorf("read %v", page.NextOffset)
+	}
+	if err := ReadAnswer(decoded(t, `{"schedules":[],"more":true,"next_offset":25.5}`), &page); err == nil {
+		t.Error("a fraction was read as an integer")
+	}
+}
+
+// Every declared answer example the vector carries reads into its
+// generated type, from the vector's own bytes.
+func TestReadAnswerReadsEveryVectorExample(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "tests", "fixtures", "operation_contract.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var vector struct {
+		Operations []struct {
+			Tool    string                                `json:"tool"`
+			Action  string                                `json:"action"`
+			Answers map[string]map[string]json.RawMessage `json:"answers"`
+		} `json:"operations"`
+	}
+	if err := json.Unmarshal(raw, &vector); err != nil {
+		t.Fatal(err)
+	}
+	read := 0
+	for _, op := range vector.Operations {
+		for entry, sizes := range op.Answers {
+			for size, example := range sizes {
+				target := AnswerFor(op.Tool, op.Action)
+				if target == nil {
+					continue
+				}
+				var result map[string]any
+				decoder := json.NewDecoder(bytes.NewReader(example))
+				decoder.UseNumber()
+				if err := decoder.Decode(&result); err != nil {
+					continue
+				}
+				if err := ReadAnswer(result, target); err != nil {
+					t.Errorf("%s.%s %s %s: %v", op.Tool, op.Action, entry, size, err)
+				}
+				read++
+			}
+		}
+	}
+	if read == 0 {
+		t.Fatal("no example read")
 	}
 }

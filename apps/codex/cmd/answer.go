@@ -8,6 +8,7 @@ import (
 	"os"
 
 	"github.com/cyfr/codex/internal/ops"
+	"github.com/cyfr/codex/internal/output"
 )
 
 // answered reads the answer of a completed act, operation as tool.action,
@@ -19,7 +20,12 @@ import (
 func answered(operation string, result map[string]any, answer any) bool {
 	if err := ops.ReadAnswer(result, answer); err != nil {
 		fmt.Fprintf(os.Stderr, "cyfr: CYFR's answer to %s is not the shape this command line reads; shown as given.\n", operation)
-		_ = renderResult(result)
+		// The key/value layout shows nothing of an empty object or null.
+		if len(result) == 0 {
+			output.JSON(result)
+		} else {
+			_ = renderResult(result)
+		}
 		return false
 	}
 	return true

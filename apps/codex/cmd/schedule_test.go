@@ -259,3 +259,35 @@ func TestScheduleList_APageItCannotReadIsAnError(t *testing.T) {
 		t.Fatalf("list read a page without next_offset: err = %v\n%s", err, out)
 	}
 }
+
+// A read whose schedule_id is empty names no schedule: update and delete
+// stop before any write, under either output.
+func TestScheduleUpdateAndDelete_StopOnAnEmptyId(t *testing.T) {
+	onDestroyTerminal(t, false)
+	read := contractAnswer(t, "schedule.get", "schedule", "least", map[string]any{"schedule_id": "", "definition": "DEF"})
+	for _, argv := range [][]string{
+		{"schedule", "update", "nightly", "--cron", "0 * * * *"},
+		{"schedule", "delete", "nightly"},
+		{"schedule", "delete", "nightly", "--json"},
+	} {
+		srv := newCLIServer(t, "", read, `{"deleted":true,"schedule_id":"sched_1","name":"nightly"}`)
+		if _, err := runCLI(t, srv, argv...); err == nil || srv.count() != 1 {
+			t.Errorf("%v after an empty id: err = %v, %d calls", argv, err, srv.count())
+		}
+	}
+}
+
+// A field the declaration does not name is ignored whatever its spelling:
+// Schedule_id beside schedule_id does not stop the command.
+func TestScheduleDelete_IgnoresAnUnknownFieldSpelledLikeADeclaredOne(t *testing.T) {
+	onDestroyTerminal(t, false)
+	read := contractAnswer(t, "schedule.get", "schedule", "least",
+		map[string]any{"schedule_id": "sched_1", "definition": "DEF", "Schedule_id": []string{"x"}})
+	srv := newCLIServer(t, "", read, `{"deleted":true,"schedule_id":"sched_1","name":"nightly"}`)
+	if _, err := runCLI(t, srv, "schedule", "delete", "nightly"); err != nil || srv.count() != 2 {
+		t.Fatalf("err = %v, %d calls", err, srv.count())
+	}
+	if _, sent := srv.call(1); sent["schedule_id"] != "sched_1" {
+		t.Errorf("deleted %v", sent)
+	}
+}

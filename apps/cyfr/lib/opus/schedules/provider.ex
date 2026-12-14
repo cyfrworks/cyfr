@@ -424,11 +424,13 @@ defmodule Opus.Schedules.Provider do
   end
 
   # What schedule's actions answer: the schedule as `format_schedule/1`
-  # builds it, a page of them, and a delete's receipt.
+  # builds it, a page of them, and a delete's receipt. No word of an
+  # entry names an action: a view of the tool shows these to a caller
+  # shown only some of its actions.
   defp schedule_answer,
     do:
       Prima.Arg.new("schedule", {:record, schedule_fields()},
-        description: "The schedule as it stands (create, get, update, pause, resume, re_resolve)"
+        description: "The schedule as it stands"
       )
 
   defp page_answer do
@@ -446,7 +448,7 @@ defmodule Opus.Schedules.Provider do
            description: "The offset of the next page, null when no more remain"
          )
        ]},
-      description: "A page of schedules (list)"
+      description: "A page of schedules"
     )
   end
 
@@ -459,7 +461,7 @@ defmodule Opus.Schedules.Provider do
          Prima.Arg.new("schedule_id", :string, required: true),
          Prima.Arg.new("name", :string, required: true)
        ]},
-      description: "The schedule a delete took (delete)"
+      description: "The schedule removed"
     )
   end
 
@@ -475,7 +477,7 @@ defmodule Opus.Schedules.Provider do
       text.("thread_id", nullable: true),
       text.("reference", []),
       text.("resolved_reference", []),
-      text.("definition", description: "What an update sends back to be refused if it moved"),
+      text.("definition", description: "The schedule's definition as read"),
       # The caller's own, null when the stored value cannot be read.
       Prima.Arg.new("input", :json, required: true, nullable: true),
       Prima.Arg.new("metadata", :json, required: true, nullable: true),

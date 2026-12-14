@@ -215,15 +215,15 @@ var scheduleDeleteCmd = &cobra.Command{
 }
 
 // readSchedule reads the schedule an update or a delete acts on, by the id or
-// name given. A read the command line cannot read as schedule.get's answer
-// stops the command before any write.
+// name given. A read the command line cannot read as schedule.get's answer,
+// or one whose id or definition is empty, stops the command before any write.
 func readSchedule(ctx context.Context, client *mcp.Client, schedule string) (ops.ScheduleGetAnswer, error) {
 	var read ops.ScheduleGetAnswer
 	result, err := client.CallTool(ctx, ops.Schedule, ops.ScheduleGetArgs{ScheduleId: schedule})
 	if err != nil {
 		return read, handleToolError(err)
 	}
-	if err := ops.ReadAnswer(result, &read); err != nil {
+	if err := ops.ReadAnswer(result, &read); err != nil || read.ScheduleId == "" || read.Definition == "" {
 		return read, errors.New("CYFR's answer to schedule.get is not the shape this command line reads; nothing was changed.")
 	}
 	return read, nil

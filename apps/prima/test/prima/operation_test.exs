@@ -637,7 +637,11 @@ defmodule Prima.OperationTest do
       waits =
         answering("wait", [record("done", [text("id")])], recovery: :replay_safe, waits: true)
 
-      assert [%Arg{name: "done"}, %Arg{name: "woken", type: :string} = woken] = waits.answers
+      assert [%Arg{name: "done"}] = waits.answers
+
+      assert [%Arg{name: "done"}, %Arg{name: "woken", type: :string} = woken] =
+               Operation.entries(waits)
+
       assert Arg.check(woken, Operation.woken_answer()) == nil
       assert answering("json", [Arg.new("own", :json)]).answers |> hd() |> Map.get(:type) == :json
 
@@ -739,6 +743,42 @@ defmodule Prima.OperationTest do
       for size <- [:full, :least] do
         assert Operation.answer_error(op, "item", Operation.example_answer(op, "item", size)) ==
                  nil
+      end
+    end
+
+    test "a wait declares its own answers, and woken is on every wait however it was built" do
+      wait = &answering("wait", &1, recovery: :replay_safe, waits: true)
+      assert_raise ArgumentError, fn -> wait.([]) end
+
+      read = answering("read", [record("done", [text("id")])], recovery: :replay_safe)
+      rebuilt = %{read | waits: true}
+      assert [%Arg{name: "done"}, %Arg{name: "woken"}] = Operation.entries(rebuilt)
+      refute Map.has_key?(Operation.tool([rebuilt]), :output_schema)
+    end
+
+    test "an answer's enum lists strings alone, and no constraint is declared that an example cannot meet" do
+      for field <- [
+            Arg.new("code", :integer, enum: [1, 2], required: true),
+            Arg.new("status", :string, nullable: true, enum: ["active", nil], required: true),
+            Arg.new("digits", :string, required: true, pattern: "^[0-9]+$"),
+            Arg.new("one", {:record, [Arg.new("optional", :string)]}, required: true, min: 1)
+          ] do
+        assert_raise ArgumentError, ~r/answer/, fn -> answering("bad", [record("r", [field])]) end
+      end
+
+      reply = answering("reply", [Arg.new("reply", :string, nullable: true)])
+      assert Operation.example_answer(reply, "reply", :least) == nil
+
+      for {name, type, opts} <- [
+            {"empty", :string, [max: 0]},
+            {"empty_list", {:array, Arg.new(nil, :integer)}, [max: 0]},
+            {"empty_map", {:map, Arg.new(nil, :string)}, [max: 0]},
+            {"bound", :integer, [min: 1.5]}
+          ],
+          op = answering(name, [Arg.new(name, type, opts)]),
+          size <- [:full, :least] do
+        assert Operation.answer_error(op, name, Operation.example_answer(op, name, size)) == nil,
+               "#{name} #{size}"
       end
     end
   end
