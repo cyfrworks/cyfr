@@ -124,7 +124,7 @@ defmodule PrismWeb.AquaLive.RestoreComponent do
         id="aqua-restore"
         class="rounded-lg border border-gray-800 bg-gray-900/40 p-4 space-y-3"
       >
-        <div class="flex items-center justify-between gap-3">
+        <div class="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h4 class="text-sm font-medium text-gray-200">Shipped files</h4>
             <p class="text-[11px] text-gray-500">
@@ -178,7 +178,7 @@ defmodule PrismWeb.AquaLive.RestoreComponent do
             <code :for={path <- @reset_result.kept} class="font-mono text-gray-300 mr-2">{path}</code>
           </p>
         </div>
-        <div class="border-t border-gray-800 pt-3 flex items-center justify-between gap-3">
+        <div class="border-t border-gray-800 pt-3 flex flex-wrap items-center justify-between gap-3">
           <p class="text-[11px] text-gray-500">
             Or start over: revert every edited copy <em>and</em>
             delete every crew member this athanor made. Your packs of scrolls are kept.
