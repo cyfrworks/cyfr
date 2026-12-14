@@ -448,7 +448,8 @@ defmodule PrismWeb.ExecutionsLive do
               no cell's words run over the next. Below the page's
               @xl width (its main, a size container) Duration, Execution and
               Started are left out, with no width or padding, since the group
-              row's six columns keep their places, and Reference takes 30%:
+              row's six columns keep their places, and Reference takes 30%
+              and Function 24%, room for a short name such as api#run:
               the run's row above says its count, time and age, and a row's
               detail its ids. --%>
         <table class="w-full table-fixed">
@@ -457,7 +458,7 @@ defmodule PrismWeb.ExecutionsLive do
               <th class="w-[30%] px-4 py-2 text-left text-[10px] font-medium uppercase tracking-wider text-gray-500 @xl:w-auto">
                 Reference
               </th>
-              <th class="w-[18%] px-4 py-2 text-left text-[10px] font-medium uppercase tracking-wider text-gray-500">
+              <th class="w-[24%] px-4 py-2 text-left text-[10px] font-medium uppercase tracking-wider text-gray-500 @xl:w-[18%]">
                 Function
               </th>
               <th class="w-32 px-4 py-2 text-left text-[10px] font-medium uppercase tracking-wider text-gray-500">

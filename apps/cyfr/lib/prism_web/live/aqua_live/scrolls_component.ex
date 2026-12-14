@@ -46,6 +46,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
      |> assign(:pack_open, nil)
      |> assign(:scroll_open, nil)
      |> assign(:editor, nil)
+     |> assign(:edited, nil)
      |> assign(:bring, nil)
      |> assign(:offer_waiting, false)
      |> allow_upload(:pack,
@@ -82,10 +83,12 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
     {:ok, socket}
   end
 
-  # A pack changed (`Cyfr.Bus.PacksChanged`): the packs and the open
-  # scroll read again, unless this section's own press made the change and
+  # A pack changed (`Cyfr.Bus.PacksChanged`): the packs, the open scroll
+  # and the scroll an open Edit saves to read again, one read of a scroll
+  # that is both, unless this section's own press made the change and
   # read it already, which the one notice it then hears finds marked
-  # fresh. An open Edit keeps what is in it and says its scroll changed.
+  # fresh. An open Edit keeps what is in it (`edit_note/2` says what
+  # changed).
   def update(%{heard: true}, %{assigns: %{fresh: true}} = socket),
     do: {:ok, assign(socket, :fresh, false)}
 
@@ -93,7 +96,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
     {:noreply, socket} =
       CyfrWeb.ContextGuard.guard(
         socket,
-        &{:noreply, &1 |> load_packs() |> reread_open() |> note_changed()}
+        &{:noreply, &1 |> load_packs() |> read_edited() |> reread_open()}
       )
 
     {:ok, socket}
@@ -186,7 +189,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
 
   def handle_event("scroll_edit", _params, %{assigns: %{scroll_open: scroll}} = socket)
       when is_map(scroll),
-      do: {:noreply, assign(socket, :editor, editing(scroll))}
+      do: {:noreply, socket |> assign(:editor, editing(scroll)) |> assign(:edited, nil)}
 
   def handle_event("editor_cancel", _params, socket), do: {:noreply, assign(socket, :editor, nil)}
 
@@ -464,6 +467,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
     do: %{
       pack: scroll.pack,
       scroll: scroll.scroll,
+      folder: scroll.folder,
       description: scroll.description,
       content: scroll.body,
       revision: scroll.content_digest
@@ -481,6 +485,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
       socket
       |> assign(:scroll_open, now)
       |> assign(:editor, editing(now))
+      |> assign(:edited, nil)
       |> put_flash(
         :error,
         "This scroll changed since you opened it. The form now shows it as it is; " <>
@@ -494,8 +499,36 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
     end
   end
 
+  # The scroll an open Edit saves to, read again on a notice: its
+  # revision now, or `:gone` once it can no longer be read.
+  defp read_edited(%{assigns: %{editor: %{pack: pack, folder: folder}}} = socket) do
+    case Aqua.scroll_view(socket.assigns.context, pack, folder) do
+      {:ok, scroll} -> assign(socket, :edited, {:ok, scroll})
+      {:error, _} -> assign(socket, :edited, :gone)
+    end
+  end
+
+  defp read_edited(socket), do: socket
+
   # The open scroll read again after a save, so its Edit opens on what
-  # was saved; one that can no longer be read closes.
+  # was saved; one that can no longer be read closes. The scroll an Edit
+  # saves to, read on this notice already, is not read twice.
+  defp reread_open(
+         %{
+           assigns: %{
+             scroll_open: %{pack: pack, folder: folder},
+             editor: %{pack: pack, folder: folder},
+             edited: edited
+           }
+         } = socket
+       )
+       when edited != nil do
+    case edited do
+      {:ok, scroll} -> assign(socket, :scroll_open, scroll)
+      :gone -> assign(socket, :scroll_open, nil)
+    end
+  end
+
   defp reread_open(%{assigns: %{scroll_open: %{pack: pack, folder: folder}}} = socket) do
     case Aqua.scroll_view(socket.assigns.context, pack, folder) do
       {:ok, scroll} -> assign(socket, :scroll_open, scroll)
@@ -505,20 +538,19 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
 
   defp reread_open(socket), do: socket
 
-  # The Edit of the open scroll after that scroll was read again: marked
-  # changed when it no longer holds the revision the Edit saves against.
-  defp note_changed(
-         %{
-           assigns: %{
-             editor: %{pack: pack, scroll: scroll, revision: revision} = editor,
-             scroll_open: %{pack: pack, scroll: scroll, content_digest: now}
-           }
-         } = socket
-       )
-       when now != revision,
-       do: assign(socket, :editor, Map.put(editor, :changed, true))
+  # What an open Edit says of its scroll as a notice last read it: nothing
+  # while it holds the revision the Edit saves against.
+  defp edit_note(%{revision: revision}, {:ok, %{content_digest: now}}) when now != revision,
+    do:
+      "This scroll changed since you opened it. A save from this form is refused " <>
+        "and shows the scroll as it is now."
 
-  defp note_changed(socket), do: socket
+  defp edit_note(%{scroll: scroll}, :gone) when is_binary(scroll),
+    do:
+      "This scroll was removed since you opened it, so a save from this form is refused. " <>
+        "Your words stay here to copy."
+
+  defp edit_note(_editor, _edited), do: nil
 
   # What a save writes: a new scroll its description and body; an edit
   # only the fields the person changed since the editor opened, over the
@@ -853,13 +885,14 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
             <span :if={@editor.scroll} class="block font-mono text-xs text-gray-200">
               {@editor.pack}:{@editor.scroll}
             </span>
-            <p :if={@editor[:changed]} role="status" class="text-[11px] text-amber-300">
-              This scroll changed since you opened it. It now reads as shown below; a save from this form is refused.
-            </p>
             <span :if={@editor.pack && @editor.scroll == nil} class="block text-[11px] text-gray-500">
               A new scroll in {@editor.pack}
             </span>
+            <%!-- The fields keep their ids and places whatever is said
+                  after them, so a page patched while the person types
+                  keeps the same fields and what is in them. --%>
             <input
+              id="aqua-scroll-editor-description"
               type="text"
               name="description"
               value={@editor.description}
@@ -868,12 +901,21 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
               class="w-full rounded border border-gray-700 bg-gray-900 px-2 py-1 text-xs text-gray-200 placeholder-gray-600 focus:border-blue-500"
             />
             <textarea
+              id="aqua-scroll-editor-content"
               name="content"
               rows="10"
               required
               placeholder="The way of working, as instructions"
               class="w-full rounded border border-gray-700 bg-gray-900 px-3 py-2 font-mono text-xs text-gray-200 placeholder-gray-600 focus:border-blue-500 focus:outline-none"
             >{@editor.content}</textarea>
+            <p
+              :for={note <- List.wrap(edit_note(@editor, @edited))}
+              id="aqua-scroll-editor-note"
+              role="status"
+              class="text-[11px] text-amber-300"
+            >
+              {note}
+            </p>
             <div class="flex items-center justify-end gap-2">
               <button
                 type="button"
