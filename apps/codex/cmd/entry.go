@@ -375,11 +375,14 @@ var registryDiscoverCmd = &cobra.Command{
 }
 
 // anyFromRegistry is whether a drawn search row is the registry's: one
-// this athanor holds no version of, or one naming the registry's latest.
+// this athanor holds no version of, one naming the registry's latest, or
+// one the registry answered versions of (a list holding only null among
+// them: a versionless row of its).
 func anyFromRegistry(entries []ops.EntrySearchAnswerEntriesItem) bool {
 	for _, entry := range entries {
 		local, _ := entry.LocalVersion.Get()
-		if local == nil || *local == "" || rawText(entry.RemoteLatest) != "" {
+		remote, _ := entry.RemoteVersions.Get()
+		if local == nil || *local == "" || rawText(entry.RemoteLatest) != "" || len(remote) > 0 {
 			return true
 		}
 	}

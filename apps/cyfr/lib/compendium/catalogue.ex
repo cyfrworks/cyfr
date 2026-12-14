@@ -50,9 +50,10 @@ defmodule Compendium.Catalogue do
       remote_vs = latest[:remote_versions] || []
       local_vs = MapSet.new(sorted, & &1[:version])
 
+      # A versionless registry row names no version of its own to offer.
       remote_only =
         remote_vs
-        |> Enum.reject(&MapSet.member?(local_vs, &1))
+        |> Enum.reject(&(is_nil(&1) or MapSet.member?(local_vs, &1)))
         |> Enum.map(fn v ->
           %{version: v, entry_ref: build_ref(kind, publisher, name, v), remote_only: true}
         end)
@@ -68,6 +69,11 @@ defmodule Compendium.Catalogue do
         latest: latest,
         versions: all_versions,
         version_count: length(all_versions),
+        # The versions of its rows the search says the person holds, and
+        # whether the registry has a newer one than the newest held: the
+        # search's own answer, the same on every row of one entry.
+        held_versions: Enum.flat_map(sorted, &(&1[:held_versions] || [])) |> Enum.uniq(),
+        update_available: latest[:update_available] == true,
         # Latest version's status (active|deprecated|yanked|taken_down):
         # cyfr.run's, or "active" for a local row, which carries none.
         # Callers render a status badge when != "active".
