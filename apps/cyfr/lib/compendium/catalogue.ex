@@ -68,6 +68,11 @@ defmodule Compendium.Catalogue do
         latest: latest,
         versions: all_versions,
         version_count: length(all_versions),
+        # The versions of its rows the search says the person holds, and
+        # whether the registry has a newer one than the newest held: the
+        # search's own answer, the same on every row of one entry.
+        held_versions: Enum.flat_map(sorted, &(&1[:held_versions] || [])) |> Enum.uniq(),
+        update_available: latest[:update_available] == true,
         # Latest version's status (active|deprecated|yanked|taken_down):
         # cyfr.run's, or "active" for a local row, which carries none.
         # Callers render a status badge when != "active".

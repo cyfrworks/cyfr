@@ -412,6 +412,122 @@ defmodule Compendium.ProviderTest do
   end
 
   # ============================================================================
+  # Entry Tool - Search Action: what each row says the person holds
+  # ============================================================================
+
+  describe "entry tool - search rows say what the person holds" do
+    defp hold!(ctx, name, version) do
+      {:ok, _} =
+        Registry.publish_bytes(
+          ctx,
+          @valid_wasm,
+          %{name: name, publisher: "alice", version: version, manifest: "{}"},
+          origin: :remote,
+          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+        )
+    end
+
+    # The registry answering every search with alice's `rows`, each
+    # `{name, version}` or `{name, version, description}`.
+    defp registry!(rows) do
+      stub = HTTPStub.open()
+      Application.put_env(:cyfr, :registry_url, "127.0.0.1:#{stub.port}")
+
+      entries =
+        Enum.map(rows, fn row ->
+          {name, version, description} =
+            case row do
+              {name, version} -> {name, version, ""}
+              {name, version, description} -> {name, version, description}
+            end
+
+          %{
+            "name" => name,
+            "version" => version,
+            "kind" => "r",
+            "namespace_slug" => "alice",
+            "description" => description
+          }
+        end)
+
+      HTTPStub.expect(stub, "GET", "/v1/entries", fn conn ->
+        conn
+        |> Plug.Conn.put_resp_header("content-type", "application/json")
+        |> Plug.Conn.resp(200, Jason.encode!(%{"entries" => entries, "total" => length(entries)}))
+      end)
+    end
+
+    defp search!(ctx, query, extra \\ %{}) do
+      {:ok, %{entries: rows}} =
+        Provider.handle("entry", ctx, Map.merge(%{"action" => "search", "query" => query}, extra))
+
+      rows
+    end
+
+    defp row(rows, name, version),
+      do: Enum.find(rows, &(&1.name == name and &1.version == version))
+
+    test "each row names the versions it offers that the person holds, and an update is newer than the newest held",
+         %{ctx: ctx} do
+      hold!(ctx, "zephyr", "1.0.0")
+      hold!(ctx, "zephyr", "2.0.0")
+
+      registry!([
+        {"zephyr", "1.0.0"},
+        {"zephyr", "2.0.0"},
+        {"zephyr", "3.0.0"},
+        {"gust", "1.0.0"}
+      ])
+
+      rows = search!(ctx, "zephyr")
+
+      for version <- ["1.0.0", "2.0.0"] do
+        assert %{held_versions: ["2.0.0", "1.0.0"], update_available: true} =
+                 row(rows, "zephyr", version)
+      end
+
+      assert %{held_versions: [], update_available: false} = row(rows, "gust", "1.0.0")
+    end
+
+    test "no update when the newest held is the registry's newest", %{ctx: ctx} do
+      hold!(ctx, "zephyr", "1.0.0")
+      hold!(ctx, "zephyr", "2.0.0")
+      registry!([{"zephyr", "1.0.0"}, {"zephyr", "2.0.0"}])
+
+      for version <- ["1.0.0", "2.0.0"] do
+        assert %{held_versions: ["2.0.0", "1.0.0"], update_available: false} =
+                 row(search!(ctx, "zephyr"), "zephyr", version)
+      end
+    end
+
+    # The local half matches on its own words; the registry's row of an
+    # entry the person holds is held all the same, read from their store.
+    test "a held version the local half did not return is held", %{ctx: ctx} do
+      hold!(ctx, "zephyr", "1.0.0")
+      registry!([{"zephyr", "1.0.0", "forecast"}, {"zephyr", "2.0.0", "forecast"}])
+
+      rows = search!(ctx, "forecast")
+
+      assert [%{name: "zephyr", held_versions: ["1.0.0"], update_available: true} = only] = rows
+      assert only.local_version == nil
+      assert Enum.sort(only.remote_versions) == ["1.0.0", "2.0.0"]
+    end
+
+    test "the registry's half is held to the limit asked", %{ctx: ctx} do
+      registry!([{"gust", "1.0.0"}, {"breeze", "1.0.0"}, {"squall", "1.0.0"}])
+
+      rows = search!(ctx, "wind", %{"limit" => 2})
+      assert length(Enum.filter(rows, &is_nil(&1.local_version))) == 2
+    end
+
+    test "when the registry cannot be searched, each local row is held", %{ctx: ctx} do
+      hold!(ctx, "zephyr", "1.0.0")
+
+      assert [%{held_versions: ["1.0.0"]}] = search!(ctx, "zephyr")
+    end
+  end
+
+  # ============================================================================
   # Entry Tool - Inspect Action
   # ============================================================================
 

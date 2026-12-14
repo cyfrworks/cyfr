@@ -818,6 +818,35 @@ defmodule Compendium.Registry do
   end
 
   defp entry_latest_row(ctx, name, publisher, kind) do
+    case entry_rows(ctx, name, publisher, kind) do
+      {:ok, []} -> {:error, :not_found}
+      {:ok, rows} -> {:ok, latest_of(rows)}
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  @doc """
+  The versions this athanor holds of each entry named as `{name,
+  publisher, kind}` (`local` when the publisher is `nil`), after one wait
+  on the index: one read of each entry's rows, the read `latest_row/4`
+  picks from. An entry with no version held maps to `[]`.
+  """
+  @spec held_versions(Context.t(), [{String.t(), String.t() | nil, String.t()}]) ::
+          {:ok, %{optional(tuple()) => [String.t()]}} | {:error, term()}
+  def held_versions(%Context{} = ctx, entries) when is_list(entries) do
+    with :ok <- ProjectionReconciler.await(ctx, @root) do
+      Enum.reduce_while(entries, {:ok, %{}}, fn {name, publisher, kind} = entry, {:ok, held} ->
+        case entry_rows(ctx, name, publisher, kind) do
+          {:ok, rows} -> {:cont, {:ok, Map.put(held, entry, Enum.map(rows, & &1.version))}}
+          {:error, _} = refused -> {:halt, refused}
+        end
+      end)
+    end
+  end
+
+  # Every version's row of one entry: the name, publisher and kind exact.
+  defp entry_rows(ctx, name, publisher, kind)
+       when is_binary(name) and is_binary(kind) do
     opts = [
       name: name,
       publisher: EntryPath.normalize_publisher(publisher),
@@ -825,11 +854,7 @@ defmodule Compendium.Registry do
       limit: :none
     ]
 
-    case Arca.EntryStorage.list_entries(Sanctum.Context.actor(ctx), opts) do
-      {:ok, []} -> {:error, :not_found}
-      {:ok, rows} -> {:ok, latest_of(rows)}
-      {:error, reason} -> {:error, reason}
-    end
+    Arca.EntryStorage.list_entries(Sanctum.Context.actor(ctx), opts)
   end
 
   @doc """

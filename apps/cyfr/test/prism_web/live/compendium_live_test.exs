@@ -180,8 +180,8 @@ defmodule PrismWeb.CompendiumLiveTest do
     reader
   end
 
-  # Every task the page now waits on (its read of the entries and the
-  # questions a search row asks), each held at its query.
+  # Every task the page now waits on (its read of the entries and its
+  # search), each held at its query.
   defp held_reads(view) do
     {:ok, readers} = Phoenix.LiveView.Channel.async_pids(view.pid)
     for reader <- readers, do: assert_receive({:read_held, ^reader}, @listed_ms)
@@ -1490,11 +1490,11 @@ defmodule PrismWeb.CompendiumLiveTest do
       end)
     end
 
-    # Whether the person holds what a search row shows is the owner's
-    # answer, asked for the rows on screen: a search row is offered a Pull
-    # only when the owner answered that the person does not hold it. The
-    # page open on a search for "shelf" that finds the held shelf-tool, and
-    # the registry's `rows` beside it.
+    # Whether the person holds what a search row shows is the search's own
+    # answer, the Compendium's: a search row is offered a Pull only when
+    # the answer says the person does not hold it. The page open on a
+    # search for "shelf" that finds the held shelf-tool, and the
+    # registry's `rows` beside it.
     defp held_search!(conn, rows \\ []) do
       registry!(rows)
       {view, _html} = listed_page(conn)
@@ -1506,20 +1506,43 @@ defmodule PrismWeb.CompendiumLiveTest do
     @held_pull ~s(button[phx-click="pull"][phx-value-ref^="r:local.shelf-tool"])
     @row ~s(tr[phx-click="toggle_search_expand"])
 
-    # While the questions are out no row is offered a Pull it may already
-    # hold, and none says it is held.
-    test "a search whose questions are out offers no Pull for what it may hold", %{conn: conn} do
-      registry!([])
-      {view, _html} = listed_page(conn)
-      hold_reads(view.pid)
+    # The registry's row of alice's shelf-remote 1.0.0, and its Pull.
+    @remote %{
+      "name" => "shelf-remote",
+      "version" => "1.0.0",
+      "kind" => "r",
+      "namespace_slug" => "alice"
+    }
+    @remote_pull ~s(button[phx-click="pull"][phx-value-ref^="r:alice.shelf-remote"])
 
-      view |> form(~s(form[phx-submit="search"]), %{"query" => "shelf"}) |> render_submit()
-      reader = held_read(view)
+    # A copy of alice's `name` at `version`, held as a pull lands it.
+    defp remote_copy!(ctx, name, version) do
+      {:ok, _} =
+        Compendium.Registry.publish_bytes(
+          ctx,
+          @valid_wasm,
+          %{name: name, publisher: "alice", version: version, manifest: "{}"},
+          origin: :remote,
+          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+        )
+    end
+
+    # A change announced on the bus asks the search again: while it is out
+    # its rows stay, with no status and no Pull.
+    test "a search asked again after a change offers no Pull while it is out", %{
+      conn: conn,
+      ctx: ctx
+    } do
+      view = held_search!(conn)
+      hold_reads(view.pid)
+      send(view.pid, Cyfr.Bus.Entries.new(Sanctum.Context.actor(ctx), :changed))
+      readers = held_reads(view)
+      assert length(readers) == 2
       assert has_element?(view, @row, "shelf-tool")
       refute has_element?(view, ~s(button[phx-click="pull"]))
       refute has_element?(view, @row, "Up to date")
 
-      release_read(reader)
+      Enum.each(readers, &release_read/1)
       listed(view)
       assert has_element?(view, @row, "Up to date")
       refute has_element?(view, @held_pull)
@@ -1527,9 +1550,9 @@ defmodule PrismWeb.CompendiumLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
-    # A newer search stops the older one's questions: the older answer
-    # never lands, and the rows wait on the newer one's.
-    test "a newer search stops the older one's questions", %{conn: conn} do
+    # A newer search stops the older one as it is asked: the older answer
+    # never lands.
+    test "a newer search stops the older one as it is asked", %{conn: conn} do
       registry!([%{"name" => "weather", "kind" => "r", "namespace_slug" => "alice"}])
       {view, _html} = listed_page(conn)
       hold_reads(view.pid)
@@ -1550,9 +1573,10 @@ defmodule PrismWeb.CompendiumLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
-    # A write makes every row unknown until the owner answers again; an
-    # answer the guard keeps from the page leaves them so.
-    test "after a reset, questions whose answer is kept from the page offer no Pull for the copy still held",
+    # A write asks the search again, and every row is unknown until it
+    # lands; an answer the guard keeps from the page leaves no row held or
+    # offered.
+    test "after a reset, a search whose answer is kept from the page offers no Pull for the copy still held",
          %{conn: conn, ctx: ctx} do
       view = held_search!(conn)
       hold_reads(view.pid)
@@ -1582,24 +1606,67 @@ defmodule PrismWeb.CompendiumLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    # A filter asks the search again: an entry that landed with nothing
+    # announced is in the list and held in search alike.
+    test "a filter asks the search again, so the list and search agree on an entry that landed unannounced",
+         %{conn: conn, ctx: ctx} do
+      view = held_search!(conn, [@remote])
+      assert has_element?(view, @remote_pull)
+      remote_copy!(ctx, "shelf-remote", "1.0.0")
+
+      render_click(view, "filter_kind", %{"kind" => "r"})
+      listed(view)
+
+      assert has_element?(
+               view,
+               ~s(tr[phx-click="toggle_expand"][phx-value-ref="r:alice.shelf-remote"])
+             )
+
+      refute has_element?(view, @remote_pull)
+      assert has_element?(view, ~s(#{@row}[phx-value-name="shelf-remote"]), "Up to date")
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # Several versions held of one entry are each held, and no Update is
+    # shown while the newest held is the registry's newest.
+    test "several held versions of one entry are each held, with no Update", %{
+      conn: conn,
+      ctx: ctx
+    } do
+      remote_copy!(ctx, "shelf-remote", "1.0.0")
+      remote_copy!(ctx, "shelf-remote", "2.0.0")
+      view = held_search!(conn, [@remote, %{@remote | "version" => "2.0.0"}])
+      row = ~s(#{@row}[phx-value-name="shelf-remote"])
+      view |> element(row) |> render_click()
+
+      assert has_element?(view, row, "Up to date")
+      refute has_element?(view, row, "Update")
+      refute has_element?(view, @remote_pull)
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     # A version removed with the search open is offered again once the
-    # owner answers that the person no longer holds it.
+    # search, asked again, says the person no longer holds it.
     test "a version removed with the search open is offered Pull", %{conn: conn, ctx: ctx} do
-      own_tool!(ctx, "1.0.0")
-      registry!([])
-      {view, _html} = listed_page(conn)
-      search!(view, "own-tool")
-      row = ~s(tr[phx-click="toggle_search_expand"][phx-value-name="own-tool"])
+      remote_copy!(ctx, "shelf-remote", "1.0.0")
+      view = held_search!(conn, [@remote])
+      row = ~s(#{@row}[phx-value-name="shelf-remote"])
       assert has_element?(view, row, "Up to date")
 
-      render_click(view, "toggle_expand", %{"ref" => "r:local.own-tool"})
-      press_remove!(view, "1.0.0")
+      render_click(view, "toggle_expand", %{"ref" => "r:alice.shelf-remote"})
+
+      view
+      |> element(~s(button[phx-click="ask_remove"][phx-value-ref="r:alice.shelf-remote:1.0.0"]))
+      |> render_click()
+
       answer_ask(view)
       listed(view)
 
       assert has_element?(
                view,
-               ~s(button[phx-click="pull"][phx-value-ref="r:local.own-tool:1.0.0"])
+               ~s(button[phx-click="pull"][phx-value-ref="r:alice.shelf-remote:1.0.0"])
              )
 
       refute has_element?(view, row, "Up to date")
@@ -1671,12 +1738,16 @@ defmodule PrismWeb.CompendiumLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
-    # The listing is capped at a thousand versions and the owner is not: a
-    # held entry the listing leaves out is held, one not held is offered.
+    # The listing is capped at a thousand versions and the search is not:
+    # an entry held beyond the cap is held, a newer version of it in the
+    # registry is an Update and offered, and one not held is offered.
     @tag timeout: 300_000
-    test "an entry held beyond the listing's cap is held, and one not held is offered",
+    test "an entry held beyond the listing's cap is held, its newer version is an Update, and one not held is offered",
          %{conn: conn, ctx: ctx} do
-      # Newer than shelf-tool and named before it, each spacer lists first.
+      remote_copy!(ctx, "shelf-held", "1.0.0")
+
+      # Newer than shelf-tool and shelf-held and named before them, each
+      # spacer lists first.
       for n <- 1..1000 do
         {:ok, _} =
           Compendium.Registry.publish_bytes(
@@ -1695,10 +1766,26 @@ defmodule PrismWeb.CompendiumLiveTest do
         "namespace_slug" => "alice"
       }
 
-      view = held_search!(conn, [remote])
+      held = %{remote | "name" => "shelf-held"}
+      view = held_search!(conn, [remote, held, %{held | "version" => "2.0.0"}])
       listing = :sys.get_state(view.pid).socket.assigns.all_entries
       assert length(listing) == 1000
-      refute Enum.any?(listing, &(&1.name == "shelf-tool"))
+      refute Enum.any?(listing, &(&1.name in ["shelf-tool", "shelf-held"]))
+
+      row = ~s(#{@row}[phx-value-name="shelf-held"])
+      view |> element(row) |> render_click()
+      assert has_element?(view, row, "Installed")
+      assert has_element?(view, row, "Update")
+
+      refute has_element?(
+               view,
+               ~s(button[phx-click="pull"][phx-value-ref="r:alice.shelf-held:1.0.0"])
+             )
+
+      assert has_element?(
+               view,
+               ~s(button[phx-click="pull"][phx-value-ref="r:alice.shelf-held:2.0.0"])
+             )
 
       assert has_element?(
                view,
