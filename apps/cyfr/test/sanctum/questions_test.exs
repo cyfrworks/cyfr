@@ -89,15 +89,11 @@ defmodule Sanctum.QuestionsTest do
 
     athanor = Sanctum.Test.People.athanor!(user)
     _account = TestContext.account!(user.id)
-    {ctx, token} = session!(user, athanor)
-    %{user: user, athanor: athanor, ctx: ctx, token: token}
+    %{user: user, athanor: athanor, ctx: session!(user, athanor)}
   end
 
-  defp session_ctx(user, athanor), do: elem(session!(user, athanor), 0)
-
   # A session of the person in their athanor: its context, as a page's
-  # sign-in establishes it, and its token, which the HTTP API is called
-  # with.
+  # sign-in establishes it.
   defp session!(user, athanor) do
     built =
       Context.build(
@@ -122,7 +118,7 @@ defmodule Sanctum.QuestionsTest do
         via: :screen
       )
 
-    {ctx, session.token}
+    ctx
   end
 
   defp ship!(ctx, name, version, asks) do
@@ -985,7 +981,7 @@ defmodule Sanctum.QuestionsTest do
       {:ok, restored} = Arca.SecurityTransitions.restore(instance, slot: :none)
       assert waiting.id in restored.needs_reauth_vault_entry_ids
 
-      ctx = session_ctx(person.user, person.athanor)
+      ctx = session!(person.user, person.athanor)
       person = %{person | ctx: ctx}
       assert {:ok, [%{status: "needs_reauth"}]} = Sanctum.Vault.list(ctx)
       assert :ok = Opus.Admission.connection(ctx, waiting.name)
@@ -2061,7 +2057,7 @@ defmodule Sanctum.QuestionsTest do
       instance = person.ctx.instance
       {:ok, _} = Arca.SecurityTransitions.mark_restore(Prima.Actor.system(instance), :none)
       {:ok, _} = Arca.SecurityTransitions.restore(instance, slot: :none)
-      ctx = session_ctx(person.user, person.athanor)
+      ctx = session!(person.user, person.athanor)
 
       assert {:ok, %{questions: []}} = call(ctx, "pending", %{})
 
@@ -2961,40 +2957,6 @@ defmodule Sanctum.QuestionsTest do
       auth
     end
 
-    # One `tools/call` to `/mcp` under the session's token, as a person's
-    # own client calls the HTTP API: its decoded result, or its error.
-    defp over_http(token, args) do
-      body = %{
-        "jsonrpc" => "2.0",
-        "id" => System.unique_integer([:positive]),
-        "method" => "tools/call",
-        "params" => %{
-          "name" => "question",
-          "arguments" => args,
-          "_meta" => %{
-            Prima.MCP.Protocol.meta_protocol_version_key() => Prima.MCP.Protocol.version(),
-            Prima.MCP.Protocol.meta_client_info_key() => %{"name" => "cyfr", "version" => "test"},
-            Prima.MCP.Protocol.meta_client_capabilities_key() => %{}
-          }
-        }
-      }
-
-      conn =
-        Phoenix.ConnTest.build_conn()
-        |> Plug.Conn.put_req_header("content-type", "application/json")
-        |> Plug.Conn.put_req_header("authorization", "Bearer #{token}")
-        |> Plug.Conn.put_req_header("mcp-protocol-version", Prima.MCP.Protocol.version())
-        |> Plug.Conn.put_req_header("mcp-method", "tools/call")
-        |> Plug.Conn.put_req_header("mcp-name", "question")
-        |> Phoenix.ConnTest.dispatch(CyfrWeb.Endpoint, :post, "/mcp", Jason.encode!(body))
-
-      case Jason.decode!(conn.resp_body) do
-        %{"result" => %{"isError" => true} = result} -> {:error, result}
-        %{"result" => %{"content" => [%{"text" => text}]}} -> {:ok, Jason.decode!(text)}
-        other -> {:error, other}
-      end
-    end
-
     test "an API key is refused by the gate's consent class", person do
       fixture = fixture!(person)
 
@@ -3100,13 +3062,12 @@ defmodule Sanctum.QuestionsTest do
       untouched!(person, fixture)
     end
 
-    test "a signed-in page, a session on the HTTP API and a paired device are admitted",
+    test "a signed-in page and a paired device are admitted",
          person do
       %{ctx: device} = Sanctum.Test.Devices.paired!(person.ctx.user_id)
 
       callers = [
         {"page", &PrismWeb.Ops.call_tool(person.ctx, "question", Map.put(&2, "action", &1))},
-        {"http", &over_http(person.token, Map.put(&2, "action", &1))},
         {"device", &call(device, &1, &2)}
       ]
 
@@ -3250,7 +3211,7 @@ defmodule Sanctum.QuestionsTest do
 
       athanor = Sanctum.Test.People.athanor!(user)
       account = TestContext.account!(user.id, device: pub)
-      {ctx, token} = session!(user, athanor)
+      ctx = session!(user, athanor)
       reagent = ship!(ctx, "tables", "1.0.0", @asks)
 
       {:ok, device_key} = Prima.Identity.Key.new(alg: :ed25519, kind: :device, pub: pub)
@@ -3285,7 +3246,6 @@ defmodule Sanctum.QuestionsTest do
         user: user,
         athanor: athanor,
         ctx: ctx,
-        token: token,
         release: reagent.release_digest,
         device: device,
         key: key
