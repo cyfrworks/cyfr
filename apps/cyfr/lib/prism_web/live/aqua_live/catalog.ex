@@ -145,7 +145,7 @@ defmodule PrismWeb.AquaLive.Catalog do
       actions
       |> Enum.map(fn {action, kind} ->
         %{
-          key: "#{tool}.#{action}",
+          key: Prima.OperationName.name(tool, action),
           name: Aqua.action_title(tool, action),
           kind: kind,
           description: nil,

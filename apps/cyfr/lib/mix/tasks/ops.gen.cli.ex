@@ -200,7 +200,7 @@ defmodule Mix.Tasks.Ops.Gen.Cli do
       for %Prima.Operation{destroys: arg, words: %{sentence: sentence} = words} = operation <-
             operations,
           is_binary(arg) do
-        name = Jason.encode!("#{operation.tool}.#{operation.action}")
+        name = Jason.encode!(name(operation))
 
         labels =
           words
@@ -286,10 +286,16 @@ defmodule Mix.Tasks.Ops.Gen.Cli do
     #{destroys}
     }
 
+    // Name is the name of tool's action, tool.action (Prima.OperationName):
+    // what the catalog's tables are keyed by.
+    func Name(tool, action string) string {
+      return tool + "." + action
+    }
+
     // ArgsFor answers a new value of the argument type of tool's action, nil
     // for an action the catalog does not serve.
     func ArgsFor(tool, action string) any {
-      switch tool + "." + action {
+      switch Name(tool, action) {
     #{Enum.map_join(operations, "\n", &args_for/1)}
       }
       return nil
@@ -298,7 +304,7 @@ defmodule Mix.Tasks.Ops.Gen.Cli do
     // AnswerFor answers a new value of the answer type of tool's action, nil
     // for an action the catalog does not serve.
     func AnswerFor(tool, action string) any {
-      switch tool + "." + action {
+      switch Name(tool, action) {
     #{Enum.map_join(operations, "\n", &answer_for/1)}
       }
       return nil
@@ -335,8 +341,12 @@ defmodule Mix.Tasks.Ops.Gen.Cli do
   when the cast refuses only for a value constraint a generated argument
   type carries no check for (an `enum`, `min`, `max` or `pattern` at any
   depth), why the command line's type holds a value the cast refuses,
-  naming the constraints the value breaks. A `describe` is no call and is
-  not in the vector.
+  naming the constraints the value breaks. Last, `second action`, the
+  base call with the operation's own action among its arguments too,
+  marked `named`: a door that takes the operation's name apart from its
+  arguments refuses it before the gate (`Prima.OperationName.call/2`),
+  and the verdict beside it is the cast's of the same arguments in MCP's
+  form. A `describe` is no call and is not in the vector.
 
   Every operation carries `answers`: for each entry by name, its `full`
   and `least` examples (`Prima.Operation.example_answer/3`), as the wire
@@ -380,7 +390,9 @@ defmodule Mix.Tasks.Ops.Gen.Cli do
           else: [{name, args} | examples]
       end)
       |> Enum.reverse()
-      |> Enum.map_join(",\n", fn {name, args} -> json(example(operation, name, args)) end)
+      |> Enum.map(fn {name, args} -> example(operation, name, args) end)
+      |> Kernel.++([second_action(operation, base)])
+      |> Enum.map_join(",\n", &json/1)
 
     head =
       %{"tool" => operation.tool, "action" => operation.action, "planes" => operation.planes}
@@ -479,6 +491,15 @@ defmodule Mix.Tasks.Ops.Gen.Cli do
   defp zeros({:array, _item}), do: [[]]
   defp zeros({kind, _fields}) when kind in [:record, :map], do: [%{}]
 
+  # The base call with its own action among its arguments as well: named
+  # twice, which a door that takes the name apart from the arguments
+  # refuses before the gate (`Prima.OperationName.call/2`).
+  defp second_action(operation, base) do
+    operation
+    |> example("second action", Map.put(base, "action", operation.action))
+    |> Map.put("named", true)
+  end
+
   defp example(operation, name, args) do
     outcome = outcome(operation, args)
     stamped = Map.take(args, Prima.Operation.host_stamped())
@@ -534,7 +555,7 @@ defmodule Mix.Tasks.Ops.Gen.Cli do
   # catalog names it.
   defp turn_refusal(operation, args) do
     {:error, refusal} = Prima.JCS.encode(args)
-    {class, message} = Prima.JCS.call_refusal(operation.tool <> "." <> operation.action, refusal)
+    {class, message} = Prima.JCS.call_refusal(name(operation), refusal)
     %{"class" => Atom.to_string(class), "message" => message}
   end
 
@@ -550,6 +571,9 @@ defmodule Mix.Tasks.Ops.Gen.Cli do
         %{"refused" => %{"class" => Atom.to_string(refusal.class), "message" => refusal.message}}
     end
   end
+
+  defp name(%Prima.Operation{tool: tool, action: action}),
+    do: Prima.OperationName.name(tool, action)
 
   defp put_if(map, false, _key, _value), do: map
   defp put_if(map, true, key, value) when is_function(value, 0), do: Map.put(map, key, value.())
@@ -599,7 +623,7 @@ defmodule Mix.Tasks.Ops.Gen.Cli do
 
   defp args_for(operation) do
     name = ident(operation.tool) <> ident(operation.action) <> "Args"
-    ~s(\tcase "#{operation.tool}.#{operation.action}":\n\t\treturn &#{name}{})
+    ~s(\tcase "#{name(operation)}":\n\t\treturn &#{name}{})
   end
 
   defp operation_struct(operation) do
@@ -607,7 +631,7 @@ defmodule Mix.Tasks.Ops.Gen.Cli do
     {definition, nested} = record_struct(name, operation.args)
 
     """
-    // #{name} carries arguments for #{operation.tool}.#{operation.action}.
+    // #{name} carries arguments for #{name(operation)}.
     #{definition}
     // MarshalJSON supplies the operation's fixed action discriminator.
     func (args #{name}) MarshalJSON() ([]byte, error) {
@@ -632,13 +656,13 @@ defmodule Mix.Tasks.Ops.Gen.Cli do
 
   defp answer_for(operation) do
     name = ident(operation.tool) <> ident(operation.action) <> "Answer"
-    ~s(\tcase "#{operation.tool}.#{operation.action}":\n\t\treturn &#{name}{})
+    ~s(\tcase "#{name(operation)}":\n\t\treturn &#{name}{})
   end
 
   defp answer_type(%Prima.Operation{} = operation) do
     answers = Prima.Operation.entries(operation)
     name = ident(operation.tool) <> ident(operation.action) <> "Answer"
-    what = "#{operation.tool}.#{operation.action}"
+    what = name(operation)
 
     if Enum.all?(answers, &match?(%Prima.Arg{type: {:record, _}, nullable: false}, &1)) do
       fields = merged_fields(answers)

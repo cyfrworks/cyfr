@@ -597,7 +597,7 @@ defmodule Prima.TinctureWire do
   """
   @spec request_operation?(term()) :: boolean()
   def request_operation?(operation),
-    do: is_binary(operation) and Prima.Manifest.Tincture.operation_name?(operation)
+    do: Prima.OperationName.parse(operation) != :error
 
   @doc """
   Whether `id` is a request's id: `req_` and 16 to 64 URL-safe characters,
@@ -768,7 +768,7 @@ defmodule Prima.TinctureWire do
   end
 
   defp system_operation(operation) do
-    if Prima.Manifest.Tincture.operation_name?(operation),
+    if Prima.OperationName.parse(operation) != :error,
       do: {:ok, operation},
       else: {:error, "operation must be an operation name (tool.action)"}
   end

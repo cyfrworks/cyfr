@@ -31,7 +31,11 @@ type contractVector struct {
 			Name      string          `json:"name"`
 			Args      json.RawMessage `json:"args"`
 			TypeHolds string          `json:"type_holds"`
-			Outcome   struct {
+			// Named marks the second action: the base call with its own
+			// action among its arguments, which a dotted door refuses. The
+			// command line sends MCP's form, so its types never meet it.
+			Named   bool `json:"named"`
+			Outcome struct {
 				Passed  json.RawMessage `json:"passed"`
 				Refused json.RawMessage `json:"refused"`
 			} `json:"outcome"`
@@ -86,6 +90,9 @@ func TestGeneratedArgumentsKeepEveryExample(t *testing.T) {
 			continue
 		}
 		for _, example := range operation.Examples {
+			if example.Named {
+				continue
+			}
 			name := operation.Tool + "." + operation.Action + " " + example.Name
 			verdict := "passed"
 			switch {

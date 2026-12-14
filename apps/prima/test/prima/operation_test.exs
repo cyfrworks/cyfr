@@ -51,6 +51,26 @@ defmodule Prima.OperationTest do
 
     assert {:error, {:unknown_action, "sample.unknown"}} =
              Operation.cast(definition, %{"action" => "unknown"})
+
+    # An action sent that no operation holds is labelled as sent.
+    assert {:error, {:unknown_action, "sample.Not-One"}} =
+             Operation.cast(definition, %{"action" => "Not-One"})
+  end
+
+  test "a tool or an action outside an operation name's parts fails its declaration" do
+    for {tool, action} <- [
+          {"sam-ple", "list"},
+          {"sample", "li.st"},
+          {"srv:sample", "list"},
+          {"sample", "List"},
+          {"sample", "list_"},
+          {"sam__ple", "list"},
+          {"sample", String.duplicate("a", 64)}
+        ] do
+      assert_raise ArgumentError, ~r/a name's part/, fn ->
+        Operation.new(tool, action, "d", [], kind: :read, planes: [:external], answers: @answers)
+      end
+    end
   end
 
   test "discovery and authorization annotations derive from the same operations" do

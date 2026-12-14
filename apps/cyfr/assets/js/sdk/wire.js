@@ -110,8 +110,14 @@ const MAX_TITLE = 120
 const PAGE = /^[a-z][a-z0-9_]{0,31}$/
 // What a tincture is opened on (`Prima.TinctureWire.subject_id?/1`).
 const SUBJECT_ID = /^[A-Za-z0-9][A-Za-z0-9_.:@/-]{0,255}$/
-// An operation's name, `tool.action` (`Prima.Manifest.Tincture`).
-const OPERATION = /^[a-z][a-z0-9_-]{0,62}\.[a-z][a-z0-9_-]{0,62}$/
+// An operation's name, `tool.action` (`Prima.OperationName`): two parts, each
+// a lowercase identifier whose underscores join words, at most 63 characters.
+const OPERATION = /^([a-z][a-z0-9]*(?:_[a-z0-9]+)*)\.([a-z][a-z0-9]*(?:_[a-z0-9]+)*)$/
+const MAX_PART = 63
+const isOperation = (name) => {
+  const parts = typeof name === "string" && OPERATION.exec(name)
+  return Boolean(parts) && parts[1].length <= MAX_PART && parts[2].length <= MAX_PART
+}
 // `Prima.TinctureWire.request_id?/1`.
 const REQUEST_ID = /^req_[A-Za-z0-9_-]{16,64}$/
 const MAX_CALL = 2147483647
@@ -271,7 +277,7 @@ export const isLinkOpen = (args) =>
 // What a request may ask for by its form: an operation's name with an object
 // of arguments. Which the shell asks the person for is the shell's.
 export const isRequest = (operation, args) =>
-  typeof operation === "string" && OPERATION.test(operation) && isObject(args)
+  isOperation(operation) && isObject(args)
 
 // What a tincture is opened on: exactly a kind the tinctures accept and an id.
 export const isSubject = (subject) =>

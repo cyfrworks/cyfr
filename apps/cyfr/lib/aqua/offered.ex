@@ -56,27 +56,28 @@ defmodule Aqua.Offered do
   def offered?(offered, key) when is_map(offered), do: Map.get(offered, key) == "offered"
 
   # Each entry as its exact key: an action a catalogued tool does not
-  # have dropped, anything else as written.
+  # have dropped, and a dotted key that is no operation's name (a
+  # wildcard among them); an outside tool's and a bare name as written.
   defp expand(tools) do
     tools
     |> Enum.flat_map(fn key ->
-      case String.split(key, ".", parts: 2) do
-        [tool, action] ->
+      case Prima.OperationName.parse(key) do
+        {:ok, {tool, action}} ->
           if Aqua.Kinds.catalogued?(tool) and action not in Aqua.Kinds.actions_of(tool),
             do: [],
             else: [key]
 
-        _bare ->
-          [key]
+        :error ->
+          if String.contains?(key, ".") and not String.contains?(key, ":"), do: [], else: [key]
       end
     end)
     |> Enum.uniq()
   end
 
   defp follows_setting?(key) do
-    case String.split(key, ".", parts: 2) do
-      [tool, action] -> Sanctum.Catalog.follows_setting?(tool, action)
-      _ -> false
+    case Prima.OperationName.parse(key) do
+      {:ok, {tool, action}} -> Sanctum.Catalog.follows_setting?(tool, action)
+      :error -> false
     end
   end
 end

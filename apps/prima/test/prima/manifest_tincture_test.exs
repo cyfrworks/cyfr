@@ -574,11 +574,9 @@ defmodule Prima.ManifestTinctureTest do
     end
   end
 
-  test "the name grammars the wire and the provider declarations share" do
+  test "the stream and subject grammars the wire and the provider declarations share" do
     assert Tincture.stream_name?("executions.deltas")
     refute Tincture.stream_name?("executions")
-    assert Tincture.operation_name?("execution.list")
-    refute Tincture.operation_name?("execution.list.all")
     assert Tincture.literal_subject?("exec_1:2")
     refute Tincture.literal_subject?(Tincture.any_subject())
   end

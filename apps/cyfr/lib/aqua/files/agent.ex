@@ -684,15 +684,15 @@ defmodule Aqua.Files.Agent do
 
   # One action an entry: a `*` names none (the list has no wildcard).
   defp valid_tool?(name) when is_binary(name) do
-    case {String.contains?(name, "*"), String.split(name, ":"), String.split(name, ".")} do
-      {true, _colons, _dots} ->
+    case {String.contains?(name, "*"), String.split(name, ":")} do
+      {true, _colons} ->
         false
 
-      {false, [server, tool], _dots} ->
+      {false, [server, tool]} ->
         server != "" and tool != "" and not String.contains?(server, ".")
 
-      {false, [_no_server], [tool, action]} ->
-        tool != "" and action != ""
+      {false, [_no_server]} ->
+        Prima.OperationName.parse(name) != :error
 
       _ ->
         false

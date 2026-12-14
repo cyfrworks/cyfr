@@ -20,7 +20,7 @@ defmodule Prima.Confirmation.Preview do
   """
 
   alias Prima.Identity.Encoding
-  alias Prima.Manifest.Tincture
+  alias Prima.OperationName
 
   @required ~w(home athanor operation)
   @optional ~w(resource details)
@@ -64,7 +64,7 @@ defmodule Prima.Confirmation.Preview do
          {:ok, home} <- Encoding.check(map, "home", &Encoding.home?/1),
          {:ok, athanor} <- Encoding.check(map, "athanor", &Encoding.text?(&1, @max_text)),
          {:ok, operation} <-
-           Encoding.check(map, "operation", &Tincture.operation_name?/1),
+           Encoding.check(map, "operation", &(OperationName.parse(&1) != :error)),
          {:ok, resource} <- Encoding.optional(map, "resource", &Encoding.text?(&1, @max_text)),
          {:ok, details} <- details(Map.get(map, "details", %{})) do
       {:ok,
@@ -181,7 +181,7 @@ defmodule Prima.Confirmation do
 
   alias Prima.Confirmation.Preview
   alias Prima.Identity.Encoding
-  alias Prima.Manifest.Tincture
+  alias Prima.OperationName
 
   @protocol "cyfr-confirmation/v1"
   @ref_protocol "cyfr-confirmation-ref/v1"
@@ -299,7 +299,7 @@ defmodule Prima.Confirmation do
          {:ok, athanor} <- Encoding.check(map, "athanor", &Encoding.id?/1),
          {:ok, person} <- Encoding.check(map, "person", &person?/1),
          {:ok, operation} <-
-           Encoding.check(map, "operation", &Tincture.operation_name?/1),
+           Encoding.check(map, "operation", &(OperationName.parse(&1) != :error)),
          {:ok, args_digest} <- Encoding.check(map, "args_digest", &Encoding.digest?/1),
          {:ok, action} <- Encoding.check(map, "action", &action?/1),
          {:ok, preview} <- Preview.decode(map["preview"]),

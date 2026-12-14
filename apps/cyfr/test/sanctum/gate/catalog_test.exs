@@ -401,7 +401,7 @@ defmodule Sanctum.Gate.CatalogTest do
   end
 
   describe "the action's declaration from the operation table" do
-    test "a virtual hand, a catalogued action and an upstream tool, with the resource each names" do
+    test "a virtual hand and a catalogued action, with the resource each names" do
       assert {:ok, %{kind: :write, resource: {"path", :storage_path}}} =
                Sanctum.Catalog.action_declaration("files.write")
 
@@ -429,10 +429,11 @@ defmodule Sanctum.Gate.CatalogTest do
 
       assert {:error, :not_found} = Sanctum.Catalog.action_declaration("notes.endorse")
 
-      assert {:ok, %{kind: :external, resource: nil}} =
-               Sanctum.Catalog.action_declaration("srv:repos.list.do")
-
-      for name <- ["no_such_tool.go", "files.nothing", "files", "", ".write", "files."] do
+      # What is not an operation's name is no declaration: an upstream
+      # tool's key among them.
+      for name <-
+            ["no_such_tool.go", "files.nothing", "files", "", ".write", "files."] ++
+              ["srv:repos.list.do", "srv:thing.do", "files.write.x", "Files.write", "file-x.read"] do
         assert {:error, :not_found} = Sanctum.Catalog.action_declaration(name),
                "#{inspect(name)} was answered"
       end
@@ -463,10 +464,10 @@ defmodule Sanctum.Gate.CatalogTest do
           assert error.message =~ "Sanctum.Catalog.load!/0"
         end
 
-        # A virtual hand and an upstream tool are no provider's
-        # declarations, so neither reads the table.
+        # A virtual hand is no provider's declaration, and what is not an
+        # operation's name is none at all: neither reads the table.
         assert {:ok, %{kind: :write}} = Catalog.action_declaration("files.write")
-        assert {:ok, %{kind: :external}} = Catalog.action_declaration("srv:thing.do")
+        assert {:error, :not_found} = Catalog.action_declaration("srv:thing.do")
       end)
     end
 
@@ -1463,6 +1464,34 @@ defmodule Sanctum.Gate.CatalogTest do
 
     for {{^id, ^activation, ^name}, value} <- :ets.lookup(table, {id, activation, name}),
         do: {name, value}
+  end
+
+  # Each reader moved to the one name refuses what is no operation's name
+  # before it reads the catalog: with the catalog unloaded, the old
+  # readers, which split on a dot and looked the tool up, raise.
+  describe "a reader of the one name, with the catalog unloaded" do
+    test "a tincture's request rule refuses a hyphened name" do
+      unloaded(fn ->
+        assert {:error, {:invalid_tincture, _}} = Compendium.tincture_request_operation("a-b.c")
+      end)
+    end
+
+    test "an outside key with a dot in it is offered without a setting looked up" do
+      unloaded(fn ->
+        assert %{"srv:x.y" => "offered"} = Aqua.Offered.resolve(["srv:x.y"], {:ok, false})
+      end)
+    end
+
+    test "a hyphened name has no words, reduces no authority and describes nothing" do
+      ctx = Sanctum.TestContext.local()
+
+      unloaded(fn ->
+        refute Catalog.reduces_authority?("a-b.c")
+        assert is_nil(Catalog.words("a-b.c"))
+        assert :none = Catalog.receipt(ctx, "a-b.c", %{}, %{})
+        assert {:ok, %{details: %{}, takes: %{}}} = Catalog.describe(ctx, "a-b.c", %{})
+      end)
+    end
   end
 
   defp following?(name) do

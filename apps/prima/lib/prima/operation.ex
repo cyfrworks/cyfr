@@ -303,6 +303,9 @@ defmodule Prima.Operation do
     unless Enum.all?([op.tool, op.action, op.description], &(is_binary(&1) and &1 != "")),
       do: raise(ArgumentError, "operation identity and description must be non-empty strings")
 
+    unless Prima.OperationName.part?(op.tool) and Prima.OperationName.part?(op.action),
+      do: raise(ArgumentError, "an operation's tool and action are each a name's part")
+
     unless op.kind in [:read, :write, :execute, :destructive, :external] and
              is_list(op.planes) and op.planes != [] and
              Enum.all?(op.planes, &(&1 in @valid_planes)) and

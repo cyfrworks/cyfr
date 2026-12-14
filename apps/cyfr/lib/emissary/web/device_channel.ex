@@ -60,8 +60,11 @@ defmodule Emissary.Web.DeviceChannel do
   (`Sanctum.DeviceCerts.verify_request/2`: the certificate strictly
   unexpired on this home's clock, still one this home holds for the
   client, the account's head read within its bound, and the paired client
-  and its person still standing, read anew), then dispatched through the gate under the client's context,
-  one call id each, and answered with its `id` and exactly one of
+  and its person still standing, read anew), then its arguments are held
+  to name no action, its operation naming it
+  (`Prima.OperationName.call/2`), a second action refused
+  `invalid_argument` with the channel kept, then it is dispatched through
+  the gate under the client's context, one call id each, and answered with its `id` and exactly one of
   `result` or `error`. Nothing is dispatched on a validation the channel
   remembers.
 
@@ -748,18 +751,23 @@ defmodule Emissary.Web.DeviceChannel do
     }
 
   # An intent is dispatched only under a certificate and a standing read
-  # now; a client whose certificate or standing no longer holds is
-  # answered, then closed. A stream's open hears the person's standing
+  # now: knowing who is calling comes first, and a client whose
+  # certificate or standing no longer holds is answered, then closed,
+  # whatever its intent holds. A stream's open hears the person's standing
   # announcements before that read: one that lands after the read, while
-  # the gate admits the stream or before its grant is delivered, waits in
-  # the mailbox and closes the channel once the grant is out, rather than
-  # passing unheard until the next ping.
+  # the name is taken apart, the gate admits the stream or before its
+  # grant is delivered, waits in the mailbox and closes the channel once
+  # the answer is out, rather than passing unheard until the next ping.
+  #
+  # Then the intent's arguments name no action: its operation does
+  # (`Prima.OperationName.call/2`), refused as a refusal before the gate:
+  # recorded, answered, the channel kept.
   defp admit(%{id: id, operation: operation} = intent, state) do
     state = if operation == @open_stream, do: hear_standing(state), else: state
 
     case Sanctum.DeviceCerts.verify_request(state.cert, state.client) do
       {:ok, client} ->
-        dispatch(intent, %{state | client: carried(client, state)})
+        converted(intent, %{state | client: carried(client, state)})
 
       {:error, reason} ->
         refusal = refusal(reason)
@@ -772,11 +780,27 @@ defmodule Emissary.Web.DeviceChannel do
     end
   end
 
-  defp dispatch(%{operation: @open_stream} = intent, state), do: open_stream(intent, state)
+  defp converted(%{id: id, operation: operation, args: args} = intent, state) do
+    case Prima.OperationName.call(operation, args) do
+      {:ok, {tool, args}} ->
+        dispatch(%{intent | args: args}, tool, state)
 
-  defp dispatch(%{id: id, operation: operation, args: args} = intent, state) do
-    {tool, action} = names(operation)
+      {:error, reason} ->
+        refusal = %{Sanctum.Refusals.classify(reason) | stage: :admission}
+        {tool, action} = names(operation)
+        record(state, refusal, tool, action)
+        {:reply, :ok, answer_refused(id, refusal), state}
+    end
+  end
 
+  # `streams.open` takes its arguments as the frame sent them, the action
+  # the conversion added taken away again.
+  defp dispatch(%{operation: @open_stream, args: args} = intent, _tool, state),
+    do: open_stream(%{intent | args: Map.delete(args, "action")}, state)
+
+  defp dispatch(intent, tool, state), do: act(intent, tool, state)
+
+  defp act(%{id: id, operation: operation, args: args} = intent, tool, state) do
     ctx = %{
       state.client
       | request_id: state.ctx.request_id,
@@ -786,9 +810,7 @@ defmodule Emissary.Web.DeviceChannel do
     }
 
     {answer, state} =
-      case Sanctum.Gate.call_external(tool, ctx, Map.put(args, "action", action),
-             call_id: state.call_id
-           ) do
+      case Sanctum.Gate.call_external(tool, ctx, args, call_id: state.call_id) do
         {:ok, result} -> {%{id: id, result: result}, unlocked(operation, result, state)}
         {:error, reason} -> {%{id: id, error: error(reason)}, state}
       end
@@ -1264,11 +1286,11 @@ defmodule Emissary.Web.DeviceChannel do
   defp bounded(_frame), do: :malformed
 
   # `tool.action`, as the decision and the gate name it.
-  defp names(nil), do: {nil, nil}
-
   defp names(operation) do
-    [tool, action] = String.split(operation, ".", parts: 2)
-    {tool, action}
+    case Prima.OperationName.parse(operation) do
+      {:ok, names} -> names
+      :error -> {nil, nil}
+    end
   end
 
   # A timer message decided on its own, not on a frame: its own call id,

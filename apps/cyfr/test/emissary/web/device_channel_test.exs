@@ -1161,6 +1161,128 @@ defmodule Emissary.Web.DeviceChannelTest do
       assert length(refused) == 3
     end
 
+    test "an intent whose arguments name an action is refused with the one sentence, before anything of the operation",
+         %{session_ctx: session_ctx} do
+      device = pair!(session_ctx)
+      state = proven(device)
+      refute state.standing
+
+      state =
+        for {id, operation, args} <- [
+              {"a1", "streams.open", %{"stream" => "prompt.changes", "action" => "open"}},
+              {"a2", "streams.open", %{"stream" => "prompt.changes", "action" => "close"}},
+              {"a3", "streams.open", %{"stream" => "prompt.changes", "action" => nil}},
+              {"a4", "confirmation.pending", %{"action" => "pending"}}
+            ],
+            reduce: state do
+          state ->
+            {error, state} = answer_error!(state, intent_message(id, operation, args))
+
+            assert error == %{
+                     "class" => "invalid_argument",
+                     "message" => "An operation's arguments name no action: its name does."
+                   },
+                   id
+
+            state
+        end
+
+      refute state.closed
+      assert state.grants == %{}
+
+      # Each is recorded once, as a refusal before the gate, and nothing
+      # reached the gate.
+      decisions = decisions_of(state.ctx.request_id)
+      assert Enum.all?(decisions, &(&1.admission == "refused"))
+
+      assert Enum.sort(Enum.map(decisions, &{&1.tool, &1.action, &1.refusal_class})) ==
+               [
+                 {"confirmation", "pending", "invalid_argument"}
+                 | List.duplicate({"streams", "open", "invalid_argument"}, 3)
+               ]
+
+      # A stream's open subscribes to the person's standing before its
+      # standing is read, which is knowing who is calling: a refused second
+      # action leaves the channel subscribed exactly as an ordinary
+      # malformed open does on a channel of its own.
+      fresh = proven(device)
+      refute fresh.standing
+
+      {_error, malformed} =
+        answer_error!(
+          fresh,
+          intent_message("a5", "streams.open", %{"stream" => "prompt.changes", "extra" => 1})
+        )
+
+      assert state.standing
+      assert malformed.standing == state.standing
+      assert malformed.grants == state.grants
+    end
+
+    test "a revocation announced after a stream's standing read and before its refusal is heard at once",
+         %{session_ctx: session_ctx} do
+      device = pair!(session_ctx)
+      state = proven(device)
+      user_id = session_ctx.user_id
+
+      # The refusal's own decision event runs in the channel's process
+      # after the standing read and before the answer: the handler removes
+      # the pairing there, so the revocation is committed and announced in
+      # that window, and no intent or ping follows to read the standing
+      # again.
+      handler = {__MODULE__, :revoke_on_refusal, make_ref()}
+      Process.put({__MODULE__, :revoke_on_refusal}, {session_ctx, device.client_id})
+      on_exit(fn -> :telemetry.detach(handler) end)
+
+      :ok =
+        :telemetry.attach(
+          handler,
+          [:cyfr, :sanctum, :decision, :refused],
+          &__MODULE__.revoke_on_refusal/4,
+          nil
+        )
+
+      {error, state} =
+        answer_error!(
+          state,
+          intent_message("g1", "streams.open", %{"stream" => "prompt.changes", "action" => nil})
+        )
+
+      assert error["class"] == "invalid_argument"
+      assert_received {:revoked_on_refusal, {:ok, %{standing: "removed"}}}
+      refute state.closed
+
+      # Heard only because the channel subscribed before it read.
+      assert_receive %Cyfr.Bus.Session{kind: :revoked, user_id: ^user_id} = announcement, 2_000
+
+      assert {:stop, :normal, {4403, "forbidden"}, _frames, %{closed: true}} =
+               DeviceChannel.handle_info(announcement, state)
+    end
+
+    test "a lapsed certificate closes the channel 4408 at its next intent, a second action in it or not",
+         %{session_ctx: session_ctx} do
+      Sanctum.Test.Settings.put("device_cert_seconds", 1)
+      device = pair!(session_ctx)
+      state = proven(device)
+      past_expiry(device.cert)
+
+      # Knowing who is calling comes before the name is taken apart: the
+      # certificate's re-read refuses first, as for any intent.
+      for args <- [
+            %{"stream" => "prompt.changes", "action" => nil},
+            %{"stream" => "prompt.changes"}
+          ] do
+        assert {:stop, :normal, {4408, "unauthenticated"}, [{:text, json}], closed} =
+                 send_frame(state, intent_message("x1", "streams.open", args))
+
+        assert {:answer, %{id: "x1", error: %{"class" => "unauthenticated"}}} = decoded(json)
+        assert closed.closed
+        # A stream's open subscribes before its standing read, as on main.
+        assert closed.standing
+        assert closed.grants == %{}
+      end
+    end
+
     test "a connection holds at most 16 grants", %{session_ctx: session_ctx} do
       state = proven(pair!(session_ctx))
 
@@ -3400,6 +3522,23 @@ defmodule Emissary.Web.DeviceChannelTest do
 
   def revoke_after_admission(_event, _measurements, _metadata, _config),
     do: :ok
+
+  @doc false
+  # Removes the pairing once, from the channel's process, at the refusal
+  # of a second action.
+  def revoke_on_refusal(_event, _measurements, %{refusal_class: class}, _config)
+      when class in [:invalid_argument, "invalid_argument"] do
+    case Process.delete({__MODULE__, :revoke_on_refusal}) do
+      {ctx, client_id} ->
+        answer = Sanctum.TestContext.confirming(ctx, &Sanctum.Pairing.remove(&1, client_id))
+        send(self(), {:revoked_on_refusal, answer})
+
+      nil ->
+        :ok
+    end
+  end
+
+  def revoke_on_refusal(_event, _measurements, _metadata, _config), do: :ok
 
   # The same over a real socket: the revocation runs in the transport's
   # process, once, and tells the test when it committed.

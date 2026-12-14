@@ -1520,6 +1520,84 @@
       }
     },
     {
+      "why": "a request naming an operation whose name holds a hyphen",
+      "message": {
+        "v": 1,
+        "verb": "request",
+        "frame": "frm_01a09fee2e4f",
+        "args": {
+          "operation": "a-b.c",
+          "args": {},
+          "call": 7
+        }
+      }
+    },
+    {
+      "why": "a request naming an operation whose name holds a double underscore",
+      "message": {
+        "v": 1,
+        "verb": "request",
+        "frame": "frm_01a09fee2e4f",
+        "args": {
+          "operation": "a__b.c",
+          "args": {},
+          "call": 7
+        }
+      }
+    },
+    {
+      "why": "a request naming an operation whose name holds a trailing underscore",
+      "message": {
+        "v": 1,
+        "verb": "request",
+        "frame": "frm_01a09fee2e4f",
+        "args": {
+          "operation": "a_.c",
+          "args": {},
+          "call": 7
+        }
+      }
+    },
+    {
+      "why": "a request naming an operation whose name holds no action",
+      "message": {
+        "v": 1,
+        "verb": "request",
+        "frame": "frm_01a09fee2e4f",
+        "args": {
+          "operation": "vault.",
+          "args": {},
+          "call": 7
+        }
+      }
+    },
+    {
+      "why": "a request naming an operation whose name holds a second dot",
+      "message": {
+        "v": 1,
+        "verb": "request",
+        "frame": "frm_01a09fee2e4f",
+        "args": {
+          "operation": "a.b.c",
+          "args": {},
+          "call": 7
+        }
+      }
+    },
+    {
+      "why": "a request naming an operation whose name holds a capital",
+      "message": {
+        "v": 1,
+        "verb": "request",
+        "frame": "frm_01a09fee2e4f",
+        "args": {
+          "operation": "Vault.create",
+          "args": {},
+          "call": 7
+        }
+      }
+    },
+    {
       "why": "a request naming a tool without its action",
       "message": {
         "v": 1,

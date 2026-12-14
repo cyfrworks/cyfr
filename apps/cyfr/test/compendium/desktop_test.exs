@@ -52,7 +52,6 @@ defmodule Compendium.DesktopTest do
       for {operation, args} <- [
             {"schedule.pause", %{"schedule_id" => "s"}},
             {"schedule.list", %{}},
-            {"schedule.create", %{"name" => "x", "action" => "delete"}},
             {"schedule.create", %{"nme" => "x"}},
             {"feed.bind", %{"name" => "x", "api_key" => "sk-1"}},
             {"schedule.create", %{"name" => String.duplicate("a", 2_000)}}
@@ -62,6 +61,33 @@ defmodule Compendium.DesktopTest do
                inspect({operation, args})
 
         assert is_binary(sentence)
+      end
+    end
+
+    # The sentence reaches the card the person reads, and the frame chose
+    # the name: nothing it sent is in it.
+    test "refuses what is not an operation's name with one fixed sentence", %{ctx: ctx} do
+      for name <- ["marker-name.text", "marker_.text", "marker.a.b", "Marker.create"] do
+        assert Compendium.desktop_request(ctx, name, %{}) ==
+                 {:error,
+                  {:invalid_argument, "What was sent is not an operation's name, tool.action."}},
+               name
+      end
+    end
+
+    test "refuses arguments that name an action, equal, another or null, before anything else",
+         %{ctx: ctx} do
+      for {operation, action} <- [
+            {"schedule.create", "create"},
+            {"schedule.create", "delete"},
+            {"schedule.create", nil},
+            # Not the person's own act: the second action is refused first.
+            {"schedule.list", "list"}
+          ] do
+        assert Compendium.desktop_request(ctx, operation, %{"name" => "x", "action" => action}) ==
+                 {:error,
+                  {:invalid_argument, "An operation's arguments name no action: its name does."}},
+               inspect({operation, action})
       end
     end
   end

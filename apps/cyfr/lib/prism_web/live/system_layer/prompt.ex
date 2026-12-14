@@ -305,7 +305,7 @@ defmodule PrismWeb.SystemLayer.Prompt do
        when map_size(subject) == 10 and is_binary(tool) and is_map(args) and
               not is_struct(args) and is_list(bound) and is_map(described) and
               not is_struct(described) do
-    if Prima.Manifest.Tincture.operation_name?(operation) and
+    if Prima.OperationName.parse(operation) != :error and
          Enum.all?(bound, &is_map_key(args, &1)) and
          Prima.TinctureWire.request_id?(request) and frame_thread?(thread) and frame_ref?(ref) and
          tool == String.replace(operation, ".", "/", global: false) and
@@ -351,7 +351,7 @@ defmodule PrismWeb.SystemLayer.Prompt do
        when is_boolean(own) do
     optional = Map.drop(subject, [:ref, :operation, :expires_at, :own])
 
-    if Prima.Confirmation.ref?(ref) and Prima.Manifest.Tincture.operation_name?(operation) and
+    if Prima.Confirmation.ref?(ref) and Prima.OperationName.parse(operation) != :error and
          Enum.all?(optional, &optional_field?/1),
        do:
          {:ok,

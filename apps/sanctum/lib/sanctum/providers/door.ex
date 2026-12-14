@@ -673,7 +673,7 @@ defmodule Sanctum.Providers.Door do
          {:ok, shown} <- shown(ctx.instance, user, action, value),
          :ok <-
            Authz.confirm(ctx, :platform_admin_marking, %{
-             operation: "door." <> action,
+             operation: Prima.OperationName.name("door", action),
              arguments: %{"person" => value},
              resource: shown
            }) do

@@ -217,7 +217,9 @@ defmodule Sanctum.VirtualTools do
   @doc "Every `tool.action` pair in the table, sorted."
   @spec action_pairs() :: [String.t()]
   def action_pairs do
-    Enum.sort(for tool <- tools(), action <- actions_of(tool), do: "#{tool}.#{action}")
+    Enum.sort(
+      for tool <- tools(), action <- actions_of(tool), do: Prima.OperationName.name(tool, action)
+    )
   end
 
   defp family(tool) when is_binary(tool), do: Map.get(@table, tool)

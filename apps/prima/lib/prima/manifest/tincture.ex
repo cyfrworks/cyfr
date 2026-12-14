@@ -173,7 +173,6 @@ defmodule Prima.Manifest.Tincture do
 
   @identifier ~r/\A[a-z][a-z0-9_]{0,62}\z/
   @control_id ~r/\A[a-z][a-z0-9_-]{0,62}\z/
-  @operation ~r/\A[a-z][a-z0-9_-]{0,62}\.[a-z][a-z0-9_-]{0,62}\z/
   @stream_name ~r/\A[a-z][a-z0-9_]{0,62}(\.[a-z][a-z0-9_]{0,62})+\z/
   @subject ~r/\A[A-Za-z0-9][A-Za-z0-9_.:@-]{0,127}\z/
   @control_characters ~r/[\x{0}-\x{1F}\x{7F}-\x{9F}]/u
@@ -268,10 +267,6 @@ defmodule Prima.Manifest.Tincture do
   @doc "Whether `name` is a stream name: two or more dotted lowercase identifiers."
   @spec stream_name?(term()) :: boolean()
   def stream_name?(name), do: is_binary(name) and Regex.match?(@stream_name, name)
-
-  @doc "Whether `name` is an operation name, `tool.action`."
-  @spec operation_name?(term()) :: boolean()
-  def operation_name?(name), do: is_binary(name) and Regex.match?(@operation, name)
 
   @doc "Whether `subject` is a literal stream subject (never `\"*\"`)."
   @spec literal_subject?(term()) :: boolean()
@@ -396,7 +391,7 @@ defmodule Prima.Manifest.Tincture do
   defp actions(nil), do: {:ok, []}
 
   defp actions(list) when is_list(list) do
-    refused = first_refused(list, &operation_name?/1)
+    refused = first_refused(list, &(Prima.OperationName.parse(&1) != :error))
 
     cond do
       length(list) > @max_actions ->
