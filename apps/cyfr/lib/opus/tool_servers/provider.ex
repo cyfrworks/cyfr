@@ -146,6 +146,7 @@ defmodule Opus.ToolServers.Provider do
     Operation.tool(
       [
         Operation.new("connections", "create", "Create a connection", [name_arg, config_arg],
+          answers: connection_answers(~w(ready error), []),
           kind: :write,
           planes: [:external],
           consent: :interactive,
@@ -169,6 +170,7 @@ defmodule Opus.ToolServers.Provider do
             ),
             id_arg
           ],
+          answers: connection_answers(~w(ready error disabled), [widened_field()]),
           kind: :write,
           planes: [:external],
           consent: :interactive,
@@ -179,6 +181,7 @@ defmodule Opus.ToolServers.Provider do
           "delete",
           "Delete a connection",
           [name_arg, id_arg],
+          answers: [removed_answer()],
           kind: :destructive,
           planes: [:external],
           permission: :admin,
@@ -192,15 +195,18 @@ defmodule Opus.ToolServers.Provider do
           }
         ),
         Operation.new("connections", "list", "List connections", [],
+          answers: [listed_answer()],
           kind: :read,
           planes: [:external]
         ),
         Operation.new("connections", "get", "Get a connection", [name_arg],
+          answers: [detail_answer()],
           kind: :read,
           planes: [:external],
           permission: :admin
         ),
         Operation.new("connections", "test", "Test a connection", [name_arg],
+          answers: [tested_answer()],
           kind: :execute,
           planes: [:external],
           permission: :admin
@@ -215,16 +221,19 @@ defmodule Opus.ToolServers.Provider do
               description: "true refreshes every enabled connection; named instead of a name"
             )
           ],
+          answers: refreshed_answers(),
           kind: :write,
           planes: [:external],
           permission: :admin
         ),
         Operation.new("connections", "enable", "Enable a connection", [name_arg],
+          answers: [toggled_answer(true)],
           kind: :write,
           planes: [:external],
           permission: :admin
         ),
         Operation.new("connections", "disable", "Disable a connection", [name_arg],
+          answers: [toggled_answer(false)],
           kind: :write,
           planes: [:external],
           permission: :admin
@@ -233,6 +242,215 @@ defmodule Opus.ToolServers.Provider do
       description:
         "Manage connections: remote MCP servers reached at a URL (Notion, GitHub, custom servers). Create, update, delete, enable/disable, test and refresh them. A connection's tools appear in tools/list as name:tool_name.",
       title: "Connections"
+    )
+  end
+
+  # What each action answers (`Prima.Operation`'s `answers`), as its
+  # handler below builds it. What a server says of itself (its server
+  # info, its tools) is its own JSON, kept as given.
+  defp text_list(name, opts \\ []),
+    do: Prima.Arg.new(name, {:array, Prima.Arg.new(nil, :string)}, opts)
+
+  # A stored connection as a write that leaves it standing answers it
+  # (`summary/2`, `connect/2`), one entry per branch: connected with its
+  # tools, its start or listing failed, or, for a change that leaves it off,
+  # disabled.
+  defp connection_answers(statuses, extra) do
+    alias Prima.Arg
+
+    row = fn status ->
+      [
+        Arg.new("id", :string, required: true),
+        Arg.new("name", :string, required: true),
+        Arg.new("url", :string, required: true),
+        Arg.new("epoch", :integer, required: true, min: 1),
+        # `connect/2`'s and `summary/2`'s words, written in the handlers.
+        Arg.new("status", :string, required: true, example: status)
+      ]
+    end
+
+    entries = [
+      {"connected",
+       row.("ready") ++
+         [
+           Arg.new("tools_discovered", :integer,
+             required: true,
+             description: "How many tools the server offered once it started"
+           ),
+           text_list("tool_names", required: true)
+         ], "Saved, connected and offering its tools"},
+      {"failed",
+       row.("error") ++
+         [Arg.new("error", :string, required: true, description: "Why the server is not ready")],
+       "Saved, but the server did not start or did not name its tools"}
+    ]
+
+    entries =
+      if "disabled" in statuses,
+        do: entries ++ [{"disabled", row.("disabled"), "Saved, and off: nothing starts it"}],
+        else: entries
+
+    for {name, fields, description} <- entries,
+        do: Arg.new(name, {:record, fields ++ extra}, description: description)
+  end
+
+  defp widened_field,
+    do:
+      text_list("widened",
+        required: true,
+        description: "What the change opened that the connection held closed"
+      )
+
+  defp removed_answer do
+    alias Prima.Arg
+
+    Arg.new(
+      "removed",
+      {:record,
+       [
+         Arg.new("deleted", :string, required: true, description: "The connection's name"),
+         Arg.new("id", :string, required: true)
+       ]},
+      description: "The connection removed"
+    )
+  end
+
+  defp listed_answer do
+    alias Prima.Arg
+
+    row =
+      Arg.new(
+        nil,
+        {:record,
+         [
+           Arg.new("name", :string, required: true),
+           Arg.new("id", :string, required: true),
+           Arg.new("epoch", :integer, required: true, min: 1),
+           Arg.new("url", :string, required: true),
+           Arg.new("enabled", :boolean, required: true),
+           Arg.new("status", :string, required: true, example: "ready"),
+           Arg.new("tool_count", :integer, required: true),
+           text_list("vault_refs", required: true)
+         ]}
+      )
+
+    Arg.new(
+      "connections",
+      {:record,
+       [
+         Arg.new("connections", {:array, row}, required: true),
+         Arg.new("count", :integer, required: true)
+       ]},
+      description: "The athanor's connections"
+    )
+  end
+
+  defp detail_answer do
+    alias Prima.Arg
+
+    config =
+      Arg.new(
+        "config",
+        {:record,
+         [
+           Arg.new("headers", {:map, Arg.new(nil, :string)},
+             required: true,
+             description: "Each header's vault reference, or [set] for a literal"
+           ),
+           Arg.new("timeout_ms", :integer, required: true),
+           text_list("tool_patterns"),
+           Arg.new("console", :boolean)
+         ]},
+        required: true
+      )
+
+    Arg.new(
+      "connection",
+      {:record,
+       [
+         Arg.new("id", :string, required: true),
+         Arg.new("name", :string, required: true),
+         Arg.new("url", :string, required: true),
+         Arg.new("epoch", :integer, required: true, min: 1),
+         Arg.new("enabled", :boolean, required: true),
+         config,
+         Arg.new("status", :string, required: true, example: "ready"),
+         Arg.new("server_info", :json, required: true, nullable: true),
+         Arg.new("tools", {:array, Arg.new(nil, :json)},
+           required: true,
+           description: "The tools the server offers, as it describes them"
+         )
+       ]},
+      description: "The connection, its configuration and its tools"
+    )
+  end
+
+  defp tested_answer do
+    alias Prima.Arg
+
+    Arg.new(
+      "tested",
+      {:record,
+       [
+         Arg.new("name", :string, required: true),
+         Arg.new("status", :string, required: true, example: "ready"),
+         Arg.new("tool_count", :integer, required: true),
+         Arg.new("server_info", :json,
+           required: true,
+           nullable: true,
+           description: "What the server says of itself, as given"
+         )
+       ]},
+      description: "The connection, started again and asked for its tools"
+    )
+  end
+
+  defp refreshed_answers do
+    alias Prima.Arg
+
+    failure =
+      Arg.new(
+        nil,
+        {:record,
+         [Arg.new("name", :string, required: true), Arg.new("error", :string, required: true)]}
+      )
+
+    [
+      Arg.new("one", {:record, [text_list("refreshed", required: true, example: ["github"])]},
+        description: "The one connection named"
+      ),
+      Arg.new(
+        "all",
+        {:record,
+         [
+           text_list("refreshed", required: true),
+           Arg.new("failed", {:array, failure}, required: true)
+         ]},
+        description: "Every enabled connection, given all"
+      )
+    ]
+  end
+
+  defp toggled_answer(enabled) do
+    alias Prima.Arg
+
+    Arg.new(
+      "toggled",
+      {:record,
+       [
+         Arg.new("name", :string, required: true),
+         Arg.new("enabled", :boolean, required: true, example: enabled),
+         Arg.new("epoch", :integer, required: true, min: 1),
+         Arg.new("action", :string,
+           required: true,
+           example: if(enabled, do: "enabled", else: "disabled")
+         ),
+         Arg.new("changed", :boolean,
+           required: true,
+           description: "false when the connection already stood so"
+         )
+       ]},
+      description: if(enabled, do: "The connection turned on", else: "The connection turned off")
     )
   end
 

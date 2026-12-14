@@ -4,7 +4,6 @@
 package cmd
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/cyfr/codex/internal/ops"
@@ -68,22 +67,23 @@ resolve afresh and keep the new lock.`,
 		if err != nil {
 			return handleToolError(err, "Compile failed")
 		}
+		var built ops.BuildCompileAnswer
+		if !answered("build.compile", result, &built) {
+			return nil
+		}
 		if flagJSON {
 			output.JSON(result)
 			return nil
 		}
-
-		status := strVal(result, "status")
-		digest := strVal(result, "digest")
-		size := result["size"]
-
-		fmt.Printf("Status: %s\n", status)
+		fmt.Printf("Status: %s\n", built.Status)
 		fmt.Printf("Reference: %s\n", normalized)
-		fmt.Printf("Digest: %s\n", digest)
-		if s, ok := size.(json.Number); ok {
-			fmt.Printf("Size: %s bytes\n", s)
+		if digest, ok := built.Digest.Get(); ok {
+			fmt.Printf("Digest: %s\n", digest)
 		}
-		if registration := strVal(result, "registration"); registration != "" {
+		if size, ok := built.Size.Get(); ok {
+			fmt.Printf("Size: %d bytes\n", size)
+		}
+		if registration, ok := built.Registration.Get(); ok {
 			fmt.Printf("Registration: %s\n", registration)
 		}
 		return nil
@@ -101,32 +101,17 @@ var buildToolchainsCmd = &cobra.Command{
 		if err != nil {
 			return handleToolError(err, "Toolchains query failed")
 		}
+		var answer ops.BuildToolchainsAnswer
+		if err := ops.ReadAnswer(result, &answer); err != nil {
+			return errors.New("CYFR's answer to build.toolchains is not the shape this command line reads.")
+		}
 		if flagJSON {
 			output.JSON(result)
 			return nil
 		}
-
-		toolchains, ok := result["toolchains"].(map[string]any)
-		if !ok {
-			fmt.Println("No toolchain information available.")
-			return nil
-		}
-
-		for name, info := range toolchains {
-			tc, ok := info.(map[string]any)
-			if !ok {
-				continue
-			}
-			available := "no"
-			if a, ok := tc["available"].(bool); ok && a {
-				available = "yes"
-			}
-			desc := ""
-			if d, ok := tc["description"].(string); ok {
-				desc = d
-			}
-			fmt.Printf("%-10s available=%s  %s\n", name, available, desc)
-		}
+		tc := answer.Toolchains
+		printToolchain("rust", tc.Rust.Available, tc.Rust.Description)
+		printToolchain("javascript", tc.Javascript.Available, tc.Javascript.Description)
 		return nil
 	},
 }
@@ -143,15 +128,33 @@ var buildValidateCmd = &cobra.Command{
 			return handleToolError(err, "Validate failed")
 		}
 		_ = renderResult(result)
+		var checked ops.BuildValidateAnswer
+		if err := ops.ReadAnswer(result, &checked); err != nil {
+			return errors.New("CYFR's answer to build.validate is not the shape this command line reads; it is shown above as given.")
+		}
 		// The answer is the exit status too, for a script that reads it.
-		if valid, _ := result["valid"].(bool); !valid {
-			why, _ := result["message"].(string)
+		if !checked.Valid {
+			why, _ := checked.Message.Get()
 			if why == "" {
-				why, _ = result["reason"].(string)
+				why, _ = checked.Reason.Get()
 			}
 			// The server's own refusal says what the binary is.
 			return errors.New(why)
 		}
 		return nil
 	},
+}
+
+// printToolchain prints one toolchain line: whether it is available and
+// what it is.
+func printToolchain(name string, available bool, description *string) {
+	said := "no"
+	if available {
+		said = "yes"
+	}
+	desc := ""
+	if description != nil {
+		desc = *description
+	}
+	fmt.Printf("%-10s available=%s  %s\n", name, said, desc)
 }

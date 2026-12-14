@@ -45,6 +45,11 @@ defmodule Opus.Programs.OperationsTest do
     row
   end
 
+  # A success held to the entry its action declares (`Prima.Operation`'s
+  # `answers`), required fields and all.
+  defp held(action, entry, result),
+    do: Prima.Test.Answers.assert_answer(Operations, "programs", action, entry, result)
+
   # A programs controller against the scripted backends service, its
   # control plane put back however the test ends, registered before it is
   # taken.
@@ -65,6 +70,24 @@ defmodule Opus.Programs.OperationsTest do
 
     assert_receive {:control, "reconcile", _reconcile, _fields}, 2_000
     fake
+  end
+
+  test "every action of programs declares what it answers" do
+    [tool] = Operations.tools()
+    assert Enum.all?(tool.operations, &match?([_ | _], Prima.Operation.entries(&1)))
+  end
+
+  # An answer's words name no action of the tool, its own included: a caller
+  # shown one action learns of no other from what it answers.
+  test "no answer's description names an action of programs" do
+    [tool] = Operations.tools()
+    actions = Enum.map(tool.operations, & &1.action)
+
+    for op <- tool.operations,
+        entry <- Prima.Operation.entries(op),
+        word <- answer_words(entry) do
+      refute word in actions, "#{op.action} #{entry.name}: #{word}"
+    end
   end
 
   test "a program is refused while no backends service is configured", %{ctx: ctx} do
@@ -195,6 +218,7 @@ defmodule Opus.Programs.OperationsTest do
     beside_start = reset.()
     assert_receive {:control, "home", %{"op" => "reset", "home_id" => ^kept}, _fields}, 2_000
     after_start = reset.()
+    held("reset_home", "reset", after_start)
     Cyfr.Test.ScriptedBackends.down(fake)
     service_down = reset.()
 
@@ -268,14 +292,20 @@ defmodule Opus.Programs.OperationsTest do
     {:ok, %{epoch: epoch}} = Arca.ProgramStorage.get(actor, "gh")
     toggle = &Operations.handle("programs", ctx, %{"action" => &1, "name" => "gh"})
 
-    assert {:ok, %{changed: false, enabled: true, epoch: ^epoch}} = toggle.("enable")
+    enabled = toggle.("enable")
+    held("enable", "unchanged", enabled)
+    assert {:ok, %{changed: false, enabled: true, epoch: ^epoch}} = enabled
     assert {:ok, %{epoch: ^epoch}} = Arca.ProgramStorage.get(actor, "gh")
 
     # A disable that moves it raises the epoch once and names what it
     # ended: nothing ran here.
     moved = epoch + 1
-    assert {:ok, %{changed: true, enabled: false, epoch: ^moved, ended: []}} = toggle.("disable")
-    assert {:ok, %{changed: false, enabled: false, epoch: ^moved}} = toggle.("disable")
+    disabled = toggle.("disable")
+    held("disable", "changed", disabled)
+    assert {:ok, %{changed: true, enabled: false, epoch: ^moved, ended: []}} = disabled
+    disabled_again = toggle.("disable")
+    held("disable", "unchanged", disabled_again)
+    assert {:ok, %{changed: false, enabled: false, epoch: ^moved}} = disabled_again
     assert {:ok, %{epoch: ^moved, enabled: false}} = Arca.ProgramStorage.get(actor, "gh")
   end
 
@@ -305,6 +335,67 @@ defmodule Opus.Programs.OperationsTest do
     end
   end
 
+  # A program with no tools to discover is started again at its next epoch
+  # and answers ready, with no tools and no error.
+  test "a terminal program restarts ready at its next epoch", %{ctx: ctx} do
+    %{epoch: epoch} = insert!(ctx, Map.merge(@program_row, %{name: "scratchy", talk: "terminal"}))
+    moved = epoch + 1
+
+    restarted =
+      Operations.handle("programs", ctx, %{"action" => "restart", "name" => "scratchy"})
+
+    held("restart", "ready", restarted)
+    assert {:ok, %{action: "restarted", status: "ready", epoch: ^moved} = answer} = restarted
+    refute Map.has_key?(answer, :error)
+  end
+
+  # An mcp program whose handshake the backends service refuses lists no
+  # tools, and is saved all the same: a create, an update and a restart
+  # each answer it failed, status error with the service's reason.
+  test "an mcp program whose handshake is refused answers failed to a create, an update " <>
+         "and a restart",
+       %{ctx: ctx} do
+    fake = backends!()
+    Cyfr.Test.ScriptedBackends.refuse_always(fake, "initialize", "bad_request")
+    actor = Sanctum.Context.actor(ctx)
+    refused = "the backends service refused (bad_request)"
+
+    created =
+      Sanctum.TestContext.confirming(ctx, fn person ->
+        Operations.handle("programs", person, %{
+          "action" => "create",
+          "name" => "piped",
+          "config" => @program_config
+        })
+      end)
+
+    held("create", "failed", created)
+    assert {:ok, %{status: "error", error: ^refused, epoch: 1} = answer} = created
+    refute Map.has_key?(answer, :tool_names)
+    assert {:ok, %{epoch: 1}} = Arca.ProgramStorage.get(actor, "piped")
+
+    updated =
+      Sanctum.TestContext.confirming(ctx, fn person ->
+        Operations.handle("programs", person, %{
+          "action" => "update",
+          "name" => "piped",
+          "epoch" => 1,
+          "config" => Map.delete(@program_config, "talk")
+        })
+      end)
+
+    held("update", "failed", updated)
+    assert {:ok, %{status: "error", error: ^refused, epoch: 2}} = updated
+
+    restarted =
+      Operations.handle("programs", ctx, %{"action" => "restart", "name" => "piped"})
+
+    held("restart", "failed", restarted)
+
+    assert {:ok, %{action: "restarted", status: "error", error: ^refused, epoch: 3}} =
+             restarted
+  end
+
   test "a restart refused for ownership answers the ownership refusal and keeps the epoch",
        %{ctx: ctx} do
     actor = Sanctum.Context.actor(ctx)
@@ -331,8 +422,9 @@ defmodule Opus.Programs.OperationsTest do
       )
     end
 
-    assert {:ok, %{warnings: [warning]}} =
-             Operations.handle("programs", ctx, %{"action" => "get", "name" => "warned"})
+    warned = Operations.handle("programs", ctx, %{"action" => "get", "name" => "warned"})
+    held("get", "program", warned)
+    assert {:ok, %{warnings: [warning]}} = warned
 
     assert warning ==
              "The command expands GITHUB_PERSONAL_ACCESS_TOKEN, a vault-bound env name: " <>
@@ -420,8 +512,9 @@ defmodule Opus.Programs.OperationsTest do
   test "list names the talk and the vault entries the env reads", %{ctx: ctx} do
     insert!(ctx, Map.merge(@program_row, %{name: "listed", talk: "mcp"}))
 
-    assert {:ok, %{programs: [program], count: 1}} =
-             Operations.handle("programs", ctx, %{"action" => "list"})
+    listed = Operations.handle("programs", ctx, %{"action" => "list"})
+    held("list", "programs", listed)
+    assert {:ok, %{programs: [program], count: 1}} = listed
 
     assert %{name: "listed", talk: "mcp", vault_refs: ["gh-token"]} = program
     refute Map.has_key?(program, :url)
@@ -432,8 +525,9 @@ defmodule Opus.Programs.OperationsTest do
        %{ctx: ctx} do
     insert!(ctx, Map.merge(@program_row, %{name: "scratchy", talk: "terminal"}))
 
-    assert {:ok, %{refreshed: [], failed: []}} =
-             Operations.handle("programs", ctx, %{"action" => "refresh", "all" => true})
+    refreshed = Operations.handle("programs", ctx, %{"action" => "refresh", "all" => true})
+    held("refresh", "all", refreshed)
+    assert {:ok, %{refreshed: [], failed: []}} = refreshed
 
     assert {:error, {:invalid_argument, @untalked}} =
              Operations.handle("programs", ctx, %{"action" => "refresh", "name" => "scratchy"})
@@ -481,5 +575,17 @@ defmodule Opus.Programs.OperationsTest do
                {action,
                 Operations.handle("programs", ctx, %{"action" => action, "name" => "scratchy"})}
     end
+  end
+
+  # The words of an answer's description and its fields', at every depth.
+  defp answer_words(%Prima.Arg{description: description, type: type}) do
+    words = (description || "") |> String.downcase() |> String.split(~r/[^a-z_]+/, trim: true)
+
+    words ++
+      case type do
+        {:record, fields} -> Enum.flat_map(fields, &answer_words/1)
+        {kind, item} when kind in [:array, :map] -> answer_words(item)
+        _scalar -> []
+      end
   end
 end

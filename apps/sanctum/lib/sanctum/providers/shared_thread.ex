@@ -37,7 +37,11 @@ defmodule Sanctum.Providers.SharedThread do
   def definition do
     Operation.tool(
       [
-        op("create", "Create shared thread", [title(true)], :write),
+        op("create", "Create shared thread", [title(true)], :write,
+          answers: [
+            thread_answer(kind: ["shared"], status: ["active"], titled: true, with: :none)
+          ]
+        ),
         op(
           "pair",
           "Pair shared thread",
@@ -48,13 +52,33 @@ defmodule Sanctum.Providers.SharedThread do
             )
           ],
           :write,
-          consent: :interactive
+          consent: :interactive,
+          answers: [thread_answer(kind: ["pair"], with: :required)]
         ),
-        op("get", "Get shared thread", [thread()], :read),
-        op("list", "List shared thread", [], :read),
-        op("rename", "Rename shared thread", [thread(), title(true)], :write),
-        op("archive", "Archive shared thread", [thread()], :write),
-        op("unarchive", "Bring back shared thread", [thread()], :write),
+        op("get", "Get shared thread", [thread()], :read, answers: [named_answer()]),
+        op("list", "List shared thread", [], :read,
+          answers: [
+            Arg.new(
+              "threads",
+              {:record,
+               [
+                 Arg.new("threads", {:array, Arg.new(nil, {:record, named_fields()})},
+                   required: true,
+                   description: "Latest activity first, closed and archived ones among them"
+                 ),
+                 Arg.new("count", :integer, required: true)
+               ]},
+              description: "Your shared threads"
+            )
+          ]
+        ),
+        op("rename", "Rename shared thread", [thread(), title(true)], :write,
+          answers: [thread_answer(kind: ["shared"], titled: true, with: :none)]
+        ),
+        op("archive", "Archive shared thread", [thread()], :write, answers: [thread_answer()]),
+        op("unarchive", "Bring back shared thread", [thread()], :write,
+          answers: [thread_answer()]
+        ),
         op(
           "leave",
           "Leave shared thread",
@@ -67,9 +91,45 @@ defmodule Sanctum.Providers.SharedThread do
             )
           ],
           :write,
-          reduces_authority: true
+          reduces_authority: true,
+          answers: [
+            Arg.new(
+              "left",
+              {:record,
+               [
+                 Arg.new("thread", :string, required: true),
+                 state("left"),
+                 Arg.new("ended", :boolean,
+                   required: true,
+                   description: "True when it closed for everyone"
+                 ),
+                 Arg.new("visits_revoked", :integer,
+                   required: true,
+                   min: 0,
+                   description: "How many of your open windows of it closed"
+                 )
+               ]},
+              description: "Your seat, gone"
+            )
+          ]
         ),
-        op("people", "People of shared thread", [thread()], :read),
+        op("people", "People of shared thread", [thread()], :read,
+          answers: [
+            Arg.new(
+              "seats",
+              {:record,
+               [
+                 Arg.new("thread", :string, required: true),
+                 Arg.new("people", {:array, Arg.new(nil, {:record, seat_fields()})},
+                   required: true,
+                   description: "Oldest first"
+                 ),
+                 Arg.new("count", :integer, required: true)
+               ]},
+              description: "Who sits in the thread and who is invited to it"
+            )
+          ]
+        ),
         op(
           "people_here",
           "People on this CYFR",
@@ -80,7 +140,24 @@ defmodule Sanctum.Providers.SharedThread do
                 "people_here: only the people whose name holds this text, letters in either case"
             )
           ],
-          :read
+          :read,
+          answers: [
+            Arg.new(
+              "names",
+              {:record,
+               [
+                 Arg.new("people", {:array, Arg.new(nil, :string)},
+                   required: true,
+                   description: "Names alone, in order"
+                 ),
+                 Arg.new("more", :integer,
+                   required: true,
+                   description: "How many more the door admits past these"
+                 )
+               ]},
+              description: "Who is on this CYFR, by name"
+            )
+          ]
         ),
         op(
           "tell_aqua",
@@ -93,7 +170,12 @@ defmodule Sanctum.Providers.SharedThread do
                 "tell_aqua: true to tell your Aqua when anyone, you among them, changes this thread's state; false to stop"
             )
           ],
-          :write
+          :write,
+          answers: [
+            Arg.new("switch", {:record, [Arg.new("tell_aqua", :boolean, required: true)]},
+              description: "Your Aqua's telling, as it now stands"
+            )
+          ]
         ),
         op(
           "add",
@@ -111,7 +193,32 @@ defmodule Sanctum.Providers.SharedThread do
                 "The person's handle at the registry (@name or name), in place of a user id or identifier (add)"
             )
           ],
-          :write
+          :write,
+          answers: [
+            Arg.new(
+              "added",
+              {:record,
+               [
+                 Arg.new("thread", :string, required: true),
+                 Arg.new(
+                   "person",
+                   {:record,
+                    [
+                      Arg.new("user_id", :string),
+                      Arg.new("identifier", :string),
+                      Arg.new("handle", :string, description: "Without its @")
+                    ]},
+                   required: true,
+                   min: 1,
+                   max: 1,
+                   example: %{user_id: "x"},
+                   description: "The person as named: one of user_id, identifier or handle"
+                 ),
+                 state("added")
+               ]},
+              description: "The person seated or invited"
+            )
+          ]
         ),
         op(
           "remove",
@@ -132,7 +239,23 @@ defmodule Sanctum.Providers.SharedThread do
             sentence:
               "They no longer read this thread or post in it, and the windows of it they have open close; what they said stays.",
             labels: %{"user_id" => "Person id", "person" => "Removed"}
-          }
+          },
+          answers: [
+            Arg.new(
+              "removed",
+              {:record,
+               [
+                 Arg.new("thread", :string, required: true),
+                 Arg.new("user_id", :string, required: true),
+                 Arg.new("person", :string,
+                   required: true,
+                   description: "The name every page gives them"
+                 ),
+                 state("removed")
+               ]},
+              description: "The seat taken away"
+            )
+          ]
         ),
         op(
           "withdraw",
@@ -145,13 +268,26 @@ defmodule Sanctum.Providers.SharedThread do
             )
           ],
           :write,
-          reduces_authority: true
+          reduces_authority: true,
+          answers: [
+            Arg.new(
+              "withdrawn",
+              {:record,
+               [
+                 Arg.new("thread", :string, required: true),
+                 Arg.new("identifier", :string, required: true, description: "As it was given"),
+                 state("withdrawn")
+               ]},
+              description: "The invitation gone"
+            )
+          ]
         ),
         op(
           "post",
           "Post to shared thread",
           [thread(), Arg.new("content", :string, required: true, description: "post: the words")],
-          :write
+          :write,
+          answers: [message_answer(said: true, files: false)]
         ),
         op(
           "messages",
@@ -168,7 +304,22 @@ defmodule Sanctum.Providers.SharedThread do
               description: "messages: page size (default and ceiling 500)"
             )
           ],
-          :read
+          :read,
+          answers: [
+            Arg.new(
+              "lines",
+              {:record,
+               [
+                 Arg.new("thread", :string, required: true),
+                 Arg.new("messages", {:array, Arg.new(nil, {:record, message_fields()})},
+                   required: true,
+                   description: "Ascending by seq"
+                 ),
+                 Arg.new("count", :integer, required: true)
+               ]},
+              description: "What was said, after a seq"
+            )
+          ]
         ),
         op(
           "attach",
@@ -193,7 +344,8 @@ defmodule Sanctum.Providers.SharedThread do
                 "attach: the files as {filename, media_type, data} with base64 data, posted as one message"
             )
           ],
-          :write
+          :write,
+          answers: [message_answer()]
         )
       ],
       description:
@@ -202,7 +354,7 @@ defmodule Sanctum.Providers.SharedThread do
     )
   end
 
-  defp op(action, title, args, kind, opts \\ []),
+  defp op(action, title, args, kind, opts),
     do:
       Operation.new(
         "shared_thread",
@@ -225,6 +377,138 @@ defmodule Sanctum.Providers.SharedThread do
         required: required,
         description: "The thread's title (create, rename)"
       )
+
+  # What shared_thread's actions answer, as `Sanctum.SharedThreads` builds
+  # it: a thread as its reader sees it (`view/3` there), with its `name`
+  # where a read gives one; a seat or invitation; a line said. Times are
+  # ISO 8601. No word of an entry names an action: a view of the tool
+  # shows these to a caller shown only some of its actions.
+  # Each write narrows what its handler guarantees: a thread made or
+  # renamed is a titled shared one with no other person; a pair names its
+  # other person.
+  defp thread_answer(opts \\ []),
+    do: Arg.new("thread", {:record, thread_fields(opts)}, description: "The thread as it stands")
+
+  defp named_answer,
+    do:
+      Arg.new("named", {:record, named_fields()},
+        description: "The thread as it stands, with the name it shows"
+      )
+
+  # A line posted carries words and no files; one with files may carry
+  # either.
+  defp message_answer(opts \\ []),
+    do:
+      Arg.new("message", {:record, message_fields(opts)}, description: "The line as it was said")
+
+  defp state(value), do: Arg.new("state", :string, required: true, enum: [value])
+
+  defp thread_fields(opts \\ []) do
+    text = fn name, opts -> Arg.new(name, :string, [required: true] ++ opts) end
+
+    title =
+      if opts[:titled],
+        do: text.("title", []),
+        else: text.("title", nullable: true, description: "Null for a thread of two")
+
+    [
+      text.("id", []),
+      text.("kind", enum: Keyword.get(opts, :kind, ["shared", "pair"])),
+      title,
+      text.("status",
+        enum: Keyword.get(opts, :status, ["active", "archived"]),
+        description: "archived when it closed for everyone"
+      ),
+      text.("created_by", description: "The user id of the person who made it"),
+      text.("created_at", description: "ISO 8601"),
+      text.("archived_at", nullable: true, description: "ISO 8601; null while it is open"),
+      Arg.new("archived_by_you", :boolean,
+        required: true,
+        description: "Whether you put it away for yourself alone"
+      ),
+      text.("last_message_at", nullable: true, description: "ISO 8601; null before any line")
+    ] ++ with_field(Keyword.get(opts, :with, :optional))
+  end
+
+  defp with_field(:none), do: []
+
+  defp with_field(presence),
+    do: [
+      Arg.new(
+        "with",
+        {:record,
+         [Arg.new("user_id", :string, required: true), Arg.new("name", :string, required: true)]},
+        required: presence == :required,
+        description: "The other person, present for a thread of two alone"
+      )
+    ]
+
+  defp named_fields,
+    do:
+      thread_fields() ++
+        [
+          Arg.new("name", :string,
+            required: true,
+            description: "What it is called to you: its title, or the other person's name"
+          )
+        ]
+
+  # A seat (status active) or an invitation (status invited): a seat
+  # names its person, an invitation its identifier; the reader's own seat
+  # alone carries tell_aqua.
+  defp seat_fields do
+    [
+      Arg.new("user_id", :string, description: "A seat's person"),
+      Arg.new("name", :string, description: "A seat's person's name"),
+      Arg.new("handle", :string,
+        nullable: true,
+        description: "A seat's person's handle, null when none is read"
+      ),
+      Arg.new("identifier", :string, description: "An invitation's identifier (per_…)"),
+      # Its values are `Arca.Schemas.SharedThreadMember.statuses/0`, which
+      # Arca's boundary does not export: a plain string, not a copy.
+      Arg.new("status", :string, required: true, description: "active or invited"),
+      Arg.new("since", :string, required: true, description: "ISO 8601"),
+      Arg.new("tell_aqua", :boolean, description: "On your own seat alone")
+    ]
+  end
+
+  defp message_fields(opts \\ []) do
+    text = fn name, opts -> Arg.new(name, :string, [required: true] ++ opts) end
+
+    content =
+      if opts[:said],
+        do: text.("content", min: 1),
+        else: text.("content", description: "Empty when files went alone")
+
+    [
+      text.("id", []),
+      Arg.new("seq", :integer, required: true, min: 1),
+      text.("author", description: "The user id of who said it"),
+      content,
+      Arg.new(
+        "attachments",
+        {:array,
+         Arg.new(
+           nil,
+           {:record,
+            [
+              text.("filename", []),
+              text.("stored_name", []),
+              text.("media_type", []),
+              Arg.new("size", :integer, required: true)
+            ]}
+         )},
+        required: true,
+        max: if(opts[:files] == false, do: 0)
+      ),
+      Arg.new("shared_agent", :boolean,
+        required: true,
+        description: "True for a line an Aqua said aloud"
+      ),
+      text.("inserted_at", description: "ISO 8601")
+    ]
+  end
 
   def handle(%Context{auth_method: :api_key}, %{"action" => action}) when is_binary(action) do
     {:error,

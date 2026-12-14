@@ -116,6 +116,7 @@ defmodule Opus.Providers.Feed do
                   "press's picked value fills"
             )
           ],
+          answers: [bound_answer()],
           kind: :external,
           planes: [:external, :in_chain],
           permission: :execute
@@ -125,6 +126,7 @@ defmodule Opus.Providers.Feed do
           "list",
           "List feeds",
           [],
+          answers: [feeds_answer()],
           kind: :read,
           planes: [:external, :in_chain]
         ),
@@ -133,6 +135,7 @@ defmodule Opus.Providers.Feed do
           "remove",
           "Remove a feed",
           [binding],
+          answers: [removed_answer()],
           kind: :write,
           planes: [:external, :in_chain],
           permission: :execute,
@@ -160,6 +163,7 @@ defmodule Opus.Providers.Feed do
                   "given exactly when the action names a pick"
             )
           ],
+          answers: pressed_answers(),
           kind: :execute,
           planes: [:external],
           permission: :execute
@@ -171,6 +175,121 @@ defmodule Opus.Providers.Feed do
           "declared action.",
       title: "Feed"
     )
+  end
+
+  # What each action answers (`Prima.Operation`'s `answers`), as
+  # `Opus.Feeds` and `listed/1` build it.
+  defp action_answer do
+    Prima.Arg.new(
+      nil,
+      {:record,
+       [
+         Prima.Arg.new("name", :string, required: true),
+         Prima.Arg.new("label", :string, required: true),
+         # Prima.Feed.Action's kinds, held there and read by no function.
+         Prima.Arg.new("kind", :string, required: true)
+       ]}
+    )
+  end
+
+  defp bound_answer do
+    alias Prima.Arg
+
+    Arg.new(
+      "feed",
+      {:record,
+       [
+         Arg.new("binding", :string, required: true),
+         Arg.new("feed", :string, required: true),
+         Arg.new("label", :string, required: true),
+         Arg.new("interval_minutes", :integer, required: true),
+         Arg.new("actions", {:array, action_answer()}, required: true)
+       ]},
+      description: "The feed bound"
+    )
+  end
+
+  defp feeds_answer do
+    alias Prima.Arg
+
+    feed =
+      Arg.new(
+        nil,
+        {:record,
+         [
+           Arg.new("binding", :string, required: true),
+           Arg.new("feed", :string, required: true),
+           Arg.new("label", :string, required: true),
+           Arg.new("reference", :string, required: true),
+           Arg.new("function", :string, required: true),
+           Arg.new("interval_minutes", :integer, required: true),
+           Arg.new("result_shape", :json,
+             required: true,
+             description: "The shape of the function's result, as its manifest declares it"
+           ),
+           Arg.new("actions", {:array, action_answer()}, required: true),
+           Arg.new("revision", :integer,
+             required: true,
+             description: "The latest accepted result's number, 0 before the first"
+           ),
+           Arg.new("at", :string,
+             required: true,
+             nullable: true,
+             description: "When the latest result was accepted"
+           )
+         ]}
+      )
+
+    Arg.new("feeds", {:record, [Arg.new("feeds", {:array, feed}, required: true)]},
+      description: "The athanor's live feeds"
+    )
+  end
+
+  defp removed_answer do
+    alias Prima.Arg
+
+    Arg.new(
+      "receipt",
+      {:record,
+       [
+         Arg.new("removed", :boolean, required: true, example: true),
+         Arg.new("binding", :string, required: true),
+         Arg.new("feed", :string, required: true)
+       ]},
+      description: "The feed removed"
+    )
+  end
+
+  defp pressed_answers do
+    alias Prima.Arg
+
+    [
+      Arg.new(
+        "refresh",
+        {:record,
+         [
+           Arg.new("binding", :string, required: true),
+           Arg.new("action", :string, required: true),
+           Arg.new("revision", :integer,
+             required: true,
+             description: "The result accepted, by its number"
+           )
+         ]},
+        description: "A refresh action: the result it accepted"
+      ),
+      Arg.new(
+        "run",
+        {:record,
+         [
+           Arg.new("binding", :string, required: true),
+           Arg.new("action", :string, required: true),
+           Arg.new("execution_id", :string, required: true),
+           # A run answers once it completed; any other end is its refusal.
+           Arg.new("status", :string, required: true, enum: ["completed"])
+         ]},
+        description: "A run action: the execution it made, never its output"
+      )
+    ]
   end
 
   @impl true

@@ -54,7 +54,8 @@ defmodule Compendium.Providers.Canvas do
           "What a canvas may read",
           [],
           kind: :read,
-          planes: [:external, :in_chain]
+          planes: [:external, :in_chain],
+          answers: [catalog_answer()]
         ),
         Operation.new(
           "canvas",
@@ -68,7 +69,14 @@ defmodule Compendium.Providers.Canvas do
             )
           ],
           kind: :read,
-          planes: [:external, :in_chain]
+          planes: [:external, :in_chain],
+          answers: [
+            document_answer(
+              "document",
+              "The canvas's document and the revision it was read at, 0 before any",
+              0
+            )
+          ]
         ),
         Operation.new(
           "canvas",
@@ -136,7 +144,8 @@ defmodule Compendium.Providers.Canvas do
           ],
           kind: :write,
           planes: [:external, :in_chain],
-          permission: :execute
+          permission: :execute,
+          answers: [version_answer()]
         ),
         Operation.new(
           "canvas",
@@ -163,7 +172,8 @@ defmodule Compendium.Providers.Canvas do
             )
           ],
           kind: :write,
-          planes: [:external]
+          planes: [:external],
+          answers: [trial_answer()]
         ),
         Operation.new(
           "canvas",
@@ -177,13 +187,166 @@ defmodule Compendium.Providers.Canvas do
             )
           ],
           kind: :write,
-          planes: [:external]
+          planes: [:external],
+          answers: [
+            document_answer("restored", "The canvas's document as it now stands", 1, ["working"])
+          ]
         )
       ],
       description:
         "Your canvases: what a canvas may read, each canvas's versions, writing a new " <>
           "version, and the validation that activates one or the way back to the kept one.",
       title: "Canvas"
+    )
+  end
+
+  # What canvas's actions answer, as `Compendium.Canvas` builds each
+  # success. No word of an entry names an action: a view of the tool
+  # shows these to a caller shown only some of its actions.
+  defp catalog_answer do
+    text = fn name, opts -> Prima.Arg.new(name, :string, [required: true] ++ opts) end
+
+    stream =
+      Prima.Arg.new(
+        nil,
+        {:record,
+         [
+           text.("name", []),
+           text.("subject",
+             nullable: true,
+             description: "The subject grammar, an anchored expression's source; null for none"
+           ),
+           Prima.Arg.new("shape", {:record, shape_fields()}, required: true),
+           text.("filter", nullable: true),
+           Prima.Arg.new("refresh", :boolean, required: true),
+           text.("key", nullable: true, description: "The field an item is keyed by"),
+           text.("removal", nullable: true, description: "The kind an item leaves as"),
+           Prima.Arg.new("reread", {:array, Prima.Arg.new(nil, :string)},
+             required: true,
+             description: "The kinds answered with a fresh picture"
+           ),
+           Prima.Arg.new("stale_after", :integer,
+             required: true,
+             min: 1,
+             description: "The seconds a picture stands"
+           )
+         ]}
+      )
+
+    Prima.Arg.new(
+      "catalog",
+      {:record, [Prima.Arg.new("streams", {:array, stream}, required: true)]},
+      description: "Every canvas-readable stream, by name: shapes, never values"
+    )
+  end
+
+  # A stream's shape (`Prima.Canvas.Shape`, normalized) to its first
+  # level; what it nests is the shape grammar's own, below.
+  defp shape_fields do
+    [
+      Prima.Arg.new("type", :string, required: true, enum: Prima.Canvas.Shape.types()),
+      Prima.Arg.new("nullable", :boolean, required: true),
+      Prima.Arg.new("max", :integer),
+      Prima.Arg.new("values", {:array, Prima.Arg.new(nil, :string)}),
+      Prima.Arg.new("labels", {:map, Prima.Arg.new(nil, :string)}),
+      Prima.Arg.new("of", :json, description: "The shape of a list's items"),
+      Prima.Arg.new("fields", {:map, Prima.Arg.new(nil, :json)},
+        description: "An object's fields, each by name to its shape"
+      ),
+      Prima.Arg.new("required", {:array, Prima.Arg.new(nil, :string)})
+    ]
+  end
+
+  # A document read before any publish is at revision 0; one published is
+  # at 1 or later.
+  defp document_answer(name, description, least_revision, held \\ []) do
+    Prima.Arg.new(
+      name,
+      {:record,
+       [
+         Prima.Arg.new("canvas", :string, required: true),
+         document_field(held),
+         Prima.Arg.new("revision", :integer, required: true, min: least_revision)
+       ]},
+      description: description
+    )
+  end
+
+  defp version_answer do
+    Prima.Arg.new(
+      "version",
+      {:record,
+       [
+         Prima.Arg.new("canvas", :string, required: true, description: "The canvas's name"),
+         Prima.Arg.new("version", :string, required: true),
+         Prima.Arg.new("reference", :string,
+           required: true,
+           description: "The canvas's reference, pinned to the version"
+         )
+       ]},
+      description: "The version allocated and registered, activated by nothing yet"
+    )
+  end
+
+  defp trial_answer do
+    Prima.Arg.new(
+      "trial",
+      {:record,
+       [
+         Prima.Arg.new("canvas", :string, required: true),
+         Prima.Arg.new("version", :string, required: true),
+         Prima.Arg.new("activated", :boolean,
+           required: true,
+           description: "True only when the trial was ready and the version is the working one"
+         ),
+         Prima.Arg.new("revision", :integer, required: true, min: 1),
+         document_field()
+       ]},
+      description: "The trial recorded, and the canvas's document as it now stands"
+    )
+  end
+
+  # The canvas's document (`Arca.CanvasVersions`): which version a frame
+  # opens, which one is kept and which validation last failed. `held`
+  # names the versions an answer always has: a restore always a working one.
+  defp document_field(held \\ []) do
+    version = fn name ->
+      Prima.Arg.new(name, :string, required: true, nullable: name not in held)
+    end
+
+    failed =
+      Prima.Arg.new(
+        "failed",
+        {:record,
+         [
+           Prima.Arg.new("version", :string, required: true),
+           Prima.Arg.new("outcome", :string,
+             required: true,
+             enum: Compendium.Canvas.outcomes() -- ["ready"]
+           ),
+           Prima.Arg.new("at", :string, required: true, description: "ISO 8601")
+         ]},
+        required: true,
+        nullable: true,
+        description: "The last validation that failed, null for none"
+      )
+
+    Prima.Arg.new(
+      "document",
+      {:record,
+       [
+         Prima.Arg.new("version", :integer,
+           required: true,
+           min: 1,
+           description: "The document's format, 1"
+         ),
+         version.("allocated"),
+         version.("working"),
+         version.("kept"),
+         failed
+       ]},
+      required: true,
+      description: "Which version a frame opens, which one is kept, which validation last failed"
     )
   end
 

@@ -87,7 +87,24 @@ defmodule Sanctum.Providers.Confirmation do
           [ref()],
           kind: :write,
           planes: [:external],
-          consent: :interactive
+          consent: :interactive,
+          answers: [
+            Arg.new(
+              "minted",
+              {:record,
+               [
+                 Arg.new("request", :json,
+                   required: true,
+                   description: "The signed request for a key of your account to sign"
+                 ),
+                 Arg.new("url", :string,
+                   description:
+                     "The account pages' sign page a passkey signs it at; absent for a device"
+                 )
+               ]},
+              description: "The proof asked for one record"
+            )
+          ]
         ),
         Operation.new(
           "confirmation",
@@ -103,7 +120,21 @@ defmodule Sanctum.Providers.Confirmation do
           ],
           kind: :write,
           planes: [:external],
-          consent: :interactive
+          consent: :interactive,
+          answers: [
+            Arg.new(
+              "proven",
+              {:record,
+               [
+                 Arg.new("ref", :string, required: true),
+                 state(),
+                 Arg.new("expires_at", :string,
+                   description: "ISO 8601; absent when the record could not be read again"
+                 )
+               ]},
+              description: "The record, proven"
+            )
+          ]
         ),
         Operation.new(
           "confirmation",
@@ -117,12 +148,35 @@ defmodule Sanctum.Providers.Confirmation do
           ],
           kind: :read,
           planes: [:external],
-          consent: :interactive
+          consent: :interactive,
+          answers: [
+            Arg.new(
+              "open",
+              {:record,
+               [
+                 Arg.new("confirmations", {:array, Arg.new(nil, {:record, open_fields()})},
+                   required: true
+                 )
+               ]},
+              description: "Your open records"
+            )
+          ]
         ),
         Operation.new("confirmation", "cancel", "Cancel a pending change", [ref()],
           kind: :write,
           planes: [:external],
-          consent: :interactive
+          consent: :interactive,
+          answers: [
+            Arg.new(
+              "ended",
+              {:record,
+               [
+                 Arg.new("ref", :string, required: true),
+                 Arg.new("state", :string, required: true, enum: ["cancelled"])
+               ]},
+              description: "The record, ended"
+            )
+          ]
         )
       ],
       description:
@@ -138,6 +192,46 @@ defmodule Sanctum.Providers.Confirmation do
         description:
           "The pending confirmation's ref, as confirmation.pending and the prompt.changes stream name it"
       )
+
+  defp state,
+    do: Arg.new("state", :string, required: true, description: "The record's state")
+
+  # An open record as a client of its person reads it (`pending/2` below).
+  defp open_fields do
+    text = fn name, opts -> Arg.new(name, :string, [required: true] ++ opts) end
+
+    json_map = fn name, description ->
+      Arg.new(name, {:map, Arg.new(nil, :json)}, required: true, description: description)
+    end
+
+    [
+      text.("ref", []),
+      text.("operation", description: "The operation it would run, as tool.action"),
+      text.("action", description: "The name of the confirmed act in Sanctum's table"),
+      json_map.("preview", "What it would change, as the CYFR stored it"),
+      json_map.("asker", "A name for the client that asked"),
+      state(),
+      text.("expires_at", description: "ISO 8601"),
+      Arg.new("methods", {:array, Arg.new(nil, :string, enum: ["passkey", "device"])},
+        required: true,
+        min: 1,
+        max: 1,
+        description: "The proof this client gives"
+      ),
+      Arg.new(
+        "words",
+        {:record,
+         [
+           text.("title", []),
+           text.("sentence", []),
+           Arg.new("labels", {:map, Arg.new(nil, :string)}, required: true)
+         ]},
+        required: true,
+        nullable: true,
+        description: "What a person reads of the change; null for an operation that declares none"
+      )
+    ]
+  end
 
   def handle(%Context{} = ctx, %{"action" => "request", "ref" => ref}) when is_binary(ref) do
     with {:ok, user_id} <- person(ctx),

@@ -251,4 +251,19 @@ defmodule Sanctum.Providers.DoorAdminTest do
 
     assert {:error, {:invalid_argument, _}} = door(admin, "mark_admin", "mira")
   end
+
+  # Each success is held to the entry its action declares
+  # (`Prima.Operation`'s `answers`); door's other actions are held in
+  # `Sanctum.Providers.AthanorMemberDoorToolsTest`.
+  test "a mark given and taken away is its declared entry", %{admin: admin, mira: mira} do
+    for action <- ["mark_admin", "clear_admin"] do
+      Prima.Test.Answers.assert_answer(
+        Sanctum.Provider,
+        "door",
+        action,
+        "mark",
+        Sanctum.TestContext.confirming(admin, &door(&1, action, mira.id))
+      )
+    end
+  end
 end

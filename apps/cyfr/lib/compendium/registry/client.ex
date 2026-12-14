@@ -600,6 +600,10 @@ defmodule Compendium.Registry.Client do
   @entry_fields ~w(id name version kind namespace_slug description digest
                    size tags category license status status_reason)a
 
+  @doc "The fields a registry's entry row may carry, `publisher` among them."
+  @spec row_fields() :: [String.t()]
+  def row_fields, do: Enum.map(@entry_fields, &Atom.to_string/1) ++ ["publisher"]
+
   # A `/v1/entries` answer: its entries, each an object, and its total.
   defp listing(body) do
     case Jason.decode(body) do

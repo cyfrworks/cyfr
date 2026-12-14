@@ -470,9 +470,12 @@ defmodule PrismWeb.SharedThreadLive do
     end
   end
 
+  # The thread held may be a write's answer, which carries no name
+  # (an archive's, `shared_thread`'s declared `thread` entry): the name read
+  # is put, not merely replaced.
   defp reread_name(socket) do
     case call(socket, "shared_thread/get", %{}) do
-      {:ok, %{name: name}} -> update(socket, :thread, &%{&1 | name: name})
+      {:ok, %{name: name}} -> update(socket, :thread, &Map.put(&1, :name, name))
       {:error, _unread} -> socket
     end
   end

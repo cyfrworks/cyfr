@@ -87,6 +87,26 @@ defmodule Opus.Providers.FeedTest do
   # ---------------------------------------------------------------------------
 
   describe "the declaration" do
+    # Each success the tests below reach is held to its named entry
+    # (`held/3`).
+    test "every action of feed declares what it answers" do
+      [tool] = Feed.tools()
+      assert Enum.all?(tool.operations, &match?([_ | _], Prima.Operation.entries(&1)))
+    end
+
+    # An answer's words name no action of the tool, its own included: a caller
+    # shown one action learns of no other from what it answers.
+    test "no answer's description names an action of feed" do
+      [tool] = Feed.tools()
+      actions = Enum.map(tool.operations, & &1.action)
+
+      for op <- tool.operations,
+          entry <- Prima.Operation.entries(op),
+          word <- answer_words(entry) do
+        refute word in actions, "#{op.action} #{entry.name}: #{word}"
+      end
+    end
+
     test "four operations, with the operation table's kinds, planes and permissions" do
       [tool] = Feed.tools()
       assert tool.name == "feed"
@@ -281,6 +301,7 @@ defmodule Opus.Providers.FeedTest do
     test "pins the installed version, copies the declared result shape, and answers no arguments",
          %{ctx: ctx, actor: actor} do
       assert {:ok, answer} = call(ctx, bind_args("btc"))
+      held("bind", "feed", {:ok, answer})
 
       assert answer |> Map.keys() |> Enum.sort() ==
                ~w(actions binding feed interval_minutes label)a
@@ -402,7 +423,9 @@ defmodule Opus.Providers.FeedTest do
       {:ok, 1} = CronSchedule.claim_feed_seq(actor, eth)
       {:ok, _envelope} = Feeds.accept(ctx, eth, 1, %{"price" => 9_876.5}, slot)
 
-      assert {:ok, %{feeds: [first, second]}} = call(ctx, %{"action" => "list"})
+      listed = call(ctx, %{"action" => "list"})
+      held("list", "feeds", listed)
+      assert {:ok, %{feeds: [first, second]}} = listed
       {:ok, shape} = Prima.Canvas.Shape.validate(@price)
 
       assert %{
@@ -434,14 +457,27 @@ defmodule Opus.Providers.FeedTest do
   end
 
   describe "remove" do
+    # A receipt reads only what its entry requires: handed the least
+    # answer naming the binding, the card names the feed.
+    test "a removal's receipt reads its least answer", %{ctx: ctx} do
+      {:ok, %{binding: id}} = call(ctx, bind_args("btc"))
+      [tool] = Feed.tools()
+      remove = Enum.find(tool.operations, &(&1.action == "remove"))
+      least = %{Prima.Operation.example_answer(remove, "receipt", :least) | binding: id}
+
+      assert {:ok, %{details: %{"feed" => "btc"}, kept: %{binding: ^id}}} =
+               Feeds.described_remove(ctx, %{}, least)
+    end
+
     test "removes a live feed, and refuses an id that is no live binding of the athanor", %{
       ctx: ctx,
       actor: actor
     } do
       {:ok, %{binding: id}} = call(ctx, bind_args("btc"))
 
-      assert {:ok, %{removed: true, binding: ^id, feed: "btc"}} =
-               call(ctx, %{"action" => "remove", "binding" => id})
+      removed = call(ctx, %{"action" => "remove", "binding" => id})
+      held("remove", "receipt", removed)
+      assert {:ok, %{removed: true, binding: ^id, feed: "btc"}} = removed
 
       assert {:error, :not_found} = CronSchedule.get_feed(actor, id)
 
@@ -469,7 +505,9 @@ defmodule Opus.Providers.FeedTest do
       watch_feeds(actor)
       {:ok, %{binding: id}} = call(ctx, bind_args("btc"))
 
-      assert {:ok, %{binding: ^id, action: "refresh", revision: 1}} = press(ctx, id, "refresh")
+      pressed = press(ctx, id, "refresh")
+      held("press", "refresh", pressed)
+      assert {:ok, %{binding: ^id, action: "refresh", revision: 1}} = pressed
 
       assert_received %FeedPublished{binding: ^id, feed: "btc", revision: 1} = published
       assert published.result == %{"price" => 7.5}
@@ -489,6 +527,7 @@ defmodule Opus.Providers.FeedTest do
       {:ok, %{binding: id}} = call(ctx, bind_args("btc"))
 
       assert {:ok, answer} = press(ctx, id, "buy")
+      held("press", "run", {:ok, answer})
 
       assert %{binding: ^id, action: "buy", status: "completed", execution_id: "exec_" <> _} =
                answer
@@ -1115,5 +1154,21 @@ defmodule Opus.Providers.FeedTest do
       )
 
     :ok
+  end
+
+  # A success held to the entry its action declares, required fields and all.
+  defp held(action, entry, result),
+    do: Prima.Test.Answers.assert_answer(Feed, "feed", action, entry, result)
+
+  # The words of an answer's description and its fields', at every depth.
+  defp answer_words(%Prima.Arg{description: description, type: type}) do
+    words = (description || "") |> String.downcase() |> String.split(~r/[^a-z_]+/, trim: true)
+
+    words ++
+      case type do
+        {:record, fields} -> Enum.flat_map(fields, &answer_words/1)
+        {kind, item} when kind in [:array, :map] -> answer_words(item)
+        _scalar -> []
+      end
   end
 end

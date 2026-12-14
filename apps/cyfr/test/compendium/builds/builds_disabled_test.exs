@@ -73,8 +73,9 @@ defmodule Compendium.BuildsDisabledTest do
     for {what, url, key} <- unconfigured() do
       ScriptedBuilder.configure!(url, key)
 
-      assert {:ok, %{toolchains: toolchains}} =
-               Provider.handle("build", ctx, %{"action" => "toolchains"})
+      result = Provider.handle("build", ctx, %{"action" => "toolchains"})
+      assert {:ok, %{toolchains: toolchains}} = result
+      Prima.Test.Answers.assert_answer(Provider, "build", "toolchains", "toolchains", result)
 
       assert Enum.sort(Map.keys(toolchains)) == Enum.sort(Prima.BuilderProtocol.languages()), what
       assert Enum.all?(toolchains, fn {_language, toolchain} -> toolchain.available == false end)

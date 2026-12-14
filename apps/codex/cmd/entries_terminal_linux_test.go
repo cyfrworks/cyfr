@@ -68,9 +68,21 @@ func TestInspect_AtATerminalTakesTheNewestVersionHeld(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("CYFR_TOKEN", "cyfr-test-session")
 	forgetFlags(t, "inspect")
-	srv := newLookupServer(t, `{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text",`+
-		`"text":"{\"entries\":[{\"entry_ref\":\"r:acme.weather:1.0.0\"},{\"entry_ref\":\"r:acme.weather:2.0.0\"},`+
-		`{\"entry_ref\":\"r:another.weather:3.0.0\"}]}"}]}}`)
+	// One answer serves both calls: the picker's list reads its entries,
+	// and the inspect its declared answer, which ignores a field it does
+	// not name.
+	text := contractAnswer(t, "entry.inspect", "entry", "least", map[string]any{"entries": []any{
+		map[string]any{"entry_ref": "r:acme.weather:1.0.0"},
+		map[string]any{"entry_ref": "r:acme.weather:2.0.0"},
+		map[string]any{"entry_ref": "r:another.weather:3.0.0"},
+	}})
+	envelope, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "result": map[string]any{
+		"content": []any{map[string]any{"type": "text", "text": text}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := newLookupServer(t, string(envelope))
 	onATerminal(t)
 
 	if err := runAtTerminal(context.Background(), "inspect", "r:acme.weather", "--url", srv.URL); err != nil {
