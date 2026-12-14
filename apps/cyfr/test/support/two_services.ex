@@ -815,11 +815,10 @@ defmodule Cyfr.Test.TwoServices do
   Admit a synthetic root under `authority`: a running row with the
   invocation reservation the authority's budget names, as a root's
   admission mints it, and no guest. The root records `ctx`'s origin, the
-  admission path the case models. `opts[:cap]` is the reservation's cap
-  (default the budget's).
+  admission path the case models. `cap` is the reservation's cap.
   """
-  @spec root!(Sanctum.Context.t(), Authority.t(), keyword()) :: root()
-  def root!(ctx, %Authority{budget: budget}, opts \\ []) do
+  @spec root!(Sanctum.Context.t(), Authority.t(), pos_integer()) :: root()
+  def root!(ctx, %Authority{budget: budget}, cap) when is_integer(cap) do
     root_id = "exec_two_services_root_#{System.unique_integer([:positive])}"
     {:ok, grant} = Sanctum.ExecutionStanding.capture(ctx)
 
@@ -834,7 +833,7 @@ defmodule Cyfr.Test.TwoServices do
           athanor_id: ctx.athanor_id,
           origin: ctx.origin
         },
-        reservation: %{budget_id: budget.id, cap: Keyword.get(opts, :cap, budget.cap)},
+        reservation: %{budget_id: budget.id, cap: cap},
         grant: grant,
         verify: &Sanctum.ExecutionStanding.verify(ctx.instance, &1)
       )

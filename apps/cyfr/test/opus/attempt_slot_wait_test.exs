@@ -197,7 +197,7 @@ defmodule Opus.AttemptSlotWaitTest do
     setup %{ctx: ctx} do
       serve!([])
       authority = slot_authority()
-      root = root!(ctx, authority, cap: 2)
+      root = root!(ctx, authority, 2)
       before = Slots.status(@slots).child_active
 
       # A sibling of the same root, claimed for its runner and holding its
