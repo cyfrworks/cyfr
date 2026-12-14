@@ -1591,6 +1591,52 @@ defmodule PrismWeb.CompendiumLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    # The list shown under a filter and what search says is held come from
+    # one read: an entry that lands while the read is out is in neither.
+    test "a filtered list and the search rows agree on an entry that lands while the list is read",
+         %{conn: conn, ctx: ctx} do
+      remote = %{
+        "name" => "shelf-remote",
+        "version" => "1.0.0",
+        "kind" => "r",
+        "namespace_slug" => "alice"
+      }
+
+      view = held_search!(conn, [remote])
+      hold_reads(view.pid)
+
+      render_click(view, "filter_kind", %{"kind" => "r"})
+      reader = held_read(view)
+
+      {:ok, _} =
+        Compendium.Registry.publish_bytes(
+          ctx,
+          @valid_wasm,
+          %{name: "shelf-remote", publisher: "alice", version: "1.0.0", manifest: "{}"},
+          origin: :remote,
+          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+        )
+
+      # Nothing announced it: the read held is still the page's.
+      assert {:ok, [^reader]} = Phoenix.LiveView.Channel.async_pids(view.pid)
+      release_read(reader)
+      listed(view)
+
+      listed_here =
+        has_element?(
+          view,
+          ~s(tr[phx-click="toggle_expand"][phx-value-ref="r:alice.shelf-remote"])
+        )
+
+      offered =
+        has_element?(view, ~s(button[phx-click="pull"][phx-value-ref^="r:alice.shelf-remote"]))
+
+      refute listed_here
+      assert offered
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     # A search row's digest is the search's own copy of the local one, not
     # the registry's: after a reset the restored version is held, not an
     # update, and neither the row nor its version offers Pull.

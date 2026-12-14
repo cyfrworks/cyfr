@@ -621,17 +621,39 @@ defmodule PrismWeb.CompendiumLive do
 
   @listed 1000
 
-  # The list shown, and what the person holds, which a kind's list cannot
-  # say of another kind: under a filter the read takes the whole listing
-  # too, for what is held.
+  # The list shown and what the person holds, from one read of the whole
+  # listing, a filter applied here; a kind's list cannot say what is held
+  # of another kind. Only a whole listing cut at its cap cannot give a
+  # kind's rows, and then that kind is read as well, and its newer answer
+  # decides what is held of its kind.
   defp read_entries(ctx, kind) do
     list = fn args ->
       call_tool(ctx, "entry", Map.merge(%{"action" => "list", "limit" => @listed}, args))
     end
 
     whole = list.(%{})
-    {if(kind, do: list.(%{"kind" => kind}), else: whole), whole}
+
+    cond do
+      kind == nil -> {whole, whole}
+      cut?(whole) -> kind_read(list.(%{"kind" => kind}), whole, kind)
+      true -> {of_kind(whole, kind), whole}
+    end
   end
+
+  defp cut?({:ok, %{entries: rows}}), do: length(rows) >= @listed
+  defp cut?(_unread), do: false
+
+  defp of_kind({:ok, %{entries: rows} = read}, kind),
+    do: {:ok, %{read | entries: Enum.filter(rows, &(entry_field(&1, :kind) == kind))}}
+
+  defp of_kind(unread, _kind), do: unread
+
+  defp kind_read({:ok, %{entries: kind_rows}} = shown, {:ok, %{entries: rows} = whole}, kind) do
+    others = Enum.reject(rows, &(entry_field(&1, :kind) == kind))
+    {shown, {:ok, %{whole | entries: others ++ kind_rows}}}
+  end
+
+  defp kind_read(shown, whole, _kind), do: {shown, whole}
 
   # An answer the guard keeps from the page (its context could not be
   # checked, or it was refused) ends the read all the same, as a list
