@@ -73,11 +73,11 @@ defmodule CyfrWeb.SSE do
   Claim a stream slot for the caller under `tag`, bounded by the
   `limit_key` platform setting (8 streams by default).
 
-  The key carries the credential, not only the person: API-key callers
-  share a nil `user_id`, and each key has its own budget, so one chatty
-  integration never starves the others of its athanor. It carries the
-  CYFR's id first: two CYFRs that hold the same athanor, person and
-  credential ids hold separate budgets, each under its own setting.
+  The slot's key carries the caller's API key, the one credential either
+  surface admits, not only the person: each key has its own budget, so
+  one chatty integration never starves the others of its athanor. It
+  carries the CYFR's id first: two CYFRs that hold the same athanor,
+  person and key ids hold separate budgets, each under its own setting.
 
   A claim is one reservation: the slots held under the key are counted
   and the new one registered under one lock on the key, so two claims
@@ -109,8 +109,7 @@ defmodule CyfrWeb.SSE do
     do: CyfrWeb.SSE.Registry.unregister(slot_key(tag, ctx))
 
   defp slot_key(tag, %Context{instance: %Prima.Instance{id: instance_id}} = ctx),
-    do:
-      {instance_id, {tag, ctx.athanor_id, ctx.user_id, ctx.api_key_id || ctx.session_token_hash}}
+    do: {instance_id, {tag, ctx.athanor_id, ctx.user_id, ctx.api_key_id}}
 
   @doc """
   The monotonic deadline for a stream opened now, from `instance`'s
