@@ -30,11 +30,14 @@ defmodule Sanctum.Authority.BudgetGuard do
   (`Sanctum.Authority.BudgetCounter`), each row naming its holder and
   charge, and a budget's count is the number of its rows. The guard owns
   the table while it runs and is the one process that writes it, a mark
-  included (`charge_written/3`). A guard that
-  starts again takes the table back and monitors every holder it finds there, so a restart loses
-  no slot, no monitor and no count: a holder still alive keeps its slot
-  until it is released or the holder dies, and one that died while no
-  guard ran is given back, slot and charge, as the new guard starts. A
+  included (`charge_written/3`). A guard that ends while a living keeper
+  is its heir leaves the table with that keeper, and one that starts again
+  takes it back and monitors every holder it finds there, so such a
+  restart loses no slot, no monitor and no count: a holder still alive
+  keeps its slot until it is released or the holder dies, and one that
+  died while no guard ran is given back, slot and charge, as the new guard
+  starts. A guard that ends while no living keeper is its heir takes the
+  table with it (`Sanctum.Authority.BudgetCounter`). A
   guard that is not running hands out no slot, so none is ever taken
   unwatched. The root's reservation and its charge rows
   (`Sanctum.Authority.take_charge/5`) are the authority on what is in
@@ -196,18 +199,14 @@ defmodule Sanctum.Authority.BudgetGuard do
   defdelegate charge_written?(instance, budget_id, key), to: BudgetCounter
 
   @doc """
-  Name the calling process the table's heir when it is the process
-  registered as `Sanctum.Authority.BudgetCounter`: a keeper that started
-  again while this guard owns the table (`Sanctum.Authority.BudgetCounter`).
-  Any other caller is refused `{:error, :not_the_keeper}`, and a guard
-  that does not answer `{:error, :no_guard}`.
+  Ask the guard, without waiting, to name the calling process the table's
+  heir: a keeper that started again while this guard owns the table
+  (`Sanctum.Authority.BudgetCounter`). The guard names it when it reads
+  the request, if it is then the process registered as the keeper, and
+  nothing otherwise; a request no guard reads is dropped.
   """
-  @spec adopt_keeper() :: :ok | {:error, :not_the_keeper | :no_guard}
-  def adopt_keeper do
-    GenServer.call(__MODULE__, :adopt_keeper, @call_timeout_ms)
-  catch
-    :exit, _ -> {:error, :no_guard}
-  end
+  @spec adopt_keeper() :: :ok
+  def adopt_keeper, do: GenServer.cast(__MODULE__, {:adopt_keeper, self()})
 
   @doc """
   What a `release/3` call the guard did not answer means for the slot.
@@ -280,12 +279,6 @@ defmodule Sanctum.Authority.BudgetGuard do
     end
   end
 
-  def handle_call(:adopt_keeper, {pid, _tag}, state) do
-    if pid == Process.whereis(BudgetCounter),
-      do: {:reply, BudgetCounter.name_heir(pid), state},
-      else: {:reply, {:error, :not_the_keeper}, state}
-  end
-
   def handle_call({:charge_written, instance, budget_id, key, pid}, _from, state) do
     case BudgetCounter.lookup(instance, budget_id, key) do
       {^pid, _charge, _ref} ->
@@ -308,6 +301,12 @@ defmodule Sanctum.Authority.BudgetGuard do
       {^pid, _charge, ref} -> {:reply, :ok, released(state, instance, budget_id, key, ref)}
       _another_holders_or_none -> {:reply, :ok, state}
     end
+  end
+
+  @impl true
+  def handle_cast({:adopt_keeper, keeper}, state) do
+    if keeper == Process.whereis(BudgetCounter), do: BudgetCounter.name_heir(keeper)
+    {:noreply, state}
   end
 
   @impl true

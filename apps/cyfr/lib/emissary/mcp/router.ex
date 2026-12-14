@@ -22,7 +22,8 @@ defmodule Emissary.MCP.Router do
   before it casts the remaining fields, so an unauthorized caller
   receives the access refusal rather than a schema-detail error. What the
   gate refused before any handler ran (`stage: :admission`) is answered
-  as a JSON-RPC error by its class; what the tool itself answered is a
+  as a JSON-RPC error by its class, the class itself in `error.data`
+  under the same key; what the tool itself answered is a
   failed tool result carrying its refusal's class in `_meta`
   (`Prima.MCP.Protocol.meta_refusal_class_key/0`), except an
   authentication or permission refusal or a pending confirmation, which
@@ -106,8 +107,9 @@ defmodule Emissary.MCP.Router do
   @doc """
   Dispatch an MCP message to the appropriate handler.
 
-  For requests, returns `{:ok, result}` or `{:error, code, message}`.
-  For notifications, returns `:ok`.
+  For requests, returns `{:ok, result}` or `{:error, code, message, data}`,
+  every error built by `Emissary.MCP.refusal_error/2`. For notifications,
+  returns `:ok`.
 
   Whatever origin `ctx` arrives with, the request is dispatched as
   `programmatic` (`Prima.Origin`): MCP is a programmatic surface, and
@@ -177,14 +179,7 @@ defmodule Emissary.MCP.Router do
     arguments = Map.get(params, "arguments", %{})
 
     unless is_binary(name) do
-      refused(
-        ctx,
-        :invalid_params,
-        :invalid_params,
-        "Missing required field: name",
-        nil,
-        arguments
-      )
+      refused(ctx, :invalid_params, "Missing required field: name", nil, arguments)
     else
       # Unknown tools are protocol errors per spec. A `server:tool` name is
       # an outside server's, which the catalogue does not hold: the gate
@@ -200,7 +195,6 @@ defmodule Emissary.MCP.Router do
           else
             refused(
               ctx,
-              :invalid_params,
               {:not_found, "tool", name},
               "Unknown tool: #{name}",
               name,
@@ -237,21 +231,13 @@ defmodule Emissary.MCP.Router do
         refused(
           ctx,
           :invalid_params,
-          :invalid_params,
           ~s(resources/read requires a non-empty string "uri"),
           nil,
           %{}
         )
 
       _ ->
-        refused(
-          ctx,
-          :invalid_params,
-          :invalid_params,
-          ~s(resources/read requires a "uri" parameter),
-          nil,
-          %{}
-        )
+        refused(ctx, :invalid_params, ~s(resources/read requires a "uri" parameter), nil, %{})
     end
   end
 
@@ -260,14 +246,7 @@ defmodule Emissary.MCP.Router do
   # ============================================================================
 
   defp dispatch_method(ctx, method, _params, _id) do
-    refused(
-      ctx,
-      :method_not_found,
-      :method_not_found,
-      "Unknown method: #{method}",
-      nil,
-      %{}
-    )
+    refused(ctx, :method_not_found, "Unknown method: #{method}", nil, %{})
   end
 
   # A refusal this router makes before the gate — a request that names
@@ -275,10 +254,10 @@ defmodule Emissary.MCP.Router do
   # no resource — is the request's admission decision, recorded under its
   # call id (the pipeline's, or one minted here for a caller that arrived
   # with none) with the names the request said, and answered as the
-  # protocol error it is: `code` is the wire's, `reason` the refusal's.
-  defp refused(ctx, code, reason, message, tool, input) do
+  # protocol error it is, `message` naming what the request said.
+  defp refused(ctx, reason, message, tool, input) do
     record_refusal(ctx, reason, tool, input)
-    {:error, code, message}
+    error(reason, message: message)
   end
 
   defp record_refusal(ctx, reason, tool, input) do
@@ -411,18 +390,15 @@ defmodule Emissary.MCP.Router do
   defp protocol_refusal?(reason),
     do: Sanctum.Unauthorized.reason?(reason) or Prima.ConsentSignal.signal?(reason)
 
-  # A refusal answered as a JSON-RPC error: the code its class (or its
-  # row's override, or the confirmation signal's tag) answers with, and its
-  # sentence as `Sanctum.Refusals.classify/2` chooses it for the caller's
-  # credential — a pending confirmation's with its `error.data`.
-  defp protocol_error(ctx, reason, where) do
-    refusal = Sanctum.Refusals.classify(reason, ctx.auth_method)
-    code = Message.refusal_code(refusal, where, Sanctum.Refusals.code_override(refusal))
-    inner = refusal.reason
+  # A refusal answered as a JSON-RPC error for the method `where` names,
+  # its sentence chosen for the caller's credential.
+  defp protocol_error(ctx, reason, where),
+    do: error(reason, where: where, auth_method: ctx.auth_method)
 
-    if Prima.ConsentSignal.signal?(inner),
-      do: {:error, code, refusal.message, Prima.ConsentSignal.data(inner)},
-      else: {:error, code, refusal.message}
+  # Every error this router answers (`Emissary.MCP.refusal_error/2`).
+  defp error(reason, opts) do
+    {code, message, data} = Emissary.MCP.refusal_error(reason, opts)
+    {:error, code, message, data}
   end
 
   defp encode_content(%{content: content}) when is_binary(content), do: content
@@ -472,7 +448,7 @@ defmodule Emissary.MCP.Router do
   defp paginate(items, key, params) do
     case decode_cursor(if(is_map(params), do: params["cursor"])) do
       {:ok, offset} -> {:ok, page(items, key, offset)}
-      :error -> {:error, :invalid_params, "Invalid cursor"}
+      :error -> error(:invalid_params, message: "Invalid cursor")
     end
   end
 

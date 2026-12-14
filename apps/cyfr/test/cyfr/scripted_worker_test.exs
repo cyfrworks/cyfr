@@ -3,13 +3,14 @@
 
 defmodule Cyfr.Test.ScriptedWorkerTest do
   @moduledoc """
-  The scripted worker service runs a child's whole lifecycle for real but
-  its reagent. CYFR steps the chain and charges the invoke budget, admits
-  the run with its hold barrier and dispatches it over the wire, to the
+  The scripted worker service runs a run's whole lifecycle for real but
+  its reagent. CYFR admits the run and dispatches it over the wire, to the
   endpoint the worker service's listener answers on; the runner attaches
   with its signed assignment under the attempt's keys and claims the row;
-  the attempt holds the slot, the charge and the masking set and closes
-  the run. Only the answer is scripted. A waiter that dies kills its runner
+  the attempt holds the slot and the masking set and closes the run. Only
+  the answer is scripted. A child is admitted under its parent's attempt
+  for the runner that runs the parent, refused at the entry for what its
+  caller may not name. A waiter that dies kills its runner
   through the worker service, a cancel's kill is reported back under the
   worker service's own key, a start whose answer was lost after the runner
   attached is left to that runner, and the listener refuses what its
@@ -139,33 +140,33 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
     {reference, authority}
   end
 
-  # The scripted child of the root, run in the calling process, its
-  # waiter: what it answered and the id CYFR minted for it, told to
-  # `opts[:notify]` at its admission (`TwoServices.with_child_id/2`). The
-  # rest of `opts` are the caller's own options, after the root's.
-  defp run(%{ctx: ctx, auth: auth, root_id: root_id, attempt: attempt}, opts \\ []) do
-    {notify, opts} = Keyword.pop(opts, :notify)
-
-    TwoServices.with_child_id(
-      fn ->
-        Opus.run_child(
-          auth,
-          "#{@scripted}:1.0.0",
-          nil,
-          @call,
-          Keyword.merge(
-            [
-              ctx: ctx,
-              parent_execution_id: root_id,
-              attempt: attempt,
-              declared_needs: []
-            ],
-            opts
-          )
-        )
-      end,
-      notify
+  # A scripted child of the root, asked for as its runner asks
+  # (`Opus.admit_child/5`) under a key of its own. `opts` are the caller's
+  # own options, after the root's.
+  defp admit(%{ctx: ctx, auth: auth, root_id: root_id, attempt: attempt}, opts \\ []) do
+    Opus.admit_child(
+      auth,
+      "#{@scripted}:1.0.0",
+      nil,
+      @call,
+      Keyword.merge(
+        [
+          ctx: ctx,
+          parent_execution_id: root_id,
+          attempt: attempt,
+          declared_needs: [],
+          child_key: "key_#{System.unique_integer([:positive])}"
+        ],
+        opts
+      )
     )
+  end
+
+  # The id of the child an admission answered, from its signed assignment.
+  defp admitted_id(%{assignment: token}) do
+    {:ok, %{execution_id: sent}} = Prima.Assignment.read(token)
+    {:ok, {_cyfr, id}} = Prima.Instance.Wire.decode(sent)
+    id
   end
 
   defp boot do
@@ -173,145 +174,42 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
     boot
   end
 
-  test "a scripted child's attempt holds the charge, the claimed row and a child slot for the run",
-       fx do
-    %{ctx: ctx, auth: auth} = fx
-    athanor_id = ctx.athanor_id
-
-    start_supervised!(
-      {ScriptedWorker,
-       ref: @scripted,
-       script: [{:probe, self()}, %{"content" => [%{"type" => "text", "text" => "hi"}]}]}
-    )
-
-    task = Task.async(fn -> run(fx) end)
-    assert_receive {:scripted_probe, runner, child_id}, 5_000
-    refute runner == task.pid
-
-    assert Sanctum.TestContext.invoke_budget(auth).in_flight == 1
-
-    assert {:ok, [charge_row]} =
-             Arca.BudgetReservations.charges(
-               Prima.Actor.in_athanor(ctx.instance, athanor_id),
-               auth.budget.id
-             )
-
-    assert charge_row.admitted_at != nil
-    assert charge_row.holder_execution_id == child_id
-
-    # Claimed at attach by the runner, on the worker service and boot it was
-    # sent to.
-    assert %{
-             state: "running",
-             claimed_by: "runner" <> _,
-             service_id: service_id,
-             boot_id: boot_id
-           } =
-             Arca.ExecutionAttempts.current(
-               Prima.Actor.in_athanor(ctx.instance, athanor_id),
-               child_id
-             )
-
-    assert service_id == ScriptedWorker.service()
-    assert boot_id == boot()
-
-    # The slot is held for the attempt by its slot holder, a process linked
-    # to it.
-    status = Prima.Slots.status(Opus.Slots)
-    {:links, linked} = Process.info(Attempt.whereis(ctx.instance, child_id), :links)
-    held_for = Enum.map(linked, &inspect/1)
-    assert status.child_active == 1
-    assert Enum.any?(status.holders, &(&1.pid in held_for and &1.class == :child))
-
-    send(runner, :continue)
-
-    assert {{:ok, %{status: :completed, output: output}}, ^child_id} = Task.await(task)
-    assert output == %{"content" => [%{"type" => "text", "text" => "hi"}]}
-
-    assert Sanctum.TestContext.invoke_budget(auth).in_flight == 0
-
-    assert {:ok, []} =
-             Arca.BudgetReservations.charges(
-               Prima.Actor.in_athanor(ctx.instance, athanor_id),
-               auth.budget.id
-             )
-
-    assert %{state: "completed", outcome: "ok"} =
-             Arca.ExecutionAttempts.current(
-               Prima.Actor.in_athanor(ctx.instance, athanor_id),
-               child_id
-             )
-
-    assert %{status: "completed"} = Arca.Repo.get(Arca.Schemas.Execution, child_id)
-    assert Prima.Slots.status(Opus.Slots).child_active == 0
-
-    assert [%{execution_id: ^child_id, input: @call, authority: %Authority{}}] =
-             ScriptedWorker.calls()
-  end
-
-  test "a waiter killed after attach kills its runner, and its attempt lapses with everything given back",
-       fx do
-    %{ctx: ctx, auth: auth} = fx
-    athanor_id = ctx.athanor_id
-
+  test "a waiter killed after attach kills its runner, and its attempt lapses with its slot given back",
+       %{ctx: ctx} do
     start_supervised!({ScriptedWorker, ref: @scripted, script: [{:crash, :before_response}]})
+    roots = Prima.Slots.status(Opus.Slots).root_active
+    id = Prima.UUID7.execution_id()
 
-    test = self()
-    {_pid, ref} = spawn_monitor(fn -> run(fx, notify: test) end)
-    assert_receive {:child_admitted, child_id}, 5_000
+    {_pid, ref} =
+      spawn_monitor(fn -> Opus.run_root(ctx, "#{@scripted}:1.0.0", @call, execution_id: id) end)
+
     assert_receive {:DOWN, ^ref, :process, _, :killed}, 5_000
 
-    wait_until(fn -> child_id in ScriptedWorker.kills() end)
+    wait_until(fn -> id in ScriptedWorker.kills() end)
 
     wait_until(fn ->
       match?(
         %{state: "lapsed"},
-        Arca.ExecutionAttempts.current(Prima.Actor.in_athanor(ctx.instance, athanor_id), child_id)
+        Arca.ExecutionAttempts.current(Sanctum.Context.actor(ctx), id)
       )
     end)
 
-    assert %{status: "failed"} = Arca.Repo.get(Arca.Schemas.Execution, child_id)
-
-    wait_until(fn -> Sanctum.TestContext.invoke_budget(auth).in_flight == 0 end)
-    wait_until(fn -> Prima.Slots.status(Opus.Slots).child_active == 0 end)
-
-    # The lapse gives the slot back one write before the charge row
-    # (Opus.Attempt), so the charge is waited on too, not read the moment
-    # the slot is free.
-    wait_until(
-      fn ->
-        Arca.BudgetReservations.charges(
-          Prima.Actor.in_athanor(ctx.instance, athanor_id),
-          auth.budget.id
-        ) ==
-          {:ok, []}
-      end,
-      2_000,
-      "the lapsed attempt's charge to be given back"
-    )
+    assert %{status: "failed"} = Arca.Repo.get(Arca.Schemas.Execution, id)
+    wait_until(fn -> Prima.Slots.status(Opus.Slots).root_active == roots end)
   end
 
-  test "an exhausted script fails the child and releases everything", fx do
-    %{ctx: ctx, auth: auth} = fx
-    athanor_id = ctx.athanor_id
-
+  test "an exhausted script fails the run and gives back its slot", %{ctx: ctx} do
     start_supervised!({ScriptedWorker, ref: @scripted, script: []})
+    roots = Prima.Slots.status(Opus.Slots).root_active
+    id = Prima.UUID7.execution_id()
 
-    assert {{:error, "script exhausted"}, child_id} = run(fx)
+    assert {:error, "script exhausted"} =
+             Opus.run_root(ctx, "#{@scripted}:1.0.0", @call, execution_id: id)
 
     assert %{state: "failed", outcome: "error"} =
-             Arca.ExecutionAttempts.current(
-               Prima.Actor.in_athanor(ctx.instance, athanor_id),
-               child_id
-             )
+             Arca.ExecutionAttempts.current(Sanctum.Context.actor(ctx), id)
 
-    assert Sanctum.TestContext.invoke_budget(auth).in_flight == 0
-
-    assert {:ok, []} =
-             Arca.BudgetReservations.charges(
-               Prima.Actor.in_athanor(ctx.instance, athanor_id),
-               auth.budget.id
-             )
+    wait_until(fn -> Prima.Slots.status(Opus.Slots).root_active == roots end)
   end
 
   # A root holds no charge of its own budget and names no other
@@ -397,7 +295,7 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
     {_other, named} = other_child!(ctx)
     start_supervised!({ScriptedWorker, ref: @scripted, script: [%{"content" => []}]})
 
-    assert_raise ArgumentError, ~r/execution_id/, fn -> run(fx, execution_id: named.id) end
+    assert_raise ArgumentError, ~r/execution_id/, fn -> admit(fx, execution_id: named.id) end
 
     assert ScriptedWorker.calls() == []
     refute Arca.Repo.get_by(Arca.Schemas.Execution, parent_execution_id: root_id)
@@ -512,31 +410,34 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
   test "a child naming another root as its own is refused, and a child's attempt charges no other root's reservation",
        fx do
     %{ctx: ctx, root_id: root_id} = fx
-
-    start_supervised!(
-      {ScriptedWorker,
-       ref: @scripted, script: [{:hold, self()}, %{"content" => []}, %{"content" => []}]}
-    )
-
+    start_supervised!({ScriptedWorker, ref: @scripted, script: []})
     actor = Sanctum.Context.actor(ctx)
     other_auth = AuthorityFixtures.root!()
     other = AttemptFixtures.lineage!(ctx, %{authority: other_auth})
-    task = Task.async(fn -> run(fx) end)
-    assert_receive {:scripted_probe, runner, child_id}, 10_000
+
+    # Claimed for a runner of the scripted service, which runs the root.
+    assert {:ok, admitted} =
+             admit(fx,
+               runner: "runner_scripted_root",
+               service_id: ScriptedWorker.service(),
+               boot_id: boot(),
+               worker: ScriptedWorker.endpoint()
+             )
+
+    child_id = admitted_id(admitted)
     stored = Arca.Repo.get!(Arca.Schemas.Execution, child_id).root_execution_id
     %{attempt: attempt} = Arca.ExecutionAttempts.current(actor, child_id)
     taken = take(ctx, other_auth, attempt, "chg_child_root")
-    send(runner, :continue)
-    assert {{:ok, %{status: :completed}}, ^child_id} = Task.await(task, 15_000)
+    assert {:ok, %{cancelled: true}} = Opus.cancel(ctx, child_id)
 
     assert {^root_id, {:error, {:invoke_denied, :foreign_reservation}}, {0, 0}} =
              {stored, taken, reservation(actor, other_auth)}
 
     assert_raise ArgumentError, ~r/root_execution_id/, fn ->
-      run(fx, root_execution_id: other.root_execution_id)
+      admit(fx, root_execution_id: other.root_execution_id)
     end
 
-    assert [_one] = ScriptedWorker.calls()
+    assert ScriptedWorker.calls() == []
     assert reservation(actor, other_auth) == {0, 0}
   end
 
@@ -572,7 +473,7 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
     %{ctx: ctx, auth: auth, root_id: root_id} = fx
 
     assert_raise ArgumentError, ~r/names its parent and the parent's attempt/, fn ->
-      run(fx, attempt: nil)
+      admit(fx, attempt: nil)
     end
 
     assert Sanctum.TestContext.invoke_budget(auth).in_flight == 0
@@ -619,7 +520,7 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
 
     # Nothing was admitted: no child's admission was announced, and no row
     # or attempt stands under the root.
-    assert {{:error, :hold_expired}, nil} = run(fx)
+    assert {{:error, :hold_expired}, nil} = TwoServices.with_child_id(fn -> admit(fx) end)
     refute Arca.Repo.get_by(Arca.Schemas.Execution, parent_execution_id: root_id)
 
     assert [] =

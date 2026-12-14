@@ -251,8 +251,10 @@ PY
 # answers a caller with no credential, through Emissary.Web.MCPError.send/4
 # (apps/cyfr/lib/emissary/web/controllers/mcp_controller.ex,
 # apps/cyfr/lib/emissary/web/mcp_error.ex): version 2.0, the request's own
-# id, code -33001 (:auth_required, apps/prima/lib/prima/mcp/message.ex)
-# and the message listen/4 gives, read from it, and nothing else.
+# id, code -33001 (:auth_required, apps/prima/lib/prima/mcp/message.ex),
+# the message listen/4 gives, read from it, and the refusal's class,
+# unauthenticated, in data under cyfr/refusalClass (Emissary.MCP's
+# refusal_error/2, apps/cyfr/lib/emissary/mcp.ex), and nothing else.
 anonymous_refused() {
   python3 -I - "$ROOT/apps/cyfr/lib/emissary/web/controllers/mcp_controller.ex" "$@" <<'PY'
 import json, re, sys
@@ -303,7 +305,8 @@ elif kind == "mcp":
         sent = None
     if not isinstance(sent, dict) or not isinstance(sent.get("id"), (int, str)) or isinstance(sent.get("id"), bool):
         sys.exit(print(f"the MCP request names no id to expect back: {request[:200]!r}") or 1)
-    want = {"jsonrpc": "2.0", "id": sent["id"], "error": {"code": -33001, "message": json.loads(message.group(1))}}
+    want = {"jsonrpc": "2.0", "id": sent["id"], "error": {"code": -33001, "message": json.loads(message.group(1)),
+                                                          "data": {"cyfr/refusalClass": "unauthenticated"}}}
     def problem(got):
         status, headers, body = got
         try:

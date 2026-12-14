@@ -820,7 +820,8 @@ defmodule Sanctum.Gate.CallLogTest do
       ctx = %{ctx | call_id: Decisions.call_id!(nil), via: :mcp}
       message = %Prima.MCP.Message{type: :request, id: 1, method: key, params: %{}}
 
-      assert {:error, :method_not_found, _message} = Emissary.MCP.Router.dispatch(ctx, message)
+      assert {:error, :method_not_found, _message, _class} =
+               Emissary.MCP.Router.dispatch(ctx, message)
 
       assert %Arca.Schemas.CallLog{status: "error", via: "mcp"} = stored_row = row(ctx.call_id)
 
@@ -912,7 +913,8 @@ defmodule Sanctum.Gate.CallLogTest do
       ctx = %{ctx | call_id: Decisions.call_id!(nil), via: :mcp}
       message = %Prima.MCP.Message{type: :request, id: 1, method: key <> key, params: %{}}
 
-      assert {:error, :method_not_found, _message} = Emissary.MCP.Router.dispatch(ctx, message)
+      assert {:error, :method_not_found, _message, _class} =
+               Emissary.MCP.Router.dispatch(ctx, message)
 
       assert %Arca.Schemas.CallLog{status: "error", via: "mcp"} = stored_row = row(ctx.call_id)
 
