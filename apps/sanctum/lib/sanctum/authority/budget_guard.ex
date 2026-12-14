@@ -57,7 +57,6 @@ defmodule Sanctum.Authority.BudgetGuard do
 
   require Logger
 
-  alias Prima.Authority.Budget
   alias Prima.Instance
   alias Sanctum.Authority.BudgetCounter
 
@@ -69,6 +68,11 @@ defmodule Sanctum.Authority.BudgetGuard do
 
   @typedoc "The key a slot is held under within its budget: its charge's id, or a turn's call's own."
   @type key :: String.t()
+
+  # A budget's id, or a turn's places (`t:Sanctum.Authority.BudgetCounter.count/0`).
+  defguardp is_count(count)
+            when is_binary(count) or
+                   (is_tuple(count) and tuple_size(count) == 3 and elem(count, 0) == :turn)
 
   # Explicit rather than inherited: every charge and release in the system
   # funnels through this one process, so its call timeout is a parameter of
@@ -91,9 +95,9 @@ defmodule Sanctum.Authority.BudgetGuard do
   times out may still land, its slot then given back at the holder's
   death, and a guard that is not running takes none.
   """
-  @spec acquire(Instance.t(), Budget.t(), key(), pid(), charge()) ::
+  @spec acquire(Instance.t(), BudgetCounter.slots(), key(), pid(), charge()) ::
           :ok | {:error, :invoke_budget_exhausted}
-  def acquire(%Instance{} = instance, %Budget{} = budget, key, pid, charge \\ nil)
+  def acquire(%Instance{} = instance, %{id: _, cap: _} = budget, key, pid, charge \\ nil)
       when is_binary(key) and is_pid(pid) do
     GenServer.call(
       __MODULE__,
@@ -112,8 +116,8 @@ defmodule Sanctum.Authority.BudgetGuard do
   nothing. A call the guard does not
   answer is `:released` too: `to` holds nothing it could release twice.
   """
-  @spec handover(Instance.t(), Budget.t(), key(), pid(), pid()) :: :ok | :released
-  def handover(%Instance{} = instance, %Budget{} = budget, key, from, to)
+  @spec handover(Instance.t(), BudgetCounter.slots(), key(), pid(), pid()) :: :ok | :released
+  def handover(%Instance{} = instance, %{id: _, cap: _} = budget, key, from, to)
       when is_binary(key) and is_pid(from) and is_pid(to) do
     GenServer.call(
       __MODULE__,
@@ -130,9 +134,9 @@ defmodule Sanctum.Authority.BudgetGuard do
   gives back nothing. A call the guard does not answer is settled by
   `release_after_exit/4`.
   """
-  @spec release(Instance.t(), String.t(), key()) :: :ok
+  @spec release(Instance.t(), BudgetCounter.count(), key()) :: :ok
   def release(%Instance{} = instance, budget_id, key)
-      when is_binary(budget_id) and is_binary(key) do
+      when is_count(budget_id) and is_binary(key) do
     GenServer.call(__MODULE__, {:release, instance, budget_id, key}, @call_timeout_ms)
   catch
     :exit, reason -> release_after_exit(instance, budget_id, key, reason)
@@ -193,7 +197,7 @@ defmodule Sanctum.Authority.BudgetGuard do
   (`Sanctum.Authority.BudgetCounter`), so it is taken out here directly
   and is never left held by a holder that let it go.
   """
-  @spec release_after_exit(Instance.t(), String.t(), key(), term()) :: :ok
+  @spec release_after_exit(Instance.t(), BudgetCounter.count(), key(), term()) :: :ok
   def release_after_exit(%Instance{}, _budget_id, _key, {:timeout, _}), do: :ok
 
   def release_after_exit(%Instance{} = instance, budget_id, key, _reason),

@@ -289,6 +289,23 @@ defmodule Sanctum.Gate.TurnLineageTest do
       Catalog.with_providers([Probe.Typed, Held], fn -> places(ctx, lineage) end)
     end
 
+    test "a run's budget takes no place of a turn, whatever its id spells",
+         %{ctx: ctx, lineage: lineage} do
+      spelled = "turn:" <> lineage.turn_id <> "@" <> Integer.to_string(lineage.fence)
+      budget = %Prima.Authority.Budget{id: spelled, cap: Prima.TurnStep.in_flight() * 2}
+      authority = %{run_authority() | budget: budget}
+      keys = for n <- 1..Prima.TurnStep.in_flight(), do: "chg_spelled_#{n}"
+
+      on_exit(fn ->
+        for key <- keys, do: Sanctum.Authority.release_invoke(ctx.instance, spelled, key)
+      end)
+
+      for key <- keys,
+          do: assert(:ok = Sanctum.Authority.guarded_acquire_invoke(ctx.instance, authority, key))
+
+      assert {:ok, _} = turn(ctx, %{"action" => "empty"}, lineage)
+    end
+
     test "every end of a call gives its place back: an answer, a refusal at admission and a " <>
            "handler that crashed",
          %{ctx: ctx, lineage: lineage} do

@@ -206,8 +206,8 @@ defmodule Sanctum.Authority do
           :ok | {:error, :invoke_budget_exhausted}
   def take_turn_place(%Instance{} = instance, turn_id, fence, key)
       when is_binary(turn_id) and is_integer(fence) and is_binary(key) do
-    budget = %Budget{id: turn_places(turn_id, fence), cap: Prima.TurnStep.in_flight()}
-    BudgetGuard.acquire(instance, budget, key, self())
+    places = %{id: turn_places(turn_id, fence), cap: Prima.TurnStep.in_flight()}
+    BudgetGuard.acquire(instance, places, key, self())
   end
 
   @doc "Give back the place `take_turn_place/4` took under `key`, once."
@@ -216,9 +216,9 @@ defmodule Sanctum.Authority do
       when is_binary(turn_id) and is_integer(fence) and is_binary(key),
       do: BudgetGuard.release(instance, turn_places(turn_id, fence), key)
 
-  # The name a turn's places are counted under at one fence: no run's
-  # budget id is spelled so, since those are minted `bgt_`.
-  defp turn_places(turn_id, fence), do: "turn:" <> turn_id <> "@" <> Integer.to_string(fence)
+  # What a turn's places are counted under at one fence: a term, which no
+  # budget's id, a string, can equal, whatever an authority names.
+  defp turn_places(turn_id, fence), do: {:turn, turn_id, fence}
 
   # ============================================================================
   # Charge rows
