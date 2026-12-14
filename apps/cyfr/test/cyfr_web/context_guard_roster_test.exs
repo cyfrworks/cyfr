@@ -62,9 +62,14 @@ defmodule CyfrWeb.ContextGuardRosterTest do
          {"live/thread_pane_live.ex", :list_models_result}
        ]},
     # An entry's pull and a push, each answered to the page, and the
-    # page's read of its entries.
+    # page's read of its entries and its search.
     "live/compendium_live.ex" =>
-      {3, [{"live/compendium_live.ex", :deliver}, {"live/compendium_live.ex", :entries}]},
+      {4,
+       [
+         {"live/compendium_live.ex", :deliver},
+         {"live/compendium_live.ex", :entries},
+         {"live/compendium_live.ex", :search}
+       ]},
     "live/builds_live.ex" => {1, [{"live/builds_live.ex", :deliver}]},
     # A run started from the entry's page, which may wait on a card
     # the page's own layer draws.

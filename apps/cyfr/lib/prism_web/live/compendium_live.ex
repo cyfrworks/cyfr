@@ -48,24 +48,37 @@ defmodule PrismWeb.CompendiumLive do
       |> assign(:search_query, "")
       |> assign(:search_results, nil)
       |> assign(:search_searching, false)
+      |> assign(:search_refreshing, false)
       |> assign(:search_note, nil)
       |> assign(:search_registry_empty, false)
       |> assign(:search_expanded, nil)
       |> assign(:pulling, MapSet.new())
-      |> assign(:held, nil)
       |> assign(:pull_receipts, [])
       |> assign(:entries_refusal, nil)
       |> assign(:progress_log, [])
       |> assign(:progress_id, nil)
       |> assign(:task_timeouts, %{})
+      |> assign(:reads_out, MapSet.new())
+      |> assign(:reads_waiting, MapSet.new())
+      |> assign(:reads_abandoned, MapSet.new())
 
     {:ok, socket}
   end
 
+  # A search is a person waiting at the box, so it has the bound the
+  # registry client gives a slow answer (`Compendium.Registry.Transport`'s
+  # receive timeout), applied here to the whole search: a registry that
+  # trickles bytes restarts the client's at each packet. Every other task
+  # has the page's two minutes.
+  @search_deadline_ms 30_000
+
+  defp deadline_ms(:search), do: @search_deadline_ms
+  defp deadline_ms(_kind), do: 120_000
+
   # Tag deadlines by operation generation so stale timers cannot clear a later run.
   defp arm_task_timeout(socket, kind) do
     token = make_ref()
-    Process.send_after(self(), {:task_timeout, kind, token}, 120_000)
+    Process.send_after(self(), {:task_timeout, kind, token}, deadline_ms(kind))
     assign(socket, :task_timeouts, Map.put(socket.assigns.task_timeouts, kind, token))
   end
 
@@ -87,6 +100,39 @@ defmodule PrismWeb.CompendiumLive do
     else
       {:noreply, socket}
     end
+  end
+
+  # A read with no answer within the page's deadline for its tasks is said
+  # as one that could not be read, and the one waiting starts; the call is
+  # not stopped, and its answer is dropped if it ever lands (`settle/3`).
+  # A search's notice stays while the one waiting runs, until a search
+  # answers.
+  defp handle_task_timeout(read, socket) when read in [:entries, :search] do
+    Logger.warning("[CompendiumLive] #{read} read had no answer after #{deadline_ms(read)} ms")
+
+    socket =
+      case read do
+        :entries ->
+          ended(
+            socket,
+            :entries,
+            &entries_read(&1, {:error, "No answer came within two minutes."})
+          )
+
+        :search ->
+          sentence = "No answer came within thirty seconds."
+          socket = ended(socket, :search, &landed(&1, {:error, sentence}))
+
+          if socket.assigns.search_query == "",
+            do: socket,
+            else: assign(socket, :search_note, "Could not search: " <> error_message(sentence))
+      end
+
+    if MapSet.member?(socket.assigns.reads_out, read),
+      do: {:noreply, socket},
+      else:
+        {:noreply,
+         assign(socket, :reads_abandoned, MapSet.put(socket.assigns.reads_abandoned, read))}
   end
 
   defp handle_task_timeout(:push, socket) do
@@ -111,33 +157,20 @@ defmodule PrismWeb.CompendiumLive do
     query = String.trim(query)
 
     if query == "" do
-      {:noreply,
-       socket
-       |> assign(:search_query, "")
-       |> assign(:search_results, nil)
-       |> assign(:search_note, nil)
-       |> assign(:search_registry_empty, false)}
+      {:noreply, clear_search(socket)}
     else
-      send(self(), {:do_search, query})
-
       {:noreply,
        socket
        |> assign(:search_query, query)
        |> assign(:search_searching, true)
        |> assign(:search_note, nil)
-       |> assign(:search_registry_empty, false)}
+       |> assign(:search_registry_empty, false)
+       |> search()}
     end
   end
 
-  def handle_event("clear_search", _params, socket) do
-    {:noreply,
-     socket
-     |> assign(:search_query, "")
-     |> assign(:search_results, nil)
-     |> assign(:search_note, nil)
-     |> assign(:search_registry_empty, false)
-     |> assign(:search_expanded, nil)}
-  end
+  def handle_event("clear_search", _params, socket),
+    do: {:noreply, socket |> clear_search() |> assign(:search_expanded, nil)}
 
   def handle_event("dismiss_receipt", %{"id" => id}, socket),
     do:
@@ -211,7 +244,8 @@ defmodule PrismWeb.CompendiumLive do
     {:noreply,
      socket
      |> assign(:kind_filter, kind)
-     |> fetch_entries()}
+     |> fetch_entries()
+     |> refresh_search()}
   end
 
   def handle_event("toggle_expand", %{"ref" => name_ref}, socket) do
@@ -334,12 +368,14 @@ defmodule PrismWeb.CompendiumLive do
         {:noreply,
          socket
          |> fetch_entries(:written)
+         |> refresh_search()
          |> put_flash(:info, removed(ref, result))}
 
       {:error, {:not_found, _what, ^ref}} ->
         {:noreply,
          socket
          |> fetch_entries(:written)
+         |> refresh_search()
          |> put_flash(:info, "#{named(ref)} was already removed.")}
 
       # What goes with it changed since the card (a share made since):
@@ -358,6 +394,7 @@ defmodule PrismWeb.CompendiumLive do
         {:noreply,
          socket
          |> fetch_entries(:written)
+         |> refresh_search()
          |> put_flash(:info, "Reset #{named(ref)}: replaced #{replaced}.")}
 
       {:error, reason} ->
@@ -413,12 +450,12 @@ defmodule PrismWeb.CompendiumLive do
     end
   end
 
+  # With a search open, a change on the bus is taken as the person's own
+  # write is: the list gives way to Loading... until it is read again, so
+  # it never stands beside search rows read after the change.
   def handle_info(%Cyfr.Bus.Entries{}, socket) do
-    {:noreply, fetch_entries(socket)}
-  end
-
-  def handle_info({:do_search, query}, socket) do
-    {:noreply, do_registry_search(socket, query)}
+    cause = if socket.assigns.search_query == "", do: :shown, else: :written
+    {:noreply, socket |> fetch_entries(cause) |> refresh_search()}
   end
 
   def handle_info(
@@ -439,7 +476,8 @@ defmodule PrismWeb.CompendiumLive do
      |> keep_receipt(PrismWeb.PullReceipt.read(result))
      |> assign(:progress_id, nil)
      |> assign(:progress_log, [])
-     |> fetch_entries(:written)}
+     |> fetch_entries(:written)
+     |> refresh_search()}
   end
 
   def handle_info({:pull_complete, ref, {:error, reason}}, socket) do
@@ -529,37 +567,131 @@ defmodule PrismWeb.CompendiumLive do
     |> assign(:progress_id, nil)
   end
 
-  defp do_registry_search(socket, query) do
-    args = %{"action" => "search", "query" => query, "limit" => 30}
+  # The page's two reads, its listing (`:entries`) and its search
+  # (`:search`), each off the page's process: a thousand rows or the
+  # registry can take their time, and meanwhile the page answers its
+  # events and the views nested in it, whose mount waits on it. Of each
+  # read one is out at a time and one waits: a request while one is out
+  # waits, as the newest of the requests made meanwhile, and starts when
+  # the one out ends, whose answer is then dropped, since the waiting one
+  # is newer. No read is stopped mid-call, so the gate closes every call
+  # it records. Each task is linked to the page and ends with it.
+  defp ask(socket, read) do
+    if MapSet.member?(socket.assigns.reads_out, read) do
+      assign(socket, :reads_waiting, MapSet.put(socket.assigns.reads_waiting, read))
+    else
+      # A task started under this name replaces any answer still owed.
+      socket
+      |> assign(:reads_out, MapSet.put(socket.assigns.reads_out, read))
+      |> assign(:reads_abandoned, MapSet.delete(socket.assigns.reads_abandoned, read))
+      |> arm_task_timeout(read)
+      |> start(read)
+    end
+  end
 
-    case call_tool(socket, "entry", args) do
+  # An answer landed: one the page gave up on is dropped (`handle_task_timeout/2`);
+  # any other ends the read out.
+  defp settle(socket, read, land) do
+    if MapSet.member?(socket.assigns.reads_abandoned, read),
+      do: assign(socket, :reads_abandoned, MapSet.delete(socket.assigns.reads_abandoned, read)),
+      else: ended(socket, read, land)
+  end
+
+  # The read out ended: the one waiting starts, or `land` takes the answer.
+  defp ended(socket, read, land) do
+    socket =
+      socket
+      |> assign(:reads_out, MapSet.delete(socket.assigns.reads_out, read))
+      |> clear_task_timeout(read)
+
+    if MapSet.member?(socket.assigns.reads_waiting, read) do
+      socket
+      |> assign(:reads_waiting, MapSet.delete(socket.assigns.reads_waiting, read))
+      |> ask(read)
+    else
+      land.(socket)
+    end
+  end
+
+  defp start(socket, :entries) do
+    ctx = socket.assigns.context
+    tag = CyfrWeb.ContextGuard.capture(ctx)
+    args = %{"action" => "list", "limit" => 1000}
+    args = if kind = socket.assigns.kind_filter, do: Map.put(args, "kind", kind), else: args
+
+    start_async(socket, :entries, fn -> {tag, call_tool(ctx, "entry", args)} end,
+      supervisor: Prism.TaskSupervisor
+    )
+  end
+
+  # The Compendium's search, one call (`entry.search`): its rows say which
+  # versions the person holds and whether the registry has a newer one, as
+  # the owner decides them.
+  defp start(socket, :search) do
+    ctx = socket.assigns.context
+    tag = CyfrWeb.ContextGuard.capture(ctx)
+    args = %{"action" => "search", "query" => socket.assigns.search_query, "limit" => 30}
+
+    start_async(socket, :search, fn -> {tag, call_tool(ctx, "entry", args)} end,
+      supervisor: Prism.TaskSupervisor
+    )
+  end
+
+  defp search(socket), do: ask(socket, :search)
+
+  # What the person holds may have changed (their own write, a change
+  # announced on the bus, a filter): a search on screen is asked again,
+  # its rows kept but unknown, with no status and no Pull, until it lands.
+  defp refresh_search(%{assigns: %{search_query: ""}} = socket), do: socket
+
+  defp refresh_search(socket),
+    do: socket |> assign(:search_refreshing, true) |> search()
+
+  # A search still out when the box is cleared lands on nothing, and none
+  # waits (`handle_async/3`).
+  defp clear_search(socket) do
+    socket
+    |> assign(:reads_waiting, MapSet.delete(socket.assigns.reads_waiting, :search))
+    |> assign(:search_query, "")
+    |> assign(:search_results, nil)
+    |> assign(:search_note, nil)
+    |> assign(:search_registry_empty, false)
+    |> assign(:search_searching, false)
+    |> assign(:search_refreshing, false)
+  end
+
+  defp searched(socket, answer) do
+    socket = socket |> assign(:search_searching, false) |> assign(:search_refreshing, false)
+
+    case answer do
       {:ok, result} ->
         entries = result[:entries] || []
         note = result[:note]
-        grouped = group_search_results(entries)
 
         # The registry's half failed when the answer carries a note; with
         # none and no drawn row of the registry's, it answered nothing.
         socket
-        |> assign(:search_results, grouped)
+        |> assign(:search_results, group_search_results(entries))
         |> assign(:search_note, note)
         |> assign(
           :search_registry_empty,
           note == nil and not Enum.any?(entries, &from_registry?/1)
         )
-        |> assign(:search_searching, false)
 
       {:error, reason} ->
         socket
         |> assign(:search_results, nil)
         |> assign(:search_note, "Could not search: " <> error_message(reason))
-        |> assign(:search_searching, false)
     end
   end
 
   # A search row is the registry's when this athanor holds no version of
-  # it, or it names the registry's latest.
-  defp from_registry?(entry), do: is_nil(entry[:local_version]) or entry[:remote_latest] != nil
+  # it, it names the registry's latest, or the registry answered versions
+  # of it (a list holding only null among them: a versionless row of its).
+  defp from_registry?(entry),
+    do:
+      is_nil(entry[:local_version]) or entry[:remote_latest] != nil or
+        (entry[:remote_versions] || []) != []
 
   defp group_search_results(entries),
     do: Compendium.group_search_results(entries)
@@ -589,96 +721,72 @@ defmodule PrismWeb.CompendiumLive do
   defp progress_phase_color(:error), do: "bg-red-400"
   defp progress_phase_color(_), do: "bg-gray-600"
 
-  # The page's read of what the athanor holds, off the page's process, as
-  # the registry page reads (`PrismWeb.RegistryLive`): a thousand rows take
-  # their time, and meanwhile the page answers its events and the views
-  # nested in it, whose mount waits on it. A read still in flight is
-  # stopped, since only the newest is shown; the read is linked to the
-  # page and ends with it.
-  #
-  # What a refresh shows while it reads is decided here, by its cause. One
-  # that follows the person's own write (`:written`: a remove, a reset, a
-  # pull) knows the list shown is out of date, so the list gives way to
-  # Loading... until the read lands; any other (the first read, a filter,
-  # a change announced on the bus) keeps the list until then. Each closes
-  # the open row, as every refresh always has; a row opened while the read
-  # is out is kept or closed when it lands (`kept_open/2`). A write also
-  # makes what the person holds unknown until the read lands (`held/1`).
+  # The page's read of what the athanor holds (`ask/2`). What a refresh
+  # shows while it reads is decided here, by its cause. One that follows
+  # the person's own write (`:written`: a remove, a reset, a pull) knows
+  # the list shown is out of date, so the list gives way to Loading...
+  # until the read lands; any other (the first read, a filter, a change
+  # announced on the bus) keeps the list until then. Each closes the open
+  # row, as every refresh always has; a row opened while the read is out
+  # is kept or closed when it lands (`kept_open/2`).
   defp fetch_entries(socket, cause \\ :shown) do
-    ctx = socket.assigns.context
-    tag = CyfrWeb.ContextGuard.capture(ctx)
-    kind = socket.assigns.kind_filter
-
     socket
     |> collapse()
     |> assign(:loading, socket.assigns.loading or cause == :written)
-    |> assign(:held, if(cause == :written, do: nil, else: socket.assigns.held))
-    |> cancel_async(:entries)
-    |> start_async(:entries, fn -> {tag, read_entries(ctx, kind)} end,
-      supervisor: Prism.TaskSupervisor
-    )
+    |> ask(:entries)
   end
-
-  @listed 1000
-
-  # The list shown and what the person holds, from one read of the whole
-  # listing, a filter applied here; a kind's list cannot say what is held
-  # of another kind. Only a whole listing cut at its cap cannot give a
-  # kind's rows, and then that kind is read as well, and its newer answer
-  # decides what is held of its kind.
-  defp read_entries(ctx, kind) do
-    list = fn args ->
-      call_tool(ctx, "entry", Map.merge(%{"action" => "list", "limit" => @listed}, args))
-    end
-
-    whole = list.(%{})
-
-    cond do
-      kind == nil -> {whole, whole}
-      cut?(whole) -> kind_read(list.(%{"kind" => kind}), whole, kind)
-      true -> {of_kind(whole, kind), whole}
-    end
-  end
-
-  defp cut?({:ok, %{entries: rows}}), do: length(rows) >= @listed
-  defp cut?(_unread), do: false
-
-  defp of_kind({:ok, %{entries: rows} = read}, kind),
-    do: {:ok, %{read | entries: Enum.filter(rows, &(entry_field(&1, :kind) == kind))}}
-
-  defp of_kind(unread, _kind), do: unread
-
-  defp kind_read({:ok, %{entries: kind_rows}} = shown, {:ok, %{entries: rows} = whole}, kind) do
-    others = Enum.reject(rows, &(entry_field(&1, :kind) == kind))
-    {shown, {:ok, %{whole | entries: others ++ kind_rows}}}
-  end
-
-  defp kind_read(shown, whole, _kind), do: {shown, whole}
 
   # An answer the guard keeps from the page (its context could not be
   # checked, or it was refused) ends the read all the same, as a list
   # that could not be read: the page is never left waiting on it.
   @impl true
   def handle_async(:entries, {:ok, {tag, read}}, socket) do
-    case CyfrWeb.ContextGuard.deliver(socket, tag, &{:read, entries_read(&1, read)}) do
+    case CyfrWeb.ContextGuard.deliver(
+           socket,
+           tag,
+           &{:read, settle(&1, :entries, fn socket -> entries_read(socket, read) end)}
+         ) do
       {:read, socket} ->
         {:noreply, socket}
 
       {:noreply, socket} ->
-        unread = {:error, :unavailable}
-        {:noreply, entries_read(socket, {unread, unread})}
+        {:noreply, settle(socket, :entries, &entries_read(&1, {:error, :unavailable}))}
     end
   end
 
-  # A read that fails is answered, as a refusal, above; only the next read
-  # stops one.
+  # A read that fails is answered, as a refusal, above; only the page's
+  # end stops one.
   def handle_async(:entries, {:exit, _reason}, socket), do: {:noreply, socket}
 
-  defp entries_read(socket, {shown, whole}) do
+  # An answer the guard keeps from the page ends the search all the same,
+  # as one that could not be run; one that lands after the box was
+  # cleared is dropped.
+  def handle_async(:search, {:ok, {tag, answer}}, socket) do
+    case CyfrWeb.ContextGuard.deliver(
+           socket,
+           tag,
+           &{:searched, settle(&1, :search, fn socket -> landed(socket, answer) end)}
+         ) do
+      {:searched, socket} ->
+        {:noreply, socket}
+
+      {:noreply, socket} ->
+        {:noreply, settle(socket, :search, &landed(&1, {:error, :unavailable}))}
+    end
+  end
+
+  # A search that fails is answered, as a refusal, above; only the page's
+  # end stops one.
+  def handle_async(:search, {:exit, _reason}, socket), do: {:noreply, socket}
+
+  defp landed(%{assigns: %{search_query: ""}} = socket, _answer), do: socket
+  defp landed(socket, answer), do: searched(socket, answer)
+
+  defp entries_read(socket, read) do
     # A list that could not be read is said as that, never drawn as an
     # athanor holding nothing.
     {all_entries, refusal} =
-      case shown do
+      case read do
         {:ok, %{entries: list}} -> {list, nil}
         {:error, reason} -> {[], error_message(reason)}
       end
@@ -691,7 +799,6 @@ defmodule PrismWeb.CompendiumLive do
     |> assign(:loading, false)
     |> assign(:all_entries, all_entries)
     |> assign(:entries_refusal, refusal)
-    |> assign(:held, held(whole))
     |> assign(:entry_groups, groups)
     |> kept_open(shown_groups)
     |> apply_filter()
@@ -729,39 +836,23 @@ defmodule PrismWeb.CompendiumLive do
 
   # --- Data helpers ---
 
-  # What the person holds, as the page knows it: the versions of the whole
-  # listing. Unknown (nil) while the first read or one after a write is
-  # out, and when a read failed or was kept from the page.
-  defp held({:ok, %{entries: rows}}), do: MapSet.new(rows, &entry_ref/1)
+  # One decision for a search row and each of its versions, from the
+  # search's own answer (`held_versions`, by the row's contract in
+  # `Compendium.Providers.Entry`): a version is held when the answer says
+  # the person holds it, a row that offers no version when the answer
+  # names a version held of its entry; not held otherwise, and unknown
+  # while a search asked since a change is out. Only not held is offered
+  # a Pull, of the row's own reference.
+  defp search_install_status(_entry, _group, true = _refreshing), do: :unknown
 
-  defp held(_unread), do: nil
+  defp search_install_status(entry, group, false) do
+    held =
+      case entry_field(entry, :version) do
+        nil -> group.held_versions != []
+        version -> version in group.held_versions
+      end
 
-  # One decision for a search row and each of its versions: held, an
-  # update, not held, or unknown, and only not held is offered a Pull. A
-  # row's digest is the search's own copy of the local one, never the
-  # registry's, so a held version is held whatever digest the row carries.
-  # A listing cut at its cap cannot say an entry is absent, and an entry
-  # missing from it is taken as not held all the same: a Pull of what the
-  # person already holds is answered by the owner ("a copy of that version
-  # is already yours here"), while withholding Pull would leave a person
-  # who holds a thousand versions unable to pull at all. Unknown is for a
-  # read that is out, failed or kept from the page.
-  defp search_install_status(_entry, nil = _held), do: :unknown
-
-  defp search_install_status(entry, held) do
-    ref = build_search_ref(entry)
-
-    cond do
-      MapSet.member?(held, ref) ->
-        :installed
-
-      # Server-provided update hint from merged search
-      entry_field(entry, :update_available) == true ->
-        :update_available
-
-      true ->
-        :not_installed
-    end
+    if held, do: :installed, else: :not_installed
   end
 
   defp build_search_ref(entry) do
@@ -1022,7 +1113,7 @@ defmodule PrismWeb.CompendiumLive do
       </div>
 
       <div
-        :if={@search_note && !@search_searching}
+        :if={@search_note}
         data-test="search-note"
         class="-mb-3 rounded-lg bg-yellow-900/30 border border-yellow-800/50 px-4 py-2 text-sm text-yellow-300"
       >
@@ -1066,7 +1157,7 @@ defmodule PrismWeb.CompendiumLive do
                 <%= for group <- @search_results do %>
                   <% latest_ref = build_search_ref(group.latest) %>
                   <% status =
-                    search_install_status(group.latest, @held) %>
+                    search_install_status(group.latest, group, @search_refreshing) %>
                   <tr
                     class={"cursor-pointer hover:bg-gray-800/50 #{if @search_expanded == group.name, do: "bg-gray-800/40"}"}
                     phx-click="toggle_search_expand"
@@ -1104,7 +1195,8 @@ defmodule PrismWeb.CompendiumLive do
                         Installed
                       </span>
                       <span
-                        :if={status == :update_available}
+                        :if={status != :unknown && group.update_available}
+                        data-test="search-update"
                         class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-yellow-900 text-yellow-300"
                       >
                         Update
@@ -1126,7 +1218,13 @@ defmodule PrismWeb.CompendiumLive do
                       >
                         Pulling...
                       </span>
-                      <span :if={status == :installed} class="text-xs text-gray-500">
+                      <span
+                        :if={
+                          status == :installed && is_binary(group.latest[:remote_latest]) &&
+                            !group.update_available
+                        }
+                        class="text-xs text-gray-500"
+                      >
                         Up to date
                       </span>
                     </td>
@@ -1138,7 +1236,7 @@ defmodule PrismWeb.CompendiumLive do
                         <%= for ver <- group.versions do %>
                           <% ver_ref = build_search_ref(ver) %>
                           <% ver_status =
-                            search_install_status(ver, @held) %>
+                            search_install_status(ver, group, @search_refreshing) %>
                           <div class="flex items-center justify-between py-1.5">
                             <span class="font-mono text-xs text-gray-300">
                               {entry_field(ver, :version)}

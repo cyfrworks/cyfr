@@ -12774,12 +12774,14 @@ type EntrySearchAnswerEntriesItem struct {
 	InsertedAt Field[string] `json:"inserted_at,omitzero"`
 	// ISO 8601
 	UpdatedAt Field[string] `json:"updated_at,omitzero"`
-	// The version installed here, null when none is
+	// The newest version held here, null when none is
 	LocalVersion Field[*string] `json:"local_version,omitzero"`
 	// The registry's newest version
 	RemoteLatest Field[json.RawMessage] `json:"remote_latest,omitzero"`
-	// Whether the registry's newest is newer than the version here
+	// Whether the registry names a version newer than the newest held here; false when none is held or the registry names no version
 	UpdateAvailable Field[bool] `json:"update_available,omitzero"`
+	// Of the versions this row offers (its own and remote_versions), those held here, newest first; for a row that offers none, the newest held, if any
+	HeldVersions []string `json:"held_versions"`
 	// Every version the registry answered
 	RemoteVersions Field[[]json.RawMessage] `json:"remote_versions,omitzero"`
 }

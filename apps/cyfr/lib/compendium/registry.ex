@@ -818,6 +818,42 @@ defmodule Compendium.Registry do
   end
 
   defp entry_latest_row(ctx, name, publisher, kind) do
+    case entry_rows(ctx, name, publisher, kind) do
+      {:ok, []} -> {:error, :not_found}
+      {:ok, rows} -> {:ok, latest_of(rows)}
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  @doc """
+  What this athanor holds of each entry named as `{name, publisher,
+  kind}` (`local` when the publisher is `nil`), after one wait on the
+  index: every version held, and the newest, picked as `latest_row/4`
+  picks it (`latest_of/1`), from one read of the entry's rows. An entry
+  with no version held maps to no versions and no newest.
+  """
+  @spec holdings(Context.t(), [{String.t(), String.t() | nil, String.t()}]) ::
+          {:ok, %{optional(tuple()) => %{versions: [String.t()], newest: String.t() | nil}}}
+          | {:error, term()}
+  def holdings(%Context{} = ctx, entries) when is_list(entries) do
+    with :ok <- ProjectionReconciler.await(ctx, @root) do
+      Enum.reduce_while(entries, {:ok, %{}}, fn {name, publisher, kind} = entry, {:ok, held} ->
+        case entry_rows(ctx, name, publisher, kind) do
+          {:ok, rows} ->
+            newest = if rows == [], do: nil, else: latest_of(rows).version
+            holding = %{versions: Enum.map(rows, & &1.version), newest: newest}
+            {:cont, {:ok, Map.put(held, entry, holding)}}
+
+          {:error, _} = refused ->
+            {:halt, refused}
+        end
+      end)
+    end
+  end
+
+  # Every version's row of one entry: the name, publisher and kind exact.
+  defp entry_rows(ctx, name, publisher, kind)
+       when is_binary(name) and is_binary(kind) do
     opts = [
       name: name,
       publisher: EntryPath.normalize_publisher(publisher),
@@ -825,11 +861,7 @@ defmodule Compendium.Registry do
       limit: :none
     ]
 
-    case Arca.EntryStorage.list_entries(Sanctum.Context.actor(ctx), opts) do
-      {:ok, []} -> {:error, :not_found}
-      {:ok, rows} -> {:ok, latest_of(rows)}
-      {:error, reason} -> {:error, reason}
-    end
+    Arca.EntryStorage.list_entries(Sanctum.Context.actor(ctx), opts)
   end
 
   @doc """
