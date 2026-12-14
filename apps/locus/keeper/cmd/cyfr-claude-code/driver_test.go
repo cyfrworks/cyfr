@@ -1101,7 +1101,7 @@ func TestDeliveriesBeforeAStartAndToolsPastTheirBoundsAreRefused(t *testing.T) {
 	s.expect("refused")
 	s.send(map[string]any{"t": "start", "gen": 0, "config": map[string]any{}})
 	s.expect("started")
-	big := map[string]any{"name": "huge", "description": strings.Repeat("d", maxToolArgBytes), "parameters": map[string]any{}}
+	big := map[string]any{"name": "huge", "description": strings.Repeat("d", brainwire.MaxStubArgument), "parameters": map[string]any{}}
 	s.send(map[string]any{"t": "work", "id": "w1", "work": "trn_1", "tools": []any{big}})
 	if e := s.expect("refused"); !strings.Contains(e["reason"].(string), "huge") {
 		t.Fatalf("a tool past one argument is refused by name: %v", e)
