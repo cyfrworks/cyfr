@@ -9,6 +9,9 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
+	"sort"
+	"strings"
 	"testing"
 )
 
@@ -17,9 +20,11 @@ import (
 // examples, each with the cast's own verdict.
 type contractVector struct {
 	Operations []struct {
-		Tool     string   `json:"tool"`
-		Action   string   `json:"action"`
-		Planes   []string `json:"planes"`
+		Tool   string   `json:"tool"`
+		Action string   `json:"action"`
+		Planes []string `json:"planes"`
+		// Each declared entry by name: its full, least and whole examples.
+		Answers  map[string]map[string]json.RawMessage `json:"answers"`
 		Examples []struct {
 			Name      string          `json:"name"`
 			Args      json.RawMessage `json:"args"`
@@ -149,4 +154,156 @@ func TestGeneratedArgumentsKeepNumbersExact(t *testing.T) {
 			t.Errorf("%s: sent %s for %s", name, encoded, tc.data)
 		}
 	}
+}
+
+// Every declared answer of an external operation reads into the
+// operation's generated answer type and encodes again as it was given:
+// numbers as written, an absent optional field absent, a null kept null, a
+// JSON value whole. The whole example, every integer written N.0, reads as
+// the full one. An in-chain operation has no answer type, and an external
+// one that declares has one.
+func TestGeneratedAnswersKeepEveryExample(t *testing.T) {
+	read := 0
+	for _, operation := range readContract(t).Operations {
+		name := operation.Tool + "." + operation.Action
+		if !slices.Contains(operation.Planes, "external") {
+			if AnswerFor(operation.Tool, operation.Action) != nil {
+				t.Errorf("%s runs only in a chain and has a generated answer type", name)
+			}
+			continue
+		}
+		if operation.Answers == nil {
+			continue
+		}
+		if AnswerFor(operation.Tool, operation.Action) == nil {
+			t.Errorf("%s declares what it answers and has no generated answer type", name)
+			continue
+		}
+		for _, entry := range sortedKeys(operation.Answers) {
+			examples := operation.Answers[entry]
+			for _, size := range []string{"full", "least", "whole"} {
+				want := examples[size]
+				if size == "whole" {
+					want = examples["full"]
+				}
+				target := AnswerFor(operation.Tool, operation.Action)
+				if err := readAnswer(t, examples[size], target); err != nil {
+					t.Errorf("%s %s %s: %v", name, entry, size, err)
+					continue
+				}
+				encoded, err := json.Marshal(target)
+				if err != nil {
+					t.Fatalf("%s %s %s: %v", name, entry, size, err)
+				}
+				if got := exact(t, encoded); !reflect.DeepEqual(got, exact(t, want)) {
+					t.Errorf("%s %s %s: read and encoded as %s, given %s", name, entry, size, encoded, want)
+				}
+				read++
+			}
+		}
+	}
+	if read == 0 {
+		t.Fatal("the vector holds no declared answer of an external operation")
+	}
+}
+
+// Each least answer of a record entry is refused once it lacks a field
+// every entry requires, holds null in a required field that is not
+// nullable, or gives an enum field a value it does not list.
+func TestGeneratedAnswersRefuseABrokenLeastAnswer(t *testing.T) {
+	counts := map[string]int{}
+	for _, operation := range readContract(t).Operations {
+		if !slices.Contains(operation.Planes, "external") || operation.Answers == nil {
+			continue
+		}
+		name := operation.Tool + "." + operation.Action
+		probe := AnswerFor(operation.Tool, operation.Action)
+		if probe == nil {
+			continue
+		}
+		typ := reflect.TypeOf(probe).Elem()
+		if typ.Kind() != reflect.Struct {
+			continue
+		}
+		for _, entry := range sortedKeys(operation.Answers) {
+			least, ok := exact(t, operation.Answers[entry]["least"]).(map[string]any)
+			if !ok {
+				continue
+			}
+			for i := 0; i < typ.NumField(); i++ {
+				field := typ.Field(i)
+				key, required := answerKey(field)
+				if !required {
+					continue
+				}
+				changes := map[string]any{"absent": nil}
+				if nullable := field.Type.Kind() == reflect.Pointer || field.Type == rawMessage; !nullable {
+					changes["null"] = nil
+				}
+				if enumType(field.Type) {
+					changes["unlisted"] = "not-a-listed-value"
+				}
+				for _, change := range sortedKeys(changes) {
+					broken := make(map[string]any, len(least))
+					for k, v := range least {
+						broken[k] = v
+					}
+					if change == "absent" {
+						delete(broken, key)
+					} else {
+						broken[key] = changes[change]
+					}
+					if err := ReadAnswer(broken, AnswerFor(operation.Tool, operation.Action)); err == nil {
+						t.Errorf("%s %s least with %s %s was read", name, entry, key, change)
+					}
+					counts[change]++
+				}
+			}
+		}
+	}
+	t.Logf("broken least answers: %v", counts)
+	for _, change := range []string{"absent", "null", "unlisted"} {
+		if counts[change] == 0 {
+			t.Errorf("no least answer was read with a field %s", change)
+		}
+	}
+}
+
+// readAnswer reads an example as a command reads a result: an object
+// through ReadAnswer, any other JSON value into the type kept whole.
+func readAnswer(t *testing.T, example json.RawMessage, target any) error {
+	t.Helper()
+	if object, ok := exact(t, example).(map[string]any); ok {
+		return ReadAnswer(object, target)
+	}
+	return json.Unmarshal(example, target)
+}
+
+// answerKey answers a generated answer field's JSON name and whether every
+// entry requires it: an optional field's tag carries an option.
+func answerKey(field reflect.StructField) (string, bool) {
+	tag := field.Tag.Get("json")
+	if tag == "" || tag == "-" {
+		return "", false
+	}
+	name, option, _ := strings.Cut(tag, ",")
+	return name, option == ""
+}
+
+// enumType reports a generated enum: a string type of this package, or a
+// pointer to one.
+func enumType(typ reflect.Type) bool {
+	if typ.Kind() == reflect.Pointer {
+		typ = typ.Elem()
+	}
+	return typ.Kind() == reflect.String && typ.Name() != "string" && typ.PkgPath() == reflect.TypeFor[Int]().PkgPath()
+}
+
+func sortedKeys[V any](values map[string]V) []string {
+	keys := make([]string, 0, len(values))
+	for key := range values {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	return keys
 }
