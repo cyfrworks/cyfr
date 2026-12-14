@@ -4,34 +4,48 @@
 package cmd
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
 
 // The entry and build acts the command line prints, each with the
-// argument list that runs it and the line that says it is done.
+// argument list that runs it, the start of the line that says it is
+// done, and that line as an answer's fields fill it.
 var entryActs = []struct {
 	operation, entry string
 	argv             []string
 	done             string
+	line             func(a map[string]any) string
 }{
-	{"entry.create", "entry", []string{"new", "reagent", "my-api"}, "Created "},
-	{"entry.fork", "entry", []string{"fork", "r:acme.weather:1.0.0"}, "Forked "},
-	{"entry.pull", "registry", []string{"pull", "r:acme.weather:1.0.0"}, "Pulled "},
-	{"build.compile", "compiled", []string{"build", "compile", "r:local.my-api:0.1.0"}, "Status: "},
+	{"entry.create", "entry", []string{"new", "reagent", "my-api"}, "Created ",
+		func(a map[string]any) string { return "Created " + a["reference"].(string) + "\n" }},
+	{"entry.fork", "entry", []string{"fork", "r:acme.weather:1.0.0"}, "Forked ",
+		func(a map[string]any) string {
+			return "Forked " + a["forked_from"].(string) + " → " + a["reference"].(string) + "\n"
+		}},
+	{"entry.pull", "registry", []string{"pull", "r:acme.weather:1.0.0"}, "Pulled ",
+		func(a map[string]any) string { return "Pulled " + a["entry_ref"].(string) + ".\n" }},
+	{"build.compile", "compiled", []string{"build", "compile", "r:local.my-api:0.1.0"}, "Status: ",
+		func(a map[string]any) string { return "Status: " + a["status"].(string) + "\n" }},
 }
 
 // Each act handed the least answer its declaration allows still says it
-// is done.
+// is done, in the whole line its answer's fields fill.
 func TestEntryActs_TheLeastAnswerShowsTheActDone(t *testing.T) {
 	t.Setenv("CYFR_NO_INTERACTIVE", "1")
 	for _, act := range entryActs {
 		forgetFlags(t, act.argv[0])
-		srv := newCLIServer(t, "", contractAnswer(t, act.operation, act.entry, "least", nil))
+		least := contractAnswer(t, act.operation, act.entry, "least", nil)
+		var answer map[string]any
+		if err := json.Unmarshal([]byte(least), &answer); err != nil {
+			t.Fatal(err)
+		}
+		srv := newCLIServer(t, "", least)
 		// The output is stdout and stderr together.
 		out, err := runCLI(t, srv, act.argv...)
-		if err != nil || !strings.Contains(out, act.done) || strings.Contains(out, "not the shape") {
-			t.Errorf("%v on the least answer: err %v, output %q", act.argv, err, out)
+		if err != nil || !strings.Contains(out, act.line(answer)) || strings.Contains(out, "not the shape") {
+			t.Errorf("%v on the least answer: err %v, output %q, want the line %q", act.argv, err, out, act.line(answer))
 		}
 	}
 }
@@ -64,7 +78,8 @@ func TestRemove_TheDeletesAnswerIsShownWhateverItsShape(t *testing.T) {
 	for _, tc := range []struct {
 		deleted, out string
 	}{
-		{contractAnswer(t, "entry.delete", "receipt", "least", nil), "Removed 'r:local.x:0.2.0'"},
+		// The least receipt took nothing with the entry and forgot one answer.
+		{contractAnswer(t, "entry.delete", "receipt", "least", nil), "Removed 'r:local.x:0.2.0'. 1 standing answer given for it was forgotten.\n"},
 		{`{"status":"gone"}`, "gone\ncyfr: CYFR's answer to entry.delete is not the shape this command line reads; shown as given."},
 	} {
 		srv := newCLIServer(t, "", preview, tc.deleted)

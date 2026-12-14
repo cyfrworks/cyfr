@@ -37,7 +37,9 @@ defmodule PrismWeb.AnswersEntriesTest do
   defp least(provider, tool, action, entry),
     do: Prima.Operation.example_answer(operation(provider, tool, action), entry, :least)
 
-  defp flash(view, kind), do: :sys.get_state(view.pid).socket.assigns.flash[kind]
+  # The page as the person sees it, and a sentence as it reads there.
+  defp shows?(view, sentence),
+    do: render(view) =~ sentence |> Phoenix.HTML.html_escape() |> Phoenix.HTML.safe_to_string()
 
   describe "the Compendium" do
     setup %{conn: conn} do
@@ -52,7 +54,7 @@ defmodule PrismWeb.AnswersEntriesTest do
         render_click(view, "reset", %{"ref" => "r:local.shelf-tool:1.0.0"})
       end)
 
-      assert flash(view, "info") == "Reset shelf-tool 1.0.0: replaced #{replaced}."
+      assert shows?(view, "Reset shelf-tool 1.0.0: replaced #{replaced}.")
     end
 
     # The least receipt took nothing with the entry and forgot one answer:
@@ -69,16 +71,17 @@ defmodule PrismWeb.AnswersEntriesTest do
         })
       end)
 
-      assert flash(view, "info") ==
+      assert shows?(
+               view,
                "Removed shelf-tool 1.0.0. 1 standing answer given for it was forgotten."
+             )
     end
 
     test "a push answered its least receipt says where it was pushed", %{view: view} do
       %{oci_reference: oci} = receipt = least(Compendium.Provider, "entry", "push", "receipt")
       send(view.pid, {:push_complete, "r:local.shelf-tool:1.0.0", {:ok, receipt}})
 
-      assert render(view) =~ "Pushed → #{oci}"
-      assert flash(view, "info") == "Pushed → #{oci}"
+      assert shows?(view, "Pushed → #{oci}")
     end
   end
 
@@ -208,7 +211,7 @@ defmodule PrismWeb.AnswersEntriesTest do
         render_async(view, 5_000)
       end)
 
-      assert flash(view, "info") == "Revoked push token #{id} of #{slug}."
+      assert shows?(view, "Revoked push token #{id} of #{slug}.")
     end
 
     test "a member's removal answered its least receipt says who went, from which namespace",
@@ -223,7 +226,7 @@ defmodule PrismWeb.AnswersEntriesTest do
         render_async(view, 5_000)
       end)
 
-      assert flash(view, "info") == "Removed #{handle} from #{slug}."
+      assert shows?(view, "Removed #{handle} from #{slug}.")
     end
 
     # The page reads only `url` of the request, which the least answer
@@ -239,10 +242,12 @@ defmodule PrismWeb.AnswersEntriesTest do
         render_click(view, "sync", %{})
       end)
 
-      assert flash(view, "error") == nil
+      refute shows?(view, "Sync failed")
 
-      assert flash(view, "info") ==
+      assert shows?(
+               view,
                "The request waits for your passkey, but CYFR named no page to sign it on here."
+             )
 
       {:ok, rows} = Sanctum.CallLog.list(:sys.get_state(view.pid).socket.assigns.context, [])
       assert [%{status: "success", output: output}] = Enum.filter(rows, &(&1.action == "sync"))
@@ -258,7 +263,7 @@ defmodule PrismWeb.AnswersEntriesTest do
       end)
 
       assert_push_event(view, "system_layer:hop", %{url: ^url})
-      assert flash(view, "info") == "Sign the sync with your passkey in the new tab."
+      assert shows?(view, "Sign the sync with your passkey in the new tab.")
     end
   end
 
@@ -426,6 +431,7 @@ defmodule PrismWeb.AnswersEntriesTest do
       assert %{revision: ^revision, digest: ^digest} = assigns(view).layout_base
       assert assigns(view).pending == []
       assert %{placement: {:window, %{x: 500, y: 600}}} = notes(view, "daily")
+      refute shows?(view, "Your arrangement could not be saved")
     end
 
     test "a move of a workspace thread's window, arranged at its least answer, stands on that revision",
@@ -472,6 +478,7 @@ defmodule PrismWeb.AnswersEntriesTest do
 
       assert %{base: %{revision: ^revision}} = assigns(view).arrangements[thread]
       assert assigns(view).pending == []
+      refute shows?(view, "Your arrangement could not be saved")
     end
   end
 
@@ -484,8 +491,8 @@ defmodule PrismWeb.AnswersEntriesTest do
 
       send(view.pid, {:build_complete, {:ok, compiled}})
 
-      assert flash(view, "info") == "Build completed successfully."
-      assert :sys.get_state(view.pid).socket.assigns.build_output == compiled
+      assert shows?(view, "Build completed successfully.")
+      refute has_element?(view, "[data-test=build-refusal]")
     end
 
     # `next/1` reads nothing of an activation: any answer shows the working
