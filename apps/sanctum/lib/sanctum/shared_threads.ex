@@ -879,8 +879,17 @@ defmodule Sanctum.SharedThreads do
   defp said(content, _files) when is_nil(content) or is_binary(content), do: :ok
   defp said(_content, _files), do: {:error, {:invalid_argument, "A message's words are text"}}
 
-  defp short(content) when is_binary(content) and byte_size(content) > @max_line_bytes,
-    do: {:error, {:invalid_argument, "A message is at most 32 KiB"}}
+  # The refusal names the post's size, in whole KiB rounded up so it
+  # always reads over the bound, and the way that takes text that long: a
+  # file.
+  defp short(content) when is_binary(content) and byte_size(content) > @max_line_bytes do
+    kib = div(byte_size(content) + 1023, 1024)
+
+    {:error,
+     {:invalid_argument,
+      "This message is #{kib} KiB, and a message's words are at most " <>
+        "#{div(@max_line_bytes, 1024)} KiB. Send the text as a file instead."}}
+  end
 
   defp short(_content), do: :ok
 

@@ -329,7 +329,11 @@ defmodule Opus.ToolServers.ProxyTest do
       Arca.StorageReserve.put(Arca.Test.SuiteBoot.instance(), :depleted)
 
       assert reserve_refused?(
-               Sanctum.Gate.call_in_chain("reserve-chain:probe", ctx, %{}, chain_authority(),
+               Sanctum.Gate.call_in_chain(
+                 "reserve-chain:probe",
+                 Sanctum.Context.enter_guest(ctx),
+                 %{},
+                 chain_authority(),
                  lineage: lineage
                )
              )

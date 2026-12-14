@@ -126,6 +126,11 @@ defmodule Sanctum.Dispatch do
   # A lineage that names no caller of its entry's kind.
   @unnamed_caller {:invalid_argument, "An in-chain call names the execution that makes it"}
 
+  # A chain's call is made from inside its run, on the guest plane
+  # (`Opus.Attempt` enters every one as a guest): any other context makes
+  # none.
+  @outside_a_run {:invalid_argument, "An in-chain call is made from inside the run that makes it"}
+
   @doc """
   Call a tool from the **external plane** — an ingress outside any running
   reagent: the HTTP MCP surface, console LiveViews, the CLI.
@@ -195,7 +200,9 @@ defmodule Sanctum.Dispatch do
   of its `parent_execution_id` in the caller's athanor, and the grant it
   stores must stand (`Sanctum.ExecutionStanding.verify/2`). A lineage
   that names no attempt, a mismatched one, or a grant whose athanor was
-  archived admits nothing; nothing in `args` can supply it. The
+  archived admits nothing; nothing in `args` can supply it. A context
+  that is not a guest's, which no run makes its calls in, is refused at
+  the head, as an invalid argument. The
   discovery predicates (`Sanctum.Catalog.in_chain_view/1`,
   `Sanctum.Catalog.chain_reachable?/2`) read no lineage and admit no call.
 
@@ -220,6 +227,10 @@ defmodule Sanctum.Dispatch do
   """
   def call_in_chain(name, ctx, args, authority, opts \\ []),
     do: in_chain(name, ctx, args, authority, Keyword.validate!(opts, @in_chain_opts))
+
+  defp in_chain(name, %Context{plane: plane} = ctx, _args, %Prima.Authority{}, opts)
+       when plane != :guest,
+       do: head_refused(name, ctx, opts, :in_chain, Refusals.admission(@outside_a_run))
 
   defp in_chain(name, %Context{} = ctx, args, %Prima.Authority{} = authority, opts)
        when is_map(args) do
@@ -380,7 +391,12 @@ defmodule Sanctum.Dispatch do
 
   # The calling execution's grant, found by the host's lineage: an open
   # attempt of the parent execution, in the caller's own athanor, storing
-  # a grant that stands.
+  # a grant that stands. Anything else admits nothing under one sentence
+  # true of each case: the run ended, its row is missing or another
+  # athanor's, or the grant it stored no longer stands (its athanor was
+  # archived, archived and reopened, or restored, so the run will never
+  # run again). The store asks the grant before the row, so a caller
+  # learns nothing of another athanor's runs from either.
   defp chain_standing(%Context{} = ctx, %{attempt: attempt, parent_execution_id: parent}) do
     case Arca.ExecutionAttempts.standing?(Context.actor(ctx), attempt, parent,
            grant: :stored,
@@ -392,15 +408,18 @@ defmodule Sanctum.Dispatch do
       {:error, reason} when reason in [:unavailable, :database_error] ->
         {:error, {:unavailable, "The calling execution's standing"}}
 
-      _refused ->
-        {:error, :archived}
+      _not_standing ->
+        {:error, :calling_run_not_running}
     end
   end
 
   # A turn's call: the caller's own turn, running at the lineage's fence
   # in the caller's own athanor, its stored stamp standing. A turn that
-  # ended, whose fence moved, or that another person asked, admits
-  # nothing.
+  # ended, whose fence moved, that is missing, that another person asked,
+  # or whose stamp no longer stands (its athanor archived, archived and
+  # reopened, or restored) admits nothing, under one sentence true of
+  # each: the store asks the stamp before the person, so a caller learns
+  # nothing of another person's turns from either.
   defp turn_standing(%Context{} = ctx, %{turn_id: turn_id, fence: fence}) do
     case Arca.TurnStorage.standing?(Context.actor(ctx), turn_id, fence,
            grant: :stored,
@@ -412,8 +431,8 @@ defmodule Sanctum.Dispatch do
       {:error, reason} when reason in [:unavailable, :database_error] ->
         {:error, {:unavailable, "The calling turn's standing"}}
 
-      _refused ->
-        {:error, :archived}
+      _not_standing ->
+        {:error, :calling_turn_not_running}
     end
   end
 
@@ -462,11 +481,10 @@ defmodule Sanctum.Dispatch do
   # (`Prima.MCP.Message.tool/1`), the shape the operation's callers read.
   # The chain keeps internal actions through the same two questions
   # `call_in_chain/5` asks per call (the :in_chain plane and the chain
-  # authority's tool grants), and no outside `server:tool` entry, which no
-  # authority grants. Per-call enforcement stays with the gate; this keeps
-  # the catalogue from advertising what a call would be denied, and a
-  # chain's listing from carrying an outside server's untrusted
-  # descriptions. A turn's entry takes no listing (`turn_takes/2`).
+  # authority's tool grants); the handler lists no outside server's tool
+  # on the guest plane, which no authority grants. Per-call enforcement
+  # stays with the gate; this keeps the catalogue from advertising what a
+  # call would be denied. A turn's entry takes no listing (`turn_takes/2`).
   defp discovered(
          {:admitted, {:ok, %{tools: tools} = listing}, meta, elapsed},
          "tools",
@@ -494,7 +512,6 @@ defmodule Sanctum.Dispatch do
 
   defp granted_tools(tools, authority) do
     tools
-    |> Enum.reject(&String.contains?(&1.name, ":"))
     |> Enum.map(&prune_to_granted(&1, authority))
     |> Enum.reject(&is_nil/1)
   end

@@ -813,6 +813,18 @@ defmodule Prima.Refusal do
   defp row(:not_member), do: {:forbidden, "Only the athanor's person can act in its threads"}
   defp row(:archived), do: {:forbidden, "This athanor is archived — nothing runs in it"}
 
+  # A chain's call whose lineage names no open attempt of a run of the
+  # caller's athanor: its run ended, or its row is missing or another
+  # athanor's, which the sentence does not tell apart.
+  defp row(:calling_run_not_running),
+    do: {:conflict, "The run making this call is no longer running, or is not this athanor's"}
+
+  # A turn's call naming no turn of the caller's running at that fence: it
+  # ended or moved on, or it is missing or another person's, which the
+  # sentence does not tell apart.
+  defp row(:calling_turn_not_running),
+    do: {:conflict, "The turn this call was made in has moved on, or is not yours"}
+
   # Who may post where (`Aqua.Runner.Admission`), and a crew member's
   # retired thread: true of every sender it refuses, a person, a client,
   # a member or a turn's call.
@@ -1661,6 +1673,12 @@ defmodule Prima.Refusal do
     do: {:unavailable, "The payload this needs is no longer retained"}
 
   defp row(:not_cancellable), do: {:conflict, "The execution can no longer be cancelled"}
+
+  # A root admitted under an id its caller minted, which another run's row
+  # already has: nothing was admitted.
+  defp row(:execution_id_taken),
+    do: {:conflict, "Another run already has this run's id — nothing was started"}
+
   defp row(:replayed), do: {:conflict, "This call was already answered"}
 
   defp row({:slot_refused, sentence}) when is_binary(sentence), do: {:conflict, sentence}

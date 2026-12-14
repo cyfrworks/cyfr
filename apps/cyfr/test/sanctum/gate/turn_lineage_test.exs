@@ -147,14 +147,14 @@ defmodule Sanctum.Gate.TurnLineageTest do
   test "a turn that ended admits nothing", %{ctx: ctx, lineage: lineage} do
     turn!(lineage, set: [status: "completed"])
 
-    assert {:error, %Refusal{stage: :admission, reason: :archived}} =
+    assert {:error, %Refusal{stage: :admission, reason: :calling_turn_not_running}} =
              turn(ctx, %{"action" => "empty"}, lineage)
   end
 
   test "a turn whose fence moved admits nothing at the old fence", %{ctx: ctx, lineage: lineage} do
     turn!(lineage, inc: [fence: 1])
 
-    assert {:error, %Refusal{stage: :admission, reason: :archived}} =
+    assert {:error, %Refusal{stage: :admission, reason: :calling_turn_not_running}} =
              turn(ctx, %{"action" => "empty"}, lineage)
 
     assert {:ok, %{"fence" => moved}} =
@@ -169,8 +169,42 @@ defmodule Sanctum.Gate.TurnLineageTest do
     Arca.Test.Actor.archive!(ctx.athanor_id)
     assert %{status: "active"} = Arca.Test.Actor.reopen!(ctx.athanor_id)
 
-    assert {:error, %Refusal{stage: :admission, reason: :archived}} =
+    assert {:error, %Refusal{stage: :admission, reason: :calling_turn_not_running}} =
              turn(ctx, %{"action" => "empty"}, lineage)
+  end
+
+  # The store asks a turn's stamp before its person: another person's turn
+  # whose stamp no longer stands reads as a missing turn does, in sentence
+  # and class, while the athanor is archived and once it is reopened.
+  test "another person's turn stamped before an archive reads as a missing turn, archived and reopened",
+       %{ctx: ctx, lineage: lineage} do
+    other = %{ctx | user_id: "local|local|other", namespace: "other"}
+    missing = %{lineage | turn_id: "trn_missing"}
+
+    Arca.Test.Actor.archive!(ctx.athanor_id)
+
+    archived = [
+      turn(other, %{"action" => "empty"}, lineage),
+      turn(other, %{"action" => "empty"}, missing)
+    ]
+
+    assert %{status: "active"} = Arca.Test.Actor.reopen!(ctx.athanor_id)
+
+    reopened = [
+      turn(other, %{"action" => "empty"}, lineage),
+      turn(other, %{"action" => "empty"}, missing)
+    ]
+
+    assert [refused | _] = archived ++ reopened
+
+    assert {:error,
+            %Refusal{
+              stage: :admission,
+              class: :conflict,
+              reason: :calling_turn_not_running
+            }} = refused
+
+    assert Enum.uniq(archived ++ reopened) == [refused]
   end
 
   test "a turn's entry takes no listing: a member's is its assistant's to answer",
@@ -193,7 +227,7 @@ defmodule Sanctum.Gate.TurnLineageTest do
        %{ctx: ctx, lineage: lineage} do
     other = %{ctx | user_id: "local|local|other", namespace: "other"}
 
-    assert {:error, %Refusal{stage: :admission, reason: :archived}} =
+    assert {:error, %Refusal{stage: :admission, reason: :calling_turn_not_running}} =
              turn(other, %{"action" => "empty"}, lineage)
 
     assert {:ok, _received} = turn(ctx, %{"action" => "empty"}, lineage)

@@ -19,11 +19,6 @@ defmodule Sanctum.Supervisor do
     # every process that reads them.
     Sanctum.Values.ensure_tables()
 
-    # The invoke-budget slots, owned by the application master so they
-    # outlive every request that charges them and the guard that watches
-    # them.
-    Sanctum.Authority.BudgetCounter.ensure_table()
-
     children =
       [
         # Advisory counters also serve identity flows before Host starts.
@@ -32,10 +27,15 @@ defmodule Sanctum.Supervisor do
         # its close waits for (`Sanctum.Outstanding`): before every process
         # that starts such work, so it outlives them all.
         Sanctum.Outstanding,
-        # Holds every invoke-budget slot under its key, and gives each back
-        # once: by its key, or when its holder dies without running its
-        # `after` (the brutal-kill cancel/timeout paths). A restart watches
-        # again every slot the table still holds.
+        # The invoke-budget slots: the table's keeper first, which holds it
+        # while no guard runs, then the guard, which owns it while it runs,
+        # holds every slot under its key and gives each back once: by its
+        # key, or when its holder dies without running its `after` (the
+        # brutal-kill cancel/timeout paths). Each restarts on its own: a
+        # guard takes the table back and watches again every slot it holds,
+        # and a keeper is named the table's heir again by the guard, so the
+        # slots are lost only when both end together.
+        Sanctum.Authority.BudgetCounter,
         Sanctum.Authority.BudgetGuard,
         # OAuth refresh single-flight (see `Sanctum.OAuth.RefreshLock`):
         # the registry and the task pool whose leaders register in it

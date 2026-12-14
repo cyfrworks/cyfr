@@ -721,7 +721,7 @@ defmodule Arca.ObjectRevisionsS3Test do
 
       assert {:ok, "newer", ["thr_b"]} = ObjectRevisions.read(actor, path)
 
-      [stale_intent] = ExecutionAttempts.write_intents(actor, stale.attempt)
+      [stale_intent] = Arca.Test.StorageJournal.intents(actor, stale.attempt)
       assert {:ok, "stale"} = stored(actor, stale_intent.generation, path)
     end
 
@@ -868,7 +868,7 @@ defmodule Arca.ObjectRevisionsS3Test do
       assert {:ok, {:failed, {:error, {:s3_error, 400}}}} = held(w, put(w, path, "valid"))
 
       assert [%{state: "failed", reason: "s3_error"}] =
-               ExecutionAttempts.write_intents(actor, w.attempt)
+               Arca.Test.StorageJournal.intents(actor, w.attempt)
 
       assert {:error, :not_found} = Arca.get(actor, path)
       assert [_generation] = generations(actor, path)

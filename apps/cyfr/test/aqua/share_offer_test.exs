@@ -197,7 +197,7 @@ defmodule Aqua.ShareOfferTest do
     assert {:error, :propose_not_a_turn} =
              offer(ctx, "t:local.ledger", plans.id, Map.put(lineage, :called_by_page, true))
 
-    assert {:error, %Prima.Refusal{reason: :archived}} =
+    assert {:error, %Prima.Refusal{reason: :calling_turn_not_running}} =
              offer(ctx, "t:local.ledger", plans.id, turn!(ctx, "paused"))
 
     assert {:ok, %{offered: "t:local.ledger"}} = offer(ctx, "t:local.ledger", plans.id, lineage)

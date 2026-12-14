@@ -269,7 +269,8 @@ defmodule Prism.Frames do
           asset: String.t() | nil,
           subject: %{String.t() => String.t()} | nil,
           thread: %{String.t() => String.t()} | nil,
-          share: String.t() | nil
+          share: String.t() | nil,
+          owner: String.t() | nil
         }
 
   @typedoc "What the view signals a frame: its id and `frozen` or `live`."
@@ -824,7 +825,7 @@ defmodule Prism.Frames do
           optional(atom()) => term()
         }) ::
           t()
-  def visit(%Context{} = ctx, %__MODULE__{} = t, share_id, %{tincture: tincture})
+  def visit(%Context{} = ctx, %__MODULE__{} = t, share_id, %{tincture: tincture} = visit)
       when is_binary(share_id) do
     key = {:full, share_id}
 
@@ -841,7 +842,11 @@ defmodule Prism.Frames do
       nil ->
         case open_frame(ctx, key, visit_card(share_id, tincture), :full, 0, false, share_id) do
           %{state: :live} = frame ->
-            t = t |> hold(%{frame | share: share_id}) |> remember_mint(frame)
+            t =
+              t
+              |> hold(%{frame | share: share_id, owner: owner_id(visit)})
+              |> remember_mint(frame)
+
             settle(ctx, activate(t, key))
 
           _refused ->
@@ -849,6 +854,11 @@ defmodule Prism.Frames do
         end
     end
   end
+
+  # The person whose tincture a visit opens, by their id, which the
+  # shell names them by when visits alike end together.
+  defp owner_id(%{owner: %Context{user_id: user_id}}) when is_binary(user_id), do: user_id
+  defp owner_id(_visit), do: nil
 
   # The card a visit opens: the owner's release as the share's read
   # answered it, its digest the one its frame pins.
@@ -1443,7 +1453,8 @@ defmodule Prism.Frames do
       asset: nil,
       subject: nil,
       thread: nil,
-      share: nil
+      share: nil,
+      owner: nil
     }
   end
 

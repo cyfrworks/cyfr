@@ -437,6 +437,32 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
     assert reservation(actor, auth) == {0, 0}
   end
 
+  # A root's id is its caller's to mint (a step, a schedule, a feed, a
+  # stream, a frame): one another run's row already has is refused by
+  # name, as a barrier refuses, with nothing admitted, dispatched or raised.
+  test "a root under an id another run's row has is refused by name, that row as it was",
+       %{ctx: ctx, root_id: root_id} do
+    start_supervised!({ScriptedWorker, ref: @scripted, script: [%{"content" => []}]})
+    row = Arca.Repo.get!(Arca.Schemas.Execution, root_id)
+
+    attempts = fn ->
+      Enum.filter(Arca.Repo.all(Arca.Schemas.ExecutionAttempt), &(&1.execution_id == root_id))
+    end
+
+    before = attempts.()
+
+    assert {:error, :execution_id_taken} =
+             Opus.run_root(ctx, "#{@scripted}:1.0.0", @call, execution_id: root_id)
+
+    assert {:error, :execution_id_taken} =
+             Opus.start_root(ctx, "#{@scripted}:1.0.0", @call, execution_id: root_id)
+
+    assert %Prima.Refusal{class: :conflict} = Sanctum.Refusals.classify(:execution_id_taken)
+    assert ScriptedWorker.calls() == []
+    assert Arca.Repo.get!(Arca.Schemas.Execution, root_id) == row
+    assert attempts.() == before
+  end
+
   # A root has no parent: a root entry whose caller names one, here a
   # running chain's execution and attempt, is refused before anything is
   # admitted, so no uncharged child runs under that chain.
@@ -458,6 +484,29 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
 
     assert ScriptedWorker.calls() == []
     refute Arca.Repo.get_by(Arca.Schemas.Execution, parent_execution_id: root_id)
+  end
+
+  # Whom a visit's questions go to is the visitor its share use names,
+  # which the store verifies (`Opus.Tincture`): no caller names that
+  # person, so a root entry given one is refused before anything is
+  # admitted.
+  test "a root naming the person it runs for is refused, admitting nothing", %{ctx: ctx} do
+    start_supervised!({ScriptedWorker, ref: @scripted, script: [%{"content" => []}]})
+    named = [visitor_id: "usr_someone_else"]
+
+    assert_raise ArgumentError, ~r/visitor_id/, fn ->
+      Opus.run_root(ctx, "#{@scripted}:1.0.0", @call, named)
+    end
+
+    assert_raise ArgumentError, ~r/visitor_id/, fn ->
+      Opus.start_root(ctx, "#{@scripted}:1.0.0", @call, named)
+    end
+
+    assert_raise ArgumentError, ~r/visitor_id/, fn ->
+      Opus.run_root_edge(ctx, "t:local.frame", "#{@scripted}:1.0.0", @call, named)
+    end
+
+    assert ScriptedWorker.calls() == []
   end
 
   test "a child naming another root as its own is refused, and a child's attempt charges no other root's reservation",

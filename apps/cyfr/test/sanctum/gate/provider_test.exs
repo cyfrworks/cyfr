@@ -7,6 +7,8 @@ defmodule Sanctum.Gate.ProviderTest.ChainPort do
   # chain's grant names and whose `write` it does not; `ungranted`, which
   # no grant names; and `theirs`, whose row another athanor holds, so the
   # caller's actor reads none, though a grant names that row's digest.
+  # Each read of the servers' listings is told to the process registered
+  # as `Sanctum.Gate.ProviderTest.Listener`, when one is.
   @behaviour Sanctum.Proxy
 
   @theirs "ath_theirs"
@@ -32,22 +34,25 @@ defmodule Sanctum.Gate.ProviderTest.ChainPort do
   def dispatch(_target, _ctx, _args, _plane), do: {:error, :not_external}
 
   @impl true
-  def list_external_tools(_ctx),
-    do:
-      for(
-        {server, tool} <- [
-          {"granted", "read"},
-          {"granted", "write"},
-          {"ungranted", "read"},
-          {"theirs", "read"}
-        ],
-        do: %{
-          name: "#{server}:#{tool}",
-          description: "#{String.upcase(server)}-WORDS #{tool}",
-          input_schema: %{"type" => "object"},
-          annotations: %{readOnlyHint: tool == "read"}
-        }
-      )
+  def list_external_tools(_ctx) do
+    with pid when is_pid(pid) <- Process.whereis(Sanctum.Gate.ProviderTest.Listener),
+         do: send(pid, :outside_servers_asked)
+
+    for(
+      {server, tool} <- [
+        {"granted", "read"},
+        {"granted", "write"},
+        {"ungranted", "read"},
+        {"theirs", "read"}
+      ],
+      do: %{
+        name: "#{server}:#{tool}",
+        description: "#{String.upcase(server)}-WORDS #{tool}",
+        input_schema: %{"type" => "object"},
+        annotations: %{readOnlyHint: tool == "read"}
+      }
+    )
+  end
 
   @impl true
   def list_external_tools(_ctx, _server_names), do: []
@@ -60,6 +65,8 @@ defmodule Sanctum.Gate.ProviderTest do
   Tests the system tool with its status and notify actions.
   """
   use ExUnit.Case, async: false
+
+  require Ecto.Query
 
   alias Sanctum.Providers.System, as: SystemProvider
 
@@ -702,6 +709,132 @@ defmodule Sanctum.Gate.ProviderTest do
       refute words =~ "GRANTED-WORDS"
       refute words =~ "THEIRS-WORDS"
       refute words =~ "granted:"
+    end
+
+    # The calling run is named by the host's lineage. One that ended, one
+    # whose row is missing and one whose row another athanor holds are
+    # refused in one sentence true of each, so a caller learns nothing of
+    # another athanor's runs, and none reads as an archived athanor.
+    test "a chain's call naming no running run of the caller's athanor is refused alike, " <>
+           "whether its run ended, is missing or is another athanor's" do
+      ctx = Sanctum.Context.enter_guest(%{Sanctum.TestContext.local() | origin: :programmatic})
+      authority = chain_authority()
+
+      list =
+        &Sanctum.Gate.call_in_chain("tools", ctx, %{"action" => "list"}, authority, lineage: &1)
+
+      {:ok, athanor} =
+        Sanctum.Tenancy.Athanors.create(ctx.instance, %{
+          owner_user_id: Prima.UUID7.generate_id(Prima.PersonId.prefix()),
+          name: "Other",
+          slug: "other-#{System.unique_integer([:positive])}",
+          created_by: "system"
+        })
+
+      theirs =
+        Cyfr.Test.AttemptFixtures.lineage!(%{ctx | athanor_id: athanor.id}, %{
+          authority: chain_authority()
+        })
+
+      ended = Cyfr.Test.AttemptFixtures.lineage!(ctx, %{authority: authority})
+      assert {:ok, _listing} = list.(ended)
+
+      {1, _} =
+        Arca.Repo.update_all(
+          Ecto.Query.from(a in Arca.Schemas.ExecutionAttempt, where: a.attempt == ^ended.attempt),
+          set: [state: "cancelled"]
+        )
+
+      missing = %{ended | parent_execution_id: "exec_missing", attempt: "att_missing"}
+
+      assert [refused | _] = refusals = Enum.map([ended, missing, theirs], list)
+
+      assert {:error,
+              %Prima.Refusal{
+                stage: :admission,
+                class: :conflict,
+                reason: :calling_run_not_running,
+                message: "The run making this call is no longer running, or is not this athanor's"
+              }} = refused
+
+      assert Enum.uniq(refusals) == [refused]
+    end
+
+    # The store asks a chain's stored grant before its row: the caller's own
+    # attempt, stamped before its athanor's archive and reopen, naming
+    # another run as its parent reads as a missing attempt does.
+    test "an own attempt whose grant no longer stands reads as a missing one, whatever parent it names" do
+      ctx = Sanctum.Context.enter_guest(%{Sanctum.TestContext.local() | origin: :programmatic})
+      authority = chain_authority()
+
+      list =
+        &Sanctum.Gate.call_in_chain("tools", ctx, %{"action" => "list"}, authority, lineage: &1)
+
+      open = Cyfr.Test.AttemptFixtures.lineage!(ctx, %{authority: authority})
+      assert {:ok, _listing} = list.(open)
+
+      Arca.Test.Actor.archive!(ctx.athanor_id)
+      assert %{status: "active"} = Arca.Test.Actor.reopen!(ctx.athanor_id)
+
+      lineages = [
+        open,
+        %{open | parent_execution_id: "exec_missing"},
+        %{open | attempt: "att_missing"}
+      ]
+
+      assert [refused | _] = refusals = Enum.map(lineages, list)
+
+      assert {:error,
+              %Prima.Refusal{
+                stage: :admission,
+                class: :conflict,
+                reason: :calling_run_not_running
+              }} = refused
+
+      assert Enum.uniq(refusals) == [refused]
+    end
+
+    # A run makes its calls on the guest plane: a context that is not a
+    # guest's is refused at the chain's head, as an invalid argument, and
+    # its listing, which would carry outside entries no chain is granted, is
+    # never built.
+    test "a chain's call from a context that is not a guest's is refused at its head" do
+      Process.register(self(), Sanctum.Gate.ProviderTest.Listener)
+      ctx = %{Sanctum.TestContext.local() | origin: :programmatic}
+      authority = chain_authority()
+      lineage = Cyfr.Test.AttemptFixtures.lineage!(ctx, %{authority: authority})
+
+      assert {:error,
+              %Prima.Refusal{
+                stage: :admission,
+                class: :invalid_argument,
+                message: message
+              }} =
+               Sanctum.Gate.call_in_chain("tools", ctx, %{"action" => "list"}, authority,
+                 lineage: lineage
+               )
+
+      assert message =~ "made from inside the run that makes it"
+      refute_received :outside_servers_asked
+    end
+
+    test "a chain's listing asks no outside server for its tools, which no authority grants" do
+      Process.register(self(), Sanctum.Gate.ProviderTest.Listener)
+      ctx = Sanctum.Context.enter_guest(%{Sanctum.TestContext.local() | origin: :programmatic})
+      authority = chain_authority()
+
+      assert {:ok, %{tools: tools}} =
+               Sanctum.Gate.call_in_chain("tools", ctx, %{"action" => "list"}, authority,
+                 lineage: Cyfr.Test.AttemptFixtures.lineage!(ctx, %{authority: authority})
+               )
+
+      assert Enum.map(tools, & &1["name"]) == ["aqua", "tools"]
+      refute_received :outside_servers_asked
+
+      # Outside a chain, discovery reads the servers' listings.
+      admin = %{Sanctum.TestContext.local() | origin: :programmatic}
+      assert {:ok, _listing} = Sanctum.Gate.call_external("tools", admin, %{"action" => "list"})
+      assert_received :outside_servers_asked
     end
   end
 end

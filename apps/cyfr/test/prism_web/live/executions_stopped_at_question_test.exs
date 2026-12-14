@@ -76,7 +76,7 @@ defmodule PrismWeb.ExecutionsStoppedAtQuestionTest do
   test "a visit's stopped run claims no wait once its owner said no",
        %{conn: conn, ctx: ctx} = setup do
     visitor = test_user(%{name: "Stopped Visitor"})
-    root = attached(setup, visitor_id: visitor.user_id)
+    root = attached(setup, share_use: Cyfr.Test.Visit.use!(ctx, visitor.user_id))
     owner = Sanctum.Tenancy.Users.public_name(ctx.instance, ctx.user_id)
 
     assert stop_at_question(root) ==
@@ -95,8 +95,11 @@ defmodule PrismWeb.ExecutionsStoppedAtQuestionTest do
          %{ctx: ctx} = setup do
       options =
         case unquote(kind) do
-          :visit -> [visitor_id: test_user(%{name: "Stopped Visitor"}).user_id]
-          :own -> [ctx: %{ctx | origin: :programmatic}]
+          :visit ->
+            [share_use: Cyfr.Test.Visit.use!(ctx, test_user(%{name: "Stopped Visitor"}).user_id)]
+
+          :own ->
+            [ctx: %{ctx | origin: :programmatic}]
         end
 
       root = attached(setup, options)

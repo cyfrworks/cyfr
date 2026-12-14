@@ -183,6 +183,34 @@ defmodule Arca.ExecutionTest do
     end
   end
 
+  describe "the row's shape" do
+    # A run's start writes every column of its row but those its
+    # completion writes, so no column is left for a later write to fill.
+    test "a start writes every column of a run but its completion's" do
+      completion = [
+        :completed_at,
+        :duration_ms,
+        :error_message,
+        :error_class,
+        :output,
+        :uncertain_posts
+      ]
+
+      params =
+        Map.new(Execution.fields(), fn field ->
+          {field,
+           case Row.__schema__(:type, field) do
+             :utc_datetime_usec -> DateTime.utc_now()
+             :integer -> 7
+             :string -> "a #{field}"
+           end}
+        end)
+
+      written = params |> Row.start_changeset() |> Map.fetch!(:changes) |> Map.keys()
+      assert Enum.sort(written) == Enum.sort(Execution.fields() -- completion)
+    end
+  end
+
   describe "the admitting call" do
     test "a start keeps the call id of the admission it was started under" do
       Arca.Test.Actor.athanor!()
@@ -201,7 +229,6 @@ defmodule Arca.ExecutionTest do
           call_id: "call_admitting"
         })
 
-      assert :call_id in Execution.start_fields()
       assert %{call_id: "call_admitting"} = Execution.get_tenant(actor, id)
     end
   end
@@ -248,6 +275,26 @@ defmodule Arca.ExecutionTest do
       refute Arca.Repo.get_by(Arca.Schemas.ExecutionAttempt, execution_id: bare)
 
       assert {:error, {:invalid, %{origin: _}}} = admit_origin(%{origin: "batch"})
+    end
+
+    test "a row under an id another row has is refused by name, as a barrier is, that row as it was" do
+      {:ok, %{execution: first}} = admit_origin(%{origin: :programmatic})
+      row = Arca.Repo.get!(Row, first.id)
+
+      assert {:error, :execution_id_taken} =
+               admit_origin(%{id: first.id, origin: :webhook, reference: "r:local.other:1.0.0"})
+
+      assert Execution.barrier_refusal?(:execution_id_taken)
+      assert Arca.Repo.get!(Row, first.id) == row
+
+      assert [%{attempt: attempt}] =
+               Arca.Repo.all(
+                 Ecto.Query.from(a in Arca.Schemas.ExecutionAttempt,
+                   where: a.execution_id == ^first.id
+                 )
+               )
+
+      assert attempt == row.current_attempt
     end
 
     test "a child of a parent that records no origin is refused, with nothing written" do
@@ -1348,8 +1395,7 @@ defmodule Arca.ExecutionTest do
             user_id: terry.user.id,
             athanor_id: terry.athanor.id,
             function: "api#run",
-            origin: :interactive,
-            visitor_id: visitor
+            origin: :interactive
           },
           [
             grant: Arca.Test.Actor.grant(terry.athanor.id),
@@ -1390,6 +1436,49 @@ defmodule Arca.ExecutionTest do
       assert %{visitor_id: visitor, athanor_id: athanor} = Arca.Repo.get!(Row, id)
       assert {visitor, athanor} == {alice.id, terry.athanor.id}
       assert used(terry, share) == 1
+    end
+
+    # Whom a visit's questions go to is the visitor of the use this
+    # admission verified: a visitor the attrs name is not written, beside a
+    # use, without one, or on a child.
+    test "names the visitor of the use it verified and no other, and no other row names one",
+         %{terry: terry, alice: alice, share: share, frame: frame} do
+      bob = "usr_bob_#{System.unique_integer([:positive])}"
+
+      admit = fn attrs, opts ->
+        id = "exec_named_#{System.unique_integer([:positive])}"
+
+        {:ok, _admitted} =
+          Execution.admit(
+            Arca.Test.Actor.instance(),
+            Map.merge(
+              %{
+                id: id,
+                reference: "r:local.demo:1.0.0",
+                user_id: terry.user.id,
+                athanor_id: terry.athanor.id,
+                function: "api#run",
+                origin: :interactive,
+                visitor_id: bob
+              },
+              attrs
+            ),
+            [grant: Arca.Test.Actor.grant(terry.athanor.id), verify: &Arca.Test.Actor.admits/1] ++
+              opts
+          )
+
+        Arca.Repo.get!(Row, id)
+      end
+
+      use = %{share_id: share.id, user_id: alice.id, admitted: @everyone, credential_id: frame.id}
+      visit = admit.(%{}, share_use: use)
+      assert visit.visitor_id == alice.id
+      assert admit.(%{}, []).visitor_id == nil
+
+      child =
+        admit.(%{parent_execution_id: visit.id}, parent_attempt: visit.current_attempt)
+
+      assert child.visitor_id == nil
     end
 
     test "refused at admission after its claim, it leaves the use: nothing written or counted",

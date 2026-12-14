@@ -175,7 +175,7 @@ defmodule Arca.ExecutionAttemptsTest do
       )
 
     assert [%{attempt: stale}] =
-             ExecutionAttempts.list_stale(Arca.Test.Actor.instance(), DateTime.utc_now())
+             Arca.Execution.list_stale_running(Arca.Test.Actor.instance(), DateTime.utc_now())
 
     assert stale == attempt.attempt
 
@@ -441,7 +441,7 @@ defmodule Arca.ExecutionAttemptsTest do
     defp revision(actor, path),
       do: Arca.Repo.get_by(Arca.Schemas.ObjectRevision, athanor_id: actor.athanor_id, path: path)
 
-    defp intents(w), do: ExecutionAttempts.write_intents(w.actor, w.attempt)
+    defp intents(w), do: Arca.Test.StorageJournal.intents(w.actor, w.attempt)
 
     defp cancel!(w) do
       {:ok, _} =

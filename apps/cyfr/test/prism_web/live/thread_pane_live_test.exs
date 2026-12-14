@@ -974,6 +974,35 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     assert told.(%{input: 7, output: 2}) =~ "Tokens 7 in · 2 out"
   end
 
+  test "while a turn runs and nothing is told yet, the menu says so rather than zero and default",
+       %{conn: conn, athanor: athanor, here: here, thread: thread} do
+    pane = open_pane(conn, athanor, thread)
+
+    event = fn kind, data ->
+      send(pane.pid, %Cyfr.Bus.ThreadEvent{
+        athanor_id: athanor.id,
+        thread_id: thread.id,
+        kind: kind,
+        data: data
+      })
+
+      menu_text(pane)
+    end
+
+    menu = event.(:turn_starting, here.user_id)
+    assert menu =~ "Model not known yet"
+    assert menu =~ "Tokens not known yet"
+    refute menu =~ "0 in · 0 out"
+
+    # A turn's steps read before any counted: still nothing told.
+    menu = event.(:usage, %{input: 0, output: 0, models: [], accounting: :unavailable})
+    assert menu =~ "Tokens not known yet"
+
+    menu = event.(:usage, %{input: 12, output: 3, models: ["m"], accounting: :complete})
+    assert menu =~ "Model m"
+    assert menu =~ "Tokens 12 in · 3 out"
+  end
+
   test "the line a stopped turn leaves says who stopped it, and a turn the restart carried " <>
          "on that it restarted, as it lands and as the thread draws it on open, as the " <>
          "server's and never as the person's",
@@ -1545,8 +1574,8 @@ defmodule PrismWeb.ThreadPaneLiveTest do
        %{conn: conn, athanor: athanor, here: here, thread: thread} do
     actor = Sanctum.Context.actor(here)
     box = ~s(textarea[id$="-textarea"])
-    ask = "Ask Aqua…  (Enter to send · Shift+Enter for newline)"
-    empty = "Say something…  (Enter to send · Shift+Enter for newline)"
+    ask = "Ask Aqua…"
+    empty = "Say something…"
 
     # Another attempt's claim, held before any pane mounts: the athanor is
     # unfilled, so a pane's roster read asks for a fill, which would hold
@@ -1563,6 +1592,14 @@ defmodule PrismWeb.ThreadPaneLiveTest do
 
     pane = open_pane(conn, athanor, thread)
     assert has_element?(pane, ~s(#{box}[aria-label="#{ask}"][placeholder="#{ask}"]))
+
+    # Its keys are said on the send control, not in the box.
+    hint = "Send (Enter). Shift+Enter makes a new line."
+
+    assert has_element?(
+             pane,
+             ~s(form button[type="submit"][title="#{hint}"][aria-label="#{hint}"])
+           )
 
     # No member at all: every agent gone.
     assert :ok =

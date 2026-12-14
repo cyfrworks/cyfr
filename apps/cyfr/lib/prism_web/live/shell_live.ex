@@ -316,7 +316,8 @@ defmodule PrismWeb.ShellLive do
   their list opens it (`focus_named/3`), with no frame naming the share
   and no use of it; and every refusal, whatever its cause, opens nothing
   and says "This tincture is no longer shared with you.". A held visit
-  whose frame credential is revoked ends and says the same, once: at the
+  whose frame credential is revoked ends and says so, once, naming the
+  tincture, or how many and their names when several end together: at the
   news (`Cyfr.Bus.FrameCredential`), or when a suspend, a resume or a
   renewal finds it revoked (`Prism.Frames.end_visit/3`). A
   visit's frame asks the person nothing: its `request` and `credential`
@@ -594,6 +595,9 @@ defmodule PrismWeb.ShellLive do
       |> assign(:page_title, "Canvas")
       |> assign(:active_nav, "canvas")
       |> assign(:frames, Frames.new())
+      # The visits the standing notice says ended, and its words
+      # (`visits_ended/3`).
+      |> assign(:ended_visits, {[], nil})
       |> assign(:renewals, %{})
       |> assign(:posture, "desk")
       |> assign(:arrangement, nil)
@@ -1289,11 +1293,11 @@ defmodule PrismWeb.ShellLive do
     # A rotated bearer reaches its frame ahead of the signal that makes the
     # frame live, and is never kept in the assigns.
     {replacements, later} = Frames.take_replacements(later)
-    # A visit ended because its credential was found revoked
-    # (`Prism.Frames.end_visit/3`), however the shell found it, says the
-    # one sentence, once.
+    # The visits ended because their credential was found revoked
+    # (`Prism.Frames.end_visit/3`), however the shell found them, are told
+    # once, by name (`visits_ended/3`).
     {ended, later} = Frames.take_ended(later)
-    socket = if ended == [], do: socket, else: put_flash(socket, :error, @no_longer_shared)
+    socket = if ended == [], do: socket, else: visits_ended(socket, before, ended)
 
     socket =
       replacements
@@ -1809,6 +1813,65 @@ defmodule PrismWeb.ShellLive do
     |> frames(&Frames.discard(socket.assigns.context, &1, {:full, share_id}))
     |> load_shared()
     |> put_flash(:error, @no_longer_shared)
+  end
+
+  # The notice of visits that ended: one visit by its tincture's name,
+  # several by how many and their names, two of one name told apart by
+  # whose they are. Each revocation reaches the shell on its own news, so a
+  # notice still standing that told earlier ends is told again with these
+  # added. A visit's frame is read as the frames stood before the change
+  # that ended it; it keeps whose the visit is (`owner`).
+  defp visits_ended(socket, before, ended) do
+    {told, said} = socket.assigns.ended_visits
+
+    earlier =
+      if said != nil and Phoenix.Flash.get(socket.assigns.flash, :error) == said,
+        do: told,
+        else: []
+
+    visits =
+      ended
+      |> Enum.map(&Frames.get(before, &1))
+      |> Enum.flat_map(fn
+        %{key: key, reference: %{name: name}, owner: owner} ->
+          [%{key: key, name: name, owner: owner}]
+
+        _gone ->
+          []
+      end)
+      |> Enum.concat(earlier)
+      |> Enum.uniq_by(& &1.key)
+
+    sentence = ended_sentence(visits, socket.assigns.context)
+
+    socket
+    |> assign(:ended_visits, {visits, sentence})
+    |> put_flash(:error, sentence)
+  end
+
+  defp ended_sentence([], _ctx), do: @no_longer_shared
+
+  defp ended_sentence([%{name: name}], _ctx),
+    do: "The tincture #{name} is no longer shared with you."
+
+  defp ended_sentence(visits, ctx) do
+    alike = visits |> Enum.frequencies_by(& &1.name) |> Map.filter(fn {_, n} -> n > 1 end)
+
+    named =
+      visits
+      |> Enum.map(fn %{name: name, owner: owner} ->
+        if Map.has_key?(alike, name) and is_binary(owner),
+          do: "#{PrismWeb.People.label(owner, ctx)}'s #{name}",
+          else: name
+      end)
+      |> Enum.sort()
+
+    "#{length(visits)} tinctures are no longer shared with you: #{and_list(named)}."
+  end
+
+  defp and_list(names) do
+    {init, [last]} = Enum.split(names, -1)
+    Enum.join(init, ", ") <> " and " <> last
   end
 
   defp visit_path(share_id), do: "/visit/" <> URI.encode(share_id, &URI.char_unreserved?/1)

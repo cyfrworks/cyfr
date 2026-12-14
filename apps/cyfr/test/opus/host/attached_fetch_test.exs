@@ -598,8 +598,8 @@ defmodule Opus.Host.AttachedFetchTest do
   end
 
   # A root of the scenario's reagent at its release, naming the entry
-  # `:connection` names, or none: a visit's when `:visitor_id` names its
-  # visitor, and a root's child with `:parent_execution_id`,
+  # `:connection` names, or none: a visit's when `:share_use` is its use of
+  # a share (`Cyfr.Test.Visit.use!/2`), and a root's child with `:parent_execution_id`,
   # `:parent_attempt` and `:root_execution_id`.
   defp attempt!(ctx, scenario, opts) do
     AttemptFixtures.attached!(
@@ -613,7 +613,7 @@ defmodule Opus.Host.AttachedFetchTest do
         timeout_ms: Keyword.get(opts, :timeout_ms, 60_000)
       ] ++
         Keyword.take(opts, [
-          :visitor_id,
+          :share_use,
           :parent_execution_id,
           :parent_attempt,
           :root_execution_id
@@ -1730,7 +1730,9 @@ defmodule Opus.Host.AttachedFetchTest do
       assert :ok = fetched(attempt!(ctx, scenario, []), request("http://127.0.0.1:#{port}/own"))
       assert header(received_upstream(), "x-api-key") == [@other_secret]
 
-      visit = fn -> attempt!(ctx, scenario, visitor_id: visitor.user_id) end
+      visit = fn ->
+        attempt!(ctx, scenario, share_use: Cyfr.Test.Visit.use!(ctx, visitor.user_id))
+      end
 
       child = fn ->
         root = visit.()
@@ -1764,7 +1766,7 @@ defmodule Opus.Host.AttachedFetchTest do
       third = someone_else!(ctx)
       visitor = someone_else!(ctx)
       share = shared_key!(third, port)
-      root = attempt!(ctx, scenario, visitor_id: visitor.user_id)
+      root = attempt!(ctx, scenario, share_use: Cyfr.Test.Visit.use!(ctx, visitor.user_id))
 
       child =
         attempt!(ctx, scenario,
