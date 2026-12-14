@@ -384,4 +384,21 @@ defmodule PrismWeb.AnswersEntriesTest do
       assert assigns(view).pending == []
     end
   end
+
+  describe "a build's and a canvas trial's completion" do
+    test "a build answered its least compiled answer says the build completed", %{conn: conn} do
+      {view, _html} = mount_athanor(conn, "/builds")
+      compiled = least(Compendium.Builds.Provider, "build", "compile", "compiled")
+
+      send(view.pid, {:build_complete, {:ok, compiled}})
+
+      assert flash(view, "info") == "Build completed successfully."
+    end
+
+    test "a canvas trial answered its least activation shows the working version" do
+      trial = least(Compendium.Providers.Canvas, "canvas", "activate", "trial")
+
+      assert Prism.CanvasValidation.next({:ok, trial}) == {:show_working, :else_fallback}
+    end
+  end
 end
