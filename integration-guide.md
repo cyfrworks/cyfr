@@ -401,7 +401,9 @@ once it ran arrives as a **successful** JSON-RPC response whose
 `result._meta["cyfr/refusalClass"]` names the refusal's class, such as
 `invalid_argument`, `not_found` or `unavailable` — including an entry that
 does not resolve and a registry that is unreachable. Branch on
-`result.isError` and that class for those, not on a code.
+`result.isError` and that class for those, not on a code. Under `--json` the
+command line prints such a refusal on standard error as one object,
+`{"class": "unavailable", "message": "..."}`, and exits 1 as it does without.
 
 **Standard codes.** JSON-RPC's own, and the ones MCP reserves:
 

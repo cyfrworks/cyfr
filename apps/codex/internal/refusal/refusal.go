@@ -8,8 +8,13 @@
 package refusal
 
 // Error is a CYFR's refusal: its class (Prima.Refusal's, "" when the CYFR
-// sent none) and the sentence a person reads.
-type Error struct{ Class, Message string }
+// sent none) and the sentence a person reads. Its JSON is the object the
+// command line prints for a refusal under --json, {"class", "message"},
+// on standard error in place of the Error: line.
+type Error struct {
+	Class   string `json:"class"`
+	Message string `json:"message"`
+}
 
 func (e *Error) Error() string { return e.Message }
 
