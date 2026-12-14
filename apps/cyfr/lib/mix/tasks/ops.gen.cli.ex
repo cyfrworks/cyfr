@@ -299,9 +299,13 @@ defmodule Mix.Tasks.Ops.Gen.Cli do
   `in_chain`, the verdict on the in-chain plane when the example carries
   an argument the chain's host stamps (`stamped`,
   `Prima.Operation.host_stamped/0`), which the gate drops before the cast;
-  and `canonical: false` when the canonical form refuses a value
-  (`Prima.JCS`), which a turn refuses before the gate. A `describe` is no
-  call and is not in the vector.
+  `canonical: false` when the canonical form refuses a value
+  (`Prima.JCS`), which a turn refuses before the gate; and `type_holds`,
+  when the cast refuses only for a value constraint a generated argument
+  type carries no check for (an `enum`, `min`, `max` or `pattern` at any
+  depth), why the command line's type holds a value the cast refuses,
+  naming the constraints the value breaks. A `describe` is no call and is
+  not in the vector.
   """
   @spec vector([Prima.Operation.t()]) :: String.t()
   def vector(operations \\ all_operations()) do
@@ -386,7 +390,42 @@ defmodule Mix.Tasks.Ops.Gen.Cli do
       outcome(operation, Map.drop(args, Map.keys(stamped)))
     end)
     |> put_if(match?({:error, _}, Prima.JCS.encode(args)), "canonical", false)
+    |> put_if(
+      Map.has_key?(outcome, "refused") and
+        Map.has_key?(outcome(constrained(operation, []), args), "passed"),
+      "type_holds",
+      fn -> type_holds(operation, args) end
+    )
   end
+
+  # The value constraints a generated argument type does not check.
+  @unchecked [:enum, :min, :max, :pattern]
+
+  defp type_holds(operation, args) do
+    broken =
+      for constraint <- @unchecked,
+          Map.has_key?(outcome(constrained(operation, [constraint]), args), "refused"),
+          do: Atom.to_string(constraint)
+
+    "the generated type carries no #{Enum.join(broken, " or ")} check; the cast refuses it"
+  end
+
+  # The declaration with only the value constraints in `kept`, at every depth.
+  defp constrained(%Prima.Operation{} = operation, kept),
+    do: %{operation | args: Enum.map(operation.args, &constrained(&1, kept))}
+
+  defp constrained(%Prima.Arg{} = arg, kept) do
+    arg = Enum.reduce(@unchecked -- kept, arg, &Map.put(&2, &1, nil))
+    %{arg | type: constrained_type(arg.type, kept)}
+  end
+
+  defp constrained_type({:record, fields}, kept),
+    do: {:record, Enum.map(fields, &constrained(&1, kept))}
+
+  defp constrained_type({kind, item}, kept) when kind in [:array, :map],
+    do: {kind, constrained(item, kept)}
+
+  defp constrained_type(type, _kept), do: type
 
   defp outcome(operation, args) do
     definition = %{name: operation.tool, operations: [operation]}

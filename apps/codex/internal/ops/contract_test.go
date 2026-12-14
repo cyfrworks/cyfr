@@ -21,9 +21,10 @@ type contractVector struct {
 		Action   string   `json:"action"`
 		Planes   []string `json:"planes"`
 		Examples []struct {
-			Name    string          `json:"name"`
-			Args    json.RawMessage `json:"args"`
-			Outcome struct {
+			Name      string          `json:"name"`
+			Args      json.RawMessage `json:"args"`
+			TypeHolds string          `json:"type_holds"`
+			Outcome   struct {
 				Passed  json.RawMessage `json:"passed"`
 				Refused json.RawMessage `json:"refused"`
 			} `json:"outcome"`
@@ -56,13 +57,16 @@ func exact(t *testing.T, data []byte) any {
 	return value
 }
 
-// Each external example's arguments, decoded into the operation's
-// generated type and encoded again, are what the caller gave plus the
-// action: the command line never adds, drops or changes an argument, and
-// never refuses one the cast passes.
+// Each external example's verdict from the operation's generated type is
+// the cast's: where the cast refuses, the type refuses too, and where it
+// passes, the arguments decoded into the type and encoded again are what
+// the caller gave plus the action, every number as written. The one
+// difference is the vector's own data: an example with `type_holds` breaks
+// only a value constraint the type carries no check for, and the type
+// holds it exactly as given.
 func TestGeneratedArgumentsKeepEveryExample(t *testing.T) {
 	vector := readContract(t)
-	examples := 0
+	counts := map[string]int{}
 	for _, operation := range vector.Operations {
 		external := false
 		for _, plane := range operation.Planes {
@@ -75,16 +79,29 @@ func TestGeneratedArgumentsKeepEveryExample(t *testing.T) {
 			continue
 		}
 		for _, example := range operation.Examples {
-			examples++
 			name := operation.Tool + "." + operation.Action + " " + example.Name
+			verdict := "passed"
+			switch {
+			case example.TypeHolds != "" && example.Outcome.Refused == nil:
+				t.Errorf("%s: type_holds on an example the cast passes", name)
+			case example.TypeHolds != "":
+				verdict = "type_holds"
+			case example.Outcome.Refused != nil:
+				verdict = "refused"
+			}
+			counts[verdict]++
 			target := ArgsFor(operation.Tool, operation.Action)
 			if target == nil {
 				t.Fatalf("%s: no generated type", name)
 			}
 			if err := json.Unmarshal(example.Args, target); err != nil {
-				if example.Outcome.Refused == nil {
-					t.Errorf("%s: the cast passes it and the generated type refuses it: %v", name, err)
+				if verdict != "refused" {
+					t.Errorf("%s: the vector says %s and the generated type refuses it: %v", name, verdict, err)
 				}
+				continue
+			}
+			if verdict == "refused" {
+				t.Errorf("%s: the cast refuses it and the generated type holds it", name)
 				continue
 			}
 			encoded, err := json.Marshal(target)
@@ -98,8 +115,11 @@ func TestGeneratedArgumentsKeepEveryExample(t *testing.T) {
 			}
 		}
 	}
-	if examples == 0 {
-		t.Fatal("the vector holds no external example")
+	t.Logf("external examples: %d passed, %d refused, %d type_holds", counts["passed"], counts["refused"], counts["type_holds"])
+	for _, verdict := range []string{"passed", "refused", "type_holds"} {
+		if counts[verdict] == 0 {
+			t.Errorf("the vector holds no external example the test reads as %s", verdict)
+		}
 	}
 }
 
