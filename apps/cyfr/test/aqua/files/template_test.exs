@@ -102,7 +102,7 @@ defmodule Aqua.Files.TemplateTest do
     # A reset restores every copy that differs from what NOW ships — the
     # edited crew member and the soul the release changed alike.
     assert {:ok, %{reverted: ["aqua/aqua.md", "aqua/crew/scribe.md"], kept: []}} =
-             AquaTemplate.reset(ctx, false)
+             reset(ctx, false)
 
     assert {:ok, %{description: "writes things v2"}} = AquaAgent.get(ctx, "scribe")
     assert {:ok, %{prompt: "soul prompt v2"}} = AquaAgent.get(ctx, "aqua")
@@ -196,7 +196,7 @@ defmodule Aqua.Files.TemplateTest do
     :ok = Arca.put(actor, AquaPath.soul_file(), AquaAgent.serialize(set))
 
     assert {:ok, [%{path: "aqua/aqua.md", state: :bundled} | _]} = AquaTemplate.status(ctx)
-    assert {:ok, %{reverted: []}} = AquaTemplate.reset(ctx, false)
+    assert {:ok, %{reverted: []}} = reset(ctx, false)
     assert {:ok, %{member: "scribe"}} = AquaAgent.get(ctx, "aqua")
 
     :ok = Arca.put(actor, AquaPath.soul_file(), AquaAgent.serialize(%{set | prompt: "ours"}))
@@ -212,7 +212,7 @@ defmodule Aqua.Files.TemplateTest do
     assert {:ok, [%{path: "aqua/aqua.md", state: :bundled_modified} | _]} =
              AquaTemplate.status(ctx)
 
-    assert {:ok, %{reverted: reverted}} = AquaTemplate.reset(ctx, false)
+    assert {:ok, %{reverted: reverted}} = reset(ctx, false)
     assert "aqua/aqua.md" in reverted
     assert {:ok, %{prompt: prompt, member: "scribe"}} = AquaAgent.get(ctx, "aqua")
     assert prompt == soul.prompt
@@ -246,7 +246,7 @@ defmodule Aqua.Files.TemplateTest do
             %{
               reverted: ["aqua/crew/later.md", "aqua/crew/scribe.md"],
               kept: ["aqua/crew/mine.md"]
-            }} = AquaTemplate.reset(ctx, false)
+            }} = reset(ctx, false)
 
     assert {:ok, %{description: "writes things v1"}} = AquaAgent.get(ctx, "scribe")
     assert {:ok, %{title: "Later"}} = AquaAgent.get(ctx, "later")
@@ -273,7 +273,7 @@ defmodule Aqua.Files.TemplateTest do
         AquaAgent.serialize(%{scribe | name: "mine"})
       )
 
-    assert {:ok, %{reverted: reverted, kept: []}} = AquaTemplate.reset(ctx, true)
+    assert {:ok, %{reverted: reverted, kept: []}} = reset(ctx, true)
     assert Enum.sort(reverted) == ["aqua/crew/mine.md", "aqua/crew/scribe.md"]
 
     assert {:ok, %{description: "writes things v1"}} = AquaAgent.get(ctx, "scribe")
@@ -300,8 +300,8 @@ defmodule Aqua.Files.TemplateTest do
     File.rm_rf!(template)
     File.mkdir_p!(template)
 
-    assert {:error, :template_missing} = AquaTemplate.reset(ctx, false)
-    assert {:error, :template_missing} = AquaTemplate.reset(ctx, true)
+    assert {:error, :template_missing} = AquaTemplate.reset(ctx, false, "sha256:none")
+    assert {:error, :template_missing} = AquaTemplate.reset(ctx, true, "sha256:none")
     assert {:ok, _} = Arca.get(Sanctum.Context.actor(ctx), AquaPath.agent_file("mine"))
     assert {:ok, _} = Arca.get(Sanctum.Context.actor(ctx), AquaPath.agent_file("scribe"))
   end
@@ -312,5 +312,11 @@ defmodule Aqua.Files.TemplateTest do
     # A tree without a soul is no template at all.
     File.rm!(Path.join([template, "aqua.md"]))
     assert {:error, :template_missing} = AquaTemplate.seed_check(Arca.Test.SuiteBoot.instance())
+  end
+
+  # A reset as its card presses it: with the fingerprint `plan/2` answers.
+  defp reset(ctx, all?) do
+    {:ok, %{shown: shown}} = AquaTemplate.plan(ctx, all?)
+    AquaTemplate.reset(ctx, all?, shown)
   end
 end

@@ -20,7 +20,7 @@ defmodule Aqua.Files.Template do
   This module is the seed-side surface: `seed_check/1` (is the
   install's template well-formed — provisioning fails loud on a mount
   with no soul), `files/1` (what the seed ships), `status/1` (each unit's
-  provenance, from the overlay), `reset/2` (restore edited copies of
+  provenance, from the overlay), `reset/3` (restore edited copies of
   shipped units and pull shipped units the athanor lacks; athanor-made
   crew members are kept unless `all: true` deletes them too)
   and `shipped_agent/2` (a seed agent as it runs, which the consent
@@ -188,16 +188,14 @@ defmodule Aqua.Files.Template do
   changes: a broken install refuses rather than destroys. What it does is
   what `plan/2` reads for the same `all`: one resolve for both.
 
-  `shown`, when given, is the fingerprint `plan/2` answered for the card
-  the person pressed: the reset is compared with it before it takes
-  anything, and any unit edited, added or removed since refuses the whole
-  reset as `{:error, :changed}` with nothing taken. Nil is a caller that
-  drew no card and asks in its own words.
+  `shown` is the fingerprint `plan/2` answered for the card the person
+  pressed: the reset is compared with it before it takes anything, and
+  any unit edited, added or removed since refuses the whole reset as
+  `{:error, :changed}` with nothing taken.
   """
-  @spec reset(Context.t(), boolean(), String.t() | nil) ::
+  @spec reset(Context.t(), boolean(), String.t()) ::
           {:ok, %{reverted: [String.t()], kept: [String.t()]}} | {:error, :changed | term()}
-  def reset(%Context{} = ctx, all?, shown \\ nil)
-      when is_boolean(all?) and (is_binary(shown) or is_nil(shown)) do
+  def reset(%Context{} = ctx, all?, shown) when is_boolean(all?) and is_binary(shown) do
     with {:ok, steps} <- steps(ctx, all?),
          :ok <- as_shown(ctx, steps, shown) do
       Enum.reduce_while(steps, {:ok, %{reverted: [], kept: []}}, fn {unit, step}, {:ok, acc} ->
@@ -214,7 +212,7 @@ defmodule Aqua.Files.Template do
   end
 
   @doc """
-  What `reset/2` with the same `all` would do, read before it: the units
+  What `reset/3` with the same `all` would do, read before it: the units
   it restores to what ships (an edited copy, or a shipped unit the
   athanor lacks), the athanor-made units it deletes (with `all` true) and
   those it keeps (with `all` false), each as its path under the athanor;
@@ -333,8 +331,6 @@ defmodule Aqua.Files.Template do
   end
 
   # The reset compared with what its card showed, read in the act.
-  defp as_shown(_ctx, _steps, nil), do: :ok
-
   defp as_shown(ctx, steps, shown) do
     case fingerprint(ctx, steps) do
       {:ok, ^shown} -> :ok
@@ -358,14 +354,13 @@ defmodule Aqua.Files.Template do
   the athanor lacks is copied in. `{:error, :not_a_copy}` when the
   athanor made the unit itself, `{:error, :not_found}` when neither the
   athanor nor the seed has it: `restorable/2`'s reading, which it acts on.
-  `shown`, when given, is `restore_plan/2`'s fingerprint, compared as
-  `reset/3` compares its own: `{:error, :changed}` when the unit's copy
-  changed since, with nothing restored.
+  `shown` is `restore_plan/2`'s fingerprint, compared as `reset/3`
+  compares its own: `{:error, :changed}` when the unit's copy changed
+  since, with nothing restored.
   """
-  @spec restore(Context.t(), Arca.Storage.path(), String.t() | nil) ::
+  @spec restore(Context.t(), Arca.Storage.path(), String.t()) ::
           :ok | {:error, :not_a_copy | :not_found | :changed | term()}
-  def restore(%Context{} = ctx, unit, shown \\ nil)
-      when is_binary(shown) or is_nil(shown) do
+  def restore(%Context{} = ctx, unit, shown) when is_binary(shown) do
     with :ok <- restorable(ctx, unit),
          :ok <- as_shown(ctx, [{unit, :restore}], shown),
          do: Arca.Overlay.pull_shipped(Sanctum.Context.actor(ctx), unit)
@@ -384,8 +379,8 @@ defmodule Aqua.Files.Template do
   end
 
   @doc """
-  Whether `restore/2` would restore `unit`: `:ok` for a shipped unit, held
-  or not, and the refusal `restore/2` answers otherwise.
+  Whether `restore/3` would restore `unit`: `:ok` for a shipped unit, held
+  or not, and the refusal `restore/3` answers otherwise.
   """
   @spec restorable(Context.t(), Arca.Storage.path()) ::
           :ok | {:error, :not_a_copy | :not_found | term()}

@@ -101,7 +101,10 @@ defmodule Aqua.AquaToolEditsTest do
     {:ok, rows} = Aqua.Files.Index.list(ctx)
     assert Enum.any?(rows, &(&1.name == "scout"))
 
-    assert {:ok, %{"reset" => true}} = call(ctx, %{"action" => "reset", "all" => true})
+    {:ok, %{takes: described}} = Sanctum.Catalog.describe(ctx, "aqua.reset", %{"all" => true})
+
+    assert {:ok, %{"reset" => true}} =
+             call(ctx, Map.merge(described, %{"action" => "reset", "all" => true}))
 
     {:ok, rows} = Aqua.Files.Index.list(ctx)
     refute Enum.any?(rows, &(&1.name == "scout"))

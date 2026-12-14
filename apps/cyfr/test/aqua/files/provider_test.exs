@@ -876,7 +876,7 @@ defmodule Aqua.Files.ProviderToolTest do
         })
 
       {:ok, %{reset: true, reverted: reverted, kept: kept}} =
-        Tool.handle("aqua", ctx, %{"action" => "reset", "all" => false})
+        Tool.handle("aqua", ctx, reset_args(ctx, %{"all" => false}))
 
       assert "aqua/crew/keeper.md" in kept
       refute Enum.any?(kept ++ reverted, &String.starts_with?(&1, "aqua/scrolls/"))
@@ -884,7 +884,7 @@ defmodule Aqua.Files.ProviderToolTest do
       assert Arca.exists?(Sanctum.Context.actor(ctx), ["aqua", "crew", "keeper.md"])
 
       {:ok, %{reset: true, kept: []}} =
-        Tool.handle("aqua", ctx, %{"action" => "reset", "all" => true})
+        Tool.handle("aqua", ctx, reset_args(ctx, %{"all" => true}))
 
       refute Arca.exists?(Sanctum.Context.actor(ctx), ["aqua", "crew", "keeper.md"])
       assert {:ok, %{name: "mine:pdf"}} = Aqua.Files.Packs.skill(ctx, "mine:pdf")
@@ -949,7 +949,7 @@ defmodule Aqua.Files.ProviderToolTest do
 
       assert own =~ "has no shipped version"
 
-      args = %{"action" => "reset", "all" => true}
+      args = reset_args(ctx, %{"all" => true})
       {:ok, ran} = Tool.handle("aqua", ctx, args)
 
       assert {:ok, %{details: %{"reverted" => reverted, "kept" => ["Nothing"]}}} =
@@ -1009,12 +1009,31 @@ defmodule Aqua.Files.ProviderToolTest do
       end
     end
 
+    # A reset with no fingerprint took whatever stood: the cast refuses it,
+    # and nothing changes.
+    test "a reset without what it was shown is refused with nothing taken", %{ctx: ctx} do
+      actor = Sanctum.Context.actor(ctx)
+      :ok = Arca.put(actor, ["aqua", "crew", "keeper.md"], "---\ntitle: K\n---\n")
+      {:ok, %{files: before}} = Tool.handle("aqua", ctx, %{"action" => "status"})
+
+      for args <- [%{"all" => true}, %{"all" => false}, %{"name" => "aqua"}] do
+        assert {:error, refusal} =
+                 Cyfr.Test.AquaTool.call(ctx, Map.put(args, "action", "reset")),
+               inspect(args)
+
+        assert Sanctum.Refusals.render(refusal) =~ "Missing required field: shown"
+      end
+
+      assert {:ok, %{files: ^before}} = Tool.handle("aqua", ctx, %{"action" => "status"})
+      assert Arca.exists?(actor, ["aqua", "crew", "keeper.md"])
+    end
+
     # Reset everything deleted the member Aqua runs on and left Aqua
     # naming it.
     test "reset everything leaves Aqua on no member it deleted, and its card says so",
          %{ctx: ctx} do
       # Aqua's own file as it ships, so only the member it runs on is new.
-      {:ok, _} = Cyfr.Test.AquaTool.call(ctx, %{"action" => "reset", "all" => true})
+      {:ok, _} = Cyfr.Test.AquaTool.call(ctx, reset_args(ctx, %{"all" => true}))
       {:ok, _} = Cyfr.Test.AquaTool.call(ctx, %{"action" => "create", "name" => "skipper"})
 
       {:ok, _} =
@@ -1033,7 +1052,7 @@ defmodule Aqua.Files.ProviderToolTest do
       assert "Aqua no longer runs on skipper" in goes
 
       assert {:ok, %{"reverted" => reverted}} =
-               Cyfr.Test.AquaTool.call(ctx, %{"action" => "reset", "all" => true})
+               Cyfr.Test.AquaTool.call(ctx, reset_args(ctx, %{"all" => true}))
 
       assert "aqua/crew/skipper.md" in reverted
 
@@ -1280,13 +1299,13 @@ defmodule Aqua.Files.ProviderToolTest do
       assert err_msg(msg) =~ "disabled=true"
 
       {:ok, %{reverted: ["aqua/crew/courier.md"], kept: []}} =
-        Tool.handle("aqua", ctx, %{"action" => "reset", "name" => "courier"})
+        Tool.handle("aqua", ctx, reset_args(ctx, %{"name" => "courier"}))
 
       {:ok, %{files: files}} = Tool.handle("aqua", ctx, %{"action" => "status"})
       assert %{state: "bundled"} = Enum.find(files, &(&1.path == "aqua/crew/courier.md"))
 
       {:ok, %{reverted: ["aqua/crew/courier.md"], kept: []}} =
-        Tool.handle("aqua", ctx, %{"action" => "reset", "name" => "courier"})
+        Tool.handle("aqua", ctx, reset_args(ctx, %{"name" => "courier"}))
 
       {:error, msg} = Tool.handle("aqua", ctx, %{"action" => "delete", "name" => "courier"})
       assert err_msg(msg) =~ "cannot be deleted"
@@ -1308,11 +1327,11 @@ defmodule Aqua.Files.ProviderToolTest do
 
     test "a restore refused for ownership answers the ownership refusal and keeps the edit",
          %{ctx: ctx} do
+      args = reset_args(ctx, %{"name" => "aqua"})
       on_exit(fn -> Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :unclaimed) end)
       Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :lost)
 
-      assert {:error, :not_owner} =
-               Tool.handle("aqua", ctx, %{"action" => "reset", "name" => "aqua"})
+      assert {:error, :not_owner} = Tool.handle("aqua", ctx, args)
 
       Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :unclaimed)
       {:ok, %{files: files}} = Tool.handle("aqua", ctx, %{"action" => "status"})
@@ -1415,5 +1434,12 @@ defmodule Aqua.Files.ProviderToolTest do
   defp err_msg(reason) do
     Sanctum.Refusals.render(reason) ||
       flunk("unrenderable refusal: #{inspect(reason)}")
+  end
+
+  # A reset as a card presses it: what the reset's describe answers it
+  # takes, carried back as `shown`.
+  defp reset_args(ctx, args) do
+    {:ok, %{takes: %{"shown" => shown}}} = Sanctum.Catalog.describe(ctx, "aqua.reset", args)
+    Map.merge(args, %{"action" => "reset", "shown" => shown})
   end
 end

@@ -2067,7 +2067,12 @@ defmodule PrismWeb.AquaLiveTest do
       seed = Cyfr.Test.SeedBundle.isolate_from!(Application.fetch_env!(:arca, :seed_path))
       File.mkdir_p!(Path.join(seed, "aqua/crew"))
       File.write!(Path.join(seed, "aqua/crew/guide.md"), "---\ntitle: Guide\n---\n")
-      {:ok, _} = Cyfr.Test.AquaTool.call(ctx, %{"action" => "reset", "name" => "guide"})
+
+      {:ok, %{takes: %{"shown" => shown}}} =
+        Sanctum.Catalog.describe(ctx, "aqua.reset", %{"name" => "guide"})
+
+      {:ok, _} =
+        Cyfr.Test.AquaTool.call(ctx, %{"action" => "reset", "name" => "guide", "shown" => shown})
 
       {:ok, _} =
         Cyfr.Test.AquaTool.call(ctx, %{"action" => "update", "name" => "guide", "title" => "Mine"})

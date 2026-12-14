@@ -284,8 +284,9 @@ defmodule Aqua.Providers.Aqua do
                 "false restores every edited copy of a shipped file and keeps the crew members the athanor made; true also DELETES them, so the soul, the rules file and the crew become exactly the shipped set. Exactly one of name or all. Reset never touches a pack of scrolls"
             ),
             Arg.new("shown", :string,
+              required: true,
               description:
-                "What the person was shown, the fingerprint the reset's describe answers: anything edited, added or removed since refuses the reset with nothing taken. Absent: no card was drawn"
+                "What the person was shown, the fingerprint the reset's describe answers: anything edited, added or removed since refuses the reset with nothing taken"
             )
           ],
           kind: :destructive,
@@ -1387,13 +1388,14 @@ defmodule Aqua.Providers.Aqua do
                  "false restores every edited copy and keeps the crew this athanor made, " <>
                  "true deletes that crew too"
 
-  # What the person was shown, when a card was drawn.
+  # What the person was shown: a reset without it would take whatever
+  # stands, so none is refused.
   defp reset_shown(args) do
     case Map.get(args, "shown") do
-      shown when is_binary(shown) or is_nil(shown) ->
+      shown when is_binary(shown) ->
         {:ok, shown}
 
-      _other ->
+      _absent_or_other ->
         {:error, {:invalid_argument, "shown is the fingerprint the reset's describe answered"}}
     end
   end
