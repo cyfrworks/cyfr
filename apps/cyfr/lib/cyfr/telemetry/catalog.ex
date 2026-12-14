@@ -353,28 +353,28 @@ defmodule Cyfr.Telemetry.Catalog do
         "a run was killed whose native work may still be running, counted against its " <>
           "tenant; the execution slots refuse the tenant past a threshold"
     },
-    [:cyfr, :execution, :child, :admission] => %{
+    [:cyfr, :execution, :step, :admission] => %{
       consumers: [:operator],
       note:
-        "a child run's step span (`Opus.StepSpans`): the call of run_child to the " <>
-          "guest's start, kept for operator metrics of per-step latency"
+        "a turn's step run's span (`Opus.StepSpans`): its call to the guest's start, " <>
+          "kept for operator metrics of per-step latency"
     },
-    [:cyfr, :execution, :child, :first_delta] => %{
+    [:cyfr, :execution, :step, :first_delta] => %{
       consumers: [:operator],
       note:
-        "a child run's step span (`Opus.StepSpans`): the guest's start to its " <>
+        "a turn's step run's span (`Opus.StepSpans`): the guest's start to its " <>
           "first streamed delta, kept for operator metrics of time to first delta"
     },
-    [:cyfr, :execution, :child, :completion] => %{
+    [:cyfr, :execution, :step, :completion] => %{
       consumers: [:operator],
       note:
-        "a child run's step span (`Opus.StepSpans`): the guest's start to its " <>
+        "a turn's step run's span (`Opus.StepSpans`): the guest's start to its " <>
           "completed row, kept for operator metrics of per-step latency"
     },
-    [:cyfr, :execution, :run_child] => %{
+    [:cyfr, :execution, :step, :total] => %{
       consumers: [:operator],
       note:
-        "a child run's whole call as its caller waits on it (`Opus.StepSpans`), " <>
+        "a turn's step run's whole call as its caller waits on it (`Opus.StepSpans`), " <>
           "kept for operator metrics of the per-step total"
     },
     [:cyfr, :opus, :execution, :unsigned] => %{

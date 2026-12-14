@@ -14,8 +14,8 @@ defmodule Cyfr.WorkerServiceWireTest do
   the runner boundary: every run here runs in a runner that is an OS
   process of its own. A waiter that is killed kills its run: the attempt
   lapses at once, the worker service is asked to end its runner and
-  reports the runner's exit, and the in-flight count, the execution slot
-  and the charge row the run held all go back. A runner whose process
+  reports the runner's exit, and the execution slot the run held goes
+  back. A runner whose process
   dies is reported at once: its attempt lapses and its waiter answers,
   while a sibling run in another runner keeps running and completes. One
   that dies before it took the run it was given fails that run at once,
@@ -29,10 +29,9 @@ defmodule Cyfr.WorkerServiceWireTest do
   it reads no actor, so one whose actor does not read starts, and CYFR
   refuses it at attach before it claims the attempt: nothing runs.
 
-  The runs are the `nested-probe` reagent as a child of an admitted root,
-  or as a root fanning out to children, each child asking for a catalog
-  tool and held at that host call on the suite's wire until the test lets
-  it go. What happened is read at the wire, the status the service
+  The runs are the `nested-probe` reagent as a root, or as a root fanning
+  out to children, each run asking for a catalog tool and held at that
+  host call on the suite's wire until the test lets it go. What happened is read at the wire, the status the service
   answers and the rows.
   """
 
@@ -48,7 +47,6 @@ defmodule Cyfr.WorkerServiceWireTest do
 
   @moduletag timeout: 120_000
 
-  @probe_node "r:local.nested-probe"
   @slots Opus.Slots
   @lapsed "Execution terminated: runner stopped without cleanup"
   @untaken "the execution worker's runner ended before it took the run, so nothing ran"
@@ -81,47 +79,20 @@ defmodule Cyfr.WorkerServiceWireTest do
     Cyfr.Test.Sandbox.stop_work_on_exit()
 
     :ok = Probe.publish_probe!(ctx)
-
-    {:ok, %{authority: authority}} = Opus.Admission.root(ctx, @probe_node)
-    authority = %{authority | budget: Budget.new(2)}
-    root_id = Prima.UUID7.execution_id()
-
-    {:ok, %{attempt: attempt}} =
-      Arca.Execution.admit(
-        ctx.instance,
-        %{
-          id: root_id,
-          reference: Probe.probe_ref(),
-          user_id: ctx.user_id,
-          athanor_id: ctx.athanor_id,
-          function: "api#steps",
-          origin: :programmatic
-        },
-        reservation: %{budget_id: authority.budget.id, cap: 2},
-        grant: Cyfr.Test.AttemptFixtures.grant(ctx.athanor_id),
-        verify: &Sanctum.ExecutionStanding.verify(ctx.instance, &1)
-      )
-
-    {:ok, ctx: ctx, authority: authority, root_id: root_id, attempt: attempt.attempt}
+    {:ok, ctx: ctx}
   end
 
   test "a killed waiter's run stops, its attempt lapses at once, its runner ends and what it held goes back",
-       %{ctx: ctx, authority: authority, root_id: root_id, attempt: attempt} do
-    children_before = Slots.status(@slots).child_active
-    hold_children!(root_id)
+       %{ctx: ctx} do
+    roots_before = Slots.status(@slots).root_active
+    id = Prima.UUID7.execution_id()
+    hold_runs!([id])
     test_pid = self()
+    waiter = spawn(fn -> send(test_pid, {:ran, held_root(ctx, id)}) end)
 
-    waiter =
-      spawn(fn ->
-        send(test_pid, {:ran, child!(ctx, authority, root_id, attempt)})
-      end)
-
-    assert_receive {:held, id, _held}, 30_000
+    assert_receive {:held, ^id, _held}, 30_000
     runner = runner_of(ctx, id)
-
-    assert Sanctum.TestContext.invoke_budget(authority).in_flight == 1
-    assert Slots.status(@slots).child_active == children_before + 1
-    assert [%{admitted_at: %DateTime{}}] = charges(ctx, authority)
+    assert Slots.status(@slots).root_active == roots_before + 1
 
     Process.exit(waiter, :kill)
 
@@ -135,22 +106,18 @@ defmodule Cyfr.WorkerServiceWireTest do
     wait_until(fn -> Attempt.whereis(ctx.instance, id) == nil end)
     wait_until(fn -> reported_exit?(runner) end, 10_000, "the runner's exit report")
     wait_until(fn -> RuntimeService.status().attempts == [] end, 10_000)
-    wait_until(fn -> Slots.status(@slots).child_active == children_before end)
-    assert Sanctum.TestContext.invoke_budget(authority).in_flight == 0
-    assert charges(ctx, authority) == []
+    wait_until(fn -> Slots.status(@slots).root_active == roots_before end)
     refute_received {:ran, _}
   end
 
   test "a runner whose process dies is reported at once: its attempt lapses, and a sibling in another runner keeps running",
-       %{ctx: ctx, authority: authority, root_id: root_id, attempt: attempt} do
-    hold_children!(root_id)
+       %{ctx: ctx} do
+    ids = for _ <- 1..2, do: Prima.UUID7.execution_id()
+    hold_runs!(ids)
     test_pid = self()
 
-    for _ <- 1..2 do
-      spawn_link(fn ->
-        {ran, id} = TwoServices.with_child_id(fn -> child!(ctx, authority, root_id, attempt) end)
-        send(test_pid, {:ran, id, ran})
-      end)
+    for id <- ids do
+      spawn_link(fn -> send(test_pid, {:ran, id, held_root(ctx, id)}) end)
     end
 
     assert_receive {:held, exited, _held}, 30_000
@@ -177,22 +144,15 @@ defmodule Cyfr.WorkerServiceWireTest do
 
   @tag :capture_log
   test "a runner killed after it was sent a start and before it took it fails the run at once",
-       %{ctx: ctx, authority: authority, root_id: root_id, attempt: attempt} do
-    children_before = Slots.status(@slots).child_active
+       %{ctx: ctx} do
+    roots_before = Slots.status(@slots).root_active
 
     # Every runner a start could be given is stopped, so the one that is
     # given it has the assign and cannot take it.
     stopped = stop_waiting_runners!()
     test_pid = self()
-
-    spawn_link(fn ->
-      {ran, _id} =
-        TwoServices.with_child_id(fn -> child!(ctx, authority, root_id, attempt) end, test_pid)
-
-      send(test_pid, {:ran, ran})
-    end)
-
-    assert_receive {:child_admitted, id}, 10_000
+    id = Prima.UUID7.execution_id()
+    spawn_link(fn -> send(test_pid, {:ran, held_root(ctx, id)}) end)
 
     wait_until(fn -> runner_given(id) != nil end, 10_000, "the runner given the run")
     given = runner_given(id)
@@ -210,9 +170,7 @@ defmodule Cyfr.WorkerServiceWireTest do
     refute "execution.lapsed" in event_types(ctx, id)
 
     wait_until(fn -> Attempt.whereis(ctx.instance, id) == nil end)
-    wait_until(fn -> Slots.status(@slots).child_active == children_before end)
-    wait_until(fn -> charges(ctx, authority) == [] end)
-    assert Sanctum.TestContext.invoke_budget(authority).in_flight == 0
+    wait_until(fn -> Slots.status(@slots).root_active == roots_before end)
   end
 
   test "a reagent's runner dying mid-fan-out takes its children with it and reclaims every hold they took",
@@ -443,14 +401,16 @@ defmodule Cyfr.WorkerServiceWireTest do
     Base.url_encode64(bytes, padding: false) <> "." <> Base.url_encode64(mac, padding: false)
   end
 
-  # A child of the root: the probe asking for a catalog tool, held there.
-  defp child!(ctx, authority, root_id, attempt) do
-    Opus.run_child(authority, Probe.probe_ref(), nil, Probe.held_input(),
-      ctx: Sanctum.Context.enter_guest(ctx),
-      attempt: attempt,
-      parent_execution_id: root_id,
-      declared_needs: []
-    )
+  # A root run of the probe asking for a catalog tool, run in the calling
+  # process, its waiter: what it answered.
+  defp held_root(ctx, id),
+    do: Opus.run_root(ctx, Probe.probe_ref(), Probe.held_input(), execution_id: id)
+
+  # The runs `ids` are held at their catalog tool call: the test receives
+  # `{:held, id, held}` for each and lets the call go with
+  # `Cyfr.Test.TwoServices.release!/1`.
+  defp hold_runs!(ids) do
+    TwoServices.hold!(:tool_call, fn row, _call -> row != nil and row.id in ids end, [])
   end
 
   # Children of `root_id` are held at their catalog tool call: the test

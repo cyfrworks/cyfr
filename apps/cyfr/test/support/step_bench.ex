@@ -61,10 +61,10 @@ defmodule Cyfr.Test.StepBench do
 
   # The `Opus.StepSpans` events, in the order a run reaches them.
   @span_events [
-    [:cyfr, :execution, :child, :admission],
-    [:cyfr, :execution, :child, :first_delta],
-    [:cyfr, :execution, :child, :completion],
-    [:cyfr, :execution, :run_child]
+    [:cyfr, :execution, :step, :admission],
+    [:cyfr, :execution, :step, :first_delta],
+    [:cyfr, :execution, :step, :completion],
+    [:cyfr, :execution, :step, :total]
   ]
 
   @typedoc "How a step's request reaches the upstream."
@@ -179,7 +179,7 @@ defmodule Cyfr.Test.StepBench do
       {"first delta (guest start to delta)", report.first_delta},
       {"time to first delta (call to delta)", report.time_to_first_delta},
       {"completion (guest start to row)", report.completion},
-      {"total (run_child)", report.total}
+      {"total (call to return)", report.total}
     ]
 
     header = String.pad_trailing("measure", 38) <> pad("p50 ms") <> pad("p95 ms") <> pad("p99 ms")
@@ -511,7 +511,7 @@ defmodule Cyfr.Test.StepBench do
         first_delta: percentiles(samples, & &1.first_delta),
         time_to_first_delta: percentiles(samples, &(&1.admission + &1.first_delta)),
         completion: percentiles(samples, & &1.completion),
-        total: percentiles(samples, & &1.run_child)
+        total: percentiles(samples, & &1.total)
       }
     after
       :telemetry.detach(handler)
@@ -562,8 +562,7 @@ defmodule Cyfr.Test.StepBench do
     end
   end
 
-  defp name([:cyfr, :execution, :child, measure]), do: measure
-  defp name([:cyfr, :execution, :run_child]), do: :run_child
+  defp name([:cyfr, :execution, :step, measure]), do: measure
 
   defp percentiles(samples, measure) do
     sorted = samples |> Enum.map(measure) |> Enum.sort()

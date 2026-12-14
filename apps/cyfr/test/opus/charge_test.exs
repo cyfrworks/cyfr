@@ -46,7 +46,7 @@ defmodule Opus.ChargeTest do
 
   # Opus mints the child's id, the holder's, before it asks for the
   # identity; that an admitted child's charge is held by it is
-  # `Cyfr.Test.ScriptedWorkerTest`'s.
+  # `Opus.Host.ChildrenTest`'s.
   test "charge_identity/2 mints a call's charge under its attempt, held by its execution", %{
     attempt: attempt
   } do
@@ -72,10 +72,6 @@ defmodule Opus.ChargeTest do
   test "a child that names no parent, or no parent's attempt, is refused alike and admits nothing",
        %{ctx: ctx, auth: auth, root_id: root_id, attempt: attempt} do
     for unnamed <- [[attempt: attempt], [parent_execution_id: root_id]] do
-      assert_raise ArgumentError, "a child names its parent and the parent's attempt", fn ->
-        Opus.run_child(auth, @child, nil, @call, [ctx: ctx, declared_needs: []] ++ unnamed)
-      end
-
       assert_raise ArgumentError, "a child names its parent and the parent's attempt", fn ->
         Opus.admit_child(
           auth,
@@ -110,12 +106,7 @@ defmodule Opus.ChargeTest do
       )
 
     assert {:error, {:invoke_denied, :invoke_budget_exhausted}} =
-             Opus.run_child(auth, @child, nil, @call,
-               ctx: ctx,
-               attempt: attempt,
-               parent_execution_id: root_id,
-               declared_needs: []
-             )
+             admit(auth, ctx, root_id, attempt)
 
     # Nothing was admitted, and the slot the transition took is back.
     assert [] =
@@ -155,16 +146,7 @@ defmodule Opus.ChargeTest do
 
     {holder, ref} =
       spawn_monitor(fn ->
-        send(
-          test,
-          {:refused,
-           Opus.run_child(auth, @child, nil, @call,
-             ctx: ctx,
-             attempt: attempt,
-             parent_execution_id: root_id,
-             declared_needs: []
-           )}
-        )
+        send(test, {:refused, admit(auth, ctx, root_id, attempt)})
       end)
 
     assert_receive {:refused, {:error, {:invoke_denied, :invoke_budget_exhausted}}}, 10_000
@@ -187,13 +169,7 @@ defmodule Opus.ChargeTest do
     slot = Arca.Test.Lease.hold!()
     :ok = Arca.Test.Lease.take_over!(slot)
 
-    assert {:error, :control_plane_lost} =
-             Opus.run_child(auth, @child, nil, @call,
-               ctx: ctx,
-               attempt: attempt,
-               parent_execution_id: root_id,
-               declared_needs: []
-             )
+    assert {:error, :control_plane_lost} = admit(auth, ctx, root_id, attempt)
 
     assert [] =
              Arca.Repo.all(Arca.Schemas.ExecutionAttempt)
@@ -201,5 +177,17 @@ defmodule Opus.ChargeTest do
 
     assert Sanctum.TestContext.invoke_budget(auth).in_flight == 0
     assert {:ok, []} = Arca.BudgetReservations.charges(Sanctum.Context.actor(ctx), auth.budget.id)
+  end
+
+  # A child of the root asked for as its runner asks (`Opus.admit_child/5`),
+  # under a key of its own.
+  defp admit(auth, ctx, root_id, attempt) do
+    Opus.admit_child(auth, @child, nil, @call,
+      ctx: ctx,
+      attempt: attempt,
+      parent_execution_id: root_id,
+      declared_needs: [],
+      child_key: "key_#{System.unique_integer([:positive])}"
+    )
   end
 end

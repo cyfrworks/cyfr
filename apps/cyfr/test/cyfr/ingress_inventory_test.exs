@@ -52,8 +52,6 @@ defmodule Cyfr.IngressInventoryTest do
   @patterns [
     "Opus.run_root(",
     "Opus.run_root_edge(",
-    "Opus.run_child(",
-    "&Opus.run_child/",
     "Opus.admit_child(",
     "&Opus.admit_child/",
     "Admission.step_invoke(",

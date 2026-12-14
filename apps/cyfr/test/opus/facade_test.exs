@@ -45,7 +45,6 @@ defmodule Opus.FacadeTest do
     # `Aqua.Runner`) announce them as a run's end announces its own.
     questions_closed: 3,
     read_threads: 2,
-    run_child: 5,
     run_root: 4,
     run_root_edge: 5,
     # The configured ids of the services for runs: the Settings page names

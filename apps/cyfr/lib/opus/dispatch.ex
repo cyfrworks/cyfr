@@ -19,9 +19,9 @@ defmodule Opus.Dispatch do
     2. the calling process, the run's waiter, is registered under the
        execution's id in `Opus.Registry` as `:admitted`: it has
        started nothing yet;
-    3. the attempt takes the run's execution slot — `:child` for a run
-       with a parent, `:background` when `opts[:class]` says so, `:root`
-       otherwise — waiting at most the run's timeout or 30 seconds; a
+    3. the attempt takes the run's execution slot — `:background` when
+       `opts[:class]` says so, `:root` otherwise — waiting at most the
+       run's timeout or 30 seconds; a
        refusal closes the run failed, and a run whose row ended while it
        was queued (a cancel, its parent's end) leaves the queue when
        its row ends and is not started
@@ -65,10 +65,11 @@ defmodule Opus.Dispatch do
   (`Opus.Attempt.hand_over/1`), so nothing on CYFR waits for it,
   and the runner closes it as it closes its own.
 
-  A child's caller, called or spawned, holds the invoke-budget slot it charged under
-  the guard under the key `opts[:held_invoke]` names, with `opts[:charge]`
-  naming its charge row; the run's attempt takes it over, and gives it back when it stops.
-  A run refused before its attempt opens gives it back here.
+  A child's admitting process holds the invoke-budget slot it charged
+  under the guard under the key `opts[:held_invoke]` names, with
+  `opts[:charge]` naming its charge row; the run's attempt takes it over,
+  and gives it back when it stops. A child refused before its attempt
+  opens gives it back here (`claim/4`).
 
   A run's input is its call document (`Prima.Call`): the function the
   run calls and its arguments. Every entry here takes it whole, as
@@ -145,10 +146,6 @@ defmodule Opus.Dispatch do
            ),
          {:ok, admitted} <- Admission.admit(ctx, reference, call, admission_opts) do
       {:ok, {admitted, worker.endpoint, opts}, admitted.execution_id}
-    else
-      {:error, _reason} = refused ->
-        give_back_invoke(ctx, opts)
-        refused
     end
   end
 
@@ -628,13 +625,7 @@ defmodule Opus.Dispatch do
     :ok
   end
 
-  defp class(opts) do
-    cond do
-      opts[:class] == :background -> :background
-      opts[:parent_execution_id] -> :child
-      true -> :root
-    end
-  end
+  defp class(opts), do: if(opts[:class] == :background, do: :background, else: :root)
 
   defp wait(pid, close) do
     ref = Process.monitor(pid)
