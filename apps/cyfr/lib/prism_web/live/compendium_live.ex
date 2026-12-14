@@ -710,17 +710,14 @@ defmodule PrismWeb.CompendiumLive do
   # What the person holds, as the page knows it: the versions of the whole
   # listing. Unknown (nil) while the first read or one after a write is
   # out, and when a read failed or was kept from the page.
-  defp held({:ok, %{entries: rows}}) do
-    %{
-      refs: MapSet.new(rows, &entry_ref/1),
-      digests: Map.new(rows, &{entry_ref(&1), entry_field(&1, :digest)})
-    }
-  end
+  defp held({:ok, %{entries: rows}}), do: MapSet.new(rows, &entry_ref/1)
 
   defp held(_unread), do: nil
 
   # One decision for a search row and each of its versions: held, an
-  # update, not held, or unknown, and only not held is offered a Pull.
+  # update, not held, or unknown, and only not held is offered a Pull. A
+  # row's digest is the search's own copy of the local one, never the
+  # registry's, so a held version is held whatever digest the row carries.
   # A listing cut at its cap cannot say an entry is absent, and an entry
   # missing from it is taken as not held all the same: a Pull of what the
   # person already holds is answered by the owner ("a copy of that version
@@ -733,15 +730,8 @@ defmodule PrismWeb.CompendiumLive do
     ref = build_search_ref(entry)
 
     cond do
-      MapSet.member?(held.refs, ref) ->
-        local_digest = Map.get(held.digests, ref)
-        remote_digest = entry_field(entry, :digest)
-
-        if local_digest && remote_digest && local_digest != remote_digest do
-          :update_available
-        else
-          :installed
-        end
+      MapSet.member?(held, ref) ->
+        :installed
 
       # Server-provided update hint from merged search
       entry_field(entry, :update_available) == true ->
@@ -1140,7 +1130,7 @@ defmodule PrismWeb.CompendiumLive do
                               </span>
                               <.button
                                 :if={
-                                  ver_status in [:not_installed, :update_available] &&
+                                  ver_status == :not_installed &&
                                     !MapSet.member?(@pulling, ver_ref)
                                 }
                                 variant="ghost"

@@ -1591,6 +1591,33 @@ defmodule PrismWeb.CompendiumLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    # A search row's digest is the search's own copy of the local one, not
+    # the registry's: after a reset the restored version is held, not an
+    # update, and neither the row nor its version offers Pull.
+    test "a reset with search open shows the restored version held, with no Update and no Pull",
+         %{conn: conn, ctx: ctx} do
+      actor = Sanctum.Context.actor(ctx)
+      :ok = Arca.put(actor, @version_dir ++ ["reagent.wasm"], Cyfr.Test.Guests.wasm(:echo))
+      :ok = Arca.delete(actor, @version_dir ++ ["wit", "reagent.wit"])
+
+      for {path, bytes} <- Cyfr.Test.Guests.unit_files(:echo),
+          do: :ok = Arca.put(actor, @version_dir ++ path, bytes)
+
+      {:ok, _} = Compendium.Registry.register_from_arca(ctx, @version_dir)
+      view = held_search!(conn)
+      row = ~s(tr[phx-click="toggle_search_expand"][phx-value-name="shelf-tool"])
+      view |> element(row) |> render_click()
+
+      render_click(view, "reset", %{"ref" => "r:local.shelf-tool:1.0.0"})
+      assert listed(view) =~ "Reset shelf-tool 1.0.0"
+
+      assert has_element?(view, row, "Up to date")
+      refute has_element?(view, row, "Update")
+      refute has_element?(view, @held_pull)
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     # A listing cut at its cap cannot say an entry is absent, and the page
     # offers it all the same: an offer the person already holds is
     # answered by the owner, while no offer at all would leave them unable
