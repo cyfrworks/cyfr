@@ -142,7 +142,7 @@ defmodule Compendium.OCI.AuthTest do
       assert %Prima.Refusal{class: :corrupt, message: message} = Prima.Refusal.classify(reason)
 
       assert message ==
-               "The stored registry credential is damaged; sync your push tokens on the Registry " <>
+               "The stored registry credential is damaged; get a push token on the Registry " <>
                  "page to replace it."
     end
 

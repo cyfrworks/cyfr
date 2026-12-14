@@ -371,7 +371,7 @@ var KeyDefaultPermissions = []string{"execute", "entry_read", "storage_read"}
 // then what it lets the key do, in reading order (Sanctum.ApiKey).
 var KeyPermissions = [][2]string{
 	{"execute", "Run tools"},
-	{"entry_read", "Read reagents and tinctures"},
+	{"entry_read", "Read the metadata and files of reagents and tinctures, discover published ones and list the models Aqua can use"},
 	{"storage_read", "Read files, runs and logs"},
 	{"entry_manage", "Build and publish reagents and tinctures"},
 	{"storage_write", "Write files"},
@@ -417,7 +417,7 @@ var Destroys = map[string]Destroy{
 	"oauth.delete_client":     {Arg: "provider", Person: true, Sentence: "Accounts at this provider that connect through it cannot refresh their tokens until another app is set.", Labels: map[string]string{"client_id": "Its client id", "provider": "Provider", "stored": "Its stored details"}},
 	"programs.reset_home":     {Arg: "name", Person: true, Sentence: "Its sessions end, and its sign-in and everything it kept in its folder are removed for good.", Labels: map[string]string{"consequences": "What goes", "emptied": "Emptied"}},
 	"registry.members_remove": {Arg: "target_personal_slug", Person: true, Sentence: "They stop being a member of the namespace, and every push token they made for it is revoked.", Labels: map[string]string{"namespace": "Namespace", "removed": "Removed member"}},
-	"registry.tokens_revoke":  {Arg: "token_id", Person: true, Sentence: "Anything publishing with it to its namespace stops being able to. If it is the token this CYFR holds, sync your push tokens again afterwards.", Labels: map[string]string{"namespace": "Namespace", "revoked": "Revoked token"}},
+	"registry.tokens_revoke":  {Arg: "token_id", Person: true, Sentence: "Anything publishing with it to its namespace stops being able to. If it is the token this CYFR holds, get a push token again afterwards.", Labels: map[string]string{"namespace": "Namespace", "revoked": "Revoked token"}},
 	"schedule.delete":         {Arg: "schedule_id", Person: false, Sentence: "It never runs again, and a run of it not yet started does not start.", Labels: map[string]string{"name": "Schedule", "schedule": "Schedule", "schedule_id": "Id"}},
 	"share.revoke":            {Arg: "share_id", Person: true, Sentence: "The next request through it is refused, its visits end, and what was allowed to use it asks again. What a shared tincture saved stays yours, and its link in a chat stays but opens nothing.", Labels: map[string]string{"offered_to": "Offered to", "shared": "Shared", "visits": "Visits ended"}},
 	"shared_thread.remove":    {Arg: "user_id", Person: false, Sentence: "They no longer read this thread or post in it, and the windows of it they have open close; what they said stays.", Labels: map[string]string{"person": "Removed", "user_id": "Person id"}},
@@ -4505,7 +4505,7 @@ func (args *InvitationRevokeArgs) UnmarshalJSON(data []byte) error {
 type KeyCreateArgs struct {
 	// Human-readable name for the key
 	Name string `json:"name"`
-	// What the key may do, fixed once it is made; omitted, the first preset's: execute (Run tools), entry_read (Read reagents and tinctures), storage_read (Read files, runs and logs), entry_manage (Build and publish reagents and tinctures), storage_write (Write files), admin (Manage keys, webhooks and programs), vault_read (List OAuth clients)
+	// What the key may do, fixed once it is made; omitted, the first preset's: execute (Run tools), entry_read (Read the metadata and files of reagents and tinctures, discover published ones and list the models Aqua can use), storage_read (Read files, runs and logs), entry_manage (Build and publish reagents and tinctures), storage_write (Write files), admin (Manage keys, webhooks and programs), vault_read (List OAuth clients)
 	Scope Field[[]string] `json:"scope,omitzero"`
 	// The only tools the key may run, each an entry named without its version (r:local.my-tool) or an outside server's tool (server:tool), fixed once it is made; omitted, it runs any tool
 	Tools Field[[]string] `json:"tools,omitzero"`

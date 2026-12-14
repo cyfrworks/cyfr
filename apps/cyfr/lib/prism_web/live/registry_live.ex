@@ -501,9 +501,17 @@ defmodule PrismWeb.RegistryLive do
   end
 
   defp sync(socket) do
-    case sign(socket, "registry/sync", %{}, "Sign the sync with your passkey in the new tab.") do
-      {:error, reason} -> put_flash(socket, :error, "Sync failed: #{error_message(reason)}")
-      socket -> socket
+    case sign(
+           socket,
+           "registry/sync",
+           %{},
+           "Sign the request for a push token with your passkey in the new tab."
+         ) do
+      {:error, reason} ->
+        put_flash(socket, :error, "Getting a push token failed: #{error_message(reason)}")
+
+      socket ->
+        socket
     end
   end
 
@@ -772,10 +780,10 @@ defmodule PrismWeb.RegistryLive do
         <div class="flex gap-2">
           <button
             phx-click="sync"
-            phx-disable-with="Syncing…"
+            phx-disable-with="Asking the registry…"
             class="px-3 py-1.5 text-xs rounded bg-blue-900 text-blue-100 border border-blue-700 hover:bg-blue-800 disabled:opacity-50"
           >
-            Sync push tokens
+            Get a push token
           </button>
           <button
             phx-click="reload"
@@ -943,7 +951,7 @@ defmodule PrismWeb.RegistryLive do
               A push token lets this CYFR publish to a namespace and manage its tokens; a publisher namespace's administrators add and remove its members.
             </p>
             <p :if={@held == [] && @damaged == []} class="text-sm text-gray-400 mt-3">
-              This CYFR holds no push token of yours: Sync push tokens asks the registry for them.
+              This CYFR holds no push token of yours: Get a push token asks the registry for one.
             </p>
             <ul :if={@held != []} class="mt-3 divide-y divide-gray-800">
               <li :for={ns <- @held} class="flex items-center justify-between gap-3 py-2">

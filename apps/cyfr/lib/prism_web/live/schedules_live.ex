@@ -763,6 +763,16 @@ defmodule PrismWeb.SchedulesLive do
     end
   end
 
+  # A cell of the schedules' table, as `CoreComponents.table/1` draws one:
+  # under its column's label (`data-label`) while rows stack, a table cell
+  # from the page's @5xl width.
+  defp cell,
+    do:
+      "block px-4 py-1 [overflow-wrap:anywhere] [&_button]:[overflow-wrap:normal] " <>
+        "before:block before:text-xs before:font-normal before:uppercase before:tracking-wider " <>
+        "before:text-gray-500 before:content-[attr(data-label)] " <>
+        "@5xl:table-cell @5xl:py-3 @5xl:before:content-none"
+
   defp status_badge_color("active"), do: "green"
   defp status_badge_color("paused"), do: "yellow"
   defp status_badge_color(_), do: "gray"
@@ -981,9 +991,17 @@ defmodule PrismWeb.SchedulesLive do
         <div :if={!@loading && @schedules == [] && !@schedules_unread} class="py-8">
           <.empty_state message="No schedules found" />
         </div>
-        <div :if={!@loading && @schedules != []} class="overflow-x-auto">
-          <table class="min-w-full divide-y divide-gray-800 table-fixed">
-            <thead>
+        <%!-- The shared table's way (`CoreComponents.table/1`): a table only
+              while the page (its main, a size container) holds its nine
+              columns, from @5xl; narrower, the heading is hidden from sight
+              only and each row stacks its cells, each under its column's
+              label, so every cell, Missed Runs' form and the row's actions
+              among them, is in view with no sideways scroll. Words wrap, a
+              name or reference cut short in the table is whole on hover, and
+              a cell's controls wrap rather than push past it. --%>
+        <div :if={!@loading && @schedules != []} id="schedule-rows">
+          <table class="block w-full divide-y divide-gray-800 @5xl:table @5xl:min-w-full @5xl:table-fixed">
+            <thead class="sr-only @5xl:not-sr-only">
               <tr>
                 <th class="w-[13%] px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500">
                   Name
@@ -1013,19 +1031,24 @@ defmodule PrismWeb.SchedulesLive do
                 </th>
               </tr>
             </thead>
-            <tbody class="divide-y divide-gray-800">
+            <tbody class="block divide-y divide-gray-800 @5xl:table-row-group">
               <%= for sched <- @schedules do %>
                 <tr class={[
+                  "block py-2 @5xl:table-row @5xl:py-0",
                   if(f(sched, :schedule_id) == @focused_id,
                     do: "bg-gray-800/80",
                     else: "hover:bg-gray-800/50"
                   )
                 ]}>
-                  <td class="px-4 py-3 text-sm text-white font-medium truncate">
-                    {f(sched, :name)}
+                  <td
+                    data-label="Name"
+                    class={[cell(), "text-sm text-white font-medium @5xl:truncate"]}
+                  >
+                    <span title={f(sched, :name)}>{f(sched, :name)}</span>
                     <span
                       class="block text-xs font-normal text-gray-500 truncate"
                       data-test="schedule-maker"
+                      title={maker_label(sched)}
                     >
                       {maker_label(sched)}
                     </span>
@@ -1038,7 +1061,10 @@ defmodule PrismWeb.SchedulesLive do
                       {room_label(sched, @rooms)}
                     </span>
                   </td>
-                  <td class="px-4 py-3 text-sm text-gray-300 truncate max-w-0">
+                  <td
+                    data-label="Reference"
+                    class={[cell(), "text-sm text-gray-300 @5xl:truncate @5xl:max-w-0"]}
+                  >
                     <span
                       :if={f(sched, :reference) == @aqua_line}
                       class="text-xs text-blue-400"
@@ -1049,18 +1075,19 @@ defmodule PrismWeb.SchedulesLive do
                     <span
                       :if={f(sched, :reference) != @aqua_line}
                       class="font-mono text-xs text-blue-400"
+                      title={f(sched, :reference)}
                     >
                       {f(sched, :reference)}
                     </span>
                   </td>
-                  <td class="px-4 py-3 text-sm whitespace-nowrap">
+                  <td data-label="Schedule" class={[cell(), "text-sm"]}>
                     <span class="text-gray-300">{cron_label(sched)}</span>
                   </td>
-                  <td class="px-4 py-3 text-sm">
+                  <td data-label="Missed Runs" class={[cell(), "text-sm"]}>
                     <form
                       id={"missed-#{f(sched, :schedule_id)}"}
                       phx-submit="missed_runs"
-                      class="flex items-center gap-1"
+                      class="flex flex-wrap items-center gap-1"
                     >
                       <input type="hidden" name="schedule_id" value={f(sched, :schedule_id)} />
                       <input type="hidden" name="definition" value={f(sched, :definition)} />
@@ -1092,23 +1119,23 @@ defmodule PrismWeb.SchedulesLive do
                       <.button variant="ghost" type="submit" class="text-xs px-2 py-1">Save</.button>
                     </form>
                   </td>
-                  <td class="px-4 py-3 text-sm whitespace-nowrap">
+                  <td data-label="Status" class={[cell(), "text-sm"]}>
                     <.badge color={status_badge_color(f(sched, :status))}>
                       {f(sched, :status)}
                     </.badge>
                   </td>
-                  <td class="px-4 py-3 text-sm whitespace-nowrap">
+                  <td data-label="Next Run" class={[cell(), "text-sm"]}>
                     <span class="text-xs text-gray-400">
                       <.ago at={f(sched, :next_run_at)} exact />
                     </span>
                   </td>
-                  <td class="px-4 py-3 text-sm whitespace-nowrap">
+                  <td data-label="Last Success" class={[cell(), "text-sm"]}>
                     <span class="text-xs text-gray-400">
                       <.ago at={f(sched, :last_run_at)} exact />
                     </span>
                   </td>
-                  <td class="px-4 py-3 text-sm text-gray-300">
-                    <span data-test="schedule-results" class="whitespace-nowrap">
+                  <td data-label="Results" class={[cell(), "text-sm text-gray-300"]}>
+                    <span data-test="schedule-results">
                       Successes {f(sched, :run_count) || 0} ·
                       <span class={(f(sched, :error_count) || 0) > 0 && "text-red-400"}>
                         errors {f(sched, :error_count) || 0}
@@ -1130,8 +1157,8 @@ defmodule PrismWeb.SchedulesLive do
                       </.link>
                     </p>
                   </td>
-                  <td class="px-4 py-3 text-sm text-right">
-                    <div class="flex items-center justify-end gap-1">
+                  <td class={[cell(), "text-sm text-right"]}>
+                    <div class="flex flex-wrap items-center gap-1 @5xl:justify-end">
                       <.button
                         variant="ghost"
                         class="text-xs px-2 py-1"

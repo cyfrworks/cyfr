@@ -275,7 +275,7 @@ defmodule PrismWeb.VaultLiveTest do
     assert texts(view, ~s(#vault-create-form [data-test="need-hint"])) == [
              "r:local.hinted:2.0.4 asks for a key: to call the OpenRouter API with your key",
              "It reads the field OPENROUTER_API_KEY.",
-             "It sends the key to openrouter.ai."
+             "The reagent sends the key to openrouter.ai: type that here."
            ]
 
     # A hint is no value: every field is empty, and disclosure is off.
@@ -287,7 +287,7 @@ defmodule PrismWeb.VaultLiveTest do
 
     # The placeholders are the need's, never the generic examples.
     assert placeholders(view) == %{
-             "destination_hosts" => "openrouter.ai",
+             "destination_hosts" => "Type openrouter.ai",
              "fields" => "OPENROUTER_API_KEY=…",
              "name" => "My hinted key"
            }
@@ -361,7 +361,7 @@ defmodule PrismWeb.VaultLiveTest do
     assert texts(view, ~s(#vault-create-form [data-test="need-hint"])) == [
              "r:local.hinted:2.0.5 asks for a key: to call it with your key",
              "It reads the field NEW_API_KEY.",
-             "It sends the key to new.example."
+             "The reagent sends the key to new.example: type that here."
            ]
 
     Cyfr.Test.Sandbox.end_views()

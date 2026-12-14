@@ -173,7 +173,7 @@ defmodule Compendium.Providers.Registry do
             title: "Revoke the push token",
             sentence:
               "Anything publishing with it to its namespace stops being able to. If it is the " <>
-                "token this CYFR holds, sync your push tokens again afterwards.",
+                "token this CYFR holds, get a push token again afterwards.",
             labels: %{"revoked" => "Revoked token", "namespace" => "Namespace"}
           }
         ),
@@ -443,7 +443,7 @@ defmodule Compendium.Providers.Registry do
         )
       ],
       description:
-        "Registry operations, each a request your identity signs: sync your push tokens, claim and verify a publisher namespace by DNS and file appeals; manage additional push tokens and members; and list the push tokens this CYFR holds, asking the registry nothing. Separate from `session` (local cyfr identity).",
+        "Registry operations, each a request your identity signs: get a push token, claim and verify a publisher namespace by DNS and file appeals; manage additional push tokens and members; and list the push tokens this CYFR holds, asking the registry nothing. Separate from `session` (local cyfr identity).",
       title: "Registry"
     )
   end
@@ -1022,7 +1022,7 @@ defmodule Compendium.Providers.Registry do
     %Prima.Refusal{
       class: :setup_required,
       reason: :no_push_token,
-      message: "You hold no push token yet: sync your push tokens on the Registry page."
+      message: "You hold no push token yet: get a push token on the Registry page."
     }
   end
 

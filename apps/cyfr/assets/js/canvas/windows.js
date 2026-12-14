@@ -262,6 +262,7 @@ export const WindowGestures = {
     setTimeout(() => {
       const focused = globalThis.document?.activeElement
       if (!focused || focused.tagName !== "IFRAME" || typeof focused.closest !== "function") return
+      shutCapsuleMenus(globalThis.document)
       const wrapper = focused.closest("[data-canvas-frame]")
       if (!wrapper || !["window", "tile"].includes(wrapper.dataset.canvasPlace)) return
       if (wrapper.dataset.canvasActive === "true" || !this._connected) return
@@ -401,4 +402,17 @@ function relative(element, area) {
 function tileShare(wrapper) {
   const share = Number.parseInt(wrapper.dataset.canvasTileShare ?? wrapper.dataset.canvasShare ?? "", 10)
   return Number.isInteger(share) && share >= 1 && share <= 10000 ? share : DEFAULT_SHARE
+}
+
+// A full app's More menu open as the page loses focus to a frame, whose
+// keys the page never hears: shut, as Escape on the page shuts it, and
+// More told it is collapsed (`canvas_live.ex`'s `shut_menu/2`).
+export function shutCapsuleMenus(doc) {
+  if (!doc || typeof doc.querySelectorAll !== "function") return
+  for (const menu of doc.querySelectorAll('[id^="capsule-menu-"]')) {
+    if (!menu.style || menu.style.display === "none" || menu.style.display === "") continue
+    menu.style.display = "none"
+    const more = doc.querySelector(`[aria-controls="${menu.id}"]`)
+    if (more) more.setAttribute("aria-expanded", "false")
+  }
 }

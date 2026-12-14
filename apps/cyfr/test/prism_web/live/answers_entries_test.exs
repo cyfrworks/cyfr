@@ -242,7 +242,7 @@ defmodule PrismWeb.AnswersEntriesTest do
         render_click(view, "sync", %{})
       end)
 
-      refute shows?(view, "Sync failed")
+      refute shows?(view, "Getting a push token failed")
 
       assert shows?(
                view,
@@ -263,7 +263,7 @@ defmodule PrismWeb.AnswersEntriesTest do
       end)
 
       assert_push_event(view, "system_layer:hop", %{url: ^url})
-      assert shows?(view, "Sign the sync with your passkey in the new tab.")
+      assert shows?(view, "Sign the request for a push token with your passkey in the new tab.")
     end
   end
 

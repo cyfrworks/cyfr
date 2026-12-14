@@ -329,7 +329,7 @@ defmodule Compendium.OCI.Errors do
   # A sync mends only a push token the refused request carried. A read
   # carries none, so its refusal is the registry's own, with no advice.
   def actionable_hint(%__MODULE__{reason: :unauthorized, credential: credential}) do
-    if carried_token?(credential), do: "Sync your push tokens on the Registry page.", else: ""
+    if carried_token?(credential), do: "Get a push token on the Registry page.", else: ""
   end
 
   # The local credential store could not answer (`Compendium.OCI.Auth`):
