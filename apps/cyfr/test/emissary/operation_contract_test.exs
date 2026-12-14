@@ -77,7 +77,7 @@ defmodule Emissary.OperationContractTest do
     # connection calls it (`traced/0`).
     owner = {Cyfr.Providers.FrameState, :handle, 3}
     on_exit(fn -> :erlang.trace_pattern(owner, false, [:global]) end)
-    1 = :erlang.trace_pattern(owner, true, [:global])
+    1 = :erlang.trace_pattern(owner, [{:_, [], [{:return_trace}]}], [:global])
     :ok
   end
 
@@ -252,7 +252,17 @@ defmodule Emissary.OperationContractTest do
         do: driver.(tool, Map.put(args, "action", action)),
         else: drive(fixture, driver, tool, Map.put(args, "action", action))
 
-    got = %{answer: answer, received: Mirror.received() ++ traced(), receipt: receipt(tool)}
+    mirrored = Mirror.received()
+    {calls, answers} = traced()
+
+    got = %{
+      answer: answer,
+      received: mirrored ++ calls,
+      # What the owner answered: the mirror what it received, the frame
+      # state's owner what it returned.
+      answered: Enum.map(mirrored, &Mirror.answer(elem(&1, 1))) ++ answers,
+      receipt: receipt(tool)
+    }
 
     want =
       expected(
@@ -297,7 +307,7 @@ defmodule Emissary.OperationContractTest do
         case Prima.Operation.cast(definition, Map.put(reached, "action", action)) do
           {:ok, cast} ->
             logged = Prima.Sanitizer.sanitize(Prima.Arg.logged(operation.args, reached))
-            {:passed, cast, Map.put(logged, "action", action), door, plane}
+            {:passed, cast, Map.put(logged, "action", action), door, plane, :frame_state}
 
           {:error, reason} ->
             refusal = Prima.Refusal.classify(reason)
@@ -337,7 +347,7 @@ defmodule Emissary.OperationContractTest do
         logged = Map.merge(Map.put(given, "action", action), stamps)
 
         arrived = Map.merge(Map.put(outcome["passed"], "action", action), stamps)
-        {:passed, arrived, logged, door, plane}
+        {:passed, arrived, logged, door, plane, driver}
     end
   end
 
@@ -381,13 +391,19 @@ defmodule Emissary.OperationContractTest do
   # Once the owner received what the cast passed, its answer is its own:
   # a real owner's refusal (a stale revision, its key's grammar) is no
   # adapter's.
-  defp compare({:passed, arrived, logged, door, plane}, got) do
+  defp compare({:passed, arrived, logged, door, plane, driver}, got) do
     cond do
       got.received == [] and refusal(got.answer) != nil ->
         {:error, "was refused #{inspect(got.answer)}"}
 
+
       got.received !== [{elem(hd(got.received ++ [{nil, nil}]), 0), arrived}] ->
         {:error, "the owner received #{inspect(got.received)}, not #{inspect(arrived)}"}
+
+      # What the owner answered reaches the caller, in the caller's form.
+      delivered(driver, got.answer) !== owned(driver, hd(got.answered)) ->
+        {:error,
+         "answered #{inspect(got.answer)}, not #{inspect(owned(driver, hd(got.answered)))}"}
 
       got.receipt !== [{"admitted", nil, plane_name(plane), door_name(door), logged}] ->
         {:error, "the gate recorded #{inspect(got.receipt)}, not #{inspect(logged)}"}
@@ -396,6 +412,35 @@ defmodule Emissary.OperationContractTest do
         :ok
     end
   end
+
+  # The owner's answer as the driver's caller receives it: the result
+  # itself, the wire's as its text content, a frame's put as the revision
+  # saved or the word it was refused with, and a request only as approved:
+  # its frame is told nothing more.
+  defp delivered(driver, {:ok, result})
+       when driver in [:screen, :assistant, :frame_action, :chain, :turn, :device],
+       do: result
+
+  defp delivered(:wire, {:ok, %{"result" => %{"isError" => false, "content" => [content]}}}),
+    do: Jason.decode!(content["text"])
+
+  defp delivered(:request, {:answer, {"decided", %{"outcome" => "approved"} = decided}}),
+    do: {:approved, Map.keys(decided)}
+
+  defp delivered(:frame_state, {:ok, %{"type" => "saved", "revision" => revision}}),
+    do: {:saved, revision}
+
+  defp delivered(:frame_state, {:refused, {:word, word}, nil}), do: {:refused, word}
+  defp delivered(_driver, answer), do: {:undelivered, answer}
+
+  # The owner's answer in the driver's form.
+  defp owned(:request, _answer), do: {:approved, ["call", "outcome"]}
+  defp owned(:frame_state, {:ok, %{revision: revision}}), do: {:saved, revision}
+  # A frame's put is refused by a word, its class's (`Prima.TinctureWire`):
+  # its protocol carries no sentence.
+  defp owned(:frame_state, {:error, reason}),
+    do: {:refused, Atom.to_string(Prima.Refusal.classify(reason).class)}
+  defp owned(_driver, answer), do: answer
 
   # A request's preview is the confirmation's owner's
   # (`Sanctum.Consent.request_preview/4`): what it cannot show the person
@@ -698,13 +743,17 @@ defmodule Emissary.OperationContractTest do
   end
 
   # What the frame state's owner was handed since the last read, as
-  # `{tool, args}`, from the calls traced on a frame's connection.
-  defp traced do
+  # `{tool, args}`, and what it returned, from the calls traced on a
+  # frame's connection.
+  defp traced(calls \\ [], answers \\ []) do
     receive do
       {:trace, _pid, :call, {Cyfr.Providers.FrameState, :handle, [tool, _ctx, args]}} ->
-        [{tool, args} | traced()]
+        traced([{tool, args} | calls], answers)
+
+      {:trace, _pid, :return_from, {Cyfr.Providers.FrameState, :handle, 3}, answer} ->
+        traced(calls, [answer | answers])
     after
-      0 -> []
+      0 -> {Enum.reverse(calls), Enum.reverse(answers)}
     end
   end
 

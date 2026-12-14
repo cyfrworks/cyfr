@@ -7,7 +7,7 @@ defmodule Cyfr.Test.OperationContractMirror do
   own tool names, for the operation contract's check
   (`Emissary.OperationContractTest`): each tool `t` of the catalog is
   `mirror_t` here, each action the same action with the same arguments,
-  and its handler records what it receives and answers `{:ok, %{}}`.
+  and its handler records what it receives and answers what it received (`answer/1`).
 
   What decides whether a call is admitted besides its arguments is
   simplified alike for every action: each is a change (`kind: :write`)
@@ -69,10 +69,14 @@ defmodule Cyfr.Test.OperationContractMirror do
     end
   end
 
+  @doc "What the mirror answers a call that received `args`: what it received."
+  @spec answer(map()) :: map()
+  def answer(args), do: %{"received" => args}
+
   @impl true
   def handle(tool, _ctx, args) do
     :ets.insert(@table, {System.unique_integer([:monotonic]), {tool, args}})
-    {:ok, %{}}
+    {:ok, answer(args)}
   end
 
   defmodule Asked do
