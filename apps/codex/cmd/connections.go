@@ -5,6 +5,7 @@ package cmd
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/cyfr/codex/internal/ops"
 	"github.com/cyfr/codex/internal/prompt"
@@ -143,7 +144,20 @@ var connectionsRemoveCmd = &cobra.Command{
 		if err != nil || name == "" {
 			return err
 		}
-		result, err := newClient().CallTool(cmd.Context(), ops.Connections, ops.ConnectionsDeleteArgs{Name: name})
+		// The ask is the catalog's, for every command alike (destroyAsk). A
+		// remove names its connection: it is read first and the remove
+		// carries its id, so a connection made since under that name is
+		// left (connections.delete refuses it).
+		client := newClient()
+		read, err := client.CallTool(cmd.Context(), ops.Connections, ops.ConnectionsGetArgs{Name: name})
+		if err != nil {
+			return handleToolError(err)
+		}
+		id, _ := read["id"].(string)
+		if id == "" {
+			return fmt.Errorf("the connection %s names no connection id", name)
+		}
+		result, err := client.CallTool(cmd.Context(), ops.Connections, ops.ConnectionsDeleteArgs{Name: name, Id: ops.Value(id)})
 		return printDone(result, err, "Connection '%s' removed.\n", name)
 	},
 }

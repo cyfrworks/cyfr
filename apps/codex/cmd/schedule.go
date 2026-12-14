@@ -188,19 +188,28 @@ var scheduleDeleteCmd = &cobra.Command{
 	Short: "Delete a cron schedule",
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
+		// The ask is the catalog's, for every command alike (destroyAsk). A
+		// delete names its schedule: it is read first, as an update reads
+		// it, and the delete carries the id read, so a schedule made since
+		// under that name is left. The person is asked for what they gave;
+		// the call sends the id. What went is the ask's own line with no
+		// terminal, and the owner's answer below on both roads.
 		client := newClient()
-
-		result, err := client.CallTool(cmd.Context(), ops.Schedule, ops.ScheduleDeleteArgs{ScheduleId: args[0]})
+		read, err := client.CallTool(cmd.Context(), ops.Schedule, ops.ScheduleGetArgs{ScheduleId: args[0]})
 		if err != nil {
 			return handleToolError(err)
 		}
-
-		if flagJSON {
-			output.JSON(result)
-		} else {
-			fmt.Printf("Deleted the schedule %s.\n", str(result["name"]))
+		id, _ := read["schedule_id"].(string)
+		if id == "" {
+			return fmt.Errorf("the schedule %s names no schedule id", args[0])
 		}
-		return nil
+
+		result, err := client.CallToolAsked(cmd.Context(), ops.Schedule,
+			ops.ScheduleDeleteArgs{ScheduleId: args[0]}, ops.ScheduleDeleteArgs{ScheduleId: id})
+		if err != nil {
+			return handleToolError(err)
+		}
+		return renderResult(result)
 	},
 }
 

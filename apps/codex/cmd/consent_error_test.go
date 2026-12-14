@@ -173,6 +173,15 @@ func newCLIServer(t *testing.T, expiresAt string, answers ...string) *cliServer 
 			io.WriteString(w, `{"jsonrpc":"2.0","id":1,"error":{"code":`+code+`,"message":"answered `+code+`"}}`)
 			return
 		}
+		// A refusal the gate answers before any handler runs: a refused
+		// caller's JSON-RPC error, insufficient_permissions at 403, with the
+		// gate's own sentence (Emissary.MCP.Router's protocol_error).
+		if sentence, ok := strings.CutPrefix(answer, "refused:"); ok {
+			message, _ := json.Marshal(sentence)
+			w.WriteHeader(http.StatusForbidden)
+			io.WriteString(w, `{"jsonrpc":"2.0","id":1,"error":{"code":-33004,"message":`+string(message)+`}}`)
+			return
+		}
 		if strings.HasPrefix(answer, "cnf_") {
 			pending, err := s.signal.answer(answer, s.expiresAt)
 			if err != nil {

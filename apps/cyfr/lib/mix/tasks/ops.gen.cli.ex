@@ -18,8 +18,10 @@ defmodule Mix.Tasks.Ops.Gen.Cli do
   (`Sanctum.ApiKey.permissions/0`); the plain sentence for each of
   CYFR's words its help shows (`Prima.Glossary.sentence/1`); and each
   operation that declares what it destroys, with the argument that names
-  it and its words sentence (`Prima.Operation`'s `destroys`), which every
-  command asks for at a terminal before it calls.
+  it, its words sentence (`Prima.Operation`'s `destroys`), which every
+  command asks for at a terminal before it calls, and whether only a
+  person makes it: the consent the gate reads from the same declaration
+  (`Prima.Operation.annotations/1`'s `consent: :interactive`).
 
   It also writes the operation contract's vector,
   `tests/fixtures/operation_contract.json`, that every caller of the gate
@@ -198,7 +200,12 @@ defmodule Mix.Tasks.Ops.Gen.Cli do
             "#{Jason.encode!(field)}: #{Jason.encode!(label)}"
           end)
 
-        ~s(\t#{name}: {Arg: #{Jason.encode!(arg)}, Sentence: #{Jason.encode!(sentence)}, ) <>
+        # The gate's own source: an act whose annotation the gate sends to
+        # the interactive check admits a signed-in person alone.
+        person = Prima.Operation.annotations(operation)[:consent] == :interactive
+
+        ~s(\t#{name}: {Arg: #{Jason.encode!(arg)}, Person: #{person}, ) <>
+          ~s(Sentence: #{Jason.encode!(sentence)}, ) <>
           ~s(Labels: map[string]string{#{labels}}},)
       end
       |> Enum.join("\n")
@@ -251,11 +258,14 @@ defmodule Mix.Tasks.Ops.Gen.Cli do
     }
 
     // Destroy is what an operation declares it destroys (Prima.Operation's
-    // destroys): the argument whose value names it; the operation's words
-    // sentence, what a person reads before they type that value; and its
-    // words labels, the fields of its answer said after it ran, by label.
+    // destroys): the argument whose value names it; Person, true when the
+    // gate admits only a signed-in person to it (its consent: :interactive),
+    // which an API key never is; the operation's words sentence, what a
+    // person reads before they type that value; and its words labels, the
+    // fields of its answer said after it ran, by label.
     type Destroy struct {
       Arg      string
+      Person   bool
       Sentence string
       Labels   map[string]string
     }

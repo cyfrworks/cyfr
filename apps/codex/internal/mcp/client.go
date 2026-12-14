@@ -95,9 +95,10 @@ const (
 // answers that error.
 type ConfirmFunc func(ctx context.Context, pending *ConfirmationError, again bool) error
 
-// DestroyFunc stands around every tool call, named and with its encoded
-// arguments: it runs call, or answers an error and runs nothing. call is
-// the whole exchange, a confirmation's wait and repeat included.
+// DestroyFunc stands around every tool call, named and with the encoded
+// arguments it asks with: it runs call, or answers an error and runs
+// nothing. call is the whole exchange, a confirmation's wait and repeat
+// included, and sends the call's own arguments (CallToolAsked).
 type DestroyFunc func(ctx context.Context, name string, args json.RawMessage, call func() (map[string]any, error)) (map[string]any, error)
 
 // Client is a JSON-RPC 2.0 MCP client over HTTP.
@@ -270,6 +271,18 @@ func (c *Client) CallTool(ctx context.Context, name string, args any) (map[strin
 // the signal's id (repeatConfirmed), so every command meets a fresh
 // confirmation the same way.
 func (c *Client) CallToolWithProgress(ctx context.Context, name string, args any, onProgress ProgressFunc) (map[string]any, error) {
+	return c.callAsked(ctx, name, args, args, onProgress)
+}
+
+// CallToolAsked invokes a tool whose call sends args while c.Destroy asks
+// with asked: what the person gave, such as a name, where the call carries
+// what was read for it, such as that name's id, so a thing made since
+// under the name is left.
+func (c *Client) CallToolAsked(ctx context.Context, name string, asked, args any) (map[string]any, error) {
+	return c.callAsked(ctx, name, asked, args, nil)
+}
+
+func (c *Client) callAsked(ctx context.Context, name string, asked, args any, onProgress ProgressFunc) (map[string]any, error) {
 	encoded, err := encodeArguments(args)
 	if err != nil {
 		return nil, err
@@ -282,7 +295,11 @@ func (c *Client) CallToolWithProgress(ctx context.Context, name string, args any
 	if c.Destroy == nil {
 		return call()
 	}
-	return c.Destroy(ctx, name, encoded, call)
+	askedWith, err := encodeArguments(asked)
+	if err != nil {
+		return nil, err
+	}
+	return c.Destroy(ctx, name, askedWith, call)
 }
 
 // repeatConfirmed waits for the person and repeats a call answered
