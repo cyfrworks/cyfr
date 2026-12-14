@@ -38,7 +38,8 @@ defmodule Sanctum.Providers.Share do
       Arg.new("audience", :string,
         required: true,
         enum: Arca.Shares.audiences(),
-        description: "Who may use it: everyone on this CYFR, or the people of one shared thread"
+        description:
+          "Who it is offered to: everyone on this CYFR, or the people of one shared thread"
       )
 
     thread_id =
@@ -82,14 +83,14 @@ defmodule Sanctum.Providers.Share do
       cap.(
         "person_daily",
         "Requests one person may make through it each day; 0 admits none; null, or " <>
-          "leaving it out when sharing, is no limit"
+          "omitted at create, is no limit"
       )
 
     total_daily =
       cap.(
         "total_daily",
         "Requests everyone together may make through it each day; 0 admits none; null, " <>
-          "or leaving it out when sharing, is no limit"
+          "or omitted at create, is no limit"
       )
 
     owner = [planes: [:external], consent: :interactive]

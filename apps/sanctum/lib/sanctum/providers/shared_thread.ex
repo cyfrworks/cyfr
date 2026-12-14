@@ -44,7 +44,7 @@ defmodule Sanctum.Providers.SharedThread do
           [
             Arg.new("user", :string,
               required: true,
-              description: "The other person's user id — anyone on this CYFR"
+              description: "pair: the other person's user id — anyone on this CYFR"
             )
           ],
           :write,
@@ -83,7 +83,7 @@ defmodule Sanctum.Providers.SharedThread do
             Arg.new("last", :boolean,
               required: true,
               description:
-                "True when you are the last person in it, as its seats show, so leaving closes it for everyone; false when others remain. Refused when that moved"
+                "leave: true when you are the last person in it, as people shows, so leaving closes it for everyone; false when others remain. The leave is refused when that moved"
             )
           ],
           :write,
@@ -131,7 +131,8 @@ defmodule Sanctum.Providers.SharedThread do
           [
             Arg.new("name", :string,
               max: 200,
-              description: "Only those whose name holds this text, letters in either case"
+              description:
+                "people_here: only the people whose name holds this text, letters in either case"
             )
           ],
           :read,
@@ -161,7 +162,7 @@ defmodule Sanctum.Providers.SharedThread do
             Arg.new("on", :boolean,
               required: true,
               description:
-                "True to tell your Aqua when anyone, you among them, changes this thread's state; false to stop"
+                "tell_aqua: true to tell your Aqua when anyone, you among them, changes this thread's state; false to stop"
             )
           ],
           :write,
@@ -177,14 +178,14 @@ defmodule Sanctum.Providers.SharedThread do
           [
             thread(),
             Arg.new("user_id", :string,
-              description: "The person's user id, when already on this CYFR"
+              description: "The person's user id, when already on this CYFR (add)"
             ),
             Arg.new("identifier", :string,
-              description: "The person's identifier (per_…), in place of a user id"
+              description: "The person's identifier (per_…), in place of a user id (add)"
             ),
             Arg.new("handle", :string,
               description:
-                "The person's handle at the registry (@name or name), in place of a user id or identifier"
+                "The person's handle at the registry (@name or name), in place of a user id or identifier (add)"
             )
           ],
           :write,
@@ -218,7 +219,8 @@ defmodule Sanctum.Providers.SharedThread do
             thread(),
             Arg.new("user_id", :string,
               required: true,
-              description: "The user id of the person to take out, someone else seated in it"
+              description:
+                "remove: the user id of the person to take out, someone else seated in it; an invitation goes by withdraw, and you go by leave"
             )
           ],
           :destructive,
@@ -254,7 +256,7 @@ defmodule Sanctum.Providers.SharedThread do
             thread(),
             Arg.new("identifier", :string,
               required: true,
-              description: "The identifier (per_…) whose invitation goes"
+              description: "withdraw: the identifier (per_…) whose invitation goes"
             )
           ],
           :write,
@@ -275,7 +277,7 @@ defmodule Sanctum.Providers.SharedThread do
         op(
           "post",
           "Post to shared thread",
-          [thread(), Arg.new("content", :string, required: true, description: "The words")],
+          [thread(), Arg.new("content", :string, required: true, description: "post: the words")],
           :write,
           answers: [message_answer()]
         ),
@@ -286,12 +288,12 @@ defmodule Sanctum.Providers.SharedThread do
             thread(),
             Arg.new("after_seq", :integer,
               min: 0,
-              description: "Only those after this seq (default 0)"
+              description: "messages: only those after this seq (default 0)"
             ),
             Arg.new("limit", :integer,
               min: 1,
               max: Arca.SharedMessages.max_page(),
-              description: "Page size (default and ceiling 500)"
+              description: "messages: page size (default and ceiling 500)"
             )
           ],
           :read,
@@ -316,7 +318,7 @@ defmodule Sanctum.Providers.SharedThread do
           "Attach to shared thread",
           [
             thread(),
-            Arg.new("content", :string, description: "Words to go with the files"),
+            Arg.new("content", :string, description: "attach: words to go with the files"),
             Arg.new(
               "files",
               {:array,
@@ -331,7 +333,7 @@ defmodule Sanctum.Providers.SharedThread do
                )},
               required: true,
               description:
-                "The files as {filename, media_type, data} with base64 data, sent as one message"
+                "attach: the files as {filename, media_type, data} with base64 data, posted as one message"
             )
           ],
           :write,
@@ -365,7 +367,7 @@ defmodule Sanctum.Providers.SharedThread do
     do:
       Arg.new("title", :string,
         required: required,
-        description: "The thread's title"
+        description: "The thread's title (create, rename)"
       )
 
   # What shared_thread's actions answer, as `Sanctum.SharedThreads` builds

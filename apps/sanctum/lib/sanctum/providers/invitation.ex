@@ -48,15 +48,15 @@ defmodule Sanctum.Providers.Invitation do
             Arg.new("thread_id", :string,
               description:
                 "The shared thread the newcomer is seated in, which you sit in. " <>
-                  "Left out, the invitation seats them in no thread: the platform administrator's alone"
+                  "Left out, the invitation seats them in no thread: the platform administrator's alone (create)"
             ),
             Arg.new("name", :string,
               description:
-                "The name offered to the newcomer, filled in on their invitation page; they may choose another"
+                "The name offered to the newcomer, filled in on their invitation page; they may choose another (create)"
             ),
             Arg.new("request", :string,
               description:
-                "A private invitation: the request the newcomer's CYFR app shows, cyfr-join/1/<key>. That installation alone reaches this CYFR through its link until the invitation is used, and is among the newcomer's devices after"
+                "A private invitation: the request the newcomer's CYFR app shows, cyfr-join/1/<key>. That installation alone reaches this CYFR through its link until the invitation is used, and is on the newcomer's device list after (create)"
             )
           ],
           kind: :write,
@@ -91,7 +91,7 @@ defmodule Sanctum.Providers.Invitation do
           [
             Arg.new("invitation_id", :string,
               required: true,
-              description: "The invitation's id"
+              description: "The invitation's id, as list answers it (revoke)"
             )
           ],
           reduces_authority: true,

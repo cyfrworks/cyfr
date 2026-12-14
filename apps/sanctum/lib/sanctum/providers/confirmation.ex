@@ -115,7 +115,7 @@ defmodule Sanctum.Providers.Confirmation do
             Arg.new("answer", :json,
               required: true,
               description:
-                "The signed answer, from a passkey at the account pages or from your device"
+                "confirm: the answer to the confirmation's request, from a passkey at the account pages or from your device"
             )
           ],
           kind: :write,
@@ -142,7 +142,8 @@ defmodule Sanctum.Providers.Confirmation do
           "List your pending confirmations",
           [
             Arg.new("request", :string,
-              description: "One confirmation's ref, to read that record alone"
+              description:
+                "pending: one pending confirmation's ref, to read that request's record alone"
             )
           ],
           kind: :read,
@@ -182,7 +183,8 @@ defmodule Sanctum.Providers.Confirmation do
     do:
       Arg.new("ref", :string,
         required: true,
-        description: "The confirmation's ref, as the prompt.changes stream names it"
+        description:
+          "The pending confirmation's ref, as confirmation.pending and the prompt.changes stream name it"
       )
 
   defp state,

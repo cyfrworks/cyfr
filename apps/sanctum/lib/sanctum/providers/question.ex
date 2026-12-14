@@ -60,7 +60,7 @@ defmodule Sanctum.Providers.Question do
           "List the questions runs are waiting on you to answer",
           [
             Arg.new("ref", :string,
-              description: "One question's ref, to read that question alone"
+              description: "pending: one question's ref, to read that question alone"
             )
           ],
           kind: :read,
@@ -88,7 +88,7 @@ defmodule Sanctum.Providers.Question do
             Arg.new("answer", :json,
               required: true,
               description:
-                "{effect: allow or deny, lasts: once, always or {until: a UTC time}, " <>
+                "answer: {effect: allow or deny, lasts: once, always or {until: a UTC time}, " <>
                   "covers: any_caller or this_caller}"
             ),
             entry()
@@ -148,20 +148,20 @@ defmodule Sanctum.Providers.Question do
             Arg.new("line", :string,
               required: true,
               description:
-                "The line, as http <host>, credential <need> <host or provider>, " <>
+                "set: the line, as http <host>, credential <need> <host or provider>, " <>
                   "storage <act> <declared path>, secret <need> or ask <action>"
             ),
             Arg.new("declaration_digest", :string,
               required: true,
               description:
-                "For an ask line, the digest of the action's name and title as you were " <>
+                "set: for an ask line, the digest of the action's name and title as you were " <>
                   "shown them; for any other line, the SHA-256 of the line's text " <>
                   "(64 lowercase hexadecimal characters)"
             ),
             Arg.new("standing", :json,
               required: true,
               description:
-                "{effect: allow or deny, until: null or a UTC time, caller: any or a " <>
+                "set: {effect: allow or deny, until: null or a UTC time, caller: any or a " <>
                   "caller; any only for an ask line}"
             ),
             entry()
@@ -183,7 +183,7 @@ defmodule Sanctum.Providers.Question do
           [
             Arg.new("id", :string,
               required: true,
-              description: "The permission's id"
+              description: "forget: the permission's id, as question.answers lists it"
             )
           ],
           kind: :write,
@@ -204,7 +204,8 @@ defmodule Sanctum.Providers.Question do
     do:
       Arg.new("ref", :string,
         required: true,
-        description: "The question's ref, as the prompt.changes stream names it"
+        description:
+          "The question's ref, as question.pending and the prompt.changes stream name it"
       )
 
   # What question's actions answer: a waiting question as a surface draws

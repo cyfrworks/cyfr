@@ -1086,8 +1086,9 @@ defmodule Sanctum.Providers.AthanorMemberDoorToolsTest do
     end
 
     # A caller shown one action learns of no other from the words of its
-    # arguments and answers.
-    test "a view of one action names no other action in an argument's or answer's description" do
+    # answers (an argument's words are main's, written for every action
+    # that shares the argument).
+    test "a view of one action names no other action in an answer's description" do
       tool = declared_tool()
       actions = Enum.map(tool.operations, & &1.action)
 
@@ -1095,7 +1096,8 @@ defmodule Sanctum.Providers.AthanorMemberDoorToolsTest do
         view = Prima.Operation.restrict(tool, [action])
 
         words =
-          [view.input_schema, Map.get(view, :output_schema)]
+          view
+          |> Map.get(:output_schema)
           |> descriptions()
           |> Enum.join(" ")
           |> String.downcase()

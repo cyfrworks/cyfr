@@ -134,12 +134,12 @@ defmodule Sanctum.Providers.Door do
             Arg.new("value", :string,
               required: true,
               description:
-                "A person identifier (per_…), a handle (@name) or *. A handle is resolved at the registry and its identifier written, labelled with the handle"
+                "A person identifier (per_…), a handle (@name) or * to allow; a person's id (usr_…), a person identifier or a handle to deny. A handle is resolved at the registry and its identifier written, labelled with the handle (allow, deny)"
             ),
-            Arg.new("note", :string, nullable: true, description: "Why"),
+            Arg.new("note", :string, nullable: true, description: "Why (allow, deny)"),
             Arg.new("resolved", :string,
               description:
-                "What value named when the change was asked about: the identifier a handle named, else value itself. A value that names something else now is refused and nothing is written"
+                "What value named when the change was asked about: the identifier a handle named, else value itself. A value that names something else now is refused and nothing is written (allow, deny)"
             )
           ],
           scope: :platform,
@@ -176,12 +176,12 @@ defmodule Sanctum.Providers.Door do
             Arg.new("value", :string,
               required: true,
               description:
-                "A person's id (usr_…), a person identifier (per_…) or a handle (@name). A handle is resolved at the registry and its identifier written, labelled with the handle"
+                "A person identifier (per_…), a handle (@name) or * to allow; a person's id (usr_…), a person identifier or a handle to deny. A handle is resolved at the registry and its identifier written, labelled with the handle (allow, deny)"
             ),
-            Arg.new("note", :string, nullable: true, description: "Why"),
+            Arg.new("note", :string, nullable: true, description: "Why (allow, deny)"),
             Arg.new("resolved", :string,
               description:
-                "What value named when the change was asked about: the identifier a handle named, else value itself. A value that names something else now is refused and nothing is written"
+                "What value named when the change was asked about: the identifier a handle named, else value itself. A value that names something else now is refused and nothing is written (allow, deny)"
             )
           ],
           scope: :platform,
@@ -219,11 +219,11 @@ defmodule Sanctum.Providers.Door do
           "remove",
           "Remove a sign-in allowlist entry",
           [
-            Arg.new("id", :string, required: true, description: "Entry id"),
+            Arg.new("id", :string, required: true, description: "Entry id (remove, resolve)"),
             Arg.new("effect", :string,
               required: true,
               description:
-                "The entry's effect as the allowlist shows it: only an entry still of that effect is removed",
+                "The entry's effect as door.list shows it: only an entry still of that effect is removed (remove)",
               enum: ["allow", "deny"]
             )
           ],
@@ -265,10 +265,10 @@ defmodule Sanctum.Providers.Door do
           "resolve",
           "Resolve a sign-in request",
           [
-            Arg.new("id", :string, required: true, description: "Entry id"),
+            Arg.new("id", :string, required: true, description: "Entry id (remove, resolve)"),
             Arg.new("decision", :string,
               required: true,
-              description: "Whether the identifier is let in or its ask dropped",
+              description: "For resolve",
               enum: ["allow", "reject"]
             )
           ],
@@ -298,7 +298,7 @@ defmodule Sanctum.Providers.Door do
             Arg.new("person", :string,
               required: true,
               description:
-                "A person of this CYFR: their id (usr_…), their account's identifier (per_…) or the name they hold here (@name)"
+                "A person of this CYFR: their id (usr_…), their account's identifier (per_…) or the name they hold here (@name) (mark_admin, clear_admin)"
             )
           ],
           scope: :platform,
@@ -318,7 +318,7 @@ defmodule Sanctum.Providers.Door do
             Arg.new("person", :string,
               required: true,
               description:
-                "A person of this CYFR: their id (usr_…), their account's identifier (per_…) or the name they hold here (@name)"
+                "A person of this CYFR: their id (usr_…), their account's identifier (per_…) or the name they hold here (@name) (mark_admin, clear_admin)"
             )
           ],
           scope: :platform,
