@@ -2486,7 +2486,7 @@ print(f"{sum(float(n) * units[u] for n, u in parts):g}")')"
   ok "the stream is open and acknowledged"
 
   step "the person adds the upstream as a connection, on the console"
-  answer="$(cyfr_fixture console "$token" connections/create "{\"name\": \"$UPSTREAM_SERVER\", \"config\": {
+  answer="$(cyfr_fixture console "$token" connections.create "{\"name\": \"$UPSTREAM_SERVER\", \"config\": {
       \"url\": \"http://$UPSTREAM_HOST:8080/mcp\", \"console\": true, \"timeout_ms\": 110000}}")"
   [ "$(jget "$answer" ok status)" = ready ] && [ "$(jget "$answer" ok tool_names)" = '["hold"]' ] ||
     fail "connections create did not answer a ready connection with the tool hold: ${answer:0:600}"
@@ -3073,7 +3073,7 @@ files_run() {
         {:ok, console} = Sanctum.Caller.establish(instance, {:session, \"$1\"}, entry: :loopback, via: :screen)
         args = Jason.decode!(~S($3))
 
-        case PrismWeb.Ops.call_tool(%{console | origin: :interactive}, \"execution/run\",
+        case PrismWeb.Ops.call_tool(%{console | origin: :interactive}, \"execution.run\",
                %{\"reference\" => \"r:local.files:1.0.2\", \"function\" => \"api#$2\", \"args\" => args}) do
           {:ok, ran} -> %{ok: ran}
           {:error, reason} -> %{error: inspect(reason)}
@@ -3166,7 +3166,7 @@ runtime_case() {
       {:ok, console} = Sanctum.Caller.establish(instance, {:session, \"$token\"}, entry: :loopback, via: :screen)
       ctx = %{console | origin: :interactive}
       set = fn line ->
-        {:ok, _} = PrismWeb.Ops.call_tool(ctx, \"question/set\", %{\"publisher\" => \"local\",
+        {:ok, _} = PrismWeb.Ops.call_tool(ctx, \"question.set\", %{\"publisher\" => \"local\",
           \"name\" => \"files\", \"line\" => line, \"declaration_digest\" => Sanctum.Questions.line_digest(line),
           \"standing\" => %{\"effect\" => \"allow\", \"until\" => nil, \"caller\" => \"person\"}})
         line

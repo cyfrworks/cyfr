@@ -476,8 +476,8 @@ PROGRAM_UID="" PROGRAM_HOME=""
 program_make() {
   local args made said why
   fill_ready
-  args="$(python3 -I -c 'import json, sys; print(json.dumps({"action": "create", "name": "update-proof-kept", "config": {"talk": "mcp", "home": "kept", "console": True, "command": sys.argv[1], "env": {}}}))' "$PROGRAM_COMMAND")"
-  made="$(until_ok 60 "$OLD_TREE" confirmed "$TOKEN" programs "$args")" || exit 1
+  args="$(python3 -I -c 'import json, sys; print(json.dumps({"name": "update-proof-kept", "config": {"talk": "mcp", "home": "kept", "console": True, "command": sys.argv[1], "env": {}}}))' "$PROGRAM_COMMAND")"
+  made="$(until_ok 60 "$OLD_TREE" confirmed "$TOKEN" programs.create "$args")" || exit 1
   [ "$(jget "$made" ok home)" = kept ] || fail "the program was not made with its home kept: $made"
   said="$(program_call write "$OLD_TREE" "{\"mark\":\"$MARK\"}")" || exit 1
   PROGRAM_UID="$(jget "$said" uid)" PROGRAM_HOME="$(jget "$said" home)"
@@ -505,17 +505,17 @@ build_runs() {
   local tree="$2" started id status closes why
   if [ "$tree" = "$OLD_TREE" ]; then
     fill_ready
-    until_ok 60 "$tree" console "$TOKEN" entry/create '{"kind":"t","name":"update-proof-build","template":"vite"}' >/dev/null || exit 1
+    until_ok 60 "$tree" console "$TOKEN" entry.create '{"kind":"t","name":"update-proof-build","template":"vite"}' >/dev/null || exit 1
   fi
-  started="$(until_ok 60 "$tree" console "$TOKEN" build/compile "{\"reference\":\"$BUILD_REF\",\"async\":true}")" || exit 1
+  started="$(until_ok 60 "$tree" console "$TOKEN" build.compile "{\"reference\":\"$BUILD_REF\",\"async\":true}")" || exit 1
   id="$(jget "$started" ok build_id)"
   [ -n "$id" ] && [ "$id" != null ] || fail "the build of $BUILD_REF did not start: $started"
   closes=$((SECONDS + 300))
   while :; do
-    status="$(jget "$(fixture "$tree" console "$TOKEN" build/status "{\"build_id\":\"$id\"}")" ok status)"
+    status="$(jget "$(fixture "$tree" console "$TOKEN" build.status "{\"build_id\":\"$id\"}")" ok status)"
     case "$status" in
       compiled) break ;;
-      failed) fail "$1's build of $BUILD_REF failed: $(fixture "$tree" console "$TOKEN" build/status "{\"build_id\":\"$id\"}")" ;;
+      failed) fail "$1's build of $BUILD_REF failed: $(fixture "$tree" console "$TOKEN" build.status "{\"build_id\":\"$id\"}")" ;;
     esac
     [ "$SECONDS" -lt "$closes" ] || fail "$1's build of $BUILD_REF reads '$status' after 300 s"
     sleep 3

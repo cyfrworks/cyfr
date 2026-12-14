@@ -54,7 +54,7 @@ defmodule PrismWeb.LoginLive do
   account is made at the account pages; a later version asks nobody to
   accept again, and using the registry is accepting it. After a registry
   signature completes, the registry's current version
-  (`registry/legal_version`: `policy_version`, `updated_at`) is held to
+  (`registry.legal_version`: `policy_version`, `updated_at`) is held to
   the version this person was last shown, their own preference
   `registry_terms_seen` (`Sanctum.Tenancy.Users.put_prefs/3`). A version
   they were not shown is said in this tab, beside what the act did, with
@@ -402,7 +402,7 @@ defmodule PrismWeb.LoginLive do
   # What the terms call for: `{:show, notice}`, `{:record, user_id,
   # version}` for a person with no version recorded, or `:nothing`.
   defp read_terms(ctx) do
-    with {:ok, answer} <- Ops.call_tool(ctx, "registry/legal_version", %{}),
+    with {:ok, answer} <- Ops.call_tool(ctx, "registry.legal_version", %{}),
          {:ok, version, changed} <- terms(answer),
          {:ok, user} <- Sanctum.Tenancy.Users.get(ctx.instance, ctx.user_id) do
       case Sanctum.Tenancy.Users.prefs(user)["registry_terms_seen"] do

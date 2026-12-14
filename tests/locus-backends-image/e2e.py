@@ -392,7 +392,7 @@ def cyfr_controller(image):
         # canary itself, so the scans below (the call-log and decision
         # rows, and both containers' logs) also show that a typed credential
         # held for confirmation is kept nowhere.
-        held = console("vault", {"action": "create", "name": entry, "kind": "api_key",
+        held = console("vault.create", {"name": entry, "kind": "api_key",
                                  "fields": {"api_key": canary}, "destination": {"hosts": ["fixture.test"]}})
         expect("confirmation_required" in str(held.get("error", "")) and "vault.create" in str(held.get("error", ""))
                and canary not in json.dumps(held),
@@ -401,8 +401,8 @@ def cyfr_controller(image):
         expect(seeded.get("name") == entry, "the release's fixture seeds the canary's entry", seeded)
         # Adding a program asks the confirmation of its whole definition
         # (`program_definition`), which the person's own device gives.
-        created = stack.fixture("confirmed", signed_in["token"], "programs", json.dumps({
-            "action": "create", "name": "e2e-probe", "config": {
+        created = stack.fixture("confirmed", signed_in["token"], "programs.create", json.dumps({
+            "name": "e2e-probe", "config": {
                 "talk": "mcp",
                 "console": True,
                 "command": "node /probe/probe-backend.mjs",

@@ -918,7 +918,7 @@ defmodule PrismWeb.McpServersLiveTest do
     # What a call read at epoch 1, held back while epoch 2 is shown.
     old = :sys.get_state(view.pid).socket
     tag = CyfrWeb.ContextGuard.capture(old.assigns.context)
-    pending = {{:toggle, row.name}, "connections/disable", %{"name" => row.name}}
+    pending = {{:toggle, row.name}, "connections.disable", %{"name" => row.name}}
     outcome = {{:ok, %{}}, {old.assigns.rows, false}, {row.name, old.assigns.detail}}
 
     {:ok, updated} =

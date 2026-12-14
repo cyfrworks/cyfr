@@ -388,7 +388,7 @@ defmodule Prima.MCP.MessageTest do
     end
 
     test "a pending confirmation answers -33505 by its signal and by its class" do
-      signal = {:confirmation_required, %{id: "confirmation-7f3a", operation: "vault/create"}}
+      signal = {:confirmation_required, %{id: "confirmation-7f3a", operation: "vault.create"}}
       refusal = Prima.Refusal.classify(signal)
 
       for where <- [:tools_call, :resources_read, :transport] do

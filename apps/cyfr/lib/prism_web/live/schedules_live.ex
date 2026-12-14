@@ -190,7 +190,6 @@ defmodule PrismWeb.SchedulesLive do
       params
       |> missed_input()
       |> Map.merge(%{
-        "action" => "create",
         "name" => name,
         "reference" => @aqua_line,
         "input" => %{"line" => params["line"] || ""}
@@ -209,7 +208,7 @@ defmodule PrismWeb.SchedulesLive do
           params
           |> missed_input()
           |> Map.merge(input_args)
-          |> Map.merge(%{"action" => "create", "name" => name, "reference" => ref})
+          |> Map.merge(%{"name" => name, "reference" => ref})
           |> timed(cron_of(socket, params))
 
         {:noreply, create_schedule(socket, args)}
@@ -225,7 +224,7 @@ defmodule PrismWeb.SchedulesLive do
     socket = keep_form(socket, params)
 
     with {:ok, args} <- update_args(sched, params, cron_of(socket, params)),
-         {:ok, _} <- call_tool(socket, "schedule", args) do
+         {:ok, _} <- call_tool(socket, "schedule.update", args) do
       {:noreply,
        socket |> close_form() |> fetch_schedules() |> put_flash(:info, "Schedule saved")}
     else
@@ -244,12 +243,11 @@ defmodule PrismWeb.SchedulesLive do
       params
       |> missed_input()
       |> Map.merge(%{
-        "action" => "update",
         "schedule_id" => id,
         "definition" => params["definition"]
       })
 
-    case call_tool(socket, "schedule", args) do
+    case call_tool(socket, "schedule.update", args) do
       {:ok, _} ->
         {:noreply, socket |> fetch_schedules() |> put_flash(:info, "Missed runs saved")}
 
@@ -268,7 +266,7 @@ defmodule PrismWeb.SchedulesLive do
   end
 
   def handle_event("pause", %{"id" => id}, socket) do
-    case call_tool(socket, "schedule", %{"action" => "pause", "schedule_id" => id}) do
+    case call_tool(socket, "schedule.pause", %{"schedule_id" => id}) do
       {:ok, _} ->
         {:noreply, fetch_schedules(socket)}
 
@@ -278,7 +276,7 @@ defmodule PrismWeb.SchedulesLive do
   end
 
   def handle_event("resume", %{"id" => id}, socket) do
-    case call_tool(socket, "schedule", %{"action" => "resume", "schedule_id" => id}) do
+    case call_tool(socket, "schedule.resume", %{"schedule_id" => id}) do
       {:ok, _} ->
         {:noreply, fetch_schedules(socket)}
 
@@ -307,7 +305,7 @@ defmodule PrismWeb.SchedulesLive do
   # row the card names, so it acts on that row, by its id; that row gone
   # since, even with another made under its name, it acts on nothing.
   def handle_event("delete", %{"schedule_id" => id}, socket) do
-    case call_tool(socket, "schedule", %{"action" => "delete", "schedule_id" => id}) do
+    case call_tool(socket, "schedule.delete", %{"schedule_id" => id}) do
       {:ok, %{name: name}} ->
         {:noreply, fetch_schedules(socket) |> put_flash(:info, "Deleted the schedule #{name}")}
 
@@ -325,7 +323,7 @@ defmodule PrismWeb.SchedulesLive do
   end
 
   def handle_event("remove_feed", %{"binding" => id}, socket) do
-    case call_tool(socket, "feed", %{"action" => "remove", "binding" => id}) do
+    case call_tool(socket, "feed.remove", %{"binding" => id}) do
       {:ok, %{feed: name}} ->
         {:noreply, fetch_feeds(socket) |> put_flash(:info, "Removed the feed #{name}")}
 
@@ -432,7 +430,7 @@ defmodule PrismWeb.SchedulesLive do
   end
 
   defp create_schedule(socket, args) do
-    case call_tool(socket, "schedule", args) do
+    case call_tool(socket, "schedule.create", args) do
       {:ok, _} ->
         socket
         |> close_form()
@@ -593,7 +591,6 @@ defmodule PrismWeb.SchedulesLive do
           do: {key, value}
 
     %{
-      "action" => "update",
       "schedule_id" => f(sched, :schedule_id),
       "definition" => f(sched, :definition)
     }
@@ -670,7 +667,7 @@ defmodule PrismWeb.SchedulesLive do
   defp list_schedules(socket, offset, wanted, acc) do
     limit = min(wanted, @tool_page)
 
-    case call_tool(socket, "schedule", %{"action" => "list", "limit" => limit, "offset" => offset}) do
+    case call_tool(socket, "schedule.list", %{"limit" => limit, "offset" => offset}) do
       {:ok, %{schedules: page, more: true, next_offset: next}} when wanted > limit ->
         list_schedules(socket, next, wanted - limit, acc ++ page)
 
@@ -722,7 +719,7 @@ defmodule PrismWeb.SchedulesLive do
   # has none to show.
   # A refused read keeps no rows and says so.
   defp fetch_feeds(socket) do
-    case call_tool(socket, "feed", %{"action" => "list"}) do
+    case call_tool(socket, "feed.list", %{}) do
       {:ok, %{feeds: list}} when is_list(list) ->
         assign(socket, feeds: list, feeds_unread: nil)
 
@@ -743,7 +740,7 @@ defmodule PrismWeb.SchedulesLive do
 
   defp fetch_reagents(socket) do
     all =
-      case call_tool(socket, "entry", %{"action" => "list", "kind" => "r", "limit" => 1000}) do
+      case call_tool(socket, "entry.list", %{"kind" => "r", "limit" => 1000}) do
         {:ok, %{entries: list}} ->
           list
 

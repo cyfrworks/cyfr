@@ -75,12 +75,13 @@ defmodule PrismWeb.AquaLive.Section do
   def provenance_label(_unknown), do: nil
 
   @doc """
-  The page's one door to the `aqua` operation: the console's seam
+  The page's one door to the `aqua` tool's `action`: the console's seam
   (`PrismWeb.Ops.call_tool/3`), so the context is held to the freshness
   rule and the call passes the gate on the caller's external plane. The
   answer is the tool's own, atom-keyed; an agent's `tools` is its
   frontmatter's list of strings.
   """
-  @spec call_aqua(Sanctum.Context.t(), map()) :: {:ok, term()} | {:error, term()}
-  def call_aqua(ctx, args), do: PrismWeb.Ops.call_tool(ctx, "aqua", args)
+  @spec call_aqua(Sanctum.Context.t(), String.t(), map()) :: {:ok, term()} | {:error, term()}
+  def call_aqua(ctx, action, args),
+    do: PrismWeb.Ops.call_tool(ctx, Prima.OperationName.name("aqua", action), args)
 end

@@ -283,7 +283,7 @@ defmodule Aqua.ShareOfferTest do
     )
 
     {:ok, _pulled} =
-      PrismWeb.Ops.call_tool(ctx, "entry/pull", %{"reference" => "t:local.#{name}:1.0.0"})
+      PrismWeb.Ops.call_tool(ctx, "entry.pull", %{"reference" => "t:local.#{name}:1.0.0"})
 
     :ok
   end

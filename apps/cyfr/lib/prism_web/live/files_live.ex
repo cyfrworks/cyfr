@@ -20,16 +20,16 @@ defmodule PrismWeb.FilesLive do
   until a file is written there: storage keeps no empty folder. A held
   folder offers one action, Remove, which lets it go with every held
   folder under it; once a file lands in it, it is a stored folder. Rename
-  and Move are both `file/move`, a rename keeping the folder and a move
+  and Move are both `file.move`, a rename keeping the folder and a move
   the name, offered on stored files and folders under `data/`, where a
   move works.
 
   ## Sending a copy
 
-  Files picked under `data/` are offered, through `file/offer`, to a
+  Files picked under `data/` are offered, through `file.offer`, to a
   person picked from those the person sits with in a shared thread
   (`Sanctum.SharedThreads.people_in_threads_with/1`). The Inbox lists what
-  `file/offers` answers: the offers waiting for the person, each with its
+  `file.offers` answers: the offers waiting for the person, each with its
   files' names and sizes and its sender, accepted into the folder the
   answer names unless the person names another, or declined; the files
   accepted here that are still landing, or that could not be delivered;
@@ -88,7 +88,7 @@ defmodule PrismWeb.FilesLive do
   end
 
   @doc """
-  The offers of a `file/offers` inbox still waiting for the person:
+  The offers of a `file.offers` inbox still waiting for the person:
   offered and not yet past their expiry, one entry per offer carrying its
   files, in the order the inbox lists them. The Files page lists these and
   the topbar counts them.
@@ -173,7 +173,7 @@ defmodule PrismWeb.FilesLive do
   end
 
   def handle_event("open", %{"path" => path}, socket) do
-    case Ops.call_tool(socket, "file/read", %{"path" => path}) do
+    case Ops.call_tool(socket, "file.read", %{"path" => path}) do
       {:ok, file} ->
         {:noreply,
          socket
@@ -197,7 +197,7 @@ defmodule PrismWeb.FilesLive do
     do: {:noreply, assign(socket, :editing, false)}
 
   def handle_event("save", %{"content" => content}, %{assigns: %{open: %{path: path}}} = socket) do
-    case Ops.call_tool(socket, "file/write", %{"path" => path, "content" => content}) do
+    case Ops.call_tool(socket, "file.write", %{"path" => path, "content" => content}) do
       {:ok, _} ->
         {:noreply,
          socket
@@ -308,7 +308,7 @@ defmodule PrismWeb.FilesLive do
         target = Enum.join(Enum.reject([folder, entry.client_name], &(&1 == "")), "/")
 
         result =
-          Ops.call_tool(socket, "file/write", %{
+          Ops.call_tool(socket, "file.write", %{
             "path" => target,
             "content" => Base.encode64(bytes),
             "encoding" => "base64"
@@ -372,7 +372,7 @@ defmodule PrismWeb.FilesLive do
   def handle_event("send_copy", %{"to" => to}, socket) when is_binary(to) and to != "" do
     paths = socket.assigns.selected |> MapSet.to_list() |> Enum.sort()
 
-    case Ops.call_tool(socket, "file/offer", %{"paths" => paths, "to" => to}) do
+    case Ops.call_tool(socket, "file.offer", %{"paths" => paths, "to" => to}) do
       {:ok, %{files: files}} ->
         {:noreply,
          socket
@@ -396,7 +396,7 @@ defmodule PrismWeb.FilesLive do
         folder -> %{"offer_id" => offer_id, "folder" => folder}
       end
 
-    case Ops.call_tool(socket, "file/accept", args) do
+    case Ops.call_tool(socket, "file.accept", args) do
       {:ok, %{folder: folder, receipts: receipts}} ->
         card = accepted(socket.assigns, offer_id, folder, receipts)
 
@@ -413,10 +413,10 @@ defmodule PrismWeb.FilesLive do
   end
 
   def handle_event("decline", %{"offer_id" => offer_id}, socket),
-    do: {:noreply, end_offer(socket, "file/decline", offer_id, "Declined")}
+    do: {:noreply, end_offer(socket, "file.decline", offer_id, "Declined")}
 
   def handle_event("withdraw", %{"offer_id" => offer_id}, socket),
-    do: {:noreply, end_offer(socket, "file/withdraw", offer_id, "Withdrawn")}
+    do: {:noreply, end_offer(socket, "file.withdraw", offer_id, "Withdrawn")}
 
   defp end_offer(socket, operation, offer_id, done) do
     case Ops.call_tool(socket, operation, %{"offer_id" => offer_id}) do
@@ -451,7 +451,7 @@ defmodule PrismWeb.FilesLive do
     }
   end
 
-  # Each receipt's delivery as its owner reads it (`file/accept`'s
+  # Each receipt's delivery as its owner reads it (`file.accept`'s
   # `delivery`).
   defp delivery([_ | _] = deliveries, folder) do
     cond do
@@ -498,7 +498,7 @@ defmodule PrismWeb.FilesLive do
       else: %{card | landed: landed}
   end
 
-  # A card still landing takes what `file/offers` now lists of its
+  # A card still landing takes what `file.offers` now lists of its
   # receipts: a failed one fails it and one still received keeps it
   # landing. None listed proves nothing, since retention removes a failed
   # receipt too: the card says it no longer knows, and only a landing it
@@ -533,7 +533,7 @@ defmodule PrismWeb.FilesLive do
   end
 
   defp move(socket, path, to) do
-    case Ops.call_tool(socket, "file/move", %{"path" => path, "to" => to}) do
+    case Ops.call_tool(socket, "file.move", %{"path" => path, "to" => to}) do
       {:ok, %{moved: moved, to: to}} ->
         open = if match?(%{path: ^moved}, socket.assigns.open), do: nil, else: socket.assigns.open
 
@@ -556,7 +556,7 @@ defmodule PrismWeb.FilesLive do
     do: MapSet.reject(held, &(&1 == path or String.starts_with?(&1, path <> "/")))
 
   defp delete(socket, path) do
-    case Ops.call_tool(socket, "file/delete", %{"path" => path}) do
+    case Ops.call_tool(socket, "file.delete", %{"path" => path}) do
       {:ok, _} ->
         open = if match?(%{path: ^path}, socket.assigns.open), do: nil, else: socket.assigns.open
 
@@ -600,7 +600,7 @@ defmodule PrismWeb.FilesLive do
   # ---- data -----------------------------------------------------------------
 
   defp load(socket) do
-    case Ops.call_tool(socket, "file/list", %{"path" => socket.assigns.path}) do
+    case Ops.call_tool(socket, "file.list", %{"path" => socket.assigns.path}) do
       {:ok, listing} ->
         socket
         |> assign(:listing, listing)
@@ -615,11 +615,11 @@ defmodule PrismWeb.FilesLive do
     end
   end
 
-  # What the page shows of `file/offers`, and nothing more: the offers
+  # What the page shows of `file.offers`, and nothing more: the offers
   # waiting, the receipts with their senders, the offers sent. A failed
   # read says so rather than showing an empty inbox.
   defp load_offers(socket) do
-    case Ops.call_tool(socket, "file/offers") do
+    case Ops.call_tool(socket, "file.offers") do
       {:ok, %{inbox: inbox, outbox: outbox, receipts: receipts}} ->
         senders = Map.new(inbox, &{&1.offer_id, &1.sender})
         receipts = Enum.map(receipts, &Map.put(&1, :sender, Map.get(senders, &1.offer_id)))

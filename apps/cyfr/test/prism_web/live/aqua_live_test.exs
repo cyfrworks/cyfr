@@ -316,7 +316,7 @@ defmodule PrismWeb.AquaLiveTest do
 
     # The person's layout as the gate answers it to them.
     defp layout_keys(ctx) do
-      {:ok, %{document: document}} = PrismWeb.Ops.call_tool(ctx, "layout/get", %{})
+      {:ok, %{document: document}} = PrismWeb.Ops.call_tool(ctx, "layout.get", %{})
       Map.take(document, ["daily", "workspace"])
     end
 
@@ -325,7 +325,7 @@ defmodule PrismWeb.AquaLiveTest do
     # the layout's postures as read back.
     defp placed!(ctx, ref) do
       {:ok, %{document: document, revision: revision}} =
-        PrismWeb.Ops.call_tool(ctx, "layout/get", %{})
+        PrismWeb.Ops.call_tool(ctx, "layout.get", %{})
 
       window = %{
         "tincture" => ref,
@@ -336,7 +336,7 @@ defmodule PrismWeb.AquaLiveTest do
       }
 
       {:ok, _} =
-        PrismWeb.Ops.call_tool(ctx, "layout/edit", %{
+        PrismWeb.Ops.call_tool(ctx, "layout.edit", %{
           "document" => Map.put(document, "postures", %{"desk" => %{"tinctures" => [window]}}),
           "revision" => revision
         })
@@ -345,16 +345,16 @@ defmodule PrismWeb.AquaLiveTest do
     end
 
     defp postures(ctx) do
-      {:ok, %{document: document}} = PrismWeb.Ops.call_tool(ctx, "layout/get", %{})
+      {:ok, %{document: document}} = PrismWeb.Ops.call_tool(ctx, "layout.get", %{})
       document["postures"]
     end
 
     defp name_canvas!(ctx, key, ref) do
       {:ok, %{document: document, revision: revision}} =
-        PrismWeb.Ops.call_tool(ctx, "layout/get", %{})
+        PrismWeb.Ops.call_tool(ctx, "layout.get", %{})
 
       {:ok, _} =
-        PrismWeb.Ops.call_tool(ctx, "layout/edit", %{
+        PrismWeb.Ops.call_tool(ctx, "layout.edit", %{
           "document" => Map.put(document, key, ref),
           "revision" => revision
         })
@@ -580,7 +580,7 @@ defmodule PrismWeb.AquaLiveTest do
       # Pulled as Aqua or the Compendium page pulls it, which the page
       # does not hear.
       {:ok, _pulled} =
-        PrismWeb.Ops.call_tool(ctx, "entry/pull", %{"reference" => "t:local.kanban:1.0.0"})
+        PrismWeb.Ops.call_tool(ctx, "entry.pull", %{"reference" => "t:local.kanban:1.0.0"})
 
       html = view |> element(offer <> " button") |> render_click()
 

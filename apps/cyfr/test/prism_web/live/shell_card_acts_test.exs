@@ -942,7 +942,7 @@ defmodule PrismWeb.ShellCardActsTest do
       before = card(made, first)
 
       assert {:error, :card_not_by_canvas} =
-               PrismWeb.Ops.call_tool(own, "card/act", %{"acts" => [answer(made, first)]})
+               PrismWeb.Ops.call_tool(own, "card.act", %{"acts" => [answer(made, first)]})
 
       assert card(made, first) == before
       assert %{card: %{answer: nil, waits: true}} = before

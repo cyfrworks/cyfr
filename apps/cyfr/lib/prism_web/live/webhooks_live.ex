@@ -220,7 +220,7 @@ defmodule PrismWeb.WebhooksLive do
   end
 
   def handle_event("revoke", %{"id" => name}, socket) do
-    case call_tool(socket, "webhook/revoke", %{"name" => name}) do
+    case call_tool(socket, "webhook.revoke", %{"name" => name}) do
       {:ok, %{message: message}} ->
         {:noreply,
          socket
@@ -237,7 +237,7 @@ defmodule PrismWeb.WebhooksLive do
   # Rotating a secret needs a fresh confirmation: asked for through the
   # system layer, and repeated from `system_layer_repeat/4` once confirmed.
   defp rotate(socket, name) do
-    case SystemLayer.call(socket, {:webhook_rotate, name}, "webhook/rotate", %{"name" => name}) do
+    case SystemLayer.call(socket, {:webhook_rotate, name}, "webhook.rotate", %{"name" => name}) do
       {:ok, result, socket} ->
         {:noreply,
          socket
@@ -268,7 +268,7 @@ defmodule PrismWeb.WebhooksLive do
   # through the system layer, and repeated from `system_layer_repeat/4`
   # once confirmed.
   defp create(socket, args) do
-    case SystemLayer.call(socket, :webhook_create, "webhook/create", args) do
+    case SystemLayer.call(socket, :webhook_create, "webhook.create", args) do
       {:ok, result, socket} ->
         {:noreply,
          socket
@@ -336,7 +336,7 @@ defmodule PrismWeb.WebhooksLive do
 
     args = Map.merge(args, decision)
 
-    case call_tool(socket, "webhook/update", args) do
+    case call_tool(socket, "webhook.update", args) do
       {:ok, _result} ->
         {:noreply,
          socket
@@ -435,7 +435,7 @@ defmodule PrismWeb.WebhooksLive do
   # A list that could not be read says so with the refusal's sentence,
   # never that there are none.
   defp fetch_webhooks(socket) do
-    case fetch_list(socket, "webhook/list", :webhooks) do
+    case fetch_list(socket, "webhook.list", :webhooks) do
       {:ok, webhooks} ->
         assign(socket, webhooks: webhooks, webhooks_unread: nil)
 

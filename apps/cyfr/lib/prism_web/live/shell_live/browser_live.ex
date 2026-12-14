@@ -104,7 +104,7 @@ defmodule PrismWeb.ShellLive.BrowserLive do
       "height" => clamp(height)
     }
 
-    case PrismWeb.Ops.call_tool(socket.assigns.context, "browser/watch", args) do
+    case PrismWeb.Ops.call_tool(socket.assigns.context, "browser.watch", args) do
       {:ok, _watching} ->
         {:noreply, assign(socket, :stream, :starting)}
 

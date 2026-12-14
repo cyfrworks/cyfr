@@ -53,6 +53,16 @@ defmodule Sanctum.Gate.TypedDispatchTest do
     )
   end
 
+  # The console's call: by the one name where it can carry the action
+  # (`typed_probe.<action>`), and at the gate's own entry, under the
+  # console's door, for arguments no name can carry (no object, no action,
+  # a null one).
+  defp console(ctx, %{"action" => action} = args) when is_binary(action),
+    do: PrismWeb.Ops.call_tool(ctx, "typed_probe." <> action, Map.delete(args, "action"))
+
+  defp console(ctx, args),
+    do: Sanctum.Gate.call_external("typed_probe", %{ctx | via: :screen}, args)
+
   defp caller!(ctx, authority),
     do:
       ctx
@@ -93,7 +103,7 @@ defmodule Sanctum.Gate.TypedDispatchTest do
       for args <- invalid do
         # Every one is the gate's own refusal, made before the handler ran.
         assert {:error, %Refusal{stage: :admission} = reason} =
-                 PrismWeb.Ops.call_tool(ctx, "typed_probe", args)
+                 console(ctx, args)
 
         assert {:error, ^reason} = chain(ctx, args, authority)
 
@@ -125,7 +135,7 @@ defmodule Sanctum.Gate.TypedDispatchTest do
 
       assert {:error,
               %Refusal{stage: :admission, reason: {:missing_permission, :admin} = reason} =
-                refusal} = PrismWeb.Ops.call_tool(ctx, "typed_probe", args)
+                refusal} = console(ctx, args)
 
       assert {:error, ^refusal} = chain(ctx, args, authority)
 
@@ -152,7 +162,7 @@ defmodule Sanctum.Gate.TypedDispatchTest do
             }
           ] do
         assert {:ok, normalized} = Catalog.validate_arguments("typed_probe", args)
-        assert {:ok, ^normalized} = PrismWeb.Ops.call_tool(ctx, "typed_probe", args)
+        assert {:ok, ^normalized} = console(ctx, args)
         # In a chain the host's lineage rides beside the normalized arguments.
         assert {:ok, chained} = chain(ctx, args, authority)
 

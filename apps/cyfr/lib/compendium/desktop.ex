@@ -66,15 +66,13 @@ defmodule Compendium.Desktop do
   alias Sanctum.Context
 
   @typedoc """
-  A call the person approves first: the operation's name, its tool path,
-  its arguments, the preview the person approves it on, the names of
+  A call the person approves first: the operation's name, its arguments, the preview the person approves it on, the names of
   the arguments its owner bound, and the details its owner describes of
   it (`Sanctum.Catalog.describe/3`), which the person is shown beside the
   preview.
   """
   @type ask :: %{
           operation: String.t(),
-          tool: String.t(),
           args: map(),
           preview: Prima.Confirmation.Preview.t(),
           bound: [String.t()],
@@ -318,7 +316,6 @@ defmodule Compendium.Desktop do
        {:asks,
         %{
           operation: operation,
-          tool: tool_path(operation),
           args: args,
           preview: preview,
           bound: owned |> Map.keys() |> Enum.sort(),
@@ -350,8 +347,6 @@ defmodule Compendium.Desktop do
       _none -> nil
     end
   end
-
-  defp tool_path(operation), do: String.replace(operation, ".", "/", global: false)
 
   # ---- preferences -----------------------------------------------------------
 

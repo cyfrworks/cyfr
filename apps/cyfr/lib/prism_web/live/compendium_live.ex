@@ -213,7 +213,7 @@ defmodule PrismWeb.CompendiumLive do
 
            result =
              try do
-               call_tool(ctx, "entry/pull", %{
+               call_tool(ctx, "entry.pull", %{
                  "reference" => ref,
                  "progress_id" => progress_id
                })
@@ -336,7 +336,7 @@ defmodule PrismWeb.CompendiumLive do
 
            result =
              try do
-               call_tool(ctx, "entry/push", %{
+               call_tool(ctx, "entry.push", %{
                  "reference" => ref,
                  "progress_id" => progress_id
                })
@@ -361,9 +361,9 @@ defmodule PrismWeb.CompendiumLive do
   # governance. Its receipt says what the delete answered it took, as
   # `cyfr remove` does. A version already gone is said to be gone.
   def handle_event("remove", %{"ref" => ref, "shown" => shown}, socket) do
-    args = %{"action" => "delete", "reference" => ref, "shown" => shown}
+    args = %{"reference" => ref, "shown" => shown}
 
-    case call_tool(socket, "entry", args) do
+    case call_tool(socket, "entry.delete", args) do
       {:ok, result} ->
         {:noreply,
          socket
@@ -389,7 +389,7 @@ defmodule PrismWeb.CompendiumLive do
   end
 
   def handle_event("reset", %{"ref" => ref}, socket) do
-    case call_tool(socket, "entry", %{"action" => "reset", "reference" => ref}) do
+    case call_tool(socket, "entry.reset", %{"reference" => ref}) do
       {:ok, %{replaced: replaced}} ->
         {:noreply,
          socket
@@ -430,7 +430,7 @@ defmodule PrismWeb.CompendiumLive do
     # A refused inspection (a dependency stored damaged among its reasons)
     # is shown in the detail's place.
     {detail, detail_refusal} =
-      case call_tool(socket, "entry/inspect", %{"reference" => latest_ref}) do
+      case call_tool(socket, "entry.inspect", %{"reference" => latest_ref}) do
         {:ok, result} ->
           {result, nil}
 
@@ -616,10 +616,10 @@ defmodule PrismWeb.CompendiumLive do
   defp start(socket, :entries) do
     ctx = socket.assigns.context
     tag = CyfrWeb.ContextGuard.capture(ctx)
-    args = %{"action" => "list", "limit" => 1000}
+    args = %{"limit" => 1000}
     args = if kind = socket.assigns.kind_filter, do: Map.put(args, "kind", kind), else: args
 
-    start_async(socket, :entries, fn -> {tag, call_tool(ctx, "entry", args)} end,
+    start_async(socket, :entries, fn -> {tag, call_tool(ctx, "entry.list", args)} end,
       supervisor: Prism.TaskSupervisor
     )
   end
@@ -630,9 +630,9 @@ defmodule PrismWeb.CompendiumLive do
   defp start(socket, :search) do
     ctx = socket.assigns.context
     tag = CyfrWeb.ContextGuard.capture(ctx)
-    args = %{"action" => "search", "query" => socket.assigns.search_query, "limit" => 30}
+    args = %{"query" => socket.assigns.search_query, "limit" => 30}
 
-    start_async(socket, :search, fn -> {tag, call_tool(ctx, "entry", args)} end,
+    start_async(socket, :search, fn -> {tag, call_tool(ctx, "entry.search", args)} end,
       supervisor: Prism.TaskSupervisor
     )
   end
@@ -954,7 +954,7 @@ defmodule PrismWeb.CompendiumLive do
   end
 
   defp ask_removal(socket, ref) do
-    case call_tool(socket, "entry", %{"action" => "removal", "reference" => ref}) do
+    case call_tool(socket, "entry.removal", %{"reference" => ref}) do
       {:ok, preview} -> ask_remove(socket, ref, preview)
       {:error, reason} -> removal_failed(socket, reason)
     end
@@ -1004,7 +1004,7 @@ defmodule PrismWeb.CompendiumLive do
 
   # Built-in tool results are atom-keyed (`PrismWeb.Ops`), and the
   # registry client atomizes remote search entries at its decode boundary.
-  # `entry/inspect` is the exception: it answers string keys
+  # `entry.inspect` is the exception: it answers string keys
   # (`Compendium.Entry.inspect_entry/2`), so the expanded detail
   # is read by string.
   defp entry_field(c, key) when is_map(c), do: c[key]

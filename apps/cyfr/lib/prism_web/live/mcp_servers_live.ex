@@ -188,7 +188,7 @@ defmodule PrismWeb.McpServersLive do
         }
 
         {:noreply,
-         call(socket, working({:update, name}), {:update, name}, "connections/update", args)}
+         call(socket, working({:update, name}), {:update, name}, "connections.update", args)}
       end
     else
       {:error, message} -> {:noreply, assign(socket, :form_error, message)}
@@ -201,18 +201,21 @@ defmodule PrismWeb.McpServersLive do
         do: {"disable", "Disabling #{name}…"},
         else: {"enable", "Enabling #{name}…"}
 
-    {:noreply, call(socket, working, {:toggle, name}, "connections/#{action}", %{"name" => name})}
+    {:noreply,
+     call(socket, working, {:toggle, name}, Prima.OperationName.name("connections", action), %{
+       "name" => name
+     })}
   end
 
   def handle_event("test", %{"name" => name}, socket),
     do:
       {:noreply,
-       call(socket, "Testing #{name}…", {:test, name}, "connections/test", %{"name" => name})}
+       call(socket, "Testing #{name}…", {:test, name}, "connections.test", %{"name" => name})}
 
   def handle_event("refresh", %{"name" => name}, socket),
     do:
       {:noreply,
-       call(socket, "Refreshing #{name}…", {:refresh, name}, "connections/refresh", %{
+       call(socket, "Refreshing #{name}…", {:refresh, name}, "connections.refresh", %{
          "name" => name
        })}
 
@@ -235,7 +238,7 @@ defmodule PrismWeb.McpServersLive do
 
   def handle_event("delete", %{"name" => name, "id" => id}, socket) do
     {:noreply,
-     call(socket, working({:delete, name}), {:delete, name}, "connections/delete", %{
+     call(socket, working({:delete, name}), {:delete, name}, "connections.delete", %{
        "name" => name,
        "id" => id
      })}
@@ -440,8 +443,8 @@ defmodule PrismWeb.McpServersLive do
   # a program whose talk is mcp run from a command.
   defp added(target) do
     if String.match?(target, ~r{\Ahttps?://}i),
-      do: {"connections/create", %{"url" => target}},
-      else: {"programs/create", %{"talk" => "mcp", "command" => target}}
+      do: {"connections.create", %{"url" => target}},
+      else: {"programs.create", %{"talk" => "mcp", "command" => target}}
   end
 
   # Every connection and every program whose talk is mcp, by name, and
@@ -449,13 +452,13 @@ defmodule PrismWeb.McpServersLive do
   # not be read are not shown, and the page says so.
   defp rows(socket_or_ctx) do
     {connections, connections_unread} =
-      case call_tool(socket_or_ctx, "connections/list", %{}) do
+      case call_tool(socket_or_ctx, "connections.list", %{}) do
         {:ok, %{connections: list}} -> {Enum.map(list, &Map.put(&1, :kind, :connection)), false}
         _unread -> {[], true}
       end
 
     {programs, programs_unread} =
-      case call_tool(socket_or_ctx, "programs/list", %{}) do
+      case call_tool(socket_or_ctx, "programs.list", %{}) do
         {:ok, %{programs: list}} ->
           {for(%{talk: "mcp"} = row <- list, do: Map.put(row, :kind, :program)), false}
 
@@ -477,8 +480,8 @@ defmodule PrismWeb.McpServersLive do
   defp detail(socket_or_ctx, rows, name) do
     tool =
       case Enum.find(rows, &(&1[:name] == name)) do
-        %{kind: :connection} -> "connections/get"
-        %{kind: :program} -> "programs/get"
+        %{kind: :connection} -> "connections.get"
+        %{kind: :program} -> "programs.get"
         nil -> nil
       end
 

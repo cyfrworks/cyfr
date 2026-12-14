@@ -3073,7 +3073,8 @@ defmodule Sanctum.QuestionsTest do
       %{ctx: device} = Sanctum.Test.Devices.paired!(person.ctx.user_id)
 
       callers = [
-        {"page", &PrismWeb.Ops.call_tool(person.ctx, "question", Map.put(&2, "action", &1))},
+        {"page",
+         &PrismWeb.Ops.call_tool(person.ctx, Prima.OperationName.name("question", &1), &2)},
         {"device", &call(device, &1, &2)}
       ]
 

@@ -171,7 +171,7 @@ defmodule Prism.CanvasValidation do
         frames = frames |> Frames.forget({:validation, subject}) |> Frames.visibility()
 
         answer =
-          call.("canvas/activate", %{
+          call.("canvas.activate", %{
             "canvas" => Prima.EntryRef.build("t", publisher, name),
             "version" => version,
             "frame" => frame_id,

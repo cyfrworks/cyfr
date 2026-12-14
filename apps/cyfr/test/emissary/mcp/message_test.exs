@@ -62,7 +62,7 @@ defmodule Emissary.MCP.MessageTest do
     end
 
     test "the confirmation signal answers with its own tag's code" do
-      assert code({:confirmation_required, %{id: "confirmation-7f3a", operation: "vault/create"}}) ==
+      assert code({:confirmation_required, %{id: "confirmation-7f3a", operation: "vault.create"}}) ==
                -33505
     end
 
@@ -76,7 +76,7 @@ defmodule Emissary.MCP.MessageTest do
 
     test "a confirmation signal that names no confirmation is refused by shape" do
       ExUnit.CaptureLog.capture_log(fn ->
-        assert code({:confirmation_required, %{operation: "vault/create"}}) == -33100
+        assert code({:confirmation_required, %{operation: "vault.create"}}) == -33100
       end)
     end
   end

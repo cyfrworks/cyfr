@@ -658,7 +658,7 @@ defmodule PrismWeb.SystemLayer do
        ) do
     socket_after = drop_ask(socket, Prompt.confirmation_id(held.ref))
 
-    case Ops.call_tool(socket, "confirmation/cancel", %{"ref" => held.ref}) do
+    case Ops.call_tool(socket, "confirmation.cancel", %{"ref" => held.ref}) do
       {:ok, _} ->
         outcome(held, outcome)
         {:released, socket_after}
@@ -983,7 +983,7 @@ defmodule PrismWeb.SystemLayer do
           args == %{} or args["ref"] == ref,
           do: id
 
-    case Ops.call_tool(socket.assigns.context, "question/pending", args) do
+    case Ops.call_tool(socket.assigns.context, "question.pending", args) do
       {:ok, %{questions: entries}} ->
         read = Map.new(entries, &{Prompt.question_id(&1.ref), Prompt.question(&1)})
 
@@ -1294,7 +1294,7 @@ defmodule PrismWeb.SystemLayer do
   end
 
   defp pending_entries(socket, args \\ %{}) do
-    case Ops.call_tool(socket.assigns.context, "confirmation/pending", args) do
+    case Ops.call_tool(socket.assigns.context, "confirmation.pending", args) do
       {:ok, %{confirmations: entries}} -> {:ok, entries}
       {:error, reason} -> {:error, reason}
     end
@@ -1891,7 +1891,7 @@ defmodule PrismWeb.SystemLayer do
             "disclose" => disclose_param(params)
           }
 
-        case layer_call(socket, prompt, :resubmit, "vault/create", args) do
+        case layer_call(socket, prompt, :resubmit, "vault.create", args) do
           {:asked, socket} -> socket
           {:done, result, socket} -> dispatched(socket, prompt, result)
         end
@@ -1962,7 +1962,7 @@ defmodule PrismWeb.SystemLayer do
         restored(
           socket,
           notice,
-          Ops.call_tool(socket, "canvas/restore", %{"canvas" => reference})
+          Ops.call_tool(socket, "canvas.restore", %{"canvas" => reference})
         )
 
       {:error, :not_offered} ->
@@ -2161,7 +2161,7 @@ defmodule PrismWeb.SystemLayer do
 
     if Keyword.get(opts, :cancel, false) do
       for {ref, _held} <- gone, waiting?(socket, ref) do
-        Ops.call_tool(socket.assigns.context, "confirmation/cancel", %{"ref" => ref})
+        Ops.call_tool(socket.assigns.context, "confirmation.cancel", %{"ref" => ref})
       end
     end
 
@@ -2202,7 +2202,7 @@ defmodule PrismWeb.SystemLayer do
 
       {ref, panel} ->
         if panel.status in [:pending, :waiting],
-          do: Ops.call_tool(socket.assigns.context, "confirmation/cancel", %{"ref" => ref})
+          do: Ops.call_tool(socket.assigns.context, "confirmation.cancel", %{"ref" => ref})
 
         socket |> clear_forms(panel) |> drop_panel(ref)
 
@@ -2374,7 +2374,7 @@ defmodule PrismWeb.SystemLayer do
   # The record's `confirm` request, and the account pages opened with it
   # in a new tab, which the prompt then says it waits on.
   defp hop(socket, ref) do
-    case Ops.call_tool(socket, "confirmation/request", %{"ref" => ref}) do
+    case Ops.call_tool(socket, "confirmation.request", %{"ref" => ref}) do
       {:ok, %{url: url}} when is_binary(url) ->
         socket
         |> assign(:error, nil)
@@ -2402,7 +2402,7 @@ defmodule PrismWeb.SystemLayer do
 
   # A share made ends the sheet confirmed; a refusal stays on it, said.
   defp share_create(socket, prompt, args) do
-    case layer_call(socket, prompt, {:share_create, args}, "share/create", args) do
+    case layer_call(socket, prompt, {:share_create, args}, "share.create", args) do
       {:asked, socket} -> socket
       {:done, result, socket} -> dispatched(socket, prompt, result)
     end
@@ -2442,7 +2442,7 @@ defmodule PrismWeb.SystemLayer do
         frame_ref: subject.frame_ref
     }
 
-    case layer_call(socket, prompt, :request, subject.tool, subject.args, ctx) do
+    case layer_call(socket, prompt, :request, subject.operation, subject.args, ctx) do
       {:asked, socket} ->
         socket
 
@@ -2568,7 +2568,7 @@ defmodule PrismWeb.SystemLayer do
         entry
       )
 
-    case layer_call(socket, prompt, {:question_answer, answer}, "question/answer", args) do
+    case layer_call(socket, prompt, {:question_answer, answer}, "question.answer", args) do
       {:asked, socket} ->
         socket
 
@@ -2610,14 +2610,14 @@ defmodule PrismWeb.SystemLayer do
   # ---------------------------------------------------------------------------
 
   defp clients(socket) do
-    case Ops.call_tool(socket.assigns.context, "pairing/list", %{}) do
+    case Ops.call_tool(socket.assigns.context, "pairing.list", %{}) do
       {:ok, %{clients: clients}} -> {:ok, clients}
       {:error, reason} -> {:error, Ops.error_message(reason)}
     end
   end
 
   defp waiting_passkeys(socket) do
-    case Ops.call_tool(socket.assigns.context, "pairing/waiting", %{}) do
+    case Ops.call_tool(socket.assigns.context, "pairing.waiting", %{}) do
       {:ok, %{waiting: waiting}} -> {:ok, waiting}
       {:error, reason} -> {:error, Ops.error_message(reason)}
     end
@@ -2627,7 +2627,7 @@ defmodule PrismWeb.SystemLayer do
   # afresh, then the list read again.
   defp pairing_change(socket, prompt, {change, client_id} = repeat)
        when change in [:pairing_remove, :pairing_allow_again] do
-    tool = if change == :pairing_remove, do: "pairing/remove", else: "pairing/allow_again"
+    tool = if change == :pairing_remove, do: "pairing.remove", else: "pairing.allow_again"
 
     case layer_call(socket, prompt, repeat, tool, %{"client_id" => client_id}) do
       {:asked, socket} ->
@@ -2645,7 +2645,7 @@ defmodule PrismWeb.SystemLayer do
 
   # An installation's request, approved afresh; then the list read again.
   defp pairing_change(socket, prompt, {:pairing_approve, request} = repeat) do
-    case layer_call(socket, prompt, repeat, "pairing/approve", %{"request" => request}) do
+    case layer_call(socket, prompt, repeat, "pairing.approve", %{"request" => request}) do
       {:asked, socket} ->
         socket
 
@@ -2668,7 +2668,7 @@ defmodule PrismWeb.SystemLayer do
         pairing_change(socket, prompt, {:pairing_approve, String.trim(entry)})
 
       :error ->
-        case Ops.call_tool(socket.assigns.context, "pairing/resolve", %{"code" => entry}) do
+        case Ops.call_tool(socket.assigns.context, "pairing.resolve", %{"code" => entry}) do
           {:ok, %{request: request, check: check}} ->
             socket
             |> assign(
@@ -2820,7 +2820,7 @@ defmodule PrismWeb.SystemLayer do
         |> arrive(prompt)
 
       {:error, :invalid_prompt} ->
-        Ops.call_tool(socket, "confirmation/cancel", %{"ref" => ref})
+        Ops.call_tool(socket, "confirmation.cancel", %{"ref" => ref})
 
         assign(
           socket,
@@ -2855,7 +2855,7 @@ defmodule PrismWeb.SystemLayer do
 
       :error ->
         for {ref, %{prompt_id: prompt_id}} <- socket.assigns.held, prompt_id == prompt.id do
-          Ops.call_tool(socket, "confirmation/cancel", %{"ref" => ref})
+          Ops.call_tool(socket, "confirmation.cancel", %{"ref" => ref})
         end
 
         socket

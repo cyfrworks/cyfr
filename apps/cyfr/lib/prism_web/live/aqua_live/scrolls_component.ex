@@ -224,7 +224,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
 
   def handle_event("scroll_delete", %{"name" => name}, socket) do
     CyfrWeb.ContextGuard.guard(socket, fn socket ->
-      case call_aqua(socket.assigns.context, %{"action" => "skill_delete", "name" => name}) do
+      case call_aqua(socket.assigns.context, "skill_delete", %{"name" => name}) do
         {:ok, %{deleted: deleted}} ->
           send(self(), {:refresh, :skills})
 
@@ -246,7 +246,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
     CyfrWeb.ContextGuard.guard(socket, fn socket ->
       path = Enum.join(Aqua.pack_dir(pack), "/")
 
-      case call_tool(socket.assigns.context, "file/delete", %{"path" => path}) do
+      case call_tool(socket.assigns.context, "file.delete", %{"path" => path}) do
         {:ok, _} ->
           send(self(), {:refresh, :skills})
 
@@ -436,12 +436,12 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
     action = if editor.scroll, do: "skill_update", else: "skill_create"
 
     args =
-      Map.merge(%{"action" => action, "name" => name}, written(editor, params))
+      Map.merge(%{"name" => name}, written(editor, params))
 
     args = if kind == :new_pack, do: Map.put(args, "new_pack", true), else: args
     args = if editor.scroll, do: Map.put(args, "expected_digest", editor.revision), else: args
 
-    case call_aqua(socket.assigns.context, args) do
+    case call_aqua(socket.assigns.context, action, args) do
       {:ok, _} ->
         {:noreply,
          socket

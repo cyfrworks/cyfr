@@ -100,7 +100,7 @@ browser_session() {
 # under that session, through the gate. No console page publishes a layout.
 browser_layout() {
   local answer
-  answer="$(server_fixture "$1" console "$2" layout/edit "{\"document\":$3,\"revision\":${4:-0}}")"
+  answer="$(server_fixture "$1" console "$2" layout.edit "{\"document\":$3,\"revision\":${4:-0}}")"
   printf '%s' "$answer" | grep -q '"ok"' || fail "the layout was not published: $answer"
 }
 

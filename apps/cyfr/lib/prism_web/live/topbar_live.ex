@@ -10,7 +10,7 @@ defmodule PrismWeb.TopbarLive do
   the link to the person's Aqua page, the drawer button (the Dashboard's
   pages, each opening over the desktop), a search icon for the palette,
   the person, how many files
-  people have offered the person and wait for their answer (`file/offers`,
+  people have offered the person and wait for their answer (`file.offers`,
   read again whenever their own topic, `Cyfr.Bus.file_offers/1`, says one
   moved), how many of the person's confirmations, reagents' questions and
   frames' requests wait for their answer, and — for a platform admin — how
@@ -48,7 +48,7 @@ defmodule PrismWeb.TopbarLive do
   Builds and Tinctures hide entirely when there's nothing to show,
   so the bar stays compact in normal operation. `lite` shows none of them.
   Schedules is the soonest three active schedules of all, as
-  `schedule/list` orders them (`order: next_run`). An indicator whose list
+  `schedule.list` orders them (`order: next_run`). An indicator whose list
   the tool refused says it could not be read, never that nothing runs, until
   a read answers.
   """
@@ -331,7 +331,7 @@ defmodule PrismWeb.TopbarLive do
   # How many offers wait for the person, as the Files page lists them. A
   # count that cannot be read keeps the one the bar last showed.
   defp load_offers_waiting(socket) do
-    case call_tool(socket, "file/offers", %{}) do
+    case call_tool(socket, "file.offers", %{}) do
       {:ok, %{inbox: inbox}} ->
         assign(socket, :offers_waiting, length(PrismWeb.FilesLive.awaiting(inbox)))
 
@@ -406,15 +406,14 @@ defmodule PrismWeb.TopbarLive do
   end
 
   defp load_system_status(socket) do
-    case call_tool(socket, "system/status", %{}) do
+    case call_tool(socket, "system.status", %{}) do
       {:ok, status} -> assign(socket, :system_status, status)
       _ -> assign(socket, :system_status, %{})
     end
   end
 
   defp load_running_requests(socket) do
-    case call_tool(socket, "call_log", %{
-           "action" => "list",
+    case call_tool(socket, "call_log.list", %{
            "limit" => @recent_requests_limit,
            "status" => "pending"
          }) do
@@ -427,8 +426,7 @@ defmodule PrismWeb.TopbarLive do
   end
 
   defp load_running_executions(socket) do
-    case call_tool(socket, "execution", %{
-           "action" => "list",
+    case call_tool(socket, "execution.list", %{
            "status" => "running",
            "limit" => @running_executions_limit
          }) do
@@ -441,7 +439,7 @@ defmodule PrismWeb.TopbarLive do
   end
 
   defp load_log_stats(socket) do
-    case call_tool(socket, "call_log", %{"action" => "stats"}) do
+    case call_tool(socket, "call_log.stats", %{}) do
       {:ok, stats} ->
         assign(socket, :log_stats, %{
           total: stats[:total] || 0,
@@ -458,7 +456,7 @@ defmodule PrismWeb.TopbarLive do
   # The soonest of all the athanor's schedules that will run, as the tool
   # orders them before its limit: a paused one runs at no time.
   defp load_upcoming_schedules(socket) do
-    case call_tool(socket, "schedule", %{"action" => "list", "order" => "next_run", "limit" => 3}) do
+    case call_tool(socket, "schedule.list", %{"order" => "next_run", "limit" => 3}) do
       {:ok, %{schedules: list}} when is_list(list) ->
         socket |> read(:schedules) |> assign(:upcoming_schedules, list)
 

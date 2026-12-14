@@ -107,7 +107,7 @@ defmodule CyfrWeb.ContextGuardTest do
       identifier = identifier("never")
 
       assert {:error, _refused} =
-               PrismWeb.Ops.call_tool(captured, "door/allow", %{"value" => identifier})
+               PrismWeb.Ops.call_tool(captured, "door.allow", %{"value" => identifier})
 
       assert {:error, {:redirect, %{to: "/login"}}} =
                render_click(view, "door_allow", %{"door" => identifier})

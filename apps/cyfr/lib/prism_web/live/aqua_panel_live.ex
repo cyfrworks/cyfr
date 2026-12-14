@@ -352,7 +352,7 @@ defmodule PrismWeb.AquaPanelLive do
   # The day may have turned since it was last read, so it is read again
   # whenever the panel opens or returns to today.
   defp make_today(socket) do
-    with {:ok, %{id: id}} <- call_tool(socket, "thread/today", %{}),
+    with {:ok, %{id: id}} <- call_tool(socket, "thread.today", %{}),
          {:ok, today} <- Threads.get(actor(socket), id) do
       socket |> assign(:day, today.day) |> held_today(today)
     else
@@ -873,7 +873,7 @@ defmodule PrismWeb.AquaPanelLive do
   # A shared thread read under the person's own seat, when it is asked:
   # one they do not sit in answers as a missing one.
   defp read_shared(socket, id) do
-    case PrismWeb.Ops.call_tool(socket, "shared_thread/get", %{"thread" => id}) do
+    case PrismWeb.Ops.call_tool(socket, "shared_thread.get", %{"thread" => id}) do
       {:ok, %{status: "active"} = thread} -> {:ok, thread}
       {:ok, _archived} -> {:error, "That thread has been archived."}
       {:error, reason} -> {:error, "That thread cannot be opened: #{error_message(reason)}"}
@@ -1011,7 +1011,7 @@ defmodule PrismWeb.AquaPanelLive do
   # The External thread on screen moved: renamed, archived, or no longer
   # the person's.
   defp reread(socket, id) do
-    case PrismWeb.Ops.call_tool(socket, "shared_thread/get", %{"thread" => id}) do
+    case PrismWeb.Ops.call_tool(socket, "shared_thread.get", %{"thread" => id}) do
       {:ok, %{status: "active"} = thread} ->
         update(socket, :external, &%{&1 | title: thread.title, label: thread.name})
 
@@ -1043,11 +1043,11 @@ defmodule PrismWeb.AquaPanelLive do
   end
 
   defp made(ctx, title, names) do
-    with {:ok, %{id: id}} <- call_tool(ctx, "shared_thread/create", %{"title" => title}) do
+    with {:ok, %{id: id}} <- call_tool(ctx, "shared_thread.create", %{"title" => title}) do
       unadded =
         for name <- names,
             {:error, reason} <-
-              [call_tool(ctx, "shared_thread/add", %{"thread" => id, "handle" => name})],
+              [call_tool(ctx, "shared_thread.add", %{"thread" => id, "handle" => name})],
             do: {name, error_message(reason)}
 
       {:ok, id, unadded}
@@ -1186,7 +1186,7 @@ defmodule PrismWeb.AquaPanelLive do
   # reachability (anyone the door admits to this CYFR).
   def handle_event("open_dm", %{"ref" => ref}, socket) do
     with %{user_id: user_id} <- Enum.find(socket.assigns.people, &(&1.ref == ref)),
-         {:ok, %{id: id}} <- call_tool(socket, "shared_thread/pair", %{"user" => user_id}) do
+         {:ok, %{id: id}} <- call_tool(socket, "shared_thread.pair", %{"user" => user_id}) do
       {:noreply, socket |> read_external() |> pick_external(id, "chat")}
     else
       nil ->
@@ -1293,7 +1293,7 @@ defmodule PrismWeb.AquaPanelLive do
       when is_binary(id) and is_binary(text) do
     args = %{"thread" => id, "tags" => typed_tags(text)}
 
-    case PrismWeb.Ops.call_tool(socket, "thread/tags", args) do
+    case PrismWeb.Ops.call_tool(socket, "thread.tags", args) do
       {:ok, _tagged} ->
         socket = assign(socket, :all, %{socket.assigns.all | editing: nil, refused: nil})
         {:noreply, widen_when_untagged(socket)}
@@ -1327,7 +1327,7 @@ defmodule PrismWeb.AquaPanelLive do
   # it went.
   def handle_event("provision", _params, socket) do
     notice =
-      case call_tool(socket, "athanor/provision", %{}) do
+      case call_tool(socket, "athanor.provision", %{}) do
         {:ok, _} -> nil
         {:error, reason} -> {:error, "Still not set up: #{error_message(reason)}"}
       end

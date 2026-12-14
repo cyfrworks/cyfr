@@ -177,7 +177,7 @@ defmodule PrismWeb.RegistryLive do
 
         asked = "Sign the appeal for #{entry_id} with your passkey in the new tab."
 
-        case sign(socket, "registry/appeal", args, asked) do
+        case sign(socket, "registry.appeal", args, asked) do
           {:error, err} ->
             {:noreply,
              socket
@@ -199,10 +199,10 @@ defmodule PrismWeb.RegistryLive do
   # push token. Both are signed in the new tab, which says what came of
   # them.
   def handle_event("claim-publisher", %{"slug" => slug}, socket),
-    do: {:noreply, sign_publisher(socket, "registry/claim_publisher", slug, "claim")}
+    do: {:noreply, sign_publisher(socket, "registry.claim_publisher", slug, "claim")}
 
   def handle_event("verify-publisher", %{"slug" => slug}, socket),
-    do: {:noreply, sign_publisher(socket, "registry/verify_publisher", slug, "verification")}
+    do: {:noreply, sign_publisher(socket, "registry.verify_publisher", slug, "verification")}
 
   # ---- A namespace's push tokens and members ----
   def handle_event("manage", %{"slug" => slug}, socket) do
@@ -244,7 +244,7 @@ defmodule PrismWeb.RegistryLive do
     {:noreply,
      shown_namespace(socket, slug, fn socket ->
        args = %{"slug" => slug, "token_id" => id}
-       act(socket, :revoke, id, "registry/tokens_revoke", args)
+       act(socket, :revoke, id, "registry.tokens_revoke", args)
      end)}
   end
 
@@ -260,13 +260,13 @@ defmodule PrismWeb.RegistryLive do
           "role" => role
         }
 
-        {:noreply, act(socket, :add_member, handle, "registry/members_add", args)}
+        {:noreply, act(socket, :add_member, handle, "registry.members_add", args)}
     end
   end
 
   def handle_event("update-member", %{"handle" => handle, "role" => role}, socket) do
     args = %{"slug" => socket.assigns.managing, "target_personal_slug" => handle, "role" => role}
-    {:noreply, act(socket, :update_member, handle, "registry/members_update", args)}
+    {:noreply, act(socket, :update_member, handle, "registry.members_update", args)}
   end
 
   def handle_event("ask-remove", %{"handle" => handle}, socket) do
@@ -281,7 +281,7 @@ defmodule PrismWeb.RegistryLive do
     {:noreply,
      shown_namespace(socket, slug, fn socket ->
        args = %{"slug" => slug, "target_personal_slug" => handle}
-       act(socket, :remove_member, handle, "registry/members_remove", args)
+       act(socket, :remove_member, handle, "registry.members_remove", args)
      end)}
   end
 
@@ -314,7 +314,7 @@ defmodule PrismWeb.RegistryLive do
         {:noreply,
          socket
          |> assign(:sheet_error, nil)
-         |> act(:deprecate, reference, "entry/deprecate", args)}
+         |> act(:deprecate, reference, "entry.deprecate", args)}
     end
   end
 
@@ -327,7 +327,7 @@ defmodule PrismWeb.RegistryLive do
     else
       args = %{"reference" => reference}
       args = if reason == "", do: args, else: Map.put(args, "reason", reason)
-      {:noreply, socket |> assign(:sheet_error, nil) |> act(:yank, reference, "entry/yank", args)}
+      {:noreply, socket |> assign(:sheet_error, nil) |> act(:yank, reference, "entry.yank", args)}
     end
   end
 
@@ -469,7 +469,7 @@ defmodule PrismWeb.RegistryLive do
   # Issuing a push token needs a fresh confirmation (`SystemLayer.call/5`);
   # the answer carries the token's secret, shown once.
   defp issue(socket, %{"slug" => slug} = args) do
-    case SystemLayer.call(socket, {:token_issue, slug}, "registry/tokens_issue", args) do
+    case SystemLayer.call(socket, {:token_issue, slug}, "registry.tokens_issue", args) do
       {:ok, %{"token" => token}, socket} when is_binary(token) ->
         socket =
           if socket.assigns.managing == slug,
@@ -501,7 +501,7 @@ defmodule PrismWeb.RegistryLive do
   end
 
   defp sync(socket) do
-    case sign(socket, "registry/sync", %{}, "Sign the sync with your passkey in the new tab.") do
+    case sign(socket, "registry.sync", %{}, "Sign the sync with your passkey in the new tab.") do
       {:error, reason} -> put_flash(socket, :error, "Sync failed: #{error_message(reason)}")
       socket -> socket
     end
@@ -553,7 +553,7 @@ defmodule PrismWeb.RegistryLive do
   # when the account is made; a later version is accepted by going on
   # using the registry, so the page asks for nothing.
   defp terms(ctx) do
-    case call_tool(ctx, "registry/legal_version", %{}) do
+    case call_tool(ctx, "registry.legal_version", %{}) do
       {:ok, %{} = answer} ->
         %{version: version(answer["policy_version"]), updated: updated(answer["updated_at"])}
 
@@ -609,11 +609,11 @@ defmodule PrismWeb.RegistryLive do
     |> start_async(
       :managed,
       fn ->
-        tokens = rows(call_tool(ctx, "registry/tokens_list", %{"slug" => slug}), "tokens")
+        tokens = rows(call_tool(ctx, "registry.tokens_list", %{"slug" => slug}), "tokens")
 
         members =
           if publisher?,
-            do: rows(call_tool(ctx, "registry/members_list", %{"slug" => slug}), "members")
+            do: rows(call_tool(ctx, "registry.members_list", %{"slug" => slug}), "members")
 
         {tag, slug, %{tokens: tokens, members: members}}
       end,
@@ -643,7 +643,7 @@ defmodule PrismWeb.RegistryLive do
   # the page's error) and the rows that do not open. The entries listed are
   # those of the name and of every held namespace.
   defp read_registry(ctx) do
-    case call_tool(ctx, "registry/whoami", %{}) do
+    case call_tool(ctx, "registry.whoami", %{}) do
       {:ok, %{name: name, push_tokens: tokens, damaged_credentials: damaged}} ->
         held = Enum.map(tokens, & &1.namespace)
         namespaces = listed_namespaces(name, held)
@@ -722,7 +722,7 @@ defmodule PrismWeb.RegistryLive do
   defp fetch_entries(ctx, namespaces) do
     results =
       Enum.map(namespaces, fn ns ->
-        case call_tool(ctx, "entry/discover", %{"namespace" => ns}) do
+        case call_tool(ctx, "entry.discover", %{"namespace" => ns}) do
           {:ok, %{entries: entries}} when is_list(entries) -> {ns, {:ok, entries}}
           {:ok, _other} -> {ns, {:ok, []}}
           {:error, err} -> {ns, {:error, err}}

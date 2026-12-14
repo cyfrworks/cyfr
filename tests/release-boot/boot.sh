@@ -701,7 +701,7 @@ LOG_SECRETS+=("$key")
 # shipped OpenAI reagent may reach its host for the person's own runs, as
 # the line card's "Always" leaves it, through the console's own path.
 line="http api.openai.com"
-standing="$(server_fixture "$ORIGIN" console "$token" question/set \
+standing="$(server_fixture "$ORIGIN" console "$token" question.set \
   "{\"publisher\":\"local\",\"name\":\"openai\",\"line\":\"$line\",\"declaration_digest\":\"$(printf '%s' "$line" | sha256sum | cut -d' ' -f1)\",\"standing\":{\"effect\":\"allow\",\"until\":null,\"caller\":\"person\"}}")"
 printf '%s' "$standing" | grep -q '"ok"' || fail "the person's standing allow was not written: $standing"
 allow_id="$(field "$standing" ok id)"
@@ -744,7 +744,7 @@ serves() {
   esac
 
   local answer
-  answer="$(server_fixture "$cell" console "$token" thread "{\"action\":\"events\",\"thread\":\"$thread_id\"}")" ||
+  answer="$(server_fixture "$cell" console "$token" thread.events "{\"thread\":\"$thread_id\"}")" ||
     fail "$what: the thread was not served on the console"
   # The replay from the start: the thread's one message, and the cursor
   # at its seq.
@@ -869,7 +869,7 @@ echo "the pre-backup key, suspended: POST /mcp -> 401"
 # The person's pre-backup session, on the console, the door a session comes
 # in by: the restore retired it, so the console's call establishes nobody
 # and answers nothing (`fixture_raised` names where it stopped).
-refused_console="$(server_fixture "$COPY" console "$token" session/whoami '{}' 2>"$WORK/console.err")" ||
+refused_console="$(server_fixture "$COPY" console "$token" session.whoami '{}' 2>"$WORK/console.err")" ||
   refused_console=""
 [ -z "$refused_console" ] && fixture_raised "$WORK/console.err" | grep -q "MatchError" ||
   fail "the pre-backup session acted on the console after a declared restore: ${refused_console:-$(fixture_raised "$WORK/console.err")}"

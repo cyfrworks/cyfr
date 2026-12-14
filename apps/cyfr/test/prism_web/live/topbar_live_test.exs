@@ -927,7 +927,7 @@ defmodule PrismWeb.TopbarLiveTest do
       )
 
     assert {:error, {:confirmation_required, %{id: id}}} =
-             PrismWeb.Ops.call_tool(other, "vault/create", %{
+             PrismWeb.Ops.call_tool(other, "vault.create", %{
                "name" => "counted-#{System.unique_integer([:positive])}",
                "kind" => "api_key",
                "fields" => %{"KEY" => "x"},
@@ -956,7 +956,7 @@ defmodule PrismWeb.TopbarLiveTest do
     wait_until(fn -> waiting.(1) end, 5_000, "the question withdrawn")
 
     {:ok, _cancelled} =
-      PrismWeb.Ops.call_tool(other, "confirmation/cancel", %{
+      PrismWeb.Ops.call_tool(other, "confirmation.cancel", %{
         "ref" => Prima.Confirmation.ref(id)
       })
 
@@ -988,7 +988,7 @@ defmodule PrismWeb.TopbarLiveTest do
       )
 
     assert {:error, {:confirmation_required, %{id: id}}} =
-             PrismWeb.Ops.call_tool(other, "vault/create", %{
+             PrismWeb.Ops.call_tool(other, "vault.create", %{
                "name" => "expiring-#{System.unique_integer([:positive])}",
                "kind" => "api_key",
                "fields" => %{"KEY" => "x"},
@@ -1037,7 +1037,7 @@ defmodule PrismWeb.TopbarLiveTest do
       )
 
     assert {:error, {:confirmation_required, %{id: id}}} =
-             PrismWeb.Ops.call_tool(other, "vault/create", %{
+             PrismWeb.Ops.call_tool(other, "vault.create", %{
                "name" => "proven-#{System.unique_integer([:positive])}",
                "kind" => "api_key",
                "fields" => %{"KEY" => "x"},

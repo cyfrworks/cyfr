@@ -28,8 +28,8 @@ defmodule PrismWeb.SystemLayer.RestoreChecklist do
   # Each operation: the tool it is dispatched as, the argument naming
   # the item, and the checklist's list of such items.
   @operations %{
-    "key.reenable" => {"key/reenable", "key_id", :api_keys},
-    "webhook.reenable" => {"webhook/reenable", "webhook_id", :webhooks}
+    "key.reenable" => {"key.reenable", "key_id", :api_keys},
+    "webhook.reenable" => {"webhook.reenable", "webhook_id", :webhooks}
   }
 
   @lists [:api_keys, :webhooks, :vault_entries]

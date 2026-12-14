@@ -193,7 +193,9 @@ defmodule Arca.RevisionStoreReservedTest do
     test "the console and MCP show a person the same sentence", %{ctx: ctx} do
       args = %{"action" => "write", "path" => "aqua/.staging/crew/no-unit.md", "content" => "x"}
 
-      assert {:error, reason} = PrismWeb.Ops.call_tool(ctx, "file", args)
+      assert {:error, reason} =
+               PrismWeb.Ops.call_tool(ctx, "file.write", Map.delete(args, "action"))
+
       assert %Prima.Refusal{class: :invalid_argument} = Sanctum.Refusals.classify(reason)
       assert PrismWeb.Ops.error_message(reason) == @reserved_sentence
 
