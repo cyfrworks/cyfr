@@ -404,6 +404,16 @@ defmodule Sanctum.ProviderTest do
       )
     end
 
+    # A read of a key the store cannot answer is refused as an unavailable
+    # store, never a crash of the handler.
+    test "a key the store cannot read is answered unavailable", %{ctx: ctx} do
+      ctx = Sanctum.TestContext.issuer!(ctx)
+      Arca.Repo.query!("ALTER TABLE api_keys RENAME TO api_keys_unread")
+
+      assert {:error, {:unavailable, "Storage"}} =
+               Provider.handle("key", ctx, %{"action" => "get", "name" => "any"})
+    end
+
     test "session's successes are their declared entries", %{ctx: ctx} do
       held = &Prima.Test.Answers.assert_answer(Provider, "session", &1, &2, &3)
 

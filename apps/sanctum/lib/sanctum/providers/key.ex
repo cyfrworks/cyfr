@@ -276,6 +276,10 @@ defmodule Sanctum.Providers.Key do
 
       {:error, :not_found} ->
         {:error, {:not_found, "Key", name}}
+
+      # A store that cannot answer is unavailable, never an absence.
+      {:error, _unread} ->
+        {:error, {:unavailable, "Storage"}}
     end
   end
 
