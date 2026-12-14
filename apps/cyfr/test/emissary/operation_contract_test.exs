@@ -54,6 +54,7 @@ defmodule Emissary.OperationContractTest do
   @tincture_version "1.0.0"
 
   @gate [{Sanctum.Gate, :call_external}, {Sanctum.Gate, :call_in_chain}]
+  @root Path.expand("../..", File.cwd!())
 
   setup do
     Prima.Test.RateLimiter.reset!()
@@ -78,6 +79,62 @@ defmodule Emissary.OperationContractTest do
 
   test "every caller of the gate has a driver, and every driver a caller" do
     assert callers() == @drivers |> Map.keys() |> Enum.sort()
+  end
+
+  # A module is planted by each road to the gate a caller may take, under
+  # an application's lib/ (lib/test/ among them) and under test/.
+  test "a caller is seen by every road to the gate, and only under lib/" do
+    lib = Path.join(@root, "apps/cyfr/lib/operation_contract_roads.ex")
+    lib_test = Path.join(@root, "apps/cyfr/lib/test/operation_contract_road.ex")
+    test = Path.join(@root, "apps/cyfr/test/operation_contract_road.ex")
+    road = "Emissary.OperationContractTest.Road"
+
+    planted =
+      plant(lib, """
+      defmodule #{road}.Direct do
+        def call(t, c, a), do: Sanctum.Gate.call_external(t, c, a, [])
+      end
+      defmodule #{road}.Alias do
+        alias Sanctum.Gate, as: Check
+        def call(t, c, a), do: Check.call_in_chain(t, c, a, nil, [])
+      end
+      defmodule #{road}.FixedApply do
+        def call(t, c, a), do: apply(Sanctum.Gate, :call_external, [t, c, a, []])
+      end
+      defmodule #{road}.VariableApply do
+        def call(arguments), do: apply(Sanctum.Gate, :call_external, arguments)
+      end
+      defmodule #{road}.Capture do
+        def call, do: &Sanctum.Gate.call_external/4
+      end
+      defmodule #{road}.Macro do
+        defmacro target(t, c, a) do
+          quote do: Sanctum.Gate.call_external(unquote(t), unquote(c), unquote(a), [])
+        end
+      end
+      defmodule #{road}.Expanded do
+        require #{road}.Macro
+        def call(t, c, a), do: #{road}.Macro.target(t, c, a)
+      end
+      defmodule #{road}.Elsewhere do
+        def call(t, c, a), do: Sanctum.Gate.open_stream(t, c, a)
+      end
+      """) ++
+        plant(lib_test, """
+        defmodule #{road}.UnderLibTest do
+          def call(t, c, a), do: Sanctum.Gate.call_external(t, c, a, [])
+        end
+        """) ++
+        plant(test, """
+        defmodule #{road}.UnderTest do
+          def call(t, c, a), do: Sanctum.Gate.call_external(t, c, a, [])
+        end
+        """)
+
+    seen = for {module, beam} <- planted, caller?(beam), do: module |> Module.split() |> List.last()
+
+    assert Enum.sort(seen) ==
+             ~w(Alias Capture Direct Expanded FixedApply UnderLibTest VariableApply)
   end
 
   test "every example reaches the owner through every caller as the cast decided" do
@@ -812,28 +869,87 @@ defmodule Emissary.OperationContractTest do
   # The callers
   # ---------------------------------------------------------------------------
 
-  # Every production module whose compiled code calls an admission entry.
+  # Every production module of the umbrella whose compiled code reaches an
+  # admission entry.
   defp callers do
     callers =
-      for app <- [:cyfr, :sanctum, :arca, :prima],
-          path <- Path.wildcard(Path.join(Application.app_dir(app, "ebin"), "Elixir.*.beam")),
-          module = production(path),
-          module != nil,
-          Enum.any?(Prima.Test.Beams.reaches(String.to_charlist(path)), fn {m, f, _a} ->
-            {m, f} in @gate
-          end),
-          do: module
+      for path <- Path.wildcard(Path.join([Application.app_dir(:cyfr), "..", "*", "ebin", "*.beam"])),
+          beam = String.to_charlist(path),
+          caller?(beam),
+          do: production(beam)
 
     Enum.sort(callers)
   end
 
+  # Whether `beam` reaches the gate's entry by any road: a call or a
+  # capture of it, or a dynamic call (an `apply`, a call on a module or
+  # function held in a variable) in a module that names the gate and an
+  # entry as values, whatever the call's arguments. A module naming them
+  # as data and calling nothing dynamically (a roster) is no caller, nor
+  # the gate, which defines them.
+  defp caller?(beam) do
+    module = production(beam)
+    names = names(beam)
+
+    module not in [nil, Sanctum.Gate] and
+      (Enum.any?(Prima.Test.Beams.reaches(beam), fn {m, f, _a} -> {m, f} in @gate end) or
+         (Sanctum.Gate in names and Enum.any?(@gate, fn {_gate, entry} -> entry in names end) and
+            dynamic?(beam)))
+  end
+
+  defp dynamic?(beam) do
+    {:beam_file, _module, _exports, _attributes, _info, code} = :beam_disasm.file(beam)
+
+    Enum.any?(code, fn {:function, _name, _arity, _entry, instructions} ->
+      Enum.any?(instructions, fn
+        {:apply, _arity} -> true
+        {:apply_last, _arity, _frame} -> true
+        {call, _arity, {:extfunc, :erlang, :apply, _}} when call in [:call_ext, :call_ext_only] -> true
+        {:call_ext_last, _arity, {:extfunc, :erlang, :apply, _}, _frame} -> true
+        _other -> false
+      end)
+    end)
+  end
+
+  # Every atom `beam` names, in its code and in its literals.
+  defp names(beam) do
+    {:ok, {_module, [atoms: atoms]}} = :beam_lib.chunks(beam, [:atoms])
+
+    literals =
+      case :beam_lib.chunks(beam, [~c"LitT"]) do
+        {:ok, {_module, [{~c"LitT", <<size::32, data::binary>>}]}} ->
+          <<count::32, terms::binary>> = if size == 0, do: data, else: :zlib.uncompress(data)
+          terms |> literal_terms(count) |> Enum.flat_map(&atoms_in/1)
+
+        _none ->
+          []
+      end
+
+    MapSet.new(Enum.map(atoms, &elem(&1, 1)) ++ literals)
+  end
+
+  defp literal_terms(_binary, 0), do: []
+
+  defp literal_terms(<<size::32, term::binary-size(size), rest::binary>>, count),
+    do: [:erlang.binary_to_term(term) | literal_terms(rest, count - 1)]
+
+  defp atoms_in(term) when is_atom(term), do: [term]
+  defp atoms_in(term) when is_tuple(term), do: term |> Tuple.to_list() |> Enum.flat_map(&atoms_in/1)
+  defp atoms_in([head | tail]), do: atoms_in(head) ++ atoms_in(tail)
+  defp atoms_in(%{} = term), do: term |> Map.to_list() |> Enum.flat_map(&atoms_in/1)
+  defp atoms_in(_term), do: []
+
+  defp plant(file, text) do
+    Code.compiler_options(ignore_module_conflict: true)
+    Code.compile_string(text, file)
+  end
+
   # The module a beam holds when it was compiled from a file under an
-  # application's lib/, else nil.
-  defp production(path) do
-    with {:ok, {module, [compile_info: info]}} <-
-           :beam_lib.chunks(String.to_charlist(path), [:compile_info]),
+  # application's lib/ (lib/test/ among them), else nil.
+  defp production(beam) do
+    with {:ok, {module, [compile_info: info]}} <- :beam_lib.chunks(beam, [:compile_info]),
          source = info |> Keyword.get(:source, ~c"") |> to_string(),
-         true <- String.contains?(source, "/lib/") and not String.contains?(source, "/test/") do
+         ["apps", _app, "lib" | _] <- source |> Path.relative_to(@root) |> Path.split() do
       module
     else
       _ -> nil
