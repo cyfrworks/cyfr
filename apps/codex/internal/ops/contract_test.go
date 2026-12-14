@@ -102,3 +102,31 @@ func TestGeneratedArgumentsKeepEveryExample(t *testing.T) {
 		t.Fatal("the vector holds no external example")
 	}
 }
+
+// A number inside a JSON argument, at any depth, reaches the gate as the
+// caller wrote it: decoding into a generated type never rounds an integer
+// past 2^53 or rewrites 1.0 as 1.
+func TestGeneratedArgumentsKeepNumbersExact(t *testing.T) {
+	const nested = `{"id":9007199254740993,"deep":{"list":[9007199254740993,1.0,-0.5e-3]}}`
+	for _, tc := range []struct{ tool, action, data string }{
+		{"execution", "run", `{"reference":"r:local.x:1.0.0","function":"f","args":` + nested + `}`},
+		{"schedule", "update", `{"schedule_id":"s","definition":"x","input":{"function":"f","args":` + nested + `}}`},
+		{"webhook", "update", `{"name":"x","args_template":` + nested + `}`},
+		{"feed", "bind", `{"name":"x","label":"x","reference":"x","function":"x","interval_minutes":1,"actions":{},"args":` + nested + `}`},
+	} {
+		name := tc.tool + "." + tc.action
+		target := ArgsFor(tc.tool, tc.action)
+		if err := json.Unmarshal([]byte(tc.data), target); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		encoded, err := json.Marshal(target)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		want := exact(t, []byte(tc.data)).(map[string]any)
+		want["action"] = tc.action
+		if got := exact(t, encoded); !reflect.DeepEqual(got, any(want)) {
+			t.Errorf("%s: sent %s for %s", name, encoded, tc.data)
+		}
+	}
+}
