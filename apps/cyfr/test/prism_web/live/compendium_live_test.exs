@@ -125,7 +125,19 @@ defmodule PrismWeb.CompendiumLiveTest do
   # read that lands.
   @listed_ms 30_000
 
-  defp listed(view), do: render_async(view, @listed_ms)
+  # The page settled: every read out let go (`hold_reads/1`) and landed.
+  # A read that ends while another of its kind waits starts that one, so
+  # the page has settled when no read is out.
+  defp listed(view) do
+    {:ok, out} = Phoenix.LiveView.Channel.async_pids(view.pid)
+    Enum.each(out, &release_read/1)
+    html = render_async(view, @listed_ms)
+
+    case Phoenix.LiveView.Channel.async_pids(view.pid) do
+      {:ok, []} -> html
+      {:ok, _out} -> listed(view)
+    end
+  end
 
   # The page mounted and its first read landed: `{view, html}`.
   defp listed_page(conn) do
@@ -1515,6 +1527,16 @@ defmodule PrismWeb.CompendiumLiveTest do
     }
     @remote_pull ~s(button[phx-click="pull"][phx-value-ref^="r:alice.shelf-remote"])
 
+    # The searches the gate has recorded.
+    defp searches do
+      %{rows: [[count]]} =
+        Arca.Repo.query!(
+          "SELECT count(*) FROM call_logs WHERE tool = 'entry' AND action = 'search'"
+        )
+
+      count
+    end
+
     # A copy of alice's `name` at `version`, held as a pull lands it.
     defp remote_copy!(ctx, name, version) do
       {:ok, _} =
@@ -1550,29 +1572,62 @@ defmodule PrismWeb.CompendiumLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
-    # A newer search replaces the older one as it is asked: the older
-    # answer, landing after the newer, is never shown.
-    test "a newer search replaces the older one as it is asked", %{conn: conn} do
+    # Twelve quick searches run one at a time: while one is out the newest
+    # waits, and when it ends the waiting one starts; the answers of the
+    # ones between are never asked for.
+    test "twelve quick searches run one at a time, the newest waiting", %{conn: conn} do
       registry!([%{"name" => "weather", "kind" => "r", "namespace_slug" => "alice"}])
       {view, _html} = listed_page(conn)
       hold_reads(view.pid)
 
       view |> form(~s(form[phx-submit="search"]), %{"query" => "shelf"}) |> render_submit()
-      older = held_read(view)
-      watch = Process.monitor(older)
+      first = held_read(view)
+      watch = Process.monitor(first)
 
-      view |> form(~s(form[phx-submit="search"]), %{"query" => "weather"}) |> render_submit()
-      [newer] = held_reads(view)
+      for query <- Enum.map(1..10, &"shelf #{&1}") ++ ["weather"],
+          do: view |> form(~s(form[phx-submit="search"]), %{"query" => query}) |> render_submit()
+
+      assert {:ok, [^first]} = Phoenix.LiveView.Channel.async_pids(view.pid)
       refute has_element?(view, ~s(button[phx-click="pull"]))
 
-      release_read(newer)
+      release_read(first)
+      assert_receive {:DOWN, ^watch, :process, ^first, _reason}, @listed_ms
+      second = held_read(view)
+      release_read(second)
       listed(view)
-      assert has_element?(view, ~s(button[phx-click="pull"][phx-value-ref="r:alice.weather"]))
 
-      release_read(older)
-      assert_receive {:DOWN, ^watch, :process, ^older, _reason}, @listed_ms
       assert has_element?(view, ~s(button[phx-click="pull"][phx-value-ref="r:alice.weather"]))
       refute has_element?(view, @row, "shelf-tool")
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # Twelve changes on the bus with a search open read the list and the
+    # search twice each, not twelve times.
+    test "twelve changes on the bus read the list and the search at most twice each", %{
+      conn: conn,
+      ctx: ctx
+    } do
+      view = held_search!(conn)
+      hold_reads(view.pid)
+      actor = Sanctum.Context.actor(ctx)
+      for _ <- 1..12, do: send(view.pid, Cyfr.Bus.Entries.new(actor, :changed))
+
+      first = held_reads(view)
+      assert length(first) == 2
+      watches = Enum.map(first, &Process.monitor/1)
+      Enum.each(first, &release_read/1)
+
+      for watch <- watches,
+          do: assert_receive({:DOWN, ^watch, :process, _pid, _reason}, @listed_ms)
+
+      second = held_reads(view)
+      assert length(second) == 2
+      Enum.each(second, &release_read/1)
+      listed(view)
+
+      assert {:ok, []} = Phoenix.LiveView.Channel.async_pids(view.pid)
+      assert has_element?(view, @row, "Up to date")
 
       Cyfr.Test.Sandbox.end_views()
     end
@@ -1632,6 +1687,31 @@ defmodule PrismWeb.CompendiumLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    # A versionless registry row means the version the person holds, and
+    # beside the held rows it offers no versionless Pull of its own; a row
+    # whose reference the Compendium would refuse is not shown.
+    test "a versionless row of a held entry is held, and a row with a bad version is not shown",
+         %{conn: conn, ctx: ctx} do
+      remote_copy!(ctx, "shelf-alpha", "1.0.0")
+      remote_copy!(ctx, "shelf-alpha", "1.1.0")
+      versionless = Map.delete(%{@remote | "name" => "shelf-alpha"}, "version")
+      bad = %{@remote | "name" => "shelf-bad", "version" => "not-a-version"}
+      view = held_search!(conn, [versionless, bad])
+      row = ~s(#{@row}[phx-value-name="shelf-alpha"])
+      view |> element(row) |> render_click()
+
+      assert has_element?(view, row, "Up to date")
+
+      refute has_element?(
+               view,
+               ~s(button[phx-click="pull"][phx-value-ref^="r:alice.shelf-alpha"])
+             )
+
+      refute has_element?(view, ~s(#{@row}[phx-value-name="shelf-bad"]))
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     # Several versions held of one entry are each held, and no Update is
     # shown while the newest held is the registry's newest.
     test "several held versions of one entry are each held, with no Update", %{
@@ -1665,8 +1745,12 @@ defmodule PrismWeb.CompendiumLiveTest do
       |> element(~s(button[phx-click="ask_remove"][phx-value-ref="r:alice.shelf-remote:1.0.0"]))
       |> render_click()
 
+      searches = searches()
       answer_ask(view)
       listed(view)
+
+      # Its own refresh and the bus's news of it, one waiting on the other.
+      assert searches() - searches <= 2
 
       assert has_element?(
                view,
