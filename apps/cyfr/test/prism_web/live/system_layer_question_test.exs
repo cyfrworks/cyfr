@@ -3061,7 +3061,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
     test "the line under Always names whose runs it covers" do
       for {caller, caller_name, whose} <- [
             {"person", nil, "when you start it yourself"},
-            {"agent:aqua", nil, "when Aqua starts it"},
+            {"agent:aqua", nil, "when Aqua or its crew starts it"},
             {"tincture:local.board", nil, "when board starts it"},
             {"key:key_1", "laptop", "when the API key laptop starts it"},
             {"schedule:sch_1", "nightly", "when the schedule nightly starts it"},

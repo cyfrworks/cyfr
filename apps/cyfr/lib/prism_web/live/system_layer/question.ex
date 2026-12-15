@@ -882,13 +882,15 @@ defmodule PrismWeb.SystemLayer.Question do
   end
 
   # Who starts the runs an Always covers: the card's caller, and no other.
+  # Toward CYFR a crew member's run is Aqua's (`Opus.Record`), so Aqua's
+  # answer covers the crew's too.
   defp when_started(subject) do
     case name(subject.caller, caller_name(subject)) do
       :you ->
         "when you start it yourself"
 
       {:named, name} ->
-        "when #{if name == Prima.AgentRef.soul_name(), do: "Aqua", else: name} starts it"
+        "when #{if name == Prima.AgentRef.soul_name(), do: "Aqua or its crew", else: name} starts it"
 
       {:words, words} ->
         "when #{words} starts it"
