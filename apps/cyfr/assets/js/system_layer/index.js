@@ -58,7 +58,8 @@ import {shownTime} from "../local_time.js"
  * it saw the exit keeps its fullscreen and takes it back, with no gesture,
  * as soon as it is shown again. A page may hold two layers (the page's and
  * the person's own panel's); the frames stay hidden while either has a
- * modal prompt open. When the last one closes the stylesheet goes, and
+ * modal prompt open, and only the last prompt shown is drawn, the ones
+ * beneath it again once it closes. When the last one closes the stylesheet goes, and
  * each frame keeps the `inert` its server and its bridge last gave it: the
  * layer removes only the `inert` it added and nobody wrote since.
  *
@@ -131,6 +132,9 @@ const PRESSES = ["pointerdown", "keydown", "click"]
 // state when the last layer closes.
 const covering = new Set()
 const added = new Set()
+// The layers with a prompt drawn, in the order each was shown: the last is
+// above the others.
+const drawn = []
 let coverStyle = null
 let frameWatch = null
 
@@ -166,13 +170,37 @@ export function cover(layer, on, doc = globalThis.document) {
       watchFrames(doc)
     }
   } else if (covering.delete(layer) && covering.size === 0) {
+    drawn.length = 0
     if (frameWatch) frameWatch.disconnect()
     frameWatch = null
     if (coverStyle && typeof coverStyle.remove === "function") coverStyle.remove()
     coverStyle = null
     for (const frame of added) frame.removeAttribute("inert")
     added.clear()
+  } else if (drawn.includes(layer)) {
+    drawn.splice(drawn.indexOf(layer), 1)
+    hideBeneath()
   }
+}
+
+/**
+ * `layer` (a hook) showed its prompt above every other: a page with two
+ * layers draws the one prompt, the last shown, and the ones beneath again
+ * as those above close. Two layers may each draw one record, the page's and
+ * the one whose change asked for it.
+ */
+export function above(layer) {
+  if (drawn.includes(layer)) drawn.splice(drawn.indexOf(layer), 1)
+  drawn.push(layer)
+  hideBeneath()
+}
+
+const FRAMES_HIDDEN = "iframe { visibility: hidden !important; }"
+
+function hideBeneath() {
+  if (!coverStyle) return
+  const beneath = drawn.slice(0, -1).map((layer) => `#${layer.dialog.id} { visibility: hidden; }`)
+  coverStyle.textContent = [FRAMES_HIDDEN, ...beneath].join(" ")
 }
 
 // The layer's own stylesheet, outside every frame and every dialog: no
@@ -184,7 +212,7 @@ function hideFrames(doc) {
   if (!parent) return
   coverStyle = doc.createElement("style")
   coverStyle.setAttribute("data-system-layer-cover", "")
-  coverStyle.textContent = "iframe { visibility: hidden !important; }"
+  coverStyle.textContent = FRAMES_HIDDEN
   parent.appendChild(coverStyle)
 }
 
@@ -531,7 +559,10 @@ export default {
       }
 
       case "show":
-        if (!this.dialog.open) this.dialog.showModal()
+        if (!this.dialog.open) {
+          this.dialog.showModal()
+          above(this)
+        }
         this.watchMoves()
         break
 

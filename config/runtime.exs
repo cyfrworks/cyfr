@@ -421,10 +421,6 @@ if config_env() != :test do
 
     config :cyfr, :session_salt, session_salt
     config :cyfr, CyfrWeb.Endpoint, live_view: [signing_salt: live_salt]
-
-    # Session cookies must be secure in production (HTTPS-only).
-    # Dev/test leave this false so http://localhost works.
-    config :cyfr, :cookie_secure, true
   end
 
   # Resolve runtime and seed paths in dev and prod. Defaults are relative
