@@ -953,8 +953,8 @@ defmodule Prima.Refusal do
   defp row({:aqua_runs_on, :missing, member}) when is_binary(member),
     do:
       {:setup_required,
-       "Aqua is set to run on #{member}, which is not in the crew — on the Aqua page, make a " <>
-         "crew member or choose the one Aqua runs on"}
+       "Aqua is set to run on #{member}, which is not in the crew — on the Aqua page, say " <>
+         "which crew member Aqua runs on, making one if there is none"}
 
   defp row({:aqua_runs_on, :disabled, member}) when is_binary(member),
     do:

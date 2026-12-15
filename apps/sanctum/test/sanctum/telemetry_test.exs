@@ -175,13 +175,13 @@ defmodule Sanctum.TelemetryTest do
              ]
     end
 
-    test "a session minted carries only its CYFR, and a revocation names only the person" do
+    test "a session minted names its CYFR and its person, and a revocation the person" do
       capture([[:cyfr, :sanctum, :session, :created], [:cyfr, :sanctum, :sessions, :revoked]])
       instance = SuiteBoot.instance()
 
-      :ok = Telemetry.session_created(instance)
+      :ok = Telemetry.session_created(instance, "user_1")
       assert_receive {:announced, [:cyfr, :sanctum, :session, :created], %{count: 1}, meta}
-      assert meta == %{instance: instance}
+      assert meta == %{instance: instance, user_id: "user_1"}
 
       :ok = Telemetry.sessions_revoked(instance, "user_1", :device_removed, ["key_1"])
 

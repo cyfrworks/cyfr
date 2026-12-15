@@ -153,6 +153,18 @@ defmodule PrismWeb.SystemLayerDevicesTest do
   describe "the list left open" do
     setup :devices!
 
+    test "is read again for its own person's sign-in, and for nobody else's",
+         %{conn: conn, view: view, user: user} do
+      ctx = :sys.get_state(view.pid).socket.assigns.context
+      before = reads(view)
+      for _ <- 1..3, do: log_in_user(conn, test_user())
+      mine = device!(ctx.athanor_id, user.user_id)
+      log_in_user(conn, user)
+      wait_until(fn -> has_element?(view, control(mine)) end, 2_000, "the device that came")
+      assert reads(view) == before + 1
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     # An installation allowed here connects, and another device pairs: each
     # begins a session, which is all this CYFR announces of it.
     test "shows a device that connects and one that comes, with one read for a notice, and " <>
@@ -170,7 +182,7 @@ defmodule PrismWeb.SystemLayerDevicesTest do
         })
 
       path = ~s([data-client="#{install}"] [data-test="pairing-path"])
-      announce = fn -> Sanctum.Telemetry.session_created(instance) end
+      announce = fn -> Sanctum.Telemetry.session_created(instance, user.user_id) end
       announce.()
       wait_until(fn -> has_element?(view, path, "Not connected") end, 2_000, "the installation")
 

@@ -4006,8 +4006,8 @@ defmodule PrismWeb.SystemLayer.Listener do
   # layer only that a request's receipt may have (`stale: :receipts`). And
   # it hears sessions begin and end (`Cyfr.Bus.sessions/0`), as a device's
   # unlock, a passkey's first sign-in and a removal each do, and tells the
-  # layer that the Devices list may have changed (`stale: :devices`); a
-  # session that ended is told only when it was the person's own.
+  # layer that the Devices list may have changed (`stale: :devices`), for
+  # the person's own sessions alone.
   #
   # A listener whose mailbox holds more than 1,000 messages has fallen too
   # far behind to hand its facts on faithfully: it ends as at its deadline,
@@ -4123,8 +4123,7 @@ defmodule PrismWeb.SystemLayer.Listener do
       %Cyfr.Bus.FileOffer{} ->
         stale(to, monitor, grant, tag, payload, :receipts)
 
-      # A session made names no person (`Cyfr.Bus.Session`).
-      %Cyfr.Bus.Session{user_id: whose} when whose in [nil, user_id] ->
+      %Cyfr.Bus.Session{user_id: ^user_id} ->
         stale(to, monitor, grant, tag, payload, :devices)
 
       _other ->

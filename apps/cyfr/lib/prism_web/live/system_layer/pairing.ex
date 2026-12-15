@@ -327,13 +327,16 @@ defmodule PrismWeb.SystemLayer.Pairing do
   # keeps unencrypted is named, and a volume it could not determine is
   # never called encrypted.
   defp storage(%{storage: %{root: root, data: data}}) do
-    unencrypted = for {name, "unencrypted"} <- [{"system", root}, {"data", data}], do: name
+    unencrypted =
+      for {name, "unencrypted"} <- [{"system disk", root}, {"CYFR data volume", data}], do: name
 
     cond do
       unencrypted != [] ->
-        "This device keeps its data unencrypted, whoever takes it reads everything " <>
-          "(#{Enum.join(unencrypted, " and ")} disk). Keep the device where only people you " <>
-          "trust can reach it, or install Ubuntu again with disk encryption turned on."
+        "This device keeps data unencrypted: whoever takes it reads what is on its " <>
+          "#{Enum.join(unencrypted, " and its ")}, which " <>
+          "#{if match?([_one], unencrypted), do: "is", else: "are"} not encrypted. Keep the " <>
+          "device where only people you trust can reach it, or install its system again with " <>
+          "disk encryption turned on."
 
       "unknown" in [root, data] ->
         "Whether this device's disks are encrypted could not be determined."

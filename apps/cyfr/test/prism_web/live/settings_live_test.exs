@@ -145,7 +145,8 @@ defmodule PrismWeb.SettingsLiveTest do
              )
 
       # It stands under the button that made it, before this CYFR's own
-      # link and its Copy, and is brought into view as it is drawn.
+      # link and its Copy, and is brought to the top of the view as it is
+      # drawn, clear of the restore checklist at its foot.
       section = view |> element("#invite-cyfr") |> render()
 
       assert [created, made, own] =
@@ -158,7 +159,7 @@ defmodule PrismWeb.SettingsLiveTest do
 
       assert has_element?(
                view,
-               ~s([data-test="invitation-new"][phx-mounted*="phx:reveal"])
+               ~s([data-test="invitation-new"][phx-mounted*="phx:reveal"][class~="scroll-mb-[100dvh]"])
              )
 
       # The link names whom it is for; it is bound to no installation.

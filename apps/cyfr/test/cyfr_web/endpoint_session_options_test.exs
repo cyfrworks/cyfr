@@ -80,6 +80,10 @@ defmodule CyfrWeb.EndpointSessionOptionsTest do
     [{"x-cyfr-ingress", "proxy"}]
   ]
 
+  test "the session is the cookie's own, signed, and held by no server" do
+    assert Keyword.fetch!(CyfrWeb.Endpoint.session_options(), :store) == :cookie
+  end
+
   test "at the private address, over plain http, the cookie carries no Secure mark", %{host: host} do
     port = listen!(:loopback)
 

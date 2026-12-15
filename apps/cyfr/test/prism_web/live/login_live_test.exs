@@ -94,7 +94,10 @@ defmodule PrismWeb.LoginLiveTest do
     # Over SSH that link is held back, so the page says what gets a person in.
     over_ssh = view |> element(~s([data-test="setup-over-ssh"])) |> render()
     assert over_ssh =~ "prints a link for the CYFR app alone"
-    assert over_ssh =~ ~r/<code[^>]*>cyfr access browser<\/code>/
+    # `cyfr access browser` alone lists the ways; with one of them it prints
+    # the link.
+    assert over_ssh =~ ~r/<code[^>]*>cyfr access browser<\/code>\s+there to see the ways/
+    assert over_ssh =~ ~r/<code[^>]*>cyfr access browser tailnet<\/code>/
 
     refute has_element?(view, ~s([data-test="sign-in"]))
     refute_vocabulary(html)

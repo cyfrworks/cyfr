@@ -1601,15 +1601,17 @@ defmodule PrismWeb.SettingsLive do
             </form>
 
             <%!-- The link just made, shown once: under the button that made it,
-                  and brought into view wherever the page stands, since this
-                  CYFR's own link, with a Copy of its own, is below. --%>
+                  and brought to the top of the page's view, since this
+                  CYFR's own link, with a Copy of its own, is below: its
+                  margin is the window's height, so it never rests at the foot,
+                  under the restore checklist. --%>
             <div
               :if={@new_invitation}
               id={"invitation-new-#{@new_invitation.id}"}
               data-test="invitation-new"
               role="status"
               phx-mounted={JS.dispatch("phx:reveal")}
-              class="mt-4 space-y-2 rounded-lg border border-blue-800 p-3"
+              class="mt-4 space-y-2 scroll-mt-2 scroll-mb-[100dvh] rounded-lg border border-blue-800 p-3"
             >
               <p class="text-xs text-gray-400" data-test="invitation-for">
                 Send this link to {if @new_invitation.name,

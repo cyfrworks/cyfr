@@ -1166,7 +1166,8 @@ defmodule PrismWeb.AquaLiveTest do
       header = view |> element("#aqua-header") |> render()
       refute header =~ "Runs on"
       refute header =~ "another"
-      assert header =~ "make a crew member or choose the one Aqua runs on"
+      refute header =~ "choose"
+      assert header =~ "say which crew member Aqua runs on, making one if there is none"
       Cyfr.Test.Sandbox.end_views()
     end
 

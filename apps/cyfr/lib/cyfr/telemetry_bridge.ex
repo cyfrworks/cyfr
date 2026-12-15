@@ -332,8 +332,9 @@ defmodule Cyfr.TelemetryBridge do
        when is_binary(key),
        do: [{:global, Bus.caller_invalidated_global(), CallerInvalidated.new(key)}]
 
-  defp messages([:cyfr, :sanctum, :session, :created], _measurements, _meta),
-    do: [{:global, Bus.sessions(), Session.new(:created)}]
+  defp messages([:cyfr, :sanctum, :session, :created], _measurements, %{user_id: user_id})
+       when is_binary(user_id),
+       do: [{:global, Bus.sessions(), Session.new(:created, user_id)}]
 
   defp messages([:cyfr, :sanctum, :sessions, :revoked], _measurements, %{
          user_id: user_id,

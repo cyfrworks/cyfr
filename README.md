@@ -243,7 +243,7 @@ SERVER=you@cyfr.example.com
 ssh -L 4000:127.0.0.1:4000 "$SERVER"
 ```
 
-That address opens a CYFR whose first person is set up. Before then its page asks for a setup link, and over SSH `cyfr up` prints one for the CYFR app alone. Set up in the app, or run `cyfr access browser` on the server: it gives CYFR an address your browser reaches and prints the setup link for it.
+That address opens a CYFR whose first person is set up. Before then its page asks for a setup link, and over SSH `cyfr up` prints one for the CYFR app alone. Set up in the app, or give CYFR an address your browser reaches: on the server, run `cyfr access browser` to see the ways, then run it again with the one you pick, such as `cyfr access browser tailnet`. That prints the setup link for your browser.
 
 ## Production Configuration
 
