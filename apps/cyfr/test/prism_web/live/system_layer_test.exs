@@ -3297,9 +3297,9 @@ defmodule PrismWeb.SystemLayerTest do
       [storage] = Enum.to_list(LazyHTML.query(doc, ~s([data-test="pairing-storage"])))
 
       assert storage |> LazyHTML.text() |> String.replace(~r/\s+/, " ") |> String.trim() ==
-               "This device keeps its data unencrypted, whoever takes it reads everything " <>
-                 "(system disk). Keep the device where only people you trust can reach it, or " <>
-                 "install Ubuntu again with disk encryption turned on."
+               "This device keeps data unencrypted: whoever takes it reads what is on its " <>
+                 "system disk, which is not encrypted. Keep the device where only people you " <>
+                 "trust can reach it, or install its system again with disk encryption turned on."
 
       assert Enum.empty?(LazyHTML.query(doc, ~s([data-test="pairing-waiting"])))
     end

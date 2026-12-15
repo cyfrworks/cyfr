@@ -258,7 +258,7 @@ defmodule Sanctum.Session do
              verify: Sanctum.Issuance.verify(expectation)
            ) do
         :ok ->
-          broadcast_session_created(instance, %{})
+          Sanctum.Telemetry.session_created(instance, held.user_id)
           {:ok, %{token: token, expires_at: expires_at}}
 
         {:error, _reason} = refusal ->
@@ -333,7 +333,7 @@ defmodule Sanctum.Session do
           expires_at: DateTime.to_iso8601(expires_at)
         }
 
-        broadcast_session_created(ctx.instance, session)
+        Sanctum.Telemetry.session_created(ctx.instance, ctx.user_id)
         {:ok, session}
 
       {:error, _} = error ->
@@ -878,12 +878,6 @@ defmodule Sanctum.Session do
       expires_at: Prima.Time.iso8601(row.expires_at)
     }
   end
-
-  # Subscribers hear that a session was created. No token travels: a
-  # subscriber holds only the session of its own request. Sanctum
-  # announces; the host's bridge is what broadcasts.
-  defp broadcast_session_created(instance, _session),
-    do: Sanctum.Telemetry.session_created(instance)
 
   defp broadcast_sessions_revoked(instance, user_id, reason, hashes),
     do: Sanctum.Telemetry.sessions_revoked(instance, user_id, reason, hashes)

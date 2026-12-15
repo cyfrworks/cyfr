@@ -131,7 +131,7 @@ defmodule Cyfr.Telemetry.Catalog do
     },
     [:cyfr, :sanctum, :session, :created] => %{
       consumers: [:bridge],
-      note: "a session was minted; no token travels, a subscriber adopts its own"
+      note: "a session of a person was minted; no token travels, a subscriber adopts its own"
     },
     [:cyfr, :sanctum, :sessions, :revoked] => %{
       consumers: [:bridge],

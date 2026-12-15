@@ -594,8 +594,10 @@ defmodule Cyfr.Bus do
       match: {:exact, "sanctum:sessions"},
       template: "sanctum:sessions",
       producers: ["Cyfr.TelemetryBridge"],
-      consumers: ["CyfrWeb.ContextGuard"],
-      reason: "an internal auth signal keyed by person; a revocation reaches every socket"
+      consumers: ["CyfrWeb.ContextGuard", "PrismWeb.SystemLayer.Listener"],
+      reason:
+        "an internal auth signal keyed by person; a revocation reaches every socket, and a " <>
+          "shown Devices list is read again"
     },
     %{
       key: :frame_credentials,

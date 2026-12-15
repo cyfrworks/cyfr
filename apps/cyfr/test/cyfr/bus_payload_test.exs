@@ -395,7 +395,7 @@ defmodule Cyfr.BusPayloadTest do
             fn -> Cards.new(@actor, :card, id: "daily") end,
             fn -> Cards.new(@actor, :reset, []) end,
             fn -> Notify.platform(:not_a_kind) end,
-            fn -> Session.new(:minted) end,
+            fn -> Session.new(:minted, "u") end,
             fn -> ThreadEvent.new(@actor, "t", :message_updated, %{}) end,
             fn -> Progress.new(@actor, {:request, "r"}) end,
             fn -> ExecutionEvent.new(@actor, :durable, %{delta: 1}) end,

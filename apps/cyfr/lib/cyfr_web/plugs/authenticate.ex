@@ -154,6 +154,7 @@ defmodule CyfrWeb.Plugs.Authenticate do
       {:ok, ctx} -> {:ok, ctx}
       {:error, :invalid_credential} -> {:error, :invalid_api_key}
       {:error, :revoked} -> {:error, :api_key_revoked}
+      {:error, :suspended} -> {:error, :api_key_suspended}
       {:error, :ip_not_allowed} -> {:error, :ip_not_allowed}
       {:error, :unavailable} -> {:error, :auth_provider_error}
     end
@@ -165,6 +166,9 @@ defmodule CyfrWeb.Plugs.Authenticate do
 
   defp error_response(conn, :api_key_revoked, errors),
     do: errors.halt(conn, 401, :api_key_revoked, nil)
+
+  defp error_response(conn, :api_key_suspended, errors),
+    do: errors.halt(conn, 401, :api_key_suspended, nil)
 
   defp error_response(conn, :ip_not_allowed, errors),
     do: errors.halt(conn, 403, :ip_not_allowed, nil)
