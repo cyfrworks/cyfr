@@ -40,7 +40,7 @@ defmodule Sanctum.DeviceCerts do
       certificate it brought only located the client; it authorizes
       nothing and is not checked. Answers the renewal exchange's context,
       which carries no certificate and so no deadline: the channel uses it
-      for the one renewal operation (`pairing/renew`) and nothing else.
+      for the one renewal operation (`pairing.renew`) and nothing else.
 
   A challenge is bound to this CYFR's address at the connection's entry,
   the athanor, the client and the device key, so a connect proof is never

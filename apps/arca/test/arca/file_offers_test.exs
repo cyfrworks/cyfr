@@ -1416,7 +1416,7 @@ defmodule Arca.FileOffersTest do
   defp sweeper(who),
     do: %{Arca.Test.Actor.platform() | athanor_id: who.athanor_id, scope: :athanor}
 
-  # What `file/offers` answers the person.
+  # What `file.offers` answers the person.
   defp listed(who), do: Arca.Providers.Files.handle("file", who, %{"action" => "offers"})
 
   defp bytes(n), do: :binary.copy("t", n)

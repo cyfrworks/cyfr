@@ -226,6 +226,15 @@ defmodule PrismWeb.OpsTest do
       assert {:ok, %{"tool" => "echo", "args" => ^args}} =
                Ops.call_tool(socket, "srv:echo", args)
     end
+
+    # The old reader split a name at its slash and wrote the part after
+    # it over the arguments' action: an outside key may hold a slash.
+    test "keeps a key that holds a slash whole, and its own action", %{socket: socket} do
+      args = %{"action" => "pass-through", "q" => 1}
+
+      assert {:ok, %{"tool" => "echo/part", "args" => ^args}} =
+               Ops.call_tool(socket, "srv:echo/part", args)
+    end
   end
 
   test "error_message passes refusal sentences and hides raw terms" do

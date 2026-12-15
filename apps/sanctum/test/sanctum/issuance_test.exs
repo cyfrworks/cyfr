@@ -90,7 +90,7 @@ defmodule Sanctum.IssuanceTest do
   end
 
   # Removing a device is a sensitive change, under the person's session and
-  # a confirmation they proved, as `pairing/remove` takes it.
+  # a confirmation they proved, as `pairing.remove` takes it.
   defp revoke!(session_ctx, client_id) do
     session_ctx
     |> Sanctum.TestContext.confirmed(
@@ -1185,7 +1185,7 @@ defmodule Sanctum.IssuanceRaceTest do
 
     assert_receive {:issuance_held, holder}, 5_000
 
-    # `pairing/remove`'s own revocation, committed while the issuance is
+    # `pairing.remove`'s own revocation, committed while the issuance is
     # held inside its transaction.
     assert {:ok, %{standing: "revoked"}} =
              unboxed(fn ->
