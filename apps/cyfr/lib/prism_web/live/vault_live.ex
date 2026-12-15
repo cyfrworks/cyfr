@@ -644,7 +644,8 @@ defmodule PrismWeb.VaultLive do
   def system_layer_report("share-" <> _entry_id, _outcome, socket), do: {:noreply, socket}
 
   # A question's card answered on any of the person's screens may have let
-  # a reagent use an entry: what uses each is read again.
+  # a reagent use an entry: what uses each is read again. The row's forms
+  # keep what is typed in them (`phx-update="ignore"`).
   def system_layer_report("question-" <> _ref, _outcome, socket),
     do: {:noreply, fetch_entries(socket)}
 
@@ -1543,6 +1544,7 @@ defmodule PrismWeb.VaultLive do
               <form
                 :if={renaming?(@renaming, entry)}
                 id={"vault-rename-form-" <> entry.id}
+                phx-update="ignore"
                 phx-submit="rename"
                 class="flex items-center gap-2"
                 data-test="rename-form"
@@ -1936,6 +1938,7 @@ defmodule PrismWeb.VaultLive do
         <% entry = rebound(@entries, @rebinding) %>
         <form
           id={"vault-rebind-form-" <> entry.id}
+          phx-update="ignore"
           phx-submit="rebind"
           class="space-y-4"
           data-test="rebind-form"

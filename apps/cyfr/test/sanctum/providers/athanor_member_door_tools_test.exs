@@ -427,7 +427,7 @@ defmodule Sanctum.Providers.AthanorMemberDoorToolsTest do
     assert {:error, {:invalid_argument, message}} =
              call(admin, "door", %{"action" => "allow", "value" => "per_x"})
 
-    assert message =~ "person identifier"
+    assert message =~ "neither a name nor a person's id"
 
     # A deny by identifier ejects the remote person the door admitted under
     # it, and is sticky against `*`.
@@ -550,7 +550,7 @@ defmodule Sanctum.Providers.AthanorMemberDoorToolsTest do
     assert {:error, {:invalid_argument, message}} =
              call(admin, "door", %{"action" => "allow", "value" => "@Not-A-Handle"})
 
-    assert message =~ "not a handle"
+    assert message =~ "neither a name nor a person's id"
 
     assert elem({:ok, _} = Sanctum.Door.Store.list(instance()), 1) == before
   end

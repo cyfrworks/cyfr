@@ -24,9 +24,12 @@ defmodule PrismWeb.VaultLiveTest do
 
   import Prima.Test.Wait
 
-  # What a value typed with no name in front of it is answered, of the
-  # first line.
-  @no_name_typed "Line 1 needs a name in front of the value: type the name, an equals sign, then the value ("
+  # What the line `number` of a form's fields is answered when its value
+  # has no name in front, `example` the field the form asks for.
+  defp no_name(number, example) do
+    "Line #{number} needs a name in front of the value: type the name, an equals sign, " <>
+      "then the value (#{example})"
+  end
 
   # The text of each element `selector` finds, as a person reads it: its
   # words, one space apart.
@@ -778,7 +781,7 @@ defmodule PrismWeb.VaultLiveTest do
 
       assert texts(view, ~s([data-test="entry-status"])) == ["revoked"]
       for form <- forms, do: refute(has_element?(view, form), form)
-      assert texts(view, ~s(#vault-entries button[phx-value-id="#{id}"])) == ["Delete"]
+      assert texts(view, ~s(button[phx-value-id="#{id}"])) == ["Delete"]
     end
 
     test "a row nothing binds says so", %{conn: conn} do
@@ -2851,7 +2854,7 @@ defmodule PrismWeb.VaultLiveTest do
       |> element(form)
       |> render_submit(%{"entry_id" => market.id, "name" => "market key"})
 
-      refute render(view) =~ "Not renamed"
+      assert render(view) =~ "Renamed."
       assert names_of(terry) == ["market key", "other key"]
       refute has_element?(view, form)
       view |> element(rename) |> render_click()
@@ -3743,7 +3746,7 @@ defmodule PrismWeb.VaultLiveTest do
       unreadable = %{typed | "fields" => "no equals sign"}
       html = view |> form("#vault-create-form", unreadable) |> render_submit()
 
-      assert html =~ @no_name_typed
+      assert html =~ no_name(1, "API key=…")
       assert record_state(ctx, ref) == "cancelled"
 
       refute page_state(view) =~ "cnf_",
@@ -3843,7 +3846,7 @@ defmodule PrismWeb.VaultLiveTest do
       restore_confirmations!()
 
       refute holds
-      assert html =~ @no_name_typed <> ". " <> @page_not_withdrawn
+      assert html =~ no_name(1, "API key=…") <> ". " <> @page_not_withdrawn
       assert html =~ @prompt_not_withdrawn
       refute html =~ "so the approval was withdrawn"
       assert record_state(ctx, ref) == "confirmed"
@@ -3888,7 +3891,7 @@ defmodule PrismWeb.VaultLiveTest do
       restore_confirmations!()
 
       refute holds
-      assert html =~ @no_name_typed <> ". " <> @page_not_withdrawn
+      assert html =~ no_name(1, "TOKEN=…") <> ". " <> @page_not_withdrawn
       assert html =~ @prompt_not_withdrawn
       assert record_state(ctx, ref) == "confirmed"
     end
@@ -3911,10 +3914,7 @@ defmodule PrismWeb.VaultLiveTest do
         })
         |> render_submit()
 
-      assert html =~
-               "Line 2 needs a name in front of the value: type the name, an equals sign, " <>
-                 "then the value (API key=…)"
-
+      assert html =~ no_name(2, "API key=…")
       refute html =~ pasted
       refute inspect(:sys.get_state(view.pid).socket.assigns.flash) =~ pasted
     end
@@ -3944,7 +3944,7 @@ defmodule PrismWeb.VaultLiveTest do
       assert_push_event(view, "system_layer:resubmit", %{form: "vault-rotate-form-" <> _}, 2_000)
 
       html = view |> form(rotate, %{"fields" => "no equals sign"}) |> render_submit()
-      assert html =~ @no_name_typed
+      assert html =~ no_name(1, "TOKEN=…")
       assert record_state(ctx, ref) == "cancelled"
 
       refute page_state(view) =~ "cnf_",

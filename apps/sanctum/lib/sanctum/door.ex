@@ -50,7 +50,7 @@ defmodule Sanctum.Door do
   @page 500
 
   # What a value the registry could hold no name by is answered.
-  @not_a_name "That is not a name here: type it as its person spells it, in lowercase letters, " <>
+  @not_a_name "That is neither a name nor a person's id: a name is lowercase letters, " <>
                 "digits and single hyphens"
 
   @type verdict :: {:ok, :allowed} | {:error, :denied | :not_allowed | :unavailable}

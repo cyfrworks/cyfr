@@ -270,6 +270,7 @@ defmodule PrismWeb.WebhooksLiveTest do
           replay_protection: "none"
         })
 
+      send(view.pid, :load_data)
       render_click(view, "edit", %{"id" => "kept-hook"})
       render_click(view, "ask_revoke", %{"id" => name})
       answer_ask(view)

@@ -610,8 +610,8 @@ defmodule PrismWeb.SettingsLiveTest do
     door_entry(view, "door_deny", "bob@example.com")
 
     assert render(view) =~
-             "That is not a name here: type it as its person spells it, in lowercase letters, " <>
-               "digits and single hyphens"
+             "That is neither a name nor a person&#39;s id: a name is lowercase letters, digits " <>
+               "and single hyphens"
 
     assert ask_card(view) == nil
 
