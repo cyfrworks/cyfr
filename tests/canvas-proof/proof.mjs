@@ -145,7 +145,7 @@ const SAMPLE_MS = 10_000;
 
 // The shipped canvas the seed installs (seed/entries/local/t/canvas/), its
 // version and the heading of its launchers' section.
-const SHIPPED_CANVAS = "0.12.0";
+const SHIPPED_CANVAS = "0.13.0";
 const LAUNCHERS = "Tinctures";
 
 // ---- the record ----------------------------------------------------------------
@@ -2603,7 +2603,7 @@ async function overviewLayoutHeld(shown, name, viewport, at) {
   // Today's group, the two inside it and the earlier day's card.
   const drawn = await until(shown.frame, overviewLayout, (d) => d.figures === 6 && d.rows === 4, "the overview's figures and its finished cards shown");
   const held = drawn.faults.length === 0 && drawn.scroll <= drawn.page && drawn.reachable && drawn.controls > 0 &&
-    ["Waits for you", "Open", "Finished", "Crew", "Today"].every((label) => drawn.boxes.includes(label)) &&
+    ["Cards to answer", "Open", "Finished", "Crew", "Today"].every((label) => drawn.boxes.includes(label)) &&
     drawn.folds.join() === "Finished today,Earlier days" && drawn.clock === new Date(at).toISOString();
   note("overview_layout", name, held, { viewport: `${viewport.width}x${viewport.height}`, ...drawn });
 }

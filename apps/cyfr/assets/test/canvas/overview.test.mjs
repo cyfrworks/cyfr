@@ -14,6 +14,7 @@ import {describe, test} from "node:test"
 import {fixture} from "../sdk/support.mjs"
 
 import {
+  ATTENTION,
   BLANK,
   CARDS,
   EMPTY,
@@ -28,10 +29,10 @@ import {
   snapshotted,
   start,
   status
-} from "../../../../../seed/entries/local/t/overview/1.2.0/src/model.ts"
-import * as model from "../../../../../seed/entries/local/t/overview/1.2.0/src/model.ts"
+} from "../../../../../seed/entries/local/t/overview/1.3.0/src/model.ts"
+import * as model from "../../../../../seed/entries/local/t/overview/1.3.0/src/model.ts"
 
-const VERSION = new URL("../../../../../seed/entries/local/t/overview/1.2.0/", import.meta.url)
+const VERSION = new URL("../../../../../seed/entries/local/t/overview/1.3.0/", import.meta.url)
 const SCAFFOLD = new URL("../../../lib/compendium/scaffold.ex", import.meta.url)
 
 const read = (path) => readFileSync(new URL(path, VERSION), "utf8")
@@ -124,7 +125,7 @@ const figure = (view, id) => view.figures.find((f) => f.id === id)
 const keys = (cards) => cards.map((c) => [c.key, c.inside.map((i) => i.key)])
 
 describe("the streams", () => {
-  test("are the thread's cards, read by the vector's envelope, and the status, each opened once; ready() follows both opens, a refused one among them", async () => {
+  test("are the thread's cards, read by the vector's envelope, the status and what waits for the person, each opened once; ready() follows every open, a refused one among them", async () => {
     assert.equal(vector.stream, CARDS)
     assert.equal(vector.envelope.key, "id")
     assert.deepEqual(vector.envelope.reread, ["reset"])
@@ -134,8 +135,9 @@ describe("the streams", () => {
     const opened = sdk()
     const states = []
     const stop = start(opened.cyfr, (s) => states.push(s))
-    assert.deepEqual(opened.opens.map((o) => [o.name, o.subject]), [[CARDS, null], [SYSTEM, null]])
+    assert.deepEqual(opened.opens.map((o) => [o.name, o.subject]), [[CARDS, null], [SYSTEM, null], [ATTENTION, null]])
     opened.opens[0].accept()
+    opened.opens[2].accept()
     await settle()
     assert.equal(opened.calls.ready, 0)
     opened.opens[1].accept()
@@ -158,10 +160,11 @@ describe("the streams", () => {
     start(refused.cyfr, (s) => later.push(s))
     refused.opens[0].refuse(new Error("This canvas may not read the thread's cards."))
     refused.opens[1].refuse(new Error("This canvas may not read how your CYFR stands."))
+    refused.opens[2].refuse(new Error("This canvas may not read what waits for you."))
     await settle()
     assert.equal(refused.calls.ready, 1)
     assert.equal(later.at(-1).refusal, "This canvas may not read the thread's cards.")
-    assert.equal(refused.opens.length, 2)
+    assert.equal(refused.opens.length, 3)
   })
 })
 
@@ -179,6 +182,7 @@ describe("a shared thread", () => {
     assert.equal(overview(states.at(-1) ?? bound(EMPTY, SHARED), NOW).title, SHARED.title)
     opened.opens[0].accept()
     opened.opens[1].refuse(new Error("This canvas may not read how your CYFR stands."))
+    opened.opens[2].refuse(new Error("This canvas may not read what waits for you."))
     await settle()
     assert.equal(opened.calls.ready, 1)
     for (const it of workspace.picture) opened.opens[0].send(CARDS, it.kind === "thread" ? {...it, id: SHARED.id, title: SHARED.title, at_work: []} : it)
@@ -206,24 +210,68 @@ describe("the figures", () => {
   test("are six, in the drawing's order, read from the thread's cards and jobs and the crew's size", () => {
     const view = overview(pictured(), NOW)
     assert.deepEqual(view.figures.map((f) => [f.label, f.value, f.unit, f.detail]), [
-      ["Waits for you", "2", "", "Nothing answered yet"],
+      ["Waits for you", "–", "", "See the top bar"],
       ["Open", "4", "", "1 task · 1 note · 1 group · 1 card"],
       ["At work", "1", "of 6 crew", "Ada, 38 min"],
       ["Finished today", "1", "", `Last at ${at("09:30")}`],
       ["Tasks", "1", "of 2", "1 left, Ada has it"],
       ["Crew time today", "50", "min", "2 jobs · 2 members"]
     ])
-    // The first lights while a card waits on the person.
-    assert.deepEqual(view.figures.filter((f) => f.lit).map((f) => f.id), ["waits"])
+    // The first is the top bar's count, not told here; it lights while
+    // something waits there.
+    assert.deepEqual(view.figures.filter((f) => f.lit).map((f) => f.id), [])
     // Open counts what the Open section lists: those that wait are under
-    // Waits for you.
+    // Cards to answer.
     assert.equal(figure(view, "open").value, String(view.open.length + view.openMore))
     assert.equal(view.status, "Needs you")
   })
 
-  test("count what finished today in the person's zone, the cards not sent among them, and when you last answered", () => {
+  test("the first is the number the top bar shows, whatever cards wait, and those are counted under a name of their own", async () => {
+    const opened = sdk()
+    const states = []
+    const stop = start(opened.cyfr, (s) => states.push(s))
+    const waits = () => {
+      const f = figure(overview(states.at(-1), NOW), "waits")
+      return [f.value, f.detail, f.lit, f.zero]
+    }
+    const asked = (id, kind = "question") => ({kind, id, label: "http wants a host", destination: {kind: "ref", ref: id}})
+    const told = opened.opens[2]
+    assert.equal(told.name, ATTENTION)
+    for (const open of opened.opens) open.accept()
+    await settle()
+
+    told.send("resync")
+    told.send(ATTENTION, asked("q1"))
+    told.send(ATTENTION, asked("c1", "confirmation"))
+    // What leads to a page is not in the bar's count: a run that failed.
+    told.send(ATTENTION, {kind: "failed_run", id: "r1", label: "http", destination: {kind: "page", page: "executions"}})
+    told.send("snapshot")
+    assert.deepEqual(waits(), ["2", "Under “waiting” in the top bar", true, false])
+
+    for (const it of workspace.picture) opened.opens[0].send(CARDS, it)
+    opened.opens[0].send("snapshot")
+    assert.deepEqual(waits(), ["2", "Under “waiting” in the top bar", true, false])
+    assert.equal(overview(states.at(-1), NOW).waiting.length, 2)
+    assert.match(page(), /Cards to answer <b className="tabular">\{view\.waiting\.length\}<\/b>/)
+    assert.doesNotMatch(page(), /Waits for you/)
+
+    told.send(ATTENTION, {kind: "removed", id: "q1", destination: null, outcome: "expired"})
+    assert.equal(waits()[0], "1")
+    // A fresh picture stands only once it is whole.
+    told.send("resync")
+    assert.equal(waits()[0], "1")
+    told.send("snapshot")
+    assert.deepEqual(waits(), ["0", "Nothing in the top bar", false, true])
+    told.send(ATTENTION, asked("q2"))
+    assert.equal(waits()[0], "1")
+    // Where it may not read them, as in a shared thread, it claims no number.
+    told.send("denied")
+    assert.deepEqual(waits(), ["–", "See the top bar", false, true])
+    stop()
+  })
+
+  test("count what finished today in the person's zone, the cards not sent among them", () => {
     const view = overview(pictured([...workspace.picture, ...LATER]), NOW)
-    assert.deepEqual(figure(view, "waits").detail, `Last answered ${at("09:32")}`)
     assert.deepEqual([figure(view, "open").value, figure(view, "open").detail], ["5", "1 task · 1 note · 1 group · 1 card · 1 more"])
     // C3, the group, the two inside it and the answered question; yesterday's
     // and the two not sent, which a workspace thread's binding sends the
@@ -242,7 +290,7 @@ describe("the figures", () => {
     const own = {...workspace.picture.find((it) => it.kind === "thread"), status: "open", done: 0, of: 0, at_work: []}
     const view = overview(pictured([own], null), NOW)
     assert.deepEqual(view.figures.map((f) => [f.value, f.unit, f.detail, f.zero]), [
-      ["0", "", "Nothing answered yet", true],
+      ["–", "", "See the top bar", true],
       ["0", "", "Nothing open", true],
       ["0", "", "Nobody at work", true],
       ["0", "", "None yet today", true],
@@ -394,15 +442,15 @@ describe("the acts", () => {
 })
 
 describe("the manifest", () => {
-  test("is the overview at 1.2.0, reading the cards and the status, with an answer and a dismissal its only acts", () => {
+  test("is the overview at 1.3.0, reading the cards, the status and what waits for the person, with an answer and a dismissal its only acts", () => {
     const m = manifest()
     assert.equal(m.name, "overview")
-    assert.equal(m.version, "1.2.0")
+    assert.equal(m.version, "1.3.0")
     assert.equal(m.type, undefined)
     const block = m.tincture
     assert.deepEqual(Object.keys(block).sort(), ["build", "canvas", "entry", "icon", "tagline"])
     assert.deepEqual(Object.keys(block.canvas).sort(), ["acts", "data"])
-    assert.deepEqual(block.canvas.data, [CARDS, SYSTEM])
+    assert.deepEqual(block.canvas.data, [CARDS, SYSTEM, ATTENTION])
     assert.deepEqual(block.canvas.acts, ["answer.words", "dismiss"])
   })
 

@@ -14,7 +14,9 @@ defmodule Aqua.Loop.ModelWaitTest do
   budget pauses its turn uncertain, since what it did is not known, rather
   than hand the model an error it may answer by running it again (the
   `:long` test's hand asks past the five minutes the loop once
-  kept over every tool step).
+  kept over every tool step). A hand whose budget ends while its write
+  waits at its question wrote nothing for certain: the model is handed
+  that, and the turn goes on.
   """
   use ExUnit.Case, async: false
 
@@ -145,6 +147,50 @@ defmodule Aqua.Loop.ModelWaitTest do
   test "a hand's tool step whose budget is longer than five minutes is waited for to its budget",
        %{ctx: ctx, thread: thread} do
     hangs_to_its_deadline!(ctx, thread, @budget_long_ms)
+  end
+
+  # The person was still reading the card when the hand's time ended: the
+  # write was never let through, so the turn goes on with that answer, as it
+  # does after a "no", and no turn is left paused.
+  test "a hand whose time ends at its question hands the model that answer, and the turn goes on",
+       %{ctx: ctx, thread: thread} do
+    on_exit(fn ->
+      Prima.Test.Slots.clear_unreaped(
+        Opus.Slots,
+        Opus.Attempt.slot_key(ctx.instance, ctx.athanor_id)
+      )
+    end)
+
+    turn = accept!(ctx, thread, "write my notes")
+    write = %{"action" => "write", "path" => "data/a.txt", "content" => Base.encode64("x")}
+
+    start_supervised!(
+      {ScriptedWorker,
+       ref: [@model, @hand],
+       script: [
+         calls([
+           {"c1", "files", %{"action" => "write", "path" => "data/a.txt", "content" => "x"}}
+         ]),
+         {:storage, Map.put(write, "ask_no", 1)},
+         :hang,
+         reply("You did not answer in time, so I wrote nothing.")
+       ]}
+    )
+
+    assert :completed = Task.await(run(ctx, turn), @budget_ms + 60_000)
+    {:ok, steps} = Tape.steps(ctx, turn)
+
+    sentence =
+      "The run ended while it waited for an answer, so the call it waited on was not done."
+
+    assert [%{outcome: "error"} = step] = Enum.filter(steps, &(&1.kind == "tool"))
+    {:ok, result} = Tape.message(ctx, step.result_message_id)
+    assert result.content =~ sentence
+
+    # What the model read before it answered, and the card it left.
+    assert inspect(List.last(ScriptedWorker.calls()).input) =~ sentence
+    assert {:ok, [%{state: "left"}]} = Sanctum.Questions.pending(ctx)
+    refute Arca.exists?(Sanctum.Context.actor(ctx), ["data", "a.txt"])
   end
 
   # A files hand whose budget is `budget_ms` hangs: the worker service stops

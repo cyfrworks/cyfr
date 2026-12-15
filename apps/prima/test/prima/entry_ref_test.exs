@@ -58,6 +58,16 @@ defmodule Prima.EntryRefTest do
       end
     end
 
+    test "a reference with no kind is refused with one that parses, and a reserved kind first" do
+      for ref <- ["city-greeting", "city-greeting:0.1.0"] do
+        assert {:error, reason} = EntryRef.parse(ref)
+        assert reason =~ "(r:local.#{ref})"
+        assert {:ok, _parsed} = EntryRef.normalize_flexible("r:local." <> ref)
+      end
+
+      assert {:error, "s: is reserved for scrolls" <> _} = EntryRef.parse("s:1.0.0")
+    end
+
     test "s: is reserved for scrolls" do
       assert {:error, message} = EntryRef.parse("s:local.notes")
       assert message =~ "reserved for scrolls"

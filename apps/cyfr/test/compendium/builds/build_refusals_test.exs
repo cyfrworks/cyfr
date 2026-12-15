@@ -140,6 +140,13 @@ defmodule Compendium.Builds.BuildRefusalsTest do
          &assert(err_msg(&1) =~ "cannot build this: the rust toolchain is not installed")},
         {{:refuse, {:failed, {:status, 101}}, log},
          &assert(err_msg(&1) == "Compilation failed (exit 101): " <> Enum.join(log, "\n"))},
+        # An output the builder refuses ends with status 0, which a reader
+        # takes for success: the sentence says that it failed, and no status.
+        {{:refuse, {:failed, {:status, 0}}, ["compiling: cargo made no adder.wasm"]},
+         &assert(
+           err_msg(&1) ==
+             "The build failed, and nothing was saved: compiling: cargo made no adder.wasm"
+         )},
         {{:refuse, {:failed, {:signal, "KILL"}}, log},
          &assert(err_msg(&1) =~ "the build was killed (KILL)")},
         {{:refuse, {:unauthorized, :bad_mac}},

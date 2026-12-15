@@ -139,13 +139,14 @@ func TestUpEnterpriseSaysToLogInAgainWhereItRanThroughTheDockerGroup(t *testing.
 	}
 }
 
-// A hosting machine serves no CYFR of its own at its loopback: cyfr status
-// and cyfr whoami, calling there where CYFR's folder is a hosting
-// machine's, from any directory, say so and how to name one, and ask it
-// nothing; where it is an ordinary CYFR's they call it.
-func TestStatusAndWhoamiOnAHostingMachineNameNoCYFROfItsOwn(t *testing.T) {
-	for _, command := range []string{"status", "whoami"} {
+// A hosting machine serves no CYFR of its own at its loopback: a command
+// that calls there where CYFR's folder is a hosting machine's, from any
+// directory, says so and how to name one, and asks it nothing; where it is
+// an ordinary CYFR's it calls it.
+func TestACommandOnAHostingMachineNamesNoCYFROfItsOwn(t *testing.T) {
+	for _, command := range []string{"status", "whoami", "log list", "decision list", "athanor", "programs list", "key list"} {
 		t.Run(command, func(t *testing.T) {
+			argv := strings.Fields(command)
 			srv := newCLIServer(t, "")
 			folder := t.TempDir()
 			t.Setenv(folderVar, folder)
@@ -153,7 +154,7 @@ func TestStatusAndWhoamiOnAHostingMachineNameNoCYFROfItsOwn(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(folder, ".env"), []byte(hostingEnv), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			_, err := runCLI(t, srv, command)
+			_, err := runCLI(t, srv, argv...)
 			if err == nil || err.Error() != "A hosting machine has no CYFR of its own: name one with --url https://<its address>." {
 				t.Errorf("cyfr %s on a hosting machine answered %v", command, err)
 			}
@@ -163,7 +164,7 @@ func TestStatusAndWhoamiOnAHostingMachineNameNoCYFROfItsOwn(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(folder, ".env"), []byte("CYFR_PORT=4000\n"), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			_, _ = runCLI(t, srv, command)
+			_, _ = runCLI(t, srv, argv...)
 			if srv.count() == 0 {
 				t.Errorf("cyfr %s for an ordinary CYFR asked nothing", command)
 			}

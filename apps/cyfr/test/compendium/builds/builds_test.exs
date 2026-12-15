@@ -401,6 +401,26 @@ defmodule Compendium.BuildsTest do
       }
     }
 
+    # The rebuild's refusal leaves the registered version as it was, so the
+    # sentence speaks of this build alone.
+    test "a rebuild's refusal says nothing of the version already registered, which still activates",
+         %{ctx: ctx} do
+      ScriptedBuilder.script([
+        {:stream, [{:result, reagent()}]},
+        {:stream, [{:result, reagent()}]}
+      ])
+
+      assert {:ok, %{registration: "registered"}} = compile(ctx)
+      manifest!(ctx, @bad_need)
+      assert {:error, reason} = compile(ctx)
+
+      assert Sanctum.Refusals.render(reason) =~
+               "saved in the entry, but this build was not registered. The manifest is refused"
+
+      assert {:ok, row} = Compendium.Registry.get(ctx, "adder", "0.1.0", "local", "r")
+      assert {:ok, _activation} = Compendium.resolve_verified_activation(ctx, row)
+    end
+
     test "is refused in the registration's sentence, its built files kept: a manifest refusal",
          %{ctx: ctx} do
       manifest!(ctx, @bad_need)
@@ -409,7 +429,7 @@ defmodule Compendium.BuildsTest do
       assert {:error, reason} = compile(ctx)
 
       assert Sanctum.Refusals.render(reason) =~
-               ~r/^The build's files are saved in the entry, but the entry was not registered: The manifest is refused: needs\.api_key /
+               ~r/^The build's files are saved in the entry, but this build was not registered. The manifest is refused: needs\.api_key /
 
       # The files it built are in the unit; no row stands for them.
       assert {:ok, @wasm} = Arca.get(Sanctum.Context.actor(ctx), @wasm_path)
@@ -449,7 +469,7 @@ defmodule Compendium.BuildsTest do
       assert {:error, reason} = compile(ctx)
 
       assert Sanctum.Refusals.render(reason) ==
-               "The build's files are saved in the entry, but the entry was not registered: " <>
+               "The build's files are saved in the entry, but this build was not registered. " <>
                  "The reagent does not hold r:local.indicators:0.1.0 at #{digest}, which its " <>
                  "embeds pins; build it with the libraries embeds names."
 
@@ -476,7 +496,7 @@ defmodule Compendium.BuildsTest do
       assert {:ok, %{"error" => error}} = status(ctx, build_id)
 
       assert error =~
-               ~r/^The build's files are saved in the entry, but the entry was not registered: The manifest is refused: needs\.api_key /
+               ~r/^The build's files are saved in the entry, but this build was not registered. The manifest is refused: needs\.api_key /
 
       refute registered?(ctx)
       ScriptedBuilder.await_builds()

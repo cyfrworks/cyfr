@@ -15,7 +15,7 @@ defmodule PrismWeb.SetupLive do
   `data-account="setup"`), and the page asks whether it opens setup
   (`Sanctum.Newcomer.setup_open/2`) before it offers anything. A token
   that is not this CYFR's current one, or one spent, is one answer: the
-  page goes to `/`, so the setup link can always be opened, whoever opens
+  page goes to `/`, saying so, so the setup link can always be opened, whoever opens
   it.
 
   The person signs in with their account, or creates it; a browser that
@@ -99,7 +99,13 @@ defmodule PrismWeb.SetupLive do
          )}
 
       {:error, :setup_closed} ->
-        {:noreply, redirect(socket, to: ~p"/")}
+        {:noreply,
+         socket
+         |> put_flash(
+           :error,
+           "This setup link no longer works: it was used, or a newer one replaced it."
+         )
+         |> redirect(to: ~p"/")}
 
       {:error, reason} ->
         {:noreply, assign(socket, :error, PrismWeb.Ops.error_message(reason))}

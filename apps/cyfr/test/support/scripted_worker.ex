@@ -100,6 +100,10 @@ defmodule Cyfr.Test.ScriptedWorker do
     answers but `asked`, which ends the run there (`Opus.Close.stopped_at_line/0`):
     its host closed it, so the script ends with no close of its own. It
     never waits on a card.
+  - `{:storage, args}` — a guarded storage call of the run's guest
+    (`action`, `path`, `content`, `ask_no`), posted once: it plays on
+    whatever the host answers, `asked` included, so a `:hang` behind it is
+    a run whose time ends while its person still reads the card.
   - `{:sleep, ms}` — wait before the next item.
   - `{:probe, pid}` — send `{:scripted_probe, player, execution_id}` to
     `pid` and wait for `:continue` (5 s), so a test can inspect what the
@@ -797,6 +801,10 @@ defmodule Cyfr.Test.ScriptedWorker do
           %{"error" => "asked"} -> :ended_by_host
           _answered -> next(runner, crash_after?)
         end
+
+      {:storage, args} ->
+        _answered = host(runner, :storage, args)
+        next(runner, crash_after?)
 
       {:sleep, ms} ->
         # sleep-ok: the {:sleep, ms} step a test's script asks for: the worker's own delay

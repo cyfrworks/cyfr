@@ -960,6 +960,11 @@ defmodule Compendium.Builds do
   defp refusal({:refused, {:timeout, budget_ms}, _diagnostics}),
     do: {:timeout, "Compilation timed out after #{budget_ms} ms"}
 
+  # An output the builder refuses (no WASM, no dist/) ends the build with
+  # status 0, a number read as success: the sentence leaves it out.
+  defp refusal({:refused, {:failed, {:status, 0}}, diagnostics}),
+    do: "The build failed, and nothing was saved: " <> Enum.join(diagnostics, "\n")
+
   defp refusal({:refused, {:failed, {:status, status}}, diagnostics}),
     do: "Compilation failed (exit #{status}): " <> Enum.join(diagnostics, "\n")
 
@@ -1136,6 +1141,6 @@ defmodule Compendium.Builds do
   defp kept(why) do
     {:error,
      {:invalid_argument,
-      "The build's files are saved in the entry, but the entry was not registered: " <> why}}
+      "The build's files are saved in the entry, but this build was not registered. " <> why}}
   end
 end

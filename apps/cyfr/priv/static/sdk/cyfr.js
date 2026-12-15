@@ -867,7 +867,7 @@
       await identity();
       if (canvas === null) return;
       if (!canvas.streams.has(pairKey({ name, subject: subject2 }))) {
-        throw new CyfrError("This canvas does not declare that stream.", "forbidden", "admission");
+        throw new CyfrError("This canvas may not read that stream here.", "forbidden", "admission");
       }
       await shown();
     }

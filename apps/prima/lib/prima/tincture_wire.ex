@@ -245,7 +245,7 @@ defmodule Prima.TinctureWire do
   `canvas_handshake/5`: exactly `credential`, the frame credential, and
   `canvas`, exactly `mode` (`live` or `validation`, `canvas_modes/0`),
   `data_path`, the frame's own, `streams`, the version's declared
-  streams, at most `max_canvas_streams/0` distinct objects of exactly
+  streams, of which a shared thread's canvas those that thread admits, at most `max_canvas_streams/0` distinct objects of exactly
   `name` (a stream name, as `subscribe` holds it) and `subject` (a
   string or null), `prefs`, exactly `document` (an object) and
   `revision` (a whole number from 0), `appearance`, exactly `mode`

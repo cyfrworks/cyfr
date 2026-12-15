@@ -252,7 +252,8 @@ defmodule Opus.Host.Children do
   @spec call(Attempt.caller(), op()) :: {:ok, term()} | {:error, term()}
   def call(caller, {:admit_child, child}) do
     with {:ok, call} <- call_document(child),
-         {:ok, chain} <- Attempt.call(caller.instance, caller.execution_id, caller, :chain),
+         {:ok, chain} <-
+           Attempt.call(caller.instance, caller.execution_id, caller, {:chain, :reach}),
          :ok <- not_holder(chain) do
       child = Map.put(child, :call, call)
 
@@ -265,7 +266,7 @@ defmodule Opus.Host.Children do
   end
 
   def call(caller, {:tool_call, tool}) do
-    case Attempt.call(caller.instance, caller.execution_id, caller, :chain) do
+    case Attempt.call(caller.instance, caller.execution_id, caller, {:chain, :reach}) do
       {:ok, chain} ->
         # A reagent's call comes in by the run's door (`Prima.Via`),
         # whatever door its root came in by; its refusal names it too.

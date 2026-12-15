@@ -12,7 +12,9 @@ defmodule Opus.AttemptAbandonedTest do
   reagent's children still running are stopped, though the cancel that
   ended its row died before it stopped them, and a second pass after a
   cancel that stopped them leaves them as it did. A failure the runtime
-  did not abandon closes failed as the run's own error.
+  did not abandon closes failed as the run's own error. A run whose time
+  ended while it waited at a question, with nothing of it in doubt, closes
+  as that (`Opus.Host.StorageTest`).
   """
 
   use ExUnit.Case, async: false

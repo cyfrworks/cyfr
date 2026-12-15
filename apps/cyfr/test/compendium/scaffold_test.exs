@@ -95,8 +95,11 @@ defmodule Compendium.ScaffoldTest do
   describe "duplicate prevention" do
     test "rejects scaffold when the entry already exists", %{ctx: ctx} do
       assert {:ok, _} = Scaffold.create(ctx, "existing", "r", "0.1.0")
-      assert {:error, msg} = Scaffold.create(ctx, "existing", "r", "0.1.0")
-      assert msg =~ "already exists"
+      assert {:error, {:conflict, msg}} = Scaffold.create(ctx, "existing", "r", "0.1.0")
+
+      assert msg ==
+               "There are already files for r:local.existing:0.1.0, so nothing was made. " <>
+                 "Files are not a build: inspect the entry to see whether it is built."
     end
 
     test "allows same name with different version", %{ctx: ctx} do
@@ -668,8 +671,8 @@ defmodule Compendium.ScaffoldTest do
       ctx_other = %{ctx | athanor_id: "ath_dup"}
 
       assert {:ok, _} = Scaffold.create(ctx_other, "dup-check", "r", "0.1.0")
-      assert {:error, msg} = Scaffold.create(ctx_other, "dup-check", "r", "0.1.0")
-      assert msg =~ "already exists"
+      assert {:error, {:conflict, msg}} = Scaffold.create(ctx_other, "dup-check", "r", "0.1.0")
+      assert msg =~ "There are already files for r:local.dup-check:0.1.0"
     end
   end
 

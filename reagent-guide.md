@@ -889,7 +889,7 @@ interface ask {
 
 **What to do with the answer.** Only `allowed` lets the action go ahead. On `denied`, do nothing and say so in your result. The same on `none`: `invalid` means the request or its action is wrong (an action your manifest does not declare, a summary of two lines), and `unavailable` that CYFR could not ask or record just now, so the operation may be tried later. Your reagent is not told whether the person or a permission answered, or for how long, so its result never says "you approved".
 
-**The clock.** `ask` waits until it is answered, and the run's timeout keeps running while the person reads: there is no separate question clock, and the card shows when the run's time ends. A reagent that asks declares a timeout long enough for a person to answer (`caps.limits.timeout`), up to the thirty-minute ceiling; the person's own settings may change it. When the run's time ends, or the run is stopped, the question ends with it and the card goes.
+**The clock.** `ask` waits until it is answered, and the run's timeout keeps running while the person reads: there is no separate question clock, and the card shows when the run's time ends. A reagent that asks declares a timeout long enough for a person to answer (`caps.limits.timeout`), up to the thirty-minute ceiling; the person's own settings may change it. When the run is stopped, the question ends with it and the card goes. When the run's time ends, the card stays: it takes *always* or *no* for the runs after it, and starts nothing again. The run left at its question closes failed, saying that the call it waited on was not done. One that had made a web request, reached for a child or a tool, or was started by another reagent may close `uncertain` instead: CYFR cannot say all it did.
 
 **Answers that stand.** The person may let an answer stand, for an hour or always, for any caller or only the one that started this run. Your reagent is not told whether one stands: it asks every time, and a permission that covers the ask answers it with no card.
 
@@ -1117,7 +1117,7 @@ let tools = invoke::tool("tools".into(), "list".into(), "{}".into()).await?;
 
 #### CLI → MCP Tool Reference
 
-Every CLI command has a tool equivalent that a reagent, an agent or an HTTP client can call:
+These CLI commands have a tool equivalent that an HTTP client can call; a command that acts on this computer alone, such as `cyfr context list`, has none. A reagent or an agent reaches fewer of them, the ones `tools.list` names to it, and a reagent never any of `vault`, `oauth` or `call_log`:
 
 | CLI Command | MCP Tool | Action | Key Args |
 |---|---|---|---|
@@ -1383,7 +1383,7 @@ like any entry. From then on the copy is the athanor's — served from its tree,
 counted in its storage. The shipped reagents are `r:local.openai` 2.0.3 and
 `r:local.openrouter` 2.0.4 (the [model reagents](#the-model-reagents-modelchat)),
 `r:local.http` 2.0.4 (reading the web: a page as Markdown, a raw request,
-a page's links and its metadata) and `r:local.files` 1.0.2 (text, bytes,
+a page's links and its metadata) and `r:local.files` 1.0.3 (text, bytes,
 lines, edits, globbing, searching and a tree in the athanor's storage).
 The rules:
 
@@ -1519,7 +1519,7 @@ For the tincture development loop, see the [Tincture Reference](tincture-guide.m
 | `execution_id` | Unique ID — pass to `cyfr run --logs` for debugging |
 | `result` | The function's result in its JSON form |
 | `duration_ms` | Wall-clock run time |
-| `reference` | The reagent that ran, pinned to its version |
+| `reference` | The reagent that ran, as the call named it: with no version when the call gave none |
 | `policy_applied` | Effective policy used for this run |
 
 > **`cyfr build compile` registers** — a version built by hand with `cargo build` registers as its files land under `entries/`. The registry stores a SHA-256 digest and you'll get a `corrupt` refusal if the binary on disk doesn't match.
