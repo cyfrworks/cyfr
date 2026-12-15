@@ -404,11 +404,68 @@ defmodule Opus.Host.EgressTest do
       assert [%{state: "left"}] = waiting(%{ctx | origin: :interactive})
       refute Process.alive?(fixture.pid)
     end
+
+    test "a run whose time ends at its first request's question closes as not answered" do
+      {fixture, _ctx} = watched!(["wttr.in"], timeout_ms: 1_500)
+      assert {:error, :asked} = pin(fixture, "https://wttr.in/", :fetch, ask_no: 1)
+
+      assert {:error, sentence} = AttemptFixtures.time_ends!(fixture)
+      assert sentence == Opus.Close.unanswered_sentence(false)
+      assert Resolver.looked_up() == []
+    end
+
+    # The line is answered and the attempt has said so: what the guest does
+    # with a request then refused at its address is its own, and no wait.
+    for standing <- [false, true] do
+      test "a run that went on from an allowed request its address refused is counted, " <>
+             "#{if standing, do: "a standing always", else: "its person"} having allowed it" do
+        {fixture, ctx} = watched!(["wttr.in"], timeout_ms: 1_500)
+        url = "https://wttr.in/"
+
+        if unquote(standing) do
+          always!(fixture, host_line(url))
+        else
+          assert {:error, :asked} = pin(fixture, url, :fetch, ask_no: 1)
+          answer!(ctx, "http wttr.in", %{"effect" => "allow", "lasts" => "once"})
+        end
+
+        assert {:error, :resolution} = pin(fixture, url, :fetch, ask_no: 1)
+        assert waiting(ctx) == []
+
+        assert {:error, {:uncertain, "Execution timeout after 1500ms"}} =
+                 AttemptFixtures.time_ends!(fixture)
+
+        assert AttemptFixtures.unreaped(fixture) == 1
+      end
+    end
+
+    # A request can fail once it was sent, and CYFR is not told how it
+    # ended: a run that made one closes uncertain, though its next one
+    # only waited at its question.
+    test "a run let through to a request before its time ended at a question closes uncertain" do
+      {fixture, ctx} = watched!(["wttr.in"], timeout_ms: 1_500)
+
+      Resolver.script("wttr.in", :inet, [{203, 0, 113, 30}])
+      url = "https://wttr.in/"
+
+      assert {:error, :asked} = pin(fixture, url, :fetch, ask_no: 1)
+      answer!(ctx, "http wttr.in", %{"effect" => "allow", "lasts" => "once"})
+      assert {:ok, %PinnedTarget{}} = pin(fixture, url, :fetch, ask_no: 1)
+      assert {:ok, %PinnedTarget{}} = pin(fixture, url, :fetch, ask_no: 1, recheck: true)
+      assert {:error, :asked} = pin(fixture, url, :fetch, ask_no: 2)
+
+      assert {:error, {:uncertain, "Execution timeout after 1500ms"}} =
+               AttemptFixtures.time_ends!(fixture)
+
+      # It only waited at its time, so its kill is not counted.
+      assert AttemptFixtures.unreaped(fixture) == 0
+    end
   end
 
   # A run of a reagent shipped into the person's athanor, whose edge
   # allows `domains`, admitted through the person's own session unless
-  # `opts` names another context: its lines are asked of the person.
+  # `opts` names another context: its lines are asked of the person. Its
+  # time is `opts`' `:timeout_ms`, or the fixture's own.
   defp watched!(domains, opts \\ []) do
     ctx = Keyword.get_lazy(opts, :ctx, fn -> person(:prism) end)
 
@@ -420,7 +477,8 @@ defmodule Opus.Host.EgressTest do
         ctx: ctx,
         authority: egress(domains, []),
         entry_ref: Prima.EntryRef.build("r", "local", reagent.name, reagent.version),
-        release_digest: reagent.release_digest
+        release_digest: reagent.release_digest,
+        timeout_ms: Keyword.get(opts, :timeout_ms, 60_000)
       )
 
     {Map.put(fixture, :reagent, reagent), ctx}

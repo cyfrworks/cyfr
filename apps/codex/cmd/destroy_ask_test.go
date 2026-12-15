@@ -133,12 +133,12 @@ func TestDestroyAsk_WithNoTerminalRunsAndPrintsWhatWent(t *testing.T) {
 // the shipped copy stays, so nothing says the reference was destroyed.
 func TestDestroyAsk_AResetSaysWhatItReplacedNeverThatItDestroyed(t *testing.T) {
 	onDestroyTerminal(t, false)
-	srv := newCLIServer(t, "", `{"status":"reset","reference":"r:local.files:1.0.2","replaced":"its copy, by the version CYFR ships"}`)
-	out, err := runCLI(t, srv, "call", "entry", `{"action":"reset","reference":"r:local.files:1.0.2"}`)
+	srv := newCLIServer(t, "", `{"status":"reset","reference":"r:local.files:1.0.3","replaced":"its copy, by the version CYFR ships"}`)
+	out, err := runCLI(t, srv, "call", "entry", `{"action":"reset","reference":"r:local.files:1.0.3"}`)
 	if err != nil {
 		t.Fatalf("reset: %v", err)
 	}
-	want := "entry.reset reference r:local.files:1.0.2: " + ops.Destroys["entry.reset"].Sentence + "\n" +
+	want := "entry.reset reference r:local.files:1.0.3: " + ops.Destroys["entry.reset"].Sentence + "\n" +
 		"  Replaced: its copy, by the version CYFR ships\n"
 	if !strings.HasSuffix(out, want) || strings.Contains(out, "destroyed") {
 		t.Errorf("printed %q, want it to end %q", out, want)
