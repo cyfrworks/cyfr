@@ -176,8 +176,7 @@ defmodule Opus.Programs.Box do
   removed disk's threads are answered untold; once the opening has ended its
   claims are no longer this box's, and their owners stand down. At the
   server's stop, whose closing gates stay closing, the box's own stop
-  gives back, with no ticket, each claim whose owner the service has
-  released.
+  gives back, with no ticket, every claim it holds.
 
   Before a `sync` or a `home` reset names an athanor to the service, the
   box records it in the host's athanor ledger (`Cyfr.HostState`), durably,
@@ -989,23 +988,21 @@ defmodule Opus.Programs.Box do
 
   # The server's stop, which stops the box after every holder and before
   # any opening (`Opus.Supervisor` follows the openings), so each CYFR's
-  # file is still open: every claim whose owner the service has released,
-  # whose give-back the stop's closing gate refused, is given back here
-  # with no ticket, so a successor takes it at once. A CYFR whose close has
-  # committed deleted its claims (`Arca.JobClaims.close/1`), and the
-  # give-back finds none; under a close not yet committed it ends only the
-  # lease of a claim that close deletes. Any other end gives nothing back,
-  # and the claims wait out their leases.
+  # file is still open: every claim the box holds is given back here with
+  # no ticket, which the stop's closing gate would refuse, so the next
+  # start's work takes it at once. An owner the service still runs is no
+  # reason to keep one: the next controller's reconcile releases it before
+  # it syncs any. A CYFR whose close has committed deleted its claims
+  # (`Arca.JobClaims.close/1`), and the give-back finds none; under a close
+  # not yet committed it ends only the lease of a claim that close deletes.
+  # Any other end gives nothing back, and the claims wait out their leases.
   @impl true
-  def terminate(:shutdown, state), do: give_back_released(state)
-  def terminate({:shutdown, _why}, state), do: give_back_released(state)
+  def terminate(:shutdown, state), do: give_back_claims(state)
+  def terminate({:shutdown, _why}, state), do: give_back_claims(state)
   def terminate(_reason, _state), do: :ok
 
-  defp give_back_released(state) do
-    for {key, {instance, claim}} <- giving_up(state),
-        not Map.has_key?(state.releases, key),
-        do: JobClaims.release(instance, claim)
-
+  defp give_back_claims(state) do
+    for {_key, {instance, claim}} <- state.claims, do: JobClaims.release(instance, claim)
     :ok
   end
 

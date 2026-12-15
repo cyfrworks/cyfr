@@ -525,7 +525,7 @@ box_install() {
   check "the bare install line takes release $INSTALL_VERSION and says which it took" transcript_has script "^Installing cyfr v${INSTALL_VERSION//./\\.}, the newest (release|pre-release, since no release that is not a pre-release is published yet) \\(linux/amd64\\)"
   check "sudo's own prompt asked once, for cosign and the link (asked ${PANE_ANSWERED[0]})" test "${PANE_ANSWERED[0]}" = 1
   check "it asks no question of its own" sh -c '! grep -qF "[y/N]" "$1"' sh "$GUEST_DIR/transcript-script.txt"
-  check "it says it installs cosign, which verifies the release, with the commands it shows" sh -c 'grep -A2 -xF "cosign verifies this release, and this machine lacks it. Installing it with these commands, as root:" "$1" | sed -n "2,3p" | tr "\n" "|" | grep -qxF "  sudo apt-get update|  sudo apt-get install -y cosign|"' sh "$GUEST_DIR/transcript-script.txt"
+  check "it says it installs cosign, which verifies the release, with the commands it shows" sh -c 'grep -A2 -xF "cosign verifies this release, and this machine lacks it. Installing it with these commands, as root:" "$1" | sed -n "2,3p" | tr "\n" "|" | grep -qxF "  sudo apt-get update|  sudo apt-get install -y -o DPkg::Lock::Timeout=-1 cosign|"' sh "$GUEST_DIR/transcript-script.txt"
   check "it says whose password, then that Ctrl-C stops with nothing installed, on the lines before sudo's prompt" says_stop_before_sudo script 'Ctrl-C at its prompt stops here, and nothing is installed.'
   check "the release's signature is verified" transcript_has script 'Signature verified'
   guest_ssh 'stat -c "%U %a" ~/.local/bin/cyfr' >"$GUEST_DIR/cyfr.txt" 2>&1
