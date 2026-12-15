@@ -1848,6 +1848,59 @@ func TestEntrypointLeavesTheAquaMountToItsOwner(t *testing.T) {
 	}
 }
 
+// The image's entrypoint closes the data mount to every other account
+// before the server starts, whatever modes the mount and what it holds
+// have (a standing CYFR's, or a copy moved in), and as the server's user,
+// once the mount is its own: only a folder's owner may set its mode. A
+// mode refused is said in CYFR's words, and the server starts.
+func TestEntrypointClosesTheDataMountToOtherAccounts(t *testing.T) {
+	source, err := os.ReadFile(filepath.Join("..", "..", "..", "docker-entrypoint.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const open = "cyfr: other accounts of this machine may be able to read CYFR's data/, because this disk or its owner does not let CYFR close it.\n"
+	for _, c := range []struct{ name, chmod, mode, said string }{
+		{"closed", `"$@"`, "drwx------", ""},
+		{"refused", `echo "chmod: refused" >&2; exit 1`, "drwxr-xr-x", open},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			bin, data := t.TempDir(), filepath.Join(t.TempDir(), "data")
+			if err := os.Mkdir(data, 0755); err != nil {
+				t.Fatal(err)
+			}
+			// The umask narrows Mkdir's mode, never Chmod's.
+			if err := os.Chmod(data, 0755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(data, "cyfr.db"), []byte("words"), 0644); err != nil {
+				t.Fatal(err)
+			}
+			ran := filepath.Join(bin, "ran")
+			for name, body := range map[string]string{
+				"chown": `echo "chown $*" >>"$RAN"`,
+				"setpriv": `echo "setpriv $*" >>"$RAN"
+shift 3
+if [ "$1" = chmod ]; then ` + c.chmod + `; else ls -ld "$DATA" >>"$RAN"; fi`,
+			} {
+				if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+body+"\n"), 0755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			cmd := exec.Command("sh", "-c", strings.ReplaceAll(string(source), "/app/data", data), "docker-entrypoint.sh", "bin/cyfr", "start")
+			cmd.Env = []string{"PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH"), "RAN=" + ran, "DATA=" + data}
+			out, err := cmd.CombinedOutput()
+			if err != nil || string(out) != c.said {
+				t.Errorf("the entrypoint answered %v and said %q, want %q", err, out, c.said)
+			}
+			as := "setpriv --reuid=app --regid=app --init-groups "
+			want := "chown -R app:app " + data + "\n" + as + "chmod 0700 " + data + "\n" + as + "bin/cyfr start\n" + c.mode
+			if got := read(t, ran); !strings.HasPrefix(got, want) {
+				t.Errorf("the entrypoint ran\n%s\nwant the mount given to the server's user, closed by it, then the server on it at %s:\n%s", got, c.mode, want)
+			}
+		})
+	}
+}
+
 // The staged configuration is read as compose will read it in place: with
 // the project's override file after it. COMPOSE_FILE in cyfr's environment
 // names nothing, since the engine's runner takes every COMPOSE_* out of a
