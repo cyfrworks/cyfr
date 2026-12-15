@@ -400,7 +400,7 @@ defmodule PrismWeb.SharedThreadLiveTest do
     assert has_element?(pane, "#shared-people", waiting)
 
     # An add asks first, saying what it gives: the tinctures shared with
-    # this chat are the added person's to open.
+    # this chat are the added person's to open, and they may remove anyone.
     pane |> form("#shared-add", %{"person" => "@#{carol.namespace}"}) |> render_submit()
     render(panel)
 
@@ -408,7 +408,8 @@ defmodule PrismWeb.SharedThreadLiveTest do
              title: "Add #{carol.namespace} to this chat?",
              sentence:
                "Someone you add reads the whole chat, its earlier messages too, and can open " <>
-                 "the tinctures shared with it.",
+                 "the tinctures shared with it. Everyone in a chat is equal: each may add and " <>
+                 "remove people, the one who made it too.",
              label: "Add to chat"
            }
 
@@ -491,6 +492,63 @@ defmodule PrismWeb.SharedThreadLiveTest do
 
     assert Enum.any?(invitations, &(&1[:thread_id] == thread.id and &1[:name] == "uj-wren"))
 
+    Cyfr.Test.Sandbox.end_views()
+  end
+
+  # A name typed for someone the registry knows and this CYFR does not:
+  # the chat says so by that name, the administrator's request carries it,
+  # and taking the invitation back says that the request is not its to take.
+  test "adding someone who is not on this CYFR says so in the name typed, and Withdraw says who still decides",
+       %{conn: conn, alice: alice, thread: thread} do
+    stranger = test_user()
+
+    %{dir: dir} = Sanctum.Test.DirectoryServer.member!(stranger.user_id)
+    %{identifier: elsewhere} = Sanctum.Test.DirectoryServer.account!(dir.dir, dir.url)
+    name = "wren-#{System.unique_integer([:positive])}"
+    RegistryStub.handles!(%{name => elsewhere}, dir.url)
+
+    {panel, pane} = panel!(conn, alice, thread.id)
+    pane |> form("#shared-add", %{"person" => "@" <> name}) |> render_submit()
+    render(panel)
+    answer_ask(panel, "system-layer-panel")
+    render_async(pane, 5_000)
+
+    assert has_element?(pane, "#shared-people li", "@#{name}")
+    assert has_element?(pane, "#shared-people li", "not on this CYFR yet, invited")
+    refute has_element?(pane, "#shared-people", elsewhere)
+    assert [%{label: ^name}] = waiting_at_door(elsewhere)
+
+    pane
+    |> element(~s(#shared-people button[phx-click=withdraw][phx-value-identifier="#{elsewhere}"]))
+    |> render_click()
+
+    refute has_element?(pane, "#shared-people", "@#{name}")
+
+    assert has_element?(
+             pane,
+             "#shared-flash-info",
+             "Invitation withdrawn. Whoever runs this CYFR still decides whether they may sign in."
+           )
+
+    assert [%{label: ^name}] = waiting_at_door(elsewhere)
+    Cyfr.Test.Sandbox.end_views()
+  end
+
+  defp waiting_at_door(identifier) do
+    {:ok, requests} = Sanctum.Door.Store.requests(Arca.Test.SuiteBoot.instance())
+    Enum.filter(requests, &(&1.value == identifier))
+  end
+
+  test "files are attached from the keyboard: the composer's file field can take the focus and is named",
+       %{conn: conn, alice: alice, thread: thread} do
+    pane = open!(conn, alice, thread.id)
+
+    assert has_element?(
+             pane,
+             ~s(#shared-composer label input[type="file"][aria-label="Attach files"].sr-only)
+           )
+
+    refute has_element?(pane, ~s(#shared-composer input[type="file"].hidden))
     Cyfr.Test.Sandbox.end_views()
   end
 
@@ -741,6 +799,10 @@ defmodule PrismWeb.SharedThreadLiveTest do
     pane |> element("#shared-tell-aqua") |> render_click()
     assert has_element?(pane, ~s(#shared-tell-aqua[aria-checked="true"]))
 
+    # Turning it on says what it costs, for everyone to read.
+    cost = "Changes here now wake your Aqua. Each time is a turn on your model."
+    assert has_element?(pane, "#shared-flash-info", cost)
+
     {:ok, people} = SharedThreads.people(instance, bob_id, thread.id)
     assert [%{tell_aqua: true}] = for(%{user_id: ^bob_id} = p <- people, do: p)
 
@@ -750,6 +812,7 @@ defmodule PrismWeb.SharedThreadLiveTest do
 
     pane |> element("#shared-tell-aqua") |> render_click()
     assert has_element?(pane, ~s(#shared-tell-aqua[aria-checked="false"]))
+    refute has_element?(pane, "#shared-flash-info")
 
     Cyfr.Test.Sandbox.end_views()
   end

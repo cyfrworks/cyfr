@@ -159,8 +159,18 @@ defmodule PrismWeb.WebhooksLiveTest do
         "args_template" => "{}"
       })
 
-      error = :sys.get_state(view.pid).socket.assigns.form_error
-      assert is_binary(error) and error =~ "replay"
+      # In the words the form's own boxes carry, right above its button.
+      said = element(view, "#webhook-form-error")
+      assert has_element?(view, ~s(#webhook-form-error + button[type="submit"]))
+
+      assert said |> render() |> LazyHTML.from_fragment() |> LazyHTML.text() |> String.trim() ==
+               "Nothing was saved. Fill in Timestamp header or Idempotency key header, or tick " <>
+                 "Accept replayed deliveries."
+
+      form = view |> element("#webhook-form") |> render()
+
+      for box <- ["Timestamp header", "Idempotency key header", "Accept replayed deliveries"],
+          do: assert(Regex.scan(~r/#{box}/, form) |> length() > 1, box)
     end
   end
 
@@ -248,6 +258,27 @@ defmodule PrismWeb.WebhooksLiveTest do
       refute html =~ "Webhook revoked."
       assert {:ok, hooks} = Sanctum.Webhook.list(ctx)
       refute Enum.any?(hooks, &(&1.name == name))
+    end
+
+    test "revoking the webhook being edited closes its form, and another's stays open",
+         %{view: view, name: name, ctx: ctx} do
+      {:ok, _} =
+        Sanctum.TestContext.create_webhook(ctx, %{
+          name: "kept-hook",
+          target_ref: "r:local.listed-target",
+          function: "api#run",
+          replay_protection: "none"
+        })
+
+      send(view.pid, :load_data)
+      render_click(view, "edit", %{"id" => "kept-hook"})
+      render_click(view, "ask_revoke", %{"id" => name})
+      answer_ask(view)
+      assert has_element?(view, "#webhook-form")
+
+      render_click(view, "ask_revoke", %{"id" => "kept-hook"})
+      answer_ask(view)
+      refute has_element?(view, "#webhook-form")
     end
 
     test "a refused Revoke reads the list again: a webhook revoked meanwhile offers no Revoke",
@@ -420,6 +451,35 @@ defmodule PrismWeb.WebhooksLiveTest do
       assert hook.timestamp_header in [nil, ""] and hook.idempotency_key_header in [nil, ""]
     end
 
+    test "a target that cannot run says why at Save changes, as it does at Create webhook",
+         %{view: view, name: name} do
+      for target <- ["r:local.not-installed", "no-reference"] do
+        render_click(view, "edit", %{"id" => name})
+        view |> form("#webhook-form", %{"target_ref" => target}) |> render_submit()
+        said = :sys.get_state(view.pid).socket.assigns.form_error
+        assert said =~ target
+        refute said =~ "Failed to update"
+      end
+    end
+
+    test "emptying the only replay header with the box unticked is refused at Save changes in " <>
+           "the form's own words, and nothing is saved",
+         %{view: view, ctx: ctx, name: name} do
+      {:ok, _} = Sanctum.Webhook.update(ctx, name, %{idempotency_key_header: ""})
+      send(view.pid, :load_data)
+      render_click(view, "edit", %{"id" => name})
+      view |> form("#webhook-form", %{"timestamp_header" => ""}) |> render_submit()
+
+      assert has_element?(
+               view,
+               "#webhook-form-error",
+               "Nothing was saved. Fill in Timestamp header or Idempotency key header, or tick " <>
+                 "Accept replayed deliveries."
+             )
+
+      assert {:ok, %{timestamp_header: "x-cyfr-timestamp"}} = Sanctum.Webhook.get(ctx, name)
+    end
+
     test "accept replays unticked beside a description edit is a change: with no header to " <>
            "refuse replays by, the form says so and saves nothing",
          %{view: view, ctx: ctx, name: name} do
@@ -449,7 +509,7 @@ defmodule PrismWeb.WebhooksLiveTest do
       refute has_element?(view, "#webhook-form [name=accept_replays][checked]")
       render_submit(view, "submit", params)
 
-      assert has_element?(view, "#webhook-form .text-red-400", "replays")
+      assert has_element?(view, "#webhook-form-error", "Accept replayed deliveries")
       assert {:ok, %{description: "before"}} = Sanctum.Webhook.get(ctx, name)
     end
   end

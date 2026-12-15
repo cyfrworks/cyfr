@@ -5,14 +5,15 @@
  * controls and the edges the shell draws around each window and tile,
  * outside the app's frame; the shield and snap preview the `Canvas` hook
  * shows while a gesture runs (js/canvas/windows.js); the shelf along the
- * bottom with its dots; the shelf's right end, the gear and Aqua
+ * bottom with its dots; the shelf's left end, the Devices button and the
+ * tinctures shared with the person, and its right end, the gear and Aqua
  * (PrismWeb.ShellLive); the desktop's area and a Dashboard page's
  * overlay over it (PrismWeb.Layouts); and the top bar's ground. Stacking is CanvasLive's:
  * tiles 20, windows from 30 (to 61), the shield 63, a full app 64, the
- * shelf and a Dashboard page's overlay 65, the shell's chips on the shelf
- * and the buttons at its right end 66, the top bar 66, Aqua's list and
- * panel 70, the top bar while one of its menus is open 71 and the
- * drawer 72.
+ * shelf and a Dashboard page's overlay 65, the shell's buttons at the
+ * shelf's ends 66, the top bar 66, Aqua's list and panel 70 and the top bar
+ * while one of its menus is open 71. The drawer, and the list of tinctures
+ * shared with the person while it is open, are in the browser's top layer.
  *
  * Written against a desktop's chrome tokens (Prima.Manifest.Chrome), which
  * the canvas hook sets on the page's root while that desktop is the
@@ -188,7 +189,7 @@
 :root { --canvas-shelf-height: 52px; }
 
 /* The shelf: along the bottom, under the apps' area, which ends at its top
- * edge. Its left end is the shell's chips' room, its right end the room of
+ * edge. Its left end is the shell's buttons' room, its right end the room of
  * the gear and Aqua's one button (#shelf-end). */
 .canvas-shelf {
   position: absolute;
@@ -207,7 +208,36 @@
   backdrop-filter: blur(12px);
   touch-action: pan-y;
 }
-.canvas-shelf-chips { width: 11rem; flex-shrink: 0; }
+/* The room of the shelf's left end (#shelf-start), the shell's own as its
+ * right end is: the Devices button, and beside it the button of the
+ * tinctures shared with the person, which stands only while there are some.
+ * The list that button opens stands over the page, above the shelf, for as
+ * long as it is open. */
+.canvas-shell { --shelf-start: 7rem; }
+.canvas-shell:has(#shell-shared-button) { --shelf-start: 12.5rem; }
+.canvas-shelf-chips { width: var(--shelf-start); flex-shrink: 0; }
+.shelf-start {
+  position: absolute;
+  left: 8px;
+  bottom: calc((var(--canvas-shelf-height) - 34px) / 2);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.shelf-start .shelf-end-button { border-color: var(--color-border-default); }
+.shelf-start-list {
+  inset: auto auto calc(var(--canvas-shelf-height) + 8px) calc(var(--thread-list, 0px) + 8px);
+  width: max-content;
+  max-width: min(20rem, calc(100vw - 1rem));
+  max-height: calc(100dvh - var(--canvas-shelf-height) - 5rem);
+  overflow-y: auto;
+  padding: 0.25rem 0;
+  border: 1px solid var(--color-border-default);
+  border-radius: 9px;
+  background: var(--color-surface-raised);
+  color: var(--color-text-secondary);
+  font-size: 0.875rem;
+}
 
 /* The shelf's right end, the shell's own and outside the shelf, whose
  * backdrop filter would otherwise be the containing block of the panel's
@@ -364,8 +394,7 @@
 .canvas-shelf-app:focus-visible { outline: 1px solid var(--color-border-focus); outline-offset: 0; }
 
 /* In the hand the shelf keeps room for the open apps, a minimised
- * one included, so each comes back with a tap: the chips' room narrows to
- * the Devices chip, an open app shows as its icon, its name in its title
+ * one included, so each comes back with a tap: an open app shows as its icon, its name in its title
  * and label, and the right end narrows to its icons: Aqua shows its orb
  * and count, its word kept as the button's name. */
 @media (width < 1024px) {
@@ -373,34 +402,39 @@
   #aqua-panel-button { font-size: 0; gap: 0; }
   #aqua-panel-button .shelf-end-count { margin-left: 6px; }
   .canvas-shelf { gap: 6px; }
-  .canvas-shelf-chips { width: 5.25rem; }
   .canvas-shelf-app { gap: 0; padding: 0 8px; }
   .canvas-shelf-app-name { display: none; }
   .canvas-shelf-program-time { margin-left: 6px; }
 }
 
-/* The shell's own chips stand on the shelf's left end, centred in it and
- * above it; they stay the shell's markup (PrismWeb.ShellLive). So does the
- * fallback's line after them (PrismWeb.SystemLayer), and while it stands
- * the chips' room widens to hold it, so the open apps stand to
- * its right rather than under it. The line starts after the Devices chip
- * (4.75rem), inside the desktop's area: after the list's column and before
- * a docked panel. It takes at most 30rem of the room between the Devices
- * chip and the right end's (--shelf-room); on the desk it leaves the open
+/* The left end shows its icons alone in the hand, and on a desk too narrow
+ * to hold its names beside a docked panel and the fallback's line. */
+@media (width < 1280px) {
+  .canvas-shell { --shelf-start: 3.25rem; }
+  .canvas-shell:has(#shell-shared-button) { --shelf-start: 5.5rem; }
+  .shelf-start .shelf-end-button { padding: 0; }
+  .shelf-start-name { display: none; }
+}
+
+/* The fallback's line (PrismWeb.SystemLayer) stands in the shelf after the
+ * buttons at its left end, and while it stands their room widens to hold
+ * it, so the open apps stand to its right rather than under it. The line
+ * is inside the desktop's area: after the list's column and before a docked
+ * panel. It takes at most 30rem of the room between the shelf's two ends
+ * (--shelf-room); on the desk it leaves the open
  * apps half that room, or all but 30rem of it when that is more than 14rem,
  * so a minimised app stays in reach beside it and the line's sentence gives
  * way first. */
-:root {
-  --shelf-room: calc(100vw - var(--thread-list, 0px) - var(--aqua-docked, 0px) - 4.75rem - var(--canvas-shelf-end));
+.canvas-shell {
+  --shelf-room: calc(100vw - var(--thread-list, 0px) - var(--aqua-docked, 0px) - var(--shelf-start) - var(--canvas-shelf-end));
   --shelf-notice: min(30rem, var(--shelf-room));
 }
 @media (width >= 1024px) {
-  :root { --shelf-notice: min(30rem, max(var(--shelf-room) / 2, var(--shelf-room) - 14rem)); }
+  .canvas-shell { --shelf-notice: min(30rem, max(var(--shelf-room) / 2, var(--shelf-room) - 14rem)); }
 }
-#shell:has(#canvas-shelf) #shell-devices,
 #shell:has(#canvas-shelf) #system-layer-desktop-notice { bottom: calc((var(--canvas-shelf-height) - 26px) / 2); }
 #system-layer-desktop-notice { width: var(--shelf-notice); }
-#shell:has(#system-layer-desktop-notice) .canvas-shelf-chips { width: calc(4.75rem + var(--shelf-notice)); }
+#shell:has(#system-layer-desktop-notice) .canvas-shelf-chips { width: calc(var(--shelf-start) + var(--shelf-notice)); }
 
 /* A desktop's own colours: the lines and the quieter surfaces drawn from
  * its four, where the console's tokens draw them otherwise. */

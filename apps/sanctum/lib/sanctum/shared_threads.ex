@@ -239,7 +239,8 @@ defmodule Sanctum.SharedThreads do
   @doc """
   The thread's people and invitations, oldest first, for a person seated
   in it: `%{user_id, name, handle, status: "active", since}` for a person
-  and `%{identifier, status: "invited", since}` for an invitation. The
+  and `%{identifier, status: "invited", since}` for an invitation, with
+  the `name` it was made by where the door keeps it. The
   reader's own entry carries their switch too (`tell_aqua`,
   `tell_aqua/4`), which no one else reads.
   """
@@ -629,7 +630,8 @@ defmodule Sanctum.SharedThreads do
   Add someone to the thread: a person here (`user_id:`) is seated; an
   `identifier:` (`per_…`) seats the person here who holds it, else leaves
   an invitation, with the door's request when the door would not admit
-  it; a `handle:` is asked of the registry first and its identifier added.
+  it; a `handle:` is asked of the registry first and its identifier added,
+  the request carrying the handle.
   Answers `:added` either way, so an identifier tells the caller nothing
   of who is here. A person seated already, or an identifier invited
   already, is answered `:added` too.
@@ -669,12 +671,7 @@ defmodule Sanctum.SharedThreads do
 
   defp added(instance, by, thread, identifier: identifier) when is_binary(identifier) do
     if Prima.Identity.Encoding.identifier?(identifier) do
-      case Users.get_by_identifier(instance, identifier) do
-        {:ok, %{status: "active", id: user_id}} -> added(instance, by, thread, user_id: user_id)
-        {:ok, %{}} -> invited(instance, by, thread, identifier)
-        {:error, :not_found} -> invited(instance, by, thread, identifier)
-        {:error, reason} -> unavailable(reason)
-      end
+      identified(instance, by, thread, identifier, nil)
     else
       {:error, {:invalid_argument, "That is not a person identifier (per_ and 64 hex digits)"}}
     end
@@ -684,26 +681,35 @@ defmodule Sanctum.SharedThreads do
   # nothing is written until it has answered.
   defp added(instance, by, thread, handle: handle) when is_binary(handle) do
     with {:ok, identifier} <- Sanctum.Handle.identifier(instance, handle),
-         do: added(instance, by, thread, identifier: identifier)
+         do: identified(instance, by, thread, identifier, handle)
   end
 
   defp added(_instance, _by, _thread, _target),
     do: {:error, {:invalid_argument, "Name one of user_id, identifier or handle"}}
 
+  defp identified(instance, by, thread, identifier, handle) do
+    case Users.get_by_identifier(instance, identifier) do
+      {:ok, %{status: "active", id: user_id}} -> added(instance, by, thread, user_id: user_id)
+      {:ok, %{}} -> invited(instance, by, thread, identifier, handle)
+      {:error, :not_found} -> invited(instance, by, thread, identifier, handle)
+      {:error, reason} -> unavailable(reason)
+    end
+  end
+
   # The invitation an identifier holds, and the administrator's request
-  # when the door would not admit it: only a request actually written puts
-  # someone at the door.
-  defp invited(instance, by, thread, identifier) do
+  # when the door would not admit it, by the handle it was made from: only
+  # a request actually written puts someone at the door.
+  defp invited(instance, by, thread, identifier, handle) do
     case Arca.SharedThreadMembers.invite(server(instance), thread.id, identifier, by) do
-      {:ok, _invitation} -> at_the_door(instance, by, thread, identifier)
-      {:error, :conflict} -> at_the_door(instance, by, thread, identifier)
+      {:ok, _invitation} -> at_the_door(instance, by, thread, identifier, handle)
+      {:error, :conflict} -> at_the_door(instance, by, thread, identifier, handle)
       {:error, reason} -> refused(reason, thread.id)
     end
   end
 
-  defp at_the_door(instance, by, thread, identifier) do
+  defp at_the_door(instance, by, thread, identifier, handle) do
     unless Door.identifier_admitted?(instance, identifier) do
-      case Door.Store.request(instance, "identifier", identifier, by) do
+      case Door.Store.request(instance, "identifier", identifier, by, label: handle) do
         {:ok, :created, _} -> Sanctum.Notify.allowlist_request(instance, identifier)
         _ -> :ok
       end
@@ -1607,8 +1613,14 @@ defmodule Sanctum.SharedThreads do
     }
   end
 
-  defp person(_instance, %{status: "invited", person_identifier: identifier} = row),
-    do: %{identifier: identifier, status: "invited", since: row.created_at}
+  defp person(instance, %{status: "invited", person_identifier: identifier} = row) do
+    invitation = %{identifier: identifier, status: "invited", since: row.created_at}
+
+    case Door.Store.label(instance, identifier) do
+      nil -> invitation
+      handle -> Map.put(invitation, :name, "@" <> handle)
+    end
+  end
 
   # The reader's own seat answers its switch; another's is its person's.
   defp own_switch(person, %{status: "active", user_id: reader} = row, reader),

@@ -16,7 +16,10 @@
 // A pull that does not settle (cancelled, its capture lost, the window
 // losing focus or hidden, the socket gone) ends there and the sheet stands
 // at its level. Escape from inside closes the panel and gives focus back to
-// its button, unless it is pressed in a dialog the panel holds.
+// its button, unless it is pressed in a dialog the panel holds, or the
+// thread's menu or the chat's Insert list is open, which it closes alone.
+// In the hand, where the panel covers the page under it, a press on a link
+// to a page closes it too.
 //
 // The thread's menu (`#aqua-panel-pane-menu`, the thread pane's, opened by
 // the header's `data-aqua-menu-toggle`) is an element of the panel, under
@@ -65,6 +68,10 @@ const LIST = "aqua-panel-list"
 const SHELF = "canvas-shelf"
 const LINE = "[data-afloat-line]"
 const CHAT = "[data-afloat-chat]"
+// The chat's Insert (PrismWeb.SharedThreadLive) while its list is open, and
+// a link to one of CYFR's pages.
+const INSERT_OPEN = '#shared-insert[aria-expanded="true"]'
+const PAGE_LINK = "a[data-phx-link]"
 
 // How long a floating line stays after its last change, and how long it
 // then takes to fade out.
@@ -104,6 +111,12 @@ export const AquaPanel = {
       if (this.menuOpen()) {
         this.closeMenu()
         return focusIn(this.el, "[data-aqua-menu-toggle]")
+      }
+      // So does the chat's open Insert list, on the chat's tab.
+      const insert = this.el.dataset.to === "chat" && this.el.querySelector(INSERT_OPEN)
+      if (insert) {
+        insert.click()
+        return insert.focus()
       }
       focusButton()
       this.pushEvent("close", {})
@@ -156,6 +169,9 @@ export const AquaPanel = {
     const target = event.target
     if (!target || !target.closest) return
     if (target.closest("[data-aqua-menu-toggle]")) return this.menuOpen() ? this.closeMenu() : this.openMenu()
+    // In the hand the panel covers the page a link in it opens: it gives way.
+    if (target.closest(PAGE_LINK) && this.posture() === "hand" && !event.ctrlKey && !event.metaKey && !event.shiftKey)
+      this.pushEvent("close", {})
     // A press of the handle switched the level as it ended (`up`): the
     // click it makes is swallowed wherever it lands, which under the
     // sheet's pointer capture is the sheet, not the handle. Enter or Space

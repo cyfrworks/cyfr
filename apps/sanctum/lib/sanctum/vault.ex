@@ -388,7 +388,8 @@ defmodule Sanctum.Vault do
   The name is held to the rule create's confirmation holds it to: a name
   a confirmation preview cannot hold (empty, longer than its text, or with
   a control character) is refused `{:invalid_argument, sentence}`, and
-  nothing changes.
+  nothing changes. The name it already holds is no change: `:ok`, with
+  nothing written or announced.
 
   It is announced like every other mutation even so. Consents bind an entry
   *id*, but an external MCP server's headers and backend env bind a
@@ -402,14 +403,19 @@ defmodule Sanctum.Vault do
   def rename(%Context{} = ctx, id, new_name) do
     with {:ok, :interactive} <- Authz.authorize_interactive(ctx),
          :ok <- previewable_name(new_name),
-         {:ok, entry} <- get_living(ctx, id),
-         :ok <- check_name_free(ctx, new_name),
+         {:ok, entry} <- get_living(ctx, id) do
+      if entry.name == new_name, do: :ok, else: renamed(ctx, entry, new_name)
+    end
+  end
+
+  defp renamed(ctx, %{id: id, name: old_name}, new_name) do
+    with :ok <- check_name_free(ctx, new_name),
          :ok <- Arca.VaultStorage.update_meta(Context.actor(ctx), id, %{name: new_name}) do
       # The signal carries the name being VACATED: header templates
       # reference entries by name, so the servers a rename breaks are the
       # ones still spelling the old one — a post-hoc read of the row can
       # only ever see the new name.
-      broadcast(ctx, id, :rename, %{name: new_name, old_name: entry.name})
+      broadcast(ctx, id, :rename, %{name: new_name, old_name: old_name})
       :ok
     end
   end

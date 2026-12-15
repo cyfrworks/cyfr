@@ -22,3 +22,13 @@ test("a More menu open as the page loses focus to a frame is shut", () => {
   assert.equal(more.attributes["aria-expanded"], "false")
   assert.equal(never.style.display, "")
 })
+
+test("the open list of shared tinctures closes as the page loses focus to a frame", () => {
+  let hidden = 0
+  const list = {hidePopover: () => (hidden += 1)}
+  shutCapsuleMenus({
+    querySelectorAll: () => [],
+    querySelector: (selector) => (selector === "#shell-shared:popover-open" ? list : null)
+  })
+  assert.equal(hidden, 1)
+})

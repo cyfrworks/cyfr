@@ -7,9 +7,12 @@
   <!-- The chrome: brand, the drawer, the person — and in dev the live indicators. -->
   <%!-- The bar draws under Aqua's list and panel, so a sheet that fills a
         phone's screen covers it whole; while one of its menus is open the
-        bar draws above them (`PrismWeb.CanvasLive`'s order). --%>
+        bar draws above them (`PrismWeb.CanvasLive`'s order). The mode it
+        is drawn in stands on it (`data-mode`), so one changed on the page
+        hides the bar's developer counters at once. --%>
   <div
     id="chrome-top"
+    data-mode={mode}
     class="pointer-events-auto relative z-[66] has-[[data-topbar-menu]]:z-[71] shrink-0"
   >
     {live_render(@socket, PrismWeb.TopbarLive,

@@ -472,6 +472,59 @@ defmodule PrismWeb.TopbarLiveTest do
              Jason.decode!(keydown)
   end
 
+  # Walk 20, H D5: the press away closed the menu and the button's own press
+  # then opened it again, since the button stood outside what counts as away.
+  test "a second press on a menu's button closes it, the button being no press away from it",
+       %{conn: conn} do
+    {view, _html} = conn |> log_in_user(test_user()) |> mount_athanor("")
+    bar = topbar(view)
+    refute has_element?(bar, "[phx-click-away]")
+
+    bar |> element("#topbar-user") |> render_click()
+    assert has_element?(bar, ~s(#topbar-user[aria-expanded="true"]))
+    assert has_element?(bar, ~s([phx-click-away="close_popover"] #topbar-user))
+    assert has_element?(bar, ~s([phx-click-away="close_popover"] [data-topbar-menu]), "Sign out")
+    refute has_element?(bar, "[data-topbar-menu][phx-click-away]")
+
+    bar |> element("#topbar-user") |> render_click()
+    refute has_element?(bar, "[data-topbar-menu]")
+  end
+
+  # Walk 20, D3: the menu opened with the focus left behind it.
+  test "the menu is a sheet the browser shows modal, closed until its button opens it",
+       %{conn: conn} do
+    {view, _html} = conn |> log_in_user(test_user()) |> mount_athanor("/settings")
+
+    assert has_element?(
+             view,
+             ~s|dialog#drawer[phx-hook="Sheet"][data-closed][data-cancel]:not([open])|
+           )
+
+    assert has_element?(view, ~s(#drawer [phx-hook="Phoenix.FocusWrap"] [data-sheet] a))
+
+    js = fn view, selector, name ->
+      [js] =
+        view
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.query(selector)
+        |> LazyHTML.attribute(name)
+
+      Jason.decode!(js)
+    end
+
+    assert [["dispatch", %{"event" => "cyfr:open-sheet", "to" => "#drawer"}]] =
+             js.(topbar(view), "#open-drawer", "phx-click")
+
+    for {selector, name} <- [
+          {"#drawer", "data-cancel"},
+          {~s(#drawer [aria-label="Close menu"]), "phx-click"}
+        ] do
+      assert [["dispatch", %{"event" => "cyfr:close-sheet", "to" => "#drawer"}]] =
+               js.(view, selector, name)
+    end
+  end
+
   test "the dev desktop keeps its Open menu at every width", %{conn: conn} do
     user = test_user()
     conn = log_in_user(conn, user)

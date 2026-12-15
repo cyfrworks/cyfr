@@ -26,10 +26,11 @@ defmodule Aqua.Status do
   athanors of one id are watched apart: for each, the latest opening
   context, an expiry the
   stream's deadline bound after that opening, and the status last told.
-  It hears the athanor's vault entries and its entries, which move a
-  brain's readiness, each settling only the athanor of the CYFR the
-  message names, and reads the status again a second after a burst of
-  them settles; it reads every watched athanor's status again on a
+  It hears the athanor's vault entries, its entries and its agents, which
+  move a brain's readiness (choosing what Aqua runs on rewrites the
+  agents), each settling only the athanor of the CYFR the message names,
+  and reads the status again a second after a burst of them settles; it
+  reads every watched athanor's status again on a
   minute's tick, after the kept context is established again
   (`Sanctum.Tenancy.revalidate/1`): a context that no longer stands, or
   an expired opening, drops the athanor. A watch belongs to one opening
@@ -55,7 +56,7 @@ defmodule Aqua.Status do
 
   require Logger
 
-  alias Cyfr.Bus.{Entries, SystemStatus, VaultEntry}
+  alias Cyfr.Bus.{AgentsChanged, Entries, SystemStatus, VaultEntry}
   alias Sanctum.Context
 
   @tick_ms 60_000
@@ -162,6 +163,9 @@ defmodule Aqua.Status do
   def handle_info(%Entries{instance: %Prima.Instance{} = instance, athanor_id: id}, state),
     do: {:noreply, settle(state, watched(instance, id))}
 
+  def handle_info(%AgentsChanged{instance: %Prima.Instance{} = instance, athanor_id: id}, state),
+    do: {:noreply, settle(state, watched(instance, id))}
+
   def handle_info({:settled, id}, state) do
     state = %{state | settling: MapSet.delete(state.settling, id)}
 
@@ -244,6 +248,7 @@ defmodule Aqua.Status do
           actor = Context.actor(ctx)
           :ok = Cyfr.Bus.subscribe(actor, Cyfr.Bus.vault_entries(actor))
           :ok = Cyfr.Bus.subscribe(actor, Cyfr.Bus.entries(actor))
+          :ok = Cyfr.Bus.subscribe(actor, Cyfr.Bus.agents(actor))
           %{ctx: ctx, expires: expires, told: status}
       end
 
@@ -335,6 +340,7 @@ defmodule Aqua.Status do
         actor = Context.actor(ctx)
         _ = Cyfr.Bus.unsubscribe(actor, Cyfr.Bus.vault_entries(actor))
         _ = Cyfr.Bus.unsubscribe(actor, Cyfr.Bus.entries(actor))
+        _ = Cyfr.Bus.unsubscribe(actor, Cyfr.Bus.agents(actor))
         %{abandon(state, id) | watched: Map.delete(state.watched, id)}
 
       _gone ->

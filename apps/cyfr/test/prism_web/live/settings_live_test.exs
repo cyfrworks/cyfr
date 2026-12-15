@@ -623,19 +623,26 @@ defmodule PrismWeb.SettingsLiveTest do
 
     assert ask_card(view) == nil
 
-    # A value of no kind a deny takes, a bare name among them, is refused
-    # at once in the door's own words, with nothing asked.
-    door_entry(view, "door_deny", "bob")
+    # A value that could be no one's name is refused at once in the door's
+    # own words, with nothing asked.
+    door_entry(view, "door_deny", "bob@example.com")
 
     assert render(view) =~
-             "Deny names a person&#39;s id (usr_…), a person identifier (per_ and 64 " <>
-               "hexadecimal digits) or a handle (@name)"
+             "That is neither a name nor a person&#39;s id: a name is lowercase letters, digits " <>
+               "and single hyphens"
 
     assert ask_card(view) == nil
 
-    door_entry(view, "door_deny", "@bob")
+    # A name is taken without its @, as every other box takes one.
+    door_entry(view, "door_deny", "bob")
 
-    assert ask_card(view) == owner_ask("door.deny", "@bob", "Deny")
+    assert ask_card(view) == owner_ask("door.deny", "bob", "Deny")
+
+    assert ask_card(view).sentence =~
+             "One-to-one talks with them, yours too, leave everyone's lists"
+
+    assert ask_card(view).sentence =~
+             "the files they offered that nobody has accepted yet are taken back"
 
     assert {:error, :not_allowed} =
              Sanctum.Door.admit_identifier(Arca.Test.SuiteBoot.instance(), bob)
@@ -1222,6 +1229,29 @@ defmodule PrismWeb.SettingsLiveTest do
     view |> element("button[phx-click=set_mode][phx-value-mode=dev]") |> render_click()
     {:ok, user} = Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), person.user_id)
     assert Sanctum.Tenancy.Users.prefs(user)["mode"] == "dev"
+  end
+
+  # Walk 20, D32: the developer's counters stayed until a reload. The bar is
+  # a view of its own, so it hides them by the mode its page stands in.
+  test "lite chosen hides the top bar's developer counters on the page as it stands",
+       %{conn: conn} do
+    person = test_user()
+    conn = log_in_user(conn, person)
+    {:ok, row} = Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), person.user_id)
+
+    {:ok, _} =
+      Sanctum.Tenancy.Users.put_prefs(Arca.Test.SuiteBoot.instance(), row, %{"mode" => "dev"})
+
+    {view, _} = mount_athanor(conn, "/settings")
+    counters = ~s(#live-indicators[class*="[[data-mode=lite]_&]:hidden"])
+    assert view |> find_live_child("topbar") |> has_element?(counters)
+    assert has_element?(view, ~s(#chrome-top[data-mode="dev"]))
+
+    view |> element("button[phx-click=set_mode][phx-value-mode=lite]") |> render_click()
+    assert has_element?(view, ~s(#chrome-top[data-mode="lite"]))
+
+    view |> element("button[phx-click=set_mode][phx-value-mode=dev]") |> render_click()
+    assert has_element?(view, ~s(#chrome-top[data-mode="dev"]))
   end
 
   # ---------------------------------------------------------------------------

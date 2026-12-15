@@ -1145,7 +1145,7 @@ defmodule Opus.FeedsTest do
       "name" => name,
       "cron_expression" => "0 * * * *",
       "reference" => @pinned,
-      "input" => %{"function" => "api#quote", "args" => %{}}
+      "input" => %{"function" => "api#run", "args" => %{}}
     }
   end
 

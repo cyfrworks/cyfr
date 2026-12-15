@@ -30,6 +30,12 @@ import {shownTime} from "../local_time.js"
  * refused, hands nothing over and changes nothing. A lost connection
  * first closes what shows. The tab keeps no entry a card selected.
  *
+ * A change one layer asks for on a page that has another, listening one
+ * (`data-listens`) is announced to that layer too, which draws the same
+ * record (`data-record`). One card shows: while another layer of the page
+ * shows the record, or keeps it put away, the listening one puts its own
+ * away, whichever drew it first.
+ *
  * A prompt's buttons and choices (`HELD`) hold as it is drawn, as the next
  * prompt in the queue takes its place, and as what it offers to press
  * changes (the root's `data-acts`), until `HOLD_MS` have passed
@@ -117,6 +123,9 @@ const HELD = "button, a[href]"
 
 // What counts as a press on a prompt while its buttons hold.
 const PRESSES = ["pointerdown", "keydown", "click"]
+
+// Every layer's root on the page, by its hook.
+const layers = new Set()
 
 // ---------------------------------------------------------------------------
 // The frames, hidden while any layer on the page has a modal prompt open
@@ -254,6 +263,7 @@ export default {
     if (this.el.dataset.account) return this.mountAccount(this.el.dataset.account)
 
     this.handleLayerEvents()
+    layers.add(this)
     this.gone = false
     this.layer = initial
     this.returnFocus = null
@@ -333,6 +343,7 @@ export default {
     // A layer that goes covers nothing and does nothing more: its state
     // machine ends, and a fullscreen exit still settling finds it gone.
     this.gone = true
+    layers.delete(this)
     this.stopCountdown()
     this.stopHold()
     this.stopWatchingMoves()
@@ -496,13 +507,26 @@ export default {
 
   sync() {
     if (this.handing) return
-    writeAway(globalThis, this.el.id, (this.el.dataset.away || "").split(" ").filter(Boolean))
+    writeAway(globalThis, this.el.id, awayRefs(this.el))
+    const twice = this.drawnTwice()
     this.dispatch({
       type: "sync",
-      open: this.el.dataset.open === "true",
+      open: this.el.dataset.open === "true" && !twice,
       promptId: this.el.dataset.promptId || null,
       acts: this.el.dataset.acts || null
     })
+    if (twice) this.pushEventTo(this.el, "put_away", {id: this.el.dataset.promptId})
+    for (const layer of layers) if (layer !== this && layer.drawnTwice()) layer.sync()
+  },
+
+  // Whether this listening layer draws a record another layer of the page
+  // asked about and draws or keeps put away.
+  drawnTwice() {
+    const {listens, record, open} = this.el.dataset
+    if (this.handing || listens !== "true" || open !== "true" || !record) return false
+    return [...layers].some(({el}) =>
+      el !== this.el && el.dataset.listens !== "true" &&
+        (el.dataset.record === record || awayRefs(el).includes(record)))
   },
 
   // A modal prompt hides the page's frames before it shows, and gives them
@@ -645,6 +669,9 @@ export function writeAway(win, layer, refs) {
     // Storage refused: the tab keeps nothing.
   }
 }
+
+// The records a layer's root keeps put away.
+const awayRefs = (el) => (el.dataset.away || "").split(" ").filter(Boolean)
 
 // A push's reply the layer refused: LiveView settles a push to a target
 // with one result per target, each rejected or fulfilled.

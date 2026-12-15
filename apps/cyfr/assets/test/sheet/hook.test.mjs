@@ -10,7 +10,7 @@ import Sheet, {CONTROLS} from "../../js/hooks/sheet.js"
 // was shown modal, and the listeners it was given.
 const CANCEL = '[["push",{"event":"close"}]]'
 
-function mount({open = false} = {}) {
+function mount({open = false, closed = false} = {}) {
   const listeners = {}
   const ran = []
   const first = {focused: false, focus() { this.focused = true }}
@@ -21,6 +21,10 @@ function mount({open = false} = {}) {
     first,
     querySelector: (selector) => (selector === "[data-sheet]" ? sheet : null),
     getAttribute: (name) => (name === "data-cancel" ? CANCEL : null),
+    hasAttribute: (name) => name === "data-closed" && closed,
+    close() {
+      this.open = false
+    },
     showModal() {
       this.shown += 1
       this.open = true
@@ -46,6 +50,19 @@ test("a sheet is shown modal once it is mounted, the focus on its first control"
 test("a sheet already open is not shown again", () => {
   const {el} = mount({open: true})
   assert.equal(el.shown, 0)
+})
+
+// Walk 20, D3: the main menu took no focus. A sheet the page keeps closed is
+// shown modal when asked, the focus on its first control, and closed when
+// asked, the browser giving the focus back.
+test("a sheet kept closed is shown modal and focused only when it is opened, and closes", () => {
+  const {el, listeners} = mount({closed: true})
+  assert.equal(el.shown, 0)
+  listeners["cyfr:open-sheet"]()
+  assert.equal(el.shown, 1)
+  assert.equal(el.first.focused, true)
+  listeners["cyfr:close-sheet"]()
+  assert.equal(el.open, false)
 })
 
 // Escape is the dialog's cancel, which the browser sends to the topmost

@@ -147,6 +147,7 @@ defmodule Compendium.RegistryRemoveTest do
         cron_expression: "0 3 * * *",
         reference: "r:local.#{name}",
         resolved_reference: pinned,
+        input: ~s({"function":"api#run","args":{}}),
         next_run_at: DateTime.add(DateTime.utc_now(), 3_600, :second),
         cap: 0
       })

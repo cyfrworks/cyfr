@@ -761,6 +761,34 @@ defmodule Aqua.RunnerTest do
     send(worker, :continue)
   end
 
+  # A turn's end is told when its row is written, and the runner lets the
+  # turn go once its loop has returned: a viewer joining between the two
+  # missed the end and would hear of no other.
+  test "a viewer joining after a turn's end is told, before its loop has returned, reads no turn running",
+       %{ctx: ctx, thread: thread} do
+    script!([{:probe, self()}, reply("done")])
+    {:ok, %{turn_id: turn_id}} = Runner.send_message(ctx, thread.id, "@aqua go", :no_chat, [])
+    assert_receive {:scripted_probe, worker, _}, 30_000
+    assert %{running: true} = Runner.state(Instances.a(), thread.id, ctx.athanor_id)
+
+    # The loop is held where it stands, and its turn ends as its own last
+    # write ends it.
+    loop = Aqua.Loop.holder(Instances.a(), turn_id)
+    true = :erlang.suspend_process(loop)
+    {:ok, turn} = Tape.turn(ctx, turn_id)
+    {:ok, _ended} = Tape.finish(ctx, turn, "failed")
+    assert_receive %ThreadEvent{kind: :turn_finished}, 10_000
+    joined = Aqua.thread_state(Instances.a(), thread.id, ctx.athanor_id)
+    # The runner itself holds the turn until its loop returns.
+    held = Runner.state(Instances.a(), thread.id, ctx.athanor_id)
+    assert Aqua.Loop.holder(Instances.a(), turn_id) == loop
+    true = :erlang.resume_process(loop)
+    send(worker, :continue)
+    assert %{running: false, turn_id: nil} = joined
+    assert %{running: true, turn_id: ^turn_id} = held
+    wait_until(fn -> Aqua.Loop.holder(Instances.a(), turn_id) == nil end)
+  end
+
   test "a steer offered again is the same steer", %{ctx: ctx, thread: thread} do
     script!([{:probe, self()}, reply("done")])
 

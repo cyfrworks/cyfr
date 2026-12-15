@@ -28,6 +28,8 @@ const CommandPalette = {
     this._onKeyDown = (event) => {
       if (isPaletteShortcut(event)) {
         event.preventDefault()
+        // The menu open is modal and would stand over the palette.
+        document.querySelector("#drawer[open]")?.dispatchEvent(new Event("cyfr:close-sheet"))
         this.pushEventTo(this.el, "toggle", {})
       } else if (event.key === "Escape" && this.el.dataset.open === "true") {
         event.preventDefault()

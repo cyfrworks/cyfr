@@ -316,6 +316,10 @@ defmodule PrismWeb.ShellCanvasTest do
     )
   end
 
+  # A person's name as another person reads it.
+  defp named(%{user_id: user_id}),
+    do: Sanctum.Tenancy.Users.public_name(Arca.Test.SuiteBoot.instance(), user_id)
+
   # ---- the shell ------------------------------------------------------------
 
   defp shell!(conn) do
@@ -2741,7 +2745,7 @@ defmodule PrismWeb.ShellCanvasTest do
       render(view)
       assert Frames.get(frames(view), {:full, share.id}) == nil
       refute Enum.any?(opened(view), &(&1.share != nil))
-      assert flash(view) == "The tincture keeper is no longer shared with you."
+      assert flash(view) == "The share of #{named(ada_person)}'s keeper you opened has ended."
     end
 
     test "an open visit closes at once when its person is removed from the thread it names",
@@ -2760,7 +2764,7 @@ defmodule PrismWeb.ShellCanvasTest do
       render(view)
       assert Frames.get(frames(view), {:full, share.id}) == nil
       refute Enum.any?(opened(view), &(&1.share != nil))
-      assert flash(view) == "The tincture keeper is no longer shared with you."
+      assert flash(view) == "The share of #{named(ada_person)}'s keeper you opened has ended."
     end
 
     test "visits that end together are told once, by how many and their names",
@@ -2784,7 +2788,10 @@ defmodule PrismWeb.ShellCanvasTest do
       render(view)
       assert Frames.get(frames(view), {:full, keeper.id}) == nil
       assert Frames.get(frames(view), {:full, ledger.id}) == nil
-      assert flash(view) == "2 tinctures are no longer shared with you: keeper and ledger."
+      name = named(ada_person)
+
+      assert flash(view) ==
+               "2 shares you opened have ended: #{name}'s keeper and #{name}'s ledger."
     end
 
     test "two visits of tinctures of one name, two people's, are told as two by whose they are",
@@ -2812,7 +2819,7 @@ defmodule PrismWeb.ShellCanvasTest do
       named = &Sanctum.Tenancy.Users.public_name(instance, &1)
 
       assert flash(view) ==
-               "2 tinctures are no longer shared with you: " <>
+               "2 shares you opened have ended: " <>
                  Enum.join(
                    Enum.sort([
                      "#{named.(ada.user_id)}'s keeper",
@@ -2851,7 +2858,193 @@ defmodule PrismWeb.ShellCanvasTest do
       render_click(view, event, params)
 
       assert Frames.get(frames(view), {:full, share.id}) == nil
-      assert %{state: :live, visible: true, id: ^clock_id} = Frames.get(frames(view), clock_key)
+      assert %{visible: false, id: ^clock_id} = Frames.get(frames(view), clock_key)
+      assert row(clock_id).state == "suspended"
+    end
+
+    # Walk 20, D13: the person's own tincture of the same name came forward.
+    test "a share taken back in front of the person shows the canvas, their own tincture of " <>
+           "the same name still minimised, and says whose ended",
+         %{conn: conn, ctx: ctx, everyone: share, ada_person: ada_person} do
+      tincture!(ctx, "keeper")
+      view = shell!(conn)
+      render_hook(view, "focus_named", %{"publisher" => "local", "name" => "keeper"})
+      %{id: own, key: own_key} = Frames.active(frames(view))
+      render_click(view, "frame_minimise", %{"frame" => own})
+      render_hook(view, "open_visit", %{"share" => share.id})
+
+      {:ok, _revoked} =
+        Sanctum.Shares.revoke(ada_person, share.id, Map.take(share, [:audience, :thread_id]))
+
+      render(view)
+      assert Frames.active(frames(view)) == nil
+      assert %{id: ^own, visible: false} = Frames.get(frames(view), own_key)
+      assert flash(view) == "The share of #{named(ada_person)}'s keeper you opened has ended."
+
+      item = ~s(#canvas-shelf-apps [data-canvas-shelf-app="#{own}"][data-canvas-minimised="true"])
+
+      assert view |> element(item) |> render() |> LazyHTML.from_fragment() |> LazyHTML.text() =~
+               ~r/keeper\s*\z/
+    end
+
+    # Review 1207, 1: on a phone the canvas's own windows fill its area, and
+    # the person's keeper came up in the place of Ada's.
+    test "on a phone a share taken back shows the canvas itself, the person's own windows in " <>
+           "it minimised",
+         %{conn: conn, ctx: ctx, user: user, athanor: athanor, everyone: share, ada_person: owner} do
+      tincture!(ctx, "keeper")
+
+      two_canvases!(ctx, user, athanor, %{
+        "hand" => posture([app("t:local.clock", "full"), app("t:local.keeper", "full", 1)])
+      })
+
+      view = shell!(conn)
+      view |> element("#canvas-hook") |> render_hook("posture", %{"posture" => "hand"})
+      settle!(view, fn -> assigns(view).posture == "hand" end)
+      assert %{placement: :full, reference: %{name: "keeper"}} = Frames.active(frames(view))
+      render_hook(view, "open_visit", %{"share" => share.id})
+      assert %{share: share_id} = Frames.active(frames(view))
+      assert share_id == share.id
+
+      {:ok, _revoked} =
+        Sanctum.Shares.revoke(owner, share.id, Map.take(share, [:audience, :thread_id]))
+
+      settle!(view, fn -> is_nil(Frames.get(frames(view), {:full, share.id})) end)
+      assert %{visible: true, state: :live} = canvas(view)
+      assert Frames.active(frames(view)) == nil
+
+      for name <- ["clock", "keeper"] do
+        ref = "t:local." <> name
+        assert %{minimised: true} = Frames.get(frames(view), {:app, "daily", ref})
+        assert has_element?(view, ~s(#canvas-shelf-apps [data-canvas-shelf-app="#{ref}"]))
+      end
+    end
+
+    # Review 1207, 2.
+    test "the person's own window in the canvas, changed while it was minimised, opens what it " <>
+           "is now when it is brought up again",
+         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
+      two_canvases!(ctx, user, athanor)
+      view = shell!(conn)
+      ref = "t:local.clock"
+      key = {:app, "daily", ref}
+      open!(view, ref)
+      %{id: first} = Frames.get(frames(view), key)
+      render_click(view, "frame_minimise", %{"frame" => first})
+      open!(view, ref)
+      assert %{id: ^first, minimised: false} = Frames.get(frames(view), key)
+      render_click(view, "frame_minimise", %{"frame" => first})
+
+      lay!(ctx, "clock", "1.1.0", %{"entry" => "index.html"}, [
+        {"index.html", "<html><head></head><body>filled</body></html>"}
+      ])
+
+      actor = Sanctum.Context.actor(ctx)
+      changed = Cyfr.Bus.Tinctures.new(actor, :changed)
+      :ok = Cyfr.Bus.broadcast(actor, Cyfr.Bus.tinctures(actor), changed)
+      settle!(view, fn -> Enum.any?(assigns(view).tinctures, &(&1.version == "1.1.0")) end)
+
+      open!(view, ref)
+      assert %{visible: true, reference: %{version: "1.1.0"}} = Frames.get(frames(view), key)
+      assert row(first).state == "revoked"
+    end
+
+    # Review 1207, 7: the notice said the tincture was shared no more.
+    test "a share ended while another of the same tincture stands is told as that share's end, " <>
+           "and the other opens",
+         %{conn: conn, user: user, ada: ada, ada_person: owner, everyone: everyone} do
+      thread = Cyfr.Test.ShareFixtures.thread!([ada.user_id, user.user_id], "Seated")
+      one = tincture_share!(owner, "keeper", %{audience: "thread", thread_id: thread.id})
+      view = shell!(conn)
+      render_hook(view, "open_visit", %{"share" => one.id})
+
+      {:ok, _revoked} =
+        Sanctum.Shares.revoke(owner, one.id, Map.take(one, [:audience, :thread_id]))
+
+      settle!(view, fn -> is_nil(Frames.get(frames(view), {:full, one.id})) end)
+      assert flash(view) == "The share of #{named(owner)}'s keeper you opened has ended."
+
+      view |> element(~s(#shell-shared [data-shared-visit="#{everyone.id}"])) |> render_click()
+      assert %{visible: true, state: :live} = Frames.get(frames(view), {:full, everyone.id})
+    end
+
+    test "a visit in front whose link is pressed once its release is gone shows the canvas",
+         %{conn: conn, everyone: share, ada_person: owner} do
+      view = shell!(conn)
+      render_hook(view, "focus_named", %{"publisher" => "local", "name" => "clock"})
+      render_hook(view, "open_visit", %{"share" => share.id})
+      unlay!(owner, "keeper")
+
+      render_hook(view, "open_visit", %{"share" => share.id})
+
+      assert flash(view) == "This tincture is no longer shared with you."
+      assert Frames.active(frames(view)) == nil
+    end
+
+    # Walk 20, D5: the window held since before the owner's change came back
+    # however often the link was opened.
+    test "opening the link of a tincture its owner changed opens what it is now, held " <>
+           "minimised or in front",
+         %{conn: conn, everyone: share, ada_person: owner} do
+      view = shell!(conn)
+      key = {:full, share.id}
+      render_hook(view, "open_visit", %{"share" => share.id})
+      %{id: first, credential_id: credential} = Frames.active(frames(view))
+      render_click(view, "frame_minimise", %{"frame" => first})
+
+      lay!(owner, "keeper", "1.1.0", %{"entry" => "index.html"}, [
+        {"index.html", "<html><head></head><body>filled</body></html>"}
+      ])
+
+      render_hook(view, "open_visit", %{"share" => share.id})
+
+      assert %{id: second, visible: true, state: :live, reference: %{version: "1.1.0"}} =
+               Frames.get(frames(view), key)
+
+      assert second != first
+      assert Arca.Repo.get!(Arca.Schemas.FrameCredential, credential).state == "revoked"
+
+      lay!(owner, "keeper", "1.2.0", %{"entry" => "index.html"}, [
+        {"index.html", "<html><head></head><body>filled again</body></html>"}
+      ])
+
+      render_hook(view, "open_visit", %{"share" => share.id})
+
+      assert %{id: third, visible: true, reference: %{version: "1.2.0"}} =
+               Frames.active(frames(view))
+
+      render_hook(view, "open_visit", %{"share" => share.id})
+      assert %{id: ^third} = Frames.active(frames(view))
+      assert length(Enum.filter(opened(view), & &1.share)) == 1
+    end
+
+    test "the owner's own window of a tincture changed since it was opened opens what it is " <>
+           "now, the one unchanged comes back as it was",
+         %{ada_conn: ada_conn, ada_person: owner} do
+      view = shell!(ada_conn)
+
+      press = fn ->
+        render_hook(view, "focus_named", %{"publisher" => "local", "name" => "keeper"})
+      end
+
+      press.()
+      %{id: first} = Frames.active(frames(view))
+      render_click(view, "frame_minimise", %{"frame" => first})
+      press.()
+      assert %{id: ^first} = Frames.active(frames(view))
+
+      lay!(owner, "keeper", "1.1.0", %{"entry" => "index.html"}, [
+        {"index.html", "<html><head></head><body>filled</body></html>"}
+      ])
+
+      actor = Sanctum.Context.actor(owner)
+      changed = Cyfr.Bus.Tinctures.new(actor, :changed)
+      :ok = Cyfr.Bus.broadcast(actor, Cyfr.Bus.tinctures(actor), changed)
+      settle!(view, fn -> Enum.any?(assigns(view).tinctures, &(&1.version == "1.1.0")) end)
+      press.()
+      assert %{id: second, reference: %{version: "1.1.0"}} = Frames.active(frames(view))
+      assert second != first
+      assert row(first).state == "revoked"
     end
 
     test "a visit whose frame another window's opening let go before the revocation's news " <>
@@ -2899,7 +3092,7 @@ defmodule PrismWeb.ShellCanvasTest do
       render(view)
       assert Frames.get(frames(view), {:full, share.id}) == nil
       assert %{state: :live, share: nil} = Frames.active(frames(view))
-      assert flash(view) == "The tincture keeper is no longer shared with you."
+      assert flash(view) == "The share of #{named(ada_person)}'s keeper you opened has ended."
     end
 
     test "a paused identity's shell is given nothing, its own visit's revocation included",
@@ -2996,13 +3189,13 @@ defmodule PrismWeb.ShellCanvasTest do
       stale_identity.(false)
       render_hook(view, "focus_named", %{"publisher" => "local", "name" => "clock"})
       assert Frames.get(frames(view), {:full, share.id}) == nil
-      assert flash(view) == "The tincture keeper is no longer shared with you."
+      assert flash(view) == "The share of #{named(ada_person)}'s keeper you opened has ended."
       assert %{state: :live, id: ^clock_id} = Frames.get(frames(view), clock_key)
     end
 
     test "a visit whose credential was revoked unannounced ends, and says the words once, when " <>
            "another window's opening hides it",
-         %{conn: conn, user: user, everyone: share} do
+         %{conn: conn, user: user, everyone: share, ada_person: ada_person} do
       view = shell!(conn)
       render_hook(view, "open_visit", %{"share" => share.id})
       %{id: visit_id, credential_id: credential} = Frames.active(frames(view))
@@ -3011,7 +3204,7 @@ defmodule PrismWeb.ShellCanvasTest do
       render_hook(view, "focus_named", %{"publisher" => "local", "name" => "clock"})
       assert Frames.get(frames(view), {:full, share.id}) == nil
       refute Map.has_key?(assigns(view).renewals, visit_id)
-      assert flash(view) == "The tincture keeper is no longer shared with you."
+      assert flash(view) == "The share of #{named(ada_person)}'s keeper you opened has ended."
       assert %{state: :live, share: nil} = Frames.active(frames(view))
 
       # Its news, late, says nothing more.
@@ -3023,7 +3216,7 @@ defmodule PrismWeb.ShellCanvasTest do
 
     test "a hidden visit whose credential was revoked unannounced ends, and says the words, " <>
            "when it is shown again",
-         %{conn: conn, everyone: share} do
+         %{conn: conn, everyone: share, ada_person: ada_person} do
       view = shell!(conn)
       render_hook(view, "open_visit", %{"share" => share.id})
       %{id: visit_id} = Frames.active(frames(view))
@@ -3033,12 +3226,12 @@ defmodule PrismWeb.ShellCanvasTest do
       revoke!(visit_id)
       close_active!(view)
       assert Frames.get(frames(view), {:full, share.id}) == nil
-      assert flash(view) == "The tincture keeper is no longer shared with you."
+      assert flash(view) == "The share of #{named(ada_person)}'s keeper you opened has ended."
     end
 
     test "a visit whose credential was revoked unannounced ends, and says the words, when its " <>
            "renewal is refused",
-         %{conn: conn, everyone: share} do
+         %{conn: conn, everyone: share, ada_person: ada_person} do
       view = shell!(conn)
       render_hook(view, "open_visit", %{"share" => share.id})
       %{id: visit_id, deadline: deadline} = Frames.active(frames(view))
@@ -3048,7 +3241,7 @@ defmodule PrismWeb.ShellCanvasTest do
       send(view.pid, {:frame_renewal, visit_id, deadline, token})
       render(view)
       assert Frames.get(frames(view), {:full, share.id}) == nil
-      assert flash(view) == "The tincture keeper is no longer shared with you."
+      assert flash(view) == "The share of #{named(ada_person)}'s keeper you opened has ended."
     end
 
     test "Escape pressed on a visit and reaching the shell after its revocation closes no " <>
@@ -3067,10 +3260,13 @@ defmodule PrismWeb.ShellCanvasTest do
         Sanctum.Shares.revoke(ada_person, share.id, Map.take(share, [:audience, :thread_id]))
 
       render(view)
-      assert shown_frame(view) == clock_id
+      assert shown_frame(view) == nil
+      render_hook(view, "keynav", %{"key" => "Escape", "frame" => visit_id})
+      assert row(clock_id).state == "suspended"
+
+      render_hook(view, "focus_named", %{"publisher" => "local", "name" => "clock"})
       render_hook(view, "keynav", %{"key" => "Escape", "frame" => visit_id})
       assert %{id: ^clock_id, state: :live} = Frames.active(frames(view))
-      assert row(clock_id).state == "active"
 
       render_hook(view, "keynav", %{"key" => "Escape", "frame" => shown_frame(view)})
       assert Frames.active(frames(view)) == nil
@@ -3130,14 +3326,27 @@ defmodule PrismWeb.ShellCanvasTest do
            "visit; the picker's own tincture carries no drag's mark",
          %{conn: conn, everyone: share} do
       view = shell!(conn)
-      link = ~s(#shell-shared a[data-shared-visit="#{share.id}"])
+      share_id = share.id
+      item = ~s(#shell-shared button[data-shared-visit="#{share_id}"])
 
       assert has_element?(view, ~s(#shell-picker button[phx-click="select_tincture"]))
       refute has_element?(view, "#shell-picker [draggable], #shell-picker [data-share-tincture]")
 
-      assert view |> element(link) |> render() =~ "keeper, Ada&#39;s"
-      assert {:error, {:live_redirect, %{to: to}}} = view |> element(link) |> render_click()
-      assert to == "/visit/" <> share.id
+      # Walk 20, D30: the list stood over the page. It is closed until its
+      # button, in the shelf's left end beside Devices, opens it.
+      assert has_element?(view, ~s(#shelf-start > nav#shell-shared[popover]))
+
+      assert has_element?(
+               view,
+               ~s(#shelf-start > #shell-shared-button[popovertarget="shell-shared"]),
+               "Shared"
+             )
+
+      assert has_element?(view, "#shelf-start > #shell-devices", "Devices")
+      assert has_element?(view, item <> ~s([popovertargetaction="hide"]), "keeper, Ada's")
+
+      view |> element(item) |> render_click()
+      assert %{share: ^share_id, visible: true} = Frames.active(frames(view))
     end
   end
 
@@ -3506,7 +3715,12 @@ defmodule PrismWeb.ShellCanvasTest do
             link!(view, page.id, card, revision, url, call)
             answer = answer!(view, page.id, "opened")
 
-            assert flash(view) == "This tincture is no longer shared with you.", url
+            assert flash(view) ==
+                     if(viewer == conn and url == origin <> "/visit/" <> revoked.id,
+                       do: "You ended this share.",
+                       else: "This tincture is no longer shared with you."
+                     ),
+                   url
 
             render_click(view, "lv:clear-flash", %{"key" => "error"})
             answer

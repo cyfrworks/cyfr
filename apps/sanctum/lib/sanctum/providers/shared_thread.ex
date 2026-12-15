@@ -459,7 +459,9 @@ defmodule Sanctum.Providers.SharedThread do
   defp seat_fields do
     [
       Arg.new("user_id", :string, description: "A seat's person"),
-      Arg.new("name", :string, description: "A seat's person's name"),
+      Arg.new("name", :string,
+        description: "A seat's person's name, or the name an invitation was made by, when known"
+      ),
       Arg.new("handle", :string,
         nullable: true,
         description: "A seat's person's handle, null when none is read"

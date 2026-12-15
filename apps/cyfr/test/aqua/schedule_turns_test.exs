@@ -79,7 +79,21 @@ defmodule Aqua.ScheduleTurnsTest do
 
   # A key's call, a tincture's frame call and an MCP call carrying the
   # person's session: none is the person at their own signed-in screen.
-  defp key(ctx), do: %{ctx | auth_method: :api_key, api_key_id: "key_x", origin: :programmatic}
+  # The key is a real one, with no tools named: setting what a schedule
+  # runs reads it (`Sanctum.ApiKey.admit_tool/2`).
+  defp key(ctx) do
+    {:ok, %{api_key: raw}} =
+      Sanctum.TestContext.create_key(Sanctum.TestContext.issuer!(ctx), %{
+        name: "key-#{System.unique_integer([:positive])}",
+        scope: ["execute"]
+      })
+
+    {:ok, key} =
+      Sanctum.Caller.establish(ctx.instance, {:api_key, raw}, client_ip: "127.0.0.1", via: :mcp)
+
+    key
+  end
+
   defp frame(ctx), do: %{ctx | auth_method: :tincture, frame: %{ref: "tincture:local.x"}}
   defp mcp(ctx), do: Sanctum.TestContext.via(ctx, :mcp)
 
@@ -108,15 +122,18 @@ defmodule Aqua.ScheduleTurnsTest do
 
   # A reagent's schedule, written straight to its row:
   # its input is the call document it runs.
+  # Of an installed reagent: a change of its input is looked up in it.
   defp reagent_schedule!(ctx) do
+    {:ok, pinned, _} = Compendium.resolve(ctx, "r:local.files")
+
     {:ok, row} =
       CronSchedule.create(actor(ctx), %{
         user_id: ctx.user_id,
         name: "reagent-#{System.unique_integer([:positive])}",
         cron_expression: hourly_away(),
-        reference: "r:local.test:1.0.0",
-        resolved_reference: "r:local.test:1.0.0",
-        input: Jason.encode!(%{"function" => "api#run", "args" => %{"n" => 1}}),
+        reference: pinned,
+        resolved_reference: pinned,
+        input: Jason.encode!(%{"function" => "api#read-text", "args" => %{"n" => 1}}),
         next_run_at: DateTime.add(DateTime.utc_now(), 3600, :second),
         cap: 1_000
       })
@@ -338,7 +355,7 @@ defmodule Aqua.ScheduleTurnsTest do
         end
       end
 
-      assert row!(ctx, reagent_schedule.id).reference == "r:local.test:1.0.0"
+      assert row!(ctx, reagent_schedule.id).reference == reagent_schedule.reference
       assert Jason.decode!(row!(ctx, id).input) == %{"line" => "summarise"}
 
       # The person changes the line, and makes the reagent's schedule one.
@@ -423,7 +440,7 @@ defmodule Aqua.ScheduleTurnsTest do
                "action" => "update",
                "schedule_id" => reagent_schedule.id,
                "definition" => read,
-               "input" => %{"function" => "api#run", "args" => %{"n" => 2}}
+               "input" => %{"function" => "api#read-text", "args" => %{"n" => 2}}
              }) == {:error, :schedule_changed}
 
       assert Process.get(:aqua_race) == :fired

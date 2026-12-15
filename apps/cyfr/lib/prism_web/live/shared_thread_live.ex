@@ -185,8 +185,8 @@ defmodule PrismWeb.SharedThreadLive do
 
   # An add asks first, on the panel's layer, with what it gives: the
   # person added reads the whole chat, its earlier messages too, since a
-  # seat reads every line (`Arca.SharedMessages`), and can open the
-  # tinctures shared with it. The ask
+  # seat reads every line (`Arca.SharedMessages`), can open the tinctures
+  # shared with it, and may remove anyone, its maker too. The ask
   # overlays the chat, read whole at any width by keyboard and by touch.
   def handle_event("add", %{"person" => person}, socket) do
     case person_name(person) do
@@ -196,7 +196,8 @@ defmodule PrismWeb.SharedThreadLive do
            title: "Add #{name} to this chat?",
            sentence:
              "Someone you add reads the whole chat, its earlier messages too, and can open " <>
-               "the tinctures shared with it.",
+               "the tinctures shared with it. Everyone in a chat is equal: each may add and " <>
+               "remove people, the one who made it too.",
            label: "Add to chat",
            event: "add_confirmed",
            params: %{"person" => name}
@@ -246,7 +247,12 @@ defmodule PrismWeb.SharedThreadLive do
 
   def handle_event("withdraw", %{"identifier" => identifier}, socket) do
     tool(socket, "shared_thread.withdraw", %{"identifier" => identifier}, fn socket, _gone ->
-      socket |> load_people() |> put_flash(:info, "Invitation withdrawn.")
+      socket
+      |> load_people()
+      |> put_flash(
+        :info,
+        "Invitation withdrawn. Whoever runs this CYFR still decides whether they may sign in."
+      )
     end)
   end
 
@@ -308,13 +314,19 @@ defmodule PrismWeb.SharedThreadLive do
   def handle_event("invite_form_changed", params, socket),
     do: {:noreply, assign(socket, :invite_typed, Map.take(params, ["name", "request"]))}
 
+  # Said as the switch is turned on, for everyone to read: in the header it
+  # would take its line from the messages, few on a phone. Changes close
+  # together wake Aqua once.
+  @tells_aqua "Changes here now wake your Aqua. Each time is a turn on your model."
+
   # The person's own switch, turned to the other side of what this view
   # last read of it.
   def handle_event("tell_aqua", _params, socket) do
     on = not tell_aqua?(socket.assigns)
 
     tool(socket, "shared_thread.tell_aqua", %{"on" => on}, fn socket, _set ->
-      load_people(socket)
+      socket = socket |> load_people() |> clear_flash(:info)
+      if on, do: put_flash(socket, :info, @tells_aqua), else: socket
     end)
   end
 
@@ -744,6 +756,12 @@ defmodule PrismWeb.SharedThreadLive do
   def title(%{name: name}) when is_binary(name), do: name
   def title(_thread), do: "Thread"
 
+  # Whether the name says more than the title: another chat has that title.
+  defp shares_title?(%{title: title, name: name}),
+    do: match?({_head, <<_, _::binary>>}, Sanctum.SharedThreads.name_parts(title, name))
+
+  defp shares_title?(_thread), do: false
+
   defp pair?(%{kind: "pair"}), do: true
   defp pair?(_thread), do: false
 
@@ -840,13 +858,20 @@ defmodule PrismWeb.SharedThreadLive do
         aria-label="Thread"
       >
         <%!-- The title keeps at least 8rem: beside the docked panel the
-              actions wrap onto a line of their own below it. --%>
+              actions wrap onto a line of their own below it. It is one
+              line at every width, so the header keeps its height; a name
+              that shares its title is cut at its start, its end being what
+              tells it apart. --%>
         <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
           <h2
             id="shared-title"
-            class="min-w-32 flex-1 truncate text-sm font-medium text-gray-200"
+            title={@thread && title(@thread)}
+            class={[
+              "min-w-32 flex-1 truncate text-left text-sm font-medium text-gray-200",
+              shares_title?(@thread) && "[direction:rtl]"
+            ]}
           >
-            {if @thread, do: title(@thread), else: "Thread"}
+            <bdi dir="ltr">{if @thread, do: title(@thread), else: "Thread"}</bdi>
           </h2>
           <div :if={@thread != nil and is_nil(@gone)} class="flex flex-wrap items-center gap-1">
             <button
@@ -901,7 +926,8 @@ defmodule PrismWeb.SharedThreadLive do
       a phone's 288 pixels and the docked panel's at 1024: the chat below
       follows its newest post through a narrowing only while this header's
       height holds, so nothing more is drawn here on point, focus or tap;
-      the rest of what it means is the switch's described-by text. --%>
+      the rest of what it means is the switch's described-by text, and what
+      it costs is said as it is turned on. --%>
         <button
           :if={@thread != nil and is_nil(@gone)}
           type="button"
@@ -1028,8 +1054,8 @@ defmodule PrismWeb.SharedThreadLive do
             class="flex items-center gap-1 rounded bg-gray-800/70 px-2 py-0.5 text-xs text-gray-300"
           >
             <%= if person.status == "invited" do %>
-              <span class="truncate max-w-[14rem]">{person.identifier}</span>
-              <span class="text-gray-500">invited</span>
+              <span class="truncate max-w-[14rem]">{person[:name] || person.identifier}</span>
+              <span class="text-gray-500">not on this CYFR yet, invited</span>
               <button
                 :if={not pair?(@thread)}
                 type="button"
@@ -1123,11 +1149,16 @@ defmodule PrismWeb.SharedThreadLive do
           {dm_note()}
         </p>
         <%!-- The waiting files and the insert's list scroll; attach, Insert,
-             the box and Send below them never leave the panel. --%>
+             the box and Send below them never leave the panel. It is drawn
+             empty too: put in front of them it would have the browser make
+             them anew, and the key pressed next, Escape on the list, would
+             reach nothing. --%>
         <div
-          :if={@uploads.files.entries != [] or @inserts != nil}
           id="shared-composer-above"
-          class="min-h-0 space-y-2 overflow-y-auto"
+          class={[
+            "min-h-0 space-y-2 overflow-y-auto",
+            (@uploads.files.entries == [] and is_nil(@inserts)) && "hidden"
+          ]}
         >
           <div :if={@uploads.files.entries != []} class="flex flex-wrap gap-1">
             <div
@@ -1170,10 +1201,16 @@ defmodule PrismWeb.SharedThreadLive do
         </div>
         <div class="flex shrink-0 items-end gap-2">
           <label
-            class="cursor-pointer rounded-md border border-gray-700 bg-gray-800 px-2 py-2 text-sm text-gray-400 hover:bg-gray-700"
+            class="relative cursor-pointer rounded-md border border-gray-700 bg-gray-800 px-2 py-2 text-sm text-gray-400 hover:bg-gray-700 has-focus-visible:border-blue-500"
             title="Attach files"
           >
-            📎 <.live_file_input upload={@uploads.files} class="hidden" />
+            <%!-- Unseen, not hidden: the keyboard's way to the files. --%>
+            <span aria-hidden="true">📎</span>
+            <.live_file_input
+              upload={@uploads.files}
+              class="sr-only"
+              aria-label="Attach files"
+            />
           </label>
           <button
             type="button"
