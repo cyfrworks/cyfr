@@ -60,7 +60,8 @@ defmodule PrismWeb.VaultLive do
   row names what uses it, `Used by <reagent>` for each standing allow
   that names it (`vault.list`'s `used_by`), with the caller it was given
   for when it is not every caller, named as a question's card names it
-  (`PrismWeb.SystemLayer.Question.caller_words/1`), or `Nothing uses it
+  (`PrismWeb.SystemLayer.Question.caller_words/2`), another person's key
+  by the end of its id, or `Nothing uses it
   yet.`; when those answers cannot be read the page says so once above
   the rows and says neither. The programs and connections that read an entry by its name
   (a `vault:` header or environment value) are named on its row too, each
@@ -154,6 +155,7 @@ defmodule PrismWeb.VaultLive do
       |> assign(:threads, [])
       |> assign(:own, own_vault?(socket.assigns[:context]))
       |> assign(:used_by, %{})
+      |> assign(:caller_names, %{})
       |> assign(:clients, [])
       |> assign(:clients_error, nil)
       |> assign(:redirect_uri, nil)
@@ -799,6 +801,7 @@ defmodule PrismWeb.VaultLive do
       {:ok, %{entries: list} = listing} when is_list(list) ->
         socket
         |> assign(:entries, Enum.map(list, &normalize_entry/1))
+        |> assign(:caller_names, caller_names(socket, list))
         |> assign(:defaults, Map.get(listing, :defaults) || %{})
         |> assign(:entries_error, nil)
 
@@ -810,6 +813,29 @@ defmodule PrismWeb.VaultLive do
         Logger.warning("[VaultLive] vault.list failed: #{fmt(reason)}")
         assign(socket, entries: [], defaults: %{}, entries_error: fmt(reason))
     end
+  end
+
+  # The names the person reads for the keys, schedules and webhooks the
+  # uses were given for, as a reagent's Permissions list reads them
+  # (`question.answers`, which names the person's own answers' callers
+  # alone), asked once of each reagent that has one; unread, each is said
+  # by the end of its id.
+  defp caller_names(socket, entries) do
+    askers =
+      for entry <- entries,
+          use <- entry[:used_by] || [],
+          {:ok, {kind, _id}} when kind in [:key, :schedule, :webhook] <-
+            [Prima.Question.Caller.decode(use.caller)],
+          {:ok, %{namespace: publisher, name: name}} <- [Prima.EntryRef.parse(use.asker)],
+          uniq: true,
+          do: %{"publisher" => publisher, "name" => name}
+
+    Enum.reduce(askers, %{}, fn asker, names ->
+      case call_tool(socket, "question.answers", asker) do
+        {:ok, %{names: read}} -> Map.merge(names, read)
+        {:error, _unread} -> names
+      end
+    end)
   end
 
   # The person's shares, active and revoked, each with today's use.
@@ -1618,7 +1644,7 @@ defmodule PrismWeb.VaultLive do
                 class="text-xs text-gray-400"
                 data-test="entry-use"
               >
-                Used by {use_words(use)}
+                Used by {use_words(use, @caller_names)}
               </div>
               <div :if={entry.used_by == []} class="text-xs text-gray-500" data-test="entry-unused">
                 Nothing uses it yet.
@@ -2156,7 +2182,7 @@ defmodule PrismWeb.VaultLive do
   # A standing allow that names an entry: the reagent it was given to, by
   # name, and its caller when it is not every caller, in the words a
   # question's card names a caller by.
-  defp use_words(use) do
+  defp use_words(use, names) do
     named =
       case Prima.EntryRef.parse(use[:asker] || "") do
         {:ok, %{name: name}} when is_binary(name) -> name
@@ -2165,7 +2191,7 @@ defmodule PrismWeb.VaultLive do
 
     if use[:caller] in [nil, Prima.Question.Caller.any()],
       do: named,
-      else: "#{named} (#{SystemLayer.Question.caller_words(use[:caller])})"
+      else: "#{named} (#{SystemLayer.Question.caller_words(use[:caller], names[use[:caller]])})"
   end
 
   # Grants that could not be read leave every entry's `used_by` nil.

@@ -2089,7 +2089,7 @@ defmodule PrismWeb.ProgramsLiveTest do
 
     view |> form("form#hosts-fetch", %{"hosts" => "*.example.com"}) |> render_submit()
     answered(view)
-    assert flash(view, "error") =~ "config.hosts"
+    assert flash(view, "error") =~ ~s(failed: "*.example.com" is not an exact, lowercase hostname)
 
     assert {:ok, %{hosts: ~s(["api.example.com"])}} =
              Arca.ProgramStorage.get(ctx(athanor), "fetch")

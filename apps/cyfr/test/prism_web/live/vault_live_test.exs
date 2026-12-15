@@ -642,6 +642,51 @@ defmodule PrismWeb.VaultLiveTest do
     # The entry's name cell: its name, its id and what uses it.
     defp row(entry), do: ~s([data-test="entry-name"][data-id="#{entry.id}"])
 
+    # A key is named as the question's card and the Permissions list name
+    # it; another person's is said by the end of its id, its name unread.
+    test "a use a key was given is named by the key's name, and another person's key by its id alone",
+         %{conn: conn} do
+      user = test_user()
+      conn = log_in_user(conn, user)
+      ctx = seated_ctx(user)
+      entry = entry!(ctx, "Keyed")
+
+      [mine, theirs] =
+        for owner <- [user, test_user()] do
+          name = "ci-#{System.unique_integer([:positive])}"
+
+          :ok =
+            Arca.ApiKeyStorage.create_key(
+              ctx.instance,
+              %{
+                name: name,
+                key_hash: :crypto.hash(:sha256, name),
+                key_prefix: "cyfr_sk_",
+                scope: "[]",
+                ip_allowlist: nil,
+                created_by: owner.user_id,
+                athanor_id: ctx.athanor_id
+              },
+              Arca.Test.Actor.issuance(owner.user_id)
+            )
+
+          {:ok, %{id: id}} = Arca.ApiKeyStorage.get_key(Sanctum.Context.actor(ctx), name)
+          %{id: id, name: name}
+        end
+
+      allow!(ctx, entry, "r:local.mine", "key:" <> mine.id)
+      allow!(ctx, entry, "r:local.theirs", "key:" <> theirs.id)
+
+      {view, html} = mount_athanor(conn, "/vault")
+
+      assert texts(view, row(entry) <> ~s( [data-test="entry-use"])) == [
+               "Used by mine (the API key #{mine.name})",
+               "Used by theirs (an API key (…#{String.slice(theirs.id, -6, 6)}))"
+             ]
+
+      refute html =~ theirs.name
+    end
+
     test "a row names each standing allow that names it", %{conn: conn} do
       user = test_user()
       conn = log_in_user(conn, user)

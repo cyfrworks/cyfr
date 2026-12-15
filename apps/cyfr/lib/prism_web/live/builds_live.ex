@@ -159,6 +159,8 @@ defmodule PrismWeb.BuildsLive do
      |> put_flash(:info, "Build completed successfully.")}
   end
 
+  # A refusal may carry the build's whole log, which Output shows and the
+  # notice only points at.
   def handle_info({:build_complete, {:error, reason}}, socket) do
     socket = assign(socket, :build_timeout, nil)
     unsubscribe_build(socket)
@@ -168,7 +170,7 @@ defmodule PrismWeb.BuildsLive do
      |> assign(:build_output, %{error: reason})
      |> assign(:building, false)
      |> assign(:build_id, nil)
-     |> put_flash(:error, "Build failed: #{error_message(reason)}")}
+     |> put_flash(:error, "Build failed. The reason is in Output.")}
   end
 
   def handle_info({:task_timeout, :build, token}, socket) do
@@ -329,10 +331,9 @@ defmodule PrismWeb.BuildsLive do
             <p
               :if={match?(%{error: _}, @build_output)}
               data-test="build-refusal"
-              class="text-xs font-mono text-red-400 break-words pt-1"
-            >
-              Build failed: {error_message(@build_output.error)}
-            </p>
+              class="text-xs font-mono text-red-400 break-words whitespace-pre-wrap pt-1"
+              phx-no-format
+            >Build failed: {error_message(@build_output.error)}</p>
             <p
               :if={match?(%{valid: _}, @build_output) or match?(%{refused: _}, @build_output)}
               data-test="validate-answer"

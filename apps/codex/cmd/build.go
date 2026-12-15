@@ -6,10 +6,12 @@ package cmd
 import (
 	"errors"
 	"fmt"
-	"github.com/cyfr/codex/internal/ops"
 	"os"
+	"strings"
 
+	"github.com/cyfr/codex/internal/ops"
 	"github.com/cyfr/codex/internal/output"
+	"github.com/cyfr/codex/internal/refusal"
 	"github.com/spf13/cobra"
 )
 
@@ -63,9 +65,14 @@ resolve afresh and keep the new lock.`,
 			callArgs.Resolve = ops.Value(resolve)
 		}
 
-		result, err := client.CallToolWithProgress(cmd.Context(), ops.Build, callArgs, progressPrinter())
+		printed := map[string]int{}
+		show := progressPrinter()
+		result, err := client.CallToolWithProgress(cmd.Context(), ops.Build, callArgs, func(params map[string]any) {
+			show(params)
+			printed[str(params["phase"])+": "+str(params["message"])]++
+		})
 		if err != nil {
-			return handleToolError(err, "Compile failed")
+			return handleToolError(afterLog(err, printed), "Compile failed")
 		}
 		var built ops.BuildCompileAnswer
 		if !answered("build.compile", result, &built) {
@@ -88,6 +95,32 @@ resolve afresh and keep the new lock.`,
 		}
 		return nil
 	},
+}
+
+// afterLog is a failed build's refusal as it is said after the log: the
+// refusal's sentence is followed by the build's whole log, "stage: message"
+// a line, which the builder opens with the preparing stage. A line is
+// printed here as many times as the progress, counted in printed, did not
+// show it, so the log stands once and the sentence alone ends the output.
+// Any other refusal, and every one under --json, is returned as it came.
+func afterLog(err error, printed map[string]int) error {
+	var refused *refusal.Error
+	if flagJSON || !errors.As(err, &refused) {
+		return err
+	}
+	sentence, log, _ := strings.Cut(refused.Message, ": ")
+	if !strings.HasPrefix(log, "preparing: ") {
+		return err
+	}
+	for line := range strings.Lines(log) {
+		line = strings.TrimSuffix(line, "\n")
+		if printed[line] > 0 {
+			printed[line]--
+		} else {
+			fmt.Fprintln(os.Stderr, line)
+		}
+	}
+	return &refusal.Error{Class: refused.Class, Message: sentence}
 }
 
 var buildToolchainsCmd = &cobra.Command{

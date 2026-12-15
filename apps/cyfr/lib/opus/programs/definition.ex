@@ -388,12 +388,28 @@ defmodule Opus.Programs.Definition do
   defp check_hosts(hosts) do
     if KeeperProtocol.valid_hosts?(hosts),
       do: {:ok, Jason.encode!(hosts)},
-      else:
-        invalid(
-          "config.hosts names 1 to #{KeeperProtocol.request_bounds().max_hosts} distinct " <>
-            "hostnames, each exact and lowercase: no wildcard, scheme, port or trailing dot"
-        )
+      else: invalid(hosts_refusal(hosts))
   end
+
+  # The first host the keeper's list would not take, said by name; a list
+  # whose every host is right by how many it may name.
+  defp hosts_refusal([_ | _] = hosts) do
+    case {Enum.reject(hosts, &Prima.Destination.exact_host?/1), hosts -- Enum.uniq(hosts)} do
+      {[wrong | _], _repeated} ->
+        "#{inspect(wrong)} is not an exact, lowercase hostname: " <>
+          "no wildcard, scheme, port, address or trailing dot"
+
+      {[], [repeated | _]} ->
+        "#{inspect(repeated)} is named more than once: name each host once"
+
+      {[], []} ->
+        hosts_refusal([])
+    end
+  end
+
+  defp hosts_refusal(_none),
+    do:
+      "A program's hosts are a list of 1 to #{KeeperProtocol.request_bounds().max_hosts} hostnames"
 
   @doc """
   A row's settings as its `config` shows them: each program key it holds,
