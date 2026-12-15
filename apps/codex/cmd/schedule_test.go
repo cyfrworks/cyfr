@@ -223,6 +223,25 @@ func TestScheduleList_SaysWhenMoreRemain(t *testing.T) {
 	}
 }
 
+// cyfr schedule list says when there are none, where raw fields stood, and
+// when a page starts past the last one.
+func TestScheduleList_SaysWhenThereAreNone(t *testing.T) {
+	empty := contractAnswer(t, "schedule.list", "page", "least", map[string]any{"schedules": []any{}, "more": false, "next_offset": nil})
+	for _, c := range []struct {
+		argv []string
+		want string
+	}{
+		{[]string{"schedule", "list"}, "No schedules. Make one on CYFR's Schedules page.\n"},
+		{[]string{"schedule", "list", "--offset", "25"}, "No more schedules.\n"},
+	} {
+		forgetFlags(t, "schedule", "list")
+		out, err := runCLI(t, newCLIServer(t, "", empty), c.argv...)
+		if err != nil || out != c.want {
+			t.Errorf("%v with none printed %q (%v), want %q", c.argv, out, err, c.want)
+		}
+	}
+}
+
 // A read cyfr schedule update or delete needs before it acts, which the
 // command line cannot read as schedule.get's answer, stops the command
 // before any write: nothing is updated or deleted under an id or a

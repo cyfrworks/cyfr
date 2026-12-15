@@ -83,7 +83,9 @@ defmodule Prism.Frames do
       canvas's (`Compendium.tincture_canvas_sandbox_tokens/0`) and it has
       no `allow`. It holds its handshake's `canvas` block: the mode, its
       data path and the streams the served version's stored declaration
-      names, never anything a frame or a page sends; the version's canvas
+      names, of which a shared thread's canvas those it is admitted there
+      (`Sanctum.Streams.shared_thread_reads?/1`), never anything a frame
+      or a page sends; the version's canvas
       block (`desktop`), whose controls and preferences schema the shell
       reads; the chrome tokens of the version it serves (`chrome`, as the
       card holds them, `Prism.TinctureRegistry.chrome/3`); and the asset
@@ -1516,8 +1518,7 @@ defmodule Prism.Frames do
           canvas: %{
             "mode" => mode,
             "data_path" => Prima.TinctureWire.data_path(frame_id),
-            "streams" =>
-              Enum.map(declaration.streams, &%{"name" => &1.name, "subject" => &1.subject})
+            "streams" => handed_streams(declaration.streams, shared)
           },
           desktop: declaration.desktop,
           chrome: Map.get(card, :chrome),
@@ -1526,6 +1527,14 @@ defmodule Prism.Frames do
     else
       {:error, reason} -> %{base | refusal: refusal(reason)}
     end
+  end
+
+  # The declared streams a canvas is told it may open: a shared thread's
+  # canvas, those it is admitted there, so its page opens none it is refused.
+  defp handed_streams(declared, shared) do
+    for %{name: name, subject: subject} <- declared,
+        is_nil(shared) or Sanctum.Streams.shared_thread_reads?(name),
+        do: %{"name" => name, "subject" => subject}
   end
 
   # A frame's credential: a visit's names its share.

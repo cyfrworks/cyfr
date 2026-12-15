@@ -238,8 +238,21 @@ defmodule Prima.ReagentFeaturesTest do
       capture_log(fn ->
         assert ReagentFeatures.wit("not a component") == {:error, :wit_invalid}
 
+        # What is wrong and in which file, as the validator says it, and
+        # nothing of the folder the run wrote them to.
         assert ReagentFeatures.wit({:folder, [{["greet.wit"], "package local:greet;\nworld {"}]}) ==
-                 {:error, :wit_invalid}
+                 {:error,
+                  {:wit_invalid,
+                   "failed to parse package: wit: expected an identifier or string, found '{' " <>
+                     "at wit/greet.wit:2:7"}}
+
+        assert ReagentFeatures.wit(
+                 {:folder, [{["greet.wit"], @api_wit}, {["deps", "host", "host.wit"], ""}]}
+               ) ==
+                 {:error,
+                  {:wit_invalid,
+                   "failed to parse dependency directory: wit/deps: failed to parse package: " <>
+                     "wit/deps/host: no `package` header was found in any WIT file for this package"}}
       end)
 
       for files <- [

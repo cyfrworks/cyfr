@@ -1,4 +1,4 @@
-// Everything the overview does apart from drawing: the SDK calls, the two
+// Everything the overview does apart from drawing: the SDK calls, the three
 // streams it keeps open, how their events fold into the state Overview.tsx
 // draws, and what it draws of them: six figures, the cards that wait, the
 // open cards, the crew seen in the thread's jobs, today's lanes and the
@@ -86,6 +86,10 @@ export interface State {
   // which the overview reads the size of the crew; null before it is read,
   // and once it is no longer granted.
   system: Item | null;
+  // The ids of what waits for the person in front of the whole CYFR
+  // (`asks`), which the top bar counts as "waiting"; null before they are
+  // told, and where they are not, as in a shared thread.
+  asked: string[] | null;
 }
 
 // The cards stream's state besides live (the delivery contract,
@@ -99,6 +103,7 @@ export interface Delivery {
 
 export const CARDS = "cards.changes";
 export const SYSTEM = "system.changes";
+export const ATTENTION = "attention.changes";
 // The kinds of item a picture of the cards holds. When the thread's cards
 // move, the page hears a `resync` and a fresh picture, never an item of the
 // move.
@@ -123,10 +128,11 @@ export const EMPTY: State = {
   delivery: null,
   refusal: null,
   system: null,
+  asked: null,
 };
 
-// Opens the two streams and hands `onChange` each new state. Calls
-// `ready()` once, when both first opens have their answer: opened, refused,
+// Opens the three streams and hands `onChange` each new state. Calls
+// `ready()` once, when every first open has its answer: opened, refused,
 // or unanswered and to be tried again. Answers the function that stops it
 // all.
 export function start(sdk: Sdk, onChange: (state: State) => void): () => void {
@@ -159,7 +165,28 @@ export function start(sdk: Sdk, onChange: (state: State) => void): () => void {
     refused: () => {},
   });
 
-  Promise.allSettled([cards.first, system.first]).then(() => {
+  // What waits in the top bar. A fresh picture stands once it is whole, so
+  // the count never falls and climbs again while one is read.
+  let picture: string[] | null = null;
+  const attention = follow(sdk, ATTENTION, {
+    change: (item) => {
+      if (picture) picture = asks(picture, item);
+      else change({ ...state, asked: asks(state.asked ?? [], item) });
+    },
+    resync: () => {
+      picture = [];
+    },
+    snapshot: () => {
+      change({ ...state, asked: picture ?? state.asked });
+      picture = null;
+    },
+    delivery: (kind) => {
+      if (kind === "denied") change({ ...state, asked: null });
+    },
+    refused: () => {},
+  });
+
+  Promise.allSettled([cards.first, system.first, attention.first]).then(() => {
     if (!stopped) sdk.ready();
   });
 
@@ -168,6 +195,7 @@ export function start(sdk: Sdk, onChange: (state: State) => void): () => void {
     if (off) off();
     cards.stop();
     system.stop();
+    attention.stop();
   };
 }
 
@@ -199,6 +227,15 @@ export function emptyWords(thread: Thread | null): string {
 // The status as it now stands, or none.
 export function status(state: State, item: Item | null): State {
   return { ...state, system: item };
+}
+
+// `asked` with one change of what waits for the person: a question, a
+// confirmation or a request, which lead to their `ref` in front of every
+// page, as the top bar counts them. What leads to a page is none of them.
+export function asks(asked: string[], item: Item): string[] {
+  const id = text(item.id);
+  const rest = asked.filter((held) => held !== id);
+  return isItem(item.destination) && item.destination.kind === "ref" ? [...rest, id] : rest;
 }
 
 // One change of the cards stream, whole, at `revision`: kept only above the
@@ -305,7 +342,7 @@ export interface CardView {
 }
 
 // A figure: what it counts, its number, the words after the number, the
-// line under it, and whether it is lit (a card waits on the person) or
+// line under it, and whether it is lit (something waits on the person) or
 // says none.
 export interface Figure {
   id: "waits" | "open" | "at_work" | "finished" | "tasks" | "crew_time";
@@ -486,7 +523,7 @@ export function overview(state: State, now: number = Date.now()): Overview {
   const waiting = open.filter((card) => card.waits);
   const rest = open.filter((card) => !card.waits);
   // The open cards that do not wait, as the Open section lists them: those
-  // that wait are counted and listed under Waits for you.
+  // that wait are counted and listed under Cards to answer.
   const openCount = rest.length + number(own.open_more);
 
   // The finished cards not listed under another, the newest first. The
@@ -510,23 +547,25 @@ export function overview(state: State, now: number = Date.now()): Overview {
     .map((job) => ({ job, ran: overlap(job, dayStart, now) }))
     .filter(({ ran }) => ran !== null) as { job: Job; ran: [number, number] }[];
   const minutes = Math.round(worked.reduce((sum, { ran }) => sum + (ran[1] - ran[0]), 0) / MINUTE);
-  const lastAnswer = Math.max(-1, ...cards.map((card) => (isItem(card.answer) ? time(card.answer.at) ?? -1 : -1)));
   const lastAt = Math.max(-1, ...cards.filter((card) => isClosed(card) && closedToday(card)).map((card) => time(card.closed_at) ?? -1));
   const lastToday = lastAt >= 0 ? clock(new Date(lastAt).toISOString(), zone, now) : "";
   const tasksDone = number(own.done);
   const tasksOf = number(own.of);
   const left = Math.max(0, tasksOf - tasksDone);
+  // The top bar's own count and no other: the cards that wait here are
+  // counted over their own section.
+  const waits = state.asked?.length ?? 0;
   const onTasks = unique(rest.filter((card) => card.kind === "task").flatMap((card) => card.workers));
 
   const figures: Figure[] = [
     {
       id: "waits",
       label: "Waits for you",
-      value: String(waiting.length),
+      value: state.asked === null ? "–" : String(waits),
       unit: "",
-      detail: lastAnswer >= 0 ? `Last answered ${clock(new Date(lastAnswer).toISOString(), zone, now)}` : "Nothing answered yet",
-      lit: waiting.length > 0,
-      zero: waiting.length === 0,
+      detail: state.asked === null ? "See the top bar" : waits > 0 ? "Under “waiting” in the top bar" : "Nothing in the top bar",
+      lit: waits > 0,
+      zero: waits === 0,
     },
     {
       id: "open",

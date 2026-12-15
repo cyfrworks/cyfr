@@ -38,9 +38,6 @@ var statusCmd = &cobra.Command{
 		scope, _ := cmd.Flags().GetString("scope")
 
 		client := newClient()
-		if err := noCYFRHere(client.BaseURL); err != nil {
-			return err
-		}
 		result, err := client.CallTool(cmd.Context(), ops.System, ops.SystemStatusArgs{Scope: ops.Value(scope)})
 		if err != nil {
 			return handleToolError(err)
@@ -94,7 +91,9 @@ func statusRows(prefix string, values map[string]any) map[string]any {
 	return rows
 }
 
-// noCYFRHere refuses a call to this computer's own loopback where CYFR's
+var errNoCYFRHere = errors.New("A hosting machine has no CYFR of its own: name one with --url https://<its address>.")
+
+// noCYFRHere refuses every call (clientAt) to this computer's own loopback where CYFR's
 // folder is a hosting machine's, the one whose .env sets CYFR_ENTERPRISE=on
 // (release.Enterprise, as cyfr update and cyfr access read it): the machine
 // serves each CYFR at its own address, through the proxy, and none of its
@@ -111,7 +110,7 @@ func noCYFRHere(address string) error {
 	if !hostingFolder() {
 		return nil
 	}
-	return errors.New("A hosting machine has no CYFR of its own: name one with --url https://<its address>.")
+	return errNoCYFRHere
 }
 
 // hostingFolder is whether CYFR's folder is a hosting machine's: its .env
