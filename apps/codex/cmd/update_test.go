@@ -135,7 +135,7 @@ if [ "$1" = compose ]; then
   esac
 fi
 case "$1" in
-  inspect) answer inspect ;;
+  inspect) case "$*" in *.Config.Image*) answer cyfrimage ;; *) answer inspect ;; esac ;;
   volume) case "$*" in *compose.volume=*) answer link-volume ;; *) answer volume ;; esac ;;
   network)
     last="${@: -1}"
@@ -153,8 +153,10 @@ case "$1" in
         n="${n##*network=}"
         n="${n%% *}"
         case "$*" in *compose.project=*) answer "network-ours-$n" ;; *) answer "network-all-$n" ;; esac ;;
+      "ps -aq "*) answer cyfrall ;;
       *) answer cyfrps ;;
     esac ;;
+  logs) answer cyfrlogs ;;
   rm) answer rm ;;
   image)
     # An image named in image.absent is not on this machine.
@@ -363,15 +365,11 @@ func newUpdateScenario(t *testing.T, compose []byte, env map[string]string) *upd
 	for k, v := range env {
 		environment[k] = v
 	}
-	config, _ := json.Marshal(map[string]any{"services": map[string]any{"cyfr": map[string]any{
-		"image":       stackImage,
-		"environment": environment,
-		"volumes": []map[string]any{
-			{"type": "bind", "source": filepath.Join(s.project, "data"), "target": "/app/data", "bind": map[string]any{}},
-			{"type": "bind", "source": filepath.Join(s.project, "aqua"), "target": "/app/seed/aqua"},
-		},
-	}}})
-	s.answer("config.out", string(config))
+	config, _ := marshalStack(environment, []map[string]any{
+		{"type": "bind", "source": filepath.Join(s.project, "data"), "target": "/app/data", "bind": map[string]any{}},
+		{"type": "bind", "source": filepath.Join(s.project, "aqua"), "target": "/app/seed/aqua"},
+	})
+	s.answer("config.out", config)
 	s.answer("ps.out", "locus-guard\ncyfr\ncaddy\ntailscale\nlocus\nsidecar\n")
 	s.answer("rpc.out", "warming up\nCYFR_ROSTER="+`{"owners":["o1"],"release":"0.8.0","slots":[{"instance":"c1","node":"cyfr@abc","owner":"o1","release":"0.8.0","lease_until":"2026-10-16T12:00:10Z"}]}`+"\n")
 	s.answer("eval.out", "booting\nCYFR_LIVE_SLOTS="+`{"release":"0.8.0","slots":[]}`+"\n")
@@ -402,6 +400,15 @@ func newUpdateScenario(t *testing.T, compose []byte, env map[string]string) *upd
 	updateNow = func() time.Time { return takenAt }
 	liveSlotsWindow, liveSlotsPoll = 400*time.Millisecond, 20*time.Millisecond
 	return s
+}
+
+// marshalStack is `docker compose config`'s answer for a cyfr service of
+// environment and volumes.
+func marshalStack(environment map[string]any, volumes []map[string]any) (string, error) {
+	config, err := json.Marshal(map[string]any{"services": map[string]any{"cyfr": map[string]any{
+		"image": stackImage, "environment": environment, "volumes": volumes,
+	}}})
+	return string(config), err
 }
 
 // edit writes content at the project path rel.
@@ -649,6 +656,12 @@ func switched(compose []byte) []byte {
 	return []byte(strings.Join(lines, ""))
 }
 
+// lastBootLook is the look for a cyfr container whose last boot may have
+// refused the database, made where no running cyfr answers its schema.
+func (s *updateScenario) lastBootLook() string {
+	return "ps -aq --filter label=com.docker.compose.project=" + access.ProjectName(s.project) + " --filter label=com.docker.compose.service=cyfr"
+}
+
 // schemaRead is the docker log of the schema read, which runs before the
 // lock: the running cyfr found by its compose labels and asked, or, with
 // none running, a one-off container of its image that mounts nothing,
@@ -656,8 +669,9 @@ func switched(compose []byte) []byte {
 func (s *updateScenario) schemaRead(running bool) []string {
 	reads := []string{"ps -q --filter label=com.docker.compose.project=" + access.ProjectName(s.project) + " --filter label=com.docker.compose.service=cyfr --filter status=running"}
 	if running {
-		return append(reads, "exec c0ffee bin/cyfr rpc "+testSchema)
+		return append(reads, "inspect --format {{.Config.Image}} c0ffee", "exec c0ffee bin/cyfr rpc "+testSchema)
 	}
+	reads = append(reads, profiles+"config --format json", s.lastBootLook())
 	// The image the compose file named when the update read it.
 	original := filepath.Join(s.t.TempDir(), "docker-compose.yml")
 	if err := os.WriteFile(original, s.compose, 0600); err != nil {
@@ -1114,7 +1128,7 @@ func TestUpdateLeavesTheStackStoppedWhenTheNewReleaseFails(t *testing.T) {
 	s := newUpdateScenario(t, shippedCompose(t), nil)
 	s.answer("up.exit", "1")
 	// The boot's refusal, whichever part of cyfr logged it, is said.
-	const fatal = "[Arca] FATAL: /app/data/cyfr.db was made by another version of CYFR: it was built from a different schema (a0a0), and this release's schema is 5e5e. There is no upgrade path between them."
+	const fatal = "[Arca] FATAL: the schema fingerprint of /app/data/cyfr.db could not be read. Check that the file is readable and not held by another program, then restart."
 	s.answer("logs.out", "starting\n12:00:00.000 [error] "+fatal+"\n")
 	out, err := s.run(context.Background())
 	if err == nil {
@@ -3302,7 +3316,7 @@ func TestUpdateLeavesAHomeOnItsReleaseAndRefusesANewerOne(t *testing.T) {
 	if err != nil || !strings.Contains(out, "This CYFR is on release 0.9.0 already, so there is nothing to switch; cyfr update starts it and waits for every service of its stack.\nStarting release 0.9.0...\nRelease 0.9.0 is up.\n") || strings.Contains(out, "Update this CYFR?") {
 		t.Fatalf("a home on its release answered %v:\n%s", err, out)
 	}
-	if log := s.log(); !slices.Equal(log, append([]string{"ENGINE lock update", "ENGINE resume"}, startedAndUp()...)) {
+	if log := s.log(); !slices.Equal(log, slices.Concat(s.schemaRead(true), []string{"ENGINE lock update", "ENGINE resume"}, startedAndUp())) {
 		t.Errorf("a home on its release ran:\n%s", strings.Join(log, "\n"))
 	}
 	s.noBackups()
@@ -3552,7 +3566,11 @@ func TestUpdateRefusesAnotherSchemaBeforeAnythingStops(t *testing.T) {
 			}
 			// Nothing before the refusal but the read: no lock, no
 			// recovery, no configuration.
-			if got, want := s.log(), s.schemaRead(true); !slices.Equal(got, want) {
+			want := s.schemaRead(true)
+			if strings.HasPrefix(c.want, "cyfr update could not read") {
+				want = append(want, s.lastBootLook())
+			}
+			if got := s.log(); !slices.Equal(got, want) {
 				t.Errorf("docker ran\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 			}
 			s.nothingStopped()
@@ -3617,7 +3635,7 @@ func TestUpdateReadsTheSchemaOfAStoppedCyfrOffline(t *testing.T) {
 	if err != nil || !strings.Contains(out, "Updated to release 0.9.0.") {
 		t.Fatalf("a stopped cyfr of the release's schema answered %v\n%s", err, out)
 	}
-	if got := s.log(); len(got) < 3 || !slices.Equal(got[:3], s.schemaRead(false)) {
+	if got := s.log(); len(got) < 5 || !slices.Equal(got[:5], s.schemaRead(false)) {
 		t.Errorf("the schema was not read offline first:\n%s", strings.Join(got, "\n"))
 	}
 }
@@ -3681,7 +3699,7 @@ func TestUpdateRefusesBeforeTheLockAndAnyRecovery(t *testing.T) {
 	if err == nil || !strings.HasPrefix(err.Error(), "This CYFR's database was built from schema a0a0a0a0a0a0…") {
 		t.Fatalf("the update answered %v\n%s", err, out.String())
 	}
-	if len(reads) != 2 || reads[0][0] != "ps" || !slices.Equal(reads[1], []string{"exec", "c0ffee", "bin/cyfr", "rpc", testSchema}) {
+	if len(reads) != 3 || reads[0][0] != "ps" || reads[1][0] != "inspect" || !slices.Equal(reads[2], []string{"exec", "c0ffee", "bin/cyfr", "rpc", testSchema}) {
 		t.Errorf("the schema read ran %q", reads)
 	}
 	if calls := d.calls(); !slices.Equal(calls, []string{""}) {
