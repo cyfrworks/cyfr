@@ -1171,9 +1171,13 @@ defmodule PrismWeb.RegistryLiveTest do
       assert String.contains?(render(view), "cyfr_pt_issued_once"),
              "Sync put the one-time token away before dismissal"
 
-      view |> element("button", "Refresh") |> render_click()
+      # The page's read starts Manage's own as it lands: both are awaited, so
+      # no press stops one inside its query.
       render_async(view, 5_000)
-      view |> element("button", "Close") |> render_click()
+      view |> element("button[phx-click=reload]") |> render_click()
+      render_async(view, 5_000)
+      render_async(view, 5_000)
+      view |> element("button[phx-click=close-manage]") |> render_click()
       assert has_element?(view, "#registry-issued", "cyfr_pt_issued_once")
       assert has_element?(view, "#registry-issued", "acme.dev")
 
