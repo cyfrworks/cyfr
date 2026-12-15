@@ -180,7 +180,7 @@ defmodule PrismWeb.SetupLiveTest do
     render_async(login, 5_000)
 
     assert login |> element(~s([data-test="sign-in-error"])) |> render() =~
-             "If this CYFR is not set up yet, ask for its new link."
+             "Ask whoever gave it to you for a new one."
 
     assert has_element?(login, ~s([data-test="not-set-up"]))
   end

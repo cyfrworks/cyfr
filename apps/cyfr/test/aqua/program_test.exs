@@ -4105,6 +4105,45 @@ defmodule Aqua.ProgramTest do
       back!(fake, controller)
     end
 
+    test "a wait that is over says nothing to a later one of the same turn",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      controller = restarted_ahead!(fake)
+      turn = accept!(ctx, thread, row, "work on it")
+      loop = run(ctx, turn)
+      held_back!(controller, loop)
+      [{attendant, earlier}] = :sys.get_state(controller).greeting
+      back!(fake, controller)
+      started!(fake, row)
+      _post = sent()
+      [input] = inputs(ctx, turn)
+      say(fake, row, accepted(input))
+      committed!(ctx, thread, 4)
+
+      # The controller starts again before its service will greet it, and
+      # the program's session ends: the turn waits once more.
+      Scripted.set(fake, :hwm, {99, 100})
+      starts_for!(controller, 60_000)
+      :sys.replace_state(controller, &%{&1 | boot: nil})
+      Scripted.end_sessions(fake, row.id)
+      held_back!(controller, loop)
+
+      # The first wait's timer, whose time comes only now.
+      send(attendant, earlier)
+      _ = :sys.get_state(attendant)
+      assert Task.yield(loop, 300) == nil
+
+      Scripted.restart(fake, "bb_new")
+      send(controller, :tick)
+      opened!(fake, row, "boot-two")
+      assert %{"t" => "start", "session" => @session} = sent()
+      say(fake, row, started([input.id]))
+      _work = accept_next!(fake, row)
+      notice = sent()
+      say(fake, row, %{"t" => "accepted", "id" => notice["id"]})
+      say(fake, row, idle(turn, [notice["id"]]))
+      assert :completed = Task.await(loop, 30_000)
+    end
+
     # A turn whose program took its post, its server then stopped at once.
     defp interrupted!(ctx, thread, row, fake) do
       turn = accept!(ctx, thread, row, "work on it")

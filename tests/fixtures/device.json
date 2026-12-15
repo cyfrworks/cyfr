@@ -430,7 +430,7 @@
       "message": {
         "error": {
           "class": "unauthenticated",
-          "message": "This setup link no longer works. If this CYFR is not set up yet, ask for its new link. If it is, sign in with your passkey, a device you connected, or a sign-in method you linked."
+          "message": "This setup link no longer works. Ask whoever gave it to you for a new one. If this CYFR has let you in already, sign in with your passkey, a device you connected, or a sign-in method you linked."
         },
         "protocol": "cyfr-device/v1",
         "type": "refused"
@@ -1291,7 +1291,7 @@
       "message": {
         "error": {
           "class": "unauthenticated",
-          "message": "This setup link no longer works. If this CYFR is not set up yet, ask for its new link. If it is, sign in with your passkey, a device you connected, or a sign-in method you linked."
+          "message": "This setup link no longer works. Ask whoever gave it to you for a new one. If this CYFR has let you in already, sign in with your passkey, a device you connected, or a sign-in method you linked."
         },
         "protocol": "cyfr-device/v1",
         "type": "refused"
@@ -1313,7 +1313,7 @@
       "error": "invalid_field",
       "field": "error",
       "message": {
-        "error": "This setup link no longer works. If this CYFR is not set up yet, ask for its new link. If it is, sign in with your passkey, a device you connected, or a sign-in method you linked.",
+        "error": "This setup link no longer works. Ask whoever gave it to you for a new one. If this CYFR has let you in already, sign in with your passkey, a device you connected, or a sign-in method you linked.",
         "protocol": "cyfr-device/v1",
         "type": "refused"
       },
@@ -1340,7 +1340,7 @@
         "code": 4401,
         "error": {
           "class": "unauthenticated",
-          "message": "This setup link no longer works. If this CYFR is not set up yet, ask for its new link. If it is, sign in with your passkey, a device you connected, or a sign-in method you linked."
+          "message": "This setup link no longer works. Ask whoever gave it to you for a new one. If this CYFR has let you in already, sign in with your passkey, a device you connected, or a sign-in method you linked."
         },
         "protocol": "cyfr-device/v1",
         "type": "refused"

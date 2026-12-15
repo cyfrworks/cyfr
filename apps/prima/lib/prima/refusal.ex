@@ -1573,13 +1573,14 @@ defmodule Prima.Refusal do
 
   # A setup token that is not the CYFR's current one, or one spent: it
   # opens nothing, whoever presents it. Its reader may be a CYFR's first
-  # person, whose link was replaced, or one of its people.
+  # person or one more administrator, whose link was replaced, or one of
+  # its people.
   defp row(:setup_closed),
     do:
       {:forbidden,
-       "This setup link no longer works. If this CYFR is not set up yet, ask for its new " <>
-         "link. If it is, sign in with your passkey, a device you connected, or a sign-in " <>
-         "method you linked."}
+       "This setup link no longer works. Ask whoever gave it to you for a new one. If this " <>
+         "CYFR has let you in already, sign in with your passkey, a device you connected, or " <>
+         "a sign-in method you linked."}
 
   # A device's hello at a CYFR its person removed it from: it stays out
   # until they allow it again there (`Sanctum.Pairing.allow_again/2`).

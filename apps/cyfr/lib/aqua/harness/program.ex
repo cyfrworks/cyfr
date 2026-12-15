@@ -437,8 +437,11 @@ defmodule Aqua.Harness.Program do
   def handle_info({:timeout, _stale, :silence}, state), do: {:noreply, state}
 
   # The wait of `open_session/1` is over: the service greeted, or long enough.
-  def handle_info(:waited, %{phase: :waiting} = state), do: {:noreply, open_now(state)}
-  def handle_info(:waited, state), do: {:noreply, state}
+  def handle_info({:waited, wait}, %{phase: {:waiting, wait}} = state),
+    do: {:noreply, open_now(state)}
+
+  # The word of a wait already over: its timer outlives a greeting.
+  def handle_info({:waited, _earlier}, state), do: {:noreply, state}
 
   # The loop that held the turn died: nothing holds it.
   def handle_info({:DOWN, _monitor, :process, pid, _reason}, %{loop: pid} = state),
@@ -482,13 +485,15 @@ defmodule Aqua.Harness.Program do
   # While the programs' box is starting, the session opens once it has
   # greeted its service, or once its time to start is over.
   defp open_session(state) do
-    case Opus.Brain.greeting(:waited) do
+    wait = make_ref()
+
+    case Opus.Brain.greeting({:waited, wait}) do
       :ok ->
         open_now(state)
 
       {:later, left_ms} ->
-        Process.send_after(self(), :waited, left_ms)
-        %{state | phase: :waiting}
+        Process.send_after(self(), {:waited, wait}, left_ms)
+        %{state | phase: {:waiting, wait}}
     end
   end
 
