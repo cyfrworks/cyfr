@@ -142,6 +142,7 @@ defmodule Opus.Host.SecretTest do
           release_digest: reagent.release_digest
         ] ++
           Keyword.take(opts, [
+            :timeout_ms,
             :share_use,
             :parent_execution_id,
             :parent_attempt,
@@ -503,5 +504,20 @@ defmodule Opus.Host.SecretTest do
       })
 
     %{ctx | user_id: user.id, athanor_id: Sanctum.Test.People.athanor!(user).id}
+  end
+
+  for {op, args} <- [
+        {"secret_get", %{"ask_no" => 1, "field" => "KEY"}},
+        {"oauth_token", %{"ask_no" => 1, "provider" => "google"}}
+      ] do
+    test "a run whose time ends at its first #{op} question closes as not answered", %{ctx: ctx} do
+      fixture = run!(ctx, timeout_ms: 1_500)
+
+      assert %{"error" => "asked"} =
+               AttemptFixtures.call(fixture, unquote(op), unquote(Macro.escape(args)))
+
+      assert {:error, sentence} = AttemptFixtures.time_ends!(fixture)
+      assert sentence == Opus.Close.unanswered_sentence(false)
+    end
   end
 end

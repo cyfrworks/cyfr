@@ -8129,8 +8129,8 @@ defmodule PrismWeb.AquaLiveTest do
     end
 
     # Any other press that lists nothing reads what its run answered: here
-    # the brain's own deadline, its card left open, in the milliseconds the
-    # run's own record says it ran out of.
+    # the brain's own deadline, its card left open, so the sentence a run
+    # left at its question closes with, as the run's own record holds it.
     @tag deadline: "3s"
     test "a press that runs out its deadline reads the host's words for it, with the press again",
          %{conn: conn, ctx: ctx} do
@@ -8139,10 +8139,8 @@ defmodule PrismWeb.AquaLiveTest do
       words = key_answered(view)
       [run] = runs(ctx, "r:local.openai")
 
-      assert [_sentence, budget] =
-               Regex.run(~r/^Execution timeout after (\d+)ms$/, run.error_message)
-
-      assert words == "Execution timeout after #{budget}ms"
+      assert words == Opus.Close.unanswered_sentence(false)
+      assert run.error_message == words
       refute_received {:upstream, _path, _key}
       assert has_element?(view, @list_models)
       Cyfr.Test.Sandbox.end_views()

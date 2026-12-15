@@ -679,6 +679,24 @@ defmodule Sanctum.Questions do
   def line_digest(line) when is_binary(line),
     do: :sha256 |> :crypto.hash(line) |> Base.encode16(case: :lower)
 
+  @doc """
+  Whether a question of the root run `root`, its own or a run's below it,
+  waits on the context's recipient with a deadline no earlier than `until`.
+  A store that cannot answer is `false`.
+  """
+  @spec root_waited?(Context.t(), String.t(), DateTime.t()) :: boolean()
+  def root_waited?(%Context{} = ctx, root, %DateTime{} = until) when is_binary(root) do
+    with {:ok, recipient} <- recipient(ctx),
+         {:ok, rows} <- Store.list_open(Context.actor(ctx), recipient) do
+      Enum.any?(
+        rows,
+        &(&1.root_execution_id == root and DateTime.compare(&1.deadline, until) != :lt)
+      )
+    else
+      _none_or_unanswered -> false
+    end
+  end
+
   # ---------------------------------------------------------------------------
   # The person's side
   # ---------------------------------------------------------------------------
