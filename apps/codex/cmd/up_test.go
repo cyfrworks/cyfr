@@ -1005,7 +1005,7 @@ func TestUpStartsOnThisMachineOnlyThroughTheRealEngine(t *testing.T) {
 
 // A start whose pull of an image this machine lacks fails cannot start:
 // it ends there, before the start, naming the image in Docker's words,
-// said once, and the next step, cyfr up's or the CYFR app's Try again,
+// said once, and the next step, cyfr up's or the CYFR app's Set up and start,
 // where it went on to a start that failed with nothing to do next. An
 // image a service builds is warned of instead, and the start goes on to
 // build it.
@@ -1017,7 +1017,7 @@ func TestAStartWhosePullFailsStartsNothing(t *testing.T) {
 		again     string
 	}{
 		{"cyfr up", true, false, "run cyfr up again"},
-		{"the CYFR app's Set up and start", false, false, "press Try again"},
+		{"the CYFR app's Set up and start", false, false, "press Set up and start again"},
 		{"an image a service builds", true, true, ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {

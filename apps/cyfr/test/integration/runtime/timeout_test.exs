@@ -129,6 +129,30 @@ defmodule Cyfr.TimeoutTest do
     end
   end
 
+  describe "runs still computing at their time" do
+    test "nine put their athanor in the penalty box, so its next run is refused", %{ctx: ctx} do
+      call = %{"function" => "compute", "args" => %{"input" => "x"}}
+      spin = fn -> Dispatch.run(ctx, @spin_ref, call, authority: spin_authority("1s")) end
+
+      # Three at a time: nine at once is more than the machine's share. The
+      # eighth note closes the box to a run not yet admitted, so the last
+      # three start together.
+      ended =
+        Enum.flat_map(1..3, fn _round ->
+          1..3 |> Enum.map(fn _n -> Task.async(spin) end) |> Task.await_many(60_000)
+        end)
+
+      assert Enum.all?(ended, &match?({:error, {:uncertain, "Execution timeout" <> _}}, &1))
+
+      assert Prima.Slots.status(Opus.Slots).unreaped[
+               Opus.Attempt.slot_key(ctx.instance, ctx.athanor_id)
+             ] == 9
+
+      assert {:error, refused} = spin.()
+      assert refused =~ "recently timed-out executions"
+    end
+  end
+
   describe "timeout edge cases" do
     test "multiple executions create independent records", %{ctx: ctx, ref: ref} do
       # Run multiple executions — each creates a record

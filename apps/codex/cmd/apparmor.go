@@ -62,6 +62,10 @@ func appArmorNeeded() bool {
 // profile (appArmorNeeded), without its full stop.
 var appArmorLacking = "Locus runs under the AppArmor profile " + apparmor.ProfileName + ", which this machine has not loaded"
 
+// appArmorProfileMissing says the same to a person on the app's setup page,
+// which shows the command (loadAppArmor) below it; without its full stop.
+const appArmorProfileMissing = "CYFR's AppArmor profile, the rules that limit what the programs CYFR runs can reach, is not loaded on this computer"
+
 // ensureAppArmor offers this machine the profile built into this cyfr
 // (offerAppArmor) and forgets sudo's login after.
 func ensureAppArmor(ctx context.Context, out io.Writer, again string) error {

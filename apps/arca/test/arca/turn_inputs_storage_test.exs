@@ -1275,6 +1275,29 @@ defmodule Arca.TurnInputsStorageTest do
     assert {:ok, []} = TurnStorage.brain_notices(actor, turn.id)
   end
 
+  test "a post the transcript does not hold, and a prompt it does, are passed over while a newer " <>
+         "post waits: owed no longer, so the turn can end once that post is answered",
+       %{actor: actor, daily: daily, turn: turn} do
+    first = opening(actor, turn)
+    {:ok, %{step: post}} = carry(actor, turn, "post", first)
+    {:ok, %{step: notice}} = carry(actor, turn, "notice", first)
+    newer = steer!(actor, daily, turn, "go on")
+    attrs = %{fence: turn.fence, generation: 0, held: [notice.id]}
+
+    assert {:ok, %{held: [], absent: [], answers: [], passed: passed}} =
+             TurnStorage.reconcile_brain(actor, turn.id, attrs)
+
+    assert Enum.sort(Enum.map(passed, & &1.id)) == Enum.sort([post.id, notice.id])
+    assert step(post.id).outcome == "uncertain"
+    assert progress(daily)["owed"] == []
+    assert {:ok, {:post, %{id: waiting}}} = TurnStorage.brain_owed(actor, turn.id)
+    assert waiting == newer.id
+
+    # Run again before that post goes, it passes nothing over twice.
+    assert {:ok, %{held: [], absent: [], passed: []}} =
+             TurnStorage.reconcile_brain(actor, turn.id, attrs)
+  end
+
   test "a fresh session's prompt certainly not written is owed again with the thread so far",
        %{actor: actor, daily: daily, turn: turn} do
     row = opening(actor, turn)

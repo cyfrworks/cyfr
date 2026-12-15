@@ -6245,6 +6245,87 @@ defmodule Aqua.ProgramTest do
       say(fake, row, idle(turn, [noticed.id, steered.id]))
       assert :completed = Task.await(resuming, 30_000)
     end
+
+    test "a report of Aqua's own never carries an interrupted turn on: with no newer message of " <>
+           "its person's it ends saying so",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      workspace = workspace!(ctx, thread)
+      turn = accept!(ctx, thread, row, "run it")
+      %{loop: loop, input: input} = working!(ctx, thread, row, fake, turn)
+      Scripted.end_sessions(fake, row.id)
+      opened!(fake, row, "boot-two")
+      assert %{"t" => "start", "pending" => [pending]} = sent()
+      assert pending == input.id
+
+      {:ok, _report} =
+        TurnStorage.accept_message(Sanctum.Context.actor(ctx), thread.id, %{
+          message: %{
+            author: Prima.Author.agent(),
+            sent_by: "aqua",
+            kind: "report",
+            workspace_id: workspace.id,
+            content: "Work finished."
+          },
+          steer_turn_id: turn.id
+        })
+
+      say(fake, row, started([]))
+
+      line =
+        "#{@title} was interrupted after it was handed your last message, and it is not " <>
+          "handed that message again. Send a message to go on."
+
+      assert {:failed, ^line} = Task.await(loop, 30_000)
+      assert system_lines(ctx, thread, turn) == [line]
+      refute_received {:session, "send", _wire, _fields}
+    end
+
+    test "a message sent to a paused turn whose resumed session holds none of it is handed over all the same",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      turn = accept!(ctx, thread, row, "run it")
+      %{loop: loop, input: input} = working!(ctx, thread, row, fake, turn)
+      opening = held_start!(fake, row, turn, "ask-1")
+      [worker] = MapSet.to_list(:sys.get_state(Aqua.Loop.Worker).children[loop.pid])
+      Process.exit(worker, :kill)
+      assert {:paused, :uncertain} = Task.await(loop, 30_000)
+
+      Prima.Test.Wait.wait_until(
+        fn -> running_sessions(fake, row) == [] end,
+        10_000,
+        "the paused turn's sessions to close"
+      )
+
+      send(opening, :go)
+      steer = steer!(ctx, thread, turn, "go on")
+
+      resuming =
+        Task.async(fn -> Aqua.Loop.run_nested(ctx: ctx, turn_id: turn.id, mode: :resume) end)
+
+      opened!(fake, row, "boot-two")
+      assert %{"t" => "start", "pending" => [pending]} = sent()
+      assert pending == input.id
+
+      # A driver that names none of a load's replay, as the ACP one. The
+      # old message is never written again, and the thread says so.
+      say(fake, row, started([]))
+      _work = accept_next!(fake, row)
+      said = accept_next!(fake, row)
+      [_post, steered] = inputs(ctx, turn)
+      assert steered.message_id == steer.id
+      assert %{"id" => id, "content" => [%{"text" => "go on"}]} = said
+      assert id == steered.id
+
+      assert system_lines(ctx, thread, turn) == [
+               "#{@title} was interrupted after it was handed your earlier message, and it is " <>
+                 "not handed that message again. It goes on with your newer one."
+             ]
+
+      say(fake, row, idle(turn, [steered.id]))
+      assert :completed = Task.await(resuming, 30_000)
+
+      assert Enum.map(inputs(ctx, turn), & &1.message_id) == [turn.message_id, steer.id]
+      refute_received {:session, "send", _wire, _fields}
+    end
   end
 
   describe "a turn at the edges where it ends or changes hands" do

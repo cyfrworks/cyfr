@@ -1482,13 +1482,13 @@ func upWith(ctx context.Context, opened stackEngine, out io.Writer, withLink, pu
 		if err != nil {
 			return engineFailure(err)
 		}
-		// The CYFR app's page offers Try again after a setup that failed;
+		// The CYFR app's page offers Set up and start again after a setup that failed;
 		// at a terminal cyfr up is run again. A recovery under the lock
 		// may have started part of the stack, so the refusal says what is
 		// true on every path.
 		again := "run cyfr up again"
 		if !withLink {
-			again = "press Try again"
+			again = "press Set up and start again"
 		}
 		if err := warmPull(ctx, images, true, out, out); err != nil {
 			var failed pullFailed

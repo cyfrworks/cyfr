@@ -574,7 +574,7 @@ func TestTheProbeNamesWhatMakesDockerAnswerHere(t *testing.T) {
 			if m.Type != workDone || m.Ready != c.answers || (len(m.Commands) > 0) != c.commands || m.Page != c.page {
 				t.Fatalf("the probe answered %+v", m)
 			}
-			if c.commands && !slices.Contains(m.Commands, "systemctl enable --now docker") {
+			if c.commands && !slices.Contains(m.Commands, "sudo systemctl enable --now docker") {
 				t.Fatalf("the commands are %q", m.Commands)
 			}
 		})
@@ -660,7 +660,7 @@ func TestSetupThatMeetsABusyLockSaysCYFRWasNotStarted(t *testing.T) {
 		}
 	}
 	err := setupProject(t.Context(), dir, func(string) {})
-	if want := "Another cyfr command (`update`) is at work in " + dir + ", so CYFR was not started. Wait until it has finished, then press Try again"; err == nil || err.Error() != want {
+	if want := "Another cyfr command (`update`) is at work in " + dir + ", so CYFR was not started. Wait until it has finished, then press Set up and start again"; err == nil || err.Error() != want {
 		t.Errorf("the setup answered %v, want %q", err, want)
 	}
 	if !strings.Contains(read(t, filepath.Join(dir, ".env")), "CYFR_BROWSER=none") {
