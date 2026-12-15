@@ -237,7 +237,11 @@ defmodule Cyfr.BusTest do
       assert_raise ArgumentError, fn -> Bus.subscribe_global(instance, "sanctum:other") end
 
       assert_raise ArgumentError, fn ->
-        Bus.broadcast_global(instance, Bus.executions(actor("ath_1")), Session.new(:created))
+        Bus.broadcast_global(
+          instance,
+          Bus.executions(actor("ath_1")),
+          Session.new(:created, "usr_1")
+        )
       end
 
       # A global topic carries its own struct and no other.
@@ -248,7 +252,7 @@ defmodule Cyfr.BusTest do
 
     test "the standing announcements are one subscription, and one undo" do
       instance = instance()
-      told = Session.new(:created)
+      told = Session.new(:created, "usr_1")
       :ok = Bus.subscribe_standing(instance)
       assert length(Registry.keys(Cyfr.PubSub, self())) == 3
 
@@ -275,12 +279,12 @@ defmodule Cyfr.BusTest do
 
       :ok = Bus.subscribe_global(a, Bus.sessions())
 
-      :ok = Bus.broadcast_global(b, Bus.sessions(), Session.new(:created))
+      :ok = Bus.broadcast_global(b, Bus.sessions(), Session.new(:created, "usr_1"))
       refute_receive %Session{}, 100
 
       :ok = Bus.subscribe_global(b, Bus.sessions())
       :ok = Bus.unsubscribe_global(b, Bus.sessions())
-      :ok = Bus.broadcast_global(a, Bus.sessions(), Session.new(:created))
+      :ok = Bus.broadcast_global(a, Bus.sessions(), Session.new(:created, "usr_1"))
       assert_receive %Session{instance: ^a}
 
       :ok = Bus.unsubscribe_global(a, Bus.sessions())
@@ -452,7 +456,7 @@ defmodule Cyfr.BusTest do
       instance = instance()
       topic = Bus.sessions()
       :ok = Bus.subscribe_global(instance, topic)
-      created = %{Session.new(:created) | instance: instance}
+      created = %{Session.new(:created, "usr_1") | instance: instance}
 
       held(fn -> Bus.broadcast_global(instance, topic, created) end, created)
     end

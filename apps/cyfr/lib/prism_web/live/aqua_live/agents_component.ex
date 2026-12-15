@@ -1688,12 +1688,14 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   # What Make may write: a listed model, and the options the form showed
   # for it.
   defp makeable(socket, "program:" <> program = brain, _named, model) do
-    # The form's own ask, made as that program was chosen in it.
-    listing =
-      if socket.assigns.draft["brain"] == brain,
-        do: listed(socket.assigns.program_listings, program)
+    listings = socket.assigns.program_listings
 
-    listed_options(listing, model)
+    # The form's own ask, made as that program was chosen in it.
+    cond do
+      socket.assigns.draft["brain"] != brain -> :unlisted
+      listings[program] == :asking -> :asking
+      true -> listed_options(listed(listings, program), model)
+    end
   end
 
   defp makeable(socket, "reagent:" <> provider, _named, model) do
@@ -1737,6 +1739,11 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       :error ->
         send(self(), {:refresh, :setup})
         {:noreply, say(socket, "new_member", :error, @not_connected)}
+
+      # Sent as the program began to be asked again, before the form said
+      # so: what it holds stays, and Make is offered once the list is here.
+      :asking ->
+        {:noreply, socket}
 
       :unlisted ->
         {:noreply, say(socket, "new_member", :error, @unlisted)}
@@ -1987,6 +1994,11 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         )
       )
       |> assign(:soul_status, soul_status)
+      # The crew member Aqua runs on, nil while the crew holds none of that name.
+      |> assign(
+        :holder,
+        assigns.soul && Enum.find(assigns.crew, &(&1["name"] == assigns.soul["member"]))
+      )
       |> assign(:providers, assigns[:providers])
       |> assign(
         :soul_standing,
@@ -2017,12 +2029,12 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
           {member_words(@soul, @soul_standing, @down[@soul["member"]])}
         </span>
         <p
-          :if={@soul && @soul["member"]}
+          :if={@holder}
           data-test="aqua-runs-on"
           class="ml-auto min-w-0 text-xs text-gray-400"
         >
-          Runs on <b class="font-medium text-gray-100">{member_title(@crew, @soul["member"])}</b>
-          · {runs_on(Enum.find(@crew, &(&1["name"] == @soul["member"])) || %{}, @known)}
+          Runs on <b class="font-medium text-gray-100">{member_title(@crew, @holder["name"])}</b>
+          · {runs_on(@holder, @known)}
         </p>
         <button
           :if={@soul}
@@ -2032,7 +2044,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
           phx-value-name={@soul["name"]}
           class={[
             "rounded px-2 py-1 text-[11px] text-blue-400 hover:bg-gray-800 hover:text-blue-300",
-            is_nil(@soul["member"]) && "ml-auto"
+            is_nil(@holder) && "ml-auto"
           ]}
         >
           Edit prompt
@@ -3752,7 +3764,8 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   form holds, as the roster keeps it. While a program chosen is asked,
   the models it listed last (`known`, `Aqua.known_program/2`) are shown:
   they name a choice and authorize no Make, which takes only this ask's
-  list (`makeable/4`). Its events are the roster's. Nothing is shown
+  list (`makeable/4`), so Make is not offered until it came and the form
+  says so. Its events are the roster's. Nothing is shown
   while no program or key can be chosen and none was.
   """
   attr :id, :string, required: true
@@ -3790,6 +3803,8 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
     listing =
       program && (listed(assigns.listings, program) || last_listed(assigns, program))
 
+    asking? = program != nil and assigns.listings[program] == :asking
+
     models =
       cond do
         is_nil(brain) -> nil
@@ -3809,6 +3824,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       assigns
       |> assign(:params, params)
       |> assign(:program, program)
+      |> assign(:asking?, asking?)
       |> assign(:models, models)
       |> assign(:options, options)
       |> assign(:access, if(brain, do: access_choices(listing), else: []))
@@ -3893,10 +3909,14 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         />
         <button
           type="submit"
-          class="rounded bg-blue-600 hover:bg-blue-500 px-2 py-0.5 text-[11px] font-medium text-white"
+          disabled={@asking?}
+          class="rounded bg-blue-600 hover:bg-blue-500 px-2 py-0.5 text-[11px] font-medium text-white disabled:opacity-50"
         >
           Make crew member
         </button>
+        <p :if={@asking?} data-test="make-waits" class="text-[11px] text-gray-400">
+          Its list is being read again. You can make the crew member once it is here.
+        </p>
       </div>
     </form>
     """

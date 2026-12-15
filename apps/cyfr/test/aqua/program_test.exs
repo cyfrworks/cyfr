@@ -2166,6 +2166,12 @@ defmodule Aqua.ProgramTest do
     end
   end
 
+  # CYFR's words before a limit's own: where another model is chosen.
+  defp limit_said,
+    do:
+      "#{@title} reached a usage or rate limit. To go on before it lifts, choose another model: " <>
+        "on the Aqua page, press Edit on the crew member's row. #{@title} could not answer: "
+
   describe "what the program writes as it works" do
     test "its text of the open work streams to the thread's viewers as it is written, under " <>
            "the turn's fence: its said row settles it, and a message no row lands is withdrawn " <>
@@ -2333,7 +2339,7 @@ defmodule Aqua.ProgramTest do
       assert {:failed, line} = Task.await(loop, 30_000)
       assert system_lines(ctx, thread, turn) == [line]
       assert {:ok, %{error: ^line}} = Tape.turn(ctx, turn.id)
-      said = "#{@title} could not answer: "
+      said = limit_said()
       assert String.starts_with?(line, said <> "Stand-in reported a limit: xxx")
       assert String.ends_with?(line, "x…")
       assert byte_size(line) - byte_size(said) == max
@@ -5412,7 +5418,7 @@ defmodule Aqua.ProgramTest do
         "message" => "The provider's rate limit was reached."
       })
 
-      line = "#{@title} could not answer: The provider's rate limit was reached."
+      line = limit_said() <> "The provider's rate limit was reached."
       assert {:failed, ^line} = Task.await(loop, 30_000)
       assert system_lines(ctx, thread, turn) == [line]
       assert_receive {:session, "close", _wire, _fields}, 10_000

@@ -310,6 +310,7 @@ defmodule Prima.RefusalTest do
     {{:session_ended, :ended}, :unauthenticated},
     {:invalid_api_key, :unauthenticated},
     {:api_key_revoked, :unauthenticated},
+    {:api_key_suspended, :unauthenticated},
     {:invalid_credential, :unauthenticated},
     {:revoked, :unauthenticated},
     {:expired_token, :unauthenticated},
@@ -514,8 +515,16 @@ defmodule Prima.RefusalTest do
     {{:harness, "Aqua", :forgotten}, :conflict,
      "Aqua stopped: its record of this thread was removed while it worked. Send a message to " <>
        "start over."},
-    {{:harness, "Aqua", {:provider, "rate_limited", "Ask again later."}}, :unavailable,
+    {{:harness, "Aqua", {:provider, "provider_error", "Ask again later."}}, :unavailable,
      "Aqua could not answer: Ask again later."},
+    # A limit, as a program's driver or a model reagent names it.
+    {{:harness, "Aqua", {:provider, "rate_limited", "Ask again later."}}, :unavailable,
+     "Aqua reached a usage or rate limit. To go on before it lifts, choose another model: on " <>
+       "the Aqua page, press Edit on the crew member's row. Aqua could not answer: Ask again " <>
+       "later."},
+    {{:harness, "Ada", {:provider, "rate-limited", "Slow down."}}, :unavailable,
+     "Ada reached a usage or rate limit. To go on before it lifts, choose another model: on " <>
+       "the Aqua page, press Edit on the crew member's row. Ada could not answer: Slow down."},
     # A failed start, by what its driver, the start clock or the service
     # said, each with what starts the member again where it is read.
     {{:harness, "Aqua", {:start_failed, :unanswered, :message}}, :unavailable,
@@ -1135,7 +1144,7 @@ defmodule Prima.RefusalTest do
   end
 
   test "the presented-credential rows keep their auth_invalid code" do
-    for reason <- [:invalid_api_key, :api_key_revoked] do
+    for reason <- [:invalid_api_key, :api_key_revoked, :api_key_suspended] do
       assert Refusal.code_override(reason) == :auth_invalid
       assert Refusal.code_override(Refusal.classify(reason)) == :auth_invalid
     end
