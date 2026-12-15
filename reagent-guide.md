@@ -145,7 +145,7 @@ world reagent {
 
 It runs once it is compiled, the last of the next steps `cyfr new` prints: `cyfr build compile r:local.my-api:0.1.0` builds it and registers what it built. Then `cyfr run r:local.my-api api#greet --args '{"name": "world"}'` answers `"Hello, world!"`.
 
-You can also set up the directory by hand, on Linux with sudo, since `data/` is closed — the sections below describe each file.
+Edit the files on the console's Files page or at a terminal with `cyfr call file`. The sections below describe each file.
 
 ### Cargo.toml
 
