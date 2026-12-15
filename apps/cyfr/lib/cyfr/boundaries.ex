@@ -550,8 +550,10 @@ defmodule Cyfr.Boundaries do
           "then (`waiting/0`). " <>
           "`Sanctum.Questions` decides a reagent's ask and its wait for the host's side " <>
           "of the call (`Opus.Host.Question`: `find/4`, `ask/4`, `wait/4`), which checks " <>
-          "the attempt is live and paces the asks, and hears the questions a write that " <>
-          "ended a run closed (`ended/3`, from `Opus.Record`). " <>
+          "the attempt is live and paces the asks, hears the questions a write that " <>
+          "ended a run closed (`ended/3`, from `Opus.Record`), and says whether a run of " <>
+          "a root waited on its person to the end (`root_waited?/3`, from " <>
+          "`Opus.Attempt`'s count of kills). " <>
           "`Sanctum.Network` is `Opus.Host.Egress`'s one resolution of a guest's " <>
           "outbound host, which it pins under the attempt's authority. " <>
           "`Sanctum.TinctureAccess` is that invocation's reread of the tincture it " <>
@@ -623,7 +625,7 @@ defmodule Cyfr.Boundaries do
     %{
       from: ["apps/cyfr/lib/prism/**/*.ex", "apps/cyfr/lib/prism.ex"],
       into: "Sanctum",
-      allow: ~w(Sanctum.Context Sanctum.Tenancy Sanctum.TinctureAuth),
+      allow: ~w(Sanctum.Context Sanctum.Streams Sanctum.Tenancy Sanctum.TinctureAuth),
       reason:
         "console domain code: the tenancy carrier. The tray's messages arrive on " <>
           "`Cyfr.Bus` as its own structs, so the console names none of the identity " <>
@@ -631,7 +633,8 @@ defmodule Cyfr.Boundaries do
           "suspend, resume and revoke each frame credential through " <>
           "`Sanctum.TinctureAuth`, and a canvas's validation " <>
           "(`Prism.CanvasValidation`) mints its validation credential there " <>
-          "(`mint_validation_credential/4`). " <>
+          "(`mint_validation_credential/4`). `Sanctum.Streams` says which of a canvas's " <>
+          "streams a shared thread admits (`shared_thread_reads?/1`), and nothing else. " <>
           "Boundary's exports are global, and `Sanctum` exports more than this roster to " <>
           "every boundary that lists it, so no declaration can say it."
     },
@@ -2148,7 +2151,9 @@ defmodule Cyfr.Boundaries do
     # words are written to (`text_rule/0`, `Aqua.Loop`), and reads
     # the entries a card would offer a brain's need, the card's own rule,
     # for a model's row, and whether the host would allow each line of a
-    # brain's console read at once (`allows/4`, `Aqua.Models`).
+    # brain's console read at once (`allows/4`, `Aqua.Models`); and whether
+    # a run of a root waited on its person to its time (`root_waited?/3`,
+    # `Opus.Attempt`), which is no kill whose work may still run.
     "Sanctum.Questions" => [
       allowed_entries: 3,
       allows: 4,
@@ -2159,6 +2164,7 @@ defmodule Cyfr.Boundaries do
       left: 3,
       offered_entries: 3,
       recipient: 1,
+      root_waited?: 3,
       text_rule: 0,
       wait: 4,
       waiting: 1
@@ -2223,8 +2229,9 @@ defmodule Cyfr.Boundaries do
       record_namespace: 3,
       request: 4
     ],
-    # A frame's state reads its scope from the frame's credential row.
-    "Sanctum.Streams" => [admitted_subject: 3, scope: 1],
+    # A frame's state reads its scope from the frame's credential row, and
+    # the shell names a shared thread's canvas the streams it is admitted.
+    "Sanctum.Streams" => [admitted_subject: 3, scope: 1, shared_thread_reads?: 1],
     "Sanctum.Tenancy" => [channel_active?: 3, continuation: 5, revalidate: 1],
     # The status a canvas reads names the athanor's storage cap.
     "Sanctum.Tenancy.Caps" => [get: 2],

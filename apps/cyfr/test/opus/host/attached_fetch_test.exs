@@ -2496,4 +2496,14 @@ defmodule Opus.Host.AttachedFetchTest do
       end
     end)
   end
+
+  test "a run whose time ends at its first attached request's question closes as not answered",
+       %{ctx: ctx, port: port} do
+    %{fixture: fixture} = scenario!(ctx, port, answered: false, timeout_ms: 1_500)
+    assert {:error, :asked} = fetched(fixture, request("http://127.0.0.1:#{port}/x"))
+
+    assert {:error, sentence} = Cyfr.Test.AttemptFixtures.time_ends!(fixture)
+    assert sentence == Opus.Close.unanswered_sentence(false)
+    refute_received {:upstream, _method, _path}
+  end
 end

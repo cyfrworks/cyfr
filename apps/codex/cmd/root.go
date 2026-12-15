@@ -263,6 +263,7 @@ var destroyTerminal = func() bool {
 
 func clientAt(address string) *mcp.Client {
 	client := mcp.NewClient(address)
+	client.Refused = noCYFRHere(address)
 	// A change answered confirmation_required waits here and repeats, for
 	// every command alike.
 	client.Confirm = (&confirmationWait{
@@ -336,9 +337,10 @@ func handleToolError(err error, prefix ...string) error {
 	return fmt.Errorf("Failed: %w", err)
 }
 
-// forAPerson words the two problems every command meets alike, whatever
-// wrapped them on the way out: no CYFR answered at the address, and CYFR
-// asked for a credential the call did not carry. It is the one place
+// forAPerson words the problems every command meets alike, whatever
+// wrapped them on the way out: no CYFR answered at the address, a hosting
+// machine has none of its own there, and CYFR asked for a credential the
+// call did not carry. It is the one place
 // those sentences are chosen, so a command, a version lookup and whoami
 // say the same thing. Every other error is returned as it is.
 //
@@ -348,6 +350,9 @@ func handleToolError(err error, prefix ...string) error {
 func forAPerson(err error) error {
 	if unreachable := (*mcp.UnreachableError)(nil); errors.As(err, &unreachable) {
 		return fmt.Errorf("CYFR could not be reached at %s (%s). Check that it is running there, or name the CYFR this command line uses: cyfr context add <name> <address>, then cyfr context set <name> (or --url for one command).", unreachable.Address, unreachable.Cause())
+	}
+	if errors.Is(err, errNoCYFRHere) {
+		return errNoCYFRHere
 	}
 	if errors.Is(err, mcp.ErrAuthRequired) {
 		return errors.New("This command needs an API key: make one on CYFR's API Keys page and pass it with --token or CYFR_TOKEN.")

@@ -56,13 +56,22 @@ var scheduleListCmd = &cobra.Command{
 		if err != nil {
 			return handleToolError(err)
 		}
-		if err := renderResult(result); err != nil {
-			return err
-		}
 		// The page is not the whole: the owner says when more remain, and
 		// where the next page starts.
 		var page ops.ScheduleListAnswer
-		if err := ops.ReadAnswer(result, &page); err != nil {
+		unread := ops.ReadAnswer(result, &page)
+		if unread == nil && len(page.Schedules) == 0 && !page.More && !flagJSON {
+			if offset, _ := cmd.Flags().GetInt("offset"); offset > 0 {
+				fmt.Println("No more schedules.")
+			} else {
+				fmt.Println("No schedules. Make one on CYFR's Schedules page.")
+			}
+			return nil
+		}
+		if err := renderResult(result); err != nil {
+			return err
+		}
+		if unread != nil {
 			return errors.New("CYFR's answer to schedule.list is not the shape this command line reads; it is shown above as given.")
 		}
 		if page.More && page.NextOffset != nil && !flagJSON {

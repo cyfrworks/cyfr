@@ -1287,6 +1287,10 @@ defmodule Prima.Refusal do
   defp row(:wit_invalid),
     do: {:invalid_argument, "The reagent's WIT could not be read; check its wit/ folder."}
 
+  # The same, with what the validator says is wrong and in which file.
+  defp row({:wit_invalid, why}) when is_binary(why),
+    do: {:invalid_argument, "The reagent's WIT could not be read: #{why}."}
+
   # A reagent whose imports' or exports' names do not read whole
   # (`Prima.Wasm.validate/1`'s complete), refused where it is registered.
   defp row({:reagent_unreadable, digest}) when is_binary(digest) do

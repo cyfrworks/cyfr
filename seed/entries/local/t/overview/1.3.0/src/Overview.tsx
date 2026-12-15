@@ -82,9 +82,9 @@ export default function Overview() {
       {note && <p className="note">{note}</p>}
       {state.refusal && <p className="refusal">{state.refusal}</p>}
       {view.waiting.length > 0 && (
-        <section className="sec waiting" aria-label="Waits for you">
+        <section className="sec waiting" aria-label="Cards to answer">
           <h2 className="sh">
-            Waits for you <b className="tabular">{view.waiting.length}</b>
+            Cards to answer <b className="tabular">{view.waiting.length}</b>
           </h2>
           {view.waiting.map((card) => (
             <Waiting key={card.form} card={card} said={saidOn(card)} say={answered(card, view.waiting)} />
@@ -157,7 +157,7 @@ export default function Overview() {
 
 // A figure: what it counts, its number and the line under it, which wraps
 // with each separator kept with what it follows and each number with its
-// word. The first lights while a card waits on the person.
+// word. The first lights while something waits on the person.
 function FigureBox({ figure }: { figure: Figure }) {
   const classes = ["fig", figure.lit && "lit", figure.zero && "zero"].filter(Boolean).join(" ");
   const detail = figure.detail.replace(/ · /g, "\u00a0· ").replace(/(\d) /g, "$1\u00a0");
