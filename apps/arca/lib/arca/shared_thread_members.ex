@@ -339,6 +339,22 @@ defmodule Arca.SharedThreadMembers do
 
   def withdraw(%Prima.Actor{}, _thread_id, _identifier, _by), do: {:error, :cross_tenant}
 
+  @doc "Whether any thread holds an invitation for `identifier`."
+  @spec invited?(Prima.Actor.t(), String.t()) :: {:ok, boolean()} | refusal()
+  # arca:unscoped-ok invitations are keyed by identifier: whether one stands in any thread.
+  def invited?(%Prima.Actor{scope: :platform} = actor, identifier) when is_binary(identifier) do
+    Arca.Repo.Errors.on_file(actor, "Arca.SharedThreadMembers.invited?", fn ->
+      {:ok,
+       Arca.Repo.exists?(
+         from(m in SharedThreadMember,
+           where: m.person_identifier == ^identifier and m.status == "invited"
+         )
+       )}
+    end)
+  end
+
+  def invited?(%Prima.Actor{}, _identifier), do: {:error, :cross_tenant}
+
   @doc """
   Withdraw every invitation `identifier` holds, in every thread, and
   answer the threads that held one, sorted: what the door's deny of that

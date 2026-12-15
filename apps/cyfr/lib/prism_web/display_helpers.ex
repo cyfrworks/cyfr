@@ -76,6 +76,18 @@ defmodule PrismWeb.DisplayHelpers do
   def work_state(_state), do: nil
 
   @doc """
+  A step's state as a person reads it beside its sentence
+  (`Aqua.Steps.status/1`), in the panel's steps and while its turn runs; a
+  step done says nothing more.
+  """
+  @spec step_words(atom()) :: String.t() | nil
+  def step_words(:running), do: "Running"
+  def step_words(:failed), do: "Failed"
+  def step_words(:refused), do: "Refused"
+  def step_words(:skipped), do: "Skipped"
+  def step_words(_done), do: nil
+
+  @doc """
   Format an execution reference for display. Non-binary values render via
   `inspect/1` as a defensive fallback.
   """

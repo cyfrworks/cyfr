@@ -71,13 +71,14 @@ defmodule Aqua.Loop.Stream do
 
   @typedoc """
   One call of the turn's list: its tool, the sentence a step of it is
-  worded by, whether it runs, and what its harness said it runs and then
-  changed, as text it wrote (`Aqua.Loop`).
+  worded by, whether it runs or how it ended (`Aqua.Steps.status/1`), and
+  what its harness said it runs and then changed, as text it wrote
+  (`Aqua.Loop`).
   """
   @type activity_entry :: %{
           tool: String.t(),
           sentence: String.t(),
-          status: :running | :done,
+          status: Aqua.Steps.status(),
           details: [String.t()]
         }
 

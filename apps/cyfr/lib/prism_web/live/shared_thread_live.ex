@@ -840,11 +840,13 @@ defmodule PrismWeb.SharedThreadLive do
         aria-label="Thread"
       >
         <%!-- The title keeps at least 8rem: beside the docked panel the
-              actions wrap onto a line of their own below it. --%>
+              actions wrap onto a line of their own below it. It wraps,
+              never cut: two chats of one title read apart only by its
+              end. --%>
         <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
           <h2
             id="shared-title"
-            class="min-w-32 flex-1 truncate text-sm font-medium text-gray-200"
+            class="min-w-32 flex-1 break-words text-sm font-medium text-gray-200"
           >
             {if @thread, do: title(@thread), else: "Thread"}
           </h2>
@@ -900,8 +902,9 @@ defmodule PrismWeb.SharedThreadLive do
         <%!-- One line at every width, not wrapping, its words whole within
       a phone's 288 pixels and the docked panel's at 1024: the chat below
       follows its newest post through a narrowing only while this header's
-      height holds, so nothing more is drawn here on point, focus or tap;
-      the rest of what it means is the switch's described-by text. --%>
+      height holds, so nothing more is drawn here on point, focus or tap.
+      What it costs is the line under it, as short; the rest of what it
+      means is in the same described-by text. --%>
         <button
           :if={@thread != nil and is_nil(@gone)}
           type="button"
@@ -923,9 +926,10 @@ defmodule PrismWeb.SharedThreadLive do
         <p
           :if={@thread != nil and is_nil(@gone)}
           id="shared-tell-aqua-note"
-          class="sr-only"
+          class="truncate text-[11px] text-gray-500"
         >
-          Aqua gets CYFR's note that it changed, never anyone's words.
+          Each change is a turn of Aqua's, on your model.
+          <span class="sr-only">Aqua gets CYFR's note that it changed, never anyone's words.</span>
         </p>
 
         <form
@@ -1028,8 +1032,8 @@ defmodule PrismWeb.SharedThreadLive do
             class="flex items-center gap-1 rounded bg-gray-800/70 px-2 py-0.5 text-xs text-gray-300"
           >
             <%= if person.status == "invited" do %>
-              <span class="truncate max-w-[14rem]">{person.identifier}</span>
-              <span class="text-gray-500">invited</span>
+              <span class="truncate max-w-[14rem]">{person[:name] || person.identifier}</span>
+              <span class="text-gray-500">not on this CYFR yet, invited</span>
               <button
                 :if={not pair?(@thread)}
                 type="button"
@@ -1123,11 +1127,16 @@ defmodule PrismWeb.SharedThreadLive do
           {dm_note()}
         </p>
         <%!-- The waiting files and the insert's list scroll; attach, Insert,
-             the box and Send below them never leave the panel. --%>
+             the box and Send below them never leave the panel. It is drawn
+             empty too: put in front of them it would have the browser make
+             them anew, and the key pressed next, Escape on the list, would
+             reach nothing. --%>
         <div
-          :if={@uploads.files.entries != [] or @inserts != nil}
           id="shared-composer-above"
-          class="min-h-0 space-y-2 overflow-y-auto"
+          class={[
+            "min-h-0 space-y-2 overflow-y-auto",
+            (@uploads.files.entries == [] and is_nil(@inserts)) && "hidden"
+          ]}
         >
           <div :if={@uploads.files.entries != []} class="flex flex-wrap gap-1">
             <div
@@ -1170,10 +1179,16 @@ defmodule PrismWeb.SharedThreadLive do
         </div>
         <div class="flex shrink-0 items-end gap-2">
           <label
-            class="cursor-pointer rounded-md border border-gray-700 bg-gray-800 px-2 py-2 text-sm text-gray-400 hover:bg-gray-700"
+            class="relative cursor-pointer rounded-md border border-gray-700 bg-gray-800 px-2 py-2 text-sm text-gray-400 hover:bg-gray-700 has-focus-visible:border-blue-500"
             title="Attach files"
           >
-            📎 <.live_file_input upload={@uploads.files} class="hidden" />
+            <%!-- Unseen, not hidden: the keyboard's way to the files. --%>
+            <span aria-hidden="true">📎</span>
+            <.live_file_input
+              upload={@uploads.files}
+              class="sr-only"
+              aria-label="Attach files"
+            />
           </label>
           <button
             type="button"

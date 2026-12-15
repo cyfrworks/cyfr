@@ -27,13 +27,16 @@ defmodule Aqua.Steps do
 
   alias Sanctum.Context
 
+  @typedoc "Whether a step runs, or how it ended."
+  @type status :: :running | :done | :failed | :refused | :skipped
+
   @typedoc "A step as a view reads it."
   @type step :: %{
           id: String.t(),
           turn: String.t(),
           at: DateTime.t() | nil,
           sentence: String.t(),
-          status: :running | :done | :failed | :refused | :skipped
+          status: status()
         }
 
   @sentences %{
@@ -200,9 +203,11 @@ defmodule Aqua.Steps do
 
   defp by(sentence, _purpose), do: sentence
 
-  defp status(%{outcome: nil}), do: :running
-  defp status(%{outcome: "ok"}), do: :done
-  defp status(%{outcome: "denied"}), do: :refused
-  defp status(%{outcome: outcome}) when outcome in ["skipped", "cancelled"], do: :skipped
-  defp status(%{outcome: _failed}), do: :failed
+  @doc "A step's status from the outcome its row keeps, none while it runs."
+  @spec status(%{:outcome => String.t() | nil, optional(atom()) => term()}) :: status()
+  def status(%{outcome: nil}), do: :running
+  def status(%{outcome: "ok"}), do: :done
+  def status(%{outcome: "denied"}), do: :refused
+  def status(%{outcome: outcome}) when outcome in ["skipped", "cancelled"], do: :skipped
+  def status(%{outcome: _failed}), do: :failed
 end

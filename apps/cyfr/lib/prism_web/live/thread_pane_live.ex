@@ -386,6 +386,7 @@ defmodule PrismWeb.ThreadPaneLive do
 
         socket
         |> apply_live(live)
+        |> to_newest()
         |> assign(:stop_ends, stop_ends(socket.assigns.context, thread))
         |> relatives(thread)
         |> seen(rows |> Enum.map(& &1.seq) |> Enum.max(fn -> nil end))
@@ -394,6 +395,12 @@ defmodule PrismWeb.ThreadPaneLive do
         socket
     end
   end
+
+  # The tape at its newest line, following it from there until the person
+  # scrolls up (`ScrollBottom`, app.js): as a thread opens, as it comes
+  # back into sight, and as the person sends.
+  defp to_newest(socket),
+    do: push_event(socket, "scroll:bottom", %{id: socket.assigns.dom <> "-thread"})
 
   # The thread's rows as the pane draws them, replacing what it drew.
   # Newest window only: unbounded, this read loaded every row of a
@@ -1095,9 +1102,12 @@ defmodule PrismWeb.ThreadPaneLive do
   end
 
   # Whether the pane shows: its read mark moves only while it does, and to
-  # the newest row shown once it shows again.
-  def handle_info({:in_sight, in_sight}, socket) when is_boolean(in_sight),
-    do: {:noreply, socket |> assign(:in_sight, in_sight) |> mark_seen()}
+  # the newest row shown once it shows again, which is the row it shows.
+  def handle_info({:in_sight, in_sight}, socket) when is_boolean(in_sight) do
+    back? = in_sight and not socket.assigns.in_sight
+    socket = socket |> assign(:in_sight, in_sight) |> mark_seen()
+    {:noreply, if(back?, do: to_newest(socket), else: socket)}
+  end
 
   # What decides whether Aqua can answer changed: Aqua or its crew
   # (`Cyfr.Bus.AgentsChanged`), Aqua's crew member chosen among them; a
@@ -1396,6 +1406,7 @@ defmodule PrismWeb.ThreadPaneLive do
          |> assign(:held_send, nil)
          |> assign(:input, "")
          |> mirror(nil)
+         |> to_newest()
          |> joined(answer[:thread])}
 
       {:error, :not_provisioned} ->
@@ -2137,16 +2148,21 @@ defmodule PrismWeb.ThreadPaneLive do
           </div>
         </div>
 
-        <%!-- What runs now, each worded from the one table a kept step
-              is worded by (`Aqua.Steps`): never a tool's name, its
-              arguments or what its harness said of it. --%>
-        <ul :if={running_calls(@partials) != []} class="space-y-1" data-test="tool-activity">
+        <%!-- What runs now, and what of this turn failed or was refused,
+              each worded from the one table a kept step is worded by
+              (`Aqua.Steps`) with its state beside it: never a tool's
+              name, its arguments or what its harness said of it. --%>
+        <ul :if={told_calls(@partials) != []} class="space-y-1" data-test="tool-activity">
           <li
-            :for={entry <- running_calls(@partials)}
+            :for={entry <- told_calls(@partials)}
             class="flex items-center gap-2 text-xs text-gray-400"
           >
-            <span class="inline-block h-2 w-2 shrink-0 animate-pulse rounded-full bg-blue-400" />
+            <span class={[
+              "inline-block h-2 w-2 shrink-0 rounded-full",
+              if(entry.status == :running, do: "animate-pulse bg-blue-400", else: "bg-gray-600")
+            ]} />
             <span>{entry.sentence}</span>
+            <span class="text-gray-500">{step_words(entry.status)}</span>
           </li>
         </ul>
 
@@ -2243,7 +2259,7 @@ defmodule PrismWeb.ThreadPaneLive do
         id={@dom <> "-read-room"}
         class="border-t border-gray-800 px-3 py-1 text-xs text-gray-500"
       >
-        Aqua reads this chat when your question needs it.
+        Only you see this. Aqua reads this chat when your question needs it.
       </p>
 
       <div
@@ -2286,10 +2302,16 @@ defmodule PrismWeb.ThreadPaneLive do
 
         <div class="flex gap-2 items-end">
           <label
-            class="grid h-9 w-8 cursor-pointer place-items-center self-end rounded-[10px] text-sm text-text-muted hover:text-text-secondary"
+            class="relative grid h-9 w-8 cursor-pointer place-items-center self-end rounded-[10px] text-sm text-text-muted hover:text-text-secondary has-focus-visible:outline has-focus-visible:outline-border-focus"
             title="Attach files"
           >
-            📎 <.live_file_input upload={@uploads.attachments} class="hidden" />
+            <%!-- Unseen, not hidden: the keyboard's way to the files. --%>
+            <span aria-hidden="true">📎</span>
+            <.live_file_input
+              upload={@uploads.attachments}
+              class="sr-only"
+              aria-label="Attach files"
+            />
           </label>
           <textarea
             id={@dom <> "-textarea"}
@@ -3322,8 +3344,12 @@ defmodule PrismWeb.ThreadPaneLive do
 
   defp drawn_kinds, do: Threads.post_kinds() ++ ["nudge", "turn_aborted"]
 
-  # The calls of the running turn that still run: one that ended is gone
-  # from the strip at once, not at the turn's end.
+  # The calls of the running turn the strip tells: one done is gone from it
+  # at once, and one that failed, was refused or skipped stays to the
+  # turn's end.
+  defp told_calls(partials),
+    do: Enum.reject(Aqua.stream_activity(partials), &(&1.status == :done))
+
   defp running_calls(partials),
     do: Enum.filter(Aqua.stream_activity(partials), &(&1.status == :running))
 

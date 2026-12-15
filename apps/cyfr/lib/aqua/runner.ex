@@ -2444,24 +2444,37 @@ defmodule Aqua.Runner do
   # ---------------------------------------------------------------------------
 
   defp public_state(state) do
-    current = state.live || state.paused
+    # A turn whose end is written and told is over for a viewer, though its
+    # loop has yet to return: one joining now missed that word and hears no
+    # other.
+    live = if state.live && unended?(state, state.live.turn_id), do: state.live
+    current = live || state.paused
 
     # A turn another process on this boot holds runs, and its loop
     # announces its end: running, paused and queued together are
     # `open_turns/1`, what Stop ends.
     %{
-      running: state.live != nil or state.held != %{},
+      running: live != nil or Enum.any?(Map.keys(state.held), &unended?(state, &1)),
       paused: state.paused != nil,
       athanor_id: state.athanor_id,
       turn_id: current && current.turn_id,
       # A viewer joining draws what a live pane draws, which clears a
       # turn's text and calls when it hears the turn end or pause.
-      partials: if(state.live, do: state.partials, else: Aqua.Loop.Stream.new()),
+      partials: if(live, do: state.partials, else: Aqua.Loop.Stream.new()),
       usage: state.usage,
       agent: state.agent && %{"name" => state.agent, "title" => state.agent},
       turn_user: current && current.user_id,
       queued: length(state.queue)
     }
+  end
+
+  # Whether the turn's row leaves it open; one that cannot be read is.
+  defp unended?(state, turn_id) do
+    case Tape.turn(state.ctx, turn_id) do
+      {:ok, turn} -> not Tape.terminal?(turn)
+      {:error, :not_found} -> false
+      {:error, _unread} -> true
+    end
   end
 
   defp broadcast(state, kind, data), do: Tape.announce(state.ctx, state.id, kind, data)
