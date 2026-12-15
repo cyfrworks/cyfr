@@ -8,7 +8,7 @@ module github.com/cyfr/tests/link-proof
 go 1.27.5
 
 require (
-	github.com/coder/websocket v1.8.15
+	github.com/coder/websocket v1.8.16
 	github.com/tailscale/tailcat v0.8.0
 	tailscale.com v1.106.4
 )

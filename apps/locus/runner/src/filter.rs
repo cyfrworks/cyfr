@@ -135,7 +135,7 @@ const FUTEX_COMMAND: u64 =
 /// - `WAKE`: std's `futex_wake` and `futex_wake_all` (same file); glibc's
 ///   `lll_futex_wake` (`sysdeps/nptl/lowlevellock-futex.h`);
 /// - `WAIT`: glibc's `lll_futex_timed_wait` (same header), and getrandom
-///   0.4.3's wait for its file fallback (`src/backends/use_file.rs`).
+///   0.4.4's wait for its file fallback (`src/backends/use_file.rs`).
 ///
 /// Tokio parks on std's; Wasmtime and the rest make no futex call. The
 /// priority-inheritance family and every other command is refused.
@@ -333,7 +333,7 @@ fn library_chosen() -> Vec<Allowed> {
                 u(libc::F_GETFL),
             ],
         ),
-        // The getrandom crate 0.4.3 (0), std's hash keys (`INSECURE`, then
+        // The getrandom crate 0.4.4 (0), std's hash keys (`INSECURE`, then
         // `NONBLOCK`; `std/src/sys/random/linux.rs`), and glibc 2.41's and
         // 2.43's fallback from its vDSO, which adds `NONBLOCK` to the
         // caller's (`sysdeps/unix/sysv/linux/getrandom.c`).
