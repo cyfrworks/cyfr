@@ -122,15 +122,18 @@ defmodule Aqua.ScheduleTurnsTest do
 
   # A reagent's schedule, written straight to its row:
   # its input is the call document it runs.
+  # Of an installed reagent: a change of its input is looked up in it.
   defp reagent_schedule!(ctx) do
+    {:ok, pinned, _} = Compendium.resolve(ctx, "r:local.files")
+
     {:ok, row} =
       CronSchedule.create(actor(ctx), %{
         user_id: ctx.user_id,
         name: "reagent-#{System.unique_integer([:positive])}",
         cron_expression: hourly_away(),
-        reference: "r:local.test:1.0.0",
-        resolved_reference: "r:local.test:1.0.0",
-        input: Jason.encode!(%{"function" => "api#run", "args" => %{"n" => 1}}),
+        reference: pinned,
+        resolved_reference: pinned,
+        input: Jason.encode!(%{"function" => "api#read-text", "args" => %{"n" => 1}}),
         next_run_at: DateTime.add(DateTime.utc_now(), 3600, :second),
         cap: 1_000
       })
@@ -352,7 +355,7 @@ defmodule Aqua.ScheduleTurnsTest do
         end
       end
 
-      assert row!(ctx, reagent_schedule.id).reference == "r:local.test:1.0.0"
+      assert row!(ctx, reagent_schedule.id).reference == reagent_schedule.reference
       assert Jason.decode!(row!(ctx, id).input) == %{"line" => "summarise"}
 
       # The person changes the line, and makes the reagent's schedule one.
@@ -437,7 +440,7 @@ defmodule Aqua.ScheduleTurnsTest do
                "action" => "update",
                "schedule_id" => reagent_schedule.id,
                "definition" => read,
-               "input" => %{"function" => "api#run", "args" => %{"n" => 2}}
+               "input" => %{"function" => "api#read-text", "args" => %{"n" => 2}}
              }) == {:error, :schedule_changed}
 
       assert Process.get(:aqua_race) == :fired
