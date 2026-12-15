@@ -3799,9 +3799,13 @@ defmodule PrismWeb.AquaPanelLiveTest do
       name = Sanctum.Tenancy.Users.public_name(instance(), who.user_id)
       row = ~s(#aqua-panel-people button[title="Message #{name}"])
       refute has_element?(panel, row)
+      refs = fn -> Regex.scan(~r/phx-value-ref="([^"]+)"/, render(panel)) end
+      assert [[_, _] = other_row] = refs.()
 
       Sanctum.TestContext.session!(who.user_id)
       wait_until(fn -> has_element?(panel, row) end, 5_000, "the person who signed in")
+      # Who stays keeps their ref: a press on its way to them still lands.
+      assert other_row in refs.()
 
       {:ok, person} = Sanctum.Tenancy.Users.get(instance(), who.user_id)
       {:ok, _denied} = Sanctum.Tenancy.Users.deny(instance(), person)

@@ -775,8 +775,9 @@ defmodule PrismWeb.SharedThreadLiveTest do
     assert length(Regex.scan(~r/role="switch"/, render(pane))) == 1
     refute render(pane) =~ "Other people's"
 
-    # Its words say what it does; its described-by text, drawn in no
-    # height, that what reaches Aqua is CYFR's note, not someone's words.
+    # Its words say what it does; its described-by text, what each change
+    # costs, for everyone to read, and, drawn in no height, that what
+    # reaches Aqua is CYFR's note, not someone's words.
     assert has_element?(
              pane,
              ~s(#shared-tell-aqua[aria-describedby="shared-tell-aqua-note"])
@@ -784,7 +785,13 @@ defmodule PrismWeb.SharedThreadLiveTest do
 
     assert has_element?(
              pane,
-             "#shared-tell-aqua-note.sr-only",
+             "#shared-tell-aqua-note:not(.sr-only)",
+             "Each change is a turn of Aqua's, on your model."
+           )
+
+    assert has_element?(
+             pane,
+             "#shared-tell-aqua-note > .sr-only",
              "Aqua gets CYFR's note that it changed, never anyone's words."
            )
 

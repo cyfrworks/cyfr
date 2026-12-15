@@ -43,10 +43,11 @@ defmodule PrismWeb.AquaPanelLive do
   The list is kept current whether the panel is open or not: the workspace
   threads are read again when the person's list announces a workspace
   thread or a removal (`Cyfr.Bus.ThreadListed`), Needs you as the daily
-  thread's cards move (`Cyfr.Bus.cards/2`'s `daily`), and the External rows
+  thread's cards move (`Cyfr.Bus.cards/2`'s `daily`), the External rows
   on every change of the person's shared threads
   (`Cyfr.Bus.SharedThreadChanged`, their own read mark's moves included),
-  never polled.
+  and the people as someone signs in or is signed out
+  (`Cyfr.Bus.Session`), never polled.
 
   Every row is a pick. The shell (`PrismWeb.ShellLive`) owns what the
   screen shows and tells the panel each subject it shows,
@@ -232,8 +233,8 @@ defmodule PrismWeb.AquaPanelLive do
       |> assign(:notice, nil)
       # The External rows, nil until a reading of them succeeds; the
       # people the door admits to this CYFR, `%{ref, user_id, name}`, each
-      # id held here and only `ref`, drawn fresh at each read, in the page
-      # (a press names a person by it); how many more it admits; and the
+      # id held here and only `ref` in the page (a press names a person by
+      # it, `with_refs/2`); how many more it admits; and the
       # name typed to find one, nil for everyone.
       |> assign(:externals, nil)
       |> assign(:people, [])
@@ -860,7 +861,7 @@ defmodule PrismWeb.AquaPanelLive do
     case Sanctum.SharedThreads.people_here(ctx.instance, ctx.user_id, socket.assigns.people_name) do
       {:ok, %{people: people, more: more}} ->
         socket
-        |> assign(:people, Enum.map(people, &Map.put(&1, :ref, person_ref())))
+        |> assign(:people, with_refs(people, socket.assigns.people))
         |> assign(:people_more, more)
         |> assign(:people_unread, false)
 
@@ -869,8 +870,14 @@ defmodule PrismWeb.AquaPanelLive do
     end
   end
 
-  # A person's ref in the page: random, drawn at each read, so it names
-  # no one outside this process and carries no time.
+  # A person's ref in the page: random, drawn when they come into the list
+  # and theirs while they stay, since the list is read again under a press
+  # on its way; it names no one outside this process and carries no time.
+  defp with_refs(people, shown) do
+    refs = Map.new(shown, &{&1.user_id, &1.ref})
+    Enum.map(people, &Map.put(&1, :ref, refs[&1.user_id] || person_ref()))
+  end
+
   defp person_ref, do: Base.url_encode64(:crypto.strong_rand_bytes(12), padding: false)
 
   # A shared thread read under the person's own seat, when it is asked:
@@ -1185,8 +1192,7 @@ defmodule PrismWeb.AquaPanelLive do
     do: {:noreply, pick_external(socket, id, "chat")}
 
   # Click a person → the pair of the two of you, found or made, and picked.
-  # The press names them by the ref this process drew for them at the
-  # last read, resolved here to the id it holds; the tool decides
+  # The press names them by the ref this process drew for them, resolved here to the id it holds; the tool decides
   # reachability (anyone the door admits to this CYFR).
   def handle_event("open_dm", %{"ref" => ref}, socket) do
     with %{user_id: user_id} <- Enum.find(socket.assigns.people, &(&1.ref == ref)),

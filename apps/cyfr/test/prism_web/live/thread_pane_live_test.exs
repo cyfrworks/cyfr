@@ -4549,7 +4549,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       refute has_element?(pane, @rows, "Wrote a file")
     end
 
-    test "a run reads as its sentence alone while it runs: never its tool's name or what its " <>
+    test "a run reads as its sentence and Running while it runs: never its tool's name or what its " <>
            "harness said of it, and gone once it ends",
          %{conn: conn, athanor: athanor, thread: thread, user: user} do
       pane = open_pane(conn, athanor, thread)
@@ -4573,7 +4573,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
                |> LazyHTML.query(@rows <> " li")
                |> Enum.map(&String.trim(LazyHTML.text(&1)))
 
-      assert entry == "Used a tool"
+      assert entry == "Used a tool" <> "Running"
       html = pane |> element(@rows) |> render()
       for said <- ["tool_name", "echo", "old", "alert"], do: refute(html =~ said)
 
@@ -4593,7 +4593,15 @@ defmodule PrismWeb.ThreadPaneLiveTest do
         |> render()
         |> LazyHTML.from_fragment()
         |> LazyHTML.query(@rows <> " li")
-        |> Enum.map(&(&1 |> LazyHTML.text() |> String.split() |> Enum.join(" ")))
+        |> Enum.map(fn line ->
+          for(
+            span <- LazyHTML.query(line, "span"),
+            said = LazyHTML.text(span),
+            said != "",
+            do: said
+          )
+          |> Enum.join(" ")
+        end)
       end
 
       told.(:tool_activity, listed("trn_a", 1, [ran("Built a reagent", :running)]))
