@@ -647,6 +647,7 @@ defmodule PrismWeb.VaultLiveTest do
     test "a use a key was given is named by the key's name, and another person's key by its id alone",
          %{conn: conn} do
       user = test_user()
+      conn = log_in_user(conn, user)
       ctx = seated_ctx(user)
       entry = entry!(ctx, "Keyed")
 
@@ -676,7 +677,7 @@ defmodule PrismWeb.VaultLiveTest do
       allow!(ctx, entry, "r:local.mine", "key:" <> mine.id)
       allow!(ctx, entry, "r:local.theirs", "key:" <> theirs.id)
 
-      {view, html} = mount_athanor(log_in_user(conn, user), "/vault")
+      {view, html} = mount_athanor(conn, "/vault")
 
       assert texts(view, row(entry) <> ~s( [data-test="entry-use"])) == [
                "Used by mine (the API key #{mine.name})",

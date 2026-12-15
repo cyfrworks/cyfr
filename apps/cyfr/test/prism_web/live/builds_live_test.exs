@@ -91,13 +91,14 @@ defmodule PrismWeb.BuildsLiveTest do
   # so it says in a line that the build failed and where the log is.
   test "a failed build's log is read in Output, line by line, and never in the notice",
        %{view: view} do
-    log = "Compilation failed (exit 101): output: error[E0433]\noutput:   --> src/lib.rs:3:5"
+    log = "Compilation failed (exit 101): output: error[E0433]\noutput:   at src/lib.rs:3:5"
     send(view.pid, {:build_complete, {:error, log}})
 
     notice = element(view, "#flash-error")
     assert render(notice) =~ "Build failed. The reason and the log are in Output."
     refute render(notice) =~ "E0433"
-    assert has_element?(view, ~s([data-test="build-refusal"].whitespace-pre-wrap), log)
+    # The element's own markup: a match on its text runs the lines together.
+    assert view |> element(~s([data-test="build-refusal"].whitespace-pre-wrap)) |> render() =~ log
   end
 
   # The placeholder is submitted like any choice, so a compile with
