@@ -76,6 +76,11 @@ defmodule Sanctum.SharedThreadsTest do
     thread
   end
 
+  defp at_door(identifier) do
+    {:ok, requests} = Sanctum.Door.Store.requests(instance())
+    Enum.filter(requests, &(&1.value == identifier))
+  end
+
   defp people!(by, thread) do
     {:ok, people} = SharedThreads.people(instance(), by, thread.id)
     people
@@ -1056,6 +1061,37 @@ defmodule Sanctum.SharedThreadsTest do
 
       assert {:error, {:not_found, "Member", ^carol}} =
                SharedThreads.remove(instance(), bob, id, user_id: carol)
+    end
+
+    test "withdraw takes back the door's request the invitation raised, once no other " <>
+           "invitation holds it, and never one it did not raise",
+         %{alice: alice, bob: bob} do
+      [one, two] = for _ <- 1..2, do: thread!(alice) |> seated!(alice, [bob])
+      invited = identifier()
+      {:ok, :added} = SharedThreads.add(instance(), alice, one.id, identifier: invited)
+      {:ok, :added} = SharedThreads.add(instance(), alice, two.id, identifier: invited)
+
+      # The other thread's invitation still needs it; whoever withdraws the
+      # last one, it goes.
+      :ok = SharedThreads.withdraw(instance(), alice, one.id, invited)
+      assert [%{status: "requested"}] = at_door(invited)
+      :ok = SharedThreads.withdraw(instance(), bob, two.id, invited)
+      assert at_door(invited) == []
+
+      # A request the account's own sign-in left is its own.
+      asked = identifier()
+      {:ok, :created, _} = Sanctum.Door.Store.request(instance(), "identifier", asked, asked)
+      {:ok, :added} = SharedThreads.add(instance(), alice, one.id, identifier: asked)
+      :ok = SharedThreads.withdraw(instance(), alice, one.id, asked)
+      assert [%{status: "requested"}] = at_door(asked)
+
+      # One the administrator answered stands as they answered it.
+      admitted = identifier()
+      {:ok, :added} = SharedThreads.add(instance(), alice, one.id, identifier: admitted)
+      {:ok, _} = Sanctum.Door.Store.allow(instance(), "identifier", admitted, "ops")
+      :ok = SharedThreads.withdraw(instance(), alice, one.id, admitted)
+      {:ok, entries} = Sanctum.Door.Store.list(instance())
+      assert [%{status: "allowed"}] = Enum.filter(entries, &(&1.value == admitted))
     end
 
     test "withdraw removes an invitation, and finds none once its sign-in seated it",

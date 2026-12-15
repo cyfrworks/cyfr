@@ -494,6 +494,56 @@ defmodule PrismWeb.SharedThreadLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
+  # A name typed for someone the registry knows and this CYFR does not:
+  # the chat says so by that name, and taking the invitation back leaves
+  # nobody at the administrator's door.
+  test "adding someone who is not on this CYFR says so in the name typed, and Withdraw takes their request back",
+       %{conn: conn, alice: alice, thread: thread} do
+    stranger = test_user()
+
+    %{dir: dir} = Sanctum.Test.DirectoryServer.member!(stranger.user_id)
+    %{identifier: elsewhere} = Sanctum.Test.DirectoryServer.account!(dir.dir, dir.url)
+    name = "wren-#{System.unique_integer([:positive])}"
+    RegistryStub.handles!(%{name => elsewhere}, dir.url)
+
+    {panel, pane} = panel!(conn, alice, thread.id)
+    pane |> form("#shared-add", %{"person" => "@" <> name}) |> render_submit()
+    render(panel)
+    answer_ask(panel, "system-layer-panel")
+    render_async(pane, 5_000)
+
+    assert has_element?(pane, "#shared-people li", "@#{name}")
+    assert has_element?(pane, "#shared-people li", "not on this CYFR yet, invited")
+    refute has_element?(pane, "#shared-people", elsewhere)
+    assert [%{label: ^name}] = waiting_at_door(elsewhere)
+
+    pane
+    |> element(~s(#shared-people button[phx-click=withdraw][phx-value-identifier="#{elsewhere}"]))
+    |> render_click()
+
+    refute has_element?(pane, "#shared-people", "@#{name}")
+    assert waiting_at_door(elsewhere) == []
+    Cyfr.Test.Sandbox.end_views()
+  end
+
+  defp waiting_at_door(identifier) do
+    {:ok, requests} = Sanctum.Door.Store.requests(Arca.Test.SuiteBoot.instance())
+    Enum.filter(requests, &(&1.value == identifier))
+  end
+
+  test "files are attached from the keyboard: the composer's file field can take the focus and is named",
+       %{conn: conn, alice: alice, thread: thread} do
+    pane = open!(conn, alice, thread.id)
+
+    assert has_element?(
+             pane,
+             ~s(#shared-composer label input[type="file"][aria-label="Attach files"].sr-only)
+           )
+
+    refute has_element?(pane, ~s(#shared-composer input[type="file"].hidden))
+    Cyfr.Test.Sandbox.end_views()
+  end
+
   # One name, one place: the pane's title and its composer read the
   # thread's one name, so two chats of one title read apart there as in
   # the list.

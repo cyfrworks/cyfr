@@ -406,6 +406,52 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     refute has_element?(pane, said)
   end
 
+  test "beside a chat the pane says that only the person sees it",
+       %{conn: conn, athanor: athanor, thread: thread} do
+    plans = room("sthr_beside", "Plans")
+    pane = open_pane(conn, athanor, thread, %{"room" => plans, "paste_to" => [plans]})
+    assert has_element?(pane, ~s(p[id$="-read-room"]), "Only you see this.")
+
+    send(pane.pid, {:room, nil, [plans]})
+    refute render(pane) =~ "Only you see this."
+  end
+
+  # The tape's hook follows the newest line until the person scrolls up,
+  # for as long as the page lives; `scroll:bottom` has it follow again.
+  test "a thread opened, coming back into sight or sent to is shown at its newest line",
+       %{conn: conn, user: user, athanor: athanor, here: here, thread: thread} do
+    connected!(athanor, user)
+    pane = open_pane(conn, athanor, thread)
+    tape = pane |> render() |> then(&Regex.run(~r/id="([^"]+-thread)"/, &1)) |> List.last()
+    assert_push_event(pane, "scroll:bottom", %{id: ^tape})
+
+    {:ok, today} = Aqua.Day.current(here)
+    send(pane.pid, {:switch_thread, today.id})
+    assert_push_event(pane, "scroll:bottom", %{id: ^tape})
+
+    send(pane.pid, {:in_sight, false})
+    render(pane)
+    refute_push_event(pane, "scroll:bottom", %{id: ^tape})
+    send(pane.pid, {:in_sight, true})
+    assert_push_event(pane, "scroll:bottom", %{id: ^tape})
+
+    # Told again what it knows, it leaves the person where they scrolled.
+    send(pane.pid, {:in_sight, true})
+    render(pane)
+    refute_push_event(pane, "scroll:bottom", %{id: ^tape})
+
+    pane |> form("form", %{"message" => "@aqua hello"}) |> render_submit()
+    assert_push_event(pane, "scroll:bottom", %{id: ^tape})
+    Cyfr.Test.Sandbox.end_views()
+  end
+
+  test "files are attached from the keyboard: the box's file field can take the focus and is named",
+       %{conn: conn, athanor: athanor, thread: thread} do
+    pane = open_pane(conn, athanor, thread)
+    assert has_element?(pane, ~s(label input[type="file"][aria-label="Attach files"].sr-only))
+    refute has_element?(pane, ~s(input[type="file"].hidden))
+  end
+
   test "a send beside a chat carries that chat, with no box to tick",
        %{conn: conn, user: user, athanor: athanor, here: here, thread: thread} do
     connected!(athanor, user)
@@ -4532,6 +4578,38 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       for said <- ["tool_name", "echo", "old", "alert"], do: refute(html =~ said)
 
       told.(:tool_activity, listed("trn_a", 1, [ran("Used a tool", :done, [start, change])]))
+      refute has_element?(pane, @rows)
+    end
+
+    test "a call says it is running, one that failed or was refused says so until the turn ends, " <>
+           "and one done goes",
+         %{conn: conn, athanor: athanor, thread: thread, user: user} do
+      pane = open_pane(conn, athanor, thread)
+      told = told(pane, thread)
+      runs(told, user, "trn_a")
+
+      lines = fn ->
+        pane
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.query(@rows <> " li")
+        |> Enum.map(&(&1 |> LazyHTML.text() |> String.split() |> Enum.join(" ")))
+      end
+
+      told.(:tool_activity, listed("trn_a", 1, [ran("Built a reagent", :running)]))
+      assert lines.() == ["Built a reagent Running"]
+
+      told.(
+        :tool_activity,
+        listed("trn_a", 1, [
+          ran("Built a reagent", :failed),
+          ran("Wrote a file", :refused),
+          ran("Read a file", :done)
+        ])
+      )
+
+      assert lines.() == ["Built a reagent Failed", "Wrote a file Refused"]
+      told.(:turn_finished, nil)
       refute has_element?(pane, @rows)
     end
 
