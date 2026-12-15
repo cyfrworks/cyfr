@@ -991,10 +991,11 @@ defmodule Opus.Programs.Box do
   # file is still open: every claim the box holds is given back here with
   # no ticket, which the stop's closing gate would refuse, so the next
   # start's work takes it at once. An owner the service still runs is no
-  # reason to keep one: the next controller's reconcile releases it before
-  # it syncs any. A CYFR whose close has committed deleted its claims
-  # (`Arca.JobClaims.close/1`), and the give-back finds none; under a close
-  # not yet committed it ends only the lease of a claim that close deletes.
+  # reason to keep one: the next controller's reconcile releases it there,
+  # or its newer sync replaces it. A CYFR whose close has committed deleted
+  # its claims (`Arca.JobClaims.close/1`), and the give-back finds none;
+  # under a close not yet committed it ends only the lease of a claim that
+  # close deletes.
   # Any other end gives nothing back, and the claims wait out their leases.
   @impl true
   def terminate(:shutdown, state), do: give_back_claims(state)
@@ -1168,8 +1169,9 @@ defmodule Opus.Programs.Box do
   defp hold_claim(state, key, instance, claim),
     do: %{state | claims: Map.put(state.claims, key, {instance, claim})}
 
-  # The row is written only once the service has released the owner running
-  # under it, which is why the two travel in one job.
+  # While the server runs, the row is written only once the service has
+  # released the owner running under it, which is why the two travel in one
+  # job; its stop gives back every claim (`terminate/2`).
   defp give_up_claim(state, key) do
     if Map.has_key?(state.claims, key),
       do: enqueue_release(%{state | releasing: Map.put(state.releasing, key, true)}),

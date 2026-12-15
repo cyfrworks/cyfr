@@ -683,7 +683,7 @@ defmodule Cyfr.GracefulStopTest do
   # The real application tree is never stopped here, so the case stops
   # the two processes as the tree's stop stops them, after the stop's
   # first step (`Gate.stop/1`): a program's holder releases its owner
-  # first, then the usage poller stops, then the programs box, each with
+  # first, or is stopped with it, then the usage poller stops, then the programs box, each with
   # the supervisor's `:shutdown`, the CYFR's opening still running.
   describe "the server's stop gives back the usage poller's and the programs box's claims" do
     setup tags do
