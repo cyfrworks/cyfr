@@ -16,6 +16,10 @@ defmodule Compendium.BuildsDisabledTest do
 
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
+    # A validation spends the caller's budget of ten a minute, and every
+    # test here is the same caller: each starts with the budget whole.
+    Prima.Test.RateLimiter.reset!()
+    on_exit(fn -> Prima.Test.RateLimiter.reset!() end)
     # A builder is listening, so a request made in error would be seen.
     ScriptedBuilder.start!()
     {:ok, ctx: Sanctum.TestContext.local()}
