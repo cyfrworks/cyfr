@@ -71,6 +71,10 @@ defmodule Compendium.BuildsTest do
 
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
+    # A validation spends the caller's budget of ten a minute, and every
+    # test here is the same caller: each starts with the budget whole.
+    Prima.Test.RateLimiter.reset!()
+    on_exit(fn -> Prima.Test.RateLimiter.reset!() end)
 
     dir = Path.join(System.tmp_dir!(), "builds_#{System.unique_integer([:positive])}")
     Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, dir})

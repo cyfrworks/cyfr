@@ -17,6 +17,10 @@ defmodule Compendium.Builds.ProviderTest do
     # A unit is read through its row: the build's own processes read the
     # tree under the shared sandbox.
     Cyfr.Test.Sandbox.setup!(tags)
+    # A validation spends the caller's budget of ten a minute, and every
+    # test here is the same caller: each starts with the budget whole.
+    Prima.Test.RateLimiter.reset!()
+    on_exit(fn -> Prima.Test.RateLimiter.reset!() end)
     ScriptedBuilder.start!()
     :ok
   end
