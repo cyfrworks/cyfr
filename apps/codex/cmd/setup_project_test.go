@@ -645,3 +645,25 @@ func TestSetupThatCannotUseItsFolderSaysCYFRWasNotSetUp(t *testing.T) {
 		})
 	}
 }
+
+// A setup that wrote .env and then met another command's lock says CYFR was
+// not started, and never that nothing was changed.
+func TestSetupThatMeetsABusyLockSaysCYFRWasNotStarted(t *testing.T) {
+	engine := useFakeEngine(t)
+	s := standInMachine(t)
+	s.reachable, engine.holder = true, "update"
+	t.Chdir(t.TempDir())
+	dir := t.TempDir()
+	for name, data := range map[string]string{".env": "CYFR_PORT=4000\n", "docker-compose.yml": string(shippedCompose(t))} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	err := setupProject(t.Context(), dir, func(string) {})
+	if want := "Another cyfr command (`update`) is at work in " + dir + ", so CYFR was not started. Wait until it has finished, then press Try again"; err == nil || err.Error() != want {
+		t.Errorf("the setup answered %v, want %q", err, want)
+	}
+	if !strings.Contains(read(t, filepath.Join(dir, ".env")), "CYFR_BROWSER=none") {
+		t.Error("the setup wrote nothing before the lock, so this proves nothing")
+	}
+}

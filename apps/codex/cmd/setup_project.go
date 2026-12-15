@@ -355,7 +355,13 @@ func setupProject(ctx context.Context, dir string, step func(string)) error {
 	if err != nil {
 		return engineFailure(err)
 	}
-	return upWith(context.WithoutCancel(ctx), e, io.Discard, false, true)
+	err = upWith(context.WithoutCancel(ctx), e, io.Discard, false, true)
+	// The lock's own refusal says nothing was changed, and this run may have
+	// written .env.
+	if r := (*access.Refusal)(nil); errors.As(err, &r) && r.Code == "access_busy" && r.Payload["holder"] != "" {
+		return fmt.Errorf("Another cyfr command (`%s`) is at work in %s, so CYFR was not started. Wait until it has finished, then press Try again", r.Payload["holder"], dir)
+	}
+	return err
 }
 
 // enteredPath is the working directory as the system names it now, with

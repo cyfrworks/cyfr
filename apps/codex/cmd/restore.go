@@ -43,7 +43,7 @@ var restoreCmd = &cobra.Command{
 	Short:       "Put a snapshot from backups/ back with the stack stopped, and declare the restore",
 	Long: `Put back a snapshot 'cyfr update' or 'cyfr backup' took (backups/<timestamp>/ in CYFR's folder) and declare the restore, so the next start signs everyone out and turns off the API keys and webhooks the snapshot holds until a person re-enables them, but leaves each program's own sign-in, which comes back live with the folders programs keep.
 
-It replaces everything this CYFR holds now: work made since the snapshot is gone, so run 'cyfr backup' first to keep it. At a terminal, cyfr restore says so and asks you to type the name of CYFR's folder before it stops anything; anything else typed changes nothing. It asks nothing where CYFR never booted, or where it goes on with a restore of the same snapshot that was cut off half way. A script, with no terminal, is asked nothing.
+It replaces everything this CYFR holds now: work made since the snapshot is gone, so run 'cyfr backup' first to keep it. At a terminal, cyfr restore says so and asks you to type the name of CYFR's folder before it stops anything; anything else typed changes nothing. A script, with no terminal, is asked nothing.
 
 1. Read the snapshot: snapshot.json must be there and say complete, its parts must be exactly what the directory holds, a relay region it holds must be one the link runs on, and its .env must be one cyfr can start CYFR from (no COMPOSE_* setting, and access settings that agree); an incomplete snapshot, a layout cyfr restore cannot invert or a .env cyfr refuses refuses before anything stops. So does a folder of CYFR's or of its scaffold this account cannot write, and a scaffold file whose path leads outside CYFR's folder.
 2. Take the stack's lock, finishing a change an interrupted command left; cancel a tailnet join that waits for approval; then stop this host's stack, timing each service.
@@ -105,11 +105,12 @@ var snapshotParts = []string{"database", "database-wal", "storage", hostPart, cy
 // suspend it, and it comes back live with the folder that holds it.
 const restoredSignIns = "Every program's sign-in in the folders programs keep is back as the snapshot held it, and works: one signed out since the snapshot is signed in again. Where a copy of the snapshot may be known, sign each program out at its provider and reset its folder (Reset folder on the program), then sign it in again."
 
-// sayNext says, as a declared restore ends, what its people do next, the list
-// named by its own heading (PrismWeb.SystemLayer.RestoreChecklist).
+// sayNext says, as a declared restore ends, what its people do next: their
+// pages list what there is to do, where there is any
+// (PrismWeb.SystemLayer.RestoreChecklist).
 func (r *restorer) sayNext() {
 	if len(r.declared) > 0 {
-		fmt.Fprintln(r.out, "Once CYFR runs, everyone signs in again. Then the list \"This CYFR was restored from a backup\" on their pages shows the API keys and webhooks to re-enable, and the credentials to rotate and enter again.")
+		fmt.Fprintln(r.out, "Once CYFR runs, everyone signs in again. Where the snapshot held API keys, webhooks or saved credentials of theirs, their pages say which to re-enable and which to enter again.")
 	}
 }
 
@@ -474,22 +475,14 @@ func runRestore(ctx context.Context, snapshot string, start bool, out, errOut io
 // confirmRestore asks a person at a terminal (destroyTerminal, the rule of
 // every call that destroys) for the name of CYFR's folder before snap
 // replaces what that folder holds, as destroyAsk asks for the name of what
-// goes: anything else typed, or the end of the input, changes nothing. It
-// asks nothing with no terminal, where CYFR never booted (noDatabase), and
-// where .env's bar is this snapshot's own, whose restore was answered when
-// it began. What needs no person is refused first, the lock taken only to
-// see that it is free. The answer is one line read by ask, never by
-// stdinLines, whose reader goes on and would take from sudo the password it
-// asks for before the start.
+// goes: anything else typed, or the end of the input, changes nothing.
+// Every restore at a terminal asks, one that goes on with a restore cut off
+// half way included: no sign in the folder answers for a person. What needs
+// no person is refused first, the lock taken only to see that it is free.
+// The answer is one line read by ask, never by stdinLines, whose reader goes
+// on and would take from sudo the password it asks for before the start.
 func confirmRestore(ctx context.Context, snap *snapshotFiles, out io.Writer) error {
-	barredBy, barred := restoreBarred(".env")
-	switch {
-	case !destroyTerminal():
-		return nil
-	case barred && sameFolder(barredBy, snap.dir):
-		fmt.Fprintln(out, "A restore of this snapshot was cut off half way. This one goes on with it: it puts every part back from the start.")
-		return nil
-	case !barred && noDatabase():
+	if !destroyTerminal() {
 		return nil
 	}
 	e, err := openEngine(".")
@@ -515,15 +508,29 @@ func confirmRestore(ctx context.Context, snap *snapshotFiles, out io.Writer) err
 		return fmt.Errorf("cyfr restore cannot tell CYFR's folder (%v); nothing was changed", err)
 	}
 	name := filepath.Base(folder)
+	barredBy, barred := restoreBarred(".env")
+	if barred && sameFolder(barredBy, snap.dir) {
+		fmt.Fprintln(out, "A restore of this snapshot was cut off half way. This one goes on with it: it puts every part back from the start.")
+	}
 	// readSnapshot read both.
 	taken, _ := time.Parse(time.RFC3339, snap.manifest.TakenAt)
+	fmt.Fprintf(out, "This puts back the snapshot of release %s taken at %s (%s).\n", snap.manifest.Version, localTime(taken), snap.dir)
 	values, _ := access.ReadEnvValues(".env")
 	holder := "this CYFR"
 	if hosting, _ := release.Enterprise(values); hosting {
 		holder = "each CYFR on this machine"
 	}
-	fmt.Fprintf(out, "This puts back the snapshot of release %s taken at %s (%s).\nIt replaces everything %s holds now: work made since that snapshot is gone.\nTo keep what it holds now, stop here and run cyfr backup first.\n",
-		snap.manifest.Version, localTime(taken), snap.dir, holder)
+	gone := "work made since that snapshot is gone"
+	if snap.manifest.StorageAdapter == "s3" || strings.EqualFold(strings.TrimSpace(values["CYFR_STORAGE"]), "s3") {
+		holder, gone = holder+" holds now but the files in the S3 bucket, which stay", "other "+gone
+	} else {
+		holder += " holds now"
+	}
+	fmt.Fprintf(out, "It replaces everything %s: %s.\n", holder, gone)
+	// cyfr backup refuses while any restore is undeclared.
+	if !barred {
+		fmt.Fprintln(out, "To keep what it holds now, stop here and run cyfr backup first.")
+	}
 	typed, err := ask(ctx, bufio.NewReader(askInput), out, "  Type "+name+", the name of CYFR's folder, to go on", "")
 	if err != nil {
 		return interruption{errRestoreInterrupted}

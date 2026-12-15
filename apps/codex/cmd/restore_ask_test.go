@@ -112,51 +112,65 @@ func TestRestoreWithNoTerminalIsUnasked(t *testing.T) {
 	}
 }
 
-// Where CYFR never booted there is nothing to lose, and nothing is asked.
-func TestRestoreOverACYFRThatNeverBootedIsUnasked(t *testing.T) {
-	r := newRestoreScenario(t, shippedCompose(t), nil, nil)
-	for _, name := range []string{"cyfr.db", "cyfr.db-wal", "cyfr.db-shm"} {
-		if err := os.Remove(filepath.Join(r.project, "data", name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+// A database in the folder beside CYFR's, which the compose file mounts, is
+// this CYFR's work: the restore asks before it replaces it.
+func TestRestoreOverADatabaseBesideTheFolderAsks(t *testing.T) {
+	compose := strings.Replace(string(shippedCompose(t)), "      - ./data:/app/data\n", "      - ../data:/app/data\n", 1)
+	var db string
+	r := newRestoreScenario(t, []byte(compose), nil, func(s *updateScenario) {
+		beside := filepath.Join(filepath.Dir(s.project), "data")
+		if err := os.Rename(filepath.Join(s.project, "data"), beside); err != nil {
 			t.Fatal(err)
 		}
+		db = filepath.Join(beside, "cyfr.db")
+		s.editCyfr(func(c map[string]any) { c["volumes"].([]any)[0].(map[string]any)["source"] = beside })
+		s.answer("eval.db", db)
+	})
+	if err := os.WriteFile(db, []byte(migratedDatabase), 0o600); err != nil {
+		t.Fatal(err)
 	}
-	askedOf(t, true, noInput{t})
-	if out, err := r.restore(true); err != nil || asks(out) != 0 {
-		t.Errorf("the restore answered %v:\n%s", err, out)
+	askedOf(t, true, strings.NewReader("no\n"))
+	if out, err := r.restore(true); err == nil || asks(out) != 1 || read(t, db) != migratedDatabase {
+		t.Errorf("the restore answered %v, asked %d times, the database %q:\n%s", err, asks(out), read(t, db), out)
 	}
 }
 
-// A restore run again after it was cut off half way goes on unasked and
-// says so: its person answered, and CYFR is barred until it ends. The bar
-// of another snapshot's restore answers nothing for this one, which asks,
-// even where that restore left no database.
-func TestRestoreRunAgainAfterItWasCutOffIsUnasked(t *testing.T) {
+// While .env names an unfinished restore, this snapshot's or another's, the
+// restore asks like any other, though CYFR runs and the line was written by
+// hand. It says that it goes on with its own, and never to run the backup
+// that is refused until a restore is declared.
+func TestRestoreUnderAnUnfinishedOneAsksToo(t *testing.T) {
 	for _, own := range []bool{true, false} {
 		r := newRestoreScenario(t, shippedCompose(t), nil, nil)
+		r.engine.status.Containers = []access.Container{{Service: "cyfr", Name: "cyfr", State: "running"}}
+		r.edit("data/cyfr.db", migratedDatabase)
 		bar := r.dir
 		if !own {
 			bar = filepath.Join(r.project, "backups", "20200101T000000Z")
-			if err := os.Remove(filepath.Join(r.project, "data", "cyfr.db")); err != nil {
-				t.Fatal(err)
-			}
 		}
-		env, err := withBarrier(r.live, bar)
-		if err != nil {
-			t.Fatal(err)
-		}
-		r.edit(".env", string(env))
-		if !own {
-			askedOf(t, true, strings.NewReader("no\n"))
-			if out, err := r.restore(true); err == nil || asks(out) != 1 {
-				t.Errorf("under another snapshot's bar the restore answered %v:\n%s", err, out)
-			}
-			continue
-		}
-		askedOf(t, true, noInput{t})
+		r.edit(".env", string(r.live)+"\n"+restoreBarrier+"="+bar+"\n")
+		askedOf(t, true, strings.NewReader("no\n"))
 		out, err := r.restore(true)
-		if err != nil || asks(out) != 0 || !strings.Contains(out, "A restore of this snapshot was cut off half way. This one goes on with it: it puts every part back from the start.\n") {
-			t.Errorf("the restore run again answered %v:\n%s", err, out)
+		if err == nil || asks(out) != 1 || read(t, "data/cyfr.db") != migratedDatabase {
+			t.Errorf("its own %t: the restore answered %v, asked %d times:\n%s", own, err, asks(out), out)
 		}
+		if strings.HasPrefix(out, "A restore of this snapshot was cut off half way. This one goes on with it: it puts every part back from the start.\n") != own {
+			t.Errorf("its own %t: the restore said:\n%s", own, out)
+		}
+		if strings.Contains(out, "cyfr backup") {
+			t.Errorf("its own %t: the restore names a backup that is refused:\n%s", own, out)
+		}
+	}
+}
+
+// The files in an S3 bucket are in no snapshot: the question does not say
+// they are replaced.
+func TestRestoreOnS3SaysTheBucketsFilesStay(t *testing.T) {
+	r := newRestoreScenario(t, shippedCompose(t), map[string]string{"CYFR_STORAGE": "s3"}, nil)
+	askedOf(t, true, strings.NewReader("no\n"))
+	out, err := r.restore(true)
+	if want := "It replaces everything this CYFR holds now but the files in the S3 bucket, which stay: other work made since that snapshot is gone.\n"; err == nil || !strings.Contains(out, want) {
+		t.Errorf("the restore answered %v and does not say %q:\n%s", err, want, out)
 	}
 }
 
@@ -211,7 +225,7 @@ func TestRestoreInterruptedAtTheQuestionChangesNothing(t *testing.T) {
 // A restore ends on what its people do next; one that leaves the stack
 // stopped says how to start it after that.
 func TestARestoreEndsOnWhatAPersonDoesNext(t *testing.T) {
-	const next = "Once CYFR runs, everyone signs in again. Then the list \"This CYFR was restored from a backup\" on their pages shows the API keys and webhooks to re-enable, and the credentials to rotate and enter again.\n"
+	const next = "Once CYFR runs, everyone signs in again. Where the snapshot held API keys, webhooks or saved credentials of theirs, their pages say which to re-enable and which to enter again.\n"
 	for start, last := range map[bool]string{true: next, false: next + "The stack is left stopped (--no-start); start it with 'cyfr up'.\n"} {
 		r := newRestoreScenario(t, shippedCompose(t), nil, nil)
 		out, err := r.restore(start)
