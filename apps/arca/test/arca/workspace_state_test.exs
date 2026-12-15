@@ -438,6 +438,22 @@ defmodule Arca.WorkspaceStateTest do
       assert view.state == "done"
     end
 
+    test "a declared restore ends a crew member's job as every ending is recorded: its answer " <>
+           "says why, and no request is left waiting",
+         %{actor: a, w: w, t: t} do
+      {request, c} = ask!(a, w)
+      c = start!(a, c)
+      finish!(a, t)
+
+      {:ok, change} = restore!(a)
+      assert c.id in change.uncertain_turn_ids
+
+      assert {:ok, [%{snapshot: reply}]} = Arca.Outbox.pending(a, "crew_delivery", "crew_reply")
+      assert reply["request_ids"] == [request.id]
+      assert reply["outcome"] == "uncertain"
+      assert reply["text"] == "Ended when this CYFR was restored from a backup."
+    end
+
     test "a row a turn appends that asks a crew member waits for its answer: the room reads " <>
            "Working",
          %{actor: a, w: w, t: t} do
