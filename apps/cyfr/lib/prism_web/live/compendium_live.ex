@@ -988,7 +988,7 @@ defmodule PrismWeb.CompendiumLive do
   defp push_sentence(ctx, ref) do
     as =
       with {:ok, %{name: name, version: version}} <- Prima.EntryRef.parse(ref),
-           {:ok, slug} <- Sanctum.Namespace.lookup_status(ctx.instance, ctx.user_id) do
+           {:ok, %{name: slug}} when is_binary(slug) <- call_tool(ctx, "registry.whoami", %{}) do
         "as #{slug}.#{name} #{version}"
       else
         _unnamed -> "under your name at the registry"

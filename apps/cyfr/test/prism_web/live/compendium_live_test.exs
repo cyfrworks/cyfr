@@ -214,8 +214,7 @@ defmodule PrismWeb.CompendiumLiveTest do
        %{conn: conn} do
     {view, _html} = listed_page(conn)
     render_click(view, "ask_push", %{"ref" => "r:local.shelf-tool:1.0.0"})
-    ctx = :sys.get_state(view.pid).socket.assigns.context
-    {:ok, slug} = Sanctum.Namespace.lookup_status(ctx.instance, ctx.user_id)
+    slug = :sys.get_state(view.pid).socket.assigns.context.namespace
 
     assert %{title: "Push shelf-tool 1.0.0 to the registry?", sentence: sentence} = ask_card(view)
 
