@@ -4052,14 +4052,14 @@ defmodule PrismWeb.AquaPanelLiveTest do
     test "Message on a person whose admission ended since the list was drawn says so and the row leaves",
          %{conn: conn, user: user} do
       who = test_user(%{name: "Lee #{System.unique_integer([:positive])}"})
-      Sanctum.Test.People.admit!(who.user_id)
+      entry = Sanctum.Test.People.admit!(who.user_id)
       name = Sanctum.Tenancy.Users.public_name(instance(), who.user_id)
       button = ~s(#aqua-panel-people button[title="Message #{name}"])
       {panel, _html} = open_panel(desktop!(conn))
       assert has_element?(panel, button, name)
 
-      {:ok, row} = Sanctum.Tenancy.Users.get(instance(), who.user_id)
-      {:ok, _denied} = Sanctum.Tenancy.Users.deny(instance(), row)
+      # No session of theirs ends with it, so nothing tells the list.
+      {:ok, _removed} = Sanctum.Door.Store.remove(instance(), entry.id, "allow")
 
       panel |> element(button) |> render_click()
       assert has_element?(panel, "#aqua-panel-error", "That person is no longer listed here.")
