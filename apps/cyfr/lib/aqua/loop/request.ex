@@ -335,7 +335,6 @@ defmodule Aqua.Loop.Request do
   def catalog_tools(offered) when is_map(offered) do
     for {tool, actions} <- offered_actions(offered),
         not Aqua.Hands.hand?(tool),
-        not String.contains?(tool, ":"),
         definition = catalog_tool(tool, actions),
         definition != nil,
         do: definition
@@ -492,14 +491,15 @@ defmodule Aqua.Loop.Request do
   # Tools
   # ---------------------------------------------------------------------------
 
-  # `tool => [actions]` for every offered key, tools with a colon (an
-  # external server's) excluded.
+  # `tool => [actions]` for every offered key that is an operation's one
+  # name (`Prima.OperationName.parse/1`): an outside server's key, which
+  # holds a colon, is none.
   defp offered_actions(offered) do
     offered
     |> Enum.filter(fn {_key, state} -> state == "offered" end)
     |> Enum.reduce(%{}, fn {key, _state}, acc ->
-      case String.split(key, ".", parts: 2) do
-        [tool, action] when tool != "native_search" ->
+      case Prima.OperationName.parse(key) do
+        {:ok, {tool, action}} when tool != "native_search" ->
           Map.update(acc, tool, [action], &Enum.uniq([action | &1]))
 
         _ ->

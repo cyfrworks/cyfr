@@ -15,7 +15,9 @@ defmodule Aqua.PageCalls do
 
   Its body is read by the wire's own decoder
   (`Prima.TinctureWire.decode_request/2`); the thread is the window's,
-  and the `public` names the body carries decide nothing. A tincture
+  and the `public` names the body carries decide nothing. An action
+  whose arguments name an action is refused `invalid_argument` first
+  (`Prima.OperationName.call/2`): its name names it. A tincture
   version's page calls only what its manifest declares, as the endpoint
   holds a frame's call in Prism: a reagent among its static
   dependencies and an action among its actions, anything else refused
@@ -107,6 +109,7 @@ defmodule Aqua.PageCalls do
     with {:ok, browser} <-
            Opus.Browser.held(call.instance, call.athanor_id, call.user_id, call.request, self()),
          {:ok, kind, request} <- decode(call),
+         :ok <- named(kind, request),
          :ok <- declared(call, kind, request),
          :ok <- charge(call) do
       taken = call_of(call, kind, request, browser)
@@ -148,6 +151,19 @@ defmodule Aqua.PageCalls do
 
   defp invalid(sentence),
     do: %Prima.Refusal{class: :invalid_argument, reason: :invalid_request, message: sentence}
+
+  # A page's action names its action by its name alone
+  # (`Prima.OperationName.call/2`): one that names a second among its
+  # arguments is refused before its declaration is read or anything is
+  # charged. The turn's entry converts the name (`Aqua.Loop.Binding`).
+  defp named(:action, %{operation: operation, args: args}) do
+    case Prima.OperationName.call(operation, args) do
+      {:ok, _call} -> :ok
+      {:error, reason} -> {:error, Prima.Refusal.classify(reason)}
+    end
+  end
+
+  defp named(:invoke, _request), do: :ok
 
   # A tincture's page is held to the version it put; a plain page to
   # nothing.

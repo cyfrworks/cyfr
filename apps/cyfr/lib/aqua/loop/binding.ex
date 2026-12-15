@@ -5,10 +5,13 @@ defmodule Aqua.Loop.Binding do
   @moduledoc """
   The one host-side table from a model-visible call to what runs it.
 
-  A model names a tool as `"<tool>.<action>"`; the binding answers what
-  that is — a hand (`Aqua.Hands`, run as a root of its own on a local
-  reagent, on that reagent's own manifest), a catalog action (dispatched in-chain through the
-  one gate), an outside server's tool (`server__tool` to a model, a
+  A model is handed each tool by its name, its action among its
+  arguments; a page calls by the operation's one name, `tool.action`
+  (`Prima.OperationName`), converted once to that form, an action among
+  its arguments refused. The binding answers what a call is — a hand
+  (`Aqua.Hands`, run as a root of its own on a local reagent, on that
+  reagent's own manifest), a catalog action (dispatched in-chain through
+  the one gate), an outside server's tool (`server__tool` to a model, a
   name of `outside_name/1`'s grammar alone, `server:tool` in the soul's
   list), the `ui` event, or an application
   launch — with the canonical operation every policy decision is made
@@ -126,10 +129,14 @@ defmodule Aqua.Loop.Binding do
   @doc """
   Resolve one model call. `opts`: `:tool_call_id`. Answers the call with
   its canonical operation, or a refusal the loop records as the call's
-  result. A call with an argument the canonical form (`Prima.JCS`) has
-  no form for, at any depth, is refused `invalid_argument` before
-  anything runs: a null, since an explicit null and an omitted argument
-  can be two operations, a decimal number, or an integer past 2^53 - 1.
+  result. A dotted name is an operation's one name, converted first
+  (`Prima.OperationName.call/2`): an `"action"` among its arguments,
+  whatever its value, and a dotted name of no operation are refused
+  `invalid_argument` before anything else reads the call. A call with an
+  argument the canonical form (`Prima.JCS`) has no form for, at any
+  depth, is refused `invalid_argument` before anything runs: a null,
+  since an explicit null and an omitted argument can be two operations,
+  a decimal number, or an integer past 2^53 - 1.
   """
   @spec resolve(String.t(), map(), keyword()) ::
           {:ok, Call.t()} | {:error, String.t() | {:invalid_argument, String.t()}}
@@ -138,6 +145,9 @@ defmodule Aqua.Loop.Binding do
 
     result =
       cond do
+        String.contains?(name, ".") ->
+          resolve_dotted(name, args)
+
         refusal = unencodable(name, args) ->
           {:error, refusal}
 
@@ -154,23 +164,34 @@ defmodule Aqua.Loop.Binding do
     end
   end
 
-  # An outside server's tool by the one name that spells its key
-  # (`host_name/1`); any other name is CYFR's own tool, its action named
-  # after a dot or carried in its arguments, as every catalog tool's
-  # schema declares.
-  defp resolve_named(name, args) do
-    case host_name(name) do
-      {:ok, key} -> {:ok, %Call{kind: :external, tool: key, action: nil, args: args, target: key}}
-      :error -> resolve_own(name, String.split(name, ".", parts: 2), args)
+  # An operation's one name (no outside name, the `ui` event or handed
+  # tool holds a dot) is the handed form once converted, so it passes
+  # every check the handed form does and runs as nothing else: an action
+  # among its arguments is refused before the canonical form or any lookup
+  # reads it.
+  defp resolve_dotted(name, args) do
+    with {:ok, {tool, args}} <- Prima.OperationName.call(name, args) do
+      case unencodable(name, args) do
+        nil -> resolve_own(tool, args)
+        refusal -> {:error, refusal}
+      end
     end
   end
 
-  defp resolve_own(_name, [tool, action], args), do: resolve_action(tool, action, args)
+  # An outside server's tool by the one name that spells its key
+  # (`host_name/1`); any other name is CYFR's own tool, its action carried
+  # in its arguments, as every catalog tool's schema declares.
+  defp resolve_named(name, args) do
+    case host_name(name) do
+      {:ok, key} -> {:ok, %Call{kind: :external, tool: key, action: nil, args: args, target: key}}
+      :error -> resolve_own(name, args)
+    end
+  end
 
-  defp resolve_own(name, [tool], args) do
+  defp resolve_own(tool, args) do
     case Map.pop(args, "action") do
       {action, rest} when is_binary(action) -> resolve_action(tool, action, rest)
-      _ -> {:error, "unknown tool: #{name}"}
+      _ -> {:error, "unknown tool: #{tool}"}
     end
   end
 

@@ -132,6 +132,7 @@ defmodule Aqua.Loop do
   # A note flush's step runs `notes.keep` alone (`Aqua.Loop.Policy.flush_call/0`),
   # each note this large at most.
   @flush_call Aqua.Loop.Policy.flush_call()
+  @flush_name Prima.OperationName.name(elem(@flush_call, 0), elem(@flush_call, 1))
   @flush_note_max_bytes 64 * 1024
   # A step's question under `manual` is read again this often while the
   # turn waits on it, and can be answered for this long.
@@ -1301,7 +1302,7 @@ defmodule Aqua.Loop do
         call,
         {:error,
          {:denied,
-          "#{call.tool}.#{call.action} may not run: an earlier call's outcome is unknown, " <>
+          "#{Policy.label(call)} may not run: an earlier call's outcome is unknown, " <>
             "and until a new turn starts only replay-safe reads run"}}
       )
 
@@ -1779,7 +1780,7 @@ defmodule Aqua.Loop do
   end
 
   defp flush_refusal(%{purpose: "flush"}, %Call{}),
-    do: "only #{elem(@flush_call, 0)}.#{elem(@flush_call, 1)} runs while the thread is summarized"
+    do: "only #{@flush_name} runs while the thread is summarized"
 
   defp flush_refusal(_step, _call), do: nil
 

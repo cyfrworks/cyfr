@@ -61,7 +61,7 @@ defmodule Aqua.Harness.Api do
   # A note flush offers this action alone (`Aqua.Loop.Policy.flush_call/0`).
   @flush_tool elem(Policy.flush_call(), 0)
   @flush_action elem(Policy.flush_call(), 1)
-  @flush_key "#{@flush_tool}.#{@flush_action}"
+  @flush_key Prima.OperationName.name(@flush_tool, @flush_action)
   @flush_instruction "The older part of this thread is about to be summarized, and what " <>
                        "the summary leaves out will be gone. Keep anything worth remembering " <>
                        "beyond it — a decision, a preference, a fact the work will need — with " <>
