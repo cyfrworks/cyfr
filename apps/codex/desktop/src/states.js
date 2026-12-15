@@ -584,8 +584,8 @@ function advance(s, e) {
     // A window.open of the content's page (`by`, the document its top
     // frame committed): the device's confirmation windows, a confirmation
     // hop, or a web link of the CYFR open's own page or of the device's
-    // (its terms), which the person's browser opens and the app never does. The box's screen has no
-    // browser of the person's.
+    // (its terms), which the person's browser opens and the app never does.
+    // The box's screen has no browser of the person's.
     case "open-window": {
       if (["starting", "locking"].includes(s.name)) return {state: s, open: "deny", do: []}
       const what = contentOpen(e.url, kept(s), e.by)

@@ -165,11 +165,12 @@ func (srv *Server) read(page Page) (answered, silent bool, lasting string) {
 const termsWithin = 3 * time.Second
 
 // The five scripts the pages run, each allowed by its hash alone:
-// printing the recovery code, copying this computer's request, closing a confirmation's window once
-// answered, keeping the proof: kept from the answer that hands it over,
-// put in every form, then on to the ticket that answer carries, or the
-// recovery page's code fetched by a POST with it; and showing an unlock
-// under way, its press taking no other and the last refusal gone.
+// printing the recovery code, copying this computer's request, closing a
+// confirmation's window once answered, keeping the proof: kept from the
+// answer that hands it over, put in every form, then on to the ticket that
+// answer carries, or the recovery page's code fetched by a POST with it;
+// and showing an unlock under way, its press taking no other and the last
+// refusal gone.
 const (
 	printScript  = `document.getElementById("print").addEventListener("click",()=>print())`
 	copyScript   = `const c=document.getElementById("copy");c.addEventListener("click",()=>navigator.clipboard.writeText(document.getElementById("request").textContent).then(()=>{c.textContent="Copied"},()=>{c.textContent="Select the request and copy it"}))`
