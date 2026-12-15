@@ -12,19 +12,22 @@ function folder(a){if(a.folder){$("folder").textContent=a.folder;found=!!a.found
 function offer(){$("go").hidden=$("wayin").hidden=busy||started||!found}
 // What this computer lacks: Docker's answer, the AppArmor profile where it
 // is not loaded, and the commands for both in one list. Set up and start is
-// offered once nothing is lacking. After a setup that failed (again) the
-// same check runs: Try again stays unless something is lacking.
-function checked(a){const d=a.docker||{},fix=d.commands||[],again=!$("retry").hidden,lacks=!d.ready||!!d.profile;if(again&&!a.docker)return;$("docker").textContent=!a.docker?a.error:d.ready?"Docker answers on this computer.":d.sentence+".";
-$("profile").textContent=d.profile?d.profile+".":"";$("profile").hidden=!d.profile;$("copiedrun").textContent="";$("commands").textContent=fix.join("\n");$("run").hidden=$("commands").hidden=!fix.length;if(d.page)$("page").href=d.page;$("install").hidden=!d.page;$("recheck").hidden=!lacks;$("start").hidden=lacks||again;if(lacks)$("retry").hidden=$("progress").hidden=true}
-// The question itself; only the last one asked is drawn, and none once a setup begins.
-function lacking(){const no=++checks;post("/bootstrap/docker",{}).then(a=>{if(no===checks)checked(a)})}
-function check(){say("");$("docker").textContent="Checking whether Docker answers\u2026";$("profile").hidden=$("run").hidden=$("commands").hidden=$("install").hidden=$("recheck").hidden=$("start").hidden=true;lacking()}
-function progress(p){run=p.run||0;const running=!p.done&&!p.error;busy=running;if(p.done)found=true;$("choose").hidden=true;$("setup").hidden=false;$("progress").hidden=false;
-$("progress").textContent=["Setting up CYFR in "+p.folder].concat(p.steps.map(i=>steps[i]||i)).join("\n")+(running?"\u2026":"");
-$("back").hidden=running||!!p.done;$("recheck").hidden=$("start").hidden=true;$("retry").hidden=!p.error;offer();
-if(p.error)lacking();if(p.error||p.done)say(p.error?p.error+".":"CYFR is set up in "+p.folder+" and started.",!!p.error);
-if(running)post("/bootstrap/setup",{seen:p.seq}).then(a=>a.setup?progress(a.setup):say(a.error,true));else if(p.done&&started){started=false;if(p.steps.includes("noterminal"))offer();else opening()}}
-function begin(){started=true;checks++;say("");post("/bootstrap/start",{run}).then(a=>{folder(a);if(a.setup)progress(a.setup);if(a.error)say(a.error,true)})}
+// offered once nothing is lacking.
+function checked(a){const d=a.docker||{},fix=d.commands||[],lacks=!d.ready||!!d.profile;$("docker").textContent=!a.docker?a.error:d.ready?"Docker answers on this computer.":d.sentence+".";
+$("profile").textContent=d.profile?d.profile+".":"";$("profile").hidden=!d.profile;$("copiedrun").textContent="";$("commands").textContent=fix.join("\n");$("run").hidden=$("commands").hidden=!fix.length;if(d.page)$("page").href=d.page;$("install").hidden=!d.page;$("recheck").hidden=!lacks;$("start").hidden=lacks}
+// The one check, under the notice told: why a setup failed, or none. Only
+// the last one asked is drawn.
+function check(told){say(told,!!told);$("docker").textContent="Checking whether Docker answers\u2026";$("progress").hidden=$("profile").hidden=$("run").hidden=$("commands").hidden=$("install").hidden=$("recheck").hidden=$("start").hidden=true;
+const no=++checks;post("/bootstrap/docker",{}).then(a=>{if(no===checks)checked(a)})}
+// A setup running or done is drawn. One that failed leaves its sentence, and
+// the page is as at first: the check runs again, and what follows it is the
+// check's.
+function progress(p){run=p.run||0;busy=!p.done&&!p.error;if(p.done)found=true;$("choose").hidden=true;$("setup").hidden=false;$("back").hidden=busy||!!p.done;
+if(p.error){started=false;offer();check(p.error+".");return}
+$("progress").hidden=false;$("progress").textContent=["Setting up CYFR in "+p.folder].concat(p.steps.map(i=>steps[i]||i)).join("\n")+(busy?"\u2026":"");
+$("recheck").hidden=$("start").hidden=true;offer();if(p.done)say("CYFR is set up in "+p.folder+" and started.");
+if(busy)post("/bootstrap/setup",{seen:p.seq}).then(a=>a.setup?progress(a.setup):say(a.error,true));else if(started){started=false;if(p.steps.includes("noterminal"))offer();else opening()}}
+function begin(){started=true;say("");post("/bootstrap/start",{run}).then(a=>{folder(a);if(a.setup)progress(a.setup);if(a.error)say(a.error,true)})}
 function opening(){$("go").hidden=true;say("Opening CYFR\u2026");post("/bootstrap/open",{run}).then(a=>{if(a.next){if(!passkey)location.replace(a.next);return}say(a.error||"CYFR did not open.",true);$("go").hidden=false})}
 function ask(p,b){return fetch(p,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(Object.assign({epoch},b))})}
 function answer(r){return r.ok?r.json():{error:"This page is not the app's own. Quit the app and open it again."}}
@@ -135,11 +138,10 @@ document.addEventListener("visibilitychange",()=>{if(document.hidden&&stream){sh
 addEventListener("pagehide",shut)}
 function here(){$("choose").hidden=true;$("setup").hidden=false;check()}
 $("here").addEventListener("click",here);
-$("recheck").addEventListener("click",check);
+$("recheck").addEventListener("click",()=>check());
 $("start").addEventListener("click",begin);
-$("retry").addEventListener("click",begin);
 $("go").addEventListener("click",opening);
-$("back").addEventListener("click",()=>{$("setup").hidden=true;$("choose").hidden=false});
+$("back").addEventListener("click",()=>{checks++;say("");$("setup").hidden=true;$("choose").hidden=false});
 $("approve").addEventListener("click",()=>{say("Connecting\u2026");post("/bootstrap/approve",{cyfr:asked.cyfr,directory:asked.confirm}).then(connected)});
 $("decline").addEventListener("click",()=>{const at=asked;show({});if(at)post("/bootstrap/cancel",{cyfr:at.cyfr});say("Nothing was sent to that account service.")});
 // What Copy did is said beside it, in sight wherever it was pressed.

@@ -369,7 +369,7 @@ func setupProject(ctx context.Context, dir string, step func(string)) error {
 	// The lock's own refusal says nothing was changed, and this run may have
 	// written .env.
 	if r := (*access.Refusal)(nil); errors.As(err, &r) && r.Code == "access_busy" && r.Payload["holder"] != "" {
-		return fmt.Errorf("Another cyfr command (`%s`) is at work in %s, so CYFR was not started. Wait until it has finished, then press Try again", r.Payload["holder"], dir)
+		return fmt.Errorf("Another cyfr command (`%s`) is at work in %s, so CYFR was not started. Wait until it has finished, then press Set up and start again", r.Payload["holder"], dir)
 	}
 	return err
 }

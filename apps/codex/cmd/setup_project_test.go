@@ -660,7 +660,7 @@ func TestSetupThatMeetsABusyLockSaysCYFRWasNotStarted(t *testing.T) {
 		}
 	}
 	err := setupProject(t.Context(), dir, func(string) {})
-	if want := "Another cyfr command (`update`) is at work in " + dir + ", so CYFR was not started. Wait until it has finished, then press Try again"; err == nil || err.Error() != want {
+	if want := "Another cyfr command (`update`) is at work in " + dir + ", so CYFR was not started. Wait until it has finished, then press Set up and start again"; err == nil || err.Error() != want {
 		t.Errorf("the setup answered %v, want %q", err, want)
 	}
 	if !strings.Contains(read(t, filepath.Join(dir, ".env")), "CYFR_BROWSER=none") {

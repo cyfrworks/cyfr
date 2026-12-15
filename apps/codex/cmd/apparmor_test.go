@@ -12,8 +12,11 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -21,6 +24,8 @@ import (
 
 	"github.com/cyfr/codex/internal/access"
 	"github.com/cyfr/codex/internal/apparmor"
+	"github.com/cyfr/codex/internal/desktop"
+	"github.com/cyfr/codex/internal/shell"
 )
 
 // A profile a project folder or the machine may hold that is not this
@@ -486,5 +491,31 @@ func TestTheProbeNamesTheAppArmorProfileThisMachineLacks(t *testing.T) {
 				t.Errorf("the probe ran %q and asked sudo %d times", s.applied, s.authenticated)
 			}
 		})
+	}
+}
+
+// What the probe says of the profile reaches the page: the app's answer to
+// the page's own question, over HTTP, through setup's work's message.
+func TestTheAppsAnswerCarriesTheProfileToThePage(t *testing.T) {
+	s := standInMachine(t)
+	s.appArmor, s.reachable = true, true
+	workHere(t)
+	svc := newDesktopService(t.Context(), t.TempDir(), t.TempDir(), func(desktop.Message) {})
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, shell.Origin+"/bootstrap/docker", strings.NewReader("{}"))
+	r.Header.Set("Origin", shell.Origin)
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set(desktop.RunHeader, svc.Token)
+	w := httptest.NewRecorder()
+	svc.ServeHTTP(w, r)
+	// The names chooser.js reads (checked).
+	var got struct {
+		Docker map[string]any `json:"docker"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != http.StatusOK {
+		t.Fatalf("the app answered %d %s (%v)", w.Code, w.Body, err)
+	}
+	want := map[string]any{"ready": true, "profile": appArmorProfileMissing, "commands": []any{loadAppArmor}}
+	if !reflect.DeepEqual(got.Docker, want) {
+		t.Errorf("the page is given %v, want %v", got.Docker, want)
 	}
 }
