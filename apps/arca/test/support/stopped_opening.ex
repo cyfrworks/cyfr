@@ -17,7 +17,7 @@ defmodule Arca.Test.StoppedOpening do
   gone.
 
   It covers a folder's removal and nothing else. A connection still
-  connecting when the folder goes makes it again (exqlite 0.43.0 makes the
+  connecting when the folder goes makes it again (exqlite 0.44.0 makes the
   file's folder as it connects), and leaves it in the run's temporary
   folder; a case that reads the file itself, or asserts its folder gone,
   straight after a stop runs its opening on the plain pool.
