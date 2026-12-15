@@ -129,8 +129,9 @@ defmodule PrismWeb.Ops do
   end
 
   # The screen's name is a string: anything else, the guest's pair
-  # `{tool, action}` among them, is no name here.
-  defp gate_form(ctx, _name, _args), do: converted(ctx, nil, %{})
+  # `{tool, action}` among them, is no name here, and is refused as the
+  # string that names nothing is.
+  defp gate_form(ctx, _name, _args), do: converted(ctx, "", %{})
 
   defp converted(ctx, name, args) do
     case Prima.OperationName.call(name, args) do
