@@ -1244,8 +1244,7 @@ defmodule PrismWeb.FilesLive do
                 </span>
                 <span :if={match?({:unlisted, _}, offer.delivery)} class="text-gray-200">
                   From {offer.from}, accepted. Its delivery is no longer listed; look in
-                  <span class="font-mono">{elem(offer.delivery, 1)}/</span>
-                  for it.
+                  <span class="font-mono">{elem(offer.delivery, 1)}/</span> for it.
                 </span>
                 <.button
                   :if={is_tuple(offer.delivery)}

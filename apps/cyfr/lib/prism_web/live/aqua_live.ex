@@ -1255,8 +1255,7 @@ defmodule PrismWeb.AquaLive do
               <.link
                 navigate={PrismWeb.Focus.path(@athanor, "/vault")}
                 class="text-indigo-300 hover:underline"
-              >replace it in the Vault</.link>
-              with its Rotate button.
+              >replace it in the Vault</.link> with its Rotate button.
             </p>
           </div>
         </div>

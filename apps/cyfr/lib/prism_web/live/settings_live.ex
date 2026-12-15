@@ -1293,8 +1293,7 @@ defmodule PrismWeb.SettingsLive do
                 navigate={PrismWeb.Focus.path(assigns[:athanor_route], "/activities")}
                 class="underline"
                 data-test="activities-link"
-              >Activities</.link>
-              (dev mode). Nobody's athanor but yours is counted here.
+              >Activities</.link> (dev mode). Nobody's athanor but yours is counted here.
             </p>
             <div class="grid grid-cols-3 gap-4">
               <div>
@@ -2113,13 +2112,11 @@ defmodule PrismWeb.SettingsLive do
                     href="#invite-cyfr"
                     class="text-blue-400 hover:underline"
                   >invitation form</a>, and the link it makes admits that app alone.
-                  A browser needs a browser address: <code>cyfr access browser</code>
-                  gives it one.
+                  A browser needs a browser address: <code>cyfr access browser</code> gives it one.
                 <% true -> %>
                   No one on another computer can come in yet: this CYFR has no browser address,
                   and its link is not connected. A browser needs a browser address:
-                  <code>cyfr access browser</code>
-                  gives it one.
+                  <code>cyfr access browser</code> gives it one.
               <% end %>
               On the machine that runs CYFR, the CYFR app's Ways in, or <code>cyfr access</code>,
               changes how it is reached.
