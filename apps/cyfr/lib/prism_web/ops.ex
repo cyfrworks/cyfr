@@ -114,14 +114,23 @@ defmodule PrismWeb.Ops do
   # untouched: an `"action"` among them is its own argument. Any other
   # name is an operation's, taken to the gate's form once.
   defp gate_form(ctx, name, args) when is_binary(name) do
-    if String.contains?(name, ":") do
-      {:ok, {name, args}}
-    else
-      converted(ctx, name, args)
+    cond do
+      String.contains?(name, ":") ->
+        {:ok, {name, args}}
+
+      is_map(args) and not is_struct(args) ->
+        converted(ctx, name, args)
+
+      # Arguments that are no object go to the gate under the tool the name
+      # names, whose admission refuses them as it refuses any caller's.
+      true ->
+        with {:ok, {tool, _named}} <- converted(ctx, name, %{}), do: {:ok, {tool, args}}
     end
   end
 
-  defp gate_form(ctx, name, args), do: converted(ctx, name, args)
+  # The screen's name is a string: anything else, the guest's pair
+  # `{tool, action}` among them, is no name here.
+  defp gate_form(ctx, _name, _args), do: converted(ctx, nil, %{})
 
   defp converted(ctx, name, args) do
     case Prima.OperationName.call(name, args) do

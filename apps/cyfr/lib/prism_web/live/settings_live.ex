@@ -321,7 +321,7 @@ defmodule PrismWeb.SettingsLive do
         {:noreply,
          SystemLayer.ask(
            socket,
-           Map.merge(PrismWeb.Ops.asked("door." <> effect, value), %{
+           Map.merge(PrismWeb.Ops.asked(Prima.OperationName.name("door", effect), value), %{
              label: String.capitalize(effect),
              event: "door_change",
              params: %{

@@ -41,7 +41,7 @@ defmodule PrismWeb.SystemLayer.Prompt do
       (`PrismWeb.SystemLayer.Pairing`);
     * `:request` — a frame's request of one of the person's own acts,
       under the action `:approval`: `operation`, its name (`tool.action`),
-      `tool` and `args`, the call that runs once the person approves it,
+      and `args`, the call that runs once the person approves it,
       `preview`, the JSON map of the `Prima.Confirmation.Preview` CYFR
       built of exactly that call, which is what the prompt shows,
       `asker`, the frame that asked: exactly its `name`, as the person's

@@ -116,7 +116,7 @@ defmodule PrismWeb.EntryLive do
           nil
 
         other ->
-          Logger.warning("[EntryLive] entry/inspect failed: #{inspect(other)}")
+          Logger.warning("[EntryLive] entry.inspect failed: #{inspect(other)}")
           kept
       end
 

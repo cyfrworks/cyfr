@@ -54,14 +54,16 @@ defmodule Sanctum.Gate.TypedDispatchTest do
   end
 
   # The console's call: by the one name where it can carry the action
-  # (`typed_probe.<action>`), and at the gate's own entry, under the
-  # console's door, for arguments no name can carry (no object, no action,
-  # a null one).
+  # (`typed_probe.<action>`); arguments that are no object by a name, for
+  # the gate's admission to refuse; and, at the gate's own entry under the
+  # console's door, an object no name can carry (no action, a null one).
   defp console(ctx, %{"action" => action} = args) when is_binary(action),
     do: PrismWeb.Ops.call_tool(ctx, "typed_probe." <> action, Map.delete(args, "action"))
 
-  defp console(ctx, args),
+  defp console(ctx, args) when is_map(args),
     do: Sanctum.Gate.call_external("typed_probe", %{ctx | via: :screen}, args)
+
+  defp console(ctx, args), do: PrismWeb.Ops.call_tool(ctx, "typed_probe.echo", args)
 
   defp caller!(ctx, authority),
     do:

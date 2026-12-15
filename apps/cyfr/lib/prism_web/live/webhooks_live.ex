@@ -440,7 +440,7 @@ defmodule PrismWeb.WebhooksLive do
         assign(socket, webhooks: webhooks, webhooks_unread: nil)
 
       {:error, message} ->
-        Logger.warning("[WebhooksLive] webhook/list failed: #{message}")
+        Logger.warning("[WebhooksLive] webhook.list failed: #{message}")
 
         assign(socket,
           webhooks: [],

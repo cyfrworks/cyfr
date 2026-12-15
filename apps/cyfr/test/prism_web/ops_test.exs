@@ -177,6 +177,29 @@ defmodule PrismWeb.OpsTest do
       end)
     end
 
+    test "the guest's pair is not a name at the screen: refused, and nothing runs", %{ctx: ctx} do
+      Catalog.with_providers([Probe.Ingress], fn ->
+        assert Ops.call_tool(ctx, {"ingress_probe", "echo"}, %{"id" => "x"}) ==
+                 {:error,
+                  {:invalid_argument, "What was sent is not an operation's name, tool.action."}}
+
+        refute_received {:reached_handler, _}
+      end)
+    end
+
+    # Arguments that are no object reach the gate under the named tool, and
+    # its admission refuses them as it refuses them from any caller.
+    test "arguments that are no object are the gate's admission refusal", %{ctx: ctx} do
+      Catalog.with_providers([Probe.Typed], fn ->
+        for args <- [[], nil, false, "invalid"] do
+          assert {:error, %Prima.Refusal{stage: :admission} = gate} =
+                   Sanctum.Gate.call_external("typed_probe", %{ctx | via: :screen}, args)
+
+          assert Ops.call_tool(ctx, "typed_probe.echo", args) == {:error, gate}, inspect(args)
+        end
+      end)
+    end
+
     test "fetch_list refuses a name that is not an operation's in the page's vocabulary",
          %{ctx: ctx} do
       Catalog.with_providers([Probe.List], fn ->

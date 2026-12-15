@@ -112,7 +112,7 @@ defmodule PrismWeb.BuildsLive do
           normalize_toolchains(tc)
 
         other ->
-          Logger.warning("[BuildsLive] build/toolchains failed: #{inspect(other)}")
+          Logger.warning("[BuildsLive] build.toolchains failed: #{inspect(other)}")
           []
       end
 

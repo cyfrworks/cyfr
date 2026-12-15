@@ -435,7 +435,7 @@ defmodule PrismWeb.CompendiumLive do
           {result, nil}
 
         {:error, reason} ->
-          Logger.warning("[CompendiumLive] entry/inspect failed: #{inspect(reason)}")
+          Logger.warning("[CompendiumLive] entry.inspect failed: #{inspect(reason)}")
           {nil, reason}
       end
 

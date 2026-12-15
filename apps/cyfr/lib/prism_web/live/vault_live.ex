@@ -517,14 +517,15 @@ defmodule PrismWeb.VaultLive do
 
   def handle_event(act, %{"id" => id}, socket) when act in ["revoke", "delete"] do
     args = %{"id" => id}
+    operation = Prima.OperationName.name("vault", act)
 
-    case call_tool(socket, Prima.OperationName.name("vault", act), args) do
+    case call_tool(socket, operation, args) do
       {:ok, answer} ->
         {:noreply,
          socket
          |> fetch_entries()
          |> fetch_shares()
-         |> put_flash(:info, done(socket, "vault." <> act, args, answer))}
+         |> put_flash(:info, done(socket, operation, args, answer))}
 
       {:error, reason} ->
         {:noreply, socket |> fetch_entries() |> put_flash(:error, fmt(reason))}
@@ -782,11 +783,11 @@ defmodule PrismWeb.VaultLive do
         |> assign(:entries_error, nil)
 
       {:ok, other} ->
-        Logger.warning("[VaultLive] vault/list failed: #{fmt({:unexpected_shape, other})}")
+        Logger.warning("[VaultLive] vault.list failed: #{fmt({:unexpected_shape, other})}")
         assign(socket, entries: [], defaults: %{}, entries_error: fmt({:unexpected_shape, other}))
 
       {:error, reason} ->
-        Logger.warning("[VaultLive] vault/list failed: #{fmt(reason)}")
+        Logger.warning("[VaultLive] vault.list failed: #{fmt(reason)}")
         assign(socket, entries: [], defaults: %{}, entries_error: fmt(reason))
     end
   end
@@ -800,7 +801,7 @@ defmodule PrismWeb.VaultLive do
         assign(socket, shares: shares, shares_error: nil)
 
       {:error, message} ->
-        Logger.warning("[VaultLive] share/list failed: #{message}")
+        Logger.warning("[VaultLive] share.list failed: #{message}")
         assign(socket, shares: [], shares_error: message)
     end
   end
@@ -814,7 +815,7 @@ defmodule PrismWeb.VaultLive do
         assign(socket, shared_with_you: offered, shared_with_you_error: nil)
 
       {:error, message} ->
-        Logger.warning("[VaultLive] share/offered failed: #{message}")
+        Logger.warning("[VaultLive] share.offered failed: #{message}")
         assign(socket, shared_with_you: [], shared_with_you_error: message)
     end
   end

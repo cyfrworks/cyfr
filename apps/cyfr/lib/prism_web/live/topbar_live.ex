@@ -36,11 +36,11 @@ defmodule PrismWeb.TopbarLive do
 
   | Indicator   | Source                 | Subscribes              |
   |-------------|------------------------|-------------------------|
-  | Health      | system/status          | (loaded on mount)       |
-  | Activity    | call_log/list          | bus:requests + tinctures + schedule_runs + feed_runs |
-  | Executions  | execution/list         | bus:executions        |
-  | Rate        | call_log/stats         | bus:requests          |
-  | Schedules   | schedule/list          | bus:schedule_runs     |
+  | Health      | system.status          | (loaded on mount)       |
+  | Activity    | call_log.list          | bus:requests + tinctures + schedule_runs + feed_runs |
+  | Executions  | execution.list         | bus:executions        |
+  | Rate        | call_log.stats         | bus:requests          |
+  | Schedules   | schedule.list          | bus:schedule_runs     |
   | Builds      | telemetry-only         | bus:builds            |
   | Tinctures   | telemetry-only         | bus:tinctures         |
   | User        | the session            |                         |

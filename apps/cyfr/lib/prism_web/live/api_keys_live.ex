@@ -359,7 +359,7 @@ defmodule PrismWeb.ApiKeysLive do
         assign(socket, keys: list, keys_unread: nil)
 
       {:error, message} ->
-        Logger.warning("[ApiKeysLive] key/list failed: #{message}")
+        Logger.warning("[ApiKeysLive] key.list failed: #{message}")
         assign(socket, keys: [], keys_unread: "Your API keys could not be read: #{message}")
     end
   end

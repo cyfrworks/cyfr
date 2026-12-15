@@ -3,7 +3,7 @@
 
 defmodule PrismWeb.AquaLive.Catalog do
   @moduledoc """
-  Pure data transforms behind the Aqua page: the tool/action catalog,
+  Pure data transforms behind the Aqua page: the catalog of operations,
   kind classification, the groups of what Aqua may use, and the
   model-picker value codec. No `socket`, no markup.
 
