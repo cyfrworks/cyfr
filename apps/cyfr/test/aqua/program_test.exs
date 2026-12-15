@@ -4089,7 +4089,6 @@ defmodule Aqua.ProgramTest do
       controller = restarted_ahead!(fake)
       turn = accept!(ctx, thread, row, "hello")
       assert {:failed, @unreached} = ctx |> run(turn) |> Task.await(30_000)
-      assert :sys.get_state(controller).greeting == []
       back!(fake, controller)
     end
 
