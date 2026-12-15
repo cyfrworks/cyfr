@@ -539,8 +539,8 @@ defmodule Emissary.OperationContractTest do
   defp names?(driver, %{"named" => true}) when driver in [:wire, :assistant, :frame_state],
     do: false
 
-  # The screen and a turn do not refuse it yet.
-  defp names?(driver, %{"named" => true}) when driver in [:screen, :turn], do: false
+  # The screen does not refuse it yet.
+  defp names?(driver, %{"named" => true}) when driver == :screen, do: false
   defp names?(_driver, _example), do: true
 
   # nil when the example arrived as the vector says, or the failure. A

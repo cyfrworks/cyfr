@@ -1056,6 +1056,47 @@ defmodule Aqua.PageCallsTest do
     assert [%{kind: "page_call"}] = page_rows(ctx, room)
   end
 
+  test "a page's action whose arguments name an action is refused with the one sentence " <>
+         "before its declaration is read or anything is charged, and leaves no step",
+       %{ctx: ctx, driver: driver} do
+    Cyfr.Test.Settings.put("frame_invocation_max", 1)
+    worker!([])
+    room = workspace!(ctx)
+    put = put!(ctx, room, %{"tincture" => tincture!(ctx, [], ["entry.list"])})
+
+    second = "An operation's arguments name no action: its name does."
+
+    # The same action, another, null, and one the tincture does not
+    # declare: each is the one refusal, not the declaration's.
+    for {{operation, action}, id} <-
+          Enum.with_index(
+            [
+              {"entry.list", "list"},
+              {"entry.list", "get"},
+              {"entry.list", nil},
+              {"crew.list", "list"}
+            ],
+            1
+          ) do
+      action(driver, room, id, operation, %{"action" => action})
+
+      assert {400,
+              %{
+                "ok" => false,
+                "error" => %{"class" => "invalid_argument", "message" => ^second}
+              }} = answered!(id)
+    end
+
+    assert turns_after(ctx, room, put) == []
+    assert page_rows(ctx, room) == []
+
+    # None of them was charged: the one call the rate allows still runs.
+    action(driver, room, 5, "entry.list")
+    assert {200, %{"ok" => true}} = answered!(5)
+    action(driver, room, 6, "entry.list")
+    assert {429, %{"ok" => false, "error" => %{"class" => "rate_limited"}}} = answered!(6)
+  end
+
   test "a call over the rate is refused, and leaves no step", %{ctx: ctx, driver: driver} do
     Cyfr.Test.Settings.put("frame_invocation_max", 1)
     worker!([])

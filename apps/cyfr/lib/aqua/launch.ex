@@ -142,8 +142,9 @@ defmodule Aqua.Launch do
   end
 
   # The call a launch step records: the action the step was recorded for
-  # and the arguments its `tool_call` row holds, as the model wrote them.
-  # A step recorded for anything but a launch records none.
+  # and the arguments its `tool_call` row holds, as the model wrote them,
+  # held to the one name (`recorded/3`). A step recorded for anything but
+  # a launch records none.
   defp recorded_call(ctx, %{
          kind: "launch",
          tool: "execution",
@@ -151,31 +152,52 @@ defmodule Aqua.Launch do
          message_id: message_id
        })
        when action in @launch_actions and is_binary(message_id) do
-    with {:ok, row} <- Tape.message(ctx, message_id) do
-      payload = Arca.ThreadStorage.payload(row)
-
-      args =
-        case payload["arguments"] do
-          %{} = args -> args
-          _none -> %{}
-        end
-
+    with {:ok, row} <- Tape.message(ctx, message_id),
+         payload = Arca.ThreadStorage.payload(row),
+         {:ok, args} <- recorded(payload["name"], arguments(payload), action) do
       # A page's call names the tincture whose page made it.
       tincture = if row.kind == "page_call", do: payload["tincture"]
       {:ok, %{action: action, args: args, tincture: tincture}}
     end
   end
 
-  defp recorded_call(_ctx, _step), do: {:error, {:invalid_argument, "the step records no launch"}}
+  defp recorded_call(_ctx, _step), do: {:error, no_launch()}
+
+  defp arguments(%{"arguments" => %{} = args}), do: args
+  defp arguments(_payload), do: %{}
+
+  # The recorded name and arguments, held to the rule every turn's call
+  # is: the one name converted once (`Prima.OperationName.call/2`), an
+  # action among its arguments refused, or the handed `execution` with
+  # its action among them. Either way the call is the step's own tool and
+  # action, and its arguments then hold no action; any other name records
+  # no launch.
+  defp recorded(name, args, action) do
+    case Prima.OperationName.parse(name) do
+      {:ok, _pair} ->
+        with {:ok, call} <- Prima.OperationName.call(name, args), do: launch_of(call, action)
+
+      :error when name == "execution" ->
+        launch_of({name, args}, action)
+
+      :error ->
+        {:error, no_launch()}
+    end
+  end
+
+  defp launch_of({"execution", %{"action" => action} = args}, action),
+    do: {:ok, Map.delete(args, "action")}
+
+  defp launch_of(_call, _action), do: {:error, no_launch()}
+
+  defp no_launch, do: {:invalid_argument, "the step records no launch"}
 
   # The call the run was decided on is the step's own, compared as data:
-  # the same action, and the same arguments but for an `action` key, which
-  # a launch's own action replaces (`launch_args/1`).
+  # the same action and the same arguments, neither holding an action,
+  # compared exactly (a decimal is not the whole number it equals).
   defp decided_on(%{action: action, args: recorded}, %{action: action, args: handed})
        when is_map(handed) do
-    if Map.delete(recorded, "action") == Map.delete(handed, "action"),
-      do: :ok,
-      else: {:error, not_decided()}
+    if recorded === handed, do: :ok, else: {:error, not_decided()}
   end
 
   defp decided_on(_recorded, _handed), do: {:error, not_decided()}
