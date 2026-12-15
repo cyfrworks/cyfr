@@ -83,7 +83,7 @@ const read = (w) => js(w.webContents, `(() => {
   const $ = (i) => document.querySelector("#" + i)
   return {docker: $("docker").textContent, commands: $("commands").hidden ? "" : $("commands").textContent,
     start: !$("start").hidden, folder: $("folder").textContent, change: !!$("change"), progress: $("progress").hidden ? [] : $("progress").textContent.split("\\n"),
-    notice: $("notice").textContent, go: !$("go").hidden, retry: !$("retry").hidden}
+    notice: $("notice").textContent, go: !$("go").hidden}
 })()`)
 const said = (w) => js(w.webContents, `document.querySelector("#notice").textContent`)
 // The docker calls made on this computer, as the wrapper logs them, and

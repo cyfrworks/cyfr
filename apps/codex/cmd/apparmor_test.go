@@ -8,10 +8,15 @@ package cmd
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"io/fs"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -19,6 +24,8 @@ import (
 
 	"github.com/cyfr/codex/internal/access"
 	"github.com/cyfr/codex/internal/apparmor"
+	"github.com/cyfr/codex/internal/desktop"
+	"github.com/cyfr/codex/internal/shell"
 )
 
 // A profile a project folder or the machine may hold that is not this
@@ -441,5 +448,74 @@ func TestSetupStoppedByTheAppArmorProfileSaysNothingWasStarted(t *testing.T) {
 	}
 	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
 		t.Errorf("the folder was not made (%v)", err)
+	}
+}
+
+// The app's check of this computer names the profile it lacks and the one
+// command that loads it, after Docker's own, whether Docker answers or not;
+// where the machine holds it or needs none, it says nothing of it.
+func TestTheProbeNamesTheAppArmorProfileThisMachineLacks(t *testing.T) {
+	for name, c := range map[string]struct {
+		set           func(s *standIn)
+		answers, says bool
+	}{
+		"Docker answers":             {func(*standIn) {}, true, true},
+		"Docker missing":             {func(*standIn) {}, false, true},
+		"the machine holds it":       {func(s *standIn) { s.loaded = []string{apparmor.ProfileName} }, true, false},
+		"AppArmor off":               {func(s *standIn) { s.appArmor = false }, true, false},
+		"another Linux":              {func(s *standIn) { s.supported = false }, true, false},
+		"macOS":                      {func(s *standIn) { s.system = "darwin" }, true, false},
+		"Windows":                    {func(s *standIn) { s.system = "windows" }, true, false},
+		"an older profile held only": {func(s *standIn) { s.loaded = []string{olderName} }, true, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := standInMachine(t)
+			s.appArmor, s.reachable, s.refused = true, c.answers, noDaemon
+			c.set(s)
+			askInput = noInput{t}
+			var out bytes.Buffer
+			in, held := io.Pipe()
+			defer held.Close()
+			_ = runSetupWork(t.Context(), in, &out, []string{workProbe})
+			var m workMessage
+			if err := json.Unmarshal(out.Bytes(), &m); err != nil {
+				t.Fatalf("the probe said %q", out.String())
+			}
+			if m.Ready != c.answers || (m.Profile != "") != c.says || slices.Contains(m.Commands, loadAppArmor) != c.says {
+				t.Fatalf("the probe answered %+v", m)
+			}
+			if want := len(m.Commands) - 1; c.says && (m.Profile != appArmorProfileMissing || m.Commands[want] != loadAppArmor || (want > 0) == c.answers) {
+				t.Errorf("the probe answered %+v, want Docker's commands, then the profile's", m)
+			}
+			if s.applied != nil || s.authenticated != 0 {
+				t.Errorf("the probe ran %q and asked sudo %d times", s.applied, s.authenticated)
+			}
+		})
+	}
+}
+
+// What the probe says of the profile reaches the page: the app's answer to
+// the page's own question, over HTTP, through setup's work's message.
+func TestTheAppsAnswerCarriesTheProfileToThePage(t *testing.T) {
+	s := standInMachine(t)
+	s.appArmor, s.reachable = true, true
+	workHere(t)
+	svc := newDesktopService(t.Context(), t.TempDir(), t.TempDir(), func(desktop.Message) {})
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, shell.Origin+"/bootstrap/docker", strings.NewReader("{}"))
+	r.Header.Set("Origin", shell.Origin)
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set(desktop.RunHeader, svc.Token)
+	w := httptest.NewRecorder()
+	svc.ServeHTTP(w, r)
+	// The names chooser.js reads (checked).
+	var got struct {
+		Docker map[string]any `json:"docker"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != http.StatusOK {
+		t.Fatalf("the app answered %d %s (%v)", w.Code, w.Body, err)
+	}
+	want := map[string]any{"ready": true, "profile": appArmorProfileMissing, "commands": []any{loadAppArmor}}
+	if !reflect.DeepEqual(got.Docker, want) {
+		t.Errorf("the page is given %v, want %v", got.Docker, want)
 	}
 }
