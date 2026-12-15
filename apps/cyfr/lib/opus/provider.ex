@@ -37,8 +37,8 @@ defmodule Opus.Provider do
   (`Opus.run_root/4`). It is `programmatic` (`Prima.Origin`), so nobody
   watches it: at its first line no standing answer covers it stops, its
   card waiting on the person's screens, and it answers as any failed run
-  does, with its row's error, the one sentence `Opus.Close.stopped_at_line/0`
-  writes.
+  does, with its row's error, the one sentence `Opus.Close.stopped_at_line/2`
+  writes, in its class, `confirmation_required`.
   """
 
   @behaviour Prima.Provider
@@ -1130,6 +1130,10 @@ defmodule Opus.Provider do
   defp format_root_result({:error, {tag, message}} = unknown)
        when tag in [:uncertain, :result_lost] and is_binary(message),
        do: unknown
+
+  # A run that stopped at a question keeps its class (`Opus.Close.fail/4`).
+  defp format_root_result({:error, %Prima.Refusal{class: :confirmation_required}} = refused),
+    do: refused
 
   defp format_root_result({:error, reason}) when not is_binary(reason) do
     # Render refusals through the gate's renderer; an internal term reads

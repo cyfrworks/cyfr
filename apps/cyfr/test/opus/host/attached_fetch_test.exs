@@ -1802,7 +1802,10 @@ defmodule Opus.Host.AttachedFetchTest do
         assert :ok = Opus.Admission.connection(ctx, target.name)
         named = attempt!(%{ctx | origin: :programmatic}, scenario, connection: target.name)
         assert {:error, :asked} = fetched(named, request("http://127.0.0.1:#{port}/left"))
-        assert {:error, message} = Cyfr.Test.AttemptWaiter.await(named.pid, named.close)
+
+        assert {:error, %Prima.Refusal{class: :confirmation_required, message: message}} =
+                 Cyfr.Test.AttemptWaiter.await(named.pid, named.close)
+
         assert %{status: "failed"} = Arca.Repo.get!(Arca.Schemas.Execution, named.execution_id)
 
         assert [%{state: "left", ref: ref, entries: [%{allowed: true, named: false}]}] =
@@ -1813,7 +1816,8 @@ defmodule Opus.Host.AttachedFetchTest do
       end
 
       {message, ref} = repeat.()
-      assert message == Opus.Close.stopped_at_line()
+      {:ok, line} = Prima.Question.Line.decode(@line)
+      assert message == Opus.Close.stopped_at_line(scenario.entry_ref, line)
       refute message =~ "always"
 
       answer!(ctx, @line, %{"effect" => "allow", "lasts" => "always"}, %{
@@ -2502,7 +2506,9 @@ defmodule Opus.Host.AttachedFetchTest do
     %{fixture: fixture} = scenario!(ctx, port, answered: false, timeout_ms: 1_500)
     assert {:error, :asked} = fetched(fixture, request("http://127.0.0.1:#{port}/x"))
 
-    assert {:error, sentence} = Cyfr.Test.AttemptFixtures.time_ends!(fixture)
+    assert {:error, %Prima.Refusal{class: :confirmation_required, message: sentence}} =
+             Cyfr.Test.AttemptFixtures.time_ends!(fixture)
+
     assert sentence == Opus.Close.unanswered_sentence(false)
     refute_received {:upstream, _method, _path}
   end

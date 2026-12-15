@@ -1225,6 +1225,123 @@ defmodule Sanctum.QuestionsTest do
       assert_received {:question, :answered, %{ref: ^theirs}, false}
     end
 
+    test "an always on a watched run's card settles the same question its other runs wait at, " <>
+           "and a lasting no refuses it; another host, caller, reagent or wording waits on",
+         person do
+      http = fn host -> request(%{line: {:http, host}, summary: "reach it"}) end
+
+      ask = fn attrs, request ->
+        run = run!(person, attrs)
+        assert {:pending, ref} = Questions.ask(asking(person.ctx), run, 1, request)
+        {run, ref}
+      end
+
+      for {effect, host, answered} <- [
+            {"allow", "wttr.in", :allowed},
+            {"deny", "paris.example", :denied}
+          ] do
+        {_run, pressed} = ask.([], http.(host))
+        {waiting, same} = ask.([], http.(host))
+        {_run, elsewhere} = ask.([], http.("other.example"))
+        {_run, theirs} = ask.([caller: "agent:helper"], http.(host))
+
+        lasting = if effect == "allow", do: always("allow"), else: always("deny")
+        assert {:ok, %{ref: ^pressed}} = Questions.answer(person.ctx, pressed, lasting)
+
+        # The other run goes on as if its own card had been pressed.
+        assert {:answer, ^answered} = Questions.wait(person.ctx, waiting.attempt_id, 1, 0)
+        assert_received {:question, :answered, %{ref: ^same}, _own}
+        [%{id: standing_id}] = Enum.filter(standing(person.ctx), &(&1.line == "http " <> host))
+        assert %{standing_answer_id: ^standing_id} = row(person.ctx, same)
+
+        for ref <- [elsewhere, theirs], do: assert(%{state: "open"} = row(person.ctx, ref))
+      end
+    end
+
+    # An open question is settled only while it can be answered: its attempt
+    # current, its deadline to come. Nobody hears of one that was not theirs.
+    test "an always leaves the same question of a replaced attempt, of a run past its deadline " <>
+           "and of another person waiting",
+         person do
+      import Ecto.Query
+      other = person!("questions-other-athanor")
+      theirs_release = ship!(other.ctx, "tables", "1.0.0", @asks).release_digest
+
+      {_run, pressed} = open!(person)
+      {replaced, replaced_ref} = open!(person)
+      {_run, lapsed} = open!(person)
+      {_run, theirs} = open!(%{ctx: other.ctx, release: theirs_release})
+
+      Arca.Repo.update_all(
+        from(e in Arca.Schemas.Execution, where: e.id == ^replaced.execution_id),
+        set: [current_attempt: "att_successor"]
+      )
+
+      Arca.Repo.update_all(
+        from(q in Arca.Schemas.Question, where: q.ref == ^lapsed),
+        set: [deadline: DateTime.add(DateTime.utc_now(), -1, :second)]
+      )
+
+      assert {:ok, _} = Questions.answer(person.ctx, pressed, always("allow"))
+      assert_received {:question, :answered, %{ref: ^pressed}, false}
+      refute_received {:question, :answered, _meta, _in_transaction}
+
+      for ref <- [replaced_ref, lapsed],
+          do: assert(%{state: "open", standing_answer_id: nil} = row(person.ctx, ref))
+
+      assert %{state: "open"} = row(other.ctx, theirs)
+    end
+
+    test "an always under an action's reworded title leaves the question asked in the old " <>
+           "words waiting, as a new call in them would ask",
+         person do
+      run = run!(person)
+      assert {:pending, ref} = Questions.ask(asking(person.ctx), run, 1, request())
+
+      import Ecto.Query
+
+      # The same action and caller, its words not those the answer is kept under.
+      Arca.Repo.update_all(
+        from(q in Arca.Schemas.Question, where: q.ref == ^ref),
+        set: [title: "remove a table"]
+      )
+
+      second = run!(person)
+      assert {:pending, pressed} = Questions.ask(asking(person.ctx), second, 1, request())
+      assert {:ok, _} = Questions.answer(person.ctx, pressed, always("allow"))
+      assert %{state: "open"} = row(person.ctx, ref)
+    end
+
+    test "an always for one key settles the waiting question that names that key, and leaves " <>
+           "one naming another key or none",
+         person do
+      release = ship_needing!(person.ctx)
+      [one, two] = for name <- ["one", "two"], do: vault_entry!(person.ctx, name, "example.com")
+      line = {:credential, {"key", "api.example.com"}}
+
+      ask = fn connection ->
+        run = run!(person, reference: @mailer, release: release)
+        assert {:pending, ref} = credential(person, run, 1, line, connection)
+        {run, ref}
+      end
+
+      {_run, pressed} = ask.("one")
+      {same, _ref} = ask.("one")
+      {_run, other} = ask.("two")
+      {_run, unnamed} = ask.(nil)
+
+      assert {:ok, _} =
+               Questions.answer(person.ctx, pressed, always("allow"), %{vault_entry_id: one.id})
+
+      assert {:answer, {:allowed, %{vault_entry_id: used}}} =
+               Questions.wait(person.ctx, same.attempt_id, 1, 0)
+
+      assert used == one.id
+      assert %{state: "open", vault_entry_id: named} = row(person.ctx, other)
+      assert named == two.id
+      assert %{state: "open", vault_entry_id: nil} = row(person.ctx, unnamed)
+    end
+
     test "a credential line's and a secret line's always for one caller cover no other " <>
            "caller's call",
          person do
@@ -1290,6 +1407,42 @@ defmodule Sanctum.QuestionsTest do
 
       assert {:answer, :allowed} =
                Questions.ask_step(asking(person.ctx), %{step | step_id: "stp_3"}, keep)
+    end
+
+    test "an always for one of Aqua's own tools is listed with no reagent named, to its owner " <>
+           "alone, and removed there: the tool asks again",
+         person do
+      step = fn id ->
+        %{
+          turn_id: "trn_#{System.unique_integer([:positive])}",
+          step_id: id,
+          deadline: DateTime.add(DateTime.utc_now(), 600, :second)
+        }
+      end
+
+      pin = request(%{line: {:tool, "notes.pin"}})
+      assert {:pending, ref} = Questions.ask_step(asking(person.ctx), step.("stp_1"), pin)
+      assert {:ok, _} = Questions.answer(person.ctx, ref, always("allow"))
+
+      assert {:ok, %{answers: [%{id: id, line: "tool notes.pin", effect: "allow", until: nil}]}} =
+               call(person.ctx, "answers", %{})
+
+      # A reagent's list is the reagent's alone, and one half of a name names none.
+      assert {:ok, %{answers: []}} =
+               call(person.ctx, "answers", %{"publisher" => "local", "name" => "aqua"})
+
+      assert {:error, {:invalid_argument, _}} =
+               call(person.ctx, "answers", %{"publisher" => "local"})
+
+      # Another person of the same athanor neither sees nor removes it.
+      other = person!("questions-aqua-tools")
+      in_mine = %{other.ctx | athanor_id: person.ctx.athanor_id}
+      assert {:ok, %{answers: []}} = Questions.answers(in_mine)
+      assert {:error, {:not_found, "permission", ^id}} = Questions.forget(in_mine, id)
+
+      assert {:ok, _gone} = call(person.ctx, "forget", %{"id" => id})
+      assert {:ok, %{answers: []}} = call(person.ctx, "answers", %{})
+      assert {:pending, _ref} = Questions.ask_step(asking(person.ctx), step.("stp_2"), pin)
     end
 
     test "a step asked again, as a turn its loop resumed asks it, is answered by its own " <>
@@ -1718,7 +1871,10 @@ defmodule Sanctum.QuestionsTest do
     test "a proof for another answer, or already spent, does not write it", person do
       {_run, ref} = open!(person)
       {_run, other} = open!(person)
-      {_run, third} = open!(person)
+
+      # Another action's question, which the answer written does not settle.
+      rows = request(%{line: {:ask, "delete_rows"}})
+      {:pending, third} = Questions.ask(asking(person.ctx), run!(person), 1, rows)
 
       {:error, {:confirmation_required, %{id: id}}} =
         call(person.ctx, "answer", %{"ref" => other, "answer" => @widest})
@@ -2441,7 +2597,7 @@ defmodule Sanctum.QuestionsTest do
 
       root = attached.(share_use: Cyfr.Test.Visit.use!(person.ctx, visitor.user.id))
       assert %{"error" => "asked"} = ask.(root)
-      assert {:error, ^sentence} = Cyfr.Test.AttemptWaiter.await(root.pid, root.close)
+      assert {:error, %{message: ^sentence}} = Cyfr.Test.AttemptWaiter.await(root.pid, root.close)
 
       # Its row is classed as any run that stopped at a question, so a canvas,
       # which reads a run's cause by its class, reads it as stopped there.
@@ -2462,14 +2618,19 @@ defmodule Sanctum.QuestionsTest do
         )
 
       assert %{"error" => "asked"} = ask.(child)
-      assert {:error, ^sentence} = Cyfr.Test.AttemptWaiter.await(child.pid, child.close)
-      assert {:error, ^sentence} = Cyfr.Test.AttemptWaiter.await(parent.pid, parent.close)
+
+      assert {:error, %{message: ^sentence}} =
+               Cyfr.Test.AttemptWaiter.await(child.pid, child.close)
+
+      assert {:error, %{message: ^sentence}} =
+               Cyfr.Test.AttemptWaiter.await(parent.pid, parent.close)
+
       assert %{error_message: ^sentence} = execution(parent.execution_id)
 
       own = attached.(ctx: asking(person.ctx, :programmatic))
       assert %{"error" => "asked"} = ask.(own)
-      stopped = Opus.Close.stopped_at_line()
-      assert {:error, ^stopped} = Cyfr.Test.AttemptWaiter.await(own.pid, own.close)
+      stopped = Opus.Close.stopped_at_line(@reagent, {:ask, "delete_table"})
+      assert {:error, %{message: ^stopped}} = Cyfr.Test.AttemptWaiter.await(own.pid, own.close)
     end
 
     test "a credential line counts no answer naming a share given to the owner, root and " <>
@@ -2657,6 +2818,19 @@ defmodule Sanctum.QuestionsTest do
       assert {:ok,
               [%{ref: ^ref, label: "tables wants to delete a table", opened_at: %DateTime{}}]} =
                Questions.waiting(person.ctx)
+    end
+
+    test "waiting counts what can still be answered: an open question past its deadline is " <>
+           "not, until its run's end leaves it",
+         person do
+      past = DateTime.add(DateTime.utc_now(), -1, :second)
+      run = run!(person, deadline: past)
+      assert {:pending, ref} = Questions.ask(asking(person.ctx), run, 1, request())
+      assert {:error, _closed} = Questions.answer(person.ctx, ref, always("allow"))
+      assert {:ok, []} = Questions.waiting(person.ctx)
+
+      assert {:ok, %{closed_questions: [%{state: "left"}]}} = end!(person.ctx, run)
+      assert {:ok, [%{ref: ^ref}]} = Questions.waiting(person.ctx)
     end
   end
 

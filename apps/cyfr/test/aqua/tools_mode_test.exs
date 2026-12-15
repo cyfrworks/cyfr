@@ -133,6 +133,18 @@ defmodule Aqua.ToolsModeTest do
     words = Aqua.Loop.turn_words({:tool_unanswered, "notes.keep"})
     assert %{outcome: "denied", error: ^words} = step(ctx, turn, "keep")
 
+    # The thread says so, once, in the server's voice.
+    assert [
+             "Aqua stopped at a question: it wanted to use the tool notes.keep. Its card went " <>
+               "to your screens in CYFR, where you answer it."
+           ] =
+             for(
+               %{kind: "system", turn_id: id} = row <-
+                 Arca.ThreadStorage.messages(Sanctum.Context.actor(ctx), thread.id),
+               id == turn.id,
+               do: row.content
+             )
+
     assert {:ok, %{state: "allowed"}} = Sanctum.Questions.answer(ctx, left.ref, always("allow"))
 
     # The next fire's keep is answered by the standing always, nothing left.

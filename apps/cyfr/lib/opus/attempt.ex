@@ -1914,6 +1914,10 @@ defmodule Opus.Attempt do
   defp failed_answer({:error, message}) when is_binary(message),
     do: {:ok, Prima.Sanitizer.sanitize(message)}
 
+  # A run that ended at its question (`Opus.Close.unanswered/2`).
+  defp failed_answer({:error, %Prima.Refusal{message: message}}),
+    do: {:ok, Prima.Sanitizer.sanitize(message)}
+
   defp failed_answer({:error, {:uncertain, message}}) when is_binary(message),
     do: {:ok, Prima.Sanitizer.sanitize(message)}
 
@@ -2056,9 +2060,9 @@ defmodule Opus.Attempt do
     case Host.Question.decide(question(state), ask_no, request) do
       :left ->
         close_run(state, fn _result -> {:error, :asked} end, fn ->
-          # Recorded as `Opus.Close.stopped_at_line/0`'s sentence, a
+          # Recorded as `Opus.Close.stopped_at_line/2`'s sentence, a
           # visit's naming its owner; a child that stops so ends its root.
-          Close.fail(state.close, masking_set(state), :asked)
+          Close.fail(state.close, masking_set(state), {:asked, request.line})
         end)
 
       :pending ->

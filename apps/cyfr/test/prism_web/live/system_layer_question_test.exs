@@ -1558,8 +1558,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       [left] = find(render(view), ~s([data-test="question-left"]))
 
       assert left |> LazyHTML.text() |> String.split() |> Enum.join(" ") ==
-               "This attempt ended at a question. Always lets matching calls through from now " <>
-                 "on, if any come. Don't allow keeps nothing."
+               "This attempt ended at a question. Don't allow keeps nothing."
 
       html = render(view)
       refute html =~ "next run"
@@ -2602,10 +2601,10 @@ defmodule PrismWeb.SystemLayerQuestionTest do
 
     # Always on a credential line allows the entry chosen and nothing
     # more: a run of the same caller that uses another entry, or names
-    # none while several are allowed, still asks, so a left card's Always
-    # speaks of matching calls and promises no next run.
+    # none while several are allowed, still asks, so a card for which
+    # another key is allowed already promises no later call.
     for named <- [nil, "spare"] do
-      test "a left credential card's Always lets matching calls through, " <>
+      test "a left credential card's Always lets through the calls it says, " <>
              "the run naming #{inspect(named)}",
            setup do
         reagent = mailer!(setup.ctx)
@@ -2658,8 +2657,12 @@ defmodule PrismWeb.SystemLayerQuestionTest do
 
         assert has_element?(
                  view,
-                 ~s([data-test="question-left"]),
-                 "Always lets matching calls through from now on, if any come."
+                 ~s([data-test="question-always-covers"]),
+                 unquote(
+                   if named,
+                     do: "mailer may use this key at api.example.com without asking.",
+                     else: "a run that does not name its key still asks."
+                 )
                )
 
         choose(view, "allow_always_this_caller")
@@ -2855,8 +2858,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       assert has_element?(
                view,
                ~s([data-test="question-left"]),
-               "This attempt ended at a question. Always lets matching calls through from now " <>
-                 "on, if any come. Don't allow keeps nothing."
+               "This attempt ended at a question. Don't allow keeps nothing."
              )
 
       end_views()
@@ -2935,17 +2937,228 @@ defmodule PrismWeb.SystemLayerQuestionTest do
         assert Question.offered(prompt) == []
         html = render_component(&Question.card/1, prompt: prompt)
         assert html =~ "This attempt ended at a question."
-        refute html =~ "Always lets"
+        refute html =~ "Always"
+        assert choices_line(prompt) == ""
       end
 
       # One that offers Always still says what it does.
       offering = left.("http api.example.com", "person")
       assert Question.offered(offering) == ["allow_always_this_caller"]
-      assert render_component(&Question.card/1, prompt: offering) =~ "Always lets"
+      assert choices_line(offering) =~ "mailer may read from and send to api.example.com"
+    end
+
+    # A card for `line`, asked by `name`, in runs `caller` starts.
+    defp lined(line, name, opts) do
+      {:ok, prompt} =
+        Prompt.question(%{
+          ref: "q_covers",
+          state: Keyword.get(opts, :state, "open"),
+          entries: Keyword.get(opts, :entries, []),
+          caller_name: opts[:caller_name],
+          preview: %{
+            "publisher" => "local",
+            "name" => name,
+            "line" => line,
+            "title" => "delete a table",
+            "summary" => "",
+            "operation" => Keyword.get(opts, :operation, line),
+            "caller" => Keyword.get(opts, :caller, "person"),
+            "deadline" => DateTime.to_iso8601(DateTime.utc_now()),
+            "masked" => false,
+            "visitor" => nil,
+            "shared" => false
+          }
+        })
+
+      prompt
+    end
+
+    # Under Always, one line: for whom, what it covers, how wide, and where
+    # it is taken back; with more than one key allowed, no promise that a
+    # later call goes through.
+    test "a card that offers Always says in one line what it covers and where to take it back" do
+      key = fn id, allowed ->
+        %{name: id, vault_entry_id: id, allowed: allowed, suggested: false, named: id == "main"}
+      end
+
+      on_page = fn name ->
+        "Take it back in the Compendium: #{name}, then Run #{name}, under Permissions. If " <>
+          "your menu has no Compendium, set Mode to dev in Settings."
+      end
+
+      you = "Always: when you start it yourself, "
+
+      for {line, name, entries, covers, back} <- [
+            {"storage read data/", "files", [],
+             you <> "files may read anything under data/ without asking.", on_page.("files")},
+            {"storage write notes.md", "files", [],
+             you <> "files may write notes.md without asking.", on_page.("files")},
+            {"storage list *", "files", [],
+             you <> "files may list anything in your files without asking.", on_page.("files")},
+            {"http wttr.in", "http", [],
+             you <> "http may read from and send to wttr.in without asking.", on_page.("http")},
+            {"credential key api.example.com", "mailer", [key.("main", false)],
+             you <> "mailer may use this key at api.example.com without asking.",
+             on_page.("mailer")},
+            {"credential key api.example.com", "mailer", [key.("main", false), key.("two", true)],
+             you <>
+               "mailer may use this key too. With two keys allowed, a run that does not name " <>
+               "its key still asks.", on_page.("mailer")},
+            {"secret key", "mailer", [key.("main", false)],
+             you <> "mailer may read this secret without asking.", on_page.("mailer")},
+            {"ask delete_table", "tables", [],
+             you <> "tables may do this action, on anything, without asking.",
+             on_page.("tables")},
+            {"tool notes.pin", "aqua", [],
+             "Always: Aqua and its crew may use notes.pin, whatever the details, without asking.",
+             "Take it back on the Aqua page, under What Aqua may use."}
+          ],
+          state <- ["open", "left"] do
+        assert choices_line(lined(line, name, state: state, entries: entries)) ==
+                 covers <> " " <> back
+      end
+    end
+
+    # The road the line names, walked by a person who starts in lite.
+    test "a person in lite takes an Always back by the road the line names", setup do
+      view = screen!(setup)
+      {_run, ref} = Q.open!(setup.ctx, setup.reagent)
+      shows!(view, Prompt.question_id(ref))
+      choose(view, "allow_always_this_caller")
+      assert_receive {:answered, ^ref}
+      assert [_standing] = Q.standing(setup.ctx)
+
+      # No administrator: this person starts in lite, whose menu has none.
+      menu = ~s(a[href$="/compendium"])
+      {settings, _html} = mount_athanor(setup.conn, "/settings")
+      refute has_element?(settings, menu)
+      settings |> element("button[phx-click=set_mode][phx-value-mode=dev]") |> render_click()
+
+      {in_dev, _html} = mount_athanor(setup.conn, "/settings")
+      assert has_element?(in_dev, menu, "Compendium")
+
+      {compendium, _html} = mount_athanor(setup.conn, "/compendium")
+      row = "tr[phx-click]"
+      wait_until(fn -> has_element?(compendium, row, "tables") end, 5_000, "the reagent's row")
+      compendium |> element(row, "tables") |> render_click()
+      link = ~s(a[data-test="run-page"])
+      wait_until(fn -> has_element?(compendium, link, "Run tables") end, 5_000, "its link")
+
+      [href] =
+        compendium
+        |> element(link)
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.attribute("href")
+
+      {:ok, page, _html} = live(setup.conn, href)
+      page |> element(~s([data-test="permission-forget"]), "Remove") |> render_click()
+      assert Q.standing(setup.ctx) == []
+      end_views()
+    end
+
+    # An answer stands for who started the run and for no other starter.
+    test "the line under Always names whose runs it covers" do
+      for {caller, caller_name, whose} <- [
+            {"person", nil, "when you start it yourself"},
+            {"agent:aqua", nil, "when Aqua or its crew starts it"},
+            {"tincture:local.board", nil, "when board starts it"},
+            {"key:key_1", "laptop", "when the API key laptop starts it"},
+            {"schedule:sch_1", "nightly", "when the schedule nightly starts it"},
+            {"webhook:wh_1", "deploys", "when the webhook deploys starts it"}
+          ] do
+        assert choices_line(
+                 lined("http wttr.in", "http", caller: caller, caller_name: caller_name)
+               ) =~
+                 "Always: #{whose}, http may read from and send to wttr.in without asking."
+      end
+    end
+
+    # Every storage act a shipped reagent declares reads as English: in the
+    # card's heading, under Always and in the sentence a run stops with.
+    test "each act a shipped reagent declares is an English verb wherever a question is told" do
+      english = %{
+        "read" => {"read data/a.txt", "read anything under data/", "read something under data/"},
+        "write" =>
+          {"write data/a.txt", "write anything under data/", "write something under data/"},
+        "append" =>
+          {"add to data/a.txt", "add to anything under data/", "add to something under data/"},
+        "list" => {"list data/a.txt", "list anything under data/", "list something under data/"},
+        "delete" =>
+          {"delete data/a.txt", "delete anything under data/", "delete something under data/"},
+        "exists" =>
+          {"check whether data/a.txt exists", "check whether anything under data/ exists",
+           "check whether something under data/ exists"}
+      }
+
+      manifests =
+        Path.expand("../../../../../seed/entries/*/r/*/*/cyfr-manifest.json", __DIR__)
+        |> Path.wildcard()
+
+      acts =
+        for path <- manifests,
+            %{"caps" => %{"storage" => %{"actions" => acts}}} <-
+              [path |> File.read!() |> Jason.decode!()],
+            act <- acts,
+            uniq: true,
+            do: act
+
+      assert "exists" in acts
+      assert acts -- Map.keys(english) == []
+
+      for act <- acts do
+        {heads, always, stopped} = english[act]
+        prompt = lined("storage #{act} data/", "files", operation: "#{act} data/a.txt")
+
+        heading =
+          render_component(&Question.headline/1, subject: prompt.subject)
+          |> LazyHTML.from_fragment()
+          |> LazyHTML.text()
+          |> String.split()
+          |> Enum.join(" ")
+
+        assert heading == "You want files to #{heads}, under data/."
+        assert choices_line(prompt) =~ "files may #{always} without asking."
+
+        assert Opus.Close.stopped_at_line("r:local.files", {:storage, {act, "data/"}}) =~
+                 "files wanted to #{stopped}. "
+      end
+    end
+
+    defp choices_line(prompt) do
+      render_component(&Question.choices/1,
+        id: "layer",
+        prompt: prompt,
+        offered: Question.offered(prompt),
+        myself: nil,
+        button_class: fn _primary -> "" end
+      )
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query(~s([data-test="question-always-covers"]))
+      |> LazyHTML.text()
+      |> String.split()
+      |> Enum.join(" ")
+    end
+
+    # A watched card says what its clock's end does, before it comes.
+    test "an open card says what happens when its time runs out; a left one has no clock",
+         setup do
+      view = screen!(setup)
+      {_run, ref} = Q.open!(setup.ctx, setup.reagent)
+      shows!(view, Prompt.question_id(ref))
+
+      assert has_element?(
+               view,
+               ~s([data-test="question-at-zero"]),
+               "If you do not answer before the time runs out, the work stops here. The card " <>
+                 ~s(stays, but no longer offers "This time only".)
+             )
+
+      end_views()
     end
 
     # Every left card says what its Don't allow does, a visit's in its own
-    # words, and Always only where the card offers it.
+    # words.
     test "a left card says what Don't allow does, with or without Always, for a run or a visit" do
       left = fn line, visitor ->
         {:ok, prompt} =
@@ -2990,8 +3203,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
                "Vera Visitor is waiting for you, so the visit stopped here. " <> no
 
       assert words.(left.("http api.example.com", "Vera Visitor")) ==
-               "Vera Visitor is waiting for you, so the visit stopped here. Always lets " <>
-                 "matching calls through from now on, if any come. " <> no
+               "Vera Visitor is waiting for you, so the visit stopped here. " <> no
     end
 
     # A visit's secret card with an entry to choose: its words keep the
@@ -3036,8 +3248,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
         |> Enum.join(" ")
 
       assert words ==
-               "Vera Visitor is waiting for you, so the visit stopped here. Always lets matching " <>
-                 "calls through from now on, if any come. Don't allow keeps nothing."
+               "Vera Visitor is waiting for you, so the visit stopped here. Don't allow keeps nothing."
     end
   end
 end

@@ -208,6 +208,19 @@ defmodule PrismWeb.SchedulesLiveTest do
       render_change(view, "change", %{"target" => "aqua"})
 
       assert has_element?(view, "textarea[name=line][required]")
+
+      # A scheduled turn can stop at a question, and a reagent it ran can
+      # stop at one while Aqua goes on: the form says what holds for both,
+      # never that nothing is asked.
+      refute render(view) =~ "Nothing is asked of you"
+
+      assert has_element?(
+               view,
+               "form p",
+               "What needs your answer stops and waits on your screens; Aqua may go on " <>
+                 "without it."
+             )
+
       refute has_element?(view, "input[name=function]")
       refute has_element?(view, "input[name=args]")
 

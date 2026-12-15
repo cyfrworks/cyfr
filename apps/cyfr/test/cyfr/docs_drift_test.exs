@@ -203,7 +203,7 @@ defmodule Cyfr.DocsDriftTest do
       Regex.run(~r/^\*\*Run a reagent\.\*\*.*?(?=^\*\*)/ms, doc) ||
         flunk("README.md has no **Run a reagent.** paragraph")
 
-    assert String.contains?(run, "> " <> Opus.Close.stopped_at_line()),
+    assert String.contains?(run, "> " <> first_stop()),
            "README's first run does not quote the sentence a run nobody watches stops with"
 
     assert run =~ "**Always**", "README's first run does not name the card's answer"
@@ -235,12 +235,16 @@ defmodule Cyfr.DocsDriftTest do
     assert PrismWeb.Nav.items("lite") != PrismWeb.Nav.items("dev")
   end
 
+  # What README's first run says as it stops: the http reagent, reaching
+  # example.com.
+  defp first_stop, do: Opus.Close.stopped_at_line("r:local.http", {:http, "example.com"})
+
   # What a client of a key's stopped run receives, its answer and its
   # stream's terminal event, is that one sentence: the integration guide
   # quotes it once and points there from every other mention.
   test "the integration guide quotes once the sentence a key's stopped run answers" do
     guide = SourceTree.read(Path.join(@repo_root, "integration-guide.md"))
-    quotes = length(String.split(guide, "> " <> Opus.Close.stopped_at_line())) - 1
+    quotes = length(String.split(guide, "> " <> first_stop())) - 1
 
     assert quotes == 1, "integration-guide.md quotes the stopped run's sentence #{quotes} times"
   end
