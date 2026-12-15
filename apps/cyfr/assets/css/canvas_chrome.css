@@ -394,8 +394,7 @@
 .canvas-shelf-app:focus-visible { outline: 1px solid var(--color-border-focus); outline-offset: 0; }
 
 /* In the hand the shelf keeps room for the open apps, a minimised
- * one included, so each comes back with a tap: the left end narrows to
- * its icons, an open app shows as its icon, its name in its title
+ * one included, so each comes back with a tap: an open app shows as its icon, its name in its title
  * and label, and the right end narrows to its icons: Aqua shows its orb
  * and count, its word kept as the button's name. */
 @media (width < 1024px) {
@@ -403,13 +402,18 @@
   #aqua-panel-button { font-size: 0; gap: 0; }
   #aqua-panel-button .shelf-end-count { margin-left: 6px; }
   .canvas-shelf { gap: 6px; }
-  .canvas-shell { --shelf-start: 3.25rem; }
-  .canvas-shell:has(#shell-shared-button) { --shelf-start: 5.75rem; }
-  .shelf-start .shelf-end-button { padding: 0; }
-  .shelf-start-name { display: none; }
   .canvas-shelf-app { gap: 0; padding: 0 8px; }
   .canvas-shelf-app-name { display: none; }
   .canvas-shelf-program-time { margin-left: 6px; }
+}
+
+/* The left end shows its icons alone in the hand, and on a desk too narrow
+ * to hold its names beside a docked panel and the fallback's line. */
+@media (width < 1280px) {
+  .canvas-shell { --shelf-start: 3.25rem; }
+  .canvas-shell:has(#shell-shared-button) { --shelf-start: 5.5rem; }
+  .shelf-start .shelf-end-button { padding: 0; }
+  .shelf-start-name { display: none; }
 }
 
 /* The fallback's line (PrismWeb.SystemLayer) stands in the shelf after the

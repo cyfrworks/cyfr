@@ -282,7 +282,7 @@ defmodule PrismWeb.ShellLive do
   refusal of a card's link is `not_found`, and the refusal of a visit
   address in the card also tells the person, on this view, that the
   tincture is no longer shared with them, as a refused visit does, or, of
-  a share they revoked themselves, that they stopped sharing it.
+  a share they revoked themselves, that they ended it.
   `show` opens a file of a card of the
   thread the frame's credential is bound to, a picture in the shell's
   large view over the canvas and any other file as a download, and is
@@ -570,7 +570,7 @@ defmodule PrismWeb.ShellLive do
   # of a title on the handshake (`Prima.TinctureWire`).
   @daily_title "Today"
   @no_longer_shared "This tincture is no longer shared with you."
-  @stopped_sharing "You stopped sharing this tincture."
+  @stopped_sharing "You ended this share."
   @workspace_title "Workspace thread"
   @max_handshake_title 120
 
@@ -1817,12 +1817,30 @@ defmodule PrismWeb.ShellLive do
   defp visit_refused(socket, share_id) do
     %{context: ctx} = socket.assigns
     key = {:full, share_id}
+    before = Frames.active(socket.assigns.frames)
 
     socket
     |> frames(&Frames.discard(ctx, Frames.minimise_launch(ctx, &1, key), key))
+    |> canvas_after(before)
     |> load_shared()
     |> put_flash(:error, @no_longer_shared)
   end
+
+  # Once the visit that was in front has ended, the canvas itself shows: an
+  # app of the canvas that fills its area, which the visit covered, is
+  # minimised as its own Minimise does it, so no window, the person's own of
+  # the same name among them, comes up in the visit's place.
+  defp canvas_after(socket, %{share: share, key: key} = ended) when is_binary(share) do
+    with nil <- Frames.get(socket.assigns.frames, key),
+         %{key: {:app, subject, ref}} <- Frames.active(socket.assigns.frames),
+         {:ok, socket} <- gesture(socket, subject, {:minimise, ref}) do
+      canvas_after(socket, ended)
+    else
+      _canvas_shown_or_not_ended -> socket
+    end
+  end
+
+  defp canvas_after(socket, _no_visit), do: socket
 
   # What a card's refused visit link tells the person: a share they made and
   # revoked is said as theirs, every other refusal in one sentence, whatever
@@ -1836,7 +1854,8 @@ defmodule PrismWeb.ShellLive do
     end
   end
 
-  # The notice of visits that ended, each named with whose it is, since
+  # The notice of visits that ended: the share opened ended, and another of
+  # the same tincture may still stand. Each is named with whose it is, since
   # the person may hold a tincture of their own of the same name; several
   # by how many too. Each revocation reaches the shell on its own news, so a
   # notice still standing that told earlier ends is told again with these
@@ -1873,17 +1892,17 @@ defmodule PrismWeb.ShellLive do
   defp ended_sentence([], _ctx), do: @no_longer_shared
 
   defp ended_sentence([visit], ctx),
-    do: "#{owned_name(visit, ctx)} is no longer shared with you."
+    do: "The share of #{owned_name(visit, ctx)} you opened has ended."
 
   defp ended_sentence(visits, ctx) do
     named = visits |> Enum.map(&owned_name(&1, ctx)) |> Enum.sort()
-    "#{length(visits)} tinctures are no longer shared with you: #{and_list(named)}."
+    "#{length(visits)} shares you opened have ended: #{and_list(named)}."
   end
 
   defp owned_name(%{name: name, owner: owner}, ctx) when is_binary(owner),
     do: "#{PrismWeb.People.label(owner, ctx)}'s #{name}"
 
-  defp owned_name(%{name: name}, _ctx), do: "The tincture #{name}"
+  defp owned_name(%{name: name}, _ctx), do: name
 
   defp and_list(names) do
     {init, [last]} = Enum.split(names, -1)
@@ -4628,7 +4647,8 @@ defmodule PrismWeb.ShellLive do
         {outcome, later} =
           Frames.renew(socket.assigns.context, socket.assigns.frames, frame_id, deadline)
 
-        socket = socket |> put_frames(later) |> sync_notice()
+        before = Frames.active(socket.assigns.frames)
+        socket = socket |> put_frames(later) |> canvas_after(before) |> sync_notice()
 
         if outcome == :retry,
           do: {:noreply, retry_renewal(socket, frame_id, deadline)},
@@ -4647,7 +4667,9 @@ defmodule PrismWeb.ShellLive do
   def handle_info(%Cyfr.Bus.FrameCredential{kind: :revoked, id: id}, socket) do
     case Enum.find(Frames.list(socket.assigns.frames), &(&1.share && &1.credential_id == id)) do
       %{key: key} ->
-        {:noreply, frames(socket, &Frames.end_visit(socket.assigns.context, &1, key))}
+        before = Frames.active(socket.assigns.frames)
+        socket = frames(socket, &Frames.end_visit(socket.assigns.context, &1, key))
+        {:noreply, canvas_after(socket, before)}
 
       nil ->
         {:noreply, socket}

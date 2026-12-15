@@ -1045,6 +1045,13 @@ defmodule Prism.Frames do
     t = Enum.reduce(stale, t, &drop(ctx, &2, &1))
 
     Enum.reduce(placed, t, fn {key, placement, stack, minimised, card}, t ->
+      # One brought up again is opened anew when its release moved meanwhile,
+      # as a launch is (`launch/3`).
+      t =
+        if not minimised and match?(%{minimised: true}, get(t, key)),
+          do: let_go_stale(ctx, t, key, version_digest(ctx, card)),
+          else: t
+
       cond do
         get(t, key) -> stand(t, key, placement, stack, minimised)
         minimised -> t
