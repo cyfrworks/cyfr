@@ -834,7 +834,7 @@ fn tool_calls_answer_cyfrs_results_and_refusals_as_they_are() {
     let job = probe(
         "in-turn",
         json!({"ops": [
-            tool("entry", "search", &json!({"q": 1})),
+            tool("entry", "search", &json!({"query": "vector"})),
             tool("entry", "denied", &json!({})),
             tool("entry", "busy", &json!({})),
             tool("entry", "lost", &json!({})),
@@ -871,11 +871,24 @@ fn tool_calls_answer_cyfrs_results_and_refusals_as_they_are() {
     );
     let tools = calls(&service, "tool_call", &job);
     assert_eq!(tools.len(), 4, "{:?}", service.ops());
-    // Wire-dependent: the tool's name and action beside its args, which
-    // are as the guest gave them.
+    // The body the invocation wrote is the shared vector's, byte for byte
+    // (tests/fixtures/host_api.json, which CYFR's host test answers): the
+    // tool's name and action beside its args, which are as the guest gave
+    // them.
+    let vector = support::fixture("host_api.json")["calls"]
+        .as_array()
+        .expect("the vector's calls")
+        .iter()
+        .find(|call| call["callback"] == "tool_call")
+        .expect("the tool_call vector")["body"]
+        .clone();
+    let written = cyfr_runner::wire::request_body(
+        "tool_call",
+        tools[0].args.as_object().expect("the call's args"),
+    );
     assert_eq!(
-        tools[0].args,
-        json!({"action": "search", "args": {"q": 1}, "name": "entry"})
+        written.as_str(),
+        vector.as_str().expect("the vector's body")
     );
     // The lost answer leaves what the run did unknown.
     assert_eq!(last["clean"], json!(false), "{last}");

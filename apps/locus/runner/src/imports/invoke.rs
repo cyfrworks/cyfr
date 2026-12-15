@@ -29,8 +29,9 @@
 //! its close as recorded: its result's JSON form, `ok` whatever its type
 //! says (an `err` case included); or CYFR's error when its run broke.
 //!
-//! **A tool** (`tool`) is a catalog tool call (`tool_call`), answered its
-//! result's JSON, or CYFR's refusal as it is.
+//! **A tool** (`tool`) is a catalog tool call (`tool_call`): its `name`,
+//! `action` and `args` sent apart, the args as the guest gave them,
+//! answered its result's JSON, or CYFR's refusal as it is.
 //!
 //! Each is one post for as long as it is outstanding: a child holds its
 //! permit and room from its admission to its answer.

@@ -48,6 +48,37 @@ defmodule Opus.HostTest do
   alias Prima.Instance.Wire
   alias Cyfr.Test.{AttemptFixtures, AttemptWaiter}
 
+  defmodule VectorEntry do
+    @moduledoc false
+    # `entry.search` answering the vector's answer, whatever it is asked.
+    @behaviour Prima.Provider
+
+    alias Prima.Operation
+
+    @impl true
+    def service, do: "probe"
+
+    @impl true
+    def tools do
+      [
+        Operation.tool([
+          Operation.new(
+            "entry",
+            "search",
+            "Search entries",
+            [Prima.Arg.new("query", :string)],
+            kind: :read,
+            planes: [:in_chain],
+            answers: [Prima.Arg.new("answer", :json)]
+          )
+        ])
+      ]
+    end
+
+    @impl true
+    def handle("entry", _ctx, %{"action" => "search"}), do: {:ok, %{"results" => []}}
+  end
+
   @service "wrk_host_test"
   @two_cyfrs_report %{service: "wrk_two_cyfrs", boot: "boot_two_cyfrs"}
   @untaken "the execution worker's runner ended before it took the run, so nothing ran"
@@ -1364,6 +1395,31 @@ defmodule Opus.HostTest do
   end
 
   describe "the vectors of tests/fixtures/host_api.json" do
+    # The host's table of calls says what each body carries; a runner
+    # that writes a tool call as the table says is answered as the
+    # vector's body is.
+    test "the host's table names every member of a tool call's body" do
+      {:docs_v1, _, _, _, %{"en" => moduledoc}, _, _} = Code.fetch_docs(Opus.Host)
+      [row] = for line <- String.split(moduledoc, "\n"), line =~ "| `tool_call` |", do: line
+      [_, _op, members | _] = String.split(row, "|")
+      named = for [_, member] <- Regex.scan(~r/`(\w+)`/, members), do: member
+
+      vector = Enum.find(@vectors["calls"], &(&1["callback"] == "tool_call"))
+      %{"args" => args} = Jason.decode!(vector["body"])
+
+      assert Enum.sort(named) == Enum.sort(Map.keys(args))
+
+      fixture = vector_fixture("tool_call")
+      body = Jason.encode!(WorkerWire.request_body(:tool_call, Map.take(args, named)))
+
+      raw =
+        served("tool_call", fn ->
+          fixture |> AttemptFixtures.header(body) |> Opus.Host.call(body)
+        end)
+
+      assert Jason.decode!(raw) == Jason.decode!(vector["answer"])
+    end
+
     @tag :capture_log
     test "every call's body reads, and its answer is written as the vector writes it" do
       calls = @vectors["calls"]
@@ -1384,7 +1440,10 @@ defmodule Opus.HostTest do
           |> Jason.encode!()
 
         before = now()
-        raw = fixture |> AttemptFixtures.header(body) |> Opus.Host.call(body)
+
+        raw =
+          served(op, fn -> fixture |> AttemptFixtures.header(body) |> Opus.Host.call(body) end)
+
         answer = Jason.decode!(raw)
 
         # The version is the answer's first member, as the vector writes it.
@@ -1890,7 +1949,29 @@ defmodule Opus.HostTest do
     fixture
   end
 
+  # The vector's tool call's own grant, and nothing more.
+  defp vector_fixture("tool_call") do
+    authority = Prima.Test.AuthorityFixtures.root!()
+
+    AttemptFixtures.attached!(
+      ctx: Sanctum.TestContext.local(:api),
+      authority: put_in(authority.resources.tools, ["entry.search"]),
+      reservation: true
+    )
+  end
+
   defp vector_fixture(_op), do: AttemptFixtures.attached!(ctx: Sanctum.TestContext.local(:api))
+
+  # The vector's tool call is answered by `VectorEntry` in the catalog's
+  # `entry` provider's place; the catalog is loaded again when the test
+  # ends, registered before anything is planted.
+  defp served("tool_call", fun) do
+    {:ok, {entry, _declared}} = Sanctum.Catalog.lookup("entry")
+    ExUnit.Callbacks.on_exit(fn -> Sanctum.Catalog.load!() end)
+    Sanctum.Catalog.with_providers([VectorEntry], [replacing: [entry]], fun)
+  end
+
+  defp served(_op, fun), do: fun.()
 
   # The vector's args, with the attempt and the execution they name bound to
   # the live attempt's.
@@ -1936,15 +2017,19 @@ defmodule Opus.HostTest do
   defp expected("release_child"), do: "lost"
   defp expected(op) when op in ~w(question_ask question_wait), do: "ok"
 
+  # A tool call is the vector's tool and action, granted, and answers the
+  # vector's answer: the host ran exactly the operation the body names.
+  defp expected("tool_call"), do: "ok"
+
   defp expected(op)
-       when op in ~w(oauth_token storage admit_child tool_call attached_fetch secret_get),
+       when op in ~w(oauth_token storage admit_child attached_fetch secret_get),
        do: "guest_error"
 
   defp answer_name(%{"ok" => _value}), do: "ok"
   defp answer_name(%{"error" => name}), do: name
 
   defp answered(op, answer, vector, _fixture, _before)
-       when op in ~w(complete take_rate record_denial),
+       when op in ~w(complete take_rate record_denial tool_call),
        do: assert(answer == vector, op)
 
   # An attach hands no credential over: its answer is an object, empty.
