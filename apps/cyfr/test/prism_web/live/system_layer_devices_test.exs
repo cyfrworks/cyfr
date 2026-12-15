@@ -138,6 +138,59 @@ defmodule PrismWeb.SystemLayerDevicesTest do
     %{view: view, user: user, authenticator: authenticator, client_id: client_id}
   end
 
+  # Reads of the list, as the operation's own calls count them.
+  defp reads(view) do
+    ctx = :sys.get_state(view.pid).socket.assigns.context
+
+    Arca.Repo.aggregate(
+      from(d in Arca.Schemas.DecisionLog,
+        where: d.tool == "pairing" and d.action == "list" and d.athanor_id == ^ctx.athanor_id
+      ),
+      :count
+    )
+  end
+
+  describe "the list left open" do
+    setup :devices!
+
+    # An installation allowed here connects, and another device pairs: each
+    # begins a session, which is all this CYFR announces of it.
+    test "shows a device that connects and one that comes, with one read for a notice",
+         %{view: view, user: user} do
+      instance = Arca.Test.SuiteBoot.instance()
+      ctx = :sys.get_state(view.pid).socket.assigns.context
+      key = :crypto.strong_rand_bytes(32)
+      peer = Base.encode16(key, case: :lower)
+
+      {:ok, %{id: install}} =
+        Arca.PairedClients.record_install(Sanctum.Context.actor(ctx), %{
+          user_id: user.user_id,
+          tunnel_key: key
+        })
+
+      path = ~s([data-client="#{install}"] [data-test="pairing-path"])
+      announce = fn -> Sanctum.Telemetry.session_created(instance) end
+      announce.()
+      wait_until(fn -> has_element?(view, path, "Not connected") end, 2_000, "the installation")
+
+      :ok = Sanctum.Link.channel_open(instance, "cyfr://link/test")
+      :ok = Sanctum.Link.reconcile(instance, %{peer => "direct"})
+      came = device!(ctx.athanor_id, user.user_id)
+      before = reads(view)
+      announce.()
+
+      wait_until(
+        fn -> has_element?(view, path, "Connected directly through the link.") end,
+        2_000,
+        "the connected installation"
+      )
+
+      assert has_element?(view, ~s([data-test="pairing-client"][data-client="#{came}"]))
+      assert reads(view) == before + 1
+      Cyfr.Test.Sandbox.end_views()
+    end
+  end
+
   describe "a device removed from this CYFR" do
     setup :devices!
 

@@ -46,7 +46,7 @@ defmodule Emissary.MCP.MessageTest do
     end
 
     test "the rows that answered with another code keep it" do
-      for reason <- [:invalid_api_key, :api_key_revoked],
+      for reason <- [:invalid_api_key, :api_key_revoked, :api_key_suspended],
           do: assert(code(reason) == -33002)
 
       assert code({:authorization_required, "grant expired"}) == -33001

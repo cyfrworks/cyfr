@@ -563,8 +563,9 @@ defmodule Prima.Refusal do
   @spec code_override(t() | term()) :: atom() | nil
   def code_override(%__MODULE__{reason: reason}), do: code_override(reason)
 
-  def code_override(reason) when reason in [:invalid_api_key, :api_key_revoked],
-    do: :auth_invalid
+  def code_override(reason)
+      when reason in [:invalid_api_key, :api_key_revoked, :api_key_suspended],
+      do: :auth_invalid
 
   def code_override(_reason), do: nil
 
@@ -952,8 +953,8 @@ defmodule Prima.Refusal do
   defp row({:aqua_runs_on, :missing, member}) when is_binary(member),
     do:
       {:setup_required,
-       "Aqua runs on #{member}, which is no longer in the crew — choose another crew member " <>
-         "on Aqua's card on the Aqua page"}
+       "Aqua is set to run on #{member}, which is not in the crew — on the Aqua page, make a " <>
+         "crew member or choose the one Aqua runs on"}
 
   defp row({:aqua_runs_on, :disabled, member}) when is_binary(member),
     do:
@@ -1379,6 +1380,14 @@ defmodule Prima.Refusal do
 
   defp row(:invalid_api_key), do: {:unauthenticated, "Invalid API key"}
   defp row(:api_key_revoked), do: {:unauthenticated, "API key has been revoked"}
+
+  # A key a declared restore suspended: it waits for its person, where the
+  # restore checklist stands on their pages.
+  defp row(:api_key_suspended),
+    do:
+      {:unauthenticated,
+       "This API key waits to be re-enabled, since this CYFR was restored from a backup — " <>
+         "open CYFR and press Re-enable beside the key, under This CYFR was restored from a backup"}
 
   defp row(:invalid_credential),
     do: {:unauthenticated, "The presented credential is not valid — sign in again"}
@@ -2248,6 +2257,17 @@ defmodule Prima.Refusal do
       {:conflict,
        "#{member} stopped: its record of this thread was removed while it worked. Send a " <>
          "message to start over."}
+
+  # A usage or rate limit, as a program's driver or a model reagent names
+  # it: where another model is chosen, then the words as below.
+  defp harness(member, {:provider, limited, text})
+       when limited in ["rate_limited", "rate-limited"] and is_binary(text) do
+    {class, said} = harness(member, {:provider, "limit", text})
+
+    {class,
+     "#{member} reached a usage or rate limit. To go on before it lifts, choose another model: " <>
+       "on the Aqua page, press Edit on the crew member's row. " <> said}
+  end
 
   # The provider's or the program's own words, masked of credential shapes
   # as every sentence a guest is answered is.

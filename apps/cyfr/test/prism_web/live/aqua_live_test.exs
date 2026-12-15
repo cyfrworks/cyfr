@@ -1116,9 +1116,8 @@ defmodule PrismWeb.AquaLiveTest do
       end)
 
       for {edit, reason, shown} <- [
-            {%{"member" => "ghost"}, {:aqua_runs_on, :missing, "ghost"},
-             "Runs on ghost · no program or key yet"},
-            {%{"member" => "explorer"}, nil, "Runs on Explorer · gemini · gemini-pro-latest"}
+            {%{"member" => "ghost"}, {:aqua_runs_on, :missing, "ghost"}, []},
+            {%{"member" => "explorer"}, nil, ["Runs on Explorer · gemini · gemini-pro-latest"]}
           ] do
         {:ok, _} =
           Cyfr.Test.AquaTool.call(ctx, Map.merge(%{"action" => "update", "name" => "aqua"}, edit))
@@ -1129,8 +1128,8 @@ defmodule PrismWeb.AquaLiveTest do
           do: assert(said.(view) == Prima.Refusal.message(reason)),
           else: refute(has_element?(view, ~s(#aqua-card-aqua [data-test="aqua-runs-on-refused"])))
 
-        # Runs on names the member the file holds, one the crew lacks too.
-        assert words(view, runs_on) == [shown]
+        # Runs on names a member the crew holds, never one it lacks.
+        assert words(view, runs_on) == shown
         assert has_element?(view, runs_here) == (reason == nil)
       end
 
@@ -1143,6 +1142,31 @@ defmodule PrismWeb.AquaLiveTest do
 
       send_update_agents(view, load: true)
       assert said.(view) == Prima.Refusal.message({:aqua_runs_on, :disabled, "explorer"})
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "with its only crew member deleted, Aqua's page says neither that it runs on one " <>
+           "nor to choose another",
+         %{conn: conn, ctx: ctx} do
+      :ok = member!(ctx, "explorer")
+
+      on_exit(fn ->
+        Cyfr.Test.AquaTool.call(ctx, %{"action" => "update", "name" => "aqua", "member" => nil})
+      end)
+
+      for call <- [
+            %{"action" => "update", "name" => "aqua", "member" => "explorer"},
+            %{"action" => "delete", "name" => "explorer"}
+          ],
+          do: assert({:ok, _} = Cyfr.Test.AquaTool.call(ctx, call))
+
+      {view, _html} = mount_athanor(conn, "/aqua")
+      settled(fn -> has_element?(view, ~s([data-test="aqua-state"]), "Not ready") end, "Aqua")
+      refute has_element?(view, ~s([data-test="crew-row"]))
+      header = view |> element("#aqua-header") |> render()
+      refute header =~ "Runs on"
+      refute header =~ "another"
+      assert header =~ "make a crew member or choose the one Aqua runs on"
       Cyfr.Test.Sandbox.end_views()
     end
 
@@ -5426,6 +5450,44 @@ defmodule PrismWeb.AquaLiveTest do
       own_terminal!(view)
       assert sign_in_terminal!(view)
       assert has_element?(view, new <> ~s( input[name="name"][value="Maker"]))
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # Chosen again, a program shows the models it listed last while it is
+    # asked: what the form shows is not yet what Make takes, so Make waits
+    # for this ask's list and the form says so.
+    test "while a program is asked again the form says so and Make waits for its list",
+         %{conn: conn, ctx: ctx} do
+      fake = backends!()
+      row = brain_row!(ctx, "claude-code")
+      brain = "program:claude-code"
+      new = "#aqua-new-member"
+      listed = new <> ~s( option[value="opus"])
+      waits = new <> ~s( [data-test="make-waits"])
+      make = new <> ~s( button[type="submit"])
+
+      {view, _html} = mount_athanor(conn, "/aqua")
+      choose!(view, new, "Maker", brain)
+      lists!(fake, row, fn -> has_element?(view, make <> ":not([disabled])") end)
+      refute has_element?(view, waits)
+
+      view |> form(new, %{"name" => "Maker", "brain" => ""}) |> render_change()
+      view |> form(new, %{"name" => "Maker", "brain" => brain}) |> render_change()
+      settled(fn -> has_element?(view, waits) end, "the program asked again")
+      assert has_element?(view, listed)
+      assert has_element?(view, waits, "You can make the crew member once it is here.")
+      assert has_element?(view, make <> "[disabled]")
+
+      # A press already on its way writes nothing and says nothing failed.
+      pick = %{"name" => "Maker", "brain" => brain, "model" => "opus"}
+      html = view |> with_target("#aqua-agents") |> render_submit("make_member", pick)
+      refute html =~ "nothing was changed"
+      assert {:error, _} = get_agent(ctx, "Maker")
+
+      lists!(fake, row, fn -> has_element?(view, make <> ":not([disabled])") end)
+      refute has_element?(view, waits)
+      assert view |> form(new, pick) |> render_submit() =~ "Made Maker."
+      assert {:ok, %{"model" => "opus"}} = get_agent(ctx, "Maker")
       Cyfr.Test.Sandbox.end_views()
     end
 

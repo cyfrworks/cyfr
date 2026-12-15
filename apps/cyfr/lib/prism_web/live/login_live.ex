@@ -642,8 +642,15 @@ defmodule PrismWeb.LoginLive do
               by pressing Open CYFR in the CYFR app that set it up.
             </p>
             <p data-test="setup-link-where" class="text-sm text-gray-300 leading-relaxed">
-              Where CYFR runs on a computer of its own, <code class="text-gray-100">cyfr up</code>
-              prints its setup link there; a hosted CYFR's comes from its host.
+              At the computer CYFR runs on, <code class="text-gray-100">cyfr up</code>
+              prints its setup link for a browser; a hosted CYFR's comes from its host.
+            </p>
+            <p data-test="setup-over-ssh" class="text-sm text-gray-300 leading-relaxed">
+              Over SSH, <code class="text-gray-100">cyfr up</code>
+              prints a link for the CYFR app alone: open that one in the app. To use a browser
+              instead, run <code class="text-gray-100">cyfr access browser</code>
+              there first. It gives CYFR an address your browser reaches, and prints the setup
+              link for it.
             </p>
           </div>
 

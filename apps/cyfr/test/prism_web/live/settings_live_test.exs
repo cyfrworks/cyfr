@@ -144,6 +144,23 @@ defmodule PrismWeb.SettingsLiveTest do
                Sanctum.shared_address(Arca.Test.SuiteBoot.instance()) <> "/invite#"
              )
 
+      # It stands under the button that made it, before this CYFR's own
+      # link and its Copy, and takes the keyboard, which brings it into view.
+      section = view |> element("#invite-cyfr") |> render()
+
+      assert [created, made, own] =
+               for(
+                 name <- ~w(invitation-create invitation-new invitation-private),
+                 do: section |> :binary.match(~s(data-test="#{name}")) |> elem(0)
+               )
+
+      assert created < made and made < own
+
+      assert has_element?(
+               view,
+               ~s([data-test="invitation-new"][tabindex="-1"][phx-mounted*="focus"])
+             )
+
       # The link names whom it is for; it is bound to no installation.
       assert view |> element(~s([data-test="invitation-for"])) |> render() |> words() ==
                "Send this link to uj-wren. It is shown only now."

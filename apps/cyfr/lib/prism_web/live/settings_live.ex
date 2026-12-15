@@ -1532,41 +1532,6 @@ defmodule PrismWeb.SettingsLive do
               after seven days.
             </p>
 
-            <div :if={@new_invitation} data-test="invitation-new" class="mb-4 space-y-2">
-              <p class="text-xs text-gray-400" data-test="invitation-for">
-                Send this link to {if @new_invitation.name,
-                  do: @new_invitation.name,
-                  else: "the person you invite"}. It is shown only now.
-              </p>
-              <p :if={@new_invitation.app} class="text-xs text-gray-400" data-test="invitation-app">
-                It admits their CYFR app {@new_invitation.app.code} alone, whose check is {@new_invitation.app.check}:
-                they paste it into their app's <strong>Connect</strong>.
-              </p>
-              <p
-                :if={@new_invitation.local}
-                class="text-xs text-yellow-400"
-                data-test="invitation-local"
-              >
-                This address opens only on this computer. To invite someone on another computer,
-                make CYFR reachable there first with <code>cyfr access</code>.
-              </p>
-              <div class="flex gap-2 items-center">
-                <code
-                  data-test="invitation-link"
-                  class="flex-1 text-xs text-gray-200 bg-gray-800 rounded px-2 py-2 break-all"
-                >
-                  {@new_invitation.link}
-                </code>
-                <.button
-                  variant="ghost"
-                  data-test="invitation-copy"
-                  phx-click={JS.dispatch("phx:clipboard", detail: %{text: @new_invitation.link})}
-                >
-                  Copy
-                </.button>
-              </div>
-            </div>
-
             <p
               :if={@unread[:invitations]}
               class="text-sm mb-4"
@@ -1635,6 +1600,52 @@ defmodule PrismWeb.SettingsLive do
                 Create an invitation link
               </.button>
             </form>
+
+            <%!-- The link just made, shown once: under the button that made it,
+                  and brought into view with the keyboard, since a long page
+                  holds this CYFR's own link, with a Copy of its own, below. --%>
+            <div
+              :if={@new_invitation}
+              id={"invitation-new-#{@new_invitation.id}"}
+              data-test="invitation-new"
+              tabindex="-1"
+              phx-mounted={JS.focus()}
+              class="mt-4 space-y-2 scroll-mb-4 rounded-lg border border-blue-800 p-3 focus:outline-none"
+            >
+              <p class="text-xs text-gray-400" data-test="invitation-for">
+                Send this link to {if @new_invitation.name,
+                  do: @new_invitation.name,
+                  else: "the person you invite"}. It is shown only now.
+              </p>
+              <p :if={@new_invitation.app} class="text-xs text-gray-400" data-test="invitation-app">
+                It admits their CYFR app {@new_invitation.app.code} alone, whose check is {@new_invitation.app.check}:
+                they paste it into their app's <strong>Connect</strong>.
+              </p>
+              <p
+                :if={@new_invitation.local}
+                class="text-xs text-yellow-400"
+                data-test="invitation-local"
+              >
+                This address opens only on this computer. To invite someone on another computer,
+                make CYFR reachable there first with <code>cyfr access</code>.
+              </p>
+              <div class="flex gap-2 items-center">
+                <code
+                  data-test="invitation-link"
+                  class="flex-1 text-xs text-gray-200 bg-gray-800 rounded px-2 py-2 break-all"
+                >
+                  {@new_invitation.link}
+                </code>
+                <.button
+                  variant="ghost"
+                  data-test="invitation-copy"
+                  phx-click={JS.dispatch("phx:clipboard", detail: %{text: @new_invitation.link})}
+                >
+                  Copy
+                </.button>
+              </div>
+            </div>
+
             <p
               :if={@context.platform_admin}
               class="mt-2 text-xs text-gray-500"
