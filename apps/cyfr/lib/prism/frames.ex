@@ -797,14 +797,27 @@ defmodule Prism.Frames do
 
   @doc """
   Show `card` as the active `full` launch, opening it first when none is
-  held, and settle visibility.
+  held, and settle visibility. One held at another release than the card's
+  version now has is let go and opened anew, as a visit is (`visit/4`).
   """
   @spec launch(Context.t(), t(), card()) :: t()
   def launch(%Context{} = ctx, %__MODULE__{} = t, card) do
     key = {:full, card.id}
+    t = if get(t, key), do: let_go_stale(ctx, t, key, version_digest(ctx, card)), else: t
     t = open(t, ctx, key, card, :full, 0, false)
     settle(ctx, activate(t, key))
   end
+
+  # The launch held under `key` let go when it was opened at a release other
+  # than `digest`; a release that could not be read leaves it as it is.
+  defp let_go_stale(ctx, t, key, {:ok, digest}) do
+    case get(t, key) do
+      %{digest: held} when is_binary(held) and held != digest -> drop(ctx, vacate(t, key), key)
+      _current_or_none -> t
+    end
+  end
+
+  defp let_go_stale(_ctx, t, _key, {:error, _unread}), do: t
 
   @doc """
   Show the visit of the tincture share `share_id` as the active `full`
@@ -833,11 +846,7 @@ defmodule Prism.Frames do
       when is_binary(share_id) do
     key = {:full, share_id}
 
-    t =
-      case get(t, key) do
-        %{digest: digest} when digest != tincture.release_digest -> drop(ctx, vacate(t, key), key)
-        _current_or_none -> t
-      end
+    t = let_go_stale(ctx, t, key, {:ok, tincture.release_digest})
 
     case get(t, key) do
       %{state: :frozen} ->
@@ -854,12 +863,7 @@ defmodule Prism.Frames do
           %{state: :live} = frame ->
             t =
               t
-              |> hold(%{
-                frame
-                | share: share_id,
-                  owner: owner_id(visit),
-                  digest: tincture.release_digest
-              })
+              |> hold(%{frame | share: share_id, owner: owner_id(visit)})
               |> remember_mint(frame)
 
             settle(ctx, activate(t, key))
@@ -1505,6 +1509,7 @@ defmodule Prism.Frames do
           credential_id: minted.id,
           bearer: minted.credential,
           deadline: minted.deadline,
+          digest: digest,
           state: :live,
           visible: true
       }

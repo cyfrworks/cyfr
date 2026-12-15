@@ -2937,6 +2937,35 @@ defmodule PrismWeb.ShellCanvasTest do
       assert length(Enum.filter(opened(view), & &1.share)) == 1
     end
 
+    test "the owner's own window of a tincture changed since it was opened opens what it is " <>
+           "now, the one unchanged comes back as it was",
+         %{ada_conn: ada_conn, ada_person: owner} do
+      view = shell!(ada_conn)
+
+      press = fn ->
+        render_hook(view, "focus_named", %{"publisher" => "local", "name" => "keeper"})
+      end
+
+      press.()
+      %{id: first} = Frames.active(frames(view))
+      render_click(view, "frame_minimise", %{"frame" => first})
+      press.()
+      assert %{id: ^first} = Frames.active(frames(view))
+
+      lay!(owner, "keeper", "1.1.0", %{"entry" => "index.html"}, [
+        {"index.html", "<html><head></head><body>filled</body></html>"}
+      ])
+
+      actor = Sanctum.Context.actor(owner)
+      changed = Cyfr.Bus.Tinctures.new(actor, :changed)
+      :ok = Cyfr.Bus.broadcast(actor, Cyfr.Bus.tinctures(actor), changed)
+      settle!(view, fn -> Enum.any?(assigns(view).tinctures, &(&1.version == "1.1.0")) end)
+      press.()
+      assert %{id: second, reference: %{version: "1.1.0"}} = Frames.active(frames(view))
+      assert second != first
+      assert row(first).state == "revoked"
+    end
+
     test "a visit whose frame another window's opening let go before the revocation's news " <>
            "still says the words, once",
          %{conn: conn, everyone: share, ada_person: ada_person} do

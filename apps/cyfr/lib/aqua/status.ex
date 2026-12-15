@@ -28,8 +28,9 @@ defmodule Aqua.Status do
   stream's deadline bound after that opening, and the status last told.
   It hears the athanor's vault entries, its entries and its agents, which
   move a brain's readiness (choosing what Aqua runs on rewrites the
-  agents), each settling only the athanor of the CYFR the message names, and reads the status again a second after a burst of
-  them settles; it reads every watched athanor's status again on a
+  agents), each settling only the athanor of the CYFR the message names,
+  and reads the status again a second after a burst of them settles; it
+  reads every watched athanor's status again on a
   minute's tick, after the kept context is established again
   (`Sanctum.Tenancy.revalidate/1`): a context that no longer stands, or
   an expired opening, drops the athanor. A watch belongs to one opening
