@@ -149,8 +149,8 @@ defmodule Prima.EntryRef do
   def parse(_), do: {:error, "a reference must be a string"}
 
   defp kindless(ref) do
-    {:error,
-     "a reference begins with its kind: r: for a reagent, t: for a tincture (r:#{published(ref)})"}
+    ref = published(ref)
+    {:error, "a reference begins with its kind: r: for a reagent, t: for a tincture (r:#{ref})"}
   end
 
   defp not_a_kind(kind, rest) do

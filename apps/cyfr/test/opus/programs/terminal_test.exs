@@ -232,14 +232,13 @@ defmodule Opus.Programs.TerminalTest do
 
       said = fn caller ->
         {:ok, %{programs: listed}} =
-          held("list", "programs", Operations.handle("programs", caller, %{"action" => "list"}))
+          list = Operations.handle("programs", caller, %{"action" => "list"})
 
         {:ok, got} =
-          held(
-            "get",
-            "program",
-            Operations.handle("programs", caller, %{"action" => "get", "name" => row.name})
-          )
+          get = Operations.handle("programs", caller, %{"action" => "get", "name" => row.name})
+
+        held("list", "programs", list)
+        held("get", "program", get)
 
         {Enum.find_value(listed, &(&1.name == row.name && &1.status)), got.status}
       end

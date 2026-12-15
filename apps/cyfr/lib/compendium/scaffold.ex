@@ -285,8 +285,9 @@ defmodule Compendium.Scaffold do
             # Files stand here whether or not a build of them ever did, so
             # the sentence claims no entry that works.
             {:error,
-             "There are already files for #{local_ref(kind, name, version)}, so nothing was " <>
-               "made. Files are not a build: inspect the entry to see whether it is built."}
+             {:conflict,
+              "There are already files for #{local_ref(kind, name, version)}, so nothing was " <>
+                "made. Files are not a build: inspect the entry to see whether it is built."}}
 
           true ->
             :ok
