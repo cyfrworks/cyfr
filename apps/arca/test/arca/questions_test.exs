@@ -719,6 +719,27 @@ defmodule Arca.QuestionsTest do
       assert Arca.Repo.get(QuestionAnswer, deny.id)
     end
 
+    test "a declared restore ends an open step question whose deadline passed, as a run's" do
+      threads = Arca.Test.Actor.local()
+      {:ok, day} = Arca.Test.Days.thread(threads)
+      turn = turn!(threads, day)
+      run = run!()
+      of_run = admit!(run)
+      lapsed = admit_turn!(%{turn_id: turn.id})
+      waiting = admit_turn!(%{turn_id: turn.id, step_id: "step_2"})
+
+      {2, _} =
+        Arca.Repo.update_all(from(q in Question, where: q.ref in ^[lapsed.ref, of_run.ref]),
+          set: [deadline: past()]
+        )
+
+      {:ok, _} = SecurityTransitions.mark_restore(Arca.Test.Actor.platform(), :none)
+      {:ok, _} = SecurityTransitions.restore(Arca.Test.Actor.instance(), slot: :none)
+
+      assert {state(of_run.ref), state(lapsed.ref), state(waiting.ref)} ==
+               {"ended", "ended", "ended"}
+    end
+
     test "an end leaves the run's left questions left" do
       run = run!()
       asked = admit!(run)

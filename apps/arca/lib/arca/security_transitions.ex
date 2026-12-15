@@ -977,6 +977,12 @@ defmodule Arca.SecurityTransitions do
       set: [state: "uncertain", reason: "restored", settled_at: now]
     )
 
+    # Before the turns: a turn's end leaves a step question past its
+    # deadline waiting on its person.
+    Arca.Repo.update_all(from(q in Question, where: q.state == "open"),
+      set: [state: "ended", decided_at: now]
+    )
+
     turn_ids = Arca.TurnStorage.restored!(instance)
 
     Arca.Repo.update_all(
@@ -984,10 +990,6 @@ defmodule Arca.SecurityTransitions do
         where: s.turn_id in ^turn_ids and s.dispatch_state in ^Prima.TurnState.opening_states()
       ),
       set: [dispatch_state: "uncertain", outcome: "uncertain", ended_at: now]
-    )
-
-    Arca.Repo.update_all(from(q in Question, where: q.state == "open"),
-      set: [state: "ended", decided_at: now]
     )
 
     %{
