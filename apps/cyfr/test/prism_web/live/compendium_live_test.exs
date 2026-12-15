@@ -211,9 +211,10 @@ defmodule PrismWeb.CompendiumLiveTest do
   # What a push does is said before it: the name it is published under,
   # that its source goes with it, and that it stays.
   test "Push says under which name, that the source goes too, and that it stays",
-       %{conn: conn, ctx: ctx} do
+       %{conn: conn} do
     {view, _html} = listed_page(conn)
     render_click(view, "ask_push", %{"ref" => "r:local.shelf-tool:1.0.0"})
+    ctx = :sys.get_state(view.pid).socket.assigns.context
     {:ok, slug} = Sanctum.Namespace.lookup_status(ctx.instance, ctx.user_id)
 
     assert %{title: "Push shelf-tool 1.0.0 to the registry?", sentence: sentence} = ask_card(view)

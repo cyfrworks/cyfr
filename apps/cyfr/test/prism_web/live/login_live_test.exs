@@ -909,25 +909,37 @@ defmodule PrismWeb.LoginLiveTest do
 
     test "a verification and an appeal stay until the person goes on from them",
          %{conn: conn, dir: dir} do
-      for {args, path, answer, words} <- [
-            {%{"action" => "verify_publisher", "slug" => "acme.com"},
-             "/v1/namespaces/publisher/verify", %{"slug" => "acme.com"}, "acme.com is verified."},
-            {%{
-               "action" => "appeal",
-               "action_type" => "takedown",
-               "action_ref" => "c1",
-               "argument" => "It is mine."
-             }, "/v1/appeals", %{"id" => "a1"},
-             "Your appeal is filed. Moderators review every appeal."}
+      verify = %{"action" => "verify_publisher", "slug" => "acme.com"}
+
+      appeal = %{
+        "action" => "appeal",
+        "action_type" => "takedown",
+        "action_ref" => "c1",
+        "argument" => "It is mine."
+      }
+
+      asked = asked!(conn, dir, verify)
+
+      registry(asked.account, fn
+        %{path: "/v1/namespaces/publisher/verify"} ->
+          {200, Sanctum.Test.RegistryStub.answer(%{"slug" => "acme.com"})}
+
+        %{path: "/v1/appeals"} ->
+          {201, Sanctum.Test.RegistryStub.answer(%{"id" => "a1"})}
+      end)
+
+      for {args, words} <- [
+            {verify, "acme.com is verified."},
+            {appeal, "Your appeal is filed. Moderators review every appeal."}
           ] do
-        asked = asked!(conn, dir, args)
-
-        registry(asked.account, fn %{path: ^path} ->
-          {200, Sanctum.Test.RegistryStub.answer(answer)}
-        end)
-
+        {:ok, %{request: map}} = Compendium.Providers.Registry.handle(asked.ctx, args)
+        {:ok, request} = Prima.SignIn.decode(map)
         {:ok, view, _html} = live(asked.conn, ~p"/login")
-        render_hook(view, "account_answer", %{"answer" => signed_at_pages(asked)})
+
+        render_hook(view, "account_answer", %{
+          "answer" => signed_at_pages(%{asked | request: request})
+        })
+
         assert came_of!(view) == words
         went_on!(view, asked.ctx)
       end

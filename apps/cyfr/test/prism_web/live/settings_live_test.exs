@@ -1579,8 +1579,12 @@ defmodule PrismWeb.SettingsLiveTest do
     test "a hosted CYFR's administrator is sent to no machine that runs CYFR" do
       admin = person!(true)
       Cyfr.Test.SanctumValues.browser!({:domain, "https://studio.example.com"})
+      {view, _html} = mount_athanor(admin.conn, "/settings", admin.own)
+
+      # The test's own requests come in at the private address, so the CYFR
+      # has none only once the page is open; the setup is drawn after.
       Cyfr.Test.SanctumValues.private!(nil)
-      {view, _html} = mount_athanor(admin.conn, "/settings?setup=1", admin.own)
+      view |> element(~s([data-test="setup-open"])) |> render_click()
 
       [setup] = texts(view, ~s([data-test="setup"]))
       refute setup =~ "machine"

@@ -1218,7 +1218,7 @@ defmodule PrismWeb.ProgramsLiveTest do
       refute has_element?(view, ~s(tr[data-name="opencode"] [data-test="check"]))
 
       {:ok, _row} =
-        Arca.ProgramStorage.update(ctx(athanor), "opencode", %{hosts: ["opencode.ai"]})
+        Arca.ProgramStorage.update(ctx(athanor), "opencode", %{hosts: ~s(["opencode.ai"])})
 
       {view, _html} = mount_athanor(conn, "/programs", athanor)
       assert cell(view, "opencode", "state") == "Not checked"
