@@ -2893,11 +2893,14 @@ defmodule PrismWeb.ShellCanvasTest do
            "it minimised",
          %{conn: conn, ctx: ctx, user: user, athanor: athanor, everyone: share, ada_person: owner} do
       tincture!(ctx, "keeper")
-      two_canvases!(ctx, user, athanor)
+
+      two_canvases!(ctx, user, athanor, %{
+        "hand" => posture([app("t:local.clock", "full"), app("t:local.keeper", "full", 1)])
+      })
+
       view = shell!(conn)
       view |> element("#canvas-hook") |> render_hook("posture", %{"posture" => "hand"})
       settle!(view, fn -> assigns(view).posture == "hand" end)
-      for name <- ["clock", "keeper"], do: open!(view, "t:local." <> name)
       assert %{placement: :full, reference: %{name: "keeper"}} = Frames.active(frames(view))
       render_hook(view, "open_visit", %{"share" => share.id})
       assert %{share: share_id} = Frames.active(frames(view))

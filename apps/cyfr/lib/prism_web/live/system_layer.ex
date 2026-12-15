@@ -3131,7 +3131,7 @@ defmodule PrismWeb.SystemLayer do
         id={"#{@id}-held-back"}
         data-test="held-back"
         role="status"
-        class="pointer-events-none absolute bottom-10 left-2 z-[67] max-w-xs rounded-md bg-black/70 px-2 py-1 text-xs text-white/90"
+        class="pointer-events-none absolute bottom-12 left-2 z-[67] max-w-xs rounded-md bg-black/70 px-2 py-1 text-xs text-white/90"
       >
         Something on your canvas is waiting for your answer. Go back to the canvas to see it.
       </p>
