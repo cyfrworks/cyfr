@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,6 +25,7 @@ import (
 	"golang.org/x/net/proxy"
 
 	"github.com/cyfr/codex/internal/account"
+	"github.com/cyfr/codex/internal/holder"
 	"github.com/cyfr/codex/internal/link"
 	"github.com/cyfr/codex/internal/shell"
 )
@@ -888,6 +890,99 @@ func TestASetupLeftAndComeBackToInOneRunKeepsItsPassphrase(t *testing.T) {
 	other.in.Store(true)
 	if next := open(other, map[string]string{"address": home, "kept": "true"}); next == p || next == "" {
 		t.Fatalf("a new run shows %q", next)
+	}
+}
+
+// openLinked opens the CYFR the link vectors' link reaches, once let in,
+// and answers its address and that link.
+func (la *linkedApp) openLinked(t *testing.T) (home, text string) {
+	t.Helper()
+	la.in.Store(true)
+	text, l := linkVector(t, "")
+	home = l.Public().Address(l.Port)
+	la.post(t, "/bootstrap/connect", map[string]string{"address": text})
+	done := la.connect(t, "/bootstrap/connect", map[string]string{"address": text, "again": "true"})
+	if m := la.next(t); m.Type != TypeHome {
+		t.Fatalf("main heard %+v", m)
+	}
+	la.ready(home)
+	if got := answered(t, done); got.Next != "/" {
+		t.Fatalf("Connect answered %+v", got)
+	}
+	la.opened(t, home)
+	return home, text
+}
+
+// requestOf is the request of the installation key the list keeps for home.
+func (la *linkedApp) requestOf(t *testing.T, home string) string {
+	t.Helper()
+	list, err := la.Homes.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	k, err := link.ParseInstallKey(list.Homes[home].InstallKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return link.Request(link.InstallPublic(k))
+}
+
+// An app left open at a CYFR reached by its link, which that CYFR lets in
+// no more, as after a restore, shows this computer's request on the
+// device's lock page, the same one a reopened app shows, once the link is
+// silent; let in again, the page asks for the passphrase.
+func TestAnOpenAppShowsItsRequestOnceItsCYFRNoLongerLetsItIn(t *testing.T) {
+	dir := t.TempDir()
+	const phrase = "abandon ability able about above absent"
+	la := newLinkedApp(t, dir)
+	rec, err := holder.NewSoftware([]byte(phrase))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.Identifier, rec.Directory = "per_"+strings.Repeat("e", 64), account.DefaultDirectory
+	if err := rec.Save(la.Record); err != nil {
+		t.Fatal(err)
+	}
+	home, _ := la.openLinked(t)
+	request := la.requestOf(t, home)
+
+	la.in.Store(false)
+	la.stub.CloseClientConnections() // as the restore ends every one
+	la.form("/unlock", url.Values{"secret": {phrase}})
+	page := ""
+	for deadline := time.Now().Add(10 * time.Second); !strings.Contains(page, request); time.Sleep(10 * time.Millisecond) { // sleep-ok: the page's next reading
+		if page = la.get("/").Body.String(); time.Now().After(deadline) {
+			t.Fatalf("the open app never showed its request:\n%s", page)
+		}
+	}
+	la.in.Store(true)
+	for deadline := time.Now().Add(10 * time.Second); !strings.Contains(page, `action="/unlock"`); time.Sleep(10 * time.Millisecond) { // sleep-ok: the page's next reading
+		if page = la.get("/").Body.String(); time.Now().After(deadline) {
+			t.Fatalf("let in again, the page does not ask for the passphrase:\n%s", page)
+		}
+	}
+}
+
+// On the passkey road the chooser's Try again at the CYFR open, reached by
+// its link, asks that link first: not let in any more, it answers this
+// computer's request and loads nothing, and once let in, the way on.
+func TestTryAgainAtALinksCYFRAnswersTheRequestOnceItNoLongerLetsThisComputerIn(t *testing.T) {
+	la := newLinkedApp(t, t.TempDir())
+	home, _ := la.openLinked(t)
+	la.in.Store(false)
+	for _, body := range []map[string]string{{"address": home}, {"address": home, "again": "true"}} {
+		if got := la.post(t, "/bootstrap/connect", body); got.Join == nil || got.Join.Request != la.requestOf(t, home) || got.Home != home || got.Next != "" {
+			t.Fatalf("Try again answered %+v", got)
+		}
+	}
+	la.offline.Store(true)
+	if got := la.post(t, "/bootstrap/connect", map[string]string{"address": home}); got.Join == nil || !got.Join.Offline {
+		t.Fatalf("with the relay out of reach Try again answered %+v", got)
+	}
+	la.offline.Store(false)
+	la.in.Store(true)
+	if got := la.post(t, "/bootstrap/connect", map[string]string{"address": home, "again": "true"}); got.Next != "/" || got.Join != nil {
+		t.Fatalf("let in, Try again answered %+v", got)
 	}
 }
 

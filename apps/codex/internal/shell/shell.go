@@ -50,6 +50,7 @@ import (
 	"github.com/cyfr/codex/internal/account"
 	"github.com/cyfr/codex/internal/disk"
 	"github.com/cyfr/codex/internal/holder"
+	"github.com/cyfr/codex/internal/link"
 	"github.com/cyfr/codex/internal/ops"
 	"github.com/cyfr/codex/internal/refusal"
 )
@@ -91,6 +92,10 @@ type Config struct {
 	// in is refused for good, and spent then from the entry that keeps it
 	// (Clients, ClientRecord.Link).
 	Invitation string
+	// Ask asks a CYFR reached by its link to let this computer in, as
+	// Connect does (link.Tunnel.Ask): link.ErrNotLetIn is its silence. nil
+	// for any other CYFR.
+	Ask func(context.Context) error
 	// Passphrase holds the passphrase a software setup showed for every
 	// shell of one run of the program (the CYFR app's or a box's screen),
 	// so a setup left and come back to keeps the one it showed; nil holds
@@ -273,10 +278,11 @@ type Shell struct {
 	// typed is the name the last Set up or Make my account form carried,
 	// drawn into its field again where that form is shown after a refusal.
 	typed string
-	// unreached marks a lock CYFR's going away made, while its sentence is
-	// the notice: a reading that finds CYFR answering again clears both,
-	// only for the lock it was begun after (reached). Each such lock takes
-	// the next mark, from losses.
+	// unreached marks a lock CYFR's going away made, or an unlock that met
+	// its silence over the link, while its sentence is the notice: a
+	// reading that finds CYFR answering again clears both, only for the
+	// one it was begun after (reached). Each takes the next mark, from
+	// losses.
 	unreached, losses uint64
 	making            *making
 	// unfinished is an account being made that a run before this one
@@ -722,9 +728,12 @@ type View struct {
 	Code   string
 	AddURL string
 	Key    string
-	// Unreached is a lock page whose lock CYFR's going away made, until
-	// CYFR answers again.
+	// Unreached is a lock page whose lock CYFR's going away made, or whose
+	// unlock met its silence over the link, until CYFR answers again.
 	Unreached bool
+	// Request is this computer's request to a CYFR reached by its link,
+	// with the code and check beside it, on a lock page.
+	Request, RequestCode, RequestCheck string
 	// Service is the account service's origin: the add page is at it,
 	// which the device that approves must show beside the code, and so
 	// are the pages that remove a key whose PIN or passphrase is lost.
@@ -900,6 +909,11 @@ func (s *Shell) known() View {
 			"&alg=ed25519&kind=device&code=" + v.Code
 	case s.ch == nil:
 		v.Page, v.Service, v.Unreached = PageLocked, account.Directory{URL: s.cfg.Directory}.Origin(), s.unreached != 0
+		if k, err := link.ParseInstallKey(s.here.InstallKey); err == nil {
+			p := link.InstallPublic(k)
+			v.Request = link.Request(p)
+			v.RequestCode, v.RequestCheck = link.Code(p)
+		}
 	case s.confirm != nil:
 		v.Page, v.Confirm = PageConfirm, s.confirm
 	case s.passkey != nil:
@@ -1239,6 +1253,7 @@ func (s *Shell) createOpened(ctx context.Context, name, accepted string, secret 
 		return ""
 	}
 	key, err := openKey(s.rec, secret)
+	erase(secret) // before any network; the deferred one is every other exit's
 	if err != nil {
 		s.say("%s", s.sentence(err))
 		return ""
@@ -1289,9 +1304,10 @@ func (s *Shell) directoryConfig(ctx context.Context) (account.Config, error) {
 
 // answers is nil when CYFR answers an HTTP request at its address now
 // with anything but a server's failure, which a proxy in front of a CYFR
-// that is starting answers, and otherwise why not.
-func (s *Shell) answers(ctx context.Context) error {
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+// that is starting answers, and otherwise why not: for one reached by its
+// link that does not answer, what the link says (Config.Ask).
+func (s *Shell) answers(parent context.Context) error {
+	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.cfg.Address+"/", nil)
 	if err != nil {
@@ -1299,6 +1315,11 @@ func (s *Shell) answers(ctx context.Context) error {
 	}
 	resp, err := s.cfg.Client.Do(req)
 	if err != nil {
+		if s.cfg.Ask != nil {
+			if silent := s.cfg.Ask(parent); silent != nil {
+				return silent
+			}
+		}
 		return err
 	}
 	resp.Body.Close()
@@ -1822,6 +1843,7 @@ func (s *Shell) unlock(ctx context.Context, secret []byte) string {
 		s.key = nil
 	}
 	key, err := openKey(s.rec, secret)
+	erase(secret) // before any network; the deferred one is every other exit's
 	if err != nil {
 		s.say("%s", s.sentence(err))
 		return ""
@@ -1833,7 +1855,14 @@ func (s *Shell) unlock(ctx context.Context, secret []byte) string {
 	proof := s.issueProof()
 	if err := s.connect(ctx, key); err != nil {
 		key.Erase()
+		// Silent over the link, CYFR may not let this computer in any more:
+		// the lock page asks it from here (answers).
+		silent := errors.Is(err, ErrUnavailable) && s.cfg.Ask != nil && errors.Is(s.cfg.Ask(ctx), link.ErrNotLetIn)
 		s.say("%s", s.sentence(err))
+		if silent && s.current() {
+			s.losses++
+			s.unreached = s.losses
+		}
 	}
 	return proof
 }
@@ -1857,8 +1886,12 @@ func (e elsewhereError) Error() string { return string(e) }
 // unlocked from here until a lock, at a CYFR whose account service is the
 // one the key's account is at. A device this CYFR has not certified
 // says hello first, dropping a certificate it holds that it will not
-// present; one whose standing ended here keeps no certificate, so its
-// next unlock says hello again.
+// present. So does one whose certificate this CYFR does not take any more,
+// its standing ended (ErrRevoked) or its client unknown here (ErrUnknown),
+// as a restore leaves it: the certificate is dropped and the same unlock
+// says one hello, and the CYFR's door decides. A client unknown here is
+// dropped with its certificate, so this device is a new one there, which
+// may bring an invitation. A refused proof drops nothing.
 func (s *Shell) connect(ctx context.Context, key *holder.Key) error {
 	if err := s.watched(); err != nil {
 		return err
@@ -1874,9 +1907,18 @@ func (s *Shell) connect(ctx context.Context, key *holder.Key) error {
 	d := Dialer{Address: s.cfg.Address, Client: s.cfg.Client}
 	var ch *Channel
 	var err error
-	if s.certified() {
+	certified := s.certified()
+	if certified {
 		ch, err = d.Open(ctx, Device{Binding: s.binding(), Certificate: s.here.Certificate}, key, s.report, renewed)
-	} else {
+		certified = !errors.Is(err, ErrRevoked) && !errors.Is(err, ErrUnknown)
+	}
+	if !certified {
+		if !s.current() {
+			return errLocked
+		}
+		if errors.Is(err, ErrUnknown) {
+			s.here.ClientID = ""
+		}
 		if len(s.here.Certificate) > 0 {
 			s.forget()
 		}
@@ -1901,6 +1943,11 @@ func (s *Shell) connect(ctx context.Context, key *holder.Key) error {
 			code := s.cfg.Invitation
 			s.cfg.Invitation = ""
 			_ = s.cfg.Clients.Update(func(c *ClientRecord) bool { return c.spend(code) })
+		case admission["setup"] != nil && !refused.Pause() && s.here.Link != "":
+			// A setup link's token, pasted at a CYFR that may be set up
+			// already. Its refusal carries no class of its own to drop the
+			// token by, so the person is told the way in that brings none.
+			err = &refusal.Error{Class: refused.Class, Message: refused.Message + " " + SetUpAlready}
 		case admission == nil && s.here.ClientID == "" && s.here.Link != "" && refused.Class == "forbidden":
 			// A first hello that brought nothing, refused by the door of a
 			// CYFR this computer reaches by its link: a newcomer's way in
@@ -1936,6 +1983,11 @@ func (s *Shell) connect(ctx context.Context, key *holder.Key) error {
 // no setup token and no invitation, at a CYFR reached by its link: what a
 // newcomer does next.
 const Uninvited = "If you were sent an invitation link, paste it in Connect, then unlock again."
+
+// SetUpAlready follows the refusal of a first hello that brought a setup
+// link's token, at a CYFR reached by that link: its entry in the app's
+// list opens with the link alone (desktop's connect).
+const SetUpAlready = "If this CYFR is set up already, press Connect on the left, then press this CYFR in the list: it opens without the setup link."
 
 // admission is the capability a first hello brings and the transport it
 // goes by: none once this CYFR admitted this device (the door decides),
@@ -1978,10 +2030,12 @@ func (s *Shell) admitted(a Admitted) error {
 }
 
 // forget drops the certificate of a standing that ended here, keeping the
-// client id, so the next unlock says hello without a capability.
+// client id this shell holds, where it holds one, so the next hello brings
+// no capability.
 func (s *Shell) forget() {
 	s.here.Certificate = nil
-	_ = s.cfg.Clients.Update(func(c *ClientRecord) bool { c.Certificate = nil; return true })
+	id := s.here.ClientID
+	_ = s.cfg.Clients.Update(func(c *ClientRecord) bool { c.ClientID, c.Certificate = id, nil; return true })
 }
 
 // renewed persists a certificate the CYFR issued to a channel of g. It
@@ -2326,16 +2380,17 @@ const confirmWindow = 60 * time.Second
 
 // Draw fetches the confirmation ref names from the CYFR over the channel
 // (confirmation.pending), its preview, and shows it on this device's own
-// page. Nothing a browser sent is drawn but the ref.
-func (s *Shell) Draw(ctx context.Context, ref string) {
+// page. Nothing a browser sent is drawn but the ref. It answers whether
+// the CYFR holds no such confirmation: one made or ended already.
+func (s *Shell) Draw(ctx context.Context, ref string) (gone bool) {
 	ctx, give, ok := s.take(ctx)
 	if !ok {
-		return
+		return false
 	}
 	defer give()
 	if s.ch == nil {
 		s.say(unlockToConfirm)
-		return
+		return false
 	}
 	p, err := s.pending(ctx, ref)
 	if err != nil {
@@ -2346,10 +2401,10 @@ func (s *Shell) Draw(ctx context.Context, ref string) {
 			s.confirm = nil
 		}
 		s.say("%s", s.sentence(err))
-		return
+		return errors.Is(err, errNoConfirmation)
 	}
 	if !s.current() {
-		return
+		return false
 	}
 	// A confirmation drawn anew opens on its own: what the one before it
 	// ended with is not said of it. The one already drawn keeps what was
@@ -2358,11 +2413,12 @@ func (s *Shell) Draw(ctx context.Context, ref string) {
 		s.notice = ""
 	}
 	s.confirm = p
+	return false
 }
 
 // errNoConfirmation is a confirmation.pending answer that holds no record
 // by the name asked: none, several, or another's.
-var errNoConfirmation = errors.New("CYFR holds no open confirmation by that name")
+var errNoConfirmation = errors.New("That change was made or ended already, so there is nothing to confirm.")
 
 // errUnreadableConfirmation is a confirmation.pending answer this device
 // cannot read: a confirmation waits, and nothing of it is drawn or signed.
@@ -2484,6 +2540,7 @@ func (s *Shell) Decide(ctx context.Context, ref string, confirm bool, secret []b
 		return
 	}
 	fresh, err := openKey(s.rec, secret)
+	erase(secret) // before any network; the deferred one is every other exit's
 	if err != nil {
 		s.say("%s", s.sentence(err))
 		return
@@ -2631,6 +2688,7 @@ func (s *Shell) DecidePasskey(ctx context.Context, ref, digest string, approve b
 		return false
 	}
 	fresh, err := openKey(s.rec, secret)
+	erase(secret) // before any network; the deferred one is every other exit's
 	if err != nil {
 		s.say("%s", s.sentence(err))
 		return false

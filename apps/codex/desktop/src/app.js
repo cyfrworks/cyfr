@@ -698,9 +698,19 @@ export function startApp({cyfr, accountRoad = process.platform === "darwin" || p
     // which frame asked; Prism's own frame rules refuse every frame it
     // serves a window and the top frame (Compendium.Tincture.Rules), and
     // the asker check refuses a frame's navigation of the top frame.
-    let opening = null
+    // The device asks one confirmation at a time, so its window is one: a
+    // second press, of the same change or another, is shown in it, read
+    // again, and opens no other.
+    let opening = null, asking = null
     contents.setWindowOpenHandler(({url}) => {
       if (on({type: "open-window", url, by: contents.mainFrame.url}).open !== "child") return {action: "deny"}
+      if (asking) {
+        asking.webContents.loadURL(url).catch(() => {})
+        if (asking.isMinimized()) asking.restore()
+        asking.show()
+        asking.focus()
+        return {action: "deny"}
+      }
       opening = url
       return {action: "allow", overrideBrowserWindowOptions: {
         ...overContent(520, 640), parent: frame, autoHideMenuBar: true, webPreferences: {...SECURE, session: ses}
@@ -710,7 +720,11 @@ export function startApp({cyfr, accountRoad = process.platform === "darwin" || p
       const first = opening
       opening = null
       children.add(opened)
-      opened.on("closed", () => children.delete(opened))
+      asking = opened
+      opened.on("closed", () => {
+        children.delete(opened)
+        if (asking === opened) asking = null
+      })
       ends(opened.webContents, confirmationEnds(opened))
       confine(opened.webContents, "child", first)
     })

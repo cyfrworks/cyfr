@@ -1978,6 +1978,10 @@
     navigate: (url) => window.location.assign(url),
     print: () => window.print()
   };
+  window.addEventListener("hashchange", () => {
+    document.body.hidden = true;
+    window.location.reload();
+  });
   PAGES[document.body.dataset.page]?.run(document, env);
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js", { scope: "./" }).catch(() => {
   });
