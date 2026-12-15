@@ -376,8 +376,7 @@ defmodule PrismWeb.SystemLayer.Question do
           <span
             class={@named}
             data-test="question-need"
-          >{need}</span>
-          itself.
+          >{need}</span> itself.
         <% {:tool, key} -> %>
           to use the tool <span class={@named} data-test="question-tool">{key}</span>.
         <% _ask -> %>

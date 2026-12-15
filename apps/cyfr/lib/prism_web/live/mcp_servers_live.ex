@@ -689,8 +689,7 @@ defmodule PrismWeb.McpServersLive do
         >{@prefill["tool_patterns"]}</textarea>
         <p id="tool-patterns-rule" data-test="tool-patterns-rule" class="mt-1 text-xs text-gray-500">
           Each line is <code class="font-mono">*</code>, a tool's exact name, or a prefix that ends in <code class="font-mono">.*</code>, like <code class="font-mono">issues.*</code>. A
-          <code class="font-mono">*</code>
-          anywhere else is refused.
+          <code class="font-mono">*</code> anywhere else is refused.
         </p>
       </div>
       <div>
@@ -910,8 +909,7 @@ defmodule PrismWeb.McpServersLive do
       >
         <p class="text-sm text-gray-300" data-test="editing">
           Replace the address and headers of <span class="font-mono">{@editing.name}</span>. A header shown as
-          <code class="text-gray-400">[set]</code>
-          keeps its stored value unless you type a new one.
+          <code class="text-gray-400">[set]</code> keeps its stored value unless you type a new one.
         </p>
         <div>
           <label class="block text-xs text-gray-500 uppercase mb-1">Address</label>
