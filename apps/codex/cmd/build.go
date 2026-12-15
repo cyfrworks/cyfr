@@ -6,10 +6,12 @@ package cmd
 import (
 	"errors"
 	"fmt"
-	"github.com/cyfr/codex/internal/ops"
 	"os"
+	"strings"
 
+	"github.com/cyfr/codex/internal/ops"
 	"github.com/cyfr/codex/internal/output"
+	"github.com/cyfr/codex/internal/refusal"
 	"github.com/spf13/cobra"
 )
 
@@ -63,9 +65,14 @@ resolve afresh and keep the new lock.`,
 			callArgs.Resolve = ops.Value(resolve)
 		}
 
-		result, err := client.CallToolWithProgress(cmd.Context(), ops.Build, callArgs, progressPrinter())
+		printed := map[string]bool{}
+		show := progressPrinter()
+		result, err := client.CallToolWithProgress(cmd.Context(), ops.Build, callArgs, func(params map[string]any) {
+			show(params)
+			printed[str(params["phase"])+": "+str(params["message"])] = true
+		})
 		if err != nil {
-			return handleToolError(err, "Compile failed")
+			return handleToolError(afterLog(err, printed), "Compile failed")
 		}
 		var built ops.BuildCompileAnswer
 		if !answered("build.compile", result, &built) {
@@ -88,6 +95,33 @@ resolve afresh and keep the new lock.`,
 		}
 		return nil
 	},
+}
+
+// afterLog is a failed build's refusal as it is said after the log: the
+// refusal's sentence is followed by the build's whole log, "phase: message"
+// a line, which printed holds as the progress showed it. Any line the
+// progress did not show is printed first, so the sentence alone ends the
+// output. Under --json, and when no log line follows the sentence, the
+// refusal is returned as it came.
+func afterLog(err error, printed map[string]bool) error {
+	refused := (*refusal.Error)(nil)
+	if flagJSON || !errors.As(err, &refused) {
+		return err
+	}
+	first, rest, _ := strings.Cut(refused.Message, "\n")
+	for at := range first {
+		logged, ok := strings.CutPrefix(first[at:], ": ")
+		if !ok || !printed[logged] {
+			continue
+		}
+		for line := range strings.Lines(rest) {
+			if line = strings.TrimSuffix(line, "\n"); !printed[line] {
+				fmt.Fprintln(os.Stderr, line)
+			}
+		}
+		return &refusal.Error{Class: refused.Class, Message: first[:at]}
+	}
+	return err
 }
 
 var buildToolchainsCmd = &cobra.Command{

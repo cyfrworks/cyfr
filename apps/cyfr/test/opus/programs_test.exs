@@ -1956,16 +1956,21 @@ defmodule Opus.ProgramsTest do
 
       assert shown["hosts"] == ["api.anthropic.com", "statsig.anthropic.com"]
 
-      for hosts <- [
-            [],
-            ["*.anthropic.com"],
-            ["https://api.anthropic.com"],
-            ["api.anthropic.com:443"],
-            ["API.anthropic.com"],
-            ["1.1.1.1"],
-            ["2606:4700::1111"],
-            ["a.example", "a.example"],
-            "api.anthropic.com"
+      # The refusal begins with the host that is wrong, and with no field's
+      # name.
+      many = for n <- 1..33, do: "h#{n}.example"
+
+      for {hosts, begins} <- [
+            {[], "A program's hosts are a list of 1 to 32"},
+            {["a.example", "*.anthropic.com"], ~s("*.anthropic.com" is not an exact)},
+            {["https://api.anthropic.com"], ~s("https://api.anthropic.com" is not)},
+            {["api.anthropic.com:443"], ~s("api.anthropic.com:443" is not)},
+            {["API.anthropic.com"], ~s("API.anthropic.com" is not)},
+            {["1.1.1.1"], ~s("1.1.1.1" is not)},
+            {["2606:4700::1111"], ~s("2606:4700::1111" is not)},
+            {["a.example", "a.example"], ~s("a.example" is named twice)},
+            {many, "A program's hosts are a list of 1 to 32"},
+            {"api.anthropic.com", "A program's hosts are a list of 1 to 32"}
           ] do
         assert {:error, {:invalid_argument, sentence}} =
                  Operations.handle("programs", admin, %{
@@ -1975,7 +1980,7 @@ defmodule Opus.ProgramsTest do
                    "config" => config.(hosts)
                  })
 
-        assert sentence =~ "config.hosts", inspect(hosts)
+        assert String.starts_with?(sentence, begins), sentence
       end
 
       # An update that leaves the hosts out keeps them: no missing key

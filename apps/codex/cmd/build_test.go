@@ -4,6 +4,10 @@
 package cmd
 
 import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -35,5 +39,51 @@ func TestBuildValidate_PrintsTheRefusalAsGiven(t *testing.T) {
 	_, err := runCLI(t, srv, "build", "validate", "AGFzbQEAAAA=")
 	if err == nil || err.Error() != refusal {
 		t.Fatalf("a core module answered %v, want %q", err, refusal)
+	}
+}
+
+// A build that fails prints its log once, as it ran, and ends on the
+// failure: the refusal carries the log again, and its last line may be a
+// harmless warning. A line the progress did not bring is still shown, and
+// --json keeps the refusal whole.
+func TestBuildCompile_AFailedBuildsLogIsPrintedOnceAndTheFailureLast(t *testing.T) {
+	progress := func(phase, message string) string {
+		line, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "method": "notifications/progress",
+			"params": map[string]any{"phase": phase, "message": message}})
+		return "data: " + string(line) + "\n\n"
+	}
+	sentence := "Compilation failed (exit 101)"
+	whole := sentence + ": preparing: Preparing source files...\noutput: error[E0433]: no `exports`\noutput: lost on the way\noutput: warning: generated 1 warning"
+	result, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "result": map[string]any{
+		"isError": true, "content": []any{map[string]any{"type": "text", "text": whole}}}})
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		io.WriteString(w, progress("preparing", "Preparing source files...")+
+			progress("output", "error[E0433]: no `exports`")+
+			progress("output", "warning: generated 1 warning")+
+			progress("error", "Build failed")+
+			"data: "+string(result)+"\n\n")
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("CYFR_TOKEN", "cyfr_sk_test")
+
+	_, stderr, status := run(t, srv.URL, "build", "compile", "r:local.bad:0.1.0")
+	want := "Compiling r:local.bad:0.1.0...\n" +
+		"[preparing] Preparing source files...\n" +
+		"[output] error[E0433]: no `exports`\n" +
+		"[output] warning: generated 1 warning\n" +
+		"[error] Build failed\n" +
+		"output: lost on the way\n" +
+		"Error: Compile failed: " + sentence + "\n"
+	if stderr != want || status != exitFailure {
+		t.Errorf("a failed build exits %d and says\n%s\nwant exit %d and\n%s", status, stderr, exitFailure, want)
+	}
+
+	_, stderr, status = run(t, srv.URL, "build", "compile", "r:local.bad:0.1.0", "--json")
+	encoded, _ := json.Marshal(map[string]string{"class": "", "message": whole})
+	if !strings.HasSuffix(stderr, "\n"+string(encoded)+"\n") || status != exitFailure {
+		t.Errorf("--json exits %d and says\n%s\nwant exit %d and the refusal whole", status, stderr, exitFailure)
 	}
 }

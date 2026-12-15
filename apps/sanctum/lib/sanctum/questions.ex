@@ -857,17 +857,25 @@ defmodule Sanctum.Questions do
     with :ok <- answerer(ctx),
          {:ok, answers} <- read(Store.standing(actor, ctx.user_id, publisher, kind, name)),
          {:ok, callers} <- read(Store.callers(actor, ctx.user_id, publisher, kind, name)),
-         {:ok, names} <-
-           caller_names(ctx, answers ++ Enum.map(callers, &%{caller: &1}), &what_became/1) do
-      {:ok,
-       %{
-         answers: answers,
-         callers: callers,
-         names: for({caller, name} <- names, is_binary(name), into: %{}, do: {caller, name})
-       }}
+         {:ok, names} <- names(ctx, Enum.map(answers, & &1.caller) ++ callers) do
+      {:ok, %{answers: answers, callers: callers, names: names}}
     else
       {:error, reason} -> refusal(reason, nil)
     end
+  end
+
+  @doc """
+  The name the context's person reads for each schedule, webhook or API
+  key among the callers' texts `callers`, as `answers/3` names them: a
+  schedule of their athanor, a webhook or a key they made. Any other
+  caller, another person's key among them, is left out;
+  `{:error, :unavailable}` when the store cannot answer.
+  """
+  @spec names(Context.t(), [String.t()]) ::
+          {:ok, %{String.t() => String.t()}} | {:error, :unavailable}
+  def names(%Context{} = ctx, callers) when is_list(callers) do
+    with {:ok, names} <- caller_names(ctx, Enum.map(callers, &%{caller: &1}), &what_became/1),
+         do: {:ok, Map.filter(names, fn {_caller, name} -> is_binary(name) end)}
   end
 
   @doc """

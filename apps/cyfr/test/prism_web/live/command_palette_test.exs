@@ -550,6 +550,25 @@ defmodule PrismWeb.CommandPaletteTest do
     id
   end
 
+  # The field's search is debounced, so the Escape that closes the palette
+  # sends one after the close.
+  test "Search closed and opened again is empty, though the field's last search came after the close",
+       %{conn: conn} do
+    {view, _html} = mount_athanor(log_in_user(conn, test_user()), "/settings")
+    palette = with_target(view, "#command-palette")
+
+    render_click(palette, "toggle", %{})
+    render_keyup(palette, "search", %{"value" => "vau"})
+    assert has_element?(view, ~s(#command-palette input[value="vau"]))
+
+    render_click(palette, "close", %{})
+    render_keyup(palette, "search", %{"value" => "vau"})
+    render_click(palette, "toggle", %{})
+
+    assert has_element?(view, ~s(#command-palette input[value=""]))
+    assert has_element?(view, ~s(#command-palette [phx-value-to="/settings"]))
+  end
+
   test "a typed title lists the person's thread, which opens through the desktop's threads key, and another athanor's never",
        %{conn: conn} do
     user = test_user()

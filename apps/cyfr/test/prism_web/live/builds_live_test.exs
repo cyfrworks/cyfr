@@ -87,6 +87,19 @@ defmodule PrismWeb.BuildsLiveTest do
     Prima.Test.Wait.wait_until(fn -> not (render(view) =~ "Building...") end)
   end
 
+  # A refusal holds the build's whole log: the notice stands over the page,
+  # so it says in a line that the build failed and where the log is.
+  test "a failed build's log is read in Output, line by line, and never in the notice",
+       %{view: view} do
+    log = "Compilation failed (exit 101): output: error[E0433]\noutput:   --> src/lib.rs:3:5"
+    send(view.pid, {:build_complete, {:error, log}})
+
+    notice = element(view, "#flash-error")
+    assert render(notice) =~ "Build failed. The reason and the log are in Output."
+    refute render(notice) =~ "E0433"
+    assert has_element?(view, ~s([data-test="build-refusal"].whitespace-pre-wrap), log)
+  end
+
   # The placeholder is submitted like any choice, so a compile with
   # nothing chosen is answered rather than dropped. A browser submits no
   # value for a disabled option, which this test's form submission does

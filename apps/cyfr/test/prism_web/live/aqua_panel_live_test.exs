@@ -4146,7 +4146,15 @@ defmodule PrismWeb.AquaPanelLiveTest do
       refute render(panel) =~ "Theirs #{stranger.namespace}"
       refute find_live_child(panel, "chat-thread-" <> theirs.id)
 
-      panel |> element("#aqua-panel-error") |> render_click()
+      panel |> element(~s(#aqua-panel-error button[aria-label="Dismiss"])) |> render_click()
+      refute has_element?(panel, "#aqua-panel-error")
+
+      # A thread reached after a refusal ends it.
+      render_click(panel, "open_shared", %{"id" => theirs.id})
+      assert has_element?(panel, "#aqua-panel-error", "That thread cannot be opened")
+      render_click(panel, "today", %{})
+      refute has_element?(panel, "#aqua-panel-error")
+
       panel |> element("#new-with-people") |> render_click()
 
       html =
@@ -4281,7 +4289,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
-    test "a person added in the new thread's chat takes back the refusal of their name, and the others stay said",
+    test "a person added in the new thread's chat ends the line of who was not added",
          %{conn: conn, user: user} do
       dave = test_user()
 
@@ -4320,12 +4328,10 @@ defmodule PrismWeb.AquaPanelLiveTest do
       assert has_element?(chat, "#shared-flash-info", "Added.")
 
       wait_until(
-        fn -> not has_element?(panel, "#aqua-panel-error", dave.namespace) end,
+        fn -> not has_element?(panel, "#aqua-panel-error") end,
         5_000,
-        "the refusal of the name added taken back"
+        "the refusal before the add ended"
       )
-
-      assert has_element?(panel, "#aqua-panel-error", "Not added: nobody-here (")
 
       Cyfr.Test.Sandbox.end_views()
     end

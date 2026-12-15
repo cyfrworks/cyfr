@@ -254,8 +254,8 @@ defmodule PrismWeb.AquaPanelLive do
       # A thread with people being made, until its answer comes.
       |> assign(:creating?, false)
       |> assign(:error, nil)
-      # The names a new thread could not add, each with why, until each is
-      # added there, another External thread is picked or it is dismissed.
+      # The names a new thread could not add, each with why, until someone
+      # is added there, another thread is picked or it is dismissed.
       |> assign(:unadded, [])
       # What the pane was last told, `{room, paste_to}` and in sight.
       |> assign(:told_room, nil)
@@ -468,6 +468,10 @@ defmodule PrismWeb.AquaPanelLive do
   # thread and shows it.
   defp turn_own(socket, thread),
     do: socket |> drop_external() |> assign(:showing, "thread") |> show(thread)
+
+  # What the list's red line says ends with the act that went through after
+  # it, as a page's refusal does (the FlashAutoHide hook).
+  defp end_refusal(socket), do: socket |> assign(:error, nil) |> assign(:unadded, [])
 
   defp show(socket, thread) do
     socket
@@ -800,7 +804,7 @@ defmodule PrismWeb.AquaPanelLive do
   # after the person's read mark, read under the person's own session. A
   # list that cannot be read is said and the rows stay as they were; a
   # reading that succeeds leaves what was said standing until the person
-  # dismisses it.
+  # dismisses it or does something that goes through (`end_refusal/1`).
   defp read_external(socket) do
     ctx = socket.assigns.context
 
@@ -1163,10 +1167,10 @@ defmodule PrismWeb.AquaPanelLive do
   # the header, and the Daily row of the list. A closed panel makes no
   # thread; it opens on today's next.
   def handle_event("today", _params, %{assigns: %{open: true}} = socket),
-    do: {:noreply, socket |> ask_screen("daily") |> own_today()}
+    do: {:noreply, socket |> end_refusal() |> ask_screen("daily") |> own_today()}
 
   def handle_event("today", _params, socket),
-    do: {:noreply, socket |> ask_screen("daily") |> drop_external()}
+    do: {:noreply, socket |> end_refusal() |> ask_screen("daily") |> drop_external()}
 
   # The thread's posts or, on a workspace thread, its steps.
   def handle_event(
@@ -1182,7 +1186,7 @@ defmodule PrismWeb.AquaPanelLive do
   # you), shown here and on screen.
   def handle_event("show_thread", %{"id" => id}, socket) do
     case own_thread(socket, id) do
-      %{} = thread -> {:noreply, reach(socket, thread)}
+      %{} = thread -> {:noreply, socket |> end_refusal() |> reach(thread)}
       nil -> {:noreply, socket}
     end
   end
@@ -1250,8 +1254,7 @@ defmodule PrismWeb.AquaPanelLive do
   def handle_event("dismiss_notice", _params, socket),
     do: {:noreply, assign(socket, :notice, nil)}
 
-  def handle_event("dismiss_error", _params, socket),
-    do: {:noreply, socket |> assign(:error, nil) |> assign(:unadded, [])}
+  def handle_event("dismiss_error", _params, socket), do: {:noreply, end_refusal(socket)}
 
   # The foot's control: every thread, unfiltered, or the list's headings
   # again.
@@ -1329,7 +1332,7 @@ defmodule PrismWeb.AquaPanelLive do
     socket = show_list(socket, %{all: nil})
 
     case own_thread(socket, id) do
-      %{} = thread -> {:noreply, reach(socket, thread)}
+      %{} = thread -> {:noreply, socket |> end_refusal() |> reach(thread)}
       nil -> {:noreply, if(shared?(id), do: pick_external(socket, id, "chat"), else: socket)}
     end
   end
@@ -1453,9 +1456,9 @@ defmodule PrismWeb.AquaPanelLive do
     {:noreply, socket |> assign(:error, nil) |> assign(:notice, {:info, sentence})}
   end
 
-  # The chat added someone: a refusal of that name there is answered.
-  def handle_info({:person_added, id, name}, %{assigns: %{external: %{id: id}}} = socket),
-    do: {:noreply, update(socket, :unadded, &List.keydelete(&1, name, 0))}
+  # The chat added someone.
+  def handle_info({:person_added, id}, %{assigns: %{external: %{id: id}}} = socket),
+    do: {:noreply, end_refusal(socket)}
 
   # The screen shows another subject: the list marks it, and an open panel
   # turns to it unless the thread it shows belongs there; a closed one
@@ -1778,15 +1781,25 @@ defmodule PrismWeb.AquaPanelLive do
           </button>
         </div>
 
-        <p
+        <div
           :if={@error || @unadded != []}
           id="aqua-panel-error"
           role="alert"
           phx-click="dismiss_error"
-          class="shrink-0 cursor-pointer border-y border-border-default bg-red-950/40 px-3 py-1.5 text-xs text-red-200"
+          class="flex shrink-0 cursor-pointer items-center justify-between border-y border-border-default bg-red-950/40 px-3 py-1.5 text-xs text-red-200"
         >
-          {[@error, not_added(@unadded)] |> Enum.reject(&is_nil/1) |> Enum.join(" ")}
-        </p>
+          <span class="min-w-0 wrap-anywhere">
+            {[@error, not_added(@unadded)] |> Enum.reject(&is_nil/1) |> Enum.join(" ")}
+          </span>
+          <button
+            type="button"
+            aria-label="Dismiss"
+            phx-click="dismiss_error"
+            class="ml-3 min-h-6 min-w-6 shrink-0 rounded opacity-60"
+          >
+            ×
+          </button>
+        </div>
 
         <div :if={@phase == :ready} class="min-h-0 flex-1 overflow-y-auto">
           <%!-- What the search found, or every thread: the athanor's daily

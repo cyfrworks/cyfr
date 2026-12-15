@@ -68,7 +68,12 @@ defmodule PrismWeb.CommandPaletteLiveComponent do
   # The pages, requests and tinctures are loaded once, on open, and only
   # filtered while typing. Installed entries are the Compendium's to
   # match (`entry.search` over the installed ones), so a search
-  # finds one by its name however many are installed.
+  # finds one by its name however many are installed. The field's search is
+  # debounced, so the key that closes the palette sends one after the
+  # close: it is dropped, and the palette opens empty.
+  def handle_event("search", _params, %{assigns: %{open: false}} = socket),
+    do: {:noreply, socket}
+
   def handle_event("search", %{"value" => query}, socket) when is_binary(query) do
     CyfrWeb.ContextGuard.guard(socket, fn socket ->
       {:noreply,
