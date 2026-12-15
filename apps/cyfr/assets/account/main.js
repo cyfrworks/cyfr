@@ -35,6 +35,16 @@ const env = {
   print: () => window.print()
 }
 
+// A page reads its address once, as it loads, and what it shows and its
+// buttons act on is that address's alone: a device's code above all, which
+// a person compares. So when the address changes in place (another link
+// opened in this tab, or Back), the page shows nothing more, ends what it
+// was doing and loads again.
+window.addEventListener("hashchange", () => {
+  document.body.hidden = true
+  window.location.reload()
+})
+
 PAGES[document.body.dataset.page]?.run(document, env)
 
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js", {scope: "./"}).catch(() => {})

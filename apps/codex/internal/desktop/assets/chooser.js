@@ -37,8 +37,11 @@ function state(wait){return ask("/bootstrap/state",{}).then(r=>r.status===403&&w
 // tunnel cyfr keeps for that request alone, until the CYFR lets this
 // computer in or the person cancels, which cyfr is told (cancel): an ask
 // the CYFR does not answer takes the link's ten seconds. Where cyfr could
-// not reach the link's relay (offline), the page says so beside it.
-let joinAt=null,joinNo=0,joinHome="";
+// not reach the link's relay (offline), the page says so beside it. Where
+// the CYFR open answers so at the passkey road's way on (onward), as one
+// restored from a backup does, onto is that way on, taken once it lets this
+// computer in again; Cancel shows both ways on again.
+let joinAt=null,joinNo=0,joinHome="",onto="";
 // A QR code drawn from the modules cyfr answers with: a dark path on a
 // light square of side size.
 function qr(size,path,label){const n="http://www.w3.org/2000/svg",svg=document.createElementNS(n,"svg"),bg=document.createElementNS(n,"rect"),dark=document.createElementNS(n,"path");
@@ -47,16 +50,16 @@ bg.setAttribute("width",size);bg.setAttribute("height",size);bg.setAttribute("fi
 function draw(j){$("qr").replaceChildren(qr(j.size,j.path,"This computer's request as a QR code"))}
 function joined(a){joinHome=a.cyfr;$("joining").textContent=a.cyfr;$("request").textContent=a.join.request;$("code").textContent=a.join.code.replace(/(.{4})(?=.)/g,"$1 ");$("check").textContent=a.join.check;$("relay").hidden=!a.join.offline;draw(a.join);
 const at=joinAt,no=++joinNo;setTimeout(()=>{if(at===joinAt&&no===joinNo)post("/bootstrap/connect",Object.assign({again:true},at)).then(a=>{if(at===joinAt&&no===joinNo)connected(a)})},3000)}
-function unjoin(){joinAt=null;joinNo++;$("copied").textContent=""}
+function unjoin(){joinAt=null;onto="";joinNo++;$("copied").textContent=""}
 function show(a,told){say(a.error||told,true);asked=a.confirm?a:null;const stay=!!(a.next&&(passkey||told)),join=!!(a.join&&joinAt);if(!join)unjoin();$("join").hidden=!join;if(join)joined(a);$("confirm").hidden=!asked;$("choose").hidden=!!asked||stay||join;$("road").hidden=!stay;
 if(asked){$("named").textContent=a.cyfr;$("service").textContent=a.confirm}
 if(stay){$("open").textContent=a.cyfr;$("passkey").hidden=$("either").hidden=!passkey;$("again").hidden=!passkey||!main.told.includes("unanswered");$("passkey").onclick=()=>onward(a.cyfr,"/bootstrap/signin");$("again").onclick=()=>onward(a.cyfr,"/bootstrap/again");$("words").onclick=()=>location.assign(a.next)}
 else if(a.next)location.replace(a.next)}
-function connected(a){if(!(passkey&&a.next))show(a)}
+function connected(a){if(!(passkey&&a.next))show(a);else if(onto)location.assign(onto)}
 // While a Connect the chooser made is in flight, its Connect form takes
 // no press: the answer it waits for says what comes next.
 function held(p){$("connecting").disabled=true;return p.finally(()=>{$("connecting").disabled=false})}
-function onward(at,to){say("Connecting\u2026");post("/bootstrap/connect",{address:at}).then(a=>a.next?location.assign(to):say(a.error,true))}
+function onward(at,to){say("Connecting\u2026");post("/bootstrap/connect",{address:at}).then(a=>{if(a.join){joinAt={address:at};onto=to;show(a)}else if(a.next)location.assign(to);else say(a.error,true)})}
 function reopen(at){$("address").value=at;$("reopen").hidden=true;say("Connecting\u2026");joinAt={address:at,kept:true};held(post("/bootstrap/connect",joinAt)).then(a=>{if(a.error){$("reopen").hidden=false;$("reopen").onclick=()=>reopen(at)}connected(a)})}
 function box(){$("reopen").hidden=true;say("Opening This box\u2026");held(post("/bootstrap/box",{})).then(a=>{if(a.error){$("reopen").hidden=false;$("reopen").onclick=box}connected(a)})}
 function connect(address,kept){$("reopen").hidden=true;say("Connecting\u2026");joinAt=kept?{address,kept}:{address};held(post("/bootstrap/connect",joinAt)).then(connected)}
@@ -135,7 +138,7 @@ $("approve").addEventListener("click",()=>{say("Connecting\u2026");post("/bootst
 $("decline").addEventListener("click",()=>{const at=asked;show({});if(at)post("/bootstrap/cancel",{cyfr:at.cyfr});say("Nothing was sent to that account service.")});
 // What Copy did is said beside it, in sight wherever it was pressed.
 $("copy").addEventListener("click",()=>navigator.clipboard.writeText($("request").textContent).then(()=>{$("copied").textContent="Copied."},()=>{$("copied").textContent="The request could not be copied: select it and copy it."}));
-$("unjoin").addEventListener("click",()=>{const at=joinAt&&joinHome;unjoin();show({});if(at)post("/bootstrap/cancel",{cyfr:at});say("This computer is not let in. Its request stays the same: connect again to show it.")});
+$("unjoin").addEventListener("click",()=>{const at=joinAt&&joinHome,open=onto;unjoin();show(open?{cyfr:at,next:"/"}:{});if(at)post("/bootstrap/cancel",{cyfr:at});say("This computer is not let in. Its request stays the same: connect again to show it.")});
 // Ways in: how the CYFR set up in the folder shown is reached, and a change
 // of its browser address. The kinds, who reaches CYFR by each, the options
 // each takes and every sentence are the engine's, as cyfr access says them.
