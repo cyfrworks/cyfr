@@ -2438,7 +2438,9 @@ fn relay_the_deepest_body_a_runner_sends_is_the_services_bound() {
     let max = n(&v["max_call_depth"]) as usize;
     assert_eq!(max, wire::MAX_DEPTH + 2);
     let mut args = Map::new();
-    args.insert("args".to_owned(), Value::Array(Vec::new()));
+    args.insert("action".to_owned(), serde_json::json!("search"));
+    args.insert("args".to_owned(), Value::Object(Map::new()));
+    args.insert("name".to_owned(), serde_json::json!("entry"));
     let around = wire::scan(wire::request_body("tool_call", &args).as_bytes()).depth - 1;
     assert_eq!(wire::MAX_DEPTH + around, max);
 }

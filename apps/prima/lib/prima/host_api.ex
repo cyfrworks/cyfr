@@ -739,7 +739,10 @@ defmodule Prima.HostAPI do
 
   @doc """
   Run the catalog tool `name` with `args` for the caller's guest
-  (`invoke.tool`), on the in-chain plane under the authority CYFR holds
+  (`invoke.tool`). The body names the guest's tool, action and arguments
+  apart (`name`, `action`, `args`); the host reads them as one operation
+  (`Prima.OperationName.call/2`), so `args` here carry the action. It
+  runs on the in-chain plane under the authority CYFR holds
   for the caller's attempt, with the caller's execution and attempt as its
   lineage. The caller's attempt must be live: no cancel asked of it and
   its execution running. A call whose handler stopped once it may have

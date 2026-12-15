@@ -317,6 +317,9 @@ pub struct Call {
     pub attempt: String,
     /// The call's signed header, as posted.
     pub header: String,
+    /// The call's body as the runner wrote it, opened and not yet parsed:
+    /// a test compares the bytes themselves, key order included.
+    pub body: Vec<u8>,
 }
 
 /// How the script answers a call.
@@ -910,6 +913,7 @@ pub fn relay_fetching(
                 args: Value::Null,
                 attempt: fields.attempt.attempt.clone(),
                 header: header.to_owned(),
+                body: Vec::new(),
             });
             let re = frame["seq"].as_u64().expect("a seq");
             let mut writing = out.lock().expect("the writer");
@@ -931,6 +935,7 @@ pub fn relay_fetching(
             args: request["args"].clone(),
             attempt: frame["attempt"].as_str().expect("an attempt").to_owned(),
             header: header.to_owned(),
+            body: plain.to_vec(),
         };
         calls.lock().expect("the calls").push(call.clone());
         let re = frame["seq"].as_u64().expect("a seq");
@@ -1364,6 +1369,7 @@ impl cyfr_runner::host::Post for Scripted {
             args: request["args"].clone(),
             attempt: fields.attempt.attempt.clone(),
             header: header.clone(),
+            body: plain.to_vec(),
         };
         self.calls.push(call.clone());
         let reached = match (self.script)(&call, &self.job) {

@@ -87,7 +87,7 @@ unless Code.ensure_loaded?(Cyfr.Test.CallerHost) do
     @doc "A catalog tool call of `attempt`, as `invoke.tool` asks: `tool` with `action` and `args`."
     @spec tool_call(map(), String.t(), String.t(), map()) :: HostCaller.answer()
     def tool_call(attempt, tool, action, args \\ %{}) do
-      call(attempt, :tool_call, %{"name" => tool, "args" => Map.put(args, "action", action)})
+      call(attempt, :tool_call, %{"name" => tool, "action" => action, "args" => args})
     end
   end
 end

@@ -73,6 +73,17 @@ defmodule Opus.Host.Children do
 
   ## tool_call
 
+  The body names the tool, its action and its arguments apart, as the
+  guest's `invoke.tool` gave them. The host reads the name and the action
+  as one operation, once (`Prima.OperationName.call/2`): an `action`
+  among the arguments is refused `invalid_argument` with the one
+  sentence, and so is a name or an action that is no tool's or action's,
+  before the attempt, its authority or the catalog is read. So the
+  operation that runs is the one the name and action state, and nothing
+  among the arguments chooses another. A name holding a colon is an
+  outside server's tool: it goes to the gate as given, its arguments
+  untouched, and the gate refuses it, as no authority grants one.
+
   The tool runs through the catalog's in-chain entry
   (`Sanctum.Gate.call_in_chain/5`) under the attempt's authority and
   context — the context its root was admitted in, so the call carries its
@@ -141,10 +152,12 @@ defmodule Opus.Host.Children do
   @doc """
   The operation a host call body's `op` and `args` name, `{:error, :lost}`
   for one that is not an operation (a `release_child` whose `child_key` is
-  not a child key among them), or the guest error an `admit_child`
+  not a child key among them, a `tool_call` without a text `name` and
+  `action` and an object `args`), or the guest error an `admit_child`
   without a well-formed `child_key`, or naming a `connection` that is not
-  an account's name, is refused with. Its `function` and `args` are read
-  as a call where it is admitted (`call/2`).
+  an account's name, or a `tool_call` that is not one operation
+  (`Prima.OperationName.call/2`), is refused with. Its `function` and
+  `args` are read as a call where it is admitted (`call/2`).
   """
   @spec operation(String.t(), map()) ::
           {:ok, op()} | {:error, :lost | Prima.HostAPI.guest_error()}
@@ -164,9 +177,20 @@ defmodule Opus.Host.Children do
     end
   end
 
-  def operation("tool_call", %{"name" => name, "args" => %{} = tool_args})
-      when is_binary(name),
-      do: {:ok, {:tool_call, %{name: name, args: tool_args}}}
+  def operation("tool_call", %{"name" => name, "action" => action, "args" => %{} = tool_args})
+      when is_binary(name) and is_binary(action) do
+    if String.contains?(name, ":") do
+      {:ok, {:tool_call, %{name: name, args: tool_args}}}
+    else
+      case Prima.OperationName.call({name, action}, tool_args) do
+        {:ok, {tool, args}} ->
+          {:ok, {:tool_call, %{name: tool, args: args}}}
+
+        {:error, {:invalid_argument, sentence}} ->
+          {:error, guest_error(:invalid_argument, sentence)}
+      end
+    end
+  end
 
   def operation("release_child", %{"child_key" => key}) do
     if Prima.HostAPI.valid_child_key?(key),

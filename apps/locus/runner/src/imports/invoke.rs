@@ -29,8 +29,9 @@
 //! its close as recorded: its result's JSON form, `ok` whatever its type
 //! says (an `err` case included); or CYFR's error when its run broke.
 //!
-//! **A tool** (`tool`) is a catalog tool call (`tool_call`), answered its
-//! result's JSON, or CYFR's refusal as it is.
+//! **A tool** (`tool`) is a catalog tool call (`tool_call`): its `name`,
+//! `action` and `args` sent apart, the args as the guest gave them,
+//! answered its result's JSON, or CYFR's refusal as it is.
 //!
 //! Each is one post for as long as it is outstanding: a child holds its
 //! permit and room from its admission to its answer.
@@ -162,10 +163,12 @@ fn first_poll_tool(
             words::INVOKE_TOO_LARGE.to_owned(),
         ));
     }
-    let mut tool_args = object(args_json, "args")?;
-    tool_args.insert("action".to_owned(), Value::String(action));
+    // The action goes beside the args, never among them: CYFR reads the
+    // name and action as one operation and refuses an "action" the guest
+    // put among its args.
     let call = args([
-        ("args", Value::Object(tool_args)),
+        ("action", Value::String(action)),
+        ("args", Value::Object(object(args_json, "args")?)),
         ("name", Value::String(name)),
     ]);
     if crate::host::sealed_len("tool_call", &call) > crate::host::MAX_BODY_BYTES {
