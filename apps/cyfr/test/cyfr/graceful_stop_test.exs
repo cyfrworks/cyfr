@@ -683,7 +683,7 @@ defmodule Cyfr.GracefulStopTest do
   # The real application tree is never stopped here, so the case stops
   # the two processes as the tree's stop stops them, after the stop's
   # first step (`Gate.stop/1`): a program's holder releases its owner
-  # first, then the usage poller stops, then the programs box, each with
+  # first, or is stopped with it, then the usage poller stops, then the programs box, each with
   # the supervisor's `:shutdown`, the CYFR's opening still running.
   describe "the server's stop gives back the usage poller's and the programs box's claims" do
     setup tags do
@@ -704,46 +704,50 @@ defmodule Cyfr.GracefulStopTest do
       %{box: box}
     end
 
-    test "so neither waits out its lease", %{box: box} do
-      # The suite's CYFR, whose gate the module's setup opens anew after.
-      ctx = Sanctum.TestContext.local()
-      instance = ctx.instance
+    # A program's work is stopped with the server, so its owner may still
+    # run on the service when the box stops.
+    for {left, released?} <- [{"an owner released", true}, {"an owner still held", false}] do
+      test "so neither waits out its lease: #{left}", %{box: box} do
+        # The suite's CYFR, whose gate the module's setup opens anew after.
+        ctx = Sanctum.TestContext.local()
+        instance = ctx.instance
 
-      {:ok, row} =
-        Arca.ProgramStorage.insert(Sanctum.Context.actor(ctx), %{
-          cap: 0,
-          name: "stopped",
-          talk: "mcp",
-          command: "npx -y @modelcontextprotocol/server-github"
-        })
+        {:ok, row} =
+          Arca.ProgramStorage.insert(Sanctum.Context.actor(ctx), %{
+            cap: 0,
+            name: "stopped",
+            talk: "mcp",
+            command: "npx -y @modelcontextprotocol/server-github"
+          })
 
-      owner = %{
-        instance: instance,
-        athanor_id: ctx.athanor_id,
-        server_id: row.id,
-        epoch: row.epoch
-      }
+        owner = %{
+          instance: instance,
+          athanor_id: ctx.athanor_id,
+          server_id: row.id,
+          epoch: row.epoch
+        }
 
-      assert {:ok, _grant} = Opus.Programs.hold(owner)
-      poller = start_supervised!({Opus.Memory, endpoints: []})
-      # Its first poll, sent at its start, has run once its state reads.
-      _state = :sys.get_state(poller)
+        assert {:ok, _grant} = Opus.Programs.hold(owner)
+        poller = start_supervised!({Opus.Memory, endpoints: []})
+        # Its first poll, sent at its start, has run once its state reads.
+        _state = :sys.get_state(poller)
 
-      claims = [
-        {"memory", Arca.JobClaims.instance_key()},
-        {"program", ctx.athanor_id <> ":" <> row.id}
-      ]
+        claims = [
+          {"memory", Arca.JobClaims.instance_key()},
+          {"program", ctx.athanor_id <> ":" <> row.id}
+        ]
 
-      assert Enum.map(claims, &claim_live?(instance, &1)) == [true, true]
+        assert Enum.map(claims, &claim_live?(instance, &1)) == [true, true]
 
-      assert Gate.stop([instance]) == :ok
-      assert Opus.Programs.release(owner) == :ok
-      assert Process.alive?(box)
-      :ok = stop_supervised(Opus.Memory)
-      :ok = stop_supervised({Opus.Programs.Box, Opus.Programs.local()})
+        assert Gate.stop([instance]) == :ok
+        if unquote(released?), do: assert(Opus.Programs.release(owner) == :ok)
+        assert Process.alive?(box)
+        :ok = stop_supervised(Opus.Memory)
+        :ok = stop_supervised({Opus.Programs.Box, Opus.Programs.local()})
 
-      assert Gate.state(instance) == :closing
-      assert Enum.map(claims, &claim_live?(instance, &1)) == [false, false]
+        assert Gate.state(instance) == :closing
+        assert Enum.map(claims, &claim_live?(instance, &1)) == [false, false]
+      end
     end
   end
 

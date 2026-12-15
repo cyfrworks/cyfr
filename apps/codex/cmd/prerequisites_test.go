@@ -89,7 +89,7 @@ func TestInitInstallsThroughOneSudoAndContinues(t *testing.T) {
 	}
 	want := []string{
 		"apt-get update",
-		"apt-get install -y --no-install-recommends docker.io docker-compose-v2 apparmor",
+		"apt-get install -y -o DPkg::Lock::Timeout=-1 --no-install-recommends docker.io docker-compose-v2 apparmor",
 		"systemctl enable --now docker",
 		"usermod -aG docker " + u.Username,
 	}
@@ -122,7 +122,7 @@ func TestInitInstallsDockerAndTheProfileUnderOneLogin(t *testing.T) {
 	account := currentAccount(t)
 	docker := []string{
 		"apt-get update",
-		"apt-get install -y --no-install-recommends docker.io docker-compose-v2 apparmor",
+		"apt-get install -y -o DPkg::Lock::Timeout=-1 --no-install-recommends docker.io docker-compose-v2 apparmor",
 		"systemctl enable --now docker",
 		"usermod -aG docker " + account,
 	}
@@ -254,7 +254,7 @@ func TestInitRunsOnlyWhatIsMissing(t *testing.T) {
 	}{
 		"one package missing": {func(s *standIn) {
 			s.installed, s.running, s.member = []string{"docker.io", "apparmor"}, true, []string{"docker"}
-		}, []string{"apt-get update", "apt-get install -y --no-install-recommends docker-compose-v2"}},
+		}, []string{"apt-get update", "apt-get install -y -o DPkg::Lock::Timeout=-1 --no-install-recommends docker-compose-v2"}},
 		"the service stopped": {func(s *standIn) {
 			s.installed, s.member = dockerPackages, []string{"docker"}
 		}, []string{"systemctl enable --now docker"}},
@@ -358,7 +358,7 @@ func TestInitRunsTheRealSudo(t *testing.T) {
 			}
 			want := []string{"-n -v", "-v"}
 			if c.ran {
-				want = append(want, "/bin/sh -c PATH="+rootPath+"; export PATH; apt-get update && apt-get install -y --no-install-recommends docker.io docker-compose-v2 apparmor && systemctl enable --now docker && usermod -aG docker "+currentAccount(t))
+				want = append(want, "/bin/sh -c PATH="+rootPath+"; export PATH; apt-get update && apt-get install -y -o DPkg::Lock::Timeout=-1 --no-install-recommends docker.io docker-compose-v2 apparmor && systemctl enable --now docker && usermod -aG docker "+currentAccount(t))
 			}
 			want = append(want, "-k")
 			if lines := strings.Split(strings.TrimSuffix(string(got), "\n"), "\n"); !slices.Equal(lines, want) {
@@ -404,7 +404,7 @@ func TestInitRunsTheRealSudoTwiceUnderOneLogin(t *testing.T) {
 	}
 	target := apparmor.Target(apparmor.ProfileName)
 	want := []string{"-n -v", "-v",
-		"/bin/sh -c PATH=" + rootPath + "; export PATH; apt-get update && apt-get install -y --no-install-recommends docker.io docker-compose-v2 apparmor && systemctl enable --now docker && usermod -aG docker " + currentAccount(t),
+		"/bin/sh -c PATH=" + rootPath + "; export PATH; apt-get update && apt-get install -y -o DPkg::Lock::Timeout=-1 --no-install-recommends docker.io docker-compose-v2 apparmor && systemctl enable --now docker && usermod -aG docker " + currentAccount(t),
 		"/bin/sh -c PATH=" + rootPath + "; export PATH; cat > " + target + " && apparmor_parser -r -W " + target,
 		"-k"}
 	if lines := strings.Split(strings.TrimSuffix(string(got), "\n"), "\n"); !slices.Equal(lines, want) {
@@ -496,7 +496,7 @@ func TestInitTellsAnAccountOutsideTheSudoGroups(t *testing.T) {
 	want := "CYFR needs Docker on this machine.\n" +
 		"Your account, " + account + ", is not in the sudo or admin group, so CYFR does not run commands as root for it. Whoever administers this machine can run this for you:\n" +
 		"  sudo sh -c " + shellQuote([]string{"apt-get update &&\n" +
-		"    apt-get install -y --no-install-recommends docker.io docker-compose-v2 apparmor &&\n" +
+		"    apt-get install -y -o DPkg::Lock::Timeout=-1 --no-install-recommends docker.io docker-compose-v2 apparmor &&\n" +
 		"    systemctl enable --now docker &&\n" +
 		"    usermod -aG docker " + account}) + "\n"
 	if out.String() != want {
@@ -526,7 +526,7 @@ func TestInitTellsAnAccountOutsideTheSudoGroupsBothCommands(t *testing.T) {
 		"Locus runs under the AppArmor profile " + apparmor.ProfileName + ", which this machine has not loaded.\n" +
 		"Your account, " + account + ", is not in the sudo or admin group, so CYFR does not run commands as root for it. Whoever administers this machine can run this for you:\n" +
 		"  sudo sh -c " + shellQuote([]string{"apt-get update &&\n" +
-		"    apt-get install -y --no-install-recommends docker.io docker-compose-v2 apparmor &&\n" +
+		"    apt-get install -y -o DPkg::Lock::Timeout=-1 --no-install-recommends docker.io docker-compose-v2 apparmor &&\n" +
 		"    systemctl enable --now docker &&\n" +
 		"    usermod -aG docker " + account}) + " &&\n" +
 		"  cyfr apparmor-profile | sudo sh -c 'cat > " + target + " && apparmor_parser -r -W " + target + "'\n"

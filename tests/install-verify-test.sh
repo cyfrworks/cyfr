@@ -593,7 +593,7 @@ run_case "has_tty answers no terminal under dash and ends nothing" ok \
 # With no terminal, on Ubuntu 26.04, a missing cosign is refused, showing
 # the commands that install it before sigstore's page.
 cosign_install_lines="  sudo apt-get update
-  sudo apt-get install -y cosign"
+  sudo apt-get install -y -o DPkg::Lock::Timeout=-1 cosign"
 run_case "with no terminal, on Ubuntu 26.04, a missing cosign is refused, showing the commands that install it" fail \
     "PATH='/nonexistent'
      ubuntu_2604() { return 0; }
@@ -650,7 +650,7 @@ case "$output" in
 esac
 if [ "$(cat "$fixture/sudo.runs" 2>/dev/null)" != "-n true
 apt-get update
-apt-get install -y cosign" ]; then
+apt-get install -y -o DPkg::Lock::Timeout=-1 cosign" ]; then
     printf 'FAIL: installing cosign, sudo ran as\n%s\n' "$(cat "$fixture/sudo.runs" 2>/dev/null)"
     failures=$((failures + 1))
 fi

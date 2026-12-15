@@ -461,12 +461,14 @@ func dockerNeeded(ctx context.Context, again string) error {
 }
 
 // requirementCommands are the commands that give account what this machine
-// lacks of Docker, each only if needed.
+// lacks of Docker, each only if needed. apt waits for another that holds
+// its lock, saying whose: a new machine's own upgrade can hold it for many
+// minutes.
 func requirementCommands(account string) []string {
 	var commands []string
 	missing := slices.DeleteFunc(slices.Clone(dockerPackages), func(pkg string) bool { return machine.installed(pkg) })
 	if len(missing) > 0 {
-		commands = append(commands, "apt-get update", "apt-get install -y --no-install-recommends "+strings.Join(missing, " "))
+		commands = append(commands, "apt-get update", "apt-get install -y -o DPkg::Lock::Timeout=-1 --no-install-recommends "+strings.Join(missing, " "))
 	}
 	if !machine.running() {
 		commands = append(commands, "systemctl enable --now docker")

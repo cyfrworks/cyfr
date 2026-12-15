@@ -282,7 +282,7 @@ func TestAFirstRunWithoutDockerSaysCYFRNeedsIt(t *testing.T) {
 		{"hosting, no terminal", []string{"up", "--no-pull", "--enterprise"}, false, true, absent,
 			needs + "Run `cyfr up --enterprise --no-pull` at a terminal, which installs it, or run this as root first:\n  sudo sh -c 'apt-get update &&\n    apt-get install -y"},
 		{"ordinary, no terminal, the AppArmor profile lacking too", []string{"up", "--no-pull"}, false, true, func(s *standIn) { absent(s); s.appArmor = true },
-			needs + "Run `cyfr up --no-pull` at a terminal, which installs it, or run this as root first:\n  sudo sh -c 'apt-get update &&\n    apt-get install -y --no-install-recommends docker.io docker-compose-v2 apparmor &&\n    systemctl enable --now docker &&\n    usermod -aG docker " + currentAccount(t) + "' &&\n  cyfr apparmor-profile | sudo sh -c 'cat > " + apparmor.Target(apparmor.ProfileName) + " && apparmor_parser -r -W " + apparmor.Target(apparmor.ProfileName) + "'"},
+			needs + "Run `cyfr up --no-pull` at a terminal, which installs it, or run this as root first:\n  sudo sh -c 'apt-get update &&\n    apt-get install -y -o DPkg::Lock::Timeout=-1 --no-install-recommends docker.io docker-compose-v2 apparmor &&\n    systemctl enable --now docker &&\n    usermod -aG docker " + currentAccount(t) + "' &&\n  cyfr apparmor-profile | sudo sh -c 'cat > " + apparmor.Target(apparmor.ProfileName) + " && apparmor_parser -r -W " + apparmor.Target(apparmor.ProfileName) + "'"},
 		{"hosting, another Linux at a terminal", []string{"up", "--no-pull", "--enterprise"}, true, false, absent,
 			needs + "Install it (" + dockerEnginePage + "), then run `cyfr up --enterprise --no-pull` again"},
 		{"installed and stopped, no terminal", []string{"up", "--no-pull"}, false, true, func(s *standIn) {

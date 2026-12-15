@@ -403,10 +403,12 @@ verify_checksum() {
 }
 
 # The commands that install cosign on this system, as a person runs them:
-# from Ubuntu 26.04's archive, or Homebrew's on macOS; none elsewhere.
+# from Ubuntu 26.04's archive, or Homebrew's on macOS; none elsewhere. apt
+# waits for another that holds its lock, saying whose: a new machine's own
+# upgrade can hold it for many minutes.
 cosign_commands() {
     if ubuntu_2604; then
-        printf '  sudo apt-get update\n  sudo apt-get install -y cosign\n'
+        printf '  sudo apt-get update\n  sudo apt-get install -y -o DPkg::Lock::Timeout=-1 cosign\n'
     elif [ "$(uname -s 2>/dev/null)" = Darwin ]; then
         printf '  brew install cosign\n'
     fi
@@ -427,7 +429,8 @@ install_cosign() {
     cosign_commands
     trap 'not=" not"; command -v cosign >/dev/null 2>&1 && not=""; printf "\n\nInterrupted; cosign was%s installed, and nothing else was.\n" "$not"; exit 130' INT
     say_password 'Ctrl-C at its prompt stops here, and nothing is installed.'
-    sudo apt-get update </dev/tty && sudo apt-get install -y cosign </dev/tty
+    sudo apt-get update </dev/tty &&
+        sudo apt-get install -y -o DPkg::Lock::Timeout=-1 cosign </dev/tty
     trap - INT
 }
 
