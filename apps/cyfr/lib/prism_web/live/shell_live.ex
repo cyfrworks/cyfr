@@ -1833,8 +1833,8 @@ defmodule PrismWeb.ShellLive do
   defp canvas_after(socket, %{share: share, key: key} = ended) when is_binary(share) do
     with nil <- Frames.get(socket.assigns.frames, key),
          %{key: {:app, subject, ref}} <- Frames.active(socket.assigns.frames),
-         {:ok, socket} <- gesture(socket, subject, {:minimise, ref}) do
-      canvas_after(socket, ended)
+         {:ok, minimised} <- gesture(socket, subject, {:minimise, ref}) do
+      canvas_after(minimised, ended)
     else
       _canvas_shown_or_not_ended -> socket
     end
