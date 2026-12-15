@@ -6,9 +6,9 @@ defmodule CyfrWeb.EndpointSessionOptionsTest do
   The session cookie, `_cyfr_key`, the one cookie this server sets, as a
   browser gets it on each way in: the product's endpoint behind each of
   its listeners (`CyfrWeb.Ingress`), asked over a socket. It is `HttpOnly`
-  and `SameSite=Lax` on all of them, and `Secure` but at the private
-  address, whose pages come over plain http on this machine and where
-  WebKit keeps no `Secure` cookie. No build or setting decides it.
+  and `SameSite=Lax` on all of them, and `Secure` but on the
+  loopback listener, whose pages come over plain http on this machine,
+  where WebKit keeps no `Secure` cookie. No build or setting decides it.
   """
 
   use ExUnit.Case, async: false
@@ -112,14 +112,13 @@ defmodule CyfrWeb.EndpointSessionOptionsTest do
     assert secure?(attributes)
   end
 
-  # The private address alone gives the mark up: a page that reached the
-  # loopback listener under another name is sent there before its session
-  # is read, and what does answer there keeps the mark.
-  test "on the loopback listener under another name, no cookie goes without the mark" do
+  # A page asked for under another name is sent to the private address
+  # before its session is read, so no cookie is ever set for that name.
+  test "on the loopback listener under another name, no cookie is set", %{host: host} do
     port = listen!(:loopback)
+    assert [_one] = cookies(port, host)
 
-    for host <- ["localhost:4000", "127.0.0.1:4000", "cyfr.example.com"],
-        attributes <- cookies(port, host),
-        do: assert(secure?(attributes), host)
+    for other <- ["localhost:4000", "127.0.0.1:4000", "cyfr.example.com"],
+        do: assert(cookies(port, other) == [], other)
   end
 end

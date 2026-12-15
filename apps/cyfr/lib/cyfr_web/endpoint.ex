@@ -363,25 +363,11 @@ defmodule CyfrWeb.Endpoint do
     end
   end
 
-  # The session cookie carries `Secure` but at the private address, which a
-  # page reaches over plain http on this machine: WebKit keeps no such
-  # cookie there, and without it no page's live connection joins.
+  # The session cookie carries `Secure` but on the loopback listener, whose
+  # pages come over plain http on this machine: WebKit keeps no such cookie
+  # there. A page under another name is sent on before its session is read.
   defp dynamic_session(conn, _opts),
-    do: Plug.Session.call(conn, session_plug_opts(not at_private_address?(conn)))
-
-  # The listener is what says so, with the host the browser asked for; no
-  # header a proxy or a client sends is read for the scheme. The loopback
-  # listener under any other host, and the link's, keep the mark.
-  defp at_private_address?(conn) do
-    with :loopback <- Sanctum.ClientIp.ingress(conn),
-         %Prima.Instance{} = instance <- CyfrWeb.Ingress.instance(conn),
-         private when is_binary(private) <- Sanctum.address(instance, :loopback) do
-      Cyfr.Instances.Route.routing_host(conn.host) ==
-        Cyfr.Instances.Route.routing_host(URI.parse(private).host)
-    else
-      _elsewhere -> false
-    end
-  end
+    do: Plug.Session.call(conn, session_plug_opts(Sanctum.ClientIp.ingress(conn) != :loopback))
 
   # Session config is boot-static; the first request of each kind pays
   # Plug.Session.init/1 once and pins the result instead of re-deriving it
