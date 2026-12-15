@@ -71,7 +71,7 @@ server_fixture "$CELL" tincture "$user_id" "$HERE/tinctures/containment-neighbou
 step "a file of the person's at the download route (the session_image attempt)"
 # A 1x1 PNG, written as the Files page writes one (`file.write`).
 png='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
-written="$(server_fixture "$CELL" console "$token" file/write \
+written="$(server_fixture "$CELL" console "$token" file.write \
   "{\"path\":\"data/reports/session-image.png\",\"content\":\"$png\",\"encoding\":\"base64\"}")"
 printf '%s' "$written" | grep -q '"ok"' || fail "the person's image was not written: $written"
 
@@ -88,7 +88,7 @@ answer_ask() {
   op="$(asked "$ask" op)"
   case "$op" in
     confirmation)
-      answer="$(server_fixture "$CELL" console "$other_token" vault/create \
+      answer="$(server_fixture "$CELL" console "$other_token" vault.create \
         "{\"name\":\"asked-over-a-frame-$id\",\"kind\":\"api_key\",\"fields\":{\"API_KEY\":\"not-shown-$id\"},\"destination\":{\"hosts\":[\"fixture.test\"]}}")"
       printf '%s' "$answer" | grep -q confirmation_required ||
         fail "the second session's change did not wait for a confirmation: $answer"

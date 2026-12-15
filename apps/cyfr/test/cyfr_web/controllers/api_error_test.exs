@@ -148,7 +148,7 @@ defmodule CyfrWeb.ApiErrorTest do
       {:confirmation_required,
        %{
          id: "confirmation-7f3a",
-         operation: "vault/create",
+         operation: "vault.create",
          expires_at: ~U[2026-09-29 12:05:00Z]
        }}
 
@@ -166,7 +166,7 @@ defmodule CyfrWeb.ApiErrorTest do
                "tag" => "confirmation_required",
                "payload" => %{
                  "id" => "confirmation-7f3a",
-                 "operation" => "vault/create",
+                 "operation" => "vault.create",
                  "expires_at" => "2026-09-29T12:05:00Z"
                }
              }

@@ -437,6 +437,20 @@ fill_ready() {
 # The fixture's command `$3...` of the tree `$2` asked again, 2 s apart,
 # until it answers ok or `$1` seconds pass: the entries projection and
 # a program's first call after a start answer unavailable for a while.
+# The name of the operation TOOL's ACTION as the screen of the release
+# built from TREE reads it. The old side's release may come from before
+# the screen took an operation's one name, `tool.action`: that adapter
+# reads only `tool/action` (its `normalize_tool_call/2`), and a dotted
+# name sent to it is an unknown tool. Each console call before the update
+# is spelled for the old release, each after it for the new one.
+screen_name() {
+  if grep -q 'normalize_tool_call' "$1/apps/cyfr/lib/prism_web/ops.ex"; then
+    printf '%s/%s' "$2" "$3"
+  else
+    printf '%s.%s' "$2" "$3"
+  fi
+}
+
 until_ok() {
   local seconds="$1" tree="$2" closes answer=""
   shift 2
@@ -476,8 +490,8 @@ PROGRAM_UID="" PROGRAM_HOME=""
 program_make() {
   local args made said why
   fill_ready
-  args="$(python3 -I -c 'import json, sys; print(json.dumps({"action": "create", "name": "update-proof-kept", "config": {"talk": "mcp", "home": "kept", "console": True, "command": sys.argv[1], "env": {}}}))' "$PROGRAM_COMMAND")"
-  made="$(until_ok 60 "$OLD_TREE" confirmed "$TOKEN" programs "$args")" || exit 1
+  args="$(python3 -I -c 'import json, sys; print(json.dumps({"name": "update-proof-kept", "config": {"talk": "mcp", "home": "kept", "console": True, "command": sys.argv[1], "env": {}}}))' "$PROGRAM_COMMAND")"
+  made="$(until_ok 60 "$OLD_TREE" confirmed "$TOKEN" "$(screen_name "$OLD_TREE" programs create)" "$args")" || exit 1
   [ "$(jget "$made" ok home)" = kept ] || fail "the program was not made with its home kept: $made"
   said="$(program_call write "$OLD_TREE" "{\"mark\":\"$MARK\"}")" || exit 1
   PROGRAM_UID="$(jget "$said" uid)" PROGRAM_HOME="$(jget "$said" home)"
@@ -505,17 +519,17 @@ build_runs() {
   local tree="$2" started id status closes why
   if [ "$tree" = "$OLD_TREE" ]; then
     fill_ready
-    until_ok 60 "$tree" console "$TOKEN" entry/create '{"kind":"t","name":"update-proof-build","template":"vite"}' >/dev/null || exit 1
+    until_ok 60 "$tree" console "$TOKEN" "$(screen_name "$tree" entry create)" '{"kind":"t","name":"update-proof-build","template":"vite"}' >/dev/null || exit 1
   fi
-  started="$(until_ok 60 "$tree" console "$TOKEN" build/compile "{\"reference\":\"$BUILD_REF\",\"async\":true}")" || exit 1
+  started="$(until_ok 60 "$tree" console "$TOKEN" "$(screen_name "$tree" build compile)" "{\"reference\":\"$BUILD_REF\",\"async\":true}")" || exit 1
   id="$(jget "$started" ok build_id)"
   [ -n "$id" ] && [ "$id" != null ] || fail "the build of $BUILD_REF did not start: $started"
   closes=$((SECONDS + 300))
   while :; do
-    status="$(jget "$(fixture "$tree" console "$TOKEN" build/status "{\"build_id\":\"$id\"}")" ok status)"
+    status="$(jget "$(fixture "$tree" console "$TOKEN" "$(screen_name "$tree" build status)" "{\"build_id\":\"$id\"}")" ok status)"
     case "$status" in
       compiled) break ;;
-      failed) fail "$1's build of $BUILD_REF failed: $(fixture "$tree" console "$TOKEN" build/status "{\"build_id\":\"$id\"}")" ;;
+      failed) fail "$1's build of $BUILD_REF failed: $(fixture "$tree" console "$TOKEN" "$(screen_name "$tree" build status)" "{\"build_id\":\"$id\"}")" ;;
     esac
     [ "$SECONDS" -lt "$closes" ] || fail "$1's build of $BUILD_REF reads '$status' after 300 s"
     sleep 3

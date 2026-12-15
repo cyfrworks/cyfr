@@ -193,7 +193,7 @@ defmodule PrismWeb.CommandPaletteLiveComponent do
 
     case String.trim(socket.assigns.query) do
       "" ->
-        assign(socket, :entries, entry_items(ctx, "entry/list", %{"limit" => @max_recent}))
+        assign(socket, :entries, entry_items(ctx, "entry.list", %{"limit" => @max_recent}))
 
       typed ->
         assign(socket, :entries, matching_entries(ctx, typed))
@@ -220,7 +220,7 @@ defmodule PrismWeb.CommandPaletteLiveComponent do
     else
       _plain_or_none ->
         args = %{"query" => typed, "source" => "local", "limit" => @max_matches}
-        entry_items(ctx, "entry/search", args)
+        entry_items(ctx, "entry.search", args)
     end
   end
 
@@ -247,7 +247,7 @@ defmodule PrismWeb.CommandPaletteLiveComponent do
   # The entry the reference names, the newest of its name when it names no
   # version, while its version begins with the version typed.
   defp read_entry(ctx, ref, version) do
-    case call_tool(ctx, "entry/inspect", %{"reference" => Prima.EntryRef.to_string(ref)}) do
+    case call_tool(ctx, "entry.inspect", %{"reference" => Prima.EntryRef.to_string(ref)}) do
       {:ok, %{"entry_ref" => entry_ref, "kind" => kind, "version" => found}}
       when is_binary(found) ->
         if String.starts_with?(found, version), do: [entry_item(entry_ref, kind)], else: []
@@ -262,7 +262,7 @@ defmodule PrismWeb.CommandPaletteLiveComponent do
     needle = String.downcase(typed)
 
     ctx
-    |> entry_items("entry/search", args)
+    |> entry_items("entry.search", args)
     |> Enum.filter(&String.contains?(String.downcase(&1.label), needle))
   end
 
@@ -324,7 +324,7 @@ defmodule PrismWeb.CommandPaletteLiveComponent do
   defp context_actions(_), do: []
 
   defp recent_request_items(ctx) do
-    case call_tool(ctx, "call_log/list", %{"limit" => @max_recent}) do
+    case call_tool(ctx, "call_log.list", %{"limit" => @max_recent}) do
       {:ok, %{logs: logs}} when is_list(logs) ->
         Enum.map(logs, fn log ->
           %{

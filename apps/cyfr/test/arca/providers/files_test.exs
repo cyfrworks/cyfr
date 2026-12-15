@@ -1386,7 +1386,7 @@ end
 
 defmodule Arca.Providers.FilesRaceTest do
   @moduledoc """
-  `file/accept` racing `file/withdraw` on one offer of several files, each
+  `file.accept` racing `file.withdraw` on one offer of several files, each
   on a real connection of its own outside the sandbox: whichever reaches
   the offer's rows first decides it, and the other is refused naming how
   the offer ended. A third connection holds the write lock until both

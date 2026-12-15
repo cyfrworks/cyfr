@@ -422,7 +422,7 @@ defmodule PrismWeb.VaultLiveTest do
       user = test_user()
       conn = log_in_user(conn, user)
       ctx = seated_ctx(user)
-      assert {:ok, %{entries: []}} = PrismWeb.Ops.call_tool(ctx, "entry/list", %{})
+      assert {:ok, %{entries: []}} = PrismWeb.Ops.call_tool(ctx, "entry.list", %{})
 
       {view, _html} = mount_athanor(conn, "/vault")
       render_click(view, "show_add", %{"mode" => "fields"})

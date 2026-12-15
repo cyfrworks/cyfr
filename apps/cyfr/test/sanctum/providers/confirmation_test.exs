@@ -171,7 +171,7 @@ defmodule Sanctum.Providers.ConfirmationTest do
     assert {:ok, %{entry: %{name: "repeated-key"}}} =
              PrismWeb.Ops.call_tool(
                session_ctx,
-               "vault/create",
+               "vault.create",
                entry("repeated-key"),
                confirmation_id: repeated
              )

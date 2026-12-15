@@ -107,7 +107,8 @@ fn args ->
     # A tool called as the console calls it for the session's person
     # (`PrismWeb.Ops.call_tool/3`, through the gate).
     console = fn token, tool, arguments ->
-      {:ok, ctx} = Sanctum.Caller.establish(instance, {:session, token}, entry: :proxy, via: :screen)
+      {:ok, ctx} =
+        Sanctum.Caller.establish(instance, {:session, token}, entry: :proxy, via: :screen)
 
       case PrismWeb.Ops.call_tool(ctx, tool, arguments) do
         {:ok, result} -> result
@@ -200,19 +201,19 @@ fn args ->
         })
 
       ["admit", token] ->
-        entry = console.(token, "door/allow", %{"value" => "*"})
+        entry = console.(token, "door.allow", %{"value" => "*"})
         answer.(%{allowed: "*", entry: Map.get(entry, :id)})
 
       ["thread", token, user_id, title] ->
-        thread = console.(token, "shared_thread/create", %{"title" => title})
+        thread = console.(token, "shared_thread.create", %{"title" => title})
 
         added =
-          console.(token, "shared_thread/add", %{"thread" => thread.id, "user_id" => user_id})
+          console.(token, "shared_thread.add", %{"thread" => thread.id, "user_id" => user_id})
 
         answer.(%{id: thread.id, title: thread.title, added: added.state})
 
       ["file", token, path, base64] ->
-        console.(token, "file/write", %{
+        console.(token, "file.write", %{
           "path" => path,
           "content" => base64,
           "encoding" => "base64"
@@ -306,7 +307,8 @@ fn args ->
           outsider_receipts: Enum.map(outsider_receipts, receipt_fact),
           snapshots: Map.new(offer_ids, &{&1, bytes_under.(sender, ["payloads", "offers", &1])}),
           snapshot_files: Map.new(offer_ids, &{&1, snapshot_files.(sender, &1)}),
-          custody: Map.new(offer_ids, &{&1, bytes_under.(recipient, ["payloads", "receipts", &1])}),
+          custody:
+            Map.new(offer_ids, &{&1, bytes_under.(recipient, ["payloads", "receipts", &1])}),
           usage: %{
             sender: usage.(sender),
             recipient: usage.(recipient),

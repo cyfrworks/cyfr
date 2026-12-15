@@ -251,7 +251,7 @@ defmodule PrismWeb.VaultLive do
         client_secret(params)
       )
 
-    case SystemLayer.call(socket, :set_client, "oauth/set_client", args, form: client_form()) do
+    case SystemLayer.call(socket, :set_client, "oauth.set_client", args, form: client_form()) do
       {:ok, _, socket} ->
         # A grant that was refused for want of this client is offered again:
         # a new entry's form opens again, a re-authorization is asked again.
@@ -307,7 +307,7 @@ defmodule PrismWeb.VaultLive do
   end
 
   def handle_event("delete_client", %{"provider" => provider, "id" => id} = args, socket) do
-    case call_tool(socket, "oauth/delete_client", %{"provider" => provider, "id" => id}) do
+    case call_tool(socket, "oauth.delete_client", %{"provider" => provider, "id" => id}) do
       {:ok, answer} ->
         {:noreply,
          socket
@@ -334,7 +334,7 @@ defmodule PrismWeb.VaultLive do
         }
         |> Prima.MapUtil.put_present("provider_hint", String.trim(params["provider_hint"] || ""))
 
-      case SystemLayer.call(socket, :create, "vault/create", args, form: create_form()) do
+      case SystemLayer.call(socket, :create, "vault.create", args, form: create_form()) do
         {:ok, _, socket} ->
           {:noreply,
            socket
@@ -365,7 +365,6 @@ defmodule PrismWeb.VaultLive do
   def handle_event("authorize_new", params, socket) do
     args =
       %{
-        "action" => "authorize",
         "name" => params["name"],
         "provider_hint" => params["provider"],
         "oauth_scopes" => split_lines(params["scopes"] || ""),
@@ -378,7 +377,7 @@ defmodule PrismWeb.VaultLive do
   end
 
   def handle_event("reauthorize", %{"id" => id}, socket) do
-    start_grant(socket, %{"action" => "authorize", "id" => id})
+    start_grant(socket, %{"id" => id})
   end
 
   def handle_event("dismiss_grant", _params, socket) do
@@ -418,13 +417,12 @@ defmodule PrismWeb.VaultLive do
     with {:ok, fields} <- parse_fields(fields_text),
          {rev_int, ""} <- Integer.parse(rev) do
       args = %{
-        "action" => "rotate",
         "id" => id,
         "fields" => fields,
         "expected_payload_rev" => rev_int
       }
 
-      case SystemLayer.call(socket, {:rotate, id}, "vault/rotate", args, form: rotate_form(id)) do
+      case SystemLayer.call(socket, {:rotate, id}, "vault.rotate", args, form: rotate_form(id)) do
         {:ok, _, socket} ->
           # What a brain listed under the old value says nothing of the
           # new one: the next page that shows the catalogue asks again.
@@ -498,7 +496,7 @@ defmodule PrismWeb.VaultLive do
 
   # The default a grant suggests for the entry's provider. It binds nothing.
   def handle_event("set_default", %{"id" => id, "provider" => provider}, socket) do
-    case call_tool(socket, "vault/set_default", %{"provider_hint" => provider, "entry_id" => id}) do
+    case call_tool(socket, "vault.set_default", %{"provider_hint" => provider, "entry_id" => id}) do
       {:ok, _} ->
         {:noreply,
          socket |> fetch_entries() |> put_flash(:info, "Now the default for #{provider}.")}
@@ -519,14 +517,15 @@ defmodule PrismWeb.VaultLive do
 
   def handle_event(act, %{"id" => id}, socket) when act in ["revoke", "delete"] do
     args = %{"id" => id}
+    operation = Prima.OperationName.name("vault", act)
 
-    case call_tool(socket, "vault/" <> act, args) do
+    case call_tool(socket, operation, args) do
       {:ok, answer} ->
         {:noreply,
          socket
          |> fetch_entries()
          |> fetch_shares()
-         |> put_flash(:info, done(socket, "vault." <> act, args, answer))}
+         |> put_flash(:info, done(socket, operation, args, answer))}
 
       {:error, reason} ->
         {:noreply, socket |> fetch_entries() |> put_flash(:error, fmt(reason))}
@@ -560,7 +559,7 @@ defmodule PrismWeb.VaultLive do
   # moved since is the operation's refusal, and nothing is revoked.
   def handle_event("share_revoke", %{"id" => id} = params, socket) do
     args = %{"share_id" => id, "expected" => shown_audience(params)}
-    share_call(socket, {:share_revoke, id}, "share/revoke", args)
+    share_call(socket, {:share_revoke, id}, "share.revoke", args)
   end
 
   # The audience chosen, sent beside the one the row showed as `expected`:
@@ -578,7 +577,7 @@ defmodule PrismWeb.VaultLive do
       # owner's to answer unchanged.
       chosen == Share.audience_value(expected) ->
         args = Map.merge(expected, %{"share_id" => id, "expected" => expected})
-        share_call(socket, {:share_audience, id}, "share/set_audience", args)
+        share_call(socket, {:share_audience, id}, "share.set_audience", args)
 
       socket.assigns.threads == :unread ->
         {:noreply, put_flash(socket, :error, @chats_unread)}
@@ -587,7 +586,7 @@ defmodule PrismWeb.VaultLive do
         case Share.audience(chosen, socket.assigns.threads) do
           {:ok, audience} ->
             args = Map.merge(audience, %{"share_id" => id, "expected" => expected})
-            share_call(socket, {:share_audience, id}, "share/set_audience", args)
+            share_call(socket, {:share_audience, id}, "share.set_audience", args)
 
           {:error, sentence} ->
             {:noreply, put_flash(socket, :error, sentence)}
@@ -601,7 +600,7 @@ defmodule PrismWeb.VaultLive do
       when is_map_key(params, "person_daily") and is_map_key(params, "total_daily") do
     case Share.caps(params) do
       {:ok, caps} ->
-        share_call(socket, {:share_caps, id}, "share/set_caps", Map.put(caps, "share_id", id))
+        share_call(socket, {:share_caps, id}, "share.set_caps", Map.put(caps, "share_id", id))
 
       {:error, sentence} ->
         {:noreply, put_flash(socket, :error, sentence)}
@@ -678,7 +677,7 @@ defmodule PrismWeb.VaultLive do
   # ---------------------------------------------------------------------------
 
   defp start_grant(socket, args) do
-    case SystemLayer.call(socket, :authorize, "vault/authorize", args) do
+    case SystemLayer.call(socket, :authorize, "vault.authorize", args) do
       {:ok, result, socket} ->
         url = result[:url]
 
@@ -699,7 +698,7 @@ defmodule PrismWeb.VaultLive do
   end
 
   defp rebind(socket, %{"id" => id} = args) do
-    case SystemLayer.call(socket, {:rebind, id}, "vault/rebind", args) do
+    case SystemLayer.call(socket, {:rebind, id}, "vault.rebind", args) do
       {:ok, _result, socket} ->
         {:noreply,
          socket
@@ -776,7 +775,7 @@ defmodule PrismWeb.VaultLive do
 
   # The athanor's entries and its default per provider, read together.
   defp fetch_entries(socket) do
-    case call_tool(socket, "vault/list", %{}) do
+    case call_tool(socket, "vault.list", %{}) do
       {:ok, %{entries: list} = listing} when is_list(list) ->
         socket
         |> assign(:entries, Enum.map(list, &normalize_entry/1))
@@ -784,11 +783,11 @@ defmodule PrismWeb.VaultLive do
         |> assign(:entries_error, nil)
 
       {:ok, other} ->
-        Logger.warning("[VaultLive] vault/list failed: #{fmt({:unexpected_shape, other})}")
+        Logger.warning("[VaultLive] vault.list failed: #{fmt({:unexpected_shape, other})}")
         assign(socket, entries: [], defaults: %{}, entries_error: fmt({:unexpected_shape, other}))
 
       {:error, reason} ->
-        Logger.warning("[VaultLive] vault/list failed: #{fmt(reason)}")
+        Logger.warning("[VaultLive] vault.list failed: #{fmt(reason)}")
         assign(socket, entries: [], defaults: %{}, entries_error: fmt(reason))
     end
   end
@@ -797,12 +796,12 @@ defmodule PrismWeb.VaultLive do
   defp fetch_shares(%{assigns: %{own: false}} = socket), do: socket
 
   defp fetch_shares(socket) do
-    case fetch_list(socket, "share/list", :shares) do
+    case fetch_list(socket, "share.list", :shares) do
       {:ok, shares} ->
         assign(socket, shares: shares, shares_error: nil)
 
       {:error, message} ->
-        Logger.warning("[VaultLive] share/list failed: #{message}")
+        Logger.warning("[VaultLive] share.list failed: #{message}")
         assign(socket, shares: [], shares_error: message)
     end
   end
@@ -811,12 +810,12 @@ defmodule PrismWeb.VaultLive do
   defp fetch_shared_with_you(%{assigns: %{own: false}} = socket), do: socket
 
   defp fetch_shared_with_you(socket) do
-    case fetch_list(socket, "share/offered", :shares) do
+    case fetch_list(socket, "share.offered", :shares) do
       {:ok, offered} ->
         assign(socket, shared_with_you: offered, shared_with_you_error: nil)
 
       {:error, message} ->
-        Logger.warning("[VaultLive] share/offered failed: #{message}")
+        Logger.warning("[VaultLive] share.offered failed: #{message}")
         assign(socket, shared_with_you: [], shared_with_you_error: message)
     end
   end
@@ -855,13 +854,13 @@ defmodule PrismWeb.VaultLive do
   # fresh confirmation (a widened audience) is asked there and made again
   # once confirmed. A refusal, a conflict among them, saves nothing and is
   # said; the shares are read again either way.
-  defp share_call(socket, tag, tool, args) do
-    case SystemLayer.call(socket, tag, tool, args) do
+  defp share_call(socket, tag, operation, args) do
+    case SystemLayer.call(socket, tag, operation, args) do
       {:ok, answer, socket} ->
         {:noreply,
          socket
          |> fetch_shares()
-         |> put_flash(:info, share_done(socket, tag, tool, args, answer))}
+         |> put_flash(:info, share_done(socket, tag, operation, args, answer))}
 
       {:asked, socket} ->
         {:noreply, socket}
@@ -910,10 +909,10 @@ defmodule PrismWeb.VaultLive do
 
   defp shown_audience(params), do: %{"audience" => params["audience"]}
 
-  defp share_done(_socket, {:share_caps, _id}, _tool, _args, _answer), do: "Caps saved."
+  defp share_done(_socket, {:share_caps, _id}, _operation, _args, _answer), do: "Caps saved."
 
-  defp share_done(socket, _tag, tool, args, answer),
-    do: done(socket, String.replace(tool, "/", "."), args, answer)
+  defp share_done(socket, _tag, operation, args, answer),
+    do: done(socket, operation, args, answer)
 
   # The yes or no of a revoke or a delete: the operation's words, the
   # facts its owner reads it would take now, and the programs and
@@ -1116,8 +1115,8 @@ defmodule PrismWeb.VaultLive do
   # readers unread.
   defp fetch_used_by(socket) do
     used_by =
-      with {:ok, connections} <- readers(socket, "connections/list", :connections, :connection),
-           {:ok, programs} <- readers(socket, "programs/list", :programs, :program) do
+      with {:ok, connections} <- readers(socket, "connections.list", :connections, :connection),
+           {:ok, programs} <- readers(socket, "programs.list", :programs, :program) do
         Enum.reduce(connections ++ programs, %{}, fn {reader, refs}, acc ->
           Enum.reduce(refs, acc, fn ref, acc ->
             Map.update(acc, ref, [reader], &[reader | &1])
@@ -1169,7 +1168,7 @@ defmodule PrismWeb.VaultLive do
   end
 
   defp rename(socket, id, name) do
-    case call_tool(socket, "vault/rename", %{"id" => id, "name" => name}) do
+    case call_tool(socket, "vault.rename", %{"id" => id, "name" => name}) do
       {:ok, _} ->
         {:noreply,
          socket
@@ -1186,7 +1185,7 @@ defmodule PrismWeb.VaultLive do
   # The stored clients, the return address a client registers and the
   # providers whose endpoints are preset, read together.
   defp fetch_clients(socket) do
-    case call_tool(socket, "oauth/list", %{}) do
+    case call_tool(socket, "oauth.list", %{}) do
       {:ok, %{providers: rows} = listing} when is_list(rows) ->
         assign(socket,
           clients: rows,

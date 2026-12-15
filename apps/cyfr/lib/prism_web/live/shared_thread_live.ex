@@ -165,12 +165,12 @@ defmodule PrismWeb.SharedThreadLive do
         {:noreply, socket}
 
       {:ok, []} ->
-        post(socket, "shared_thread/post", %{"content" => content})
+        post(socket, "shared_thread.post", %{"content" => content})
 
       {:ok, files} ->
         args = %{"files" => files}
         args = if content == "", do: args, else: Map.put(args, "content", content)
-        post(socket, "shared_thread/attach", args)
+        post(socket, "shared_thread.attach", args)
 
       {:error, sentence} ->
         {:noreply, post_refused(socket, sentence)}
@@ -239,13 +239,13 @@ defmodule PrismWeb.SharedThreadLive do
   end
 
   def handle_event("remove", %{"user-id" => user_id}, socket) do
-    tool(socket, "shared_thread/remove", %{"user_id" => user_id}, fn socket, removed ->
+    tool(socket, "shared_thread.remove", %{"user_id" => user_id}, fn socket, removed ->
       socket |> load_people() |> put_flash(:info, "#{answered(removed, :person)} was removed.")
     end)
   end
 
   def handle_event("withdraw", %{"identifier" => identifier}, socket) do
-    tool(socket, "shared_thread/withdraw", %{"identifier" => identifier}, fn socket, _gone ->
+    tool(socket, "shared_thread.withdraw", %{"identifier" => identifier}, fn socket, _gone ->
       socket |> load_people() |> put_flash(:info, "Invitation withdrawn.")
     end)
   end
@@ -283,7 +283,7 @@ defmodule PrismWeb.SharedThreadLive do
       |> Map.reject(fn {_key, value} -> value == "" end)
       |> Map.put("thread_id", socket.assigns.thread_id)
 
-    case call_tool(socket, "invitation/create", args) do
+    case call_tool(socket, "invitation.create", args) do
       {:ok, %{invitation_url: link, invitation: invitation} = answer} ->
         {:noreply,
          socket
@@ -313,7 +313,7 @@ defmodule PrismWeb.SharedThreadLive do
   def handle_event("tell_aqua", _params, socket) do
     on = not tell_aqua?(socket.assigns)
 
-    tool(socket, "shared_thread/tell_aqua", %{"on" => on}, fn socket, _set ->
+    tool(socket, "shared_thread.tell_aqua", %{"on" => on}, fn socket, _set ->
       load_people(socket)
     end)
   end
@@ -348,7 +348,7 @@ defmodule PrismWeb.SharedThreadLive do
     do: {:noreply, update(socket, :renaming?, &(not &1))}
 
   def handle_event("rename", %{"title" => title}, socket) do
-    tool(socket, "shared_thread/rename", %{"title" => title}, fn socket, _renamed ->
+    tool(socket, "shared_thread.rename", %{"title" => title}, fn socket, _renamed ->
       socket |> assign(:renaming?, false) |> load_thread()
     end)
   end
@@ -386,13 +386,13 @@ defmodule PrismWeb.SharedThreadLive do
   end
 
   def handle_event("archive", _params, socket) do
-    tool(socket, "shared_thread/archive", %{}, fn socket, thread ->
+    tool(socket, "shared_thread.archive", %{}, fn socket, thread ->
       assign(socket, :thread, thread)
     end)
   end
 
   def handle_event("unarchive", _params, socket) do
-    tool(socket, "shared_thread/unarchive", %{}, fn socket, thread ->
+    tool(socket, "shared_thread.unarchive", %{}, fn socket, thread ->
       assign(socket, :thread, thread)
     end)
   end
@@ -401,7 +401,7 @@ defmodule PrismWeb.SharedThreadLive do
   # (`{:left_chat, thread, sentence}`): this view goes with the chat, and
   # its flash with it.
   def handle_event("leave", %{"last" => last}, socket) when is_boolean(last) do
-    tool(socket, "shared_thread/leave", %{"last" => last}, fn socket, left ->
+    tool(socket, "shared_thread.leave", %{"last" => last}, fn socket, left ->
       sentence =
         left_sentence(
           title(socket.assigns.thread),
@@ -455,7 +455,7 @@ defmodule PrismWeb.SharedThreadLive do
   # The thread and its people. One the person no longer sits in answers as
   # a missing one; an archived one is shown as such, with nothing to post.
   defp load_thread(socket) do
-    case call(socket, "shared_thread/get", %{}) do
+    case call(socket, "shared_thread.get", %{}) do
       {:ok, %{status: "active"} = thread} ->
         socket |> assign(:thread, thread) |> assign(:gone, nil) |> load_people()
 
@@ -474,14 +474,14 @@ defmodule PrismWeb.SharedThreadLive do
   # (an archive's, `shared_thread`'s declared `thread` entry): the name read
   # is put, not merely replaced.
   defp reread_name(socket) do
-    case call(socket, "shared_thread/get", %{}) do
+    case call(socket, "shared_thread.get", %{}) do
       {:ok, %{name: name}} -> update(socket, :thread, &Map.put(&1, :name, name))
       {:error, _unread} -> socket
     end
   end
 
   defp load_people(socket) do
-    case call(socket, "shared_thread/people", %{}) do
+    case call(socket, "shared_thread.people", %{}) do
       {:ok, %{people: people}} ->
         names =
           Enum.reduce(people, socket.assigns.names, fn
@@ -502,7 +502,7 @@ defmodule PrismWeb.SharedThreadLive do
   defp load_messages(socket) do
     args = %{"after_seq" => socket.assigns.last_seq, "limit" => @page}
 
-    case call(socket, "shared_thread/messages", args) do
+    case call(socket, "shared_thread.messages", args) do
       {:ok, %{messages: []}} ->
         socket
 
@@ -570,7 +570,7 @@ defmodule PrismWeb.SharedThreadLive do
   defp own_tincture(socket, reference) do
     with {:ok, %Prima.EntryRef{kind: "t", version: nil, name: name}} <-
            Prima.EntryRef.parse(reference),
-         {:ok, _entry} <- call_tool(socket, "entry/inspect", %{"reference" => reference}) do
+         {:ok, _entry} <- call_tool(socket, "entry.inspect", %{"reference" => reference}) do
       {:ok, name}
     else
       _not_own -> :error
@@ -602,7 +602,7 @@ defmodule PrismWeb.SharedThreadLive do
       :add,
       fn ->
         {tag,
-         {name, run_to_end(ctx.instance, fn -> call_tool(ctx, "shared_thread/add", args) end)}}
+         {name, run_to_end(ctx.instance, fn -> call_tool(ctx, "shared_thread.add", args) end)}}
       end,
       supervisor: Prism.TaskSupervisor
     )

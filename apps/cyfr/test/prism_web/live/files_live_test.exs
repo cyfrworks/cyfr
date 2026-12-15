@@ -1079,7 +1079,7 @@ defmodule PrismWeb.FilesLiveTest do
   end
 
   # The page once every message already sent to it has been handled.
-  # The page's reads of `file/offers` fail while `fun` runs: the receipts
+  # The page's reads of `file.offers` fail while `fun` runs: the receipts
   # table is out of reach, and is back before this returns or raises.
   defp offers_unreadable(fun) do
     ExUnit.CaptureLog.capture_log(fn ->

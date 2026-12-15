@@ -122,7 +122,7 @@ defmodule Emissary.Web.DeviceChannel do
   key this home no longer holds — that certificate only locates the client: the proof must be
   made by the device key the paired-client row stores, and the client and
   its person must stand (`Sanctum.DeviceCerts.verify_connect/4`). The
-  channel then invokes `pairing/renew` through the gate, under the
+  channel then invokes `pairing.renew` through the gate, under the
   client's context, and that one operation alone: no message the glass
   sends is dispatched under it. The replacement certificate is checked
   as every request's is before anything else is admitted, and the home
@@ -673,7 +673,7 @@ defmodule Emissary.Web.DeviceChannel do
     end
   end
 
-  # The one operation a renewal's context is used for: `pairing/renew`,
+  # The one operation a renewal's context is used for: `pairing.renew`,
   # through the gate, with the device key the proof was made by. The
   # replacement is checked as every request's certificate is before the
   # client stands under it.

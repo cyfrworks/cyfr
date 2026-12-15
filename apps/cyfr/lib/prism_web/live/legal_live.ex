@@ -3,13 +3,13 @@
 
 defmodule PrismWeb.LegalLive do
   @moduledoc """
-  Fetches legal Markdown through `registry/legal_page` and renders it in
+  Fetches legal Markdown through `registry.legal_page` and renders it in
   the client, including terms, privacy, acceptable use and content policies.
 
   Each tab triggers a fresh fetch (cached server-side at 5min by the
   upstream Cache-Control); markdown is rendered by the
   `MarkdownContent` JS hook. The pages are the registry's this deployment
-  names (cyfr.run unless configured); `registry/legal_page` answers each
+  names (cyfr.run unless configured); `registry.legal_page` answers each
   page as fetched with its host and that host's address, and the page names
   its source by that host once one has loaded. The element the page renders
   into names that address as `data-link-base`, against which the hook
@@ -75,7 +75,7 @@ defmodule PrismWeb.LegalLive do
 
   @impl true
   def handle_info({:load, name}, socket) do
-    case call_tool(socket, "registry/legal_page", %{"name" => name}) do
+    case call_tool(socket, "registry.legal_page", %{"name" => name}) do
       {:ok, %{"name" => _, "title" => title, "content_markdown" => md} = page} ->
         {:noreply,
          socket

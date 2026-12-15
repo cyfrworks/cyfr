@@ -201,7 +201,7 @@ defmodule PrismWeb.SetUpComponent do
       {tag,
        with {:ok, args} <- shown(ctx, name) do
          PrismWeb.Ops.run_to_end(ctx.instance, fn ->
-           PrismWeb.Ops.call_tool(ctx, "programs/upgrade", args)
+           PrismWeb.Ops.call_tool(ctx, "programs.upgrade", args)
          end)
        end}
     end)
@@ -217,7 +217,7 @@ defmodule PrismWeb.SetUpComponent do
     |> start_async(:sign_in, fn ->
       {tag,
        with {:ok, args} <- shown(ctx, name) do
-         PrismWeb.Ops.call_tool(ctx, "programs/sign_in", args)
+         PrismWeb.Ops.call_tool(ctx, "programs.sign_in", args)
        end}
     end)
   end
@@ -236,7 +236,7 @@ defmodule PrismWeb.SetUpComponent do
        with {:ok, args} <- shown(ctx, name) do
          # A login that takes no code is sent none: the field is a string.
          args = if code, do: Map.put(args, "code", code), else: args
-         PrismWeb.Ops.call_tool(ctx, "programs/sign_in_code", args)
+         PrismWeb.Ops.call_tool(ctx, "programs.sign_in_code", args)
        end}
     end)
   end
@@ -248,14 +248,14 @@ defmodule PrismWeb.SetUpComponent do
     socket
     |> assign(:check, :running)
     |> start_async(:check, fn ->
-      {tag, PrismWeb.Ops.call_tool(ctx, "programs/test", %{"name" => name})}
+      {tag, PrismWeb.Ops.call_tool(ctx, "programs.test", %{"name" => name})}
     end)
   end
 
   # The program's row as it stands now, by the id and epoch every step
   # names it with; a row that does not stand is said as a step's refusal.
   defp shown(ctx, name) do
-    case PrismWeb.Ops.call_tool(ctx, "programs/list", %{}) do
+    case PrismWeb.Ops.call_tool(ctx, "programs.list", %{}) do
       {:ok, %{programs: programs}} ->
         case Enum.find(programs, &(&1[:name] == name)) do
           %{id: id, epoch: epoch} -> {:ok, %{"name" => name, "id" => id, "epoch" => epoch}}
@@ -573,7 +573,7 @@ defmodule PrismWeb.SetUpComponent do
     }
 
     args = %{"name" => name, "config" => config}
-    create(socket, {:set_up_create, name}, "programs/create", args)
+    create(socket, {:set_up_create, name}, "programs.create", args)
   end
 
   @spec create(Phoenix.LiveView.Socket.t(), {:set_up_create, String.t()}, String.t(), map()) ::

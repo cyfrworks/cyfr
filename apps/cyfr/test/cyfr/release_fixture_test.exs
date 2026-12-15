@@ -439,7 +439,7 @@ defmodule Cyfr.ReleaseFixtureTest do
     # Another person's device and an answer over a changed record are each
     # refused before the person's own device confirms the change.
     "FIXTURE=" <> json =
-      fixture.(["confirmed", first["token"], "vault/create", arguments, "refused"])
+      fixture.(["confirmed", first["token"], "vault.create", arguments, "refused"])
 
     assert %{
              "ok" => %{"entry" => %{"id" => confirmed_id, "name" => "Confirmed entry"}},

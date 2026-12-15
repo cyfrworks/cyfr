@@ -44,7 +44,7 @@ defmodule Sanctum.WebhookMCPTest do
     end
   end
 
-  describe "webhook/list" do
+  describe "webhook.list" do
     test "returns empty initially", %{ctx: ctx} do
       {:ok, result} = handle(ctx, %{"action" => "list"})
       assert result.webhooks == []
@@ -71,7 +71,7 @@ defmodule Sanctum.WebhookMCPTest do
     end
   end
 
-  describe "webhook/create" do
+  describe "webhook.create" do
     test "returns plaintext secret + slug exactly once", %{ctx: ctx} do
       {:ok, result} =
         handle(ctx, %{
@@ -164,7 +164,7 @@ defmodule Sanctum.WebhookMCPTest do
     end
   end
 
-  describe "webhook/get" do
+  describe "webhook.get" do
     test "returns webhook by name without secret", %{ctx: ctx} do
       handle(ctx, %{
         "action" => "create",
@@ -190,7 +190,7 @@ defmodule Sanctum.WebhookMCPTest do
     end
   end
 
-  describe "webhook/update" do
+  describe "webhook.update" do
     test "updates target_ref without rotating secret", %{ctx: ctx} do
       {:ok, %{secret: secret_before}} =
         handle(ctx, %{
@@ -244,7 +244,7 @@ defmodule Sanctum.WebhookMCPTest do
     end
   end
 
-  describe "webhook/revoke" do
+  describe "webhook.revoke" do
     test "soft-disables and excludes from list", %{ctx: ctx} do
       handle(ctx, %{
         "action" => "create",
@@ -296,7 +296,7 @@ defmodule Sanctum.WebhookMCPTest do
     end
   end
 
-  describe "webhook/rotate" do
+  describe "webhook.rotate" do
     test "returns new secret; old one stops verifying", %{ctx: ctx} do
       {:ok, %{secret: old_secret, slug: slug}} =
         handle(ctx, %{
@@ -429,7 +429,7 @@ defmodule Sanctum.WebhookMCPTest do
   defp webhook_row(name),
     do: Arca.Repo.one(Ecto.Query.from(w in Arca.Schemas.Webhook, where: w.name == ^name))
 
-  describe "webhook/reenable" do
+  describe "webhook.reenable" do
     test "answers the webhook a restore suspended, once confirmed, and refuses in sentences",
          %{ctx: ctx} do
       # One person makes it and re-enables it: a fixture's person is minted

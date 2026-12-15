@@ -51,7 +51,7 @@ defmodule PrismWeb.SystemLayerDocumentTest do
       )
 
     assert {:error, {:confirmation_required, %{id: id}}} =
-             PrismWeb.Ops.call_tool(other, "vault/create", %{
+             PrismWeb.Ops.call_tool(other, "vault.create", %{
                "name" => "asked-elsewhere-#{System.unique_integer([:positive])}",
                "kind" => "api_key",
                "fields" => %{"KEY" => "sk-elsewhere"},

@@ -105,7 +105,7 @@ defmodule PrismWeb.EntryLive do
   # showed when it reads again, nothing on its first read.
   defp read_entry(%{assigns: %{ref: ref}} = socket, kept) do
     entry =
-      case call_tool(socket, "entry/inspect", %{
+      case call_tool(socket, "entry.inspect", %{
              "reference" => ref,
              "include_readme" => true
            }) do
@@ -116,7 +116,7 @@ defmodule PrismWeb.EntryLive do
           nil
 
         other ->
-          Logger.warning("[EntryLive] entry/inspect failed: #{inspect(other)}")
+          Logger.warning("[EntryLive] entry.inspect failed: #{inspect(other)}")
           kept
       end
 
@@ -168,7 +168,7 @@ defmodule PrismWeb.EntryLive do
          {:ok, manifest} <- Prima.Manifest.decode_strict(entry["manifest"]),
          {:answers, {:ok, %{answers: answers, callers: callers, names: names}}} <-
            {:answers,
-            call_tool(socket, "question/answers", %{"publisher" => publisher, "name" => name})} do
+            call_tool(socket, "question.answers", %{"publisher" => publisher, "name" => name})} do
       declared = Asks.from_manifest(manifest)
 
       permissions =
@@ -212,14 +212,14 @@ defmodule PrismWeb.EntryLive do
   end
 
   defp own_names(socket) do
-    case call_tool(socket, "vault/list", %{}) do
+    case call_tool(socket, "vault.list", %{}) do
       {:ok, %{entries: entries}} -> Map.new(entries, &{&1.id, &1.name})
       _unread -> %{}
     end
   end
 
   defp shared_names(socket) do
-    case call_tool(socket, "share/offered", %{}) do
+    case call_tool(socket, "share.offered", %{}) do
       {:ok, %{shares: shares}} -> Map.new(shares, &{&1.id, "Shared by " <> &1.owner})
       _unread -> %{}
     end
@@ -310,7 +310,7 @@ defmodule PrismWeb.EntryLive do
   end
 
   def handle_event("forget_permission", %{"id" => id}, socket) do
-    case call_tool(socket, "question/forget", %{"id" => id}) do
+    case call_tool(socket, "question.forget", %{"id" => id}) do
       {:ok, _forgotten} ->
         {:noreply, socket |> assign(:permission_error, nil) |> load_permissions()}
 
@@ -340,7 +340,7 @@ defmodule PrismWeb.EntryLive do
   # Allowing an action always for anyone waits for a fresh confirmation,
   # and is set again from `system_layer_repeat/4` once confirmed.
   defp set_permission(socket, args) do
-    case SystemLayer.call(socket, {:question_set, args["line"]}, "question/set", args) do
+    case SystemLayer.call(socket, {:question_set, args["line"]}, "question.set", args) do
       {:ok, _set, socket} ->
         {:noreply, socket |> assign(:permission_error, nil) |> load_permissions()}
 
@@ -398,7 +398,7 @@ defmodule PrismWeb.EntryLive do
     |> start_async(
       :run,
       fn ->
-        {tag, run_for, run_to_end(ctx.instance, fn -> call_tool(ctx, "execution/run", args) end)}
+        {tag, run_for, run_to_end(ctx.instance, fn -> call_tool(ctx, "execution.run", args) end)}
       end,
       supervisor: Prism.TaskSupervisor
     )

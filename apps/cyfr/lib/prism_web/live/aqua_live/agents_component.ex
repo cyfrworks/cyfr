@@ -98,9 +98,9 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   alias PrismWeb.AquaLive.Catalog
 
   # `field` names exactly what the forms edit — never an arbitrary map key.
-  # An unconstrained key could shadow the "action" verb (a later duplicate
-  # key wins in a map literal) or write any field, the system prompt
-  # included, from an event the templates never send.
+  # An unconstrained key could name an action of its own or write any
+  # field, the system prompt included, from an event the templates never
+  # send.
   @editable_fields ~w(title description avoid)
 
   @not_connected "That program or key is not connected here."
@@ -237,7 +237,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
 
         result =
           PrismWeb.Ops.run_to_end(ctx.instance, fn ->
-            PrismWeb.Ops.call_tool(ctx, "entry/pull", %{"reference" => ref})
+            PrismWeb.Ops.call_tool(ctx, "entry.pull", %{"reference" => ref})
           end)
 
         send(lv, {:brain_installed, tag, ref, result})
@@ -386,9 +386,9 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       )
       when field in @editable_fields do
     CyfrWeb.ContextGuard.guard(socket, fn socket ->
-      args = Map.merge(%{field => value}, %{"action" => "update", "name" => name})
+      args = Map.merge(%{field => value}, %{"name" => name})
 
-      case call_aqua(socket.assigns.context, args) do
+      case call_aqua(socket.assigns.context, "update", args) do
         {:ok, _} ->
           send(self(), {:refresh, :agents})
           {:noreply, socket}
@@ -432,7 +432,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
 
   def handle_event("editor_delete", %{"name" => name}, socket) do
     CyfrWeb.ContextGuard.guard(socket, fn socket ->
-      case call_aqua(socket.assigns.context, %{"action" => "delete", "name" => name}) do
+      case call_aqua(socket.assigns.context, "delete", %{"name" => name}) do
         {:ok, %{deleted: deleted}} ->
           send(self(), {:refresh, :agents})
           {:noreply, say(socket, "crew", :info, "Deleted the crew member '#{deleted}'.")}
@@ -446,9 +446,9 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
 
   def handle_event("editor_revert", %{"name" => name} = params, socket) do
     CyfrWeb.ContextGuard.guard(socket, fn socket ->
-      args = %{"action" => "reset", "name" => name, "shown" => params["shown"]}
+      args = %{"name" => name, "shown" => params["shown"]}
 
-      case call_aqua(socket.assigns.context, args) do
+      case call_aqua(socket.assigns.context, "reset", args) do
         {:ok, %{reverted: reverted, kept: kept}} ->
           send(self(), {:refresh, :agents})
 
@@ -475,8 +475,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
     CyfrWeb.ContextGuard.guard(socket, fn socket ->
       disabled? = flag == "true"
 
-      case call_aqua(socket.assigns.context, %{
-             "action" => "update",
+      case call_aqua(socket.assigns.context, "update", %{
              "name" => name,
              "disabled" => disabled?
            }) do
@@ -561,7 +560,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   def handle_event("browser_set", %{"on" => on}, socket) when on in ["true", "false"] do
     CyfrWeb.ContextGuard.guard(socket, fn socket ->
       ctx = socket.assigns.context
-      action = if on == "true", do: "browser/turn_on", else: "browser/turn_off"
+      action = if on == "true", do: "browser.turn_on", else: "browser.turn_off"
 
       case PrismWeb.Ops.call_tool(ctx, action, %{}) do
         {:ok, _set} ->
@@ -638,7 +637,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
              fn ->
                {tag, ref,
                 PrismWeb.Ops.run_to_end(ctx.instance, fn ->
-                  PrismWeb.Ops.call_tool(ctx, "entry/pull", %{"reference" => ref})
+                  PrismWeb.Ops.call_tool(ctx, "entry.pull", %{"reference" => ref})
                 end)}
              end,
              supervisor: Prism.TaskSupervisor
@@ -652,7 +651,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   # refused as a conflict. Only the soul has a prompt.
   def handle_event("editor_edit_prompt", %{"name" => name}, socket) do
     CyfrWeb.ContextGuard.guard(socket, fn socket ->
-      case call_aqua(socket.assigns.context, %{"action" => "get", "name" => name}) do
+      case call_aqua(socket.assigns.context, "get", %{"name" => name}) do
         {:ok, agent} ->
           # "Prompt saved." speaks of the save before: an editor opened
           # again is a new one.
@@ -681,8 +680,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       # The digest names the version this editor opened: a save over a
       # prompt changed elsewhere since is refused as a conflict, and
       # the editor stays open with the draft.
-      case call_aqua(socket.assigns.context, %{
-             "action" => "update",
+      case call_aqua(socket.assigns.context, "update", %{
              "name" => name,
              "content" => content,
              "expected_digest" => socket.assigns.editor_prompt_digest
@@ -707,8 +705,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       member = if value == "", do: nil, else: value
 
       result =
-        call_aqua(socket.assigns.context, %{
-          "action" => "update",
+        call_aqua(socket.assigns.context, "update", %{
           "name" => Prima.AgentRef.soul_name(),
           "member" => member
         })
@@ -780,8 +777,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       result =
         with {:ok, stored} <- stored_member(ctx, name),
              {:ok, cast} <- cast_option(declared_option(socket, name, stored, option), value) do
-          call_aqua(ctx, %{
-            "action" => "update",
+          call_aqua(ctx, "update", %{
             "name" => name,
             "program" => stored["program"],
             "brain_ref" => stored["brain_ref"],
@@ -881,7 +877,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
     # instead of a fault's words; so does each crew member's the list
     # refused for holding a prompt, in place of its card.
     {listed, refused, unread} =
-      case call_aqua(ctx, %{"action" => "list", "detail" => true, "include_disabled" => true}) do
+      case call_aqua(ctx, "list", %{"detail" => true, "include_disabled" => true}) do
         {:ok, %{guides: guides, refused: refused}} when is_list(guides) ->
           {Enum.filter(guides, &(&1.type in types)), refused, nil}
 
@@ -956,8 +952,8 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   # is not an athanor with none.
   defp mcp_servers(ctx) do
     with {:ok, %{connections: connections}} <-
-           PrismWeb.Ops.call_tool(ctx, "connections/list", %{}),
-         {:ok, %{programs: programs}} <- PrismWeb.Ops.call_tool(ctx, "programs/list", %{}) do
+           PrismWeb.Ops.call_tool(ctx, "connections.list", %{}),
+         {:ok, %{programs: programs}} <- PrismWeb.Ops.call_tool(ctx, "programs.list", %{}) do
       for %{name: name} = row <- connections ++ Enum.filter(programs, &(&1[:talk] == "mcp")),
           do: %{name: name, enabled: row.enabled == true}
     else
@@ -1046,10 +1042,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   # written, `shown` draws it in the reply to the press and the section is
   # read again after; refused, the group says why.
   defp update_agent(socket, name, change, shown) do
-    case call_aqua(
-           socket.assigns.context,
-           Map.merge(change, %{"action" => "update", "name" => name})
-         ) do
+    case call_aqua(socket.assigns.context, "update", Map.put(change, "name", name)) do
       {:ok, _} ->
         send(self(), {:refresh, :agents})
         {:noreply, shown.(socket)}
@@ -1060,7 +1053,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   end
 
   defp written(%{assigns: %{soul: %{"name" => soul} = stored}} = socket, ctx) do
-    case call_aqua(ctx, %{"action" => "get", "name" => soul}) do
+    case call_aqua(ctx, "get", %{"name" => soul}) do
       {:ok, %{tools: tools}} when is_list(tools) ->
         assign(socket, :soul, Map.put(stored, "tools", tools))
 
@@ -1099,7 +1092,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   # whether either runs, as `browser.status` answers them; nil when it
   # cannot be read.
   defp browser_status(ctx) do
-    case PrismWeb.Ops.call_tool(ctx, "browser/status", %{}) do
+    case PrismWeb.Ops.call_tool(ctx, "browser.status", %{}) do
       {:ok, status} -> status
       {:error, _unread} -> nil
     end
@@ -1110,7 +1103,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   # versionless reference, and what CYFR ships that a pull would add
   # (`canvas_offers/2`); nil when the layout cannot be read.
   defp read_canvases(ctx) do
-    case PrismWeb.Ops.call_tool(ctx, "layout/get", %{}) do
+    case PrismWeb.Ops.call_tool(ctx, "layout.get", %{}) do
       {:ok, %{document: document}} ->
         tinctures = Prism.TinctureRegistry.list_tinctures(ctx)
 
@@ -1167,9 +1160,9 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   # made once more on it.
   defp write_canvas(ctx, key, ref, tries) do
     with {:ok, %{document: document, revision: revision}} <-
-           PrismWeb.Ops.call_tool(ctx, "layout/get", %{}),
+           PrismWeb.Ops.call_tool(ctx, "layout.get", %{}),
          {:ok, _published} <-
-           PrismWeb.Ops.call_tool(ctx, "layout/edit", %{
+           PrismWeb.Ops.call_tool(ctx, "layout.edit", %{
              "document" => Map.put(document, key, ref),
              "revision" => revision
            }) do
@@ -1604,7 +1597,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
 
   # The member as it is stored now, in the roster's projection.
   defp stored_member(ctx, name) do
-    with {:ok, %{} = file} <- call_aqua(ctx, %{"action" => "get", "name" => name}) do
+    with {:ok, %{} = file} <- call_aqua(ctx, "get", %{"name" => name}) do
       {:ok,
        %{
          "program" => file[:program],
@@ -1625,8 +1618,8 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
            {:ok, patch} <- patched(stored["options"], declared) do
         call_aqua(
           ctx,
+          "update",
           Map.merge(named, %{
-            "action" => "update",
             "name" => name,
             "model" => model,
             "options_patch" => patch
@@ -1720,10 +1713,10 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
          {:ok, _created} <-
            call_aqua(
              socket.assigns.context,
+             "create",
              # A create names the one brain it is made on; an update
              # clears the other.
              Map.merge(Map.reject(named, fn {_brain, value} -> is_nil(value) end), %{
-               "action" => "create",
                "name" => name,
                "title" => name,
                "description" => String.trim(params["description"] || ""),

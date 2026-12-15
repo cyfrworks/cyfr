@@ -264,7 +264,9 @@ defmodule Arca.StaleMemberUnitRemovalTest do
   defp assert_ownership_refusal(ctx, tool, args) do
     sentence = Prima.Refusal.message(:not_owner)
 
-    assert {:error, reason} = PrismWeb.Ops.call_tool(ctx, tool, args)
+    {action, rest} = Map.pop(args, "action")
+    name = Prima.OperationName.name(tool, action)
+    assert {:error, reason} = PrismWeb.Ops.call_tool(ctx, name, rest)
     assert %Prima.Refusal{class: :not_owner} = Sanctum.Refusals.classify(reason)
     assert PrismWeb.Ops.error_message(reason) == sentence
 

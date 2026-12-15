@@ -795,7 +795,7 @@ defmodule PrismWeb.ThreadPaneLive do
         {:noreply,
          run(
            socket,
-           &PrismWeb.Ops.call_tool(&1, "thread/stop", %{"thread" => thread.id}),
+           &PrismWeb.Ops.call_tool(&1, "thread.stop", %{"thread" => thread.id}),
            cancel_requested: true
          )}
     end
@@ -836,7 +836,7 @@ defmodule PrismWeb.ThreadPaneLive do
   # in the owner's words (`thread.delete`'s), and the delete takes back
   # exactly the ids it read, refused when they moved.
   def handle_event("ask_delete", _params, %{assigns: %{thread: %{id: id}}} = socket) do
-    case PrismWeb.Ops.call_tool(socket, "thread/deletion", %{"thread" => id}) do
+    case PrismWeb.Ops.call_tool(socket, "thread.deletion", %{"thread" => id}) do
       {:ok, deletion} ->
         {:noreply,
          ask(socket, %{
@@ -866,7 +866,7 @@ defmodule PrismWeb.ThreadPaneLive do
   # The row read again says whether it took.
   def handle_event("archive", params, %{assigns: %{thread: %{id: id} = thread}} = socket)
       when not is_map_key(params, "thread") or :erlang.map_get("thread", params) == id do
-    socket = run(socket, &PrismWeb.Ops.call_tool(&1, "thread/archive", %{"thread" => id}))
+    socket = run(socket, &PrismWeb.Ops.call_tool(&1, "thread.archive", %{"thread" => id}))
     {:noreply, assign(socket, :thread, thread_of(socket.assigns.context, id) || thread)}
   end
 
@@ -887,7 +887,7 @@ defmodule PrismWeb.ThreadPaneLive do
       ) do
     args = Map.take(params, ["thread", "shown_threads", "shown_readers", "shown_working"])
 
-    case PrismWeb.Ops.call_tool(socket, "thread/delete", args) do
+    case PrismWeb.Ops.call_tool(socket, "thread.delete", args) do
       {:ok, answer} ->
         case field(answer, :not_stopped) do
           [_ | _] = unconfirmed ->
@@ -922,7 +922,7 @@ defmodule PrismWeb.ThreadPaneLive do
     case {Enum.find(socket.assigns.paste_to, &(shared_id(&1) == to)), socket.assigns.thread} do
       {%{} = chat, %{} = thread} ->
         result =
-          call_tool(socket.assigns.context, "thread/aloud", %{
+          call_tool(socket.assigns.context, "thread.aloud", %{
             "thread" => thread.id,
             "message_ids" => [msg_id],
             "target_thread" => to,
@@ -1354,7 +1354,7 @@ defmodule PrismWeb.ThreadPaneLive do
   # ---------------------------------------------------------------------------
 
   # The message id is minted here so the attachment bytes can be written
-  # under it — by this member's session, through `thread/attach` — before
+  # under it — by this member's session, through `thread.attach` — before
   # the runner sees the message; the runner then only records the refs.
   defp send_message(socket, message, files) do
     ctx = socket.assigns.context
@@ -1389,7 +1389,7 @@ defmodule PrismWeb.ThreadPaneLive do
   defp deliver(socket, envelope) do
     ctx = socket.assigns.context
 
-    case PrismWeb.Ops.call_tool(ctx, "thread/send", send_args(envelope)) do
+    case PrismWeb.Ops.call_tool(ctx, "thread.send", send_args(envelope)) do
       {:ok, answer} ->
         {:noreply,
          socket
@@ -1425,10 +1425,10 @@ defmodule PrismWeb.ThreadPaneLive do
   defp destination(_socket, []), do: {:ok, nil}
 
   defp destination(socket, _files) do
-    with {:ok, %{id: id}} <- PrismWeb.Ops.call_tool(socket, "thread/today", %{}), do: {:ok, id}
+    with {:ok, %{id: id}} <- PrismWeb.Ops.call_tool(socket, "thread.today", %{}), do: {:ok, id}
   end
 
-  # The message's files go through the gate (`thread/attach`) under the
+  # The message's files go through the gate (`thread.attach`) under the
   # message id minted for this send, before the send names them.
   defp attach(_ctx, _thread_id, _message_id, []), do: {:ok, []}
 
@@ -1446,13 +1446,13 @@ defmodule PrismWeb.ThreadPaneLive do
         end
     }
 
-    with {:ok, %{attachments: refs}} <- PrismWeb.Ops.call_tool(ctx, "thread/attach", args) do
+    with {:ok, %{attachments: refs}} <- PrismWeb.Ops.call_tool(ctx, "thread.attach", args) do
       {:ok, refs}
     end
   end
 
   # The files a refused or given-up send leaves go through the gate
-  # (`thread/discard`), which removes only what this person's own session
+  # (`thread.discard`), which removes only what this person's own session
   # stored under the message and nothing of a sent one, whatever the
   # envelope (which a reload hands back from the browser) names. A send
   # with no files has nothing to discard.
@@ -1460,7 +1460,7 @@ defmodule PrismWeb.ThreadPaneLive do
 
   defp discard_stored(socket, envelope) do
     _ =
-      PrismWeb.Ops.call_tool(socket.assigns.context, "thread/discard", %{
+      PrismWeb.Ops.call_tool(socket.assigns.context, "thread.discard", %{
         "thread" => envelope.thread_id,
         "message_id" => envelope.message_id
       })
@@ -1709,7 +1709,7 @@ defmodule PrismWeb.ThreadPaneLive do
   defp agents(ctx) do
     soul = Aqua.agent_soul_type()
 
-    case PrismWeb.Ops.call_tool(ctx, "aqua", %{"action" => "list", "detail" => true}) do
+    case PrismWeb.Ops.call_tool(ctx, "aqua.list", %{"detail" => true}) do
       {:ok, %{guides: guides}} when is_list(guides) ->
         for %{type: ^soul} = guide <- guides do
           %{

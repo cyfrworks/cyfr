@@ -442,7 +442,7 @@ ok "the endpoint holds the unlisted key as a pending request: the link's admissi
 
 step "listed: an installation on the device list is served, under exactly one peer header, its own"
 L="$(new_key listed)"
-out="$(fixture confirmed "$TOKEN" pairing "{\"action\":\"approve\",\"request\":\"cyfr-join/1/$L\"}")"
+out="$(fixture confirmed "$TOKEN" pairing.approve "{\"request\":\"cyfr-join/1/$L\"}")"
 INSTALL="$(json "$out" ok client_id)"
 [ -n "$INSTALL" ] && [ "$(json "$out" ok standing)" = active ] || fail "the listed key was not allowed onto the device list: ${out:-the fixture raised}"
 ok "the person allowed the listed key onto their device list, confirmed by their device: the install row $INSTALL"
@@ -459,7 +459,7 @@ for peers in "$L $L" "$U"; do
 done
 
 step "removed: the removed installation is cut off"
-out="$(fixture confirmed "$TOKEN" pairing "{\"action\":\"remove\",\"client_id\":\"$INSTALL\"}")"
+out="$(fixture confirmed "$TOKEN" pairing.remove "{\"client_id\":\"$INSTALL\"}")"
 [ "$(json "$out" ok client_id)" = "$INSTALL" ] && [ "$(json "$out" ok standing)" = removed ] ||
   fail "the install row $INSTALL was not removed: ${out:-the fixture raised}"
 ok "the person removed the install row $INSTALL, confirmed by their device"

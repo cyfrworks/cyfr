@@ -150,7 +150,7 @@ defmodule PrismWeb.ExecutionsLive do
   end
 
   def handle_event("cancel", %{"id" => id}, socket) do
-    case call_tool(socket, "execution", %{"action" => "cancel", "execution_id" => id}) do
+    case call_tool(socket, "execution.cancel", %{"execution_id" => id}) do
       # The owner commits the cancel before it answers (`Opus.cancel/2`).
       {:ok, %{cancelled: true}} ->
         {:noreply, put_flash(socket, :info, "The run was cancelled.")}
@@ -205,7 +205,7 @@ defmodule PrismWeb.ExecutionsLive do
   def handle_info({:load_detail, id}, socket) do
     if socket.assigns.expanded_id == id do
       detail =
-        case call_tool(socket, "execution", %{"action" => "logs", "execution_id" => id}) do
+        case call_tool(socket, "execution.logs", %{"execution_id" => id}) do
           {:ok, result} -> result
           _ -> nil
         end
@@ -227,10 +227,10 @@ defmodule PrismWeb.ExecutionsLive do
 
   defp fetch_executions(socket) do
     args =
-      %{"action" => "list", "limit" => @page_size}
+      %{"limit" => @page_size}
       |> Prima.MapUtil.put_present("status", socket.assigns.status_filter)
 
-    case call_tool(socket, "execution", args) do
+    case call_tool(socket, "execution.list", args) do
       {:ok, %{executions: list}} when is_list(list) ->
         socket
         |> assign(:executions, visitors_named(socket, list))

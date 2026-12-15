@@ -1646,7 +1646,7 @@ defmodule PrismWeb.ShellLive do
       with {:ok, binding} <- binding(socket.assigns.context, frame),
            ctx = bound(socket.assigns.context, binding, frame),
            {:ok, acts} <- Compendium.desktop_card(ctx, frame.desktop, acts, binding),
-           {:ok, _sent} <- call_tool(ctx, "card/act", %{"acts" => acts}) do
+           {:ok, _sent} <- call_tool(ctx, "card.act", %{"acts" => acts}) do
         Prima.TinctureWire.card_answer(call, "accepted")
       else
         {:error, {:entry, at, reason}} when is_integer(at) and at >= 0 ->
@@ -2078,7 +2078,6 @@ defmodule PrismWeb.ShellLive do
       action: :approval,
       subject: %{
         operation: ask.operation,
-        tool: ask.tool,
         args: ask.args,
         bound: ask.bound,
         described: ask.described,
@@ -2899,7 +2898,7 @@ defmodule PrismWeb.ShellLive do
     %{document: document, layout_base: layout} = socket.assigns
     args = %{"document" => Prima.Layout.to_json(document), "revision" => layout.revision}
 
-    with {:ok, %{revision: revision, digest: digest}} <- write(socket, "layout/edit", args) do
+    with {:ok, %{revision: revision, digest: digest}} <- write(socket, "layout.edit", args) do
       base = %{document: document, revision: revision, digest: digest}
       {:ok, socket |> assign(:layout_base, base) |> forget_pending("daily")}
     end
@@ -2914,7 +2913,7 @@ defmodule PrismWeb.ShellLive do
           "revision" => revision
         }
 
-        with {:ok, %{revision: written}} <- write(socket, "layout/arrange", args) do
+        with {:ok, %{revision: written}} <- write(socket, "layout.arrange", args) do
           base = %{arrangement: arrangement, revision: written}
 
           {:ok,
@@ -3023,7 +3022,7 @@ defmodule PrismWeb.ShellLive do
   end
 
   defp read_arrangement(socket, thread) do
-    case PrismWeb.Ops.call_tool(socket, "layout/get", %{"thread" => thread}) do
+    case PrismWeb.Ops.call_tool(socket, "layout.get", %{"thread" => thread}) do
       {:ok, %{document: json, revision: revision}} ->
         case Prima.Layout.validate_thread_arrangement(json) do
           {:ok, arrangement} -> {:ok, %{arrangement: arrangement, revision: revision}}

@@ -132,11 +132,12 @@
 #       request establishes it (`Sanctum.Caller.establish/3`). Answers the
 #       session's person and the contents.
 #
-#   console SESSION_TOKEN TOOL ARGUMENTS_JSON
-#       TOOL called as the console calls it for the session's person
-#       (`PrismWeb.Ops.call_tool/3`, through the gate): a proxied
-#       `server:tool` among them, which `/mcp` does not dispatch. Answers
-#       `ok` and the result, or `error` and the refusal.
+#   console SESSION_TOKEN NAME ARGUMENTS_JSON
+#       NAME called as the console calls it for the session's person
+#       (`PrismWeb.Ops.call_tool/3`, through the gate): an operation's
+#       name, `tool.action`, or a proxied `server:tool`, which `/mcp` does
+#       not dispatch. Answers `ok` and the result, or `error` and the
+#       refusal.
 #
 #   vault SESSION_TOKEN NAME FIELD VALUE
 #       An `api_key` entry NAME holding FIELD = VALUE in the athanor the
@@ -150,7 +151,7 @@
 #   key SESSION_TOKEN NAME
 #       An API key NAME of the session's person, holding every permission a
 #       key may hold (`Sanctum.ApiKey.permissions/0`), made as the API Keys
-#       page makes one (`key/create`, the sensitive change confirmed by
+#       page makes one (`key.create`, the sensitive change confirmed by
 #       their own device, `confirmed`): what a proof presents to `/mcp`,
 #       which takes a key and nothing else. Answers the key and its name.
 #
@@ -370,7 +371,8 @@ fn args ->
                 identifier: account.identifier,
                 signer: account.signer,
                 nonce: :crypto.strong_rand_bytes(Prima.RegistryRequest.nonce_bytes()),
-                expires_at: System.system_time(:millisecond) + Prima.RegistryRequest.lifetime_ms(),
+                expires_at:
+                  System.system_time(:millisecond) + Prima.RegistryRequest.lifetime_ms(),
                 body: body
               )
 
@@ -776,7 +778,9 @@ fn args ->
                       |> Base.url_decode64(padding: false)
 
                     {other_key, ^other_seed} = :crypto.generate_key(:eddsa, :ed25519, other_seed)
-                    {ref, DeviceAnswer.sign(request, Prima.Identity.Key.kid(other_key), other_seed)}
+
+                    {ref,
+                     DeviceAnswer.sign(request, Prima.Identity.Key.kid(other_key), other_seed)}
                 end
 
               confirmed =
@@ -806,7 +810,8 @@ fn args ->
     # `refused?`, the two wrong answers are given first and their refusals
     # kept: another person's device's, and one over a changed record.
     confirmed_call = fn token, tool, arguments, refused? ->
-      {:ok, ctx} = Sanctum.Caller.establish(instance, {:session, token}, entry: here, via: :screen)
+      {:ok, ctx} =
+        Sanctum.Caller.establish(instance, {:session, token}, entry: here, via: :screen)
 
       case PrismWeb.Ops.call_tool(ctx, tool, arguments) do
         {:error, {:confirmation_required, %{id: id}}} ->
@@ -893,7 +898,8 @@ fn args ->
         answer.(%{name: name, entry: is_map(entry) and Map.get(entry, :id)})
 
       ["page", token, name] ->
-        {:ok, ctx} = Sanctum.Caller.establish(instance, {:session, token}, entry: here, via: :screen)
+        {:ok, ctx} =
+          Sanctum.Caller.establish(instance, {:session, token}, entry: here, via: :screen)
 
         {:ok, %{"release_digest" => digest}} =
           Compendium.inspect_entry(ctx, Prima.EntryRef.build("t", "local", name, "1.0.0"))
@@ -908,7 +914,8 @@ fn args ->
         # What the console does when the person runs a tool: the session
         # established as a request establishes it, then the console's adapter
         # onto the operation catalog, through the one gate.
-        {:ok, ctx} = Sanctum.Caller.establish(instance, {:session, token}, entry: here, via: :screen)
+        {:ok, ctx} =
+          Sanctum.Caller.establish(instance, {:session, token}, entry: here, via: :screen)
 
         case PrismWeb.Ops.call_tool(ctx, tool, Jason.decode!(arguments)) do
           {:ok, result} -> answer.(%{ok: result})
@@ -920,7 +927,7 @@ fn args ->
         # environment.
         case confirmed_call.(
                token,
-               "vault/create",
+               "vault.create",
                %{
                  "name" => name,
                  "kind" => "api_key",
@@ -937,7 +944,7 @@ fn args ->
       ["key", token, name] ->
         scope = Enum.map(Sanctum.ApiKey.permissions(), &elem(&1, 0))
 
-        case confirmed_call.(token, "key/create", %{"name" => name, "scope" => scope}, false) do
+        case confirmed_call.(token, "key.create", %{"name" => name, "scope" => scope}, false) do
           %{ok: %{api_key: key, name: ^name}} -> answer.(%{key: key, name: name})
           refused -> raise "the API key #{name} was not made: #{inspect(refused)}"
         end
@@ -964,7 +971,9 @@ fn args ->
         answer.(%{contents: Enum.map(messages, & &1.content)})
 
       ["session_thread_read", token, thread_id] ->
-        {:ok, ctx} = Sanctum.Caller.establish(instance, {:session, token}, entry: here, via: :screen)
+        {:ok, ctx} =
+          Sanctum.Caller.establish(instance, {:session, token}, entry: here, via: :screen)
+
         messages = Arca.ThreadStorage.messages(Sanctum.Context.actor(ctx), thread_id)
         answer.(%{user_id: ctx.user_id, contents: Enum.map(messages, & &1.content)})
     end

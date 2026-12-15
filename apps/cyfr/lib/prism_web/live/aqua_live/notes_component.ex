@@ -154,7 +154,7 @@ defmodule PrismWeb.AquaLive.NotesComponent do
 
   def handle_event("note_open", %{"name" => name}, socket) do
     CyfrWeb.ContextGuard.guard(socket, fn socket ->
-      case call_tool(socket.assigns.context, "notes/read", %{"name" => name}) do
+      case call_tool(socket.assigns.context, "notes.read", %{"name" => name}) do
         {:ok, note} ->
           {:noreply, assign(socket, :note_open, note)}
 
@@ -169,7 +169,7 @@ defmodule PrismWeb.AquaLive.NotesComponent do
 
   def handle_event("note_forget", %{"name" => name}, socket) do
     CyfrWeb.ContextGuard.guard(socket, fn socket ->
-      case call_tool(socket.assigns.context, "notes/forget", %{"name" => name}) do
+      case call_tool(socket.assigns.context, "notes.forget", %{"name" => name}) do
         {:ok, result} ->
           open = socket.assigns.note_open
           socket = if open && open.name == name, do: assign(socket, :note_open, nil), else: socket
@@ -193,7 +193,7 @@ defmodule PrismWeb.AquaLive.NotesComponent do
         nil -> 0
       end
 
-    call_tool(socket.assigns.context, "notes/pin", %{
+    call_tool(socket.assigns.context, "notes.pin", %{
       "name" => socket.assigns.pinned_name,
       "content" => content,
       "revision" => revision
@@ -217,7 +217,7 @@ defmodule PrismWeb.AquaLive.NotesComponent do
     case Aqua.pinned_note_page(ctx) do
       {:ok, name} ->
         {note, unread} =
-          case call_tool(ctx, "notes/read", %{"name" => name}) do
+          case call_tool(ctx, "notes.read", %{"name" => name}) do
             {:ok, %{content: _} = note} -> {note, nil}
             {:error, reason} -> {nil, error_message(reason)}
           end
@@ -243,7 +243,7 @@ defmodule PrismWeb.AquaLive.NotesComponent do
   defp read_notes(socket, shown, after_) do
     args = if after_, do: %{"after" => after_}, else: %{}
 
-    case call_tool(socket.assigns.context, "notes/list", args) do
+    case call_tool(socket.assigns.context, "notes.list", args) do
       {:ok, %{notes: notes} = page} ->
         assign(socket,
           notes: shown ++ notes,

@@ -34,7 +34,7 @@ defmodule Prima.ConsentSignalTest do
 
   @confirmation %{
     id: "confirmation-7f3a",
-    operation: "vault/create",
+    operation: "vault.create",
     expires_at: ~U[2026-09-29 12:05:00Z]
   }
 
@@ -64,12 +64,12 @@ defmodule Prima.ConsentSignalTest do
 
     assert ConsentSignal.signal?(
              {:confirmation_required,
-              %{"id" => "confirmation-7f3a", "operation" => "vault/create"}}
+              %{"id" => "confirmation-7f3a", "operation" => "vault.create"}}
            )
 
     for payload <- [
           %{},
-          %{operation: "vault/create", expires_at: ~U[2026-09-29 12:05:00Z]},
+          %{operation: "vault.create", expires_at: ~U[2026-09-29 12:05:00Z]},
           %{id: nil},
           %{id: ""},
           %{"id" => ""},
@@ -89,7 +89,7 @@ defmodule Prima.ConsentSignalTest do
   end
 
   test "a confirmation signal without its id is refused by shape on every reader" do
-    signal = {:confirmation_required, %{operation: "vault/create"}}
+    signal = {:confirmation_required, %{operation: "vault.create"}}
 
     assert_raise FunctionClauseError, fn -> ConsentSignal.data(signal) end
     assert_raise FunctionClauseError, fn -> ConsentSignal.message(signal) end
@@ -119,7 +119,7 @@ defmodule Prima.ConsentSignalTest do
 
   test "the confirmation sentence names the change, never its secret id, and sends the person to Prism" do
     assert ConsentSignal.message({:confirmation_required, @confirmation}) ==
-             "Confirmation required: vault/create needs a fresh confirmation — confirm it in Prism"
+             "Confirmation required: vault.create needs a fresh confirmation — confirm it in Prism"
 
     assert ConsentSignal.message({:confirmation_required, %{"id" => "confirmation-7f3a"}}) ==
              "Confirmation required: this change needs a fresh confirmation — confirm it in Prism"
@@ -138,7 +138,7 @@ defmodule Prima.ConsentSignalTest do
              "tag" => "confirmation_required",
              "payload" => %{
                "id" => "confirmation-7f3a",
-               "operation" => "vault/create",
+               "operation" => "vault.create",
                "expires_at" => ~U[2026-09-29 12:05:00Z]
              }
            }
@@ -156,7 +156,7 @@ defmodule Prima.ConsentSignalTest do
              "tag" => "confirmation_required",
              "payload" => %{
                "id" => "confirmation-7f3a",
-               "operation" => "vault/create",
+               "operation" => "vault.create",
                "expires_at" => "2026-09-29T12:05:00Z"
              }
            } = data |> Jason.encode!() |> Jason.decode!()

@@ -30,13 +30,23 @@ defmodule PrismWeb.Ops do
   keys, while a field decoded from a stored JSON column keeps its string
   keys. Proxied `server:tool` calls carry decoded JSON throughout. A page
   reads the one shape its producer sends.
+
+  ## Names
+
+  A page names what it calls in one of two forms: an operation's one
+  name, `tool.action` (`Prima.OperationName`), with arguments that name
+  no action, or an outside server's tool, `server:tool`, whose arguments
+  are its own and reach the gate as sent.
   """
 
   require Logger
 
   @doc """
-  Call a tool with the socket's context, or with a context directly, as the
-  console's call: it comes in by the door `screen` (`Prima.Via`).
+  Call the operation `name` names with the socket's context, or with a
+  context directly, as the console's call: it comes in by the door
+  `screen` (`Prima.Via`). `name` is an operation's name, `tool.action`,
+  or an outside server's tool, `server:tool` (its colon tells it, as the
+  catalog tells it); see "Names" above.
 
   The context form supports supervised tasks that have no LiveView socket.
   Either way the context passes `CyfrWeb.ContextGuard.check/1` first: one
@@ -50,6 +60,13 @@ defmodule PrismWeb.Ops do
   socket with no context is refused `:no_context` and records nothing:
   there is no caller to attribute it to.
 
+  Once the context stands, an operation's name and arguments are taken to
+  the gate's form (`Prima.OperationName.call/2`) before anything else:
+  arguments that name an action, or a name that is not an operation's
+  (a page's own bug), are refused `invalid_argument` with its sentence,
+  recorded here as a refusal before the gate under the person and their
+  athanor, and nothing is dispatched.
+
   A sensitive change the call makes may answer the consent signal
   `{:error, {:confirmation_required, %{id: id, …}}}`. Once the person
   proved that confirmation, the page repeats the same call with
@@ -60,49 +77,105 @@ defmodule PrismWeb.Ops do
 
   Returns `{:ok, result}` or `{:error, reason}`.
   """
-  def call_tool(socket_or_context, tool_name, args \\ %{}, opts \\ [])
+  def call_tool(socket_or_context, name, args \\ %{}, opts \\ [])
 
-  def call_tool(%Sanctum.Context{} = ctx, tool_name, args, opts) when is_list(opts) do
+  def call_tool(%Sanctum.Context{} = ctx, name, args, opts) when is_list(opts) do
     # The console's call comes in by its own door (`Prima.Via`), whatever
     # door the context it was handed carries.
     ctx = %{ctx | via: :screen}
-    {name, merged_args} = normalize_tool_call(tool_name, args)
 
-    case CyfrWeb.ContextGuard.check(ctx) do
-      {:ok, ctx} ->
-        Sanctum.Gate.call_external(name, confirming(ctx, opts), merged_args)
-
-      {:error, reason} = refused ->
-        record_refusal(ctx, name, merged_args, reason)
-        refused
+    # Who is calling first: the guard re-reads a context past its bound.
+    # Then the name, before anything of the operation.
+    with {:ok, ctx} <- guarded(ctx, name),
+         {:ok, {tool, args}} <- gate_form(ctx, name, args) do
+      Sanctum.Gate.call_external(tool, confirming(ctx, opts), args)
     end
   end
 
-  def call_tool(socket, tool_name, args, opts) when is_list(opts) do
+  def call_tool(socket, name, args, opts) when is_list(opts) do
     case socket.assigns do
-      %{context: %Sanctum.Context{} = ctx} -> call_tool(ctx, tool_name, args, opts)
+      %{context: %Sanctum.Context{} = ctx} -> call_tool(ctx, name, args, opts)
       _ -> {:error, :no_context}
     end
   end
 
-  # The guard's refusal as the call's one decision, through the path an
-  # entry records a refusal before the gate on (`Sanctum.Decisions.refused/3`):
-  # under the person the refused context presented and no tenant, on the
-  # plane every ingress takes, with the operation it named and the guard's
-  # reason. The call id is minted for it, never a call id the context still
-  # carries from an earlier call; the request id is the context's when it
-  # has one, as the gate takes it, and a new one otherwise. Audit never
-  # decides the refusal: the call is refused whether or not the record
-  # lands.
-  defp record_refusal(ctx, name, args, reason) do
-    ctx = attributed(ctx)
+  defp guarded(ctx, name) do
+    case CyfrWeb.ContextGuard.check(ctx) do
+      {:ok, ctx} ->
+        {:ok, ctx}
 
+      {:error, reason} = refused ->
+        record_refusal(attributed(ctx), names(name), reason)
+        refused
+    end
+  end
+
+  # An outside server's tool goes to the gate as named, its arguments
+  # untouched: an `"action"` among them is its own argument. Any other
+  # name is an operation's, taken to the gate's form once.
+  defp gate_form(ctx, name, args) when is_binary(name) do
+    cond do
+      String.contains?(name, ":") ->
+        {:ok, {name, args}}
+
+      is_map(args) and not is_struct(args) ->
+        converted(ctx, name, args)
+
+      # Arguments that are no object go to the gate under the tool the name
+      # names, whose admission refuses them as it refuses any caller's.
+      true ->
+        with {:ok, {tool, _named}} <- converted(ctx, name, %{}), do: {:ok, {tool, args}}
+    end
+  end
+
+  # The screen's name is a string: anything else, the guest's pair
+  # `{tool, action}` among them, is no name here, and is refused as the
+  # string that names nothing is.
+  defp gate_form(ctx, _name, _args), do: converted(ctx, "", %{})
+
+  defp converted(ctx, name, args) do
+    case Prima.OperationName.call(name, args) do
+      {:ok, call} ->
+        {:ok, call}
+
+      {:error, reason} = refused ->
+        record_refusal(ctx, names(name), reason)
+        refused
+    end
+  end
+
+  # The tool and action a decision names: an operation's as its name
+  # reads, an outside tool by its key and no action, and none for what is
+  # not a name.
+  defp names(name) when is_binary(name) do
+    if String.contains?(name, ":") do
+      {name, nil}
+    else
+      case Prima.OperationName.parse(name) do
+        {:ok, names} -> names
+        :error -> {nil, nil}
+      end
+    end
+  end
+
+  defp names(_name), do: {nil, nil}
+
+  # A refusal before the gate as the call's one decision, through the path
+  # an entry records one on (`Sanctum.Decisions.refused/3`): under the
+  # context it is handed (the guard's under no tenant, `attributed/1`), on
+  # the plane every ingress takes, with the operation it named and the
+  # reason. The call id is minted for it, never a call id the context
+  # still carries from an earlier call; the request id is the context's
+  # when it has one, as the gate takes it, and a new one otherwise. Audit
+  # never decides the refusal: the call is refused whether or not the
+  # record lands.
+  defp record_refusal(ctx, {tool, action}, reason) do
     decision =
       Sanctum.Decisions.refused(ctx, reason,
         request_id: ctx.request_id || Prima.UUID7.request_id(),
         plane: :external,
-        tool: name,
-        action: action_of(args)
+        tool: tool,
+        action: action
       )
 
     Sanctum.Decisions.open(ctx, decision, %{input: %{}})
@@ -119,10 +192,6 @@ defmodule PrismWeb.Ops do
   # onto no athanor, grants nothing, and the context is never used to act.
   defp attributed(%Sanctum.Context{} = ctx), do: %{ctx | athanor_id: nil}
 
-  # The action as the gate reads it.
-  defp action_of(args) when is_map(args), do: Map.get(args, "action")
-  defp action_of(_args), do: nil
-
   # The confirmation a repeated change names, or none: a caller's own
   # `confirmation_id` never survives into a call that names none.
   defp confirming(ctx, opts) do
@@ -133,15 +202,16 @@ defmodule PrismWeb.Ops do
   end
 
   @doc """
-  Call a tool whose result is a list under `key`, and unwrap it.
+  Call the operation `name` names, whose result is a list under `key`,
+  and unwrap it.
 
   A list tool answers `{:ok, %{entries: [...]}}`-style maps. Anything
   else — including a refusal — comes back as `{:error, message}` through
   `error_message/1`, so a page shows one vocabulary of failure and never
   a raw term.
   """
-  def fetch_list(socket, tool_name, key, args \\ %{}) when is_atom(key) do
-    case call_tool(socket, tool_name, args) do
+  def fetch_list(socket, name, key, args \\ %{}) when is_atom(key) do
+    case call_tool(socket, name, args) do
       {:ok, %{^key => list}} when is_list(list) -> {:ok, list}
       {:ok, other} -> {:error, error_message({:unexpected_shape, other})}
       {:error, reason} -> {:error, error_message(reason)}
@@ -254,13 +324,5 @@ defmodule PrismWeb.Ops do
     # `Prima.Json` names the repeat and its path: "repeated member at /city".
     error in ArgumentError ->
       {:error, "The arguments have a #{error.message}: write each member once."}
-  end
-
-  defp normalize_tool_call(tool_name, args) do
-    case String.split(tool_name, "/", parts: 2) do
-      [name, action] when is_map(args) -> {name, Map.put(args, "action", action)}
-      [name, _action] -> {name, args}
-      [name] -> {name, args}
-    end
   end
 end

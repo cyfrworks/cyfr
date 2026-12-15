@@ -347,7 +347,7 @@ defmodule Emissary.IntegrationTest do
           }
         })
 
-      # `target` is declared required for `system/notify`, so the typed gate
+      # `target` is declared required for `system.notify`, so the typed gate
       # refuses before the handler runs, on every ingress alike.
       response = json_response(notify_conn, 400)
       assert response["error"]["code"] == -32602

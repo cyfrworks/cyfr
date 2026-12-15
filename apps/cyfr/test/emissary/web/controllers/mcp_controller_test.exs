@@ -677,7 +677,7 @@ defmodule Emissary.Web.MCPControllerTest do
           }
         })
 
-      # `nested` is not a declared argument of `system/status`, so the typed
+      # `nested` is not a declared argument of `system.status`, so the typed
       # gate refuses it by name. The refusal must still be a well-formed
       # JSON-RPC error at 50 levels of nesting, not a decoder crash.
       body = json_response(conn, 400)

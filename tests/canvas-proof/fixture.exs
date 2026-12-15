@@ -176,7 +176,9 @@ fn args ->
     answer = fn map -> "CANVAS=" <> Jason.encode!(map) end
 
     establish = fn token ->
-      {:ok, ctx} = Sanctum.Caller.establish(instance, {:session, token}, entry: :proxy, via: :screen)
+      {:ok, ctx} =
+        Sanctum.Caller.establish(instance, {:session, token}, entry: :proxy, via: :screen)
+
       ctx
     end
 
@@ -744,7 +746,7 @@ fn args ->
             "files" => files
           })
 
-        answer.(console.(token, "canvas/write", arguments))
+        answer.(console.(token, "canvas.write", arguments))
 
       ["playground", token, thread] ->
         ctx = establish.(token)

@@ -321,7 +321,7 @@ defmodule PrismWeb.SettingsLive do
         {:noreply,
          SystemLayer.ask(
            socket,
-           Map.merge(PrismWeb.Ops.asked("door." <> effect, value), %{
+           Map.merge(PrismWeb.Ops.asked(Prima.OperationName.name("door", effect), value), %{
              label: String.capitalize(effect),
              event: "door_change",
              params: %{
@@ -346,7 +346,7 @@ defmodule PrismWeb.SettingsLive do
       )
       when effect in ["allow", "deny"],
       do:
-        door_call(socket, "door/" <> effect, %{
+        door_call(socket, Prima.OperationName.name("door", effect), %{
           "value" => value,
           "note" => note,
           "resolved" => resolved
@@ -373,7 +373,7 @@ defmodule PrismWeb.SettingsLive do
   # The press removes the entry its sheet was drawn for: that id while it
   # is still the effect the sheet showed (`Sanctum.Door.Store.remove/3`).
   def handle_event("door_remove", %{"id" => id, "effect" => effect}, socket) do
-    door_call(socket, "door/remove", %{"id" => id, "effect" => effect})
+    door_call(socket, "door.remove", %{"id" => id, "effect" => effect})
   end
 
   def handle_event("door_remove_disk", _params, %{assigns: %{removing_disk: {_, _, _}}} = socket),
@@ -399,12 +399,12 @@ defmodule PrismWeb.SettingsLive do
     do: marking(socket, "clear_admin", user_id)
 
   def handle_event("door_resolve", %{"id" => id, "decision" => decision}, socket) do
-    door_call(socket, "door/resolve", %{"id" => id, "decision" => decision})
+    door_call(socket, "door.resolve", %{"id" => id, "decision" => decision})
   end
 
   # The name the person's account holds, recorded once cyfr.run says so.
   def handle_event("identity_name", %{"name" => name}, socket) when is_binary(name) do
-    case call_tool(socket, "session/name", %{"name" => name}) do
+    case call_tool(socket, "session.name", %{"name" => name}) do
       {:ok, %{name: recorded}} ->
         {:noreply, socket |> assign(:name, recorded) |> assign(:name_error, nil)}
 
@@ -423,7 +423,7 @@ defmodule PrismWeb.SettingsLive do
       |> Map.new(fn {key, value} -> {key, String.trim(to_string(value))} end)
       |> Map.reject(fn {_key, value} -> value == "" end)
 
-    case call_tool(socket, "invitation/create", args) do
+    case call_tool(socket, "invitation.create", args) do
       {:ok, %{invitation_url: link, invitation: invitation} = answer} ->
         {:noreply,
          socket
@@ -471,7 +471,7 @@ defmodule PrismWeb.SettingsLive do
   end
 
   def handle_event("invitation_revoke", %{"id" => id}, socket) do
-    case call_tool(socket, "invitation/revoke", %{"invitation_id" => id}) do
+    case call_tool(socket, "invitation.revoke", %{"invitation_id" => id}) do
       {:ok, %{message: message}} ->
         {:noreply,
          socket
@@ -487,7 +487,7 @@ defmodule PrismWeb.SettingsLive do
   end
 
   def handle_event("host_decision", %{"id" => call_id}, socket) do
-    case call_tool(socket, "decision/get_global", %{"call_id" => call_id}) do
+    case call_tool(socket, "decision.get_global", %{"call_id" => call_id}) do
       {:ok, %{decision: decision}} -> {:noreply, assign(socket, :host_decision, decision)}
       {:error, reason} -> {:noreply, put_flash(socket, :error, error_message(reason))}
     end
@@ -502,12 +502,12 @@ defmodule PrismWeb.SettingsLive do
   # lists again.
   def handle_event("setting_save", %{"key" => key, "value" => value} = params, socket) do
     args = %{"key" => key, "value" => value, "revision" => drawn(params)}
-    setting_call(socket, "settings/set", args, "#{key} saved.")
+    setting_call(socket, "settings.set", args, "#{key} saved.")
   end
 
   def handle_event("setting_reset", %{"key" => key} = params, socket) do
     args = %{"key" => key, "revision" => drawn(params)}
-    setting_call(socket, "settings/reset", args, "#{key} reset to its default.")
+    setting_call(socket, "settings.reset", args, "#{key} reset to its default.")
   end
 
   # ---- keys on your account ----------------------------------------------------
@@ -515,7 +515,7 @@ defmodule PrismWeb.SettingsLive do
   # One session of the person's own, signed out at once; the one this page
   # stands on included, after which the page's guard lets it go.
   def handle_event("session_end", %{"id" => id}, socket) do
-    case call_tool(socket, "session/end", %{"session_id" => id}) do
+    case call_tool(socket, "session.end", %{"session_id" => id}) do
       {:ok, _ended} ->
         {:noreply, socket |> load_keys() |> put_flash(:info, "Signed out.")}
 
@@ -636,14 +636,14 @@ defmodule PrismWeb.SettingsLive do
   end
 
   defp load_system_status(socket) do
-    case call_tool(socket, "system/status", %{}) do
+    case call_tool(socket, "system.status", %{}) do
       {:ok, status} -> assign(socket, :system_status, status)
       {:error, _} -> assign(socket, :system_status, %{})
     end
   end
 
   defp load_log_stats(socket) do
-    case call_tool(socket, "call_log", %{"action" => "stats"}) do
+    case call_tool(socket, "call_log.stats", %{}) do
       {:ok, stats} ->
         assign(socket, :log_stats, %{
           total: stats[:total] || 0,
@@ -700,7 +700,7 @@ defmodule PrismWeb.SettingsLive do
 
         result =
           PrismWeb.Ops.run_to_end(ctx.instance, fn ->
-            call_tool(ctx, "programs/remove_disk", args, repeat)
+            call_tool(ctx, "programs.remove_disk", args, repeat)
           end)
 
         send(page, {:disk_removal, tag, person, result})
@@ -722,7 +722,7 @@ defmodule PrismWeb.SettingsLive do
   # Done and still finishing are notices, an answer that did not come a
   # warning, never done and never failed, and any other refusal an error.
   defp disk_removed(socket, person, result) do
-    tool = "programs/remove_disk"
+    tool = "programs.remove_disk"
 
     case SystemLayer.answer(socket, {:remove_disk, person}, tool, %{"person" => person}, result) do
       {:ok, %{message: message}, socket} ->
@@ -742,9 +742,14 @@ defmodule PrismWeb.SettingsLive do
   # confirmation: asked for through the system layer, and repeated from
   # `system_layer_repeat/4` once confirmed.
   defp marking(socket, action, person) do
-    case SystemLayer.call(socket, {:marking, action, person}, "door/" <> action, %{
-           "person" => person
-         }) do
+    case SystemLayer.call(
+           socket,
+           {:marking, action, person},
+           Prima.OperationName.name("door", action),
+           %{
+             "person" => person
+           }
+         ) do
       {:ok, %{message: message}, socket} ->
         {:noreply, socket |> load_door() |> put_flash(:info, message)}
 
@@ -855,7 +860,7 @@ defmodule PrismWeb.SettingsLive do
   # The door is the platform admin's; everyone else sees no section.
   defp load_door(%{assigns: %{context: %{platform_admin: true}}} = socket) do
     {entries, admins, socket} =
-      case call_tool(socket, "door/list", %{}) do
+      case call_tool(socket, "door.list", %{}) do
         {:ok, %{entries: entries, admins: admins}} ->
           {Enum.reject(entries, &(&1.status == "requested")), admins, read(socket, :door)}
 
@@ -864,7 +869,7 @@ defmodule PrismWeb.SettingsLive do
       end
 
     {requests, socket} =
-      case call_tool(socket, "door/requests", %{}) do
+      case call_tool(socket, "door.requests", %{}) do
         {:ok, %{requests: requests}} -> {requests, read(socket, :door_requests)}
         unread -> {[], unread(socket, :door_requests, "The sign-in requests", unread)}
       end
@@ -926,7 +931,7 @@ defmodule PrismWeb.SettingsLive do
   # The invitations the person may see, newest first: every one to the
   # administrator, their own to anyone else, a thread's among them.
   defp load_invitations(socket) do
-    case call_tool(socket, "invitation/list", %{}) do
+    case call_tool(socket, "invitation.list", %{}) do
       {:ok, %{invitations: invitations}} ->
         socket |> read(:invitations) |> assign(:invitations, invitations)
 
@@ -941,7 +946,7 @@ defmodule PrismWeb.SettingsLive do
   # administrator's; a read that fails is told, never shown as none.
   defp load_installs(%{assigns: %{context: %{platform_admin: true}}} = socket) do
     installs =
-      case call_tool(socket, "pairing/installs", %{}) do
+      case call_tool(socket, "pairing.installs", %{}) do
         {:ok, %{installs: installs}} -> {:ok, installs}
         _unread -> :unread
       end
@@ -1006,8 +1011,8 @@ defmodule PrismWeb.SettingsLive do
   # be read.
   defp load_setup_keys(%{assigns: %{setup: true, context: ctx}} = socket) do
     with true <- PrismWeb.Athanors.own?(%{id: ctx.athanor_id}, ctx),
-         {:ok, entries} <- fetch_list(socket, "vault/list", :entries),
-         {:ok, shares} <- fetch_list(socket, "share/list", :shares) do
+         {:ok, entries} <- fetch_list(socket, "vault.list", :entries),
+         {:ok, shares} <- fetch_list(socket, "share.list", :shares) do
       everyone =
         for %{status: "active", audience: "everyone", entry_id: id} <- shares,
             into: MapSet.new(),
@@ -1036,7 +1041,7 @@ defmodule PrismWeb.SettingsLive do
   defp listed(_not_listed), do: []
 
   defp load_settings(%{assigns: %{context: %{platform_admin: true}}} = socket) do
-    case call_tool(socket, "settings/list", %{}) do
+    case call_tool(socket, "settings.list", %{}) do
       {:ok, %{settings: settings} = listing} ->
         socket
         |> read(:settings)
@@ -1056,7 +1061,7 @@ defmodule PrismWeb.SettingsLive do
 
   # The host's own decisions, the newest first: the administrator's.
   defp load_host_decisions(%{assigns: %{context: %{platform_admin: true}}} = socket) do
-    case call_tool(socket, "decision/list_global", %{"limit" => 20}) do
+    case call_tool(socket, "decision.list_global", %{"limit" => 20}) do
       {:ok, %{decisions: decisions}} ->
         socket |> read(:decisions) |> assign(:host_decisions, decisions)
 
@@ -1115,7 +1120,7 @@ defmodule PrismWeb.SettingsLive do
   # ---- keys on your account ----------------------------------------------------
 
   defp load_keys(socket) do
-    case call_tool(socket, "session/list", %{}) do
+    case call_tool(socket, "session.list", %{}) do
       {:ok, %{keys: keys, account_page: page}} ->
         assign(socket, keys: keys, account_page: page, keys_error: nil)
 

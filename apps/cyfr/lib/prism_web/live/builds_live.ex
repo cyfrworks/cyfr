@@ -60,7 +60,7 @@ defmodule PrismWeb.BuildsLive do
     case Task.Supervisor.start_child(Prism.TaskSupervisor, fn ->
            Prima.LoggerContext.restore(logger_metadata)
            args = %{"reference" => reference, "build_id" => build_id}
-           result = call_tool(ctx, "build/compile", args)
+           result = call_tool(ctx, "build.compile", args)
            send(lv, {:deliver, tag, {:build_complete, result}})
          end) do
       {:ok, _pid} ->
@@ -84,7 +84,7 @@ defmodule PrismWeb.BuildsLive do
   # its log.
   def handle_event("validate", %{"wasm_base64" => wasm_base64}, socket) do
     answer =
-      case call_tool(socket, "build/validate", %{"wasm_base64" => wasm_base64}) do
+      case call_tool(socket, "build.validate", %{"wasm_base64" => wasm_base64}) do
         {:ok, result} -> result
         {:error, reason} -> %{refused: error_message(reason)}
       end
@@ -107,12 +107,12 @@ defmodule PrismWeb.BuildsLive do
 
   def handle_info(:load, socket) do
     toolchains =
-      case call_tool(socket, "build/toolchains", %{}) do
+      case call_tool(socket, "build.toolchains", %{}) do
         {:ok, %{toolchains: tc}} when is_map(tc) ->
           normalize_toolchains(tc)
 
         other ->
-          Logger.warning("[BuildsLive] build/toolchains failed: #{inspect(other)}")
+          Logger.warning("[BuildsLive] build.toolchains failed: #{inspect(other)}")
           []
       end
 

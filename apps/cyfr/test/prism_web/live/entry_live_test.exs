@@ -3,7 +3,7 @@
 
 defmodule PrismWeb.EntryLiveTest do
   @moduledoc """
-  The entry page renders what `entry/inspect` answers: the reagent's
+  The entry page renders what `entry.inspect` answers: the reagent's
   functions, a run of one, its dependencies as the tree the resolver
   reads, and the person's answers for the lines it asks about.
   """
@@ -569,7 +569,7 @@ defmodule PrismWeb.EntryLiveTest do
         Arca.StorageProjectionChanges.begin_edit(actor, "entries", "local/r/run-probe/0.1.0")
 
       assert {:error, {:unavailable, "Entry index"}} =
-               PrismWeb.Ops.call_tool(ctx, "entry/inspect", %{
+               PrismWeb.Ops.call_tool(ctx, "entry.inspect", %{
                  "reference" => "r:local.run-probe:0.1.0"
                })
 
@@ -1437,7 +1437,7 @@ defmodule PrismWeb.EntryLiveTest do
       assert answers(view, "delete_table") == [{"allow", "any"}]
 
       assert {:ok, _deleted} =
-               PrismWeb.Ops.call_tool(person, "entry/delete", %{
+               PrismWeb.Ops.call_tool(person, "entry.delete", %{
                  "reference" => "r:local.removable:1.0.0",
                  "shown" => %{"registrations" => [], "answers" => true}
                })
@@ -1465,7 +1465,7 @@ defmodule PrismWeb.EntryLiveTest do
       end
 
       assert {:ok, _deleted} =
-               PrismWeb.Ops.call_tool(person, "entry/delete", %{
+               PrismWeb.Ops.call_tool(person, "entry.delete", %{
                  "reference" => "r:local.deletable:1.0.0",
                  "shown" => %{"registrations" => [], "answers" => true}
                })

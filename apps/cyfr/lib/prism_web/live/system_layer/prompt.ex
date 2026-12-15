@@ -41,7 +41,7 @@ defmodule PrismWeb.SystemLayer.Prompt do
       (`PrismWeb.SystemLayer.Pairing`);
     * `:request` — a frame's request of one of the person's own acts,
       under the action `:approval`: `operation`, its name (`tool.action`),
-      `tool` and `args`, the call that runs once the person approves it,
+      and `args`, the call that runs once the person approves it,
       `preview`, the JSON map of the `Prima.Confirmation.Preview` CYFR
       built of exactly that call, which is what the prompt shows,
       `asker`, the frame that asked: exactly its `name`, as the person's
@@ -291,7 +291,6 @@ defmodule PrismWeb.SystemLayer.Prompt do
          :request,
          %{
            operation: operation,
-           tool: tool,
            args: args,
            preview: preview,
            asker: asker,
@@ -302,13 +301,12 @@ defmodule PrismWeb.SystemLayer.Prompt do
            described: described
          } = subject
        )
-       when map_size(subject) == 10 and is_binary(tool) and is_map(args) and
+       when map_size(subject) == 9 and is_map(args) and
               not is_struct(args) and is_list(bound) and is_map(described) and
               not is_struct(described) do
     if Prima.OperationName.parse(operation) != :error and
          Enum.all?(bound, &is_map_key(args, &1)) and
          Prima.TinctureWire.request_id?(request) and frame_thread?(thread) and frame_ref?(ref) and
-         tool == String.replace(operation, ".", "/", global: false) and
          match?(
            {:ok, %Prima.Confirmation.Preview{operation: ^operation}},
            Prima.Confirmation.Preview.decode(preview)

@@ -11,7 +11,7 @@ defmodule Cyfr.Bus.FileOffer do
   what happened; `offer_id` names the offer, `from_user_id` its sender
   and `filename` the file, and nothing of the file travels: no size,
   digest, path or byte. A page reads the offers again through
-  `file/offers`, under its own session, and learns only what that session
+  `file.offers`, under its own session, and learns only what that session
   may.
 
   `instance` is the opening of the CYFR the message is about; `Cyfr.Bus`

@@ -993,14 +993,13 @@ defmodule Compendium.Providers.RegistryTest do
       # The report sheet's call (`PrismWeb.ReportComponent`) goes through
       # the console, which stamps its door on whatever context it holds.
       args = %{
-        "action" => "report",
         "category" => "malware",
         "target_namespace" => "alice",
         "details" => "It copies my published work."
       }
 
       assert {:ok, %{"id" => "rep_1"}} =
-               PrismWeb.Ops.call_tool(%{ctx | via: :turn}, "registry", args)
+               PrismWeb.Ops.call_tool(%{ctx | via: :turn}, "registry.report", args)
 
       assert [_sent] = bodies_sent()
     end

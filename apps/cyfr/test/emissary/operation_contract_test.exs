@@ -539,8 +539,6 @@ defmodule Emissary.OperationContractTest do
   defp names?(driver, %{"named" => true}) when driver in [:wire, :assistant, :frame_state],
     do: false
 
-  # The screen does not refuse it yet.
-  defp names?(driver, %{"named" => true}) when driver == :screen, do: false
   defp names?(_driver, _example), do: true
 
   # nil when the example arrived as the vector says, or the failure. A
@@ -648,14 +646,16 @@ defmodule Emissary.OperationContractTest do
     cond do
       # A door that takes the name apart from the arguments refuses a
       # second action before anything else (`Prima.OperationName.call/2`):
-      # a request's frame learns the class alone, and a device records it
-      # as it records every refusal it makes before the gate.
+      # a request's frame learns the class alone, and a device and the
+      # screen record it as each records a refusal it makes before the
+      # gate.
       example["named"] == true and driver == :request ->
         {:refused, :before_gate, {:unasked, "invalid_argument"}, nil, door, plane}
 
       example["named"] == true ->
         recorded =
-          if driver == :device, do: [{"refused", "invalid_argument", "external", "device"}]
+          if driver in [:device, :screen],
+            do: [{"refused", "invalid_argument", "external", Atom.to_string(driver)}]
 
         {:before_gate, named_class(driver), @second_action, List.wrap(recorded)}
 
@@ -891,7 +891,7 @@ defmodule Emissary.OperationContractTest do
 
   # The console's call (`PrismWeb.Ops.call_tool/4`).
   defp drive(fixture, :screen, tool, action, args),
-    do: PrismWeb.Ops.call_tool(fixture.ctx, tool, Map.put(args, "action", action))
+    do: PrismWeb.Ops.call_tool(fixture.ctx, Prima.OperationName.name(tool, action), args)
 
   # A tincture's request as the person meets it: the canvas frame's
   # `request` verb on the person's desktop (`PrismWeb.ShellLive`), which

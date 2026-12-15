@@ -233,7 +233,7 @@ defmodule PrismWeb.AquaLive do
     checks = fn ctx, tag ->
       {:check_all, tag,
        for name <- names do
-         {name, PrismWeb.Ops.call_tool(ctx, "programs/test", %{"name" => name})}
+         {name, PrismWeb.Ops.call_tool(ctx, "programs.test", %{"name" => name})}
        end}
     end
 
@@ -807,7 +807,7 @@ defmodule PrismWeb.AquaLive do
     start(socket, item, fn ctx, _page, tag ->
       opened =
         run_to_end(ctx.instance, fn ->
-          PrismWeb.Ops.call_tool(ctx, "programs/open", %{
+          PrismWeb.Ops.call_tool(ctx, "programs.open", %{
             "name" => program,
             "rows" => 24,
             "cols" => 80,
@@ -1014,7 +1014,7 @@ defmodule PrismWeb.AquaLive do
   # from a name.
   defp load_provenance(socket) do
     provenance =
-      case PrismWeb.AquaLive.Section.call_aqua(socket.assigns.context, %{"action" => "status"}) do
+      case PrismWeb.AquaLive.Section.call_aqua(socket.assigns.context, "status", %{}) do
         {:ok, %{files: files}} when is_list(files) ->
           Map.new(files, fn %{path: path, state: state} -> {path, state} end)
 

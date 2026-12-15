@@ -157,7 +157,7 @@ defmodule Sanctum.Vault do
   @doc """
   The caller's athanor's default entry per provider, as stored
   (`Arca.VaultDefaults`; `t:defaults_view/0`). A read, as `list/1` is,
-  whose gate is its caller's (`vault/list`): an id per provider, never
+  whose gate is its caller's (`vault.list`): an id per provider, never
   material or a field.
   """
   @spec defaults(Context.t()) :: {:ok, defaults_view()} | {:error, term()}

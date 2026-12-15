@@ -76,8 +76,7 @@ defmodule Opus.ToolServers.PrivateAddressTest do
     test "create refuses a loopback and a private address", %{ctx: ctx} do
       for url <- [@loopback, @private] do
         text =
-          screen(ctx, "connections", %{
-            "action" => "create",
+          screen(ctx, "connections.create", %{
             "name" => "relay",
             "config" => %{"url" => url}
           })
@@ -103,8 +102,7 @@ defmodule Opus.ToolServers.PrivateAddressTest do
         Prima.Test.Env.put_app_env(:sanctum, :private_egress_targets, [])
 
         text =
-          screen(ctx, "connections", %{
-            "action" => "create",
+          screen(ctx, "connections.create", %{
             "name" => name,
             "config" => %{"url" => url}
           })
@@ -114,8 +112,7 @@ defmodule Opus.ToolServers.PrivateAddressTest do
         Prima.Test.Env.put_app_env(:sanctum, :private_egress_targets, allowed)
 
         assert %{"epoch" => 1} =
-                 screen(ctx, "connections", %{
-                   "action" => "create",
+                 screen(ctx, "connections.create", %{
                    "name" => name,
                    "config" => %{"url" => url}
                  })
@@ -124,8 +121,7 @@ defmodule Opus.ToolServers.PrivateAddressTest do
         Prima.Test.Env.put_app_env(:sanctum, :private_egress_targets, [])
 
         text =
-          screen(ctx, "connections", %{
-            "action" => "update",
+          screen(ctx, "connections.update", %{
             "name" => name,
             "epoch" => 1,
             "config" => %{"url" => url}
@@ -136,7 +132,7 @@ defmodule Opus.ToolServers.PrivateAddressTest do
 
         # A failed probe is a refusal, whoever asked.
         error =
-          screen(ctx, "connections", %{"action" => "test", "name" => name})
+          screen(ctx, "connections.test", %{"name" => name})
           |> refusal!()
 
         assert error =~ "private IP", error
@@ -149,8 +145,7 @@ defmodule Opus.ToolServers.PrivateAddressTest do
       Prima.Test.Env.put_app_env(:sanctum, :private_egress_targets, ["127.0.0.1/8"])
 
       assert %{"epoch" => 1, "url" => @loopback} =
-               screen(ctx, "connections", %{
-                 "action" => "create",
+               screen(ctx, "connections.create", %{
                  "name" => "relay",
                  "config" => %{"url" => @loopback}
                })
@@ -160,8 +155,7 @@ defmodule Opus.ToolServers.PrivateAddressTest do
 
       for url <- [@loopback, @private] do
         text =
-          screen(ctx, "connections", %{
-            "action" => "update",
+          screen(ctx, "connections.update", %{
             "name" => "relay",
             "epoch" => 1,
             "config" => %{"url" => url}
@@ -180,7 +174,7 @@ defmodule Opus.ToolServers.PrivateAddressTest do
       # Weakening either alone leaves the answer standing, so this proves
       # the pair, not the first check by itself.
       error =
-        screen(ctx, "connections", %{"action" => "test", "name" => "relay"})
+        screen(ctx, "connections.test", %{"name" => "relay"})
         |> refusal!()
 
       assert error == "private IP 127.0.0.1 blocked (resolved from 127.0.0.1)"

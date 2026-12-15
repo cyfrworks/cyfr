@@ -1990,7 +1990,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
     assert {:ok, "alice's bytes"} = Arca.get(Sanctum.Context.actor(me), blob)
 
     # The pane stored the file through the gate: one admitted decision of
-    # the person's for `thread/attach`.
+    # the person's for `thread.attach`.
     user_id = user.user_id
 
     assert [%{admission: "admitted"}] =

@@ -126,7 +126,6 @@ defmodule PrismWeb.ReportComponent do
         true ->
           args =
             %{
-              "action" => "report",
               "category" => category,
               "details" => details
             }
@@ -170,7 +169,9 @@ defmodule PrismWeb.ReportComponent do
     start_async(
       socket,
       :report,
-      fn -> {tag, run_to_end(ctx.instance, fn -> call_tool(ctx, "registry", args) end)} end,
+      fn ->
+        {tag, run_to_end(ctx.instance, fn -> call_tool(ctx, "registry.report", args) end)}
+      end,
       supervisor: Prism.TaskSupervisor
     )
   end

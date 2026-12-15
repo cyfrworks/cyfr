@@ -156,7 +156,7 @@ defmodule Cyfr.GoneEntryWordsTest do
       assert {:ok, [%{ref: ref, state: "left", entries: []}]} = Sanctum.Questions.pending(person)
 
       assert {:ok, %{questions: [entry]}} =
-               PrismWeb.Ops.call_tool(person, "question/pending", %{"ref" => ref})
+               PrismWeb.Ops.call_tool(person, "question.pending", %{"ref" => ref})
 
       assert {:ok, prompt} = PrismWeb.SystemLayer.Prompt.question(entry)
       assert [] == PrismWeb.SystemLayer.Question.offered(prompt)

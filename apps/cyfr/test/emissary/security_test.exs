@@ -120,7 +120,7 @@ defmodule Emissary.SecurityTest do
             }
           })
 
-        # `xss_test` is not a declared argument of `system/status`, so the
+        # `xss_test` is not a declared argument of `system.status`, so the
         # typed gate refuses the call before any handler runs. The refusal
         # names the field, never its value, so the payload is not echoed.
         body = json_response(response_conn, 400)
@@ -155,7 +155,7 @@ defmodule Emissary.SecurityTest do
             }
           })
 
-        # `path` is not a declared argument of `system/status`. The typed
+        # `path` is not a declared argument of `system.status`. The typed
         # gate refuses the call before the handler could touch a path, and
         # the refusal names the field without echoing its value.
         body = json_response(response_conn, 400)

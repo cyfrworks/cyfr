@@ -487,7 +487,7 @@ defmodule PrismWeb.SharedThreadLiveTest do
     assert has_element?(pane, "#shared-invite-local", "opens only on this computer")
 
     {:ok, %{invitations: invitations}} =
-      PrismWeb.Ops.call_tool(alice_ctx(alice), "invitation/list", %{})
+      PrismWeb.Ops.call_tool(alice_ctx(alice), "invitation.list", %{})
 
     assert Enum.any?(invitations, &(&1[:thread_id] == thread.id and &1[:name] == "uj-wren"))
 

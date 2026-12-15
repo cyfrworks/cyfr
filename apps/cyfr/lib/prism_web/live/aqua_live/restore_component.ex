@@ -68,9 +68,9 @@ defmodule PrismWeb.AquaLive.RestoreComponent do
   # The press carries what its card showed (`shown`): a reset whose files
   # changed since is refused by its owner with nothing taken.
   defp restore(socket, all?, params) do
-    args = %{"action" => "reset", "all" => all?, "shown" => params["shown"]}
+    args = %{"all" => all?, "shown" => params["shown"]}
 
-    case call_aqua(socket.assigns.context, args) do
+    case call_aqua(socket.assigns.context, "reset", args) do
       {:ok, %{reverted: reverted, kept: kept}} ->
         send(self(), {:refresh, :agents})
         send(self(), {:refresh, :skills})

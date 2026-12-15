@@ -320,7 +320,7 @@ defmodule PrismWeb.SystemLayerTest do
   # its proof and opens its card here from the stream: its ref.
   defp asked_elsewhere!(view, ctx, name) do
     assert {:error, {:confirmation_required, %{id: id}}} =
-             PrismWeb.Ops.call_tool(other_session!(ctx), "vault/create", %{
+             PrismWeb.Ops.call_tool(other_session!(ctx), "vault.create", %{
                "name" => "#{name}-#{System.unique_integer([:positive])}",
                "kind" => "api_key",
                "fields" => %{"KEY" => "x"},
@@ -662,7 +662,7 @@ defmodule PrismWeb.SystemLayerTest do
       # A record already waiting, and one asked once the layer is up: a
       # listening layer shows both; this one shows neither.
       ask = fn ->
-        PrismWeb.Ops.call_tool(other, "vault/create", %{
+        PrismWeb.Ops.call_tool(other, "vault.create", %{
           "name" => "quiet-#{System.unique_integer([:positive])}",
           "kind" => "api_key",
           "fields" => %{"KEY" => "sk-quiet"},
@@ -1140,7 +1140,7 @@ defmodule PrismWeb.SystemLayerTest do
         "expected" => %{"audience" => "thread", "thread_id" => made.first.id}
       }
 
-      Map.merge(made, %{tag: tag, ref: asked!(view, ctx, tag, "share/set_audience", args)})
+      Map.merge(made, %{tag: tag, ref: asked!(view, ctx, tag, "share.set_audience", args)})
     end
 
     # A widening of a share's audience, asked by the page and proven, whose
@@ -1284,7 +1284,7 @@ defmodule PrismWeb.SystemLayerTest do
 
       send(
         view.pid,
-        {:ask, tag, "share/set_audience",
+        {:ask, tag, "share.set_audience",
          %{
            "share_id" => share.id,
            "audience" => "everyone",
@@ -1317,7 +1317,7 @@ defmodule PrismWeb.SystemLayerTest do
         "expected" => %{"audience" => "thread", "thread_id" => first.id}
       }
 
-      ref = asked!(view, ctx, tag, "share/set_audience", args)
+      ref = asked!(view, ctx, tag, "share.set_audience", args)
 
       # The thread is closed between the ask and its proof: the card named
       # it, and the store no longer admits a share there.
@@ -1659,7 +1659,7 @@ defmodule PrismWeb.SystemLayerTest do
 
       # Another session of the person asks; it alone holds the secret.
       assert {:error, {:confirmation_required, %{id: id}}} =
-               PrismWeb.Ops.call_tool(other, "vault/create", args)
+               PrismWeb.Ops.call_tool(other, "vault.create", args)
 
       ref = Prima.Confirmation.ref(id)
       prompt_id = Prompt.confirmation_id(ref)
@@ -1684,7 +1684,7 @@ defmodule PrismWeb.SystemLayerTest do
       # The asker repeats under its secret; the record is consumed and the
       # prompt here goes.
       assert {:ok, _entry} =
-               PrismWeb.Ops.call_tool(other, "vault/create", args, confirmation_id: id)
+               PrismWeb.Ops.call_tool(other, "vault.create", args, confirmation_id: id)
 
       wait_until(fn -> open_prompt(view) == nil end, 2_000, "the consumed fact")
       no_outcome(prompt_id)
@@ -1737,7 +1737,7 @@ defmodule PrismWeb.SystemLayerTest do
       other = other_session!(ctx)
 
       assert {:error, {:confirmation_required, %{id: id}}} =
-               PrismWeb.Ops.call_tool(other, "vault/create", %{
+               PrismWeb.Ops.call_tool(other, "vault.create", %{
                  "name" => "kinds-apart-#{System.unique_integer([:positive])}",
                  "kind" => "api_key",
                  "fields" => %{"KEY" => "x"},
@@ -1778,7 +1778,7 @@ defmodule PrismWeb.SystemLayerTest do
       other = other_session!(ctx)
 
       assert {:error, {:confirmation_required, %{id: id}}} =
-               PrismWeb.Ops.call_tool(other, "vault/create", %{
+               PrismWeb.Ops.call_tool(other, "vault.create", %{
                  "name" => "ref-alone-#{System.unique_integer([:positive])}",
                  "kind" => "api_key",
                  "fields" => %{"KEY" => "x"},
@@ -1828,7 +1828,7 @@ defmodule PrismWeb.SystemLayerTest do
 
       # Asked, and announced, before any layer of this person listened.
       assert {:error, {:confirmation_required, %{id: id}}} =
-               PrismWeb.Ops.call_tool(other, "vault/create", %{
+               PrismWeb.Ops.call_tool(other, "vault.create", %{
                  "name" => name,
                  "kind" => "api_key",
                  "fields" => %{"KEY" => "sk-before"},
@@ -1860,7 +1860,7 @@ defmodule PrismWeb.SystemLayerTest do
       # Asked by a client that then went away, and proven before this page
       # mounted: only its asker could complete it.
       assert {:error, {:confirmation_required, %{id: id}}} =
-               PrismWeb.Ops.call_tool(other, "vault/create", %{
+               PrismWeb.Ops.call_tool(other, "vault.create", %{
                  "name" => "asked-and-left-#{System.unique_integer([:positive])}",
                  "kind" => "api_key",
                  "fields" => %{"KEY" => "sk-left"},
@@ -1891,7 +1891,7 @@ defmodule PrismWeb.SystemLayerTest do
       refs =
         for name <- ["away-one", "away-two"] do
           assert {:error, {:confirmation_required, %{id: id}}} =
-                   PrismWeb.Ops.call_tool(other, "vault/create", %{
+                   PrismWeb.Ops.call_tool(other, "vault.create", %{
                      "name" => "#{name}-#{System.unique_integer([:positive])}",
                      "kind" => "api_key",
                      "fields" => %{"KEY" => "x"},
@@ -1944,7 +1944,7 @@ defmodule PrismWeb.SystemLayerTest do
       {:ok, view, _html} = live_isolated(conn, Host, session: view_session(session))
 
       assert {:error, {:confirmation_required, %{id: id}}} =
-               PrismWeb.Ops.call_tool(other, "vault/create", %{
+               PrismWeb.Ops.call_tool(other, "vault.create", %{
                  "name" => "withdrawn-#{System.unique_integer([:positive])}",
                  "kind" => "api_key",
                  "fields" => %{"KEY" => "sk-withdrawn"},
@@ -2001,7 +2001,7 @@ defmodule PrismWeb.SystemLayerTest do
           receive do
             {:read_held, view_pid} ->
               assert {:error, {:confirmation_required, %{id: id}}} =
-                       PrismWeb.Ops.call_tool(other, "vault/create", %{
+                       PrismWeb.Ops.call_tool(other, "vault.create", %{
                          "name" => "raced-#{System.unique_integer([:positive])}",
                          "kind" => "api_key",
                          "fields" => %{"KEY" => "x"},
@@ -2081,7 +2081,7 @@ defmodule PrismWeb.SystemLayerTest do
       {:ok, view, _html} = live_isolated(conn, Host, session: view_session(session))
 
       assert {:error, {:confirmation_required, %{id: id}}} =
-               PrismWeb.Ops.call_tool(other, "vault/create", %{
+               PrismWeb.Ops.call_tool(other, "vault.create", %{
                  "name" => name,
                  "kind" => "api_key",
                  "fields" => %{"KEY" => "sk-remounted"},
@@ -2107,7 +2107,7 @@ defmodule PrismWeb.SystemLayerTest do
 
       # And hears it: the asker's cancel ends the card on the new page.
       assert {:ok, %{state: "cancelled"}} =
-               PrismWeb.Ops.call_tool(other, "confirmation/cancel", %{"ref" => ref})
+               PrismWeb.Ops.call_tool(other, "confirmation.cancel", %{"ref" => ref})
 
       wait_until(fn -> open_prompt(again) == nil end, 2_000, "the cancelled fact")
       end_views()
@@ -2746,7 +2746,6 @@ defmodule PrismWeb.SystemLayerTest do
         action: :approval,
         subject: %{
           operation: "schedule.update",
-          tool: "schedule/update",
           args: %{"schedule_id" => "sch_1", "name" => "renamed"},
           preview: Prima.Confirmation.Preview.encode(preview),
           asker: %{name: "Planner", ref: "t:local.planner"},
@@ -2837,7 +2836,12 @@ defmodule PrismWeb.SystemLayerTest do
 
       for {why, broken} <- [
             {"another action", %{valid | action: :grant}},
-            {"a tool that is not the operation's", put_in(valid.subject.tool, "schedule/delete")},
+            {"the operation named a second time",
+             put_in(valid.subject[:tool], "schedule/update")},
+            {"an operation in the slash spelling",
+             put_in(valid.subject.operation, "schedule/update")},
+            {"an outside server's tool", put_in(valid.subject.operation, "srv:update")},
+            {"a name that does not parse", put_in(valid.subject.operation, "schedule.update.x")},
             {"a preview of another operation",
              put_in(valid.subject.preview["operation"], "schedule.delete")},
             {"a preview that is not one", put_in(valid.subject.preview, %{"operation" => "x"})},

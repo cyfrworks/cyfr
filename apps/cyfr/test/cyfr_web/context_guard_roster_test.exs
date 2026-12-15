@@ -471,7 +471,7 @@ defmodule CyfrWeb.ContextGuardRosterTest do
       use PrismWeb, :live_component
 
       def handle_event("go", _params, socket) do
-        {:noreply, assign(socket, :rows, call_tool(socket, "x/list", %{}))}
+        {:noreply, assign(socket, :rows, call_tool(socket, "x.list", %{}))}
       end
 
       def handle_event("safe", _params, socket) do
@@ -494,7 +494,7 @@ defmodule CyfrWeb.ContextGuardRosterTest do
 
       def handle_event("go", %{"now" => now}, socket) do
         if now == "yes" do
-          {:noreply, assign(socket, :rows, call_tool(socket, "x/list", %{}))}
+          {:noreply, assign(socket, :rows, call_tool(socket, "x.list", %{}))}
         else
           CyfrWeb.ContextGuard.guard(socket, fn socket -> {:noreply, socket} end)
         end

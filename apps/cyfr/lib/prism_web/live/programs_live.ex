@@ -338,7 +338,7 @@ defmodule PrismWeb.ProgramsLive do
   def handle_event("delete", %{"name" => name, "id" => id}, socket) do
     args = %{"name" => name, "id" => id}
 
-    {:noreply, call(socket, working({:delete, name}), {:delete, name}, "programs/delete", args)}
+    {:noreply, call(socket, working({:delete, name}), {:delete, name}, "programs.delete", args)}
   end
 
   # Enabling starts nothing here, but the details read after it may: a
@@ -349,24 +349,27 @@ defmodule PrismWeb.ProgramsLive do
         do: {"disable", "Disabling #{name}…"},
         else: {"enable", "Enabling #{name}…"}
 
-    {:noreply, call(socket, working, {:toggle, name}, "programs/#{action}", %{"name" => name})}
+    {:noreply,
+     call(socket, working, {:toggle, name}, Prima.OperationName.name("programs", action), %{
+       "name" => name
+     })}
   end
 
   def handle_event("test", %{"name" => name}, socket),
     do:
       {:noreply,
-       call(socket, "Testing #{name}…", {:test, name}, "programs/test", %{"name" => name})}
+       call(socket, "Testing #{name}…", {:test, name}, "programs.test", %{"name" => name})}
 
   def handle_event("refresh", %{"name" => name}, socket) do
     {:noreply,
-     call(socket, "Refreshing #{name}…", {:refresh, name}, "programs/refresh", %{
+     call(socket, "Refreshing #{name}…", {:refresh, name}, "programs.refresh", %{
        "name" => name
      })}
   end
 
   def handle_event("restart", %{"name" => name}, socket) do
     {:noreply,
-     call(socket, "Restarting #{name}…", {:restart, name}, "programs/restart", %{
+     call(socket, "Restarting #{name}…", {:restart, name}, "programs.restart", %{
        "name" => name
      })}
   end
@@ -424,7 +427,7 @@ defmodule PrismWeb.ProgramsLive do
     {:noreply,
      socket
      |> assign(:acting, {:reset_home, name})
-     |> call("Emptying the folder…", :reset_home, "programs/reset_home", %{
+     |> call("Emptying the folder…", :reset_home, "programs.reset_home", %{
        "name" => name,
        "id" => id
      })}
@@ -441,7 +444,7 @@ defmodule PrismWeb.ProgramsLive do
         {:noreply,
          socket
          |> assign(:acting, {:upgrade, name})
-         |> call("Updating #{name}…", {:upgrade, id}, "programs/upgrade", args)}
+         |> call("Updating #{name}…", {:upgrade, id}, "programs.upgrade", args)}
 
       _unread ->
         {:noreply, socket}
@@ -473,7 +476,7 @@ defmodule PrismWeb.ProgramsLive do
       }
 
       {:noreply,
-       call(socket, working({:set_hosts, name}), {:set_hosts, name}, "programs/update", args)}
+       call(socket, working({:set_hosts, name}), {:set_hosts, name}, "programs.update", args)}
     end
   end
 
@@ -835,13 +838,13 @@ defmodule PrismWeb.ProgramsLive do
       "config" => patched(config, editing)
     }
 
-    {:noreply, call(socket, working({:update, name}), {:update, name}, "programs/update", args)}
+    {:noreply, call(socket, working({:update, name}), {:update, name}, "programs.update", args)}
   end
 
   defp save(socket, name, config) do
     args = %{"name" => name, "config" => config}
 
-    {:noreply, call(socket, working({:create, name}), {:create, name}, "programs/create", args)}
+    {:noreply, call(socket, working({:create, name}), {:create, name}, "programs.create", args)}
   end
 
   defp unchanged(socket, name) do
@@ -1073,7 +1076,7 @@ defmodule PrismWeb.ProgramsLive do
   # answer shows it (`answered/3`).
   defp open_program(socket, name, args) do
     params = %{"name" => name, "terminal_args" => args, "rows" => 24, "cols" => 80}
-    call(socket, working({:open, name}), {:open, name}, "programs/open", params)
+    call(socket, working({:open, name}), {:open, name}, "programs.open", params)
   end
 
   # The words a person typed after the command, split as a shell splits
@@ -1138,7 +1141,7 @@ defmodule PrismWeb.ProgramsLive do
   # folder never runs two of it from Set up, whichever screen asked.
   defp set_up_terminal(socket, name) do
     args = %{"name" => name, "rows" => 24, "cols" => 80, "reuse" => true}
-    call(socket, working({:open, name}), {:set_up_terminal, name}, "programs/open", args)
+    call(socket, working({:open, name}), {:set_up_terminal, name}, "programs.open", args)
   end
 
   # Shown in the window while it is open on that program; one that did not
@@ -1179,7 +1182,7 @@ defmodule PrismWeb.ProgramsLive do
   defp expand_server(socket, name), do: expanded(socket, name, detail(socket, name))
 
   defp detail(socket_or_ctx, name) do
-    case call_tool(socket_or_ctx, "programs/get", %{"name" => name}) do
+    case call_tool(socket_or_ctx, "programs.get", %{"name" => name}) do
       {:ok, result} -> result
       {:error, _} -> nil
     end
@@ -1215,7 +1218,7 @@ defmodule PrismWeb.ProgramsLive do
     do: assign(socket, servers: servers, servers_unread: unread)
 
   defp servers(socket_or_ctx) do
-    case call_tool(socket_or_ctx, "programs/list", %{}) do
+    case call_tool(socket_or_ctx, "programs.list", %{}) do
       {:ok, %{programs: list}} -> {with_brains(context(socket_or_ctx), list), nil}
       {:error, reason} -> {[], error_message(reason)}
     end
@@ -1259,7 +1262,7 @@ defmodule PrismWeb.ProgramsLive do
   # `aqua` tool lists them, and the member Aqua runs on; none when they
   # cannot be read.
   defp crew(ctx) do
-    case call_tool(ctx, "aqua", %{"action" => "list", "detail" => true}) do
+    case call_tool(ctx, "aqua.list", %{"detail" => true}) do
       {:ok, %{guides: guides}} when is_list(guides) ->
         # Aqua itself runs on its member's program, said as that member's.
         crew =

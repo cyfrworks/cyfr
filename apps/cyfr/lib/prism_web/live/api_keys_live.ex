@@ -129,7 +129,7 @@ defmodule PrismWeb.ApiKeysLive do
   end
 
   def handle_event("revoke", %{"id" => id, "key_id" => key_id}, socket) do
-    case call_tool(socket, "key/revoke", %{"name" => id, "key_id" => key_id}) do
+    case call_tool(socket, "key.revoke", %{"name" => id, "key_id" => key_id}) do
       {:ok, %{message: message}} ->
         {:noreply, socket |> fetch_keys() |> put_flash(:info, message)}
 
@@ -144,7 +144,7 @@ defmodule PrismWeb.ApiKeysLive do
   # through the system layer, and repeated from `system_layer_repeat/4`
   # once confirmed.
   defp create(socket, args) do
-    case SystemLayer.call(socket, :key_create, "key/create", args) do
+    case SystemLayer.call(socket, :key_create, "key.create", args) do
       {:ok, key, socket} ->
         # The form closes once its key is made, so nothing in it makes a
         # second key by mistake; the key's card stays until Done.
@@ -172,7 +172,7 @@ defmodule PrismWeb.ApiKeysLive do
   end
 
   defp rotate(socket, name) do
-    case SystemLayer.call(socket, {:key_rotate, name}, "key/rotate", %{"name" => name}) do
+    case SystemLayer.call(socket, {:key_rotate, name}, "key.rotate", %{"name" => name}) do
       {:ok, key, socket} ->
         {:noreply,
          socket
@@ -354,12 +354,12 @@ defmodule PrismWeb.ApiKeysLive do
   end
 
   defp fetch_keys(socket) do
-    case fetch_list(socket, "key/list", :keys) do
+    case fetch_list(socket, "key.list", :keys) do
       {:ok, list} ->
         assign(socket, keys: list, keys_unread: nil)
 
       {:error, message} ->
-        Logger.warning("[ApiKeysLive] key/list failed: #{message}")
+        Logger.warning("[ApiKeysLive] key.list failed: #{message}")
         assign(socket, keys: [], keys_unread: "Your API keys could not be read: #{message}")
     end
   end

@@ -1,6 +1,38 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
+defmodule PrismWeb.OpsTest.Outside do
+  @moduledoc false
+  # An outside server's tool that answers with exactly what it was
+  # handed, so a case sees the arguments the screen's call reached it with.
+  @behaviour Sanctum.Proxy
+
+  @impl true
+  def server_row(_ctx, _name), do: {:error, :not_found}
+
+  @impl true
+  def resolve("srv:" <> tool, _ctx, _plane, _opts), do: {:ok, {:srv, tool}}
+  def resolve(_name, _ctx, _plane, _opts), do: {:error, :not_external}
+
+  @impl true
+  def dispatch({:srv, tool}, _ctx, args, _plane), do: {:ok, %{"tool" => tool, "args" => args}}
+
+  @impl true
+  def list_external_tools(_ctx),
+    do: [%{name: "srv:echo", description: "echo", input_schema: %{}, annotations: %{}}]
+
+  @impl true
+  def list_external_tools(ctx, _server_names),
+    do: [
+      %{
+        server_name: "srv",
+        server_digest: nil,
+        tool_patterns: ["*"],
+        tools: list_external_tools(ctx)
+      }
+    ]
+end
+
 defmodule PrismWeb.OpsTest do
   use ExUnit.Case, async: false
 
@@ -17,12 +49,12 @@ defmodule PrismWeb.OpsTest do
     {:ok, socket: %{assigns: %{context: Sanctum.TestContext.local()}}}
   end
 
-  test "call_tool splits tool/action and requires a context", %{socket: socket} do
+  test "call_tool calls an operation by its one name and requires a context", %{socket: socket} do
     Catalog.with_providers([Probe.List], fn ->
       assert {:ok, %{items: [%{id: 1}]}} =
-               Ops.call_tool(socket, "helper_list_probe/wrapped")
+               Ops.call_tool(socket, "helper_list_probe.wrapped")
 
-      assert {:error, :no_context} = Ops.call_tool(%{assigns: %{}}, "key/list")
+      assert {:error, :no_context} = Ops.call_tool(%{assigns: %{}}, "key.list")
     end)
   end
 
@@ -60,21 +92,149 @@ defmodule PrismWeb.OpsTest do
 
   test "fetch_list unwraps the list under its key", %{socket: socket} do
     Catalog.with_providers([Probe.List], fn ->
-      assert {:ok, [%{id: 1}]} = Ops.fetch_list(socket, "helper_list_probe/wrapped", :items)
+      assert {:ok, [%{id: 1}]} = Ops.fetch_list(socket, "helper_list_probe.wrapped", :items)
     end)
   end
 
   test "anything else becomes one failure vocabulary", %{socket: socket} do
     Catalog.with_providers([Probe.List], fn ->
       assert {:error, "The outcome could not be confirmed."} =
-               Ops.fetch_list(socket, "helper_list_probe/shapeless", :items)
+               Ops.fetch_list(socket, "helper_list_probe.shapeless", :items)
 
       assert {:error, "Not allowed."} =
-               Ops.fetch_list(socket, "helper_list_probe/refused", :items)
+               Ops.fetch_list(socket, "helper_list_probe.refused", :items)
 
       assert {:error, "Not signed in."} =
-               Ops.fetch_list(%{assigns: %{}}, "helper_list_probe/wrapped", :items)
+               Ops.fetch_list(%{assigns: %{}}, "helper_list_probe.wrapped", :items)
     end)
+  end
+
+  # The screen takes an operation's one name and its arguments to the
+  # gate's form once, after the guard and before the gate
+  # (`Prima.OperationName.call/2`): arguments that name an action, or a
+  # name that is not an operation's, are refused with its sentence, one
+  # refused decision under the person and their athanor, and nothing runs.
+  describe "the name a console call names" do
+    setup do
+      Process.register(self(), :ingress_probe_observer)
+      {:ok, ctx: %{Sanctum.TestContext.local() | request_id: Prima.UUID7.request_id()}}
+    end
+
+    test "an operation's name runs it with its arguments", %{ctx: ctx} do
+      Catalog.with_providers([Probe.Ingress], fn ->
+        assert {:ok, %{ok: true}} = Ops.call_tool(ctx, "ingress_probe.echo", %{"id" => "x"})
+        assert_received {:reached_handler, %{"action" => "echo", "id" => "x"}}
+      end)
+    end
+
+    test "arguments that name an action, the same, another or none, are refused and recorded",
+         %{ctx: ctx} do
+      Catalog.with_providers([Probe.Ingress], fn ->
+        for action <- ["echo", "other", nil] do
+          ctx = %{ctx | request_id: Prima.UUID7.request_id()}
+
+          assert Ops.call_tool(ctx, "ingress_probe.echo", %{"id" => "x", "action" => action}) ==
+                   {:error,
+                    {:invalid_argument, "An operation's arguments name no action: its name does."}}
+
+          refute_received {:reached_handler, _}
+
+          assert {:ok, [refused]} =
+                   Arca.DecisionLog.correlate(Sanctum.Context.actor(ctx), ctx.request_id)
+
+          assert {refused.admission, refused.plane, refused.tool, refused.action} ==
+                   {:refused, :external, "ingress_probe", "echo"}
+
+          assert {refused.user_id, refused.athanor_id} == {ctx.user_id, ctx.athanor_id}
+          assert refused.refusal_class == :invalid_argument
+        end
+      end)
+    end
+
+    test "a slash, a bare tool or any other spelling is not a name: refused and recorded",
+         %{ctx: ctx} do
+      Catalog.with_providers([Probe.Ingress], fn ->
+        for {name, args} <- [
+              {"ingress_probe/echo", %{"id" => "x"}},
+              {"ingress_probe", %{"action" => "echo", "id" => "x"}},
+              {"ingress_probe.echo.x", %{"id" => "x"}},
+              {"Ingress_probe.echo", %{"id" => "x"}}
+            ] do
+          ctx = %{ctx | request_id: Prima.UUID7.request_id()}
+
+          assert Ops.call_tool(ctx, name, args) ==
+                   {:error,
+                    {:invalid_argument, "What was sent is not an operation's name, tool.action."}},
+                 name
+
+          refute_received {:reached_handler, _}
+
+          assert {:ok, [refused]} =
+                   Arca.DecisionLog.correlate(Sanctum.Context.actor(ctx), ctx.request_id)
+
+          assert {refused.admission, refused.tool, refused.action} == {:refused, nil, nil}
+        end
+      end)
+    end
+
+    test "the guest's pair is not a name at the screen: refused, and nothing runs", %{ctx: ctx} do
+      Catalog.with_providers([Probe.Ingress], fn ->
+        assert Ops.call_tool(ctx, {"ingress_probe", "echo"}, %{"id" => "x"}) ==
+                 {:error,
+                  {:invalid_argument, "What was sent is not an operation's name, tool.action."}}
+
+        refute_received {:reached_handler, _}
+      end)
+    end
+
+    # Arguments that are no object reach the gate under the named tool, and
+    # its admission refuses them as it refuses them from any caller.
+    test "arguments that are no object are the gate's admission refusal", %{ctx: ctx} do
+      Catalog.with_providers([Probe.Typed], fn ->
+        for args <- [[], nil, false, "invalid"] do
+          assert {:error, %Prima.Refusal{stage: :admission} = gate} =
+                   Sanctum.Gate.call_external("typed_probe", %{ctx | via: :screen}, args)
+
+          assert Ops.call_tool(ctx, "typed_probe.echo", args) == {:error, gate}, inspect(args)
+        end
+      end)
+    end
+
+    test "fetch_list refuses a name that is not an operation's in the page's vocabulary",
+         %{ctx: ctx} do
+      Catalog.with_providers([Probe.List], fn ->
+        assert {:error, "What was sent is not an operation's name, tool.action."} =
+                 Ops.fetch_list(ctx, "helper_list_probe/wrapped", :items)
+      end)
+    end
+  end
+
+  # An outside server's tool, `server:tool`, is told by its colon, as the
+  # catalog tells it: it reaches the gate as named, with exactly the
+  # arguments sent, an `"action"` among them its own.
+  describe "an outside server's tool" do
+    setup do
+      installed = Sanctum.Proxy.impl!()
+      on_exit(fn -> Sanctum.Proxy.install!(installed) end)
+      Sanctum.Proxy.install!(PrismWeb.OpsTest.Outside)
+      :ok
+    end
+
+    test "reaches the gate as named, its arguments untouched", %{socket: socket} do
+      args = %{"action" => "x", "q" => 1}
+
+      assert {:ok, %{"tool" => "echo", "args" => ^args}} =
+               Ops.call_tool(socket, "srv:echo", args)
+    end
+
+    # The old reader split a name at its slash and wrote the part after
+    # it over the arguments' action: an outside key may hold a slash.
+    test "keeps a key that holds a slash whole, and its own action", %{socket: socket} do
+      args = %{"action" => "pass-through", "q" => 1}
+
+      assert {:ok, %{"tool" => "echo/part", "args" => ^args}} =
+               Ops.call_tool(socket, "srv:echo/part", args)
+    end
   end
 
   test "error_message passes refusal sentences and hides raw terms" do
@@ -155,7 +315,7 @@ defmodule PrismWeb.OpsTest do
       }
 
       Catalog.with_providers([Probe.Ingress], fn ->
-        assert {:error, reason} = Ops.call_tool(stale, "ingress_probe/echo", %{"id" => "x"})
+        assert {:error, reason} = Ops.call_tool(stale, "ingress_probe.echo", %{"id" => "x"})
         refute_received {:reached_handler, _}
 
         # The context's athanor is active, and still the record names none.
@@ -177,7 +337,7 @@ defmodule PrismWeb.OpsTest do
       ctx = %{Sanctum.TestContext.local() | request_id: request_id}
 
       Catalog.with_providers([Probe.Ingress], fn ->
-        assert {:ok, %{ok: true}} = Ops.call_tool(ctx, "ingress_probe/echo", %{"id" => "x"})
+        assert {:ok, %{ok: true}} = Ops.call_tool(ctx, "ingress_probe.echo", %{"id" => "x"})
         assert_received {:reached_handler, %{"id" => "x"}}
 
         assert {:ok, [admitted]} =
@@ -195,7 +355,7 @@ defmodule PrismWeb.OpsTest do
       borrowed = %{Sanctum.TestContext.local() | request_id: request_id, via: :mcp}
 
       Catalog.with_providers([Probe.Ingress], fn ->
-        assert {:ok, %{ok: true}} = Ops.call_tool(borrowed, "ingress_probe/echo", %{"id" => "x"})
+        assert {:ok, %{ok: true}} = Ops.call_tool(borrowed, "ingress_probe.echo", %{"id" => "x"})
 
         assert {:ok, [%{call_id: call_id}]} =
                  Arca.DecisionLog.correlate(Sanctum.Context.actor(borrowed), request_id)
@@ -290,7 +450,7 @@ defmodule PrismWeb.OpsTest do
     # A call the guard refuses: nothing it named runs.
     defp refused_call(stale) do
       Catalog.with_providers([Probe.Ingress], fn ->
-        result = Ops.call_tool(stale, "ingress_probe/echo", %{"id" => "x"})
+        result = Ops.call_tool(stale, "ingress_probe.echo", %{"id" => "x"})
         refute_received {:reached_handler, _}
         result
       end)

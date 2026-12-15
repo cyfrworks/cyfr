@@ -173,7 +173,7 @@ cookie="$(browser_cookie "$CELL" "$TOKEN")"
 # They install nothing: they hold only what the seed ships every person,
 # and nothing of the state board. The first person, the administrator,
 # opens the door to them first.
-opened="$(console door/allow '{"value":"*"}')"
+opened="$(console door.allow '{"value":"*"}')"
 printf '%s' "$opened" | grep -q '"ok"' || fail "the door was not opened to the second person: $opened"
 member="$(server_fixture "$CELL" person canvas-proof-member)"
 [ -n "$member" ] || fail "the fixture signed the second person in for nobody"
@@ -208,7 +208,7 @@ declare -A FEEDS=()
 # args `$3` and actions `$4`, through the console. Answers the console's
 # answer.
 bind_feed() {
-  console feed/bind "{\"name\":\"$1\",\"label\":\"$5\",\"reference\":\"$SOURCE\",\"function\":\"api#run\",\"args\":$3,\"interval_minutes\":$2,\"actions\":$4}"
+  console feed.bind "{\"name\":\"$1\",\"label\":\"$5\",\"reference\":\"$SOURCE\",\"function\":\"api#run\",\"args\":$3,\"interval_minutes\":$2,\"actions\":$4}"
 }
 
 CANDLE_ACTIONS='[{"name":"buy","label":"Buy","kind":"run","function":"api#run","args":{"trap":false}},{"name":"refresh","label":"Refresh","kind":"refresh"}]'
@@ -268,8 +268,8 @@ done
 LAYOUT_ANSWER=""
 publish_layout() {
   local revision
-  revision="$(field "$(console layout/get '{}')" ok revision)"
-  LAYOUT_ANSWER="$(console layout/edit "{\"document\":$1,\"revision\":${revision:-0}}")"
+  revision="$(field "$(console layout.get '{}')" ok revision)"
+  LAYOUT_ANSWER="$(console layout.edit "{\"document\":$1,\"revision\":${revision:-0}}")"
 }
 
 # Workspace thread `$1`'s arrangement `$2`, written through the console at
@@ -279,8 +279,8 @@ publish_layout() {
 ARRANGE_ANSWER=""
 arrange_thread() {
   local revision
-  revision="$(field "$(console layout/get "{\"thread\":\"$1\"}")" ok revision)"
-  ARRANGE_ANSWER="$(console layout/arrange "{\"thread\":\"$1\",\"arrangement\":$2,\"revision\":${revision:-0}}")"
+  revision="$(field "$(console layout.get "{\"thread\":\"$1\"}")" ok revision)"
+  ARRANGE_ANSWER="$(console layout.arrange "{\"thread\":\"$1\",\"arrangement\":$2,\"revision\":${revision:-0}}")"
 }
 
 binding_of() { python3 -c 'import json, sys; print(json.load(sys.stdin)["ok"]["binding"])'; }
@@ -305,7 +305,7 @@ answer_ask() {
     versions)
       # The proof's canvases are the person's own, asked by name as write
       # takes them; canvas.versions names a canvas by its reference.
-      ANSWER="$(console canvas/versions "{\"canvas\":\"t:local.$(asked "$ask" canvas)\"}")"
+      ANSWER="$(console canvas.versions "{\"canvas\":\"t:local.$(asked "$ask" canvas)\"}")"
       ;;
     layout)
       publish_layout "$(asked "$ask" document)"
@@ -319,10 +319,10 @@ answer_ask() {
       ANSWER="$ARRANGE_ANSWER"
       ;;
     arrangement)
-      ANSWER="$(console layout/get "{\"thread\":\"$(asked "$ask" thread)\"}")"
+      ANSWER="$(console layout.get "{\"thread\":\"$(asked "$ask" thread)\"}")"
       ;;
     archive)
-      ANSWER="$(console thread/archive "{\"thread\":\"$(asked "$ask" thread)\"}")"
+      ANSWER="$(console thread.archive "{\"thread\":\"$(asked "$ask" thread)\"}")"
       ;;
     playground)
       ANSWER="$(canvas_fixture playground "$TOKEN" "$(asked "$ask" thread)")"
@@ -366,26 +366,26 @@ answer_ask() {
     shared)
       # A shared thread of the person's made, posted to or archived, as the
       # chat does each (the console's `shared_thread`).
-      ANSWER="$(console "shared_thread/$(asked "$ask" action)" "$(asked "$ask" arguments)")"
+      ANSWER="$(console "shared_thread.$(asked "$ask" action)" "$(asked "$ask" arguments)")"
       ;;
     seat)
       # The second person seated in a shared thread of the first's, as the
       # first adds a person there (`shared_thread.add`).
-      ANSWER="$(console shared_thread/add "{\"thread\":\"$(asked "$ask" thread)\",\"user_id\":\"$member_id\"}")"
+      ANSWER="$(console shared_thread.add "{\"thread\":\"$(asked "$ask" thread)\",\"user_id\":\"$member_id\"}")"
       ;;
     cards)
       ANSWER="$(canvas_fixture cards "$TOKEN" "$(asked "$ask" thread)" "$(asked "$ask" cards)")"
       ;;
     member_holds)
       # What the second person's registry holds of a tincture version.
-      ANSWER="$(server_fixture "$CELL" console "$MEMBER_TOKEN" entry/inspect "{\"reference\":\"$(asked "$ask" reference)\"}")"
+      ANSWER="$(server_fixture "$CELL" console "$MEMBER_TOKEN" entry.inspect "{\"reference\":\"$(asked "$ask" reference)\"}")"
       ;;
     failed_fire)
       rebound="$(bind_feed fire-check 1 '{"symbol":"FIRE"}' '[]' 'Fire check')"
       if printf '%s' "$rebound" | grep -q '"ok"'; then
         binding="$(printf '%s' "$rebound" | binding_of)"
         fired="$(canvas_fixture failed_fire "$TOKEN" "$binding")"
-        removed="$(console feed/remove "{\"binding\":\"$binding\"}")"
+        removed="$(console feed.remove "{\"binding\":\"$binding\"}")"
         ANSWER="{\"bound\":$rebound,\"fire\":${fired:-null},\"removed\":${removed:-null}}"
       else
         ANSWER="{\"bound\":${rebound:-null}}"

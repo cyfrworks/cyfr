@@ -2771,7 +2771,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
           {Cyfr.Bus.entries(agent), Cyfr.Bus.Entries.new(agent, :installed)},
           {Cyfr.Bus.program_rows(agent), Cyfr.Bus.ProgramRows.new(agent, :changed)}
         ] do
-      expected = ["aqua", :model_status]
+      expected = ["aqua.list", :model_status]
       :ok = Cyfr.Bus.broadcast(agent, topic, notice)
       render(view)
       render(view)
@@ -2806,7 +2806,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     soul = Aqua.agent_soul_type()
 
     {:ok, %{guides: guides}} =
-      PrismWeb.Ops.call_tool(ctx, "aqua", %{"action" => "list", "detail" => true})
+      PrismWeb.Ops.call_tool(ctx, "aqua.list", %{"detail" => true})
 
     member = Enum.find_value(guides, &(&1.type == soul && &1[:member]))
     assert is_binary(member)

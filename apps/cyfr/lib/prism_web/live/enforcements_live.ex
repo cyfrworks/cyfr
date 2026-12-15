@@ -113,10 +113,10 @@ defmodule PrismWeb.EnforcementsLive do
 
   defp fetch_logs(socket) do
     args =
-      %{"action" => "list", "limit" => @page_size}
+      %{"limit" => @page_size}
       |> Prima.MapUtil.put_present("event_type", socket.assigns.event_type_filter)
 
-    case call_tool(socket, "policy_log", args) do
+    case call_tool(socket, "policy_log.list", args) do
       {:ok, %{logs: logs}} when is_list(logs) ->
         filtered = apply_client_filters(logs, socket.assigns)
 
@@ -135,7 +135,7 @@ defmodule PrismWeb.EnforcementsLive do
     end
   end
 
-  # `policy_log/list` doesn't accept `decision` / `entry_ref` filters on
+  # `policy_log.list` doesn't accept `decision` / `entry_ref` filters on
   # the server side yet, so apply those client-side. With @page_size = 100 the
   # cost is negligible.
   defp apply_client_filters(logs, assigns) do

@@ -703,7 +703,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       other = other_session!(setup.ctx)
 
       assert {:error, {:confirmation_required, %{id: id}}} =
-               PrismWeb.Ops.call_tool(other, "vault/create", %{
+               PrismWeb.Ops.call_tool(other, "vault.create", %{
                  "name" => "pages-#{System.unique_integer([:positive])}",
                  "kind" => "api_key",
                  "fields" => %{"KEY" => "x"},
@@ -1277,7 +1277,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       unconfirmable_id = Prompt.question_id(unconfirmable)
 
       {:ok, %{questions: [entry]}} =
-        PrismWeb.Ops.call_tool(setup.ctx, "question/pending", %{"ref" => unconfirmable})
+        PrismWeb.Ops.call_tool(setup.ctx, "question.pending", %{"ref" => unconfirmable})
 
       {:ok, prompt} = Prompt.question(entry)
 
@@ -2284,7 +2284,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
 
       answer_elsewhere = fn ref ->
         assert {:ok, _answered} =
-                 PrismWeb.Ops.call_tool(setup.ctx, "question/answer", %{
+                 PrismWeb.Ops.call_tool(setup.ctx, "question.answer", %{
                    "ref" => ref,
                    "answer" => once
                  })

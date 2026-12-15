@@ -711,6 +711,35 @@ defmodule PrismWeb.ShellDesktopTest do
       assert "#{name} (5 B)" in drawn.lines
     end
 
+    # The person approves one name and that name runs (`PrismWeb.Ops`):
+    # a request that names its operation any other way, or whose arguments
+    # name an action, is never put to the person, so nothing can be
+    # approved as one operation and run as another.
+    test "a request names its operation once: any other spelling asks nothing and runs nothing",
+         %{conn: conn, ctx: ctx, user: user, digest: digest} do
+      view = shell!(conn)
+      app = planner!(view)
+      named = rename(digest, "renamed", 0)
+
+      for operation <- ["schedule/update", "srv:update", "schedule.update.x", "schedule"] do
+        verb!(view, app, :request, %{named | "operation" => operation, "call" => next_call()})
+        refute has_element?(view, prompt()), operation
+      end
+
+      for action <- ["update", "delete", nil] do
+        call = next_call()
+        verb!(view, app, :request, %{put_in(named, ["args", "action"], action) | "call" => call})
+
+        assert answer!(view, app, "decided") ==
+                 %{"call" => call, "outcome" => "refused", "reason" => "invalid_argument"}
+
+        refute has_element?(view, prompt())
+      end
+
+      assert waiting(ctx, user) == []
+      assert name_of(ctx, digest.id) == "digest"
+    end
+
     test "a request refused before the person is asked tells the frame one class, whatever the cause",
          %{conn: conn, user: user, athanor: athanor} do
       {declined, _sender} = offered!(user)
@@ -1278,7 +1307,7 @@ defmodule PrismWeb.ShellDesktopTest do
         confirming!(conn, ctx, user, 69)
 
       assert {:ok, _cancelled} =
-               PrismWeb.Ops.call_tool(assigns(view).context, "confirmation/cancel", %{
+               PrismWeb.Ops.call_tool(assigns(view).context, "confirmation.cancel", %{
                  "ref" => ref
                })
 

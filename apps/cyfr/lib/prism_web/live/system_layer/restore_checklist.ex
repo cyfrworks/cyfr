@@ -25,11 +25,11 @@ defmodule PrismWeb.SystemLayer.RestoreChecklist do
 
   use Phoenix.Component
 
-  # Each operation: the tool it is dispatched as, the argument naming
+  # Each operation: the argument naming
   # the item, and the checklist's list of such items.
   @operations %{
-    "key.reenable" => {"key/reenable", "key_id", :api_keys},
-    "webhook.reenable" => {"webhook/reenable", "webhook_id", :webhooks}
+    "key.reenable" => {"key_id", :api_keys},
+    "webhook.reenable" => {"webhook_id", :webhooks}
   }
 
   @lists [:api_keys, :webhooks, :vault_entries]
@@ -40,7 +40,7 @@ defmodule PrismWeb.SystemLayer.RestoreChecklist do
 
   @doc """
   The call that re-enables the item `id` under `operation`, from a page
-  focused on `athanor_id`: `{:ok, tool, args}` when `checklist` lists the
+  focused on `athanor_id`: `{:ok, operation, args}` when `checklist` lists the
   item and this page reaches it (from its own athanor), else `:error`. A
   click for an item no longer listed, or held in another athanor,
   dispatches nothing.
@@ -48,10 +48,10 @@ defmodule PrismWeb.SystemLayer.RestoreChecklist do
   @spec request(map() | nil, String.t(), String.t(), String.t() | nil) ::
           {:ok, String.t(), map()} | :error
   def request(%{} = checklist, operation, id, athanor_id) when is_binary(id) do
-    with {:ok, {tool, arg, list}} <- Map.fetch(@operations, operation),
+    with {:ok, {arg, list}} <- Map.fetch(@operations, operation),
          %{} = item <- Enum.find(Map.get(checklist, list, []), &(&1.id == id)),
          true <- here?(item, athanor_id) do
-      {:ok, tool, %{arg => id}}
+      {:ok, operation, %{arg => id}}
     else
       _not_here -> :error
     end

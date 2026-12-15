@@ -4,7 +4,8 @@
 defmodule PrismWeb.ToolSeamTest do
   @moduledoc """
   `PrismWeb.Ops` is the console's seam onto the operation catalog — one
-  place that splits `"tool/action"`, one `error_message/1` vocabulary.
+  place that takes an operation's name, `tool.action`, apart, one
+  `error_message/1` vocabulary.
   `call_tool/3` takes a context, so work handed to `Prism.TaskSupervisor`
   has no reason to reach past it; this test keeps every other console
   module from calling the gate's dispatching entries, `Sanctum.Gate`'s or
@@ -158,7 +159,7 @@ defmodule PrismWeb.ToolSeamTest do
     {"apps/cyfr/lib/prism_web/live/shell_live.ex", "Arca.Cache.delete_match"},
     # The browser's own sign-out: it retires the session its cookie names and
     # nothing else. It reads only that cookie and runs before any caller
-    # context exists, so it cannot pass the gate as `session/logout` does.
+    # context exists, so it cannot pass the gate as `session.logout` does.
     {"apps/cyfr/lib/prism_web/controllers/auth_controller.ex", "Sanctum.Session.destroy"},
     # A desktop's preferences, the person's own and carrying no authority,
     # written only by the shell's `prefs` verb on the person's input
@@ -295,13 +296,13 @@ defmodule PrismWeb.ToolSeamTest do
   # of the thread's.
   @chat_verbs %{
     "apps/cyfr/lib/prism_web/live/thread_pane_live.ex" =>
-      ~w(thread/today thread/attach thread/send thread/discard thread/stop),
+      ~w(thread.today thread.attach thread.send thread.discard thread.stop),
     "apps/cyfr/lib/prism_web/live/aqua_panel_live.ex" =>
-      ~w(thread/today shared_thread/create shared_thread/add shared_thread/pair),
+      ~w(thread.today shared_thread.create shared_thread.add shared_thread.pair),
     "apps/cyfr/lib/prism_web/live/shared_thread_live.ex" =>
-      ~w(shared_thread/post shared_thread/attach shared_thread/add shared_thread/remove
-         shared_thread/withdraw shared_thread/rename shared_thread/archive shared_thread/leave
-         invitation/create)
+      ~w(shared_thread.post shared_thread.attach shared_thread.add shared_thread.remove
+         shared_thread.withdraw shared_thread.rename shared_thread.archive shared_thread.leave
+         invitation.create)
   }
 
   # A write that goes around the tool: the shared threads' authority's own
@@ -337,20 +338,20 @@ defmodule PrismWeb.ToolSeamTest do
     refute pane =~ "ThreadRunner.send_message"
   end
 
-  test "call_tool splits tool/action for both shapes" do
+  test "call_tool takes the one name from a context and from a socket" do
     ctx = Sanctum.TestContext.local()
 
     # An unknown tool is refused by the registry rather than raising, which
-    # is enough to show the name/action split happened before dispatch.
-    assert {:error, _} = PrismWeb.Ops.call_tool(ctx, "no-such-tool/list", %{})
+    # is enough to show the name was taken apart before dispatch.
+    assert {:error, _} = PrismWeb.Ops.call_tool(ctx, "no_such_tool.list", %{})
 
     socket = %Phoenix.LiveView.Socket{assigns: %{context: ctx, __changed__: %{}}}
-    assert {:error, _} = PrismWeb.Ops.call_tool(socket, "no-such-tool/list", %{})
+    assert {:error, _} = PrismWeb.Ops.call_tool(socket, "no_such_tool.list", %{})
 
     assert {:error, :no_context} =
              PrismWeb.Ops.call_tool(
                %Phoenix.LiveView.Socket{assigns: %{__changed__: %{}}},
-               "entry/list",
+               "entry.list",
                %{}
              )
   end

@@ -294,7 +294,7 @@ defmodule Prima.RefusalTest do
     {{:guest_error, "tool_denied", "Denied"}, :forbidden},
     {{:guest_error, "setup_required", "Set up", %{"need" => "k"}}, :setup_required},
     {{:failed, "the worker failed"}, :internal},
-    {{:confirmation_required, %{id: "confirmation-7f3a", operation: "vault/create"}},
+    {{:confirmation_required, %{id: "confirmation-7f3a", operation: "vault.create"}},
      :confirmation_required},
     {{:confirmation_required, %{"id" => "confirmation-7f3a"}}, :confirmation_required},
     {:rate_limited, :rate_limited},
@@ -1095,7 +1095,7 @@ defmodule Prima.RefusalTest do
 
     test "includes a confirmation signal that names no confirmation" do
       capture_log(fn ->
-        for payload <- [%{}, %{operation: "vault/create"}, %{id: ""}] do
+        for payload <- [%{}, %{operation: "vault.create"}, %{id: ""}] do
           assert %Refusal{class: :internal} = Refusal.classify({:confirmation_required, payload})
           refute Refusal.reason?({:confirmation_required, payload})
         end
@@ -1104,7 +1104,7 @@ defmodule Prima.RefusalTest do
   end
 
   test "a pending confirmation is its own class, no denial" do
-    signal = {:confirmation_required, %{id: "confirmation-7f3a", operation: "vault/create"}}
+    signal = {:confirmation_required, %{id: "confirmation-7f3a", operation: "vault.create"}}
 
     assert %Refusal{class: :confirmation_required} = Refusal.classify(signal)
     assert :confirmation_required in Refusal.classes()

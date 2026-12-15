@@ -408,7 +408,7 @@ defmodule PrismWeb.AnswersRunsTest do
 
     # Set up's window, its steps' readers each handed its call's least
     # answer as the window's task delivers it: install, sign-in and code
-    # read the row's id and epoch from `programs/list` before their call,
+    # read the row's id and epoch from `programs.list` before their call,
     # which the least list leaves empty, and the window draws a check's
     # answer only for a program installed and signed in, which none is here.
     test "Set up's check answered its least answer says the program answered",

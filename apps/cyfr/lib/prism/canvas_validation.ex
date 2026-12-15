@@ -74,7 +74,7 @@ defmodule Prism.CanvasValidation do
           {:show_working, :else_fallback | {:else_refuse, Frames.refusal()}}
           | {:refuse, Frames.refusal()}
 
-  @typedoc "The shell's tool call: a `tool/action` name and its arguments, under its context."
+  @typedoc "The shell's tool call: an operation's name, `tool.action`, and its arguments, under its context."
   @type call :: (String.t(), map() -> {:ok, term()} | {:error, term()})
 
   @doc """
@@ -171,7 +171,7 @@ defmodule Prism.CanvasValidation do
         frames = frames |> Frames.forget({:validation, subject}) |> Frames.visibility()
 
         answer =
-          call.("canvas/activate", %{
+          call.("canvas.activate", %{
             "canvas" => Prima.EntryRef.build("t", publisher, name),
             "version" => version,
             "frame" => frame_id,

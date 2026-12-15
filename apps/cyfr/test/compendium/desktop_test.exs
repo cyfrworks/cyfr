@@ -41,7 +41,9 @@ defmodule Compendium.DesktopTest do
       }
 
       assert {:ok, {:asks, ask}} = Compendium.desktop_request(ctx, "schedule.create", args)
-      assert ask.tool == "schedule/create"
+      # The ask names its operation once, by its one name.
+      assert ask.operation == "schedule.create"
+      assert ask |> Map.keys() |> Enum.sort() == [:args, :bound, :described, :operation, :preview]
       assert ask.args == args
       assert ask.preview.details["input"] == ~s({"args":{"a":"x","b":[1,2]},"function":"api#run"})
       assert ask.preview.athanor != nil
