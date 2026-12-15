@@ -314,7 +314,7 @@ func TestSetup_SaysWhatTheNameIsForAndLinksTheTerms(t *testing.T) {
 	})
 	b.shown()
 	page := b.page()
-	if !strings.Contains(page, "People find you by it, as @name, and add you to a CYFR or a thread by it. What you publish carries it.") {
+	if !strings.Contains(page, "It names your account: people add you by it, as @name, to a CYFR or a thread, and what you publish carries it.") {
 		t.Errorf("the name is asked for with no word on what it is for:\n%s", page)
 	}
 	terms := home.accounts.Policy.URL

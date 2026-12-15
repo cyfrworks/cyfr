@@ -8,7 +8,7 @@ import "html/template"
 // style is the pages' one stylesheet, allowed by its hash: large touch
 // targets for a seven-inch screen and its on-screen keyboard.
 const style = `body{background:#0b1418;color:#e8f1f2;font:1.25rem system-ui,sans-serif;margin:0;display:grid;grid-template-columns:minmax(0,1fr);place-items:center;min-height:90vh}
-main{max-width:34rem;width:100%;box-sizing:border-box;padding:1.5rem}h1{font-size:1.6rem;color:#7fd6d0}
+main{max-width:37rem;width:100%;box-sizing:border-box;padding:1.5rem}h1{font-size:1.6rem;color:#7fd6d0}
 input{font-size:1.5rem;padding:.5rem;width:100%;box-sizing:border-box;margin:.25rem 0 .75rem}.box input{width:auto;margin:0 .5rem 0 0}
 .terms{font-size:1rem;white-space:pre-wrap;max-height:40vh;overflow:auto;background:#162229;padding:.6rem}
 button{font-size:1.3rem;padding:.7rem 1.4rem;margin:.3rem .3rem .3rem 0;border-radius:.4rem;border:0;background:#2a9d8f;color:#fff}
@@ -159,7 +159,7 @@ var pages = template.Must(template.New("page").Parse(`<!doctype html>
 <label>The passphrase again<input name="again" type="password" autocomplete="off" required title=""></label>
 {{end}}{{end}}
 {{define "again"}}<label>{{if .Digits}}PIN{{else}}Passphrase{{end}}, again<input name="secret" type="password" {{if .Digits}}inputmode="numeric" maxlength="6"{{end}} autocomplete="off" autofocus></label>{{end}}
-{{define "name"}}<p>People find you by it, as @name, and add you to a CYFR or a thread by it. What you publish carries it.</p>{{end}}
+{{define "name"}}<p>It names your account: people add you by it, as @name, to a CYFR or a thread, and what you publish carries it.</p>{{end}}
 {{define "proof"}}<input type="hidden" name="proof">{{end}}
 {{define "typed"}}<label>{{if .Digits}}PIN{{else}}Passphrase{{end}}<input name="secret" type="password" {{if .Digits}}inputmode="numeric" maxlength="6"{{end}} autocomplete="off" autofocus required title=""></label>{{end}}
 {{define "terms"}}{{if .Terms}}<label class="box"><input type="checkbox" name="accept" value="yes" required title="">I accept the terms</label>
