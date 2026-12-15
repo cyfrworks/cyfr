@@ -15,12 +15,16 @@ const script = fileURLToPath(new URL("../../../../tests/desktop-proof/native/pro
 // Windows' own bash may be another system's; the rule is the same there.
 const options = {skip: process.platform === "win32"}
 
+// Its input is nothing: a bash whose input is a socket, as Node's pipe is,
+// reads the account's .bashrc.
+const stdio = ["ignore", "pipe", "pipe"]
+
 // `call` of the script's functions, with `table` as the system's list, or
 // with a list that fails where there is none.
 function ask(call, table, env = {}) {
   const list = table ? 'printf "%s\\n" "$TABLE"' : "false"
   const r = spawnSync("bash", ["-c", `set -uo pipefail; . "$SCRIPT"; procs() { ${list}; }; ${call}`],
-    {env: {PATH: process.env.PATH, SCRIPT: script, TABLE: (table ?? []).join("\n"), ...env}, encoding: "utf8"})
+    {env: {PATH: process.env.PATH, SCRIPT: script, TABLE: (table ?? []).join("\n"), ...env}, encoding: "utf8", stdio})
   assert.equal(r.stderr, "")
   return {status: r.status, rows: r.stdout.split("\n").filter(Boolean).sort()}
 }
@@ -63,7 +67,7 @@ test("a process of the app still runs while its id and its start do, and is name
 
 test("the system's own list reads as rows, a child below the process that started it", options, () => {
   const r = spawnSync("bash", ["-c", 'set -uo pipefail; OS=unix; . "$SCRIPT"; sleep 30 & echo "$! $$ 0"; descendants $$ | grep "^$! "; kill $!'],
-    {env: {PATH: process.env.PATH, SCRIPT: script}, encoding: "utf8"})
+    {env: {PATH: process.env.PATH, SCRIPT: script}, encoding: "utf8", stdio})
   const [child, row] = r.stdout.split("\n")
   assert.ok(row.startsWith(child + " "), r.stdout)
 })
