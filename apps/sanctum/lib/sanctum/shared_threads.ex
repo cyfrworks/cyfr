@@ -755,12 +755,9 @@ defmodule Sanctum.SharedThreads do
   defp someone_else(_by, _member), do: :ok
 
   @doc """
-  Withdraw the invitation `identifier` holds in the thread, and the
-  door's request it raised once no other invitation needs it
-  (`Sanctum.Door.Store.take_back/3`): `{:not_found, "Invitation",
-  identifier}` once a sign-in made it a seat, even between the read and
-  the delete. The withdrawal stands whether or not the request could be
-  taken back; the administrator can still reject one that stayed.
+  Withdraw the invitation `identifier` holds in the thread, and nothing
+  else: `{:not_found, "Invitation", identifier}` once a sign-in made it a
+  seat, even between the read and the delete.
   """
   @spec withdraw(Prima.Instance.t(), String.t(), String.t(), String.t()) :: :ok | {:error, term()}
   def withdraw(instance, user_id, thread_id, identifier)
@@ -787,8 +784,7 @@ defmodule Sanctum.SharedThreads do
 
   defp withdrawn(instance, by, thread, identifier) do
     case Arca.SharedThreadMembers.withdraw(server(instance), thread.id, identifier, by) do
-      {:ok, %{added_by: asker}} ->
-        take_back(instance, identifier, asker)
+      {:ok, _row} ->
         announce(instance, :changed, thread.id)
         :ok
 
@@ -797,22 +793,6 @@ defmodule Sanctum.SharedThreads do
 
       {:error, reason} ->
         refused(reason, thread.id)
-    end
-  end
-
-  defp take_back(instance, identifier, asker) do
-    case Door.Store.take_back(instance, identifier, asker) do
-      {:ok, true} ->
-        Sanctum.Notify.allowlist_changed(instance)
-
-      {:ok, false} ->
-        :ok
-
-      {:error, reason} ->
-        Logger.warning(
-          "[Sanctum.SharedThreads] a withdrawn invitation's request stays at the door: " <>
-            inspect(reason)
-        )
     end
   end
 

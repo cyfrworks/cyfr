@@ -496,9 +496,9 @@ defmodule PrismWeb.SharedThreadLiveTest do
   end
 
   # A name typed for someone the registry knows and this CYFR does not:
-  # the chat says so by that name, and taking the invitation back leaves
-  # nobody at the administrator's door.
-  test "adding someone who is not on this CYFR says so in the name typed, and Withdraw takes their request back",
+  # the chat says so by that name, the administrator's request carries it,
+  # and taking the invitation back says that the request is not its to take.
+  test "adding someone who is not on this CYFR says so in the name typed, and Withdraw says who still decides",
        %{conn: conn, alice: alice, thread: thread} do
     stranger = test_user()
 
@@ -523,7 +523,14 @@ defmodule PrismWeb.SharedThreadLiveTest do
     |> render_click()
 
     refute has_element?(pane, "#shared-people", "@#{name}")
-    assert waiting_at_door(elsewhere) == []
+
+    assert has_element?(
+             pane,
+             "#shared-flash-info",
+             "Invitation withdrawn. Whoever runs this CYFR still decides whether they may sign in."
+           )
+
+    assert [%{label: ^name}] = waiting_at_door(elsewhere)
     Cyfr.Test.Sandbox.end_views()
   end
 
@@ -776,9 +783,8 @@ defmodule PrismWeb.SharedThreadLiveTest do
     assert length(Regex.scan(~r/role="switch"/, render(pane))) == 1
     refute render(pane) =~ "Other people's"
 
-    # Its words say what it does; its described-by text, what each change
-    # costs, for everyone to read, and, drawn in no height, that what
-    # reaches Aqua is CYFR's note, not someone's words.
+    # Its words say what it does; its described-by text, drawn in no
+    # height, that what reaches Aqua is CYFR's note, not someone's words.
     assert has_element?(
              pane,
              ~s(#shared-tell-aqua[aria-describedby="shared-tell-aqua-note"])
@@ -786,18 +792,16 @@ defmodule PrismWeb.SharedThreadLiveTest do
 
     assert has_element?(
              pane,
-             "#shared-tell-aqua-note:not(.sr-only)",
-             "Each change is a turn of Aqua's, on your model."
-           )
-
-    assert has_element?(
-             pane,
-             "#shared-tell-aqua-note > .sr-only",
+             "#shared-tell-aqua-note.sr-only",
              "Aqua gets CYFR's note that it changed, never anyone's words."
            )
 
     pane |> element("#shared-tell-aqua") |> render_click()
     assert has_element?(pane, ~s(#shared-tell-aqua[aria-checked="true"]))
+
+    # Turning it on says what it costs, for everyone to read.
+    cost = "Changes here now wake your Aqua. Each time is a turn on your model."
+    assert has_element?(pane, "#shared-flash-info", cost)
 
     {:ok, people} = SharedThreads.people(instance, bob_id, thread.id)
     assert [%{tell_aqua: true}] = for(%{user_id: ^bob_id} = p <- people, do: p)
@@ -808,6 +812,7 @@ defmodule PrismWeb.SharedThreadLiveTest do
 
     pane |> element("#shared-tell-aqua") |> render_click()
     assert has_element?(pane, ~s(#shared-tell-aqua[aria-checked="false"]))
+    refute has_element?(pane, "#shared-flash-info")
 
     Cyfr.Test.Sandbox.end_views()
   end

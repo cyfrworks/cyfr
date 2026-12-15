@@ -520,10 +520,6 @@ defmodule Aqua.LoopTest do
     asked = steps |> Enum.filter(&(&1.tool == "schedule")) |> Enum.sort_by(& &1.seq)
     assert length(asked) == length(asks)
 
-    # The turn's live list says of each call what its kept step says.
-    live = for %{tool: "schedule", status: status} <- last_activity(), do: status
-    assert live == for({_ask, said} <- asks, do: if(said == [], do: :done, else: :failed))
-
     for {step, {_ask, said}} <- Enum.zip(asked, asks) do
       if said == [] do
         assert step.outcome == "ok"
@@ -536,15 +532,6 @@ defmodule Aqua.LoopTest do
     assert_receive %ThreadEvent{kind: :intents, data: %{intents: [%{to: to}]}}, 5_000
     assert to =~ String.duplicate("a", fits)
     refute_received %ThreadEvent{kind: :intents}
-  end
-
-  # The entries of the newest list of calls announced to the test.
-  defp last_activity(entries \\ []) do
-    receive do
-      %ThreadEvent{kind: :tool_activity, data: %{entries: newer}} -> last_activity(newer)
-    after
-      0 -> entries
-    end
   end
 
   # The request line a browser sends for the offer of `ask`, under the

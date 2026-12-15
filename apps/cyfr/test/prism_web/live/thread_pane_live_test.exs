@@ -4581,46 +4581,6 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       refute has_element?(pane, @rows)
     end
 
-    test "a call says it is running, one that failed or was refused says so until the turn ends, " <>
-           "and one done goes",
-         %{conn: conn, athanor: athanor, thread: thread, user: user} do
-      pane = open_pane(conn, athanor, thread)
-      told = told(pane, thread)
-      runs(told, user, "trn_a")
-
-      lines = fn ->
-        pane
-        |> render()
-        |> LazyHTML.from_fragment()
-        |> LazyHTML.query(@rows <> " li")
-        |> Enum.map(fn line ->
-          for(
-            span <- LazyHTML.query(line, "span"),
-            said = LazyHTML.text(span),
-            said != "",
-            do: said
-          )
-          |> Enum.join(" ")
-        end)
-      end
-
-      told.(:tool_activity, listed("trn_a", 1, [ran("Built a reagent", :running)]))
-      assert lines.() == ["Built a reagent Running"]
-
-      told.(
-        :tool_activity,
-        listed("trn_a", 1, [
-          ran("Built a reagent", :failed),
-          ran("Wrote a file", :refused),
-          ran("Read a file", :done)
-        ])
-      )
-
-      assert lines.() == ["Built a reagent Failed", "Wrote a file Refused"]
-      told.(:turn_finished, nil)
-      refute has_element?(pane, @rows)
-    end
-
     test "a pane opened while its thread's turn runs in another opening draws that turn's " <>
            "rows from the bus, and never an older turn's",
          %{conn: conn, athanor: athanor, here: here, thread: thread} do

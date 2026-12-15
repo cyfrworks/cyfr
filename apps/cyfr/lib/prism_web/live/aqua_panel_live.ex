@@ -1568,8 +1568,9 @@ defmodule PrismWeb.AquaPanelLive do
   def handle_info(%Cyfr.Bus.Cards{}, socket), do: {:noreply, socket}
 
   # Someone signed in, or was signed out, as a denial does: who is on this
-  # CYFR is read again.
-  def handle_info(%Cyfr.Bus.Session{}, %{assigns: %{phase: :ready}} = socket),
+  # CYFR is read again while the list shows its headings, People among
+  # them; a search or All threads in their place reads it as it closes.
+  def handle_info(%Cyfr.Bus.Session{}, %{assigns: %{phase: :ready, all: nil}} = socket),
     do: {:noreply, show_list(socket, %{})}
 
   def handle_info(%Cyfr.Bus.Session{}, socket), do: {:noreply, socket}
@@ -2519,7 +2520,8 @@ defmodule PrismWeb.AquaPanelLive do
   # Whom the box sends to now, on the one button: Aqua, or the chat. A chat
   # that shares its title gives what tells it apart a line of its own, cut
   # at its start, so its day is always read (`canvas_chrome.css` sizes the
-  # name).
+  # name). In the hand, where the button is its orb alone, neither line
+  # takes room.
   attr :external, :any, required: true
   attr :to, :string, required: true
 
@@ -2533,7 +2535,7 @@ defmodule PrismWeb.AquaPanelLive do
       <span
         :if={@tells != ""}
         id="aqua-panel-button-tells"
-        class="block truncate text-left text-[10px] [direction:rtl]"
+        class="block truncate text-left [direction:rtl] lg:text-[10px]"
       ><bdi dir="ltr">{String.trim(@tells)}</bdi></span>
     </span>
     """
@@ -2559,6 +2561,14 @@ defmodule PrismWeb.AquaPanelLive do
 
   defp daily?(thread), do: match?(%{kind: "daily"}, thread)
   defp workspace?(thread), do: match?(%{kind: "workspace"}, thread)
+
+  # A step's state as a person reads it beside its sentence; a step done
+  # says nothing more.
+  defp step_words(:running), do: "Running"
+  defp step_words(:failed), do: "Failed"
+  defp step_words(:refused), do: "Refused"
+  defp step_words(:skipped), do: "Skipped"
+  defp step_words(_done), do: nil
 
   defp today?(%{id: id}, %{id: id}), do: true
   defp today?(_thread, _today), do: false

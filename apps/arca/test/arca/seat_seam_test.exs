@@ -80,9 +80,7 @@ defmodule Arca.SeatSeamTest do
       "the making: a thread's row inserted, read back and found, and its first seats, " <>
         "in the one transaction that makes or finds it",
     quota: "a quota count, answering a count alone under the people's locks",
-    cleanup:
-      "a leave's or a denial's cleanup, bounded by the threads it locked, or a withdrawn " <>
-        "invitation's, by its identifier",
+    cleanup: "a leave's or a denial's cleanup, bounded by the threads it locked",
     announcement:
       "an announcement's read, after a change committed under its caller's seat; " <>
         "nothing it reads reaches a caller",
@@ -180,11 +178,6 @@ defmodule Arca.SeatSeamTest do
        "the open threads the person's invitations name, locked in id order; bound: their " <>
          "own identifier",
        [threads: [:id, :archived_at, :athanor_id], thread_members: [:person_identifier, :status]]},
-    "Arca.SharedThreadMembers.invited?/2" =>
-      {:cleanup,
-       "whether any invitation is left for the identifier whose invitation was withdrawn, " <>
-         "a yes or no that reaches no caller; bound: the one identifier",
-       [thread_members: [:person_identifier, :status]]},
     "Arca.SharedThreadMembers.withdraw_identifier/2" =>
       {:sign_in,
        "the threads the identifier's invitations name, locked, and those invitations " <>

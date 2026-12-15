@@ -2148,21 +2148,18 @@ defmodule PrismWeb.ThreadPaneLive do
           </div>
         </div>
 
-        <%!-- What runs now, and what of this turn failed or was refused,
-              each worded from the one table a kept step is worded by
-              (`Aqua.Steps`) with its state beside it: never a tool's
-              name, its arguments or what its harness said of it. --%>
-        <ul :if={told_calls(@partials) != []} class="space-y-1" data-test="tool-activity">
+        <%!-- What runs now, each worded from the one table a kept step
+              is worded by (`Aqua.Steps`), whose sentences tell of a thing
+              done, so each says that it is running: never a tool's name,
+              its arguments or what its harness said of it. --%>
+        <ul :if={running_calls(@partials) != []} class="space-y-1" data-test="tool-activity">
           <li
-            :for={entry <- told_calls(@partials)}
+            :for={entry <- running_calls(@partials)}
             class="flex items-center gap-2 text-xs text-gray-400"
           >
-            <span class={[
-              "inline-block h-2 w-2 shrink-0 rounded-full",
-              if(entry.status == :running, do: "animate-pulse bg-blue-400", else: "bg-gray-600")
-            ]} />
+            <span class="inline-block h-2 w-2 shrink-0 animate-pulse rounded-full bg-blue-400" />
             <span>{entry.sentence}</span>
-            <span class="text-gray-500">{step_words(entry.status)}</span>
+            <span class="text-gray-500">Running</span>
           </li>
         </ul>
 
@@ -3344,12 +3341,8 @@ defmodule PrismWeb.ThreadPaneLive do
 
   defp drawn_kinds, do: Threads.post_kinds() ++ ["nudge", "turn_aborted"]
 
-  # The calls of the running turn the strip tells: one done is gone from it
-  # at once, and one that failed, was refused or skipped stays to the
-  # turn's end.
-  defp told_calls(partials),
-    do: Enum.reject(Aqua.stream_activity(partials), &(&1.status == :done))
-
+  # The calls of the running turn that still run: one that ended is gone
+  # from the strip at once, not at the turn's end.
   defp running_calls(partials),
     do: Enum.filter(Aqua.stream_activity(partials), &(&1.status == :running))
 

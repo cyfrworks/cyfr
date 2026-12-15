@@ -73,10 +73,6 @@ defmodule Arca.SharedThreadMembers do
       and holding no row here. Only that transaction sees such a thread.
     * A leave's cleanup: the one thread the leave locked, read for any
       seat left, and closed when none is.
-    * A withdrawal's cleanup: whether any thread still holds an
-      invitation for the withdrawn identifier (`invited?/2`), a yes or no
-      that decides whether the door's request it raised goes with it
-      (`Sanctum.Door.Store.take_back/3`) and reaches no caller.
     * The announcements' reads, after a change already committed under
       its caller's seat: `list/2` (who is seated, to tell them) and
       `unread/2` by `thread_id:`. Nothing they read reaches a caller.
@@ -342,22 +338,6 @@ defmodule Arca.SharedThreadMembers do
   end
 
   def withdraw(%Prima.Actor{}, _thread_id, _identifier, _by), do: {:error, :cross_tenant}
-
-  @doc "Whether any thread holds an invitation for `identifier`."
-  @spec invited?(Prima.Actor.t(), String.t()) :: {:ok, boolean()} | refusal()
-  # arca:unscoped-ok invitations are keyed by identifier: whether one stands in any thread.
-  def invited?(%Prima.Actor{scope: :platform} = actor, identifier) when is_binary(identifier) do
-    Arca.Repo.Errors.on_file(actor, "Arca.SharedThreadMembers.invited?", fn ->
-      {:ok,
-       Arca.Repo.exists?(
-         from(m in SharedThreadMember,
-           where: m.person_identifier == ^identifier and m.status == "invited"
-         )
-       )}
-    end)
-  end
-
-  def invited?(%Prima.Actor{}, _identifier), do: {:error, :cross_tenant}
 
   @doc """
   Withdraw every invitation `identifier` holds, in every thread, and

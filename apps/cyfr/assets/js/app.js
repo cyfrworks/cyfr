@@ -57,9 +57,7 @@ Hooks.WorkspaceStream = WorkspaceStream
 // reading the end of it. Someone scrolled up into the history stays where
 // they are as lines stream in; scrolling back to within the band below
 // re-engages the follow. The band is remembered on each scroll, since new
-// content moves the bottom without firing one. A scroll in a box of another
-// size than the last one followed in is the layout's (a window narrowed, a
-// header above grown), not the person's: the resize observer follows it.
+// content moves the bottom without firing one.
 const SCROLL_FOLLOW_BAND_PX = 50
 
 Hooks.ScrollBottom = {
@@ -67,17 +65,12 @@ Hooks.ScrollBottom = {
     const el = this.el
     return el.scrollHeight - el.scrollTop - el.clientHeight <= SCROLL_FOLLOW_BAND_PX
   },
-  _box() {
-    return `${this.el.clientWidth}x${this.el.clientHeight}`
-  },
   _follow() {
     if (this._following) this.el.scrollTop = this.el.scrollHeight
-    this._followedIn = this._box()
   },
   mounted() {
     this._following = true
     this._onScroll = () => {
-      if (this._box() !== this._followedIn) return
       this._following = this._nearBottom()
     }
     this.el.addEventListener("scroll", this._onScroll, { passive: true })

@@ -278,30 +278,6 @@ defmodule Sanctum.Door.Store do
   end
 
   @doc """
-  Take back the request `asker`'s invitation of `identifier` raised, once
-  no thread holds an invitation for it: the request and the invitations
-  are read and the request deleted in one transaction, so an invitation
-  made meanwhile keeps it or raises it again. Answers whether one went;
-  an answered request, or one someone else raised, stays.
-  """
-  @spec take_back(Prima.Instance.t(), String.t(), String.t()) ::
-          {:ok, boolean()} | {:error, term()}
-  def take_back(instance, identifier, asker) when is_binary(identifier) and is_binary(asker) do
-    admins_locked(instance, fn _marked? ->
-      with {:ok, %{status: "requested", requested_by: ^asker, id: id}} <-
-             find(instance, "identifier", identifier),
-           {:ok, false} <- Arca.SharedThreadMembers.invited?(actor(instance), identifier),
-           :ok <- Doors.delete(actor(instance), id) do
-        {:ok, true}
-      else
-        {:ok, _stays} -> {:ok, false}
-        {:error, :not_found} -> {:ok, false}
-        {:error, _} = error -> error
-      end
-    end)
-  end
-
-  @doc """
   Approve (`:allow`) or drop (`:reject`) a request. A rejection is a
   removal (`remove/3`), whose transaction reads the entry and finds it
   still a request.

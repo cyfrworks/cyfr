@@ -1388,7 +1388,7 @@ defmodule Aqua.Loop do
     state = activity(state, items, :running)
     cap = Prima.TurnStep.in_flight()
     {outcome, state} = run_concurrent(state, items, min(length(items), cap))
-    state = activity(state, items, :ended)
+    state = activity(state, items, :done)
 
     case outcome do
       {:uncertain, step, reason, rest} -> stop_uncertain(state, step, reason, rest)
@@ -1409,7 +1409,7 @@ defmodule Aqua.Loop do
       {:ok, step} ->
         case opened(state, step) do
           {:ok, state} ->
-            {:ok, activity(state, [item], :ended)}
+            {:ok, activity(state, [item], :done)}
 
           {:error, reason} ->
             {:halt, {:failed, reason}, state}
@@ -1421,14 +1421,14 @@ defmodule Aqua.Loop do
             sentence = Prima.Refusal.message(reason)
 
             case close(state, step, unwrap(item.call), {:error, sentence}) do
-              {:ok, _} -> {:ok, activity(state, [item], :ended)}
+              {:ok, _} -> {:ok, activity(state, [item], :done)}
               {:error, taken} when taken in @taken -> {:halt, :cancelled, state}
               _unkept -> {:halt, {:unwritten, {:failed, sentence}}, state}
             end
         end
 
       {:error, :not_proposed} ->
-        {:ok, activity(state, [item], :ended)}
+        {:ok, activity(state, [item], :done)}
 
       {:error, reason} ->
         {:halt, {:failed, reason}, state}
@@ -1447,7 +1447,7 @@ defmodule Aqua.Loop do
         {:exit, reason} -> settle_dead(state, item, reason)
       end
 
-    state = activity(state, [item], :ended)
+    state = activity(state, [item], :done)
 
     case outcome do
       {:left, key} ->
@@ -2932,8 +2932,7 @@ defmodule Aqua.Loop do
   end
 
   # Each entry names the call's tool and the sentence a person reads for
-  # it, from the one table a kept step is worded by too (`Aqua.Steps`); one
-  # that ended says how, as its step's row does.
+  # it, from the one table a kept step is worded by too (`Aqua.Steps`).
   defp activity(%State{} = state, items, status) do
     named =
       Enum.map(items, fn %{call: call} = item ->
@@ -2941,10 +2940,10 @@ defmodule Aqua.Loop do
 
         case call do
           {:ok, call} ->
-            {label(state, item, call), Aqua.Steps.sentence(call.tool, call.action, purpose), item}
+            {label(state, item, call), Aqua.Steps.sentence(call.tool, call.action, purpose)}
 
           _unbound ->
-            {"tool", Aqua.Steps.sentence(nil, nil, purpose), item}
+            {"tool", Aqua.Steps.sentence(nil, nil, purpose)}
         end
       end)
 
@@ -2952,14 +2951,12 @@ defmodule Aqua.Loop do
       case status do
         :running ->
           state.activity ++
-            Enum.map(named, fn {tool, sentence, _item} ->
+            Enum.map(named, fn {tool, sentence} ->
               %{tool: tool, sentence: sentence, status: :running, details: []}
             end)
 
-        :ended ->
-          Enum.reduce(named, state.activity, fn {tool, sentence, item}, activity ->
-            mark_ended(activity, {tool, sentence, ended_as(state, item)}, cyfr?(state))
-          end)
+        :done ->
+          Enum.reduce(named, state.activity, &mark_done(&2, &1, cyfr?(state)))
       end
 
     shown(state, activity)
@@ -3046,20 +3043,9 @@ defmodule Aqua.Loop do
     &(not MapSet.member?(own, &1))
   end
 
-  # How the call's step closed, as a kept step reads it; done for one with
-  # no outcome yet (the turn stops at it and says so) or no row to read.
-  defp ended_as(%State{} = state, %{step: %{id: id}}) do
-    case Tape.step(guest(state), id) do
-      {:ok, %{outcome: outcome} = step} when is_binary(outcome) -> Aqua.Steps.status(step)
-      _unclosed -> :done
-    end
-  end
-
-  defp ended_as(_state, _item), do: :done
-
-  # The newest running entry for `tool` at a place `among?` takes ended as
-  # `status`; none running adds an ended one.
-  defp mark_ended(activity, {tool, sentence, status}, among?) do
+  # The newest running entry for `tool` at a place `among?` takes is done;
+  # none running adds a done one.
+  defp mark_done(activity, {tool, sentence}, among?) do
     place =
       activity
       |> Enum.with_index()
@@ -3069,8 +3055,8 @@ defmodule Aqua.Loop do
       end)
 
     case place do
-      nil -> activity ++ [%{tool: tool, sentence: sentence, status: status, details: []}]
-      i -> List.update_at(activity, i, &%{&1 | status: status})
+      nil -> activity ++ [%{tool: tool, sentence: sentence, status: :done, details: []}]
+      i -> List.update_at(activity, i, &%{&1 | status: :done})
     end
   end
 

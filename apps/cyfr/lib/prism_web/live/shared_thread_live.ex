@@ -247,7 +247,12 @@ defmodule PrismWeb.SharedThreadLive do
 
   def handle_event("withdraw", %{"identifier" => identifier}, socket) do
     tool(socket, "shared_thread.withdraw", %{"identifier" => identifier}, fn socket, _gone ->
-      socket |> load_people() |> put_flash(:info, "Invitation withdrawn.")
+      socket
+      |> load_people()
+      |> put_flash(
+        :info,
+        "Invitation withdrawn. Whoever runs this CYFR still decides whether they may sign in."
+      )
     end)
   end
 
@@ -309,13 +314,19 @@ defmodule PrismWeb.SharedThreadLive do
   def handle_event("invite_form_changed", params, socket),
     do: {:noreply, assign(socket, :invite_typed, Map.take(params, ["name", "request"]))}
 
+  # Said as the switch is turned on, for everyone to read: in the header it
+  # would take its line from the messages, few on a phone. Changes close
+  # together wake Aqua once.
+  @tells_aqua "Changes here now wake your Aqua. Each time is a turn on your model."
+
   # The person's own switch, turned to the other side of what this view
   # last read of it.
   def handle_event("tell_aqua", _params, socket) do
     on = not tell_aqua?(socket.assigns)
 
     tool(socket, "shared_thread.tell_aqua", %{"on" => on}, fn socket, _set ->
-      load_people(socket)
+      socket = socket |> load_people() |> clear_flash(:info)
+      if on, do: put_flash(socket, :info, @tells_aqua), else: socket
     end)
   end
 
@@ -848,7 +859,7 @@ defmodule PrismWeb.SharedThreadLive do
       >
         <%!-- The title keeps at least 8rem: beside the docked panel the
               actions wrap onto a line of their own below it. It is one
-              line at every width, the room being the chat's; a name
+              line at every width, so the header keeps its height; a name
               that shares its title is cut at its start, its end being what
               tells it apart. --%>
         <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -912,13 +923,11 @@ defmodule PrismWeb.SharedThreadLive do
         </div>
 
         <%!-- One line at every width, not wrapping, its words whole within
-      a phone's 288 pixels and the docked panel's at 1024: what this
-      header takes, the chat below loses, so nothing more is drawn here on
-      point, focus or tap.
-      What it costs is the line under it, as short, unseen where the
-      window is too short for it and the newest post both (a phone with its
-      keyboard open); the rest of what it means is in the same described-by
-      text. --%>
+      a phone's 288 pixels and the docked panel's at 1024: the chat below
+      follows its newest post through a narrowing only while this header's
+      height holds, so nothing more is drawn here on point, focus or tap;
+      the rest of what it means is the switch's described-by text, and what
+      it costs is said as it is turned on. --%>
         <button
           :if={@thread != nil and is_nil(@gone)}
           type="button"
@@ -940,10 +949,9 @@ defmodule PrismWeb.SharedThreadLive do
         <p
           :if={@thread != nil and is_nil(@gone)}
           id="shared-tell-aqua-note"
-          class="truncate text-[11px] text-gray-500 [@media(max-height:600px)]:sr-only"
+          class="sr-only"
         >
-          Each change is a turn of Aqua's, on your model.
-          <span class="sr-only">Aqua gets CYFR's note that it changed, never anyone's words.</span>
+          Aqua gets CYFR's note that it changed, never anyone's words.
         </p>
 
         <form
