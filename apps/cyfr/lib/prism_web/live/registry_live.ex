@@ -27,8 +27,8 @@ defmodule PrismWeb.RegistryLive do
   the request to sign, and the page opens the account pages with it in a
   new tab (`system_layer:hop`), so this page stays; the answer returns to
   the sign-in page in that tab, which completes the act and says what it
-  did (`PrismWeb.LoginLive`). Once this page sent the person there, it
-  reads the registry again whenever they come back to it. A claim is
+  did (`PrismWeb.LoginLive`). The push tokens it stores are announced
+  (`Cyfr.Bus.Entries`), and this page reads what is held again. A claim is
   listed by nothing this CYFR or the registry answers, so the page cannot
   show its DNS record: the same claim made again answers it again.
 
@@ -88,8 +88,6 @@ defmodule PrismWeb.RegistryLive do
       # What a change is sent for (a reference, a token id, a member's
       # handle), until the registry answers.
       |> assign(:acting, nil)
-      # A request was sent to be signed in another tab.
-      |> assign(:signing, false)
       |> assign(:terms, nil)
       |> assign(:managing, nil)
       |> assign_managed_idle()
@@ -339,8 +337,6 @@ defmodule PrismWeb.RegistryLive do
   def handle_event("reload", _params, socket),
     do: {:noreply, socket |> assign(:loading, true) |> load_registry()}
 
-  def handle_event("returned", _params, socket), do: {:noreply, load_registry(socket)}
-
   @impl true
   def handle_info(%Cyfr.Bus.Entries{}, socket) do
     {:noreply, load_registry(socket)}
@@ -548,7 +544,6 @@ defmodule PrismWeb.RegistryLive do
     case call_tool(socket, tool, args) do
       {:ok, %{url: url}} when is_binary(url) ->
         socket
-        |> assign(:signing, true)
         |> push_event("system_layer:hop", %{layer: SystemLayer.layer_id(), url: url})
         |> put_flash(:info, asked)
 
@@ -777,18 +772,12 @@ defmodule PrismWeb.RegistryLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <%!-- A push token just issued is shown once: no read takes it away. --%>
-    <div
-      id="registry-page"
-      class="space-y-6"
-      phx-hook="LocalTimes"
-      phx-window-focus={if @signing and is_nil(@issued), do: "returned"}
-    >
+    <div id="registry-page" class="space-y-6" phx-hook="LocalTimes">
       <div class="flex items-start justify-between gap-4">
         <div>
           <h2 class="text-lg font-semibold text-white">My Registry</h2>
           <p class="text-sm text-gray-400 mt-1">
-            Entries you've published to the registry. Deprecate marks a version here, and in the registry's search while it is the newest; people can still install it, and nothing warns them when they do. Yank takes a version out of search, so that only someone who names it can still install it.
+            Entries you've published to the registry. Deprecate marks a version here, and in the registry's search while it is the newest; people can still install it, and nothing warns them when they do. Yank takes a version out of search, so that only someone who names that version can still install it.
           </p>
         </div>
         <div class="flex gap-2">

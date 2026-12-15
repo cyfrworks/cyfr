@@ -1243,16 +1243,24 @@ defmodule Compendium.Providers.Registry do
   # (`Arca.RegistryTokenStorage.put/1`). A member whose slot was taken
   # stores nothing more and refuses `:not_owner`; a store that cannot take
   # a token refuses as unavailable, the tokens before it kept, and a sync
-  # mints them again.
+  # mints them again. What was stored is announced, so a Registry page open
+  # in another tab reads what is held again.
+  defp store_tokens(_ctx, []), do: :ok
+
   defp store_tokens(ctx, entries) do
     registry = Compendium.RegistryHost.canonical_host()
+    actor = Context.actor(ctx)
 
-    Enum.reduce_while(entries, :ok, fn {slug, token, role}, :ok ->
-      case CredentialStore.put_push_token(ctx, registry, slug, token, role) do
-        :ok -> {:cont, :ok}
-        {:error, :not_owner} -> {:halt, {:error, :not_owner}}
-        {:error, _unstored} -> {:halt, {:error, {:unavailable, "Registry credentials"}}}
-      end
-    end)
+    stored =
+      Enum.reduce_while(entries, :ok, fn {slug, token, role}, :ok ->
+        case CredentialStore.put_push_token(ctx, registry, slug, token, role) do
+          :ok -> {:cont, :ok}
+          {:error, :not_owner} -> {:halt, {:error, :not_owner}}
+          {:error, _unstored} -> {:halt, {:error, {:unavailable, "Registry credentials"}}}
+        end
+      end)
+
+    Cyfr.Bus.broadcast(actor, Cyfr.Bus.entries(actor), Cyfr.Bus.Entries.new(actor, :changed))
+    stored
   end
 end

@@ -459,7 +459,12 @@ defmodule Compendium.Providers.RegistryTest do
          })}
       end)
 
+      # A Registry page open elsewhere hears of the tokens stored.
+      actor = Sanctum.Context.actor(ctx)
+      Cyfr.Bus.subscribe(actor, Cyfr.Bus.entries(actor))
+
       assert {:ok, answer} = signed(ctx, device, %{"action" => "sync"})
+      assert_received %Cyfr.Bus.Entries{kind: :changed}
 
       assert answer == %{
                personal_namespace: "mint-person",

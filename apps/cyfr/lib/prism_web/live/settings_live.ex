@@ -1377,7 +1377,7 @@ defmodule PrismWeb.SettingsLive do
             <%!-- The name, its effect and the actions first, the long entry last and left out on a phone. --%>
             <.table :if={@door_entries != []} id="door-entries" rows={@door_entries}>
               <:col :let={e} label="Name">
-                <span data-test="door-entry-name">{entry_name(e)}</span>
+                <span class="inline-block min-w-32" data-test="door-entry-name">{entry_name(e)}</span>
               </:col>
               <:col :let={e} label="Effect">
                 <.badge color={if e.effect == "allow", do: "green", else: "red"}>{e.effect}</.badge>
@@ -1737,16 +1737,18 @@ defmodule PrismWeb.SettingsLive do
           </p>
           <.table :if={@platform_settings != []} id="platform-settings" rows={@platform_settings}>
             <:col :let={s} label="Setting">
-              <span class="font-mono">{s.key}</span>
+              <span class="inline-block min-w-56 font-mono">{s.key}</span>
               <span :if={s[:doc]} class="block text-xs text-gray-400" data-test="setting-doc">
                 {s[:doc]}
               </span>
               <span :if={s.variable} class="block text-xs text-gray-500">{s.variable}</span>
             </:col>
             <:col :let={s} label="Value">
-              {setting_text(s.value)}
+              <span class="inline-block min-w-16">{setting_text(s.value)}</span>
             </:col>
-            <:col :let={s} label="Default">{setting_text(s.default)}</:col>
+            <:col :let={s} label="Default">
+              <span class="inline-block min-w-16">{setting_text(s.default)}</span>
+            </:col>
             <:col :let={s} label="Source">
               <.badge color={source_color(s.source)}>{s.source}</.badge>
             </:col>
@@ -1758,11 +1760,11 @@ defmodule PrismWeb.SettingsLive do
                 :if={s.source != "environment"}
                 id={"setting-" <> s.key}
                 phx-submit="setting_save"
-                class="flex gap-2 items-end"
+                class="flex flex-wrap gap-2 items-end"
               >
                 <input type="hidden" name="key" value={s.key} />
                 <input type="hidden" name="revision" value={@settings_revision} />
-                <.input name="value" value={input_text(s.value)} class="min-w-28" />
+                <div class="w-28 grow"><.input name="value" value={input_text(s.value)} /></div>
                 <.button type="submit" variant="ghost">Save</.button>
                 <.button
                   :if={s.source == "administrator"}
