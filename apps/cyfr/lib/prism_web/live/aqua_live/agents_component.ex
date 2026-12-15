@@ -3029,7 +3029,9 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         Your answers for these tools cannot be read right now.
       </p>
       <div :if={is_list(@answers) and @answers != []} data-test="aqua-answers">
-        <p class="text-[11px] text-gray-400">You answered these on a card, for every later turn:</p>
+        <p class="text-[11px] text-gray-400">
+          You answered these on a card, for every later turn of Aqua and its crew:
+        </p>
         <ul class="divide-y divide-gray-800/40">
           <li
             :for={answer <- @answers}

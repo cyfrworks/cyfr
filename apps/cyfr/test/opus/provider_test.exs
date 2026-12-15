@@ -451,6 +451,30 @@ defmodule Opus.ProviderTest do
                  "execution_id" => record.id
                })
     end
+
+    # The root may be a visit's, whose visitor is told nothing of what the
+    # owner's reagent asked for.
+    test "whose root cannot be read says neither the reagent nor what it asked",
+         %{ctx: ctx, ref: ref} do
+      {:ok, grant} = Sanctum.ExecutionStanding.capture(ctx)
+      record = Opus.Record.new(ctx, ref, @call, function: "api#run")
+      {:ok, _} = Opus.Record.write_started(ctx, record, grant: grant)
+      gone = Prima.UUID7.execution_id()
+
+      close = %Opus.Close{
+        ctx: ctx,
+        record: %{record | parent_execution_id: gone, root_execution_id: gone},
+        admission: [grant: grant, retention_class: "api"],
+        limits: Prima.Authority.zero_limits(),
+        started: true
+      }
+
+      assert {:error, %Prima.Refusal{class: :confirmation_required, message: sentence}} =
+               Opus.Close.fail(close, [], {:asked, {:http, "private.example.com"}})
+
+      assert sentence ==
+               "The run stopped at a question, and its card went to the person who answers it."
+    end
   end
 
   # What a terminal reads of a key's run that stopped: the gate's answer to

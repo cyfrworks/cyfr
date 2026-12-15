@@ -835,7 +835,11 @@ defmodule Cyfr.QuestionTest do
     for _round <- 1..3 do
       tasks = for _ <- 1..3, do: ctx |> start!(ref, ["DROP TABLE users"]) |> elem(1)
       ended = Task.await_many(tasks, 120_000)
-      assert Enum.uniq(ended) == [{:error, Opus.Close.unanswered_sentence(false)}]
+      sentence = Opus.Close.unanswered_sentence(false)
+
+      assert [{:error, %Prima.Refusal{class: :confirmation_required, message: ^sentence}}] =
+               Enum.uniq(ended)
+
       for _ <- 1..6, do: opened!()
     end
 
@@ -967,7 +971,9 @@ defmodule Cyfr.QuestionTest do
       {id, task} = start!(ctx, "r:local." <> name, call)
       question = opened!()
 
-      assert {:error, sentence} = Task.await(task, 120_000)
+      assert {:error, %Prima.Refusal{class: :confirmation_required, message: sentence}} =
+               Task.await(task, 120_000)
+
       assert sentence == Opus.Close.unanswered_sentence(false)
       assert %{state: "left"} = question!(question)
 

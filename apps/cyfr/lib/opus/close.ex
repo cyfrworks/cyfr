@@ -222,12 +222,16 @@ defmodule Opus.Close do
       when is_binary(sentence) and is_atom(class) do
     case close_failed(close, secrets, sentence, class) do
       {:error, message} when is_binary(message) and class == :confirmation_required ->
-        {:error, %Prima.Refusal{class: class, reason: :asked, message: message}}
+        {:error, at_question(message)}
 
       answer ->
         answer
     end
   end
+
+  # What a run that ended at a question answers its caller, in its class.
+  defp at_question(message),
+    do: %Prima.Refusal{class: :confirmation_required, reason: :asked, message: message}
 
   @doc """
   Close a run whose attempt ended before it closed the run itself: its
@@ -293,20 +297,24 @@ defmodule Opus.Close do
   and of which nothing is in doubt (`Opus.Attempt` decides that): the call
   was never let through, so the run closes failed under
   `unanswered_sentence/1`, `confirmation_required`, its attempt's outcome
-  `error`, and answers `{:error, sentence}` as any known failure does, or
+  `error`, and answers that sentence in that class, as `fail/4` does, or
   the row's own answer when it is no longer running under the attempt.
   `let_through` says whether another guarded call of the run was let
   through.
   """
   @spec unanswered(t(), boolean()) ::
           {:ok, map()}
-          | {:error, String.t() | {:uncertain, String.t()} | {:result_lost, String.t()}}
+          | {:error,
+             Prima.Refusal.t()
+             | String.t()
+             | {:uncertain, String.t()}
+             | {:result_lost, String.t()}}
   def unanswered(%__MODULE__{} = close, let_through) when is_boolean(let_through) do
     sentence = unanswered_sentence(let_through)
 
     with {:ended, message} <-
            stopped(close, sentence, :confirmation_required, &Record.write_failed/2),
-         do: {:error, message}
+         do: {:error, at_question(message)}
   end
 
   @doc """
@@ -410,15 +418,18 @@ defmodule Opus.Close do
     do: "Stopped at a question for #{owner}: the question went to their screens."
 
   # The sentence a run that stopped at a line closes with: a visit's names
-  # its owner, read once here; a root that cannot be read keeps the
-  # common sentence, which names nobody.
+  # its owner, read once here; a root that cannot be read may be a visit's,
+  # so its sentence names nobody and nothing the run asked for.
   defp stopped_sentence(%Record{} = record, line) do
     case Record.visitor(record) do
       {:ok, visitor} when is_binary(visitor) ->
         visit_stopped_at_line(Sanctum.Tenancy.Users.public_name(record.instance, record.user_id))
 
-      _no_visit_or_unread ->
+      {:ok, nil} ->
         stopped_at_line(record.reference, line)
+
+      {:error, _unread} ->
+        "The run stopped at a question, and its card went to the person who answers it."
     end
   end
 

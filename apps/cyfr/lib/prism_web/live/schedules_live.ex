@@ -878,7 +878,7 @@ defmodule PrismWeb.SchedulesLive do
                   class="w-full rounded-lg bg-gray-800 border border-gray-700 px-4 py-2 text-sm text-white focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
                 >{@form[:line].value}</textarea>
                 <p class="mt-1 text-xs text-gray-500">
-                  Each time it runs, Aqua is sent this line in your daily thread, under the schedule's name. It can use every tool it is offered; what needs you signed in, such as writing a scroll, it cannot do. If it needs your answer to a question, it stops there and leaves the question on your screens.
+                  Each time it runs, Aqua is sent this line in your daily thread, under the schedule's name. It can use every tool it is offered; what needs you signed in, such as writing a scroll, it cannot do. What needs your answer stops and waits on your screens; Aqua may go on without it.
                 </p>
               </div>
               <div :if={@form[:target].value != "aqua"}>

@@ -1258,6 +1258,40 @@ defmodule Sanctum.QuestionsTest do
       end
     end
 
+    # An open question is settled only while it can be answered: its attempt
+    # current, its deadline to come. Nobody hears of one that was not theirs.
+    test "an always leaves the same question of a replaced attempt, of a run past its deadline " <>
+           "and of another person waiting",
+         person do
+      import Ecto.Query
+      other = person!("questions-other-athanor")
+      theirs_release = ship!(other.ctx, "tables", "1.0.0", @asks).release_digest
+
+      {_run, pressed} = open!(person)
+      {replaced, replaced_ref} = open!(person)
+      {_run, lapsed} = open!(person)
+      {_run, theirs} = open!(%{ctx: other.ctx, release: theirs_release})
+
+      Arca.Repo.update_all(
+        from(e in Arca.Schemas.Execution, where: e.id == ^replaced.execution_id),
+        set: [current_attempt: "att_successor"]
+      )
+
+      Arca.Repo.update_all(
+        from(q in Arca.Schemas.Question, where: q.ref == ^lapsed),
+        set: [deadline: DateTime.add(DateTime.utc_now(), -1, :second)]
+      )
+
+      assert {:ok, _} = Questions.answer(person.ctx, pressed, always("allow"))
+      assert_received {:question, :answered, %{ref: ^pressed}, false}
+      refute_received {:question, :answered, _meta, _in_transaction}
+
+      for ref <- [replaced_ref, lapsed],
+          do: assert(%{state: "open", standing_answer_id: nil} = row(person.ctx, ref))
+
+      assert %{state: "open"} = row(other.ctx, theirs)
+    end
+
     test "an always under an action's reworded title leaves the question asked in the old " <>
            "words waiting, as a new call in them would ask",
          person do

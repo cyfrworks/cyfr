@@ -2660,8 +2660,8 @@ defmodule PrismWeb.SystemLayerQuestionTest do
                  ~s([data-test="question-always-covers"]),
                  unquote(
                    if named,
-                     do: "Always: mailer may use this key at api.example.com without asking.",
-                     else: "A run that does not name its key will still ask."
+                     do: "mailer may use this key at api.example.com without asking.",
+                     else: "a run that does not name its key still asks."
                  )
                )
 
@@ -2944,67 +2944,171 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       # One that offers Always still says what it does.
       offering = left.("http api.example.com", "person")
       assert Question.offered(offering) == ["allow_always_this_caller"]
-      assert choices_line(offering) =~ "Always: mailer may reach api.example.com"
+      assert choices_line(offering) =~ "mailer may read from and send to api.example.com"
     end
 
-    # Under Always, one line: what it covers, how wide, and where it is
-    # taken back; with more than one key allowed, no promise that a later
-    # call goes through.
+    # A card for `line`, asked by `name`, in runs `caller` starts.
+    defp lined(line, name, opts) do
+      {:ok, prompt} =
+        Prompt.question(%{
+          ref: "q_covers",
+          state: Keyword.get(opts, :state, "open"),
+          entries: Keyword.get(opts, :entries, []),
+          caller_name: opts[:caller_name],
+          preview: %{
+            "publisher" => "local",
+            "name" => name,
+            "line" => line,
+            "title" => "delete a table",
+            "summary" => "",
+            "operation" => Keyword.get(opts, :operation, line),
+            "caller" => Keyword.get(opts, :caller, "person"),
+            "deadline" => DateTime.to_iso8601(DateTime.utc_now()),
+            "masked" => false,
+            "visitor" => nil,
+            "shared" => false
+          }
+        })
+
+      prompt
+    end
+
+    # Under Always, one line: for whom, what it covers, how wide, and where
+    # it is taken back; with more than one key allowed, no promise that a
+    # later call goes through.
     test "a card that offers Always says in one line what it covers and where to take it back" do
       key = fn id, allowed ->
         %{name: id, vault_entry_id: id, allowed: allowed, suggested: false, named: id == "main"}
       end
 
       on_page = fn name ->
-        "Take it back on #{name}'s page, under Permissions: Search finds #{name}."
+        "Take it back in the Compendium, on #{name}'s page. If your menu has no Compendium, " <>
+          "set Mode to dev in Settings."
       end
+
+      you = "Always: when you start it yourself, "
 
       for {line, name, entries, covers, back} <- [
             {"storage read data/", "files", [],
-             "Always: files may read anything under data/ without asking.", on_page.("files")},
+             you <> "files may read anything under data/ without asking.", on_page.("files")},
             {"storage write notes.md", "files", [],
-             "Always: files may write notes.md without asking.", on_page.("files")},
+             you <> "files may write notes.md without asking.", on_page.("files")},
             {"storage list *", "files", [],
-             "Always: files may list anything in your files without asking.", on_page.("files")},
+             you <> "files may list anything in your files without asking.", on_page.("files")},
             {"http wttr.in", "http", [],
-             "Always: http may reach wttr.in, any page of it, without asking.", on_page.("http")},
+             you <> "http may read from and send to wttr.in without asking.", on_page.("http")},
             {"credential key api.example.com", "mailer", [key.("main", false)],
-             "Always: mailer may use this key at api.example.com without asking.",
+             you <> "mailer may use this key at api.example.com without asking.",
              on_page.("mailer")},
             {"credential key api.example.com", "mailer", [key.("main", false), key.("two", true)],
-             "Always allows this key as well as the one you allowed before. A run that does not " <>
-               "name its key will still ask.", on_page.("mailer")},
+             you <>
+               "mailer may use this key too. With two keys allowed, a run that does not name " <>
+               "its key still asks.", on_page.("mailer")},
             {"secret key", "mailer", [key.("main", false)],
-             "Always: mailer may read this secret without asking.", on_page.("mailer")},
+             you <> "mailer may read this secret without asking.", on_page.("mailer")},
             {"ask delete_table", "tables", [],
-             "Always: tables may do this action, on anything, without asking.",
+             you <> "tables may do this action, on anything, without asking.",
              on_page.("tables")},
             {"tool notes.pin", "aqua", [],
-             "Always: Aqua may use notes.pin, whatever the details, without asking.",
+             "Always: Aqua and its crew may use notes.pin, whatever the details, without asking.",
              "Take it back on the Aqua page, under What Aqua may use."}
           ],
           state <- ["open", "left"] do
-        {:ok, prompt} =
-          Prompt.question(%{
-            ref: "q_covers",
-            state: state,
-            entries: entries,
-            preview: %{
-              "publisher" => "local",
-              "name" => name,
-              "line" => line,
-              "title" => "delete a table",
-              "summary" => "",
-              "operation" => line,
-              "caller" => "person",
-              "deadline" => DateTime.to_iso8601(DateTime.utc_now()),
-              "masked" => false,
-              "visitor" => nil,
-              "shared" => false
-            }
-          })
+        assert choices_line(lined(line, name, state: state, entries: entries)) ==
+                 covers <> " " <> back
+      end
+    end
 
-        assert choices_line(prompt) == covers <> " " <> back
+    # The road the line names, walked by a person who starts in lite.
+    test "a person in lite takes an Always back by the road the line names", setup do
+      refute Enum.any?(PrismWeb.Nav.items("lite"), &(&1.key == "compendium"))
+      view = screen!(setup)
+      {_run, ref} = Q.open!(setup.ctx, setup.reagent)
+      shows!(view, Prompt.question_id(ref))
+      choose(view, "allow_always_this_caller")
+      assert_receive {:answered, ^ref}
+      assert [_standing] = Q.standing(setup.ctx)
+
+      {settings, _html} = mount_athanor(setup.conn, "/settings")
+      settings |> element("button[phx-click=set_mode][phx-value-mode=dev]") |> render_click()
+
+      {compendium, _html} = mount_athanor(setup.conn, "/compendium")
+      assert has_element?(compendium, ~s(a[href$="/compendium"]), "Compendium")
+
+      assert has_element?(compendium, ~s([href*="/compendium/r:local.tables"])) or
+               render(compendium) =~ "tables"
+
+      {page, _html} = mount_athanor(setup.conn, "/compendium/r:local.tables:1.0.0")
+      page |> element(~s([data-test="permission-forget"]), "Remove") |> render_click()
+      assert Q.standing(setup.ctx) == []
+      end_views()
+    end
+
+    # An answer stands for who started the run and for no other starter.
+    test "the line under Always names whose runs it covers" do
+      for {caller, caller_name, whose} <- [
+            {"person", nil, "when you start it yourself"},
+            {"agent:aqua", nil, "when Aqua starts it"},
+            {"tincture:local.board", nil, "when board starts it"},
+            {"key:key_1", "laptop", "when the API key laptop starts it"},
+            {"schedule:sch_1", "nightly", "when the schedule nightly starts it"},
+            {"webhook:wh_1", "deploys", "when the webhook deploys starts it"}
+          ] do
+        assert choices_line(
+                 lined("http wttr.in", "http", caller: caller, caller_name: caller_name)
+               ) =~
+                 "Always: #{whose}, http may read from and send to wttr.in without asking."
+      end
+    end
+
+    # Every storage act a shipped reagent declares reads as English: in the
+    # card's heading, under Always and in the sentence a run stops with.
+    test "each act a shipped reagent declares is an English verb wherever a question is told" do
+      english = %{
+        "read" => {"read data/a.txt", "read anything under data/", "read something under data/"},
+        "write" =>
+          {"write data/a.txt", "write anything under data/", "write something under data/"},
+        "append" =>
+          {"add to data/a.txt", "add to anything under data/", "add to something under data/"},
+        "list" => {"list data/a.txt", "list anything under data/", "list something under data/"},
+        "delete" =>
+          {"delete data/a.txt", "delete anything under data/", "delete something under data/"},
+        "exists" =>
+          {"check whether data/a.txt exists", "check whether anything under data/ exists",
+           "check whether something under data/ exists"}
+      }
+
+      manifests =
+        Path.expand("../../../../../seed/entries/*/r/*/*/cyfr-manifest.json", __DIR__)
+        |> Path.wildcard()
+
+      acts =
+        for path <- manifests,
+            %{"caps" => %{"storage" => %{"actions" => acts}}} <-
+              [path |> File.read!() |> Jason.decode!()],
+            act <- acts,
+            uniq: true,
+            do: act
+
+      assert "exists" in acts
+      assert acts -- Map.keys(english) == []
+
+      for act <- acts do
+        {heads, always, stopped} = english[act]
+        prompt = lined("storage #{act} data/", "files", operation: "#{act} data/a.txt")
+
+        heading =
+          render_component(&Question.headline/1, subject: prompt.subject)
+          |> LazyHTML.from_fragment()
+          |> LazyHTML.text()
+          |> String.split()
+          |> Enum.join(" ")
+
+        assert heading == "You want files to #{heads}, under data/."
+        assert choices_line(prompt) =~ "files may #{always} without asking."
+
+        assert Opus.Close.stopped_at_line("r:local.files", {:storage, {act, "data/"}}) =~
+                 "files wanted to #{stopped}. "
       end
     end
 

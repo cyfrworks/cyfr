@@ -516,7 +516,9 @@ defmodule Opus.Host.SecretTest do
       assert %{"error" => "asked"} =
                AttemptFixtures.call(fixture, unquote(op), unquote(Macro.escape(args)))
 
-      assert {:error, sentence} = AttemptFixtures.time_ends!(fixture)
+      assert {:error, %Prima.Refusal{class: :confirmation_required, message: sentence}} =
+               AttemptFixtures.time_ends!(fixture)
+
       assert sentence == Opus.Close.unanswered_sentence(false)
     end
   end

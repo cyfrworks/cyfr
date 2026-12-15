@@ -1914,6 +1914,10 @@ defmodule Opus.Attempt do
   defp failed_answer({:error, message}) when is_binary(message),
     do: {:ok, Prima.Sanitizer.sanitize(message)}
 
+  # A run that ended at its question (`Opus.Close.unanswered/2`).
+  defp failed_answer({:error, %Prima.Refusal{message: message}}),
+    do: {:ok, Prima.Sanitizer.sanitize(message)}
+
   defp failed_answer({:error, {:uncertain, message}}) when is_binary(message),
     do: {:ok, Prima.Sanitizer.sanitize(message)}
 

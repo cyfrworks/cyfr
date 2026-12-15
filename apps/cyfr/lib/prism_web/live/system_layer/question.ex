@@ -369,7 +369,10 @@ defmodule PrismWeb.SystemLayer.Question do
           <span
             class={@named}
             data-test="question-act"
-          >{act}</span><span class={@named} data-test="question-path">{" " <> actual_path(@subject, act)}</span>, under <span
+          >{elem(Line.act_words(act), 0)}</span><span class={@named} data-test="question-path">{" " <> actual_path(@subject, act)}</span>{elem(
+            Line.act_words(act),
+            1
+          )}, under <span
             class={@named}
             data-test="question-pattern"
           >{pattern}</span>.
@@ -837,12 +840,15 @@ defmodule PrismWeb.SystemLayer.Question do
 
   defp always_offered?(offered), do: @always in offered
 
-  # What Always covers on this card's line, how wide, and where the person
-  # takes it back: a reagent's answers stand on its own page, which Search
-  # lists in every mode, and Aqua's tools' on the Aqua page.
+  # What Always covers on this card's line: for whom, what, how wide, and
+  # where the person takes it back. It stands for its caller alone
+  # (`Sanctum.Questions`), so it names the starter, as the buttons' group
+  # does, and promises nothing of another's runs.
   defp always_words(%{subject: subject} = prompt) do
     line = line(subject)
-    covers(line, subject.name, another_allowed?(prompt)) <> " " <> take_back(line, subject.name)
+
+    "Always: " <>
+      covers(line, subject, another_allowed?(prompt)) <> " " <> take_back(line, subject.name)
   end
 
   # Another entry than the one the card's allow names is allowed for this
@@ -852,31 +858,52 @@ defmodule PrismWeb.SystemLayer.Question do
     Enum.any?(Map.get(subject, :entries, []), &(&1.allowed and identity(&1) != chosen))
   end
 
-  defp covers({kind, _subject}, _name, true) when kind in @with_entry do
-    "Always allows this key as well as the one you allowed before. A run that does not name " <>
-      "its key will still ask."
+  # A turn's step is asked for the soul whichever member's turn it is
+  # (`Sanctum.Questions.ask_step/3`), so its answer serves the crew too.
+  defp covers({:tool, key}, _subject, _another),
+    do: "Aqua and its crew may use #{key}, whatever the details, without asking."
+
+  defp covers({kind, _line}, %{name: name} = subject, true) when kind in @with_entry do
+    "#{when_started(subject)}, #{name} may use this key too. With two keys allowed, a run " <>
+      "that does not name its key still asks."
   end
 
-  defp covers(line, name, _another) do
-    case line do
-      {:http, host} -> "Always: #{name} may reach #{host}, any page of it, without asking."
-      {:credential, {_need, at}} -> "Always: #{name} may use this key at #{at} without asking."
-      {:storage, {act, path}} -> "Always: #{name} may #{act} #{reach(path)} without asking."
-      {:secret, _need} -> "Always: #{name} may read this secret without asking."
-      {:tool, key} -> "Always: Aqua may use #{key}, whatever the details, without asking."
-      {:ask, _action} -> "Always: #{name} may do this action, on anything, without asking."
+  defp covers(line, %{name: name} = subject, _another) do
+    may =
+      case line do
+        {:http, host} -> "read from and send to #{host}"
+        {:credential, {_need, at}} -> "use this key at #{at}"
+        {:storage, {act, path}} -> Line.storing(act, path, "anything")
+        {:secret, _need} -> "read this secret"
+        {:ask, _action} -> "do this action, on anything,"
+      end
+
+    "#{when_started(subject)}, #{name} may #{may} without asking."
+  end
+
+  # Who starts the runs an Always covers: the card's caller, and no other.
+  defp when_started(subject) do
+    case name(subject.caller, caller_name(subject)) do
+      :you ->
+        "when you start it yourself"
+
+      {:named, name} ->
+        "when #{if name == Prima.AgentRef.soul_name(), do: "Aqua", else: name} starts it"
+
+      {:words, words} ->
+        "when #{words} starts it"
     end
   end
 
-  # How far a storage line's declared path goes (`Prima.EntryPath.covering_grant/2`).
-  defp reach("*"), do: "anything in your files"
-  defp reach(path), do: if(String.ends_with?(path, "/"), do: "anything under #{path}", else: path)
-
+  # A reagent's answers stand on its own page, which the Compendium lists
+  # and no page of Lite's menu leads to; every person may choose Mode.
   defp take_back({:tool, _key}, _name),
     do: "Take it back on the Aqua page, under What Aqua may use."
 
-  defp take_back(_line, name),
-    do: "Take it back on #{name}'s page, under Permissions: Search finds #{name}."
+  defp take_back(_line, name) do
+    "Take it back in the Compendium, on #{name}'s page. If your menu has no Compendium, set " <>
+      "Mode to dev in Settings."
+  end
 
   defp label(@once), do: "This time only"
   defp label(@always), do: "Always"

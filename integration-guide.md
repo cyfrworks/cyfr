@@ -1066,7 +1066,7 @@ What a person answers, and the answers that stand. Every action is the person's 
 |--------|----------|--------------|
 | `pending` | `ref` (optional) | The person's waiting questions, `open` and `left`, or the one the ref names: each its `state`, its preview (what a card draws) and, for a `credential` or `secret` line, the `entries` its card offers, the allowed first |
 | `answer` | `ref`, `answer`, `entry` | Answer one: `effect` `allow` or `deny`, `lasts` `once`, `always` or `{until}`, `covers` `this_caller`, or `any_caller` for a declared `ask` alone, which needs a fresh confirmation. A credential or secret line's allow names its entry (`vault_entry_id` or `share_id`). A `left` question takes always or no alone |
-| `answers` | `publisher`, `name` | The person's standing answers for one reagent, and the callers its questions have had |
+| `answers` | `publisher` and `name`, or neither | The person's standing answers for one reagent, or with neither for Aqua's own tools, and the callers its questions have had |
 | `set` | `publisher`, `name`, `line`, `declaration_digest`, `standing`, `entry` | Set a standing answer before any question, for a line under the declaration the person was shown |
 | `forget` | `id` | Remove a standing answer |
 
