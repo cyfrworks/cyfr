@@ -621,8 +621,7 @@ defmodule PrismWeb.WebhooksLive do
           <div>
             <label class="block text-xs text-gray-500 uppercase mb-1">
               Arguments template (JSON object) — the function's arguments for every delivery. A function with a parameter named
-              <code>webhook</code>
-              receives the delivery there, so the template may not name it.
+              <code>webhook</code> receives the delivery there, so the template may not name it.
             </label>
             <textarea
               name="args_template"

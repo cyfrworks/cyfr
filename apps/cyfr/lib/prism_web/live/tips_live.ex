@@ -55,8 +55,7 @@ defmodule PrismWeb.TipsLive do
           Aqua answers once it runs on a crew member. On Aqua's page, under <strong>Programs and keys</strong>, connect a program with its
           <strong>Set up</strong>
           or add a key; then make a crew member on it with <strong>New crew member</strong>, and
-          press <strong>Run Aqua on</strong>
-          on its row.
+          press <strong>Run Aqua on</strong> on its row.
         </p>
         <p>
           With no key and no plan of your own, set up OpenCode: its own free models need no key
@@ -114,13 +113,11 @@ defmodule PrismWeb.TipsLive do
           An administrator lets people into this CYFR from Settings:
           <strong>Create an invitation link</strong>
           makes a link that lets one new person in, once, within seven days, and the
-          <strong>Server allowlist</strong>
-          decides who may sign in at all.
+          <strong>Server allowlist</strong> decides who may sign in at all.
         </p>
         <p>
           Anyone brings people into a thread from the thread itself: <strong>Add someone by name</strong>, or
-          <strong>Invitation link</strong>
-          for someone who is not here yet.
+          <strong>Invitation link</strong> for someone who is not here yet.
         </p>
         <p>
           While CYFR has no browser address, an invitation link for a browser opens only on this
@@ -146,8 +143,7 @@ defmodule PrismWeb.TipsLive do
           Give the key to the script: <code>cyfr</code>
           reads it from <code>CYFR_TOKEN</code>
           or <code>--token</code>, and a script calling CYFR over HTTP sends it as
-          <code>Authorization: Bearer</code>
-          followed by the key.
+          <code>Authorization: Bearer</code> followed by the key.
         </p>
       </.tip>
 
@@ -161,8 +157,7 @@ defmodule PrismWeb.TipsLive do
         <p>
           A run fails only when CYFR itself could not run it. A reagent's own refusal or error answer,
           such as a fetch that finds no page, completes its run: open the run and its
-          <strong>Output</strong>
-          says what the reagent answered.
+          <strong>Output</strong> says what the reagent answered.
         </p>
         <p>Executions is in dev's side menu, and "Show me" opens it in lite too.</p>
       </.tip>
