@@ -70,6 +70,12 @@ defmodule PrismWeb.FilesLiveTest do
     refute html =~ "files-upload"
   end
 
+  # The notes have no page of their own: they are a section of the Aqua page.
+  test "notes/ says where its notes are read and changed", %{conn: conn} do
+    {_view, html} = mount_athanor(conn, "/files?p=notes")
+    assert html =~ "Read and change them under Notes on the Aqua page."
+  end
+
   test "data/ takes an upload, opens, edits, downloads and deletes a file", %{
     conn: conn,
     ctx: ctx,
@@ -77,7 +83,7 @@ defmodule PrismWeb.FilesLiveTest do
   } do
     {view, html} = mount_athanor(conn, "/files?p=data")
     assert html =~ "Nothing here yet"
-    assert html =~ ~r/>\s*open\s*</
+    assert html =~ ~r/>\s*Aqua can edit\s*</
 
     view
     |> file_input("#files-upload", :files, [
@@ -116,8 +122,7 @@ defmodule PrismWeb.FilesLiveTest do
 
     assert ask_card(view) == %{
              title: "Delete data/hello.txt?",
-             sentence:
-               "The file is removed for everyone in this athanor. It cannot be brought back.",
+             sentence: "The file is removed. It cannot be brought back.",
              label: "Delete file"
            }
 
@@ -243,9 +248,7 @@ defmodule PrismWeb.FilesLiveTest do
 
     assert ask_card(view) == %{
              title: "Delete data/archive?",
-             sentence:
-               "The folder and everything in it are removed for everyone in this athanor. " <>
-                 "It cannot be brought back.",
+             sentence: "The folder and everything in it are removed. It cannot be brought back.",
              label: "Delete folder"
            }
 
@@ -448,8 +451,7 @@ defmodule PrismWeb.FilesLiveTest do
 
     assert ask_card(view) == %{
              title: "Delete threads/t1/m1/0-a.png?",
-             sentence:
-               "The file is removed for everyone in this athanor. It cannot be brought back.",
+             sentence: "The file is removed. It cannot be brought back.",
              label: "Delete file"
            }
 
@@ -468,9 +470,7 @@ defmodule PrismWeb.FilesLiveTest do
 
     assert ask_card(view) == %{
              title: "Delete threads/t1?",
-             sentence:
-               "The folder and everything in it are removed for everyone in this athanor. " <>
-                 "It cannot be brought back.",
+             sentence: "The folder and everything in it are removed. It cannot be brought back.",
              label: "Delete folder"
            }
 

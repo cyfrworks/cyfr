@@ -2146,19 +2146,15 @@ defmodule PrismWeb.SettingsLive do
                 Your CYFR is hosted, so its host keeps the copies: ask them how often one is made,
                 and how to have one put back.
               </span>
-            </p>
-            <p
-              :if={@private_address}
-              class="text-xs text-gray-400 mt-1"
-              data-test="setup-backup-machine"
-            >
-              To keep a copy, run <code>cyfr backup</code>
-              on the machine that runs CYFR: it takes a snapshot of the
-              database, the files stored on that machine, the keyring and the configuration, which
-              <code>cyfr restore</code>
-              puts back. A running CYFR stops for the snapshot and starts again afterwards.
-              Files kept in S3 storage are not in it, and a
-              snapshot holds the keyring, so keep it as safe as CYFR itself.
+              <span :if={@private_address} data-test="setup-backup-machine">
+                To keep a copy, run <code>cyfr backup</code>
+                on the machine that runs CYFR: it takes a snapshot of the
+                database, the files stored on that machine, the keyring and the configuration, which
+                <code>cyfr restore</code>
+                puts back. A running CYFR stops for the snapshot and starts again afterwards.
+                Files kept in S3 storage are not in it, and a
+                snapshot holds the keyring, so keep it as safe as CYFR itself.
+              </span>
             </p>
           </li>
         </ol>

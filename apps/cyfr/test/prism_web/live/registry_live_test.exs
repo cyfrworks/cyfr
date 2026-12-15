@@ -697,6 +697,33 @@ defmodule PrismWeb.RegistryLiveTest do
       refute_received {:registry_request, %{method: "POST"}}
     end
 
+    # The act ends in the other tab: back on this one, the page reads what
+    # it left, the token among it, without Refresh.
+    test "back from signing in the other tab, the page shows the push token it made",
+         %{conn: conn, user: user} do
+      {view, _html} = mount_athanor(conn, "/registry")
+      render_async(view, 5_000)
+      refute has_element?(view, "#registry-page[phx-window-focus]")
+      view |> element("button", "Get a push token") |> render_click()
+      hopped(view, user)
+      refute has_element?(view, "#registry-held", "other-tab")
+
+      ctx = %{Sanctum.TestContext.local(:prism) | user_id: user.user_id}
+
+      :ok =
+        Compendium.Registry.CredentialStore.put_push_token(
+          ctx,
+          Compendium.RegistryHost.canonical_host(),
+          "other-tab",
+          "cyfr_pt_other",
+          "personal"
+        )
+
+      view |> element("#registry-page") |> render_focus()
+      render_async(view, 5_000)
+      assert has_element?(view, "#registry-held", "other-tab")
+    end
+
     test "a claim with no domain is refused on the page and asks nothing", %{conn: conn} do
       {view, _html} = mount_athanor(conn, "/registry")
       render_async(view, 5_000)

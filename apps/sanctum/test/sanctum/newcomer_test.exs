@@ -294,7 +294,7 @@ defmodule Sanctum.NewcomerTest do
                  value: value,
                  status: "requested",
                  requested_by: value,
-                 note: "refused at sign-in",
+                 note: "asked to sign in",
                  label: "wren"
                }
              ] = elem({:ok, _} = Store.requests(instance()), 1)

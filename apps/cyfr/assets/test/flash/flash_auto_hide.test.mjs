@@ -19,9 +19,10 @@ afterEach(() => mock.timers.reset())
 // The hook as LiveView mounts it on a flash: the element with its
 // phx-click, what the hook runs of it, and whether the element was
 // removed behind the server's back.
-function mount(shown, kind = "info") {
+function mount(shown, kind = "info", parentElement = null) {
   const ran = []
   const el = {
+    parentElement,
     style: {},
     removed: false,
     attrs: {"phx-click": click(shown, kind), "data-kind": kind},
@@ -100,4 +101,52 @@ test("a flash the server removed first dismisses nothing", () => {
   flash.hook.destroyed()
   mock.timers.tick(FADE_MS)
   assert.deepEqual(flash.ran, [])
+})
+
+// A success and an error of one group, as a page draws them: the success
+// first, each with its own hook, mounted or updated in that order.
+function group() {
+  const flashes = []
+  const parent = {
+    querySelector: (selector) => flashes.find((el) => selector === `[data-kind="${el.attrs["data-kind"]}"]`) ?? null
+  }
+  const show = (kind, message) => {
+    const shown = mount(message, kind, parent)
+    flashes.push(shown.el)
+    return shown
+  }
+  return {show, flashes}
+}
+
+test("a success ends the refusal shown before it, by the refusal's own dismissal", () => {
+  const {show} = group()
+  const refusal = show("error", "could not")
+  const success = show("info", "done")
+
+  assert.deepEqual(success.ran, [click("could not", "error")])
+  assert.deepEqual(refusal.ran, [])
+
+  // Another success in the same place ends a refusal that came between.
+  refusal.el.attrs["phx-click"] = click("again could not", "error")
+  refusal.hook.updated()
+  success.el.attrs["phx-click"] = click("done at last")
+  success.hook.updated()
+  assert.deepEqual(success.ran.slice(1), [click("again could not", "error")])
+})
+
+test("a refusal that came with the success, or after it, stays", () => {
+  const {show, flashes} = group()
+
+  // Both in one patch: the error is in the page, its hook not yet run.
+  flashes.push({attrs: {"data-kind": "error", "phx-click": click("with it", "error")},
+    getAttribute(name) { return this.attrs[name] ?? null }})
+  const success = show("info", "done")
+  assert.deepEqual(success.ran, [])
+
+  // After it, with the success still shown and patched as it was.
+  flashes.length = 0
+  flashes.push(success.el)
+  show("error", "after it")
+  success.hook.updated()
+  assert.deepEqual(success.ran, [])
 })

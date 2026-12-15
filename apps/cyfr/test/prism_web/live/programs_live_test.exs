@@ -1185,9 +1185,10 @@ defmodule PrismWeb.ProgramsLiveTest do
       assert cell(view, "claude-code", "version") == "2.1.337"
     end
 
-    # Nothing known of the program at all: the page asks it nothing, so it
-    # claims no install, and offers Set up.
-    test "a brain's row with nothing known is not checked, offers Set up, and shows a dash " <>
+    # Nothing known of the program at all, as after its hosts changed or a
+    # restore: the page asks it nothing, so it claims no install, and
+    # offers the check, whose answer says.
+    test "a brain's row with nothing known is not checked, offers Check, and shows a dash " <>
            "for its version",
          %{conn: conn, athanor: athanor} do
       brain_row!(athanor)
@@ -1195,11 +1196,38 @@ defmodule PrismWeb.ProgramsLiveTest do
 
       assert cell(view, "claude-code", "state") == "Not checked"
       assert cell(view, "claude-code", "used-by") == "no crew member yet"
-      assert has_element?(view, ~s(tr[data-name="claude-code"] [data-test="set-up"]))
+      assert has_element?(view, ~s(tr[data-name="claude-code"] [data-test="check"]), "Check")
+      refute has_element?(view, ~s(tr[data-name="claude-code"] [data-test="set-up"]))
 
       settings!(view, "claude-code")
       assert cell(view, "claude-code", "version") == "—"
       assert has_element?(view, ~s(tr[data-settings="claude-code"] [data-test="update-program"]))
+    end
+
+    # A change of a program's hosts forgets what was known of it
+    # (`Opus.Brain.known/3`, by the row's epoch). Its Check opens the window
+    # on the check, sent, with the install offered beside it, since nothing
+    # says either way.
+    test "a program whose hosts changed offers Check, and its window checks it at once",
+         %{conn: conn, athanor: athanor} do
+      controller!()
+      row = brain_row!(athanor, "opencode")
+      known!(athanor, row, :version, "1.14.0")
+      known!(athanor, row, :checked, %{at: DateTime.utc_now(), ready: true})
+      {view, _html} = mount_athanor(conn, "/programs", athanor)
+      refute has_element?(view, ~s(tr[data-name="opencode"] [data-test="check"]))
+
+      {:ok, _row} =
+        Arca.ProgramStorage.update(ctx(athanor), "opencode", %{hosts: ["opencode.ai"]})
+
+      {view, _html} = mount_athanor(conn, "/programs", athanor)
+      assert cell(view, "opencode", "state") == "Not checked"
+      check = ~s(tr[data-name="opencode"] [data-test="check"])
+      view |> element(check, "Check") |> render_click()
+
+      assert has_element?(view, "#set-up-window #set-up-check", "Checking…")
+      assert has_element?(view, ~s(#set-up-window [data-test="set-up-check"]))
+      assert has_element?(view, ~s(#set-up-window [data-test="set-up-install"]), "Install")
     end
 
     # OpenCode answers on its own free models with nothing signed in, and
