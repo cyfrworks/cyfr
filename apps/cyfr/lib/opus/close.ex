@@ -274,17 +274,59 @@ defmodule Opus.Close do
   def abandoned(%__MODULE__{} = close, secrets, message) when is_binary(message),
     do: uncertain(close, SecretMasker.mask(message, secrets))
 
-  defp uncertain(%__MODULE__{record: record} = close, message) do
-    if Arca.ControlPlane.held?(record.instance) do
-      failed_record = Record.fail(record, message, :uncertain)
+  defp uncertain(%__MODULE__{} = close, message) do
+    with {:ended, message} <- stopped(close, message, :uncertain, &Record.write_uncertain/2),
+         do: {:error, {:uncertain, message}}
+  end
 
-      case Record.write_uncertain(failed_record, close.admission) do
+  @doc """
+  Close a run whose time ended while a call of its waited at a question
+  and of which nothing is in doubt (`Opus.Attempt` decides that): the call
+  was never let through, so the run closes failed under
+  `unanswered_sentence/1`, `confirmation_required`, its attempt's outcome
+  `error`, and answers `{:error, sentence}` as any known failure does, or
+  the row's own answer when it is no longer running under the attempt.
+  `let_through` says whether an earlier guarded call of the run was let
+  through.
+  """
+  @spec unanswered(t(), boolean()) ::
+          {:ok, map()}
+          | {:error, String.t() | {:uncertain, String.t()} | {:result_lost, String.t()}}
+  def unanswered(%__MODULE__{} = close, let_through) when is_boolean(let_through) do
+    sentence = unanswered_sentence(let_through)
+
+    with {:ended, message} <-
+           stopped(close, sentence, :confirmation_required, &Record.write_failed/2),
+         do: {:error, message}
+  end
+
+  @doc """
+  What a run whose time ended at a question says, on its row and to its
+  caller: what it asked to do was not done, and, where a call of its was
+  let through before (`let_through`), that what it did stands, so no
+  reader takes the run for one that did nothing.
+  """
+  @spec unanswered_sentence(boolean()) :: String.t()
+  def unanswered_sentence(false),
+    do: "The run's time ended at a question, so what it asked to do was not done."
+
+  def unanswered_sentence(true),
+    do: unanswered_sentence(false) <> " What it did before the question stands."
+
+  # The terminal write of a run its runner stopped or lost, fenced on its
+  # attempt: the message it ended with, or the row's own answer when
+  # another write ended it or this boot does not hold the control plane.
+  defp stopped(%__MODULE__{record: record} = close, message, class, write) do
+    if Arca.ControlPlane.held?(record.instance) do
+      failed_record = Record.fail(record, message, class)
+
+      case write.(failed_record, close.admission) do
         {:error, :not_running} ->
           closed_answer(close, message)
 
         written ->
           {:error, message} = ended_failed(failed_record, written, message)
-          {:error, {:uncertain, message}}
+          {:ended, message}
       end
     else
       closed_answer(close, message)

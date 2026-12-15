@@ -128,11 +128,11 @@ defmodule Cyfr.Providers.CardsTest do
     workspace
   end
 
-  defp turn!(actor, thread) do
+  defp turn!(actor, thread, agent \\ "aqua") do
     {:ok, %{turn: turn}} =
       TurnStorage.accept_message(actor, thread.id, %{
         message: %{author: actor.user_id, sent_by: "person", content: "go"},
-        turn: %{agent: "aqua", requested_by: actor.user_id, origin: :interactive}
+        turn: %{agent: agent, requested_by: actor.user_id, origin: :interactive}
       })
 
     turn
@@ -140,8 +140,8 @@ defmodule Cyfr.Providers.CardsTest do
 
   # A turn accepted and started, as the loop starts one: Aqua writes a
   # shared thread's cards under its stamp.
-  defp started!(actor, thread) do
-    accepted = turn!(actor, thread)
+  defp started!(actor, thread, agent \\ "aqua") do
+    accepted = turn!(actor, thread, agent)
 
     {:ok, started} =
       TurnStorage.start(actor, accepted.id, %{
@@ -656,6 +656,47 @@ defmodule Cyfr.Providers.CardsTest do
       {:ok, _} = TurnStorage.stop_work(actor, ws.id, Map.put(@grant, :error, "stopped"))
       assert ws.id in resets()
       assert status.(stopped) == "stopped"
+    end
+
+    test "a job whose member's turn is paused on an unknown outcome reads stopped, on the daily " <>
+           "thread too, and at work again once the turn goes on",
+         %{ctx: ctx, actor: actor} do
+      {today, ws} = threads!(actor)
+
+      for room <- [ws, today] do
+        listen(actor, [ws.id, "daily"])
+        binding = if room.id == today.id, do: "daily", else: room.id
+        job = request!(actor, room, "Ada", nil, "Count the loaves")
+        deliver!(actor, room, job, "Ada")
+        {:ok, crew} = Threads.crew_thread(actor, room.id, "Ada")
+        member = started!(actor, crew, "Ada")
+        _ = resets()
+
+        {:ok, step} =
+          TurnStorage.put_step(actor, member.id, %{kind: "tool", fence: member.fence})
+
+        {:ok, step} =
+          TurnStorage.dispatch_step(actor, step.id, Map.put(@grant, :fence, member.fence))
+
+        {:ok, _} =
+          TurnStorage.pause_uncertain(
+            actor,
+            member.id,
+            Map.merge(@grant, %{
+              fence: member.fence,
+              step_id: step.id,
+              generation: step.generation
+            })
+          )
+
+        assert binding in resets()
+        assert %{"status" => "stopped", "ended_at" => nil} = card(picture(ctx, binding), job)
+        assert own(picture(ctx, binding), binding)["at_work"] == []
+
+        {:ok, _} = TurnStorage.resume(actor, member.id, Map.put(@grant, :fence, member.fence))
+        assert binding in resets()
+        assert card(picture(ctx, binding), job)["status"] == "at work"
+      end
     end
 
     test "a thread's state moving, its archive and its deletion: the daily picture as it stands",

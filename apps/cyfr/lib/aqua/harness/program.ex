@@ -113,7 +113,8 @@ defmodule Aqua.Harness.Program do
   replays nothing and goes on with nothing by itself, so each post its
   transcript holds is continued by one recovery prompt (a `notice`,
   attempted once), and each it does not hold is uncertain: never sent
-  again, the thread says so, and the turn ends failed. An answer whose
+  again, the thread says so, and the turn ends failed, unless a newer
+  message waits: the turn goes on with that one. An answer whose
   ask the resumed session no longer holds is told as one notice that names
   the call; the recorded tool step is never run again. The prompts owed
   are rows (`Arca.TurnStorage.reconcile_brain/3`), each obligation kept
@@ -1140,7 +1141,9 @@ defmodule Aqua.Harness.Program do
 
   # A resumed session's transcript says which pending posts it holds:
   # each held is continued by one notice; one it does not hold, or a
-  # notice held again, is uncertain and ends the turn saying so.
+  # notice held again, is uncertain and ends the turn saying so, or, where
+  # a newer message waits, is said to be passed over and the turn goes on
+  # with that message.
   defp reconcile(%{pending: [], recovering?: false} = state, _started), do: {:ok, state}
 
   # A session started anew while the turn was at work, its transcript
@@ -1158,6 +1161,9 @@ defmodule Aqua.Harness.Program do
            generation: work.generation,
            held: started["held"] || []
          }) do
+      {:ok, %{passed: [_ | _]}} ->
+        pass_over(state)
+
       {:ok, %{absent: [], held: held}} ->
         if Enum.any?(held, &(&1.action == "notice")),
           do: {:fail, state, lost(work, :uncertain)},
@@ -1168,6 +1174,17 @@ defmodule Aqua.Harness.Program do
 
       {:error, _reason} ->
         {:fail, state, refused(work, {:start_failed, :restart})}
+    end
+  end
+
+  defp pass_over(%{work: work} = state) do
+    line =
+      "#{work.title} was interrupted after it was handed your earlier message, and it is " <>
+        "not handed that message again. It goes on with your newer one."
+
+    case Tape.append_line(work.guest, work.turn, line) do
+      {:ok, _row} -> {:ok, %{state | pending: []}}
+      {:error, _reason} -> {:fail, state, refused(work, {:start_failed, :restart})}
     end
   end
 

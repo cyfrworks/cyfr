@@ -1913,6 +1913,19 @@ defmodule Arca.TurnStorage do
     work_state!(athanor_id, workspace)
   end
 
+  # A crew member's turn paused or went on: its room's cards show how the
+  # job stands (`Arca.Cards.read/3`).
+  # arca:db-raise-ok inside the caller's transaction
+  defp note_job!(%Prima.Actor{athanor_id: athanor_id} = actor, thread_id) do
+    case thread!(athanor_id, thread_id) do
+      %Thread{kind: "crew", parent_id: room_id} when is_binary(room_id) ->
+        Arca.Cards.note(actor, room_id)
+
+      _other ->
+        :ok
+    end
+  end
+
   # The workspace thread whose work a thread is: itself, or the room a
   # crew member's thread works under when that room is one.
   # arca:db-raise-ok inside the caller's transaction
@@ -2823,6 +2836,7 @@ defmodule Arca.TurnStorage do
           |> Arca.Repo.update_all(set: [status: "running", paused_at: nil])
 
         settled!(actor, turn.thread_id)
+        note_job!(actor, turn.thread_id)
         turn!(athanor_id, turn_id)
       end)
     end)
@@ -3289,6 +3303,7 @@ defmodule Arca.TurnStorage do
             )
 
           settled!(actor, turn.thread_id)
+          note_job!(actor, turn.thread_id)
           %{turn: turn!(athanor_id, turn_id), aborted: aborted}
         end)
       end)
@@ -4956,7 +4971,13 @@ defmodule Arca.TurnStorage do
   owed too, until their turn is over: each ends the turn, and a reconcile
   run again before that end is recorded reports them again, with no
   prompt for them.
-  Answers `%{held: [step], absent: [step], answers: [step]}`.
+
+  Where a post of the turn still waits to be handed over
+  (`brain_posts/2`), the turn goes on with that post instead: such a
+  notice and such a post are `passed`, owed no longer and never handed
+  over again, their steps closed as above, and neither `held` nor
+  `absent` names them.
+  Answers `%{held: [step], absent: [step], answers: [step], passed: [step]}`.
 
   With `fresh: true` the session was started anew because its transcript
   is gone, so nothing holds the turn's deliveries: each still
@@ -5001,7 +5022,7 @@ defmodule Arca.TurnStorage do
         {reconciled, progress} =
           if Map.get(attrs, :fresh) == true,
             do: started_fresh!(athanor_id, steps, progress),
-            else: resumed!(athanor_id, steps, noticed, progress, Map.get(attrs, :held, []))
+            else: resumed!(athanor_id, turn, steps, noticed, progress, Map.get(attrs, :held, []))
 
         :ok = put_progress!(athanor_id, thread.id, progress)
         reconciled
@@ -5014,9 +5035,9 @@ defmodule Arca.TurnStorage do
 
   # A resumed transcript's word on the turn's deliveries; each held post
   # and uncertain answer owes a prompt until that prompt's step is
-  # recorded.
+  # recorded. What would end the turn is passed over while a post waits.
   # arca:db-raise-ok inside the caller's transaction
-  defp resumed!(athanor_id, steps, noticed, progress, held) do
+  defp resumed!(athanor_id, turn, steps, noticed, progress, held) do
     owed = progress["owed"] || []
 
     pending =
@@ -5035,6 +5056,12 @@ defmodule Arca.TurnStorage do
     close_inputs!(athanor_id, held_steps, "ok")
     close_inputs!(athanor_id, absent ++ answers, "uncertain")
 
+    ends = absent ++ Enum.filter(held_steps, &(&1.action == "notice"))
+    passed = if waiting_posts(athanor_id, turn) == [], do: [], else: ends
+    passed_ids = Enum.map(passed, & &1.id)
+    [pending, held_steps, absent] = Enum.map([pending, held_steps, absent], &(&1 -- passed))
+    noticed = Enum.reject(noticed, &(&1["step"] in passed_ids))
+
     notices =
       Enum.uniq_by(
         noticed ++ for(s <- held_steps ++ answers, s.action != "notice", do: %{"step" => s.id}),
@@ -5044,13 +5071,14 @@ defmodule Arca.TurnStorage do
     # Every delivery it reports stays owed: a held post its answer; a
     # notice, held or not, and a post the transcript lacks end the turn
     # (`Aqua.Harness.Program`), so until the turn is over a reconcile run again
-    # reports them again, and prompts nothing for them.
+    # reports them again, and prompts nothing for them. One passed over is
+    # owed no longer.
     progress =
       progress
       |> Map.put("owed", Enum.map(pending, & &1.id))
       |> Map.put("notices", notices)
 
-    {%{held: held_steps, absent: absent, answers: answers}, progress}
+    {%{held: held_steps, absent: absent, answers: answers, passed: passed}, progress}
   end
 
   # A session started anew owes the turn one prompt with the thread so
@@ -5065,7 +5093,7 @@ defmodule Arca.TurnStorage do
         post -> [%{"step" => post.id, "context" => true}]
       end
 
-    {%{held: [], absent: [], answers: []},
+    {%{held: [], absent: [], answers: [], passed: []},
      progress |> Map.put("owed", []) |> Map.put("notices", notices)}
   end
 

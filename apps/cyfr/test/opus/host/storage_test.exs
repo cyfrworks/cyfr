@@ -130,22 +130,21 @@ defmodule Opus.Host.StorageTest do
 
   # A run of a reagent of its own, shipped into the context's athanor,
   # whose edge declares `actions` on `paths`.
-  defp run!(ctx, paths, actions) do
+  defp run!(ctx, paths, actions, opts \\ []) do
     reagent =
       Cyfr.Test.QuestionFixtures.reagent!(ctx, "storage-#{System.unique_integer([:positive])}")
 
-    ctx
-    |> then(
-      &AttemptFixtures.attached!(
-        ctx: &1,
-        authority: %{
-          Authority.zero()
-          | resources: %Edge{storage: %{paths: paths, actions: actions}}
-        },
-        entry_ref: Prima.EntryRef.build("r", "local", reagent.name, reagent.version),
-        release_digest: reagent.release_digest
-      )
-    )
+    [
+      ctx: ctx,
+      authority: %{
+        Authority.zero()
+        | resources: %Edge{storage: %{paths: paths, actions: actions}}
+      },
+      entry_ref: Prima.EntryRef.build("r", "local", reagent.name, reagent.version),
+      release_digest: reagent.release_digest
+    ]
+    |> Keyword.merge(opts)
+    |> AttemptFixtures.attached!()
     |> Map.put(:reagent, reagent)
   end
 
@@ -569,5 +568,213 @@ defmodule Opus.Host.StorageTest do
                  "content" => Base.encode64("z")
                })
     end
+  end
+
+  # A run whose time ends while its person still reads the card: its runner
+  # stops it and reports it abandoned, as it reports every run it stops.
+  describe "a run whose time ends at a question" do
+    test "closes as a question not answered, its write not done, and its card starts nothing again" do
+      ctx = person(:prism)
+      fixture = brief!(ctx, ["write"])
+      asks!(fixture, 1, write("data/a.txt", "x"))
+
+      assert {:error, sentence} = time_ends!(fixture)
+
+      assert sentence ==
+               "The run's time ended at a question, so what it asked to do was not done."
+
+      assert sentence == Opus.Close.unanswered_sentence(false)
+
+      assert %{status: "failed", error_class: "confirmation_required", error_message: ^sentence} =
+               Arca.Repo.get!(Arca.Schemas.Execution, fixture.execution_id)
+
+      assert attempt_outcome(fixture) == "error"
+
+      # The card stays, taking no "this time": the run it would let
+      # through is gone. An always is for later runs, and writes nothing.
+      assert [%{ref: ref, state: "left"}] = waiting(ctx)
+
+      assert {:error, %Prima.Refusal{reason: :left_lasting, message: told}} =
+               Sanctum.Questions.answer(ctx, ref, allow("once"))
+
+      assert told == "The run that asked has stopped, so this question takes always or no"
+      assert {:ok, _answered} = Sanctum.Questions.answer(ctx, ref, allow("always"))
+      assert %{"error" => _closed} = storage(fixture, numbered(1, write("data/a.txt", "x")))
+      refute exists?(ctx, "a.txt")
+    end
+
+    test "says an earlier write it was let through stands" do
+      ctx = person(:prism)
+      fixture = brief!(ctx, ["write", "append"])
+      always!(fixture, "storage write data/")
+      assert %{"ok" => %{"written" => true}} = storage(fixture, write("data/a.txt", "x"))
+
+      asks!(fixture, 1, %{write("data/a.txt", "y") | "action" => "append"})
+
+      assert {:error, sentence} = time_ends!(fixture)
+
+      assert sentence ==
+               "The run's time ended at a question, so what it asked to do was not done. " <>
+                 "What it did before the question stands."
+
+      assert attempt_outcome(fixture) == "error"
+      assert {:ok, "x"} = Arca.get(Sanctum.Context.actor(ctx), ["data", "a.txt"])
+    end
+
+    test "an edit, read and then asking to write, leaves the file as it was" do
+      ctx = person(:prism)
+      :ok = Arca.put(Sanctum.Context.actor(ctx), ["data", "a.txt"], "one")
+      fixture = brief!(ctx, ["read", "write"])
+      always!(fixture, "storage read data/")
+
+      assert %{"ok" => _read} = storage(fixture, %{"action" => "read", "path" => "data/a.txt"})
+      asks!(fixture, 1, write("data/a.txt", "two"))
+
+      assert {:error, sentence} = time_ends!(fixture)
+      assert sentence == Opus.Close.unanswered_sentence(true)
+      assert {:ok, "one"} = Arca.get(Sanctum.Context.actor(ctx), ["data", "a.txt"])
+    end
+
+    # The answer and the close meet: the allow is in the question's row,
+    # and what decides is whether the call was posted again before the
+    # attempt heard of the run's end.
+    test "an allow the run never posted again did nothing" do
+      ctx = person(:prism)
+      fixture = brief!(ctx, ["write"])
+      ref = asks!(fixture, 1, write("data/a.txt", "x"))
+      assert {:ok, _answered} = Sanctum.Questions.answer(ctx, ref, allow("once"))
+
+      assert {:error, sentence} = time_ends!(fixture)
+      assert sentence == Opus.Close.unanswered_sentence(false)
+      assert %{"error" => _closed} = storage(fixture, numbered(1, write("data/a.txt", "x")))
+      refute exists?(ctx, "a.txt")
+    end
+
+    test "an allow the run posted again was let through, so its end is uncertain" do
+      ctx = person(:prism)
+      fixture = brief!(ctx, ["write"])
+      ref = asks!(fixture, 1, write("data/a.txt", "x"))
+      assert {:ok, _answered} = Sanctum.Questions.answer(ctx, ref, allow("once"))
+      assert %{"ok" => _written} = storage(fixture, numbered(1, write("data/a.txt", "x")))
+
+      uncertain!(fixture, &time_ends!/1)
+      assert exists?(ctx, "a.txt")
+    end
+  end
+
+  describe "a run stopped at a question with anything of it in doubt closes uncertain" do
+    setup do
+      ctx = person(:prism)
+      {:ok, ctx: ctx}
+    end
+
+    test "a post its runner cannot know the effect of", %{ctx: ctx} do
+      fixture = brief!(ctx, ["write"])
+      asks!(fixture, 1, write("data/a.txt", "x"))
+      post = %{"op" => "storage", "key" => Base.url_encode64("another", padding: false)}
+      uncertain!(fixture, &time_ends!(&1, %{"uncertain" => [post]}))
+    end
+
+    test "a tool its guest reached for", %{ctx: ctx} do
+      fixture = brief!(ctx, ["write"])
+      _answered = AttemptFixtures.call(fixture, "release_child", %{"child_key" => "kid"})
+      asks!(fixture, 1, write("data/a.txt", "x"))
+      uncertain!(fixture, &time_ends!/1)
+    end
+
+    test "a stop before its time ended", %{ctx: ctx} do
+      fixture = run!(ctx, ["data/"], ["write"])
+      on_exit(fn -> clear_unreaped(fixture) end)
+      asks!(fixture, 1, write("data/a.txt", "x"))
+      uncertain!(fixture, &stopped!/1)
+    end
+
+    test "a question its person said no to", %{ctx: ctx} do
+      fixture = brief!(ctx, ["write"])
+      ref = asks!(fixture, 1, write("data/a.txt", "x"))
+      {:ok, no} = Prima.Question.Answer.decode(%{"effect" => "deny", "lasts" => "once"})
+      assert {:ok, _answered} = Sanctum.Questions.answer(ctx, ref, no)
+      uncertain!(fixture, &time_ends!/1)
+    end
+
+    test "a run another reagent started", %{ctx: ctx} do
+      parent = run!(ctx, ["data/"], ["write"])
+
+      fixture =
+        brief!(ctx, ["write"],
+          parent_execution_id: parent.execution_id,
+          parent_attempt: parent.attempt
+        )
+
+      asks!(fixture, 1, write("data/a.txt", "x"))
+      uncertain!(fixture, &time_ends!/1)
+    end
+  end
+
+  # A run with a second and a half of its own time.
+  defp brief!(ctx, actions, opts \\ []) do
+    fixture = run!(ctx, ["data/"], actions, [timeout_ms: 1_500] ++ opts)
+    on_exit(fn -> clear_unreaped(fixture) end)
+    fixture
+  end
+
+  defp numbered(ask_no, args), do: Map.put(args, "ask_no", ask_no)
+
+  # The run's call under `ask_no` asks its person: the question's name.
+  defp asks!(fixture, ask_no, args) do
+    assert %{"error" => "asked", "ask_no" => ^ask_no} = storage(fixture, numbered(ask_no, args))
+    assert [%{ref: ref, state: "open"}] = waiting(fixture.ctx)
+    ref
+  end
+
+  # The run's time passes by CYFR's clock, then its runner reports it: what
+  # its waiter hears.
+  defp time_ends!(fixture, fields \\ %{}) do
+    Prima.Test.Wait.wait_until(
+      fn -> System.system_time(:millisecond) > fixture.deadline end,
+      5_000,
+      "the run's time to end"
+    )
+
+    stopped!(fixture, fields)
+  end
+
+  defp stopped!(fixture, fields \\ %{}) do
+    AttemptFixtures.call(fixture, "fail", %{
+      "outcome" =>
+        AttemptFixtures.outcome(
+          fixture,
+          "failed",
+          Map.merge(%{"error" => "Execution timeout after 1500ms", "abandoned" => true}, fields)
+        )
+    })
+
+    Cyfr.Test.AttemptWaiter.await(fixture.pid, fixture.close)
+  end
+
+  defp uncertain!(fixture, stop) do
+    assert {:error, {:uncertain, "Execution timeout after 1500ms"}} = stop.(fixture)
+    assert attempt_outcome(fixture) == "uncertain"
+  end
+
+  defp attempt_outcome(fixture) do
+    Arca.ExecutionAttempts.current(
+      Prima.Actor.in_athanor(instance(), fixture.athanor_id),
+      fixture.execution_id
+    ).outcome
+  end
+
+  defp allow(lasts) do
+    {:ok, answer} = Prima.Question.Answer.decode(%{"effect" => "allow", "lasts" => lasts})
+    answer
+  end
+
+  defp exists?(ctx, name), do: Arca.exists?(Sanctum.Context.actor(ctx), ["data", name])
+
+  defp clear_unreaped(fixture) do
+    Prima.Test.Slots.clear_unreaped(
+      Opus.Slots,
+      Opus.Attempt.slot_key(fixture.instance, fixture.athanor_id)
+    )
   end
 end

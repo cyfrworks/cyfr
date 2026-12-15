@@ -404,11 +404,52 @@ defmodule Opus.Host.EgressTest do
       assert [%{state: "left"}] = waiting(%{ctx | origin: :interactive})
       refute Process.alive?(fixture.pid)
     end
+
+    # A request can fail once it was sent, and CYFR is not told how it
+    # ended: a run that made one closes uncertain, though its next one
+    # only waited at its question.
+    test "a run let through to a request before its time ended at a question closes uncertain" do
+      {fixture, ctx} = watched!(["wttr.in"], timeout_ms: 1_500)
+
+      on_exit(fn ->
+        Prima.Test.Slots.clear_unreaped(
+          Opus.Slots,
+          Opus.Attempt.slot_key(instance(), fixture.athanor_id)
+        )
+      end)
+
+      Resolver.script("wttr.in", :inet, [{203, 0, 113, 30}])
+      url = "https://wttr.in/"
+
+      assert {:error, :asked} = pin(fixture, url, :fetch, ask_no: 1)
+      answer!(ctx, "http wttr.in", %{"effect" => "allow", "lasts" => "once"})
+      assert {:ok, %PinnedTarget{}} = pin(fixture, url, :fetch, ask_no: 1)
+      assert {:ok, %PinnedTarget{}} = pin(fixture, url, :fetch, ask_no: 1, recheck: true)
+      assert {:error, :asked} = pin(fixture, url, :fetch, ask_no: 2)
+
+      Prima.Test.Wait.wait_until(
+        fn -> System.system_time(:millisecond) > fixture.deadline end,
+        5_000,
+        "the run's time to end"
+      )
+
+      AttemptFixtures.call(fixture, "fail", %{
+        "outcome" =>
+          AttemptFixtures.outcome(fixture, "failed", %{
+            "error" => "Execution timeout after 1500ms",
+            "abandoned" => true
+          })
+      })
+
+      assert {:error, {:uncertain, "Execution timeout after 1500ms"}} =
+               Cyfr.Test.AttemptWaiter.await(fixture.pid, fixture.close)
+    end
   end
 
   # A run of a reagent shipped into the person's athanor, whose edge
   # allows `domains`, admitted through the person's own session unless
-  # `opts` names another context: its lines are asked of the person.
+  # `opts` names another context: its lines are asked of the person. Its
+  # time is `opts`' `:timeout_ms`, or the fixture's own.
   defp watched!(domains, opts \\ []) do
     ctx = Keyword.get_lazy(opts, :ctx, fn -> person(:prism) end)
 
@@ -420,7 +461,8 @@ defmodule Opus.Host.EgressTest do
         ctx: ctx,
         authority: egress(domains, []),
         entry_ref: Prima.EntryRef.build("r", "local", reagent.name, reagent.version),
-        release_digest: reagent.release_digest
+        release_digest: reagent.release_digest,
+        timeout_ms: Keyword.get(opts, :timeout_ms, 60_000)
       )
 
     {Map.put(fixture, :reagent, reagent), ctx}

@@ -796,7 +796,10 @@ defmodule Cyfr.QuestionTest do
     # card showed. The card is left, as an unwatched run's is, and opens
     # again as such: this time only is refused, since its run is gone, and
     # always is the answer the next run reads.
-    %{completed_at: ended, status: "failed"} = Arca.Repo.get!(Arca.Schemas.Execution, id)
+    %{completed_at: ended, status: "failed", error_class: "confirmation_required"} =
+      row = Arca.Repo.get!(Arca.Schemas.Execution, id)
+
+    assert row.error_message == Opus.Close.unanswered_sentence(false)
     assert DateTime.compare(deadline, ended) != :gt, "#{deadline} shown, #{ended} ended"
     assert_receive {:question, :opened, %{ref: ^question}}, 30_000
     assert %{state: "left"} = question!(question)
