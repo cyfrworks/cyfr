@@ -647,9 +647,9 @@ defmodule PrismWeb.LoginLive do
             </p>
             <p data-test="setup-over-ssh" class="text-sm text-gray-300 leading-relaxed">
               Over SSH, <code class="text-gray-100">cyfr up</code>
-              prints a link for the CYFR app alone: open that one in the app. To use a browser
-              instead, run <code class="text-gray-100">cyfr access browser</code>
-              there to see the ways, then run it again with the one you pick, such as <code class="text-gray-100">cyfr access browser tailnet</code>: that prints the
+              prints a link for the CYFR app alone: open that one in the app. For a browser,
+              <code class="text-gray-100">cyfr access browser</code>
+              lists the ways; run it again with the one you pick, such as <code class="text-gray-100">cyfr access browser tailnet</code>, and it prints the
               setup link for your browser.
             </p>
           </div>

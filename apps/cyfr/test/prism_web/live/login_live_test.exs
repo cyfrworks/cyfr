@@ -96,7 +96,7 @@ defmodule PrismWeb.LoginLiveTest do
     assert over_ssh =~ "prints a link for the CYFR app alone"
     # `cyfr access browser` alone lists the ways; with one of them it prints
     # the link.
-    assert over_ssh =~ ~r/<code[^>]*>cyfr access browser<\/code>\s+there to see the ways/
+    assert over_ssh =~ ~r/<code[^>]*>cyfr access browser<\/code>\s+lists the ways; run it again/
     assert over_ssh =~ ~r/<code[^>]*>cyfr access browser tailnet<\/code>/
 
     refute has_element?(view, ~s([data-test="sign-in"]))
