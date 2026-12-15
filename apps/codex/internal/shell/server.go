@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"html/template"
 	"io"
 	"maps"
@@ -23,6 +24,7 @@ import (
 
 	"github.com/cyfr/codex/internal/disk"
 	"github.com/cyfr/codex/internal/holder"
+	"github.com/cyfr/codex/internal/link"
 	"github.com/cyfr/codex/internal/setup"
 )
 
@@ -46,7 +48,7 @@ const Origin = "http://" + Listen
 // /passkey?ref= reads that passkey request the same way and draws it with
 // the code this shell derives from its key, both of which authorize
 // nothing; no GET changes anything. Every page is no-store under
-// a policy that runs no script but the three fixed ones below, loads
+// a policy that runs no script but the five fixed ones below, loads
 // nothing, submits forms only here and to the home, is framed by nothing
 // and sends no referrer to another origin. The shell signs nothing a page
 // sends: it signs only the challenges it fetched itself, after the PIN.
@@ -98,10 +100,11 @@ type Server struct {
 
 	lastMu sync.Mutex
 	// answered is what the last finished reading said, lasting its
-	// lasting refusal's sentence, and reading whether one is in flight,
-	// the one at a time.
-	answered, reading bool
-	lasting           string
+	// lasting refusal's sentence, silent whether the link said CYFR does
+	// not answer this computer (link.ErrNotLetIn), and reading whether one
+	// is in flight, the one at a time.
+	answered, silent, reading bool
+	lasting                   string
 }
 
 // read starts the next reading, unless one is in flight, and answers what
@@ -110,11 +113,11 @@ type Server struct {
 // reading of a shell with no Reachable asks CYFR itself (answers), and one
 // that finds CYFR answering clears the sentence of the lock its going
 // away made before the reading began (reached).
-func (srv *Server) read(page Page) (answered bool, lasting string) {
+func (srv *Server) read(page Page) (answered, silent bool, lasting string) {
 	srv.lastMu.Lock()
 	defer srv.lastMu.Unlock()
 	if srv.reading {
-		return srv.answered, srv.lasting
+		return srv.answered, srv.silent, srv.lasting
 	}
 	// A Server with no Work (the app's for a CYFR elsewhere) has nothing
 	// that ends its pages: its reading, bounded by its own deadlines,
@@ -145,7 +148,7 @@ func (srv *Server) read(page Page) (answered bool, lasting string) {
 			why = unbound.Sentence
 		}
 		srv.lastMu.Lock()
-		srv.answered, srv.lasting, srv.reading = err == nil, why, false
+		srv.answered, srv.silent, srv.lasting, srv.reading = err == nil, errors.Is(err, link.ErrNotLetIn), why, false
 		srv.lastMu.Unlock()
 	}
 	// After the Work ended no reading begins, and the pages show the last.
@@ -155,20 +158,22 @@ func (srv *Server) read(page Page) (answered bool, lasting string) {
 	} else if srv.Work.Start(work, begin) == nil {
 		srv.reading = true
 	}
-	return srv.answered, srv.lasting
+	return srv.answered, srv.silent, srv.lasting
 }
 
 // termsWithin bounds one reading of the account service's terms.
 const termsWithin = 3 * time.Second
 
-// The four scripts the pages run, each allowed by its hash alone:
-// printing the recovery code, closing a confirmation's window once
-// answered, keeping the proof: kept from the answer that hands it over,
-// put in every form, then on to the ticket that answer carries, or the
-// recovery page's code fetched by a POST with it; and showing an unlock
-// under way, its press taking no other and the last refusal gone.
+// The five scripts the pages run, each allowed by its hash alone:
+// printing the recovery code, copying this computer's request, closing a
+// confirmation's window once answered, keeping the proof: kept from the
+// answer that hands it over, put in every form, then on to the ticket that
+// answer carries, or the recovery page's code fetched by a POST with it;
+// and showing an unlock under way, its press taking no other and the last
+// refusal gone.
 const (
 	printScript  = `document.getElementById("print").addEventListener("click",()=>print())`
+	copyScript   = `const c=document.getElementById("copy");c.addEventListener("click",()=>navigator.clipboard.writeText(document.getElementById("request").textContent).then(()=>{c.textContent="Copied"},()=>{c.textContent="Select the request and copy it"}))`
 	closeScript  = `setTimeout(()=>window.close(),4000)`
 	unlockScript = `const u=document.getElementById("unlock");u.addEventListener("submit",()=>{for(const n of document.querySelectorAll(".notice"))n.remove();const b=u.querySelector("button");b.disabled=true;b.textContent="Unlocking\u2026"})`
 	keepScript   = `const m=document.querySelector("main").dataset,s=sessionStorage;if(m.proof)s.setItem("proof",m.proof);const p=s.getItem("proof")||"";for(const e of document.getElementsByName("proof"))e.value=p;const r=document.getElementById("reveal");if(m.to)location.replace(m.to);else if(p&&r)r.submit()`
@@ -180,7 +185,7 @@ func hash(s string) string {
 }
 
 func (srv *Server) policy() string {
-	return "default-src 'none'; script-src " + hash(printScript) + " " + hash(closeScript) + " " + hash(keepScript) + " " + hash(unlockScript) +
+	return "default-src 'none'; script-src " + hash(printScript) + " " + hash(copyScript) + " " + hash(closeScript) + " " + hash(keepScript) + " " + hash(unlockScript) +
 		"; style-src " + hash(style) + "; img-src data:; form-action 'self' " + srv.homeOrigin() +
 		"; frame-ancestors 'none'; base-uri 'none'"
 }
@@ -290,13 +295,19 @@ var reads = map[string]func(srv *Server, w http.ResponseWriter, r *http.Request)
 		ctx, done := srv.Shell.act(ctx)
 		defer done()
 		ref := r.URL.Query().Get("ref")
-		srv.Shell.Draw(ctx, ref)
+		gone := srv.Shell.Draw(ctx, ref)
 		v, ok := srv.Shell.confirmView(ctx, ref)
 		if !ok || stale(ctx) {
 			srv.gaveUp(ctx, w, r)
 			return
 		}
-		srv.page(w, pageData{View: v})
+		// A change made or ended elsewhere leaves nothing to confirm: its
+		// window says so and closes.
+		answer := ""
+		if gone {
+			answer = "answered"
+		}
+		srv.page(w, pageData{View: v, Answer: answer})
 	},
 	"/passkey": func(srv *Server, w http.ResponseWriter, r *http.Request) {
 		if !srv.Shell.Unlocked() {
@@ -551,8 +562,16 @@ type pageData struct {
 	Lasting string
 	// Unwatched is why the device may not be unlocked now.
 	Unwatched string
-	// Unreached is a lock page waiting for CYFR to answer again.
-	Unreached bool
+	// Unreached is a lock page waiting for CYFR to answer again, and
+	// Silent one that shows this computer's request beside that.
+	Unreached, Silent bool
+	// Reread is when and where the window of a drawn confirmation reads it
+	// again, as a refresh says it: once it waited confirmWindow, past which
+	// its answer signs nothing (Shell.Decide).
+	Reread string
+	// Links is whether the pages may link out of CYFR: not on a box's
+	// screen, which has no browser of the person's.
+	Links bool
 	// KeyElsewhere is Config.KeyElsewhere on the setup page of a shell
 	// that may not make the key: it offers no way to make one.
 	KeyElsewhere string
@@ -561,6 +580,7 @@ type pageData struct {
 	QR           template.HTML
 	Digits       bool
 	Print        template.JS
+	Copy         template.JS
 	Close        template.JS
 	Keep         template.JS
 	Unlocking    template.JS
@@ -575,14 +595,14 @@ type pageData struct {
 
 func (srv *Server) page(w http.ResponseWriter, d pageData) {
 	v := d.View
-	d.Print, d.Close, d.Keep, d.Unlocking = template.JS(printScript), template.JS(closeScript), template.JS(keepScript), template.JS(unlockScript)
+	d.Print, d.Copy, d.Close, d.Keep, d.Unlocking = template.JS(printScript), template.JS(copyScript), template.JS(closeScript), template.JS(keepScript), template.JS(unlockScript)
 	d.Digits = v.Kind == holder.KindChip || (v.Kind == "" && v.Chip && !v.Drawn)
-	d.Unwatched = srv.Shell.cfg.Unwatched()
+	d.Unwatched, d.Links = srv.Shell.cfg.Unwatched(), srv.Reachable == nil
 	if v.Page == PageSetup {
 		d.KeyElsewhere = srv.Shell.cfg.KeyElsewhere
 	}
 	if srv.Reachable != nil && (v.Page == PageSetup || v.Page == PageEnroll || v.Page == PageLocked) {
-		answered, lasting := srv.read(v.Page)
+		answered, _, lasting := srv.read(v.Page)
 		d.Waiting = !answered && v.Page != PageEnroll
 		if d.Waiting {
 			d.Lasting = lasting
@@ -590,9 +610,10 @@ func (srv *Server) page(w http.ResponseWriter, d pageData) {
 	}
 	// A lock CYFR's going away made shows no form until CYFR answers
 	// again: the page asks again (refresh), and its sentence goes once a
-	// reading finds CYFR answering.
+	// reading finds CYFR answering. One reached by its link and silent may
+	// have to let this computer in again, so the page shows its request.
 	if v.Page == PageLocked && v.Unreached {
-		srv.read(v.Page)
+		_, d.Silent, _ = srv.read(v.Page)
 		d.Unreached, d.Notice = true, ""
 	}
 	d.Warn = warnings(v.Storage)
@@ -605,12 +626,16 @@ func (srv *Server) page(w http.ResponseWriter, d pageData) {
 	if v.Page == PageEnroll {
 		qr = v.AddURL
 	}
+	if d.Silent {
+		qr = v.Request
+	}
 	if qr != "" {
 		if svg, err := setup.QRSVG(qr); err == nil {
 			d.QR = template.HTML(svg)
 		}
 	}
 	if v.Confirm != nil {
+		d.Reread = fmt.Sprintf("%d;url=/confirm?ref=%s", int(confirmWindow.Seconds()), url.QueryEscape(v.Confirm.Ref))
 		var labels map[string]string
 		if v.Confirm.Words != nil {
 			labels = v.Confirm.Words.Labels
@@ -621,22 +646,26 @@ func (srv *Server) page(w http.ResponseWriter, d pageData) {
 	_ = pages.Execute(w, d)
 }
 
-// warnings are the sentences D3 shows for each volume that is not
-// encrypted, or whose protection could not be determined; never a claim
-// of encryption it did not find.
+// warnings are the sentences D3 shows, one for the volumes that are not
+// encrypted and one for those whose protection could not be determined;
+// never a claim of encryption it did not find.
 func warnings(r disk.Report) []string {
-	var out []string
-	for _, v := range []struct {
-		name  string
-		state disk.State
-	}{{"system disk", r.Root}, {"CYFR data volume", r.Data}} {
-		switch v.state {
-		case disk.Unencrypted:
-			out = append(out, "This device keeps its data unencrypted, whoever takes it reads everything: its "+v.name+" is not encrypted. "+
-				"Keep this device where only people you trust can reach it, or install its system again with disk encryption turned on.")
-		case disk.Unknown:
-			out = append(out, "Whether this device's "+v.name+" is encrypted could not be determined.")
+	named := map[disk.State][]string{}
+	named[r.Root] = append(named[r.Root], "system disk")
+	named[r.Data] = append(named[r.Data], "CYFR data volume")
+	are := func(volumes []string) string {
+		if len(volumes) == 1 {
+			return "is"
 		}
+		return "are"
+	}
+	var out []string
+	if v := named[disk.Unencrypted]; len(v) > 0 {
+		out = append(out, "This device keeps data unencrypted: whoever takes it reads what is on its "+strings.Join(v, " and its ")+", which "+are(v)+" not encrypted. "+
+			"Keep this device where only people you trust can reach it, or install its system again with disk encryption turned on.")
+	}
+	if v := named[disk.Unknown]; len(v) > 0 {
+		out = append(out, "Whether this device's "+strings.Join(v, " and its ")+" "+are(v)+" encrypted could not be determined.")
 	}
 	return out
 }

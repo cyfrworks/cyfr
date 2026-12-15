@@ -79,6 +79,8 @@ type fakeHome struct {
 	shapes       []string
 	// stale is a certificate this CYFR will not take any more (4408).
 	stale func(cert map[string]any) bool
+	// refuseProofs refuses every connect's proof (4401), made as it is.
+	refuseProofs bool
 	// answering runs as an intent's answer is to be sent, holding nothing.
 	answering func(op string, args map[string]any)
 	// standing is how many channels stand: a session lives only on one.
@@ -248,10 +250,14 @@ func (h *fakeHome) channel(w http.ResponseWriter, r *http.Request) {
 	c := h.clients[stringOf(m, "client_id")]
 	code := h.closeWith
 	switch {
-	case c == nil || c.revoked:
+	case c == nil:
+		// As the CYFR answers a client it holds no row for: it has no key
+		// to challenge (unchallengeable).
+		code = 4401
+	case c.revoked:
 		code = 4403
 	case purpose == "connect" && jcsString(cert) != jcsString(c.cert):
-		code = 4401
+		code = 4408
 	case purpose == "connect" && h.stale != nil && h.stale(cert):
 		code = 4408
 	}
@@ -271,6 +277,7 @@ func (h *fakeHome) channel(w http.ResponseWriter, r *http.Request) {
 	h.mu.Lock()
 	proof, _ := m["proof"].(map[string]any)
 	_, ok := h.verify(proof, purpose)
+	ok = ok && !h.refuseProofs
 	var renewed map[string]any
 	if ok && purpose == "renew" {
 		renewed = h.certify(c)
@@ -679,6 +686,15 @@ func (h *fakeHome) revoke() {
 	}
 	h.mu.Unlock()
 	h.closeChannels(4403)
+}
+
+// restoreWithout is this CYFR restored from a copy made before any of its
+// devices was added: it holds none of them, and no channel stands.
+func (h *fakeHome) restoreWithout() {
+	h.mu.Lock()
+	h.clients = map[string]*fakeClient{"pcl_restored": {id: "pcl_restored", revoked: true}}
+	h.mu.Unlock()
+	h.closeChannels(websocket.StatusGoingAway)
 }
 
 // heard is whether the CYFR received s anywhere: a body, a header it

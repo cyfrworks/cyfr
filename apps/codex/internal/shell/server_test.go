@@ -129,10 +129,11 @@ func TestPages_EveryIdNamesOneElement(t *testing.T) {
 	}
 }
 
-// The pages run only the four scripts their policy hashes: every page
+// The pages run only the five scripts their policy hashes: every page
 // the one that keeps the proof, the recovery page shown its code the one
 // that prints it too, the lock page the one that shows an unlock under
-// way, and the policy admits those four and no other.
+// way, and the policy admits those five, the copying of this computer's
+// request among them, and no other.
 func TestPages_RunOnlyTheHashedScripts(t *testing.T) {
 	home := newFakeHome(t)
 	b := newBox(t, home, t.TempDir())
@@ -162,7 +163,7 @@ func TestPages_RunOnlyTheHashedScripts(t *testing.T) {
 			t.Errorf("%s: the style is not the hashed one", name)
 		}
 		csp := c.page.Header().Get("Content-Security-Policy")
-		if !strings.Contains(csp, "script-src "+hash(printScript)+" "+hash(closeScript)+" "+hash(keepScript)+" "+hash(unlockScript)+";") {
+		if !strings.Contains(csp, "script-src "+hash(printScript)+" "+hash(copyScript)+" "+hash(closeScript)+" "+hash(keepScript)+" "+hash(unlockScript)+";") {
 			t.Errorf("%s: the policy %s", name, csp)
 		}
 	}

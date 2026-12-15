@@ -31,6 +31,7 @@ import (
 	"github.com/cyfr/codex/internal/account/accounttest"
 	"github.com/cyfr/codex/internal/disk"
 	"github.com/cyfr/codex/internal/holder"
+	"github.com/cyfr/codex/internal/link"
 )
 
 // box is one screen under test: its shell, its pages and the CYFR it
@@ -168,6 +169,22 @@ func (b *box) page() string {
 	return html.UnescapeString(b.do(http.MethodGet, "/", "", nil).Body.String())
 }
 
+var refreshShape = regexp.MustCompile(`http-equiv="refresh" content="[0-9]+;url=([^"]+)"`)
+
+// refreshed is the page the refresh of page goes to, which answers a GET.
+func (b *box) refreshed(page string) string {
+	b.t.Helper()
+	m := refreshShape.FindStringSubmatch(page)
+	if m == nil {
+		b.t.Fatalf("the page names no page it refreshes to:\n%s", page)
+	}
+	w := b.do(http.MethodGet, m[1], "", nil)
+	if w.Code != http.StatusOK {
+		b.t.Fatalf("the refresh to %s answered %d", m[1], w.Code)
+	}
+	return body(w)
+}
+
 // hides waits for the hide a lock begins with. The lock marks the shell
 // closed before it publishes its page and hides the screen, so a test that
 // reads the page or the hides waits for this, not for Unlocked.
@@ -270,8 +287,60 @@ func TestADeviceOfACYFRElsewhereShowsNoDataVolume(t *testing.T) {
 	if strings.Contains(page, "data volume") {
 		t.Fatalf("a device of a CYFR elsewhere speaks of a data volume:\n%s", page)
 	}
-	if !strings.Contains(page, "its system disk is not encrypted") {
+	if !strings.Contains(page, "whoever takes it reads what is on its system disk, which is not encrypted. ") {
 		t.Fatalf("the device's own system disk is not warned of:\n%s", page)
+	}
+}
+
+// A device whose disks both keep their data unencrypted is told so once,
+// naming both, under the page's own heading.
+func TestSetup_WarnsOnceOfEveryUnencryptedDisk(t *testing.T) {
+	home := newFakeHome(t)
+	for _, c := range []struct {
+		both disk.State
+		said string
+	}{
+		{disk.Unencrypted, "This device keeps data unencrypted: whoever takes it reads what is on its system disk and its CYFR data volume, which are not encrypted. " +
+			"Keep this device where only people you trust can reach it, or install its system again with disk encryption turned on."},
+		{disk.Unknown, "Whether this device's system disk and its CYFR data volume are encrypted could not be determined."},
+	} {
+		b := newBoxAt(t, home, t.TempDir(), home.accounts.URL(), func(cfg *Config) {
+			cfg.Detect = func(string) disk.Report { return disk.Report{Root: c.both, Data: c.both} }
+		})
+		page := b.page()
+		if strings.Count(page, `class="warn"`) != 1 || !strings.Contains(page, "<h1>Set up CYFR</h1>\n<p class=\"warn\">"+c.said+"</p>") {
+			t.Errorf("both disks %v:\n%s", c.both, page)
+		}
+	}
+}
+
+// The setup page says what the name it asks for is for, and the terms it
+// names are a link the app opens in the person's browser; a box's screen,
+// which has none, shows their address.
+func TestSetup_SaysWhatTheNameIsForAndLinksTheTerms(t *testing.T) {
+	home := newFakeHome(t)
+	home.accounts.Policy = &account.Policy{Version: "2026-10", URL: home.accounts.URL() + "/v1/legal/terms"}
+	b := newBoxAt(t, home, t.TempDir(), home.accounts.URL(), func(c *Config) {
+		c.Client = &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+			if strings.HasSuffix(r.URL.Path, "/v1/legal/terms") {
+				return nil, errors.New("the terms are out of reach")
+			}
+			return http.DefaultTransport.RoundTrip(r)
+		})}
+	})
+	b.shown()
+	page := b.page()
+	if !strings.Contains(page, "It names your account: people add you by it, as @name, to a CYFR or a thread, and what you publish carries it.") {
+		t.Errorf("the name is asked for with no word on what it is for:\n%s", page)
+	}
+	terms := home.accounts.Policy.URL
+	if !strings.Contains(page, `The terms are at <span class="code"><a href="`+terms+`" target="_blank" rel="noopener">`+terms+`</a></span>`) {
+		t.Errorf("the terms are no link:\n%s", page)
+	}
+	b.srv.Reachable = func(context.Context) error { return nil }
+	becomesTrue(t, "the screen's setup page", func() bool { page = b.page(); return strings.Contains(page, "The terms are at") })
+	if !strings.Contains(page, `The terms are at <span class="code">`+terms+`</span>`) {
+		t.Errorf("the box's screen:\n%s", page)
 	}
 }
 
@@ -286,7 +355,7 @@ func TestSetup_MakesTheAccountAndOpensPrism(t *testing.T) {
 	home := newFakeHome(t)
 	b := newBox(t, home, t.TempDir())
 
-	if !strings.Contains(b.page(), "This device keeps its data unencrypted, whoever takes it reads everything: its CYFR data volume is not encrypted. "+
+	if !strings.Contains(b.page(), "This device keeps data unencrypted: whoever takes it reads what is on its CYFR data volume, which is not encrypted. "+
 		"Keep this device where only people you trust can reach it, or install its system again with disk encryption turned on.") {
 		t.Fatal("setup does not warn about the unencrypted data volume")
 	}
@@ -497,6 +566,94 @@ func theUnreachedSentenceGoes(t *testing.T, work bool) {
 		page := b.page()
 		return strings.Contains(page, `action="/unlock"`) && !strings.Contains(page, "could not be reached")
 	})
+}
+
+// The app's lock page at a CYFR reached by its link asks the link as
+// Connect does once that CYFR does not answer: silent to this computer, as
+// one restored from a backup is until it lets it in again, the page shows
+// this computer's request, its code and check, beside that CYFR may not be
+// running; a relay out of reach is this computer's connection, and shows
+// none. So it is whether the device locked as CYFR went or the person
+// locked it before. Let in, the page asks for the passphrase again, and
+// that one unlock opens CYFR.
+func TestLocked_AnOpenAppLearnsItMustBeLetInAgain(t *testing.T) {
+	for _, went := range []string{"open", "locked before"} {
+		t.Run(went, func(t *testing.T) {
+			home := newFakeHome(t)
+			var asked atomic.Pointer[error]
+			answer := func(err error) { asked.Store(&err) }
+			answer(nil)
+			key := link.NewInstallKey()
+			k, err := link.ParseInstallKey(key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			request := link.Request(link.InstallPublic(k))
+			code, check := link.Code(link.InstallPublic(k))
+			b := newBoxAt(t, home, t.TempDir(), home.accounts.URL(), func(c *Config) {
+				c.Clients = &memoryClients{c: ClientRecord{InstallKey: key}}
+				c.Ask = func(context.Context) error { return *asked.Load() }
+				over := *home.srv.Client()
+				over.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
+					if home.down.Load() && "http://"+r.Host == home.address() {
+						return nil, errors.New("no answer")
+					}
+					return http.DefaultTransport.RoundTrip(r)
+				})
+				c.Client = &over
+			})
+			b.srv = &Server{Shell: b.shell}
+			p := b.setUp("alice")
+			b.post("/saved", nil)
+			if !b.shell.Unlocked() {
+				t.Fatalf("the device did not open:\n%s", b.page())
+			}
+			if went == "locked before" {
+				b.post("/lock", nil)
+			}
+			home.down.Store(true)
+			answer(fmt.Errorf("%w (no answer)", link.ErrNotLetIn))
+			home.restoreWithout()
+			// From here the page is followed as the engine does, by its own
+			// refresh: the answer to the unlock's POST too.
+			page := ""
+			if went == "open" {
+				b.hides("CYFR gone away")
+				page = b.page()
+			} else {
+				page = body(b.post("/unlock", url.Values{"secret": {p}}))
+			}
+			becomesTrue(t, "this computer's request on the lock page", func() bool {
+				page = b.refreshed(page)
+				return strings.Contains(page, request)
+			})
+			for _, want := range []string{code, check, "Check that it is running", "Devices", "<svg"} {
+				if !strings.Contains(page, want) {
+					t.Errorf("the page has no %q:\n%s", want, page)
+				}
+			}
+			if strings.Contains(page, key) || strings.Contains(page, `action="/unlock"`) {
+				t.Fatalf("the page shows the key itself, or a form:\n%s", page)
+			}
+
+			answer(fmt.Errorf("%w (refused)", link.ErrRelayUnreached))
+			becomesTrue(t, "no request while the relay is out of reach", func() bool {
+				page := b.page()
+				return !strings.Contains(page, request) && strings.Contains(page, "<h1>CYFR could not be reached</h1>")
+			})
+
+			answer(nil)
+			home.down.Store(false)
+			becomesTrue(t, "the lock form once let in", func() bool {
+				page := b.page()
+				return strings.Contains(page, `action="/unlock"`) && !strings.Contains(page, "could not be reached")
+			})
+			b.post("/unlock", url.Values{"secret": {p}})
+			if !b.shell.Unlocked() {
+				t.Fatalf("the unlock once let in says:\n%s", b.page())
+			}
+		})
+	}
 }
 
 // termsBlip refuses the first request for the terms' text, as a moment's
@@ -985,28 +1142,201 @@ func TestChannel_AnEndedStandingLocksTheBox(t *testing.T) {
 	_ = websocket.StatusNormalClosure
 }
 
-// A restore suspends every device, so the box's certificate is refused at
-// its first unlock after one: the screen says a restore may be why, drops
-// the certificate, and the next unlock says hello again and is admitted.
-func TestChannel_ACertificateARestoreSuspendedIsToldAndHelloedAgain(t *testing.T) {
+// A CYFR restored from a copy that held this device suspends it, and one
+// restored from a copy made before the device was added holds no row for
+// it. Either way the one unlock after it drops the certificate CYFR does
+// not take, says hello again with no capability and is admitted as the
+// door decides: the person types once and reads of no refusal.
+func TestUnlock_AfterARestoreTheOneUnlockSaysHelloAgain(t *testing.T) {
+	for name, restore := range map[string]func(*fakeHome){
+		"a copy that held it":     (*fakeHome).revoke,
+		"a copy made before it":   (*fakeHome).restoreWithout,
+		"the same copy once more": func(h *fakeHome) { h.revoke(); h.restoreWithout() },
+	} {
+		t.Run(name, func(t *testing.T) {
+			home := newFakeHome(t)
+			b := newBox(t, home, t.TempDir())
+			p := setUpAndOpen(t, home, b)
+			b.post("/lock", nil)
+			held := b.client()
+			restore(home)
+
+			w := b.post("/unlock", url.Values{"secret": {p}})
+			if !b.shell.Unlocked() {
+				t.Fatalf("the unlock after a restore says:\n%s", b.page())
+			}
+			ticketOf(t, w, home)
+			if said := body(w); strings.Contains(said, `class="notice"`) {
+				t.Fatalf("the admitted device was told of a refusal:\n%s", said)
+			}
+			if hellos := home.hellosSeen(); len(hellos) != 2 || hellos[1]["admission"] != nil {
+				t.Fatalf("hellos %v", hellos)
+			}
+			if c := b.client(); len(c.Certificate) == 0 || string(c.Certificate) == string(held.Certificate) {
+				t.Fatalf("the client kept %+v", c)
+			}
+		})
+	}
+}
+
+// What the person typed is erased as soon as the key has answered: none of
+// it is left while the unlock goes on to CYFR, a second time after a
+// restore, or asks the link; nor while a confirmation is answered.
+func TestUnlock_TheTypedSecretIsGoneBeforeAnyNetwork(t *testing.T) {
+	home, b, p := confirmable(t)
+	b.do(http.MethodGet, "/confirm?ref=cnr_1", "", nil)
+	var typed []byte
+	asked := 0
+	gone := func(where string) {
+		asked++
+		if !bytes.Equal(typed, make([]byte, len(typed))) {
+			t.Errorf("%s: the typed secret is still there", where)
+		}
+	}
+	home.mu.Lock()
+	home.answering = func(op string, _ map[string]any) {
+		if op == "confirmation.request" {
+			gone(op)
+		}
+	}
+	home.mu.Unlock()
+	typed = []byte(p)
+	b.shell.Decide(t.Context(), "cnr_1", true, typed)
+	if asked != 1 || len(home.confirmed) != 1 {
+		t.Fatalf("the confirmation was asked %d times, confirmed %d", asked, len(home.confirmed))
+	}
+
+	b.shell.Lock("")
+	home.revoke()
+	down := false
+	b.shell.cfg.Client.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path == "/device/websocket" {
+			gone("a connection to CYFR")
+			if down {
+				return nil, errors.New("no answer")
+			}
+		}
+		return http.DefaultTransport.RoundTrip(r)
+	})
+	asked, typed = 0, []byte(p)
+	b.shell.Unlock(t.Context(), typed)
+	if asked != 2 || !b.shell.Unlocked() {
+		t.Fatalf("the unlock after a restore connected %d times, unlocked %v", asked, b.shell.Unlocked())
+	}
+
+	b.shell.Lock("")
+	down = true
+	b.shell.cfg.Ask = func(context.Context) error { gone("the link"); return link.ErrNotLetIn }
+	asked, typed = 0, []byte(p)
+	b.shell.Unlock(t.Context(), typed)
+	if asked != 2 {
+		t.Fatalf("the unlock a silent CYFR met asked %d times", asked)
+	}
+}
+
+// An old setup link pasted at a restored CYFR that does not know this
+// device brings its token, which CYFR refuses each time, as it would one
+// not its own: the person reads the way in that brings none, and that way,
+// the entry the list keeps, opens. A pause says nothing of it.
+func TestUnlock_AnOldSetupLinkARestoredCYFRRefusesSaysTheWayIn(t *testing.T) {
+	home := newFakeHome(t)
+	l := linkOf(t, "")
+	clients := &memoryClients{c: ClientRecord{Link: l.String(), InstallKey: link.NewInstallKey()}}
+	dir := t.TempDir()
+	old := device(t, home, dir, clients, home.setupToken)
+	p := enrolled(t, home, old)
+	old.Lock("")
+	home.restoreWithout()
+
+	pasted := device(t, home, dir, clients, home.setupToken)
+	pasted.Unlock(t.Context(), []byte(string(p)))
+	if said := pasted.View().Notice; pasted.Unlocked() || !strings.Contains(said, "This setup link no longer works.") || !strings.HasSuffix(said, SetUpAlready) {
+		t.Fatalf("the old setup link: unlocked %v, %q", pasted.Unlocked(), said)
+	}
+	pasted.Lock("")
+	listed := device(t, home, dir, clients, "")
+	listed.Unlock(t.Context(), []byte(string(p)))
+	if !listed.Unlocked() {
+		t.Fatalf("the CYFR kept in the list: %q", listed.View().Notice)
+	}
+}
+
+// A device CYFR holds no row for is let in by no one but the door: refused
+// there, it reads the door's own sentence, keeps no certificate, and each
+// unlock says one hello.
+func TestUnlock_ADeviceARestoreForgotIsNeverLetInUnallowed(t *testing.T) {
 	home := newFakeHome(t)
 	b := newBox(t, home, t.TempDir())
 	p := setUpAndOpen(t, home, b)
 	b.post("/lock", nil)
-	home.revoke()
+	home.restoreWithout()
+	home.mu.Lock()
+	home.members, home.doorTells = map[string]bool{}, true
+	home.mu.Unlock()
+
+	for n := 2; n <= 3; n++ {
+		b.post("/unlock", url.Values{"secret": {p}})
+		if page := b.page(); b.shell.Unlocked() || !strings.Contains(page, doorRefusal) || strings.Contains(page, "did not accept") {
+			t.Fatalf("a device the door refuses: unlocked %v\n%s", b.shell.Unlocked(), page)
+		}
+		if c := b.client(); len(c.Certificate) != 0 || c.ClientID != "" {
+			t.Fatalf("the client kept %+v", c)
+		}
+		if hellos := home.hellosSeen(); len(hellos) != n || hellos[n-1]["admission"] != nil {
+			t.Fatalf("hellos %v", hellos)
+		}
+	}
+
+	// Invited again, it brings that invitation as any new device does.
+	home.mu.Lock()
+	home.invitation = "inv_again"
+	home.mu.Unlock()
+	b = newBoxAt(t, home, b.dir, home.accounts.URL(), func(c *Config) { c.Invitation = "inv_again" })
+	ticketOf(t, b.post("/unlock", url.Values{"secret": {p}}), home)
+}
+
+// A proof CYFR refuses, made against its own challenge, is no certificate
+// it does not know: the unlock is refused as it is, says no hello, and the
+// certificate stays.
+func TestUnlock_ARefusedProofKeepsTheCertificateAndSaysNoHello(t *testing.T) {
+	home := newFakeHome(t)
+	b := newBox(t, home, t.TempDir())
+	p := setUpAndOpen(t, home, b)
+	b.post("/lock", nil)
+	held := b.client()
+	home.mu.Lock()
+	home.refuseProofs = true
+	home.mu.Unlock()
 
 	b.post("/unlock", url.Values{"secret": {p}})
-	const told = "CYFR does not take this device now: it was removed, CYFR does not admit your account, " +
-		"or CYFR was restored from a backup, which suspends every device. Unlocking it again asks CYFR again."
-	if page := b.page(); !strings.Contains(page, told) || b.shell.Unlocked() {
-		t.Fatalf("the refused certificate was not told as a restore may be why:\n%s", page)
+	if page := b.page(); b.shell.Unlocked() || !strings.Contains(page, "CYFR did not accept this device's proof.") {
+		t.Fatalf("a refused proof: unlocked %v\n%s", b.shell.Unlocked(), page)
 	}
-	if c := b.client(); c.ClientID != "pcl_1" || len(c.Certificate) != 0 {
-		t.Fatalf("the client kept %+v", c)
+	if c := b.client(); string(c.Certificate) != string(held.Certificate) || len(home.hellosSeen()) != 1 {
+		t.Fatalf("the client %+v after %d hellos", c, len(home.hellosSeen()))
 	}
-	ticketOf(t, b.post("/unlock", url.Values{"secret": {p}}), home)
-	if hellos := home.hellosSeen(); len(hellos) != 2 {
-		t.Fatalf("hellos %v", hellos)
+}
+
+// Whatever answers in CYFR's place and takes no certificate gets one hello
+// an unlock, carrying no capability: the refusal after it ends the unlock.
+func TestUnlock_ACYFRThatTakesNoCertificateGetsOneHello(t *testing.T) {
+	for code, said := range map[websocket.StatusCode]string{4401: "CYFR did not accept this device's proof.", 4403: "CYFR does not take this device now"} {
+		t.Run(fmt.Sprint(int(code)), func(t *testing.T) {
+			home := newFakeHome(t)
+			b := newBox(t, home, t.TempDir())
+			p := setUpAndOpen(t, home, b)
+			b.post("/lock", nil)
+			home.mu.Lock()
+			home.closeWith = code
+			home.mu.Unlock()
+			b.post("/unlock", url.Values{"secret": {p}})
+			if page := b.page(); b.shell.Unlocked() || !strings.Contains(page, said) {
+				t.Fatalf("unlocked %v\n%s", b.shell.Unlocked(), page)
+			}
+			if hellos := home.hellosSeen(); len(hellos) != 2 || hellos[1]["admission"] != nil {
+				t.Fatalf("hellos %v", hellos)
+			}
+		})
 	}
 }
 
@@ -1238,6 +1568,37 @@ func TestConfirm_DrawsWhatARemovalOfAPersonsDiskTakes(t *testing.T) {
 	}
 }
 
+// The window a confirmation is drawn in holds the keyboard in its
+// passphrase box, the one box it has, after a refused passphrase too, and
+// reads the change again once it waited past what its answer may sign: one
+// still waiting is asked afresh, and one made or ended elsewhere is said
+// to be, in a window that closes by itself and offers nothing more.
+func TestConfirm_ItsWindowTakesTheKeyboardAndGoesOnceTheChangeIsOver(t *testing.T) {
+	home, b, p := confirmable(t)
+	const again = `<meta http-equiv="refresh" content="60;url=/confirm?ref=cnr_1">`
+	asks := func(page string) {
+		t.Helper()
+		if strings.Count(page, "autofocus") != 1 || !strings.Contains(page, `autocomplete="off" autofocus></label>`) ||
+			!strings.Contains(page, again) || !strings.Contains(page, "Add the credential github?") {
+			t.Fatalf("the confirmation's window:\n%s", page)
+		}
+	}
+	draw := func() string { return body(b.do(http.MethodGet, "/confirm?ref=cnr_1", "", nil)) }
+	asks(draw())
+	asks(body(b.post("/confirm/decide", url.Values{"ref": {"cnr_1"}, "decision": {"confirm"}, "secret": {otherPassphrase(t, p)}})))
+	b.now.Add(int64(61 * time.Second))
+	asks(draw())
+
+	home.mu.Lock()
+	delete(home.pending, "cnr_1")
+	home.mu.Unlock()
+	page := draw()
+	if !strings.Contains(page, "<script>"+closeScript+"</script>") || !strings.Contains(page, "That change was made or ended already") ||
+		strings.Contains(page, "<form") || strings.Contains(page, again) {
+		t.Fatalf("the window of a change that is over:\n%s", page)
+	}
+}
+
 func TestConfirm_CancelTimeoutOrAChangedPreviewSignsNothing(t *testing.T) {
 	home, b, p := confirmable(t)
 	decide := func(decision string) string {
@@ -1329,7 +1690,7 @@ func TestConfirm_ARefreshItCannotReadTakesTheQuestionAway(t *testing.T) {
 		{"held and unreadable", unreadableConfirmation, func(home *fakeHome) {
 			delete(home.pending["cnr_1"]["words"].(map[string]any), "sentence")
 		}},
-		{"no longer held", "CYFR holds no open confirmation by that name", func(home *fakeHome) {
+		{"no longer held", "That change was made or ended already, so there is nothing to confirm.", func(home *fakeHome) {
 			delete(home.pending, "cnr_1")
 		}},
 	} {
