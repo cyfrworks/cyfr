@@ -985,28 +985,119 @@ func TestChannel_AnEndedStandingLocksTheBox(t *testing.T) {
 	_ = websocket.StatusNormalClosure
 }
 
-// A restore suspends every device, so the box's certificate is refused at
-// its first unlock after one: the screen says a restore may be why, drops
-// the certificate, and the next unlock says hello again and is admitted.
-func TestChannel_ACertificateARestoreSuspendedIsToldAndHelloedAgain(t *testing.T) {
+// A CYFR restored from a copy that held this device suspends it, and one
+// restored from a copy made before the device was added holds no row for
+// it. Either way the one unlock after it drops the certificate CYFR does
+// not take, says hello again with no capability and is admitted as the
+// door decides: the person types once and reads of no refusal.
+func TestUnlock_AfterARestoreTheOneUnlockSaysHelloAgain(t *testing.T) {
+	for name, restore := range map[string]func(*fakeHome){
+		"a copy that held it":     (*fakeHome).revoke,
+		"a copy made before it":   (*fakeHome).restoreWithout,
+		"the same copy once more": func(h *fakeHome) { h.revoke(); h.restoreWithout() },
+	} {
+		t.Run(name, func(t *testing.T) {
+			home := newFakeHome(t)
+			b := newBox(t, home, t.TempDir())
+			p := setUpAndOpen(t, home, b)
+			b.post("/lock", nil)
+			held := b.client()
+			restore(home)
+
+			w := b.post("/unlock", url.Values{"secret": {p}})
+			if !b.shell.Unlocked() {
+				t.Fatalf("the unlock after a restore says:\n%s", b.page())
+			}
+			ticketOf(t, w, home)
+			if said := body(w); strings.Contains(said, `class="notice"`) {
+				t.Fatalf("the admitted device was told of a refusal:\n%s", said)
+			}
+			if hellos := home.hellosSeen(); len(hellos) != 2 || hellos[1]["admission"] != nil {
+				t.Fatalf("hellos %v", hellos)
+			}
+			if c := b.client(); len(c.Certificate) == 0 || string(c.Certificate) == string(held.Certificate) {
+				t.Fatalf("the client kept %+v", c)
+			}
+		})
+	}
+}
+
+// A device CYFR holds no row for is let in by no one but the door: refused
+// there, it reads the door's own sentence, keeps no certificate, and each
+// unlock says one hello.
+func TestUnlock_ADeviceARestoreForgotIsNeverLetInUnallowed(t *testing.T) {
 	home := newFakeHome(t)
 	b := newBox(t, home, t.TempDir())
 	p := setUpAndOpen(t, home, b)
 	b.post("/lock", nil)
-	home.revoke()
+	home.restoreWithout()
+	home.mu.Lock()
+	home.members, home.doorTells = map[string]bool{}, true
+	home.mu.Unlock()
+
+	for n := 2; n <= 3; n++ {
+		b.post("/unlock", url.Values{"secret": {p}})
+		if page := b.page(); b.shell.Unlocked() || !strings.Contains(page, doorRefusal) || strings.Contains(page, "did not accept") {
+			t.Fatalf("a device the door refuses: unlocked %v\n%s", b.shell.Unlocked(), page)
+		}
+		if c := b.client(); len(c.Certificate) != 0 || c.ClientID != "" {
+			t.Fatalf("the client kept %+v", c)
+		}
+		if hellos := home.hellosSeen(); len(hellos) != n || hellos[n-1]["admission"] != nil {
+			t.Fatalf("hellos %v", hellos)
+		}
+	}
+
+	// Invited again, it brings that invitation as any new device does.
+	home.mu.Lock()
+	home.invitation = "inv_again"
+	home.mu.Unlock()
+	b = newBoxAt(t, home, b.dir, home.accounts.URL(), func(c *Config) { c.Invitation = "inv_again" })
+	ticketOf(t, b.post("/unlock", url.Values{"secret": {p}}), home)
+}
+
+// A proof CYFR refuses, made against its own challenge, is no certificate
+// it does not know: the unlock is refused as it is, says no hello, and the
+// certificate stays.
+func TestUnlock_ARefusedProofKeepsTheCertificateAndSaysNoHello(t *testing.T) {
+	home := newFakeHome(t)
+	b := newBox(t, home, t.TempDir())
+	p := setUpAndOpen(t, home, b)
+	b.post("/lock", nil)
+	held := b.client()
+	home.mu.Lock()
+	home.refuseProofs = true
+	home.mu.Unlock()
 
 	b.post("/unlock", url.Values{"secret": {p}})
-	const told = "CYFR does not take this device now: it was removed, CYFR does not admit your account, " +
-		"or CYFR was restored from a backup, which suspends every device. Unlocking it again asks CYFR again."
-	if page := b.page(); !strings.Contains(page, told) || b.shell.Unlocked() {
-		t.Fatalf("the refused certificate was not told as a restore may be why:\n%s", page)
+	if page := b.page(); b.shell.Unlocked() || !strings.Contains(page, "CYFR did not accept this device's proof.") {
+		t.Fatalf("a refused proof: unlocked %v\n%s", b.shell.Unlocked(), page)
 	}
-	if c := b.client(); c.ClientID != "pcl_1" || len(c.Certificate) != 0 {
-		t.Fatalf("the client kept %+v", c)
+	if c := b.client(); string(c.Certificate) != string(held.Certificate) || len(home.hellosSeen()) != 1 {
+		t.Fatalf("the client %+v after %d hellos", c, len(home.hellosSeen()))
 	}
-	ticketOf(t, b.post("/unlock", url.Values{"secret": {p}}), home)
-	if hellos := home.hellosSeen(); len(hellos) != 2 {
-		t.Fatalf("hellos %v", hellos)
+}
+
+// Whatever answers in CYFR's place and takes no certificate gets one hello
+// an unlock, carrying no capability: the refusal after it ends the unlock.
+func TestUnlock_ACYFRThatTakesNoCertificateGetsOneHello(t *testing.T) {
+	for code, said := range map[websocket.StatusCode]string{4401: "CYFR did not accept this device's proof.", 4403: "CYFR does not take this device now"} {
+		t.Run(fmt.Sprint(int(code)), func(t *testing.T) {
+			home := newFakeHome(t)
+			b := newBox(t, home, t.TempDir())
+			p := setUpAndOpen(t, home, b)
+			b.post("/lock", nil)
+			home.mu.Lock()
+			home.closeWith = code
+			home.mu.Unlock()
+			b.post("/unlock", url.Values{"secret": {p}})
+			if page := b.page(); b.shell.Unlocked() || !strings.Contains(page, said) {
+				t.Fatalf("unlocked %v\n%s", b.shell.Unlocked(), page)
+			}
+			if hellos := home.hellosSeen(); len(hellos) != 2 || hellos[1]["admission"] != nil {
+				t.Fatalf("hellos %v", hellos)
+			}
+		})
 	}
 }
 

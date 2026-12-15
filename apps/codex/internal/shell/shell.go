@@ -1857,8 +1857,12 @@ func (e elsewhereError) Error() string { return string(e) }
 // unlocked from here until a lock, at a CYFR whose account service is the
 // one the key's account is at. A device this CYFR has not certified
 // says hello first, dropping a certificate it holds that it will not
-// present; one whose standing ended here keeps no certificate, so its
-// next unlock says hello again.
+// present. So does one whose certificate this CYFR does not take any more,
+// its standing ended (ErrRevoked) or its client unknown here (ErrUnknown),
+// as a restore leaves it: the certificate is dropped and the same unlock
+// says one hello, and the CYFR's door decides. A client unknown here is
+// dropped with its certificate, so this device is a new one there, which
+// may bring an invitation. A refused proof drops nothing.
 func (s *Shell) connect(ctx context.Context, key *holder.Key) error {
 	if err := s.watched(); err != nil {
 		return err
@@ -1874,9 +1878,18 @@ func (s *Shell) connect(ctx context.Context, key *holder.Key) error {
 	d := Dialer{Address: s.cfg.Address, Client: s.cfg.Client}
 	var ch *Channel
 	var err error
-	if s.certified() {
+	certified := s.certified()
+	if certified {
 		ch, err = d.Open(ctx, Device{Binding: s.binding(), Certificate: s.here.Certificate}, key, s.report, renewed)
-	} else {
+		certified = !errors.Is(err, ErrRevoked) && !errors.Is(err, ErrUnknown)
+	}
+	if !certified {
+		if !s.current() {
+			return errLocked
+		}
+		if errors.Is(err, ErrUnknown) {
+			s.here.ClientID = ""
+		}
 		if len(s.here.Certificate) > 0 {
 			s.forget()
 		}
@@ -1978,10 +1991,12 @@ func (s *Shell) admitted(a Admitted) error {
 }
 
 // forget drops the certificate of a standing that ended here, keeping the
-// client id, so the next unlock says hello without a capability.
+// client id this shell holds, where it holds one, so the next hello brings
+// no capability.
 func (s *Shell) forget() {
 	s.here.Certificate = nil
-	_ = s.cfg.Clients.Update(func(c *ClientRecord) bool { c.Certificate = nil; return true })
+	id := s.here.ClientID
+	_ = s.cfg.Clients.Update(func(c *ClientRecord) bool { c.ClientID, c.Certificate = id, nil; return true })
 }
 
 // renewed persists a certificate the CYFR issued to a channel of g. It

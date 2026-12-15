@@ -71,6 +71,13 @@ var (
 	// ErrRefused is a proof the home refused (4401) or a frame it refused
 	// (4400).
 	ErrRefused = errors.New("CYFR refused this screen's proof")
+	// errUnproven is that refusal as the close code 4401 says it.
+	errUnproven = fmt.Errorf("%w (4401)", ErrRefused)
+	// ErrUnknown is a certificate the home cannot challenge, closed 4401
+	// before any challenge: it holds no row for the client the certificate
+	// names, as one restored from a copy made before this device was added
+	// holds none. No proof was asked for and none was refused.
+	ErrUnknown = fmt.Errorf("%w: CYFR holds no device by this certificate", ErrRefused)
 )
 
 // Device is what a certified device presents on its channel.
@@ -309,18 +316,23 @@ func admittedHere(m message, h Hello, home string) (Admitted, error) {
 
 // handshake is the connection's one proof: connect (or renew), the
 // challenge for that purpose, the proof, then certificate (on a renewal)
-// and standing.
+// and standing. Closed 4401 before the challenge, it is ErrUnknown.
 func (c *Channel) handshake(ctx context.Context, asked string) error {
 	if err := c.send(ctx, map[string]any{"type": asked, "client_id": c.device.ClientID, "certificate": c.device.Certificate}); err != nil {
 		return err
 	}
+	challenged := false
 	for {
 		m, err := c.recv(ctx)
 		if err != nil {
+			if !challenged && errors.Is(err, errUnproven) {
+				return ErrUnknown
+			}
 			return err
 		}
 		switch m.Type {
 		case "challenge":
+			challenged = true
 			ch, err := Challenge(m.Challenge, asked, c.device.Binding)
 			if err != nil {
 				return err
@@ -416,7 +428,9 @@ func closeReason(err error) error {
 		return ErrRevoked
 	case 4408:
 		return ErrRenew
-	case 4400, 4401:
+	case 4401:
+		return errUnproven
+	case 4400:
 		return ErrRefused
 	}
 	return fmt.Errorf("%w (%v)", ErrUnavailable, err)
