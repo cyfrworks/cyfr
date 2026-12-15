@@ -1430,8 +1430,10 @@ out of memory.
 This assumes you've completed the Quick Start in the [README](README.md) (install, first run, server running).
 
 ```bash
-# 1. Start CYFR, open the setup link it prints in a browser and set up your account,
-#    then make an API key on CYFR's API Keys page for the command line
+# 1. Start CYFR, open the setup link it prints and set up your account, then make an API
+#    key on CYFR's API Keys page for the command line. Over SSH the link is for the CYFR
+#    app alone. For a browser, `cyfr access browser` shows the ways; run again with the
+#    one you pick, such as `cyfr access browser tailnet`, it prints the browser's link
 cyfr up
 export CYFR_TOKEN=cyfr_sk_...
 
@@ -1441,7 +1443,8 @@ export CYFR_TOKEN=cyfr_sk_...
 
 # 2b. Or create a new reagent from scratch
 cyfr new reagent my-api
-#     Edit data/athanors/{athanor_id}/entries/local/r/my-api/0.1.0/src/src/lib.rs
+#     Edit entries/local/r/my-api/0.1.0/src/src/lib.rs on the console's Files page,
+#     or at a terminal with cyfr call file
 cyfr build compile r:local.my-api:0.1.0
 
 # 3. Create an API key for your app (confirm it in Prism or on the box)

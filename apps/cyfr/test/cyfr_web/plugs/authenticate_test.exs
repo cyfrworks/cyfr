@@ -95,6 +95,61 @@ defmodule CyfrWeb.Plugs.AuthenticateTest do
     end
   end
 
+  # A key a declared restore suspended is its holder's to learn of: it says
+  # it waits and where, a revoked one still says it was revoked, and one
+  # this CYFR does not know reads as any wrong key.
+  describe "call/2 — a key that waits since a restore" do
+    test "says it waits to be re-enabled, and a revoked or unknown key says what it did",
+         %{conn: conn} do
+      %{athanor_id: athanor_id, token: token} = signed_in!()
+
+      {:ok, ctx} =
+        Sanctum.Caller.establish(instance(), token,
+          refresh: false,
+          entry: :loopback,
+          via: :screen
+        )
+
+      [waits, revoked] =
+        for name <- ["waits", "gone"] do
+          {:ok, %{api_key: key}} =
+            Sanctum.TestContext.confirming(
+              ctx,
+              &Sanctum.ApiKey.create(&1, %{name: name, scope: []})
+            )
+
+          key
+        end
+
+      flag! = fn name, set ->
+        {1, _} =
+          Arca.Repo.update_all(
+            from(k in Arca.Schemas.ApiKey,
+              where: k.athanor_id == ^athanor_id and k.name == ^name
+            ),
+            set: set
+          )
+      end
+
+      flag!.("waits", suspended: true)
+      flag!.("gone", suspended: true, revoked: true)
+
+      for {key, said} <- [
+            {waits,
+             "This API key waits to be re-enabled, since this CYFR was restored from a backup — " <>
+               "open CYFR and press Re-enable beside the key, under This CYFR was restored " <>
+               "from a backup"},
+            {revoked, "API key has been revoked"},
+            {"cyfr_sk_invalid123456789012345678", "Invalid API key"}
+          ] do
+        assert [
+                 {401, %{"error" => %{"code" => -33002, "message" => ^said}}, ["Bearer"]},
+                 {401, %{"code" => "unauthenticated", "message" => ^said}, ["Bearer"]}
+               ] = answer(conn, "Bearer " <> key)
+      end
+    end
+  end
+
   # A key is the one credential at this plug: a person's session token is
   # refused there as a wrong key is, in the same status, words and
   # challenge, whatever became of the session, so the answer says nothing

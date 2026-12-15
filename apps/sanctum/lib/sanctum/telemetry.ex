@@ -165,10 +165,14 @@ defmodule Sanctum.Telemetry do
     do:
       :telemetry.execute(@caller_invalidated_event, %{count: 1}, %{instance: instance, hash: hash})
 
-  @doc "A session was minted. No token travels — a subscriber adopts its own."
-  @spec session_created(Prima.Instance.t()) :: :ok
-  def session_created(instance),
-    do: :telemetry.execute(@session_created_event, %{count: 1}, %{instance: instance})
+  @doc "A session of `user_id` was minted. No token travels — a subscriber adopts its own."
+  @spec session_created(Prima.Instance.t(), String.t()) :: :ok
+  def session_created(instance, user_id) when is_binary(user_id),
+    do:
+      :telemetry.execute(@session_created_event, %{count: 1}, %{
+        instance: instance,
+        user_id: user_id
+      })
 
   @doc """
   Sessions of `user_id` were retired, every one or only some (those a

@@ -967,7 +967,7 @@ defmodule Sanctum.ApiKeyTest do
   end
 
   describe "a key a declared restore suspended" do
-    test "authenticates nothing, refused as a revoked key is", %{ctx: ctx} do
+    test "authenticates nothing, and its refusal says it waits", %{ctx: ctx} do
       {:ok, %{api_key: raw}} = create_key(ctx, %{name: "restored", scope: []})
       assert {:ok, _} = ApiKey.validate(instance(), raw, [])
 
@@ -981,7 +981,7 @@ defmodule Sanctum.ApiKeyTest do
 
       assert {:error, :suspended} = ApiKey.validate(instance(), raw, [])
 
-      assert {:error, :revoked} =
+      assert {:error, :suspended} =
                Sanctum.Caller.establish(instance(), {:api_key, raw},
                  client_ip: "127.0.0.1",
                  via: :mcp

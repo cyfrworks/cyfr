@@ -296,6 +296,15 @@ defmodule PrismWeb.SystemLayerRestoreTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    test "stands above the shelf, which would cover its last row", %{view: view} do
+      assert has_element?(
+               view,
+               ~s{[data-test="restore-checklist"][class~="bottom-[calc(var(--canvas-shelf-height)+1rem)]"]}
+             )
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     test "a re-enable the checklist does not offer here dispatches nothing",
          %{view: view, user: user, ids: ids} do
       for {operation, id} <- [
