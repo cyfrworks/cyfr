@@ -1253,6 +1253,7 @@ func (s *Shell) createOpened(ctx context.Context, name, accepted string, secret 
 		return ""
 	}
 	key, err := openKey(s.rec, secret)
+	erase(secret) // before any network; the deferred one is every other exit's
 	if err != nil {
 		s.say("%s", s.sentence(err))
 		return ""
@@ -1842,6 +1843,7 @@ func (s *Shell) unlock(ctx context.Context, secret []byte) string {
 		s.key = nil
 	}
 	key, err := openKey(s.rec, secret)
+	erase(secret) // before any network; the deferred one is every other exit's
 	if err != nil {
 		s.say("%s", s.sentence(err))
 		return ""
@@ -1941,6 +1943,11 @@ func (s *Shell) connect(ctx context.Context, key *holder.Key) error {
 			code := s.cfg.Invitation
 			s.cfg.Invitation = ""
 			_ = s.cfg.Clients.Update(func(c *ClientRecord) bool { return c.spend(code) })
+		case admission["setup"] != nil && !refused.Pause() && s.here.Link != "":
+			// A setup link's token, pasted at a CYFR that may be set up
+			// already. Its refusal carries no class of its own to drop the
+			// token by, so the person is told the way in that brings none.
+			err = &refusal.Error{Class: refused.Class, Message: refused.Message + " " + SetUpAlready}
 		case admission == nil && s.here.ClientID == "" && s.here.Link != "" && refused.Class == "forbidden":
 			// A first hello that brought nothing, refused by the door of a
 			// CYFR this computer reaches by its link: a newcomer's way in
@@ -1976,6 +1983,11 @@ func (s *Shell) connect(ctx context.Context, key *holder.Key) error {
 // no setup token and no invitation, at a CYFR reached by its link: what a
 // newcomer does next.
 const Uninvited = "If you were sent an invitation link, paste it in Connect, then unlock again."
+
+// SetUpAlready follows the refusal of a first hello that brought a setup
+// link's token, at a CYFR reached by that link: its entry in the app's
+// list opens with the link alone (desktop's connect).
+const SetUpAlready = "If this CYFR is set up already, press Connect on the left, then press this CYFR in the list: it opens without the setup link."
 
 // admission is the capability a first hello brings and the transport it
 // goes by: none once this CYFR admitted this device (the door decides),
@@ -2528,6 +2540,7 @@ func (s *Shell) Decide(ctx context.Context, ref string, confirm bool, secret []b
 		return
 	}
 	fresh, err := openKey(s.rec, secret)
+	erase(secret) // before any network; the deferred one is every other exit's
 	if err != nil {
 		s.say("%s", s.sentence(err))
 		return
@@ -2675,6 +2688,7 @@ func (s *Shell) DecidePasskey(ctx context.Context, ref, digest string, approve b
 		return false
 	}
 	fresh, err := openKey(s.rec, secret)
+	erase(secret) // before any network; the deferred one is every other exit's
 	if err != nil {
 		s.say("%s", s.sentence(err))
 		return false

@@ -22,9 +22,12 @@ a{color:#7fd6d0}.decide{position:sticky;bottom:0;background:#0b1418;padding:.3re
 // field's own refusal, "Please fill out this field.", as the tooltip of
 // one without a title wherever the pointer rests on it empty, as it does
 // on a page answering a refused PIN or passphrase typed with Return.
+//
+// Every refresh names the page it goes to: a page may be the answer to a
+// POST, whose own address answers no GET.
 var pages = template.Must(template.New("page").Parse(`<!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
-{{if or .Waiting .Unwatched .Unreached}}<meta http-equiv="refresh" content="{{if .Silent}}15{{else}}2{{end}}">{{end}}
+{{if or .Waiting .Unwatched .Unreached}}<meta http-equiv="refresh" content="{{if .Silent}}15{{else}}2{{end}};url=/">{{end}}
 {{if .Reread}}<meta http-equiv="refresh" content="{{.Reread}}">{{end}}
 <title>CYFR</title><style>` + style + `</style>
 <main{{if .Proof}} data-proof="{{.Proof}}"{{end}}{{if .To}} data-to="{{.To}}"{{end}}>

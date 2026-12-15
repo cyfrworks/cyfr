@@ -661,7 +661,7 @@ func warnings(r disk.Report) []string {
 	}
 	var out []string
 	if v := named[disk.Unencrypted]; len(v) > 0 {
-		out = append(out, "This device keeps its data unencrypted, whoever takes it reads everything: its "+strings.Join(v, " and its ")+" "+are(v)+" not encrypted. "+
+		out = append(out, "This device keeps data unencrypted: whoever takes it reads what is on its "+strings.Join(v, " and its ")+", which "+are(v)+" not encrypted. "+
 			"Keep this device where only people you trust can reach it, or install its system again with disk encryption turned on.")
 	}
 	if v := named[disk.Unknown]; len(v) > 0 {

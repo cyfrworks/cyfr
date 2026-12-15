@@ -169,6 +169,22 @@ func (b *box) page() string {
 	return html.UnescapeString(b.do(http.MethodGet, "/", "", nil).Body.String())
 }
 
+var refreshShape = regexp.MustCompile(`http-equiv="refresh" content="[0-9]+;url=([^"]+)"`)
+
+// refreshed is the page the refresh of page goes to, which answers a GET.
+func (b *box) refreshed(page string) string {
+	b.t.Helper()
+	m := refreshShape.FindStringSubmatch(page)
+	if m == nil {
+		b.t.Fatalf("the page names no page it refreshes to:\n%s", page)
+	}
+	w := b.do(http.MethodGet, m[1], "", nil)
+	if w.Code != http.StatusOK {
+		b.t.Fatalf("the refresh to %s answered %d", m[1], w.Code)
+	}
+	return body(w)
+}
+
 // hides waits for the hide a lock begins with. The lock marks the shell
 // closed before it publishes its page and hides the screen, so a test that
 // reads the page or the hides waits for this, not for Unlocked.
@@ -271,7 +287,7 @@ func TestADeviceOfACYFRElsewhereShowsNoDataVolume(t *testing.T) {
 	if strings.Contains(page, "data volume") {
 		t.Fatalf("a device of a CYFR elsewhere speaks of a data volume:\n%s", page)
 	}
-	if !strings.Contains(page, "its system disk is not encrypted") {
+	if !strings.Contains(page, "whoever takes it reads what is on its system disk, which is not encrypted. ") {
 		t.Fatalf("the device's own system disk is not warned of:\n%s", page)
 	}
 }
@@ -284,7 +300,7 @@ func TestSetup_WarnsOnceOfEveryUnencryptedDisk(t *testing.T) {
 		both disk.State
 		said string
 	}{
-		{disk.Unencrypted, "This device keeps its data unencrypted, whoever takes it reads everything: its system disk and its CYFR data volume are not encrypted. " +
+		{disk.Unencrypted, "This device keeps data unencrypted: whoever takes it reads what is on its system disk and its CYFR data volume, which are not encrypted. " +
 			"Keep this device where only people you trust can reach it, or install its system again with disk encryption turned on."},
 		{disk.Unknown, "Whether this device's system disk and its CYFR data volume are encrypted could not be determined."},
 	} {
@@ -339,7 +355,7 @@ func TestSetup_MakesTheAccountAndOpensPrism(t *testing.T) {
 	home := newFakeHome(t)
 	b := newBox(t, home, t.TempDir())
 
-	if !strings.Contains(b.page(), "This device keeps its data unencrypted, whoever takes it reads everything: its CYFR data volume is not encrypted. "+
+	if !strings.Contains(b.page(), "This device keeps data unencrypted: whoever takes it reads what is on its CYFR data volume, which is not encrypted. "+
 		"Keep this device where only people you trust can reach it, or install its system again with disk encryption turned on.") {
 		t.Fatal("setup does not warn about the unencrypted data volume")
 	}
@@ -598,13 +614,19 @@ func TestLocked_AnOpenAppLearnsItMustBeLetInAgain(t *testing.T) {
 			home.down.Store(true)
 			answer(fmt.Errorf("%w (no answer)", link.ErrNotLetIn))
 			home.restoreWithout()
+			// From here the page is followed as the engine does, by its own
+			// refresh: the answer to the unlock's POST too.
+			page := ""
 			if went == "open" {
 				b.hides("CYFR gone away")
+				page = b.page()
 			} else {
-				b.post("/unlock", url.Values{"secret": {p}})
+				page = body(b.post("/unlock", url.Values{"secret": {p}}))
 			}
-			becomesTrue(t, "this computer's request on the lock page", func() bool { return strings.Contains(b.page(), request) })
-			page := b.page()
+			becomesTrue(t, "this computer's request on the lock page", func() bool {
+				page = b.refreshed(page)
+				return strings.Contains(page, request)
+			})
 			for _, want := range []string{code, check, "Check that it is running", "Devices", "<svg"} {
 				if !strings.Contains(page, want) {
 					t.Errorf("the page has no %q:\n%s", want, page)
@@ -1154,6 +1176,88 @@ func TestUnlock_AfterARestoreTheOneUnlockSaysHelloAgain(t *testing.T) {
 				t.Fatalf("the client kept %+v", c)
 			}
 		})
+	}
+}
+
+// What the person typed is erased as soon as the key has answered: none of
+// it is left while the unlock goes on to CYFR, a second time after a
+// restore, or asks the link; nor while a confirmation is answered.
+func TestUnlock_TheTypedSecretIsGoneBeforeAnyNetwork(t *testing.T) {
+	home, b, p := confirmable(t)
+	b.do(http.MethodGet, "/confirm?ref=cnr_1", "", nil)
+	var typed []byte
+	asked := 0
+	gone := func(where string) {
+		asked++
+		if !bytes.Equal(typed, make([]byte, len(typed))) {
+			t.Errorf("%s: the typed secret is still there", where)
+		}
+	}
+	home.mu.Lock()
+	home.answering = func(op string, _ map[string]any) {
+		if op == "confirmation.request" {
+			gone(op)
+		}
+	}
+	home.mu.Unlock()
+	typed = []byte(p)
+	b.shell.Decide(t.Context(), "cnr_1", true, typed)
+	if asked != 1 || len(home.confirmed) != 1 {
+		t.Fatalf("the confirmation was asked %d times, confirmed %d", asked, len(home.confirmed))
+	}
+
+	b.shell.Lock("")
+	home.revoke()
+	down := false
+	b.shell.cfg.Client.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path == "/device/websocket" {
+			gone("a connection to CYFR")
+			if down {
+				return nil, errors.New("no answer")
+			}
+		}
+		return http.DefaultTransport.RoundTrip(r)
+	})
+	asked, typed = 0, []byte(p)
+	b.shell.Unlock(t.Context(), typed)
+	if asked != 2 || !b.shell.Unlocked() {
+		t.Fatalf("the unlock after a restore connected %d times, unlocked %v", asked, b.shell.Unlocked())
+	}
+
+	b.shell.Lock("")
+	down = true
+	b.shell.cfg.Ask = func(context.Context) error { gone("the link"); return link.ErrNotLetIn }
+	asked, typed = 0, []byte(p)
+	b.shell.Unlock(t.Context(), typed)
+	if asked != 2 {
+		t.Fatalf("the unlock a silent CYFR met asked %d times", asked)
+	}
+}
+
+// An old setup link pasted at a restored CYFR that does not know this
+// device brings its token, which CYFR refuses each time, as it would one
+// not its own: the person reads the way in that brings none, and that way,
+// the entry the list keeps, opens. A pause says nothing of it.
+func TestUnlock_AnOldSetupLinkARestoredCYFRRefusesSaysTheWayIn(t *testing.T) {
+	home := newFakeHome(t)
+	l := linkOf(t, "")
+	clients := &memoryClients{c: ClientRecord{Link: l.String(), InstallKey: link.NewInstallKey()}}
+	dir := t.TempDir()
+	old := device(t, home, dir, clients, home.setupToken)
+	p := enrolled(t, home, old)
+	old.Lock("")
+	home.restoreWithout()
+
+	pasted := device(t, home, dir, clients, home.setupToken)
+	pasted.Unlock(t.Context(), []byte(string(p)))
+	if said := pasted.View().Notice; pasted.Unlocked() || !strings.Contains(said, "This setup link no longer works.") || !strings.HasSuffix(said, SetUpAlready) {
+		t.Fatalf("the old setup link: unlocked %v, %q", pasted.Unlocked(), said)
+	}
+	pasted.Lock("")
+	listed := device(t, home, dir, clients, "")
+	listed.Unlock(t.Context(), []byte(string(p)))
+	if !listed.Unlocked() {
+		t.Fatalf("the CYFR kept in the list: %q", listed.View().Notice)
 	}
 }
 
