@@ -358,7 +358,12 @@ defmodule PrismWeb.VaultLive do
          )}
 
       {:error, number} ->
-        {:noreply, unreadable(socket, :create, bad_line(number))}
+        {:noreply,
+         unreadable(
+           socket,
+           :create,
+           bad_line(number, fields_placeholder(socket.assigns.need_hint))
+         )}
     end
   end
 
@@ -444,7 +449,11 @@ defmodule PrismWeb.VaultLive do
       end
     else
       {:error, number} ->
-        {:noreply, unreadable(socket, {:rotate, id}, bad_line(number))}
+        held =
+          for %{id: ^id, field_names: [_ | _] = names} <- socket.assigns.entries, do: names
+
+        example = fields_placeholder(%{fields: List.flatten(held)})
+        {:noreply, unreadable(socket, {:rotate, id}, bad_line(number, example))}
 
       _ ->
         {:noreply, unreadable(socket, {:rotate, id}, "Rotate failed: bad payload revision")}
@@ -633,6 +642,12 @@ defmodule PrismWeb.VaultLive do
     do: {:noreply, socket |> fetch_shares() |> put_flash(:info, "Shared.")}
 
   def system_layer_report("share-" <> _entry_id, _outcome, socket), do: {:noreply, socket}
+
+  # A question's card answered on any of the person's screens may have let
+  # a reagent use an entry: what uses each is read again.
+  def system_layer_report("question-" <> _ref, _outcome, socket),
+    do: {:noreply, fetch_entries(socket)}
+
   def system_layer_report(_prompt_id, _outcome, _socket), do: :pass
 
   @impl true
@@ -768,8 +783,12 @@ defmodule PrismWeb.VaultLive do
   end
 
   # A line that does not read is named by its number, never its content: a
-  # value pasted without its FIELD= would otherwise be shown back.
-  defp bad_line(number), do: "Each line must be FIELD=value (line #{number} is not)"
+  # value pasted without its name would otherwise be shown back. The
+  # example is the field the form asks for, as its box shows it.
+  defp bad_line(number, example) do
+    "Line #{number} needs a name in front of the value: type the name, an equals sign, " <>
+      "then the value (#{example})"
+  end
 
   defp client_form, do: "vault-client-form"
 
@@ -1300,6 +1319,10 @@ defmodule PrismWeb.VaultLive do
   defp used_today(count) when is_integer(count), do: "#{count} requests today"
   defp used_today(_unread), do: "-"
 
+  # A sign-in that ran out, or a value a restore set aside, says what the
+  # person does about it with the row's own button.
+  defp status_label(%{status: "needs_reauth", kind: "oauth"}), do: "sign in again"
+  defp status_label(%{status: "needs_reauth"}), do: "enter it again"
   defp status_label(entry), do: entry.status
 
   defp status_class("active"), do: "text-emerald-500"
@@ -1552,7 +1575,7 @@ defmodule PrismWeb.VaultLive do
                 {readers_unread()}
               </div>
               <form
-                :if={@rotating == entry.id}
+                :if={@rotating == entry.id and entry.status != "revoked"}
                 id={rotate_form(entry.id)}
                 phx-update="ignore"
                 phx-submit="rotate"
@@ -1671,7 +1694,7 @@ defmodule PrismWeb.VaultLive do
                 Share
               </.button>
               <.button
-                :if={entry.kind != "oauth"}
+                :if={entry.kind != "oauth" and entry.status != "revoked"}
                 variant="ghost"
                 phx-click="show_rotate"
                 phx-value-id={entry.id}
@@ -1679,7 +1702,7 @@ defmodule PrismWeb.VaultLive do
                 Rotate
               </.button>
               <.button
-                :if={entry.kind == "oauth"}
+                :if={entry.kind == "oauth" and entry.status != "revoked"}
                 variant="ghost"
                 phx-click="reauthorize"
                 phx-value-id={entry.id}
@@ -1696,6 +1719,7 @@ defmodule PrismWeb.VaultLive do
                 Rename
               </.button>
               <.button
+                :if={entry.status != "revoked"}
                 variant="ghost"
                 phx-click="show_rebind"
                 phx-value-id={entry.id}
@@ -1704,6 +1728,7 @@ defmodule PrismWeb.VaultLive do
                 Change destination
               </.button>
               <.button
+                :if={entry.status != "revoked"}
                 variant="ghost"
                 phx-click="ask_revoke"
                 phx-value-id={entry.id}
@@ -1907,10 +1932,9 @@ defmodule PrismWeb.VaultLive do
       </.card>
 
       <!-- Rebind form: where an entry may go, and whether reagents read it -->
-      <.card :if={@rebinding}>
-        <% entry = Enum.find(@entries, &(&1.id == @rebinding)) %>
+      <.card :if={rebound(@entries, @rebinding)}>
+        <% entry = rebound(@entries, @rebinding) %>
         <form
-          :if={entry}
           id={"vault-rebind-form-" <> entry.id}
           phx-submit="rebind"
           class="space-y-4"
@@ -2138,6 +2162,11 @@ defmodule PrismWeb.VaultLive do
   defp readers_unknown,
     do: "Which programs and connections read this entry by its name could not be read."
 
+  # The entry whose destination is being changed; one revoked meanwhile has
+  # no form left open.
+  defp rebound(entries, id), do: Enum.find(entries, &(&1.id == id and &1.status != "revoked"))
+
+  defp renaming?(_renaming, %{status: "revoked"}), do: false
   defp renaming?(%{id: id}, %{id: id}), do: true
   defp renaming?(_renaming, _entry), do: false
 

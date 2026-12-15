@@ -224,6 +224,7 @@ defmodule PrismWeb.WebhooksLive do
       {:ok, %{message: message}} ->
         {:noreply,
          socket
+         |> close_edit(name)
          |> fetch_webhooks()
          |> put_flash(:info, message)}
 
@@ -233,6 +234,12 @@ defmodule PrismWeb.WebhooksLive do
   end
 
   def handle_event("rotate", %{"id" => name}, socket), do: rotate(socket, name)
+
+  # The edit form of a webhook that is gone saves nothing: it closes.
+  defp close_edit(%{assigns: %{editing_name: name}} = socket, name),
+    do: reset_form(socket, false, nil)
+
+  defp close_edit(socket, _name), do: socket
 
   # Rotating a secret needs a fresh confirmation: asked for through the
   # system layer, and repeated from `system_layer_repeat/4` once confirmed.
@@ -261,8 +268,22 @@ defmodule PrismWeb.WebhooksLive do
   # Submission helpers
   # ============================================================================
 
-  defp submit_create(socket, params, template_map),
-    do: create(socket, build_args(params, template_map))
+  # A create that names no header and leaves "Accept replayed deliveries"
+  # unticked is refused here, in the form's own words: the owner refuses it
+  # naming the arguments of its call (`Sanctum.Webhook.create/2`).
+  defp submit_create(socket, params, template_map) do
+    if blank?(params["timestamp_header"]) and blank?(params["idempotency_key_header"]) and
+         params["accept_replays"] != "on",
+       do:
+         {:noreply,
+          assign(
+            socket,
+            :form_error,
+            "Not created. Fill in Timestamp header or Idempotency key header, or tick Accept " <>
+              "replayed deliveries."
+          )},
+       else: create(socket, build_args(params, template_map))
+  end
 
   # Minting a webhook's secret needs a fresh confirmation: asked for
   # through the system layer, and repeated from `system_layer_repeat/4`
@@ -513,8 +534,6 @@ defmodule PrismWeb.WebhooksLive do
       <!-- Create / Edit form -->
       <.card :if={@show_form}>
         <form id="webhook-form" phx-submit="submit" phx-change="form_changed" class="space-y-4">
-          <div :if={@form_error} class="text-sm text-red-400">{@form_error}</div>
-
           <div class="grid grid-cols-2 gap-4">
             <div>
               <label class="block text-xs text-gray-500 uppercase mb-1">Name</label>
@@ -629,6 +648,16 @@ defmodule PrismWeb.WebhooksLive do
               class="w-full rounded-lg bg-gray-800 border border-gray-700 px-4 py-2 text-sm text-white font-mono focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
               phx-debounce="250"
             >{@form_args_template}</textarea>
+          </div>
+
+          <%!-- Beside the button, where the person is looking when it refuses. --%>
+          <div
+            :if={@form_error}
+            id="webhook-form-error"
+            class="text-sm text-red-400"
+            role="alert"
+          >
+            {@form_error}
           </div>
 
           <.button type="submit">

@@ -102,8 +102,10 @@ defmodule Opus.Feeds do
     do: Map.get(Prima.Feed.reasons(), reason, reason)
 
   @doc """
-  Bind a feed in the caller's athanor from the `feed.bind` arguments, in
-  this order:
+  Bind a feed in the caller's athanor from the `feed.bind` arguments. A
+  fire carries no key, so a key narrowed to named tools binds no other
+  (`Sanctum.ApiKey.admit_tool/2`), refused first as a run of one is. Then,
+  in this order:
 
     1. `reference` is resolved to its pinned installed version
        (`Compendium.resolve/2`); one not installed is `not_found`.
@@ -122,7 +124,8 @@ defmodule Opus.Feeds do
   def bind(%Context{} = ctx, %{} = args) do
     reference = Map.get(args, "reference")
 
-    with {:ok, pinned} <- resolve(ctx, reference),
+    with :ok <- Sanctum.ApiKey.admit_tool(ctx, {:reagent, reference}),
+         {:ok, pinned} <- resolve(ctx, reference),
          {:ok, shape} <- result_shape(ctx, pinned, reference, Map.get(args, "function")),
          {:ok, binding} <- binding(args, shape),
          {:ok, row} <- create(ctx, binding, pinned) do

@@ -605,19 +605,25 @@ defmodule PrismWeb.SettingsLiveTest do
 
     assert ask_card(view) == nil
 
-    # A value of no kind a deny takes, a bare name among them, is refused
-    # at once in the door's own words, with nothing asked.
-    door_entry(view, "door_deny", "bob")
+    # A value that could be no one's name is refused at once in the door's
+    # own words, with nothing asked.
+    door_entry(view, "door_deny", "bob@example.com")
 
     assert render(view) =~
-             "Deny names a person&#39;s id (usr_…), a person identifier (per_ and 64 " <>
-               "hexadecimal digits) or a handle (@name)"
+             "That is not a name here: type it as its person spells it, in lowercase letters, " <>
+               "digits and single hyphens"
 
     assert ask_card(view) == nil
 
-    door_entry(view, "door_deny", "@bob")
+    # A name is taken without its @, as every other box takes one.
+    door_entry(view, "door_deny", "bob")
 
-    assert ask_card(view) == owner_ask("door.deny", "@bob", "Deny")
+    assert ask_card(view) == owner_ask("door.deny", "bob", "Deny")
+
+    assert ask_card(view).sentence =~
+             "One-to-one talks with them, yours too, leave everyone's lists"
+
+    assert ask_card(view).sentence =~ "the files they offered are taken back"
 
     assert {:error, :not_allowed} =
              Sanctum.Door.admit_identifier(Arca.Test.SuiteBoot.instance(), bob)

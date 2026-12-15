@@ -18,6 +18,10 @@ defmodule Sanctum.Providers.Webhook do
   # as they are: the confirmation signal is matched apart, by its shape.
   @confirmation_refusals [:identity_stale, :identity_gone, :missing_tenant]
 
+  # What a key is answered when its tool list, or the key itself, does not
+  # admit the webhook's target (`Sanctum.ApiKey.admit_tool/2`).
+  @key_refusals [:key_tool_not_named, :invalid_api_key]
+
   alias Sanctum.Context
 
   @doc false
@@ -449,7 +453,7 @@ defmodule Sanctum.Providers.Webhook do
       when Prima.ConsentSignal.is_signal(:confirmation_required, payload) ->
         {:error, signal}
 
-      {:error, reason} when reason in @confirmation_refusals ->
+      {:error, reason} when reason in @confirmation_refusals or reason in @key_refusals ->
         {:error, reason}
 
       {:error, {:conflict, message} = conflict} when is_binary(message) ->
@@ -483,6 +487,9 @@ defmodule Sanctum.Providers.Webhook do
 
       {:error, :not_found} ->
         {:error, {:not_found, "Webhook", name}}
+
+      {:error, reason} when reason in @key_refusals ->
+        {:error, reason}
 
       {:error, :no_fields} ->
         {:error,
@@ -547,7 +554,7 @@ defmodule Sanctum.Providers.Webhook do
       when Prima.ConsentSignal.is_signal(:confirmation_required, payload) ->
         {:error, signal}
 
-      {:error, reason} when reason in @confirmation_refusals ->
+      {:error, reason} when reason in @confirmation_refusals or reason in @key_refusals ->
         {:error, reason}
 
       {:error, {:conflict, message} = conflict} when is_binary(message) ->

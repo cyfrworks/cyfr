@@ -194,7 +194,9 @@ defmodule Sanctum.Providers.Door do
             title: "Deny sign-in for",
             sentence:
               "Their sessions and API keys here end and their athanor is archived; their seats " <>
-                "in shared threads are removed for good and the invitations they hold are withdrawn."
+                "in shared threads are removed for good and the invitations they hold are withdrawn. " <>
+                "One-to-one talks with them, yours too, leave everyone's lists for good, and the " <>
+                "files they offered are taken back."
           },
           answers: [
             Arg.new(

@@ -539,7 +539,8 @@ defmodule Cyfr.Boundaries do
           "athanor's and its event names only who to tell. " <>
           "`Sanctum.ApiKey` is the root admission's one question of the key a run is " <>
           "started with (`admit_tool/2`): a key narrowed to named tools starts no other " <>
-          "root, a run's or a tincture route's. " <>
+          "root, a run's or a tincture route's, and sets no other to run later, a " <>
+          "schedule's or a feed's. " <>
           "`Sanctum.Provisioning` is the run gate's readiness question: `Opus.run_root/4` " <>
           "asks whether the athanor is filled before it admits a run, as a turn does, " <>
           "and the fill is asked for when it is not. The settings roster reads the " <>

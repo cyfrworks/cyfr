@@ -159,8 +159,18 @@ defmodule PrismWeb.WebhooksLiveTest do
         "args_template" => "{}"
       })
 
-      error = :sys.get_state(view.pid).socket.assigns.form_error
-      assert is_binary(error) and error =~ "replay"
+      # In the words the form's own boxes carry, right above its button.
+      said = element(view, "#webhook-form-error")
+      assert has_element?(view, ~s(#webhook-form-error + button[type="submit"]))
+
+      assert said |> render() |> LazyHTML.from_fragment() |> LazyHTML.text() |> String.trim() ==
+               "Not created. Fill in Timestamp header or Idempotency key header, or tick " <>
+                 "Accept replayed deliveries."
+
+      form = view |> element("#webhook-form") |> render()
+
+      for box <- ["Timestamp header", "Idempotency key header", "Accept replayed deliveries"],
+          do: assert(Regex.scan(~r/#{box}/, form) |> length() > 1, box)
     end
   end
 
@@ -248,6 +258,26 @@ defmodule PrismWeb.WebhooksLiveTest do
       refute html =~ "Webhook revoked."
       assert {:ok, hooks} = Sanctum.Webhook.list(ctx)
       refute Enum.any?(hooks, &(&1.name == name))
+    end
+
+    test "revoking the webhook being edited closes its form, and another's stays open",
+         %{view: view, name: name, ctx: ctx} do
+      {:ok, _} =
+        Sanctum.TestContext.create_webhook(ctx, %{
+          name: "kept-hook",
+          target_ref: "r:local.listed-target",
+          function: "api#run",
+          replay_protection: "none"
+        })
+
+      render_click(view, "edit", %{"id" => "kept-hook"})
+      render_click(view, "ask_revoke", %{"id" => name})
+      answer_ask(view)
+      assert has_element?(view, "#webhook-form")
+
+      render_click(view, "ask_revoke", %{"id" => "kept-hook"})
+      answer_ask(view)
+      refute has_element?(view, "#webhook-form")
     end
 
     test "a refused Revoke reads the list again: a webhook revoked meanwhile offers no Revoke",
