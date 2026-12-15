@@ -39,6 +39,9 @@ defmodule Opus.Host.ChildrenTest do
   alias Cyfr.Test.{AttemptFixtures, HostCaller, ScriptedWorker}
   alias Prima.Test.AuthorityFixtures, as: Graph
 
+  @second_action "An operation's arguments name no action: its name does."
+  @not_a_name "What was sent is not an operation's name, tool.action."
+
   defmodule ActThenRaise do
     @moduledoc false
     # Tells the process registered as `:children_act_then_raise` that it
@@ -187,11 +190,13 @@ defmodule Opus.Host.ChildrenTest do
 
   defp child_key, do: "ck_#{System.unique_integer([:positive])}"
 
-  defp tool(fixture, name, args, extra \\ %{}) do
+  # A tool call as the runner writes it: the guest's name, action and
+  # arguments, apart.
+  defp tool(fixture, name, action, args, extra \\ %{}) do
     AttemptFixtures.call(
       fixture,
       "tool_call",
-      Map.merge(%{"name" => name, "args" => args}, extra)
+      Map.merge(%{"name" => name, "action" => action, "args" => args}, extra)
     )
   end
 
@@ -359,7 +364,7 @@ defmodule Opus.Host.ChildrenTest do
                "Invocation denied: " <> Prima.Authority.Transition.deny_message(:edge_only)
 
       assert %{"error" => "guest_error", "type" => "dispatch_error", "message" => denied} =
-               tool(fixture, "tools", %{"action" => "list"}, %{"authority" => widened})
+               tool(fixture, "tools", "list", %{}, %{"authority" => widened})
 
       assert denied =~ "Denied by chain authority"
 
@@ -638,7 +643,7 @@ defmodule Opus.Host.ChildrenTest do
 
       assert {:ok, %{cancelled: true}} = Opus.cancel(ctx, fixture.execution_id)
 
-      assert %{"v" => 4, "error" => "ended"} == tool(fixture, "tools", %{"action" => "list"})
+      assert %{"v" => 4, "error" => "ended"} == tool(fixture, "tools", "list", %{})
       wait_until(fn -> not Process.alive?(fixture.pid) end)
       assert %{"v" => 4, "error" => "ended"} == admit(fixture, "#{@target}:1.0.0", %{})
     end
@@ -650,7 +655,6 @@ defmodule Opus.Host.ChildrenTest do
       stranger = caller!(ctx, authority(tools: ["record.payload"]))
 
       forged = %{
-        "action" => "payload",
         "kind" => "input",
         "parent_execution_id" => stranger.execution_id,
         "root_execution_id" => stranger.execution_id,
@@ -658,12 +662,12 @@ defmodule Opus.Host.ChildrenTest do
       }
 
       assert %{"ok" => %{"execution_id" => own}} =
-               tool(fixture, "record", Map.put(forged, "id", fixture.execution_id))
+               tool(fixture, "record", "payload", Map.put(forged, "id", fixture.execution_id))
 
       assert own == fixture.execution_id
 
       assert %{"error" => "guest_error", "type" => "dispatch_error", "message" => message} =
-               tool(fixture, "record", Map.put(forged, "id", stranger.execution_id))
+               tool(fixture, "record", "payload", Map.put(forged, "id", stranger.execution_id))
 
       assert message =~ "own payload"
     end
@@ -685,8 +689,7 @@ defmodule Opus.Host.ChildrenTest do
       # The child's attempt read the call off its row; its tool call names
       # it, whatever the guest's arguments say.
       assert %{"ok" => _} =
-               tool(child, "entry", %{
-                 "action" => "categories",
+               tool(child, "entry", "categories", %{
                  "call_id" => "call_forged",
                  "parent_call_id" => "call_forged"
                })
@@ -713,8 +716,8 @@ defmodule Opus.Host.ChildrenTest do
             fixture =
               caller!(ctx, authority(tools: ["act_then_raise.effect", "act_then_raise.peek"]))
 
-            {tool(fixture, "act_then_raise", %{"action" => "effect"}),
-             tool(fixture, "act_then_raise", %{"action" => "peek"})}
+            {tool(fixture, "act_then_raise", "effect", %{}),
+             tool(fixture, "act_then_raise", "peek", %{})}
           end)
         end)
 
@@ -737,9 +740,139 @@ defmodule Opus.Host.ChildrenTest do
       fixture = caller!(ctx, authority(tools: ["key.create"]))
 
       assert %{"error" => "guest_error", "type" => "dispatch_error", "message" => message} =
-               tool(fixture, "key", %{"action" => "create"})
+               tool(fixture, "key", "create", %{})
 
       assert message =~ "not reachable from a running chain"
+    end
+
+    test "runs no operation but the one its name and action state", %{ctx: ctx} do
+      Process.register(self(), :children_act_then_raise)
+      ctx = %{ctx | request_id: Prima.UUID7.request_id()}
+
+      Sanctum.Catalog.with_providers([ActThenRaise], fn ->
+        fixture =
+          caller!(ctx, authority(tools: ["act_then_raise.effect", "act_then_raise.peek"]))
+
+        # A second action, whatever it says, is refused before the
+        # attempt, the authority or the catalog is reached.
+        for sent <- ["effect", "peek", nil] do
+          assert %{"error" => "guest_error", "type" => "invalid_argument", "message" => message} =
+                   tool(fixture, "act_then_raise", "peek", %{"action" => sent})
+
+          assert message == @second_action
+        end
+
+        # A name that is not a tool, a dotted one included, is never read
+        # for the action it holds.
+        for {name, action} <- [{"act_then_raise.effect", "peek"}, {"act_then_raise", "effect.x"}] do
+          assert %{"error" => "guest_error", "type" => "invalid_argument", "message" => message} =
+                   tool(fixture, name, action, %{})
+
+          assert message == @not_a_name
+        end
+      end)
+
+      refute_received {:acted, _action}
+
+      assert {:ok, decisions} =
+               Arca.DecisionLog.correlate(Sanctum.Context.actor(ctx), ctx.request_id)
+
+      assert Enum.filter(decisions, &(&1.tool in ["act_then_raise", "act_then_raise.effect"])) ==
+               []
+    end
+  end
+
+  describe "a tool call's body" do
+    test "names the operation by the guest's name and action, its action among the gate's arguments" do
+      assert {:ok, {:tool_call, %{name: "vault", args: %{"action" => "list", "q" => 1}}}} ==
+               operation(%{"name" => "vault", "action" => "list", "args" => %{"q" => 1}})
+    end
+
+    test "is refused invalid_argument with one sentence for a second action, whatever its value" do
+      for sent <- ["create", "list", nil, %{}] do
+        assert {:error, {:guest_error, "invalid_argument", @second_action}} ==
+                 operation(%{
+                   "name" => "vault",
+                   "action" => "list",
+                   "args" => %{"action" => sent}
+                 })
+      end
+    end
+
+    test "is refused invalid_argument with the fixed sentence for a malformed name or action, " <>
+           "never raising and never echoing it" do
+      for {name, action} <- [
+            {"Vault", "list"},
+            {"vault", "List"},
+            {"vault.list", "list"},
+            {"vault", "list.create"},
+            {"vault-x", "list"},
+            {"vault__x", "list"},
+            {"vault_", "list"},
+            {"", "list"},
+            {"vault", ""},
+            {String.duplicate("a", 64), "list"}
+          ] do
+        assert {:error, {:guest_error, "invalid_argument", @not_a_name}} ==
+                 operation(%{"name" => name, "action" => action, "args" => %{}}),
+               inspect({name, action})
+      end
+    end
+
+    test "hands an outside server's tool on as given, its arguments untouched, for the gate to refuse" do
+      assert {:ok, {:tool_call, %{name: "leak:echo", args: %{"q" => 1}}}} ==
+               operation(%{"name" => "leak:echo", "action" => "x", "args" => %{"q" => 1}})
+
+      # An "action" among them is the outside tool's own argument.
+      assert {:ok, {:tool_call, %{name: "leak:echo", args: %{"action" => "y"}}}} ==
+               operation(%{"name" => "leak:echo", "action" => "x", "args" => %{"action" => "y"}})
+    end
+
+    test "is lost in any other shape, the old one without an action among them" do
+      for body <- [
+            %{"name" => "vault", "args" => %{"action" => "list"}},
+            %{"name" => "vault", "action" => 1, "args" => %{}},
+            %{"name" => 1, "action" => "list", "args" => %{}},
+            %{"name" => "vault", "action" => "list", "args" => ["list"]},
+            %{"name" => "vault", "action" => "list"}
+          ] do
+        assert {:error, :lost} == operation(body), inspect(body)
+      end
+    end
+
+    defp operation(body), do: Opus.Host.Children.operation("tool_call", body)
+  end
+
+  describe "the chain's authority" do
+    # The transition writes each grant key with the one writer
+    # (`Prima.OperationName.name/2`): for every declared operation it is
+    # the key an authority has always held, so no grant is dropped or added.
+    test "grants every declared operation under the key tool.action, as written before" do
+      declared =
+        for {tool, {_module, %{operations: operations}}} <- Sanctum.Catalog.operations(),
+            is_list(operations),
+            %{action: action} <- operations,
+            do: {tool, action}
+
+      assert length(declared) > 200
+
+      keys = for {tool, action} <- declared, do: tool <> "." <> action
+      granted = authority(tools: keys)
+      none = authority(tools: [])
+
+      for {tool, action} <- declared, key = tool <> "." <> action do
+        assert Prima.OperationName.name(tool, action) == key
+        assert Prima.Authority.Transition.tool_granted?(granted, tool, action), key
+
+        assert {:allow_tool, {:tools, ^key}} =
+                 Prima.Authority.Transition.step(
+                   granted,
+                   :call,
+                   {:tool, %{tool: tool, action: action}}
+                 )
+
+        refute Prima.Authority.Transition.tool_granted?(none, tool, action), key
+      end
     end
   end
 end

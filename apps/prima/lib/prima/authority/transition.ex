@@ -315,13 +315,13 @@ defmodule Prima.Authority.Transition do
   """
   @spec tool_granted?(Authority.t(), String.t(), String.t()) :: boolean()
   def tool_granted?(%Authority{resources: %{tools: tools}}, tool, action) when is_list(tools),
-    do: (tool <> "." <> action) in tools
+    do: Prima.OperationName.name(tool, action) in tools
 
   def tool_granted?(%Authority{}, _tool, _action), do: false
 
   defp tool_bound(auth, %{tool: tool, action: action}) do
     if tool_granted?(auth, tool, action) do
-      {:allow_tool, {:tools, tool <> "." <> action}}
+      {:allow_tool, {:tools, Prima.OperationName.name(tool, action)}}
     else
       {:deny, :tool_not_granted}
     end

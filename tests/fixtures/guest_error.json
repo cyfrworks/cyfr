@@ -25,6 +25,7 @@
   ],
   "invoke_types": [
     "invalid_request",
+    "invalid_argument",
     "request_too_large",
     "connection_not_granted",
     "credential_holder",
@@ -35,6 +36,7 @@
     "encoding_error"
   ],
   "invoke_passed_on": [
+    "invalid_argument",
     "connection_not_granted",
     "credential_holder",
     "resource_limit",

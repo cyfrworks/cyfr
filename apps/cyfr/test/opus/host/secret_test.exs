@@ -325,7 +325,8 @@ defmodule Opus.Host.SecretTest do
 
     assert %{"error" => "guest_error", "type" => "credential_holder"} =
              AttemptFixtures.call(fixture, "tool_call", %{
-               "name" => "system.status",
+               "name" => "system",
+               "action" => "status",
                "args" => %{}
              })
 
