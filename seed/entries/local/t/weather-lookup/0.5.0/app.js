@@ -98,14 +98,15 @@ function forecastOf(answer) {
   }
 
   const res = answer.ok;
-  if (res.status === 404) throw notFound();
+  const body = new TextDecoder().decode(Uint8Array.from(atob(res.body), c => c.charCodeAt(0)));
+  // A place wttr.in does not know is answered 404, or 500 saying so.
+  if (res.status === 404 || (res.status === 500 && body.startsWith('location not found'))) throw notFound();
   if (res.status < 200 || res.status > 299) {
     throw new Error(`HTTP ${res.status}: Could not fetch weather data.`);
   }
   if (res.truncated) throw new Error('The weather service answered more than could be read.');
 
-  const bytes = Uint8Array.from(atob(res.body), c => c.charCodeAt(0));
-  return JSON.parse(new TextDecoder().decode(bytes));
+  return JSON.parse(body);
 }
 
 async function fetchWeather(city) {
@@ -155,14 +156,16 @@ function renderWeather(data) {
   const feelsF     = cc.FeelsLikeF                 || '—';
   const humidity   = cc.humidity                   || '—';
   const windKmph   = cc.windspeedKmph              || '—';
-  // The result is titled with the city the person typed; the place the
-  // service matched it to, which can be another one, is named beside it.
-  const matched    = [area?.areaName?.[0]?.value, area?.country?.[0]?.value].filter(Boolean).join(', ');
+  // The result is titled with the place the weather is of, which the service
+  // can match to another than the one typed: what was typed is then beside it.
+  const town       = area?.areaName?.[0]?.value    || lastCity;
+  const place      = [town, area?.country?.[0]?.value].filter(Boolean).join(', ');
+  const asTyped    = [town, place].some(name => name.toLowerCase() === lastCity.toLowerCase());
 
   elEmoji.textContent    = getWeatherEmoji(desc);
   elDesc.textContent     = desc;
-  elCity.textContent     = lastCity;
-  elCountry.textContent  = matched ? `wttr.in matched ${matched}` : '';
+  elCity.textContent     = place;
+  elCountry.textContent  = asTyped ? '' : `You typed “${lastCity}”`;
   elTempC.textContent    = `${tempC}°C`;
   elTempF.textContent    = `${tempF}°F`;
   elFeels.textContent    = `${feelsC}°C / ${feelsF}°F`;
