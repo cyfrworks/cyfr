@@ -219,6 +219,54 @@ defmodule Opus.Programs.TerminalTest do
       refute Map.has_key?(open, "home_id")
     end
 
+    test "the list and get say the program runs while its session does, to a key as to a person",
+         %{ctx: ctx, row: row} do
+      {:ok, %{api_key: raw}} =
+        Sanctum.TestContext.create_key(Sanctum.TestContext.issuer!(ctx), %{
+          name: "cli",
+          scope: ["admin"]
+        })
+
+      {:ok, key} =
+        Sanctum.Caller.establish(ctx.instance, {:api_key, raw}, client_ip: "127.0.0.1", via: :mcp)
+
+      said = fn caller ->
+        {:ok, %{programs: listed}} =
+          list = Operations.handle("programs", caller, %{"action" => "list"})
+
+        {:ok, got} =
+          get = Operations.handle("programs", caller, %{"action" => "get", "name" => row.name})
+
+        held("list", "programs", list)
+        held("get", "program", get)
+
+        {Enum.find_value(listed, &(&1.name == row.name && &1.status)), got.status}
+      end
+
+      assert said.(key) == {"not running", "not running"}
+
+      {id, _session} = start!(ctx, row)
+      assert said.(key) == {"running", "running"}
+      assert said.(ctx) == {"running", "running"}
+
+      assert {:ok, :closed} = Programs.close(ctx, id)
+      assert said.(key) == {"not running", "not running"}
+    end
+
+    # The service refuses one status: an answer that read it twice said
+    # "unknown" beside the running program its second read found.
+    test "get's status and its programs are one read of the service", %{
+      ctx: ctx,
+      row: row,
+      fake: fake
+    } do
+      {_id, _session} = start!(ctx, row)
+      Scripted.refuse_once(fake, "status", "status_too_large")
+
+      assert {:ok, %{status: "unknown", programs: nil}} =
+               Operations.handle("programs", ctx, %{"action" => "get", "name" => row.name})
+    end
+
     test "is refused for what is not an enabled program of the caller's athanor, and for a bad size or bad words",
          %{ctx: ctx} do
       remote =

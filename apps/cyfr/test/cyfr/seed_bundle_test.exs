@@ -36,11 +36,11 @@ defmodule Cyfr.Test.SeedBundleTest do
     assert_raise RuntimeError, fn -> SeedBundle.local_unit!("t", "files") end
   end
 
-  test "the shipped canvas is 0.12.0 on the react template, the default layout's for both kinds of thread, and the publish check accepts it" do
+  test "the shipped canvas is 0.13.0 on the react template, the default layout's for both kinds of thread, and the publish check accepts it" do
     canvas = SeedBundle.local_unit!("t", "canvas")
     assert canvas.kind == "t"
     assert canvas.ref == "t:local.canvas"
-    assert canvas.version == "0.12.0"
+    assert canvas.version == "0.13.0"
     assert Prima.Manifest.kind(canvas.manifest) == {:ok, "t"}
 
     # The seed ships its one version.
@@ -250,10 +250,10 @@ defmodule Cyfr.Test.SeedBundleTest do
     refute svg =~ ~r/<script|<foreignObject|<image|\son[a-z]+=|href="(?!#)|url\((?!#)/i
   end
 
-  test "the shipped overview is 1.2.0 on the react template, reads the thread's cards and how the CYFR stands, answers and dismisses cards alone, and the publish check accepts it" do
+  test "the shipped overview is 1.3.0 on the react template, reads the thread's cards and how the CYFR stands, answers and dismisses cards alone, and the publish check accepts it" do
     overview = SeedBundle.local_unit!("t", "overview")
     assert overview.ref == "t:local.overview"
-    assert overview.version == "1.2.0"
+    assert overview.version == "1.3.0"
     dir = Path.join(@entries, overview.rel)
     assert dir |> Path.dirname() |> File.ls!() == [overview.version]
 
@@ -267,12 +267,12 @@ defmodule Cyfr.Test.SeedBundleTest do
     assert overview.manifest["tincture"]["build"] == %{"tool" => react.build}
     assert Compendium.tincture_lockfile_required?(overview.manifest)
 
-    # The cards of the thread it is bound to and the status, whose crew size
-    # it reads: no action, feed, preference, params or chrome.
+    # The cards of the thread it is bound to, the status, whose crew size it
+    # reads, and what waits for the person, which it counts: no action, feed, preference, params or chrome.
     assert declaration.actions == []
 
     assert Enum.map(declaration.streams, &{&1.name, &1.subject}) ==
-             [{"cards.changes", nil}, {"system.changes", nil}]
+             [{"cards.changes", nil}, {"system.changes", nil}, {"attention.changes", nil}]
 
     assert Compendium.tincture_check_streams(declaration, Sanctum.Catalog.streams()) == :ok
     assert declaration.desktop.feeds == []

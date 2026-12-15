@@ -89,7 +89,7 @@ defmodule Sanctum.Gate.ErrorAdoptionTest do
     # What is wrong with a cron expression, said in the expression's own
     # terms.
     "apps/cyfr/lib/opus/schedules/cron.ex" => 10,
-    "apps/cyfr/lib/compendium/scaffold.ex" => 8,
+    "apps/cyfr/lib/compendium/scaffold.ex" => 7,
     "apps/cyfr/lib/compendium/provider.ex" => 5,
     "apps/cyfr/lib/compendium/providers/entry.ex" => 6,
     # The entry rule's sentences, which the tincture validators return to

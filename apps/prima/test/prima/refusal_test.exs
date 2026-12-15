@@ -233,6 +233,7 @@ defmodule Prima.RefusalTest do
      :invalid_argument},
     {{:wit_mismatch, "api#fetch: params[0].type"}, :invalid_argument},
     {:wit_invalid, :invalid_argument},
+    {{:wit_invalid, "wit: no `package` header was found"}, :invalid_argument},
     {{:reagent_unreadable, "sha256:" <> String.duplicate("a", 64)}, :invalid_argument},
     {{:invoke_denied, :depth_cap}, :forbidden},
     {{:invoke_denied, :invoke_budget_exhausted}, :forbidden},
@@ -949,6 +950,9 @@ defmodule Prima.RefusalTest do
 
       assert Refusal.message({:attestation_failed, :unknown_source}) ==
                "The entry's signature could not be verified; signed pulls are required."
+
+      assert Refusal.message({:wit_invalid, "wit: no `package` header at wit/a.wit:1:1"}) ==
+               "The reagent's WIT could not be read: wit: no `package` header at wit/a.wit:1:1."
 
       assert Refusal.message({:wit_mismatch, "api#fetch: params[0].type"}) ==
                "The reagent's WIT folder does not describe its component: api#fetch: params[0].type."

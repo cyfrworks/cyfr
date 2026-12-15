@@ -24,6 +24,7 @@ import {
   prose,
   saveEdit,
   saveable,
+  scope,
   showFile,
   showThread,
   causes,
@@ -610,6 +611,13 @@ function FirstSteps({ state }: { state: State }) {
   );
 }
 
+// Whose runs a section lists, where its heading could be read as the
+// workspace's own.
+function Scope({ state }: { state: State }) {
+  const whose = scope(state.thread);
+  return whose && <p className="note">{whose}</p>;
+}
+
 function Attention({ state }: { state: State }) {
   const list = causes(state);
   if (list.length === 0) return null;
@@ -621,6 +629,7 @@ function Attention({ state }: { state: State }) {
       refusal={state.refusals["runs.changes"]}
       streams={["runs.changes"]}
     >
+      <Scope state={state} />
       {list.map((cause) => (
         <CauseRow key={cause.cause} cause={cause} />
       ))}
@@ -661,6 +670,7 @@ function Runs({ state }: { state: State }) {
       refusal={state.refusals["runs.changes"]}
       streams={["runs.changes"]}
     >
+      <Scope state={state} />
       {rows.length === 0 ? (
         told(state, "runs.changes") && (
           <p className="empty">No runs yet. A run of any reagent shows here as it happens.</p>

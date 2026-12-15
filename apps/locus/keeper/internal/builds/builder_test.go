@@ -587,7 +587,7 @@ func TestEachOutputRefusalIsSaidAtItsStage(t *testing.T) {
 	}{
 		{"no dist", tincture(), tarOf(true, hdr{name: "index.html", data: []byte("x")}), "compiling", "the build produced no output files in dist/", 0},
 		{"no output at all", tincture(), nil, "compiling", "the build produced no output files in dist/", 0},
-		{"no WASM", reagent(), tarOf(true, hdr{name: "Cargo.lock", data: []byte("x")}), "compiling", "cargo exited 0 without producing cyfr_reagent.wasm", 1},
+		{"no WASM", reagent(), tarOf(true, hdr{name: "Cargo.lock", data: []byte("x")}), "compiling", "the build looked for cyfr_reagent.wasm and it is not there; perhaps [lib] in Cargo.toml lacks crate-type = [\"cdylib\"], or names the library something else", 1},
 		{"a name that is no UTF-8", tincture(), tarOf(true, hdr{name: "dist/a\xff", data: []byte("x")}), "compiling", "the build's output names an unsafe path", 0},
 		{"past the count", tincture(), tarOf(true, tooMany...), "compiling", "the build produced more than 500 files", 500},
 		{"past the bytes at its header", tincture(), tarOf(false, big), "validating",

@@ -112,6 +112,12 @@ defmodule Prima.EntryRef do
       iex> Prima.EntryRef.parse("t:stripe.com.widget")
       {:ok, %Prima.EntryRef{kind: "t", namespace: "stripe.com", name: "widget", version: nil}}
 
+  A reference that names no kind is refused with one that parses: what was
+  typed, as a reagent's, under `local` when it names no publisher.
+
+      iex> Prima.EntryRef.parse("my-tool:1.0.0")
+      {:error, "a reference begins with its kind: r: for a reagent, t: for a tincture (r:local.my-tool:1.0.0)"}
+
       iex> Prima.EntryRef.parse("reagent:local.my-tool:1.0.0")
       {:error, "reagent is not a kind: a reference begins with r: for a reagent or t: for a tincture (r:local.my-tool:1.0.0)"}
   """
@@ -130,7 +136,8 @@ defmodule Prima.EntryRef do
         {:error, "s: is reserved for scrolls, which are not entries yet"}
 
       [kind, rest] ->
-        if String.contains?(kind, "."),
+        # "local.greeting:0.1.0", or a bare name and its version.
+        if String.contains?(kind, ".") or Regex.match?(@version_regex, rest),
           do: kindless(trimmed),
           else: {:error, not_a_kind(kind, rest)}
 
@@ -142,12 +149,21 @@ defmodule Prima.EntryRef do
   def parse(_), do: {:error, "a reference must be a string"}
 
   defp kindless(ref) do
+    ref = published(ref)
     {:error, "a reference begins with its kind: r: for a reagent, t: for a tincture (r:#{ref})"}
   end
 
   defp not_a_kind(kind, rest) do
     "#{kind} is not a kind: a reference begins with r: for a reagent " <>
-      "or t: for a tincture (r:#{rest})"
+      "or t: for a tincture (r:#{published(rest)})"
+  end
+
+  # What was typed after the kind, under `local`, where an athanor's own
+  # entries are, when it names no publisher, so the example given parses.
+  defp published(rest) do
+    if rest |> String.split(":") |> hd() |> String.contains?("."),
+      do: rest,
+      else: "local." <> rest
   end
 
   @doc """

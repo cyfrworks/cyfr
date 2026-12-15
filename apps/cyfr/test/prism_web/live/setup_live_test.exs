@@ -101,17 +101,21 @@ defmodule PrismWeb.SetupLiveTest do
     refute_received {:registry_request, %{path: "/v1/handles/" <> _}}
   end
 
-  test "a token that is not this CYFR's goes to /", %{conn: conn} do
+  # "/" is the way on for whoever holds it: the sign-in page, or on a CYFR
+  # not set up, where its setup link comes from.
+  @dead %{"error" => "This setup link no longer works: it was used, or a newer one replaced it."}
+
+  test "a token that is not this CYFR's goes to /, saying that the link is dead", %{conn: conn} do
     {:ok, view, _html} = live(conn, ~p"/setup")
     render_hook(view, "account_token", %{"token" => String.duplicate("00", 32)})
-    assert_redirect(view, ~p"/")
+    assert assert_redirect(view, ~p"/") == @dead
   end
 
-  test "a spent token goes to /", %{conn: conn} do
+  test "a spent token goes to /, saying the same", %{conn: conn} do
     {:ok, :ok} = Arca.Repo.transaction(fn -> Arca.InstallationClaims.spend_current!() end)
     {:ok, view, _html} = live(conn, ~p"/setup")
     render_hook(view, "account_token", %{"token" => @token})
-    assert_redirect(view, ~p"/")
+    assert assert_redirect(view, ~p"/") == @dead
   end
 
   test "an unspent token opens the page on a CYFR that has people, which says it is set up and the link makes one more administrator",
