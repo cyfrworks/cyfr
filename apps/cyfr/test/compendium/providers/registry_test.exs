@@ -198,7 +198,7 @@ defmodule Compendium.Providers.RegistryTest do
                RegistryProvider.handle(ctx, %{"action" => "list_my_reports"})
 
       assert %Prima.Refusal{class: :corrupt} = Refusals.classify(reason)
-      assert Refusals.render(reason) =~ "push tokens on the Registry page"
+      assert Refusals.render(reason) =~ "get a push token on the Registry page"
     end
 
     @tag :capture_log
@@ -1114,7 +1114,7 @@ defmodule Compendium.Providers.RegistryTest do
       assert Refusals.classify(reason) == %Prima.Refusal{
                class: :setup_required,
                reason: :no_push_token,
-               message: "You hold no push token yet: sync your push tokens on the Registry page.",
+               message: "You hold no push token yet: get a push token on the Registry page.",
                stage: :execution
              }
     end

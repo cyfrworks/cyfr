@@ -578,6 +578,63 @@ defmodule PrismWeb.CanvasChromeTest do
     end
 
     # R40: a full app at a desk had no way back to a window but a key.
+    # N12: Escape typed on More or in its menu shuts the menu and hands
+    # the keyboard back to More, as the browser runs the capsule's key
+    # binding; it pushes nothing, so no window closes.
+    test "Escape on a full app's More menu shuts it and gives the keyboard back to More",
+         %{conn: conn, ctx: ctx, user: user} do
+      installed!(ctx)
+      lay_out!(ctx, user, "t:local.markets", "desk", [full("slot-dash", 0), full("tile-dash", 1)])
+      {view, _html} = mount_desktop(conn)
+      settled!(view, fn -> match?(%{visible: true}, app_frame(view, "tile-dash")) end)
+      full = app_frame(view, "tile-dash")
+      :ok = open_menu!(view, full)
+      more = "#capsule-#{full.id} [data-canvas-action=more]"
+
+      # LiveView hears a key on the element that has it: More and every
+      # item of its menu, the other open tinctures among them.
+      keyed =
+        view
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.query("#{more}, #capsule-menu-#{full.id} [role=menuitem]")
+        |> Enum.to_list()
+
+      assert length(keyed) >= 4
+
+      for element <- keyed do
+        assert LazyHTML.attribute(element, "phx-key") == ["Escape"]
+        [keydown] = LazyHTML.attribute(element, "phx-keydown")
+        ops = Jason.decode!(keydown)
+
+        assert Enum.any?(ops, &match?(["hide", %{"to" => "#capsule-menu-" <> _}], &1))
+
+        assert Enum.any?(
+                 ops,
+                 &match?(["set_attr", %{"attr" => ["aria-expanded", "false"], "to" => ^more}], &1)
+               )
+
+        assert Enum.any?(ops, &match?(["focus", %{"to" => ^more}], &1))
+        refute Enum.any?(ops, &match?(["push", _], &1))
+      end
+
+      # Escape typed anywhere else on the page shuts it too, and leaves the
+      # keyboard where it is.
+      [menu] =
+        view
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.query("#capsule-menu-#{full.id}")
+        |> Enum.to_list()
+
+      assert LazyHTML.attribute(menu, "phx-key") == ["Escape"]
+      [window_key] = LazyHTML.attribute(menu, "phx-window-keydown")
+      ops = Jason.decode!(window_key)
+      assert Enum.any?(ops, &match?(["hide", %{"to" => "#capsule-menu-" <> _}], &1))
+      refute Enum.any?(ops, &match?(["focus", _], &1))
+      refute Enum.any?(ops, &match?(["push", _], &1))
+    end
+
     test "a full app over the canvas at a desk goes back to a window from its menu; a launch " <>
            "offers no window",
          %{conn: conn, ctx: ctx, user: user} do

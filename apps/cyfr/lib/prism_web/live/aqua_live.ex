@@ -170,6 +170,8 @@ defmodule PrismWeb.AquaLive do
       Cyfr.Bus.subscribe(actor, Cyfr.Bus.notify(actor))
       Cyfr.Bus.subscribe(actor, Cyfr.Bus.vault_changed(actor))
       Cyfr.Bus.subscribe(actor, Cyfr.Bus.packs(actor))
+      Cyfr.Bus.subscribe(actor, Cyfr.Bus.connections(actor))
+      Cyfr.Bus.subscribe(actor, Cyfr.Bus.program_rows(actor))
       user_id = socket.assigns.context.user_id
 
       if is_binary(user_id) and user_id != "",
@@ -459,6 +461,13 @@ defmodule PrismWeb.AquaLive do
     {:noreply, socket}
   end
 
+  # A connection or a program row changed, one added or removed among
+  # them: the servers' groups of what Aqua may use read the rows again,
+  # one read per notice, so a removed server's group says it is no longer
+  # here without a reload.
+  def handle_info(%Cyfr.Bus.Connections{}, socket), do: servers_moved(socket)
+  def handle_info(%Cyfr.Bus.ProgramRows{}, socket), do: servers_moved(socket)
+
   def handle_info({:refresh, section}, socket) when section in @sections do
     {:noreply, load_section(socket, section)}
   end
@@ -475,6 +484,13 @@ defmodule PrismWeb.AquaLive do
   end
 
   def handle_info(msg, socket), do: unexpected(msg, socket)
+
+  defp servers_moved(socket) do
+    unless socket.assigns.loading,
+      do: send_update(AgentsComponent, id: "aqua-agents", servers_moved: true)
+
+    {:noreply, socket}
+  end
 
   defp unexpected(msg, socket) do
     Prima.LoggerContext.unexpected(__MODULE__, msg, :debug)

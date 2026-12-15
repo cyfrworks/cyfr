@@ -569,7 +569,7 @@ defmodule PrismWeb.WebhooksLive do
               <.input
                 name="timestamp_header"
                 value={@form_timestamp_header}
-                placeholder="X-Cyfr-Timestamp"
+                placeholder="None set, for example X-Cyfr-Timestamp"
               />
               <p class="mt-1 text-xs text-amber-500">
                 Set one of these two, or tick the box below. A signature stays
@@ -583,7 +583,7 @@ defmodule PrismWeb.WebhooksLive do
               <.input
                 name="idempotency_key_header"
                 value={@form_idempotency_key_header}
-                placeholder="X-Cyfr-Delivery"
+                placeholder="None set, for example X-Cyfr-Delivery"
               />
               <p class="mt-1 text-xs text-gray-500">
                 Repeat deliveries with the same key are answered without re-running

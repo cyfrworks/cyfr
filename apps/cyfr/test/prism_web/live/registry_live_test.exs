@@ -218,7 +218,7 @@ defmodule PrismWeb.RegistryLiveTest do
              "Your name at the registry: <span class=\"font-mono\">#{user.namespace}</span>"
 
     assert held.() =~
-             "This CYFR holds no push token of yours: Sync push tokens asks the registry for them."
+             "This CYFR holds no push token of yours: Get a push token asks the registry for one."
 
     refute has_element?(view, "#registry-held button[phx-value-slug]")
 
@@ -661,7 +661,7 @@ defmodule PrismWeb.RegistryLiveTest do
            } = hopped(view, user)
 
     assert label == Compendium.Registry.CredentialStore.wire_label(Arca.Test.SuiteBoot.instance())
-    assert html =~ "Sign the sync"
+    assert html =~ "Sign the request for a push token"
     refute_received {:registry_request, %{method: "POST"}}
   end
 
@@ -876,7 +876,7 @@ defmodule PrismWeb.RegistryLiveTest do
       refute has_element?(view, "form#issue-token")
 
       assert view |> element("#registry-held") |> render() =~
-               "This CYFR holds no push token of yours: Sync push tokens asks the registry for them."
+               "This CYFR holds no push token of yours: Get a push token asks the registry for one."
 
       refute_received {:registry_request, %{path: "/v1/namespaces/" <> _}}
     end
@@ -992,7 +992,7 @@ defmodule PrismWeb.RegistryLiveTest do
                title: "Revoke the push token #{@token["id"]}?",
                sentence:
                  "Anything publishing with it to its namespace stops being able to. If it is the " <>
-                   "token this CYFR holds, sync your push tokens again afterwards.",
+                   "token this CYFR holds, get a push token again afterwards.",
                label: "Revoke the push token"
              }
 

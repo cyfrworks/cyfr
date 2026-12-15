@@ -474,8 +474,23 @@ defmodule PrismWeb.LoginLive do
     end
   end
 
+  defp field(result, key) when is_map(result),
+    do: Map.get(result, key, Map.get(result, Atom.to_string(key)))
+
+  defp field(_result, _key), do: nil
+
   # What a completed registry request did, in the person's words.
-  defp done(%{operation: "tokens.mint"}, _result), do: "Your push tokens are synced."
+  # A token is stored for the personal namespace and for each membership
+  # the registry named; it may name neither, and then none is stored.
+  defp done(%{operation: "tokens.mint"}, result) do
+    personal = if field(result, :personal_namespace), do: 1, else: 0
+
+    case personal + length(field(result, :memberships) || []) do
+      0 -> "The registry named no namespace of yours, so no push token was stored."
+      1 -> "You have a new push token."
+      n -> "You have #{n} new push tokens."
+    end
+  end
 
   defp done(%{operation: "appeal.file"}, _result),
     do: "Your appeal is filed. Moderators review every appeal."

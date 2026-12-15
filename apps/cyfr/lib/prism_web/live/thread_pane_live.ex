@@ -299,12 +299,23 @@ defmodule PrismWeb.ThreadPaneLive do
        when is_binary(id) and id != "" do
     actor = Sanctum.Context.actor(ctx)
     Cyfr.Bus.subscribe(actor, Cyfr.Bus.notify(actor))
+    Cyfr.Bus.subscribe(actor, Cyfr.Bus.agents(actor))
+    Cyfr.Bus.subscribe(actor, Cyfr.Bus.vault_changed(actor))
+    Cyfr.Bus.subscribe(actor, Cyfr.Bus.entries(actor))
+    Cyfr.Bus.subscribe(actor, Cyfr.Bus.program_rows(actor))
 
     if is_binary(ctx.user_id),
       do: Cyfr.Bus.subscribe(actor, Cyfr.Bus.threads(actor, ctx.user_id))
   end
 
   defp subscribe_athanor(_ctx), do: :ok
+
+  defp readiness_moved(%{assigns: %{preparing?: true}} = socket), do: {:noreply, socket}
+
+  defp readiness_moved(socket) do
+    ctx = socket.assigns.context
+    {:noreply, assign(socket, :model_ready, model_ready(ctx, agents(ctx)))}
+  end
 
   defp preparing?(%{provisioned_at: nil}), do: true
   defp preparing?(_athanor), do: false
@@ -1087,6 +1098,19 @@ defmodule PrismWeb.ThreadPaneLive do
   # the newest row shown once it shows again.
   def handle_info({:in_sight, in_sight}, socket) when is_boolean(in_sight),
     do: {:noreply, socket |> assign(:in_sight, in_sight) |> mark_seen()}
+
+  # What decides whether Aqua can answer changed: Aqua or its crew
+  # (`Cyfr.Bus.AgentsChanged`), Aqua's crew member chosen among them; a
+  # vault entry, a key added (`Cyfr.Bus.VaultEntryChanged`); an entry, a
+  # brain installed (`Cyfr.Bus.Entries`); or a program row, a program
+  # installed or turned on (`Cyfr.Bus.ProgramRows`). It is read again, one
+  # read per notice, so the empty thread's "isn't set up yet" goes as soon
+  # as it is. While the athanor is still being prepared there is nothing
+  # to read yet; the fill's own notice reads it.
+  def handle_info(%Cyfr.Bus.AgentsChanged{}, socket), do: readiness_moved(socket)
+  def handle_info(%Cyfr.Bus.VaultEntryChanged{}, socket), do: readiness_moved(socket)
+  def handle_info(%Cyfr.Bus.Entries{}, socket), do: readiness_moved(socket)
+  def handle_info(%Cyfr.Bus.ProgramRows{}, socket), do: readiness_moved(socket)
 
   # The athanor's row changed. When it was the fill completing, the reads
   # skipped at mount are made now and the pane stops saying "preparing".

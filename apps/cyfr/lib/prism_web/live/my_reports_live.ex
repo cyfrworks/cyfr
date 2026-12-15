@@ -156,7 +156,7 @@ defmodule PrismWeb.MyReportsLive do
           navigate={PrismWeb.Focus.path(@athanor_route, "/registry")}
           class="ml-1 underline hover:text-white"
         >
-          Sync push tokens
+          Get a push token
         </.link>
       </div>
 

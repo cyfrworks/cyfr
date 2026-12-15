@@ -2486,6 +2486,15 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    test "a key makes a pane ready without reopening", %{conn: conn, athanor: athanor, here: here} do
+      pane = empty_pane(conn, athanor)
+      assert render(pane) =~ "has no model yet"
+      Sanctum.TestContext.key!(here, "r:local.openai", %{"OPENAI_API_KEY" => "sk-test"})
+      fresh = empty_pane(conn, athanor)
+      assert render(fresh) =~ "anything."
+      Prima.Test.Wait.wait_until(fn -> render(pane) =~ "anything." end, 2_000, "pane after key")
+    end
+
     test "a model with no key fitting its need is still one to connect", %{
       conn: conn,
       athanor: athanor
@@ -2516,6 +2525,45 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     # A soul whose brain is a program names its row by name: the pane reads
     # the row of that name, and one that stands as a brain's is never no
     # model; Aqua holds no grant of its own, so it is then ready.
+
+    test "an installed program makes an open pane ready", %{
+      conn: conn,
+      athanor: athanor,
+      here: here
+    } do
+      actor = Sanctum.Context.actor(here)
+      :ok = soul_on_program!(actor)
+      {:ok, _} = Aqua.Files.Index.sync(here)
+      pane = empty_pane(conn, athanor)
+      assert has_element?(pane, ~s([data-test="model-program"]))
+
+      {:ok, _} =
+        Arca.ProgramStorage.insert(actor, %{
+          cap: 0,
+          name: "claude",
+          talk: "brain",
+          home: "kept",
+          command: "cyfr-claude-code claude",
+          env: %{}
+        })
+
+      :ok =
+        Cyfr.Bus.broadcast(
+          actor,
+          Cyfr.Bus.program_rows(actor),
+          Cyfr.Bus.ProgramRows.new(actor, :changed)
+        )
+
+      fresh = empty_pane(conn, athanor)
+      assert render(fresh) =~ "anything."
+
+      Prima.Test.Wait.wait_until(
+        fn -> render(pane) =~ "anything." end,
+        2_000,
+        "pane after install"
+      )
+    end
+
     test "a soul whose brain is a program reads the row of its name standing, and is ready",
          %{conn: conn, athanor: athanor, here: here} do
       actor = Sanctum.Context.actor(here)
@@ -2698,6 +2746,88 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     assert render(pane) =~ "anything."
     refute render(pane) =~ "has no model yet"
     refute render(pane) =~ @connect
+
+    Cyfr.Test.Sandbox.end_views()
+  end
+
+  # N31: each notice of what decides whether Aqua can answer makes one
+  # read of it, under the pane's own context, and nothing else.
+  test "each readiness notice makes one read of it", %{conn: conn, athanor: athanor, user: user} do
+    ctx = connected!(athanor, user)
+    view = empty_pane(conn, athanor)
+    assert render(view) =~ "anything."
+    pid = view.pid
+
+    session = :trace.session_create(:review_counts, self(), [])
+    on_exit(fn -> :trace.session_destroy(session) end)
+    :trace.process(session, pid, true, [:call])
+    :trace.function(session, {PrismWeb.Ops, :call_tool, 3}, true, [])
+    :trace.function(session, {Aqua, :model_status, 2}, true, [])
+    agent = Sanctum.Context.actor(ctx)
+
+    for {topic, notice} <- [
+          {Cyfr.Bus.agents(agent), Cyfr.Bus.AgentsChanged.new(agent)},
+          {Cyfr.Bus.vault_changed(agent), Cyfr.Bus.VaultEntryChanged.new(agent, :create)},
+          {Cyfr.Bus.entries(agent), Cyfr.Bus.Entries.new(agent, :installed)},
+          {Cyfr.Bus.program_rows(agent), Cyfr.Bus.ProgramRows.new(agent, :changed)}
+        ] do
+      expected = ["aqua", :model_status]
+      :ok = Cyfr.Bus.broadcast(agent, topic, notice)
+      render(view)
+      render(view)
+      marker = :trace.delivered(session, pid)
+      assert_receive {:trace_delivered, ^pid, ^marker}, 2_000
+
+      calls =
+        for {:trace, ^pid, :call, {mod, fun, [context, op | _]}} <-
+              elem(Process.info(self(), :messages), 1) do
+          assert context.athanor_id == ctx.athanor_id
+          assert context.user_id == ctx.user_id
+          assert context.instance.id == ctx.instance.id
+          if {mod, fun} == {Aqua, :model_status}, do: :model_status, else: op
+        end
+
+      assert calls == expected
+
+      for _ <- calls do
+        assert_receive {:trace, ^pid, :call, _}, 1_000
+      end
+    end
+
+    Cyfr.Test.Sandbox.end_views()
+  end
+
+  # N31: an open pane hears Aqua's crew member chosen, from the agents
+  # index that records it, and stops saying Aqua isn't set up without a
+  # message sent or a reload.
+  test "an open pane learns Aqua can answer when its crew member is chosen",
+       %{athanor: athanor, user: user, conn: conn} do
+    ctx = connected!(athanor, user)
+    soul = Aqua.agent_soul_type()
+
+    {:ok, %{guides: guides}} =
+      PrismWeb.Ops.call_tool(ctx, "aqua.list", %{"detail" => true})
+
+    member = Enum.find_value(guides, &(&1.type == soul && &1[:member]))
+    assert is_binary(member)
+
+    {:ok, _} =
+      Cyfr.Test.AquaTool.call(ctx, %{"action" => "update", "name" => "aqua", "member" => nil})
+
+    pane = empty_pane(conn, athanor)
+    unset = Prima.Refusal.message({:aqua_runs_on, :none, nil})
+    assert has_element?(pane, ~s([data-test="model-unseated"]), unset)
+
+    {:ok, _} =
+      Cyfr.Test.AquaTool.call(ctx, %{"action" => "update", "name" => "aqua", "member" => member})
+
+    Prima.Test.Wait.wait_until(
+      fn ->
+        render(pane) =~ "anything." and not has_element?(pane, ~s([data-test="model-unseated"]))
+      end,
+      2_000,
+      "the pane to hear Aqua's crew member chosen"
+    )
 
     Cyfr.Test.Sandbox.end_views()
   end
@@ -3692,6 +3822,35 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       refute has_element?(pane, ~s(#{selector} i))
 
       Cyfr.Test.Sandbox.end_views()
+    end
+
+    # A program's or a model provider's words are shown as they were
+    # given, a time in them included, and one that does not read as a
+    # time is shown as given too: the lift time CYFR writes reaches the
+    # page only inside that text, so it is not told apart from it.
+    test "a provider's time in its words is shown as given", %{
+      conn: conn,
+      athanor: athanor,
+      here: here,
+      thread: room
+    } do
+      {:ok, child} = Threads.crew_thread(Sanctum.Context.actor(here), room.id, "explorer")
+      request = request!(here, room, "explorer", "Build the site")
+      words = "OpenCode reported an error of its provider: event 2026-12-14T13:32:17Z failed"
+      line = Prima.Refusal.message({:harness, "explorer", {:provider, "provider_error", words}})
+      reply = reply!(here, room, request, child, line, [], "failed")
+      pane = open_pane(conn, athanor, room)
+      said = ~s([id$="-reply-#{reply.id}"] [id$="-words"])
+      got = pane |> element(said) |> render() |> LazyHTML.from_fragment() |> LazyHTML.text()
+      assert got == words
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "a lift time that does not read as a time is shown as given" do
+      words = "OpenCode reported a usage or rate limit; it lifts at 2026-02-30T13:32:17Z: error"
+      line = Prima.Refusal.message({:harness, "explorer", {:provider, "rate_limited", words}})
+      html = render_component(&PrismWeb.CoreComponents.said_line/1, id: "bad-lift", line: line)
+      assert LazyHTML.text(LazyHTML.from_fragment(html)) =~ words
     end
 
     test "a request's card opens its member's thread", %{conn: conn, here: here, thread: room} do

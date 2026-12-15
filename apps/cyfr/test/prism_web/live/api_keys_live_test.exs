@@ -18,6 +18,26 @@ defmodule PrismWeb.ApiKeysLiveTest do
         do: scope
   end
 
+  # N11: entry_read's checkbox says all it lets a key do, and nothing
+  # else: read the metadata and files of reagents and tinctures, local
+  # ones included, discover published ones, and list Aqua's models.
+  test "the read permission's box says it reads entries' metadata and files", %{conn: conn} do
+    {view, _} = conn |> log_in_user(test_user()) |> mount_athanor("/api-keys")
+    render_click(view, "toggle_create")
+
+    label =
+      view
+      |> element(~s(input[phx-value-scope="entry_read"] + span))
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.text()
+      |> String.trim()
+
+    assert label ==
+             "Read the metadata and files of reagents and tinctures, discover published ones " <>
+               "and list the models Aqua can use"
+  end
+
   test "the lite page offers the presets, and a key made from one keeps its tools on its row",
        %{conn: conn} do
     user = test_user()
