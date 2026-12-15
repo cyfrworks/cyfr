@@ -151,6 +151,14 @@ func TestThePageOffersThisComputersOwnCYFRsChangeAsThisReleaseShowsIt(t *testing
 		!slices.Contains(p.Says, "Your CYFR in "+project+" could not be checked for its update: its answer could not be read.") {
 		t.Fatalf("a change with no confirmation is offered %+v", p)
 	}
+	// A refusal of more than one line is said whole: its later lines say how
+	// this CYFR is kept.
+	standInSelf(t, "printf '%s\\n' 'Error: no upgrade path between them.' \"To keep it, run 'cyfr update --version 0.9.0'.\" >&2\nexit 1\n")
+	if p := windowOffer(context.Background(), t.TempDir(), project); p.Step != "" ||
+		!slices.Contains(p.Says, "Your CYFR in "+project+" could not be checked for its update: no upgrade path between them.") ||
+		!slices.Contains(p.Says, "To keep it, run 'cyfr update --version 0.9.0'.") {
+		t.Fatalf("a refusal of two lines is said as %+v", p)
+	}
 	standInSelf(t, "echo 'Error: cyfr update needs docker on PATH to update the stack; nothing was changed' >&2\nexit 1\n")
 	if p := windowOffer(context.Background(), t.TempDir(), project); p.Step != "" ||
 		!slices.Contains(p.Says, "Your CYFR in "+project+" could not be checked for its update: cyfr update needs docker on PATH to update the stack; nothing was changed") {

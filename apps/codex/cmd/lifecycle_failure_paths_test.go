@@ -168,12 +168,7 @@ func TestUpForceDescribesFilesMissingAfterDownloadFailure(t *testing.T) {
 					return releaseFiles{}, nil
 				}
 			}
-			savedForce, _ := upCmd.Flags().GetBool("force")
-			t.Cleanup(func() { _ = upCmd.Flags().Set("force", fmt.Sprint(savedForce)) })
-			if err := upCmd.Flags().Set("force", "true"); err != nil {
-				t.Fatal(err)
-			}
-			err := upCmd.RunE(upCmd, nil)
+			err := upForced(t)
 			if err == nil || !strings.Contains(err.Error(), "could not remove Caddyfile") || !strings.Contains(err.Error(), c.want) {
 				t.Fatalf("up --force answered %v, want it to say %q", err, c.want)
 			}
@@ -270,12 +265,7 @@ func TestUpForceReportsItsRemovalsWhenVerificationFails(t *testing.T) {
 			fetchScaffold = func(string) (scaffoldRelease, error) {
 				return nil, fmt.Errorf("signature refused: %w", release.ErrUnverified)
 			}
-			savedForce, _ := upCmd.Flags().GetBool("force")
-			t.Cleanup(func() { _ = upCmd.Flags().Set("force", fmt.Sprint(savedForce)) })
-			if err := upCmd.Flags().Set("force", "true"); err != nil {
-				t.Fatal(err)
-			}
-			err := upCmd.RunE(upCmd, nil)
+			err := upForced(t)
 			if err == nil || !errors.Is(err, release.ErrUnverified) || !strings.Contains(err.Error(), "failed verification") {
 				t.Fatalf("up --force answered %v, want the verification refusal", err)
 			}

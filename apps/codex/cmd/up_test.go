@@ -88,9 +88,8 @@ func TestUpSurfacesTheBootRefusal(t *testing.T) {
 		t.Errorf("cyfr up ran\n%s\nwant\n%s", strings.Join(log, "\n"), strings.Join(want, "\n"))
 	}
 
-	// Any part of cyfr's refusal is read, Arca's for a database another
-	// schema built among them.
-	const arcaFatal = "[Arca] FATAL: /app/data/cyfr.db was built from a different schema (dabfbe9e); this release's schema is 208aba2f. There is no upgrade path."
+	// Any part of cyfr's refusal is read as it logged it, Arca's among them.
+	const arcaFatal = "[Arca] FATAL: the schema fingerprint of /app/data/cyfr.db could not be read. Check that the file is readable and not held by another program, then restart."
 	s.answer("logs.out", "12:00:00.000 [error] "+arcaFatal+"\n")
 	err = runUp(context.Background(), &bytes.Buffer{}, false)
 	if err == nil || !strings.HasSuffix(err.Error(), "\nA service refused to boot, and its log says why:\n  "+arcaFatal) {
