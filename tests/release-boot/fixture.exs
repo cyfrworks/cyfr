@@ -151,7 +151,7 @@
 #   key SESSION_TOKEN NAME
 #       An API key NAME of the session's person, holding every permission a
 #       key may hold (`Sanctum.ApiKey.permissions/0`), made as the API Keys
-#       page makes one (`key/create`, the sensitive change confirmed by
+#       page makes one (`key.create`, the sensitive change confirmed by
 #       their own device, `confirmed`): what a proof presents to `/mcp`,
 #       which takes a key and nothing else. Answers the key and its name.
 #

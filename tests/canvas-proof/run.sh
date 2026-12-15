@@ -366,7 +366,7 @@ answer_ask() {
     shared)
       # A shared thread of the person's made, posted to or archived, as the
       # chat does each (the console's `shared_thread`).
-      ANSWER="$(console "shared_thread/$(asked "$ask" action)" "$(asked "$ask" arguments)")"
+      ANSWER="$(console "shared_thread.$(asked "$ask" action)" "$(asked "$ask" arguments)")"
       ;;
     seat)
       # The second person seated in a shared thread of the first's, as the

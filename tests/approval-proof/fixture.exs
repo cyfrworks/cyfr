@@ -55,7 +55,7 @@
 #
 #   requested SESSION_TOKEN ASK
 #       For each entry ASK's `entries` describes (provider, field and the
-#       destination the person sent), what `vault/create` stores for it: the
+#       destination the person sent), what `vault.create` stores for it: the
 #       destination's canonical text (`Prima.Destination.canonical/1`), its
 #       map (`Prima.Destination.to_map/1`), and the binding digest over the
 #       entry's binding fields (`Sanctum.VaultReader.binding_digest/1`). What
@@ -275,7 +275,7 @@ fn args ->
         nil
     end
 
-    # What `vault/create` stores for an attach-only entry of `provider`
+    # What `vault.create` stores for an attach-only entry of `provider`
     # holding the one field `field`, sent to `destination`: the canonical
     # destination text, its map, and the binding digest over the entry's
     # binding fields.
