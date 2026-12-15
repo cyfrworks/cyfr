@@ -825,7 +825,9 @@ defmodule Sanctum.Questions do
   The context's person's standing answers for the reagent `publisher`
   and `name`, the callers its questions to them have had, and the name
   the person reads for each schedule, webhook or API key among the
-  answers' callers and those, as a card names it (`pending/2`):
+  answers' callers and those, as a card names it (`pending/2`), with
+  "(revoked)" or "(deleted)" after the name of one that is gone, whose
+  runs still going its answer covers:
   `{:ok, %{answers: rows, callers: texts, names: %{text => name}}}`.
   """
   @spec answers(Context.t(), String.t(), String.t()) ::
@@ -837,7 +839,8 @@ defmodule Sanctum.Questions do
     with :ok <- answerer(ctx),
          {:ok, answers} <- read(Store.standing(actor, ctx.user_id, publisher, @reagent, name)),
          {:ok, callers} <- read(Store.callers(actor, ctx.user_id, publisher, @reagent, name)),
-         {:ok, names} <- caller_names(ctx, answers ++ Enum.map(callers, &%{caller: &1})) do
+         {:ok, names} <-
+           caller_names(ctx, answers ++ Enum.map(callers, &%{caller: &1}), &what_became/1) do
       {:ok,
        %{
          answers: answers,
@@ -1993,49 +1996,48 @@ defmodule Sanctum.Questions do
   # The name the person reads for the schedule, webhook or API key that
   # started each run, read once per caller under the person's own scope:
   # a schedule of their athanor, a webhook or a key they made. Any other
-  # caller, and one whose row is gone, has none, and one deleted or
-  # revoked says so after its name; a store that cannot
-  # answer refuses the read.
-  defp caller_names(ctx, rows) do
+  # caller, and one whose row is gone, has none; a store that cannot
+  # answer refuses the read. `more` says of a row what follows its name.
+  defp caller_names(ctx, rows, more \\ fn _row -> "" end) do
     callers = for %{caller: caller} <- rows, is_binary(caller), uniq: true, do: caller
 
     Enum.reduce_while(callers, {:ok, %{}}, fn caller, {:ok, names} ->
-      case caller_name(ctx, caller) do
+      case caller_name(ctx, caller, more) do
         {:ok, name} -> {:cont, {:ok, Map.put(names, caller, name)}}
         {:error, _unanswered} -> {:halt, {:error, :unavailable}}
       end
     end)
   end
 
-  defp caller_name(ctx, caller) do
+  defp caller_name(ctx, caller, more) do
     actor = Context.actor(ctx)
 
     case Caller.decode(caller) do
       {:ok, {:schedule, id}} ->
-        name_of(Arca.CronSchedule.get(actor, id))
+        name_of(Arca.CronSchedule.get(actor, id), more)
 
       {:ok, {:webhook, id}} ->
-        name_of(Arca.WebhookStorage.get_created_webhook(actor, ctx.user_id, id))
+        name_of(Arca.WebhookStorage.get_created_webhook(actor, ctx.user_id, id), more)
 
       {:ok, {:key, id}} ->
-        name_of(Arca.ApiKeyStorage.get_created_key(actor, ctx.user_id, id))
+        name_of(Arca.ApiKeyStorage.get_created_key(actor, ctx.user_id, id), more)
 
       _unnamed ->
         {:ok, nil}
     end
   end
 
-  defp name_of({:ok, %{name: name} = row}) when is_binary(name) and name != "",
-    do: {:ok, name <> gone(row)}
+  defp name_of({:ok, %{name: name} = row}, more) when is_binary(name) and name != "",
+    do: {:ok, name <> more.(row)}
 
-  defp name_of({:ok, _unnamed}), do: {:ok, nil}
-  defp name_of({:error, :not_found}), do: {:ok, nil}
-  defp name_of({:error, _unanswered} = refused), do: refused
+  defp name_of({:ok, _unnamed}, _more), do: {:ok, nil}
+  defp name_of({:error, :not_found}, _more), do: {:ok, nil}
+  defp name_of({:error, _unanswered} = refused, _more), do: refused
 
-  defp gone(%{status: "deleted"}), do: " (deleted)"
-  defp gone(%{revoked: true}), do: " (revoked)"
-  defp gone(%{enabled: false}), do: " (revoked)"
-  defp gone(_standing), do: ""
+  defp what_became(%{status: "deleted"}), do: " (deleted)"
+  defp what_became(%{revoked: true}), do: " (revoked)"
+  defp what_became(%{enabled: false}), do: " (revoked)"
+  defp what_became(_standing), do: ""
 
   # Each distinct visitor's name, read once, as people are named.
   defp visitor_names(ctx, rows) do
