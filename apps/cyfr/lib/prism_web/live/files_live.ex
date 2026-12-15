@@ -233,7 +233,7 @@ defmodule PrismWeb.FilesLive do
     {:noreply,
      PrismWeb.SystemLayer.ask(socket, %{
        title: "Delete #{path}?",
-       sentence: sentence <> " for everyone in this athanor. It cannot be brought back.",
+       sentence: sentence <> ". It cannot be brought back.",
        label: "Delete #{what}",
        event: "delete",
        params: %{"path" => path}
@@ -715,13 +715,15 @@ defmodule PrismWeb.FilesLive do
     |> Enum.map(fn segments -> {List.last(segments), Enum.join(segments, "/")} end)
   end
 
-  defp tier_label(:open), do: "open"
+  # Whose hands a folder is open to: the person's and Aqua's, nobody
+  # else's, so the badge never reads as a folder open to others.
+  defp tier_label(:open), do: "Aqua can edit"
   defp tier_label(:shaped), do: "shaped"
   defp tier_label(:removable), do: "read and delete"
   defp tier_label(:read), do: "read-only"
   defp tier_label(_), do: nil
 
-  defp tier_class(:open), do: "bg-emerald-900/50 text-emerald-300"
+  defp tier_class(:open), do: "bg-gray-800 text-gray-300"
   defp tier_class(:shaped), do: "bg-amber-900/50 text-amber-300"
   defp tier_class(:removable), do: "bg-gray-800 text-gray-400"
   defp tier_class(:read), do: "bg-gray-800 text-gray-400"
@@ -744,7 +746,7 @@ defmodule PrismWeb.FilesLive do
         "disable or reset them from the Aqua page."
 
   defp tier_hint(:read, "notes" <> _),
-    do: "Kept out of threads — managed on the Notes surface."
+    do: "Aqua's notes, kept out of threads. Read and change them under Notes on the Aqua page."
 
   defp tier_hint(:removable, "threads" <> _),
     do:

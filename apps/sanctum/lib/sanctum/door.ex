@@ -353,7 +353,7 @@ defmodule Sanctum.Door do
   # it would offer to undo a deny by approving it.
   defp record_request(instance, :not_allowed, identifier, name) when is_binary(identifier) do
     case Store.request(instance, "identifier", identifier, identifier,
-           note: "refused at sign-in",
+           note: "asked to sign in",
            label: name
          ) do
       {:ok, :created, _} -> Sanctum.Notify.allowlist_request(instance, identifier)

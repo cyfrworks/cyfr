@@ -9,6 +9,11 @@
 // server's flash set, so the same message put again would change nothing
 // the server renders and never show a second time. A new message in the
 // same place changes the click, and starts the fade again for it.
+//
+// A success ends the refusal before it: a new `info` runs the dismissal of
+// an error that its group showed already, so a page never ends on a
+// refusal of something that has since been done. An error that came with
+// the success, or after it, stays.
 export const SHOWN_MS = 5000
 export const FADE_MS = 500
 
@@ -26,11 +31,20 @@ const FlashAutoHide = {
     clearTimeout(this.timer)
     this.click = this.el.getAttribute("phx-click")
     this.el.style.opacity = ""
+    this.el.shownFlash = this.click
     if (this.el.getAttribute("data-kind") === "error") return
+    if (this.el.getAttribute("data-kind") === "info") this.endRefusal()
     this.timer = setTimeout(() => {
       this.el.style.opacity = "0"
       this.timer = setTimeout(() => this.js().exec(this.click), FADE_MS)
     }, SHOWN_MS)
+  },
+  // An error's own hook marks what it showed, so one this same patch put
+  // or changed is not marked yet, or is marked with what it showed before.
+  endRefusal() {
+    const refusal = this.el.parentElement?.querySelector('[data-kind="error"]')
+    const click = refusal?.getAttribute("phx-click")
+    if (click && refusal.shownFlash === click) this.js().exec(click)
   }
 }
 

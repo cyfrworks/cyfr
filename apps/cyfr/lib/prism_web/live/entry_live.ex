@@ -559,7 +559,7 @@ defmodule PrismWeb.EntryLive do
               <span :if={@run[:duration_ms]} class="text-gray-500">in {@run[:duration_ms]} ms</span>
               ·
               <.link
-                navigate={PrismWeb.Focus.path(@athanor_route, "/executions")}
+                navigate={PrismWeb.Focus.path(@athanor_route, "/executions?id=#{@run.execution_id}")}
                 class="text-blue-400 hover:underline"
               >run {@run.execution_id}</.link>
             </p>

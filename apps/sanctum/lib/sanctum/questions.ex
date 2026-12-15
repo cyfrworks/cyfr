@@ -717,7 +717,7 @@ defmodule Sanctum.Questions do
         ctx,
         rows,
         &preview(&1, Map.get(visitors, &1.visitor_id), shared),
-        &Map.get(callers, &1.caller)
+        &caller_text(callers, &1.caller)
       )
     end
   end
@@ -808,7 +808,9 @@ defmodule Sanctum.Questions do
   and `name`, the callers its questions to them have had, and the name
   the person reads for each schedule, webhook or API key among the
   answers' callers and those, as a card names it (`pending/2`):
-  `{:ok, %{answers: rows, callers: texts, names: %{text => name}}}`.
+  `{:ok, %{answers: rows, callers: texts, names: %{text => name}}}`. A
+  schedule, webhook or API key that is gone (deleted or revoked) starts
+  nothing again, so neither it nor an answer for it is among them.
   """
   @spec answers(Context.t(), String.t(), String.t()) ::
           {:ok, %{answers: [map()], callers: [String.t()], names: %{String.t() => String.t()}}}
@@ -820,11 +822,16 @@ defmodule Sanctum.Questions do
          {:ok, answers} <- read(Store.standing(actor, ctx.user_id, publisher, @reagent, name)),
          {:ok, callers} <- read(Store.callers(actor, ctx.user_id, publisher, @reagent, name)),
          {:ok, names} <- caller_names(ctx, answers ++ Enum.map(callers, &%{caller: &1})) do
+      gone? = &match?({:gone, _name}, names[&1])
+      answers = Enum.reject(answers, &gone?.(&1.caller))
+      callers = Enum.reject(callers, gone?)
+
       {:ok,
        %{
          answers: answers,
          callers: callers,
-         names: for({caller, name} <- names, is_binary(name), into: %{}, do: {caller, name})
+         names:
+           for({caller, {:here, name}} <- names, is_binary(name), into: %{}, do: {caller, name})
        }}
     else
       {:error, reason} -> refusal(reason, nil)
@@ -1973,17 +1980,18 @@ defmodule Sanctum.Questions do
   end
 
   # The name the person reads for the schedule, webhook or API key that
-  # started each run, read once per caller under the person's own scope:
+  # started each run, `{:here, name}`, read once per caller under the
+  # person's own scope:
   # a schedule of their athanor, a webhook or a key they made. Any other
-  # caller, and one whose row is gone, has none; a store that cannot
-  # answer refuses the read.
+  # caller has none (nil). One deleted or revoked, which starts nothing
+  # again, is `{:gone, name}`; a store that cannot answer refuses the read.
   defp caller_names(ctx, rows) do
     callers = for %{caller: caller} <- rows, is_binary(caller), uniq: true, do: caller
 
     Enum.reduce_while(callers, {:ok, %{}}, fn caller, {:ok, names} ->
       case caller_name(ctx, caller) do
-        {:ok, name} -> {:cont, {:ok, Map.put(names, caller, name)}}
         {:error, _unanswered} -> {:halt, {:error, :unavailable}}
+        {_here_or_gone, _name} = named -> {:cont, {:ok, Map.put(names, caller, named)}}
       end
     end)
   end
@@ -2002,13 +2010,29 @@ defmodule Sanctum.Questions do
         name_of(Arca.ApiKeyStorage.get_created_key(actor, ctx.user_id, id))
 
       _unnamed ->
-        {:ok, nil}
+        {:here, nil}
     end
   end
 
-  defp name_of({:ok, %{name: name}}) when is_binary(name) and name != "", do: {:ok, name}
-  defp name_of({:ok, _unnamed}), do: {:ok, nil}
-  defp name_of({:error, :not_found}), do: {:ok, nil}
+  defp caller_text(names, caller) do
+    case names[caller] do
+      {_here_or_gone, name} -> name
+      nil -> nil
+    end
+  end
+
+  defp name_of({:ok, row}) do
+    name = if is_binary(row[:name]) and row.name != "", do: row.name
+
+    case row do
+      %{status: "deleted"} -> {:gone, name}
+      %{revoked: true} -> {:gone, name}
+      %{enabled: false} -> {:gone, name}
+      _standing -> {:here, name}
+    end
+  end
+
+  defp name_of({:error, :not_found}), do: {:gone, nil}
   defp name_of({:error, _unanswered} = refused), do: refused
 
   # Each distinct visitor's name, read once, as people are named.

@@ -667,7 +667,7 @@ defmodule PrismWeb.SettingsLive do
          |> assign(:door_value, "")
          |> assign(:door_note, "")
          |> load_door()
-         |> put_flash(:info, door_said(answer))}
+         |> put_flash(:info, door_said(answer, args))}
 
       {:error, reason} ->
         {:noreply, socket |> load_door() |> put_flash(:error, error_message(reason))}
@@ -675,9 +675,10 @@ defmodule PrismWeb.SettingsLive do
   end
 
   # A resolved request answers its entry or that it was dropped, and no
-  # sentence of its own.
-  defp door_said(%{message: message}), do: message
-  defp door_said(_resolved), do: "Request resolved."
+  # sentence of its own: the page says which of the two was pressed.
+  defp door_said(%{message: message}, _args), do: message
+  defp door_said(_resolved, %{"decision" => "allow"}), do: "Allowed. They can sign in now."
+  defp door_said(_resolved, _rejected), do: "Request rejected. They still cannot sign in."
 
   # The removal of a person's disk, off the event: its answer can take
   # minutes, and one runs at a time. It carries the ask the page holds for
@@ -1408,15 +1409,17 @@ defmodule PrismWeb.SettingsLive do
                   Removing {entry_name(e)}'s disk…
                 </span>
               </:col>
-              <:col :let={e} label="Kind">{e.kind}</:col>
-              <:col :let={e} label="Note">{e.note || "-"}</:col>
+              <:col :let={e} label="Kind"><span class="whitespace-nowrap">{e.kind}</span></:col>
+              <:col :let={e} label="Note">
+                <span class="inline-block min-w-16">{e.note || "-"}</span>
+              </:col>
               <:col :let={e} label="Entry">{e.value}</:col>
             </.table>
 
             <div id="admins" class="mt-6">
               <h4 class="text-xs text-gray-500 uppercase mb-2">Administrators</h4>
               <p class="text-xs text-gray-500 mb-2">
-                The people who run this CYFR: this allowlist, its invitations and its settings.
+                The people who can change this allowlist, invite people and change the settings here.
                 Making someone an administrator allows their account too. The last
                 administrator always keeps the mark. Each change asks you to confirm.
               </p>
@@ -1759,7 +1762,7 @@ defmodule PrismWeb.SettingsLive do
               >
                 <input type="hidden" name="key" value={s.key} />
                 <input type="hidden" name="revision" value={@settings_revision} />
-                <.input name="value" value={input_text(s.value)} />
+                <.input name="value" value={input_text(s.value)} class="min-w-28" />
                 <.button type="submit" variant="ghost">Save</.button>
                 <.button
                   :if={s.source == "administrator"}
@@ -2107,15 +2110,17 @@ defmodule PrismWeb.SettingsLive do
                   and its link is not connected. A browser needs a browser address:
                   <code>cyfr access browser</code> gives it one.
               <% end %>
-              On the machine that runs CYFR, the CYFR app's Ways in, or <code>cyfr access</code>,
-              changes how it is reached.
+              <span :if={@private_address}>
+                On the machine that runs CYFR, the CYFR app's Ways in, or <code>cyfr access</code>,
+                changes how it is reached.
+              </span>
             </p>
             <dl class="mt-2 space-y-1 text-xs" data-test="setup-reach-now">
               <div class="flex gap-2">
                 <dt class="text-gray-500">Kind</dt>
                 <dd class="text-white" data-test="setup-reach-kind">{@browser_kind}</dd>
               </div>
-              <div class="flex gap-2">
+              <div :if={@private_address} class="flex gap-2">
                 <dt class="text-gray-500">On the machine that runs it</dt>
                 <dd class="text-white font-mono break-all" data-test="setup-reach-private">
                   {@private_address}
@@ -2136,7 +2141,18 @@ defmodule PrismWeb.SettingsLive do
               Administrators change the allowlist, invite people and change this CYFR's
               settings. <a href="#admins" class="text-blue-400 hover:underline">Make a second
               administrator</a>
-              so this CYFR is never left without one. To keep a copy, run <code>cyfr backup</code>
+              so this CYFR is never left without one.
+              <span :if={is_nil(@private_address)} data-test="setup-backup-hosted">
+                Your CYFR is hosted, so its host keeps the copies: ask them how often one is made,
+                and how to have one put back.
+              </span>
+            </p>
+            <p
+              :if={@private_address}
+              class="text-xs text-gray-400 mt-1"
+              data-test="setup-backup-machine"
+            >
+              To keep a copy, run <code>cyfr backup</code>
               on the machine that runs CYFR: it takes a snapshot of the
               database, the files stored on that machine, the keyring and the configuration, which
               <code>cyfr restore</code>

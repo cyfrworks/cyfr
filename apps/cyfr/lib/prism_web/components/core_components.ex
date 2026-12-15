@@ -553,7 +553,7 @@ defmodule PrismWeb.CoreComponents do
   def badge(assigns) do
     ~H"""
     <span class={[
-      "inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium",
+      "inline-flex items-center whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-medium",
       badge_color_class(@color)
     ]}>
       {render_slot(@inner_block)}

@@ -186,7 +186,7 @@ defmodule PrismWeb.AquaLive.RestoreComponent do
         <div class="border-t border-gray-800 pt-3 flex flex-wrap items-center justify-between gap-3">
           <p class="text-[11px] text-gray-500">
             Or start over: revert every edited copy <em>and</em>
-            delete every crew member this athanor made. Your packs of scrolls, and what Aqua may use, are kept.
+            delete every crew member this athanor made. About you, your packs of scrolls, and what Aqua may use, are kept.
           </p>
           <button
             type="button"

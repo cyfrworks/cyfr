@@ -3301,7 +3301,7 @@ defmodule PrismWeb.SystemLayer do
             class="mt-1"
           />
           <span>
-            Let what you allow it to read the value itself. Left off, the value is never handed
+            Let reagents read the value itself. Left off, the value is never handed
             over: CYFR attaches it to requests bound for the entry's destination, and a request
             for the value itself is refused.
           </span>

@@ -27,7 +27,10 @@ defmodule PrismWeb.RegistryLive do
   the request to sign, and the page opens the account pages with it in a
   new tab (`system_layer:hop`), so this page stays; the answer returns to
   the sign-in page in that tab, which completes the act and says what it
-  did (`PrismWeb.LoginLive`).
+  did (`PrismWeb.LoginLive`). Once this page sent the person there, it
+  reads the registry again whenever they come back to it. A claim is
+  listed by nothing this CYFR or the registry answers, so the page cannot
+  show its DNS record: the same claim made again answers it again.
 
   A namespace's push tokens and members are managed under the push token
   this CYFR holds for it (`registry.tokens_*`, `registry.members_*`).
@@ -85,6 +88,8 @@ defmodule PrismWeb.RegistryLive do
       # What a change is sent for (a reference, a token id, a member's
       # handle), until the registry answers.
       |> assign(:acting, nil)
+      # A request was sent to be signed in another tab.
+      |> assign(:signing, false)
       |> assign(:terms, nil)
       |> assign(:managing, nil)
       |> assign_managed_idle()
@@ -334,6 +339,8 @@ defmodule PrismWeb.RegistryLive do
   def handle_event("reload", _params, socket),
     do: {:noreply, socket |> assign(:loading, true) |> load_registry()}
 
+  def handle_event("returned", _params, socket), do: {:noreply, load_registry(socket)}
+
   @impl true
   def handle_info(%Cyfr.Bus.Entries{}, socket) do
     {:noreply, load_registry(socket)}
@@ -541,6 +548,7 @@ defmodule PrismWeb.RegistryLive do
     case call_tool(socket, tool, args) do
       {:ok, %{url: url}} when is_binary(url) ->
         socket
+        |> assign(:signing, true)
         |> push_event("system_layer:hop", %{layer: SystemLayer.layer_id(), url: url})
         |> put_flash(:info, asked)
 
@@ -769,12 +777,18 @@ defmodule PrismWeb.RegistryLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <div id="registry-page" class="space-y-6" phx-hook="LocalTimes">
+    <%!-- A push token just issued is shown once: no read takes it away. --%>
+    <div
+      id="registry-page"
+      class="space-y-6"
+      phx-hook="LocalTimes"
+      phx-window-focus={if @signing and is_nil(@issued), do: "returned"}
+    >
       <div class="flex items-start justify-between gap-4">
         <div>
           <h2 class="text-lg font-semibold text-white">My Registry</h2>
           <p class="text-sm text-gray-400 mt-1">
-            Entries you've published to the registry. Deprecate keeps them installable with a warning; yank removes them from search and unpinned resolution.
+            Entries you've published to the registry. Deprecate marks a version here, and in the registry's search while it is the newest; people can still install it, and nothing warns them when they do. Yank takes a version out of search, so that only someone who names it can still install it.
           </p>
         </div>
         <div class="flex gap-2">
@@ -805,7 +819,7 @@ defmodule PrismWeb.RegistryLive do
       <.card>
         <h3 class="text-sm font-semibold text-white">Publisher namespaces</h3>
         <p class="text-xs text-gray-400 mt-1">
-          A publisher namespace is named after a domain you control. Claiming it tells you the DNS record to add; once it is published, verifying it makes the namespace yours and gives this CYFR its first push token.
+          A publisher namespace is named after a domain you control. Claiming it shows you the DNS record to add, and claiming it again shows the same record. Once the record is published, verifying it makes the namespace yours and gives this CYFR its first push token.
         </p>
         <div class="grid gap-4 sm:grid-cols-2 mt-3">
           <form id="claim-publisher" phx-submit="claim-publisher" class="space-y-2">
@@ -1281,9 +1295,9 @@ defmodule PrismWeb.RegistryLive do
               <span class="font-mono text-gray-300">{@deprecate_pending}</span>
             </p>
             <p class="text-xs text-gray-500 mt-2">
-              The entry stays installable but search results and
-              dependents will flag it. Include a reason so consumers know how
-              to migrate. Reversible by re-publishing a fresh version.
+              The version stays installable, and nobody who has it or installs
+              it is warned. The registry's search shows it as deprecated, with
+              your reason, until you publish a newer version.
             </p>
           </div>
           <div
