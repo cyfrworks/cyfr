@@ -31,12 +31,17 @@ function panel(dataset = {}) {
   let captured = null
   const menu = {hidden: true}
   const toggle = {attributes: {}, focused: false, setAttribute(k, v) { this.attributes[k] = v }, focus() { this.focused = true }}
+  // The chat's Insert, its list open or not.
+  const insert = {open: false, clicks: 0, focused: false, click() { this.clicks++ }, focus() { this.focused = true }}
   const el = {
     dataset: {...dataset},
     style: {setProperty: (name, value) => (props[name] = value), removeProperty: (name) => delete props[name]},
     addEventListener: (type, fn) => (listeners[type] = fn),
     querySelector: (selector) =>
-      selector === "#aqua-panel-pane-menu" ? menu : selector === "[data-aqua-menu-toggle]" ? toggle : null,
+      selector === "#aqua-panel-pane-menu" ? menu
+        : selector === "[data-aqua-menu-toggle]" ? toggle
+        : selector === '#shared-insert[aria-expanded="true"]' && insert.open ? insert
+        : null,
     setPointerCapture: (id) => (captured = id),
     hasPointerCapture: (id) => captured === id,
     releasePointerCapture: () => (captured = null)
@@ -61,7 +66,7 @@ function panel(dataset = {}) {
   const placed = () => Object.keys(props).sort()
   const fire = (type, event) => listeners[type]({pointerId: 1, button: 0, preventDefault() {}, type, ...event})
   const serve = (event, payload = {}) => handlers[event](payload)
-  return {el, hook, pushed, drawn, placed, fire, serve, menu, toggle, captured: () => captured}
+  return {el, hook, pushed, drawn, placed, fire, serve, menu, toggle, insert, captured: () => captured}
 }
 
 const TOGGLE = {closest: (selector) => (selector.includes("[data-aqua-menu-toggle]") ? {} : null)}
@@ -123,6 +128,31 @@ describe("on the desk", () => {
   })
 })
 
+describe("a press on a link to one of CYFR's pages", () => {
+  const PAGE = target("a[data-phx-link]")
+
+  test("in the hand closes the panel, which covers the page it opens", () => {
+    screen(390, 844)
+    const p = panel()
+    p.fire("click", {target: PAGE, detail: 1})
+    assert.deepEqual(p.pushed, [{event: "close", payload: {}}])
+  })
+
+  test("pressed to open elsewhere, or no link at all, leaves it open", () => {
+    screen(390, 844)
+    const p = panel()
+    for (const held of ["ctrlKey", "metaKey", "shiftKey"]) p.fire("click", {target: PAGE, detail: 1, [held]: true})
+    p.fire("click", {target: target("a"), detail: 1})
+    assert.deepEqual(p.pushed, [])
+  })
+
+  test("on the desk leaves it open, docked beside the page", () => {
+    const p = panel()
+    p.fire("click", {target: PAGE, detail: 1})
+    assert.deepEqual(p.pushed, [])
+  })
+})
+
 describe("Escape", () => {
   test("from anywhere inside closes the panel, unless something inside took it", () => {
     const p = panel()
@@ -146,6 +176,26 @@ describe("Escape", () => {
     assert.deepEqual(p.pushed, [])
     p.fire("keydown", {key: "Escape", target: inPanel})
     assert.deepEqual(p.pushed, [{event: "close", payload: {}}])
+  })
+
+  test("with the chat's Insert list open, closes that list alone and gives focus to Insert", () => {
+    const p = panel({to: "chat"})
+    p.insert.open = true
+    p.fire("keydown", {key: "Escape"})
+    assert.equal(p.insert.clicks, 1)
+    assert.equal(p.insert.focused, true)
+    assert.deepEqual(p.pushed, [], "the panel stays open")
+
+    p.insert.open = false
+    p.fire("keydown", {key: "Escape"})
+    assert.deepEqual(p.pushed, [{event: "close", payload: {}}])
+
+    // Left open on the chat tab, it is not in sight on Aqua's.
+    const aqua = panel({to: "aqua"})
+    aqua.insert.open = true
+    aqua.fire("keydown", {key: "Escape"})
+    assert.equal(aqua.insert.clicks, 0)
+    assert.deepEqual(aqua.pushed, [{event: "close", payload: {}}])
   })
 
   test("with the thread's menu open, closes the menu alone and gives focus to its toggle", () => {

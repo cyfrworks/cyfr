@@ -18160,7 +18160,7 @@ func (answer *SharedThreadPeopleAnswer) UnmarshalJSON(data []byte) error {
 type SharedThreadPeopleAnswerPeopleItem struct {
 	// A seat's person
 	UserId Field[string] `json:"user_id,omitzero"`
-	// A seat's person's name
+	// A seat's person's name, or the name an invitation was made by, when known
 	Name Field[string] `json:"name,omitzero"`
 	// A seat's person's handle, null when none is read
 	Handle Field[*string] `json:"handle,omitzero"`
