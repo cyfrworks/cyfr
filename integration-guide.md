@@ -777,9 +777,9 @@ The endpoint supports `Last-Event-ID` for reconnection — either form of id —
 
 Reading a run needs `storage_read` beside `execute`: the stream, `execution.logs`, `execution.cancel` and `execution.retry` refuse a credential without it as `forbidden`, naming the permission, whatever id it asks for. With it, an unknown run and another athanor's are both `not_found`.
 
-**A run that asks.** A run waits on its person's card at each guarded call no answer of theirs covers ([Questions](#questions-question-tool)). One your app starts with a key is a run nobody watches: at such a line it ends there, failed, and its answer and its stream's terminal `execution.failed` carry one sentence:
+**A run that asks.** A run waits on its person's card at each guarded call no answer of theirs covers ([Questions](#questions-question-tool)). One your app starts with a key is a run nobody watches: at such a line it ends there, failed, and its answer, classed `confirmation_required`, and its stream's terminal `execution.failed` carry one sentence, naming the reagent and what it asked:
 
-> The run stopped at a question no answer covered.
+> The run stopped at a question: http wanted to reach example.com. Its card went to your screens in CYFR, where you answer it.
 
 The card stays for the person. An always they give there for your key covers its later runs that ask the same and use the entry chosen there, if any, with no card; a run that names another entry, a gone one included, asks.
 
@@ -1066,7 +1066,7 @@ What a person answers, and the answers that stand. Every action is the person's 
 |--------|----------|--------------|
 | `pending` | `ref` (optional) | The person's waiting questions, `open` and `left`, or the one the ref names: each its `state`, its preview (what a card draws) and, for a `credential` or `secret` line, the `entries` its card offers, the allowed first |
 | `answer` | `ref`, `answer`, `entry` | Answer one: `effect` `allow` or `deny`, `lasts` `once`, `always` or `{until}`, `covers` `this_caller`, or `any_caller` for a declared `ask` alone, which needs a fresh confirmation. A credential or secret line's allow names its entry (`vault_entry_id` or `share_id`). A `left` question takes always or no alone |
-| `answers` | `publisher`, `name` | The person's standing answers for one reagent, and the callers its questions have had |
+| `answers` | `publisher` and `name`, or neither | The person's standing answers for one reagent, or with neither for Aqua's own tools, and the callers its questions have had |
 | `set` | `publisher`, `name`, `line`, `declaration_digest`, `standing`, `entry` | Set a standing answer before any question, for a line under the declaration the person was shown |
 | `forget` | `id` | Remove a standing answer |
 

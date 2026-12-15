@@ -578,7 +578,8 @@ defmodule Opus.Host.StorageTest do
       fixture = brief!(ctx, ["write"])
       asks!(fixture, 1, write("data/a.txt", "x"))
 
-      assert {:error, sentence} = AttemptFixtures.time_ends!(fixture)
+      assert {:error, %Prima.Refusal{class: :confirmation_required, message: sentence}} =
+               AttemptFixtures.time_ends!(fixture)
 
       assert sentence ==
                "The run ended while it waited for an answer, so the call it waited on was not done."
@@ -611,7 +612,8 @@ defmodule Opus.Host.StorageTest do
 
       asks!(fixture, 1, %{write("data/a.txt", "y") | "action" => "append"})
 
-      assert {:error, sentence} = AttemptFixtures.time_ends!(fixture)
+      assert {:error, %Prima.Refusal{class: :confirmation_required, message: sentence}} =
+               AttemptFixtures.time_ends!(fixture)
 
       assert sentence ==
                "The run ended while it waited for an answer, so the call it waited on was not done. " <>
@@ -630,7 +632,9 @@ defmodule Opus.Host.StorageTest do
       assert %{"ok" => _read} = storage(fixture, %{"action" => "read", "path" => "data/a.txt"})
       asks!(fixture, 1, write("data/a.txt", "two"))
 
-      assert {:error, sentence} = AttemptFixtures.time_ends!(fixture)
+      assert {:error, %Prima.Refusal{class: :confirmation_required, message: sentence}} =
+               AttemptFixtures.time_ends!(fixture)
+
       assert sentence == Opus.Close.unanswered_sentence(true)
       assert {:ok, "one"} = Arca.get(Sanctum.Context.actor(ctx), ["data", "a.txt"])
     end
@@ -645,7 +649,9 @@ defmodule Opus.Host.StorageTest do
       assert {:ok, _answered} = Sanctum.Questions.answer(ctx, second, allow("once"))
       assert %{"ok" => %{"appended" => true}} = storage(fixture, numbered(2, append))
 
-      assert {:error, sentence} = AttemptFixtures.time_ends!(fixture)
+      assert {:error, %Prima.Refusal{class: :confirmation_required, message: sentence}} =
+               AttemptFixtures.time_ends!(fixture)
+
       assert sentence == Opus.Close.unanswered_sentence(true)
       assert {:ok, "x"} = Arca.get(Sanctum.Context.actor(ctx), ["data", "a.txt"])
     end
@@ -659,7 +665,9 @@ defmodule Opus.Host.StorageTest do
       ref = asks!(fixture, 1, write("data/a.txt", "x"))
       assert {:ok, _answered} = Sanctum.Questions.answer(ctx, ref, allow("once"))
 
-      assert {:error, sentence} = AttemptFixtures.time_ends!(fixture)
+      assert {:error, %Prima.Refusal{class: :confirmation_required, message: sentence}} =
+               AttemptFixtures.time_ends!(fixture)
+
       assert sentence == Opus.Close.unanswered_sentence(false)
       assert %{"error" => _closed} = storage(fixture, numbered(1, write("data/a.txt", "x")))
       refute exists?(ctx, "a.txt")

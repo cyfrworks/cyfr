@@ -61,7 +61,9 @@ defmodule PrismWeb.ExecutionsStoppedAtQuestionTest do
                "operation" => "DROP TABLE users"
              })
 
-    assert {:error, message} = AttemptWaiter.await(fixture.pid, fixture.close)
+    assert {:error, %Prima.Refusal{class: :confirmation_required, message: message}} =
+             AttemptWaiter.await(fixture.pid, fixture.close)
+
     message
   end
 
@@ -113,7 +115,7 @@ defmodule PrismWeb.ExecutionsStoppedAtQuestionTest do
         )
 
       message = stop_at_question(child)
-      assert {:error, ^message} = AttemptWaiter.await(root.pid, root.close)
+      assert {:error, %{message: ^message}} = AttemptWaiter.await(root.pid, root.close)
 
       for id <- [child.execution_id, root.execution_id] do
         assert row_class(id) == "confirmation_required"

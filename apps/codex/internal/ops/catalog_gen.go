@@ -5870,10 +5870,10 @@ func (args *QuestionAnswerArgs) UnmarshalJSON(data []byte) error {
 
 // QuestionAnswersArgs carries arguments for question.answers.
 type QuestionAnswersArgs struct {
-	// The reagent's publisher
-	Publisher string `json:"publisher"`
-	// The reagent's name
-	Name string `json:"name"`
+	// The reagent's publisher, with its name; neither, for Aqua's own tools
+	Publisher Field[string] `json:"publisher,omitzero"`
+	// The reagent's name, with its publisher; neither, for Aqua's own tools
+	Name Field[string] `json:"name,omitzero"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.

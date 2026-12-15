@@ -14,7 +14,7 @@ defmodule Cyfr.QuestionTest do
   The probe asks before each statement it is handed and reports what it
   was told. A person's allow and deny reach it. A run nobody watches (one
   over the API, a schedule's, a webhook's) stops at its first ask no
-  answer covers: it ends failed with `Opus.Close.stopped_at_line/0`'s
+  answer covers: it ends failed with `Opus.Close.stopped_at_line/2`'s
   sentence and its question stays `left` on its recipient's screens, past
   the run's purge, until an answer closes it; an "always" there lets the
   next run through. A webhook's question is its creator's to answer. An
@@ -294,13 +294,24 @@ defmodule Cyfr.QuestionTest do
   end
 
   # A run that stopped at its first ask no answer covers: it answered its
-  # caller the one sentence, completed nothing, and its row ended failed
-  # with that sentence. A runner whose guest was still running when CYFR
+  # caller the one sentence, classed as a question's stop and naming the
+  # reagent that asked, completed nothing, and its row ended failed with
+  # that sentence. A runner whose guest was still running when CYFR
   # ended its run (a root a child ended) may forward the guest's end after
   # it: CYFR refuses it as ended.
   defp stopped!(id, task) do
-    stopped = Opus.Close.stopped_at_line()
-    assert Task.await(task, 120_000) == {:error, stopped}
+    assert {:error, %Prima.Refusal{class: :confirmation_required, message: stopped}} =
+             Task.await(task, 120_000)
+
+    assert [%{reagent_ref: asker, line: text}] =
+             Arca.Repo.all(
+               from(q in Arca.Schemas.Question,
+                 where: q.root_execution_id == ^id and q.state == "left"
+               )
+             )
+
+    {:ok, line} = Prima.Question.Line.decode(text)
+    assert stopped == Opus.Close.stopped_at_line(asker, line)
     TwoServices.settled!()
 
     ended = %{"v" => 4, "error" => "ended"}
@@ -824,7 +835,11 @@ defmodule Cyfr.QuestionTest do
     for _round <- 1..3 do
       tasks = for _ <- 1..3, do: ctx |> start!(ref, ["DROP TABLE users"]) |> elem(1)
       ended = Task.await_many(tasks, 120_000)
-      assert Enum.uniq(ended) == [{:error, Opus.Close.unanswered_sentence(false)}]
+      sentence = Opus.Close.unanswered_sentence(false)
+
+      assert [{:error, %Prima.Refusal{class: :confirmation_required, message: ^sentence}}] =
+               Enum.uniq(ended)
+
       for _ <- 1..6, do: opened!()
     end
 
@@ -956,7 +971,9 @@ defmodule Cyfr.QuestionTest do
       {id, task} = start!(ctx, "r:local." <> name, call)
       question = opened!()
 
-      assert {:error, sentence} = Task.await(task, 120_000)
+      assert {:error, %Prima.Refusal{class: :confirmation_required, message: sentence}} =
+               Task.await(task, 120_000)
+
       assert sentence == Opus.Close.unanswered_sentence(false)
       assert %{state: "left"} = question!(question)
 
@@ -1103,7 +1120,8 @@ defmodule Cyfr.QuestionTest do
     {root, task} = start!(programmatic, app, Probe.steps([probe_call(probe)]))
     stopped!(root, task)
 
-    stopped = Opus.Close.stopped_at_line()
+    # The root says what its child said: which reagent asked, and for what.
+    %{error_message: stopped} = Arca.Repo.get!(Arca.Schemas.Execution, root)
 
     assert [%{id: child, status: "failed", error_message: ^stopped}] =
              Arca.Repo.all(

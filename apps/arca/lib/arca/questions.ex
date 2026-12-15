@@ -37,7 +37,8 @@ defmodule Arca.Questions do
   past its deadline and its run's end, reading no run, and one whose run
   was purged is deleted in its answer's transaction, since no later purge
   selects it. A standing answer closes, in its own transaction, the other
-  `left` questions it covers (`answer/5`, `put_standing/3`). The writes
+  waiting questions it covers (`answer/5`, `put_standing/3`), and an
+  `open` one's run goes on by it. The writes
   that end a run close that run's own open questions in their own
   transaction (`close_run!/2`), leaving those whose deadline has passed
   and ending the rest, and answer which; a turn's one terminal write
@@ -363,7 +364,7 @@ defmodule Arca.Questions do
   question's, while its attempt is current and its run open. A `left`
   one is answered whenever it is still `left`, reading no run; one whose
   run was purged is deleted in this transaction. The standing answer
-  closes the other `left` questions it covers (`put_standing/3`).
+  closes the other waiting questions it covers (`put_standing/3`).
   `opts[:verify]` (required) then runs in the same transaction: `:ok`,
   or `{:error, reason}`, which rolls every write back and is answered.
 
@@ -574,12 +575,18 @@ defmodule Arca.Questions do
   the actor's, the id is minted here and the time is the database's
   clock), replacing the answer of the same identity, and, when it is a
   deny for any caller, deleting that line's allows for single callers.
-  In the same transaction it closes the person's `left` questions it
+  In the same transaction it closes the person's waiting questions it
   covers: those of its asker and line, of its caller (every caller's, for
-  an answer for any), and for an allow naming an entry, those naming
-  that entry or none. Each is decided as the answer decides, naming it,
-  as a question a standing answer covered at its admission is; one whose
-  run was purged is deleted, since no later purge selects it.
+  an answer for any), and for an allow of an `ask` line, those asked in
+  the words it was given under. For an allow naming an entry, a `left`
+  one names that entry or none, and an `open` one, whose run goes on by
+  it, names that entry itself: an `open` question naming none may be one
+  a new call would be asked again, its run having named an entry since
+  gone or several being allowed, so it waits for its own answer. An
+  `open` one is closed only while it can be answered (`answer/5`). Each
+  is decided as the answer decides, naming it, as a question a standing
+  answer covered at its admission is; one whose run was purged is
+  deleted, since no later purge selects it.
   `opts[:verify]` (required) then runs in the same transaction: `:ok`, or
   `{:error, reason}`, which rolls the write back and is answered.
 
@@ -639,33 +646,32 @@ defmodule Arca.Questions do
         )
 
       _ = Arca.Repo.delete_all(overruled(stored))
-      {:ok, stored, cover_left!(actor, stored)}
+      {:ok, stored, cover_waiting!(actor, stored)}
     else
       {:error, Arca.Data.invalid(changeset)}
     end
   end
 
-  # The person's `left` questions the standing answer `stored` covers,
+  # The person's waiting questions the standing answer `stored` covers,
   # decided by it as an admission it covers is (`put_standing/3`), and
   # answered (`t:closed/0`). A question names its asker by its versioned
   # reference, read here as `callers/5` reads it.
   # arca:db-raise-ok inside the caller's transaction
-  defp cover_left!(actor, stored) do
+  defp cover_waiting!(actor, stored) do
     covered =
       Question
       |> QueryHelpers.where_tenant(actor)
-      |> where([q], q.user_id == ^stored.user_id and q.line == ^stored.line and q.state == "left")
+      |> where(
+        [q],
+        q.user_id == ^stored.user_id and q.line == ^stored.line and q.state in @waiting
+      )
       |> of_caller(stored.caller)
       |> of_entry(stored)
-      |> select([q], %{
-        ref: q.ref,
-        reagent_ref: q.reagent_ref,
-        execution_id: q.execution_id,
-        user_id: q.user_id,
-        deadline: q.deadline
-      })
       |> Arca.Repo.all()
-      |> Enum.filter(&asked_by?(&1.reagent_ref, stored.publisher, stored.kind, stored.name))
+      |> Enum.filter(
+        &(asked_by?(&1.reagent_ref, stored.publisher, stored.kind, stored.name) and
+            same_words?(&1, stored) and goes_on?(actor, &1, stored))
+      )
 
     refs = Enum.map(covered, & &1.ref)
     state = decided(stored.effect)
@@ -673,7 +679,7 @@ defmodule Arca.Questions do
     _ =
       Question
       |> QueryHelpers.where_tenant(actor)
-      |> where([q], q.ref in ^refs and q.state == "left")
+      |> where([q], q.ref in ^refs and q.state in @waiting)
       |> Arca.Repo.update_all(
         set:
           [
@@ -699,6 +705,36 @@ defmodule Arca.Questions do
     covered
     |> Enum.map(&%{ref: &1.ref, user_id: &1.user_id, deadline: &1.deadline, state: state})
     |> Enum.sort_by(& &1.ref)
+  end
+
+  # An allow of an `ask` line stands for the words it was given under; a
+  # deny stays whatever the words, and every other line is its own words.
+  defp same_words?(_question, %{effect: "deny"}), do: true
+
+  defp same_words?(question, stored) do
+    case Prima.Question.Line.decode(question.line) do
+      {:ok, {:ask, action}} ->
+        words = %{name: action, title: question.title}
+        Prima.Manifest.Asks.digest(words) == stored.declaration_digest
+
+      _line ->
+        true
+    end
+  end
+
+  # An `open` question's run goes on by the answer that closes it, so it is
+  # closed only where a new call would be let through or refused unasked:
+  # while it can be answered, and for an allow of an entry, when it names
+  # that entry.
+  # arca:db-raise-ok inside the caller's transaction
+  defp goes_on?(_actor, %Question{state: "left"}, _stored), do: true
+
+  defp goes_on?(actor, %Question{state: "open"} = question, stored) do
+    entryless? = is_nil(stored.vault_entry_id) and is_nil(stored.share_id)
+
+    (stored.effect == "deny" or entryless? or
+       (is_binary(stored.vault_entry_id) and question.vault_entry_id == stored.vault_entry_id)) and
+      answerable(actor, question) == :ok
   end
 
   # An answer for any caller covers every caller's question.

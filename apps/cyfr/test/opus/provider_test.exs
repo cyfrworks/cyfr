@@ -398,7 +398,7 @@ defmodule Opus.ProviderTest do
   end
 
   # A run nobody watches stops at the first line no answer covers: its
-  # attempt closes it failed `:asked` (`Opus.Close.fail/3`), and
+  # attempt closes it failed as asked (`Opus.Close.fail/3`), and
   # `execution.run` answers a failed run with its row's error.
   describe "a run that stopped at a line no answer covers" do
     test "fails in the one sentence execution.run answers, classed confirmation_required",
@@ -431,10 +431,16 @@ defmodule Opus.ProviderTest do
         started: true
       }
 
-      sentence = Opus.Close.stopped_at_line()
+      line = {:http, "example.com"}
+      sentence = Opus.Close.stopped_at_line(ref, line)
       # The run has ended: its row says so in the past tense.
-      assert sentence == "The run stopped at a question no answer covered."
-      assert Opus.Close.fail(close, [], :asked) == {:error, sentence}
+      assert sentence ==
+               "The run stopped at a question: test-math wanted to reach example.com. Its card " <>
+                 "went to your screens in CYFR, where you answer it."
+
+      assert Opus.Close.fail(close, [], {:asked, line}) ==
+               {:error,
+                %Prima.Refusal{class: :confirmation_required, reason: :asked, message: sentence}}
 
       assert %{status: "failed", error_message: ^sentence, error_class: "confirmation_required"} =
                Arca.Repo.get!(Arca.Schemas.Execution, record.id)
@@ -445,6 +451,63 @@ defmodule Opus.ProviderTest do
                  "execution_id" => record.id
                })
     end
+
+    # The root may be a visit's, whose visitor is told nothing of what the
+    # owner's reagent asked for.
+    test "whose root cannot be read says neither the reagent nor what it asked",
+         %{ctx: ctx, ref: ref} do
+      {:ok, grant} = Sanctum.ExecutionStanding.capture(ctx)
+      record = Opus.Record.new(ctx, ref, @call, function: "api#run")
+      {:ok, _} = Opus.Record.write_started(ctx, record, grant: grant)
+      gone = Prima.UUID7.execution_id()
+
+      close = %Opus.Close{
+        ctx: ctx,
+        record: %{record | parent_execution_id: gone, root_execution_id: gone},
+        admission: [grant: grant, retention_class: "api"],
+        limits: Prima.Authority.zero_limits(),
+        started: true
+      }
+
+      assert {:error, %Prima.Refusal{class: :confirmation_required, message: sentence}} =
+               Opus.Close.fail(close, [], {:asked, {:http, "private.example.com"}})
+
+      assert sentence ==
+               "The run stopped at a question, and its card went to the person who answers it."
+    end
+  end
+
+  # What a terminal reads of a key's run that stopped: the gate's answer to
+  # `execution.run`, its sentence and the class `--json` prints.
+  test "execution.run of a run that stopped at a question says what it asked and where its " <>
+         "card went, classed confirmation_required",
+       %{ctx: ctx} do
+    # A question goes to a person.
+    ctx = %{ctx | user_id: "usr_#{ctx.user_id}"}
+    Cyfr.Test.QuestionFixtures.reagent!(ctx)
+
+    ask = %{
+      "ask_no" => 1,
+      "action" => "delete_table",
+      "summary" => "Drop the table users",
+      "operation" => "DROP TABLE users"
+    }
+
+    start_supervised!({Cyfr.Test.ScriptedWorker, ref: "r:local.tables", script: [{:ask, ask}]})
+
+    assert {:error, reason} =
+             Sanctum.Gate.call_external("execution", ctx, %{
+               "action" => "run",
+               "reference" => "r:local.tables:1.0.0",
+               "function" => "api#run",
+               "args" => %{}
+             })
+
+    assert %{class: :confirmation_required, message: sentence} = Sanctum.Refusals.classify(reason)
+
+    assert sentence ==
+             "The run stopped at a question: tables wanted to do its action delete_table. " <>
+               "Its card went to your screens in CYFR, where you answer it."
   end
 
   # ============================================================================
