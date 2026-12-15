@@ -145,7 +145,7 @@ defmodule PrismWeb.SettingsLiveTest do
              )
 
       # It stands under the button that made it, before this CYFR's own
-      # link and its Copy, and takes the keyboard, which brings it into view.
+      # link and its Copy, and is brought into view as it is drawn.
       section = view |> element("#invite-cyfr") |> render()
 
       assert [created, made, own] =
@@ -158,7 +158,7 @@ defmodule PrismWeb.SettingsLiveTest do
 
       assert has_element?(
                view,
-               ~s([data-test="invitation-new"][tabindex="-1"][phx-mounted*="focus"])
+               ~s([data-test="invitation-new"][phx-mounted*="phx:reveal"])
              )
 
       # The link names whom it is for; it is bound to no installation.

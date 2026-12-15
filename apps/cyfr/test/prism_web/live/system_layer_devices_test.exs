@@ -155,7 +155,8 @@ defmodule PrismWeb.SystemLayerDevicesTest do
 
     # An installation allowed here connects, and another device pairs: each
     # begins a session, which is all this CYFR announces of it.
-    test "shows a device that connects and one that comes, with one read for a notice",
+    test "shows a device that connects and one that comes, with one read for a notice, and " <>
+           "keeps what is typed",
          %{view: view, user: user} do
       instance = Arca.Test.SuiteBoot.instance()
       ctx = :sys.get_state(view.pid).socket.assigns.context
@@ -175,6 +176,11 @@ defmodule PrismWeb.SystemLayerDevicesTest do
 
       :ok = Sanctum.Link.channel_open(instance, "cyfr://link/test")
       :ok = Sanctum.Link.reconcile(instance, %{peer => "direct"})
+
+      view
+      |> element(~s([data-test="pairing-install"]))
+      |> render_change(%{"entry" => "2af8 76a8"})
+
       came = device!(ctx.athanor_id, user.user_id)
       before = reads(view)
       announce.()
@@ -187,6 +193,7 @@ defmodule PrismWeb.SystemLayerDevicesTest do
 
       assert has_element?(view, ~s([data-test="pairing-client"][data-client="#{came}"]))
       assert reads(view) == before + 1
+      assert has_element?(view, ~s([data-test="pairing-install-entry"][value="2af8 76a8"]))
       Cyfr.Test.Sandbox.end_views()
     end
   end

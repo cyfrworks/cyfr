@@ -1826,6 +1826,21 @@ defmodule PrismWeb.SystemLayer do
     end)
   end
 
+  # What is typed into it, read as it is typed, so a list read again under
+  # it keeps it.
+  def handle_event("pairing_entry", %{"prompt" => id, "entry" => entry}, socket)
+      when is_binary(entry) do
+    CyfrWeb.ContextGuard.guard(socket, fn socket ->
+      case open(socket, id, [:pairing]) do
+        {:ok, prompt} ->
+          {:noreply, assign(socket, :pairing, Map.put(pairing_of(socket, prompt), :entry, entry))}
+
+        :none ->
+          {:noreply, socket}
+      end
+    end)
+  end
+
   def handle_event("pairing_approve", %{"id" => id, "request" => request}, socket)
       when is_binary(request) do
     CyfrWeb.ContextGuard.guard(socket, fn socket ->
@@ -2627,8 +2642,8 @@ defmodule PrismWeb.SystemLayer do
     end
   end
 
-  # The shown list read again in place, what a typed code named kept; a
-  # layer that shows none reads nothing.
+  # The shown list read again in place, what is typed and what a typed code
+  # named kept; a layer that shows none reads nothing.
   defp devices_stale(%{assigns: %{current: %{kind: :pairing}, pairing: %{} = pairing}} = socket) do
     assign(socket, :pairing, %{
       pairing
@@ -2676,7 +2691,11 @@ defmodule PrismWeb.SystemLayer do
         socket
         |> assign(
           :pairing,
-          Map.merge(pairing_of(socket, prompt), %{clients: clients(socket), install: nil})
+          Map.merge(pairing_of(socket, prompt), %{
+            clients: clients(socket),
+            install: nil,
+            entry: nil
+          })
         )
         |> assign(:error, nil)
 

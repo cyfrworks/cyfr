@@ -1602,15 +1602,15 @@ defmodule PrismWeb.SettingsLive do
             </form>
 
             <%!-- The link just made, shown once: under the button that made it,
-                  and brought into view with the keyboard, since a long page
-                  holds this CYFR's own link, with a Copy of its own, below. --%>
+                  and brought into view wherever the page stands, since this
+                  CYFR's own link, with a Copy of its own, is below. --%>
             <div
               :if={@new_invitation}
               id={"invitation-new-#{@new_invitation.id}"}
               data-test="invitation-new"
-              tabindex="-1"
-              phx-mounted={JS.focus()}
-              class="mt-4 space-y-2 scroll-mb-4 rounded-lg border border-blue-800 p-3 focus:outline-none"
+              role="status"
+              phx-mounted={JS.dispatch("phx:reveal")}
+              class="mt-4 space-y-2 rounded-lg border border-blue-800 p-3"
             >
               <p class="text-xs text-gray-400" data-test="invitation-for">
                 Send this link to {if @new_invitation.name,
