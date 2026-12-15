@@ -848,7 +848,7 @@ defmodule PrismWeb.SharedThreadLive do
       >
         <%!-- The title keeps at least 8rem: beside the docked panel the
               actions wrap onto a line of their own below it. It is one
-              line at every width, so the header keeps its height; a name
+              line at every width, the room being the chat's; a name
               that shares its title is cut at its start, its end being what
               tells it apart. --%>
         <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -912,9 +912,9 @@ defmodule PrismWeb.SharedThreadLive do
         </div>
 
         <%!-- One line at every width, not wrapping, its words whole within
-      a phone's 288 pixels and the docked panel's at 1024: the chat below
-      follows its newest post through a narrowing only while this header's
-      height holds, so nothing more is drawn here on point, focus or tap.
+      a phone's 288 pixels and the docked panel's at 1024: what this
+      header takes, the chat below loses, so nothing more is drawn here on
+      point, focus or tap.
       What it costs is the line under it, as short, unseen where the
       window is too short for it and the newest post both (a phone with its
       keyboard open); the rest of what it means is in the same described-by
