@@ -266,6 +266,18 @@ defmodule Sanctum.Door.Store do
   end
 
   @doc """
+  The handle the entry of the person identifier `identifier` carries
+  (`label:`), or nil: no entry, none on it, or no answer.
+  """
+  @spec label(Prima.Instance.t(), String.t()) :: String.t() | nil
+  def label(instance, identifier) when is_binary(identifier) do
+    case find(instance, "identifier", identifier) do
+      {:ok, %{label: label}} -> label
+      {:error, _none} -> nil
+    end
+  end
+
+  @doc """
   Approve (`:allow`) or drop (`:reject`) a request. A rejection is a
   removal (`remove/3`), whose transaction reads the entry and finds it
   still a request.

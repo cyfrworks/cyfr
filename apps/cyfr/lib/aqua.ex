@@ -226,9 +226,9 @@ defmodule Aqua do
   @spec roster(Context.t()) :: [map()]
   defdelegate roster(ctx), to: Aqua.Roster
 
-  @doc "A thread's runner state as viewers see it (`Aqua.Runner.state/3`)."
+  @doc "A thread's runner state as viewers see it (`Aqua.Runner.joined/3`)."
   @spec thread_state(Prima.Instance.t(), String.t(), String.t()) :: map() | {:error, term()}
-  defdelegate thread_state(instance, thread_id, athanor_id), to: Aqua.Runner, as: :state
+  defdelegate thread_state(instance, thread_id, athanor_id), to: Aqua.Runner, as: :joined
 
   @doc """
   Keep the person's browser's report of their time zone and language, a

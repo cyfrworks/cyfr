@@ -43,10 +43,11 @@ defmodule PrismWeb.AquaPanelLive do
   The list is kept current whether the panel is open or not: the workspace
   threads are read again when the person's list announces a workspace
   thread or a removal (`Cyfr.Bus.ThreadListed`), Needs you as the daily
-  thread's cards move (`Cyfr.Bus.cards/2`'s `daily`), and the External rows
+  thread's cards move (`Cyfr.Bus.cards/2`'s `daily`), the External rows
   on every change of the person's shared threads
   (`Cyfr.Bus.SharedThreadChanged`, their own read mark's moves included),
-  never polled.
+  and the people as someone signs in or is signed out
+  (`Cyfr.Bus.Session`), never polled.
 
   Every row is a pick. The shell (`PrismWeb.ShellLive`) owns what the
   screen shows and tells the panel each subject it shows,
@@ -232,8 +233,8 @@ defmodule PrismWeb.AquaPanelLive do
       |> assign(:notice, nil)
       # The External rows, nil until a reading of them succeeds; the
       # people the door admits to this CYFR, `%{ref, user_id, name}`, each
-      # id held here and only `ref`, drawn fresh at each read, in the page
-      # (a press names a person by it); how many more it admits; and the
+      # id held here and only `ref` in the page (a press names a person by
+      # it, `with_refs/2`); how many more it admits; and the
       # name typed to find one, nil for everyone.
       |> assign(:externals, nil)
       |> assign(:people, [])
@@ -248,6 +249,8 @@ defmodule PrismWeb.AquaPanelLive do
       # What the hand's sheet shows, the list or the pick.
       |> assign(:showing, "thread")
       |> assign(:with_people?, false)
+      # What is typed into its form, so no redraw of the list empties it.
+      |> assign(:typed, %{"title" => "", "people" => ""})
       # A thread with people being made, until its answer comes.
       |> assign(:creating?, false)
       |> assign(:error, nil)
@@ -846,7 +849,8 @@ defmodule PrismWeb.AquaPanelLive do
   # The list shown with `changes`: the one place its headings, People
   # among them, are made visible (the connect, an opening, Back in the
   # hand, the end of a search or of All threads) or what People shows
-  # changes (a name typed, a press on a person no longer admitted). The
+  # changes (a name typed, a press on a person no longer admitted, a
+  # sign-in or a denial announced). The
   # people the door admits are read here, so the list shows them as they
   # are now; a read that fails says so and keeps no earlier list as if it
   # were true.
@@ -857,7 +861,7 @@ defmodule PrismWeb.AquaPanelLive do
     case Sanctum.SharedThreads.people_here(ctx.instance, ctx.user_id, socket.assigns.people_name) do
       {:ok, %{people: people, more: more}} ->
         socket
-        |> assign(:people, Enum.map(people, &Map.put(&1, :ref, person_ref())))
+        |> assign(:people, with_refs(people, socket.assigns.people))
         |> assign(:people_more, more)
         |> assign(:people_unread, false)
 
@@ -866,8 +870,14 @@ defmodule PrismWeb.AquaPanelLive do
     end
   end
 
-  # A person's ref in the page: random, drawn at each read, so it names
-  # no one outside this process and carries no time.
+  # A person's ref in the page: random, drawn when they come into the list
+  # and theirs while they stay, since the list is read again under a press
+  # on its way; it names no one outside this process and carries no time.
+  defp with_refs(people, shown) do
+    refs = Map.new(shown, &{&1.user_id, &1.ref})
+    Enum.map(people, &Map.put(&1, :ref, refs[&1.user_id] || person_ref()))
+  end
+
   defp person_ref, do: Base.url_encode64(:crypto.strong_rand_bytes(12), padding: false)
 
   # A shared thread read under the person's own seat, when it is asked:
@@ -1057,6 +1067,7 @@ defmodule PrismWeb.AquaPanelLive do
   defp created(socket, {:ok, id, unadded}) do
     socket
     |> assign(:with_people?, false)
+    |> assign(:typed, %{"title" => "", "people" => ""})
     |> read_external()
     |> pick_external(id, "chat")
     |> assign(:unadded, unadded)
@@ -1181,8 +1192,7 @@ defmodule PrismWeb.AquaPanelLive do
     do: {:noreply, pick_external(socket, id, "chat")}
 
   # Click a person → the pair of the two of you, found or made, and picked.
-  # The press names them by the ref this process drew for them at the
-  # last read, resolved here to the id it holds; the tool decides
+  # The press names them by the ref this process drew for them, resolved here to the id it holds; the tool decides
   # reachability (anyone the door admits to this CYFR).
   def handle_event("open_dm", %{"ref" => ref}, socket) do
     with %{user_id: user_id} <- Enum.find(socket.assigns.people, &(&1.ref == ref)),
@@ -1217,6 +1227,9 @@ defmodule PrismWeb.AquaPanelLive do
   def handle_event("toggle_with_people", _params, socket) do
     {:noreply, update(socket, :with_people?, &(not &1))}
   end
+
+  def handle_event("with_people_typed", params, socket),
+    do: {:noreply, assign(socket, :typed, Map.take(params, ["title", "people"]))}
 
   # A thread with people: its title, then each person named by their
   # handle. The thread is made first; a name that cannot be added is said,
@@ -1554,6 +1567,14 @@ defmodule PrismWeb.AquaPanelLive do
 
   def handle_info(%Cyfr.Bus.Cards{}, socket), do: {:noreply, socket}
 
+  # Someone signed in, or was signed out, as a denial does: who is on this
+  # CYFR is read again while the list shows its headings, People among
+  # them; a search or All threads in their place reads it as it closes.
+  def handle_info(%Cyfr.Bus.Session{}, %{assigns: %{phase: :ready, all: nil}} = socket),
+    do: {:noreply, show_list(socket, %{})}
+
+  def handle_info(%Cyfr.Bus.Session{}, socket), do: {:noreply, socket}
+
   # The athanor moved: its seeding ended or it was renamed; read it again.
   def handle_info(
         %Cyfr.Bus.Notify{kind: :athanor_changed},
@@ -1680,7 +1701,7 @@ defmodule PrismWeb.AquaPanelLive do
         class="shelf-end-button"
       >
         <span class="aqua-panel-orb" aria-hidden="true"></span>
-        <span class="shelf-end-name">{sends_to(@external, @to)}</span>
+        <.sends_to external={@external} to={@to} />
         <span
           :if={@unread > 0}
           id="aqua-panel-unread"
@@ -1941,12 +1962,14 @@ defmodule PrismWeb.AquaPanelLive do
               <form
                 :if={@with_people?}
                 id="new-shared-thread"
+                phx-change="with_people_typed"
                 phx-submit="create_shared"
                 class="space-y-2 px-3 pb-2"
               >
                 <input
                   type="text"
                   name="title"
+                  value={@typed["title"]}
                   required
                   maxlength="200"
                   placeholder="Title"
@@ -1956,6 +1979,7 @@ defmodule PrismWeb.AquaPanelLive do
                 <input
                   type="text"
                   name="people"
+                  value={@typed["people"]}
                   placeholder="Names, separated by commas"
                   aria-label="People, by name"
                   class="w-full rounded border border-border-default bg-surface-base px-2 py-1 text-xs text-text-primary placeholder-text-muted"
@@ -2466,7 +2490,6 @@ defmodule PrismWeb.AquaPanelLive do
   # A floating line of a chat (`float_chat/2`), not of Aqua's thread.
   defp chat_line?(row), do: is_map_key(row, :chat)
 
-  # Whom the box sends to now: an External thread on its chat tab, or Aqua.
   # The open chat's name in the header: the title cut on the header's
   # first line beside its tabs and controls, what tells it from another
   # chat of its title (people, day) on the next, across the header's whole
@@ -2494,8 +2517,31 @@ defmodule PrismWeb.AquaPanelLive do
     """
   end
 
-  defp sends_to(%{label: label}, "chat"), do: label
-  defp sends_to(_external, _to), do: "Aqua"
+  # Whom the box sends to now, on the one button: Aqua, or the chat. A chat
+  # that shares its title gives what tells it apart a line of its own, cut
+  # at its start, so its day is always read (`canvas_chrome.css` sizes the
+  # name). In the hand, where the button is its orb alone, neither line
+  # takes room.
+  attr :external, :any, required: true
+  attr :to, :string, required: true
+
+  defp sends_to(%{external: %{title: title, label: label}, to: "chat"} = assigns) do
+    {head, tells} = Sanctum.SharedThreads.name_parts(title, label)
+    assigns = assign(assigns, head: head, tells: tells)
+
+    ~H"""
+    <span class="shelf-end-name text-left leading-tight" title={@external.label}>
+      <span class="block truncate">{@head}</span>
+      <span
+        :if={@tells != ""}
+        id="aqua-panel-button-tells"
+        class="block truncate text-left [direction:rtl] lg:text-[10px]"
+      ><bdi dir="ltr">{String.trim(@tells)}</bdi></span>
+    </span>
+    """
+  end
+
+  defp sends_to(assigns), do: ~H|<span class="shelf-end-name">Aqua</span>|
 
   defp sheet_label(%{label: label}, "chat"), do: label
   defp sheet_label(_external, _to), do: "Your Aqua"

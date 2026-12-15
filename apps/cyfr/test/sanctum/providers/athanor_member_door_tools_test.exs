@@ -427,7 +427,7 @@ defmodule Sanctum.Providers.AthanorMemberDoorToolsTest do
     assert {:error, {:invalid_argument, message}} =
              call(admin, "door", %{"action" => "allow", "value" => "per_x"})
 
-    assert message =~ "person identifier"
+    assert message =~ "neither a name nor a person's id"
 
     # A deny by identifier ejects the remote person the door admitted under
     # it, and is sticky against `*`.
@@ -489,7 +489,7 @@ defmodule Sanctum.Providers.AthanorMemberDoorToolsTest do
     end
   end
 
-  test "door.allow and door.deny take a handle: the entry keeps the identifier it names, labelled with the handle",
+  test "door.allow and door.deny take a handle, with its @ or without: the entry keeps the identifier it names, labelled with the handle",
        %{ops: ops, ctx: ctx} do
     admin = ctx.(ops, Sanctum.TestContext.athanor_id(), platform_admin: true)
 
@@ -510,7 +510,7 @@ defmodule Sanctum.Providers.AthanorMemberDoorToolsTest do
     assert {:ok, :allowed} = Sanctum.Door.admit_identifier(instance(), first)
 
     assert {:ok, %{kind: "identifier", effect: "deny", value: ^second, label: "bob"}} =
-             call(admin, "door", %{"action" => "deny", "value" => "@bob"})
+             call(admin, "door", %{"action" => "deny", "value" => " bob "})
 
     # The list shows the label where there is one, and no label key where
     # there is none.
@@ -550,7 +550,7 @@ defmodule Sanctum.Providers.AthanorMemberDoorToolsTest do
     assert {:error, {:invalid_argument, message}} =
              call(admin, "door", %{"action" => "allow", "value" => "@Not-A-Handle"})
 
-    assert message =~ "not a handle"
+    assert message =~ "neither a name nor a person's id"
 
     assert elem({:ok, _} = Sanctum.Door.Store.list(instance()), 1) == before
   end

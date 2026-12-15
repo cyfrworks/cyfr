@@ -24,6 +24,13 @@ defmodule PrismWeb.VaultLiveTest do
 
   import Prima.Test.Wait
 
+  # What the line `number` of a form's fields is answered when its value
+  # has no name in front, `example` the field the form asks for.
+  defp no_name(number, example) do
+    "Line #{number} needs a name in front of the value: type the name, an equals sign, " <>
+      "then the value (#{example})"
+  end
+
   # The text of each element `selector` finds, as a person reads it: its
   # words, one space apart.
   defp texts(view, selector) do
@@ -667,6 +674,116 @@ defmodule PrismWeb.VaultLiveTest do
              ]
 
       refute has_element?(view, ~s([data-test="entry-uses-unread"]))
+    end
+
+    test "an answer given while the page is open names the entry's new use at once",
+         %{conn: conn} do
+      Cyfr.Test.QuestionFixtures.isolate!()
+      user = test_user()
+      conn = log_in_user(conn, user)
+      ctx = seated_ctx(user)
+      key = entry!(ctx, "My xAI key")
+
+      {:ok, asker} =
+        Arca.Test.UnitFixtures.ship_and_register!(ctx, "r", "local", "asker", "1.0.0",
+          manifest: %{
+            "name" => "asker",
+            "version" => "1.0.0",
+            "publisher" => "local",
+            "caps" => %{"egress" => %{"domains" => ["api.x.ai"]}},
+            "needs" => %{
+              "key" => %{
+                "type" => "api_key:x.ai",
+                "reason" => "to think",
+                "hosts" => ["api.x.ai"],
+                "fields" => ["API key"],
+                "attach" => %{"in" => "header", "name" => "x-api-key", "template" => "{value}"}
+              }
+            }
+          }
+        )
+
+      {view, _html} = mount_athanor(conn, "/vault")
+
+      assert texts(view, row(key) <> ~s( [data-test="entry-unused"])) == [
+               "Nothing uses it yet."
+             ]
+
+      line = "credential key api.x.ai"
+
+      {_run, _ref} =
+        Cyfr.Test.QuestionFixtures.open!(ctx, asker,
+          request: %{line: {:credential, {"key", "api.x.ai"}}, summary: line, operation: line}
+        )
+
+      wait_until(fn -> has_element?(view, ~s([data-test="question"])) end, 2_000, "the card")
+
+      view
+      |> element(~s([data-test="question-entry"][data-entry="vault_entry_id:#{key.id}"]))
+      |> render_click()
+
+      view
+      |> element(~s([data-test="question-choice"][data-choice="allow_always_this_caller"]))
+      |> render_click()
+
+      used = row(key) <> ~s( [data-test="entry-use"])
+      wait_until(fn -> match?(["Used by asker" <> _], texts(view, used)) end, 2_000, "the use")
+      refute has_element?(view, row(key) <> ~s( [data-test="entry-unused"]))
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "a status that asks something of the person says what, in plain words", %{conn: conn} do
+      user = test_user()
+      conn = log_in_user(conn, user)
+      ctx = seated_ctx(user)
+      actor = Sanctum.Context.actor(ctx)
+      key = entry!(ctx, "Waiting key")
+
+      {:ok, sign_in} =
+        Arca.VaultStorage.put(actor, %{
+          name: "Waiting sign-in",
+          kind: "oauth",
+          provider_hint: "example",
+          sealed_payload: "sealed-bytes",
+          binding_digest: "sha256:d0",
+          field_names: ~s(["access_token"]),
+          destination: Arca.Test.Shares.destination()
+        })
+
+      for id <- [key.id, sign_in.id],
+          do: {:ok, _} = Arca.VaultStorage.set_status(actor, id, "needs_reauth")
+
+      {view, html} = mount_athanor(conn, "/vault")
+
+      assert view |> texts(~s([data-test="entry-status"])) |> Enum.sort() == [
+               "enter it again",
+               "sign in again"
+             ]
+
+      refute html =~ "needs_reauth"
+    end
+
+    test "a revoked entry offers Delete alone, and a form open on it closes", %{conn: conn} do
+      user = test_user()
+      conn = log_in_user(conn, user)
+      ctx = seated_ctx(user)
+      %{id: id} = entry!(ctx, "Old key")
+      {view, _html} = mount_athanor(conn, "/vault")
+
+      for show <- ["show_rotate", "show_rebind", "show_rename"],
+          do: render_click(view, show, %{"id" => id})
+
+      forms = ["#vault-rotate-form-#{id}", "#vault-rebind-form-#{id}", "#vault-rename-form-#{id}"]
+      # Each keeps what is typed in it when the list is read again.
+      for form <- forms,
+          do: assert(has_element?(view, form <> ~s([phx-update="ignore"])), form)
+
+      render_click(view, "ask_revoke", %{"id" => id})
+      answer_ask(view)
+
+      assert texts(view, ~s([data-test="entry-status"])) == ["revoked"]
+      for form <- forms, do: refute(has_element?(view, form), form)
+      assert texts(view, ~s(button[phx-value-id="#{id}"])) == ["Delete"]
     end
 
     test "a row nothing binds says so", %{conn: conn} do
@@ -2734,6 +2851,16 @@ defmodule PrismWeb.VaultLiveTest do
       assert names_of(terry) == ["market key", "other key"]
       assert has_element?(view, form)
 
+      # The name it already holds is no other entry's: saved, unchanged.
+      view
+      |> element(form)
+      |> render_submit(%{"entry_id" => market.id, "name" => "market key"})
+
+      assert render(view) =~ "Renamed."
+      assert names_of(terry) == ["market key", "other key"]
+      refute has_element?(view, form)
+      view |> element(rename) |> render_click()
+
       view
       |> element(form)
       |> render_submit(%{"entry_id" => market.id, "name" => "quotes key"})
@@ -3621,7 +3748,7 @@ defmodule PrismWeb.VaultLiveTest do
       unreadable = %{typed | "fields" => "no equals sign"}
       html = view |> form("#vault-create-form", unreadable) |> render_submit()
 
-      assert html =~ "Each line must be FIELD=value"
+      assert html =~ no_name(1, "API key=…")
       assert record_state(ctx, ref) == "cancelled"
 
       refute page_state(view) =~ "cnf_",
@@ -3721,7 +3848,7 @@ defmodule PrismWeb.VaultLiveTest do
       restore_confirmations!()
 
       refute holds
-      assert html =~ "Each line must be FIELD=value (line 1 is not). " <> @page_not_withdrawn
+      assert html =~ no_name(1, "API key=…") <> ". " <> @page_not_withdrawn
       assert html =~ @prompt_not_withdrawn
       refute html =~ "so the approval was withdrawn"
       assert record_state(ctx, ref) == "confirmed"
@@ -3766,7 +3893,7 @@ defmodule PrismWeb.VaultLiveTest do
       restore_confirmations!()
 
       refute holds
-      assert html =~ "Each line must be FIELD=value (line 1 is not). " <> @page_not_withdrawn
+      assert html =~ no_name(1, "TOKEN=…") <> ". " <> @page_not_withdrawn
       assert html =~ @prompt_not_withdrawn
       assert record_state(ctx, ref) == "confirmed"
     end
@@ -3789,7 +3916,7 @@ defmodule PrismWeb.VaultLiveTest do
         })
         |> render_submit()
 
-      assert html =~ "Each line must be FIELD=value (line 2 is not)"
+      assert html =~ no_name(2, "API key=…")
       refute html =~ pasted
       refute inspect(:sys.get_state(view.pid).socket.assigns.flash) =~ pasted
     end
@@ -3819,7 +3946,7 @@ defmodule PrismWeb.VaultLiveTest do
       assert_push_event(view, "system_layer:resubmit", %{form: "vault-rotate-form-" <> _}, 2_000)
 
       html = view |> form(rotate, %{"fields" => "no equals sign"}) |> render_submit()
-      assert html =~ "Each line must be FIELD=value"
+      assert html =~ no_name(1, "TOKEN=…")
       assert record_state(ctx, ref) == "cancelled"
 
       refute page_state(view) =~ "cnf_",

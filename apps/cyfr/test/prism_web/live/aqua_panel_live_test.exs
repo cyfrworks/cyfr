@@ -3789,6 +3789,31 @@ defmodule PrismWeb.AquaPanelLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    # The list on an open tab follows the sign-ins and the denials the
+    # CYFR announces, with nothing pressed.
+    test "an open tab's People gains a person as they sign in and loses one as they are denied",
+         %{conn: conn} do
+      {panel, _html} = open_panel(desktop!(conn))
+      who = test_user(%{name: "Nell #{System.unique_integer([:positive])}"})
+      Sanctum.Test.People.admit!(who.user_id)
+      name = Sanctum.Tenancy.Users.public_name(instance(), who.user_id)
+      row = ~s(#aqua-panel-people button[title="Message #{name}"])
+      refute has_element?(panel, row)
+      refs = fn -> Regex.scan(~r/phx-value-ref="([^"]+)"/, render(panel)) end
+      assert [[_, _] = other_row] = refs.()
+
+      Sanctum.TestContext.session!(who.user_id)
+      wait_until(fn -> has_element?(panel, row) end, 5_000, "the person who signed in")
+      # Who stays keeps their ref: a press on its way to them still lands.
+      assert other_row in refs.()
+
+      {:ok, person} = Sanctum.Tenancy.Users.get(instance(), who.user_id)
+      {:ok, _denied} = Sanctum.Tenancy.Users.deny(instance(), person)
+      wait_until(fn -> not has_element?(panel, row) end, 5_000, "the person denied gone")
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     # The list is read where it is shown: Back from a chat shows a person
     # admitted while the chat was open, and the return from All threads
     # drops one whose admission ended while the list was away.
@@ -3986,6 +4011,30 @@ defmodule PrismWeb.AquaPanelLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    test "two chats of one title: the one button names the open chat with what tells it apart " <>
+           "on a line of its own",
+         %{conn: conn, user: user, team: team} do
+      {:ok, second} = Sanctum.SharedThreads.create(instance(), user.user_id, "Other")
+      {:ok, _} = Sanctum.SharedThreads.rename(instance(), user.user_id, second.id, team.title)
+      {:ok, %{name: name}} = Sanctum.SharedThreads.get(instance(), user.user_id, team.id)
+      {title, tells} = Sanctum.SharedThreads.name_parts(team.title, name)
+      assert tells != ""
+
+      {panel, _html} = open_panel(desktop!(conn))
+      panel |> element("#shared-thread-#{team.id} button") |> render_click()
+      external!(panel, team)
+
+      assert has_element?(panel, "#aqua-panel-button .shelf-end-name > span", title)
+      assert has_element?(panel, "#aqua-panel-button-tells", String.trim(tells))
+
+      # On the Aqua tab the button names Aqua, with nothing to tell apart.
+      panel |> element("#aqua-panel-to-aqua") |> render_click()
+      assert has_element?(panel, "#aqua-panel-button .shelf-end-name", "Aqua")
+      refute has_element?(panel, "#aqua-panel-button-tells")
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     # Today has a name before its row: the daily button reads the title
     # the day's making will write, never blank.
     test "the daily button names today before today's thread is made", %{conn: conn, me: me} do
@@ -4003,14 +4052,14 @@ defmodule PrismWeb.AquaPanelLiveTest do
     test "Message on a person whose admission ended since the list was drawn says so and the row leaves",
          %{conn: conn, user: user} do
       who = test_user(%{name: "Lee #{System.unique_integer([:positive])}"})
-      Sanctum.Test.People.admit!(who.user_id)
+      entry = Sanctum.Test.People.admit!(who.user_id)
       name = Sanctum.Tenancy.Users.public_name(instance(), who.user_id)
       button = ~s(#aqua-panel-people button[title="Message #{name}"])
       {panel, _html} = open_panel(desktop!(conn))
       assert has_element?(panel, button, name)
 
-      {:ok, row} = Sanctum.Tenancy.Users.get(instance(), who.user_id)
-      {:ok, _denied} = Sanctum.Tenancy.Users.deny(instance(), row)
+      # No session of theirs ends with it, so nothing tells the list.
+      {:ok, _removed} = Sanctum.Door.Store.remove(instance(), entry.id, "allow")
 
       panel |> element(button) |> render_click()
       assert has_element?(panel, "#aqua-panel-error", "That person is no longer listed here.")
@@ -4103,6 +4152,38 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
       assert Enum.sort(for %{status: "active", user_id: id} <- people, do: id) ==
                Enum.sort([user.user_id, carol.user_id])
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # Anything the list hears draws it again; the boxes keep what the
+    # person typed, and are empty again once the thread is made.
+    test "what is typed into New thread with people stays in its boxes as the list is drawn again",
+         %{conn: conn, other: other, team: team} do
+      {panel, _html} = open_panel(desktop!(conn))
+      panel |> element("#new-with-people") |> render_click()
+      typed = %{"title" => "Garden", "people" => "wren, tobin"}
+      panel |> form("#new-shared-thread", typed) |> render_change()
+
+      {:ok, _} = Sanctum.SharedThreads.post(instance(), other.user_id, team.id, "a line")
+
+      wait_until(
+        fn -> has_element?(panel, "#shared-thread-#{team.id} [data-unread=\"2\"]") end,
+        5_000,
+        "the line counted"
+      )
+
+      assert has_element?(panel, ~s(#new-shared-thread input[name="title"][value="Garden"]))
+      assert has_element?(panel, ~s(#new-shared-thread input[name="people"][value="wren, tobin"]))
+
+      panel
+      |> form("#new-shared-thread", %{"title" => "Garden", "people" => ""})
+      |> render_submit()
+
+      render_async(panel, 5_000)
+      refute has_element?(panel, "#new-shared-thread")
+      panel |> element("#new-with-people") |> render_click()
+      refute has_element?(panel, ~s(#new-shared-thread input[value="Garden"]))
 
       Cyfr.Test.Sandbox.end_views()
     end

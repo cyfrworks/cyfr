@@ -49,6 +49,10 @@ defmodule Sanctum.Door do
   # The page the users walk takes; `Users.list/2` caps at 500 either way.
   @page 500
 
+  # What a value the registry could hold no name by is answered.
+  @not_a_name "That is neither a name nor a person's id: a name is lowercase letters, " <>
+                "digits and single hyphens"
+
   @type verdict :: {:ok, :allowed} | {:error, :denied | :not_allowed | :unavailable}
 
   @doc """
@@ -283,22 +287,31 @@ defmodule Sanctum.Door do
   as `{:ok, kind, value, label}`, read as the `door` tool writes it
   (`Sanctum.Providers.Door`): `*` is the wildcard, a person identifier's
   shape (`per_` and 64 hexadecimal digits) an identifier, a person's own
-  id (`usr_…`) a person, and a handle (`@name`) the identifier the
-  registry answers for it (`Sanctum.Handle.identifier/2`), labelled with
-  the handle. An allow names an identifier or `*`; a deny a person or an
-  identifier. Any other value, or a kind the effect does not take, is
-  refused in the door's own words (`{:invalid_argument, sentence}`). It
-  writes nothing, so a page asks it before it asks a person to confirm.
+  id (`usr_…`) a person, and any other value a handle, with its `@` or
+  without: the identifier the registry answers for it
+  (`Sanctum.Handle.identifier/2`), labelled with the handle. An allow
+  names an identifier or `*`; a deny a person or an identifier. A value
+  that is no name, or of a kind the effect does not take, is refused in
+  the door's own words (`{:invalid_argument, sentence}`). It writes
+  nothing, so a page asks it before it asks a person to confirm.
   """
   @spec entry(Prima.Instance.t(), String.t(), String.t()) ::
           {:ok, String.t(), String.t(), String.t() | nil} | {:error, term()}
-  def entry(instance, "@" <> handle, _effect) do
-    with {:ok, identifier} <- Sanctum.Handle.identifier(instance, handle),
-         do: {:ok, "identifier", identifier, handle}
+  def entry(instance, value, effect) when is_binary(value) do
+    value = String.trim(value)
+
+    case kind_for(value) do
+      nil -> named(instance, String.trim_leading(value, "@"))
+      kind -> with :ok <- taken(kind, effect), do: {:ok, kind, value, nil}
+    end
   end
 
-  def entry(_instance, value, effect) when is_binary(value) do
-    with {:ok, kind} <- kind_for(value, effect), do: {:ok, kind, value, nil}
+  defp named(instance, handle) do
+    case Sanctum.Handle.identifier(instance, handle) do
+      {:ok, identifier} -> {:ok, "identifier", identifier, handle}
+      {:error, {:invalid_argument, _not_a_handle}} -> {:error, {:invalid_argument, @not_a_name}}
+      {:error, _reason} = refused -> refused
+    end
   end
 
   @doc "The one refusal a stranger sees, whichever branch refused (`Prima.Refusal`'s)."
@@ -363,30 +376,23 @@ defmodule Sanctum.Door do
 
   defp record_request(_instance, _reason, _identifier, _name), do: :ok
 
-  # The kind a value names, and whether `effect` takes it (`entry/3`).
-  defp kind_for(value, effect) do
-    kind =
-      cond do
-        value == "*" -> "wildcard"
-        Prima.Identity.Encoding.identifier?(value) -> "identifier"
-        Prima.PersonId.person?(value) -> "person"
-        true -> nil
-      end
+  # The kind a value is by its shape alone; nil for one to read as a name.
+  defp kind_for("*"), do: "wildcard"
 
+  defp kind_for(value) do
     cond do
-      kind in Arca.Doors.kinds(effect) -> {:ok, kind}
-      is_nil(kind) -> {:error, {:invalid_argument, unread(effect)}}
-      true -> {:error, {:invalid_argument, refused_kind(kind, effect)}}
+      Prima.Identity.Encoding.identifier?(value) -> "identifier"
+      Prima.PersonId.person?(value) -> "person"
+      true -> nil
     end
   end
 
-  defp unread("allow"),
-    do: "Allow names a person identifier (per_ and 64 hexadecimal digits), a handle (@name) or *"
-
-  defp unread("deny"),
-    do:
-      "Deny names a person's id (usr_…), a person identifier (per_ and 64 hexadecimal digits) " <>
-        "or a handle (@name)"
+  # Whether `effect` takes an entry of `kind` (`entry/3`).
+  defp taken(kind, effect) do
+    if kind in Arca.Doors.kinds(effect),
+      do: :ok,
+      else: {:error, {:invalid_argument, refused_kind(kind, effect)}}
+  end
 
   defp refused_kind("person", "allow"),
     do:
