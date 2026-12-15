@@ -3,7 +3,6 @@
 apps/cyfr/test/cyfr_web/context_guard_test.exs	1	pending
 apps/cyfr/test/cyfr_web/endpoint_http2_test.exs	2	pending
 apps/cyfr/test/cyfr_web/endpoint_parsers_test.exs	2	pending
-apps/cyfr/test/cyfr_web/endpoint_session_options_test.exs	6	pending
 apps/cyfr/test/cyfr_web/ingress_test.exs	3	pending
 apps/cyfr/test/cyfr_web/metrics_plug_test.exs	3	pending
 apps/cyfr/test/cyfr_web/plugs/api_rate_limit_test.exs	1	pending

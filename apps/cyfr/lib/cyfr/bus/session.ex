@@ -3,9 +3,9 @@
 
 defmodule Cyfr.Bus.Session do
   @moduledoc """
-  Session lifecycle, on the global `Cyfr.Bus.sessions/0`: a session was
-  minted (no token travels; a subscriber adopts its own), or sessions of
-  `user_id` were retired, every one or only some, and whatever holds a
+  Session lifecycle, on the global `Cyfr.Bus.sessions/0`: a session of
+  `user_id` was minted (no token travels; a subscriber adopts its own), or
+  sessions of theirs were retired, every one or only some, and whatever holds a
   context of theirs revalidates it. A retirement says why (`reasons/0`):
   the person was denied, a device or key of theirs was removed, or a
   sign-in was ended by its holder; and which sessions it retired, by
@@ -43,9 +43,10 @@ defmodule Cyfr.Bus.Session do
   @spec reasons() :: [reason()]
   def reasons, do: @reasons
 
-  @doc "A session minted. Any other kind raises."
-  @spec new(kind()) :: t()
-  def new(kind), do: %__MODULE__{kind: Payload.kind!(__MODULE__, kind, [:created])}
+  @doc "A session of `user_id` minted. Any other kind raises."
+  @spec new(kind(), String.t()) :: t()
+  def new(kind, user_id) when is_binary(user_id),
+    do: %__MODULE__{kind: Payload.kind!(__MODULE__, kind, [:created]), user_id: user_id}
 
   @doc """
   Sessions of `user_id`, by their row keys, retired for `reason`. A kind

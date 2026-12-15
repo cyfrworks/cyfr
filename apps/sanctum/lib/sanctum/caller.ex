@@ -72,7 +72,8 @@ defmodule Sanctum.Caller do
     * `{:denied, ctx}` — a session whose person the door no longer
       admits. The context rides along for surfaces that forward it to the
       anonymous surface rather than halting.
-    * `:suspended` — a frame credential whose frame the shell suspended.
+    * `:suspended` — a frame credential whose frame the shell suspended, or
+      a key a declared restore suspended until its person re-enables it.
     * `:no_athanor` — authenticated, but no athanor resolved.
     * `:not_member` / `:archived` / `:not_found` — the requested focus
       refused.
@@ -314,13 +315,13 @@ defmodule Sanctum.Caller do
   end
 
   # The key store's answers, in this module's vocabulary. A malformed key
-  # and an unknown one read alike, as the store already takes care they do,
-  # and a key a declared restore suspended reads as a revoked one.
+  # and an unknown one read alike, as the store already takes care they do;
+  # a key a declared restore suspended says it waits, to its holder alone.
   defp api_key_refusal(reason) when reason in [:invalid_key_format, :invalid_key],
     do: :invalid_credential
 
-  defp api_key_refusal(reason) when reason in [:revoked, :suspended, :channel_closed],
-    do: :revoked
+  defp api_key_refusal(reason) when reason in [:revoked, :channel_closed], do: :revoked
+  defp api_key_refusal(:suspended), do: :suspended
 
   defp api_key_refusal(:ip_not_allowed), do: :ip_not_allowed
   defp api_key_refusal(:database_error), do: :unavailable
