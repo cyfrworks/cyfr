@@ -92,6 +92,7 @@ FAILED=0
 CHECKS=0
 STARTED=() # the shell's child of each app and listener the run started
 WHY=
+ANSWER=
 
 pass() { CHECKS=$((CHECKS + 1)); echo "PASS $1${2:+: $2}"; }
 fail() { CHECKS=$((CHECKS + 1)); FAILED=$((FAILED + 1)); echo "FAIL $1: $2"; }
@@ -123,9 +124,15 @@ oskill() {
   if [ "$OS" = windows ]; then taskkill //F //PID "$1" >/dev/null 2>&1; else kill -KILL "$1" 2>/dev/null; fi
 }
 # How a person's system ends the app, the shell's child PID: SIGTERM, or on
-# Windows the forced end Task Manager's End task gives.
+# Windows the forced end Task Manager's End task gives; ANSWER is what the
+# system said to it.
 terminate() {
-  if [ "$OS" = windows ]; then oskill "$(ospid "$1")"; else kill -TERM "$1" 2>/dev/null; fi
+  if [ "$OS" = windows ]; then ANSWER=$(taskkill //F //PID "$(ospid "$1")" 2>&1); else ANSWER=$(kill -TERM "$1" 2>&1); fi
+}
+# unended PID: why the app, terminated, has not ended: what the system said
+# to its termination, and its row in the system's list.
+unended() {
+  echo "the app still ran 30 s after it was terminated, which answered '$ANSWER': $(procs | awk -v app="$(ospid "$1")" '$1 == app')"
 }
 
 # within_from CAUSE SECONDS COMMAND...: polls COMMAND until it succeeds, 1
@@ -236,7 +243,7 @@ ends() {
   fi
   ended=$SECONDS
   terminate "$1"
-  within 30 gone "$1" || { WHY="the app still ran 30 s after it was terminated"; return 1; }
+  within 30 gone "$1" || { WHY=$(unended "$1"); return 1; }
   if ! within 30 none_left "$below"; then
     if left=$(still "$below"); then
       WHY="a process it started still ran 30 s after it ended, each as its id, its parent's, its start and its command line:"$'\n'"$left"
@@ -452,7 +459,7 @@ else
     fail port "the app ended with its cyfr: exit $CODE"
   else
     terminate "$OCC"
-    if within 30 gone "$OCC"; then pass port "$sentence"; else fail port "the app still ran 30 s after it was terminated"; fi
+    if within 30 gone "$OCC"; then pass port "$sentence"; else fail port "$(unended "$OCC")"; fi
   fi
 fi
 
