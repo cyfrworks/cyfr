@@ -257,6 +257,21 @@ defmodule Opus.Programs do
     do: {__MODULE__, :ticket, owner.instance.id, owner.athanor_id, owner.server_id}
 
   @doc """
+  Whether the box has greeted the service it runs programs on. `:later`
+  before it has, as when a machine starts CYFR ahead of Locus: the calling
+  process is then sent `{Opus.Programs, :greeted}` once it does, and bounds
+  its own wait. `:ok` with no box, where there is nothing to wait for and a
+  hold is refused at once.
+  """
+  @spec greeting() :: :ok | :later
+  def greeting do
+    case call(@local, {:greeting, self()}, Box.control_timeout_ms()) do
+      :later -> :later
+      _greeted_or_no_box -> :ok
+    end
+  end
+
+  @doc """
   The calling holder holds `owner` no more; the last holder's release
   releases it on the service, and the holder's ticket of the owner's
   opening goes back. Answers once the service acknowledged it or the

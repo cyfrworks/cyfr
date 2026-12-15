@@ -225,7 +225,7 @@ export function startApp({cyfr, accountRoad = process.platform === "darwin" || p
       closeFrame()
       message(`CYFR stopped: ${effect.end}. Quit the app and open it again.`)
     }
-    if (effect.quit && (screen || systemQuits)) {
+    if (effect.quit && screen) {
       // The one end of the screen's app, which every road that ends it
       // reaches (states.js: stopped, quit). On the box's screen the app
       // does not quit, it ends, and in this
@@ -236,8 +236,7 @@ export function startApp({cyfr, accountRoad = process.platform === "darwin" || p
       // exit of the engine's included. So once cyfr is told, the process
       // ends itself by the kernel. Nothing of the screen's session is on
       // disk (accountRoad is never the screen's), and cyfr ends with its
-      // pipe. SIGTERM ends a desktop that keeps nothing on disk so too
-      // (systemQuits).
+      // pipe.
       if (child && child.exitCode === null) {
         send("shutdown")
         child.stdin.end()
@@ -1004,12 +1003,6 @@ export function startApp({cyfr, accountRoad = process.platform === "darwin" || p
   }
   let readiness = null
   let quitting = false
-  // Whether SIGTERM ends an app that keeps nothing on disk (the six-word
-  // road, Linux's). A restart of the computer sends it to the engine's helper
-  // processes too, and the engine, starting one of them again, can trap
-  // before its own quit is done (SIGTRAP, a crash report): so the app goes
-  // in the same turn. Any other quit is the engine's own.
-  let systemQuits = false
 
   // A fresh cyfr in place of one that did not answer a departure in time:
   // what it says from here is the old one's no more.
@@ -1111,11 +1104,6 @@ export function startApp({cyfr, accountRoad = process.platform === "darwin" || p
     // on-screen keyboard (full screen).
     if (screen) Menu.setApplicationMenu(null)
     if (touchIdGroup && process.platform === "darwin") app.configureWebAuthn({touchID: {keychainAccessGroup: touchIdGroup}})
-    // Once ready, over the engine's own handler, which begins its quit.
-    if (!accountRoad) process.on("SIGTERM", () => {
-      systemQuits = true
-      on({type: "quit"})
-    })
     startCyfr()
   })
 

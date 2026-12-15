@@ -12,8 +12,9 @@ defmodule PrismWeb.SetupLive do
   It is sessionless. The token travels in the address's fragment, which
   no server log records; the page's script hands it over
   (`system_layer/index.js`, the `SystemLayer` hook with
-  `data-account="setup"`), and the page asks whether it opens setup
-  (`Sanctum.Newcomer.setup_open/2`) before it offers anything. A token
+  `data-account="setup"`), again whenever the fragment changes, and the
+  page asks whether it opens setup (`Sanctum.Newcomer.setup_open/2`)
+  before it offers anything. A token
   that is not this CYFR's current one, or one spent, is one answer: the
   page goes to `/`, saying so, so the setup link can always be opened, whoever opens
   it.
@@ -83,8 +84,7 @@ defmodule PrismWeb.SetupLive do
   end
 
   @impl true
-  def handle_event("account_token", %{"token" => token}, %{assigns: %{step: :reading}} = socket)
-      when is_binary(token) do
+  def handle_event("account_token", %{"token" => token}, socket) when is_binary(token) do
     case Sanctum.Newcomer.setup_open(socket.assigns.instance, token) do
       :ok ->
         set_up? = set_up?(socket.assigns.instance)
@@ -107,8 +107,15 @@ defmodule PrismWeb.SetupLive do
          )
          |> redirect(to: ~p"/")}
 
+      # A token that could not be read now leaves no earlier one's way in
+      # standing under its address.
       {:error, reason} ->
-        {:noreply, assign(socket, :error, PrismWeb.Ops.error_message(reason))}
+        {:noreply,
+         assign(socket,
+           step: :reading,
+           token: nil,
+           error: PrismWeb.Ops.error_message(reason)
+         )}
     end
   end
 

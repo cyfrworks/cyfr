@@ -118,6 +118,73 @@ defmodule PrismWeb.SetupLiveTest do
     assert assert_redirect(view, ~p"/") == @dead
   end
 
+  # Another link pasted into the tab changes only the address's fragment,
+  # so nothing loads again and the script hands the page its token.
+  test "an old link pasted into the tab that shows the new one is said to be dead", %{conn: conn} do
+    {:ok, view, _html} = live(conn, ~p"/setup")
+    render_hook(view, "account_token", %{"token" => @token})
+    assert has_element?(view, ~s([data-test="setup-sign-in"]))
+
+    render_hook(view, "account_token", %{"token" => String.duplicate("00", 32)})
+    assert assert_redirect(view, ~p"/") == @dead
+  end
+
+  test "a token that cannot be read now leaves no earlier one's way in standing", %{conn: conn} do
+    {:ok, view, _html} = live(conn, ~p"/setup")
+    render_hook(view, "account_token", %{"token" => @token})
+    Arca.Repo.query!("ALTER TABLE server_meta RENAME TO server_meta_unavailable")
+
+    try do
+      render_hook(view, "account_token", %{"token" => @token})
+      assert has_element?(view, ~s([data-test="setup-error"]))
+      refute has_element?(view, ~s([data-test="setup-sign-in"]))
+      refute has_element?(view, ~s([data-test="setup-create"]))
+    after
+      Arca.Repo.query!("ALTER TABLE server_meta_unavailable RENAME TO server_meta")
+    end
+  end
+
+  # The page was open when a newer link replaced its own: the person signs
+  # at the account pages and is refused where they come back, on a CYFR
+  # that nobody can sign in to yet.
+  test "a person whose link was replaced while they signed in is told to ask for the new one",
+       %{conn: conn} do
+    tls = DirectoryServer.tls()
+    DirectoryServer.listen!()
+    DirectoryServer.seam!(tls)
+    dir = DirectoryServer.start!(tls)
+    Prima.Test.Env.put_app_env(:sanctum, :directory_url, dir.url)
+
+    conn =
+      Plug.Test.init_test_session(conn, %{
+        "_csrf_token" => Base.url_encode64(:crypto.strong_rand_bytes(18))
+      })
+
+    {:ok, view, _html} = live(conn, ~p"/setup")
+    render_hook(view, "account_token", %{"token" => @token})
+    view |> element(~s([data-test="setup-sign-in"])) |> render_click()
+    assert_push_event(view, "account:hop", %{url: url})
+    Cyfr.Test.SanctumValues.setup_token!(String.duplicate("6f", 32))
+
+    account = DirectoryServer.add_passkey!(dir.dir, DirectoryServer.account!(dir.dir, dir.url))
+    {:ok, map} = url |> URI.parse() |> Map.fetch!(:fragment) |> Prima.SignIn.parse_fragment()
+    {:ok, request} = Prima.SignIn.decode(map)
+
+    answer =
+      request
+      |> DirectoryServer.passkey_answer(account, hd(account.passkeys))
+      |> Prima.SignIn.fragment()
+
+    {:ok, login, _html} = live(conn, ~p"/login")
+    render_hook(login, "account_answer", %{"answer" => answer})
+    render_async(login, 5_000)
+
+    assert login |> element(~s([data-test="sign-in-error"])) |> render() =~
+             "If this CYFR is not set up yet, ask for its new link."
+
+    assert has_element?(login, ~s([data-test="not-set-up"]))
+  end
+
   test "an unspent token opens the page on a CYFR that has people, which says it is set up and the link makes one more administrator",
        %{conn: conn} do
     {_person, _user} = Sanctum.TestContext.person!(Sanctum.TestContext.local())

@@ -513,8 +513,7 @@ func confirmRestore(ctx context.Context, snap *snapshotFiles, out io.Writer) err
 		fmt.Fprintln(out, "A restore of this snapshot was cut off half way. This one goes on with it: it puts every part back from the start.")
 	}
 	// readSnapshot read both.
-	taken, _ := time.Parse(time.RFC3339, snap.manifest.TakenAt)
-	fmt.Fprintf(out, "This puts back the snapshot of release %s taken at %s (%s).\n", snap.manifest.Version, localTime(taken), snap.dir)
+	fmt.Fprintf(out, "This puts back the snapshot of release %s taken at %s (%s).\n", snap.manifest.Version, snap.manifest.taken(), snap.dir)
 	values, _ := access.ReadEnvValues(".env")
 	holder := "this CYFR"
 	if hosting, _ := release.Enterprise(values); hosting {
@@ -584,7 +583,7 @@ var restoreFiles = append([]string{"docker-compose.yml", ".env"}, scaffold.Secco
 
 func (r *restorer) run() error {
 	m := r.snap.manifest
-	fmt.Fprintf(r.out, "Restoring the snapshot of release %s taken at %s (%s).\n", m.Version, m.TakenAt, r.snap.dir)
+	fmt.Fprintf(r.out, "Restoring the snapshot of release %s taken at %s (%s).\n", m.Version, m.taken(), r.snap.dir)
 	if err := r.restoreDevices(); err != nil {
 		return err
 	}
@@ -672,7 +671,7 @@ func (r *restorer) run() error {
 	fmt.Fprintf(r.out, "Starting release %s...\n", m.Version)
 	err = r.updater.start("restore")
 	if local := (startedLocally{}); errors.As(err, &local) {
-		fmt.Fprintf(r.out, "\nRestored the snapshot of release %s taken at %s; restore %s. It runs on this machine alone.\n", m.Version, m.TakenAt, r.declaredWords())
+		fmt.Fprintf(r.out, "\nRestored the snapshot of release %s taken at %s; restore %s. It runs on this machine alone.\n", m.Version, m.taken(), r.declaredWords())
 		r.sayNext()
 		r.sayUnselected()
 		return err
@@ -686,7 +685,7 @@ func (r *restorer) run() error {
 		}
 		return fmt.Errorf("%s.\nThe restore %s is declared and the next start takes it; read its log with 'docker compose logs cyfr', fix the cause and run 'cyfr up'", message, r.declaredWords())
 	}
-	fmt.Fprintf(r.out, "\nRestored the snapshot of release %s taken at %s; restore %s.\n", m.Version, m.TakenAt, r.declaredWords())
+	fmt.Fprintf(r.out, "\nRestored the snapshot of release %s taken at %s; restore %s.\n", m.Version, m.taken(), r.declaredWords())
 	r.sayNext()
 	r.sayUnselected()
 	return nil

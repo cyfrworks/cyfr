@@ -84,7 +84,8 @@ defmodule Opus.Programs.Box do
       changes; then `reconcile`, which releases every owner the service
       runs that is not kept here at its version (at a start, every owner
       an earlier boot or box left), and a `sync` of every owner still
-      registered here;
+      registered here. Whoever asked meanwhile whether the service was greeted
+      (`Opus.Programs.greeting/0`) is told;
     * `sync` when a holder asks for its owner: the row is read again
       (fenced: the same epoch, enabled, a program, its athanor
       active), its program read from its definition and its program columns
@@ -370,6 +371,8 @@ defmodule Opus.Programs.Box do
       :generation,
       :host_state,
       :inflight,
+      # Who is told once the service is greeted (`Opus.Programs.greeting/0`).
+      greeting: [],
       # Whether the service's refusal of this boot's generation was said:
       # it is said once, not at every hello it refuses.
       generation_refused: false,
@@ -782,6 +785,12 @@ defmodule Opus.Programs.Box do
       do: {:noreply, state |> enqueue({:status, key, from}) |> dispatch()},
       else: {:reply, {:error, :control_plane_lost}, state}
   end
+
+  def handle_call({:greeting, _pid}, _from, %{boot: boot} = state) when boot != nil,
+    do: {:reply, :ok, state}
+
+  def handle_call({:greeting, pid}, _from, state),
+    do: {:reply, :later, %{state | greeting: [pid | state.greeting]}}
 
   def handle_call(:homes, from, state) do
     {:noreply, %{state | listing: [from | state.listing]} |> enqueue({:homes}) |> dispatch()}
@@ -2149,7 +2158,15 @@ defmodule Opus.Programs.Box do
       "[Opus.Programs] greeted the backends service #{boot} under generation #{spec.generation}"
     )
 
-    state = %{state | boot: boot, generation: spec.generation, generation_refused: false}
+    for pid <- state.greeting, do: send(pid, {Opus.Programs, :greeted})
+
+    state = %{
+      state
+      | boot: boot,
+        generation: spec.generation,
+        generation_refused: false,
+        greeting: []
+    }
 
     resyncs = for {key, %{live?: false}} <- state.owners, do: {:sync, key}
 

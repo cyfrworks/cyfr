@@ -4048,6 +4048,114 @@ defmodule Aqua.ProgramTest do
     end
   end
 
+  describe "CYFR starting before Locus" do
+    @unreached "Aqua could not be reached: its program did not open."
+
+    test "a turn recovery took over opens once the service is greeted, and goes on",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      turn = interrupted!(ctx, thread, row, fake)
+      controller = restarted_ahead!(fake)
+      adopting = adopt!(ctx, thread, turn)
+      held_back!(controller, adopting)
+
+      back!(fake, controller)
+      opened!(fake, row, "boot-two")
+      assert %{"t" => "start", "session" => @session, "pending" => [pending]} = sent()
+      say(fake, row, started([pending]))
+      _work = accept_next!(fake, row)
+      notice = sent()
+      say(fake, row, %{"t" => "accepted", "id" => notice["id"]})
+      say(fake, row, idle(turn, [notice["id"]]))
+
+      assert :completed = Task.await(adopting, 30_000)
+      refute @unreached in system_lines(ctx, thread, turn)
+    end
+
+    test "its wait ends, and it says the program did not open",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      turn = interrupted!(ctx, thread, row, fake)
+      controller = restarted_ahead!(fake)
+      adopting = adopt!(ctx, thread, turn)
+      held_back!(controller, adopting)
+
+      send(attendant!(ctx, turn), :greeting_over)
+      assert {:failed, @unreached} = Task.await(adopting, 30_000)
+      assert @unreached in system_lines(ctx, thread, turn)
+      back!(fake, controller)
+    end
+
+    test "a turn a person starts then is refused at once",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      controller = restarted_ahead!(fake)
+      turn = accept!(ctx, thread, row, "hello")
+      assert {:failed, @unreached} = ctx |> run(turn) |> Task.await(30_000)
+      assert :sys.get_state(controller).greeting == []
+      back!(fake, controller)
+    end
+
+    # A turn whose program took its post, its server then stopped at once.
+    defp interrupted!(ctx, thread, row, fake) do
+      turn = accept!(ctx, thread, row, "work on it")
+      loop = run(ctx, turn)
+      started!(fake, row)
+      _post = sent()
+      [input] = inputs(ctx, turn)
+      say(fake, row, accepted(input))
+      committed!(ctx, thread, 4)
+
+      attendant = attendant!(ctx, turn)
+      _ = :sys.get_state(attendant)
+      quiet!(loop.pid)
+      :erlang.suspend_process(loop.pid)
+      Process.exit(attendant, :kill)
+      kill!(loop, turn)
+      assert_receive {:session, "close", _wire, _fields}, 10_000
+      turn
+    end
+
+    # The controller of a CYFR that started while the service was down: its
+    # first greeting refused, its next only at a tick the test sends.
+    defp restarted_ahead!(fake) do
+      stop_supervised!(Scripted.Teardown)
+      stop_supervised!({Opus.Programs.Box, "local"})
+      Scripted.down(fake)
+      controller = Scripted.supervise_controller(url: fake.url, root: @root, tick_ms: 3_600_000)
+
+      Prima.Test.Wait.wait_until(
+        fn -> match?(%{boot: nil, inflight: nil}, :sys.get_state(controller)) end,
+        10_000,
+        "the first greeting to be refused"
+      )
+
+      controller
+    end
+
+    defp back!(fake, controller) do
+      Scripted.up(fake)
+      send(controller, :tick)
+    end
+
+    defp adopt!(ctx, thread, turn) do
+      assert {:ok, [{:adopt, _taken}]} =
+               Aqua.Runner.RecoveryTable.plan_turn(ctx, thread.id, turn.id)
+
+      Task.async(fn -> Aqua.Loop.run_nested(ctx: ctx, turn_id: turn.id, mode: :adopt) end)
+    end
+
+    defp held_back!(controller, adopting) do
+      Prima.Test.Wait.wait_until(
+        fn ->
+          not Process.alive?(adopting.pid) or
+            Map.get(:sys.get_state(controller), :greeting, []) != []
+        end,
+        10_000,
+        "the recovered turn to wait for the service"
+      )
+
+      assert Process.alive?(adopting.pid), "the turn ended before the service answered"
+    end
+  end
+
   describe "recovery" do
     test "a holder's end resumes the native session naming the post, and a post its transcript holds is continued by one notice",
          %{ctx: ctx, thread: thread, row: row, fake: fake} do
