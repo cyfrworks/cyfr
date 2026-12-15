@@ -2725,13 +2725,17 @@ func startOver(rel string) string {
 func noDatabase() bool {
 	_, override, err := access.DefaultFiles(".")
 	compose, _ := os.ReadFile("docker-compose.yml")
-	if err != nil || override != "" || !bytes.Contains(compose, []byte("./data:/app/data\n")) ||
+	if err != nil || override != "" || !dataMount.Match(compose) ||
 		bytes.Contains(compose, []byte("CYFR_DATA_PATH")) || bytes.Contains(compose, []byte("CYFR_DATABASE_PATH")) {
 		return false
 	}
 	_, err = os.Lstat(filepath.Join("data", cyfrsPart))
 	return errors.Is(err, fs.ErrNotExist) && neverBooted()
 }
+
+// dataMount is the shipped compose file's mount of data/, the whole entry on
+// a line of its own: ../data is another folder.
+var dataMount = regexp.MustCompile(`(?m)^ *- \./data:/app/data$`)
 
 // errNothingToAsk is readRunningSchema's answer where no cyfr runs and
 // nothing stopped is to be asked.
