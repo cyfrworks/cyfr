@@ -11,8 +11,8 @@ defmodule Arca.SchemaFingerprint do
   digest of the migration sources this release carries. The baseline
   records it in `server_meta` as it builds the schema; `verify!/0` compares
   that record with this release's and refuses a database built from any
-  other version. There is no upgrade path: the refusal names the database
-  to recreate.
+  other version. There is no upgrade path: the refusal says the database is
+  whole and the version that made it opens it, then how to start a new one.
 
   Verified at every opening of a file, whether the opening migrated it or
   an operator did, as its first read of a row (`Arca.Instance`, with the
@@ -48,7 +48,7 @@ defmodule Arca.SchemaFingerprint do
   from a different schema, records none, or cannot be read. The message
   is the refusal, naming `database`, the file read: by default the one
   `Arca.Repo`'s configuration names. Only a schema that differs, or no
-  record of one, tells the operator to recreate the file: a fingerprint
+  record of one, says another version made the file: a fingerprint
   that could not be read shows no mismatch, so that refusal says the file
   could not be read and nothing more.
   """
@@ -59,10 +59,10 @@ defmodule Arca.SchemaFingerprint do
         :ok
 
       {:ok, recorded} ->
-        {:error, mismatch(database, "was built from a different schema (#{recorded})")}
+        {:error, mismatch(database, "it was built from a different schema (#{recorded})")}
 
       {:error, :not_found} ->
-        {:error, mismatch(database, "records no schema fingerprint")}
+        {:error, mismatch(database, "it records no schema fingerprint")}
 
       {:error, reason} ->
         Logger.error("[Arca.SchemaFingerprint] the fingerprint read failed: #{inspect(reason)}")
@@ -85,8 +85,10 @@ defmodule Arca.SchemaFingerprint do
   defp configured, do: Application.get_env(:arca, Arca.Repo, [])[:database] || "the database"
 
   defp mismatch(database, what) do
-    "[Arca] FATAL: #{database} #{what}; this release's schema is #{@fingerprint}. " <>
-      "There is no upgrade path. Delete the database (the SQLite file and its -wal/-shm " <>
-      "siblings) and restart so it is created fresh."
+    "[Arca] FATAL: #{database} was made by another version of CYFR: #{what}, and this " <>
+      "release's schema is #{@fingerprint}. Nothing in it was changed, and running that " <>
+      "version again opens it. There is no upgrade path between them. To start with a new " <>
+      "database instead, move this file and its -wal and -shm files away and restart: the " <>
+      "new one holds nothing of what is in them."
   end
 end

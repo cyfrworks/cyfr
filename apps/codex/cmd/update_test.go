@@ -1114,7 +1114,7 @@ func TestUpdateLeavesTheStackStoppedWhenTheNewReleaseFails(t *testing.T) {
 	s := newUpdateScenario(t, shippedCompose(t), nil)
 	s.answer("up.exit", "1")
 	// The boot's refusal, whichever part of cyfr logged it, is said.
-	const fatal = "[Arca] FATAL: /app/data/cyfr.db was built from a different schema (a0a0); this release's schema is 5e5e. There is no upgrade path."
+	const fatal = "[Arca] FATAL: /app/data/cyfr.db was made by another version of CYFR: it was built from a different schema (a0a0), and this release's schema is 5e5e. There is no upgrade path between them."
 	s.answer("logs.out", "starting\n12:00:00.000 [error] "+fatal+"\n")
 	out, err := s.run(context.Background())
 	if err == nil {
@@ -3530,8 +3530,13 @@ func TestUpdateRefusesAnotherSchemaBeforeAnythingStops(t *testing.T) {
 		return "cyfr update could not read which schema this CYFR's database was built from (" + reason + "), and release 0.9.0 runs only on a database built from its own schema; nothing was stopped or changed. Fix the cause and run 'cyfr update' again"
 	}
 	for name, c := range map[string]struct{ out, exit, want string }{
-		"another schema": {"booting\nCYFR_SCHEMA=" + schemaOther + "\n", "0",
+		"another schema": {"booting\nCYFR_SCHEMA=" + schemaOther + "\nCYFR_RELEASE=0.8.0\n", "0",
 			"This CYFR's database was built from schema a0a0a0a0a0a0…, and release 0.9.0 runs only on a database built from schema 5e5e5e5e5e5e…: there is no upgrade path between them, so nothing was stopped or changed.\n" +
+				"This CYFR works as it did. To keep it, put its own cyfr back: run 'cyfr update --version 0.8.0'.\n" +
+				"To start over on release 0.9.0, keeping nothing of this CYFR: run 'cyfr uninstall', then delete CYFR's folder by hand (with sudo: CYFR's container owns data/) and remove the volumes it names, then install release 0.9.0 with: curl -fsSL https://raw.githubusercontent.com/cyfrworks/cyfr/main/scripts/install.sh | CYFR_VERSION=0.9.0 sh"},
+		"another schema, its release unread": {"CYFR_SCHEMA=" + schemaOther + "\n", "0",
+			"This CYFR's database was built from schema a0a0a0a0a0a0…, and release 0.9.0 runs only on a database built from schema 5e5e5e5e5e5e…: there is no upgrade path between them, so nothing was stopped or changed.\n" +
+				"This CYFR works as it did. To keep it, put its own cyfr back: run 'cyfr update --version' with the release it runs.\n" +
 				"To start over on release 0.9.0, keeping nothing of this CYFR: run 'cyfr uninstall', then delete CYFR's folder by hand (with sudo: CYFR's container owns data/) and remove the volumes it names, then install release 0.9.0 with: curl -fsSL https://raw.githubusercontent.com/cyfrworks/cyfr/main/scripts/install.sh | CYFR_VERSION=0.9.0 sh"},
 		"no answer":         {"booting\n", "0", unreadable("0 lines starting CYFR_SCHEMA=, want one")},
 		"two answers":       {"CYFR_SCHEMA=" + schemaRelease + "\nCYFR_SCHEMA=" + schemaRelease + "\n", "0", unreadable("2 lines starting CYFR_SCHEMA=, want one")},

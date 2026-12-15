@@ -68,7 +68,7 @@ The program: when the newest release is newer than this one, cyfr update install
 CYFR: first, at a terminal or with --yes, where .env names at CYFR_LOCUS_KVM or CYFR_LOCUS_TUN a device this machine does not have, cyfr update empties both and says so, before anything else and whatever it is then answered or refused, since every start of the stack refuses such a line; taking the devices away removes nothing. Then, after steps 1 and 2 below, cyfr update shows what changes and asks to make the change (--yes makes it without asking; with no terminal and no --yes it shows the change and makes none; answered no, it changes nothing more than the program step did, which it names, and exits 0). A CYFR whose docker-compose.yml names this release already is not switched again, with no stop and no snapshot: its devices are written to .env as step 6 writes them, said first as step 2 says them, and where that first gives the Locus services both devices the update shows it and asks first, as it asks of a change; its stack is started as 'cyfr up' starts it and waited for whole, as step 6 waits, so an update run again after one whose services did not come up waits again; and a CYFR on a newer release than this cyfr, by its compose file's tags or by the release its cyfr reports (steps 3 and 4), is refused before the snapshot, since its database may not run under older code. A CYFR whose database another schema built is refused before the question and before the stack's lock, so the refusal changes nothing (step 2): a release runs only on a database its own schema built, the schema fingerprint its manifest carries, and there is no upgrade path between schemas. The change is one ceremony that changes nothing until the old stack is stopped and a snapshot of it is taken:
 
 1. Fetch the release's signed manifest (release.json) and verify it; a manifest that does not verify, one without a schema fingerprint (any release's before the fingerprint was carried), or no network access to it, refuses.
-2. Read docker-compose.yml, which the release's own replaces at the switch (step 6). It must hold the bundled stack: a service named cyfr and a service, under any name, whose image is ghcr.io/cyfrworks/cyfr-locus; one without either refuses, naming 'cyfr up --force', which lays it down again and starts CYFR. The offer names each managed image that changes, by its repository, and each image line that names no managed image (ghcr.io/cyfrworks/cyfr, ghcr.io/cyfrworks/cyfr-locus, the bundled Caddy or the bundled Tailscale), which the release's file does not keep, and, where this machine has both devices and .env does not name both (step 6), that the first start that runs each person's programs in a computer of their own removes the folder each program keeps, with its sign-in, or, where .env names both and this machine no longer has them, that a program whose folder was made in a person's own computer does not start until it has them again. Then read the schema fingerprint and the release of the cyfr that runs this CYFR, through the running cyfr or, when cyfr is stopped, offline in a one-off container of its image that mounts nothing, skips its entrypoint, has no network and never pulls, and refuse a fingerprint other than the manifest's, a release newer than this one or an answer that does not read. Then compare docker-compose.yml with the one that release shipped, read from its verified scaffold, the image lines aside: a file you changed is said before anything stops, its differing lines (at most 12, no value of an environment line), that going on writes the release's file and the snapshot keeps yours, and, in a sentence of its own, each managed service whose volumes differ, since the stack would start without the data the folders you mount there hold. The update then asks 'Replace docker-compose.yml with release <version>'s and update this CYFR?' (on a hosting machine, 'update this machine?', adding that every CYFR it serves stops until the update ends, as its question does where nothing of the file is yours), the answer defaulting to no; --yes does not answer it, and with no terminal to ask on the update refuses with the same words. Nothing of your file is merged into the release's.
+2. Read docker-compose.yml, which the release's own replaces at the switch (step 6). It must hold the bundled stack: a service named cyfr and a service, under any name, whose image is ghcr.io/cyfrworks/cyfr-locus; one without either refuses, naming 'cyfr up --force', which lays it down again and starts CYFR. The offer names each managed image that changes, by its repository, and each image line that names no managed image (ghcr.io/cyfrworks/cyfr, ghcr.io/cyfrworks/cyfr-locus, the bundled Caddy or the bundled Tailscale), which the release's file does not keep, and, where this machine has both devices and .env does not name both (step 6), that the first start that runs each person's programs in a computer of their own removes the folder each program keeps, with its sign-in, or, where .env names both and this machine no longer has them, that a program whose folder was made in a person's own computer does not start until it has them again. Then read the schema fingerprint and the release of the cyfr that runs this CYFR, through the running cyfr or, when cyfr is stopped, offline in a one-off container of its image that mounts nothing, skips its entrypoint, has no network and never pulls, and refuse a fingerprint other than the manifest's, saying how to keep this CYFR and how to start over, a release newer than this one or an answer that does not read. Then compare docker-compose.yml with the one that release shipped, read from its verified scaffold, the image lines aside: a file you changed is said before anything stops, its differing lines (at most 12, no value of an environment line), that going on writes the release's file and the snapshot keeps yours, and, in a sentence of its own, each managed service whose volumes differ, since the stack would start without the data the folders you mount there hold. The update then asks 'Replace docker-compose.yml with release <version>'s and update this CYFR?' (on a hosting machine, 'update this machine?', adding that every CYFR it serves stops until the update ends, as its question does where nothing of the file is yours), the answer defaulting to no; --yes does not answer it, and with no terminal to ask on the update refuses with the same words. Nothing of your file is merged into the release's.
 3. While the stack still runs: read its configuration, naming the storage root it snapshots, fetch and verify the release's scaffold files (guides, WIT definitions, the seccomp profiles, the shipped Aqua prompts, its .env.example and its docker-compose.yml) without writing them, pull every image the release's docker-compose.yml manages by the manifest's digest, then read the database's live slots through the running cyfr, refusing a running cyfr on a newer release than this one and refusing while a server outside this stack holds a live slot, whatever its release. A restore that has not finished (CYFR_RESTORE_INCOMPLETE in .env) refuses, and so does a snapshot the disk that holds backups/ has not the room for, saying what it needs and what is free. Then, on Ubuntu 26.04 with AppArmor on, where the kernel has not loaded the AppArmor profile built into this cyfr, by its name, which carries its content, offer it as 'cyfr up' does, before anything is changed: refused, or interrupted at sudo's password prompt, the stack runs on as it was.
 4. Cancel a tailnet join that waits for approval, then stop every service, timing each, and re-read the roster offline until no slot is live (at most one lease); one still live, or an image on a newer release than this one, restarts the old stack and refuses.
 5. Snapshot the database, the local storage root, the folders programs keep and every person's /work with each program's sign-in (the Locus service's homes volume, whole), every scaffold file the release manages as it stands, the keyring, .env and docker-compose.yml as it stands into backups/<UTC timestamp>/, snapshot.json last.
@@ -445,8 +445,8 @@ type scaffoldRelease interface {
 // updater carries one update's state from step to step.
 type updater struct {
 	ctx context.Context
-	// command is the command the reads and the snapshot run for, update or
-	// backup, as their refusals name it.
+	// command is the command the reads and the snapshot run for, as their
+	// refusals name it: update, backup, restore or an up (refuseOtherSchema).
 	command     string
 	version     string
 	out, errOut io.Writer
@@ -688,7 +688,7 @@ func (u *updater) fetchManifest() error {
 	case errors.Is(err, release.ErrUnverified):
 		return fmt.Errorf("The manifest of release %s did not verify (%v); %s", u.version, err, u.unchanged(nothingWasChanged))
 	case err != nil:
-		return fmt.Errorf("cyfr update needs network access to release %s's manifest: %v; %s", u.version, err, u.unchanged(nothingWasChanged))
+		return fmt.Errorf("cyfr %s needs network access to release %s's manifest: %v; %s", u.command, u.version, err, u.unchanged(nothingWasChanged))
 	case m == nil || m.Version != u.version:
 		return fmt.Errorf("The manifest of release %s did not verify (it names another version); %s", u.version, u.unchanged(nothingWasChanged))
 	}
@@ -733,7 +733,7 @@ func (u *updater) change() (text, edits, none string, err error) {
 			return "", "", "", engineFailure(err)
 		}
 	}
-	if err := u.readSchema(); err != nil {
+	if err := u.readSchema(u.compose.serviceImage("cyfr")); err != nil {
 		return "", "", "", err
 	}
 	if err := u.refuseNewer(u.leaving, "runs"); err != nil {
@@ -2631,7 +2631,14 @@ func (u *updater) revertScaffold(reason error) error {
 // CYFR and refuses one other than the release's: the release runs only on
 // a database its own schema built, and there is no upgrade path between
 // schemas. An answer that cannot be read refuses too, never reads as a
-// match.
+// match. The refusal names the way to keep this CYFR before the way to
+// start over, with its release where the read answered one. image is the
+// one docker-compose.yml names for cyfr.
+//
+// It is the one check of every command that puts this cyfr's release over
+// a CYFR that exists: cyfr update, and cyfr up where it lays the release's
+// files down (refuseOtherSchema), which brings no manifest; one is fetched
+// once there is a schema to hold it to.
 //
 // It runs before the offer, the lock and everything the lock brings: the
 // lock's state files, the recovery of an interrupted change (which can
@@ -2648,10 +2655,10 @@ func (u *updater) revertScaffold(reason error) error {
 // for a CYFR whose image already does not boot on its database, which an
 // update cannot make worse: its start fails, and stopAfterSwitch prints
 // the boot's FATAL line.
-func (u *updater) readSchema() error {
+func (u *updater) readSchema(image string) error {
 	ctx, cancel := context.WithTimeout(u.ctx, composeRunTimeout)
 	defer cancel()
-	output, err := readRunningSchema(ctx, u.compose.serviceImage("cyfr"))
+	output, err := readRunningSchema(ctx, image)
 	var schema string
 	if err == nil {
 		schema, err = markedLine(output, "CYFR_SCHEMA=")
@@ -2668,16 +2675,31 @@ func (u *updater) readSchema() error {
 			redaction = u.engine.Redactor()
 		}
 		err = redaction.Err(err)
-		return fmt.Errorf("cyfr update could not read which schema this CYFR's database was built from (%v), and release %s runs only on a database built from its own schema; %s. Fix the cause and run 'cyfr update' again", err, u.version, u.unchanged(nothingWasStopped))
+		return fmt.Errorf("cyfr %s could not read which schema this CYFR's database was built from (%w), and release %s runs only on a database built from its own schema; %s. Fix the cause and run 'cyfr %s' again", u.command, err, u.version, u.unchanged(nothingWasStopped), u.command)
 	}
+	if u.manifest == nil {
+		if err := u.fetchManifest(); err != nil {
+			return err
+		}
+	}
+	leaving, err := markedLine(output, "CYFR_RELEASE=")
 	if schema != u.manifest.SchemaFingerprint {
-		return fmt.Errorf("This CYFR's database was built from schema %s, and release %s runs only on a database built from schema %s: there is no upgrade path between them, so %s.\nTo start over on release %s, keeping nothing of this CYFR: run 'cyfr uninstall', then delete CYFR's folder by hand (with sudo: CYFR's container owns data/) and remove the volumes it names, then install release %s with: %s | CYFR_VERSION=%s sh", shortFingerprint(schema), u.version, shortFingerprint(u.manifest.SchemaFingerprint), u.unchanged(nothingWasStopped), u.version, u.version, installScript, u.version)
+		own := "run 'cyfr update --version' with the release it runs"
+		if err == nil && release.IsVersion(leaving) {
+			own = "run 'cyfr update --version " + leaving + "'"
+		}
+		return fmt.Errorf("This CYFR's database was built from schema %s, and release %s runs only on a database built from schema %s: there is no upgrade path between them, so %s.\nThis CYFR works as it did. To keep it, put its own cyfr back: %s.\nTo start over on release %s, keeping nothing of this CYFR: run 'cyfr uninstall', then delete CYFR's folder by hand (with sudo: CYFR's container owns data/) and remove the volumes it names, then install release %s with: %s | CYFR_VERSION=%s sh", shortFingerprint(schema), u.version, shortFingerprint(u.manifest.SchemaFingerprint), u.unchanged(nothingWasStopped), own, u.version, u.version, installScript, u.version)
 	}
-	if u.leaving, err = markedLine(output, "CYFR_RELEASE="); err != nil {
-		return fmt.Errorf("cyfr update could not read which release runs this CYFR (%v); %s. Fix the cause and run 'cyfr update' again", err, u.unchanged(nothingWasStopped))
+	if err != nil {
+		return fmt.Errorf("cyfr %s could not read which release runs this CYFR (%v); %s. Fix the cause and run 'cyfr %s' again", u.command, err, u.unchanged(nothingWasStopped), u.command)
 	}
+	u.leaving = leaving
 	return nil
 }
+
+// errNoCyfrToAsk is readRunningSchema's answer where no cyfr runs and the
+// compose file names none.
+var errNoCyfrToAsk = errors.New("docker-compose.yml names no image for cyfr")
 
 // readRunningSchema answers schemaExpr's output from this directory's
 // cyfr: through its running container, found by the compose project's
@@ -2696,7 +2718,7 @@ func readRunningSchema(ctx context.Context, image string) (string, error) {
 	case len(running) == 1:
 		output, err = schemaDocker(ctx, nil, "exec", running[0], "bin/cyfr", "rpc", schemaExpr)
 	case image == "":
-		return "", errors.New("docker-compose.yml names no image for cyfr")
+		return "", errNoCyfrToAsk
 	default:
 		// The release's runtime configuration needs a browser address, a
 		// key base, a keyring and a tunnel key's public half to load; the

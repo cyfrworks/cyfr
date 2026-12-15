@@ -436,6 +436,43 @@ func forceRefetched(releaseBuild bool) []string {
 	return append([]string{"docker-compose.yml", "Caddyfile"}, scaffold.SeccompProfiles...)
 }
 
+// refuseOtherSchema is cyfr update's check (updater.readSchema) for command,
+// a cyfr up about to lay this release's docker-compose.yml down where a CYFR
+// is, before anything is written: a CYFR another schema built is refused, and
+// so is one whose schema cannot be read. Nothing is asked where the file
+// names this release already, or by a development build, which lays none
+// down; and a stopped CYFR whose file is gone or names no cyfr leaves none to
+// ask, so the file is laid down again, as cyfr update says to have it.
+func refuseOtherSchema(ctx context.Context, command string) error {
+	image := cyfrService("docker-compose.yml")
+	if _, tag, _ := splitImageReference(image); !release.IsVersion(version.Version) || tag == version.Version {
+		return nil
+	}
+	u := &updater{ctx: ctx, command: command, version: version.Version, out: io.Discard, errOut: io.Discard}
+	err := u.readSchema(image)
+	switch {
+	case errors.Is(err, errNoCyfrToAsk):
+		return nil
+	case err != nil && ctx.Err() != nil:
+		return interruption{errors.New("Interrupted; nothing was started or changed.")}
+	}
+	return err
+}
+
+// cyfrService is the image the compose file at path names for its cyfr
+// service, "" where the file or the image is missing or does not read.
+func cyfrService(path string) string {
+	data, _ := os.ReadFile(path)
+	var root yaml.Node
+	if yaml.Unmarshal(data, &root) != nil || len(root.Content) == 0 {
+		return ""
+	}
+	if node := serviceImage(mapValue(mapValue(root.Content[0], "services"), "cyfr"), 0); node != nil {
+		return node.Value
+	}
+	return ""
+}
+
 // refetchDeployFiles is cyfr up --force on a CYFR that exists: it removes
 // the deploy files (forceRefetched) so the download lays them down again
 // from this cyfr's release, and on a hosting machine pins its cyfr and
@@ -697,6 +734,13 @@ func initProject(ctx context.Context, o initOptions, step func(name string), out
 	hosting, err := hostingInit(o.enterprise, envExisted)
 	if err != nil {
 		return err
+	}
+	// A .env whose docker-compose.yml is gone may be a CYFR's that still
+	// runs, over which the release's is laid down below.
+	if envExisted && !fileExists("docker-compose.yml") {
+		if err := refuseOtherSchema(ctx, "up"); err != nil {
+			return err
+		}
 	}
 	begin := func(name string) {
 		if step != nil {
@@ -1309,7 +1353,7 @@ The first run then starts CYFR as below, ending on its ways in.
 
 With --enterprise, the first run sets up a hosting machine instead: many CYFRs, each at an address of its own behind your own proxy, run by the enterprise image ghcr.io/cyfrworks/cyfr-enterprise, the open-source core with the hosting application (Fair Source). .env gets CYFR_ENTERPRISE=on, no browser address of the machine's own (CYFR_BROWSER=proxy, CYFR_HOST=localhost), the proxy listener your proxy forwards to at CYFR_PROXY_PUBLISH (127.0.0.1:4001) trusting that one proxy (CYFR_TRUSTED_PROXY_HOPS=1), the link off, and the machine's keys but none of one CYFR's (no keyring, CYFR id, setup token or tunnel key: each CYFR's are made with it); docker-compose.yml's cyfr and link services run the enterprise image by its digest in the release's signed manifest. Each start of a hosting machine ends on the command that makes a CYFR, whose answer is its setup link. A CYFR that exists does not become a hosting machine in place: where the folder holds an ordinary CYFR, --enterprise is refused and nothing is written; the refusal names the way that works: cyfr uninstall (to keep the CYFR's data, cyfr backup first, its snapshot moved out of the folder, which is removed), the folder and the volumes it leaves removed by the commands it prints, then the install line with --enterprise ('| sh -s -- --enterprise').
 
-WHERE CYFR IS SET UP. cyfr up first adds to .env the keys it lacks, saying which: a key already there is never rewritten, a service key without the root it derives from, or one that does not derive from the root beside it, is refused with a sentence naming the fix, and nothing is written; an empty or absent CYFR_LOCUS_BUILDS_KEY is builds turned off, and stays off. With --force it first lays docker-compose.yml, Caddyfile, keeper.seccomp.json and container.seccomp.json down again from this cyfr's release (never .env or .env.example). Then it starts the stack.
+WHERE CYFR IS SET UP. cyfr up first adds to .env the keys it lacks, saying which: a key already there is never rewritten, a service key without the root it derives from, or one that does not derive from the root beside it, is refused with a sentence naming the fix, and nothing is written; an empty or absent CYFR_LOCUS_BUILDS_KEY is builds turned off, and stays off. With --force it first lays docker-compose.yml, Caddyfile, keeper.seccomp.json and container.seccomp.json down again from this cyfr's release (never .env or .env.example). Where docker-compose.yml names another release, it first reads the CYFR's database schema as 'cyfr update' does, and refuses one that is not this release's, or that it cannot read, before it writes or stops anything: the refusal says how to keep that CYFR. Where .env is there and docker-compose.yml is gone, cyfr up lays it down again after the same check of a cyfr that still runs. Then it starts the stack.
 
 The stack is cyfr (the one endpoint: Prism, API, MCP, tinctures), locus (the one Locus: its runtime role runs reagents, its builds role compiles reagents and tinctures, and its backends role runs the stdio/npx MCP servers an athanor adds on Prism's "MCP Servers" page, each backend under a uid and a memory bound of its own; cyfr tells it what to run), locus-guard (Locus's egress guard), and the proxy of its browser address: tailscale for a tailnet address (Tailscale Serve, HTTPS at the machine's tailnet name) and caddy for a domain (TLS on :80/:443); and, while the link is on, the link service (link), which the CYFR app reaches this server through from any network.
 
@@ -1350,7 +1394,8 @@ Exit status 3: cyfr started, but on this machine only, because the tailnet machi
 // upSetUp is cyfr up where CYFR is set up, in its folder (folderHolds): a
 // .env every start refuses refused (envRefused), and one a restore has
 // not declared (refuseUndeclaredRestore), --enterprise refused for an
-// ordinary CYFR (hostingInit), the keys .env lacks added
+// ordinary CYFR (hostingInit), with --force a CYFR another schema built
+// (refuseOtherSchema), the keys .env lacks added
 // (ensureEnvFileKeys), with --force the deploy files laid down again
 // (refetchDeployFiles), what a person can remove of the folder laid down
 // again (layFolder), then the start, which pulls the images it needs and
@@ -1367,6 +1412,11 @@ func upSetUp(ctx context.Context, o initOptions, out, errOut io.Writer) error {
 	hosting, err := hostingInit(o.enterprise, true)
 	if err != nil {
 		return err
+	}
+	if o.force {
+		if err := refuseOtherSchema(ctx, "up --force"); err != nil {
+			return err
+		}
 	}
 	changes, err := ensureEnvFileKeys(".env")
 	if err != nil {
@@ -1537,7 +1587,7 @@ func upWith(ctx context.Context, opened stackEngine, out io.Writer, withLink, pu
 		if token != "" && err == nil {
 			// The link's own sentence is the second step.
 			fmt.Fprintln(out, "Next: make yourself its first person")
-			fmt.Fprintln(out, "  1. On your own computer, get the CYFR app from cyfr.run")
+			fmt.Fprintln(out, "  1. On your own computer, get the CYFR app from "+releasesPage)
 			fmt.Fprint(out, "  2. ")
 		}
 		sayLink(out, l, err, token)

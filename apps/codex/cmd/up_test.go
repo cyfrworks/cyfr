@@ -90,7 +90,7 @@ func TestUpSurfacesTheBootRefusal(t *testing.T) {
 
 	// Any part of cyfr's refusal is read, Arca's for a database another
 	// schema built among them.
-	const arcaFatal = "[Arca] FATAL: /app/data/cyfr.db was built from a different schema (dabfbe9e); this release's schema is 208aba2f. There is no upgrade path."
+	const arcaFatal = "[Arca] FATAL: /app/data/cyfr.db was made by another version of CYFR: it was built from a different schema (dabfbe9e), and this release's schema is 208aba2f. There is no upgrade path between them."
 	s.answer("logs.out", "12:00:00.000 [error] "+arcaFatal+"\n")
 	err = runUp(context.Background(), &bytes.Buffer{}, false)
 	if err == nil || !strings.HasSuffix(err.Error(), "\nA service refused to boot, and its log says why:\n  "+arcaFatal) {

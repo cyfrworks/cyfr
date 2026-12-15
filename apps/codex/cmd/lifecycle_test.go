@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -750,6 +751,120 @@ func TestForceRefetchesTheSeccompProfiles(t *testing.T) {
 	}
 	if dev := forceRefetched(false); len(dev) != 0 {
 		t.Errorf("a dev build's cyfr up --force removes %v, which its no-op tarball cannot replace", dev)
+	}
+}
+
+// upForced is cyfr up --force in the scenario's folder.
+func upForced(t *testing.T) error {
+	t.Helper()
+	_, err := runCommand(t, t.Context(), "up", "--force", "--no-pull")
+	return err
+}
+
+// cyfr up --force by a cyfr whose release's schema is not the one the
+// folder's CYFR was built from is refused as cyfr update refuses it, before
+// anything of the folder is written, anything fetched or stopped: through
+// the running cyfr, or offline from the stopped one's image. A schema that
+// cannot be read is refused too.
+func TestUpForceRefusesACYFRAnotherSchemaBuilt(t *testing.T) {
+	const other = "This CYFR's database was built from schema a0a0a0a0a0a0…, and release 0.9.0 runs only on a database built from schema 5e5e5e5e5e5e…: there is no upgrade path between them, so nothing was stopped or changed.\n" +
+		"This CYFR works as it did. To keep it, put its own cyfr back: run 'cyfr update --version 0.8.0'.\n"
+	for _, c := range []struct {
+		name, schema string
+		running      bool
+		want         string
+	}{
+		{"running", "CYFR_SCHEMA=" + schemaOther + "\nCYFR_RELEASE=0.8.0\n", true, other},
+		{"stopped", "CYFR_SCHEMA=" + schemaOther + "\nCYFR_RELEASE=0.8.0\n", false, other},
+		{"unread", "booting\n", true, "cyfr up --force could not read which schema this CYFR's database was built from (0 lines starting CYFR_SCHEMA=, want one), and release 0.9.0 runs only on a database built from its own schema; nothing was stopped or changed. Fix the cause and run 'cyfr up --force' again"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := newUpdateScenario(t, shippedCompose(t), nil)
+			s.answer("schema.out", c.schema)
+			if !c.running {
+				s.answer("cyfrps.out", "")
+			}
+			before := treeOf(t, s.project)
+			err := upForced(t)
+			if err == nil || !strings.HasPrefix(err.Error(), c.want) {
+				t.Fatalf("cyfr up --force answered %v, want\n%s", err, c.want)
+			}
+			if got, want := s.log(), s.schemaRead(c.running); !slices.Equal(got, want) {
+				t.Errorf("docker ran\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+			}
+			if after := treeOf(t, s.project); !maps.Equal(after, before) {
+				t.Errorf("the refused cyfr up --force changed CYFR's folder:\nbefore %v\nafter  %v", before, after)
+			}
+		})
+	}
+}
+
+// cyfr up --force lays the files down again for a CYFR its own release's
+// schema built; for one docker-compose.yml names at this release already,
+// whose schema it does not ask; and for a stopped one whose
+// docker-compose.yml names no cyfr, which leaves none to ask.
+func TestUpForceLaysTheFilesDownForItsOwnSchema(t *testing.T) {
+	onRelease := strings.ReplaceAll(string(shippedCompose(t)), "ghcr.io/cyfrworks/cyfr:latest", "ghcr.io/cyfrworks/cyfr:"+testVersion+"@"+digestCyfr)
+	for _, c := range []struct {
+		name, compose, schema string
+		running, asked        bool
+	}{
+		{"another release on the same schema", string(shippedCompose(t)), "CYFR_SCHEMA=" + schemaRelease + "\nCYFR_RELEASE=0.8.0\n", true, true},
+		{"on this release", onRelease, "booting\n", false, false},
+		{"a file that names no cyfr, stopped", "services: {}\n", "booting\n", false, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := newUpdateScenario(t, []byte(c.compose), nil)
+			s.answer("schema.out", c.schema)
+			if !c.running {
+				s.answer("cyfrps.out", "")
+			}
+			shipped := shippedCompose(t)
+			fetchScaffold = func(string) (scaffoldRelease, error) {
+				return releaseFiles{"docker-compose.yml": shipped}, nil
+			}
+			if err := upForced(t); err != nil {
+				t.Fatalf("cyfr up --force answered %v", err)
+			}
+			if got, _ := os.ReadFile("docker-compose.yml"); !bytes.Equal(got, shipped) {
+				t.Errorf("docker-compose.yml was not laid down again:\n%s", got)
+			}
+			if asked := s.hasCall("exec c0ffee bin/cyfr rpc " + testSchema); asked != c.asked {
+				t.Errorf("the schema was asked %v, want %v:\n%s", asked, c.asked, strings.Join(s.log(), "\n"))
+			}
+			if !s.hasCall("ENGINE start up") {
+				t.Errorf("CYFR was not started:\n%s", strings.Join(s.log(), "\n"))
+			}
+		})
+	}
+}
+
+// A CYFR whose docker-compose.yml is gone holds no CYFR set up, and cyfr up
+// lays its own release's down: refused, before anything is written, where
+// the cyfr that still runs there was built from another schema, and done
+// where none runs to ask.
+func TestUpOverARunningCYFRWithNoComposeFileReadsItsSchema(t *testing.T) {
+	gone := func(t *testing.T) *updateScenario {
+		s := newFirstRunScenario(t)
+		s.edit(".env", scenarioEnv)
+		s.edit("data/cyfr.db", "sqlite-main")
+		s.answer("schema.out", "CYFR_SCHEMA="+schemaOther+"\nCYFR_RELEASE=0.8.0\n")
+		return s
+	}
+	s := gone(t)
+	before := treeOf(t, s.project)
+	if out, err := firstUp(t, true); err == nil || !strings.HasPrefix(err.Error(), "This CYFR's database was built from schema a0a0a0a0a0a0…") ||
+		!strings.Contains(err.Error(), "run 'cyfr update --version 0.8.0'") {
+		t.Fatalf("cyfr up over a running CYFR of another schema answered %v\n%s", err, out)
+	}
+	if after := treeOf(t, s.project); !maps.Equal(after, before) {
+		t.Errorf("the refused cyfr up changed CYFR's folder:\nbefore %v\nafter  %v", before, after)
+	}
+
+	s = gone(t)
+	s.answer("cyfrps.out", "")
+	if out, err := firstUp(t, true); err != nil || !fileExists("docker-compose.yml") {
+		t.Fatalf("cyfr up where no cyfr runs to ask answered %v\n%s", err, out)
 	}
 }
 
