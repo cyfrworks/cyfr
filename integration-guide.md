@@ -1430,8 +1430,10 @@ out of memory.
 This assumes you've completed the Quick Start in the [README](README.md) (install, first run, server running).
 
 ```bash
-# 1. Start CYFR, open the setup link it prints in a browser and set up your account,
-#    then make an API key on CYFR's API Keys page for the command line
+# 1. Start CYFR, open the setup link it prints and set up your account, then make an API
+#    key on CYFR's API Keys page for the command line. Over SSH the link is for the CYFR
+#    app alone. For a browser, `cyfr access browser` shows the ways; run again with the
+#    one you pick, such as `cyfr access browser tailnet`, it prints the browser's link
 cyfr up
 export CYFR_TOKEN=cyfr_sk_...
 
