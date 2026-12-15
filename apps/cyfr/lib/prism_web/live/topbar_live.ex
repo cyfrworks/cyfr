@@ -619,7 +619,7 @@ defmodule PrismWeb.TopbarLive do
           :if={@authenticated}
           type="button"
           id="open-drawer"
-          phx-click={Phoenix.LiveView.JS.show(to: "#drawer")}
+          phx-click={Phoenix.LiveView.JS.dispatch("cyfr:open-sheet", to: "#drawer")}
           class="rounded-md p-1.5 text-gray-400 hover:bg-gray-800 hover:text-gray-200"
           aria-label="Open menu"
           title="Menu"
@@ -703,7 +703,11 @@ defmodule PrismWeb.TopbarLive do
         >
           <.icon name="search" class="h-4 w-4" />
         </button>
-        <div :if={@ui_mode == "dev"} id="live-indicators" class="hidden md:flex items-center gap-2">
+        <div
+          :if={@ui_mode == "dev"}
+          id="live-indicators"
+          class="hidden md:flex [[data-mode=lite]_&]:hidden items-center gap-2"
+        >
           <!-- Builds (only when active) -->
           <.indicator
             :if={@builds_count > 0}
@@ -1060,7 +1064,9 @@ defmodule PrismWeb.TopbarLive do
 
   defp indicator(assigns) do
     ~H"""
-    <div class="relative">
+    <%!-- A press away from the button and its menu both closes it: a press
+          on the button is the button's own, which closes it too. --%>
+    <div class="relative" phx-click-away={@open && "close_popover"}>
       <button
         id={"topbar-" <> @name}
         type="button"
@@ -1068,6 +1074,7 @@ defmodule PrismWeb.TopbarLive do
         phx-value-name={@name}
         title={@title}
         aria-label={@title}
+        aria-expanded={to_string(@open)}
         class={[
           "inline-flex items-center gap-1.5 rounded-md px-2 py-1 transition-colors",
           if(@open,
@@ -1093,7 +1100,6 @@ defmodule PrismWeb.TopbarLive do
       <div
         :if={@open}
         data-topbar-menu
-        phx-click-away="close_popover"
         phx-window-keydown={
           Phoenix.LiveView.JS.push("close_popover")
           |> Phoenix.LiveView.JS.focus(to: "#topbar-" <> @name)

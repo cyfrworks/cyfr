@@ -28,13 +28,13 @@ defmodule PrismWeb.CanvasLive do
   to 61); a workspace thread's browser view (62); a thread's playground
   window (63); a full app (64); the
   canvas's own controls, 65 to 69 (the shelf
-  65, the shell's own chips on it and the fallback's line after them 67,
+  65, the shell's own buttons at its ends 66 and the fallback's line 67,
   the layout note 68, the connection notice 69); a Dashboard page's overlay
   over the desktop (65, `PrismWeb.Layouts`) and the top bar (66); the
   panel (70, `PrismWeb.AquaPanelLive`), so a sheet that fills a phone's
   screen covers the bar; the top bar while one
-  of its menus is open (71) and the drawer (72, `PrismWeb.Layouts`), which
-  open over the panels; the command palette (80); and the system layer's prompts, which the
+  of its menus is open (71), over the panels; the command palette (80); and
+  the drawer (`PrismWeb.Layouts`) and the system layer's prompts, which the
   browser draws in its top layer above every z-index. Raising an app
   restyles its wrapper and never moves it. A window or tile raised above a
   full app hides it (`Prism.Frames`); the full app keeps its placement
@@ -103,7 +103,7 @@ defmodule PrismWeb.CanvasLive do
   `--canvas-shelf-height` in `canvas_chrome.css`, drawn with the
   visible canvas, and like the canvas's other
   controls above a full app and within reach) holds, from the left: room for
-  the shell's own chips, which `PrismWeb.ShellLive` draws; "Open
+  the shell's own buttons, which `PrismWeb.ShellLive` draws; "Open
   tinctures", every tincture the person has open whoever opened it
   (`data-canvas-shelf-app`, the active one marked, a minimised one dimmed,
   another person's named with its owner): the apps of the thread shown (a
@@ -600,7 +600,7 @@ defmodule PrismWeb.CanvasLive do
       </p>
 
       <%!-- The shelf is Prism's: no canvas draws or reaches it. Its left
-           end leaves room for the shell's own chips, its right end for the
+           end leaves room for the shell's own buttons, its right end for the
            gear and Aqua's one button, which the shell draws. --%>
       <nav
         :if={@shelf}

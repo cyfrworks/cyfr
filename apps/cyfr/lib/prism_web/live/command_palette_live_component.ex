@@ -288,7 +288,7 @@ defmodule PrismWeb.CommandPaletteLiveComponent do
         kind: :action,
         label: "Open this request",
         hint: id,
-        to: "/activities",
+        to: request_path(id),
         icon: "play",
         keywords: "open request #{id}"
       }
@@ -323,6 +323,11 @@ defmodule PrismWeb.CommandPaletteLiveComponent do
 
   defp context_actions(_), do: []
 
+  # The Activities page opened at the request a row belongs to; a row that
+  # names none opens the list.
+  defp request_path(id) when is_binary(id), do: "/activities?" <> URI.encode_query(id: id)
+  defp request_path(_none), do: "/activities"
+
   defp recent_request_items(ctx) do
     case call_tool(ctx, "call_log.list", %{"limit" => @max_recent}) do
       {:ok, %{logs: logs}} when is_list(logs) ->
@@ -331,7 +336,7 @@ defmodule PrismWeb.CommandPaletteLiveComponent do
             kind: :recent_request,
             label: "#{log[:tool] || log[:via] || "?"} / #{log[:action] || "?"}",
             hint: short(log[:id]),
-            to: "/activities",
+            to: request_path(log[:request_id]),
             icon: "play",
             keywords:
               ["request", log[:tool], log[:action], log[:id]]

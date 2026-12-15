@@ -22,7 +22,7 @@ defmodule Aqua.StatusTest do
 
   alias Aqua.Providers.Status, as: Provider
   alias Cyfr.Bus
-  alias Cyfr.Bus.{Entries, SystemStatus, VaultEntry}
+  alias Cyfr.Bus.{AgentsChanged, Entries, SystemStatus, VaultEntry}
   alias Sanctum.Context
 
   setup tags do
@@ -138,6 +138,13 @@ defmodule Aqua.StatusTest do
     :ok = Bus.broadcast(actor, Bus.entries(actor), Entries.new(actor, :changed))
     assert_receive %SystemStatus{} = back, 5_000
     assert said(back) == said(opened)
+    settled(watch)
+
+    # Walk 20, H D6: choosing what Aqua runs on rewrites the agents, and
+    # the first screen waited for the minute's tick to hear of it.
+    Arca.StorageReserve.put(Arca.Test.SuiteBoot.instance(), :depleted)
+    :ok = Bus.broadcast(actor, Bus.agents(actor), AgentsChanged.new(actor))
+    assert_receive %SystemStatus{health: "low_storage"}, 5_000
   end
 
   # What a status says, its delivery stamps aside: every read stamps the

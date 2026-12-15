@@ -918,7 +918,9 @@ defmodule PrismWeb.SystemLayer do
   # their processes no layer can draw for both. It is rare (a frame's
   # credential entry or a pairing change that asks for a fresh
   # confirmation), and both prompts follow the one record, so a proof or a
-  # cancel in either ends the wait in both.
+  # cancel in either ends the wait in both. Where both draw it on one page,
+  # the browser keeps the asking layer's card and puts the listening one's
+  # away (`assets/js/system_layer/index.js`).
   defp shows_others?(%{assigns: %{listen: true}}), do: true
   defp shows_others?(_socket), do: false
 
@@ -3012,6 +3014,8 @@ defmodule PrismWeb.SystemLayer do
       class="contents"
       data-open={to_string(not is_nil(@shown))}
       data-prompt-id={@shown && @shown.id}
+      data-record={@shown && record_ref(@panels, @shown)}
+      data-listens={shows_others?(%{assigns: assigns}) && "true"}
       data-acts={@acts}
       data-away={@away}
     >
@@ -3120,14 +3124,14 @@ defmodule PrismWeb.SystemLayer do
         </div>
       </dialog>
 
-      <%!-- Above the Devices chip, at the chips' level, so it stands over
+      <%!-- Above the Devices button, over the shelf's own, so it stands over
            the page that covers the desktop. --%>
       <p
         :if={@held_back}
         id={"#{@id}-held-back"}
         data-test="held-back"
         role="status"
-        class="pointer-events-none absolute bottom-10 left-2 z-[67] max-w-xs rounded-md bg-black/70 px-2 py-1 text-xs text-white/90"
+        class="pointer-events-none absolute bottom-12 left-2 z-[67] max-w-xs rounded-md bg-black/70 px-2 py-1 text-xs text-white/90"
       >
         Something on your canvas is waiting for your answer. Go back to the canvas to see it.
       </p>
@@ -3154,9 +3158,9 @@ defmodule PrismWeb.SystemLayer do
   attr :error, :string, default: nil
   attr :myself, :any, required: true
 
-  # The fallback's one line, in the shelf's strip at the shell's chips'
-  # level (z-index 67): it starts after the Devices chip on the shelf's left
-  # end and stops short of the right end's room (`--canvas-shelf-end`), and
+  # The fallback's one line, in the shelf's strip above the shell's buttons
+  # (z-index 67): it starts after the buttons on the shelf's left
+  # end (`--shelf-start`) and stops short of the right end's room (`--canvas-shelf-end`), and
   # it never reaches above the shelf into the apps' area, so a full app keeps
   # all of it. The shelf's stylesheet (`canvas_chrome.css`) centres it in the
   # strip as it does the chips, sets its width, and widens the chips' room
@@ -3178,7 +3182,7 @@ defmodule PrismWeb.SystemLayer do
       role="status"
       data-test="fallback-notice"
       data-notice-id={@notice.id}
-      class="pointer-events-none absolute bottom-2 left-[4.75rem] z-[67] flex h-[26px] items-center whitespace-nowrap"
+      class="pointer-events-none absolute bottom-2 left-[var(--shelf-start)] z-[67] flex h-[26px] items-center whitespace-nowrap"
     >
       <div class="pointer-events-auto flex h-full min-w-0 max-w-full items-center gap-x-1.5 overflow-hidden rounded-md bg-black/70 px-2 text-xs text-white/90">
         <span :if={is_nil(@error)} title={@sentence} class="min-w-0 shrink-[100] truncate">

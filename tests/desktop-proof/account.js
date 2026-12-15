@@ -141,7 +141,7 @@ export async function bothWays() {
 /** Sign out pressed in Prism's top bar: the lock it led to (lockedOut), at the chooser's ways on. */
 export function signOutOfPrism(w) {
   return lockedOut(w, "Prism's Sign out", async () => {
-    const link = `[phx-click-away="close_popover"] a[href="/auth/logout"][data-method="post"]`
+    const link = `[data-topbar-menu] a[href="/auth/logout"][data-method="post"]`
     if (!await js(w.webContents, `!!document.querySelector(${literal(link)})`)) {
       await js(w.webContents, `document.querySelector('button[phx-click="toggle_popover"][phx-value-name="user"]').click(); 1`)
     }

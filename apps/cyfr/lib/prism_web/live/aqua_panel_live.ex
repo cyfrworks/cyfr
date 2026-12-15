@@ -73,9 +73,9 @@ defmodule PrismWeb.AquaPanelLive do
   pane on today's daily thread. A pick shows the chat. A tab pressed turns
   the whole panel, its colour (`data-to`) and its box; the other view stays
   mounted, hidden, keeping its draft. The one button (`#aqua-panel-button`)
-  opens and closes the panel and names whom the box sends to now, with
-  today's new posts, labelled as the daily thread's whatever thread it
-  names, and the sum of the External threads' unread lines.
+  opens and closes the panel and names whom the box sends to now, with the
+  new lines of whom it names: a chat's own, or, naming Aqua, today's new
+  posts and beside them the sum of the External threads' unread lines.
 
   The pane is told the External thread picked and the threads it can paste
   into, `{:room, room, paste_to}`, at mount in its session and whenever
@@ -1680,7 +1680,7 @@ defmodule PrismWeb.AquaPanelLive do
   def render(assigns) do
     assigns =
       assigns
-      |> assign(:chat_count, chat_lines(assigns.externals))
+      |> assign(:new, new_lines(assigns))
       |> assign(:marked, marked_daily(assigns))
       |> assign(:room, room(assigns.external))
       |> assign(:paste_to, paste_to(assigns))
@@ -1703,22 +1703,22 @@ defmodule PrismWeb.AquaPanelLive do
         <span class="aqua-panel-orb" aria-hidden="true"></span>
         <.sends_to external={@external} to={@to} />
         <span
-          :if={@unread > 0}
+          :if={@new.daily > 0}
           id="aqua-panel-unread"
           class="shelf-end-count"
-          aria-label={"#{@unread} new in your daily thread"}
-          title={"#{@unread} new in your daily thread"}
+          aria-label={"#{@new.daily} new in your daily thread"}
+          title={"#{@new.daily} new in your daily thread"}
         >
-          {@unread}
+          {@new.daily}
         </span>
         <span
-          :if={@chat_count > 0}
+          :if={@new.chats > 0}
           id="aqua-panel-chat-unread"
           class="shelf-end-count shelf-end-count-chat"
-          aria-label={"#{@chat_count} new in your chats"}
-          title={"#{@chat_count} new in your chats"}
+          aria-label={"#{@new.chats} new in #{@new.where}"}
+          title={"#{@new.chats} new in #{@new.where}"}
         >
-          {@chat_count}
+          {@new.chats}
         </span>
       </button>
 
@@ -2546,8 +2546,18 @@ defmodule PrismWeb.AquaPanelLive do
   defp sheet_label(%{label: label}, "chat"), do: label
   defp sheet_label(_external, _to), do: "Your Aqua"
 
-  # How many lines the person's External threads hold that they have not
-  # had in sight: the chats' count, beside Aqua's own on the button.
+  # The new lines the button counts, of whom it names: a chat's own while it
+  # names that chat; otherwise today's, Aqua's, and beside them the chats'.
+  defp new_lines(%{external: %{id: id}, to: "chat", externals: rows}) do
+    row = Enum.find(rows || [], &(&1.id == id))
+    %{daily: 0, chats: chat_lines(List.wrap(row)), where: "this chat"}
+  end
+
+  defp new_lines(%{unread: unread, externals: rows}),
+    do: %{daily: unread, chats: chat_lines(rows), where: "your chats"}
+
+  # How many lines these External threads hold that the person has not had
+  # in sight.
   defp chat_lines(rows), do: Enum.sum_by(rows || [], & &1.unread)
 
   # The daily thread the list marks: on the daily thread's canvas, the

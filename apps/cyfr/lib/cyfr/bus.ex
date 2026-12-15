@@ -354,10 +354,11 @@ defmodule Cyfr.Bus do
       match: {:exact, "bus:agents"},
       template: "tenant:<athanor_id>:bus:agents",
       producers: ["Aqua.Files.Index"],
-      consumers: ["PrismWeb.ThreadPaneLive"],
+      consumers: ["Aqua.Status", "PrismWeb.ThreadPaneLive"],
       reason:
         "Aqua or a crew member of the athanor changed, after the agents index's rewrite " <>
-          "committed, so an open thread reads again whether Aqua can answer; it names nothing"
+          "committed, so an open thread and the status watch read again whether Aqua can " <>
+          "answer; it names nothing"
     },
     %{
       key: :packs,

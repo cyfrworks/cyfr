@@ -238,6 +238,53 @@ defmodule PrismWeb.CommandPaletteTest do
     end
   end
 
+  # Walk 20, D16: a request picked opened the whole list.
+  test "a request picked opens that request, from the recent ones and from the page at it",
+       %{conn: conn} do
+    user = test_user()
+    conn = log_in_user(conn, user)
+    {:ok, row} = Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), user.user_id)
+
+    {:ok, _} =
+      Sanctum.Tenancy.Users.put_prefs(Arca.Test.SuiteBoot.instance(), row, %{"mode" => "dev"})
+
+    ctx = %{
+      Sanctum.TestContext.local(:prism)
+      | user_id: user.user_id,
+        athanor_id: seated_athanor().id,
+        request_id: Prima.UUID7.request_id()
+    }
+
+    call =
+      Prima.Decision.new(
+        call_id: Prima.UUID7.generate_id("call"),
+        request_id: ctx.request_id,
+        user_id: ctx.user_id,
+        athanor_id: ctx.athanor_id,
+        plane: :external,
+        tool: "palette",
+        action: "pick",
+        # Newer than the calls the page itself makes, which the palette's
+        # few recent ones would otherwise be.
+        inserted_at: DateTime.add(DateTime.utc_now(), 60),
+        admission: :admitted
+      )
+
+    :ok = Sanctum.Decisions.open(ctx, call, %{input: %{}})
+    item = ~s(#command-palette [phx-value-to="/activities?id=#{ctx.request_id}"])
+
+    {view, _html} = mount_athanor(conn, "/settings")
+    view |> with_target("#command-palette") |> render_click("toggle", %{})
+    assert has_element?(view, item, "palette / pick")
+
+    assert {:error, {:live_redirect, %{to: to}}} = view |> element(item) |> render_click()
+    assert to =~ ~r{/activities\?id=#{ctx.request_id}\z}
+
+    {view, _html} = mount_athanor(conn, "/activities?id=#{ctx.request_id}")
+    view |> with_target("#command-palette") |> render_click("toggle", %{})
+    assert has_element?(view, item, "Open this request")
+  end
+
   # An entry row as the registry writes one, `inserted_at` naming how new
   # it is.
   defp entry_row!(ctx, name, inserted_at, description \\ nil, kind \\ "r", publisher \\ "local") do
