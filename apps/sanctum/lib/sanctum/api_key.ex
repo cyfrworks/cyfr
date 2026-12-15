@@ -662,8 +662,8 @@ defmodule Sanctum.ApiKey do
   Whether the key a context acts with may start `target`, now or by what
   it sets to run later (a schedule, a feed, a webhook), which runs with
   no key of its own: `{:reagent, reference}`, the reagent a run is rooted
-  at, or `{:outside, name}`, an outside server's `server:tool`. The caller says which kind it starts;
-  the name never decides it. A context of no key, and a key with no
+  at, or `{:outside, name}`, an outside server's `server:tool`. The
+  caller says which kind it starts; the name never decides it. A context of no key, and a key with no
   tools, may; a key with tools may start only those it lists of that
   kind: a reagent whatever its version, an outside tool exactly as
   written. A key whose row cannot be read now (revoked, suspended, gone)

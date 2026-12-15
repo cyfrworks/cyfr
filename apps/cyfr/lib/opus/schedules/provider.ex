@@ -1210,7 +1210,8 @@ defmodule Opus.Schedules.Provider do
   # resolved version. Its refusal answers as itself; only the store's
   # write is rendered as a storage error.
   defp re_resolve_to(ctx, schedule, pinned, id) do
-    with :ok <- verify_call(ctx, pinned, stored_call(schedule)) do
+    with {:ok, call} <- stored_call(schedule),
+         :ok <- verify_call(ctx, pinned, call) do
       case Arca.CronSchedule.update(
              Sanctum.Context.actor(ctx),
              schedule.id,
@@ -1248,8 +1249,15 @@ defmodule Opus.Schedules.Provider do
     end
   end
 
-  # The call a reagent's schedule holds, as its last write stored it.
-  defp stored_call(%{input: input}), do: Jason.decode!(input)
+  # The call a reagent's schedule holds, as its last write stored it; one
+  # that no longer reads is refused as an input that is no call, since
+  # nothing it says can be looked up or run.
+  defp stored_call(%{input: input}) do
+    case Prima.Call.decode(input || "") do
+      {:ok, call} -> {:ok, call}
+      {:error, _unread} -> {:error, {:invalid_argument, @call_input}}
+    end
+  end
 
   # ---- a line for Aqua ---------------------------------------------------------
 
@@ -1610,7 +1618,9 @@ defmodule Opus.Schedules.Provider do
   defp maybe_verify_call(ctx, schedule, args, update_attrs) do
     if is_binary(args["reference"]) or is_map_key(args, "input") do
       left = Map.merge(Map.take(schedule, [:resolved_reference, :input]), update_attrs)
-      verify_call(ctx, left.resolved_reference, stored_call(left))
+
+      with {:ok, call} <- stored_call(left),
+           do: verify_call(ctx, left.resolved_reference, call)
     else
       :ok
     end
