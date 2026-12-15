@@ -171,7 +171,7 @@ func stackOffer(ctx context.Context, p *desktop.UpdatePlan, project string) {
 		if why == "" {
 			why = err.Error()
 		}
-		p.Says = append(p.Says, fmt.Sprintf("Your CYFR in %s could not be checked for its update: %s", project, why))
+		p.Says = append(p.Says, strings.Split(fmt.Sprintf("Your CYFR in %s could not be checked for its update: %s", project, why), "\n")...)
 		return
 	}
 	text := strings.TrimSuffix(out.String(), "\n")
@@ -200,15 +200,19 @@ func stackOffer(ctx context.Context, p *desktop.UpdatePlan, project string) {
 	p.Dir, p.Args = project, []string{"update", "--version", version.Version, "--confirmed", shown.Confirmation}
 }
 
-// lastError is the sentence cyfr ended on, its last "Error: " line.
+// lastError is what cyfr ended on: its last "Error: " line and every line
+// after it, since a refusal may say what to do on lines of its own.
 func lastError(said string) string {
-	last := ""
-	for _, line := range strings.Split(said, "\n") {
-		if s, ok := strings.CutPrefix(strings.TrimSpace(line), "Error: "); ok {
-			last = s
+	var last []string
+	for _, line := range strings.Split(strings.TrimSpace(said), "\n") {
+		line = strings.TrimSpace(line)
+		if s, ok := strings.CutPrefix(line, "Error: "); ok {
+			last = []string{s}
+		} else if last != nil {
+			last = append(last, line)
 		}
 	}
-	return last
+	return strings.Join(last, "\n")
 }
 
 // beginWindowUpdate starts plan's run, the app's own cyfr for plan's
