@@ -166,29 +166,30 @@ async function shown(dataset = openPrompt()) {
 // Walk 20, D31: a share's sheet and the page's card of the same record both
 // stood on the screen, each with its own Confirm.
 describe("one record drawn by two layers of a page", () => {
+  let layer
   const asking = (dataset) => {
     const own = fakeDialog(doc, [], [])
     const el = {id: "asking", dataset, querySelector: () => own}
-    const layer = Object.assign(Object.create(SystemLayer), {el, framesSee: seenAtOnce, pushEventTo() {}})
+    layer = Object.assign(Object.create(SystemLayer), {el, framesSee: seenAtOnce, pushEventTo() {}})
     layer.mounted()
-    return {layer, el, own}
+    return {el, own}
   }
   const listening = {open: "true", promptId: "confirmation:r1", record: "r1", listens: "true"}
   const away = () => pushed.filter(({event}) => event === "put_away").map(({payload}) => payload)
 
   beforeEach(() => Object.assign(doc, {fullscreenElement: null, pointerLockElement: null}))
+  afterEach(() => layer.destroyed())
 
   test("the listening layer, drawing it second, shows nothing and puts its own away", async () => {
-    const {layer, own} = asking({open: "true", promptId: "share-1", record: "r1"})
+    const {own} = asking({open: "true", promptId: "share-1", record: "r1"})
     mount({...listening})
     await flush()
     assert.deepEqual([own.open, dialog.open], [true, false])
     assert.deepEqual(away(), [{id: "confirmation:r1"}])
-    layer.destroyed()
   })
 
   test("the listening layer, drawing it first, gives way as the asking one draws it", async () => {
-    const {layer, el, own} = asking({open: "true", promptId: "share-1"})
+    const {el, own} = asking({open: "true", promptId: "share-1"})
     mount({...listening})
     await flush()
     assert.equal(dialog.open, true)
@@ -196,24 +197,21 @@ describe("one record drawn by two layers of a page", () => {
     layer.updated()
     assert.deepEqual([own.open, dialog.open], [true, false])
     assert.deepEqual(away(), [{id: "confirmation:r1"}])
-    layer.destroyed()
   })
 
   test("a record the asking layer keeps put away is not drawn by the listening one", async () => {
-    const {layer} = asking({open: "false", away: "r0 r1"})
+    asking({open: "false", away: "r0 r1"})
     mount({...listening})
     await flush()
     assert.equal(dialog.open, false)
-    layer.destroyed()
   })
 
   test("another record, or one no other layer of the page asked about, shows", async () => {
-    const {layer} = asking({open: "true", promptId: "share-1", record: "r2"})
+    asking({open: "true", promptId: "share-1", record: "r2"})
     mount({...listening})
     await flush()
     assert.equal(dialog.open, true)
     assert.deepEqual(away(), [])
-    layer.destroyed()
   })
 })
 

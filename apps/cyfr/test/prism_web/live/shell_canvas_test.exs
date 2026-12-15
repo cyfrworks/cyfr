@@ -3216,7 +3216,8 @@ defmodule PrismWeb.ShellCanvasTest do
            "visit; the picker's own tincture carries no drag's mark",
          %{conn: conn, everyone: share} do
       view = shell!(conn)
-      link = ~s(#shell-shared a[data-shared-visit="#{share.id}"])
+      share_id = share.id
+      item = ~s(#shell-shared button[data-shared-visit="#{share_id}"])
 
       assert has_element?(view, ~s(#shell-picker button[phx-click="select_tincture"]))
       refute has_element?(view, "#shell-picker [draggable], #shell-picker [data-share-tincture]")
@@ -3232,9 +3233,10 @@ defmodule PrismWeb.ShellCanvasTest do
              )
 
       assert has_element?(view, "#shelf-start > #shell-devices", "Devices")
-      assert view |> element(link) |> render() =~ "keeper, Ada&#39;s"
-      assert {:error, {:live_redirect, %{to: to}}} = view |> element(link) |> render_click()
-      assert to == "/visit/" <> share.id
+      assert has_element?(view, item <> ~s([popovertargetaction="hide"]), "keeper, Ada's")
+
+      view |> element(item) |> render_click()
+      assert %{share: ^share_id, visible: true} = Frames.active(frames(view))
     end
   end
 

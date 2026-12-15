@@ -327,8 +327,8 @@ defmodule PrismWeb.ShellLive do
   The view lists the tinctures shared with the person
   (`Sanctum.Shares.offered/1`, read at its connected mount and again at
   every share's change, `Cyfr.Bus.shares/0`, and every change of a
-  shared thread they sit in), each "‹tincture›, ‹owner›'s", a link to its
-  visit's address: a share revoked leaves the list at once. A window of
+  shared thread they sit in), each "‹tincture›, ‹owner›'s", its press
+  opening the visit: a share revoked leaves the list at once. A window of
   the person's own tincture offers Share (`share_tincture`), which opens
   the sharing sheet on the desktop's layer; only the person's confirm of
   the sheet makes a share.
@@ -4872,27 +4872,32 @@ defmodule PrismWeb.ShellLive do
           <.icon name="palette" class="h-4 w-4" />
           <span class="shelf-start-name">Shared</span>
         </button>
-        <%!-- Each a link to its visit's address, which the hook hands this
-             view. The browser opens the list over the page at the button's
-             press, and closes it at a press away, Escape or the button; a
-             press on a link presses the button. --%>
+        <%!-- The browser opens the list over the page at the button's press,
+             and closes it at a press away, Escape, the button or an item's
+             press, which opens the visit as its item on the shelf does. A
+             press into a frame, which the page never hears, closes it too
+             (`canvas/windows.js`). --%>
         <nav
           :if={@shared_tinctures != []}
           id="shell-shared"
           popover
           aria-label="Shared with you"
-          phx-click={Phoenix.LiveView.JS.dispatch("click", to: "#shell-shared-button")}
           class="shelf-start-list"
         >
           <p class="px-3 py-1.5 text-xs text-text-tertiary">Shared with you</p>
-          <.link
+          <button
             :for={shared <- @shared_tinctures}
-            navigate={visit_path(shared.id)}
+            type="button"
+            popovertarget="shell-shared"
+            popovertargetaction="hide"
+            phx-click={
+              Phoenix.LiveView.JS.push("open_visit", value: %{share: shared.id, from: "shelf"})
+            }
             data-shared-visit={shared.id}
-            class="block truncate px-3 py-2 hover:bg-white/10 hover:text-text-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-300"
+            class="block w-full truncate px-3 text-left py-2 hover:bg-white/10 hover:text-text-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-300"
           >
             {shared.name}, {shared.owner_name}'s
-          </.link>
+          </button>
         </nav>
       </div>
 
