@@ -411,8 +411,9 @@ defmodule Aqua.ProgramTest do
         "in your folder, the program's folder this athanor keeps for you: read, edit " <>
         "and run there as you would anywhere.\n- A reagent or tincture exists only when " <>
         "CYFR's `entry.create` made it and CYFR's `source` tool wrote its files: a file in " <>
-        "your folder is neither, and CYFR never reads it as one. Call one built " <>
-        "only after `entry.inspect` names it.\n- Your folder is your workbench, and the " <>
+        "your folder is neither, and CYFR never reads it as one. Say that one " <>
+        "is built, and call it, only once `entry.inspect` names it: a build that failed " <>
+        "leaves its files there too.\n- Your folder is your workbench, and the " <>
         "person does not see it. What they should see, keep or open, write with CYFR's " <>
         "files tool under `data/`.\n- The athanor's files, entries and " <>
         "stored state are reached through CYFR's tools only. A call CYFR refuses comes " <>

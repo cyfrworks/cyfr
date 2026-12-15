@@ -626,7 +626,7 @@ defmodule Cyfr.Boundaries do
     %{
       from: ["apps/cyfr/lib/prism/**/*.ex", "apps/cyfr/lib/prism.ex"],
       into: "Sanctum",
-      allow: ~w(Sanctum.Context Sanctum.Tenancy Sanctum.TinctureAuth),
+      allow: ~w(Sanctum.Context Sanctum.Streams Sanctum.Tenancy Sanctum.TinctureAuth),
       reason:
         "console domain code: the tenancy carrier. The tray's messages arrive on " <>
           "`Cyfr.Bus` as its own structs, so the console names none of the identity " <>
@@ -634,7 +634,8 @@ defmodule Cyfr.Boundaries do
           "suspend, resume and revoke each frame credential through " <>
           "`Sanctum.TinctureAuth`, and a canvas's validation " <>
           "(`Prism.CanvasValidation`) mints its validation credential there " <>
-          "(`mint_validation_credential/4`). " <>
+          "(`mint_validation_credential/4`). `Sanctum.Streams` says which of a canvas's " <>
+          "streams a shared thread admits (`shared_thread_reads?/1`), and nothing else. " <>
           "Boundary's exports are global, and `Sanctum` exports more than this roster to " <>
           "every boundary that lists it, so no declaration can say it."
     },
@@ -2229,8 +2230,9 @@ defmodule Cyfr.Boundaries do
       record_namespace: 3,
       request: 4
     ],
-    # A frame's state reads its scope from the frame's credential row.
-    "Sanctum.Streams" => [admitted_subject: 3, scope: 1],
+    # A frame's state reads its scope from the frame's credential row, and
+    # the shell names a shared thread's canvas the streams it is admitted.
+    "Sanctum.Streams" => [admitted_subject: 3, scope: 1, shared_thread_reads?: 1],
     "Sanctum.Tenancy" => [channel_active?: 3, continuation: 5, revalidate: 1],
     # The status a canvas reads names the athanor's storage cap.
     "Sanctum.Tenancy.Caps" => [get: 2],
