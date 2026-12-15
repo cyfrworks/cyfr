@@ -543,7 +543,7 @@ type request struct {
 // Connect of this run, is the CYFR selected last, elsewhere or a folder's,
 // which the chooser presses by itself once.
 // Folder is CYFR's folder on this computer, Found whether a CYFR is set
-// up there already, and Docker whether Docker answers there.
+// up there already, and Docker what this computer lacks for one.
 type answer struct {
 	Epoch   uint64        `json:"epoch,omitempty"`
 	Docker  *DockerAnswer `json:"docker,omitempty"`
@@ -572,17 +572,20 @@ type answer struct {
 
 // DockerAnswer is whether Docker answers this account on this computer,
 // and, where it does not, the sentence why and what would make it: the
-// commands to run as root, or the page a person installs it from. The app
-// runs none of them.
+// commands, or the page a person installs it from. Profile is the sentence
+// that this computer has not loaded the AppArmor profile CYFR needs here,
+// empty where it has or needs none, its command the last of Commands. Each
+// command is a whole line for a person's terminal; the app runs none.
 type DockerAnswer struct {
 	Ready    bool     `json:"ready,omitempty"`
 	Sentence string   `json:"sentence,omitempty"`
 	Commands []string `json:"commands,omitempty"`
 	Page     string   `json:"page,omitempty"`
+	Profile  string   `json:"profile,omitempty"`
 }
 
-// docker is the chooser's question of Docker, asked again at each Check
-// again; a lock meanwhile answers locked.
+// docker is the chooser's question of what this computer lacks, asked again
+// at each Check again and after a setup that failed; a lock meanwhile answers locked.
 func (s *Service) docker(ctx context.Context, epoch uint64, _ request) answer {
 	if s.Docker == nil {
 		return answer{Error: "This app cannot set CYFR up on this computer."}

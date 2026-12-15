@@ -4,21 +4,27 @@ const main=f.has("road")?{road:f.get("road"),box:f.get("box")==="1",told:(f.get(
 if(main.box)$("here").hidden=true;
 history.replaceState(main,"",location.pathname);
 const notices={unanswered:"The CYFR at {CYFR} did not answer.",unforgotten:"The app locked, and could not clear the sign-in it kept on this computer. To clear it, forget this CYFR on this computer from its menu on the left.",unleft:"The CYFR you left did not let go in time, so the app started again and opened nothing. Choose a CYFR on the left to open it.",unrouted:"The app could not open its way to the CYFR at {CYFR}, so it loaded nothing from it. Connect again."};
-let asked=null,started=false,epoch=0,run=0,found=false,busy=false;
+let asked=null,started=false,epoch=0,run=0,found=false,busy=false,checks=0;
 const steps={terminal:"Linking cyfr as /usr/local/bin/cyfr, so cyfr up, cyfr down and the rest work in Terminal: macOS asks for your password",noterminal:"cyfr is not in Terminal. To link it, run there: sudo mkdir -p /usr/local/bin && sudo ln -s /Applications/CYFR.app/Contents/Resources/cyfr /usr/local/bin/cyfr",files:"Getting CYFR's files",settings:"Writing its settings",images:"Downloading CYFR",start:"Starting CYFR"};
 // bad: the sentence says something failed or was refused.
 function say(t,bad){$("notice").textContent=t||"";$("notice").className=bad?"bad":""}
 function folder(a){if(a.folder){$("folder").textContent=a.folder;found=!!a.found;offer()}}
 function offer(){$("go").hidden=$("wayin").hidden=busy||started||!found}
-function checked(a){const d=a.docker||{},fix=d.commands||[];$("docker").textContent=!a.docker?a.error:d.ready?"Docker answers on this computer.":d.sentence+".";
-$("commands").textContent=fix.map(c=>"sudo "+c).join("\n");$("run").hidden=$("commands").hidden=!fix.length;if(d.page)$("page").href=d.page;$("install").hidden=!d.page;$("recheck").hidden=!!d.ready;$("start").hidden=!d.ready}
-function check(){$("docker").textContent="Checking whether Docker answers\u2026";$("run").hidden=$("commands").hidden=$("install").hidden=$("recheck").hidden=$("start").hidden=true;post("/bootstrap/docker",{}).then(checked)}
+// What this computer lacks: Docker's answer, the AppArmor profile where it
+// is not loaded, and the commands for both in one list. Set up and start is
+// offered once nothing is lacking. After a setup that failed (again) the
+// same check runs: Try again stays unless something is lacking.
+function checked(a){const d=a.docker||{},fix=d.commands||[],again=!$("retry").hidden,lacks=!d.ready||!!d.profile;if(again&&!a.docker)return;$("docker").textContent=!a.docker?a.error:d.ready?"Docker answers on this computer.":d.sentence+".";
+$("profile").textContent=d.profile?d.profile+".":"";$("profile").hidden=!d.profile;$("copiedrun").textContent="";$("commands").textContent=fix.join("\n");$("run").hidden=$("commands").hidden=!fix.length;if(d.page)$("page").href=d.page;$("install").hidden=!d.page;$("recheck").hidden=!lacks;$("start").hidden=lacks||again;if(lacks)$("retry").hidden=true}
+// The question itself; only the last one asked is drawn, and none once a setup begins.
+function lacking(){const no=++checks;post("/bootstrap/docker",{}).then(a=>{if(no===checks)checked(a)})}
+function check(){say("");$("docker").textContent="Checking whether Docker answers\u2026";$("profile").hidden=$("run").hidden=$("commands").hidden=$("install").hidden=$("recheck").hidden=$("start").hidden=true;lacking()}
 function progress(p){run=p.run||0;const running=!p.done&&!p.error;busy=running;if(p.done)found=true;$("choose").hidden=true;$("setup").hidden=false;$("progress").hidden=false;
 $("progress").textContent=["Setting up CYFR in "+p.folder].concat(p.steps.map(i=>steps[i]||i)).join("\n")+(running?"\u2026":"");
 $("back").hidden=running||!!p.done;$("recheck").hidden=$("start").hidden=true;$("retry").hidden=!p.error;offer();
-if(p.error||p.done)say(p.error?p.error+".":"CYFR is set up in "+p.folder+" and started.",!!p.error);
+if(p.error)lacking();if(p.error||p.done)say(p.error?p.error+".":"CYFR is set up in "+p.folder+" and started.",!!p.error);
 if(running)post("/bootstrap/setup",{seen:p.seq}).then(a=>a.setup?progress(a.setup):say(a.error,true));else if(p.done&&started){started=false;if(p.steps.includes("noterminal"))offer();else opening()}}
-function begin(){started=true;say("");post("/bootstrap/start",{run}).then(a=>{folder(a);if(a.setup)progress(a.setup);if(a.error)say(a.error,true)})}
+function begin(){started=true;checks++;say("");post("/bootstrap/start",{run}).then(a=>{folder(a);if(a.setup)progress(a.setup);if(a.error)say(a.error,true)})}
 function opening(){$("go").hidden=true;say("Opening CYFR\u2026");post("/bootstrap/open",{run}).then(a=>{if(a.next){if(!passkey)location.replace(a.next);return}say(a.error||"CYFR did not open.",true);$("go").hidden=false})}
 function ask(p,b){return fetch(p,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(Object.assign({epoch},b))})}
 function answer(r){return r.ok?r.json():{error:"This page is not the app's own. Quit the app and open it again."}}
@@ -127,7 +133,7 @@ document.addEventListener("dragover",e=>{if(files(e))e.preventDefault()});
 document.addEventListener("drop",e=>{if(!files(e))return;e.preventDefault();if(!$("choose").hidden)picture(e.dataTransfer.files[0])});
 document.addEventListener("visibilitychange",()=>{if(document.hidden&&stream){shut();told("")}});
 addEventListener("pagehide",shut)}
-function here(){say("");$("choose").hidden=true;$("setup").hidden=false;check()}
+function here(){$("choose").hidden=true;$("setup").hidden=false;check()}
 $("here").addEventListener("click",here);
 $("recheck").addEventListener("click",check);
 $("start").addEventListener("click",begin);
@@ -137,7 +143,9 @@ $("back").addEventListener("click",()=>{$("setup").hidden=true;$("choose").hidde
 $("approve").addEventListener("click",()=>{say("Connecting\u2026");post("/bootstrap/approve",{cyfr:asked.cyfr,directory:asked.confirm}).then(connected)});
 $("decline").addEventListener("click",()=>{const at=asked;show({});if(at)post("/bootstrap/cancel",{cyfr:at.cyfr});say("Nothing was sent to that account service.")});
 // What Copy did is said beside it, in sight wherever it was pressed.
-$("copy").addEventListener("click",()=>navigator.clipboard.writeText($("request").textContent).then(()=>{$("copied").textContent="Copied."},()=>{$("copied").textContent="The request could not be copied: select it and copy it."}));
+function copy(from,to,failed){navigator.clipboard.writeText($(from).textContent).then(()=>{$(to).textContent="Copied."},()=>{$(to).textContent=failed})}
+$("copy").addEventListener("click",()=>copy("request","copied","The request could not be copied: select it and copy it."));
+$("copyrun").addEventListener("click",()=>copy("commands","copiedrun","The commands could not be copied: select them and copy them."));
 $("unjoin").addEventListener("click",()=>{const at=joinAt&&joinHome,open=onto;unjoin();show(open?{cyfr:at,next:"/"}:{});if(at)post("/bootstrap/cancel",{cyfr:at});say("This computer is not let in. Its request stays the same: connect again to show it.")});
 // Ways in: how the CYFR set up in the folder shown is reached, and a change
 // of its browser address. The kinds, who reaches CYFR by each, the options

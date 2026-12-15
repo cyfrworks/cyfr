@@ -70,12 +70,14 @@ type workMessage struct {
 	Type string `json:"type"`
 	Step string `json:"step,omitempty"`
 	// Ready is probe's answer, Sentence why it is not or why the work
-	// failed, and Commands or Page what would make Docker answer here
-	// (dockerRemedy).
+	// failed, Profile that this machine lacks the AppArmor profile, and
+	// Commands or Page what would mend both (dockerRemedy, loadAppArmor),
+	// each command a line as a person types it.
 	Ready    bool        `json:"ready,omitempty"`
 	Sentence string      `json:"sentence,omitempty"`
 	Commands []string    `json:"commands,omitempty"`
 	Page     string      `json:"page,omitempty"`
+	Profile  string      `json:"profile,omitempty"`
 	Look     *folderLook `json:"look,omitempty"`
 	// Ways is access's answer.
 	Ways *desktop.WaysAnswer `json:"ways,omitempty"`
@@ -137,6 +139,13 @@ func runSetupWork(ctx context.Context, in io.Reader, out io.Writer, args []strin
 		end.Ready, end.Sentence, fixable = dockerReady(ctx)
 		if fixable {
 			end.Commands, end.Page = dockerRemedy()
+			for i, command := range end.Commands {
+				end.Commands[i] = "sudo " + command
+			}
+		}
+		if appArmorNeeded() {
+			end.Profile = appArmorProfileMissing
+			end.Commands = append(end.Commands, loadAppArmor)
 		}
 	case workLook:
 		end.Look, err = lookInFolder(ctx, args[1])
@@ -194,7 +203,8 @@ func setUpHere(ctx context.Context, work *shell.Work, folder string, step func(s
 	return err
 }
 
-// dockerCheck is the app's question of Docker, setup's work's probe under
+// dockerCheck is the app's question of what this computer lacks, Docker and
+// the AppArmor profile, setup's work's probe under
 // work, which ends with the answer.
 func dockerCheck(ctx context.Context, work *shell.Work) desktop.DockerAnswer {
 	defer work.End()
@@ -208,7 +218,7 @@ func dockerCheck(ctx context.Context, work *shell.Work) desktop.DockerAnswer {
 	case err != nil:
 		return desktop.DockerAnswer{Sentence: "The Docker check failed (" + err.Error() + ")"}
 	}
-	return desktop.DockerAnswer{Ready: m.Ready, Sentence: m.Sentence, Commands: m.Commands, Page: m.Page}
+	return desktop.DockerAnswer{Ready: m.Ready, Sentence: m.Sentence, Commands: m.Commands, Page: m.Page, Profile: m.Profile}
 }
 
 // waysOf is the app's Ways in: setup's work's access step ask for the CYFR

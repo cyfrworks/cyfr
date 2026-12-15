@@ -574,7 +574,7 @@ func TestTheProbeNamesWhatMakesDockerAnswerHere(t *testing.T) {
 			if m.Type != workDone || m.Ready != c.answers || (len(m.Commands) > 0) != c.commands || m.Page != c.page {
 				t.Fatalf("the probe answered %+v", m)
 			}
-			if c.commands && !slices.Contains(m.Commands, "systemctl enable --now docker") {
+			if c.commands && !slices.Contains(m.Commands, "sudo systemctl enable --now docker") {
 				t.Fatalf("the commands are %q", m.Commands)
 			}
 		})

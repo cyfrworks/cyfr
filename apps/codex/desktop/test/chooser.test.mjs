@@ -587,7 +587,7 @@ test("the setup screen names the folder cyfr answers, offers no other, and no re
 // cyfr at that press and at each Check again, its commands text to copy
 // and its page a link.
 test("Set up CYFR on this computer shows its screen and asks whether Docker answers; Check again asks again", async () => {
-  const docker = [{docker: {sentence: "Docker does not answer this account", commands: ["apt-get update", "usermod -aG docker ada"]}},
+  const docker = [{docker: {sentence: "Docker does not answer this account", commands: ["sudo apt-get update", "sudo usermod -aG docker ada"]}},
     {docker: {ready: true}}]
   const {$, went} = await chooser("", {folder: "/home/ada/cyfr"}, {}, "#road=words", {docker})
   assert.deepEqual([$("choose").hidden, $("setup").hidden], [false, true], "the first screen offers it")
@@ -610,6 +610,60 @@ test("Set up CYFR on this computer shows its screen and asks whether Docker answ
   assert.deepEqual(went.pressed, [], "the app goes nowhere and runs nothing")
   $("back").fire("click")
   assert.deepEqual([$("choose").hidden, $("setup").hidden], [false, true])
+})
+
+// The AppArmor profile this computer lacks: its sentence and its command,
+// in Docker's list, before Set up and start can be pressed.
+const PROFILE = "CYFR's AppArmor profile, the rules that limit what the programs CYFR runs can reach, is not loaded on this computer"
+const LOAD = "cyfr apparmor-profile | sudo sh -c 'cat > /etc/apparmor.d/cyfr-locus-1'"
+
+test("a profile this computer lacks is named with what Docker needs, one Copy for the list, and Check again looks at both", async () => {
+  const docker = [{docker: {sentence: "Docker is not installed here", profile: PROFILE, commands: ["sudo apt-get update", LOAD]}},
+    {docker: {ready: true, profile: PROFILE, commands: [LOAD]}}, {docker: {ready: true}}]
+  const {$, went} = await chooser("", {folder: "/home/ada/cyfr"}, {}, "#road=words", {docker})
+  $("here").fire("click")
+  assert.equal($("profile").hidden, true, "nothing of it while checking")
+  await settled()
+  assert.deepEqual([$("docker").textContent, $("profile").textContent, $("profile").hidden], ["Docker is not installed here.", PROFILE + ".", false])
+  assert.equal($("commands").textContent, "sudo apt-get update\n" + LOAD)
+  $("copyrun").fire("click")
+  await settled()
+  assert.deepEqual([went.copied, $("copiedrun").textContent], [["sudo apt-get update\n" + LOAD], "Copied."])
+  $("recheck").fire("click")
+  await settled()
+  assert.deepEqual([$("docker").textContent, $("profile").hidden, $("commands").textContent], ["Docker answers on this computer.", false, LOAD])
+  assert.equal($("copiedrun").textContent, "", "what was copied is another list")
+  assert.deepEqual([$("start").hidden, $("recheck").hidden], [true, false], "no Set up and start without the profile")
+  $("recheck").fire("click")
+  await settled()
+  assert.deepEqual([$("profile").hidden, $("run").hidden, $("recheck").hidden, $("start").hidden], [true, true, true, false])
+})
+
+test("commands that cannot be copied say so", async () => {
+  const {$} = await chooser("", {folder: "/home/ada/cyfr"}, {}, "#road=words", {copy: false, docker: [{docker: {sentence: "x", commands: ["sudo y"]}}]})
+  $("here").fire("click")
+  await settled()
+  $("copyrun").fire("click")
+  await settled()
+  assert.equal($("copiedrun").textContent, "The commands could not be copied: select them and copy them.")
+})
+
+test("a setup stopped by a profile gone since the check shows its command in the same list, and Check again in place of Try again", async () => {
+  const failed = {setup: {folder: "/home/ada/cyfr", steps: ["files"], error: "Locus runs under the AppArmor profile", seq: 2}}
+  const setup = {"/bootstrap/start": [running([], 1)], "/bootstrap/setup": [failed]}
+  const {$} = await chooser("", {folder: "/home/ada/cyfr"}, {}, "#road=words",
+    {docker: [{docker: {ready: true}}, {docker: {ready: true, profile: PROFILE, commands: [LOAD]}}, {docker: {ready: true}}], setup})
+  $("here").fire("click")
+  await settled()
+  $("start").fire("click")
+  await settled()
+  await settled()
+  assert.equal($("notice").textContent, "Locus runs under the AppArmor profile.", "why it stopped stays")
+  assert.deepEqual([$("profile").hidden, $("commands").textContent, $("run").hidden], [false, LOAD, false])
+  assert.deepEqual([$("retry").hidden, $("recheck").hidden, $("start").hidden], [true, false, true])
+  $("recheck").fire("click")
+  await settled()
+  assert.deepEqual([$("run").hidden, $("recheck").hidden, $("start").hidden, $("notice").textContent], [true, true, false, ""])
 })
 
 test("where Docker is to be installed from its page, the chooser links to it; a Docker elsewhere or a login missing is its sentence alone", async () => {
@@ -693,11 +747,13 @@ test("Set up and start on macOS says it links cyfr for Terminal, and where it di
 test("a setup that failed says why and offers Try again, which starts it again", async () => {
   const failed = {setup: {folder: "/home/ada", steps: [], error: "CYFR cannot be set up in /home/ada itself. Nothing was changed", seq: 2}}
   const setup = {"/bootstrap/start": [running([], 1), running([], 3)], "/bootstrap/setup": [failed, running(["files"], 4), {error: "CYFR locked. Connect again."}]}
-  const {$, went} = await chooser("", {folder: "/home/ada"}, {}, "#road=words", {docker: [{docker: {ready: true}}], setup})
+  const {$, went} = await chooser("", {folder: "/home/ada"}, {}, "#road=words", {docker: [{docker: {ready: true}}, {docker: {ready: true}}, {docker: {ready: true}}], setup})
   $("here").fire("click")
   await settled()
   $("start").fire("click")
   await settled()
+  await settled()
+  assert.equal($("start").hidden, true, "Try again alone starts it again")
   assert.equal($("notice").textContent, "CYFR cannot be set up in /home/ada itself. Nothing was changed.")
   assert.deepEqual([$("retry").hidden, $("go").hidden], [false, true])
   $("retry").fire("click")
