@@ -91,7 +91,7 @@ defmodule Cyfr.App.MixProject do
       {:finch, "~> 0.19"},
       # Prism deps
       {:phoenix_html, "~> 4.2"},
-      {:phoenix_live_view, "~> 1.2.12"},
+      {:phoenix_live_view, "~> 1.2.17"},
       {:phoenix_live_reload, "~> 1.6", only: :dev},
       {:tailwind, "~> 0.3", runtime: Mix.env() == :dev},
       {:esbuild, "~> 0.9", runtime: Mix.env() == :dev},
