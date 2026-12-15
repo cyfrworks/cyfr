@@ -39,6 +39,7 @@ defmodule Opus.Close do
   require Logger
 
   alias Opus.{Attempt, Record, StepSpans, Telemetry}
+  alias Prima.Question.Line
   alias Prima.SecretMasker
   alias Sanctum.Context
 
@@ -173,20 +174,19 @@ defmodule Opus.Close do
   @doc """
   Close a run failed with `reason`, masked with `secrets`.
 
-  `reason` is a crafted sentence, `:asked`, or an internal term. Each is
+  `reason` is a crafted sentence, `{:asked, line}`, or an internal term. Each is
   recorded with its refusal class (`Opus.Record.fail/3`): a sentence is
   `internal`, any other reason its own class (`Sanctum.Refusals.classify/1`).
   A sentence is recorded as it is. Any other term is recorded as the
   sentence `Sanctum.Refusals.render/1` gives it — an internal one as the
   fixed sentence, logged by its shape. Answers `{:error, masked_message}`.
 
-  `:asked` is a run that stopped at a line no answer covers, its question
+  `{:asked, line}` is a run that stopped at a line no answer covers, its question
   left waiting on its recipient's screens (`Opus.Attempt`): it is recorded
-  as `stopped_at_line/0`'s sentence, or for a visit's run (its root names
+  as `stopped_at_line/2`'s sentence, or for a visit's run (its root names
   a visitor, `Opus.Record.visitor/1`) as `visit_stopped_at_line/1`'s
-  naming the owner, `confirmation_required`, and a run
-  that answers its caller answers that sentence as any failed run answers
-  its error. A child that stopped so ends its root with the same sentence
+  naming the owner, `confirmation_required`, and answers its caller that
+  sentence in that class (`fail/4`). A child that stopped so ends its root with the same sentence
   as its own row closes: the root's attempt is released
   (`Opus.Attempt.release/2`), whatever the root's guest does with the
   refusal its invoke is answered, and the root's open descendants settle
@@ -197,8 +197,8 @@ defmodule Opus.Close do
     fail(close, secrets, reason, :internal)
   end
 
-  def fail(%__MODULE__{} = close, secrets, :asked) do
-    sentence = stopped_sentence(close.record)
+  def fail(%__MODULE__{} = close, secrets, {:asked, line}) do
+    sentence = stopped_sentence(close.record, line)
     answer = fail(close, secrets, sentence, :confirmation_required)
     end_root(close.record, sentence)
     answer
@@ -213,12 +213,21 @@ defmodule Opus.Close do
   Close the run failed with `sentence`, kept under the refusal class
   `class`: a run whose stop is told by another (a child's stop ending its
   root, `Opus.Attempt.release/3`) is kept under the class it stopped with,
-  never one guessed from its sentence.
+  never one guessed from its sentence. One that stopped at a question
+  (`confirmation_required`) is answered in that class too, a
+  `Prima.Refusal`, where a bare sentence would read as `internal`.
   """
   @spec fail(t(), [String.t()], String.t(), Prima.Refusal.class()) :: {:error, term()}
   def fail(%__MODULE__{} = close, secrets, sentence, class)
-      when is_binary(sentence) and is_atom(class),
-      do: close_failed(close, secrets, sentence, class)
+      when is_binary(sentence) and is_atom(class) do
+    case close_failed(close, secrets, sentence, class) do
+      {:error, message} when is_binary(message) and class == :confirmation_required ->
+        {:error, %Prima.Refusal{class: class, reason: :asked, message: message}}
+
+      answer ->
+        answer
+    end
+  end
 
   @doc """
   Close a run whose attempt ended before it closed the run itself: its
@@ -332,12 +341,16 @@ defmodule Opus.Close do
   end
 
   @doc """
-  What a run that stopped at a line no answer covers says, on its row and
-  to its caller: the one sentence the command line and an MCP client print
-  as they print any refusal.
+  What a run of `reference` that stopped at `line`, which no answer
+  covers, says on its row and to its caller: the one sentence the command
+  line and an MCP client print as they print any refusal
+  (`Prima.Question.Line.stopped/2`).
   """
-  @spec stopped_at_line() :: String.t()
-  def stopped_at_line, do: "The run stopped at a question no answer covered."
+  @spec stopped_at_line(String.t(), Line.t()) :: String.t()
+  def stopped_at_line(reference, line) do
+    {:ok, %Prima.EntryRef{name: name}} = Prima.EntryRef.parse(reference)
+    "The run " <> Line.stopped(name, line)
+  end
 
   @doc """
   What a visit's run that stopped at a line no answer covers says, on its
@@ -355,13 +368,13 @@ defmodule Opus.Close do
   # The sentence a run that stopped at a line closes with: a visit's names
   # its owner, read once here; a root that cannot be read keeps the
   # common sentence, which names nobody.
-  defp stopped_sentence(%Record{} = record) do
+  defp stopped_sentence(%Record{} = record, line) do
     case Record.visitor(record) do
       {:ok, visitor} when is_binary(visitor) ->
         visit_stopped_at_line(Sanctum.Tenancy.Users.public_name(record.instance, record.user_id))
 
       _no_visit_or_unread ->
-        stopped_at_line()
+        stopped_at_line(record.reference, line)
     end
   end
 

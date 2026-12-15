@@ -2377,11 +2377,13 @@ defmodule Aqua.Loop do
 
   # An unwatched turn's call whose question was left: the turn stops at
   # it. What else of the response still runs is cancelled, what has not
-  # started is skipped, and the turn ends saying its person has not
-  # answered, the question waiting on their screens.
+  # started is skipped, its thread is told in one line, since nobody watched
+  # it, and the turn ends saying its person has not answered, the question
+  # waiting on their screens.
   defp stop_left(%State{} = state, key, rest) do
     cancel_rest(state, rest)
     _ = Tape.skip_steps(guest(state), state.turn, "the turn stopped at a question to its person")
+    _ = system_row(state, "Aqua " <> Prima.Question.Line.stopped("it", {:tool, key}))
     {:halt, {:failed, {:tool_unanswered, key}}, state}
   end
 

@@ -70,6 +70,27 @@ defmodule Prima.Question.Line do
 
   def decode(other), do: {:error, {:unknown_line, other}}
 
+  @doc "What the line asks, as a clause after \"wants to\"."
+  @spec wants(t()) :: String.t()
+  def wants({:http, host}), do: "reach #{host}"
+  def wants({:credential, {need, target}}), do: "use its #{need} at #{target}"
+  def wants({:storage, {act, path}}), do: "#{act} under #{path}"
+  def wants({:secret, need}), do: "be handed the secret #{need}"
+  def wants({:ask, action}), do: "do its action #{action}"
+  def wants({:tool, key}), do: "use the tool #{key}"
+
+  @doc """
+  How work that ended at the line's question is told, after who did the
+  work ("The run", "Aqua"): what `asker` asked, and where its card went.
+  It is stored with the work for good, so it says what happened and never
+  that the card still waits.
+  """
+  @spec stopped(String.t(), t()) :: String.t()
+  def stopped(asker, line) when is_binary(asker) do
+    "stopped at a question: #{asker} wanted to #{wants(line)}. " <>
+      "Its card went to your screens in CYFR, where you answer it."
+  end
+
   defp parts({kind, {first, last}}) when kind in @pairs, do: [first, last]
   defp parts({_kind, subject}), do: [subject]
 

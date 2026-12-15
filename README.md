@@ -84,7 +84,7 @@ cyfr -h
 
 Nobody watches a key's run, so this first one stops before `r:local.http` reaches `example.com`, its card left on your screens in Prism, and says:
 
-> The run stopped at a question no answer covered.
+> The run stopped at a question: http wanted to reach example.com. Its card went to your screens in CYFR, where you answer it.
 
 Answer the card **Always** and run it again. The **Compendium** page is one of the developer views, which the administrator starts with; anyone else sets **Mode** to `dev` under **Settings → Preferences**.
 

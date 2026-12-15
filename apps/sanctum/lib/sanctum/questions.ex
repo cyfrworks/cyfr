@@ -124,8 +124,8 @@ defmodule Sanctum.Questions do
   wins. A `left` question takes always or no alone, past its deadline and
   its run's end; "this time only" on it is refused. A standing answer,
   given on a card or set beforehand, closes in its own write the
-  recipient's other `left` questions it covers, decided by it
-  (`Arca.Questions.put_standing/3`). An allow that lasts
+  recipient's other waiting questions it covers, decided by it, and a
+  run that waits at one goes on (`Arca.Questions.put_standing/3`). An allow that lasts
   always and covers any caller, which only a declared `ask` takes, is the
   widest answer there is: its write is decided under
   `:question_always_any`, which needs a fresh confirmation
@@ -803,6 +803,13 @@ defmodule Sanctum.Questions do
     end
   end
 
+  @typedoc "What `answers/3` and `answers/1` list for one asker."
+  @type standing_list :: %{
+          answers: [map()],
+          callers: [String.t()],
+          names: %{String.t() => String.t()}
+        }
+
   @doc """
   The context's person's standing answers for the reagent `publisher`
   and `name`, the callers its questions to them have had, and the name
@@ -810,15 +817,26 @@ defmodule Sanctum.Questions do
   answers' callers and those, as a card names it (`pending/2`):
   `{:ok, %{answers: rows, callers: texts, names: %{text => name}}}`.
   """
-  @spec answers(Context.t(), String.t(), String.t()) ::
-          {:ok, %{answers: [map()], callers: [String.t()], names: %{String.t() => String.t()}}}
-          | {:error, term()}
-  def answers(%Context{} = ctx, publisher, name) when is_binary(publisher) and is_binary(name) do
+  @spec answers(Context.t(), String.t(), String.t()) :: {:ok, standing_list()} | {:error, term()}
+  def answers(%Context{} = ctx, publisher, name) when is_binary(publisher) and is_binary(name),
+    do: listed(ctx, %Prima.EntryRef{kind: @reagent, namespace: publisher, name: name})
+
+  @doc """
+  The context's person's standing answers for Aqua's own tools, the
+  `tool` lines the soul asks for them, as `answers/3` lists a reagent's.
+  """
+  @spec answers(Context.t()) :: {:ok, standing_list()} | {:error, term()}
+  def answers(%Context{} = ctx) do
+    {:ok, soul} = asker(Prima.AgentRef.soul_ref())
+    listed(ctx, soul)
+  end
+
+  defp listed(ctx, %Prima.EntryRef{kind: kind, namespace: publisher, name: name}) do
     actor = Context.actor(ctx)
 
     with :ok <- answerer(ctx),
-         {:ok, answers} <- read(Store.standing(actor, ctx.user_id, publisher, @reagent, name)),
-         {:ok, callers} <- read(Store.callers(actor, ctx.user_id, publisher, @reagent, name)),
+         {:ok, answers} <- read(Store.standing(actor, ctx.user_id, publisher, kind, name)),
+         {:ok, callers} <- read(Store.callers(actor, ctx.user_id, publisher, kind, name)),
          {:ok, names} <- caller_names(ctx, answers ++ Enum.map(callers, &%{caller: &1})) do
       {:ok,
        %{
@@ -925,7 +943,7 @@ defmodule Sanctum.Questions do
     end
   end
 
-  # The left questions a standing answer closed in its write, each
+  # The waiting questions a standing answer closed in its write, each
   # announced answered once that write committed.
   defp covered_answered(ctx, covered) do
     for %{ref: ref, user_id: user_id, deadline: deadline} <- covered do
@@ -955,9 +973,10 @@ defmodule Sanctum.Questions do
   end
 
   @doc """
-  The context's person's waiting questions, `open` and `left`, for their
-  attention's refresh: each its `ref`, `label` and `opened_at`, as the
-  `opened` announcement names them.
+  The context's person's questions that can still be answered, `open`
+  before their deadline and `left`, for their attention's refresh: each
+  its `ref`, `label` and `opened_at`, as the `opened` announcement names
+  them.
   """
   @spec waiting(Context.t()) ::
           {:ok, [%{ref: String.t(), label: String.t(), opened_at: DateTime.t()}]}
@@ -965,7 +984,12 @@ defmodule Sanctum.Questions do
   def waiting(%Context{user_id: user_id} = ctx) when is_binary(user_id) and user_id != "" do
     case Store.list_open(Context.actor(ctx), user_id) do
       {:ok, rows} ->
-        {:ok, Enum.map(rows, &%{ref: &1.ref, label: label(&1), opened_at: &1.opened_at})}
+        {:ok,
+         for(
+           row <- rows,
+           row.state == "left" or answerable(row, nil) == :ok,
+           do: %{ref: row.ref, label: label(row), opened_at: row.opened_at}
+         )}
 
       {:error, :no_athanor} ->
         {:error, :no_athanor}

@@ -805,12 +805,8 @@ defmodule PrismWeb.EntryLive do
 
   # What a host line reaches, as a clause after "wants to".
   defp reach_words(line) do
-    case Line.decode(line) do
-      {:ok, {:http, host}} -> "reach #{host}"
-      {:ok, {:credential, {need, target}}} -> "use its #{need} at #{target}"
-      {:ok, {:storage, {act, path}}} -> "#{act} under #{path}"
-      {:ok, {:secret, need}} -> "be handed the secret #{need}"
-    end
+    {:ok, line} = Line.decode(line)
+    Line.wants(line)
   end
 
   # An answer listed apart names its action, or its line when it is none.

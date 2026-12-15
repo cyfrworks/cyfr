@@ -69,10 +69,13 @@ defmodule PrismWeb.SystemLayer.Question do
   `answer/1`), under "Allow this?", in a group named for the caller that
   started the run ("For you", "For *q-asker*"): "This time only", which
   lets this one call through and keeps nothing, and "Always", which
-  covers this caller alone. No card offers an answer for every caller. A
+  covers this caller alone. No card offers an answer for every caller.
+  Under them, where "Always" is offered, one line says what it covers and
+  where it is taken back (`always_words/1`); on a line for which another
+  entry is allowed already it promises no later call, since a run that
+  names no entry then asks (`Sanctum.Questions`). A
   question its run left (`left`, nobody watching it) takes "Always"
-  alone, and its words say what each does: "Always" lets matching calls
-  through from now on, if any come, and "Don't allow" keeps nothing. A
+  alone, and its words say that "Don't allow" keeps nothing. A
   caller CYFR does not know cannot be named in an
   answer that lasts, so its card offers "This time only" alone. Once an
   answer that lasts is refused because no installed version of the
@@ -99,8 +102,7 @@ defmodule PrismWeb.SystemLayer.Question do
   @once "allow_once"
   @always "allow_always_this_caller"
 
-  # A left card's words for its Always and its Don't allow (`left_words/2`).
-  @left_always "Always lets matching calls through from now on, if any come."
+  # A left card's words for its Don't allow (`left_words/1`).
   @left_no "Don't allow keeps nothing."
 
   # The lines whose allow names an entry: the need's material crosses.
@@ -548,7 +550,6 @@ defmodule PrismWeb.SystemLayer.Question do
       assign(assigns,
         subject: assigns.prompt.subject,
         line: line(assigns.prompt.subject),
-        always: @always in offered(assigns.prompt),
         unread: Map.get(assigns.prompt, :unread, false)
       )
 
@@ -577,7 +578,15 @@ defmodule PrismWeb.SystemLayer.Question do
         CYFR could not read this question again, so it offers no answer until it can.
       </p>
       <p :if={left?(@subject)} class="mb-3 text-sm text-gray-300" data-test="question-left">
-        {left_words(@always, visitor(@subject))}
+        {left_words(visitor(@subject))}
+      </p>
+      <p
+        :if={not left?(@subject)}
+        class="mb-3 text-sm text-gray-300"
+        data-test="question-at-zero"
+      >
+        If you do not answer before the time runs out, the work stops here. This card stays,
+        without This time only.
       </p>
       <%!-- An answer that lasts on a shared tincture's line serves
         everyone it is shared with, so the card says so. --%>
@@ -785,6 +794,13 @@ defmodule PrismWeb.SystemLayer.Question do
             {label(name)}
           </.option>
         </div>
+        <p
+          :if={always_offered?(@offered)}
+          class="mt-2 text-xs text-gray-400 [overflow-wrap:anywhere]"
+          data-test="question-always-covers"
+        >
+          {always_words(@prompt)}
+        </p>
       </fieldset>
     </div>
     """
@@ -811,18 +827,56 @@ defmodule PrismWeb.SystemLayer.Question do
   end
 
   # What a left card says of itself: that its attempt ended at the
-  # question, a visit's that its visitor waits; what Always does, only
-  # where the card offers it; and Don't allow, which every left card
-  # offers, as no once. It guesses no reason the attempt ended and
-  # promises no next run: a schedule that fires once has none.
-  defp left_words(always_offered, visitor) do
-    [ended(visitor), if(always_offered, do: @left_always), @left_no]
-    |> Enum.reject(&is_nil/1)
-    |> Enum.join(" ")
-  end
+  # question, a visit's that its visitor waits; and Don't allow, which
+  # every left card offers, as no once. It guesses no reason the attempt
+  # ended and promises no next run: a schedule that fires once has none.
+  defp left_words(visitor), do: ended(visitor) <> " " <> @left_no
 
   defp ended(nil), do: "This attempt ended at a question."
   defp ended(visitor), do: "#{visitor} is waiting for you, so the visit stopped here."
+
+  defp always_offered?(offered), do: @always in offered
+
+  # What Always covers on this card's line, how wide, and where the person
+  # takes it back: a reagent's answers stand on its own page, which Search
+  # lists in every mode, and Aqua's tools' on the Aqua page.
+  defp always_words(%{subject: subject} = prompt) do
+    line = line(subject)
+    covers(line, subject.name, another_allowed?(prompt)) <> " " <> take_back(line, subject.name)
+  end
+
+  # Another entry than the one the card's allow names is allowed for this
+  # caller already: with two, a run that names neither asks.
+  defp another_allowed?(%{subject: subject} = prompt) do
+    chosen = selected(prompt)
+    Enum.any?(Map.get(subject, :entries, []), &(&1.allowed and identity(&1) != chosen))
+  end
+
+  defp covers({kind, _subject}, _name, true) when kind in @with_entry do
+    "Always allows this key as well as the one you allowed before. A run that does not name " <>
+      "its key will still ask."
+  end
+
+  defp covers(line, name, _another) do
+    case line do
+      {:http, host} -> "Always: #{name} may reach #{host}, any page of it, without asking."
+      {:credential, {_need, at}} -> "Always: #{name} may use this key at #{at} without asking."
+      {:storage, {act, path}} -> "Always: #{name} may #{act} #{reach(path)} without asking."
+      {:secret, _need} -> "Always: #{name} may read this secret without asking."
+      {:tool, key} -> "Always: Aqua may use #{key}, whatever the details, without asking."
+      {:ask, _action} -> "Always: #{name} may do this action, on anything, without asking."
+    end
+  end
+
+  # How far a storage line's declared path goes (`Prima.EntryPath.covering_grant/2`).
+  defp reach("*"), do: "anything in your files"
+  defp reach(path), do: if(String.ends_with?(path, "/"), do: "anything under #{path}", else: path)
+
+  defp take_back({:tool, _key}, _name),
+    do: "Take it back on the Aqua page, under What Aqua may use."
+
+  defp take_back(_line, name),
+    do: "Take it back on #{name}'s page, under Permissions: Search finds #{name}."
 
   defp label(@once), do: "This time only"
   defp label(@always), do: "Always"

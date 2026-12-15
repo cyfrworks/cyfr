@@ -97,7 +97,7 @@ defmodule Cyfr.Test.ScriptedWorker do
   - `{:ask, ask}` — the run's one guarded host call: its guest's
     `question_ask` with `ask` (`ask_no`, `action`, `summary`,
     `operation`), for a run nobody watches. It plays on whatever the host
-    answers but `asked`, which ends the run there (`Opus.Close.stopped_at_line/0`):
+    answers but `asked`, which ends the run there (`Opus.Close.stopped_at_line/2`):
     its host closed it, so the script ends with no close of its own. It
     never waits on a card.
   - `{:sleep, ms}` — wait before the next item.
