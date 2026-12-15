@@ -73,6 +73,10 @@ defmodule Arca.SharedThreadMembers do
       and holding no row here. Only that transaction sees such a thread.
     * A leave's cleanup: the one thread the leave locked, read for any
       seat left, and closed when none is.
+    * A withdrawal's cleanup: whether any thread still holds an
+      invitation for the withdrawn identifier (`invited?/2`), a yes or no
+      that decides whether the door's request it raised goes with it
+      (`Sanctum.Door.Store.take_back/3`) and reaches no caller.
     * The announcements' reads, after a change already committed under
       its caller's seat: `list/2` (who is seated, to tell them) and
       `unread/2` by `thread_id:`. Nothing they read reaches a caller.
