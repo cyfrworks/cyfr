@@ -82,6 +82,9 @@ func TestRestoresPullAtATerminalPassesTheRedactor(t *testing.T) {
 	r.answer("image.exit", "1")
 	r.answer("pull.exit", "1")
 	onATerminal(t)
+	savedInput := askInput
+	t.Cleanup(func() { askInput = savedInput })
+	askInput = strings.NewReader(r.folderName() + "\n")
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	if err := runRestore(ctx, r.dir, true, os.Stdout, os.Stdout); err == nil {

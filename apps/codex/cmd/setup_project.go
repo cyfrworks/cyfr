@@ -292,10 +292,10 @@ func setupProject(ctx context.Context, dir string, step func(string)) error {
 	// own dialog, the setup going on whatever it answers.
 	linkForTerminal(step)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return fmt.Errorf("CYFR cannot make the folder %s (%v). Nothing was changed", dir, err)
+		return fmt.Errorf("CYFR cannot make the folder %s (%v), so it was not set up", dir, err)
 	}
 	if err := os.Chdir(dir); err != nil {
-		return fmt.Errorf("CYFR cannot use the folder %s (%v). Nothing was changed", dir, err)
+		return fmt.Errorf("CYFR cannot use the folder %s (%v), so it was not set up", dir, err)
 	}
 	// The folder is the directory entered here, once: the refusal is
 	// decided on it, and from here on the only path anything is given is
@@ -304,20 +304,20 @@ func setupProject(ctx context.Context, dir string, step func(string)) error {
 	// above, by the name, only answered early.
 	entered, err := enteredPath()
 	if err != nil {
-		return fmt.Errorf("CYFR cannot use the folder %s (%v). Nothing was changed", dir, err)
+		return fmt.Errorf("CYFR cannot use the folder %s (%v), so it was not set up", dir, err)
 	}
 	if err := refuseOwnFolder(entered, dir); err != nil {
 		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(setupLockFile), 0o700); err != nil {
-		return fmt.Errorf("CYFR cannot write in %s (%v). Nothing was changed", dir, err)
+		return fmt.Errorf("CYFR cannot write in %s (%v), so it was not set up", dir, err)
 	}
 	release, busy, err := access.LockFile(setupLockFile)
 	switch {
 	case err != nil:
-		return fmt.Errorf("CYFR cannot lock its setup in %s (%v). Nothing was changed", dir, err)
+		return fmt.Errorf("CYFR cannot lock its setup in %s (%v), so it was not set up", dir, err)
 	case busy:
-		return fmt.Errorf("Another setup of the CYFR in %s is still running. Nothing was changed. Wait until it ends, then try again", dir)
+		return fmt.Errorf("Another setup of the CYFR in %s is still running, so this one ended. Wait until that one ends, then try again", dir)
 	}
 	defer release()
 	if ctx.Err() != nil {
@@ -385,11 +385,11 @@ func setupFolder(dir string) error {
 func refuseOwnFolder(path, shown string) error {
 	own, err := os.UserHomeDir()
 	if err != nil {
-		return fmt.Errorf("CYFR cannot tell which folder is your account's own (%v). Nothing was changed", err)
+		return fmt.Errorf("CYFR cannot tell which folder is your account's own (%v), so it was not set up", err)
 	}
 	ownInfo, err := os.Stat(own)
 	if err != nil {
-		return fmt.Errorf("CYFR cannot read your account's own folder %s (%v). Nothing was changed", own, err)
+		return fmt.Errorf("CYFR cannot read your account's own folder %s (%v), so it was not set up", own, err)
 	}
 	if info, err := os.Stat(path); err == nil && os.SameFile(info, ownInfo) {
 		return fmt.Errorf("CYFR cannot be set up in %s itself, because your account keeps its own CYFR files there: set %s to a folder inside it, or remove it to use the folder %s, then quit the app and open it again; nothing was changed",

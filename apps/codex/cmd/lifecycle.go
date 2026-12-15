@@ -853,17 +853,17 @@ func oneCYFR(ctx context.Context, o initOptions, compose []byte) error {
 	if dir == "" {
 		var err error
 		if dir, err = os.Getwd(); err != nil {
-			return fmt.Errorf("cyfr cannot tell CYFR's folder (%v), so nothing was changed", err)
+			return fmt.Errorf("cyfr cannot tell CYFR's folder (%v), so CYFR was not set up", err)
 		}
 	}
 	held, err := access.HeldBy(ctx, cmp.Or(o.project, access.ProjectName(dir)), compose)
 	if err != nil {
-		return fmt.Errorf("%v, so nothing was written in %s", err, dir)
+		return fmt.Errorf("%v, so CYFR was not set up in %s", err, dir)
 	}
 	if held == "" {
 		return nil
 	}
-	return fmt.Errorf("Nothing was written in %s: %s", dir, held)
+	return fmt.Errorf("CYFR was not set up in %s: %s", dir, held)
 }
 
 // enterpriseInPlace is --enterprise's refusal where CYFR's folder dir

@@ -225,7 +225,7 @@ export function startApp({cyfr, accountRoad = process.platform === "darwin" || p
       closeFrame()
       message(`CYFR stopped: ${effect.end}. Quit the app and open it again.`)
     }
-    if (effect.quit && screen) {
+    if (effect.quit && (screen || systemQuits)) {
       // The one end of the screen's app, which every road that ends it
       // reaches (states.js: stopped, quit). On the box's screen the app
       // does not quit, it ends, and in this
@@ -236,7 +236,8 @@ export function startApp({cyfr, accountRoad = process.platform === "darwin" || p
       // exit of the engine's included. So once cyfr is told, the process
       // ends itself by the kernel. Nothing of the screen's session is on
       // disk (accountRoad is never the screen's), and cyfr ends with its
-      // pipe.
+      // pipe. A quit the system begins ends so too on a desktop that keeps
+      // nothing on disk (systemQuits).
       if (child && child.exitCode === null) {
         send("shutdown")
         child.stdin.end()
@@ -989,6 +990,12 @@ export function startApp({cyfr, accountRoad = process.platform === "darwin" || p
   }
   let readiness = null
   let quitting = false
+  // Whether the system began the quit where nothing is kept on disk (the
+  // six-word road, Linux's). A restart of the computer sends SIGTERM to the
+  // engine's helper processes too, and the engine, starting one of them
+  // again, can trap before its own quit is done (SIGTRAP, a crash report):
+  // so the app goes in the same turn.
+  let systemQuits = false
 
   // A fresh cyfr in place of one that did not answer a departure in time:
   // what it says from here is the old one's no more.
@@ -1082,6 +1089,7 @@ export function startApp({cyfr, accountRoad = process.platform === "darwin" || p
   app.on("before-quit", (event) => {
     if (quitting) return
     event.preventDefault()
+    systemQuits = !accountRoad
     on({type: "quit"})
   })
 

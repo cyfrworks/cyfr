@@ -38,7 +38,7 @@ var (
 // notLoaded is the refusal where nothing may ask: the one command, then
 // again.
 func notLoaded(again string) string {
-	return "Locus runs under the AppArmor profile " + name + ", which this machine has not loaded, so nothing was changed. " +
+	return "Locus runs under the AppArmor profile " + name + ", which this machine has not loaded, so nothing was started. " +
 		"Run `" + loadCommand + "`, then run `" + again + "` again"
 }
 

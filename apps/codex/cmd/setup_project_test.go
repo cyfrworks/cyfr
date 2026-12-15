@@ -619,3 +619,48 @@ func portOf(t *testing.T, dir string) string {
 	}
 	return strconv.Itoa(head.Port)
 }
+
+// The app's setup stopped by the AppArmor profile this machine lacks has
+// made CYFR's folder by then, with its lock in it: it says nothing was
+// started, which is so, and never that nothing was changed.
+func TestSetupStoppedByTheAppArmorProfileSaysNothingWasStarted(t *testing.T) {
+	useFakeEngine(t)
+	s := standInMachine(t)
+	s.reachable, s.appArmor = true, true
+	askTerminal = func() bool { return false }
+	t.Chdir(t.TempDir())
+	dir := filepath.Join(t.TempDir(), "cyfr")
+	err := setupProject(t.Context(), dir, func(string) {})
+	if want := notLoaded("cyfr up"); err == nil || err.Error() != want || !strings.Contains(want, ", so nothing was started. ") {
+		t.Errorf("the setup answered %v, want %q", err, want)
+	}
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		t.Errorf("the folder was not made (%v)", err)
+	}
+}
+
+// A folder the setup may not write in is said without a word that nothing
+// was changed, since the folder may be this run's own.
+func TestSetupThatCannotUseItsFolderSaysCYFRWasNotSetUp(t *testing.T) {
+	useFakeEngine(t)
+	s := standInMachine(t)
+	s.reachable = true
+	// A file stands where the folder, or the folder of its lock, would be.
+	for name, file := range map[string]string{"cannot make the folder": "cyfr", "cannot write in": "cyfr/.cyfr"} {
+		t.Run(name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			parent := t.TempDir()
+			dir, inTheWay := filepath.Join(parent, "cyfr"), filepath.Join(parent, file)
+			if err := os.MkdirAll(filepath.Dir(inTheWay), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(inTheWay, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			err := setupProject(t.Context(), dir, func(string) {})
+			if err == nil || !strings.HasPrefix(err.Error(), "CYFR "+name+" "+dir+" (") || !strings.HasSuffix(err.Error(), "), so it was not set up") {
+				t.Errorf("the setup answered %v", err)
+			}
+		})
+	}
+}
