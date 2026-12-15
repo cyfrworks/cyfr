@@ -1996,7 +1996,9 @@ defmodule Opus.Programs.Operations do
       # An enabled mcp program is started, so its status reflects reality.
       if row.enabled and row.talk == "mcp", do: Mcp.started(row, ctx)
 
-      status = live_status(row, ctx)
+      # Asked once, so the row's status and its programs say the same.
+      service = service_status(ctx, row)
+      status = live_status(row, ctx, service)
 
       tools =
         with %{status: :ready} <- status,
@@ -2013,7 +2015,7 @@ defmodule Opus.Programs.Operations do
          status: format_status(status),
          server_info: format_server_info(status),
          tools: tools,
-         programs: program_status(ctx, row),
+         programs: reported(service),
          warnings: warnings(row)
        })}
     end
@@ -2025,14 +2027,13 @@ defmodule Opus.Programs.Operations do
   # home, the bytes its kept homes hold, whether one is over its cap and
   # its running sessions. Nil for a disabled program, which nothing runs
   # (the box's fence refuses it), or when the service runs nothing for it.
-  defp program_status(_ctx, %{enabled: false}), do: nil
+  defp service_status(_ctx, %{enabled: false}), do: {:ok, nil}
 
-  defp program_status(ctx, row) do
-    case Opus.Programs.status(ctx.instance, ctx.athanor_id, row.id) do
-      {:ok, %{"programs" => programs}} -> programs
-      _ -> nil
-    end
-  end
+  defp service_status(ctx, row),
+    do: Opus.Programs.status(ctx.instance, ctx.athanor_id, row.id)
+
+  defp reported({:ok, %{"programs" => programs}}), do: programs
+  defp reported(_none_or_unread), do: nil
 
   defp handle_test(ctx, args) do
     with {:ok, name} <- name_arg(args),
@@ -2266,9 +2267,11 @@ defmodule Opus.Programs.Operations do
 
   # A disabled row is stopped whatever a client stopping for it last said:
   # nothing starts it again until it is enabled.
-  defp live_status(%{enabled: false}, _ctx), do: :stopped
+  defp live_status(row, ctx, service \\ nil)
 
-  defp live_status(%{talk: "mcp"} = row, ctx),
+  defp live_status(%{enabled: false}, _ctx, _service), do: :stopped
+
+  defp live_status(%{talk: "mcp"} = row, ctx, _service),
     do: Mcp.status(ctx.instance, row.name, ctx.athanor_id)
 
   # A brain's program stands as its last check answered, read from what is
@@ -2276,10 +2279,11 @@ defmodule Opus.Programs.Operations do
   # listing asks the program nothing. CYFR connects to no other program:
   # one on a terminal, or the browser, runs or does not, as the backends
   # service says of it, to a key as to its person.
-  defp live_status(row, ctx) do
+  # `service` is that answer where the caller has read it.
+  defp live_status(row, ctx, service) do
     if Opus.Brain.brain_row?(row),
       do: {:checked, Opus.Brain.known(ctx, row.id, row.epoch).checked},
-      else: {:runs, Opus.Programs.status(ctx.instance, ctx.athanor_id, row.id)}
+      else: {:runs, service || service_status(ctx, row)}
   end
 
   defp format_status(:stopped), do: "stopped"

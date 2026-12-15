@@ -1234,7 +1234,7 @@ export function shortReason(cause: string): string {
 // heading names the workspace: the stream carries the whole CYFR's runs.
 // Null on the daily thread's, which stands for it all.
 export function scope(thread: Thread | null): string | null {
-  return thread?.kind === "workspace" ? "From all of your CYFR, not this workspace alone." : null;
+  return thread?.kind === "workspace" ? "Your recent runs, in every workspace" : null;
 }
 
 // What the day says: the date, and one sentence about the held runs.

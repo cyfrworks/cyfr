@@ -82,9 +82,9 @@ export default function Overview() {
       {note && <p className="note">{note}</p>}
       {state.refusal && <p className="refusal">{state.refusal}</p>}
       {view.waiting.length > 0 && (
-        <section className="sec waiting" aria-label="Waits for you">
+        <section className="sec waiting" aria-label="Cards to answer">
           <h2 className="sh">
-            Waits for you <b className="tabular">{view.waiting.length}</b>
+            Cards to answer <b className="tabular">{view.waiting.length}</b>
           </h2>
           {view.waiting.map((card) => (
             <Waiting key={card.form} card={card} said={saidOn(card)} say={answered(card, view.waiting)} />

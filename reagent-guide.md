@@ -1117,7 +1117,7 @@ let tools = invoke::tool("tools".into(), "list".into(), "{}".into()).await?;
 
 #### CLI → MCP Tool Reference
 
-Every CLI command has a tool equivalent that an HTTP client can call. A reagent or an agent reaches fewer of them, the ones `tools.list` names to it, and a reagent never any of `vault`, `oauth` or `call_log`:
+These CLI commands have a tool equivalent that an HTTP client can call; a command that acts on this computer alone, such as `cyfr context list`, has none. A reagent or an agent reaches fewer of them, the ones `tools.list` names to it, and a reagent never any of `vault`, `oauth` or `call_log`:
 
 | CLI Command | MCP Tool | Action | Key Args |
 |---|---|---|---|

@@ -158,9 +158,10 @@ function renderWeather(data) {
   const windKmph   = cc.windspeedKmph              || '—';
   // The result is titled with the place the weather is of, which the service
   // can match to another than the one typed: what was typed is then beside it.
-  const town       = area?.areaName?.[0]?.value    || lastCity;
-  const place      = [town, area?.country?.[0]?.value].filter(Boolean).join(', ');
-  const asTyped    = [town, place].some(name => name.toLowerCase() === lastCity.toLowerCase());
+  // An answer that names no town is titled with what it does name.
+  const named      = [area?.areaName?.[0]?.value, area?.country?.[0]?.value].filter(Boolean);
+  const place      = named.join(', ')              || lastCity;
+  const asTyped    = [named[0], place].some(name => name?.toLowerCase() === lastCity.toLowerCase());
 
   elEmoji.textContent    = getWeatherEmoji(desc);
   elDesc.textContent     = desc;

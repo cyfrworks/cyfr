@@ -87,8 +87,9 @@ export interface State {
   // and once it is no longer granted.
   system: Item | null;
   // The ids of what waits for the person in front of the whole CYFR
-  // (`asks`), which the top bar counts as "waiting".
-  asked: string[];
+  // (`asks`), which the top bar counts as "waiting"; null before they are
+  // told, and where they are not, as in a shared thread.
+  asked: string[] | null;
 }
 
 // The cards stream's state besides live (the delivery contract,
@@ -127,7 +128,7 @@ export const EMPTY: State = {
   delivery: null,
   refusal: null,
   system: null,
-  asked: [],
+  asked: null,
 };
 
 // Opens the three streams and hands `onChange` each new state. Calls
@@ -170,7 +171,7 @@ export function start(sdk: Sdk, onChange: (state: State) => void): () => void {
   const attention = follow(sdk, ATTENTION, {
     change: (item) => {
       if (picture) picture = asks(picture, item);
-      else change({ ...state, asked: asks(state.asked, item) });
+      else change({ ...state, asked: asks(state.asked ?? [], item) });
     },
     resync: () => {
       picture = [];
@@ -180,7 +181,7 @@ export function start(sdk: Sdk, onChange: (state: State) => void): () => void {
       picture = null;
     },
     delivery: (kind) => {
-      if (kind === "denied") change({ ...state, asked: [] });
+      if (kind === "denied") change({ ...state, asked: null });
     },
     refused: () => {},
   });
@@ -522,7 +523,7 @@ export function overview(state: State, now: number = Date.now()): Overview {
   const waiting = open.filter((card) => card.waits);
   const rest = open.filter((card) => !card.waits);
   // The open cards that do not wait, as the Open section lists them: those
-  // that wait are counted and listed under Waits for you.
+  // that wait are counted and listed under Cards to answer.
   const openCount = rest.length + number(own.open_more);
 
   // The finished cards not listed under another, the newest first. The
@@ -546,28 +547,23 @@ export function overview(state: State, now: number = Date.now()): Overview {
     .map((job) => ({ job, ran: overlap(job, dayStart, now) }))
     .filter(({ ran }) => ran !== null) as { job: Job; ran: [number, number] }[];
   const minutes = Math.round(worked.reduce((sum, { ran }) => sum + (ran[1] - ran[0]), 0) / MINUTE);
-  const lastAnswer = Math.max(-1, ...cards.map((card) => (isItem(card.answer) ? time(card.answer.at) ?? -1 : -1)));
   const lastAt = Math.max(-1, ...cards.filter((card) => isClosed(card) && closedToday(card)).map((card) => time(card.closed_at) ?? -1));
   const lastToday = lastAt >= 0 ? clock(new Date(lastAt).toISOString(), zone, now) : "";
   const tasksDone = number(own.done);
   const tasksOf = number(own.of);
   const left = Math.max(0, tasksOf - tasksDone);
-  // The cards that wait here and what waits in the top bar.
-  const waits = waiting.length + state.asked.length;
+  // The top bar's own count and no other: the cards that wait here are
+  // counted over their own section.
+  const waits = state.asked?.length ?? 0;
   const onTasks = unique(rest.filter((card) => card.kind === "task").flatMap((card) => card.workers));
 
   const figures: Figure[] = [
     {
       id: "waits",
       label: "Waits for you",
-      value: String(waits),
+      value: state.asked === null ? "–" : String(waits),
       unit: "",
-      detail:
-        state.asked.length > 0
-          ? `${waiting.length > 0 ? `${waiting.length} here, ` : ""}${state.asked.length} under “waiting” in the top bar`
-          : lastAnswer >= 0
-            ? `Last answered ${clock(new Date(lastAnswer).toISOString(), zone, now)}`
-            : "Nothing answered yet",
+      detail: state.asked === null ? "See the top bar" : waits > 0 ? "Under “waiting” in the top bar" : "Nothing in the top bar",
       lit: waits > 0,
       zero: waits === 0,
     },

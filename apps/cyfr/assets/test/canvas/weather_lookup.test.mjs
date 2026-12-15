@@ -71,7 +71,7 @@ const forecast = (area, country) => ({
     body: base64(
       JSON.stringify({
         current_condition: [{weatherDesc: [{value: "Haze"}], temp_C: "26", temp_F: "79"}],
-        nearest_area: area ? [{areaName: [{value: area}], country: [{value: country}]}] : []
+        nearest_area: country ? [{areaName: [{value: area}], country: [{value: country}]}] : []
       })
     )
   }
@@ -94,6 +94,13 @@ describe("the heading", () => {
       assert.equal(weather.text("city-name"), "Rome, Italy")
       assert.equal(weather.text("country-name"), "", typed)
     }
+  })
+
+  test("is what the answer does name when it names no town, what was typed beside it", async () => {
+    const weather = page(forecast("", "Togo"))
+    await weather.search("Rome")
+    assert.equal(weather.text("city-name"), "Togo")
+    assert.equal(weather.text("country-name"), "You typed “Rome”")
   })
 
   test("is what was typed when the service names no place", async () => {

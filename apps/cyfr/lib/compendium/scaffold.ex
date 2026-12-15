@@ -137,10 +137,12 @@ defmodule Compendium.Scaffold do
   ## Returns
 
   - `{:ok, result}` with status, reference, and list of created files
-  - `{:error, reason}` on validation failure or write error
+  - `{:error, {:conflict, sentence}}` when files already stand at the
+    version's path
+  - `{:error, sentence}` on any other refusal or a write error
   """
   @spec create(Context.t(), String.t(), String.t(), String.t(), keyword()) ::
-          {:ok, map()} | {:error, String.t()}
+          {:ok, map()} | {:error, String.t() | {:conflict, String.t()}}
   def create(%Context{} = ctx, name, kind, version, opts \\ []) do
     with :ok <- validate_name(name),
          :ok <- validate_kind(kind),

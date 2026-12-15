@@ -2008,7 +2008,7 @@ const SHARED = fixture.shared.handshake.valid[0]
 describe("a workspace thread", () => {
   test("says that the failures and runs it lists are the whole CYFR's, not the workspace's", () => {
     const {scope} = canvasModel
-    assert.equal(scope({kind: "workspace", id: "t", title: "T"}), "From all of your CYFR, not this workspace alone.")
+    assert.equal(scope({kind: "workspace", id: "t", title: "T"}), "Your recent runs, in every workspace")
     assert.equal(scope({kind: "daily", id: "daily", title: ""}), null)
     assert.equal(scope(null), null)
     for (const section of ["Attention", "Runs"]) assert.match(component(section), /<Scope state=\{state\} \/>/, section)

@@ -193,6 +193,7 @@ func TestValidateParsedRefs(t *testing.T) {
 		"reagent:local.foo":         "reagent is not a kind: a reference begins with r: for a reagent or t: for a tincture (r:local.foo)",
 		"c:local.foo:0.1.0":         "c is not a kind: a reference begins with r: for a reagent or t: for a tincture (r:local.foo:0.1.0)",
 		"s:local.foo":               "s: is reserved for scrolls, which are not entries yet",
+		"s:1.0.0":                   "s: is reserved for scrolls, which are not entries yet",
 		"r:foo:0.1.0":               "a reference is kind:namespace.name[:version] (e.g. r:local.my-tool:1.0.0 or t:stripe.com.widget)",
 	}
 	for s, want := range bad {

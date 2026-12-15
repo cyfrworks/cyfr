@@ -1141,6 +1141,6 @@ defmodule Compendium.Builds do
   defp kept(why) do
     {:error,
      {:invalid_argument,
-      "The build did not finish: its files are saved, but the entry cannot be used yet. " <> why}}
+      "The build's files are saved in the entry, but this build was not registered. " <> why}}
   end
 end

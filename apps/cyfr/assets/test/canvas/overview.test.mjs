@@ -210,22 +210,23 @@ describe("the figures", () => {
   test("are six, in the drawing's order, read from the thread's cards and jobs and the crew's size", () => {
     const view = overview(pictured(), NOW)
     assert.deepEqual(view.figures.map((f) => [f.label, f.value, f.unit, f.detail]), [
-      ["Waits for you", "2", "", "Nothing answered yet"],
+      ["Waits for you", "–", "", "See the top bar"],
       ["Open", "4", "", "1 task · 1 note · 1 group · 1 card"],
       ["At work", "1", "of 6 crew", "Ada, 38 min"],
       ["Finished today", "1", "", `Last at ${at("09:30")}`],
       ["Tasks", "1", "of 2", "1 left, Ada has it"],
       ["Crew time today", "50", "min", "2 jobs · 2 members"]
     ])
-    // The first lights while a card waits on the person.
-    assert.deepEqual(view.figures.filter((f) => f.lit).map((f) => f.id), ["waits"])
+    // The first is the top bar's count, not told here; it lights while
+    // something waits there.
+    assert.deepEqual(view.figures.filter((f) => f.lit).map((f) => f.id), [])
     // Open counts what the Open section lists: those that wait are under
-    // Waits for you.
+    // Cards to answer.
     assert.equal(figure(view, "open").value, String(view.open.length + view.openMore))
     assert.equal(view.status, "Needs you")
   })
 
-  test("the first counts what waits in the top bar too, as the bar counts it, and says which wait there", async () => {
+  test("the first is the number the top bar shows, whatever cards wait, and those are counted under a name of their own", async () => {
     const opened = sdk()
     const states = []
     const stop = start(opened.cyfr, (s) => states.push(s))
@@ -245,28 +246,32 @@ describe("the figures", () => {
     // What leads to a page is not in the bar's count: a run that failed.
     told.send(ATTENTION, {kind: "failed_run", id: "r1", label: "http", destination: {kind: "page", page: "executions"}})
     told.send("snapshot")
-    assert.deepEqual(waits(), ["2", "2 under “waiting” in the top bar", true, false])
+    assert.deepEqual(waits(), ["2", "Under “waiting” in the top bar", true, false])
 
     for (const it of workspace.picture) opened.opens[0].send(CARDS, it)
     opened.opens[0].send("snapshot")
-    assert.deepEqual(waits(), ["4", "2 here, 2 under “waiting” in the top bar", true, false])
+    assert.deepEqual(waits(), ["2", "Under “waiting” in the top bar", true, false])
+    assert.equal(overview(states.at(-1), NOW).waiting.length, 2)
+    assert.match(page(), /Cards to answer <b className="tabular">\{view\.waiting\.length\}<\/b>/)
+    assert.doesNotMatch(page(), /Waits for you/)
 
     told.send(ATTENTION, {kind: "removed", id: "q1", destination: null, outcome: "expired"})
-    assert.equal(waits()[0], "3")
+    assert.equal(waits()[0], "1")
     // A fresh picture stands only once it is whole.
     told.send("resync")
-    assert.equal(waits()[0], "3")
+    assert.equal(waits()[0], "1")
     told.send("snapshot")
-    assert.deepEqual(waits(), ["2", "Nothing answered yet", true, false])
+    assert.deepEqual(waits(), ["0", "Nothing in the top bar", false, true])
     told.send(ATTENTION, asked("q2"))
+    assert.equal(waits()[0], "1")
+    // Where it may not read them, as in a shared thread, it claims no number.
     told.send("denied")
-    assert.equal(waits()[0], "2")
+    assert.deepEqual(waits(), ["–", "See the top bar", false, true])
     stop()
   })
 
-  test("count what finished today in the person's zone, the cards not sent among them, and when you last answered", () => {
+  test("count what finished today in the person's zone, the cards not sent among them", () => {
     const view = overview(pictured([...workspace.picture, ...LATER]), NOW)
-    assert.deepEqual(figure(view, "waits").detail, `Last answered ${at("09:32")}`)
     assert.deepEqual([figure(view, "open").value, figure(view, "open").detail], ["5", "1 task · 1 note · 1 group · 1 card · 1 more"])
     // C3, the group, the two inside it and the answered question; yesterday's
     // and the two not sent, which a workspace thread's binding sends the
@@ -285,7 +290,7 @@ describe("the figures", () => {
     const own = {...workspace.picture.find((it) => it.kind === "thread"), status: "open", done: 0, of: 0, at_work: []}
     const view = overview(pictured([own], null), NOW)
     assert.deepEqual(view.figures.map((f) => [f.value, f.unit, f.detail, f.zero]), [
-      ["0", "", "Nothing answered yet", true],
+      ["–", "", "See the top bar", true],
       ["0", "", "Nothing open", true],
       ["0", "", "Nobody at work", true],
       ["0", "", "None yet today", true],

@@ -134,11 +134,11 @@ func Validate(p ParsedRef) error {
 	switch {
 	case p.Kind == "":
 		return kindless(p.rest())
+	case p.Kind == "s":
+		return fmt.Errorf("s: is reserved for scrolls, which are not entries yet")
 	case kindWords[p.Kind] == "" && versionRegex.MatchString(p.rest()):
 		// A bare name and its version, "greeting:0.1.0".
 		return kindless("local." + p.Kind + ":" + p.rest())
-	case p.Kind == "s":
-		return fmt.Errorf("s: is reserved for scrolls, which are not entries yet")
 	case kindWords[p.Kind] == "":
 		return fmt.Errorf("%s is not a kind: a reference begins with r: for a reagent or t: for a tincture (r:%s)", p.Kind, p.rest())
 	case p.Namespace == "" || p.Name == "":

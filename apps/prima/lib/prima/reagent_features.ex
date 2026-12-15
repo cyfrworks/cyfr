@@ -234,8 +234,9 @@ defmodule Prima.ReagentFeatures do
   end
 
   @wit_bytes ~S(exec 2>/dev/null; size=$0; validator=$1; /usr/bin/head -c "$size" | "$validator" component wit --json)
-  # A folder it does not read is read again for what it says of it.
-  @wit_folder ~S(exec 2>/dev/null </dev/null; "$0" component wit --json "$1" || { "$0" component wit "$1" 2>&1 >/dev/null; exit 1; })
+  # What it answers goes straight out, and what it says of a folder it does
+  # not read is held and written only then, so neither is in the other.
+  @wit_folder ~S[exec 2>/dev/null </dev/null 3>&1; said=$("$0" component wit --json "$1" 2>&1 >&3 3>&-) || { printf %s "$said"; exit 1; }]
   @why_max 200
 
   defp describe(validator, bytes, label) when is_binary(bytes) do
