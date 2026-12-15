@@ -451,6 +451,17 @@ defmodule PrismWeb.WebhooksLiveTest do
       assert hook.timestamp_header in [nil, ""] and hook.idempotency_key_header in [nil, ""]
     end
 
+    test "a target that cannot run says why at Save changes, as it does at Create webhook",
+         %{view: view, name: name} do
+      for target <- ["r:local.not-installed", "no-reference"] do
+        render_click(view, "edit", %{"id" => name})
+        view |> form("#webhook-form", %{"target_ref" => target}) |> render_submit()
+        said = :sys.get_state(view.pid).socket.assigns.form_error
+        assert said =~ target
+        refute said =~ "Failed to update"
+      end
+    end
+
     test "emptying the only replay header with the box unticked is refused at Save changes in " <>
            "the form's own words, and nothing is saved",
          %{view: view, ctx: ctx, name: name} do
