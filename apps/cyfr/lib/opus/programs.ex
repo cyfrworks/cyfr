@@ -259,13 +259,12 @@ defmodule Opus.Programs do
   @doc """
   Whether the box has greeted the service it runs programs on. `:later`
   before it has, as when a machine starts CYFR ahead of Locus: the calling
-  process is then sent `{Opus.Programs, :greeted}` once it does, and bounds
-  its own wait. `:ok` with no box, where there is nothing to wait for and a
+  process is then sent `word` once it does, and bounds its own wait. `:ok` with no box, where there is nothing to wait for and a
   hold is refused at once.
   """
-  @spec greeting() :: :ok | :later
-  def greeting do
-    case call(@local, {:greeting, self()}, Box.control_timeout_ms()) do
+  @spec greeting(term()) :: :ok | :later
+  def greeting(word) do
+    case call(@local, {:greeting, self(), word}, Box.control_timeout_ms()) do
       :later -> :later
       _greeted_or_no_box -> :ok
     end

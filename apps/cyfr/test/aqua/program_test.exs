@@ -4078,7 +4078,7 @@ defmodule Aqua.ProgramTest do
       adopting = adopt!(ctx, thread, turn)
       held_back!(controller, adopting)
 
-      send(attendant!(ctx, turn), :greeting_over)
+      send(attendant!(ctx, turn), :waited)
       assert {:failed, @unreached} = Task.await(adopting, 30_000)
       assert @unreached in system_lines(ctx, thread, turn)
       back!(fake, controller)
