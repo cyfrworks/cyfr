@@ -80,6 +80,7 @@ function reset({relaunch = false} = {}) {
   world.refuseLoad = false
   world.opened = []
   world.app.removeAllListeners()
+  process.removeAllListeners("SIGTERM")
   world.powerMonitor.removeAllListeners()
   world.quit = false
   world.endedSelf = []
@@ -1385,25 +1386,29 @@ test("a quit the system begins is never answered from inside the engine's before
   }
 })
 
-test("on the six-word road a quit the system begins ends the app in that event's own turn", async () => {
+test("on the six-word road SIGTERM ends the app in that signal's own turn", async () => {
   // A restart of the computer sends SIGTERM to the engine's helper processes
   // too, and the engine can trap before its own quit is done.
-  await started(false)
-  const event = {prevented: false, preventDefault() { this.prevented = true }}
-  world.trace = []
-  world.app.emit("before-quit", event)
-  assert.ok(event.prevented, "not by the engine's own teardown")
+  await signedIn(false)
+  process.emit("SIGTERM", "SIGTERM")
   assert.equal(world.endedSelf.length, 1, "by itself, at once")
-  assert.equal(world.quit, false)
+  assert.equal(world.quit, false, "not by the engine's teardown")
   assert.deepEqual(child.heard.at(-1), {version: VERSION, type: "shutdown"}, "cyfr told first")
 })
 
-test("on the six-word road closing the app's window quits as the engine quits", async () => {
-  await signedIn(false)
-  frame().close()
-  await settled()
-  await settled()
-  assert.deepEqual({quit: world.quit, endedSelf: world.endedSelf}, {quit: true, endedSelf: []})
+test("on the six-word road closing the app's window, and quitting, quit as the engine quits", async () => {
+  for (const end of [() => frame().close(), () => world.app.quit()]) {
+    await signedIn(false)
+    end()
+    await settled()
+    await settled()
+    assert.deepEqual({quit: world.quit, endedSelf: world.endedSelf}, {quit: true, endedSelf: []})
+  }
+})
+
+test("on the passkey road SIGTERM is the engine's own, whose quit waits for what is being cleared", async () => {
+  await signedIn()
+  assert.equal(process.listenerCount("SIGTERM"), 0)
 })
 
 const BOUND = 5000
