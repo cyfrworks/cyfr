@@ -483,41 +483,32 @@ defmodule Aqua.Runner do
 
   @doc """
   The live part of the thread for a viewer joining now, who subscribed
-  first: `state/3`, but for a turn whose row says it ended. Its end is told
-  as its row is written and the runner holds it until its loop returns, so
-  a viewer who subscribed between the two hears of no other end. The row
-  is read here, in the viewer's process, after the runner answered: an end
-  written later is one the viewer hears.
+  first: `state/3`, with a turn whose end the runner heard (`over`) no
+  longer running. Its end is told as its row is written and the runner
+  holds it until its loop returns, so a viewer who subscribed between the
+  two would hear of no other end.
   """
   @spec joined(Prima.Instance.t(), String.t(), String.t()) :: map() | {:error, term()}
   def joined(%Prima.Instance{} = instance, thread_id, athanor_id) do
     case state(instance, thread_id, athanor_id) do
-      %{turn_id: turn_id} = live when is_binary(turn_id) ->
-        if ended?(internal_context(instance, athanor_id), turn_id),
-          do: %{
-            live
-            | running: false,
-              paused: false,
-              turn_id: nil,
-              turn_user: nil,
-              partials: Aqua.Loop.Stream.new()
-          },
-          else: live
+      %{over: true} = live ->
+        %{
+          live
+          | running: false,
+            turn_id: nil,
+            turn_user: nil,
+            partials: Aqua.Loop.Stream.new()
+        }
 
       other ->
         other
     end
   end
 
-  # A row that cannot be read leaves the turn as the runner holds it.
-  defp ended?(ctx, turn_id) do
-    case Tape.turn(ctx, turn_id) do
-      {:ok, turn} -> Tape.terminal?(turn)
-      {:error, reason} -> reason == :not_found
-    end
-  end
-
-  @doc "What the runner holds of the thread: a turn is its own until its loop returns."
+  @doc """
+  What the runner holds of the thread: a turn is `running` until its loop
+  returns, and `over` once the runner heard its end.
+  """
   @spec state(Prima.Instance.t(), String.t(), String.t()) :: map() | {:error, term()}
   def state(%Prima.Instance{} = instance, thread_id, athanor_id) do
     with {:ok, pid} <- ensure(instance, thread_id, athanor_id), do: safe_call(pid, :state)
@@ -1811,7 +1802,7 @@ defmodule Aqua.Runner do
           {:ok, turn} ->
             if another_end?(state, turn),
               do: stop_another(state, turn),
-              else: state
+              else: heard_end(state, turn)
 
           {:error, :not_found} ->
             stop_another(state, %{id: id, steps: []})
@@ -1823,10 +1814,17 @@ defmodule Aqua.Runner do
 
     cond do
       match?({:error, :not_found}, Tape.thread(stopped.ctx, stopped.id)) -> {:gone, stopped}
-      stopped == state -> {:kept, state}
+      open_turns(stopped) == open_turns(state) -> {:kept, stopped}
       true -> {:stopped, stopped}
     end
   end
+
+  # The running turn's own end, told before its loop returns: kept, for a
+  # viewer who joins before it has (`joined/3`).
+  defp heard_end(%{live: %{turn_id: id}} = state, %{id: id} = turn),
+    do: if(Tape.terminal?(turn), do: put_in(state.live[:over], true), else: state)
+
+  defp heard_end(state, _turn), do: state
 
   # A stop, a deletion or an archive ends a turn `cancelled`, under a
   # raised fence. The running turn's own loop ends it any other way,
@@ -2487,6 +2485,7 @@ defmodule Aqua.Runner do
     # `open_turns/1`, what Stop ends.
     %{
       running: state.live != nil or state.held != %{},
+      over: match?(%{over: true}, state.live),
       paused: state.paused != nil,
       athanor_id: state.athanor_id,
       turn_id: current && current.turn_id,
