@@ -940,7 +940,7 @@ def scratch_in_vm(image):
                                                               "echo present || echo absent"), ("present", "absent"),
                                                 "the probe of the disk's record and image") == "absent",
                    "the never-kept disk's retirement with its VM, its record and its image gone")
-        expect(UNKEPT_RETIRED_SAID in stack.logs(), "the keeper says the never-kept disk is retired with its VM")
+        eventually(lambda: UNKEPT_RETIRED_SAID in stack.logs(), "the keeper's word that the never-kept disk is retired with its VM")
         began = time.monotonic()
         again = scratch_boot(alone, "b")
         again_s = time.monotonic() - began
