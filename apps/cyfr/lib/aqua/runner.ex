@@ -481,7 +481,43 @@ defmodule Aqua.Runner do
   # API — every call carries the caller's context
   # ---------------------------------------------------------------------------
 
-  @doc "The live part of the thread for a viewer joining now."
+  @doc """
+  The live part of the thread for a viewer joining now, who subscribed
+  first: `state/3`, but for a turn whose row says it ended. Its end is told
+  as its row is written and the runner holds it until its loop returns, so
+  a viewer who subscribed between the two hears of no other end. The row
+  is read here, in the viewer's process, after the runner answered: an end
+  written later is one the viewer hears.
+  """
+  @spec joined(Prima.Instance.t(), String.t(), String.t()) :: map() | {:error, term()}
+  def joined(%Prima.Instance{} = instance, thread_id, athanor_id) do
+    case state(instance, thread_id, athanor_id) do
+      %{turn_id: turn_id} = live when is_binary(turn_id) ->
+        if ended?(internal_context(instance, athanor_id), turn_id),
+          do: %{
+            live
+            | running: false,
+              paused: false,
+              turn_id: nil,
+              turn_user: nil,
+              partials: Aqua.Loop.Stream.new()
+          },
+          else: live
+
+      other ->
+        other
+    end
+  end
+
+  # A row that cannot be read leaves the turn as the runner holds it.
+  defp ended?(ctx, turn_id) do
+    case Tape.turn(ctx, turn_id) do
+      {:ok, turn} -> Tape.terminal?(turn)
+      {:error, reason} -> reason == :not_found
+    end
+  end
+
+  @doc "What the runner holds of the thread: a turn is its own until its loop returns."
   @spec state(Prima.Instance.t(), String.t(), String.t()) :: map() | {:error, term()}
   def state(%Prima.Instance{} = instance, thread_id, athanor_id) do
     with {:ok, pid} <- ensure(instance, thread_id, athanor_id), do: safe_call(pid, :state)
@@ -2444,37 +2480,24 @@ defmodule Aqua.Runner do
   # ---------------------------------------------------------------------------
 
   defp public_state(state) do
-    # A turn whose end is written and told is over for a viewer, though its
-    # loop has yet to return: one joining now missed that word and hears no
-    # other.
-    live = if state.live && unended?(state, state.live.turn_id), do: state.live
-    current = live || state.paused
+    current = state.live || state.paused
 
     # A turn another process on this boot holds runs, and its loop
     # announces its end: running, paused and queued together are
     # `open_turns/1`, what Stop ends.
     %{
-      running: live != nil or Enum.any?(Map.keys(state.held), &unended?(state, &1)),
+      running: state.live != nil or state.held != %{},
       paused: state.paused != nil,
       athanor_id: state.athanor_id,
       turn_id: current && current.turn_id,
       # A viewer joining draws what a live pane draws, which clears a
       # turn's text and calls when it hears the turn end or pause.
-      partials: if(live, do: state.partials, else: Aqua.Loop.Stream.new()),
+      partials: if(state.live, do: state.partials, else: Aqua.Loop.Stream.new()),
       usage: state.usage,
       agent: state.agent && %{"name" => state.agent, "title" => state.agent},
       turn_user: current && current.user_id,
       queued: length(state.queue)
     }
-  end
-
-  # Whether the turn's row leaves it open; one that cannot be read is.
-  defp unended?(state, turn_id) do
-    case Tape.turn(state.ctx, turn_id) do
-      {:ok, turn} -> not Tape.terminal?(turn)
-      {:error, :not_found} -> false
-      {:error, _unread} -> true
-    end
   end
 
   defp broadcast(state, kind, data), do: Tape.announce(state.ctx, state.id, kind, data)

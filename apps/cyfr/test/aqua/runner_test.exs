@@ -778,11 +778,14 @@ defmodule Aqua.RunnerTest do
     {:ok, turn} = Tape.turn(ctx, turn_id)
     {:ok, _ended} = Tape.finish(ctx, turn, "failed")
     assert_receive %ThreadEvent{kind: :turn_finished}, 10_000
-    joined = Runner.state(Instances.a(), thread.id, ctx.athanor_id)
+    joined = Aqua.thread_state(Instances.a(), thread.id, ctx.athanor_id)
+    # The runner itself holds the turn until its loop returns.
+    held = Runner.state(Instances.a(), thread.id, ctx.athanor_id)
     assert Aqua.Loop.holder(Instances.a(), turn_id) == loop
     true = :erlang.resume_process(loop)
     send(worker, :continue)
-    assert %{running: false} = joined
+    assert %{running: false, turn_id: nil} = joined
+    assert %{running: true, turn_id: ^turn_id} = held
     wait_until(fn -> Aqua.Loop.holder(Instances.a(), turn_id) == nil end)
   end
 
