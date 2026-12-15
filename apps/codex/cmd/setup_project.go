@@ -340,8 +340,6 @@ func setupProject(ctx context.Context, dir string, step func(string)) error {
 			}
 			return errors.New(why)
 		}
-	} else if err := refuseOtherSchema(ctx, "up", project, false, fileExists("docker-compose.yml")); err != nil {
-		return err
 	}
 	if ctx.Err() != nil {
 		return errSetupCancelled

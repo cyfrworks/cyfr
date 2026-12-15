@@ -363,14 +363,6 @@ func (e *Engine) StartImages(ctx context.Context, h Head) ([]StartImage, error) 
 	return images, nil
 }
 
-// Config is compose's configuration of h's selection as JSON, the default
-// file set's override included. It reads without the lock, as StartImages
-// does, and holds .env's values.
-func (e *Engine) Config(ctx context.Context, h Head) ([]byte, error) {
-	content, err := e.readConfig(ctx, h, nil, "config", "--format", "json")
-	return content, e.redactor().err(err)
-}
-
 // Preview is a change shown before it is made: both complete heads, their
 // digests and words, and what stops working when the address changes.
 type Preview struct {

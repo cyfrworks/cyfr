@@ -6,7 +6,6 @@ package cmd
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -472,22 +471,6 @@ func (e *fakeEngine) StartImages(ctx context.Context, h access.Head) ([]access.S
 		images = append(images, access.StartImage{Ref: ref, Buildable: buildable[ref]})
 	}
 	return images, nil
-}
-
-// Config answers the fake docker's configuration, its cyfr on the image the
-// project's compose files name, as compose resolves it.
-func (e *fakeEngine) Config(ctx context.Context, h access.Head) ([]byte, error) {
-	res, err := e.Docker().Run(ctx, access.Call{Args: append(composePrefixArgs(e.name(), h), "config", "--format", "json")})
-	var config map[string]map[string]map[string]any
-	if err != nil || json.Unmarshal(res.Stdout, &config) != nil || config["services"]["cyfr"] == nil {
-		return res.Stdout, err
-	}
-	for _, name := range []string{"docker-compose.yml", "docker-compose.override.yml"} {
-		if image := composeCyfrImage(filepath.Join(e.dir, name)); image != "" {
-			config["services"]["cyfr"]["image"] = image
-		}
-	}
-	return json.Marshal(config)
 }
 
 // Preview derives the target's head with access.Derive from .env's port,

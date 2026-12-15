@@ -339,9 +339,6 @@ func runHomeUpdate(ctx context.Context, out, errOut io.Writer, o updateOptions) 
 	if _, err := exec.LookPath("docker"); err != nil {
 		return fmt.Errorf("cyfr update needs docker on PATH to update the stack; %s", u.unchanged(nothingWasChanged))
 	}
-	if err := u.refuseHome(); err != nil {
-		return err
-	}
 	if o.offer {
 		return u.showChange()
 	}
@@ -450,7 +447,7 @@ type scaffoldRelease interface {
 type updater struct {
 	ctx context.Context
 	// command is the command the reads and the snapshot run for, as their
-	// refusals name it: update, backup, restore or an up (refuseOtherSchema).
+	// refusals name it: update, backup, restore or up --force (readSchema).
 	command     string
 	version     string
 	out, errOut io.Writer
@@ -707,7 +704,10 @@ func (u *updater) fetchManifest() error {
 
 // change is what the update changes, as offer shows it, read-only: none
 // is the sentence for a home whose compose file names this release's
-// digests on every managed line already. edits is what is said of
+// digests on every managed line already; a home on a newer release than
+// this cyfr is refused, since the update would start older code over a
+// database the newer release migrated, and so are an .env every start
+// refuses and a database another schema built. edits is what is said of
 // a compose file the person changed (composeEdits), apart from text,
 // since the update asks of it apart.
 func (u *updater) change() (text, edits, none string, err error) {
@@ -724,6 +724,22 @@ func (u *updater) change() (text, edits, none string, err error) {
 		return "", "", fmt.Sprintf("This CYFR is on release %s already, so there is nothing to update; 'cyfr up' starts it if it is stopped.", u.version), nil
 	}
 	from := plan.homeRelease()
+	if err := u.refuseNewer(from, "is on"); err != nil {
+		return "", "", "", fmt.Errorf("%w. %s", err, upperFirst(u.unchanged(nothingWasChanged)))
+	}
+	// .env is refused as every start refuses it before its first docker
+	// call, the schema read's included.
+	if fileExists(".env") {
+		if err := access.CheckEnvFile(".env"); err != nil {
+			return "", "", "", engineFailure(err)
+		}
+	}
+	if err := u.readSchema(u.compose.serviceImage("cyfr")); err != nil {
+		return "", "", "", err
+	}
+	if err := u.refuseNewer(u.leaving, "runs"); err != nil {
+		return "", "", "", fmt.Errorf("%w. %s", err, upperFirst(u.unchanged(nothingWasChanged)))
+	}
 	if edits, err = u.composeEdits(); err != nil {
 		return "", "", "", err
 	}
@@ -757,32 +773,6 @@ func (u *updater) change() (text, edits, none string, err error) {
 	}
 	fmt.Fprintf(&b, "Before it stops anything it checks that this CYFR's database was built from release %s's schema, since there is no upgrade path between schemas; once it has started the release, only the snapshot takes CYFR back. Read the release notes first: %s/tag/%s\n", u.version, releasesPage, u.version)
 	return b.String(), edits, "", nil
-}
-
-// refuseHome refuses the homes this release is not put over, before anything
-// of the stack: one on a newer release than this cyfr, since the update would
-// start older code over a database the newer release migrated; an .env every
-// start refuses, before the first docker call; and a database another schema
-// built (holdSchema), also where the compose file names this release already.
-func (u *updater) refuseHome() error {
-	onRelease := u.compose.onRelease()
-	if !onRelease {
-		if err := u.refuseNewer(u.compose.homeRelease(), "is on"); err != nil {
-			return fmt.Errorf("%w. %s", err, upperFirst(u.unchanged(nothingWasChanged)))
-		}
-		if fileExists(".env") {
-			if err := access.CheckEnvFile(".env"); err != nil {
-				return engineFailure(err)
-			}
-		}
-	}
-	if err := u.holdSchema(access.ProjectName("."), true, true); err != nil || onRelease {
-		return err
-	}
-	if err := u.refuseNewer(u.leaving, "runs"); err != nil {
-		return fmt.Errorf("%w. %s", err, upperFirst(u.unchanged(nothingWasChanged)))
-	}
-	return nil
 }
 
 // confirmation is what --confirmed names: the digest of the folder, the
@@ -2638,176 +2628,83 @@ func (u *updater) revertScaffold(reason error) error {
 	return u.restartOld(fmt.Errorf("%v; the scaffold files were put back from the snapshot %s", reason, u.snapshot))
 }
 
-// holdSchema is the one rule of every start: a release is never put over a
-// database another schema built, since a release runs only on a database its
-// own schema built and there is no upgrade path between schemas. Each command
-// that starts CYFR asks it once, before it writes, stops or locks anything:
-// cyfr up in each form and the CYFR app's Set up and start
-// (refuseOtherSchema), and cyfr update (runHomeUpdate).
+// readSchema reads the schema fingerprint of the cyfr that runs this
+// CYFR and refuses one other than the release's: the release runs only on
+// a database its own schema built, and there is no upgrade path between
+// schemas. An answer that cannot be read refuses too, never reads as a
+// match. The refusal says how to keep this CYFR before how to start over.
 //
-// lays is whether the command puts u.version's own files down; otherwise the
-// start runs what docker-compose.yml names, whose release u.version becomes,
-// and one that names no release, a source checkout's, has none to hold to.
-// file is whether CYFR's folder, the working directory, holds that file.
-// What says which schema the database was built from, in this order:
+// It is asked by the two commands that put this release's files over a CYFR,
+// cyfr update and cyfr up --force, which brings no manifest. A cyfr that runs
+// is asked itself, whatever image, the one docker-compose.yml names, says.
+// With none running, nothing is read where there is no database yet
+// (noDatabase), or where image is this release's own or none: those are an
+// install and a repair to finish. Every other start leaves the refusal to the
+// release's own boot, which changes nothing in the database.
 //
-//   - a cyfr of project that runs: its own answer, whatever the files say. One
-//     that runs the very image the start runs is asked nothing, so a start of
-//     a CYFR still booting goes on;
-//   - with none running and no database (stackRead.empty), nothing: there is
-//     nothing to protect, and nothing is read or pulled;
-//   - with none running and a database, or where there is no telling: the last
-//     boot that refused the database, which named its schema (refusedSchema),
-//     else the image docker-compose.yml names, offline. This release's own
-//     image is asked nothing, so its repair needs none on the machine.
+// It runs before the offer, the lock and everything the lock brings: the
+// lock's state files, the recovery of an interrupted change (which can
+// stop and start the stack) and the materialized configuration. So a
+// refused update changes nothing at all, and the read itself is made so
+// it changes nothing: plain docker calls outside the engine, finding the
+// running cyfr by its compose labels, or, while it is stopped, a one-off
+// container of its image that mounts nothing, skips the entrypoint's
+// seeding and ownership steps, has no network and never pulls.
 //
-// A stopped CYFR with a database and no docker-compose.yml has nothing that
-// says its schema. The start goes on, and a boot that refuses the database
-// changes nothing in it and says the way back (bootFatal).
-//
-// An answer that cannot be read refuses, never reads as a match. The read
-// changes nothing: plain docker calls outside the engine, finding the cyfr by
-// its compose labels, or a one-off container of the image that mounts nothing,
-// skips the entrypoint's seeding and ownership steps, has no network and never
-// pulls. u.leaving is the release read, where one was.
-func (u *updater) holdSchema(project string, lays, file bool) error {
-	named := ""
-	if file {
-		named = composeCyfrImage("docker-compose.yml")
-	}
-	if _, tag, _ := splitImageReference(named); !lays && !release.IsVersion(tag) {
-		return nil
-	}
+// The fingerprint read is the code's, not the one the database records:
+// the two are one because a cyfr boots only on a database its own schema
+// built (Arca.SchemaFingerprint.verify!/0 at every boot). They differ only
+// for a CYFR whose image already does not boot on its database, which an
+// update cannot make worse: its start fails, and stopAfterSwitch prints
+// the boot's FATAL line.
+func (u *updater) readSchema(image string) error {
+	_, named, _ := splitImageReference(image)
 	ctx, cancel := context.WithTimeout(u.ctx, composeRunTimeout)
 	defer cancel()
-	id, image, err := runningCyfr(ctx, project)
+	output, err := readRunningSchema(ctx, image, named == u.version)
+	if errors.Is(err, errNothingToAsk) {
+		u.leaving = named
+		return nil
+	}
+	var schema string
+	if err == nil {
+		schema, err = markedLine(output, "CYFR_SCHEMA=")
+	}
+	if err == nil && !schemaFingerprint.MatchString(schema) {
+		err = fmt.Errorf("the answer %q is not a schema fingerprint", schema)
+	}
 	if err != nil {
-		return u.schemaUnread(err)
-	}
-	switch {
-	case id == "" && (!lays || !file):
-		return nil
-	case id == "":
-		stack := readStack(ctx, project, named)
-		if image = stack.image; stack.empty || image == "" {
-			_, u.leaving, _ = splitImageReference(image)
-			return nil
+		// What docker says passes the engine's redaction, .env's values
+		// blanked, before it is said: a diagnostic can quote them. The
+		// engine opens under the lock, after this read.
+		redaction := access.NewRedactor(".")
+		if u.engine != nil {
+			redaction = u.engine.Redactor()
 		}
-	case !lays:
-		if image != "" && image == named {
-			return nil
-		}
-		starts := readStack(ctx, project, named).image
-		if _, u.version, _ = splitImageReference(starts); image == starts || !release.IsVersion(u.version) {
-			return nil
-		}
-	}
-	if lays {
-		own, err := u.ownImage(image)
-		if err != nil {
-			return err
-		}
-		if own {
-			u.leaving = u.version
-			return nil
-		}
-	}
-
-	schema := ""
-	if id == "" {
-		schema = refusedSchema(ctx, project)
-	}
-	refused := schema != ""
-	if !refused {
-		output, err := askSchema(ctx, id, image)
-		if err == nil {
-			schema, err = markedLine(output, "CYFR_SCHEMA=")
-		}
-		if err == nil && !schemaFingerprint.MatchString(schema) {
-			err = fmt.Errorf("the answer %q is not a schema fingerprint", schema)
-		}
-		if err != nil {
-			if id != "" {
-				schema = refusedSchema(ctx, project)
-			}
-			if refused = schema != ""; !refused {
-				return u.schemaUnread(err)
-			}
-		} else if u.leaving, err = markedLine(output, "CYFR_RELEASE="); err != nil && u.manifest != nil && schema == u.manifest.SchemaFingerprint {
-			return fmt.Errorf("cyfr %s could not read which release runs this CYFR (%v); %s. Fix the cause and run 'cyfr %s' again", u.command, err, u.unchanged(nothingWasStopped), u.command)
-		}
-	}
-	if u.leaving == u.version {
-		return nil
+		err = redaction.Err(err)
+		return fmt.Errorf("cyfr %s could not read which schema this CYFR's database was built from (%v), and release %s runs only on a database built from its own schema; %s. Fix the cause and run 'cyfr %s' again", u.command, err, u.version, u.unchanged(nothingWasStopped), u.command)
 	}
 	if u.manifest == nil {
 		if err := u.fetchManifest(); err != nil {
 			return err
 		}
 	}
-	if schema == u.manifest.SchemaFingerprint {
-		return nil
-	}
-	return errors.New(u.otherSchema(schema, project, named, file, refused))
-}
-
-// schemaUnread is the refusal of a start over a CYFR whose schema could not
-// be read, for why. What docker says passes the engine's redaction, .env's
-// values blanked, before it is said: a diagnostic can quote them. The engine
-// opens under the lock, after this read.
-func (u *updater) schemaUnread(why error) error {
-	redaction := access.NewRedactor(".")
-	if u.engine != nil {
-		redaction = u.engine.Redactor()
-	}
-	return fmt.Errorf("cyfr %s could not read which schema this CYFR's database was built from (%v), and release %s runs only on a database built from its own schema; %s. Fix the cause and run 'cyfr %s' again", u.command, redaction.Err(why), u.version, u.unchanged(nothingWasStopped), u.command)
-}
-
-// ownImage is whether image is u.version's own cyfr image: named by its
-// release and, where the name carries a digest, by the one its signed
-// manifest gives, which is fetched only to tell that.
-func (u *updater) ownImage(image string) (bool, error) {
-	repository, tag, digest := splitImageReference(image)
-	repository = normalizeRepository(repository)
-	if tag != u.version || repository != release.RepoCyfr && repository != release.RepoCyfrEnterprise {
-		return false, nil
-	}
-	if digest == "" {
-		return true, nil
-	}
-	if u.manifest == nil {
-		if err := u.fetchManifest(); err != nil {
-			return false, err
+	u.leaving, err = markedLine(output, "CYFR_RELEASE=")
+	if schema != u.manifest.SchemaFingerprint {
+		own := "run 'cyfr update --version' with the release it runs"
+		if release.IsVersion(u.leaving) {
+			own = "run 'cyfr update --version " + u.leaving + "'"
+			if release.IsVersion(named) && named != u.leaving {
+				// Its own cyfr update takes the file's word and refuses.
+				own += ", then 'cyfr up --force'"
+			}
 		}
+		return fmt.Errorf("%s, so %s.\nThis CYFR works as it did. To keep it, put its own cyfr back: %s.\n%s", schemasDiffer(schema, "release "+u.version, u.manifest.SchemaFingerprint), u.unchanged(nothingWasStopped), own, startOver(u.version))
 	}
-	own, _ := u.manifest.Digest(repository)
-	return own == strings.TrimPrefix(digest, "@"), nil
-}
-
-// otherSchema is the refusal of a start over a CYFR whose database schema
-// built, named the image docker-compose.yml names where file says it is
-// there, and refused whether the last boot refused the database, so this
-// CYFR does not work as it stands: what is so, the way to keep this CYFR, and the way to start over.
-// Each way is one that works from the files the folder holds: with no
-// docker-compose.yml no cyfr command stops the stack, and its own cyfr lays
-// the file down again; where the file names another release than the one that
-// runs, its own cyfr puts it back with --force.
-func (u *updater) otherSchema(schema, project, named string, file, refused bool) string {
-	what := fmt.Sprintf("%s, so %s.", schemasDiffer(schema, "release "+u.version, u.manifest.SchemaFingerprint), u.unchanged(nothingWasStopped))
-	keep, then := "This CYFR works as it did. ", ""
-	_, tag, _ := splitImageReference(named)
-	switch {
-	case !file:
-		then = ", then 'cyfr up'"
-	case refused:
-		keep, then = "", ", then 'cyfr up --force'"
-	case release.IsVersion(u.leaving) && release.IsVersion(tag) && tag != u.leaving:
-		then = ", then 'cyfr up --force'"
+	if err != nil {
+		return fmt.Errorf("cyfr %s could not read which release runs this CYFR (%v); %s. Fix the cause and run 'cyfr %s' again", u.command, err, u.unchanged(nothingWasStopped), u.command)
 	}
-	if !fileExists(".env") {
-		keep += "Its .env is gone, and with it the keys to its data: first put back the .env a snapshot in backups/ holds. "
-	}
-	return what + "\n" + keep + "To keep it, put its own cyfr back: " + ownCyfr(u.leaving) + then + ".\n" + startOver(u.version, project, file)
+	return nil
 }
 
 // schemasDiffer is the one wording of a database another schema built than
@@ -2816,187 +2713,79 @@ func schemasDiffer(built, rel, wants string) string {
 	return fmt.Sprintf("This CYFR's database was built from schema %s, and %s runs only on a database built from schema %s: there is no upgrade path between them", shortFingerprint(built), rel, shortFingerprint(wants))
 }
 
-// ownCyfr is the command that puts the cyfr of release back, with no number
-// where the release is not known.
-func ownCyfr(rel string) string {
-	if !release.IsVersion(rel) {
-		return "run 'cyfr update --version' with the release it runs"
-	}
-	return "run 'cyfr update --version " + rel + "'"
+// startOver is how a person starts over on release rel.
+func startOver(rel string) string {
+	return fmt.Sprintf("To start over on release %s, keeping nothing of this CYFR: run 'cyfr uninstall', then delete CYFR's folder by hand (with sudo: CYFR's container owns data/) and remove the volumes it names, then install release %s with: %s | CYFR_VERSION=%s sh", rel, rel, installScript, rel)
 }
 
-// startOver is how a person starts over on release rel, keeping nothing of
-// the CYFR of project: file is whether its docker-compose.yml is there, by
-// which cyfr uninstall knows it.
-func startOver(rel, project string, file bool) string {
-	how := "run 'cyfr uninstall', then delete CYFR's folder by hand (with sudo: CYFR's container owns data/) and remove the volumes it names"
-	if !file {
-		how = "run 'docker compose -p " + project + " down --volumes', then delete CYFR's folder by hand (with sudo: CYFR's container owns data/)"
-	}
-	return fmt.Sprintf("To start over on release %s, keeping nothing of this CYFR: %s, then install release %s with: %s | CYFR_VERSION=%s sh", rel, how, rel, installScript, rel)
-}
-
-// cyfrContainers are the filters of `docker ps` that find project's cyfr.
-func cyfrContainers(project string) []string {
-	return []string{"--filter", "label=com.docker.compose.project=" + project, "--filter", "label=com.docker.compose.service=cyfr"}
-}
-
-// runningCyfr is the cyfr container of project that runs and the image it was
-// made from as docker-compose.yml named it then, "" where docker does not
-// say; id is "" with none running.
-func runningCyfr(ctx context.Context, project string) (id, image string, err error) {
-	ids, err := schemaDocker(ctx, nil, append(append([]string{"ps", "-q"}, cyfrContainers(project)...), "--filter", "status=running")...)
-	if err != nil {
-		return "", "", err
-	}
-	switch running := strings.Fields(ids); len(running) {
-	case 0:
-		return "", "", nil
-	case 1:
-		image, _ = schemaDocker(ctx, nil, "inspect", "--format", "{{.Config.Image}}", running[0])
-		return running[0], strings.TrimSpace(image), nil
-	default:
-		return "", "", fmt.Errorf("%d cyfr containers of CYFR's folder run", len(running))
-	}
-}
-
-// schemaRefused and schemaWanted read the schemas Arca names when a boot
-// refuses a database another schema built (Arca.SchemaFingerprint), in the
-// words of every release.
-var (
-	schemaRefused = regexp.MustCompile(`\[Arca\] FATAL: .*was built from a different schema \(([^)]*)\)`)
-	schemaWanted  = regexp.MustCompile(`this release's schema is ([0-9A-Za-z]+)`)
-)
-
-// refusedSchema is the schema of project's database as the last boot of its
-// cyfr that refused it named it, "" where no container is left or that boot
-// refused nothing. It is the database's own record, where docker-compose.yml
-// may name a release that never opened it.
-func refusedSchema(ctx context.Context, project string) string {
-	ids, err := schemaDocker(ctx, nil, append([]string{"ps", "-aq"}, cyfrContainers(project)...)...)
-	if id := strings.Fields(ids); err == nil && len(id) == 1 {
-		started, err := schemaDocker(ctx, nil, "inspect", "--format", "{{.State.StartedAt}}", id[0])
-		if started = strings.TrimSpace(started); err != nil || started == "" {
-			return ""
-		}
-		log, _ := schemaDocker(ctx, nil, "logs", "--since", started, id[0])
-		if found := schemaRefused.FindAllStringSubmatch(log, -1); len(found) > 0 {
-			return found[len(found)-1][1]
-		}
-	}
-	return ""
-}
-
-// stackRead is what the stopped stack's configuration says: the image of its
-// cyfr, and empty, whether the machine is seen to hold no database of it.
-type stackRead struct {
-	image string
-	empty bool
-}
-
-// readStack reads the configuration compose resolves for project in the
-// working directory, every file and setting of it included. Where it does not
-// read, the image is named, the one docker-compose.yml itself gives, and
-// whether there is a database is not known.
-func readStack(ctx context.Context, project, named string) stackRead {
-	unread := stackRead{image: named}
-	dir, err := os.Getwd()
-	if err != nil {
-		return unread
-	}
-	e, err := openEngineAs(dir, project)
-	if err != nil {
-		return unread
-	}
-	head, err := e.Head()
-	if err != nil {
-		return unread
-	}
-	raw, err := e.Config(ctx, head)
-	var config composeConfig
-	if err != nil || json.Unmarshal(raw, &config) != nil {
-		return unread
-	}
-	svc, ok := config.Services["cyfr"]
-	if !ok {
-		return unread
-	}
-	return stackRead{image: cmp.Or(svc.Image, named), empty: svc.noDatabase()}
-}
-
-// noDatabase is whether the host is seen to hold no database of the cyfr
-// service svc: neither the SQLite file its settings name nor, on a hosting
-// machine, the folder of its CYFRs' own. It is false wherever there is no
-// telling: a path on no bind mount, through a link, or not this account's to
-// look at.
-func (svc composeService) noDatabase() bool {
-	mounts, err := svc.mounts()
-	data, dataOK := settingPathIn(svc.Environment, "CYFR_DATA_PATH", "data")
-	database, databaseOK := settingPathIn(svc.Environment, "CYFR_DATABASE_PATH", path.Join(data, "cyfr.db"))
-	if err != nil || len(svc.VolumesFrom) > 0 || !dataOK || !databaseOK {
+// noDatabase is whether CYFR's folder, the working directory, is seen to hold
+// no database: none where its first boot makes one (neverBooted), nor a
+// hosting machine's CYFRs. It is false where the compose files may put it
+// elsewhere, or it cannot be looked for.
+func noDatabase() bool {
+	_, override, err := access.DefaultFiles(".")
+	compose, _ := os.ReadFile("docker-compose.yml")
+	if err != nil || override != "" || !bytes.Contains(compose, []byte("./data:/app/data\n")) ||
+		bytes.Contains(compose, []byte("CYFR_DATA_PATH")) || bytes.Contains(compose, []byte("CYFR_DATABASE_PATH")) {
 		return false
 	}
-	for _, p := range []string{database, path.Join(data, cyfrsPart)} {
-		bind, rel, ok := holdingMount(mounts, p)
-		if !ok || !seenAbsent(bind.Source, rel) {
-			return false
-		}
-	}
-	return true
+	_, err = os.Lstat(filepath.Join("data", cyfrsPart))
+	return errors.Is(err, fs.ErrNotExist) && neverBooted()
 }
 
-// seenAbsent is whether nothing is at rel under the host's folder root, each
-// folder on the way looked at: a link, which leads elsewhere inside the
-// container, and a folder that cannot be looked in are no such sight.
-func seenAbsent(root, rel string) bool {
-	at := root
-	if _, err := os.Lstat(at); err != nil {
-		return errors.Is(err, fs.ErrNotExist)
-	}
-	if real, err := filepath.EvalSymlinks(at); err == nil {
-		at = real
-	}
-	for _, part := range strings.Split(strings.Trim(rel, "/"), "/") {
-		at = filepath.Join(at, part)
-		switch info, err := os.Lstat(at); {
-		case errors.Is(err, fs.ErrNotExist):
-			return true
-		case err != nil || info.Mode()&fs.ModeSymlink != 0:
-			return false
-		}
-	}
-	return false
-}
+// errNothingToAsk is readRunningSchema's answer where no cyfr runs and
+// nothing stopped is to be asked.
+var errNothingToAsk = errors.New("no cyfr is there to ask its schema")
 
-// askSchema answers schemaExpr's output from the cyfr container id, or, with
-// none, offline from image.
-func askSchema(ctx context.Context, id, image string) (string, error) {
-	if id != "" {
-		return schemaDocker(ctx, nil, "exec", id, "bin/cyfr", "rpc", schemaExpr)
-	}
-	// The release's runtime configuration needs a browser address, a
-	// key base, a keyring and a tunnel key's public half to load; the
-	// key base and the keyring are throwaways, given through the
-	// environment so they are on no argv, and the public half one too,
-	// which names no address this read serves. The read opens no data.
-	key := make([]byte, 48+32)
-	if _, err := rand.Read(key); err != nil {
-		return "", err
-	}
-	ring, err := generateKeyring()
+// readRunningSchema answers schemaExpr's output from this directory's
+// cyfr: through its running container, found by the compose project's
+// labels, or, with none running, offline from image, the image its compose
+// file names, unless it is own, this release's, there is none, or there is no
+// database (errNothingToAsk). An own cyfr that runs and does not answer has
+// nothing to say against its release either.
+func readRunningSchema(ctx context.Context, image string, own bool) (string, error) {
+	project := access.ProjectName(".")
+	ids, err := schemaDocker(ctx, nil, "ps", "-q", "--filter", "label=com.docker.compose.project="+project, "--filter", "label=com.docker.compose.service=cyfr", "--filter", "status=running")
 	if err != nil {
 		return "", err
 	}
-	// The container is named, so it is removed by its name however the
-	// read ends: a cancelled or timed-out docker client leaves the
-	// container running. Its own timeout bounds it when cyfr dies
-	// before it can remove it.
-	name := schemaContainerName()
-	defer removeSchemaContainer(name)
-	return schemaDocker(ctx, []string{"CYFR_SECRET_KEY_BASE=" + hex.EncodeToString(key[:48]), keyringVar + "=" + ring, "CYFR_LINK_PUBLIC=" + hex.EncodeToString(key[48:])},
-		access.ContainerRun("--rm", "--name", name, "--pull", "never", "--network", "none", "--read-only", "--user", "app",
-			"--entrypoint", "/usr/bin/timeout", "-e", "CYFR_BROWSER=none", "-e", "CYFR_SECRET_KEY_BASE", "-e", keyringVar, "-e", "CYFR_LINK_PUBLIC",
-			image, schemaReadLife, "/app/bin/cyfr", "eval", schemaExpr)...)
+	var output string
+	switch running := strings.Fields(ids); {
+	case len(running) > 1:
+		return "", fmt.Errorf("%d cyfr containers of CYFR's folder run", len(running))
+	case len(running) == 1:
+		output, err = schemaDocker(ctx, nil, "exec", running[0], "bin/cyfr", "rpc", schemaExpr)
+		if err != nil && own && ctx.Err() == nil {
+			err = errNothingToAsk
+		}
+	case own || image == "" || noDatabase():
+		return "", errNothingToAsk
+	default:
+		// The release's runtime configuration needs a browser address, a
+		// key base, a keyring and a tunnel key's public half to load; the
+		// key base and the keyring are throwaways, given through the
+		// environment so they are on no argv, and the public half one too,
+		// which names no address this read serves. The read opens no data.
+		key := make([]byte, 48+32)
+		if _, err := rand.Read(key); err != nil {
+			return "", err
+		}
+		ring, keyErr := generateKeyring()
+		if keyErr != nil {
+			return "", keyErr
+		}
+		// The container is named, so it is removed by its name however the
+		// read ends: a cancelled or timed-out docker client leaves the
+		// container running. Its own timeout bounds it when cyfr dies
+		// before it can remove it.
+		name := schemaContainerName()
+		defer removeSchemaContainer(name)
+		output, err = schemaDocker(ctx, []string{"CYFR_SECRET_KEY_BASE=" + hex.EncodeToString(key[:48]), keyringVar + "=" + ring, "CYFR_LINK_PUBLIC=" + hex.EncodeToString(key[48:])},
+			access.ContainerRun("--rm", "--name", name, "--pull", "never", "--network", "none", "--read-only", "--user", "app",
+				"--entrypoint", "/usr/bin/timeout", "-e", "CYFR_BROWSER=none", "-e", "CYFR_SECRET_KEY_BASE", "-e", keyringVar, "-e", "CYFR_LINK_PUBLIC",
+				image, schemaReadLife, "/app/bin/cyfr", "eval", schemaExpr)...)
+	}
+	return output, err
 }
 
 // schemaReadLife bounds the offline read's container from inside, in
@@ -3029,10 +2818,6 @@ var schemaDocker = func(ctx context.Context, env []string, args ...string) (stri
 	cmd.Env = append(os.Environ(), env...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	if args[0] == "logs" {
-		// A container's log is both its streams, each on docker's own.
-		cmd.Stderr = &stdout
-	}
 	if err := cmd.Run(); err != nil {
 		lines := strings.Split(strings.TrimSpace(stderr.String()), "\n")
 		return "", fmt.Errorf("docker %s failed: %v: %s", args[0], err, lines[len(lines)-1])
