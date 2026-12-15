@@ -1427,3 +1427,21 @@ func TestShellQuoteReadsBackWordForWord(t *testing.T) {
 		t.Errorf("sh read back %q, want %q", got, words)
 	}
 }
+
+// In a terminal older than the account's docker group the command runs
+// itself again through sg, and only that second run asks: the first hands
+// over before it reads the snapshot.
+func TestRestoreThroughTheDockerGroupIsAskedByTheSecondRunAlone(t *testing.T) {
+	s := standInMachine(t)
+	s.member = []string{dockerGroup}
+	record := sgStandIn(t, "0")
+	dir := cyfrHere(t)
+	askedOf(t, true, noInput{t})
+	out, err := runCommand(t, t.Context(), "restore", filepath.Join(dir, "backups", "20261016T120000Z"))
+	if !errors.As(err, new(handedOver)) || asks(out) != 0 {
+		t.Fatalf("the first run answered %v:\n%s", err, out)
+	}
+	if got := sgRan(t, record); !slices.Contains(got, "restore") {
+		t.Errorf("sg ran %q", got)
+	}
+}
