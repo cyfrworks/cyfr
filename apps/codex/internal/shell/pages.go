@@ -7,14 +7,15 @@ import "html/template"
 
 // style is the pages' one stylesheet, allowed by its hash: large touch
 // targets for a seven-inch screen and its on-screen keyboard.
-const style = `body{background:#0b1418;color:#e8f1f2;font:1.25rem system-ui,sans-serif;margin:0;display:grid;place-items:center;min-height:90vh}
-main{max-width:34rem;padding:1.5rem}h1{font-size:1.6rem;color:#7fd6d0}
+const style = `body{background:#0b1418;color:#e8f1f2;font:1.25rem system-ui,sans-serif;margin:0;display:grid;grid-template-columns:minmax(0,1fr);place-items:center;min-height:90vh}
+main{max-width:34rem;width:100%;box-sizing:border-box;padding:1.5rem}h1{font-size:1.6rem;color:#7fd6d0}
 input{font-size:1.5rem;padding:.5rem;width:100%;box-sizing:border-box;margin:.25rem 0 .75rem}.box input{width:auto;margin:0 .5rem 0 0}
 .terms{font-size:1rem;white-space:pre-wrap;max-height:40vh;overflow:auto;background:#162229;padding:.6rem}
 button{font-size:1.3rem;padding:.7rem 1.4rem;margin:.3rem .3rem .3rem 0;border-radius:.4rem;border:0;background:#2a9d8f;color:#fff}
 button.quiet{background:#33444a}.notice{background:#3b2a12;padding:.6rem;border-radius:.4rem}
 .warn{color:#ffb4a2}.code{font:1.1rem monospace;word-break:break-all;background:#162229;padding:.6rem}
-.qr svg{width:16rem;height:16rem}dl{display:grid;grid-template-columns:auto 1fr;gap:.3rem 1rem}dt{color:#9fb3b8}
+.qr svg{width:16rem;height:16rem}dl{display:grid;grid-template-columns:minmax(5rem,auto) minmax(0,1fr);gap:.3rem 1rem;font-size:1.05rem}dt{color:#9fb3b8}dd{margin:0;overflow-wrap:anywhere}
+a{color:#7fd6d0}.decide{position:sticky;bottom:0;background:#0b1418;padding:.3rem 0}
 @media print{body{background:#fff;color:#000}button,form,.notice,.warn{display:none}}`
 
 // Every required field carries an empty title: a browser shows a required
@@ -24,6 +25,7 @@ button.quiet{background:#33444a}.notice{background:#3b2a12;padding:.6rem;border-
 var pages = template.Must(template.New("page").Parse(`<!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 {{if or .Waiting .Unwatched .Unreached}}<meta http-equiv="refresh" content="{{if .Silent}}15{{else}}2{{end}}">{{end}}
+{{if .Reread}}<meta http-equiv="refresh" content="{{.Reread}}">{{end}}
 <title>CYFR</title><style>` + style + `</style>
 <main{{if .Proof}} data-proof="{{.Proof}}"{{end}}{{if .To}} data-to="{{.To}}"{{end}}>
 {{if .Notice}}<p class="notice" role="status">{{.Notice}}</p>{{end}}
@@ -54,8 +56,8 @@ var pages = template.Must(template.New("page").Parse(`<!doctype html>
 <h1>This device has no key yet</h1>
 <p>{{.KeyElsewhere}}</p>
 {{else if eq .Page "setup"}}
-{{range .Warn}}<p class="warn">{{.}}</p>{{end}}
 <h1>Set up CYFR</h1>
+{{range .Warn}}<p class="warn">{{.}}</p>{{end}}
 {{if .Passphrase}}<p>This device has no chip it can use to keep a short PIN safe, so it uses this passphrase. Write it down now: this device shows it this once, and only the passphrase it showed last works.</p>
 <p class="code">{{.Passphrase}}</p>
 {{else if not .Digits}}{{if .Drawn}}<p>Type the passphrase this device showed you. If you did not write it down, show a new one: the one shown before stops working.</p>
@@ -64,6 +66,7 @@ var pages = template.Must(template.New("page").Parse(`<!doctype html>
 {{end}}
 {{if or .Digits .Drawn}}<form method="post" action="/setup">{{template "proof"}}
 <label>Your name, yours for life<input name="name" value="{{.Name}}" autocomplete="off" autofocus required title=""></label>
+{{template "name"}}
 {{template "secret" .}}
 {{template "terms" .}}
 <button>Set up</button>
@@ -83,6 +86,7 @@ var pages = template.Must(template.New("page").Parse(`<!doctype html>
 <h1>No account yet?</h1>
 <form method="post" action="/create">{{template "proof"}}
 <label>Your name, yours for life<input name="name" value="{{.Name}}" autocomplete="off" required title=""></label>
+{{template "name"}}
 {{template "typed" .}}
 {{template "terms" .}}
 <button class="quiet">Make my account</button></form>
@@ -120,7 +124,7 @@ var pages = template.Must(template.New("page").Parse(`<!doctype html>
 <h1>Confirm on this device</h1>
 <p><b>{{.Confirm.Question}}</b></p>
 <dl>{{range .Fields}}<dt>{{index . 0}}</dt><dd>{{index . 1}}</dd>{{end}}</dl>
-<form method="post" action="/confirm/decide">{{template "proof"}}
+<form class="decide" method="post" action="/confirm/decide">{{template "proof"}}
 <input type="hidden" name="ref" value="{{.Confirm.Ref}}">
 {{template "again" .}}
 <button name="decision" value="confirm">Confirm</button>
@@ -133,7 +137,7 @@ var pages = template.Must(template.New("page").Parse(`<!doctype html>
 <h1>Add a passkey to your account</h1>
 <p>A browser asks to add a passkey to your account. Approve it only if that browser shows this same code:</p>
 <p class="code">{{.Passkey.Code}}</p>
-<form method="post" action="/passkey/decide">{{template "proof"}}
+<form class="decide" method="post" action="/passkey/decide">{{template "proof"}}
 <input type="hidden" name="ref" value="{{.Passkey.Ref}}">
 <input type="hidden" name="key" value="{{.Passkey.Digest}}">
 {{template "again" .}}
@@ -154,8 +158,9 @@ var pages = template.Must(template.New("page").Parse(`<!doctype html>
 <label>The passphrase<input name="secret" type="password" autocomplete="off" required title=""></label>
 <label>The passphrase again<input name="again" type="password" autocomplete="off" required title=""></label>
 {{end}}{{end}}
-{{define "again"}}<label>{{if .Digits}}PIN{{else}}Passphrase{{end}}, again<input name="secret" type="password" {{if .Digits}}inputmode="numeric" maxlength="6"{{end}} autocomplete="off"></label>{{end}}
+{{define "again"}}<label>{{if .Digits}}PIN{{else}}Passphrase{{end}}, again<input name="secret" type="password" {{if .Digits}}inputmode="numeric" maxlength="6"{{end}} autocomplete="off" autofocus></label>{{end}}
+{{define "name"}}<p>People find you by it, as @name, and add you to a CYFR or a thread by it. What you publish carries it.</p>{{end}}
 {{define "proof"}}<input type="hidden" name="proof">{{end}}
 {{define "typed"}}<label>{{if .Digits}}PIN{{else}}Passphrase{{end}}<input name="secret" type="password" {{if .Digits}}inputmode="numeric" maxlength="6"{{end}} autocomplete="off" autofocus required title=""></label>{{end}}
 {{define "terms"}}{{if .Terms}}<label class="box"><input type="checkbox" name="accept" value="yes" required title="">I accept the terms</label>
-{{if .TermsText}}<details><summary>{{.TermsTitle}}</summary><p class="terms">{{.TermsText}}</p></details>{{else}}<p>The terms are at <span class="code">{{.Terms}}</span></p>{{end}}{{end}}{{end}}`))
+{{if .TermsText}}<details><summary>{{.TermsTitle}}</summary><p class="terms">{{.TermsText}}</p></details>{{else}}<p>The terms are at <span class="code">{{if .Links}}<a href="{{.Terms}}" target="_blank" rel="noopener">{{.Terms}}</a>{{else}}{{.Terms}}{{end}}</span></p>{{end}}{{end}}{{end}}`))

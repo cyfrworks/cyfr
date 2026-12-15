@@ -803,7 +803,8 @@ test("a web link of the CYFR open's own page opens in the person's browser and n
   for (const road of [false, true]) {
     const s = run(open, road).s
     assert.deepEqual(asked(s), {state: s, open: "deny", do: [{external: {url}}]})
-    for (const [why, over] of [["from the chooser's page", {by: READY}], ["from the device's pages", {by: "http://127.0.0.1:7340/"}],
+    assert.deepEqual(asked(s, {by: "http://127.0.0.1:7340/"}), {state: s, open: "deny", do: [{external: {url}}]}, "the terms, from the device's pages")
+    for (const [why, over] of [["from the chooser's page", {by: READY}], ["from Update CYFR's page", {by: "http://127.0.0.1:7340/update/"}],
       ["from another origin's page", {by: "https://example.org/"}], ["from no document", {by: ""}],
       ["a file", {url: "file:///etc/passwd"}], ["a script", {url: "javascript:alert(1)"}],
       ["an address with a credential", {url: "https://ada:secret@example.org/"}], ["the CYFR's own page", {url: HOME + "/threads"}],

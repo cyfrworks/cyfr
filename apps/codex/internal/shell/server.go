@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"html/template"
 	"io"
 	"maps"
@@ -293,13 +294,19 @@ var reads = map[string]func(srv *Server, w http.ResponseWriter, r *http.Request)
 		ctx, done := srv.Shell.act(ctx)
 		defer done()
 		ref := r.URL.Query().Get("ref")
-		srv.Shell.Draw(ctx, ref)
+		gone := srv.Shell.Draw(ctx, ref)
 		v, ok := srv.Shell.confirmView(ctx, ref)
 		if !ok || stale(ctx) {
 			srv.gaveUp(ctx, w, r)
 			return
 		}
-		srv.page(w, pageData{View: v})
+		// A change made or ended elsewhere leaves nothing to confirm: its
+		// window says so and closes.
+		answer := ""
+		if gone {
+			answer = "answered"
+		}
+		srv.page(w, pageData{View: v, Answer: answer})
 	},
 	"/passkey": func(srv *Server, w http.ResponseWriter, r *http.Request) {
 		if !srv.Shell.Unlocked() {
@@ -557,6 +564,13 @@ type pageData struct {
 	// Unreached is a lock page waiting for CYFR to answer again, and
 	// Silent one that shows this computer's request beside that.
 	Unreached, Silent bool
+	// Reread is when and where the window of a drawn confirmation reads it
+	// again, as a refresh says it: once it waited confirmWindow, past which
+	// its answer signs nothing (Shell.Decide).
+	Reread string
+	// Links is whether the pages may link out of CYFR: not on a box's
+	// screen, which has no browser of the person's.
+	Links bool
 	// KeyElsewhere is Config.KeyElsewhere on the setup page of a shell
 	// that may not make the key: it offers no way to make one.
 	KeyElsewhere string
@@ -582,7 +596,7 @@ func (srv *Server) page(w http.ResponseWriter, d pageData) {
 	v := d.View
 	d.Print, d.Copy, d.Close, d.Keep, d.Unlocking = template.JS(printScript), template.JS(copyScript), template.JS(closeScript), template.JS(keepScript), template.JS(unlockScript)
 	d.Digits = v.Kind == holder.KindChip || (v.Kind == "" && v.Chip && !v.Drawn)
-	d.Unwatched = srv.Shell.cfg.Unwatched()
+	d.Unwatched, d.Links = srv.Shell.cfg.Unwatched(), srv.Reachable == nil
 	if v.Page == PageSetup {
 		d.KeyElsewhere = srv.Shell.cfg.KeyElsewhere
 	}
@@ -620,6 +634,7 @@ func (srv *Server) page(w http.ResponseWriter, d pageData) {
 		}
 	}
 	if v.Confirm != nil {
+		d.Reread = fmt.Sprintf("%d;url=/confirm?ref=%s", int(confirmWindow.Seconds()), url.QueryEscape(v.Confirm.Ref))
 		var labels map[string]string
 		if v.Confirm.Words != nil {
 			labels = v.Confirm.Words.Labels
@@ -630,22 +645,26 @@ func (srv *Server) page(w http.ResponseWriter, d pageData) {
 	_ = pages.Execute(w, d)
 }
 
-// warnings are the sentences D3 shows for each volume that is not
-// encrypted, or whose protection could not be determined; never a claim
-// of encryption it did not find.
+// warnings are the sentences D3 shows, one for the volumes that are not
+// encrypted and one for those whose protection could not be determined;
+// never a claim of encryption it did not find.
 func warnings(r disk.Report) []string {
-	var out []string
-	for _, v := range []struct {
-		name  string
-		state disk.State
-	}{{"system disk", r.Root}, {"CYFR data volume", r.Data}} {
-		switch v.state {
-		case disk.Unencrypted:
-			out = append(out, "This device keeps its data unencrypted, whoever takes it reads everything: its "+v.name+" is not encrypted. "+
-				"Keep this device where only people you trust can reach it, or install its system again with disk encryption turned on.")
-		case disk.Unknown:
-			out = append(out, "Whether this device's "+v.name+" is encrypted could not be determined.")
+	named := map[disk.State][]string{}
+	named[r.Root] = append(named[r.Root], "system disk")
+	named[r.Data] = append(named[r.Data], "CYFR data volume")
+	are := func(volumes []string) string {
+		if len(volumes) == 1 {
+			return "is"
 		}
+		return "are"
+	}
+	var out []string
+	if v := named[disk.Unencrypted]; len(v) > 0 {
+		out = append(out, "This device keeps its data unencrypted, whoever takes it reads everything: its "+strings.Join(v, " and its ")+" "+are(v)+" not encrypted. "+
+			"Keep this device where only people you trust can reach it, or install its system again with disk encryption turned on.")
+	}
+	if v := named[disk.Unknown]; len(v) > 0 {
+		out = append(out, "Whether this device's "+strings.Join(v, " and its ")+" "+are(v)+" encrypted could not be determined.")
 	}
 	return out
 }

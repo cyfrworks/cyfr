@@ -171,8 +171,10 @@ const ceremony = (u, state) => u.origin === state.account && ACCOUNT_PAGES.inclu
  * A web link is an http or https address with no user name or password, of
  * an origin none of the selected CYFR's, the device's loopback and the
  * account service's, opened while the top frame shows a document of the
- * selected CYFR's origin: a chat's line, a card or a post links out, and
- * no other page, the chooser's above all, opens anything outside the app.
+ * selected CYFR's origin: a chat's line, a card or a post links out. The
+ * device's own pages (devicePage) link out too, to the terms a new account
+ * accepts, which may be the account service's own page. No other page, the
+ * chooser's above all, opens anything outside the app.
  */
 export function contentOpen(address, state, by = "") {
   const u = parse(address)
@@ -180,7 +182,15 @@ export function contentOpen(address, state, by = "") {
   if (u.origin === LOOPBACK && (u.pathname === "/confirm" || u.pathname === "/passkey")) return "child"
   if (state.home && state.accountRoad && u.origin === state.account && u.pathname === "/account/sign") return "hop"
   if (state.home && sameOrigin(by, state.home) && webLink(u, state)) return "external"
+  if (state.home && devicePage(by) && webLink(u, {...state, account: ""})) return "external"
   return "deny"
+}
+
+// Whether the document at `by` is one of the device's pages cyfr serves
+// beside the chooser's, the rail's and Update CYFR's.
+const devicePage = (by) => {
+  const u = parse(by)
+  return !!u && u.origin === LOOPBACK && !chooserPath(u) && !railPath(u) && !updatePath(u)
 }
 
 // Whether u is an address of the web outside the app, for `state`'s CYFR:

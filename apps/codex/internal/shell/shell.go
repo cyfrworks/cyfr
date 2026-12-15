@@ -2368,16 +2368,17 @@ const confirmWindow = 60 * time.Second
 
 // Draw fetches the confirmation ref names from the CYFR over the channel
 // (confirmation.pending), its preview, and shows it on this device's own
-// page. Nothing a browser sent is drawn but the ref.
-func (s *Shell) Draw(ctx context.Context, ref string) {
+// page. Nothing a browser sent is drawn but the ref. It answers whether
+// the CYFR holds no such confirmation: one made or ended already.
+func (s *Shell) Draw(ctx context.Context, ref string) (gone bool) {
 	ctx, give, ok := s.take(ctx)
 	if !ok {
-		return
+		return false
 	}
 	defer give()
 	if s.ch == nil {
 		s.say(unlockToConfirm)
-		return
+		return false
 	}
 	p, err := s.pending(ctx, ref)
 	if err != nil {
@@ -2388,10 +2389,10 @@ func (s *Shell) Draw(ctx context.Context, ref string) {
 			s.confirm = nil
 		}
 		s.say("%s", s.sentence(err))
-		return
+		return errors.Is(err, errNoConfirmation)
 	}
 	if !s.current() {
-		return
+		return false
 	}
 	// A confirmation drawn anew opens on its own: what the one before it
 	// ended with is not said of it. The one already drawn keeps what was
@@ -2400,11 +2401,12 @@ func (s *Shell) Draw(ctx context.Context, ref string) {
 		s.notice = ""
 	}
 	s.confirm = p
+	return false
 }
 
 // errNoConfirmation is a confirmation.pending answer that holds no record
 // by the name asked: none, several, or another's.
-var errNoConfirmation = errors.New("CYFR holds no open confirmation by that name")
+var errNoConfirmation = errors.New("That change was made or ended already, so there is nothing to confirm.")
 
 // errUnreadableConfirmation is a confirmation.pending answer this device
 // cannot read: a confirmation waits, and nothing of it is drawn or signed.

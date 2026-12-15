@@ -276,6 +276,58 @@ func TestADeviceOfACYFRElsewhereShowsNoDataVolume(t *testing.T) {
 	}
 }
 
+// A device whose disks both keep their data unencrypted is told so once,
+// naming both, under the page's own heading.
+func TestSetup_WarnsOnceOfEveryUnencryptedDisk(t *testing.T) {
+	home := newFakeHome(t)
+	for _, c := range []struct {
+		both disk.State
+		said string
+	}{
+		{disk.Unencrypted, "This device keeps its data unencrypted, whoever takes it reads everything: its system disk and its CYFR data volume are not encrypted. " +
+			"Keep this device where only people you trust can reach it, or install its system again with disk encryption turned on."},
+		{disk.Unknown, "Whether this device's system disk and its CYFR data volume are encrypted could not be determined."},
+	} {
+		b := newBoxAt(t, home, t.TempDir(), home.accounts.URL(), func(cfg *Config) {
+			cfg.Detect = func(string) disk.Report { return disk.Report{Root: c.both, Data: c.both} }
+		})
+		page := b.page()
+		if strings.Count(page, `class="warn"`) != 1 || !strings.Contains(page, "<h1>Set up CYFR</h1>\n<p class=\"warn\">"+c.said+"</p>") {
+			t.Errorf("both disks %v:\n%s", c.both, page)
+		}
+	}
+}
+
+// The setup page says what the name it asks for is for, and the terms it
+// names are a link the app opens in the person's browser; a box's screen,
+// which has none, shows their address.
+func TestSetup_SaysWhatTheNameIsForAndLinksTheTerms(t *testing.T) {
+	home := newFakeHome(t)
+	home.accounts.Policy = &account.Policy{Version: "2026-10", URL: home.accounts.URL() + "/v1/legal/terms"}
+	b := newBoxAt(t, home, t.TempDir(), home.accounts.URL(), func(c *Config) {
+		c.Client = &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+			if strings.HasSuffix(r.URL.Path, "/v1/legal/terms") {
+				return nil, errors.New("the terms are out of reach")
+			}
+			return http.DefaultTransport.RoundTrip(r)
+		})}
+	})
+	b.shown()
+	page := b.page()
+	if !strings.Contains(page, "People find you by it, as @name, and add you to a CYFR or a thread by it. What you publish carries it.") {
+		t.Errorf("the name is asked for with no word on what it is for:\n%s", page)
+	}
+	terms := home.accounts.Policy.URL
+	if !strings.Contains(page, `The terms are at <span class="code"><a href="`+terms+`" target="_blank" rel="noopener">`+terms+`</a></span>`) {
+		t.Errorf("the terms are no link:\n%s", page)
+	}
+	b.srv.Reachable = func(context.Context) error { return nil }
+	becomesTrue(t, "the screen's setup page", func() bool { page = b.page(); return strings.Contains(page, "The terms are at") })
+	if !strings.Contains(page, `The terms are at <span class="code">`+terms+`</span>`) {
+		t.Errorf("the box's screen:\n%s", page)
+	}
+}
+
 // A box without a chip refuses six digits and sets up with the generated
 // passphrase given twice: its key is written and its account composed,
 // and the recovery code shown, before anything is sent; once the code is
@@ -1412,6 +1464,37 @@ func TestConfirm_DrawsWhatARemovalOfAPersonsDiskTakes(t *testing.T) {
 	}
 }
 
+// The window a confirmation is drawn in holds the keyboard in its
+// passphrase box, the one box it has, after a refused passphrase too, and
+// reads the change again once it waited past what its answer may sign: one
+// still waiting is asked afresh, and one made or ended elsewhere is said
+// to be, in a window that closes by itself and offers nothing more.
+func TestConfirm_ItsWindowTakesTheKeyboardAndGoesOnceTheChangeIsOver(t *testing.T) {
+	home, b, p := confirmable(t)
+	const again = `<meta http-equiv="refresh" content="60;url=/confirm?ref=cnr_1">`
+	asks := func(page string) {
+		t.Helper()
+		if strings.Count(page, "autofocus") != 1 || !strings.Contains(page, `autocomplete="off" autofocus></label>`) ||
+			!strings.Contains(page, again) || !strings.Contains(page, "Add the credential github?") {
+			t.Fatalf("the confirmation's window:\n%s", page)
+		}
+	}
+	draw := func() string { return body(b.do(http.MethodGet, "/confirm?ref=cnr_1", "", nil)) }
+	asks(draw())
+	asks(body(b.post("/confirm/decide", url.Values{"ref": {"cnr_1"}, "decision": {"confirm"}, "secret": {otherPassphrase(t, p)}})))
+	b.now.Add(int64(61 * time.Second))
+	asks(draw())
+
+	home.mu.Lock()
+	delete(home.pending, "cnr_1")
+	home.mu.Unlock()
+	page := draw()
+	if !strings.Contains(page, "<script>"+closeScript+"</script>") || !strings.Contains(page, "That change was made or ended already") ||
+		strings.Contains(page, "<form") || strings.Contains(page, again) {
+		t.Fatalf("the window of a change that is over:\n%s", page)
+	}
+}
+
 func TestConfirm_CancelTimeoutOrAChangedPreviewSignsNothing(t *testing.T) {
 	home, b, p := confirmable(t)
 	decide := func(decision string) string {
@@ -1503,7 +1586,7 @@ func TestConfirm_ARefreshItCannotReadTakesTheQuestionAway(t *testing.T) {
 		{"held and unreadable", unreadableConfirmation, func(home *fakeHome) {
 			delete(home.pending["cnr_1"]["words"].(map[string]any), "sentence")
 		}},
-		{"no longer held", "CYFR holds no open confirmation by that name", func(home *fakeHome) {
+		{"no longer held", "That change was made or ended already, so there is nothing to confirm.", func(home *fakeHome) {
 			delete(home.pending, "cnr_1")
 		}},
 	} {
