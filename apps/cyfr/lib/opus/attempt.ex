@@ -25,7 +25,8 @@ defmodule Opus.Attempt do
     dispenses, and every value CYFR attached to a request of its guest's
     (`{:attached, value}`), so a value handed over or attached once masks
     every later event, output and failure message;
-  - the numbers of its guarded calls, each bound to its call and spent at
+  - the numbers of its guarded calls, each bound to its call, told once its
+    line is answered, and spent at
     the decision that admits the call's effect (`call/4`);
   - the run's emitter (`Opus.Emit`): its stream, the root whose
     emit budget it draws on, the authority its events are attributed by,
@@ -625,8 +626,9 @@ defmodule Opus.Attempt do
   - `{:fail, outcome}` closes the run failed with the outcome's error:
     `{:ok, message}`, the failure as the close recorded it, masked. An
     `abandoned` outcome is first counted against the athanor as a kill
-    whose native work may still run (`note_unreaped/3`), unless the run
-    waited at a question, where its guest was not computing, and closes
+    whose native work may still run (`note_unreaped/3`), unless the run,
+    or a child it waited for, waited at a question, where no guest was
+    computing, and closes
     uncertain (`Opus.Close.abandoned/3`): what the run did is not known.
     A root whose time ended while a guarded call of its waited at its
     question, and nothing else of it is in doubt, closes as that
@@ -1728,12 +1730,13 @@ defmodule Opus.Attempt do
   # and what the run did is not known, so it closes uncertain under the
   # runtime's message. One that waited at a question was not computing, so
   # its kill is not counted, whatever else of it is in doubt; and it closes
-  # as that where nothing is (`unanswered?/2`).
+  # as that where nothing is (`unanswered?/2`). Nor is a parent's whose
+  # child waited so to the parent's own time, though it closes uncertain.
   defp run({:fail, %Outcome{status: :failed} = outcome}, state) do
     if names_outcome?(state, outcome) do
       waiting = outcome.abandoned and Enum.any?(state.numbers, &waits?(state, &1))
 
-      if outcome.abandoned and not waiting,
+      if outcome.abandoned and not waiting and not child_waited?(state),
         do: note_unreaped(state.ctx.instance, state.ctx.athanor_id, state.execution_id)
 
       state = recording(state, outcome)
@@ -1954,7 +1957,7 @@ defmodule Opus.Attempt do
   defp number(state, ask_no, {op, digest}) do
     case Map.fetch(state.numbers, ask_no) do
       :error -> :unbound
-      {:ok, {^op, ^digest, :bound}} -> :bound
+      {:ok, {^op, ^digest, held}} when held in [:bound, :told] -> :bound
       {:ok, {^op, ^digest, :spent}} -> {:error, :spent}
       {:ok, _another} -> {:error, :call_mismatch}
     end
@@ -1962,6 +1965,13 @@ defmodule Opus.Attempt do
 
   defp bound(state, ask_no, {op, digest}),
     do: %{state | numbers: Map.put(state.numbers, ask_no, {op, digest, :bound})}
+
+  # The line of the bound number answered, and its runner told: the call is
+  # the guest's to make from here, so the run waits on it no more, whether
+  # or not the call is then let through.
+  defp told(state, ask_no) do
+    update_in(state.numbers[ask_no], fn {op, digest, _bound} -> {op, digest, :told} end)
+  end
 
   defp spent(state, ask_no, {op, digest}),
     do: %{state | numbers: Map.put(state.numbers, ask_no, {op, digest, :spent})}
@@ -1985,6 +1995,18 @@ defmodule Opus.Attempt do
 
   defp unanswered?(_child, _outcome), do: false
 
+  # A child's time is capped by its parent's, so one that waited to the
+  # parent's end asked until then; one that ended before asked for less.
+  defp child_waited?(%{reached: true, run_deadline: deadline} = state) when is_integer(deadline),
+    do:
+      Sanctum.Questions.root_waited?(
+        state.ctx,
+        state.root_execution_id,
+        DateTime.from_unix!(deadline, :millisecond)
+      )
+
+  defp child_waited?(_state), do: false
+
   defp time_ended?(%{run_deadline: deadline}),
     do: is_integer(deadline) and System.system_time(:millisecond) >= deadline
 
@@ -1992,20 +2014,20 @@ defmodule Opus.Attempt do
   defp requested?(_unspent), do: false
 
   # Whether the call numbered `ask_no` waits on its person, or was allowed
-  # and never posted again.
+  # in the last instant and its runner not yet told (`told/2`).
   defp waits?(state, {ask_no, {op, _digest, :bound}}) do
     case Sanctum.Questions.wait(state.ctx, state.attempt, ask_no, 0) do
       :pending -> true
       {:answer, :asked} -> true
-      # A guest told of its own ask's allow goes on from it; a guarded
-      # call's is posted again, which spends its number.
+      # A guest hears of its own ask's allow from its wait, and goes on; a
+      # guarded call's is posted again, and told here.
       {:answer, :allowed} -> op != :question_ask
       {:answer, {:allowed, _entry}} -> true
       {:answer, _denied_or_unread} -> false
     end
   end
 
-  defp waits?(_state, _spent), do: false
+  defp waits?(_state, _told_or_spent), do: false
 
   # Whether a guarded call of the run was let through: what it did stands.
   defp let_through?(state),
@@ -2039,8 +2061,11 @@ defmodule Opus.Attempt do
           Close.fail(state.close, masking_set(state), :asked)
         end)
 
+      :pending ->
+        {:reply, {:ok, :pending}, state}
+
       decision ->
-        {:reply, {:ok, decision}, state}
+        {:reply, {:ok, decision}, told(state, ask_no)}
     end
   end
 

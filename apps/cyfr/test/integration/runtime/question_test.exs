@@ -49,6 +49,9 @@ defmodule Cyfr.QuestionTest do
            __DIR__
          )
   @probe_wit Path.expand("../../../../../tests/wasm/question_probe/wit", __DIR__)
+  # The probe of every import, which sleeps and fetches as it is told.
+  @imports_probe Path.expand("../../../../../tests/wasm/probe/probe.wasm", __DIR__)
+  @imports_wit Path.expand("../../../../../tests/wasm/probe/wit", __DIR__)
 
   @asks [
     %{"name" => "delete_table", "title" => "delete a table"},
@@ -257,6 +260,8 @@ defmodule Cyfr.QuestionTest do
 
   # The call document of the probe's `api#run`, asking before each of
   # `statements`.
+  defp slot_key(ctx), do: Opus.Attempt.slot_key(ctx.instance, ctx.athanor_id)
+
   defp run_call(statements),
     do: %{"function" => "api#run", "args" => %{"statements" => statements}}
 
@@ -823,13 +828,98 @@ defmodule Cyfr.QuestionTest do
       for _ <- 1..6, do: opened!()
     end
 
-    key = Opus.Attempt.slot_key(ctx.instance, ctx.athanor_id)
-    refute Map.has_key?(Prima.Slots.status(Opus.Slots).unreaped, key)
+    refute Map.has_key?(Prima.Slots.status(Opus.Slots).unreaped, slot_key(ctx))
 
     # The next run is admitted, asks and is answered.
     {id, task} = start!(ctx, ctx |> publish!("question-probe-tenth"), ["DROP TABLE users"])
     assert {:ok, _} = answer(ctx, opened!(), "allow")
     assert answers!(id, task) == ~w(allowed)
+  end
+
+  # A parent waits for its child, and the child for its person: neither
+  # computes, though the parent, whose child may have done its work, closes
+  # uncertain.
+  test "nine parents whose time ends while a child waits at its question refuse nothing",
+       %{ctx: ctx, ref: probe} do
+    app = nested!(ctx, "nine-parents", [probe], %{"timeout" => "3s"})
+    steps = Probe.steps([probe_call(probe)])
+
+    for _round <- 1..3 do
+      tasks = for _ <- 1..3, do: ctx |> start!(app, steps) |> elem(1)
+      ended = Task.await_many(tasks, 120_000)
+      assert Enum.all?(ended, &match?({:error, {:uncertain, "Execution timeout" <> _}}, &1))
+      TwoServices.settled!()
+    end
+
+    refute Map.has_key?(Prima.Slots.status(Opus.Slots).unreaped, slot_key(ctx))
+  end
+
+  # The child's wait ended before its parent's time, so what the parent did
+  # after it is its own.
+  test "a parent that goes on computing after its child was left at a question is counted",
+       %{ctx: ctx} do
+    probe = publish!(ctx, "question-probe-short", limits: %{"timeout" => "2s"})
+    app = nested!(ctx, "goes-on", [probe], %{"timeout" => "5s"})
+    steps = Probe.steps([probe_call(probe), %{"sleep" => 60_000}])
+    {_id, task} = start!(ctx, app, steps)
+
+    assert {:error, {:uncertain, "Execution timeout" <> _}} = Task.await(task, 120_000)
+    assert Prima.Slots.status(Opus.Slots).unreaped[slot_key(ctx)] == 1
+  end
+
+  # Allowed by a standing always with no card shown, refused at its
+  # address, then left running to its time: it was never waiting.
+  test "a run that goes on from an allowed request its address refused is counted, and is not " <>
+         "said to wait",
+       %{ctx: ctx} do
+    name = "after-allow-#{System.unique_integer([:positive])}"
+
+    caps = %{
+      "egress" => %{
+        "domains" => ["127.0.0.1"],
+        "methods" => ["GET"],
+        "schemes" => ["http"],
+        "private_ips" => []
+      },
+      "limits" => %{"timeout" => "3s"}
+    }
+
+    {:ok, _entry} =
+      Compendium.Registry.publish_bytes(
+        ctx,
+        File.read!(@imports_probe),
+        %{
+          name: name,
+          version: "1.0.0",
+          manifest: Jason.encode!(%{"name" => name, "version" => "1.0.0", "caps" => caps})
+        },
+        unit_files: Probe.wit_unit_files(@imports_wit)
+      )
+
+    line = "http 127.0.0.1"
+    always = %Prima.Question.Standing{effect: :allow, caller: :person}
+    digest = Sanctum.Questions.line_digest(line)
+    {:ok, _standing} = Sanctum.Questions.set(ctx, "local", name, line, digest, always)
+
+    fetch = %{
+      "method" => "get",
+      "url" => "http://127.0.0.1:9/x",
+      "headers" => [],
+      "body" => "",
+      "fill" => 0,
+      "connection" => nil,
+      "end" => true
+    }
+
+    {_id, task} =
+      start!(ctx, "r:local." <> name, %{
+        "function" => "test:probe/api@0.1.0#in-turn",
+        "args" => %{"ops" => [%{"fetch" => fetch}, %{"sleep" => 60_000}]}
+      })
+
+    assert {:error, {:uncertain, "Execution timeout" <> _}} = Task.await(task, 120_000)
+    assert {:ok, []} = Sanctum.Questions.pending(ctx)
+    assert Prima.Slots.status(Opus.Slots).unreaped[slot_key(ctx)] == 1
   end
 
   # The shipped reagents as they are, at a time short enough to run out:
@@ -906,8 +996,9 @@ defmodule Cyfr.QuestionTest do
   # ---------------------------------------------------------------------------
 
   # The nested probe published as a reagent of the person's own under
-  # `name`, naming `static` as its static dependencies: its reference.
-  defp nested!(ctx, name, static) do
+  # `name`, naming `static` as its static dependencies, under `limits`
+  # where given: its reference.
+  defp nested!(ctx, name, static, limits \\ nil) do
     manifest =
       %{"name" => name, "version" => "1.0.0"}
       |> then(fn manifest ->
@@ -915,6 +1006,11 @@ defmodule Cyfr.QuestionTest do
           do: manifest,
           else:
             Map.put(manifest, "dependencies", %{"static" => Enum.map(static, &%{"ref" => &1})})
+      end)
+      |> then(fn manifest ->
+        if limits,
+          do: Map.put(manifest, "caps", %{"limits" => Map.merge(@limits, limits)}),
+          else: manifest
       end)
 
     {:ok, _entry} =

@@ -414,6 +414,31 @@ defmodule Opus.Host.EgressTest do
       assert Resolver.looked_up() == []
     end
 
+    # The line is answered and the attempt has said so: what the guest does
+    # with a request then refused at its address is its own, and no wait.
+    for standing <- [false, true] do
+      test "a run that went on from an allowed request its address refused is counted, " <>
+             "#{if standing, do: "a standing always", else: "its person"} having allowed it" do
+        {fixture, ctx} = watched!(["wttr.in"], timeout_ms: 1_500)
+        url = "https://wttr.in/"
+
+        if unquote(standing) do
+          always!(fixture, host_line(url))
+        else
+          assert {:error, :asked} = pin(fixture, url, :fetch, ask_no: 1)
+          answer!(ctx, "http wttr.in", %{"effect" => "allow", "lasts" => "once"})
+        end
+
+        assert {:error, :resolution} = pin(fixture, url, :fetch, ask_no: 1)
+        assert waiting(ctx) == []
+
+        assert {:error, {:uncertain, "Execution timeout after 1500ms"}} =
+                 AttemptFixtures.time_ends!(fixture)
+
+        assert AttemptFixtures.unreaped(fixture) == 1
+      end
+    end
+
     # A request can fail once it was sent, and CYFR is not told how it
     # ended: a run that made one closes uncertain, though its next one
     # only waited at its question.
