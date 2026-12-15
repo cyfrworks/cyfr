@@ -168,6 +168,9 @@ func TestUpForceReadsAStoppedCYFRsOwnImage(t *testing.T) {
 		"another folder mounted": func(s *updateScenario) {
 			s.edit("docker-compose.yml", strings.Replace(older, "./data:/app/data", "/mnt/disk:/app/data", 1))
 		},
+		"a folder beside it mounted": func(s *updateScenario) {
+			s.edit("docker-compose.yml", strings.Replace(older, "./data:/app/data", "../data:/app/data", 1))
+		},
 		"an override file":          func(s *updateScenario) { s.edit("docker-compose.override.yml", "services: {}\n") },
 		"a hosting machine's CYFRs": func(s *updateScenario) { s.edit("data/cyfrs/one/cyfr.db", "sqlite") },
 	} {
