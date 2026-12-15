@@ -23,6 +23,11 @@ defmodule Sanctum.Webhook do
   Whether the target exports the function is asked at each delivery, as
   the reference itself is resolved there.
 
+  A delivery carries no key, so a key narrowed to named tools creates,
+  updates and rotates only a webhook whose target it names
+  (`Sanctum.ApiKey.admit_tool/2`), and is refused before anything else is
+  asked; it lists and revokes any.
+
   Unlike API keys (which are hashed for indexed lookup), webhook secrets must
   be reproducible at verification time — every inbound POST recomputes the
   HMAC against the stored secret. So secrets are encrypted at rest via the
@@ -115,7 +120,8 @@ defmodule Sanctum.Webhook do
       when is_binary(name) and is_binary(target_ref) do
     athanor_id = athanor!(ctx)
 
-    with :ok <- check_replay_decision(opts),
+    with :ok <- key_admits(ctx, target_ref),
+         :ok <- check_replay_decision(opts),
          {:ok, ref} <- target(target_ref),
          :ok <- validate_function(function),
          {:ok, args_template_json} <- encode_args_template(Map.get(opts, :args_template, %{})),
@@ -244,6 +250,7 @@ defmodule Sanctum.Webhook do
     athanor_id = athanor!(ctx)
 
     with {:ok, normalized} <- normalize_update_attrs(attrs),
+         :ok <- update_admitted(ctx, name, normalized),
          :ok <- maybe_validate_function(normalized),
          :ok <- maybe_validate_target_ref(ctx, normalized),
          :ok <- check_replay_transition(ctx.instance, athanor_id, name, normalized, attrs),
@@ -255,6 +262,22 @@ defmodule Sanctum.Webhook do
            ) do
       get(ctx, name)
     end
+  end
+
+  # A delivery runs its target with no key at all, so wherever a key would
+  # set what a webhook calls, or be handed the secret that has it called,
+  # it is asked what a run of the target started now would be asked
+  # (`Opus.run_root/4`): a key narrowed to named tools may have no other.
+  defp key_admits(ctx, target_ref),
+    do: Sanctum.ApiKey.admit_tool(ctx, {:reagent, target_ref})
+
+  # Asked of the target the update leaves, whichever field it changes: the
+  # function and the arguments are what the target is called with.
+  defp update_admitted(ctx, _name, %{target_ref: target_ref}), do: key_admits(ctx, target_ref)
+
+  defp update_admitted(ctx, name, _keeps_its_target) do
+    with {:ok, row} <- WebhookStorage.get_by_name(actor!(ctx), name),
+         do: key_admits(ctx, row.target_ref)
   end
 
   # The create-time decision is a one-shot unless this runs too. Clearing a
@@ -488,6 +511,7 @@ defmodule Sanctum.Webhook do
       |> DateTime.truncate(:microsecond)
 
     with {:ok, existing} <- get(ctx, name),
+         :ok <- key_admits(ctx, existing.target_ref),
          {:ok, hold} <- Sanctum.Issuance.device_hold(ctx),
          :ok <-
            Sanctum.Consent.Authz.confirm(ctx, :credential_issuance, %{

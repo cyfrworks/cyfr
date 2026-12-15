@@ -52,8 +52,8 @@ defmodule Sanctum.ApiKey do
     {"entry_read",
      "Read the metadata and files of reagents and tinctures, discover published ones and list the models Aqua can use"},
     {"storage_read", "Read files, runs and logs"},
-    {"entry_manage", "Build and publish reagents and tinctures"},
-    {"storage_write", "Write files"},
+    {"entry_manage", "Add, reset and delete reagents and tinctures"},
+    {"storage_write", "Write files itself, while a reagent it runs asks you first"},
     {"admin", "Manage keys, webhooks and programs"},
     {"vault_read", "List OAuth clients"}
   ]
@@ -659,10 +659,11 @@ defmodule Sanctum.ApiKey do
   defp looks_like_key?(key), do: String.starts_with?(key, Prima.CredentialShape.api_key_prefix())
 
   @doc """
-  Whether the key a context acts with may start `target`: `{:reagent,
-  reference}`, the reagent a run is rooted at, or `{:outside, name}`, an
-  outside server's `server:tool`. The caller says which kind it starts;
-  the name never decides it. A context of no key, and a key with no
+  Whether the key a context acts with may start `target`, now or by what
+  it sets to run later (a schedule, a feed, a webhook), which runs with
+  no key of its own: `{:reagent, reference}`, the reagent a run is rooted
+  at, or `{:outside, name}`, an outside server's `server:tool`. The
+  caller says which kind it starts; the name never decides it. A context of no key, and a key with no
   tools, may; a key with tools may start only those it lists of that
   kind: a reagent whatever its version, an outside tool exactly as
   written. A key whose row cannot be read now (revoked, suspended, gone)

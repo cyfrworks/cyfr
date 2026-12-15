@@ -18,8 +18,8 @@ defmodule Opus.Schedules.Provider do
   refused when that moved since (`Arca.CronSchedule.update/4`, under the
   row's lock) or when it names none; what it does not name it does not
   write. A `create` is described by its own preflight
-  (`described_create/2`), so a request that names no time, or an input
-  its target cannot run, is refused before anyone is asked. A `list`
+  (`described_create/2`), so a request that names no time, or a function
+  its reagent does not have, is refused before anyone is asked. A `list`
   answers whether `more` remain and the `next_offset` to ask for, and
   `order: next_run` lists the active schedules that will run, soonest of
   all first. A `delete` is described by the live schedule it names
@@ -58,8 +58,16 @@ defmodule Opus.Schedules.Provider do
   exactly those two members, its function a canonical name. It is
   required when a schedule of a reagent is made, or a line for Aqua is
   turned into one, and an update that names an input names a call; any
-  other input is `invalid_argument` and nothing is written. Each fire runs
-  the call as it is stored (`Opus.Schedules.Scheduler`).
+  other input is `invalid_argument` and nothing is written. So is a
+  function the version it would run does not have, as its entry lists
+  them (`Compendium.inspect_entry/2`), at a create, a new input, a new
+  reference and a re-resolve; the arguments are the run's to check. Each
+  fire runs the call as it is stored (`Opus.Schedules.Scheduler`).
+
+  A fire carries no key, so a key narrowed to named tools creates,
+  updates, resumes and re-resolves only a schedule of a reagent it names
+  (`Sanctum.ApiKey.admit_tool/2`), whatever the update changes, and so no
+  line for Aqua; it lists, pauses and deletes any.
 
   ## A line for Aqua
 
@@ -77,7 +85,8 @@ defmodule Opus.Schedules.Provider do
   the store holds the same rule in its write's transaction
   (`Arca.CronSchedule.update/4`). Its name is a label, which the fire does
   not say: renaming, pausing, resuming and deleting one are a schedule's
-  ordinary writes, as for any schedule. No other agent is a schedule's
+  ordinary writes, as for any schedule (a key narrowed to named tools
+  neither renames nor resumes one). No other agent is a schedule's
   reference, and an Aqua line has no version to re-resolve.
 
   ## From a turn
@@ -663,21 +672,7 @@ defmodule Opus.Schedules.Provider do
           {:error, format_store_error(reason, id)}
 
         {:ok, schedule} ->
-          # No cap check here: the cap counts every non-deleted schedule, so a
-          # paused schedule still occupies its slot and resume never mints one.
-          case Arca.CronSchedule.update(
-                 Sanctum.Context.actor(ctx),
-                 schedule.id,
-                 Map.put(resumed_cursor(schedule), :status, "active")
-               ) do
-            {:ok, updated} ->
-              Opus.Schedules.Scheduler.resume(ctx.instance, updated.id)
-              Changes.changed(Sanctum.Context.actor(ctx), updated.id)
-              {:ok, format_schedule(updated)}
-
-            {:error, reason} ->
-              store_refusal(reason, id)
-          end
+          with :ok <- key_admits(ctx, schedule.reference), do: resumed(ctx, schedule, id)
       end
     end
   end
@@ -714,12 +709,14 @@ defmodule Opus.Schedules.Provider do
         {:error, {:invalid_argument, "A line for Aqua has no version to re-resolve"}}
 
       {:ok, schedule} ->
-        case Compendium.resolve(ctx, schedule.reference) do
-          {:ok, pinned, _metadata} ->
-            re_resolve_to(ctx, schedule, pinned, id)
+        with :ok <- key_admits(ctx, schedule.reference) do
+          case Compendium.resolve(ctx, schedule.reference) do
+            {:ok, pinned, _metadata} ->
+              re_resolve_to(ctx, schedule, pinned, id)
 
-          {:error, reason} ->
-            {:error, "Failed to re-resolve '#{schedule.reference}': #{Refusals.render(reason)}"}
+            {:error, reason} ->
+              {:error, "Failed to re-resolve '#{schedule.reference}': #{Refusals.render(reason)}"}
+          end
         end
     end
   end
@@ -989,15 +986,24 @@ defmodule Opus.Schedules.Provider do
   end
 
   # The version a reagent's schedule runs, resolved as the create binds
-  # it, and that the reagent is there; a line for Aqua runs none.
+  # it: one the caller's key may run, that is there and has the function
+  # called; a line for Aqua runs none.
   defp reagent(_ctx, %{"reference" => @aqua_line}), do: {:ok, %{}}
 
   defp reagent(ctx, args) do
-    with {:ok, reference, resolved} <-
+    with :ok <- key_admits(ctx, args["reference"]),
+         {:ok, reference, resolved} <-
            resolve_for_schedule(ctx, args["reference"], "create schedule"),
-         :ok <- verify_reagent_exists(ctx, resolved),
+         :ok <- verify_call(ctx, resolved, args["input"]),
          do: {:ok, %{reference: reference, resolved_reference: resolved}}
   end
+
+  # A schedule runs its reagent with no key at all, so every write that
+  # sets what one runs, or sets it going again, asks here what a run
+  # started now would be asked (`Opus.run_root/4`): a key narrowed to named
+  # tools schedules no other. A line for Aqua names no reagent, so no such
+  # key sets one going.
+  defp key_admits(ctx, reference), do: Sanctum.ApiKey.admit_tool(ctx, {:reagent, reference})
 
   defp target_input(%{"reference" => @aqua_line} = args), do: aqua_input(args)
 
@@ -1204,7 +1210,8 @@ defmodule Opus.Schedules.Provider do
   # resolved version. Its refusal answers as itself; only the store's
   # write is rendered as a storage error.
   defp re_resolve_to(ctx, schedule, pinned, id) do
-    with :ok <- verify_reagent_exists(ctx, pinned) do
+    with {:ok, call} <- stored_call(schedule),
+         :ok <- verify_call(ctx, pinned, call) do
       case Arca.CronSchedule.update(
              Sanctum.Context.actor(ctx),
              schedule.id,
@@ -1222,13 +1229,16 @@ defmodule Opus.Schedules.Provider do
     end
   end
 
-  # A reagent the registry does not hold is a sentence to act on; any
-  # other refusal of its inspection (its stored manifest damaged, the
-  # store unavailable) answers as itself, never as a missing reagent.
-  defp verify_reagent_exists(ctx, resolved_reference) do
+  # That the reagent is there and has the function the call names. A
+  # reagent the registry does not hold is a sentence to act on; any other
+  # refusal of its inspection (its stored manifest damaged, the store
+  # unavailable) answers as itself, never as a missing reagent.
+  defp verify_call(ctx, resolved_reference, %{"function" => function}) do
     case Compendium.inspect_entry(ctx, resolved_reference) do
-      {:ok, _} ->
-        :ok
+      {:ok, entry} ->
+        if Enum.any?(entry["functions"] || [], &(&1["name"] == function)),
+          do: :ok,
+          else: {:error, {:invalid_argument, "#{resolved_reference} has no function #{function}"}}
 
       {:error, {:not_found, _}} ->
         {:error,
@@ -1236,6 +1246,16 @@ defmodule Opus.Schedules.Provider do
 
       {:error, _} = refused ->
         refused
+    end
+  end
+
+  # The call a reagent's schedule holds, as its last write stored it; one
+  # that no longer reads is refused as an input that is no call, since
+  # nothing it says can be looked up or run.
+  defp stored_call(%{input: input}) do
+    case Prima.Call.decode(input || "") do
+      {:ok, call} -> {:ok, call}
+      {:error, _unread} -> {:error, {:invalid_argument, @call_input}}
     end
   end
 
@@ -1413,6 +1433,24 @@ defmodule Opus.Schedules.Provider do
     if DateTime.compare(floor, time) == :lt, do: DateTime.add(floor, 60, :second), else: floor
   end
 
+  # No cap check here: the cap counts every non-deleted schedule, so a
+  # paused schedule still occupies its slot and resume never mints one.
+  defp resumed(ctx, schedule, id) do
+    case Arca.CronSchedule.update(
+           Sanctum.Context.actor(ctx),
+           schedule.id,
+           Map.put(resumed_cursor(schedule), :status, "active")
+         ) do
+      {:ok, updated} ->
+        Opus.Schedules.Scheduler.resume(ctx.instance, updated.id)
+        Changes.changed(Sanctum.Context.actor(ctx), updated.id)
+        {:ok, format_schedule(updated)}
+
+      {:error, reason} ->
+        store_refusal(reason, id)
+    end
+  end
+
   # Where a resumed schedule's cursor goes: a recurring one's to its next
   # time; a once one's stays where it was while that is ahead, and one
   # whose time passed while it was paused, or whose fire the pause ended
@@ -1564,12 +1602,29 @@ defmodule Opus.Schedules.Provider do
   # The reference and input an update writes, as its target is a
   # reagent's (re-resolved as at create, and its input a call) or an Aqua
   # line's.
-  defp target_update(_ctx, _schedule, _args, update_attrs, {:aqua, attrs}),
-    do: {:ok, Map.merge(update_attrs, attrs)}
+  defp target_update(ctx, _schedule, _args, update_attrs, {:aqua, attrs}) do
+    with :ok <- key_admits(ctx, @aqua_line), do: {:ok, Map.merge(update_attrs, attrs)}
+  end
 
-  defp target_update(ctx, _schedule, args, update_attrs, :reagent) do
-    with {:ok, update_attrs} <- maybe_resolve_reference(ctx, args, update_attrs),
-         do: maybe_call_input(args, update_attrs)
+  defp target_update(ctx, schedule, args, update_attrs, :reagent) do
+    with :ok <- key_admits(ctx, args["reference"] || schedule.reference),
+         {:ok, update_attrs} <- maybe_resolve_reference(ctx, args, update_attrs),
+         {:ok, update_attrs} <- maybe_call_input(args, update_attrs),
+         :ok <- maybe_verify_call(ctx, schedule, args, update_attrs),
+         do: {:ok, update_attrs}
+  end
+
+  # The call is looked up only when the update names the reagent or the
+  # input: any other change leaves what the schedule runs.
+  defp maybe_verify_call(ctx, schedule, args, update_attrs) do
+    if is_binary(args["reference"]) or is_map_key(args, "input") do
+      left = Map.merge(Map.take(schedule, [:resolved_reference, :input]), update_attrs)
+
+      with {:ok, call} <- stored_call(left),
+           do: verify_call(ctx, left.resolved_reference, call)
+    else
+      :ok
+    end
   end
 
   defp maybe_call_input(%{"input" => input}, update_attrs) do
@@ -1588,8 +1643,7 @@ defmodule Opus.Schedules.Provider do
 
   defp maybe_resolve_reference(ctx, %{"reference" => reference}, update_attrs)
        when is_binary(reference) do
-    with {:ok, ref, resolved} <- resolve_for_schedule(ctx, reference, "update schedule reference"),
-         :ok <- verify_reagent_exists(ctx, resolved) do
+    with {:ok, ref, resolved} <- resolve_for_schedule(ctx, reference, "update schedule reference") do
       {:ok, update_attrs |> Map.put(:reference, ref) |> Map.put(:resolved_reference, resolved)}
     end
   end

@@ -52,8 +52,20 @@ defmodule Opus.Schedules.ProviderTest do
   end
 
   describe "who may schedule" do
-    # A plain API key's call, as a key's request reaches the tool.
-    defp key(ctx), do: %{ctx | auth_method: :api_key, api_key_id: "key_x", origin: :programmatic}
+    # A plain API key of the athanor, with no tools named: the tool reads
+    # the key a schedule is set by (`Sanctum.ApiKey.admit_tool/2`).
+    defp key(ctx) do
+      _owner = Sanctum.TestContext.owner!()
+      issuer = Sanctum.TestContext.issuer!(%{ctx | user_id: Arca.Test.Actor.owner_id()})
+
+      {:ok, %{api_key: raw}} =
+        Sanctum.TestContext.create_key(issuer, %{name: "plain", scope: ["execute"]})
+
+      {:ok, key} =
+        Sanctum.Caller.establish(ctx.instance, {:api_key, raw}, client_ip: "127.0.0.1", via: :mcp)
+
+      key
+    end
 
     test "a plain key creates, changes and removes a reagent's schedule, and is refused a line " <>
            "for Aqua",
@@ -577,6 +589,59 @@ defmodule Opus.Schedules.ProviderTest do
         assert {:error, :not_found} =
                  Arca.CronSchedule.get_by_id_or_name(Context.actor(ctx), name)
       end
+    end
+
+    test "a create, its request before anyone is asked, a new input, a new reagent and a newer " <>
+           "version are each refused a function the reagent does not have",
+         %{ctx: ctx} do
+      publish = fn name, version, guest ->
+        {:ok, _entry} =
+          Compendium.Registry.publish_bytes(
+            ctx,
+            Cyfr.Test.Guests.wasm(guest),
+            %{name: name, version: version, description: "A reagent"},
+            unit_files: Cyfr.Test.Guests.unit_files(guest)
+          )
+      end
+
+      publish.("echo", "1.0.0", :echo)
+      nonsense = %{"function" => "api#nonsense", "args" => %{}}
+
+      create = %{
+        "action" => "create",
+        "name" => "no-function",
+        "cron_expression" => "*/5 * * * *",
+        "reference" => "r:local.test",
+        "input" => nonsense
+      }
+
+      refused = {:invalid_argument, "r:local.test:1.0.0 has no function api#nonsense"}
+      assert Provider.handle("schedule", ctx, create) == {:error, refused}
+      assert Provider.described_create(ctx, create) == {:error, refused}
+      assert {:ok, %{schedules: []}} = Provider.handle("schedule", ctx, %{"action" => "list"})
+
+      {:ok, %{schedule_id: id, definition: read} = made} =
+        Provider.handle("schedule", ctx, %{create | "input" => @call})
+
+      for {change, reason} <- [
+            {%{"input" => nonsense}, refused},
+            {%{"reference" => "r:local.echo"},
+             {:invalid_argument, "r:local.echo:1.0.0 has no function api#run"}}
+          ] do
+        update =
+          Map.merge(change, %{"action" => "update", "schedule_id" => id, "definition" => read})
+
+        assert {change, Provider.handle("schedule", ctx, update)} == {change, {:error, reason}}
+      end
+
+      # A newer version without the function the schedule calls.
+      publish.("test", "1.1.0", :echo)
+
+      assert Provider.handle("schedule", ctx, %{"action" => "re_resolve", "schedule_id" => id}) ==
+               {:error, {:invalid_argument, "r:local.test:1.1.0 has no function api#run"}}
+
+      assert {:ok, ^made} =
+               Provider.handle("schedule", ctx, %{"action" => "get", "schedule_id" => id})
     end
 
     test "a call is stored as given, and get reads it back as that call", %{ctx: ctx} do

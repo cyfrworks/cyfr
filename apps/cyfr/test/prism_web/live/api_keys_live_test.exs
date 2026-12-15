@@ -21,21 +21,31 @@ defmodule PrismWeb.ApiKeysLiveTest do
   # N11: entry_read's checkbox says all it lets a key do, and nothing
   # else: read the metadata and files of reagents and tinctures, local
   # ones included, discover published ones, and list Aqua's models.
-  test "the read permission's box says it reads entries' metadata and files", %{conn: conn} do
+  #
+  # And no box says more than a key may do: publishing is a signed-in
+  # person's alone, and "Write files" never bounded what a reagent the key
+  # runs may write.
+  test "each permission's box says what it lets a key do, and no more", %{conn: conn} do
     {view, _} = conn |> log_in_user(test_user()) |> mount_athanor("/api-keys")
     render_click(view, "toggle_create")
 
-    label =
+    label = fn scope ->
       view
-      |> element(~s(input[phx-value-scope="entry_read"] + span))
+      |> element(~s(input[phx-value-scope="#{scope}"] + span))
       |> render()
       |> LazyHTML.from_fragment()
       |> LazyHTML.text()
       |> String.trim()
+    end
 
-    assert label ==
+    assert label.("entry_read") ==
              "Read the metadata and files of reagents and tinctures, discover published ones " <>
                "and list the models Aqua can use"
+
+    assert label.("entry_manage") == "Add, reset and delete reagents and tinctures"
+
+    assert label.("storage_write") ==
+             "Write files itself, while a reagent it runs asks you first"
   end
 
   test "the lite page offers the presets, and a key made from one keeps its tools on its row",
