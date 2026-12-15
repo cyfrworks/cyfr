@@ -245,7 +245,7 @@ ssh -L 4000:127.0.0.1:4000 "$SERVER"
 
 ## Production Configuration
 
-Everything has a default: accounts at cyfr.run, one SQLite database and local storage under `data/` in CYFR's folder. On Linux, once CYFR has started, no other account of the machine can open `data/`; `cyfr backup` and `cyfr restore` still work without sudo. A deployment variable is set in `.env` and read at boot; a platform setting is stored in the database and changed live by an administrator on **Settings**. [configuration-guide.md](configuration-guide.md) lists each with its default.
+Everything has a default: accounts at cyfr.run, one SQLite database and local storage under `data/` in CYFR's folder. On Linux, CYFR closes `data/` to the machine's other accounts when it starts. Where the disk or the folder's owner does not let it, the log of the `cyfr` service says so. A deployment variable is set in `.env` and read at boot; a platform setting is stored in the database and changed live by an administrator on **Settings**. [configuration-guide.md](configuration-guide.md) lists each with its default.
 
 ### Signing in and invitations
 

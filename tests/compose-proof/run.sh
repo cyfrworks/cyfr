@@ -2694,6 +2694,7 @@ enterprise_case() {
 # neither root nor the image's, can list nothing in it.
 data_closed() {
   local listed
+  [ -d "$WORK/data" ] || fail "$1 there is no data/"
   ! listed="$(ls -A "$WORK/data" 2>/dev/null)" ||
     fail "$1 another account of the machine lists data/ ($(stat -c %A "$WORK/data")): $(echo "$listed" | tr '\n' ' ')"
 }
