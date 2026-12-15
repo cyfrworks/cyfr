@@ -115,6 +115,7 @@ The page names who invited you, and to which thread. **Sign in with your account
 
 A link that has expired, been used or been revoked, whose issuer has since left the thread or been denied, or that was made before the CYFR was restored from a backup, says "This invitation can no longer be used."
 
+- **Everyone in a shared thread is equal**: each may add and remove people, the one who made it too.
 - **Leaving a shared thread**, or being removed from it, ends that seat and nothing else. Your athanor there and its sessions and devices are untouched.
 - **A new browser or device** starts with no saved addresses: you open each CYFR by its address or an invitation, and sign in there with the same account.
 

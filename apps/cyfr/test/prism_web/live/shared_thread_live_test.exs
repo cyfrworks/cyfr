@@ -400,7 +400,7 @@ defmodule PrismWeb.SharedThreadLiveTest do
     assert has_element?(pane, "#shared-people", waiting)
 
     # An add asks first, saying what it gives: the tinctures shared with
-    # this chat are the added person's to open.
+    # this chat are the added person's to open, and they may remove anyone.
     pane |> form("#shared-add", %{"person" => "@#{carol.namespace}"}) |> render_submit()
     render(panel)
 
@@ -408,7 +408,8 @@ defmodule PrismWeb.SharedThreadLiveTest do
              title: "Add #{carol.namespace} to this chat?",
              sentence:
                "Someone you add reads the whole chat, its earlier messages too, and can open " <>
-                 "the tinctures shared with it.",
+                 "the tinctures shared with it. Everyone in a chat is equal: each may add and " <>
+                 "remove people, the one who made it too.",
              label: "Add to chat"
            }
 

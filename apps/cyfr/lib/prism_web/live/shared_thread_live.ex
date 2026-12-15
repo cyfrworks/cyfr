@@ -185,8 +185,8 @@ defmodule PrismWeb.SharedThreadLive do
 
   # An add asks first, on the panel's layer, with what it gives: the
   # person added reads the whole chat, its earlier messages too, since a
-  # seat reads every line (`Arca.SharedMessages`), and can open the
-  # tinctures shared with it. The ask
+  # seat reads every line (`Arca.SharedMessages`), can open the tinctures
+  # shared with it, and may remove anyone, its maker too. The ask
   # overlays the chat, read whole at any width by keyboard and by touch.
   def handle_event("add", %{"person" => person}, socket) do
     case person_name(person) do
@@ -196,7 +196,8 @@ defmodule PrismWeb.SharedThreadLive do
            title: "Add #{name} to this chat?",
            sentence:
              "Someone you add reads the whole chat, its earlier messages too, and can open " <>
-               "the tinctures shared with it.",
+               "the tinctures shared with it. Everyone in a chat is equal: each may add and " <>
+               "remove people, the one who made it too.",
            label: "Add to chat",
            event: "add_confirmed",
            params: %{"person" => name}
