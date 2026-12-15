@@ -23,7 +23,7 @@ button.quiet{background:#33444a}.notice{background:#3b2a12;padding:.6rem;border-
 // on a page answering a refused PIN or passphrase typed with Return.
 var pages = template.Must(template.New("page").Parse(`<!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
-{{if or .Waiting .Unwatched .Unreached}}<meta http-equiv="refresh" content="2">{{end}}
+{{if or .Waiting .Unwatched .Unreached}}<meta http-equiv="refresh" content="{{if .Silent}}15{{else}}2{{end}}">{{end}}
 <title>CYFR</title><style>` + style + `</style>
 <main{{if .Proof}} data-proof="{{.Proof}}"{{end}}{{if .To}} data-to="{{.To}}"{{end}}>
 {{if .Notice}}<p class="notice" role="status">{{.Notice}}</p>{{end}}
@@ -35,7 +35,14 @@ var pages = template.Must(template.New("page").Parse(`<!doctype html>
 <p>{{.Lasting}}</p>
 {{else if .Unreached}}
 <h1>CYFR could not be reached</h1>
-<p>This device locked when CYFR stopped answering. Check that it is running: once it answers, this page asks for the {{if .Digits}}PIN{{else}}passphrase{{end}} again.</p>
+<p>This device is locked and CYFR does not answer. Check that it is running: once it answers, this page asks for the {{if .Digits}}PIN{{else}}passphrase{{end}} again.</p>
+{{if .Silent}}<h1>If it is running, let this computer in again</h1>
+<p>A CYFR restored from a backup answers only the computers it has let in since. On a device already in that CYFR, open <b>Devices</b>, then scan this code or paste the request below. A device that can only type takes the code.</p>
+<div class="qr">{{.QR}}</div>
+<p class="code" id="request">{{.Request}}</p>
+<button id="copy" type="button" class="quiet">Copy</button><script>{{.Copy}}</script>
+<dl><dt>Code</dt><dd>{{.RequestCode}}</dd><dt>Check</dt><dd>{{.RequestCheck}}</dd></dl>
+<p>Allow it there only if that device shows the same check.</p>{{end}}
 {{else if .Waiting}}
 <h1>CYFR is starting</h1>
 <p>This device opens CYFR once it answers. If it does not, run <code>cyfr up</code>; Ctrl+Alt+F2 opens a terminal.</p>

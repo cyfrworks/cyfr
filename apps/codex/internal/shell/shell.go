@@ -50,6 +50,7 @@ import (
 	"github.com/cyfr/codex/internal/account"
 	"github.com/cyfr/codex/internal/disk"
 	"github.com/cyfr/codex/internal/holder"
+	"github.com/cyfr/codex/internal/link"
 	"github.com/cyfr/codex/internal/ops"
 	"github.com/cyfr/codex/internal/refusal"
 )
@@ -91,6 +92,10 @@ type Config struct {
 	// in is refused for good, and spent then from the entry that keeps it
 	// (Clients, ClientRecord.Link).
 	Invitation string
+	// Ask asks a CYFR reached by its link to let this computer in, as
+	// Connect does (link.Tunnel.Ask): link.ErrNotLetIn is its silence. nil
+	// for any other CYFR.
+	Ask func(context.Context) error
 	// Passphrase holds the passphrase a software setup showed for every
 	// shell of one run of the program (the CYFR app's or a box's screen),
 	// so a setup left and come back to keeps the one it showed; nil holds
@@ -273,10 +278,11 @@ type Shell struct {
 	// typed is the name the last Set up or Make my account form carried,
 	// drawn into its field again where that form is shown after a refusal.
 	typed string
-	// unreached marks a lock CYFR's going away made, while its sentence is
-	// the notice: a reading that finds CYFR answering again clears both,
-	// only for the lock it was begun after (reached). Each such lock takes
-	// the next mark, from losses.
+	// unreached marks a lock CYFR's going away made, or an unlock that met
+	// its silence over the link, while its sentence is the notice: a
+	// reading that finds CYFR answering again clears both, only for the
+	// one it was begun after (reached). Each takes the next mark, from
+	// losses.
 	unreached, losses uint64
 	making            *making
 	// unfinished is an account being made that a run before this one
@@ -722,9 +728,12 @@ type View struct {
 	Code   string
 	AddURL string
 	Key    string
-	// Unreached is a lock page whose lock CYFR's going away made, until
-	// CYFR answers again.
+	// Unreached is a lock page whose lock CYFR's going away made, or whose
+	// unlock met its silence over the link, until CYFR answers again.
 	Unreached bool
+	// Request is this computer's request to a CYFR reached by its link,
+	// with the code and check beside it, on a lock page.
+	Request, RequestCode, RequestCheck string
 	// Service is the account service's origin: the add page is at it,
 	// which the device that approves must show beside the code, and so
 	// are the pages that remove a key whose PIN or passphrase is lost.
@@ -900,6 +909,11 @@ func (s *Shell) known() View {
 			"&alg=ed25519&kind=device&code=" + v.Code
 	case s.ch == nil:
 		v.Page, v.Service, v.Unreached = PageLocked, account.Directory{URL: s.cfg.Directory}.Origin(), s.unreached != 0
+		if k, err := link.ParseInstallKey(s.here.InstallKey); err == nil {
+			p := link.InstallPublic(k)
+			v.Request = link.Request(p)
+			v.RequestCode, v.RequestCheck = link.Code(p)
+		}
 	case s.confirm != nil:
 		v.Page, v.Confirm = PageConfirm, s.confirm
 	case s.passkey != nil:
@@ -1289,9 +1303,10 @@ func (s *Shell) directoryConfig(ctx context.Context) (account.Config, error) {
 
 // answers is nil when CYFR answers an HTTP request at its address now
 // with anything but a server's failure, which a proxy in front of a CYFR
-// that is starting answers, and otherwise why not.
-func (s *Shell) answers(ctx context.Context) error {
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+// that is starting answers, and otherwise why not: for one reached by its
+// link that does not answer, what the link says (Config.Ask).
+func (s *Shell) answers(parent context.Context) error {
+	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.cfg.Address+"/", nil)
 	if err != nil {
@@ -1299,6 +1314,11 @@ func (s *Shell) answers(ctx context.Context) error {
 	}
 	resp, err := s.cfg.Client.Do(req)
 	if err != nil {
+		if s.cfg.Ask != nil {
+			if silent := s.cfg.Ask(parent); silent != nil {
+				return silent
+			}
+		}
 		return err
 	}
 	resp.Body.Close()
@@ -1833,7 +1853,14 @@ func (s *Shell) unlock(ctx context.Context, secret []byte) string {
 	proof := s.issueProof()
 	if err := s.connect(ctx, key); err != nil {
 		key.Erase()
+		// Silent over the link, CYFR may not let this computer in any more:
+		// the lock page asks it from here (answers).
+		silent := errors.Is(err, ErrUnavailable) && s.cfg.Ask != nil && errors.Is(s.cfg.Ask(ctx), link.ErrNotLetIn)
 		s.say("%s", s.sentence(err))
+		if silent && s.current() {
+			s.losses++
+			s.unreached = s.losses
+		}
 	}
 	return proof
 }

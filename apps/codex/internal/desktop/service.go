@@ -843,21 +843,28 @@ func (s *Service) cancel(_ context.Context, _ uint64, req request) answer {
 // way on and its Try again press before either loads that CYFR's own page,
 // a load that takes the kept sign-in along on no connection of the shell's. A folder's CYFR
 // is asked at the press, so that whatever took a stopped one's port is
-// given none.
+// given none; one reached by its link is asked to let this computer in, as
+// a Connect asks it, and answers with this computer's request where it
+// does not, as after a restore.
 func (s *Service) again(run context.Context, epoch uint64) (answer, bool) {
 	s.mu.Lock()
-	here, home, open := s.here, s.committed.Home, s.pages != nil
+	here, linked, home, open := s.here, s.linked, s.committed.Home, s.pages != nil
 	s.mu.Unlock()
 	if !open {
 		return answer{}, false
 	}
 	var err error
-	if here != nil {
+	switch {
+	case here != nil:
 		err = here.Answers(run)
+	case linked != nil:
+		err = linked.tunnel.Ask(run)
 	}
 	switch {
 	case !s.live(epoch):
 		return answer{Error: lockedSentence}, true
+	case err != nil && linked != nil:
+		return linked.unanswered(err), true
 	case err != nil:
 		return answer{Home: home, Error: err.Error()}, true
 	}

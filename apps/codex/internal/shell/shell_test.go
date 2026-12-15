@@ -31,6 +31,7 @@ import (
 	"github.com/cyfr/codex/internal/account/accounttest"
 	"github.com/cyfr/codex/internal/disk"
 	"github.com/cyfr/codex/internal/holder"
+	"github.com/cyfr/codex/internal/link"
 )
 
 // box is one screen under test: its shell, its pages and the CYFR it
@@ -497,6 +498,88 @@ func theUnreachedSentenceGoes(t *testing.T, work bool) {
 		page := b.page()
 		return strings.Contains(page, `action="/unlock"`) && !strings.Contains(page, "could not be reached")
 	})
+}
+
+// The app's lock page at a CYFR reached by its link asks the link as
+// Connect does once that CYFR does not answer: silent to this computer, as
+// one restored from a backup is until it lets it in again, the page shows
+// this computer's request, its code and check, beside that CYFR may not be
+// running; a relay out of reach is this computer's connection, and shows
+// none. So it is whether the device locked as CYFR went or the person
+// locked it before. Let in, the page asks for the passphrase again, and
+// that one unlock opens CYFR.
+func TestLocked_AnOpenAppLearnsItMustBeLetInAgain(t *testing.T) {
+	for _, went := range []string{"open", "locked before"} {
+		t.Run(went, func(t *testing.T) {
+			home := newFakeHome(t)
+			var asked atomic.Pointer[error]
+			answer := func(err error) { asked.Store(&err) }
+			answer(nil)
+			key := link.NewInstallKey()
+			k, err := link.ParseInstallKey(key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			request := link.Request(link.InstallPublic(k))
+			code, check := link.Code(link.InstallPublic(k))
+			b := newBoxAt(t, home, t.TempDir(), home.accounts.URL(), func(c *Config) {
+				c.Clients = &memoryClients{c: ClientRecord{InstallKey: key}}
+				c.Ask = func(context.Context) error { return *asked.Load() }
+				over := *home.srv.Client()
+				over.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
+					if home.down.Load() && "http://"+r.Host == home.address() {
+						return nil, errors.New("no answer")
+					}
+					return http.DefaultTransport.RoundTrip(r)
+				})
+				c.Client = &over
+			})
+			b.srv = &Server{Shell: b.shell}
+			p := b.setUp("alice")
+			b.post("/saved", nil)
+			if !b.shell.Unlocked() {
+				t.Fatalf("the device did not open:\n%s", b.page())
+			}
+			if went == "locked before" {
+				b.post("/lock", nil)
+			}
+			home.down.Store(true)
+			answer(fmt.Errorf("%w (no answer)", link.ErrNotLetIn))
+			home.restoreWithout()
+			if went == "open" {
+				b.hides("CYFR gone away")
+			} else {
+				b.post("/unlock", url.Values{"secret": {p}})
+			}
+			becomesTrue(t, "this computer's request on the lock page", func() bool { return strings.Contains(b.page(), request) })
+			page := b.page()
+			for _, want := range []string{code, check, "Check that it is running", "Devices", "<svg"} {
+				if !strings.Contains(page, want) {
+					t.Errorf("the page has no %q:\n%s", want, page)
+				}
+			}
+			if strings.Contains(page, key) || strings.Contains(page, `action="/unlock"`) {
+				t.Fatalf("the page shows the key itself, or a form:\n%s", page)
+			}
+
+			answer(fmt.Errorf("%w (refused)", link.ErrRelayUnreached))
+			becomesTrue(t, "no request while the relay is out of reach", func() bool {
+				page := b.page()
+				return !strings.Contains(page, request) && strings.Contains(page, "<h1>CYFR could not be reached</h1>")
+			})
+
+			answer(nil)
+			home.down.Store(false)
+			becomesTrue(t, "the lock form once let in", func() bool {
+				page := b.page()
+				return strings.Contains(page, `action="/unlock"`) && !strings.Contains(page, "could not be reached")
+			})
+			b.post("/unlock", url.Values{"secret": {p}})
+			if !b.shell.Unlocked() {
+				t.Fatalf("the unlock once let in says:\n%s", b.page())
+			}
+		})
+	}
 }
 
 // termsBlip refuses the first request for the terms' text, as a moment's

@@ -281,6 +281,32 @@ test("Try again loads nothing until a Connect at that CYFR answered with a way o
   }
 })
 
+test("Try again at a link's CYFR that lets this computer in no more shows its request, and goes on once it is let in", async () => {
+  const PRIVATE = "http://h-xeypbemm44chehc5.localhost:4000"
+  const open = {cyfr: PRIVATE, next: "/"}
+  const join = {cyfr: PRIVATE, join: {request: "cyfr-join/1/" + "ab".repeat(32), code: "0123456789abcdef", check: "fedcba98", size: 29, path: "M4 4h1v1h-1z"}}
+  const answers = [join, join, open]
+  const {$, went} = await chooser("", open, open, ROAD + "&notice=unanswered", {setup: {"/bootstrap/connect": answers}})
+  $("again").onclick()
+  await settled()
+  assert.deepEqual([$("join").hidden, $("road").hidden, $("choose").hidden], [false, true, true])
+  assert.deepEqual([$("request").textContent, $("check").textContent], [join.join.request, "fedcba98"])
+  assert.equal(await wait(went), 3000, "asked again after three seconds")
+  assert.deepEqual(went.asked.at(-1), ["/bootstrap/connect", {again: true, address: PRIVATE}])
+  assert.deepEqual(went.pressed, [], "nothing of it loads before it lets this computer in")
+  await wait(went)
+  assert.deepEqual(went.pressed, ["/bootstrap/again"], "main's to open")
+
+  const left = await chooser("", open, open, ROAD + "&notice=unanswered", {setup: {"/bootstrap/connect": [join]}})
+  left.$("again").onclick()
+  await settled()
+  left.$("unjoin").fire("click")
+  await settled()
+  assert.deepEqual([left.$("join").hidden, left.$("road").hidden, left.$("choose").hidden], [true, false, true], "Cancel shows both ways on again")
+  await wait(left.went)
+  assert.deepEqual(left.went.pressed, [])
+})
+
 test("Try again shows only where main says the CYFR did not answer, and after a reload there", async () => {
   for (const notice of ["", "unforgotten", "unleft"]) {
     const {$} = await chooser("", OPEN, OPEN, ROAD + (notice ? `&notice=${notice}` : ""))
