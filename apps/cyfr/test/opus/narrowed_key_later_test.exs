@@ -127,12 +127,12 @@ defmodule Opus.NarrowedKeyLaterTest do
           "input" => %{"line" => "send the invitations"}
         })
 
-      {:ok, line: line}
+      {:ok, aqua_line: line}
     end
 
     test "one its person paused, its time passed, is not set going by a narrowed key, which may " <>
            "list, pause and delete it",
-         %{person: person, narrowed: narrowed, line: %{schedule_id: id} = line} do
+         %{person: person, narrowed: narrowed, aqua_line: %{schedule_id: id} = line} do
       assert {:ok, %{status: "paused"}} = schedule(narrowed, "pause", %{"schedule_id" => id})
 
       {:ok, _} =
@@ -151,7 +151,7 @@ defmodule Opus.NarrowedKeyLaterTest do
     end
 
     test "nothing of it is changed by a narrowed key; a key with no tools may, as before",
-         %{person: person, narrowed: narrowed, open: open, line: line} do
+         %{person: person, narrowed: narrowed, open: open, aqua_line: line} do
       for change <- [
             %{"missed_runs" => "catch_up", "catch_up_limit" => 5},
             %{"name" => "renamed"}
