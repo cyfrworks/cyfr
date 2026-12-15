@@ -548,7 +548,7 @@ func (o *outputs) end() ([]builderprotocol.Output, error) {
 				return o.sent, nil
 			}
 		}
-		return nil, &refusedOutput{stage: "compiling", message: "cargo exited 0 without producing " + o.plan.wasm}
+		return nil, &refusedOutput{stage: "compiling", message: "cargo made no " + o.plan.wasm + ": Cargo.toml needs crate-type = [\"cdylib\"] under [lib]"}
 	}
 	if len(o.sent) == 0 {
 		return nil, &refusedOutput{stage: "compiling", message: "the build produced no output files in dist/"}

@@ -687,6 +687,40 @@ defmodule Prism.FramesTest do
       assert handed == %{"kind" => "shared", "id" => thread_id, "title" => "Board"}
     end
 
+    test "a shared thread's canvas is named only the streams it is admitted there, and a thread of the person's own every one its version declares",
+         %{source: source, moon: moon} do
+      declared = ~w(cards.changes runs.changes system.changes frame.state)
+
+      card =
+        installed!(source, "shelf", %{
+          "entry" => "index.html",
+          "canvas" => %{"data" => declared}
+        })
+
+      handed = fn thread, card, desktop ->
+        t = shown(source, Frames.new(), thread, card)
+        %{id: frame} = Frames.get(t, {:canvas, thread.id})
+        {:ok, %{"canvas" => canvas}, _frame, _t} = Frames.handshake(t, frame, desktop)
+        Enum.map(canvas["streams"], & &1["name"])
+      end
+
+      assert Enum.sort(handed.(thread(moon), card, desktop())) == Enum.sort(declared)
+
+      {:ok, digest} = Frames.version_digest(source, card)
+
+      {:ok, page} =
+        Frames.page_card(%{
+          reference: %{publisher: "local", name: "shelf", version: "1.0.0"},
+          version_digest: digest,
+          manifest: card.manifest
+        })
+
+      shared = %{kind: "shared", id: Prima.UUID7.generate_id("sth"), title: "Board"}
+
+      assert Enum.sort(handed.(shared, page, Map.delete(desktop(), "prefs"))) ==
+               ~w(cards.changes frame.state)
+    end
+
     test "it runs the canvas it is handed and reads no layout, so a layout naming another canvas changes nothing",
          %{source: source, actor: actor, board: board, moon: moon} do
       {:ok, _revision} =

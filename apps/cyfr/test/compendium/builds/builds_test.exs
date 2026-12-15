@@ -409,7 +409,7 @@ defmodule Compendium.BuildsTest do
       assert {:error, reason} = compile(ctx)
 
       assert Sanctum.Refusals.render(reason) =~
-               ~r/^The build's files are saved in the entry, but the entry was not registered: The manifest is refused: needs\.api_key /
+               ~r/^The build did not finish: its files are saved, but the entry cannot be used yet. The manifest is refused: needs\.api_key /
 
       # The files it built are in the unit; no row stands for them.
       assert {:ok, @wasm} = Arca.get(Sanctum.Context.actor(ctx), @wasm_path)
@@ -449,7 +449,7 @@ defmodule Compendium.BuildsTest do
       assert {:error, reason} = compile(ctx)
 
       assert Sanctum.Refusals.render(reason) ==
-               "The build's files are saved in the entry, but the entry was not registered: " <>
+               "The build did not finish: its files are saved, but the entry cannot be used yet. " <>
                  "The reagent does not hold r:local.indicators:0.1.0 at #{digest}, which its " <>
                  "embeds pins; build it with the libraries embeds names."
 
@@ -476,7 +476,7 @@ defmodule Compendium.BuildsTest do
       assert {:ok, %{"error" => error}} = status(ctx, build_id)
 
       assert error =~
-               ~r/^The build's files are saved in the entry, but the entry was not registered: The manifest is refused: needs\.api_key /
+               ~r/^The build did not finish: its files are saved, but the entry cannot be used yet. The manifest is refused: needs\.api_key /
 
       refute registered?(ctx)
       ScriptedBuilder.await_builds()

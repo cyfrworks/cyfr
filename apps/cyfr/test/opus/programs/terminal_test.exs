@@ -219,6 +219,41 @@ defmodule Opus.Programs.TerminalTest do
       refute Map.has_key?(open, "home_id")
     end
 
+    test "the list and get say the program runs while its session does, to a key as to a person",
+         %{ctx: ctx, row: row} do
+      {:ok, %{api_key: raw}} =
+        Sanctum.TestContext.create_key(Sanctum.TestContext.issuer!(ctx), %{
+          name: "cli",
+          scope: ["admin"]
+        })
+
+      {:ok, key} =
+        Sanctum.Caller.establish(ctx.instance, {:api_key, raw}, client_ip: "127.0.0.1", via: :mcp)
+
+      said = fn caller ->
+        {:ok, %{programs: listed}} =
+          held("list", "programs", Operations.handle("programs", caller, %{"action" => "list"}))
+
+        {:ok, got} =
+          held(
+            "get",
+            "program",
+            Operations.handle("programs", caller, %{"action" => "get", "name" => row.name})
+          )
+
+        {Enum.find_value(listed, &(&1.name == row.name && &1.status)), got.status}
+      end
+
+      assert said.(key) == {"not running", "not running"}
+
+      {id, _session} = start!(ctx, row)
+      assert said.(key) == {"running", "running"}
+      assert said.(ctx) == {"running", "running"}
+
+      assert {:ok, :closed} = Programs.close(ctx, id)
+      assert said.(key) == {"not running", "not running"}
+    end
+
     test "is refused for what is not an enabled program of the caller's athanor, and for a bad size or bad words",
          %{ctx: ctx} do
       remote =

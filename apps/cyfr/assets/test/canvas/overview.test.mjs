@@ -14,6 +14,7 @@ import {describe, test} from "node:test"
 import {fixture} from "../sdk/support.mjs"
 
 import {
+  ATTENTION,
   BLANK,
   CARDS,
   EMPTY,
@@ -28,10 +29,10 @@ import {
   snapshotted,
   start,
   status
-} from "../../../../../seed/entries/local/t/overview/1.2.0/src/model.ts"
-import * as model from "../../../../../seed/entries/local/t/overview/1.2.0/src/model.ts"
+} from "../../../../../seed/entries/local/t/overview/1.3.0/src/model.ts"
+import * as model from "../../../../../seed/entries/local/t/overview/1.3.0/src/model.ts"
 
-const VERSION = new URL("../../../../../seed/entries/local/t/overview/1.2.0/", import.meta.url)
+const VERSION = new URL("../../../../../seed/entries/local/t/overview/1.3.0/", import.meta.url)
 const SCAFFOLD = new URL("../../../lib/compendium/scaffold.ex", import.meta.url)
 
 const read = (path) => readFileSync(new URL(path, VERSION), "utf8")
@@ -124,7 +125,7 @@ const figure = (view, id) => view.figures.find((f) => f.id === id)
 const keys = (cards) => cards.map((c) => [c.key, c.inside.map((i) => i.key)])
 
 describe("the streams", () => {
-  test("are the thread's cards, read by the vector's envelope, and the status, each opened once; ready() follows both opens, a refused one among them", async () => {
+  test("are the thread's cards, read by the vector's envelope, the status and what waits for the person, each opened once; ready() follows every open, a refused one among them", async () => {
     assert.equal(vector.stream, CARDS)
     assert.equal(vector.envelope.key, "id")
     assert.deepEqual(vector.envelope.reread, ["reset"])
@@ -134,8 +135,9 @@ describe("the streams", () => {
     const opened = sdk()
     const states = []
     const stop = start(opened.cyfr, (s) => states.push(s))
-    assert.deepEqual(opened.opens.map((o) => [o.name, o.subject]), [[CARDS, null], [SYSTEM, null]])
+    assert.deepEqual(opened.opens.map((o) => [o.name, o.subject]), [[CARDS, null], [SYSTEM, null], [ATTENTION, null]])
     opened.opens[0].accept()
+    opened.opens[2].accept()
     await settle()
     assert.equal(opened.calls.ready, 0)
     opened.opens[1].accept()
@@ -158,10 +160,11 @@ describe("the streams", () => {
     start(refused.cyfr, (s) => later.push(s))
     refused.opens[0].refuse(new Error("This canvas may not read the thread's cards."))
     refused.opens[1].refuse(new Error("This canvas may not read how your CYFR stands."))
+    refused.opens[2].refuse(new Error("This canvas may not read what waits for you."))
     await settle()
     assert.equal(refused.calls.ready, 1)
     assert.equal(later.at(-1).refusal, "This canvas may not read the thread's cards.")
-    assert.equal(refused.opens.length, 2)
+    assert.equal(refused.opens.length, 3)
   })
 })
 
@@ -179,6 +182,7 @@ describe("a shared thread", () => {
     assert.equal(overview(states.at(-1) ?? bound(EMPTY, SHARED), NOW).title, SHARED.title)
     opened.opens[0].accept()
     opened.opens[1].refuse(new Error("This canvas may not read how your CYFR stands."))
+    opened.opens[2].refuse(new Error("This canvas may not read what waits for you."))
     await settle()
     assert.equal(opened.calls.ready, 1)
     for (const it of workspace.picture) opened.opens[0].send(CARDS, it.kind === "thread" ? {...it, id: SHARED.id, title: SHARED.title, at_work: []} : it)
@@ -219,6 +223,45 @@ describe("the figures", () => {
     // Waits for you.
     assert.equal(figure(view, "open").value, String(view.open.length + view.openMore))
     assert.equal(view.status, "Needs you")
+  })
+
+  test("the first counts what waits in the top bar too, as the bar counts it, and says which wait there", async () => {
+    const opened = sdk()
+    const states = []
+    const stop = start(opened.cyfr, (s) => states.push(s))
+    const waits = () => {
+      const f = figure(overview(states.at(-1), NOW), "waits")
+      return [f.value, f.detail, f.lit, f.zero]
+    }
+    const asked = (id, kind = "question") => ({kind, id, label: "http wants a host", destination: {kind: "ref", ref: id}})
+    const told = opened.opens[2]
+    assert.equal(told.name, ATTENTION)
+    for (const open of opened.opens) open.accept()
+    await settle()
+
+    told.send("resync")
+    told.send(ATTENTION, asked("q1"))
+    told.send(ATTENTION, asked("c1", "confirmation"))
+    // What leads to a page is not in the bar's count: a run that failed.
+    told.send(ATTENTION, {kind: "failed_run", id: "r1", label: "http", destination: {kind: "page", page: "executions"}})
+    told.send("snapshot")
+    assert.deepEqual(waits(), ["2", "2 under “waiting” in the top bar", true, false])
+
+    for (const it of workspace.picture) opened.opens[0].send(CARDS, it)
+    opened.opens[0].send("snapshot")
+    assert.deepEqual(waits(), ["4", "2 here, 2 under “waiting” in the top bar", true, false])
+
+    told.send(ATTENTION, {kind: "removed", id: "q1", destination: null, outcome: "expired"})
+    assert.equal(waits()[0], "3")
+    // A fresh picture stands only once it is whole.
+    told.send("resync")
+    assert.equal(waits()[0], "3")
+    told.send("snapshot")
+    assert.deepEqual(waits(), ["2", "Nothing answered yet", true, false])
+    told.send(ATTENTION, asked("q2"))
+    told.send("denied")
+    assert.equal(waits()[0], "2")
+    stop()
   })
 
   test("count what finished today in the person's zone, the cards not sent among them, and when you last answered", () => {
@@ -394,15 +437,15 @@ describe("the acts", () => {
 })
 
 describe("the manifest", () => {
-  test("is the overview at 1.2.0, reading the cards and the status, with an answer and a dismissal its only acts", () => {
+  test("is the overview at 1.3.0, reading the cards, the status and what waits for the person, with an answer and a dismissal its only acts", () => {
     const m = manifest()
     assert.equal(m.name, "overview")
-    assert.equal(m.version, "1.2.0")
+    assert.equal(m.version, "1.3.0")
     assert.equal(m.type, undefined)
     const block = m.tincture
     assert.deepEqual(Object.keys(block).sort(), ["build", "canvas", "entry", "icon", "tagline"])
     assert.deepEqual(Object.keys(block.canvas).sort(), ["acts", "data"])
-    assert.deepEqual(block.canvas.data, [CARDS, SYSTEM])
+    assert.deepEqual(block.canvas.data, [CARDS, SYSTEM, ATTENTION])
     assert.deepEqual(block.canvas.acts, ["answer.words", "dismiss"])
   })
 

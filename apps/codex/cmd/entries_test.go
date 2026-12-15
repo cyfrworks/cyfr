@@ -148,6 +148,40 @@ func TestListAndSearch_ByKind(t *testing.T) {
 	}
 }
 
+// Each row's VERSION is its own, whatever newer version of the entry is
+// held or on the registry: "(remote)" on one not held, and the update a
+// registry offers on the row of the newest held or of the newer one.
+func TestSearch_EachRowsVersionIsItsOwn(t *testing.T) {
+	row := func(version, local, remote string, held []any, update bool) map[string]any {
+		fields := map[string]any{"entry_ref": "r:local.greeting:" + version, "kind": "r", "version": version,
+			"local_version": local, "held_versions": held, "update_available": update}
+		if remote != "" {
+			fields["remote_latest"] = remote
+		}
+		return fields
+	}
+	for _, c := range []struct {
+		row  map[string]any
+		want string
+	}{
+		{row("0.1.0", "0.2.0", "", []any{"0.1.0"}, false), "0.1.0"},
+		{row("0.2.0", "0.2.0", "", []any{"0.2.0"}, false), "0.2.0"},
+		{row("0.1.0", "0.2.0", "0.3.0", []any{"0.1.0"}, true), "0.1.0"},
+		{row("0.2.0", "0.2.0", "0.3.0", []any{"0.2.0"}, true), "0.2.0 → 0.3.0"},
+		{row("0.3.0", "0.2.0", "0.3.0", []any{"0.2.0"}, true), "0.2.0 → 0.3.0"},
+		{row("0.1.0", "0.2.0", "0.2.0", []any{}, false), "0.1.0 (remote)"},
+	} {
+		forgetFlags(t, "search")
+		out, err := runCLI(t, newCLIServer(t, "", contractRows(t, "entry.search", "results", "entries", c.row)), "search", "greeting", "--versions")
+		if err != nil {
+			t.Fatalf("cyfr search greeting --versions: %v", err)
+		}
+		if want := c.row["entry_ref"].(string) + "  reagent  " + c.want + " "; !strings.Contains(out, want) {
+			t.Errorf("%v printed no %q:\n%s", c.row, want, out)
+		}
+	}
+}
+
 // cyfr search says what the registry's half answered: a failed search's
 // warning prints whatever the rows, and a registry that answered with
 // nothing says so after the local rows. An embeddable search never asks

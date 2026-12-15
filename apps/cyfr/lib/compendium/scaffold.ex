@@ -282,7 +282,11 @@ defmodule Compendium.Scaffold do
                "in place, or scaffold a new version or name"}
 
           Arca.exists?(Sanctum.Context.actor(ctx), path) ->
-            {:error, "Entry already exists: #{local_ref(kind, name, version)}"}
+            # Files stand here whether or not a build of them ever did, so
+            # the sentence claims no entry that works.
+            {:error,
+             "There are already files for #{local_ref(kind, name, version)}, so nothing was " <>
+               "made. Files are not a build: inspect the entry to see whether it is built."}
 
           true ->
             :ok

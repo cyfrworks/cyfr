@@ -119,6 +119,10 @@ type Client struct {
 	// whichever command makes it. Nil runs every call.
 	Destroy DestroyFunc
 
+	// Refused, when set, answers every request, and none is sent: BaseURL
+	// is known to serve no CYFR.
+	Refused error
+
 	httpClient *http.Client
 	nextID     atomic.Int64
 }
@@ -603,6 +607,9 @@ func withRequestID(err error, requestID string) error {
 }
 
 func (c *Client) doRequestOnce(ctx context.Context, req JSONRPCRequest, progressToken, confirmationID string, withdraw bool, onProgress ProgressFunc) (*JSONRPCResponse, error) {
+	if c.Refused != nil {
+		return nil, c.Refused
+	}
 	req.Params = withMeta(req.Params, progressToken, confirmationID, withdraw)
 
 	body, err := json.Marshal(req)

@@ -238,6 +238,19 @@ defmodule Sanctum.Streams do
     end
   end
 
+  @doc """
+  Whether a canvas bound to a shared thread is admitted the declared stream
+  `name`: the thread's cards, state and tells, and no other. The shell names
+  such a canvas these streams alone, so it asks for none it is refused.
+  """
+  @spec shared_thread_reads?(String.t()) :: boolean()
+  def shared_thread_reads?(name) when is_binary(name) do
+    case Catalog.lookup_stream(name) do
+      {:ok, {_provider, stream}} -> Map.has_key?(@shared_rows, stream.topic)
+      :miss -> false
+    end
+  end
+
   # A frame bound to a shared thread reads that thread's cards, state and
   # tells, and a visit's frame its share's state and tells, and nothing
   # of the athanor of the person viewing it.

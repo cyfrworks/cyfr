@@ -157,7 +157,7 @@ export default function Overview() {
 
 // A figure: what it counts, its number and the line under it, which wraps
 // with each separator kept with what it follows and each number with its
-// word. The first lights while a card waits on the person.
+// word. The first lights while something waits on the person.
 function FigureBox({ figure }: { figure: Figure }) {
   const classes = ["fig", figure.lit && "lit", figure.zero && "zero"].filter(Boolean).join(" ");
   const detail = figure.detail.replace(/ · /g, "\u00a0· ").replace(/(\d) /g, "$1\u00a0");

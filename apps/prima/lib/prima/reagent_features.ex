@@ -95,10 +95,12 @@ defmodule Prima.ReagentFeatures do
   the run alone to a private temporary folder and removed after it. Its
   decoded answer is what `Prima.JsonForm.functions/2` compares
   (registration, `Compendium.Registry`). Its standard output is read up
-  to `wit_max_bytes/0`; its standard error goes nowhere. Anything the
-  validator does not read, a folder file whose path is not `wit_path?/1`
-  or is named twice, and an answer past its bound or not a JSON object
-  are `:wit_invalid`; no validator, or no answer by the
+  to `wit_max_bytes/0`; its standard error goes nowhere, but for a folder
+  it does not read: what it says is wrong and where, cut to
+  200 characters, is `{:wit_invalid, why}`, each path under `wit/`. Any
+  other answer it does not read, a folder file whose path is not
+  `wit_path?/1` or is named twice, and an answer past its bound or not a
+  JSON object are `:wit_invalid`; no validator, or no answer by the
   deadline, is `:reagent_validator_unavailable`.
   """
 
@@ -206,7 +208,8 @@ defmodule Prima.ReagentFeatures do
   folder, decoded (see "A reagent's WIT" above).
   """
   @spec wit(binary() | wit_folder()) ::
-          {:ok, map()} | {:error, :wit_invalid | :reagent_validator_unavailable}
+          {:ok, map()}
+          | {:error, :wit_invalid | {:wit_invalid, String.t()} | :reagent_validator_unavailable}
   def wit(input) when is_binary(input) or (is_tuple(input) and elem(input, 0) == :folder) do
     label = if is_binary(input), do: Prima.Digest.sha256(input), else: "a WIT folder"
 
@@ -231,7 +234,9 @@ defmodule Prima.ReagentFeatures do
   end
 
   @wit_bytes ~S(exec 2>/dev/null; size=$0; validator=$1; /usr/bin/head -c "$size" | "$validator" component wit --json)
-  @wit_folder ~S(exec 2>/dev/null </dev/null; "$0" component wit --json "$1")
+  # A folder it does not read is read again for what it says of it.
+  @wit_folder ~S(exec 2>/dev/null </dev/null; "$0" component wit --json "$1" || { "$0" component wit "$1" 2>&1 >/dev/null; exit 1; })
+  @why_max 200
 
   defp describe(validator, bytes, label) when is_binary(bytes) do
     ["-c", @wit_bytes, Integer.to_string(byte_size(bytes)), validator]
@@ -249,7 +254,7 @@ defmodule Prima.ReagentFeatures do
 
       try do
         case write_folder(dir, files) do
-          :ok -> ["-c", @wit_folder, validator, dir] |> wit_run("") |> wit_answer(label)
+          :ok -> ["-c", @wit_folder, validator, dir] |> wit_run("") |> wit_answer(label, dir)
           {:error, reason} -> folder_unwritable(label, reason)
         end
       after
@@ -309,7 +314,9 @@ defmodule Prima.ReagentFeatures do
     end
   end
 
-  defp wit_answer({:output, output}, label) do
+  defp wit_answer(answer, label, dir \\ nil)
+
+  defp wit_answer({:output, output}, label, _dir) do
     case Jason.decode(output) do
       {:ok, %{} = decoded} ->
         {:ok, decoded}
@@ -320,12 +327,16 @@ defmodule Prima.ReagentFeatures do
     end
   end
 
-  defp wit_answer(:invalid, label) do
+  defp wit_answer({:invalid, said}, label, dir) do
     Logger.warning("[Prima.ReagentFeatures] #{label}: the validator does not read its WIT")
-    {:error, :wit_invalid}
+
+    case dir && why(said, dir) do
+      none when none in [nil, ""] -> {:error, :wit_invalid}
+      why -> {:error, {:wit_invalid, why}}
+    end
   end
 
-  defp wit_answer(:too_large, label) do
+  defp wit_answer(:too_large, label, _dir) do
     Logger.warning(
       "[Prima.ReagentFeatures] #{label}: its WIT answer passes #{@wit_max_bytes} bytes"
     )
@@ -333,7 +344,24 @@ defmodule Prima.ReagentFeatures do
     {:error, :wit_invalid}
   end
 
-  defp wit_answer({:unavailable, why}, label), do: unavailable(label, why)
+  defp wit_answer({:unavailable, why}, label, _dir), do: unavailable(label, why)
+
+  # The validator's first two lines, the error and its place, on one, with
+  # the run's folder said as the `wit/` it was written from.
+  defp why(:overflow, _dir), do: ""
+
+  defp why(said, dir) do
+    said
+    |> IO.iodata_to_binary()
+    |> String.replace_invalid()
+    |> String.replace(dir, "wit")
+    |> String.split("\n", trim: true)
+    |> Enum.take(2)
+    |> Enum.join(" ")
+    |> String.trim_leading("error: ")
+    |> String.replace(~r/\s+--> /, " at ")
+    |> String.slice(0, @why_max)
+  end
 
   # The runs' ports are owned by a process of their own that traps exits:
   # a port closed under a write sends its owner an exit signal, which
@@ -439,13 +467,13 @@ defmodule Prima.ReagentFeatures do
   end
 
   # A `wit/1` run: its output on exit 0, invalid on any other exit (what
-  # wasm-tools answers WIT or a component it cannot read), too large past
-  # the bound.
+  # wasm-tools answers WIT or a component it cannot read) with its output,
+  # too large past the bound.
   defp wit_run(args, input) do
     case shell(args, input, [], {[], 0}) do
       {:exit, 0, :overflow} -> :too_large
       {:exit, 0, output} -> {:output, output}
-      {:exit, _status, _output} -> :invalid
+      {:exit, _status, output} -> {:invalid, output}
       {:unavailable, _why} = unavailable -> unavailable
     end
   end

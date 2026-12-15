@@ -614,8 +614,8 @@ defmodule Opus.Programs.Operations do
            Arg.new("home", :string, required: true, example: "scratch"),
            Arg.new("enabled", :boolean, required: true),
            # `live_status/2`'s word: a brain's program says its last check
-           # (ready, check failed, not checked), any other terminal program
-           # is never connected.
+           # (ready, check failed, not checked), a program on a terminal or
+           # the browser whether it runs.
            Arg.new("status", :string, required: true, example: "disconnected"),
            Arg.new("tool_count", :integer, required: true),
            text_list("vault_refs", required: true),
@@ -2273,16 +2273,28 @@ defmodule Opus.Programs.Operations do
 
   # A brain's program stands as its last check answered, read from what is
   # known of it, as the Aqua page's Check says it (`Opus.Brain.known/3`):
-  # listing asks the program nothing.
+  # listing asks the program nothing. CYFR connects to no other program:
+  # one on a terminal, or the browser, runs or does not, as the backends
+  # service says of it, to a key as to its person.
   defp live_status(row, ctx) do
     if Opus.Brain.brain_row?(row),
       do: {:checked, Opus.Brain.known(ctx, row.id, row.epoch).checked},
-      else: :disconnected
+      else: {:runs, Opus.Programs.status(ctx.instance, ctx.athanor_id, row.id)}
   end
 
   defp format_status(:stopped), do: "stopped"
   defp format_status(%{status: status}), do: to_string(status)
   defp format_status(:disconnected), do: "disconnected"
+
+  defp format_status({:runs, {:ok, %{"programs" => programs}}}) do
+    said = Enum.map(programs, & &1["status"])
+    Enum.find(["running", "failed"], "not running", &(&1 in said))
+  end
+
+  defp format_status({:runs, answer})
+       when answer in [{:ok, nil}, {:error, :backends_not_configured}],
+       do: "not running"
+
   defp format_status({:checked, %{ready: true}}), do: "ready"
   defp format_status({:checked, %{ready: false}}), do: "check failed"
   defp format_status({:checked, nil}), do: "not checked"

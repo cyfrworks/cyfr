@@ -114,6 +114,12 @@ func ParseRef(s string) ParsedRef {
 	return p
 }
 
+// kindless refuses a reference typed without its kind, naming the one it
+// would be as a reagent's.
+func kindless(rest string) error {
+	return fmt.Errorf("a reference begins with its kind: r: for a reagent, t: for a tincture (r:%s)", rest)
+}
+
 // Validate enforces the same rules as Prima.EntryRef on cyfr. It
 // returns nil on success or a descriptive error on failure. The first
 // failure short-circuits the rest of the checks.
@@ -127,7 +133,10 @@ func ParseRef(s string) ParsedRef {
 func Validate(p ParsedRef) error {
 	switch {
 	case p.Kind == "":
-		return fmt.Errorf("a reference begins with its kind: r: for a reagent, t: for a tincture (r:%s)", p.rest())
+		return kindless(p.rest())
+	case kindWords[p.Kind] == "" && versionRegex.MatchString(p.rest()):
+		// A bare name and its version, "greeting:0.1.0".
+		return kindless("local." + p.Kind + ":" + p.rest())
 	case p.Kind == "s":
 		return fmt.Errorf("s: is reserved for scrolls, which are not entries yet")
 	case kindWords[p.Kind] == "":
@@ -368,12 +377,14 @@ func comparePreIdent(a, b string) int {
 	}
 }
 
-// rest is the reference after its kind, as a person typed it.
+// rest is the reference after its kind, as a person typed it, or under
+// `local`, where an athanor's own entries are, when they named no publisher.
 func (p ParsedRef) rest() string {
-	s := p.Name
-	if p.Namespace != "" {
-		s = p.Namespace + "." + s
+	namespace := p.Namespace
+	if namespace == "" {
+		namespace = "local"
 	}
+	s := namespace + "." + p.Name
 	if p.HasVersion {
 		s += ":" + p.Version
 	}

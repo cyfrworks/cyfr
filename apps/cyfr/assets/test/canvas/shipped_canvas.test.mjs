@@ -90,10 +90,10 @@ import {
   today,
   told,
   week
-} from "../../../../../seed/entries/local/t/canvas/0.12.0/src/model.ts"
-import * as canvasModel from "../../../../../seed/entries/local/t/canvas/0.12.0/src/model.ts"
+} from "../../../../../seed/entries/local/t/canvas/0.13.0/src/model.ts"
+import * as canvasModel from "../../../../../seed/entries/local/t/canvas/0.13.0/src/model.ts"
 
-const VERSION = new URL("../../../../../seed/entries/local/t/canvas/0.12.0/", import.meta.url)
+const VERSION = new URL("../../../../../seed/entries/local/t/canvas/0.13.0/", import.meta.url)
 const SCAFFOLD = new URL("../../../lib/compendium/scaffold.ex", import.meta.url)
 const GLOSSARY = new URL("../../../../prima/lib/prima/glossary.ex", import.meta.url)
 
@@ -2005,6 +2005,16 @@ describe("on the SDK itself", () => {
 // several people, which carries no preferences.
 const SHARED = fixture.shared.handshake.valid[0]
 
+describe("a workspace thread", () => {
+  test("says that the failures and runs it lists are the whole CYFR's, not the workspace's", () => {
+    const {scope} = canvasModel
+    assert.equal(scope({kind: "workspace", id: "t", title: "T"}), "From all of your CYFR, not this workspace alone.")
+    assert.equal(scope({kind: "daily", id: "daily", title: ""}), null)
+    assert.equal(scope(null), null)
+    for (const section of ["Attention", "Runs"]) assert.match(component(section), /<Scope state=\{state\} \/>/, section)
+  })
+})
+
 describe("a shared thread", () => {
   test("its open, through the SDK, binds the canvas to the chat, whose heading names its title and how it stands, and no section is hidden by preferences it was not given", async () => {
     const {frame, reply} = SHARED
@@ -2316,10 +2326,10 @@ describe("the desk's layout", () => {
 })
 
 describe("the manifest", () => {
-  test("is a tincture by its block alone: no type key, at 0.12.0, the canvas's name", () => {
+  test("is a tincture by its block alone: no type key, at 0.13.0, the canvas's name", () => {
     const declared = manifest()
     assert.equal("type" in declared, false)
-    assert.equal(declared.version, "0.12.0")
+    assert.equal(declared.version, "0.13.0")
     assert.equal(declared.name, "canvas")
     assert.equal(declared.publisher, "local")
     assert.equal(typeof declared.tincture, "object")
