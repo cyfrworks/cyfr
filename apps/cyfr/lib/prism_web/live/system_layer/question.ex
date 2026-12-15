@@ -895,14 +895,15 @@ defmodule PrismWeb.SystemLayer.Question do
     end
   end
 
-  # A reagent's answers stand on its own page, which the Compendium lists
-  # and no page of Lite's menu leads to; every person may choose Mode.
+  # A reagent's answers stand on its own page, which its row in the
+  # Compendium opens by "Run" and its name. Lite's menu has no Compendium;
+  # every person may choose Mode.
   defp take_back({:tool, _key}, _name),
     do: "Take it back on the Aqua page, under What Aqua may use."
 
   defp take_back(_line, name) do
-    "Take it back in the Compendium, on #{name}'s page. If your menu has no Compendium, set " <>
-      "Mode to dev in Settings."
+    "Take it back in the Compendium: #{name}, then Run #{name}, under Permissions. If your " <>
+      "menu has no Compendium, set Mode to dev in Settings."
   end
 
   defp label(@once), do: "This time only"

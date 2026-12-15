@@ -2982,8 +2982,8 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       end
 
       on_page = fn name ->
-        "Take it back in the Compendium, on #{name}'s page. If your menu has no Compendium, " <>
-          "set Mode to dev in Settings."
+        "Take it back in the Compendium: #{name}, then Run #{name}, under Permissions. If " <>
+          "your menu has no Compendium, set Mode to dev in Settings."
       end
 
       you = "Always: when you start it yourself, "
@@ -3021,7 +3021,6 @@ defmodule PrismWeb.SystemLayerQuestionTest do
 
     # The road the line names, walked by a person who starts in lite.
     test "a person in lite takes an Always back by the road the line names", setup do
-      refute Enum.any?(PrismWeb.Nav.items("lite"), &(&1.key == "compendium"))
       view = screen!(setup)
       {_run, ref} = Q.open!(setup.ctx, setup.reagent)
       shows!(view, Prompt.question_id(ref))
@@ -3029,16 +3028,30 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       assert_receive {:answered, ^ref}
       assert [_standing] = Q.standing(setup.ctx)
 
+      # No administrator: this person starts in lite, whose menu has none.
+      menu = ~s(a[href$="/compendium"])
       {settings, _html} = mount_athanor(setup.conn, "/settings")
+      refute has_element?(settings, menu)
       settings |> element("button[phx-click=set_mode][phx-value-mode=dev]") |> render_click()
 
+      {in_dev, _html} = mount_athanor(setup.conn, "/settings")
+      assert has_element?(in_dev, menu, "Compendium")
+
       {compendium, _html} = mount_athanor(setup.conn, "/compendium")
-      assert has_element?(compendium, ~s(a[href$="/compendium"]), "Compendium")
+      row = "tr[phx-click]"
+      wait_until(fn -> has_element?(compendium, row, "tables") end, 5_000, "the reagent's row")
+      compendium |> element(row, "tables") |> render_click()
+      link = ~s(a[data-test="run-page"])
+      wait_until(fn -> has_element?(compendium, link, "Run tables") end, 5_000, "its link")
 
-      assert has_element?(compendium, ~s([href*="/compendium/r:local.tables"])) or
-               render(compendium) =~ "tables"
+      [href] =
+        compendium
+        |> element(link)
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.attribute("href")
 
-      {page, _html} = mount_athanor(setup.conn, "/compendium/r:local.tables:1.0.0")
+      {:ok, page, _html} = live(setup.conn, href)
       page |> element(~s([data-test="permission-forget"]), "Remove") |> render_click()
       assert Q.standing(setup.ctx) == []
       end_views()
