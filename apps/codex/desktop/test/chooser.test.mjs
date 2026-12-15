@@ -660,7 +660,7 @@ test("a setup stopped by a profile gone since the check shows its command in the
   await settled()
   assert.equal($("notice").textContent, "Locus runs under the AppArmor profile.", "why it stopped stays")
   assert.deepEqual([$("profile").hidden, $("commands").textContent, $("run").hidden], [false, LOAD, false])
-  assert.deepEqual([$("retry").hidden, $("recheck").hidden, $("start").hidden], [true, false, true])
+  assert.deepEqual([$("retry").hidden, $("recheck").hidden, $("start").hidden, $("progress").hidden], [true, false, true, true])
   $("recheck").fire("click")
   await settled()
   assert.deepEqual([$("run").hidden, $("recheck").hidden, $("start").hidden, $("notice").textContent], [true, true, false, ""])

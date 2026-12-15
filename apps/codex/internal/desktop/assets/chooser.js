@@ -15,7 +15,7 @@ function offer(){$("go").hidden=$("wayin").hidden=busy||started||!found}
 // offered once nothing is lacking. After a setup that failed (again) the
 // same check runs: Try again stays unless something is lacking.
 function checked(a){const d=a.docker||{},fix=d.commands||[],again=!$("retry").hidden,lacks=!d.ready||!!d.profile;if(again&&!a.docker)return;$("docker").textContent=!a.docker?a.error:d.ready?"Docker answers on this computer.":d.sentence+".";
-$("profile").textContent=d.profile?d.profile+".":"";$("profile").hidden=!d.profile;$("copiedrun").textContent="";$("commands").textContent=fix.join("\n");$("run").hidden=$("commands").hidden=!fix.length;if(d.page)$("page").href=d.page;$("install").hidden=!d.page;$("recheck").hidden=!lacks;$("start").hidden=lacks||again;if(lacks)$("retry").hidden=true}
+$("profile").textContent=d.profile?d.profile+".":"";$("profile").hidden=!d.profile;$("copiedrun").textContent="";$("commands").textContent=fix.join("\n");$("run").hidden=$("commands").hidden=!fix.length;if(d.page)$("page").href=d.page;$("install").hidden=!d.page;$("recheck").hidden=!lacks;$("start").hidden=lacks||again;if(lacks)$("retry").hidden=$("progress").hidden=true}
 // The question itself; only the last one asked is drawn, and none once a setup begins.
 function lacking(){const no=++checks;post("/bootstrap/docker",{}).then(a=>{if(no===checks)checked(a)})}
 function check(){say("");$("docker").textContent="Checking whether Docker answers\u2026";$("profile").hidden=$("run").hidden=$("commands").hidden=$("install").hidden=$("recheck").hidden=$("start").hidden=true;lacking()}
