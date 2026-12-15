@@ -1884,21 +1884,23 @@ defmodule Arca.TurnStorage do
   end
 
   @doc false
-  # The turns a declared restore ended `uncertain` in its own transaction
-  # (`Arca.SecurityTransitions.restore/2`), each recorded as every turn's
-  # end records it (`ended_work!/5`): a workspace thread's own turn that
-  # had not reported ends its work in `error` and tells the daily thread,
-  # and its room's state is read again. An in-transaction helper.
-  @spec restored!(Prima.Instance.t(), [String.t()]) :: :ok
+  # Every open turn of the server ended `uncertain` in a declared restore's
+  # own transaction (`Arca.SecurityTransitions.restore/2`), as every turn
+  # ends (`ended!/5`): a crew member's answers its asker, a workspace
+  # thread's own that had not reported ends its work in `error`, and each
+  # lets go of its thread, which the next message's turn then takes.
+  # Answers their ids, sorted. An in-transaction helper.
+  @spec restored!(Prima.Instance.t()) :: [String.t()]
   # arca:db-raise-ok inside the caller's transaction
-  # arca:unscoped-ok a declared restore records the endings of every open turn of the server.
-  def restored!(%Prima.Instance{} = instance, turn_ids) when is_list(turn_ids) do
-    from(t in Turn, where: t.id in ^turn_ids, order_by: [asc: t.id])
-    |> Arca.Repo.all()
-    |> Enum.each(fn %Turn{athanor_id: athanor_id} = turn ->
-      :ok =
-        ended_work!(Prima.Actor.in_athanor(instance, athanor_id), turn, "uncertain", %{}, :reply)
-    end)
+  # arca:unscoped-ok a declared restore ends every open turn of the server.
+  def restored!(%Prima.Instance{} = instance) do
+    attrs = %{error: "Ended when this CYFR was restored from a backup."}
+
+    for turn <- Arca.Repo.all(from(t in Turn, where: t.status in ^@open, order_by: [asc: t.id])) do
+      actor = Prima.Actor.in_athanor(instance, turn.athanor_id)
+      {_ended, _settled, _closed} = ended!(actor, turn, "uncertain", attrs, :reply)
+      turn.id
+    end
   end
 
   @doc false

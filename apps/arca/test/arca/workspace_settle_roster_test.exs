@@ -68,7 +68,7 @@ defmodule Arca.WorkspaceSettleRosterTest do
               {"Arca.TurnStorage", "pause_uncertain/3"},
               {"Arca.TurnStorage", "refuse_opening/4"},
               {"Arca.TurnStorage", "report_workspace/4"},
-              {"Arca.TurnStorage", "restored!/2"},
+              {"Arca.TurnStorage", "restored!/1"},
               {"Arca.TurnStorage", "resume/3"},
               {"Arca.TurnStorage", "settle_state!/2"},
               {"Arca.TurnStorage", "skip_steps/4"},

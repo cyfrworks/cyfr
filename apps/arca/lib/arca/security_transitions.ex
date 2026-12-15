@@ -949,14 +949,12 @@ defmodule Arca.SecurityTransitions do
   # lapse writes, `Arca.ExecutionAttempts.lapse!/3`), and an open turn
   # `uncertain` with each step still proposed or dispatched, and every
   # open question `ended`. The generation raise keeps any successor from
-  # taking up the lapsed row. Each turn's ending is recorded as every
-  # turn's end records it, and its room's state read again
-  # (`Arca.TurnStorage.restored!/2`).
+  # taking up the lapsed row. Each turn ends as every turn ends
+  # (`Arca.TurnStorage.restored!/1`).
   # arca:unscoped-ok a declared restore settles every open run of the server.
   defp settle_runs(instance, now) do
     execution_from = Prima.ExecutionState.from(:execution, "failed")
     attempt_from = Prima.ExecutionState.from(:attempt, "lapsed")
-    open_turns = Prima.TurnState.open_statuses()
 
     execution_ids =
       updated(from(e in Execution, where: e.status in ^execution_from, select: e.id),
@@ -979,23 +977,19 @@ defmodule Arca.SecurityTransitions do
       set: [state: "uncertain", reason: "restored", settled_at: now]
     )
 
-    turn_ids =
-      updated(from(t in Turn, where: t.status in ^open_turns, select: t.id),
-        status: "uncertain",
-        ended_at: now
-      )
+    # Before the turns: a turn's end leaves a step question past its
+    # deadline waiting on its person.
+    Arca.Repo.update_all(from(q in Question, where: q.state == "open"),
+      set: [state: "ended", decided_at: now]
+    )
 
-    :ok = Arca.TurnStorage.restored!(instance, turn_ids)
+    turn_ids = Arca.TurnStorage.restored!(instance)
 
     Arca.Repo.update_all(
       from(s in TurnStep,
         where: s.turn_id in ^turn_ids and s.dispatch_state in ^Prima.TurnState.opening_states()
       ),
       set: [dispatch_state: "uncertain", outcome: "uncertain", ended_at: now]
-    )
-
-    Arca.Repo.update_all(from(q in Question, where: q.state == "open"),
-      set: [state: "ended", decided_at: now]
     )
 
     %{

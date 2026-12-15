@@ -1115,7 +1115,12 @@ defmodule Opus.BrowserTest do
       assert {:ok, _} = call(ctx, lineage, "open", %{"url" => "https://example.com/"})
       assert [%{session: session}] = browser_sessions(ctx)
 
-      Process.exit(holder(ctx), :kill)
+      # Killed idle: one killed inside a read takes the sandbox's one
+      # connection with it, and the box then has no database to give the
+      # owner's claim back in.
+      holder = holder(ctx)
+      _idle = :sys.get_state(holder)
+      Process.exit(holder, :kill)
 
       assert_receive %Cyfr.Bus.Program{kind: :ended, session: ^session, reason: :closed}, 5_000
       assert browser_sessions(ctx) == []
