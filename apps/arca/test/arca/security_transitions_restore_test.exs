@@ -762,6 +762,33 @@ defmodule Arca.SecurityTransitionsRestoreTest do
       {_execution, attempt} = run!(fixture.own.id, fixture.alice.id, "running", "running")
       assert :ok = claim(fixture.own.id, attempt)
     end
+
+    test "a thread whose turn the restore ended is free for the next message's turn" do
+      fixture = home!()
+
+      held =
+        for {athanor_id, turn_id} <- [
+              {fixture.own.id, fixture.open_turn},
+              {fixture.bob_own.id, fixture.paused_turn}
+            ] do
+          actor = Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), athanor_id)
+          thread_id = get(Schemas.Turn, turn_id).thread_id
+          assert {:ok, _held} = Arca.ThreadStorage.claim(actor, thread_id, turn_id, 0)
+          {actor, thread_id}
+        end
+
+      marked!()
+
+      assert {:ok, _change} =
+               SecurityTransitions.restore(Arca.Test.SuiteBoot.instance(), slot: :none)
+
+      for {actor, thread_id} <- held do
+        next = turn!(actor.athanor_id, thread_id, "accepted")
+
+        assert {:ok, %{active_turn_id: ^next}} =
+                 Arca.ThreadStorage.claim(actor, thread_id, next, 0)
+      end
+    end
   end
 
   # ---------------------------------------------------------------------------

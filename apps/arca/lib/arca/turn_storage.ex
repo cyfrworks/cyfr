@@ -1888,7 +1888,8 @@ defmodule Arca.TurnStorage do
   # (`Arca.SecurityTransitions.restore/2`), each recorded as every turn's
   # end records it (`ended_work!/5`): a workspace thread's own turn that
   # had not reported ends its work in `error` and tells the daily thread,
-  # and its room's state is read again. An in-transaction helper.
+  # and its room's state is read again. Each lets go of its thread, which
+  # the next message's turn then takes. An in-transaction helper.
   @spec restored!(Prima.Instance.t(), [String.t()]) :: :ok
   # arca:db-raise-ok inside the caller's transaction
   # arca:unscoped-ok a declared restore records the endings of every open turn of the server.
@@ -1896,8 +1897,9 @@ defmodule Arca.TurnStorage do
     from(t in Turn, where: t.id in ^turn_ids, order_by: [asc: t.id])
     |> Arca.Repo.all()
     |> Enum.each(fn %Turn{athanor_id: athanor_id} = turn ->
-      :ok =
-        ended_work!(Prima.Actor.in_athanor(instance, athanor_id), turn, "uncertain", %{}, :reply)
+      actor = Prima.Actor.in_athanor(instance, athanor_id)
+      :ok = ended_work!(actor, turn, "uncertain", %{}, :reply)
+      Arca.ThreadStorage.release_all!(actor, turn.thread_id, turn.id)
     end)
   end
 
