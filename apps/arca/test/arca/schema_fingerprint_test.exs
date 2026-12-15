@@ -23,20 +23,37 @@ defmodule Arca.SchemaFingerprintTest do
     assert :ok = SchemaFingerprint.verify()
   end
 
-  test "a database built from a different schema is refused, naming the recreate" do
+  test "a database built from a different schema is refused as another version's, whole, then how to start anew" do
     {1, _} = Arca.Repo.update_all(fingerprint_row(), set: [value: "an-older-schema"])
 
     assert {:error, message} = SchemaFingerprint.verify()
-    assert message =~ "was built from a different schema (an-older-schema)"
-    assert message =~ "There is no upgrade path"
+    database = Application.get_env(:arca, Arca.Repo)[:database]
+
+    # What is so comes first, and nothing tells its reader to delete it.
+    assert message ==
+             "[Arca] FATAL: #{database} was made by another version of CYFR: it was built from a " <>
+               "different schema (an-older-schema), and this release's schema is " <>
+               "#{SchemaFingerprint.current()}. Nothing in it was changed, and running that " <>
+               "version again opens it: put its cyfr back with 'cyfr update --version <its " <>
+               "release>', then run 'cyfr up --force'. There is no upgrade path between them. " <>
+               "To start with a new database instead, move this file and its -wal and -shm " <>
+               "files away and restart: the new one holds nothing of what is in them."
+
     assert_raise RuntimeError, ~r/different schema/, fn -> SchemaFingerprint.verify!() end
   end
 
-  test "a database that records no fingerprint is refused" do
+  test "a database that records no fingerprint is refused, promised to no version" do
     {1, _} = Arca.Repo.delete_all(fingerprint_row())
 
     assert {:error, message} = SchemaFingerprint.verify()
-    assert message =~ "records no schema fingerprint"
+    database = Application.get_env(:arca, Arca.Repo)[:database]
+
+    assert message ==
+             "[Arca] FATAL: #{database} records no schema fingerprint, so this release cannot " <>
+               "tell which version of CYFR made it and does not open it; this release's schema " <>
+               "is #{SchemaFingerprint.current()}. Nothing in it was changed. To start with a " <>
+               "new database instead, move this file and its -wal and -shm files away and " <>
+               "restart: the new one holds nothing of what is in them."
   end
 
   test "a fingerprint that cannot be read is refused as unread, never as a schema to recreate" do
@@ -45,7 +62,8 @@ defmodule Arca.SchemaFingerprintTest do
 
     assert {:error, message} = SchemaFingerprint.verify("/data/cyfr.db")
     assert message =~ "the schema fingerprint of /data/cyfr.db could not be read"
-    refute message =~ "Delete"
+    refute message =~ "another version"
+    refute message =~ "new database"
     refute message =~ "upgrade path"
   end
 

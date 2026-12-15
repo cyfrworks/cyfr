@@ -1309,7 +1309,7 @@ The first run then starts CYFR as below, ending on its ways in.
 
 With --enterprise, the first run sets up a hosting machine instead: many CYFRs, each at an address of its own behind your own proxy, run by the enterprise image ghcr.io/cyfrworks/cyfr-enterprise, the open-source core with the hosting application (Fair Source). .env gets CYFR_ENTERPRISE=on, no browser address of the machine's own (CYFR_BROWSER=proxy, CYFR_HOST=localhost), the proxy listener your proxy forwards to at CYFR_PROXY_PUBLISH (127.0.0.1:4001) trusting that one proxy (CYFR_TRUSTED_PROXY_HOPS=1), the link off, and the machine's keys but none of one CYFR's (no keyring, CYFR id, setup token or tunnel key: each CYFR's are made with it); docker-compose.yml's cyfr and link services run the enterprise image by its digest in the release's signed manifest. Each start of a hosting machine ends on the command that makes a CYFR, whose answer is its setup link. A CYFR that exists does not become a hosting machine in place: where the folder holds an ordinary CYFR, --enterprise is refused and nothing is written; the refusal names the way that works: cyfr uninstall (to keep the CYFR's data, cyfr backup first, its snapshot moved out of the folder, which is removed), the folder and the volumes it leaves removed by the commands it prints, then the install line with --enterprise ('| sh -s -- --enterprise').
 
-WHERE CYFR IS SET UP. cyfr up first adds to .env the keys it lacks, saying which: a key already there is never rewritten, a service key without the root it derives from, or one that does not derive from the root beside it, is refused with a sentence naming the fix, and nothing is written; an empty or absent CYFR_LOCUS_BUILDS_KEY is builds turned off, and stays off. With --force it first lays docker-compose.yml, Caddyfile, keeper.seccomp.json and container.seccomp.json down again from this cyfr's release (never .env or .env.example). Then it starts the stack.
+WHERE CYFR IS SET UP. cyfr up first adds to .env the keys it lacks, saying which: a key already there is never rewritten, a service key without the root it derives from, or one that does not derive from the root beside it, is refused with a sentence naming the fix, and nothing is written; an empty or absent CYFR_LOCUS_BUILDS_KEY is builds turned off, and stays off. With --force it first lays docker-compose.yml, Caddyfile, keeper.seccomp.json and container.seccomp.json down again from this cyfr's release (never .env or .env.example), and before it writes or stops anything it refuses a CYFR whose database another schema built, as 'cyfr update' does, saying how to keep that CYFR. Then it starts the stack.
 
 The stack is cyfr (the one endpoint: Prism, API, MCP, tinctures), locus (the one Locus: its runtime role runs reagents, its builds role compiles reagents and tinctures, and its backends role runs the stdio/npx MCP servers an athanor adds on Prism's "MCP Servers" page, each backend under a uid and a memory bound of its own; cyfr tells it what to run), locus-guard (Locus's egress guard), and the proxy of its browser address: tailscale for a tailnet address (Tailscale Serve, HTTPS at the machine's tailnet name) and caddy for a domain (TLS on :80/:443); and, while the link is on, the link service (link), which the CYFR app reaches this server through from any network.
 
@@ -1350,7 +1350,8 @@ Exit status 3: cyfr started, but on this machine only, because the tailnet machi
 // upSetUp is cyfr up where CYFR is set up, in its folder (folderHolds): a
 // .env every start refuses refused (envRefused), and one a restore has
 // not declared (refuseUndeclaredRestore), --enterprise refused for an
-// ordinary CYFR (hostingInit), the keys .env lacks added
+// ordinary CYFR (hostingInit), with --force a CYFR another schema built
+// refused as cyfr update refuses it (updater.readSchema), the keys .env lacks added
 // (ensureEnvFileKeys), with --force the deploy files laid down again
 // (refetchDeployFiles), what a person can remove of the folder laid down
 // again (layFolder), then the start, which pulls the images it needs and
@@ -1367,6 +1368,15 @@ func upSetUp(ctx context.Context, o initOptions, out, errOut io.Writer) error {
 	hosting, err := hostingInit(o.enterprise, true)
 	if err != nil {
 		return err
+	}
+	if o.force && release.IsVersion(version.Version) {
+		u := &updater{ctx: ctx, command: "up --force", version: version.Version, out: io.Discard, errOut: io.Discard}
+		if err := u.readSchema(composeCyfrImage("docker-compose.yml")); err != nil {
+			if ctx.Err() != nil {
+				return interruption{errors.New("Interrupted; nothing was started or changed.")}
+			}
+			return err
+		}
 	}
 	changes, err := ensureEnvFileKeys(".env")
 	if err != nil {
@@ -1537,7 +1547,7 @@ func upWith(ctx context.Context, opened stackEngine, out io.Writer, withLink, pu
 		if token != "" && err == nil {
 			// The link's own sentence is the second step.
 			fmt.Fprintln(out, "Next: make yourself its first person")
-			fmt.Fprintln(out, "  1. On your own computer, get the CYFR app from cyfr.run")
+			fmt.Fprintln(out, "  1. On your own computer, get the CYFR app from "+releasesPage)
 			fmt.Fprint(out, "  2. ")
 		}
 		sayLink(out, l, err, token)
@@ -1642,7 +1652,51 @@ func bootFatal(ctx context.Context, e stackEngine, head access.Head) string {
 	if fatal == "" {
 		return ""
 	}
+	if own := schemaFatal(fatal); own != "" {
+		fatal = own
+	}
 	return "A service refused to boot, and its log says why:\n  " + e.Redactor().Text(fatal)
+}
+
+// schemaRefused and schemaWanted read the two schemas Arca names when a boot
+// refuses a database (Arca.SchemaFingerprint), in the words of every release.
+var (
+	schemaRefused = regexp.MustCompile(`^\[Arca\] FATAL: .*was built from a different schema \(([^)]*)\)`)
+	schemaWanted  = regexp.MustCompile(`this release's schema is ([0-9A-Za-z]+)`)
+)
+
+// schemaFatal is a boot's refusal of a database its release's schema did not
+// build, in this cyfr's own words, "" for any other line: an older release's
+// tells the person to delete the database. The way back is the cyfr that made
+// it, whose release no line names. A database that records no schema is
+// promised to none.
+func schemaFatal(fatal string) string {
+	rel, over := "the release docker-compose.yml names", ""
+	if _, tag, _ := splitImageReference(composeCyfrImage("docker-compose.yml")); release.IsVersion(tag) {
+		rel, over = "release "+tag, "\n"+startOver(tag)
+	}
+	if strings.HasPrefix(fatal, "[Arca] FATAL:") && strings.Contains(fatal, "records no schema fingerprint") {
+		return "[Arca] FATAL: This CYFR's database records no schema, so " + rel + " cannot tell which version of CYFR made it and does not open it. Nothing in it was changed." + over
+	}
+	built, wants := schemaRefused.FindStringSubmatch(fatal), schemaWanted.FindStringSubmatch(fatal)
+	if built == nil || wants == nil {
+		return ""
+	}
+	return "[Arca] FATAL: " + schemasDiffer(built[1], rel, wants[1]) + ". Nothing in it was changed.\nTo keep it, put the cyfr that made it back: run 'cyfr update --version' with the release it ran, then 'cyfr up --force'." + over
+}
+
+// composeCyfrImage is the image the compose file at path names for its cyfr
+// service, "" where the file or the image is missing or does not read.
+func composeCyfrImage(path string) string {
+	data, _ := os.ReadFile(path)
+	var root yaml.Node
+	if yaml.Unmarshal(data, &root) != nil || len(root.Content) == 0 {
+		return ""
+	}
+	if node := serviceImage(mapValue(mapValue(root.Content[0], "services"), "cyfr"), 0); node != nil {
+		return node.Value
+	}
+	return ""
 }
 
 // notSetUpMarker begins the line the boot of a CYFR with no person yet
