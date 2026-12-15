@@ -1828,7 +1828,7 @@ defmodule PrismWeb.ShellLive do
   # revoked is said as theirs, every other refusal in one sentence, whatever
   # its cause.
   defp refused_sentence(ctx, share_id) do
-    with {:ok, shares} <- Sanctum.Shares.list(ctx),
+    with {:ok, %{shares: shares}} <- PrismWeb.Ops.call_tool(ctx, "share.list", %{}),
          true <- Enum.any?(shares, &(&1.id == share_id and &1.status == "revoked")) do
       @stopped_sharing
     else
