@@ -915,6 +915,28 @@ describe("the page's frames while a modal prompt is open", () => {
     assert.equal(shown.open, true)
   })
 
+  // The page's layer and the desktop's each draw the one record a change of
+  // the desktop's waits on: the last shown is the one a person sees.
+  test("of two layers' prompts the last shown is drawn, and the one beneath again once it closes", async () => {
+    doc.fullscreenElement = null
+    const beneath = layer("system-layer-desktop", openPrompt("devices"))
+    beneath.dialog.id = "system-layer-desktop-dialog"
+    await flush()
+    const hides = (id) => styles[0].textContent.includes(`#${id} { visibility: hidden; }`)
+    assert.ok(!hides("system-layer-desktop-dialog"), "alone, it is drawn")
+
+    const over = layer("system-layer", openPrompt("record"))
+    over.dialog.id = "system-layer-dialog"
+    await flush()
+    assert.ok(hides("system-layer-desktop-dialog"), "the panel beneath shows around the one over it")
+    assert.ok(!hides("system-layer-dialog"))
+    assert.ok(covered())
+
+    closeLayer(over.hook)
+    assert.ok(!hides("system-layer-desktop-dialog"), "left hidden once it was alone again")
+    assert.ok(covered())
+  })
+
   test("when the prompt closes, each frame is left as its server and bridge last made it", async () => {
     doc.fullscreenElement = null
     const {hook} = layer("system-layer", openPrompt())

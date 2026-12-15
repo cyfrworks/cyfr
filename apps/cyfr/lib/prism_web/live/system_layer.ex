@@ -761,6 +761,17 @@ defmodule PrismWeb.SystemLayer do
     {:ok, socket}
   end
 
+  # A session began or ended (`Listener`): a device or a passkey that came,
+  # went or connected, so the Devices list shown here is read again.
+  def update(%{stale: :devices, tag: tag}, socket) do
+    {:noreply, socket} =
+      CyfrWeb.ContextGuard.deliver(socket, tag, fn socket ->
+        CyfrWeb.ContextGuard.guard(socket, &{:noreply, devices_stale(&1)})
+      end)
+
+    {:ok, socket}
+  end
+
   def update(%{ask: ask}, socket) do
     {:noreply, socket} = CyfrWeb.ContextGuard.guard(socket, &{:noreply, on_ask(&1, ask)})
     {:ok, socket}
@@ -1817,6 +1828,21 @@ defmodule PrismWeb.SystemLayer do
     end)
   end
 
+  # What is typed into it, read as it is typed, so a list read again under
+  # it keeps it.
+  def handle_event("pairing_entry", %{"prompt" => id, "entry" => entry}, socket)
+      when is_binary(entry) do
+    CyfrWeb.ContextGuard.guard(socket, fn socket ->
+      case open(socket, id, [:pairing]) do
+        {:ok, prompt} ->
+          {:noreply, assign(socket, :pairing, Map.put(pairing_of(socket, prompt), :entry, entry))}
+
+        :none ->
+          {:noreply, socket}
+      end
+    end)
+  end
+
   def handle_event("pairing_approve", %{"id" => id, "request" => request}, socket)
       when is_binary(request) do
     CyfrWeb.ContextGuard.guard(socket, fn socket ->
@@ -2618,6 +2644,18 @@ defmodule PrismWeb.SystemLayer do
     end
   end
 
+  # The shown list read again in place, what is typed and what a typed code
+  # named kept; a layer that shows none reads nothing.
+  defp devices_stale(%{assigns: %{current: %{kind: :pairing}, pairing: %{} = pairing}} = socket) do
+    assign(socket, :pairing, %{
+      pairing
+      | clients: clients(socket),
+        waiting: waiting_passkeys(socket)
+    })
+  end
+
+  defp devices_stale(socket), do: socket
+
   defp waiting_passkeys(socket) do
     case Ops.call_tool(socket.assigns.context, "pairing.waiting", %{}) do
       {:ok, %{waiting: waiting}} -> {:ok, waiting}
@@ -2655,7 +2693,11 @@ defmodule PrismWeb.SystemLayer do
         socket
         |> assign(
           :pairing,
-          Map.merge(pairing_of(socket, prompt), %{clients: clients(socket), install: nil})
+          Map.merge(pairing_of(socket, prompt), %{
+            clients: clients(socket),
+            install: nil,
+            entry: nil
+          })
         )
         |> assign(:error, nil)
 
@@ -3965,7 +4007,11 @@ defmodule PrismWeb.SystemLayer.Listener do
   # question's card offers may have changed (`stale: :questions`): the
   # layer reads the store again under its own session. It hears the
   # person's file offers move (`Cyfr.Bus.file_offers/1`) and tells the
-  # layer only that a request's receipt may have (`stale: :receipts`).
+  # layer only that a request's receipt may have (`stale: :receipts`). And
+  # it hears sessions begin and end (`Cyfr.Bus.sessions/0`), as a device's
+  # unlock, a passkey's first sign-in and a removal each do, and tells the
+  # layer that the Devices list may have changed (`stale: :devices`), for
+  # the person's own sessions alone.
   #
   # A listener whose mailbox holds more than 1,000 messages has fallen too
   # far behind to hand its facts on faithfully: it ends as at its deadline,
@@ -4018,18 +4064,19 @@ defmodule PrismWeb.SystemLayer.Listener do
     :ok
   end
 
-  defp run({view, _layer} = to, starter, ready, ctx, grant, tag) do
+  defp run({view, layer}, starter, ready, ctx, grant, tag) do
     monitor = Process.monitor(view)
     actor = Context.actor(ctx)
 
     with :ok <- Cyfr.Bus.subscribe(actor, Cyfr.Bus.granted_topic(actor, grant)),
          :ok <- Cyfr.Bus.subscribe(actor, Cyfr.Bus.vault_changed(actor)),
          :ok <- Cyfr.Bus.subscribe_global(actor.instance, Cyfr.Bus.shares()),
+         :ok <- Cyfr.Bus.subscribe_global(actor.instance, Cyfr.Bus.sessions()),
          :ok <- file_offers(actor) do
       send(starter, {ready, :subscribed})
       remaining = max(DateTime.diff(grant.deadline, DateTime.utc_now(), :millisecond), 0)
       Process.send_after(self(), {__MODULE__, :deadline}, remaining)
-      loop(to, monitor, grant, tag, payload_struct(grant))
+      loop({view, layer, actor.user_id}, monitor, grant, tag, payload_struct(grant))
     else
       {:error, reason} -> send(starter, {ready, {:error, reason}})
     end
@@ -4047,7 +4094,7 @@ defmodule PrismWeb.SystemLayer.Listener do
   defp payload_struct(%Prima.StreamGrant{topic: key}),
     do: Enum.find_value(Cyfr.Bus.topics(), fn row -> row.key == key && row.struct end)
 
-  defp loop({view, layer} = to, monitor, grant, tag, payload) do
+  defp loop({view, layer, user_id} = to, monitor, grant, tag, payload) do
     receive do
       {:DOWN, ^monitor, :process, _pid, _reason} ->
         :ok
@@ -4080,6 +4127,9 @@ defmodule PrismWeb.SystemLayer.Listener do
       %Cyfr.Bus.FileOffer{} ->
         stale(to, monitor, grant, tag, payload, :receipts)
 
+      %Cyfr.Bus.Session{user_id: ^user_id} ->
+        stale(to, monitor, grant, tag, payload, :devices)
+
       _other ->
         loop(to, monitor, grant, tag, payload)
     end
@@ -4093,9 +4143,9 @@ defmodule PrismWeb.SystemLayer.Listener do
 
   defp file_offers(_actor), do: :ok
 
-  # What a question's card offers, or a request's receipt, may have
-  # changed: the layer is told so, and nothing of the change.
-  defp stale({view, layer} = to, monitor, grant, tag, payload, what \\ :questions) do
+  # What a question's card offers, a request's receipt or the Devices list
+  # may have changed: the layer is told so, and nothing of the change.
+  defp stale({view, layer, _user_id} = to, monitor, grant, tag, payload, what \\ :questions) do
     if overflowing?() do
       Phoenix.LiveView.send_update(view, PrismWeb.SystemLayer, id: layer, listen: :ended)
     else

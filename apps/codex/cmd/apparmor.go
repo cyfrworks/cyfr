@@ -87,7 +87,7 @@ func offerAppArmor(ctx context.Context, out io.Writer, again string) (bool, erro
 		return false, nil
 	}
 	if !askTerminal() {
-		return false, fmt.Errorf("%s, so nothing was changed. Run `%s`, then run `%s` again", appArmorLacking, loadAppArmor, again)
+		return false, fmt.Errorf("%s, so nothing was started. Run `%s`, then run `%s` again", appArmorLacking, loadAppArmor, again)
 	}
 	fmt.Fprintln(out, appArmorLacking+".")
 	account, administers, err := administrator()

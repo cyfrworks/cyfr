@@ -55,10 +55,9 @@ defmodule CyfrWeb.Endpoint do
 
   @doc """
   Session cookie options, for the session plug and the live socket's
-  connect info. They emit `http_only: true`, `same_site: "Lax"`, and
-  `secure:` tied to `:cookie_secure` (true in prod, false in dev/test).
-  Thirty days: the browser session is the one credential a person's
-  devices hold.
+  connect info. They emit `http_only: true` and `same_site: "Lax"`; the
+  `Secure` mark is each request's own (`dynamic_session/2`). Thirty days:
+  the browser session is the one credential a person's devices hold.
   """
   def session_options do
     [
@@ -67,7 +66,6 @@ defmodule CyfrWeb.Endpoint do
       signing_salt: Application.get_env(:cyfr, :session_salt, @default_session_salt),
       same_site: "Lax",
       http_only: true,
-      secure: Cyfr.RuntimeConfig.cookie_secure?(),
       max_age: 30 * 24 * 60 * 60
     ]
   end
@@ -365,20 +363,26 @@ defmodule CyfrWeb.Endpoint do
     end
   end
 
-  defp dynamic_session(conn, _opts) do
-    # Session config is boot-static; the first request pays Plug.Session.init/1
-    # once and pins the result instead of re-deriving it per request.
-    opts =
-      case :persistent_term.get({__MODULE__, :session_plug_opts}, nil) do
-        nil ->
-          opts = Plug.Session.init(session_options())
-          :persistent_term.put({__MODULE__, :session_plug_opts}, opts)
-          opts
+  # The session cookie carries `Secure` but on the loopback listener, whose
+  # pages come over plain http on this machine: WebKit keeps no such cookie
+  # there. A page under another name is sent on before its session is read.
+  defp dynamic_session(conn, _opts),
+    do: Plug.Session.call(conn, session_plug_opts(Sanctum.ClientIp.ingress(conn) != :loopback))
 
-        opts ->
-          opts
-      end
+  # Session config is boot-static; the first request of each kind pays
+  # Plug.Session.init/1 once and pins the result instead of re-deriving it
+  # per request.
+  defp session_plug_opts(secure?) do
+    key = {__MODULE__, :session_plug_opts, secure?}
 
-    Plug.Session.call(conn, opts)
+    case :persistent_term.get(key, nil) do
+      nil ->
+        opts = Plug.Session.init([secure: secure?] ++ session_options())
+        :persistent_term.put(key, opts)
+        opts
+
+      opts ->
+        opts
+    end
   end
 end
