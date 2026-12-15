@@ -417,15 +417,18 @@ defmodule Cyfr.AttachedFetchTest do
   end
 
   # A run nobody watches that met its line with no live answer: it stopped
-  # there, its row failed with `Opus.Close.stopped_at_line/0`'s sentence,
+  # there, its row failed with `Opus.Close.stopped_at_line/2`'s sentence,
   # its request never reached the upstream, and its question is left for
   # its person.
   defp stopped_at_line!(played) do
-    stopped = Opus.Close.stopped_at_line()
-    assert played.result == {:error, stopped}
+    assert {:error, %Prima.Refusal{class: :confirmation_required, message: stopped}} =
+             played.result
 
-    assert %{status: "failed", error_message: ^stopped} =
+    assert %{status: "failed", error_message: ^stopped, reference: reference} =
              Arca.Repo.get!(Arca.Schemas.Execution, played.id)
+
+    assert stopped ==
+             Opus.Close.stopped_at_line(reference, {:credential, {"api_key", "127.0.0.1"}})
 
     refute_received {:upstream, _request}
     assert [%{state: "left", line: @line}] = questions(played.id)

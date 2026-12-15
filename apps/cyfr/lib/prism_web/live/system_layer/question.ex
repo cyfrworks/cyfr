@@ -69,10 +69,13 @@ defmodule PrismWeb.SystemLayer.Question do
   `answer/1`), under "Allow this?", in a group named for the caller that
   started the run ("For you", "For *q-asker*"): "This time only", which
   lets this one call through and keeps nothing, and "Always", which
-  covers this caller alone. No card offers an answer for every caller. A
+  covers this caller alone. No card offers an answer for every caller.
+  Under them, where "Always" is offered, one line says what it covers and
+  where it is taken back (`always_words/1`); on a line for which another
+  entry is allowed already it promises no later call, since a run that
+  names no entry then asks (`Sanctum.Questions`). A
   question its run left (`left`, nobody watching it) takes "Always"
-  alone, and its words say what each does: "Always" lets matching calls
-  through from now on, if any come, and "Don't allow" keeps nothing. A
+  alone, and its words say that "Don't allow" keeps nothing. A
   caller CYFR does not know cannot be named in an
   answer that lasts, so its card offers "This time only" alone. Once an
   answer that lasts is refused because no installed version of the
@@ -99,8 +102,7 @@ defmodule PrismWeb.SystemLayer.Question do
   @once "allow_once"
   @always "allow_always_this_caller"
 
-  # A left card's words for its Always and its Don't allow (`left_words/2`).
-  @left_always "Always lets matching calls through from now on, if any come."
+  # A left card's words for its Don't allow (`left_words/1`).
   @left_no "Don't allow keeps nothing."
 
   # The lines whose allow names an entry: the need's material crosses.
@@ -367,7 +369,10 @@ defmodule PrismWeb.SystemLayer.Question do
           <span
             class={@named}
             data-test="question-act"
-          >{act}</span><span class={@named} data-test="question-path">{" " <> actual_path(@subject, act)}</span>, under <span
+          >{elem(Line.act_words(act), 0)}</span><span class={@named} data-test="question-path">{" " <> actual_path(@subject, act)}</span>{elem(
+            Line.act_words(act),
+            1
+          )}, under <span
             class={@named}
             data-test="question-pattern"
           >{pattern}</span>.
@@ -548,7 +553,6 @@ defmodule PrismWeb.SystemLayer.Question do
       assign(assigns,
         subject: assigns.prompt.subject,
         line: line(assigns.prompt.subject),
-        always: @always in offered(assigns.prompt),
         unread: Map.get(assigns.prompt, :unread, false)
       )
 
@@ -577,7 +581,15 @@ defmodule PrismWeb.SystemLayer.Question do
         CYFR could not read this question again, so it offers no answer until it can.
       </p>
       <p :if={left?(@subject)} class="mb-3 text-sm text-gray-300" data-test="question-left">
-        {left_words(@always, visitor(@subject))}
+        {left_words(visitor(@subject))}
+      </p>
+      <p
+        :if={not left?(@subject)}
+        class="mb-3 text-sm text-gray-300"
+        data-test="question-at-zero"
+      >
+        If you do not answer before the time runs out, the work stops here. The card stays, but
+        no longer offers "This time only".
       </p>
       <%!-- An answer that lasts on a shared tincture's line serves
         everyone it is shared with, so the card says so. --%>
@@ -785,6 +797,13 @@ defmodule PrismWeb.SystemLayer.Question do
             {label(name)}
           </.option>
         </div>
+        <p
+          :if={always_offered?(@offered)}
+          class="mt-2 text-xs text-gray-400 [overflow-wrap:anywhere]"
+          data-test="question-always-covers"
+        >
+          {always_words(@prompt)}
+        </p>
       </fieldset>
     </div>
     """
@@ -811,18 +830,83 @@ defmodule PrismWeb.SystemLayer.Question do
   end
 
   # What a left card says of itself: that its attempt ended at the
-  # question, a visit's that its visitor waits; what Always does, only
-  # where the card offers it; and Don't allow, which every left card
-  # offers, as no once. It guesses no reason the attempt ended and
-  # promises no next run: a schedule that fires once has none.
-  defp left_words(always_offered, visitor) do
-    [ended(visitor), if(always_offered, do: @left_always), @left_no]
-    |> Enum.reject(&is_nil/1)
-    |> Enum.join(" ")
-  end
+  # question, a visit's that its visitor waits; and Don't allow, which
+  # every left card offers, as no once. It guesses no reason the attempt
+  # ended and promises no next run: a schedule that fires once has none.
+  defp left_words(visitor), do: ended(visitor) <> " " <> @left_no
 
   defp ended(nil), do: "This attempt ended at a question."
   defp ended(visitor), do: "#{visitor} is waiting for you, so the visit stopped here."
+
+  defp always_offered?(offered), do: @always in offered
+
+  # What Always covers on this card's line: for whom, what, how wide, and
+  # where the person takes it back. It stands for its caller alone
+  # (`Sanctum.Questions`), so it names the starter, as the buttons' group
+  # does, and promises nothing of another's runs.
+  defp always_words(%{subject: subject} = prompt) do
+    line = line(subject)
+
+    "Always: " <>
+      covers(line, subject, another_allowed?(prompt)) <> " " <> take_back(line, subject.name)
+  end
+
+  # Another entry than the one the card's allow names is allowed for this
+  # caller already: with two, a run that names neither asks.
+  defp another_allowed?(%{subject: subject} = prompt) do
+    chosen = selected(prompt)
+    Enum.any?(Map.get(subject, :entries, []), &(&1.allowed and identity(&1) != chosen))
+  end
+
+  # A turn's step is asked for the soul whichever member's turn it is
+  # (`Sanctum.Questions.ask_step/3`), so its answer serves the crew too.
+  defp covers({:tool, key}, _subject, _another),
+    do: "Aqua and its crew may use #{key}, whatever the details, without asking."
+
+  defp covers({kind, _line}, %{name: name} = subject, true) when kind in @with_entry do
+    "#{when_started(subject)}, #{name} may use this key too. With two keys allowed, a run " <>
+      "that does not name its key still asks."
+  end
+
+  defp covers(line, %{name: name} = subject, _another) do
+    may =
+      case line do
+        {:http, host} -> "read from and send to #{host}"
+        {:credential, {_need, at}} -> "use this key at #{at}"
+        {:storage, {act, path}} -> Line.storing(act, path, "anything")
+        {:secret, _need} -> "read this secret"
+        {:ask, _action} -> "do this action, on anything,"
+      end
+
+    "#{when_started(subject)}, #{name} may #{may} without asking."
+  end
+
+  # Who starts the runs an Always covers: the card's caller, and no other.
+  # Toward CYFR a crew member's run is Aqua's (`Opus.Record`), so Aqua's
+  # answer covers the crew's too.
+  defp when_started(subject) do
+    case name(subject.caller, caller_name(subject)) do
+      :you ->
+        "when you start it yourself"
+
+      {:named, name} ->
+        "when #{if name == Prima.AgentRef.soul_name(), do: "Aqua or its crew", else: name} starts it"
+
+      {:words, words} ->
+        "when #{words} starts it"
+    end
+  end
+
+  # A reagent's answers stand on its own page, which its row in the
+  # Compendium opens by "Run" and its name. Lite's menu has no Compendium;
+  # every person may choose Mode.
+  defp take_back({:tool, _key}, _name),
+    do: "Take it back on the Aqua page, under What Aqua may use."
+
+  defp take_back(_line, name) do
+    "Take it back in the Compendium: #{name}, then Run #{name}, under Permissions. If your " <>
+      "menu has no Compendium, set Mode to dev in Settings."
+  end
 
   defp label(@once), do: "This time only"
   defp label(@always), do: "Always"

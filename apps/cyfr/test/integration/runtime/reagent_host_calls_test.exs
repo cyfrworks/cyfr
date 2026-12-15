@@ -780,7 +780,10 @@ defmodule Cyfr.ReagentHostCallsTest do
         ])
 
       owner = Sanctum.Tenancy.Users.public_name(person.instance, person.user_id)
-      assert {:error, reason} = Opus.run_root_edge(person, tincture, app <> ":1.0.0", steps, opts)
+
+      assert {:error, %Prima.Refusal{class: :confirmation_required, message: reason}} =
+               Opus.run_root_edge(person, tincture, app <> ":1.0.0", steps, opts)
+
       assert reason == Opus.Close.visit_stopped_at_line(owner)
       refute reason =~ "always"
       TwoServices.settled!()
@@ -792,7 +795,7 @@ defmodule Cyfr.ReagentHostCallsTest do
       assert {:ok, _} = Sanctum.Questions.answer(person, ref, always, %{vault_entry_id: home.id})
       assert {:ok, []} = Sanctum.Questions.pending(person)
 
-      assert {:error, ^reason} =
+      assert {:error, %Prima.Refusal{message: ^reason}} =
                Opus.run_root_edge(person, tincture, app <> ":1.0.0", steps, opts)
 
       TwoServices.settled!()

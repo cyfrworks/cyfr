@@ -471,7 +471,7 @@ defmodule Opus.Host.SecretTest do
     # naming the visitor, and named no entry.
     lines =
       for fixture <- [child, root] do
-        assert {:error, "Stopped at a question for " <> _} =
+        assert {:error, %Prima.Refusal{message: "Stopped at a question for " <> _}} =
                  Cyfr.Test.AttemptWaiter.await(fixture.pid, fixture.close)
 
         assert [%{state: "left", visitor_id: visiting, share_id: nil, line: line}] =
@@ -486,7 +486,7 @@ defmodule Opus.Host.SecretTest do
     assert lines == ["secret api", "credential gh google"]
 
     # The child's stop ended its root with the same words.
-    assert {:error, "Stopped at a question for " <> _} =
+    assert {:error, %Prima.Refusal{message: "Stopped at a question for " <> _}} =
              Cyfr.Test.AttemptWaiter.await(parent.pid, parent.close)
   end
 
@@ -516,7 +516,9 @@ defmodule Opus.Host.SecretTest do
       assert %{"error" => "asked"} =
                AttemptFixtures.call(fixture, unquote(op), unquote(Macro.escape(args)))
 
-      assert {:error, sentence} = AttemptFixtures.time_ends!(fixture)
+      assert {:error, %Prima.Refusal{class: :confirmation_required, message: sentence}} =
+               AttemptFixtures.time_ends!(fixture)
+
       assert sentence == Opus.Close.unanswered_sentence(false)
     end
   end

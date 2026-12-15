@@ -409,7 +409,9 @@ defmodule Opus.Host.EgressTest do
       {fixture, _ctx} = watched!(["wttr.in"], timeout_ms: 1_500)
       assert {:error, :asked} = pin(fixture, "https://wttr.in/", :fetch, ask_no: 1)
 
-      assert {:error, sentence} = AttemptFixtures.time_ends!(fixture)
+      assert {:error, %Prima.Refusal{class: :confirmation_required, message: sentence}} =
+               AttemptFixtures.time_ends!(fixture)
+
       assert sentence == Opus.Close.unanswered_sentence(false)
       assert Resolver.looked_up() == []
     end

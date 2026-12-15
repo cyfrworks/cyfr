@@ -6673,6 +6673,67 @@ defmodule PrismWeb.AquaLiveTest do
              )
     end
 
+    # A no on a card binds the reagent that asked, never the program a
+    # member runs on: said once, with the place that does limit it.
+    test "what Aqua may use says a program can still reach a host a card refused, and " <>
+           "where its hosts are set",
+         %{conn: conn} do
+      {view, _html} = mount_athanor(conn, "/aqua")
+
+      assert has_element?(
+               view,
+               "#aqua-may-use p",
+               "A program can still reach a host you said no to on a card. To limit that, set " <>
+                 "its Hosts in Programs, under Settings."
+             )
+    end
+
+    # An Always given on a card for one of Aqua's own tools stands for every
+    # later turn: the person sees it where the tools are turned on and off,
+    # and removes it there.
+    test "an answer that stands for one of Aqua's tools is listed under the tools mode and " <>
+           "removed there",
+         %{conn: conn} do
+      {view, _html} = mount_athanor(conn, "/aqua")
+      refute has_element?(view, ~s([data-test="aqua-answers"]))
+
+      ctx = :sys.get_state(view.pid).socket.assigns.context
+
+      step = %{
+        turn_id: "trn_aqua_answers",
+        step_id: "stp_1",
+        deadline: DateTime.add(DateTime.utc_now(), 600, :second)
+      }
+
+      request = %{
+        line: {:tool, "notes.pin"},
+        summary: "Aqua asks to call notes.pin",
+        operation: "notes.pin",
+        masked: false,
+        request_digest: String.duplicate("a", 64)
+      }
+
+      {:pending, ref} = Sanctum.Questions.ask_step(%{ctx | origin: :interactive}, step, request)
+
+      {:ok, always} =
+        Prima.Question.Answer.decode(%{
+          "effect" => "allow",
+          "lasts" => "always",
+          "covers" => "this_caller"
+        })
+
+      {:ok, _} = Sanctum.Questions.answer(ctx, ref, always)
+
+      {fresh, _html} = mount_athanor(conn, "/aqua")
+      row = ~s(#aqua-tools-mode [data-test="aqua-answer"][data-line="tool notes.pin"])
+      assert has_element?(fresh, row, "notes.pin")
+      assert has_element?(fresh, row, "Always allowed")
+
+      fresh |> element(row <> " button", "Remove") |> render_click()
+      refute has_element?(fresh, row)
+      assert {:ok, %{answers: []}} = Sanctum.Questions.answers(ctx)
+    end
+
     # A switch writes only a key this page lists for the athanor, and
     # means what the person chose: a press in a tab that still shows the
     # old state is the same choice, not its undoing.

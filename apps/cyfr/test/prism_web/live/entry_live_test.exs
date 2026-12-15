@@ -1631,7 +1631,7 @@ defmodule PrismWeb.EntryLiveTest do
       assert has_element?(
                view,
                line.("storage read data/") <> " p",
-               "tables wants to read under data/"
+               "tables wants to read something under data/"
              )
 
       assert has_element?(view, line.("storage read data/"), "Never allowed when you start it")

@@ -124,6 +124,8 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
      # hand each entry of the list, judged from the answers held.
      |> assign(:answers, %{})
      |> assign(:asking, MapSet.new())
+     # The person's answers that stand for Aqua's own tools, or :unread.
+     |> assign(:kept_answers, [])
      |> assign(:judgement, nil)
      |> assign(:browser, nil)
      |> assign(:canvases, nil)
@@ -537,6 +539,23 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
     end)
   end
 
+  # An answer that stands for one of Aqua's tools, taken back: the next
+  # call of it asks, as a first one does.
+  def handle_event("answer_forget", %{"id" => id}, socket) when is_binary(id) do
+    CyfrWeb.ContextGuard.guard(socket, fn socket ->
+      case PrismWeb.Ops.call_tool(socket.assigns.context, "question.forget", %{"id" => id}) do
+        {:ok, _gone} ->
+          {:noreply, read_answers(socket)}
+
+        {:error, reason} ->
+          {:noreply,
+           socket
+           |> read_answers()
+           |> say(:may_use, :error, PrismWeb.Ops.error_message(reason))}
+      end
+    end)
+  end
+
   # Read the servers' rows again and ask each MCP server that is on and
   # has not answered, the ones that were silent among them; one already
   # being asked is not asked twice.
@@ -941,9 +960,18 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
     |> assign(:browser, browser_status(ctx))
     |> assign(:canvases, read_canvases(ctx))
     |> assign(:servers, mcp_servers(ctx))
+    |> read_answers()
     |> settle_answers()
     |> ask_servers()
     |> judge()
+  end
+
+  # The person's answers that stand for Aqua's own tools.
+  defp read_answers(socket) do
+    case PrismWeb.Ops.call_tool(socket.assigns.context, "question.answers", %{}) do
+      {:ok, %{answers: answers}} -> assign(socket, :kept_answers, answers)
+      {:error, _unread} -> assign(socket, :kept_answers, :unread)
+    end
   end
 
   # The athanor's MCP servers as their rows stand, asking none of them:
@@ -2176,6 +2204,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
           context={@context}
           provenance={@provenance}
           servers_read={@servers != nil}
+          answers={@kept_answers}
           said={@said[:may_use]}
         />
       </section>
@@ -2827,6 +2856,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   attr :context, :any, required: true
   attr :provenance, :map, default: %{}
   attr :servers_read, :boolean, default: true
+  attr :answers, :any, default: []
   attr :said, :any, default: nil
 
   # What Aqua and every crew member may use: CYFR's own groups, then the
@@ -2854,10 +2884,13 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         <p class="mt-0.5 text-xs text-gray-400">
           Offered to Aqua and every crew member. These switches bind CYFR's tools and your MCP servers, not a program's own tools or setup.
         </p>
+        <p class="mt-0.5 text-xs text-gray-400">
+          A program can still reach a host you said no to on a card. To limit that, set its Hosts in Programs, under Settings.
+        </p>
         <.notice said={@said} />
       </div>
 
-      <.tools_mode mode={@agent["tools_mode"]} target={@myself} />
+      <.tools_mode mode={@agent["tools_mode"]} answers={@answers} target={@myself} />
 
       <div class="space-y-1.5">
         <h5 class="text-xs font-medium text-gray-300">Your MCP servers</h5>
@@ -2961,11 +2994,14 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   end
 
   attr :mode, :string, default: nil
+  attr :answers, :any, required: true
   attr :target, :any, required: true
 
   # The soul's tools mode, at the head of what Aqua may use: automatic,
   # the mode when none is set, uses what is switched on below without
-  # asking; manual asks the person before each tool call.
+  # asking; manual asks the person before each tool call. Under it, in
+  # either mode, the person's answers that stand for those tools, each
+  # with its Remove; `:unread` when they could not be read.
   defp tools_mode(assigns) do
     assigns = assign(assigns, :manual, assigns.mode == "manual")
 
@@ -2973,39 +3009,81 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
     <div
       id="aqua-tools-mode"
       data-mode={if @manual, do: "manual", else: "automatic"}
-      class="flex items-center justify-between gap-3 rounded border border-gray-800 px-3 py-2"
+      class="space-y-2 rounded border border-gray-800 px-3 py-2"
     >
-      <div>
-        <p class="text-xs font-medium text-gray-200">Ask before each tool call</p>
-        <p class="text-[11px] text-gray-400">
-          {if @manual,
-            do:
-              "Manual: Aqua asks you before each tool call, unless your answer for that tool stands or the call only shows you something.",
-            else: "Automatic: Aqua uses what is switched on below without asking."}
-        </p>
+      <div class="flex items-center justify-between gap-3">
+        <div>
+          <p class="text-xs font-medium text-gray-200">Ask before each tool call</p>
+          <p class="text-[11px] text-gray-400">
+            {if @manual,
+              do:
+                "Manual: Aqua asks you before each tool call, unless your answer for that tool stands or the call only shows you something.",
+              else: "Automatic: Aqua uses what is switched on below without asking."}
+          </p>
+        </div>
+        <button
+          id="aqua-tools-mode-switch"
+          type="button"
+          role="switch"
+          aria-checked={to_string(@manual)}
+          aria-label="Ask before each tool call"
+          phx-click="tools_mode_set"
+          phx-disable-with="Saving…"
+          phx-value-mode={if @manual, do: "automatic", else: "manual"}
+          phx-target={@target}
+          class={[
+            "min-w-12 shrink-0 rounded px-3 py-1 text-xs font-medium [&.phx-click-loading]:animate-pulse",
+            if(@manual,
+              do: "bg-emerald-700 text-white hover:bg-emerald-600",
+              else: "bg-gray-800 text-gray-300 hover:bg-gray-700"
+            )
+          ]}
+        >
+          {if @manual, do: "Manual", else: "Automatic"}
+        </button>
       </div>
-      <button
-        id="aqua-tools-mode-switch"
-        type="button"
-        role="switch"
-        aria-checked={to_string(@manual)}
-        aria-label="Ask before each tool call"
-        phx-click="tools_mode_set"
-        phx-disable-with="Saving…"
-        phx-value-mode={if @manual, do: "automatic", else: "manual"}
-        phx-target={@target}
-        class={[
-          "min-w-12 shrink-0 rounded px-3 py-1 text-xs font-medium [&.phx-click-loading]:animate-pulse",
-          if(@manual,
-            do: "bg-emerald-700 text-white hover:bg-emerald-600",
-            else: "bg-gray-800 text-gray-300 hover:bg-gray-700"
-          )
-        ]}
-      >
-        {if @manual, do: "Manual", else: "Automatic"}
-      </button>
+      <p :if={@answers == :unread} class="text-[11px] text-amber-300" data-test="aqua-answers-unread">
+        Your answers for these tools cannot be read right now.
+      </p>
+      <div :if={is_list(@answers) and @answers != []} data-test="aqua-answers">
+        <p class="text-[11px] text-gray-400">
+          You answered these on a card, for every later turn of Aqua and its crew:
+        </p>
+        <ul class="divide-y divide-gray-800/40">
+          <li
+            :for={answer <- @answers}
+            class="flex items-center justify-between gap-3 py-1 text-[11px]"
+            data-test="aqua-answer"
+            data-line={answer.line}
+          >
+            <span class="min-w-0 break-words text-gray-300">
+              <span class="font-mono">{tool_of(answer.line)}</span>: {standing_words(answer)}
+            </span>
+            <button
+              type="button"
+              phx-click="answer_forget"
+              phx-value-id={answer.id}
+              phx-target={@target}
+              aria-label={"Remove your answer for " <> tool_of(answer.line)}
+              class="shrink-0 rounded px-2 py-1 text-blue-400 hover:bg-gray-800 hover:text-blue-300"
+            >
+              Remove
+            </button>
+          </li>
+        </ul>
+      </div>
     </div>
     """
+  end
+
+  defp tool_of(line) do
+    {:ok, {:tool, key}} = Prima.Question.Line.decode(line)
+    key
+  end
+
+  defp standing_words(%{effect: effect, until: until}) do
+    said = if effect == "allow", do: "allowed", else: "not allowed"
+    if until, do: "#{String.capitalize(said)} for a while", else: "Always #{said}"
   end
 
   @doc """

@@ -112,8 +112,15 @@ defmodule Sanctum.Providers.Question do
         Operation.new(
           "question",
           "answers",
-          "List your permissions for a reagent's lines",
-          [publisher(), name()],
+          "List your permissions for a reagent's lines, or for Aqua's own tools",
+          [
+            Arg.new("publisher", :string,
+              description: "The reagent's publisher, with its name; neither, for Aqua's own tools"
+            ),
+            Arg.new("name", :string,
+              description: "The reagent's name, with its publisher; neither, for Aqua's own tools"
+            )
+          ],
           kind: :read,
           planes: [:external],
           consent: :interactive,
@@ -134,7 +141,7 @@ defmodule Sanctum.Providers.Question do
                    description: "A name for each caller's text whose name could be read"
                  )
                ]},
-              description: "Your permissions for the reagent's lines"
+              description: "Your permissions for its lines"
             )
           ]
         ),
@@ -342,12 +349,12 @@ defmodule Sanctum.Providers.Question do
   end
 
   def handle(ctx, %{"action" => "answers", "publisher" => publisher, "name" => name})
-      when is_binary(publisher) and is_binary(name) do
-    with {:ok, %{answers: answers, callers: callers, names: names}} <-
-           Sanctum.Questions.answers(ctx, publisher, name) do
-      {:ok, %{answers: Enum.map(answers, &standing/1), callers: callers, names: names}}
-    end
-  end
+      when is_binary(publisher) and is_binary(name),
+      do: permissions(Sanctum.Questions.answers(ctx, publisher, name))
+
+  def handle(ctx, %{"action" => "answers"} = args)
+      when not is_map_key(args, "publisher") and not is_map_key(args, "name"),
+      do: permissions(Sanctum.Questions.answers(ctx))
 
   def handle(
         ctx,
@@ -378,6 +385,11 @@ defmodule Sanctum.Providers.Question do
 
   def handle(_ctx, %{"action" => action}), do: {:error, {:unknown_action, "question.#{action}"}}
   def handle(_ctx, _args), do: {:error, :action_missing}
+
+  defp permissions({:ok, %{answers: answers, callers: callers, names: names}}),
+    do: {:ok, %{answers: Enum.map(answers, &standing/1), callers: callers, names: names}}
+
+  defp permissions({:error, _reason} = refused), do: refused
 
   # The entry an allow names: one own entry or one share, by id.
   defp entry(%{"entry" => nil}), do: {:ok, nil}

@@ -152,8 +152,12 @@ defmodule Cyfr.GoneEntryWordsTest do
     } do
       {ctx, opts} = origin(person, unquote(path), app)
       assert {:ok, _} = Sanctum.Vault.revoke(person, work.id)
-      assert {:error, message} = run.(ctx, opts, "Work")
-      assert {:ok, [%{ref: ref, state: "left", entries: []}]} = Sanctum.Questions.pending(person)
+
+      assert {:error, %Prima.Refusal{class: :confirmation_required, message: message}} =
+               run.(ctx, opts, "Work")
+
+      assert {:ok, [%{ref: ref, state: "left", entries: [], preview: preview}]} =
+               Sanctum.Questions.pending(person)
 
       assert {:ok, %{questions: [entry]}} =
                PrismWeb.Ops.call_tool(person, "question.pending", %{"ref" => ref})
@@ -163,10 +167,13 @@ defmodule Cyfr.GoneEntryWordsTest do
       refute_received {:upstream, _}
       owner = Sanctum.Tenancy.Users.public_name(person.instance, person.user_id)
 
+      {:ok, line} = Prima.Question.Line.decode(preview.line)
+      asker = Prima.EntryRef.build("r", preview.publisher, preview.name)
+
       assert message ==
                if(unquote(path) == :visit,
                  do: Opus.Close.visit_stopped_at_line(owner),
-                 else: Opus.Close.stopped_at_line()
+                 else: Opus.Close.stopped_at_line(asker, line)
                )
 
       refute message =~ "always"

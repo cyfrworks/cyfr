@@ -876,7 +876,7 @@ defmodule Arca.QuestionsTest do
       gone = left.(purged, %{ask_no: 1})
 
       # Not covered: another entry named, another caller, another reagent,
-      # and a watched run's open question.
+      # and an open question that names no entry.
       waiting = [
         left.(run, %{ask_no: 3, vault_entry_id: "ve_2"}),
         left.(run, %{ask_no: 4, caller: "key:key_1"}),

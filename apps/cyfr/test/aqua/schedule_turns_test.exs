@@ -962,7 +962,7 @@ defmodule Aqua.ScheduleTurnsTest do
       # Nobody watches a fire: the launched run stops at its line and its
       # launch closes with the run's own words; the turn answers all the same.
       turn = await_status(ctx, turn_of(ctx, occurrence).id, "completed")
-      stopped = Opus.Close.stopped_at_line()
+      stopped = Opus.Close.stopped_at_line(app <> ":1.0.0", {:ask, "delete_table"})
 
       assert [%{outcome: "error", child_execution_id: root}] = launches(ctx, turn)
 

@@ -172,9 +172,12 @@ defmodule Cyfr.BootstrapFirstRunTest do
     id = Prima.UUID7.execution_id()
     call = in_turn([%{"secret" => "ANTHROPIC_API_KEY"}])
 
-    assert Opus.run_root(Sanctum.TestContext.via(person, :api), "r:local.llm:1.1.0", call,
-             execution_id: id
-           ) == {:error, Opus.Close.stopped_at_line()}
+    assert {:error, %Prima.Refusal{class: :confirmation_required, message: stopped}} =
+             Opus.run_root(Sanctum.TestContext.via(person, :api), "r:local.llm:1.1.0", call,
+               execution_id: id
+             )
+
+    assert stopped == Opus.Close.stopped_at_line("r:local.llm:1.1.0", {:secret, "api_key"})
 
     assert [%{line: "secret api_key", state: "left"}] =
              Arca.Repo.all(from(q in Arca.Schemas.Question, where: q.execution_id == ^id))
