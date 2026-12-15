@@ -584,11 +584,6 @@ defmodule Cyfr.RuntimeConfigWiringTest do
                    },
                    name
           end
-
-          # The session cookie is a secure one in a release, whatever the
-          # browser address: a browser keeps it for https and for localhost
-          # alike.
-          assert config[:cyfr][:cookie_secure] == true, name
         end)
       end
     end

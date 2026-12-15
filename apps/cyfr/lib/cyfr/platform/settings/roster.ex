@@ -338,7 +338,7 @@ defmodule Cyfr.Platform.Settings.Roster do
     "device_label" =>
       "The label recorded against the registry push tokens this server mints. Unset, the hostname.",
     "health_ready_cache_ms" =>
-      "How long `/health/ready` reuses its last probe, in milliseconds; on S3 every uncached probe is a billable write.",
+      "How long `/api/health/ready` reuses its last probe, in milliseconds; on S3 every uncached probe is a billable write.",
     "decision_retention_days" =>
       "Days the server keeps the admission decisions it made before any athanor was resolved; each athanor keeps its own under its retention settings.",
     "memory_retention_days" =>

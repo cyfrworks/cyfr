@@ -20,7 +20,7 @@ defmodule Cyfr.RuntimeConfig do
 
   1. **Boot-time parsers** take environment values and return validated
      configuration, evaluated once by `runtime.exs`.
-  2. **Runtime accessors**, such as `cookie_secure?/0`,
+  2. **Runtime accessors**, such as `cors_allowed_origins/0`,
      provide shared defaults for settings read by multiple modules.
   """
 
@@ -63,17 +63,6 @@ defmodule Cyfr.RuntimeConfig do
   """
   @spec cors_allowed_origins() :: [String.t()]
   def cors_allowed_origins, do: Application.fetch_env!(:cyfr, :cors_allowed_origins)
-
-  @doc """
-  Whether cookies carry the `Secure` attribute.
-
-  `config/runtime.exs` sets it true under `:prod`; everywhere else it is
-  false so a plain-HTTP dev host still receives its session. One reader,
-  because a security default spelled out at four call sites is four
-  chances to spell it differently.
-  """
-  @spec cookie_secure?() :: boolean()
-  def cookie_secure?, do: Application.get_env(:cyfr, :cookie_secure, false)
 
   @doc """
   The most bytes of a webhook's body read (`:webhook_max_body_bytes`):

@@ -62,9 +62,8 @@ fn
       # the token only for the CYFR the cookie names.
       |> CyfrWeb.SessionCookie.put(instance, token)
       # The session's CSRF state, as the first page a signed-in browser loads
-      # writes it (`Plug.CSRFProtection`): the release's cookie is `Secure`,
-      # which a browser on this plain-HTTP harness origin would not store
-      # again, so the page's token and the socket's check must find it here.
+      # writes it (`Plug.CSRFProtection`), so the page's token and the
+      # socket's check find it here.
       |> Plug.Conn.put_session("_csrf_token", Base.url_encode64(:crypto.strong_rand_bytes(18)))
       |> Plug.Conn.send_resp(200, "")
 
