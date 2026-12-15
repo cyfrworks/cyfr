@@ -374,7 +374,7 @@ var KeyPermissions = [][2]string{
 	{"entry_read", "Read the metadata and files of reagents and tinctures, discover published ones and list the models Aqua can use"},
 	{"storage_read", "Read files, runs and logs"},
 	{"entry_manage", "Add, reset and delete reagents and tinctures"},
-	{"storage_write", "Write files itself, besides what you let a reagent it runs write"},
+	{"storage_write", "Write files itself, while a reagent it runs asks you first"},
 	{"admin", "Manage keys, webhooks and programs"},
 	{"vault_read", "List OAuth clients"},
 }
@@ -4505,7 +4505,7 @@ func (args *InvitationRevokeArgs) UnmarshalJSON(data []byte) error {
 type KeyCreateArgs struct {
 	// Human-readable name for the key
 	Name string `json:"name"`
-	// What the key may do, fixed once it is made; omitted, the first preset's: execute (Run tools), entry_read (Read the metadata and files of reagents and tinctures, discover published ones and list the models Aqua can use), storage_read (Read files, runs and logs), entry_manage (Add, reset and delete reagents and tinctures), storage_write (Write files itself, besides what you let a reagent it runs write), admin (Manage keys, webhooks and programs), vault_read (List OAuth clients)
+	// What the key may do, fixed once it is made; omitted, the first preset's: execute (Run tools), entry_read (Read the metadata and files of reagents and tinctures, discover published ones and list the models Aqua can use), storage_read (Read files, runs and logs), entry_manage (Add, reset and delete reagents and tinctures), storage_write (Write files itself, while a reagent it runs asks you first), admin (Manage keys, webhooks and programs), vault_read (List OAuth clients)
 	Scope Field[[]string] `json:"scope,omitzero"`
 	// The only tools the key may run, each an entry named without its version (r:local.my-tool) or an outside server's tool (server:tool), fixed once it is made; omitted, it runs any tool
 	Tools Field[[]string] `json:"tools,omitzero"`

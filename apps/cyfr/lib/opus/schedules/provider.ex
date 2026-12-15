@@ -66,8 +66,8 @@ defmodule Opus.Schedules.Provider do
 
   A fire carries no key, so a key narrowed to named tools creates,
   updates, resumes and re-resolves only a schedule of a reagent it names
-  (`Sanctum.ApiKey.admit_tool/2`), whatever the update changes; it lists,
-  pauses and deletes any.
+  (`Sanctum.ApiKey.admit_tool/2`), whatever the update changes, and so no
+  line for Aqua; it lists, pauses and deletes any.
 
   ## A line for Aqua
 
@@ -85,7 +85,8 @@ defmodule Opus.Schedules.Provider do
   the store holds the same rule in its write's transaction
   (`Arca.CronSchedule.update/4`). Its name is a label, which the fire does
   not say: renaming, pausing, resuming and deleting one are a schedule's
-  ordinary writes, as for any schedule. No other agent is a schedule's
+  ordinary writes, as for any schedule (a key narrowed to named tools
+  neither renames nor resumes one). No other agent is a schedule's
   reference, and an Aqua line has no version to re-resolve.
 
   ## From a turn
@@ -1000,9 +1001,8 @@ defmodule Opus.Schedules.Provider do
   # A schedule runs its reagent with no key at all, so every write that
   # sets what one runs, or sets it going again, asks here what a run
   # started now would be asked (`Opus.run_root/4`): a key narrowed to named
-  # tools schedules no other. A line for Aqua runs no reagent, and what it
-  # says and when is its person's alone (`writer/2`).
-  defp key_admits(_ctx, @aqua_line), do: :ok
+  # tools schedules no other. A line for Aqua names no reagent, so no such
+  # key sets one going.
   defp key_admits(ctx, reference), do: Sanctum.ApiKey.admit_tool(ctx, {:reagent, reference})
 
   defp target_input(%{"reference" => @aqua_line} = args), do: aqua_input(args)
@@ -1602,8 +1602,9 @@ defmodule Opus.Schedules.Provider do
   # The reference and input an update writes, as its target is a
   # reagent's (re-resolved as at create, and its input a call) or an Aqua
   # line's.
-  defp target_update(_ctx, _schedule, _args, update_attrs, {:aqua, attrs}),
-    do: {:ok, Map.merge(update_attrs, attrs)}
+  defp target_update(ctx, _schedule, _args, update_attrs, {:aqua, attrs}) do
+    with :ok <- key_admits(ctx, @aqua_line), do: {:ok, Map.merge(update_attrs, attrs)}
+  end
 
   defp target_update(ctx, schedule, args, update_attrs, :reagent) do
     with :ok <- key_admits(ctx, args["reference"] || schedule.reference),

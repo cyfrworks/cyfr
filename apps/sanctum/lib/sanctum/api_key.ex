@@ -53,7 +53,7 @@ defmodule Sanctum.ApiKey do
      "Read the metadata and files of reagents and tinctures, discover published ones and list the models Aqua can use"},
     {"storage_read", "Read files, runs and logs"},
     {"entry_manage", "Add, reset and delete reagents and tinctures"},
-    {"storage_write", "Write files itself, besides what you let a reagent it runs write"},
+    {"storage_write", "Write files itself, while a reagent it runs asks you first"},
     {"admin", "Manage keys, webhooks and programs"},
     {"vault_read", "List OAuth clients"}
   ]

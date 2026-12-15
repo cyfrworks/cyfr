@@ -164,7 +164,7 @@ defmodule PrismWeb.WebhooksLiveTest do
       assert has_element?(view, ~s(#webhook-form-error + button[type="submit"]))
 
       assert said |> render() |> LazyHTML.from_fragment() |> LazyHTML.text() |> String.trim() ==
-               "Not created. Fill in Timestamp header or Idempotency key header, or tick " <>
+               "Nothing was saved. Fill in Timestamp header or Idempotency key header, or tick " <>
                  "Accept replayed deliveries."
 
       form = view |> element("#webhook-form") |> render()
@@ -451,6 +451,24 @@ defmodule PrismWeb.WebhooksLiveTest do
       assert hook.timestamp_header in [nil, ""] and hook.idempotency_key_header in [nil, ""]
     end
 
+    test "emptying the only replay header with the box unticked is refused at Save changes in " <>
+           "the form's own words, and nothing is saved",
+         %{view: view, ctx: ctx, name: name} do
+      {:ok, _} = Sanctum.Webhook.update(ctx, name, %{idempotency_key_header: ""})
+      send(view.pid, :load_data)
+      render_click(view, "edit", %{"id" => name})
+      view |> form("#webhook-form", %{"timestamp_header" => ""}) |> render_submit()
+
+      assert has_element?(
+               view,
+               "#webhook-form-error",
+               "Nothing was saved. Fill in Timestamp header or Idempotency key header, or tick " <>
+                 "Accept replayed deliveries."
+             )
+
+      assert {:ok, %{timestamp_header: "x-cyfr-timestamp"}} = Sanctum.Webhook.get(ctx, name)
+    end
+
     test "accept replays unticked beside a description edit is a change: with no header to " <>
            "refuse replays by, the form says so and saves nothing",
          %{view: view, ctx: ctx, name: name} do
@@ -480,7 +498,7 @@ defmodule PrismWeb.WebhooksLiveTest do
       refute has_element?(view, "#webhook-form [name=accept_replays][checked]")
       render_submit(view, "submit", params)
 
-      assert has_element?(view, "#webhook-form .text-red-400", "replays")
+      assert has_element?(view, "#webhook-form-error", "Accept replayed deliveries")
       assert {:ok, %{description: "before"}} = Sanctum.Webhook.get(ctx, name)
     end
   end

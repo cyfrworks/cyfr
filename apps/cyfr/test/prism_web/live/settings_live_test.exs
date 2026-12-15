@@ -641,7 +641,8 @@ defmodule PrismWeb.SettingsLiveTest do
     assert ask_card(view).sentence =~
              "One-to-one talks with them, yours too, leave everyone's lists"
 
-    assert ask_card(view).sentence =~ "the files they offered are taken back"
+    assert ask_card(view).sentence =~
+             "the files they offered that nobody has accepted yet are taken back"
 
     assert {:error, :not_allowed} =
              Sanctum.Door.admit_identifier(Arca.Test.SuiteBoot.instance(), bob)

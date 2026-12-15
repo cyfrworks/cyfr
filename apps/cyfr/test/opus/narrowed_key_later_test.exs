@@ -114,6 +114,62 @@ defmodule Opus.NarrowedKeyLaterTest do
     end
   end
 
+  describe "a line for Aqua" do
+    # One set for a single time, two hours ahead.
+    setup %{person: person} do
+      at = DateTime.utc_now() |> DateTime.add(7200) |> DateTime.to_iso8601()
+
+      {:ok, line} =
+        schedule(person, "create", %{
+          "name" => "line",
+          "at" => at,
+          "reference" => "agent:local.aqua",
+          "input" => %{"line" => "send the invitations"}
+        })
+
+      {:ok, line: line}
+    end
+
+    test "one its person paused, its time passed, is not set going by a narrowed key, which may " <>
+           "list, pause and delete it",
+         %{person: person, narrowed: narrowed, line: %{schedule_id: id} = line} do
+      assert {:ok, %{status: "paused"}} = schedule(narrowed, "pause", %{"schedule_id" => id})
+
+      {:ok, _} =
+        Arca.CronSchedule.update(
+          Sanctum.Context.actor(person),
+          id,
+          %{next_run_at: DateTime.add(DateTime.utc_now(), -60)},
+          by_person: true
+        )
+
+      assert refused(schedule(narrowed, "resume", %{"schedule_id" => id})) == @refused
+      assert get(person, line).status == "paused"
+
+      assert names(narrowed) == ["line"]
+      assert {:ok, %{deleted: true}} = schedule(narrowed, "delete", %{"schedule_id" => id})
+    end
+
+    test "nothing of it is changed by a narrowed key; a key with no tools may, as before",
+         %{person: person, narrowed: narrowed, open: open, line: line} do
+      for change <- [
+            %{"missed_runs" => "catch_up", "catch_up_limit" => 5},
+            %{"name" => "renamed"}
+          ] do
+        assert {change, refused(update(narrowed, line, change))} == {change, @refused}
+        assert get(person, line) == line
+      end
+
+      assert {:ok, %{missed_runs: "catch_up"}} =
+               update(open, line, %{"missed_runs" => "catch_up", "catch_up_limit" => 5})
+
+      assert {:ok, _} = schedule(open, "pause", %{"schedule_id" => line.schedule_id})
+
+      assert {:ok, %{status: "active"}} =
+               schedule(open, "resume", %{"schedule_id" => line.schedule_id})
+    end
+  end
+
   describe "a feed" do
     test "a narrowed key binds its own tool and none of another", context do
       %{narrowed: narrowed, open: open, person: person} = context

@@ -45,7 +45,7 @@ defmodule PrismWeb.ApiKeysLiveTest do
     assert label.("entry_manage") == "Add, reset and delete reagents and tinctures"
 
     assert label.("storage_write") ==
-             "Write files itself, besides what you let a reagent it runs write"
+             "Write files itself, while a reagent it runs asks you first"
   end
 
   test "the lite page offers the presets, and a key made from one keeps its tools on its row",

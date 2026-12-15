@@ -194,14 +194,12 @@ defmodule PrismWeb.WebhooksLive do
   end
 
   def handle_event("submit", params, socket) do
-    case args_template(params) do
-      {:ok, template_map} ->
-        if socket.assigns.editing_name do
-          submit_update(socket, params, template_map)
-        else
-          submit_create(socket, params, template_map)
-        end
-
+    with {:ok, template_map} <- args_template(params),
+         :ok <- replays_decided(params, socket.assigns.form_opened || %{}) do
+      if socket.assigns.editing_name,
+        do: submit_update(socket, params, template_map),
+        else: create(socket, build_args(params, template_map))
+    else
       {:error, msg} ->
         {:noreply, assign(socket, :form_error, msg)}
     end
@@ -268,21 +266,21 @@ defmodule PrismWeb.WebhooksLive do
   # Submission helpers
   # ============================================================================
 
-  # A create that names no header and leaves "Accept replayed deliveries"
-  # unticked is refused here, in the form's own words: the owner refuses it
-  # naming the arguments of its call (`Sanctum.Webhook.create/2`).
-  defp submit_create(socket, params, template_map) do
-    if blank?(params["timestamp_header"]) and blank?(params["idempotency_key_header"]) and
-         params["accept_replays"] != "on",
-       do:
-         {:noreply,
-          assign(
-            socket,
-            :form_error,
-            "Not created. Fill in Timestamp header or Idempotency key header, or tick Accept " <>
-              "replayed deliveries."
-          )},
-       else: create(socket, build_args(params, template_map))
+  # A form left with no header to refuse replays by and "Accept replayed
+  # deliveries" unticked is refused here for both its buttons, in its own
+  # words: the owner refuses it naming the arguments of its call
+  # (`Sanctum.Webhook`). A header the submit does not carry is as it opened.
+  defp replays_decided(params, opened) do
+    headers =
+      for field <- ["timestamp_header", "idempotency_key_header"],
+          do: params[field] || opened[field]
+
+    if params["accept_replays"] == "on" or not Enum.all?(headers, &blank?/1),
+      do: :ok,
+      else:
+        {:error,
+         "Nothing was saved. Fill in Timestamp header or Idempotency key header, or tick " <>
+           "Accept replayed deliveries."}
   end
 
   # Minting a webhook's secret needs a fresh confirmation: asked for
@@ -314,36 +312,17 @@ defmodule PrismWeb.WebhooksLive do
   # emptied as `""`, which the owner reads as clearing it; the owner checks
   # the webhook that results. "Accept replays" is a change too when it
   # differs from how the form opened: ticked, the person's stated decision
-  # is sent; cleared, the webhook refuses replays only by a header, so a
-  # form that names none says so and sends nothing.
+  # is sent; cleared, the webhook refuses replays by the header the form
+  # names (`replays_decided/2`).
   defp submit_update(socket, params, template_map) do
     opened = socket.assigns.form_opened
 
-    case replays(params, opened) do
-      {:error, sentence} -> {:noreply, assign(socket, :form_error, sentence)}
-      decision -> send_update(socket, params, template_map, opened, decision)
-    end
-  end
+    decision =
+      if params["accept_replays"] == "on" and not opened["accept_replays"],
+        do: %{"replay_protection" => "none"},
+        else: %{}
 
-  defp replays(params, opened) do
-    ticked = params["accept_replays"] == "on"
-
-    cond do
-      ticked == opened["accept_replays"] ->
-        %{}
-
-      ticked ->
-        %{"replay_protection" => "none"}
-
-      blank?(params["timestamp_header"] || opened["timestamp_header"]) and
-          blank?(params["idempotency_key_header"] || opened["idempotency_key_header"]) ->
-        {:error,
-         "To stop accepting replays, name a timestamp or idempotency header to refuse them " <>
-           "by: nothing was saved"}
-
-      true ->
-        %{}
-    end
+    send_update(socket, params, template_map, opened, decision)
   end
 
   defp send_update(socket, params, template_map, opened, decision) do

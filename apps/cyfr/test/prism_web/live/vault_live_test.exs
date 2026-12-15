@@ -774,7 +774,9 @@ defmodule PrismWeb.VaultLiveTest do
           do: render_click(view, show, %{"id" => id})
 
       forms = ["#vault-rotate-form-#{id}", "#vault-rebind-form-#{id}", "#vault-rename-form-#{id}"]
-      for form <- forms, do: assert(has_element?(view, form), form)
+      # Each keeps what is typed in it when the list is read again.
+      for form <- forms,
+          do: assert(has_element?(view, form <> ~s([phx-update="ignore"])), form)
 
       render_click(view, "ask_revoke", %{"id" => id})
       answer_ask(view)
