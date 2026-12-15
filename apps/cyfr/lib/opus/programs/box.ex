@@ -60,6 +60,13 @@ defmodule Opus.Programs.Box do
   releases that CYFR's owners alone, and greets the service for none.
   Opus names no holder's module: each holder stops itself on that message.
 
+  ## Starting
+
+  CYFR may be up before its service is. For its first two minutes a box
+  that has not greeted its service has a turn's session wait for the
+  greeting (`Opus.Programs.greeting/1`); after them every open is asked for
+  at once, and refused while the service does not answer.
+
   ## Messages
 
   Control messages are POSTed to the service's control route one at a time,
@@ -289,6 +296,8 @@ defmodule Opus.Programs.Box do
   @claim_kind "program"
 
   @control_timeout_ms 10_000
+  # How long a box is starting ("Starting").
+  @starting_ms 120_000
   # How far past the box's own deadline an open's transport waits, so the
   # deadline is what answers first.
   @open_transport_ms 1_000
@@ -370,6 +379,10 @@ defmodule Opus.Programs.Box do
       :generation,
       :host_state,
       :inflight,
+      # When the box's time to start is over, by the monotonic clock, and who
+      # is told once the service is greeted, {pid, word} ("Starting").
+      :starting_until,
+      greeting: [],
       # Whether the service's refusal of this boot's generation was said:
       # it is said once, not at every hello it refuses.
       generation_refused: false,
@@ -598,6 +611,7 @@ defmodule Opus.Programs.Box do
         seal_key: LocusBackends.seal_key(root),
         generation: generation,
         host_state: host_state,
+        starting_until: System.monotonic_time(:millisecond) + @starting_ms,
         disk_wait_ms: Keyword.get(opts, :disk_wait_ms, disk_wait_ms())
       })
 
@@ -781,6 +795,14 @@ defmodule Opus.Programs.Box do
     if acting?(instance),
       do: {:noreply, state |> enqueue({:status, key, from}) |> dispatch()},
       else: {:reply, {:error, :control_plane_lost}, state}
+  end
+
+  def handle_call({:greeting, pid, word}, _from, state) do
+    left_ms = state.starting_until - System.monotonic_time(:millisecond)
+
+    if state.boot == nil and left_ms > 0,
+      do: {:reply, {:later, left_ms}, %{state | greeting: [{pid, word} | state.greeting]}},
+      else: {:reply, :ok, state}
   end
 
   def handle_call(:homes, from, state) do
@@ -2149,7 +2171,15 @@ defmodule Opus.Programs.Box do
       "[Opus.Programs] greeted the backends service #{boot} under generation #{spec.generation}"
     )
 
-    state = %{state | boot: boot, generation: spec.generation, generation_refused: false}
+    for {pid, word} <- state.greeting, do: send(pid, word)
+
+    state = %{
+      state
+      | boot: boot,
+        generation: spec.generation,
+        generation_refused: false,
+        greeting: []
+    }
 
     resyncs = for {key, %{live?: false}} <- state.owners, do: {:sync, key}
 

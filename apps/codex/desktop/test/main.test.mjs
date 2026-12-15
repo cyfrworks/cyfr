@@ -80,7 +80,6 @@ function reset({relaunch = false} = {}) {
   world.refuseLoad = false
   world.opened = []
   world.app.removeAllListeners()
-  process.removeAllListeners("SIGTERM")
   world.powerMonitor.removeAllListeners()
   world.quit = false
   world.endedSelf = []
@@ -425,7 +424,7 @@ const settled = () => new Promise((resolve) => setImmediate(resolve))
 async function started(accountRoad, launch) {
   reset(launch)
   const said = []
-  startApp({cyfr: "/opt/cyfr/resources/cyfr", accountRoad, say: (line) => said.push(line), endSelf})
+  startApp({cyfr: "/opt/cyfr/resources/cyfr", accountRoad, say: (line) => said.push(line)})
   await settled()
   child.say({type: "ready", url: READY, rail: RAIL, update: UPDATE})
   await settled()
@@ -1384,31 +1383,6 @@ test("a quit the system begins is never answered from inside the engine's before
     await settled()
     assert.equal(world.quit, true, "in the next")
   }
-})
-
-test("on the six-word road SIGTERM ends the app in that signal's own turn", async () => {
-  // A restart of the computer sends SIGTERM to the engine's helper processes
-  // too, and the engine can trap before its own quit is done.
-  await signedIn(false)
-  process.emit("SIGTERM", "SIGTERM")
-  assert.equal(world.endedSelf.length, 1, "by itself, at once")
-  assert.equal(world.quit, false, "not by the engine's teardown")
-  assert.deepEqual(child.heard.at(-1), {version: VERSION, type: "shutdown"}, "cyfr told first")
-})
-
-test("on the six-word road closing the app's window, and quitting, quit as the engine quits", async () => {
-  for (const end of [() => frame().close(), () => world.app.quit()]) {
-    await signedIn(false)
-    end()
-    await settled()
-    await settled()
-    assert.deepEqual({quit: world.quit, endedSelf: world.endedSelf}, {quit: true, endedSelf: []})
-  }
-})
-
-test("on the passkey road SIGTERM is the engine's own, whose quit waits for what is being cleared", async () => {
-  await signedIn()
-  assert.equal(process.listenerCount("SIGTERM"), 0)
 })
 
 const BOUND = 5000

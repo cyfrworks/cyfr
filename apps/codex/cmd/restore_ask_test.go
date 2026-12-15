@@ -6,6 +6,7 @@ package cmd
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cyfr/codex/internal/access"
 )
@@ -87,6 +89,20 @@ func TestRestoreAtATerminalReplacesOnlyOnTheNameTyped(t *testing.T) {
 	}
 	if got := read(t, filepath.Join(r.project, "data/cyfr.db")); got != sqliteBytes {
 		t.Errorf("the name typed: the database is %q", got)
+	}
+	// The snapshot's time reads one way from the question to the end.
+	var m snapshotManifest
+	if err := json.Unmarshal([]byte(read(t, filepath.Join(r.dir, "snapshot.json"))), &m); err != nil {
+		t.Fatal(err)
+	}
+	at, err := time.Parse(time.RFC3339, m.TakenAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, opening := range []string{"This puts back", "Restoring", "\nRestored"} {
+		if want := opening + " the snapshot of release 0.8.0 taken at " + localTime(at); !strings.Contains(out, want) {
+			t.Errorf("the restore does not say %q:\n%s", want, out)
+		}
 	}
 }
 

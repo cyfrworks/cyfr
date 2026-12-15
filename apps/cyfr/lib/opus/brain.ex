@@ -406,6 +406,10 @@ defmodule Opus.Brain do
   @spec max_tools() :: %{bytes: pos_integer(), count: pos_integer()}
   def max_tools, do: %{bytes: Wire.max_tools_bytes(), count: Wire.max_list()}
 
+  @doc "Whether the service programs run on was greeted, or `word` once it is (`Opus.Programs.greeting/1`)."
+  @spec greeting(term()) :: :ok | {:later, pos_integer()}
+  defdelegate greeting(word), to: Programs
+
   @doc """
   Open the session of `binding`'s thread on its program row, for the
   calling process, which becomes its attendant: a new process of the

@@ -484,7 +484,7 @@ func (h *fakeHome) hello(m map[string]any, read func() map[string]any, send func
 			// As the CYFR tells a refused hello its sentence before the
 			// close (device.json's refused vector).
 			send(map[string]any{"type": "refused", "error": map[string]any{"class": "unauthenticated",
-				"message": "This setup link no longer works. Sign in with your passkey, a device you connected, or a sign-in method you linked."}})
+				"message": "This setup link no longer works. Ask whoever gave it to you for a new one. If this CYFR has let you in already, sign in with your passkey, a device you connected, or a sign-in method you linked."}})
 			return 4403
 		}
 		h.setupUsed = true

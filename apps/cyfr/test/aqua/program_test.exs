@@ -4048,6 +4048,170 @@ defmodule Aqua.ProgramTest do
     end
   end
 
+  describe "CYFR starting before Locus" do
+    @unreached "Aqua could not be reached: its program did not open."
+
+    test "a turn recovery took over opens once the service is greeted, and goes on",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      turn = interrupted!(ctx, thread, row, fake)
+      controller = restarted_ahead!(fake)
+      adopting = adopt!(ctx, thread, turn)
+      held_back!(controller, adopting)
+
+      back!(fake, controller)
+      opened!(fake, row, "boot-two")
+      assert %{"t" => "start", "session" => @session, "pending" => [pending]} = sent()
+      say(fake, row, started([pending]))
+      _work = accept_next!(fake, row)
+      notice = sent()
+      say(fake, row, %{"t" => "accepted", "id" => notice["id"]})
+      say(fake, row, idle(turn, [notice["id"]]))
+
+      assert :completed = Task.await(adopting, 30_000)
+      refute @unreached in system_lines(ctx, thread, turn)
+    end
+
+    test "a person's first message opens then too",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      controller = restarted_ahead!(fake)
+      turn = accept!(ctx, thread, row, "hello")
+      loop = run(ctx, turn)
+      held_back!(controller, loop)
+
+      back!(fake, controller)
+      started!(fake, row)
+      _post = sent()
+      [input] = inputs(ctx, turn)
+      say(fake, row, accepted(input))
+      say(fake, row, idle(turn, [input.id]))
+      assert :completed = Task.await(loop, 30_000)
+    end
+
+    test "a service that stays away ends the wait with the box's time to start, and every " <>
+           "turn after it at once",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      controller = restarted_ahead!(fake)
+      starts_for!(controller, 2_000)
+      turn = accept!(ctx, thread, row, "hello")
+      loop = run(ctx, turn)
+      held_back!(controller, loop)
+      assert {:failed, @unreached} = Task.await(loop, 30_000)
+      assert system_lines(ctx, thread, turn) == [@unreached]
+
+      waited = :sys.get_state(controller).greeting
+      next = accept!(ctx, thread, row, "again")
+      assert {:failed, @unreached} = ctx |> run(next) |> Task.await(30_000)
+      assert :sys.get_state(controller).greeting == waited
+      back!(fake, controller)
+    end
+
+    test "a wait that is over says nothing to a later one of the same turn",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      controller = restarted_ahead!(fake)
+      turn = accept!(ctx, thread, row, "work on it")
+      loop = run(ctx, turn)
+      held_back!(controller, loop)
+      [{attendant, earlier}] = :sys.get_state(controller).greeting
+      back!(fake, controller)
+      started!(fake, row)
+      _post = sent()
+      [input] = inputs(ctx, turn)
+      say(fake, row, accepted(input))
+      committed!(ctx, thread, 4)
+
+      # The controller starts again before its service will greet it, and
+      # the program's session ends: the turn waits once more.
+      Scripted.set(fake, :hwm, {99, 100})
+      starts_for!(controller, 60_000)
+      :sys.replace_state(controller, &%{&1 | boot: nil})
+      Scripted.end_sessions(fake, row.id)
+      held_back!(controller, loop)
+
+      # The first wait's timer, whose time comes only now.
+      send(attendant, earlier)
+      _ = :sys.get_state(attendant)
+      assert Task.yield(loop, 300) == nil
+
+      Scripted.restart(fake, "bb_new")
+      send(controller, :tick)
+      opened!(fake, row, "boot-two")
+      assert %{"t" => "start", "session" => @session} = sent()
+      say(fake, row, started([input.id]))
+      _work = accept_next!(fake, row)
+      notice = sent()
+      say(fake, row, %{"t" => "accepted", "id" => notice["id"]})
+      say(fake, row, idle(turn, [notice["id"]]))
+      assert :completed = Task.await(loop, 30_000)
+    end
+
+    # A turn whose program took its post, its server then stopped at once.
+    defp interrupted!(ctx, thread, row, fake) do
+      turn = accept!(ctx, thread, row, "work on it")
+      loop = run(ctx, turn)
+      started!(fake, row)
+      _post = sent()
+      [input] = inputs(ctx, turn)
+      say(fake, row, accepted(input))
+      committed!(ctx, thread, 4)
+
+      attendant = attendant!(ctx, turn)
+      _ = :sys.get_state(attendant)
+      quiet!(loop.pid)
+      :erlang.suspend_process(loop.pid)
+      Process.exit(attendant, :kill)
+      kill!(loop, turn)
+      assert_receive {:session, "close", _wire, _fields}, 10_000
+      turn
+    end
+
+    # The controller of a CYFR that started while the service was down: its
+    # first greeting refused, its next only at a tick the test sends.
+    defp restarted_ahead!(fake) do
+      stop_supervised!(Scripted.Teardown)
+      stop_supervised!({Opus.Programs.Box, "local"})
+      Scripted.down(fake)
+      controller = Scripted.supervise_controller(url: fake.url, root: @root, tick_ms: 3_600_000)
+
+      Prima.Test.Wait.wait_until(
+        fn -> match?(%{boot: nil, inflight: nil}, :sys.get_state(controller)) end,
+        10_000,
+        "the first greeting to be refused"
+      )
+
+      controller
+    end
+
+    defp starts_for!(controller, ms) do
+      until = System.monotonic_time(:millisecond) + ms
+      :sys.replace_state(controller, &%{&1 | starting_until: until})
+    end
+
+    defp back!(fake, controller) do
+      Scripted.up(fake)
+      send(controller, :tick)
+    end
+
+    defp adopt!(ctx, thread, turn) do
+      assert {:ok, [{:adopt, _taken}]} =
+               Aqua.Runner.RecoveryTable.plan_turn(ctx, thread.id, turn.id)
+
+      Task.async(fn -> Aqua.Loop.run_nested(ctx: ctx, turn_id: turn.id, mode: :adopt) end)
+    end
+
+    defp held_back!(controller, loop) do
+      Prima.Test.Wait.wait_until(
+        fn ->
+          not Process.alive?(loop.pid) or
+            Map.get(:sys.get_state(controller), :greeting, []) != []
+        end,
+        10_000,
+        "the turn to wait for the service"
+      )
+
+      assert Process.alive?(loop.pid), "the turn ended before the service answered"
+    end
+  end
+
   describe "recovery" do
     test "a holder's end resumes the native session naming the post, and a post its transcript holds is continued by one notice",
          %{ctx: ctx, thread: thread, row: row, fake: fake} do

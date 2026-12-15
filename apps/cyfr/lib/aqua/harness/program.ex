@@ -14,8 +14,9 @@ defmodule Aqua.Harness.Program do
   or at a pause, the loop stops it (`stop/1`): it closes the session and
   waits for the answer (`Opus.Brain.close/1`), ok being the place back,
   and what is unanswered Opus still owes. A start carries no word of a
-  place: it opens at once and is admitted or refused on what is true
-  then. A loop that dies has the session closed by this process, which
+  place: it opens at once, or after the wait of a box that is starting
+  (`Opus.Programs.Box`, "Starting"), and is admitted or refused on what is
+  true then. A loop that dies has the session closed by this process, which
   watches it, and Stop stops it once the turn's fence moved and before
   the work stops. A later turn's open of the thread's session ends this
   one's first (`Opus.Brain`), so no two drivers run one native session.
@@ -435,6 +436,13 @@ defmodule Aqua.Harness.Program do
   # A timer cancelled or replaced since its message was sent.
   def handle_info({:timeout, _stale, :silence}, state), do: {:noreply, state}
 
+  # The wait of `open_session/1` is over: the service greeted, or long enough.
+  def handle_info({:waited, wait}, %{phase: {:waiting, wait}} = state),
+    do: {:noreply, open_now(state)}
+
+  # The word of a wait already over: its timer outlives a greeting.
+  def handle_info({:waited, _earlier}, state), do: {:noreply, state}
+
   # The loop that held the turn died: nothing holds it.
   def handle_info({:DOWN, _monitor, :process, pid, _reason}, %{loop: pid} = state),
     do: {:stop, :normal, shut(%{state | loop: nil})}
@@ -474,9 +482,24 @@ defmodule Aqua.Harness.Program do
   # ---------------------------------------------------------------------------
   # The session
 
+  # While the programs' box is starting, the session opens once it has
+  # greeted its service, or once its time to start is over.
+  defp open_session(state) do
+    wait = make_ref()
+
+    case Opus.Brain.greeting({:waited, wait}) do
+      :ok ->
+        open_now(state)
+
+      {:later, left_ms} ->
+        Process.send_after(self(), {:waited, wait}, left_ms)
+        %{state | phase: {:waiting, wait}}
+    end
+  end
+
   # A start arms its clock and opens at once: an open that answers after
   # the clock ended finds that message waiting, ahead of any line.
-  defp open_session(%{work: work} = state) do
+  defp open_now(%{work: work} = state) do
     if state.timer, do: Process.cancel_timer(state.timer)
     timer = :erlang.start_timer(Opus.Brain.silence_ms(work.ctx.instance), self(), :silence)
     state = %{state | timer: timer}

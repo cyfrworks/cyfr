@@ -257,6 +257,21 @@ defmodule Opus.Programs do
     do: {__MODULE__, :ticket, owner.instance.id, owner.athanor_id, owner.server_id}
 
   @doc """
+  Whether an open has the service's greeting to wait for
+  (`Opus.Programs.Box`, "Starting"): `{:later, left_ms}` while the box is
+  starting and has not greeted it, the calling process then sent `word` once
+  it has and waiting `left_ms` at most by its own timer, and `:ok` at any
+  other time, with no box among them.
+  """
+  @spec greeting(term()) :: :ok | {:later, pos_integer()}
+  def greeting(word) do
+    case call(@local, {:greeting, self(), word}, Box.control_timeout_ms()) do
+      {:later, left_ms} -> {:later, left_ms}
+      _greeted_late_or_no_box -> :ok
+    end
+  end
+
+  @doc """
   The calling holder holds `owner` no more; the last holder's release
   releases it on the service, and the holder's ticket of the owner's
   opening goes back. Answers once the service acknowledged it or the

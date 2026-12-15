@@ -244,6 +244,13 @@ type snapshotManifest struct {
 	Complete bool     `json:"complete"`
 }
 
+// taken is when the snapshot was taken, as every sentence of cyfr restore
+// says it. readSnapshot has read it as a time.
+func (m snapshotManifest) taken() string {
+	at, _ := time.Parse(time.RFC3339, m.TakenAt)
+	return localTime(at)
+}
+
 // takeSnapshot copies the stopped CYFR of release into
 // backups/<UTC timestamp>/: the database, the local storage root or, on
 // S3 storage, the host's state and a hosting machine's CYFRs (readFolder),
