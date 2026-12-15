@@ -247,7 +247,7 @@ That address opens a CYFR whose first person is set up. Before then its page ask
 
 ## Production Configuration
 
-Everything has a default: accounts at cyfr.run, one SQLite database and local storage under `data/` in CYFR's folder. A deployment variable is set in `.env` and read at boot; a platform setting is stored in the database and changed live by an administrator on **Settings**. [configuration-guide.md](configuration-guide.md) lists each with its default.
+Everything has a default: accounts at cyfr.run, one SQLite database and local storage under `data/` in CYFR's folder. On Linux, CYFR closes `data/` to the machine's other accounts when it starts. Where the disk or the folder's owner does not let it, the log of the `cyfr` service says so. A deployment variable is set in `.env` and read at boot; a platform setting is stored in the database and changed live by an administrator on **Settings**. [configuration-guide.md](configuration-guide.md) lists each with its default.
 
 ### Signing in and invitations
 
