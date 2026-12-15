@@ -92,7 +92,7 @@ defmodule PrismWeb.AnswersKeysTest do
           "name" => "least",
           "target_ref" => "r:local.least",
           "function" => "api#on-push",
-          "replay_protection" => "none",
+          "accept_replays" => "on",
           "args_template" => ""
         })
       end)

@@ -79,7 +79,21 @@ defmodule Aqua.ScheduleTurnsTest do
 
   # A key's call, a tincture's frame call and an MCP call carrying the
   # person's session: none is the person at their own signed-in screen.
-  defp key(ctx), do: %{ctx | auth_method: :api_key, api_key_id: "key_x", origin: :programmatic}
+  # The key is a real one, with no tools named: setting what a schedule
+  # runs reads it (`Sanctum.ApiKey.admit_tool/2`).
+  defp key(ctx) do
+    {:ok, %{api_key: raw}} =
+      Sanctum.TestContext.create_key(Sanctum.TestContext.issuer!(ctx), %{
+        name: "key-#{System.unique_integer([:positive])}",
+        scope: ["execute"]
+      })
+
+    {:ok, key} =
+      Sanctum.Caller.establish(ctx.instance, {:api_key, raw}, client_ip: "127.0.0.1", via: :mcp)
+
+    key
+  end
+
   defp frame(ctx), do: %{ctx | auth_method: :tincture, frame: %{ref: "tincture:local.x"}}
   defp mcp(ctx), do: Sanctum.TestContext.via(ctx, :mcp)
 

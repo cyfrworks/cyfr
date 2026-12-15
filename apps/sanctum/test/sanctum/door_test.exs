@@ -645,7 +645,7 @@ defmodule Sanctum.DoorTest do
 
       for value <- ["@Alice", "@", "@a/b", "@-alice"] do
         assert {:error, {:invalid_argument, sentence}} = door("allow", value)
-        assert sentence =~ "not a handle"
+        assert sentence =~ "neither a name nor a person's id"
       end
 
       refute_received {:registry_request, _}
