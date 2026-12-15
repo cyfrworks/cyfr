@@ -406,7 +406,10 @@ defmodule PrismWeb.SetUpComponent do
   neither, `:checking` or `:not_checked` when none did; its last
   `listing`, `version` and `checked`) and why its terminal did not open.
   It is installed once it answered: an account answer, a version it
-  named or a check.
+  named or a check it passed. Nothing known, as after a change of the
+  row or a restore (`Opus.Brain.known/3`), and a failed check alone say
+  nothing either way, so the window then offers the check beside the
+  install.
   """
   @spec facts(atom() | nil, map() | nil, String.t() | nil) :: map()
   def facts(row, known, terminal_refused) do
@@ -417,8 +420,9 @@ defmodule PrismWeb.SetUpComponent do
       row: row,
       installed:
         row == :ready and
-          (account in [:signed_in, :signed_out, nil] or known[:version] != nil or
-             known[:checked] != nil),
+          (account in [:signed_in, :signed_out] or known[:version] != nil or
+             match?(%{ready: true}, known[:checked]) or
+             (account == nil and not match?(%{ready: false}, known[:checked]))),
       account: account,
       version: known[:version],
       plan: get_in(known, [:listing, :plan]),
@@ -506,8 +510,9 @@ defmodule PrismWeb.SetUpComponent do
   A program row's one button, its next step, which opens the window
   through the page's `set_up` event: Set up on its steps, Sign in on its
   sign-in started, Check on its check. A row whose last check was not
-  answered offers Check; a program with no sign-in step has its check
-  left until a check answered; a row that stands as none of these has
+  answered, or of whose program nothing is known, offers Check: its
+  answer says whether the program is there. A program with no sign-in step has its check
+  left until a check answered, and a row that stands as none of these has
   none. `disabled` while the page works.
   """
   def row_button(assigns) do
@@ -537,10 +542,11 @@ defmodule PrismWeb.SetUpComponent do
 
   defp next_step(program, known) do
     case {state(program, known), get_in(known, [program.name, :checked])} do
+      {"not_checked", _checked} -> :check
       {state, %{ready: false}} when state in ["signed_in", "installed"] -> :check
       {"installed", %{ready: true}} when program.sign_in == :optional -> nil
       {"installed", _checked} when program.sign_in == :optional -> :check
-      {state, _checked} when state in ["program_missing", "not_checked"] -> :set_up
+      {"program_missing", _checked} -> :set_up
       {state, _checked} when state in ["signed_out", "installed"] -> :sign_in
       _none -> nil
     end
@@ -610,6 +616,7 @@ defmodule PrismWeb.SetUpComponent do
       |> assign(:plan, plan(assigns))
       |> assign(:checked, checked(assigns))
       |> assign(:optional?, assigns.program.sign_in == :optional)
+      |> checkable()
       |> assign(
         :own_terminal,
         match?(%{panel: "set-up", name: ^program_name}, assigns.terminal)
@@ -734,7 +741,7 @@ defmodule PrismWeb.SetUpComponent do
               n={3}
               title="Check that it answers"
               done={match?({:ready, _}, @checked)}
-              ready={@installed? and (@signed_in? or @optional?)}
+              ready={@checkable?}
               id="set-up-check"
             >
               <:state :if={@check == :running}>Checking…</:state>
@@ -744,10 +751,7 @@ defmodule PrismWeb.SetUpComponent do
               <p class="text-xs text-gray-400">
                 CYFR sends {@program.title} one short message and waits for the reply.
               </p>
-              <div
-                :if={@installed? and (@signed_in? or @optional?)}
-                class="mt-2 flex flex-wrap items-center gap-3"
-              >
+              <div :if={@checkable?} class="mt-2 flex flex-wrap items-center gap-3">
                 <button
                   type="button"
                   phx-click="check"
@@ -867,6 +871,20 @@ defmodule PrismWeb.SetUpComponent do
     </div>
     """
   end
+
+  # The check is offered to a program installed and signed in where it
+  # needs to be, while what this window's check answered is shown, and to
+  # one whose row stands and is not known installed: its answer is what
+  # then says.
+  defp checkable(%{installed?: true} = assigns),
+    do:
+      assign(
+        assigns,
+        :checkable?,
+        assigns.signed_in? or assigns.optional? or assigns.check != nil
+      )
+
+  defp checkable(assigns), do: assign(assigns, :checkable?, assigns.facts[:row] == :ready)
 
   # Whether Set up's own terminal of the program runs now: shown in the
   # window and not ended, refused or closed.

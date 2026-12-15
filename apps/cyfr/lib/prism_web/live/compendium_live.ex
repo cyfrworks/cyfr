@@ -279,7 +279,7 @@ defmodule PrismWeb.CompendiumLive do
     {:noreply,
      SystemLayer.ask(socket, %{
        title: "Push #{named(ref)} to the registry?",
-       sentence: "This version is published to the registry.",
+       sentence: push_sentence(socket.assigns.context, ref),
        label: "Push to registry",
        event: "push",
        params: %{"ref" => ref}
@@ -980,6 +980,22 @@ defmodule PrismWeb.CompendiumLive do
       1 -> went <> " 1 standing answer given for it was forgotten."
       n -> went <> " #{n} standing answers given for it were forgotten."
     end
+  end
+
+  # What a push does, said before it: the public name the registry lists
+  # the version under (`Compendium.OCI.Client.push/3` puts a local entry
+  # under the person's own name), what goes with it, and that it stays.
+  defp push_sentence(ctx, ref) do
+    as =
+      with {:ok, %{name: name, version: version}} <- Prima.EntryRef.parse(ref),
+           {:ok, %{name: slug}} when is_binary(slug) <- call_tool(ctx, "registry.whoami", %{}) do
+        "as #{slug}.#{name} #{version}"
+      else
+        _unnamed -> "under your name at the registry"
+      end
+
+    "It is published #{as}, where anyone can find and install it. Its source files go with " <>
+      "it. It stays: you can deprecate or yank this version later, but not change or delete it."
   end
 
   defp named(ref) when is_binary(ref) do

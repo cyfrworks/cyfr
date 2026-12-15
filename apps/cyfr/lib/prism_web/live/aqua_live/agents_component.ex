@@ -1384,7 +1384,9 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   # else it waits on, since what is known is a
   # standing row's alone; a ready reagent as the page's read of its key
   # row says (`key_standing/2`); a ready program as the
-  # page's ask was answered (`known/3`), and when it said neither,
+  # page's ask was answered (`known/3`), its last check having failed
+  # said before that, as the program's own row says it
+  # (`PrismWeb.SetUpComponent.state_words/2`), and when it said neither,
   # needing no sign-in for a program that answers unsigned, else
   # installed.
   defp standing(status, agent, known, providers) do
@@ -1395,9 +1397,15 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       signed_out?(known, program) -> :signed_out
       not ready? -> nil
       is_nil(program) -> key_standing(agent, providers)
-      true -> get_in(known, [program, :account]) || unsigned(program)
+      true -> checked_standing(get_in(known, [program, :account]), known[program], program)
     end
   end
+
+  defp checked_standing(account, %{checked: %{ready: false}}, _program)
+       when account in [nil, :signed_in],
+       do: :check_failed
+
+  defp checked_standing(account, _known, program), do: account || unsigned(program)
 
   # A reagent member's key as the page last read its brain's row
   # (`Aqua.providers/1`): a brain that declares no need needs no key, one
@@ -2271,6 +2279,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       :no_key_needed -> "No key needed"
       :signed_out -> "Needs sign-in"
       :no_sign_in -> "No sign-in needed"
+      :check_failed -> "Check failed"
       :installed -> "Installed"
       :checking -> "Checking…"
       :not_checked -> "Not checked"
@@ -2294,9 +2303,14 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
 
   defp tag_class(agent, standing, down) do
     case member_state(agent, standing, down) do
-      :ready -> "bg-emerald-900/40 text-emerald-300"
-      state when state in [:not_ready, :signed_out] -> "bg-amber-900/40 text-amber-300"
-      _waiting -> "bg-gray-800 text-gray-300"
+      :ready ->
+        "bg-emerald-900/40 text-emerald-300"
+
+      state when state in [:not_ready, :signed_out, :check_failed] ->
+        "bg-amber-900/40 text-amber-300"
+
+      _waiting ->
+        "bg-gray-800 text-gray-300"
     end
   end
 
@@ -2685,7 +2699,10 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   end
 
   defp state_class(:ready), do: "text-emerald-400"
-  defp state_class(state) when state in [:not_ready, :signed_out], do: "text-amber-300"
+
+  defp state_class(state) when state in [:not_ready, :signed_out, :check_failed],
+    do: "text-amber-300"
+
   defp state_class(_waiting), do: "text-gray-400"
 
   attr :myself, :any, required: true

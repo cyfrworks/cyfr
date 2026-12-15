@@ -638,6 +638,18 @@ defmodule PrismWeb.EntryLiveTest do
       assert has_element?(view, "#run-result", "Completed")
       assert has_element?(view, "#run-result pre", ~s("ran": true))
       refute has_element?(view, "#run-error")
+
+      # Its link names the run.
+      run = :sys.get_state(view.pid).socket.assigns.run.execution_id
+
+      assert [href] =
+               view
+               |> element("#run-result a")
+               |> render()
+               |> LazyHTML.from_fragment()
+               |> LazyHTML.attribute("href")
+
+      assert String.ends_with?(href, "/executions?id=" <> run)
     end
 
     test "a run that fails says so, and the form takes the next run", %{conn: conn} do

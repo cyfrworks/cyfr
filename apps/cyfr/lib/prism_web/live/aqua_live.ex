@@ -1169,7 +1169,7 @@ defmodule PrismWeb.AquaLive do
         >
           <div class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 @lg:grid-cols-[9rem_minmax(0,1fr)_minmax(0,11rem)_auto]">
             <span class="text-sm font-medium text-gray-100">{program.title}</span>
-            <span class="hidden truncate text-xs text-gray-400 @lg:block">
+            <span class="hidden text-xs text-gray-400 @lg:block">
               {SetUpComponent.need(program)}
             </span>
             <span

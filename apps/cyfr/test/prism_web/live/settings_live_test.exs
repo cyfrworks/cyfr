@@ -1623,6 +1623,32 @@ defmodule PrismWeb.SettingsLiveTest do
       PrismWeb.Vocabulary.refute_vocabulary(view |> element(~s([data-test="setup"])) |> render())
     end
 
+    # A hosted person keeps no machine: nothing sends them to one.
+    test "a hosted CYFR's administrator is sent to no machine that runs CYFR" do
+      admin = person!(true)
+      Cyfr.Test.SanctumValues.browser!({:domain, "https://studio.example.com"})
+      Cyfr.Test.SanctumValues.private!(nil)
+
+      # It has no private address to come in at: the page opens at its own.
+      conn =
+        %{build_conn() | host: "studio.example.com"}
+        |> Sanctum.ClientIp.put_ingress(:proxy)
+        |> CyfrWeb.ConnCase.admitted(Arca.Test.SuiteBoot.instance())
+        |> log_in_user(admin.user, address: "https://studio.example.com")
+
+      {view, _html} = mount_athanor(conn, "/settings?setup=1", admin.own)
+
+      [setup] = texts(view, ~s([data-test="setup"]))
+      refute setup =~ "machine"
+      refute setup =~ "cyfr backup"
+      refute setup =~ "cyfr access"
+
+      assert texts(view, ~s([data-test="setup-backup-hosted"])) == [
+               "Your CYFR is hosted, so its host keeps the copies: ask them how often one is " <>
+                 "made, and how to have one put back."
+             ]
+    end
+
     test "opens for an administrator at ?setup=1, writes that it was seen, says each step, " <>
            "and is offered again from Settings once closed" do
       admin = person!(true)

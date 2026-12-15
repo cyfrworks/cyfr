@@ -23,6 +23,10 @@ defmodule PrismWeb.ExecutionsLive do
   theirs, `Opus.Tincture`) names who visited on its row, read once per
   fetch from the id the listing hands on.
 
+  A link to a run (`?id=exec_…`) shows that run's detail above the list,
+  in view at once wherever its row stands, or when it has none among the
+  newest; a press on a row shows its detail under the row.
+
   ## Data shape
 
   Executions form a 3-level hierarchy at the data layer:
@@ -69,6 +73,7 @@ defmodule PrismWeb.ExecutionsLive do
      |> assign(:loading, true)
      |> assign(:error, nil)
      |> assign(:status_filter, nil)
+     |> assign(:linked_id, nil)
      |> assign(:expanded_id, nil)
      |> assign(:expanded_detail, nil)
      |> assign(:expanded_loading, false)}
@@ -88,10 +93,12 @@ defmodule PrismWeb.ExecutionsLive do
     end
   end
 
-  # `ui.execution.focus` navigates here with `?id=exec_…`; expanding the row
-  # is the same act as clicking it. See `ActivitiesLive.focus_request/2` for
-  # why an absent key must leave the socket alone.
+  # A link names its run, `ui.execution.focus` among them. See
+  # `ActivitiesLive.focus_request/2` for why an absent key must leave the
+  # socket alone.
   defp focus_execution(socket, id) when is_binary(id) and id != "" do
+    socket = assign(socket, :linked_id, id)
+
     if socket.assigns.expanded_id == id do
       socket
     else
@@ -132,6 +139,8 @@ defmodule PrismWeb.ExecutionsLive do
   end
 
   def handle_event("toggle_expand", %{"id" => id}, socket) do
+    socket = assign(socket, :linked_id, nil)
+
     if socket.assigns.expanded_id == id do
       {:noreply,
        socket
@@ -274,6 +283,9 @@ defmodule PrismWeb.ExecutionsLive do
 
   defp update_execution(socket, %Execution{} = ended, status) do
     target = ended.execution_id
+
+    # The linked run's detail says how it stands, which just changed.
+    if target && target == socket.assigns.linked_id, do: send(self(), {:load_detail, target})
 
     list =
       Enum.map(socket.assigns.executions, fn exec ->
@@ -434,7 +446,31 @@ defmodule PrismWeb.ExecutionsLive do
 
       <.live_loading :if={@loading} message="Loading executions…" />
       <.live_error :if={!@loading && @error} message={@error} />
-      <.live_empty :if={!@loading && !@error && @groups == []} message="No executions yet." />
+      <.live_empty
+        :if={!@loading && !@error && @groups == [] && is_nil(@linked_id)}
+        message="No executions yet."
+      />
+
+      <div
+        :if={!@loading && @linked_id}
+        id="execution-focus"
+        class="rounded-lg border border-gray-800 bg-gray-900/60 px-4 py-4"
+      >
+        <div class="flex items-center justify-between gap-3 mb-3">
+          <h3 class="min-w-0 text-sm font-medium text-gray-200 break-words">
+            {linked_title(@expanded_detail)}
+          </h3>
+          <button
+            type="button"
+            phx-click="toggle_expand"
+            phx-value-id={@linked_id}
+            class="text-xs text-gray-400 hover:text-white"
+          >
+            Close
+          </button>
+        </div>
+        <.run_detail loading={@expanded_loading} detail={@expanded_detail} />
+      </div>
 
       <div
         :if={!@loading && !@error && @groups != []}
@@ -571,18 +607,12 @@ defmodule PrismWeb.ExecutionsLive do
                     </td>
                   </tr>
 
-                  <tr :if={@expanded_id == eid} class="border-t border-gray-800/60 bg-gray-900/60">
+                  <tr
+                    :if={@expanded_id == eid and @linked_id != eid}
+                    class="border-t border-gray-800/60 bg-gray-900/60"
+                  >
                     <td colspan="6" class="px-4 py-4">
-                      <.live_loading :if={@expanded_loading} message="Loading detail…" />
-
-                      <div :if={!@expanded_loading && @expanded_detail} class="space-y-4">
-                        <.expanded_detail detail={@expanded_detail} />
-                      </div>
-
-                      <.live_empty
-                        :if={!@expanded_loading && !@expanded_detail}
-                        message="No detail available."
-                      />
+                      <.run_detail loading={@expanded_loading} detail={@expanded_detail} />
                     </td>
                   </tr>
                 <% end %>
@@ -599,6 +629,28 @@ defmodule PrismWeb.ExecutionsLive do
       />
     </div>
     """
+  end
+
+  attr :loading, :boolean, required: true
+  attr :detail, :map, required: true
+
+  # A run's detail, under its row or above the list.
+  defp run_detail(assigns) do
+    ~H"""
+    <.live_loading :if={@loading} message="Loading detail…" />
+    <.expanded_detail :if={!@loading && @detail} detail={@detail} />
+    <.live_empty :if={!@loading && !@detail} message="No detail available." />
+    """
+  end
+
+  # The run a link named, as its row would name it.
+  defp linked_title(nil), do: "The run"
+
+  defp linked_title(detail) do
+    function = f(detail, :function)
+
+    "#{format_ref(f(detail, :reference))}#{if function, do: " " <> function} · " <>
+      to_string(f(detail, :status) || "unknown")
   end
 
   attr :detail, :map, required: true

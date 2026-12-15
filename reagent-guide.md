@@ -1526,7 +1526,7 @@ For the tincture development loop, see the [Tincture Reference](tincture-guide.m
 
 **Debugging**: `println!`/`eprintln!` reach nothing — a guest inherits neither stdout nor stderr, so what a reagent wants to say it says through [`emit`](#cyfrhostevents--emit), which is bounded, masked and sequenced onto the run's event stream. The console shows each run as it runs at `/a/<athanor>/executions`.
 
-**Registering vs pushing**: a local version registers as it is built or written (unsigned, overwritable). `push` signs a local entry and uploads it to the registry as a signed, immutable entry, its binary, functions and WIT folder together.
+**Registering vs pushing**: a local version registers as it is built or written, and you can write over it. `push` uploads it to the registry under your own name, as a version that never changes: its binary, functions and WIT folder, with its README and `src/` when it has them. A push signs nothing, so an entry pulled from it says `signature_verified: false`.
 
 **Testing**: write your reagent's logic over a small trait of what it needs from CYFR (the shipped http and files reagents do), and run it with `cargo test --lib` on the host target against a stand-in.
 

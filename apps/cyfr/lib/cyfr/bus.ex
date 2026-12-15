@@ -154,7 +154,11 @@ defmodule Cyfr.Bus do
       struct: Entries,
       match: {:exact, "bus:entries"},
       template: "tenant:<athanor_id>:bus:entries",
-      producers: ["Cyfr.TelemetryBridge", "Compendium.Providers.Entry"],
+      producers: [
+        "Cyfr.TelemetryBridge",
+        "Compendium.Providers.Entry",
+        "Compendium.Providers.Registry"
+      ],
       consumers: [
         "PrismWeb.CompendiumLive",
         "PrismWeb.EntryLive",
@@ -165,8 +169,8 @@ defmodule Cyfr.Bus do
         "stream:entries.changes"
       ],
       reason:
-        "the athanor's entries changed after the change committed, for its " <>
-          "dashboards and canvases"
+        "the athanor's entries, or the push tokens its person publishes them under, " <>
+          "changed after the change committed, for its dashboards and canvases"
     },
     %{
       key: :builds,

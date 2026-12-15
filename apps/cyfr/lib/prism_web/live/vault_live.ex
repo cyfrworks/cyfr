@@ -1287,7 +1287,18 @@ defmodule PrismWeb.VaultLive do
 
   # Renders through the console's one refusal seam — never `inspect/1`,
   # which put internal terms on the page.
-  defp fmt(reason), do: error_message(reason)
+  # A provider CYFR does not know needs its addresses, which the form asks
+  # for under Endpoints, closed until they are needed.
+  defp fmt(reason) do
+    case error_message(reason) do
+      "endpoints_required" <> _params ->
+        "CYFR does not know this provider's addresses. Open Endpoints in the form and fill in " <>
+          "its Authorize URL and Token URL."
+
+      sentence ->
+        sentence
+    end
+  end
 
   # Where an entry's material may go, in one line: scheme and hosts, the
   # port, and the methods and paths it is held to when it names them.
@@ -1806,17 +1817,17 @@ defmodule PrismWeb.VaultLive do
                   :if={@threads != :unread}
                   id={"share-audience-" <> share.id}
                   phx-submit="share_audience"
-                  class="flex items-end gap-2"
+                  class="flex max-w-full items-end gap-2"
                   data-test="share-audience-form"
                 >
                   <input type="hidden" name="share_id" value={share.id} />
                   <input type="hidden" name="expected_audience" value={share.audience} />
                   <input type="hidden" name="expected_thread_id" value={share.thread_id || ""} />
-                  <label class="block text-xs text-gray-500">
+                  <label class="block min-w-0 text-xs text-gray-500">
                     Shared with
                     <select
                       name="audience"
-                      class="mt-1 block rounded-lg bg-gray-800 border border-gray-700 px-2 py-1 text-sm text-white"
+                      class="mt-1 block max-w-full rounded-lg bg-gray-800 border border-gray-700 px-2 py-1 text-sm text-white"
                     >
                       <option
                         :if={share.audience == "thread" and left?(share, @threads)}

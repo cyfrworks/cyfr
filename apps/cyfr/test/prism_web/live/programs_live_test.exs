@@ -1005,7 +1005,6 @@ defmodule PrismWeb.ProgramsLiveTest do
 
   # The ask and the answer are the owner's: the reset's declared words,
   # filled with the program's name, and what it says it emptied.
-  @tag :astra
   test "S26 resetting the browser profile does not mention uninstalling OpenCode",
        %{conn: conn, athanor: athanor} do
     controller!()
@@ -1029,7 +1028,6 @@ defmodule PrismWeb.ProgramsLiveTest do
     refute card.sentence =~ "Set up installs it again"
   end
 
-  @tag :astra
   test "S26 resetting the shipped OpenCode warns that the program goes too",
        %{conn: conn, athanor: athanor} do
     controller!()
@@ -1050,7 +1048,6 @@ defmodule PrismWeb.ProgramsLiveTest do
     assert ask_card(view).sentence =~ "OpenCode"
   end
 
-  @tag :astra
   test "S56 the folder limit in the definition keeps the size the person chose" do
     change = fn mib ->
       {:ok, columns} =
@@ -1185,9 +1182,10 @@ defmodule PrismWeb.ProgramsLiveTest do
       assert cell(view, "claude-code", "version") == "2.1.337"
     end
 
-    # Nothing known of the program at all: the page asks it nothing, so it
-    # claims no install, and offers Set up.
-    test "a brain's row with nothing known is not checked, offers Set up, and shows a dash " <>
+    # Nothing known of the program at all, as after its hosts changed or a
+    # restore: the page asks it nothing, so it claims no install, and
+    # offers the check, whose answer says.
+    test "a brain's row with nothing known is not checked, offers Check, and shows a dash " <>
            "for its version",
          %{conn: conn, athanor: athanor} do
       brain_row!(athanor)
@@ -1195,11 +1193,70 @@ defmodule PrismWeb.ProgramsLiveTest do
 
       assert cell(view, "claude-code", "state") == "Not checked"
       assert cell(view, "claude-code", "used-by") == "no crew member yet"
-      assert has_element?(view, ~s(tr[data-name="claude-code"] [data-test="set-up"]))
+      assert has_element?(view, ~s(tr[data-name="claude-code"] [data-test="check"]), "Check")
+      refute has_element?(view, ~s(tr[data-name="claude-code"] [data-test="set-up"]))
 
       settings!(view, "claude-code")
       assert cell(view, "claude-code", "version") == "—"
       assert has_element?(view, ~s(tr[data-settings="claude-code"] [data-test="update-program"]))
+    end
+
+    # A change of a program's hosts forgets what was known of it
+    # (`Opus.Brain.known/3`, by the row's epoch). Its Check opens the window
+    # on the check, sent, with the install offered beside it, since nothing
+    # says either way.
+    test "a program whose hosts changed offers Check, and its window checks it at once",
+         %{conn: conn, athanor: athanor} do
+      controller!()
+      row = brain_row!(athanor, "opencode")
+      known!(athanor, row, :version, "1.14.0")
+      known!(athanor, row, :checked, %{at: DateTime.utc_now(), ready: true})
+      {view, _html} = mount_athanor(conn, "/programs", athanor)
+      refute has_element?(view, ~s(tr[data-name="opencode"] [data-test="check"]))
+
+      {:ok, _row} =
+        Arca.ProgramStorage.update(ctx(athanor), "opencode", %{hosts: ~s(["opencode.ai"])})
+
+      {view, _html} = mount_athanor(conn, "/programs", athanor)
+      assert cell(view, "opencode", "state") == "Not checked"
+      check = ~s(tr[data-name="opencode"] [data-test="check"])
+      view |> element(check, "Check") |> render_click()
+
+      assert has_element?(view, "#set-up-window #set-up-check", "Checking…")
+      assert has_element?(view, ~s(#set-up-window [data-test="set-up-check"]))
+      assert has_element?(view, ~s(#set-up-window [data-test="set-up-install"]), "Install")
+    end
+
+    test "a check refused again shows the program's own reason", %{
+      conn: conn,
+      athanor: a
+    } do
+      fake = controller!()
+      row = brain_row!(a)
+      known!(a, row, :version, "2.1.337")
+      known!(a, row, :checked, %{at: DateTime.utc_now(), ready: false})
+      {view, _} = mount_athanor(conn, "/programs", a)
+      view |> element(~s(tr[data-name="claude-code"] button[data-test="check"])) |> render_click()
+      caller = self()
+
+      drives!(
+        fake,
+        row,
+        fn ->
+          cell(view, "claude-code", "state") == "Check failed" and
+            not has_element?(view, "#set-up-check", "Checking…")
+        end,
+        %{
+          "check" => fn req ->
+            send(caller, :answered_check)
+            %{"t" => "refused", "reason" => "Please sign in again", "id" => req["id"]}
+          end
+        }
+      )
+
+      assert_received :answered_check
+      render_async(view, 5_000)
+      assert has_element?(view, "#set-up-check", "Please sign in again")
     end
 
     # OpenCode answers on its own free models with nothing signed in, and

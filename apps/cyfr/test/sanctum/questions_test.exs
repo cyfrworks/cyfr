@@ -1583,6 +1583,95 @@ defmodule Sanctum.QuestionsTest do
       end
     end
 
+    # A run a schedule, key or webhook started goes on after it is gone, and
+    # its answer still covers that run: every answer stays listed, to remove,
+    # its caller's name saying what became of it.
+    test "a reagent's answers list those of a key, schedule or webhook that is gone, and say so",
+         person do
+      import Ecto.Query, only: [from: 2]
+      n = System.unique_integer([:positive])
+      actor = Context.actor(person.ctx)
+
+      key! = fn name ->
+        :ok =
+          Arca.ApiKeyStorage.create_key(
+            person.ctx.instance,
+            %{
+              name: name,
+              key_hash: :crypto.hash(:sha256, name),
+              key_prefix: "cyfr_sk_",
+              scope: "[]",
+              ip_allowlist: nil,
+              created_by: person.ctx.user_id,
+              athanor_id: person.ctx.athanor_id
+            },
+            Arca.Test.Actor.issuance(person.ctx.user_id)
+          )
+
+        {:ok, %{id: id}} = Arca.ApiKeyStorage.get_key(actor, name)
+        "key:" <> id
+      end
+
+      {:ok, schedule} =
+        Arca.CronSchedule.create(actor, %{
+          user_id: person.ctx.user_id,
+          athanor_id: person.ctx.athanor_id,
+          name: "weekly-#{n}",
+          cron_expression: "0 3 * * 1",
+          reference: "r:local.tables",
+          resolved_reference: @reagent,
+          next_run_at: DateTime.add(DateTime.utc_now(), 3_600, :second),
+          cap: 0
+        })
+
+      {:ok, %{id: hook}} = Arca.WebhookStorage.get_by_slug(person.ctx.instance, webhook!(person))
+
+      kept = key!.("kept-#{n}")
+      going = key!.("going-#{n}")
+      gone = [going, "schedule:" <> schedule.id, "webhook:" <> hook]
+
+      for caller <- [kept | gone] do
+        {_run, ref} = open!(person, caller: caller)
+
+        assert {:ok, %{state: "allowed"}} =
+                 call(person.ctx, "answer", %{
+                   "ref" => ref,
+                   "answer" => %{"effect" => "allow", "lasts" => "always"}
+                 })
+      end
+
+      read = fn ->
+        {:ok, read} =
+          call(person.ctx, "answers", %{"publisher" => "local", "name" => "tables"})
+
+        read
+      end
+
+      assert read.().answers |> Enum.map(& &1.caller) |> Enum.sort() == Enum.sort([kept | gone])
+
+      Arca.Repo.update_all(
+        from(k in Arca.Schemas.ApiKey, where: k.name == ^"going-#{n}"),
+        set: [revoked: true]
+      )
+
+      Arca.Repo.update_all(
+        from(s in Arca.Schemas.CronSchedule, where: s.id == ^schedule.id),
+        set: [status: "deleted"]
+      )
+
+      {:ok, _} = Arca.WebhookStorage.disable_all(actor, [hook])
+
+      assert %{answers: answers, names: names} = read.()
+      assert answers |> Enum.map(& &1.caller) |> Enum.sort() == Enum.sort([kept | gone])
+
+      assert names == %{
+               kept => "kept-#{n}",
+               going => "going-#{n} (revoked)",
+               ("schedule:" <> schedule.id) => "weekly-#{n} (deleted)",
+               ("webhook:" <> hook) => hook_name(person, hook) <> " (revoked)"
+             }
+    end
+
     test "allow once decides the question, writes no permission, announces once", person do
       {run, ref} = open!(person)
 

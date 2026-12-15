@@ -27,7 +27,10 @@ defmodule PrismWeb.RegistryLive do
   the request to sign, and the page opens the account pages with it in a
   new tab (`system_layer:hop`), so this page stays; the answer returns to
   the sign-in page in that tab, which completes the act and says what it
-  did (`PrismWeb.LoginLive`).
+  did (`PrismWeb.LoginLive`). The push tokens it stores are announced
+  (`Cyfr.Bus.Entries`), and this page reads what is held again. A claim is
+  listed by nothing this CYFR or the registry answers, so the page cannot
+  show its DNS record: the same claim made again answers it again.
 
   A namespace's push tokens and members are managed under the push token
   this CYFR holds for it (`registry.tokens_*`, `registry.members_*`).
@@ -87,6 +90,9 @@ defmodule PrismWeb.RegistryLive do
       |> assign(:acting, nil)
       |> assign(:terms, nil)
       |> assign(:managing, nil)
+      # A token just issued, its secret shown once: it stays until the
+      # person puts it away, whatever is read or managed meanwhile.
+      |> assign(:issued, nil)
       |> assign_managed_idle()
       |> assign_appeal_idle()
 
@@ -94,13 +100,11 @@ defmodule PrismWeb.RegistryLive do
   end
 
   # The namespace being managed: its tokens and members as last read
-  # (`nil` while read, `{:ok, rows}` or `{:error, message}`), and the
-  # secret of a token just issued.
+  # (`nil` while read, `{:ok, rows}` or `{:error, message}`).
   defp assign_managed_idle(socket) do
     socket
     |> assign(:tokens, nil)
     |> assign(:members, nil)
-    |> assign(:issued, nil)
   end
 
   defp assign_appeal_idle(socket) do
@@ -478,7 +482,7 @@ defmodule PrismWeb.RegistryLive do
 
         {:noreply,
          socket
-         |> assign(:issued, token)
+         |> assign(:issued, %{namespace: slug, token: token})
          |> put_flash(:info, "Push token issued. Copy it now — it won't be shown again.")
          |> load_managed()}
 
@@ -774,7 +778,7 @@ defmodule PrismWeb.RegistryLive do
         <div>
           <h2 class="text-lg font-semibold text-white">My Registry</h2>
           <p class="text-sm text-gray-400 mt-1">
-            Entries you've published to the registry. Deprecate keeps them installable with a warning; yank removes them from search and unpinned resolution.
+            Entries you've published to the registry. Deprecate marks a version as deprecated at the registry, with your reason; people can still install it, and nothing warns them when they do. Yank takes a version out of search, so that only someone who names that version can still install it.
           </p>
         </div>
         <div class="flex gap-2">
@@ -805,7 +809,7 @@ defmodule PrismWeb.RegistryLive do
       <.card>
         <h3 class="text-sm font-semibold text-white">Publisher namespaces</h3>
         <p class="text-xs text-gray-400 mt-1">
-          A publisher namespace is named after a domain you control. Claiming it tells you the DNS record to add; once it is published, verifying it makes the namespace yours and gives this CYFR its first push token.
+          A publisher namespace is named after a domain you control. Claiming it shows you the DNS record to add, and claiming it again shows the same record. Once the record is published, verifying it makes the namespace yours and gives this CYFR its first push token.
         </p>
         <div class="grid gap-4 sm:grid-cols-2 mt-3">
           <form id="claim-publisher" phx-submit="claim-publisher" class="space-y-2">
@@ -844,6 +848,22 @@ defmodule PrismWeb.RegistryLive do
           </form>
         </div>
       </.card>
+
+      <div
+        :if={@issued}
+        id="registry-issued"
+        class="rounded-lg border border-green-800 bg-green-900/30 p-3 space-y-2"
+      >
+        <p class="text-xs text-green-200">
+          Your new push token for <span class="font-mono">{@issued.namespace}</span>. Copy it now — it won't be shown again.
+        </p>
+        <code class="block break-all font-mono text-xs text-white">{@issued.token}</code>
+        <button
+          type="button"
+          phx-click="dismiss-issued"
+          class="px-3 py-1.5 text-xs rounded bg-gray-800 text-gray-300 border border-gray-700 hover:bg-gray-700 disabled:opacity-50 whitespace-nowrap"
+        >Done</button>
+      </div>
 
       <div :if={@loading} class="flex flex-col items-center justify-center py-16 gap-3">
         <.spinner class="h-6 w-6 text-gray-400" />
@@ -979,21 +999,6 @@ defmodule PrismWeb.RegistryLive do
               phx-click="close-manage"
               class="px-3 py-1.5 text-xs rounded bg-gray-800 text-gray-300 border border-gray-700 hover:bg-gray-700 disabled:opacity-50 whitespace-nowrap"
             >Close</button>
-          </div>
-
-          <div
-            :if={@issued}
-            class="mt-3 rounded-lg border border-green-800 bg-green-900/30 p-3 space-y-2"
-          >
-            <p class="text-xs text-green-200">
-              Your new push token. Copy it now — it won't be shown again.
-            </p>
-            <code class="block break-all font-mono text-xs text-white">{@issued}</code>
-            <button
-              type="button"
-              phx-click="dismiss-issued"
-              class="px-3 py-1.5 text-xs rounded bg-gray-800 text-gray-300 border border-gray-700 hover:bg-gray-700 disabled:opacity-50 whitespace-nowrap"
-            >Done</button>
           </div>
 
           <h4 class="mt-4 text-xs font-semibold text-gray-300 uppercase">Push tokens</h4>
@@ -1281,9 +1286,8 @@ defmodule PrismWeb.RegistryLive do
               <span class="font-mono text-gray-300">{@deprecate_pending}</span>
             </p>
             <p class="text-xs text-gray-500 mt-2">
-              The entry stays installable but search results and
-              dependents will flag it. Include a reason so consumers know how
-              to migrate. Reversible by re-publishing a fresh version.
+              The version stays installable, and nobody who has it or installs
+              it is warned. The registry lists it as deprecated, with your reason.
             </p>
           </div>
           <div

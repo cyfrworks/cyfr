@@ -1090,6 +1090,26 @@ defmodule PrismWeb.VaultLiveTest do
       assert texts(view, ~s([data-test="oauth-endpoints"])) ==
                ["Endpoints — preset for google; any other provider names its own"]
 
+      # A provider CYFR does not know is told where its addresses go, in
+      # words, never the request's field names.
+      view
+      |> form("form[phx-submit=authorize_new]", %{
+        "name" => "Acme",
+        "provider" => "acme",
+        "scopes" => "read",
+        "destination_hosts" => "api.acme.example"
+      })
+      |> render_submit()
+
+      assert has_element?(
+               view,
+               "#flash-error",
+               "CYFR does not know this provider's addresses. Open Endpoints in the form and " <>
+                 "fill in its Authorize URL and Token URL."
+             )
+
+      refute has_element?(view, "#flash-error", "endpoints_required")
+
       view
       |> form("form[phx-submit=authorize_new]", %{
         "name" => "My Google",

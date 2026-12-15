@@ -565,7 +565,7 @@ defmodule PrismWeb.CoreComponents do
   def badge(assigns) do
     ~H"""
     <span class={[
-      "inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium",
+      "inline-flex items-center [overflow-wrap:normal] rounded-full px-2.5 py-0.5 text-xs font-medium",
       badge_color_class(@color)
     ]}>
       {render_slot(@inner_block)}
@@ -614,7 +614,7 @@ defmodule PrismWeb.CoreComponents do
   # its actions among them, is in view with no sideways scroll at every
   # width. A cell's text wraps, a long unbroken value (a name of 64
   # letters) anywhere, so no value pushes the actions past the card; a
-  # button's words never break inside a word.
+  # button's words, and a badge's, never break inside a word.
   slot :col, required: true do
     attr :label, :string, required: true
   end

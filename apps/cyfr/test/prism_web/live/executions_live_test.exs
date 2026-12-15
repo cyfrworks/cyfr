@@ -115,6 +115,51 @@ defmodule PrismWeb.ExecutionsLiveTest do
     refute render(view) =~ ~r/title="\d{4}-\d\d-\d\dT/
   end
 
+  # A reagent's page, Schedules and Search link a run by its id: it is
+  # shown above the list, in view wherever its row stands, also once 100
+  # newer runs left it without one.
+  test "a link to a run shows that run above the list", %{
+    conn: conn,
+    user: user,
+    athanor: athanor
+  } do
+    Q.isolate!()
+
+    ctx =
+      Sanctum.Context.build(
+        instance: Arca.Test.SuiteBoot.instance(),
+        user_id: user.user_id,
+        athanor_id: athanor.id,
+        permissions: Sanctum.Context.person_permissions(),
+        scope: :athanor,
+        auth_method: :session,
+        authenticated: true,
+        via: :screen
+      )
+
+    run = Q.run!(ctx, Q.reagent!(ctx))
+    Q.end!(ctx, run, :withdrawn, "completed")
+
+    {view, _html} = mount_athanor(conn, "/executions?id=#{run.execution_id}")
+
+    Prima.Test.Wait.wait_until(
+      fn -> has_element?(view, "#execution-focus dl", run.execution_id) end,
+      2_000,
+      "the linked run's detail"
+    )
+
+    assert has_element?(view, "#execution-focus h3", "completed")
+    refute has_element?(view, "td[colspan] dl")
+
+    # Its row gone from the list, the link still shows it.
+    view |> element("#executions-filter") |> render_change(%{"status" => "failed"})
+    refute has_element?(view, ~s(tr[phx-value-id="#{run.execution_id}"]))
+    assert has_element?(view, "#execution-focus dl", run.execution_id)
+
+    view |> element("#execution-focus button", "Close") |> render_click()
+    refute has_element?(view, "#execution-focus")
+  end
+
   # The owner commits the cancel before it answers `cancelled: true`
   # (`Opus.Record.cancel/2`), so the page says the run was cancelled, not
   # that a cancel was asked for.

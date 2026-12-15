@@ -43,8 +43,10 @@ defmodule PrismWeb.LoginLive do
   A registry signature is completed here first, under the session it was
   bound to (`Compendium.complete_registry/2`): the signed request sent to
   the registry and what its success does done, as the `registry` tool
-  completes a terminal's; the outcome is the flash the browser returns
-  with. The answer is checked, and a registry signature sent, off the
+  completes a terminal's. What came of it, or why nothing did, stays on
+  this page until the person goes on from it (Continue), which leads to
+  the Registry page: a claim's DNS record is shown nowhere else, so it is
+  drawn with a Copy for its name and for its value. The answer is checked, and a registry signature sent, off the
   event, in one call that outlives the page (`check/2`): the account's
   directory is read for the answer, a registry request has no total
   deadline, and the browser gives up on an event it waits on for 30
@@ -160,9 +162,9 @@ defmodule PrismWeb.LoginLive do
      |> assign(:confirmed, false)
      |> assign(:signed_in_already, false)
      |> assign(:notice, notice_from_params(params))
-     # A completed registry signature whose terms notice is shown here
-     # before the browser goes back (`terms_notice/1`).
-     |> assign(:terms_changed, nil)
+     # What came of a registry signature, shown here until the person goes
+     # on from it (`registered/2`).
+     |> assign(:registered, nil)
      |> assign(:error, error_from_params(params)), layout: false}
   end
 
@@ -185,20 +187,24 @@ defmodule PrismWeb.LoginLive do
   def handle_event("create", _params, socket), do: {:noreply, hop(socket, {:new, nil})}
 
   # Only what the page holds is used; the event's parameters are not read.
-  def handle_event("terms_seen", _params, %{assigns: %{terms_changed: %{} = notice}} = socket) do
+  # The terms' version shown is recorded for the person whose session
+  # still stands, and the way on is their Registry page.
+  def handle_event("registered_seen", _params, %{assigns: %{registered: %{} = done}} = socket) do
     %{instance: instance, bindings: bindings, entry: entry, peer: peer} = socket.assigns
 
     case session_caller(instance, bindings, entry, peer) do
-      {:ok, %{user_id: user_id}} when user_id == notice.user_id ->
-        record_seen(instance, user_id, notice.version)
-        {:noreply, redirect(socket, to: notice.back)}
+      {:ok, ctx} ->
+        with %{user_id: user_id, version: version} when user_id == ctx.user_id <- done.terms,
+             do: record_seen(instance, user_id, version)
+
+        {:noreply, redirect(socket, to: done.back || registry_page(ctx))}
 
       _ended ->
         {:noreply, redirect(socket, to: ~p"/login")}
     end
   end
 
-  def handle_event("terms_seen", _params, socket), do: {:noreply, socket}
+  def handle_event("registered_seen", _params, socket), do: {:noreply, socket}
 
   def handle_event("account_answer", _params, %{assigns: %{checking: true}} = socket),
     do: {:noreply, socket}
@@ -272,17 +278,17 @@ defmodule PrismWeb.LoginLive do
 
   defp answered(socket, {:error, reason}), do: assign(socket, :error, sentence(reason))
 
-  @impl true
-  def handle_async(:answer, {:ok, {:registered, back, {kind, message}, nil}}, socket),
-    do: {:noreply, socket |> put_flash(kind, message) |> redirect(to: back)}
-
-  # A notice comes only with a completed act (`registered/2`).
-  def handle_async(:answer, {:ok, {:registered, back, {:info, message}, notice}}, socket) do
-    {:noreply,
-     socket
-     |> assign(:checking, false)
-     |> assign(:terms_changed, Map.merge(notice, %{back: back, message: message}))}
+  # The way on for a person who came back from a registry signature.
+  defp registry_page(ctx) do
+    case PrismWeb.Focus.route_of(ctx) do
+      nil -> ~p"/"
+      route -> PrismWeb.Focus.path(route, "/registry")
+    end
   end
+
+  @impl true
+  def handle_async(:answer, {:ok, {:registered, done}}, socket),
+    do: {:noreply, assign(socket, checking: false, registered: done)}
 
   def handle_async(:answer, {:ok, outcome}, socket),
     do: {:noreply, socket |> assign(:checking, false) |> answered(outcome)}
@@ -330,8 +336,8 @@ defmodule PrismWeb.LoginLive do
            peer: peer
          ) do
       {:ok, %{purpose: :registry} = outcome} ->
-        {result, notice} = registered(instance, bindings, entry, peer, outcome)
-        {:registered, outcome.back || ~p"/", result, notice}
+        done = registered(instance, bindings, entry, peer, outcome)
+        {:registered, Map.put(done, :back, outcome.back)}
 
       # A sign-in begun in a tab whose binding another tab's sign-in
       # replaced: this browser holds a session now, which is said.
@@ -354,13 +360,28 @@ defmodule PrismWeb.LoginLive do
     end
   end
 
+  # What came of a registry signature: `message`, `failed?` when nothing
+  # did, the DNS `record` a claim answered, and the `terms` notice, which
+  # comes only with a completed act.
   defp registered(instance, bindings, entry, peer, outcome) do
     with {:ok, ctx} <- session_caller(instance, bindings, entry, peer),
          {:ok, result} <- Compendium.complete_registry(ctx, outcome) do
-      {{:info, done(outcome.registry_request, result)}, terms_notice(ctx)}
+      record = record(outcome.registry_request, result)
+
+      %{
+        message: done(outcome.registry_request, result, record),
+        failed?: false,
+        record: record,
+        terms: terms_notice(ctx)
+      }
     else
       {:error, reason} ->
-        {{:error, "That did not go through: " <> Ops.error_message(reason)}, nil}
+        %{
+          message: "That did not go through: " <> Ops.error_message(reason),
+          failed?: true,
+          record: nil,
+          terms: nil
+        }
     end
   end
 
@@ -479,10 +500,19 @@ defmodule PrismWeb.LoginLive do
 
   defp field(_result, _key), do: nil
 
+  # The DNS record a claim answered, or nil: nothing here or at the
+  # registry lists it afterwards, and the same claim made again answers
+  # the same one.
+  defp record(%{operation: "publisher.claim"}, %{"txt_record_key" => name, "txt_value" => value})
+       when is_binary(name) and is_binary(value),
+       do: %{name: name, value: value}
+
+  defp record(_request, _result), do: nil
+
   # What a completed registry request did, in the person's words.
   # A token is stored for the personal namespace and for each membership
   # the registry named; it may name neither, and then none is stored.
-  defp done(%{operation: "tokens.mint"}, result) do
+  defp done(%{operation: "tokens.mint"}, result, _record) do
     personal = if field(result, :personal_namespace), do: 1, else: 0
 
     case personal + length(field(result, :memberships) || []) do
@@ -492,22 +522,18 @@ defmodule PrismWeb.LoginLive do
     end
   end
 
-  defp done(%{operation: "appeal.file"}, _result),
+  defp done(%{operation: "appeal.file"}, _result, _record),
     do: "Your appeal is filed. Moderators review every appeal."
 
-  defp done(%{operation: "publisher.claim", body: %{"slug" => slug}}, %{
-         "txt_record_key" => key,
-         "txt_value" => value
-       })
-       when is_binary(key) and is_binary(value),
-       do:
-         "To prove #{slug} is yours, add a DNS TXT record #{key} with the value #{value}, " <>
-           "then verify it."
-
-  defp done(%{operation: "publisher.claim", body: %{"slug" => slug}}, _result),
+  defp done(%{operation: "publisher.claim", body: %{"slug" => slug}}, _result, nil),
     do: "Your claim of #{slug} is filed."
 
-  defp done(%{operation: "publisher.verify", body: %{"slug" => slug}}, _result),
+  defp done(%{operation: "publisher.claim", body: %{"slug" => slug}}, _result, _record),
+    do:
+      "To prove #{slug} is yours, add this TXT record to its DNS. Then verify the domain on " <>
+        "the Registry page."
+
+  defp done(%{operation: "publisher.verify", body: %{"slug" => slug}}, _result, _record),
     do: "#{slug} is verified."
 
   # What each refusal reads as. A refusal of the answer itself says only
@@ -623,7 +649,7 @@ defmodule PrismWeb.LoginLive do
         <div class="bg-gray-900 rounded-lg shadow-xl p-8 space-y-4">
           <%!-- A refusal is said whether or not the CYFR has a person yet. --%>
           <div
-            :if={@error && !@checking && !@confirmed && !@terms_changed}
+            :if={@error && !@checking && !@confirmed && !@registered}
             role="alert"
             data-test="sign-in-error"
             class="rounded-lg bg-red-900/50 border border-red-800 px-4 py-3 text-sm text-red-300"
@@ -663,33 +689,52 @@ defmodule PrismWeb.LoginLive do
             Checking what you signed. You will see the answer when it comes.
           </p>
 
-          <div :if={@terms_changed} data-test="terms-changed" class="space-y-4">
+          <div :if={@registered} data-test="registered" class="space-y-4">
             <p
-              role="status"
+              role={if @registered.failed?, do: "alert", else: "status"}
               data-test="registry-done"
-              class="text-sm text-gray-200"
+              class={["text-sm", if(@registered.failed?, do: "text-red-300", else: "text-gray-200")]}
             >
-              {@terms_changed.message}
+              <.said_line id="registry-done" line={@registered.message} />
             </p>
+            <dl :if={@registered.record} data-test="dns-record" class="space-y-3 text-sm">
+              <div
+                :for={
+                  {label, text} <- [
+                    {"Name", @registered.record.name},
+                    {"Value", @registered.record.value}
+                  ]
+                }
+                class="space-y-1"
+              >
+                <dt class="text-xs text-gray-400">{label}</dt>
+                <dd class="flex items-center gap-2">
+                  <code class="min-w-0 flex-1 break-all rounded bg-gray-800 px-2 py-2 text-xs text-gray-100">{text}</code>
+                  <.button
+                    variant="ghost"
+                    aria-label={"Copy the " <> String.downcase(label)}
+                    phx-click={Phoenix.LiveView.JS.dispatch("phx:clipboard", detail: %{text: text})}
+                  >
+                    Copy
+                  </.button>
+                </dd>
+              </div>
+            </dl>
             <p
+              :if={terms = @registered.terms}
               role="status"
               data-test="terms-notice"
               class="rounded-lg bg-gray-800 border border-gray-700 px-4 py-3 text-sm text-gray-200"
             >
-              The account service's terms changed on {@terms_changed.changed_on}. They are now version {@terms_changed.version}, and using the account service means you accept them.
-              <a
-                :if={@terms_changed.read}
-                href={@terms_changed.read}
-                data-test="terms-read"
-                class="underline"
-              >
+              The account service's terms changed on {terms.changed_on}. They are now version {terms.version}, and using the account service means you accept them.
+              <a :if={terms.read} href={terms.read} data-test="terms-read" class="underline">
                 Read the terms
               </a>
             </p>
             <button
               type="button"
-              phx-click="terms_seen"
-              data-test="terms-continue"
+              phx-click="registered_seen"
+              data-test="registered-continue"
               class="block w-full text-center px-4 py-3 bg-indigo-900/60 hover:bg-indigo-900 text-white rounded-lg border border-indigo-700 transition-colors cursor-pointer"
             >
               Continue
@@ -704,7 +749,7 @@ defmodule PrismWeb.LoginLive do
           </div>
 
           <div
-            :if={@signed_in and @set_up and !@checking and !@confirmed and !@terms_changed}
+            :if={@signed_in and @set_up and !@checking and !@confirmed and !@registered}
             role="status"
             data-test="signed-in"
             class="space-y-4 text-center"
@@ -719,7 +764,7 @@ defmodule PrismWeb.LoginLive do
           </div>
 
           <div
-            :if={!@signed_in and @set_up and !@checking and !@confirmed and !@terms_changed}
+            :if={!@signed_in and @set_up and !@checking and !@confirmed and !@registered}
             class="space-y-4"
           >
             <p

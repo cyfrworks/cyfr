@@ -186,6 +186,14 @@ defmodule PrismWeb.McpServersLiveTest do
 
     {view, _html} = mount_athanor(conn, "/mcp-servers", athanor)
 
+    assert has_element?(
+             view,
+             ~s([data-test="mcp-off-for-aqua"]),
+             "A server you add is off for Aqua until you switch it on, under What Aqua may use on the"
+           )
+
+    assert has_element?(view, ~s([data-test="mcp-off-for-aqua"] a[href$="/aqua"]), "Aqua page")
+
     add!(view, "remote", "https://127.0.0.1:9/mcp")
     answered(view)
 

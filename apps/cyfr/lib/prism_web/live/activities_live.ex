@@ -9,7 +9,12 @@ defmodule PrismWeb.ActivitiesLive do
   refused in this athanor (a tool call, a tincture invoke, a schedule's fire),
   whose own id is its call id — read through `Sanctum.Decisions` under the
   caller's context. A row is keyed by the request it belongs to — its
-  `request_id`, which the calls of one chain share: expanding it
+  `request_id`, which the calls of one chain share. A run CYFR starts
+  for its own pages belongs to a request no call was decided for: it has
+  no row here, and `?id=` shows what is recorded of it all the same.
+  A request named by `?id=` is shown above the list, in view at once
+  wherever its row stands.
+  Expanding a row
   correlates that request (its decisions, the call rows that carry
   each call's input and output, the executions it started and its policy
   logs), the fan-out counts are the request's, and `?id=req_…` focuses
@@ -66,6 +71,7 @@ defmodule PrismWeb.ActivitiesLive do
      |> assign(:time_filter, nil)
      |> assign(:loading, true)
      |> assign(:error, nil)
+     |> assign(:linked_id, nil)
      |> assign(:expanded_id, nil)
      |> assign(:expanded_tree, nil)
      |> assign(:expanded_loading, false)
@@ -99,6 +105,8 @@ defmodule PrismWeb.ActivitiesLive do
   # Absent key leaves the socket alone: a filter `push_patch` carries no
   # `id`, and must not collapse a row the person opened by hand.
   defp focus_request(socket, id) when is_binary(id) and id != "" do
+    socket = assign(socket, :linked_id, id)
+
     if socket.assigns.expanded_id == id do
       socket
     else
@@ -128,11 +136,12 @@ defmodule PrismWeb.ActivitiesLive do
     {:noreply, push_patch(socket, to: filters_path(socket))}
   end
 
-  def handle_event("refresh", _params, socket) do
-    {:noreply, fetch_decisions(socket)}
-  end
+  # An open request is read again with the rows, as after a fact.
+  def handle_event("refresh", _params, socket), do: handle_info(:do_refresh, socket)
 
   def handle_event("toggle_expand", %{"id" => id}, socket) do
+    socket = assign(socket, :linked_id, nil)
+
     if socket.assigns.expanded_id == id do
       {:noreply,
        socket
@@ -267,19 +276,25 @@ defmodule PrismWeb.ActivitiesLive do
   # project them (a call's input and output), the executions it started
   # and its policy logs. The decisions are the tree's spine, so a store
   # that cannot answer them is the expansion's refusal; the other legs are
-  # joined best-effort, and an outage on one leaves it empty.
+  # joined best-effort, and one that could not be read is `unread`, said
+  # beside the rest and never taken for an empty one.
   defp correlate(socket, request_id) do
     with {:ok, ctx} <- reader(socket),
          {:ok, decisions} <- Sanctum.Decisions.correlate(ctx, request_id) do
       scope = [request_id: request_id, limit: 100]
 
+      calls = Sanctum.CallLog.list(ctx, scope)
+      runs = Opus.list_by_request(ctx, request_id, 100)
+      policy = Sanctum.PolicyLog.list(ctx, scope)
+
       {:ok,
        %{
          request_id: request_id,
          decisions: Enum.map(decisions, &Map.from_struct/1),
-         call_logs: leg(Sanctum.CallLog.list(ctx, scope)),
-         executions: leg(Opus.list_by_request(ctx, request_id, 100)),
-         policy_logs: leg(Sanctum.PolicyLog.list(ctx, scope))
+         call_logs: leg(calls),
+         executions: leg(runs),
+         policy_logs: leg(policy),
+         unread: Enum.any?([calls, runs, policy], &match?({:error, _reason}, &1))
        }}
     end
   end
@@ -459,14 +474,15 @@ defmodule PrismWeb.ActivitiesLive do
         message="No activity yet."
       />
 
+      <% listed? = Enum.any?(@decisions, &(&1.request_id == @expanded_id)) %>
       <div
-        :if={!@loading && @expanded_id && !Enum.any?(@decisions, &(&1.request_id == @expanded_id))}
+        :if={!@loading && @expanded_id && (@expanded_id == @linked_id || !listed?)}
         id="activity-focus"
         class="rounded-lg border border-gray-800 bg-gray-900/60 px-4 py-4"
       >
         <div class="flex items-center justify-between mb-3">
-          <span class="text-xs text-gray-500">
-            This request's row is not among the {length(@decisions)} newest shown.
+          <span class="text-xs text-gray-500" data-test="activity-focus-why">
+            {if !listed?, do: focus_why(@expanded_tree, length(@decisions))}
           </span>
           <button
             type="button"
@@ -480,13 +496,17 @@ defmodule PrismWeb.ActivitiesLive do
         <.live_loading :if={@expanded_loading} message="Correlating…" />
         <%!-- The request's newest decision heads it, as its row would: correlate reads oldest first. --%>
         <.expanded_tree
-          :if={!@expanded_loading && @expanded_tree && @expanded_tree.decisions != []}
+          :if={!@expanded_loading && recorded?(@expanded_tree)}
           tree={@expanded_tree}
           decision={List.last(@expanded_tree.decisions)}
         />
         <.live_empty
-          :if={!@expanded_loading && !(@expanded_tree && @expanded_tree.decisions != [])}
-          message="No correlation data."
+          :if={!@expanded_loading && !recorded?(@expanded_tree)}
+          message={
+            if @expanded_tree && !@expanded_tree.unread,
+              do: "Nothing is recorded of this request.",
+              else: "This request could not be read. Try Refresh."
+          }
         />
       </div>
 
@@ -589,7 +609,10 @@ defmodule PrismWeb.ActivitiesLive do
               </tr>
 
               <tr
-                :if={@expanded_id == id and MapSet.member?(@leaders, decision.call_id)}
+                :if={
+                  @expanded_id == id and @linked_id != id and
+                    MapSet.member?(@leaders, decision.call_id)
+                }
                 class="border-t border-gray-800/60 bg-gray-900/60"
               >
                 <td colspan="7" class="px-4 py-4">
@@ -647,14 +670,15 @@ defmodule PrismWeb.ActivitiesLive do
   # ----------------------------------------------------------------------------
 
   attr :tree, :map, required: true
-  attr :decision, :map, required: true
+  attr :decision, :map, default: nil, doc: "nil for a request no call was decided for"
 
   defp expanded_tree(assigns) do
     # The call's own row in the call log carries its input and output; a
     # refusal before any caller was established has none.
+    call_id = assigns.decision && assigns.decision.call_id
+
     log =
-      Enum.find(Map.get(assigns.tree, :call_logs, []), &(f(&1, :id) == assigns.decision.call_id)) ||
-        %{}
+      Enum.find(Map.get(assigns.tree, :call_logs, []), &(call_id && f(&1, :id) == call_id)) || %{}
 
     has_input = f(log, :input) not in [nil, "", %{}]
     has_output = f(log, :output) not in [nil, "", %{}]
@@ -677,12 +701,12 @@ defmodule PrismWeb.ActivitiesLive do
         <div class="min-w-0">
           <dt class="text-xs text-gray-500 uppercase">Request ID</dt>
           <dd class="text-white mt-0.5 font-mono text-xs flex items-center gap-1.5">
-            <span class="truncate" title={@decision.request_id}>
-              {@decision.request_id || "—"}
+            <span class="truncate" title={@tree.request_id}>
+              {@tree.request_id || "—"}
             </span>
             <button
-              :if={@decision.request_id}
-              phx-click={JS.dispatch("phx:clipboard", detail: %{text: @decision.request_id})}
+              :if={@tree.request_id}
+              phx-click={JS.dispatch("phx:clipboard", detail: %{text: @tree.request_id})}
               class="text-gray-500 hover:text-gray-300 shrink-0"
               title="Copy"
             >
@@ -690,7 +714,7 @@ defmodule PrismWeb.ActivitiesLive do
             </button>
           </dd>
         </div>
-        <div class="min-w-0">
+        <div :if={@decision} class="min-w-0">
           <dt class="text-xs text-gray-500 uppercase">Call ID</dt>
           <dd class="text-white mt-0.5 font-mono text-xs flex items-center gap-1.5">
             <span class="truncate" title={@decision.call_id}>{@decision.call_id}</span>
@@ -703,11 +727,11 @@ defmodule PrismWeb.ActivitiesLive do
             </button>
           </dd>
         </div>
-        <div class="min-w-0">
+        <div :if={@decision} class="min-w-0">
           <dt class="text-xs text-gray-500 uppercase">Routed To</dt>
           <dd class="text-white mt-0.5 font-mono text-xs truncate">{f(@log, :routed_to) || "—"}</dd>
         </div>
-        <div class="min-w-0">
+        <div :if={@decision} class="min-w-0">
           <dt class="text-xs text-gray-500 uppercase">When</dt>
           <dd class="text-white mt-0.5 text-xs break-words">
             <.local_time at={Prima.Time.iso8601(@decision.inserted_at)} /><span :if={
@@ -717,7 +741,11 @@ defmodule PrismWeb.ActivitiesLive do
         </div>
       </dl>
 
-      <p :if={@decision.reason} class="text-xs text-gray-400">
+      <p :if={@tree.unread} class="text-xs text-amber-300" data-test="activity-unread">
+        Part of this request could not be read. Try Refresh.
+      </p>
+
+      <p :if={@decision && @decision.reason} class="text-xs text-gray-400">
         <span class="text-gray-500 uppercase">Reason</span>
         <span class="ml-2">{@decision.reason}</span>
       </p>
@@ -872,6 +900,30 @@ defmodule PrismWeb.ActivitiesLive do
     children = Map.get(by_parent, f(exec, :id), [])
     [{exec, depth} | Enum.flat_map(children, &walk_with_depth(&1, by_parent, depth + 1))]
   end
+
+  # What is recorded of a request shown off the list.
+  defp recorded?(nil), do: false
+
+  defp recorded?(%{
+         decisions: decisions,
+         call_logs: calls,
+         executions: runs,
+         policy_logs: policy
+       }),
+       do: Enum.any?([decisions, calls, runs, policy], &(&1 != []))
+
+  # Why a focused request has no row in the list: it is older than the
+  # rows shown or left out by a filter, or it holds no decision.
+  defp focus_why(%{decisions: []} = tree, _shown) do
+    if recorded?(tree),
+      do:
+        "This request has no row in the list: CYFR started it for one of its own pages, " <>
+          "or its call is no longer kept.",
+      else: nil
+  end
+
+  defp focus_why(_tree, shown),
+    do: "This request's row is not among the #{shown} newest shown."
 
   defp policy_decision_status("allowed"), do: "ok"
   defp policy_decision_status("denied"), do: "failed"

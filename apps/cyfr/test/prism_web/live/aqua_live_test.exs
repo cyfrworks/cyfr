@@ -1492,6 +1492,24 @@ defmodule PrismWeb.AquaLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    # The member's badge and the program's row say one thing of a program
+    # whose last check failed, never that all is well with it.
+    test "a member whose program failed its last check says so, not that it needs no sign-in",
+         %{conn: conn, ctx: ctx} do
+      fake = backends!()
+      row = brain_row!(ctx, "opencode")
+      :ok = member!(ctx, "opencode")
+      state = ~s(#aqua-card-opencode [data-test="member-state"])
+      key = Arca.Cache.Keys.brain_known(Sanctum.Context.actor(ctx), row.id, row.epoch, :checked)
+      :ok = Arca.Cache.put(key, %{at: DateTime.utc_now(), ready: false}, 600_000)
+
+      {view, _html} = mount_athanor(conn, "/aqua")
+      lists!(fake, row, fn -> has_element?(view, state, "Check failed") end)
+      assert has_element?(view, "#aqua-program-opencode", "Check failed")
+      refute has_element?(view, state, "No sign-in needed")
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     # A person's press goes ahead of every load ask not yet started: with
     # a load ask out, the terminal Set up asked for waits for it alone and
     # opens before the asks that remain, which start only once the
@@ -2051,7 +2069,6 @@ defmodule PrismWeb.AquaLiveTest do
       assert has_element?(view, "#aqua-restore-result", "aqua/rules.md")
     end
 
-    @tag :astra
     test "S25 full reset after editing the prompt tells the truth about switched-off tools",
          %{conn: conn, ctx: ctx} do
       aqua_shipped!(ctx)
@@ -2080,7 +2097,6 @@ defmodule PrismWeb.AquaLiveTest do
              "Run execution came back on after the card said " <> promise
     end
 
-    @tag :astra
     test "S32 with just the second browser added the person can turn it off",
          %{conn: conn, ctx: ctx} do
       {:ok, _} =
@@ -2108,7 +2124,6 @@ defmodule PrismWeb.AquaLiveTest do
       assert {:ok, false} = Aqua.BrowserSetting.allowed?(ctx)
     end
 
-    @tag :astra
     test "S25 the reset promise when only the crew member and tool choice have changed",
          %{conn: conn, ctx: ctx} do
       soul_on_open!(ctx)

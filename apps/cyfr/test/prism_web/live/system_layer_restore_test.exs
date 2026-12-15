@@ -243,7 +243,18 @@ defmodule PrismWeb.SystemLayerRestoreTest do
     test "lists what the restore suspended and asks for again, with nothing secret and no prompt",
          %{view: view, ids: ids} do
       assert has_element?(view, ~s([data-test="restore-checklist"]))
-      assert render(view) =~ "This CYFR was restored from a backup"
+      said = view |> element(~s([data-test="restore-checklist"])) |> render()
+      assert said =~ "This CYFR was restored from a backup"
+
+      # What a restore did, each said as it is: everything works but what
+      # is listed, what came after the backup is gone, and so is each Always.
+      assert said =~
+               "as they were when the backup was made, and anything done after that is gone. " <>
+                 "Files kept in an S3 bucket are not in a backup: they stay as they are now."
+
+      assert said =~ "Every Always you gave is gone, so CYFR asks you again."
+      assert said =~ "What is listed here does not work until you act on it."
+      refute said =~ "what the backup carried is suspended"
 
       for {operation, id} <- [{"key.reenable", ids.key}, {"webhook.reenable", ids.webhook}] do
         assert has_element?(

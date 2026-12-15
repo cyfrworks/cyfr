@@ -443,6 +443,34 @@ defmodule Compendium.Providers.RegistryTest do
       end
     end
 
+    test "a sync that stored no token announces nothing", %{ctx: ctx, device: device} do
+      registry(device, fn %{path: "/v1/tokens/mint"} ->
+        {200,
+         RegistryStub.answer(%{
+           "memberships" => [
+             %{"slug" => "acme.com", "role" => "admin", "token" => "cyfr_pt_fixture"}
+           ]
+         })}
+      end)
+
+      actor = Sanctum.Context.actor(ctx)
+      Cyfr.Bus.subscribe(actor, Cyfr.Bus.entries(actor))
+
+      {{:error, _reason}, _} =
+        ExUnit.CaptureLog.with_log(fn ->
+          Arca.Repo.query!("ALTER TABLE registry_tokens RENAME TO registry_tokens_unavailable")
+
+          try do
+            signed(ctx, device, %{"action" => "sync"})
+          after
+            Arca.Repo.query!("ALTER TABLE registry_tokens_unavailable RENAME TO registry_tokens")
+          end
+        end)
+
+      assert {:error, :not_found} = push_token(ctx, "acme.com")
+      refute_received %Cyfr.Bus.Entries{kind: :changed}
+    end
+
     test "a sync mints, records the personal namespace and stores every token, naming none",
          %{ctx: ctx, device: device, user: user} do
       registry(device, fn %{path: "/v1/tokens/mint", signed: signed} ->
@@ -459,7 +487,12 @@ defmodule Compendium.Providers.RegistryTest do
          })}
       end)
 
+      # A Registry page open elsewhere hears of the tokens stored.
+      actor = Sanctum.Context.actor(ctx)
+      Cyfr.Bus.subscribe(actor, Cyfr.Bus.entries(actor))
+
       assert {:ok, answer} = signed(ctx, device, %{"action" => "sync"})
+      assert_received %Cyfr.Bus.Entries{kind: :changed}
 
       assert answer == %{
                personal_namespace: "mint-person",

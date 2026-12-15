@@ -121,11 +121,12 @@ defmodule PrismWeb.SystemLayer.RestoreChecklist do
 
         <div class="mt-3 space-y-3">
           <p>
-            Every session ended, and what the backup carried is suspended until you re-enable it.
+            Your chats, pages and files are as they were when the backup was made, and anything done after that is gone. Files kept in an S3 bucket are not in a backup: they stay as they are now.
           </p>
           <p class="text-gray-300">
-            A run open at the backup ended uncertain and is never resumed; start it again.
+            You were signed out. Every Always you gave is gone, so CYFR asks you again. What you shared is no longer shared, and invitation links made before no longer work. A run that was going when the backup was made has ended; start it again.
           </p>
+          <p class="text-gray-300">What is listed here does not work until you act on it.</p>
 
           <p :if={@notice} role="status" data-test="restore-checklist-notice">{@notice}</p>
           <p

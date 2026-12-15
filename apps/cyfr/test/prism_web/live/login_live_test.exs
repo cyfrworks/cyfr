@@ -518,6 +518,28 @@ defmodule PrismWeb.LoginLiveTest do
       end)
     end
 
+    # What came of the act, held on the page until the person goes on from
+    # it: the words, without the terms' notice beside them.
+    defp came_of!(view) do
+      Prima.Test.Wait.wait_until(
+        fn -> has_element?(view, "[data-test=registry-done]") end,
+        @answered_ms,
+        "what came of the act to be shown"
+      )
+
+      view |> element("[data-test=registry-done]") |> render() |> text()
+    end
+
+    # Continue, to the person's Registry page.
+    defp went_on!(view, ctx, params \\ %{}) do
+      {:ok, athanor} =
+        Sanctum.Tenancy.Athanors.get(Arca.Test.SuiteBoot.instance(), ctx.athanor_id)
+
+      registry = "/a/" <> Sanctum.Tenancy.Athanors.route_slug(athanor) <> "/registry"
+      view |> element("[data-test=registered-continue]") |> render_click(params)
+      assert {^registry, _flash} = assert_redirect(view, @answered_ms)
+    end
+
     # A sync signed for a person whose account's head is stale, so the check
     # reads the directory, which holds the read until the test releases it:
     # answers the request asked, the page and the held read.
@@ -615,8 +637,9 @@ defmodule PrismWeb.LoginLiveTest do
 
       {:ok, view, _html} = live(asked.conn, ~p"/login")
       render_hook(view, "account_answer", %{"answer" => signed_at_pages(asked)})
-      assert {"/", %{"info" => info}} = assert_redirect(view, @answered_ms)
-      assert info =~ "The registry named no namespace of yours, so no push token was stored."
+
+      assert came_of!(view) ==
+               "The registry named no namespace of yours, so no push token was stored."
     end
 
     test "completes the sync the passkey signed, under the session that asked, and says so",
@@ -634,8 +657,9 @@ defmodule PrismWeb.LoginLiveTest do
       {:ok, view, _html} = live(asked.conn, ~p"/login")
       render_hook(view, "account_answer", %{"answer" => signed_at_pages(asked)})
 
-      assert {"/", %{"info" => "You have a new push token."}} =
-               assert_redirect(view, @answered_ms)
+      assert came_of!(view) == "You have a new push token."
+      refute has_element?(view, "[data-test=dns-record]")
+      went_on!(view, asked.ctx)
 
       assert_received {:registry_request, %{method: "POST", path: "/v1/tokens/mint"}}
 
@@ -669,9 +693,7 @@ defmodule PrismWeb.LoginLiveTest do
 
         render_hook(view, "account_answer", %{"answer" => signed_at_pages(asked)})
 
-        assert {"/", %{"info" => "You have a new push token."}} =
-                 assert_redirect(view, @answered_ms)
-
+        assert came_of!(view) == "You have a new push token."
         assert_received {:registry_request, %{method: "POST", path: "/v1/tokens/mint"}}
       after
         Arca.Repo.query("ALTER TABLE sessions_unavailable RENAME TO sessions")
@@ -741,8 +763,7 @@ defmodule PrismWeb.LoginLiveTest do
         send(stub, :release)
       end
 
-      assert {"/", %{"info" => "You have a new push token."}} =
-               assert_redirect(view, @answered_ms)
+      assert came_of!(view) == "You have a new push token."
 
       assert_received {:registry_request, %{path: "/v1/tokens/mint"}}
       refute_received {:registry_request, %{path: "/v1/tokens/mint"}}
@@ -809,8 +830,9 @@ defmodule PrismWeb.LoginLiveTest do
 
       assert count > 0
       send(stub, :release)
-      assert {"/", %{"error" => message}} = assert_redirect(view, @answered_ms)
-      assert message =~ "That did not go through"
+      assert came_of!(view) =~ "That did not go through"
+      view |> element("[data-test=registered-continue]") |> render_click()
+      assert {"/login", _flash} = assert_redirect(view, @answered_ms)
 
       assert {:error, :not_found} =
                Compendium.Registry.CredentialStore.get(
@@ -836,7 +858,7 @@ defmodule PrismWeb.LoginLiveTest do
       refute inspect(assigns, limit: :infinity, printable_limit: :infinity) =~ token
     end
 
-    test "a registry's refusal is the flash the browser returns with, in a person's words",
+    test "a registry's refusal stays on the page, in a person's words",
          %{conn: conn, dir: dir} do
       asked = asked!(conn, dir, %{"action" => "sync"})
 
@@ -850,9 +872,85 @@ defmodule PrismWeb.LoginLiveTest do
         render_hook(view, "account_answer", %{"answer" => signed_at_pages(asked)})
       end)
 
-      assert {"/", %{"error" => message}} = assert_redirect(view, @answered_ms)
+      message = came_of!(view)
       assert message =~ "This account is not registered."
+      assert has_element?(view, "[data-test=registry-done][role=alert]")
       refute_vocabulary(message)
+      went_on!(view, asked.ctx)
+    end
+
+    # A claim's record is answered once and listed by nothing: it stays on
+    # the page until the person goes on from it, each part with its Copy.
+    test "a claim shows the DNS record to add until the person goes on from it, each part to copy",
+         %{conn: conn, dir: dir} do
+      asked = asked!(conn, dir, %{"action" => "claim_publisher", "slug" => "acme.com"})
+      name = "_cyfr-verify.acme.com"
+      value = "_cyfr-verify=" <> String.duplicate("k", 39)
+
+      registry(asked.account, fn %{path: "/v1/namespaces/publisher/claim"} ->
+        {201,
+         Sanctum.Test.RegistryStub.answer(%{
+           "slug" => "acme.com",
+           "txt_record_key" => name,
+           "txt_value" => value
+         })}
+      end)
+
+      {:ok, view, _html} = live(asked.conn, ~p"/login")
+      render_hook(view, "account_answer", %{"answer" => signed_at_pages(asked)})
+
+      assert came_of!(view) ==
+               "To prove acme.com is yours, add this TXT record to its DNS. Then verify the " <>
+                 "domain on the Registry page."
+
+      record = view |> element("[data-test=dns-record]") |> render() |> LazyHTML.from_fragment()
+      assert record |> LazyHTML.query("code") |> Enum.map(&LazyHTML.text/1) == [name, value]
+
+      copied =
+        record |> LazyHTML.query("button") |> LazyHTML.attribute("phx-click") |> Enum.join()
+
+      assert copied =~ ~s("text":"#{name}")
+      assert copied =~ ~s("text":"#{value}")
+
+      went_on!(view, asked.ctx)
+    end
+
+    test "a verification and an appeal stay until the person goes on from them",
+         %{conn: conn, dir: dir} do
+      verify = %{"action" => "verify_publisher", "slug" => "acme.com"}
+
+      appeal = %{
+        "action" => "appeal",
+        "action_type" => "takedown",
+        "action_ref" => "c1",
+        "argument" => "It is mine."
+      }
+
+      asked = asked!(conn, dir, verify)
+
+      registry(asked.account, fn
+        %{path: "/v1/namespaces/publisher/verify"} ->
+          {200, Sanctum.Test.RegistryStub.answer(%{"slug" => "acme.com"})}
+
+        %{path: "/v1/appeals"} ->
+          {201, Sanctum.Test.RegistryStub.answer(%{"id" => "a1"})}
+      end)
+
+      for {args, words} <- [
+            {verify, "acme.com is verified."},
+            {appeal, "Your appeal is filed. Moderators review every appeal."}
+          ] do
+        {:ok, %{request: map}} = Compendium.Providers.Registry.handle(asked.ctx, args)
+        {:ok, request} = Prima.SignIn.decode(map)
+        {:ok, view, _html} = live(asked.conn, ~p"/login")
+
+        render_hook(view, "account_answer", %{
+          "answer" => signed_at_pages(%{asked | request: request})
+        })
+
+        assert came_of!(view) == words
+        went_on!(view, asked.ctx)
+      end
     end
 
     test "returned in a browser without the session that asked, it is sent nowhere",
@@ -914,11 +1012,11 @@ defmodule PrismWeb.LoginLiveTest do
       view
     end
 
-    # The tab went back with the act's success and said nothing more.
-    defp went_back!(view) do
+    # The tab shows the act's success and says nothing of the terms.
+    defp no_notice!(view) do
       ExUnit.CaptureLog.capture_log(fn ->
-        assert {"/", %{"info" => "You have a new push token."}} =
-                 assert_redirect(view, @answered_ms)
+        assert came_of!(view) == "You have a new push token."
+        refute has_element?(view, "[data-test=terms-notice]")
       end)
     end
 
@@ -943,12 +1041,7 @@ defmodule PrismWeb.LoginLiveTest do
         "the terms notice to be shown"
       )
 
-      view |> element("[data-test=terms-changed]") |> render()
-    end
-
-    defp continued!(view, params \\ %{}) do
-      view |> element("[data-test=terms-continue]") |> render_click(params)
-      assert {"/", _flash} = assert_redirect(view, @answered_ms)
+      view |> element("[data-test=registered]") |> render()
     end
 
     # A registry whose first terms' version read is held until the test
@@ -1036,18 +1129,18 @@ defmodule PrismWeb.LoginLiveTest do
 
       # Shown, not yet gone on from: nothing is recorded.
       assert seen(asked.ctx.user_id) == "2026-09"
-      continued!(view)
+      went_on!(view, asked.ctx)
       assert seen(asked.ctx.user_id) == "2026-11"
 
       # The same version again says nothing: the browser goes back.
-      went_back!(synced!(asked))
+      no_notice!(synced!(asked))
       assert seen(asked.ctx.user_id) == "2026-11"
 
       # A newer version is said again.
       Agent.update(answers, fn _ -> legal_answer("2026-12") end)
       view = synced!(asked)
       assert text(notice!(view)) =~ "They are now version 2026-12,"
-      continued!(view)
+      went_on!(view, asked.ctx)
       assert seen(asked.ctx.user_id) == "2026-12"
     end
 
@@ -1057,7 +1150,7 @@ defmodule PrismWeb.LoginLiveTest do
       answering(asked)
       assert seen(asked.ctx.user_id) == nil
 
-      went_back!(synced!(asked))
+      no_notice!(synced!(asked))
       assert synced?(asked)
       assert seen(asked.ctx.user_id) == "2026-11"
     end
@@ -1068,7 +1161,7 @@ defmodule PrismWeb.LoginLiveTest do
       terms_registry(asked.account, fn -> {503, ""} end)
       seen!(asked.ctx.user_id, "2026-09")
 
-      went_back!(synced!(asked))
+      no_notice!(synced!(asked))
       assert_received {:registry_request, %{method: "GET", path: "/v1/legal/version"}}
       assert synced?(asked)
       assert seen(asked.ctx.user_id) == "2026-09"
@@ -1087,7 +1180,7 @@ defmodule PrismWeb.LoginLiveTest do
             {200, ~s(["2026-11"])}
           ] do
         Agent.update(answers, fn _ -> answer end)
-        went_back!(synced!(asked))
+        no_notice!(synced!(asked))
         assert seen(asked.ctx.user_id) == "2026-09", "recorded after #{inspect(answer)}"
       end
 
@@ -1102,7 +1195,7 @@ defmodule PrismWeb.LoginLiveTest do
 
       for version <- ["", "<b>2026-11</b>", "2026 11", String.duplicate("a", 65)] do
         Agent.update(answers, fn _ -> legal_answer(version) end)
-        went_back!(synced!(asked))
+        no_notice!(synced!(asked))
         assert seen(asked.ctx.user_id) == "2026-09", "recorded #{inspect(version)}"
       end
 
@@ -1157,7 +1250,7 @@ defmodule PrismWeb.LoginLiveTest do
       assert seen(asked.ctx.user_id) == "2026-09"
     end
 
-    test "Continue records the held version for the held person and goes where the request said, whatever it is sent",
+    test "Continue records the held version for the held person and goes to their Registry page, whatever it is sent",
          %{conn: conn, dir: dir} do
       asked = asked!(conn, dir, %{"action" => "sync"})
       other = Sanctum.Test.RegistryStub.person!()
@@ -1173,7 +1266,7 @@ defmodule PrismWeb.LoginLiveTest do
       view = synced!(asked)
       assert text(notice!(view)) =~ "They are now version 2026-11,"
 
-      continued!(view, %{
+      went_on!(view, asked.ctx, %{
         "user_id" => other.id,
         "version" => "forged",
         "back" => "https://elsewhere.example/"
@@ -1200,7 +1293,7 @@ defmodule PrismWeb.LoginLiveTest do
 
       assert count > 0
 
-      view |> element("[data-test=terms-continue]") |> render_click()
+      view |> element("[data-test=registered-continue]") |> render_click()
       assert {"/login", _flash} = assert_redirect(view, @answered_ms)
       assert seen(asked.ctx.user_id) == "2026-09"
     end
@@ -1212,7 +1305,7 @@ defmodule PrismWeb.LoginLiveTest do
 
       for version <- ["", "<b>2026-11</b>", String.duplicate("a", 65)] do
         Agent.update(answers, fn _ -> legal_answer(version) end)
-        went_back!(synced!(asked))
+        no_notice!(synced!(asked))
         assert seen(asked.ctx.user_id) == nil, "recorded #{inspect(version)}"
       end
     end
@@ -1230,7 +1323,7 @@ defmodule PrismWeb.LoginLiveTest do
 
       try do
         ExUnit.CaptureLog.capture_log(fn -> Process.exit(reader, :read_failed) end)
-        went_back!(view)
+        no_notice!(view)
       after
         send(stub, :release)
       end
@@ -1253,7 +1346,7 @@ defmodule PrismWeb.LoginLiveTest do
             ExUnit.CaptureLog.capture_log(fn -> Process.exit(read_task(), :read_failed) end)
           end
 
-          went_back!(view)
+          no_notice!(view)
         after
           send(stub, :release)
         end
@@ -1262,7 +1355,7 @@ defmodule PrismWeb.LoginLiveTest do
         assert seen(asked.ctx.user_id) == nil, "recorded after a read #{ending}"
       end
 
-      went_back!(synced!(asked))
+      no_notice!(synced!(asked))
       assert seen(asked.ctx.user_id) == "2026-11"
     end
 
@@ -1276,7 +1369,7 @@ defmodule PrismWeb.LoginLiveTest do
       assert_receive {:legal_held, stub}, @answered_ms
 
       try do
-        went_back!(view)
+        no_notice!(view)
       after
         send(stub, :release)
       end

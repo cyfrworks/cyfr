@@ -280,6 +280,108 @@ defmodule PrismWeb.ActivitiesLiveTest do
     assert html =~ "page-three"
   end
 
+  # An enforcement names the request of a run CYFR started for a page of
+  # its own, which no call was decided for (`Aqua.Models`).
+  test "?id=req_… of a request no call was decided for shows its policy rows and runs, and " <>
+         "why it has no row",
+       %{conn: conn} do
+    ctx = athanor_context()
+    policy!(ctx.athanor_id, ctx.request_id, "a page's own run")
+    _lineage = Cyfr.Test.AttemptFixtures.lineage!(ctx)
+
+    {view, _html} = mount_athanor(conn, "/activities?id=#{ctx.request_id}")
+    html = settled_render(view)
+
+    assert has_element?(view, "#activity-focus", ctx.request_id)
+    assert has_element?(view, "#activity-focus", "a page's own run")
+    assert html =~ ~r/Executions \(\d+\)/
+
+    assert has_element?(
+             view,
+             ~s([data-test="activity-focus-why"]),
+             "CYFR started it for one of its own pages, or its call is no longer kept."
+           )
+
+    refute html =~ "newest shown"
+    refute html =~ "Decisions ("
+  end
+
+  test "?id=req_… of a request nothing is recorded of says so", %{conn: conn} do
+    {view, _html} = mount_athanor(conn, "/activities?id=#{Prima.UUID7.request_id()}")
+    settled_render(view)
+    assert has_element?(view, "#activity-focus", "Nothing is recorded of this request.")
+  end
+
+  # A link shows its request above the list, so it is in view wherever its
+  # row stands; a press on the row shows it there instead.
+  test "a linked request listed on the page is shown above the list, once", %{conn: conn} do
+    ctx = athanor_context()
+    decision = decision(ctx, tool: "execution", action: "run")
+    :ok = Sanctum.Decisions.open(ctx, decision, %{input: %{"reference" => "linked"}})
+
+    {view, _html} = mount_athanor(conn, "/activities?id=#{ctx.request_id}")
+    settled_render(view)
+    assert has_element?(view, "#activity-focus", "linked")
+    assert has_element?(view, ~s(tr[phx-value-id="#{ctx.request_id}"]))
+    refute has_element?(view, "td[colspan]", "linked")
+    refute has_element?(view, "#activity-focus", "newest shown")
+
+    row = ~s(tr[phx-value-id="#{ctx.request_id}"])
+    view |> element(row) |> render_click()
+    refute has_element?(view, "#activity-focus")
+    view |> element(row) |> render_click()
+    settled_render(view)
+    assert has_element?(view, "td[colspan]", "linked")
+    refute has_element?(view, "#activity-focus")
+  end
+
+  test "a linked request part of which cannot be read says so, and Refresh reads it again", %{
+    conn: conn
+  } do
+    ctx = athanor_context()
+    policy!(ctx.athanor_id, ctx.request_id, "read it after recovery")
+
+    {view, before} =
+      ExUnit.CaptureLog.with_log(fn ->
+        Arca.Repo.query!("ALTER TABLE policy_logs RENAME TO policy_logs_temporarily_unavailable")
+
+        try do
+          {v, _} = mount_athanor(conn, "/activities?id=#{ctx.request_id}")
+          settled_render(v)
+
+          {v,
+           v
+           |> element("#activity-focus")
+           |> render()
+           |> LazyHTML.from_fragment()
+           |> LazyHTML.text()}
+        after
+          Arca.Repo.query!(
+            "ALTER TABLE policy_logs_temporarily_unavailable RENAME TO policy_logs"
+          )
+        end
+      end)
+      |> elem(0)
+
+    render_click(view, "refresh", %{})
+    settled_render(view)
+
+    shown =
+      view
+      |> element("#activity-focus")
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.text()
+
+    {again, _} = mount_athanor(conn, "/activities?id=#{ctx.request_id}")
+    settled_render(again)
+    assert has_element?(again, "#activity-focus", "read it after recovery")
+
+    refute before =~ "Nothing is recorded"
+    assert before =~ "This request could not be read. Try Refresh."
+    assert shown =~ "read it after recovery"
+  end
+
   test "a request shown off the list stays open across a refresh, and the list never calls itself empty above it",
        %{conn: conn} do
     ctx = athanor_context()

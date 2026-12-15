@@ -91,13 +91,17 @@ defmodule PrismWeb.AnswersPeopleTest do
         assert flash(view, "#flash-info") == message, action
       end
 
-      # A resolve answers no sentence of its own, under either decision.
-      for {decision, entry} <- [{"allow", "entry"}, {"reject", "rejected"}] do
+      # A resolve answers no sentence of its own: the page says which of the
+      # two was done.
+      for {decision, entry, said} <- [
+            {"allow", "entry", "Request allowed."},
+            {"reject", "rejected", "Request rejected."}
+          ] do
         LeastAnswers.serve(Sanctum.Provider, %{"door.resolve" => entry}, fn ->
           render_click(view, "door_resolve", %{"id" => "door_least", "decision" => decision})
         end)
 
-        assert flash(view, "#flash-info") == "Request resolved.", decision
+        assert flash(view, "#flash-info") == said, decision
       end
     end
 
