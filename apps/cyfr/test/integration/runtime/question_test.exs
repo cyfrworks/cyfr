@@ -809,6 +809,29 @@ defmodule Cyfr.QuestionTest do
     assert %{state: "allowed"} = question!(question)
   end
 
+  # A run waiting on its person computes nothing, so however many are left
+  # there, none is a kill whose work may still run.
+  test "nine questions left unanswered refuse their athanor nothing", %{ctx: ctx} do
+    ref = publish!(ctx, "question-probe-nine", limits: %{"timeout" => "3s"})
+
+    # Three at a time: nine at once is more than the machine's share. Each
+    # question opens, and opens again as it is left.
+    for _round <- 1..3 do
+      tasks = for _ <- 1..3, do: ctx |> start!(ref, ["DROP TABLE users"]) |> elem(1)
+      ended = Task.await_many(tasks, 120_000)
+      assert Enum.uniq(ended) == [{:error, Opus.Close.unanswered_sentence(false)}]
+      for _ <- 1..6, do: opened!()
+    end
+
+    key = Opus.Attempt.slot_key(ctx.instance, ctx.athanor_id)
+    refute Map.has_key?(Prima.Slots.status(Opus.Slots).unreaped, key)
+
+    # The next run is admitted, asks and is answered.
+    {id, task} = start!(ctx, ctx |> publish!("question-probe-tenth"), ["DROP TABLE users"])
+    assert {:ok, _} = answer(ctx, opened!(), "allow")
+    assert answers!(id, task) == ~w(allowed)
+  end
+
   # The shipped reagents as they are, at a time short enough to run out:
   # what each does first is ask, and nothing of it is done.
   for {unit, function, args} <- [

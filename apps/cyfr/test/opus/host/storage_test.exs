@@ -720,6 +720,9 @@ defmodule Opus.Host.StorageTest do
       {:ok, no} = Prima.Question.Answer.decode(%{"effect" => "deny", "lasts" => "once"})
       assert {:ok, _answered} = Sanctum.Questions.answer(ctx, ref, no)
       uncertain!(fixture, &AttemptFixtures.time_ends!/1)
+
+      # Its guest went on from the no, so it was computing at its time.
+      assert AttemptFixtures.unreaped(fixture) == 1
     end
 
     test "a run another reagent started", %{ctx: ctx} do
@@ -733,6 +736,9 @@ defmodule Opus.Host.StorageTest do
 
       asks!(fixture, 1, write("data/a.txt", "x"))
       uncertain!(fixture, &AttemptFixtures.time_ends!/1)
+
+      # It only waited, so its kill is no work that may still run.
+      assert AttemptFixtures.unreaped(fixture) == 0
     end
   end
 

@@ -541,4 +541,11 @@ defmodule Cyfr.Test.AttemptFixtures do
     call(fixture, "fail", %{"outcome" => outcome(fixture, "failed", report)})
     Cyfr.Test.AttemptWaiter.await(fixture.pid, fixture.close)
   end
+
+  @doc "The kills counted against the fixture's athanor."
+  @spec unreaped(map()) :: non_neg_integer()
+  def unreaped(fixture) do
+    key = Opus.Attempt.slot_key(fixture.instance, fixture.athanor_id)
+    Map.get(Prima.Slots.status(Opus.Slots).unreaped, key, 0)
+  end
 end

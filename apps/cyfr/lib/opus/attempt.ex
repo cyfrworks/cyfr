@@ -625,7 +625,8 @@ defmodule Opus.Attempt do
   - `{:fail, outcome}` closes the run failed with the outcome's error:
     `{:ok, message}`, the failure as the close recorded it, masked. An
     `abandoned` outcome is first counted against the athanor as a kill
-    whose native work may still run (`note_unreaped/3`), and closes
+    whose native work may still run (`note_unreaped/3`), unless the run
+    waited at a question, where its guest was not computing, and closes
     uncertain (`Opus.Close.abandoned/3`): what the run did is not known.
     A root whose time ended while a guarded call of its waited at its
     question, and nothing else of it is in doubt, closes as that
@@ -1725,10 +1726,14 @@ defmodule Opus.Attempt do
   # A run the runtime abandoned at its budget was killed with its native
   # work possibly still running: the kill is counted against its athanor,
   # and what the run did is not known, so it closes uncertain under the
-  # runtime's message, unless it only waited at a question (`unanswered?/2`).
+  # runtime's message. One that waited at a question was not computing, so
+  # its kill is not counted, whatever else of it is in doubt; and it closes
+  # as that where nothing is (`unanswered?/2`).
   defp run({:fail, %Outcome{status: :failed} = outcome}, state) do
     if names_outcome?(state, outcome) do
-      if outcome.abandoned,
+      waiting = outcome.abandoned and Enum.any?(state.numbers, &waits?(state, &1))
+
+      if outcome.abandoned and not waiting,
         do: note_unreaped(state.ctx.instance, state.ctx.athanor_id, state.execution_id)
 
       state = recording(state, outcome)
@@ -1738,7 +1743,7 @@ defmodule Opus.Attempt do
           not outcome.abandoned ->
             Close.fail(state.close, masking_set(state), outcome.error)
 
-          unanswered?(state, outcome) ->
+          waiting and unanswered?(state, outcome) ->
             Close.unanswered(state.close, let_through?(state))
 
           true ->
@@ -1961,22 +1966,21 @@ defmodule Opus.Attempt do
   defp spent(state, ask_no, {op, digest}),
     do: %{state | numbers: Map.put(state.numbers, ask_no, {op, digest, :spent})}
 
-  # Whether an abandoned run ended at a question with nothing of it in
-  # doubt. Its runner names no post whose effect it cannot know, a storage
-  # write answered `uncertain` among them; its guest reached for no child
-  # and no tool, whose effects no number here tells, and was let through to
-  # no HTTP request, which can fail once sent and whose end CYFR is not
-  # told; and a call of its waits on its person, or was allowed and never posted
-  # again. A spend and this read are calls of this one process, so a call
-  # allowed at the same instant either spent its number before, and is no
-  # longer waiting, or finds the run closed. Its own time must have ended;
-  # a stop its runner reports later than that closes the same, which the
-  # sentence allows for (`Opus.Close.unanswered_sentence/1`). A child keeps
-  # `uncertain`, as its runner answers its parent for every child it stops.
+  # Whether nothing is in doubt of an abandoned run that waited at a
+  # question (`waits?/2`). Its runner names no post whose effect it cannot
+  # know, a storage write answered `uncertain` among them; its guest
+  # reached for no child and no tool, whose effects no number here tells;
+  # and it was let through to no HTTP request, which can fail once sent and
+  # whose end CYFR is not told. A spend and this read are calls of this one
+  # process, so a call allowed at the same instant either spent its number
+  # before, and is no longer waiting, or finds the run closed. Its own time
+  # must have ended; a stop its runner reports later than that closes the
+  # same, which the sentence allows for (`Opus.Close.unanswered_sentence/1`).
+  # A child keeps `uncertain`, as its runner answers its parent for every
+  # child it stops.
   defp unanswered?(%{close: %Close{record: %{parent_execution_id: nil}}} = state, outcome) do
     outcome.uncertain == [] and not state.reached and time_ended?(state) and
-      not Enum.any?(state.numbers, &requested?/1) and
-      Enum.any?(state.numbers, &waits?(state, &1))
+      not Enum.any?(state.numbers, &requested?/1)
   end
 
   defp unanswered?(_child, _outcome), do: false
@@ -1987,6 +1991,8 @@ defmodule Opus.Attempt do
   defp requested?({_no, {op, _digest, :spent}}), do: op in [:egress_pin, :attached_fetch]
   defp requested?(_unspent), do: false
 
+  # Whether the call numbered `ask_no` waits on its person, or was allowed
+  # and never posted again.
   defp waits?(state, {ask_no, {op, _digest, :bound}}) do
     case Sanctum.Questions.wait(state.ctx, state.attempt, ask_no, 0) do
       :pending -> true

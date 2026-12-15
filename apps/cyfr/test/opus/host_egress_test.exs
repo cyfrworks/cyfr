@@ -431,6 +431,9 @@ defmodule Opus.Host.EgressTest do
 
       assert {:error, {:uncertain, "Execution timeout after 1500ms"}} =
                AttemptFixtures.time_ends!(fixture)
+
+      # It only waited at its time, so its kill is not counted.
+      assert AttemptFixtures.unreaped(fixture) == 0
     end
   end
 
