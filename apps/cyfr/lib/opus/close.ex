@@ -286,7 +286,7 @@ defmodule Opus.Close do
   `unanswered_sentence/1`, `confirmation_required`, its attempt's outcome
   `error`, and answers `{:error, sentence}` as any known failure does, or
   the row's own answer when it is no longer running under the attempt.
-  `let_through` says whether an earlier guarded call of the run was let
+  `let_through` says whether another guarded call of the run was let
   through.
   """
   @spec unanswered(t(), boolean()) ::
@@ -301,17 +301,19 @@ defmodule Opus.Close do
   end
 
   @doc """
-  What a run whose time ended at a question says, on its row and to its
-  caller: what it asked to do was not done, and, where a call of its was
-  let through before (`let_through`), that what it did stands, so no
-  reader takes the run for one that did nothing.
+  What a run that ended at a question says, on its row and to its caller:
+  the call it waited on was not done, and, where another call of its was
+  let through (`let_through`), before the question or while it waited,
+  that such calls stand, so no reader takes the run for one that did
+  nothing. It names no cause: a run is ended by its time, and may be by
+  another stop its runner reports after that time.
   """
   @spec unanswered_sentence(boolean()) :: String.t()
   def unanswered_sentence(false),
-    do: "The run's time ended at a question, so what it asked to do was not done."
+    do: "The run ended while it waited for an answer, so the call it waited on was not done."
 
   def unanswered_sentence(true),
-    do: unanswered_sentence(false) <> " What it did before the question stands."
+    do: unanswered_sentence(false) <> " Its other calls that were let through stand."
 
   # The terminal write of a run its runner stopped or lost, fenced on its
   # attempt: the message it ended with, or the row's own answer when

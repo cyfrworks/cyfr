@@ -114,7 +114,7 @@ defmodule Aqua.Harness.Program do
   transcript holds is continued by one recovery prompt (a `notice`,
   attempted once), and each it does not hold is uncertain: never sent
   again, the thread says so, and the turn ends failed, unless a newer
-  message waits: the turn goes on with that one. An answer whose
+  message of its person's waits: the turn goes on with that one. An answer whose
   ask the resumed session no longer holds is told as one notice that names
   the call; the recorded tool step is never run again. The prompts owed
   are rows (`Arca.TurnStorage.reconcile_brain/3`), each obligation kept
@@ -1142,7 +1142,7 @@ defmodule Aqua.Harness.Program do
   # A resumed session's transcript says which pending posts it holds:
   # each held is continued by one notice; one it does not hold, or a
   # notice held again, is uncertain and ends the turn saying so, or, where
-  # a newer message waits, is said to be passed over and the turn goes on
+  # a newer message of its person's waits, is said to be passed over and the turn goes on
   # with that message.
   defp reconcile(%{pending: [], recovering?: false} = state, _started), do: {:ok, state}
 

@@ -508,4 +508,37 @@ defmodule Cyfr.Test.AttemptFixtures do
     {:ok, entry} = Arca.VaultStorage.get(Sanctum.Context.actor(ctx), view.id)
     entry
   end
+
+  @doc """
+  The fixture's time passed by CYFR's clock (`:timeout_ms`), then its
+  runner's report that it stopped the run there, with `fields` over it:
+  what the run's waiter hears. The kill it counts is cleared on exit.
+  """
+  @spec time_ends!(map(), map()) :: term()
+  def time_ends!(fixture, fields \\ %{}) do
+    Prima.Test.Wait.wait_until(
+      fn -> System.system_time(:millisecond) > fixture.deadline end,
+      5_000,
+      "the run's time to end"
+    )
+
+    stopped!(fixture, fields)
+  end
+
+  @doc "`time_ends!/2`'s report, sent at once."
+  @spec stopped!(map(), map()) :: term()
+  def stopped!(fixture, fields \\ %{}) do
+    ExUnit.Callbacks.on_exit(fn ->
+      Prima.Test.Slots.clear_unreaped(
+        Opus.Slots,
+        Opus.Attempt.slot_key(fixture.instance, fixture.athanor_id)
+      )
+    end)
+
+    report =
+      Map.merge(%{"error" => "Execution timeout after 1500ms", "abandoned" => true}, fields)
+
+    call(fixture, "fail", %{"outcome" => outcome(fixture, "failed", report)})
+    Cyfr.Test.AttemptWaiter.await(fixture.pid, fixture.close)
+  end
 end

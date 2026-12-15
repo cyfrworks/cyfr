@@ -180,7 +180,9 @@ defmodule Aqua.Loop.ModelWaitTest do
     assert :completed = Task.await(run(ctx, turn), @budget_ms + 60_000)
     {:ok, steps} = Tape.steps(ctx, turn)
 
-    sentence = "The run's time ended at a question, so what it asked to do was not done."
+    sentence =
+      "The run ended while it waited for an answer, so the call it waited on was not done."
+
     assert [%{outcome: "error"} = step] = Enum.filter(steps, &(&1.kind == "tool"))
     {:ok, result} = Tape.message(ctx, step.result_message_id)
     assert result.content =~ sentence

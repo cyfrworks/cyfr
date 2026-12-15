@@ -3376,6 +3376,7 @@ defmodule Arca.TurnStorage do
               )
 
             settled!(actor, turn.thread_id)
+            note_job!(actor, turn.thread_id)
             turn!(athanor_id, turn_id)
           end)
         end)
@@ -4972,8 +4973,9 @@ defmodule Arca.TurnStorage do
   run again before that end is recorded reports them again, with no
   prompt for them.
 
-  Where a post of the turn still waits to be handed over
-  (`brain_posts/2`), the turn goes on with that post instead: such a
+  Where a post the turn's person wrote still waits to be handed over
+  (`brain_posts/2`), the turn goes on with that post instead, which no
+  row anyone else wrote makes it do, a report among them: such a
   notice and such a post are `passed`, owed no longer and never handed
   over again, their steps closed as above, and neither `held` nor
   `absent` names them.
@@ -5035,7 +5037,8 @@ defmodule Arca.TurnStorage do
 
   # A resumed transcript's word on the turn's deliveries; each held post
   # and uncertain answer owes a prompt until that prompt's step is
-  # recorded. What would end the turn is passed over while a post waits.
+  # recorded. What would end the turn is passed over while a post of its
+  # person's own waits.
   # arca:db-raise-ok inside the caller's transaction
   defp resumed!(athanor_id, turn, steps, noticed, progress, held) do
     owed = progress["owed"] || []
@@ -5057,7 +5060,7 @@ defmodule Arca.TurnStorage do
     close_inputs!(athanor_id, absent ++ answers, "uncertain")
 
     ends = absent ++ Enum.filter(held_steps, &(&1.action == "notice"))
-    passed = if waiting_posts(athanor_id, turn) == [], do: [], else: ends
+    passed = if persons_post_waits?(athanor_id, turn), do: ends, else: []
     passed_ids = Enum.map(passed, & &1.id)
     [pending, held_steps, absent] = Enum.map([pending, held_steps, absent], &(&1 -- passed))
     noticed = Enum.reject(noticed, &(&1["step"] in passed_ids))
@@ -5291,6 +5294,17 @@ defmodule Arca.TurnStorage do
         where: ^post(turn.agent),
         order_by: [asc: m.seq]
       )
+    )
+  end
+
+  # Whether one of them is the turn's person's own words, never a report, an
+  # agent's line or one the server wrote for them.
+  # arca:db-raise-ok inside the caller's transaction
+  defp persons_post_waits?(athanor_id, %Turn{requested_by: person} = turn) do
+    athanor_id
+    |> waiting_posts(turn)
+    |> Enum.any?(
+      &(&1.sent_by == "person" and &1.author == person and &1.kind in ["text", "opening"])
     )
   end
 

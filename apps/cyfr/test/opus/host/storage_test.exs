@@ -578,10 +578,10 @@ defmodule Opus.Host.StorageTest do
       fixture = brief!(ctx, ["write"])
       asks!(fixture, 1, write("data/a.txt", "x"))
 
-      assert {:error, sentence} = time_ends!(fixture)
+      assert {:error, sentence} = AttemptFixtures.time_ends!(fixture)
 
       assert sentence ==
-               "The run's time ended at a question, so what it asked to do was not done."
+               "The run ended while it waited for an answer, so the call it waited on was not done."
 
       assert sentence == Opus.Close.unanswered_sentence(false)
 
@@ -611,11 +611,11 @@ defmodule Opus.Host.StorageTest do
 
       asks!(fixture, 1, %{write("data/a.txt", "y") | "action" => "append"})
 
-      assert {:error, sentence} = time_ends!(fixture)
+      assert {:error, sentence} = AttemptFixtures.time_ends!(fixture)
 
       assert sentence ==
-               "The run's time ended at a question, so what it asked to do was not done. " <>
-                 "What it did before the question stands."
+               "The run ended while it waited for an answer, so the call it waited on was not done. " <>
+                 "Its other calls that were let through stand."
 
       assert attempt_outcome(fixture) == "error"
       assert {:ok, "x"} = Arca.get(Sanctum.Context.actor(ctx), ["data", "a.txt"])
@@ -630,9 +630,24 @@ defmodule Opus.Host.StorageTest do
       assert %{"ok" => _read} = storage(fixture, %{"action" => "read", "path" => "data/a.txt"})
       asks!(fixture, 1, write("data/a.txt", "two"))
 
-      assert {:error, sentence} = time_ends!(fixture)
+      assert {:error, sentence} = AttemptFixtures.time_ends!(fixture)
       assert sentence == Opus.Close.unanswered_sentence(true)
       assert {:ok, "one"} = Arca.get(Sanctum.Context.actor(ctx), ["data", "a.txt"])
+    end
+
+    test "says another call let through while it waited stands, the same call twice among them" do
+      ctx = person(:prism)
+      fixture = brief!(ctx, ["append"])
+      append = %{write("data/a.txt", "x") | "action" => "append"}
+      first = asks!(fixture, 1, append)
+      assert %{"error" => "asked"} = storage(fixture, numbered(2, append))
+      assert [%{ref: second}] = Enum.reject(waiting(ctx), &(&1.ref == first))
+      assert {:ok, _answered} = Sanctum.Questions.answer(ctx, second, allow("once"))
+      assert %{"ok" => %{"appended" => true}} = storage(fixture, numbered(2, append))
+
+      assert {:error, sentence} = AttemptFixtures.time_ends!(fixture)
+      assert sentence == Opus.Close.unanswered_sentence(true)
+      assert {:ok, "x"} = Arca.get(Sanctum.Context.actor(ctx), ["data", "a.txt"])
     end
 
     # The answer and the close meet: the allow is in the question's row,
@@ -644,7 +659,7 @@ defmodule Opus.Host.StorageTest do
       ref = asks!(fixture, 1, write("data/a.txt", "x"))
       assert {:ok, _answered} = Sanctum.Questions.answer(ctx, ref, allow("once"))
 
-      assert {:error, sentence} = time_ends!(fixture)
+      assert {:error, sentence} = AttemptFixtures.time_ends!(fixture)
       assert sentence == Opus.Close.unanswered_sentence(false)
       assert %{"error" => _closed} = storage(fixture, numbered(1, write("data/a.txt", "x")))
       refute exists?(ctx, "a.txt")
@@ -657,7 +672,7 @@ defmodule Opus.Host.StorageTest do
       assert {:ok, _answered} = Sanctum.Questions.answer(ctx, ref, allow("once"))
       assert %{"ok" => _written} = storage(fixture, numbered(1, write("data/a.txt", "x")))
 
-      uncertain!(fixture, &time_ends!/1)
+      uncertain!(fixture, &AttemptFixtures.time_ends!/1)
       assert exists?(ctx, "a.txt")
     end
   end
@@ -672,21 +687,31 @@ defmodule Opus.Host.StorageTest do
       fixture = brief!(ctx, ["write"])
       asks!(fixture, 1, write("data/a.txt", "x"))
       post = %{"op" => "storage", "key" => Base.url_encode64("another", padding: false)}
-      uncertain!(fixture, &time_ends!(&1, %{"uncertain" => [post]}))
+      uncertain!(fixture, &AttemptFixtures.time_ends!(&1, %{"uncertain" => [post]}))
     end
 
-    test "a tool its guest reached for", %{ctx: ctx} do
-      fixture = brief!(ctx, ["write"])
-      _answered = AttemptFixtures.call(fixture, "release_child", %{"child_key" => "kid"})
-      asks!(fixture, 1, write("data/a.txt", "x"))
-      uncertain!(fixture, &time_ends!/1)
+    for {op, args} <- [
+          {"tool_call", %{"name" => "system", "action" => "status", "args" => %{}}},
+          {"admit_child",
+           %{
+             "reference" => "r:local.kid:1.0.0",
+             "function" => "api#run",
+             "args" => %{},
+             "child_key" => "kid"
+           }}
+        ] do
+      test "a guest that reached for #{op}", %{ctx: ctx} do
+        fixture = brief!(ctx, ["write"])
+        _answered = AttemptFixtures.call(fixture, unquote(op), unquote(Macro.escape(args)))
+        asks!(fixture, 1, write("data/a.txt", "x"))
+        uncertain!(fixture, &AttemptFixtures.time_ends!/1)
+      end
     end
 
     test "a stop before its time ended", %{ctx: ctx} do
       fixture = run!(ctx, ["data/"], ["write"])
-      on_exit(fn -> clear_unreaped(fixture) end)
       asks!(fixture, 1, write("data/a.txt", "x"))
-      uncertain!(fixture, &stopped!/1)
+      uncertain!(fixture, &AttemptFixtures.stopped!/1)
     end
 
     test "a question its person said no to", %{ctx: ctx} do
@@ -694,7 +719,7 @@ defmodule Opus.Host.StorageTest do
       ref = asks!(fixture, 1, write("data/a.txt", "x"))
       {:ok, no} = Prima.Question.Answer.decode(%{"effect" => "deny", "lasts" => "once"})
       assert {:ok, _answered} = Sanctum.Questions.answer(ctx, ref, no)
-      uncertain!(fixture, &time_ends!/1)
+      uncertain!(fixture, &AttemptFixtures.time_ends!/1)
     end
 
     test "a run another reagent started", %{ctx: ctx} do
@@ -707,15 +732,13 @@ defmodule Opus.Host.StorageTest do
         )
 
       asks!(fixture, 1, write("data/a.txt", "x"))
-      uncertain!(fixture, &time_ends!/1)
+      uncertain!(fixture, &AttemptFixtures.time_ends!/1)
     end
   end
 
   # A run with a second and a half of its own time.
   defp brief!(ctx, actions, opts \\ []) do
-    fixture = run!(ctx, ["data/"], actions, [timeout_ms: 1_500] ++ opts)
-    on_exit(fn -> clear_unreaped(fixture) end)
-    fixture
+    run!(ctx, ["data/"], actions, [timeout_ms: 1_500] ++ opts)
   end
 
   defp numbered(ask_no, args), do: Map.put(args, "ask_no", ask_no)
@@ -725,31 +748,6 @@ defmodule Opus.Host.StorageTest do
     assert %{"error" => "asked", "ask_no" => ^ask_no} = storage(fixture, numbered(ask_no, args))
     assert [%{ref: ref, state: "open"}] = waiting(fixture.ctx)
     ref
-  end
-
-  # The run's time passes by CYFR's clock, then its runner reports it: what
-  # its waiter hears.
-  defp time_ends!(fixture, fields \\ %{}) do
-    Prima.Test.Wait.wait_until(
-      fn -> System.system_time(:millisecond) > fixture.deadline end,
-      5_000,
-      "the run's time to end"
-    )
-
-    stopped!(fixture, fields)
-  end
-
-  defp stopped!(fixture, fields \\ %{}) do
-    AttemptFixtures.call(fixture, "fail", %{
-      "outcome" =>
-        AttemptFixtures.outcome(
-          fixture,
-          "failed",
-          Map.merge(%{"error" => "Execution timeout after 1500ms", "abandoned" => true}, fields)
-        )
-    })
-
-    Cyfr.Test.AttemptWaiter.await(fixture.pid, fixture.close)
   end
 
   defp uncertain!(fixture, stop) do
@@ -770,11 +768,4 @@ defmodule Opus.Host.StorageTest do
   end
 
   defp exists?(ctx, name), do: Arca.exists?(Sanctum.Context.actor(ctx), ["data", name])
-
-  defp clear_unreaped(fixture) do
-    Prima.Test.Slots.clear_unreaped(
-      Opus.Slots,
-      Opus.Attempt.slot_key(fixture.instance, fixture.athanor_id)
-    )
-  end
 end

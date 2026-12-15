@@ -6240,6 +6240,40 @@ defmodule Aqua.ProgramTest do
       assert :completed = Task.await(resuming, 30_000)
     end
 
+    test "a report of Aqua's own never carries an interrupted turn on: with no newer message of " <>
+           "its person's it ends saying so",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      workspace = workspace!(ctx, thread)
+      turn = accept!(ctx, thread, row, "run it")
+      %{loop: loop, input: input} = working!(ctx, thread, row, fake, turn)
+      Scripted.end_sessions(fake, row.id)
+      opened!(fake, row, "boot-two")
+      assert %{"t" => "start", "pending" => [pending]} = sent()
+      assert pending == input.id
+
+      {:ok, _report} =
+        TurnStorage.accept_message(Sanctum.Context.actor(ctx), thread.id, %{
+          message: %{
+            author: Prima.Author.agent(),
+            sent_by: "aqua",
+            kind: "report",
+            workspace_id: workspace.id,
+            content: "Work finished."
+          },
+          steer_turn_id: turn.id
+        })
+
+      say(fake, row, started([]))
+
+      line =
+        "#{@title} was interrupted after it was handed your last message, and it is not " <>
+          "handed that message again. Send a message to go on."
+
+      assert {:failed, ^line} = Task.await(loop, 30_000)
+      assert system_lines(ctx, thread, turn) == [line]
+      refute_received {:session, "send", _wire, _fields}
+    end
+
     test "a message sent to a paused turn whose resumed session holds none of it is handed over all the same",
          %{ctx: ctx, thread: thread, row: row, fake: fake} do
       turn = accept!(ctx, thread, row, "run it")

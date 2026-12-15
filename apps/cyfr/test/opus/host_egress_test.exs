@@ -405,18 +405,20 @@ defmodule Opus.Host.EgressTest do
       refute Process.alive?(fixture.pid)
     end
 
+    test "a run whose time ends at its first request's question closes as not answered" do
+      {fixture, _ctx} = watched!(["wttr.in"], timeout_ms: 1_500)
+      assert {:error, :asked} = pin(fixture, "https://wttr.in/", :fetch, ask_no: 1)
+
+      assert {:error, sentence} = AttemptFixtures.time_ends!(fixture)
+      assert sentence == Opus.Close.unanswered_sentence(false)
+      assert Resolver.looked_up() == []
+    end
+
     # A request can fail once it was sent, and CYFR is not told how it
     # ended: a run that made one closes uncertain, though its next one
     # only waited at its question.
     test "a run let through to a request before its time ended at a question closes uncertain" do
       {fixture, ctx} = watched!(["wttr.in"], timeout_ms: 1_500)
-
-      on_exit(fn ->
-        Prima.Test.Slots.clear_unreaped(
-          Opus.Slots,
-          Opus.Attempt.slot_key(instance(), fixture.athanor_id)
-        )
-      end)
 
       Resolver.script("wttr.in", :inet, [{203, 0, 113, 30}])
       url = "https://wttr.in/"
@@ -427,22 +429,8 @@ defmodule Opus.Host.EgressTest do
       assert {:ok, %PinnedTarget{}} = pin(fixture, url, :fetch, ask_no: 1, recheck: true)
       assert {:error, :asked} = pin(fixture, url, :fetch, ask_no: 2)
 
-      Prima.Test.Wait.wait_until(
-        fn -> System.system_time(:millisecond) > fixture.deadline end,
-        5_000,
-        "the run's time to end"
-      )
-
-      AttemptFixtures.call(fixture, "fail", %{
-        "outcome" =>
-          AttemptFixtures.outcome(fixture, "failed", %{
-            "error" => "Execution timeout after 1500ms",
-            "abandoned" => true
-          })
-      })
-
       assert {:error, {:uncertain, "Execution timeout after 1500ms"}} =
-               Cyfr.Test.AttemptWaiter.await(fixture.pid, fixture.close)
+               AttemptFixtures.time_ends!(fixture)
     end
   end
 

@@ -293,6 +293,7 @@ defmodule Opus.Attempt do
   @typedoc "An operation a runner calls on its attempt once it has attached."
   @type op ::
           :chain
+          | {:chain, :reach}
           | {:complete, Outcome.t()}
           | {:fail, Outcome.t()}
           | {:push_deltas, [Delta.t()]}
@@ -587,7 +588,11 @@ defmodule Opus.Attempt do
     decided under (`t:chain/0`). Before it does, the row must also be live
     (`Arca.ExecutionAttempts.live?/4`): a row with a cancel asked of it, or
     whose execution is no longer running, is `:lost` without stopping the
-    attempt.
+    attempt. `{:chain, :reach}` answers the same for a child or a catalog
+    tool the guest asks to run, and keeps that it did: what either does has
+    no number here, so a run that reached for one is never closed as only
+    waiting at a question. An egress pin, an attached fetch and a credential
+    read `:chain` and are told by their numbers.
   - `{:question, nil}` answers what a run's ask is decided under
     (`t:question/0`), under the same live row `:chain` needs, checked in
     a read transaction, so the host can check the attempt is live around
@@ -1562,6 +1567,8 @@ defmodule Opus.Attempt do
     end
   end
 
+  defp held(state, caller, {:chain, :reach}), do: held(state, caller, :chain)
+
   defp held(state, caller, :chain) do
     case Arca.ExecutionAttempts.live?(
            Prima.Actor.in_athanor(state.ctx.instance, caller.athanor_id),
@@ -1643,8 +1650,10 @@ defmodule Opus.Attempt do
       record: state.close.record
     }
 
-    {:reply, {:ok, chain}, %{state | reached: true}}
+    {:reply, {:ok, chain}, state}
   end
+
+  defp run({:chain, :reach}, state), do: run(:chain, %{state | reached: true})
 
   defp run({:question, nil}, state), do: {:reply, {:ok, question(state)}, state}
 
@@ -1960,8 +1969,9 @@ defmodule Opus.Attempt do
   # told; and a call of its waits on its person, or was allowed and never posted
   # again. A spend and this read are calls of this one process, so a call
   # allowed at the same instant either spent its number before, and is no
-  # longer waiting, or finds the run closed. Its own time must have ended:
-  # a lost lease or a cancel is no question's end. A child keeps
+  # longer waiting, or finds the run closed. Its own time must have ended;
+  # a stop its runner reports later than that closes the same, which the
+  # sentence allows for (`Opus.Close.unanswered_sentence/1`). A child keeps
   # `uncertain`, as its runner answers its parent for every child it stops.
   defp unanswered?(%{close: %Close{record: %{parent_execution_id: nil}}} = state, outcome) do
     outcome.uncertain == [] and not state.reached and time_ended?(state) and

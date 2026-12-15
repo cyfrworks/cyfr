@@ -696,6 +696,11 @@ defmodule Cyfr.Providers.CardsTest do
         {:ok, _} = TurnStorage.resume(actor, member.id, Map.put(@grant, :fence, member.fence))
         assert binding in resets()
         assert card(picture(ctx, binding), job)["status"] == "at work"
+
+        # A dead runner's turn, paused by the recovery, says so too.
+        {:ok, %{status: "paused"}} = Arca.Test.Room.recovered(actor, member)
+        assert binding in resets()
+        assert card(picture(ctx, binding), job)["status"] == "stopped"
       end
     end
 

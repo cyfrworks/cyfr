@@ -809,6 +809,49 @@ defmodule Cyfr.QuestionTest do
     assert %{state: "allowed"} = question!(question)
   end
 
+  # The shipped reagents as they are, at a time short enough to run out:
+  # what each does first is ask, and nothing of it is done.
+  for {unit, function, args} <- [
+        {"files", "api#write-text", %{"path" => "data/wait.txt", "content" => "x"}},
+        {"http", "api#fetch", %{"url" => "https://unresolved.invalid/"}}
+      ] do
+    test "the shipped #{unit} reagent left at its first question closes as not answered",
+         %{ctx: ctx} do
+      [dir] =
+        "../../../../../seed/entries/local/r/#{unquote(unit)}/*"
+        |> Path.expand(__DIR__)
+        |> Path.wildcard()
+
+      name = "left-#{unquote(unit)}-#{System.unique_integer([:positive])}"
+
+      manifest =
+        Path.join(dir, "cyfr-manifest.json")
+        |> File.read!()
+        |> Jason.decode!()
+        |> Map.merge(%{"name" => name, "version" => "1.0.0"})
+        |> put_in(["caps", "limits", "timeout"], "3s")
+
+      {:ok, _entry} =
+        Compendium.Registry.publish_bytes(
+          ctx,
+          File.read!(Path.join(dir, "reagent.wasm")),
+          %{name: name, version: "1.0.0", manifest: Jason.encode!(manifest)},
+          unit_files: Probe.wit_unit_files(Path.join(dir, "wit"))
+        )
+
+      call = %{"function" => unquote(function), "args" => unquote(Macro.escape(args))}
+      {id, task} = start!(ctx, "r:local." <> name, call)
+      question = opened!()
+
+      assert {:error, sentence} = Task.await(task, 120_000)
+      assert sentence == Opus.Close.unanswered_sentence(false)
+      assert %{state: "left"} = question!(question)
+
+      assert %{status: "failed", error_class: "confirmation_required"} =
+               Arca.Repo.get!(Arca.Schemas.Execution, id)
+    end
+  end
+
   test "an answer past the question's deadline is refused while the runner's end of the run is still on its way",
        %{ctx: ctx} do
     ref = publish!(ctx, "question-probe-held", limits: %{"timeout" => "4s"})
