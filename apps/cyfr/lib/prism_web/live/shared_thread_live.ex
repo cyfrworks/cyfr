@@ -745,6 +745,12 @@ defmodule PrismWeb.SharedThreadLive do
   def title(%{name: name}) when is_binary(name), do: name
   def title(_thread), do: "Thread"
 
+  # Whether the name says more than the title: another chat has that title.
+  defp shares_title?(%{title: title, name: name}),
+    do: match?({_head, <<_, _::binary>>}, Sanctum.SharedThreads.name_parts(title, name))
+
+  defp shares_title?(_thread), do: false
+
   defp pair?(%{kind: "pair"}), do: true
   defp pair?(_thread), do: false
 
@@ -841,15 +847,20 @@ defmodule PrismWeb.SharedThreadLive do
         aria-label="Thread"
       >
         <%!-- The title keeps at least 8rem: beside the docked panel the
-              actions wrap onto a line of their own below it. It wraps,
-              never cut: two chats of one title read apart only by its
-              end. --%>
+              actions wrap onto a line of their own below it. It is one
+              line at every width, so the header keeps its height; a name
+              that shares its title is cut at its start, its end being what
+              tells it apart. --%>
         <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
           <h2
             id="shared-title"
-            class="min-w-32 flex-1 break-words text-sm font-medium text-gray-200"
+            title={@thread && title(@thread)}
+            class={[
+              "min-w-32 flex-1 truncate text-left text-sm font-medium text-gray-200",
+              shares_title?(@thread) && "[direction:rtl]"
+            ]}
           >
-            {if @thread, do: title(@thread), else: "Thread"}
+            <bdi dir="ltr">{if @thread, do: title(@thread), else: "Thread"}</bdi>
           </h2>
           <div :if={@thread != nil and is_nil(@gone)} class="flex flex-wrap items-center gap-1">
             <button
@@ -904,8 +915,10 @@ defmodule PrismWeb.SharedThreadLive do
       a phone's 288 pixels and the docked panel's at 1024: the chat below
       follows its newest post through a narrowing only while this header's
       height holds, so nothing more is drawn here on point, focus or tap.
-      What it costs is the line under it, as short; the rest of what it
-      means is in the same described-by text. --%>
+      What it costs is the line under it, as short, unseen where the
+      window is too short for it and the newest post both (a phone with its
+      keyboard open); the rest of what it means is in the same described-by
+      text. --%>
         <button
           :if={@thread != nil and is_nil(@gone)}
           type="button"
@@ -927,7 +940,7 @@ defmodule PrismWeb.SharedThreadLive do
         <p
           :if={@thread != nil and is_nil(@gone)}
           id="shared-tell-aqua-note"
-          class="truncate text-[11px] text-gray-500"
+          class="truncate text-[11px] text-gray-500 [@media(max-height:600px)]:sr-only"
         >
           Each change is a turn of Aqua's, on your model.
           <span class="sr-only">Aqua gets CYFR's note that it changed, never anyone's words.</span>
