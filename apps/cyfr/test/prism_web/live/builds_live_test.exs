@@ -9,6 +9,10 @@ defmodule PrismWeb.BuildsLiveTest do
   use PrismWeb.ConnCase, async: false
 
   setup %{conn: conn} do
+    # A validation spends the caller's budget of ten a minute, and every
+    # test here is the same caller: each starts with the budget whole.
+    Prima.Test.RateLimiter.reset!()
+    on_exit(fn -> Prima.Test.RateLimiter.reset!() end)
     conn = log_in_user(conn, test_user())
     {view, _html} = mount_athanor(conn, "/builds")
     {:ok, conn: conn, view: view}
