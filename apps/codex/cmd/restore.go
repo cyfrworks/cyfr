@@ -109,7 +109,7 @@ const restoredSignIns = "Every program's sign-in in the folders programs keep is
 // named by its own heading (PrismWeb.SystemLayer.RestoreChecklist).
 func (r *restorer) sayNext() {
 	if len(r.declared) > 0 {
-		fmt.Fprintln(r.out, "Once CYFR runs, everyone signs in again and connects their devices again. Then the list \"This CYFR was restored from a backup\" on their pages shows the API keys and webhooks to re-enable, and the credentials to rotate and enter again.")
+		fmt.Fprintln(r.out, "Once CYFR runs, everyone signs in again. Then the list \"This CYFR was restored from a backup\" on their pages shows the API keys and webhooks to re-enable, and the credentials to rotate and enter again.")
 	}
 }
 

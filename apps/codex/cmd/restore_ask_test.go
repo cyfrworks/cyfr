@@ -229,7 +229,7 @@ func TestRestoreThroughTheDockerGroupIsAskedByTheSecondRunAlone(t *testing.T) {
 // A restore ends on what its people do next; one that leaves the stack
 // stopped says how to start it after that.
 func TestARestoreEndsOnWhatAPersonDoesNext(t *testing.T) {
-	const next = "Once CYFR runs, everyone signs in again and connects their devices again. Then the list \"This CYFR was restored from a backup\" on their pages shows the API keys and webhooks to re-enable, and the credentials to rotate and enter again.\n"
+	const next = "Once CYFR runs, everyone signs in again. Then the list \"This CYFR was restored from a backup\" on their pages shows the API keys and webhooks to re-enable, and the credentials to rotate and enter again.\n"
 	for start, last := range map[bool]string{true: next, false: next + "The stack is left stopped (--no-start); start it with 'cyfr up'.\n"} {
 		r := newRestoreScenario(t, shippedCompose(t), nil, nil)
 		out, err := r.restore(start)
