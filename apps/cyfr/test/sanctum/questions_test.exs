@@ -1430,9 +1430,11 @@ defmodule Sanctum.QuestionsTest do
       end
     end
 
-    # A revoked key, a deleted schedule and a revoked webhook start nothing
-    # again: an answer for one covers nothing, and none is offered.
-    test "a reagent's answers leave out a key, schedule or webhook that is gone", person do
+    # A run a schedule, key or webhook started goes on after it is gone, and
+    # its answer still covers that run: every answer stays listed, to remove,
+    # its caller's name saying what became of it.
+    test "a reagent's answers list those of a key, schedule or webhook that is gone, and say so",
+         person do
       import Ecto.Query, only: [from: 2]
       n = System.unique_integer([:positive])
       actor = Context.actor(person.ctx)
@@ -1506,8 +1508,15 @@ defmodule Sanctum.QuestionsTest do
 
       {:ok, _} = Arca.WebhookStorage.disable_all(actor, [hook])
 
-      assert %{answers: [%{caller: ^kept}], callers: [^kept], names: names} = read.()
-      assert names == %{kept => "kept-#{n}"}
+      assert %{answers: answers, names: names} = read.()
+      assert answers |> Enum.map(& &1.caller) |> Enum.sort() == Enum.sort([kept | gone])
+
+      assert names == %{
+               kept => "kept-#{n}",
+               going => "going-#{n} (revoked)",
+               ("schedule:" <> schedule.id) => "weekly-#{n} (deleted)",
+               ("webhook:" <> hook) => hook_name(person, hook) <> " (revoked)"
+             }
     end
 
     test "allow once decides the question, writes no permission, announces once", person do

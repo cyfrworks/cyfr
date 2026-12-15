@@ -136,9 +136,8 @@ defmodule PrismWeb.ActivitiesLive do
     {:noreply, push_patch(socket, to: filters_path(socket))}
   end
 
-  def handle_event("refresh", _params, socket) do
-    {:noreply, fetch_decisions(socket)}
-  end
+  # An open request is read again with the rows, as after a fact.
+  def handle_event("refresh", _params, socket), do: handle_info(:do_refresh, socket)
 
   def handle_event("toggle_expand", %{"id" => id}, socket) do
     socket = assign(socket, :linked_id, nil)
@@ -277,19 +276,25 @@ defmodule PrismWeb.ActivitiesLive do
   # project them (a call's input and output), the executions it started
   # and its policy logs. The decisions are the tree's spine, so a store
   # that cannot answer them is the expansion's refusal; the other legs are
-  # joined best-effort, and an outage on one leaves it empty.
+  # joined best-effort, and one that could not be read is `unread`, said
+  # beside the rest and never taken for an empty one.
   defp correlate(socket, request_id) do
     with {:ok, ctx} <- reader(socket),
          {:ok, decisions} <- Sanctum.Decisions.correlate(ctx, request_id) do
       scope = [request_id: request_id, limit: 100]
 
+      calls = Sanctum.CallLog.list(ctx, scope)
+      runs = Opus.list_by_request(ctx, request_id, 100)
+      policy = Sanctum.PolicyLog.list(ctx, scope)
+
       {:ok,
        %{
          request_id: request_id,
          decisions: Enum.map(decisions, &Map.from_struct/1),
-         call_logs: leg(Sanctum.CallLog.list(ctx, scope)),
-         executions: leg(Opus.list_by_request(ctx, request_id, 100)),
-         policy_logs: leg(Sanctum.PolicyLog.list(ctx, scope))
+         call_logs: leg(calls),
+         executions: leg(runs),
+         policy_logs: leg(policy),
+         unread: Enum.any?([calls, runs, policy], &match?({:error, _reason}, &1))
        }}
     end
   end
@@ -498,7 +503,7 @@ defmodule PrismWeb.ActivitiesLive do
         <.live_empty
           :if={!@expanded_loading && !recorded?(@expanded_tree)}
           message={
-            if @expanded_tree,
+            if @expanded_tree && !@expanded_tree.unread,
               do: "Nothing is recorded of this request.",
               else: "This request could not be read. Try Refresh."
           }
@@ -735,6 +740,10 @@ defmodule PrismWeb.ActivitiesLive do
           </dd>
         </div>
       </dl>
+
+      <p :if={@tree.unread} class="text-xs text-amber-300" data-test="activity-unread">
+        Part of this request could not be read. Try Refresh.
+      </p>
 
       <p :if={@decision && @decision.reason} class="text-xs text-gray-400">
         <span class="text-gray-500 uppercase">Reason</span>

@@ -94,8 +94,8 @@ defmodule PrismWeb.AnswersPeopleTest do
       # A resolve answers no sentence of its own: the page says which of the
       # two was done.
       for {decision, entry, said} <- [
-            {"allow", "entry", "Allowed. They can sign in now."},
-            {"reject", "rejected", "Request rejected. They still cannot sign in."}
+            {"allow", "entry", "Request allowed."},
+            {"reject", "rejected", "Request rejected."}
           ] do
         LeastAnswers.serve(Sanctum.Provider, %{"door.resolve" => entry}, fn ->
           render_click(view, "door_resolve", %{"id" => "door_least", "decision" => decision})

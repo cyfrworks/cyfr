@@ -121,7 +121,7 @@ defmodule PrismWeb.SystemLayer.RestoreChecklist do
 
         <div class="mt-3 space-y-3">
           <p>
-            Your files, chats and pages are as they were when the backup was made. Anything done after that is gone.
+            Your chats, pages and files are as they were when the backup was made, and anything done after that is gone. Files kept in an S3 bucket are not in a backup: they stay as they are now.
           </p>
           <p class="text-gray-300">
             You were signed out. Every Always you gave is gone, so CYFR asks you again. What you shared is no longer shared, and invitation links made before no longer work. A run that was going when the backup was made has ended; start it again.

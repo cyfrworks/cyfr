@@ -13,7 +13,9 @@
 // A success ends the refusal before it: a new `info` runs the dismissal of
 // an error that its group showed already, so a page never ends on a
 // refusal of something that has since been done. An error that came with
-// the success, or after it, stays.
+// the success, or after it, stays. A new error ends the success before it
+// the same way: the same success said again would otherwise change nothing
+// here, and leave the error standing.
 export const SHOWN_MS = 5000
 export const FADE_MS = 500
 
@@ -31,20 +33,29 @@ const FlashAutoHide = {
     clearTimeout(this.timer)
     this.click = this.el.getAttribute("phx-click")
     this.el.style.opacity = ""
-    this.el.shownFlash = this.click
-    if (this.el.getAttribute("data-kind") === "error") return
-    if (this.el.getAttribute("data-kind") === "info") this.endRefusal()
+    if (this.el.getAttribute("data-kind") === "error") {
+      this.el.shownFlash = this.click
+      this.endShown("info")
+      return
+    }
+    if (this.el.getAttribute("data-kind") === "info") {
+      this.endShown("error")
+      // Marked once this patch's hooks have run: an error drawn after it in
+      // the same patch came with it, and does not end it.
+      queueMicrotask(() => { this.el.shownFlash = this.click })
+    }
     this.timer = setTimeout(() => {
       this.el.style.opacity = "0"
       this.timer = setTimeout(() => this.js().exec(this.click), FADE_MS)
     }, SHOWN_MS)
   },
-  // An error's own hook marks what it showed, so one this same patch put
+  // The group's flash of `kind`, dismissed if it was shown before this
+  // patch: its own hook marks what it showed, so one this same patch put
   // or changed is not marked yet, or is marked with what it showed before.
-  endRefusal() {
-    const refusal = this.el.parentElement?.querySelector('[data-kind="error"]')
-    const click = refusal?.getAttribute("phx-click")
-    if (click && refusal.shownFlash === click) this.js().exec(click)
+  endShown(kind) {
+    const other = this.el.parentElement?.querySelector(`[data-kind="${kind}"]`)
+    const click = other?.getAttribute("phx-click")
+    if (click && other.shownFlash === click) this.js().exec(click)
   }
 }
 

@@ -2069,7 +2069,6 @@ defmodule PrismWeb.AquaLiveTest do
       assert has_element?(view, "#aqua-restore-result", "aqua/rules.md")
     end
 
-    @tag :astra
     test "S25 full reset after editing the prompt tells the truth about switched-off tools",
          %{conn: conn, ctx: ctx} do
       aqua_shipped!(ctx)
@@ -2098,7 +2097,6 @@ defmodule PrismWeb.AquaLiveTest do
              "Run execution came back on after the card said " <> promise
     end
 
-    @tag :astra
     test "S32 with just the second browser added the person can turn it off",
          %{conn: conn, ctx: ctx} do
       {:ok, _} =
@@ -2126,7 +2124,6 @@ defmodule PrismWeb.AquaLiveTest do
       assert {:ok, false} = Aqua.BrowserSetting.allowed?(ctx)
     end
 
-    @tag :astra
     test "S25 the reset promise when only the crew member and tool choice have changed",
          %{conn: conn, ctx: ctx} do
       soul_on_open!(ctx)

@@ -150,3 +150,28 @@ test("a refusal that came with the success, or after it, stays", () => {
   success.hook.updated()
   assert.deepEqual(success.ran, [])
 })
+
+// Saved, refused, saved again in the same words within the first's time:
+// the server's flash would not change for the second, so nothing would be
+// drawn, had the refusal not ended the first.
+test("a refusal ends the success shown before it, so the same success said again ends the refusal", async () => {
+  const {show, flashes} = group()
+  const first = show("info", "saved")
+  await Promise.resolve()
+
+  const refusal = show("error", "could not")
+  assert.deepEqual(refusal.ran, [click("saved")])
+  assert.deepEqual(first.ran, [])
+
+  // The server cleared it, so the second is drawn anew.
+  flashes.splice(flashes.indexOf(first.el), 1)
+  assert.deepEqual(show("info", "saved").ran, [click("could not", "error")])
+})
+
+test("a success and a refusal of one patch both stay", async () => {
+  const {show} = group()
+  const success = show("info", "done")
+  const refusal = show("error", "with it")
+  await Promise.resolve()
+  assert.deepEqual([success.ran, refusal.ran], [[], []])
+})

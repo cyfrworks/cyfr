@@ -637,6 +637,13 @@ defmodule PrismWeb.RegistryLiveTest do
       {view, _html} = mount_athanor(conn, "/registry")
       render_async(view, 5_000)
       render_click(view, "open-deprecate", %{"reference" => reference})
+
+      # What deprecating does, in the sheet and under the page's heading.
+      said = view |> render() |> String.split() |> Enum.join(" ")
+      assert said =~ "nobody who has it or installs it is warned."
+      assert said =~ "The registry lists it as deprecated, with your reason."
+      assert said =~ "Deprecate marks a version as deprecated at the registry, with your reason;"
+
       render_submit(view, "deprecate", %{"reference" => reference, "reason" => "  "})
 
       assert text_of(view, "#deprecate-modal #deprecate-error") =~ "Deprecate requires a reason."
@@ -1103,6 +1110,73 @@ defmodule PrismWeb.RegistryLiveTest do
       )
 
       assert render(view) =~ "Copy it now — it won&#39;t be shown again."
+      render_click(view, "dismiss-issued", %{})
+      refute render(view) =~ "cyfr_pt_issued_once"
+      refute_received {:registry_request, %{method: "POST"}}
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # Its secret is shown once: a sync in another tab, or Refresh, reads the
+    # page again and never takes it away.
+    test "a token just issued stays until it is put away, whatever the page reads again",
+         %{conn: conn, user: user} do
+      ctx =
+        managed!(user, fn
+          %{method: "POST", path: "/v1/namespaces/acme.dev/tokens"} ->
+            {201, Jason.encode!(%{"id" => "tok_new", "token" => "cyfr_pt_issued_once"})}
+
+          request ->
+            no_change(request)
+        end)
+
+      view = manage!(conn, "acme.dev")
+      view |> form("#issue-token", %{"label" => "ci runner"}) |> render_submit()
+
+      assert {:ok, [%{ref: ref, operation: "registry.tokens_issue"}]} =
+               Arca.PendingConfirmations.list_open(Sanctum.Context.actor(ctx), ctx.user_id)
+
+      refute_received {:registry_request, %{method: "POST"}}
+      refute render(view) =~ "cyfr_pt_issued_once"
+
+      Sanctum.TestContext.prove!(ctx, ref)
+      post = sent("POST")
+      assert post.path == "/v1/namespaces/acme.dev/tokens"
+      assert bearer?(post, "cyfr_pt_acme")
+      assert Jason.decode!(post.body) == %{"label" => "ci runner"}
+
+      Prima.Test.Wait.wait_until(
+        fn -> render(view) =~ "cyfr_pt_issued_once" end,
+        5_000,
+        "the issued token"
+      )
+
+      assert render(view) =~ "Copy it now — it won&#39;t be shown again."
+      actor = Sanctum.Context.actor(ctx)
+
+      :ok =
+        Compendium.Registry.CredentialStore.put_push_token(
+          ctx,
+          Compendium.RegistryHost.canonical_host(),
+          "other.dev",
+          "cyfr_pt_other",
+          "admin"
+        )
+
+      :ok =
+        Cyfr.Bus.broadcast(actor, Cyfr.Bus.entries(actor), Cyfr.Bus.Entries.new(actor, :changed))
+
+      render_async(view, 5_000)
+      assert has_element?(view, "#registry-held", "other.dev")
+
+      assert String.contains?(render(view), "cyfr_pt_issued_once"),
+             "Sync put the one-time token away before dismissal"
+
+      view |> element("button", "Refresh") |> render_click()
+      render_async(view, 5_000)
+      view |> element("button", "Close") |> render_click()
+      assert has_element?(view, "#registry-issued", "cyfr_pt_issued_once")
+      assert has_element?(view, "#registry-issued", "acme.dev")
+
       render_click(view, "dismiss-issued", %{})
       refute render(view) =~ "cyfr_pt_issued_once"
       refute_received {:registry_request, %{method: "POST"}}

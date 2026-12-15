@@ -677,8 +677,8 @@ defmodule PrismWeb.SettingsLive do
   # A resolved request answers its entry or that it was dropped, and no
   # sentence of its own: the page says which of the two was pressed.
   defp door_said(%{message: message}, _args), do: message
-  defp door_said(_resolved, %{"decision" => "allow"}), do: "Allowed. They can sign in now."
-  defp door_said(_resolved, _rejected), do: "Request rejected. They still cannot sign in."
+  defp door_said(_resolved, %{"decision" => "allow"}), do: "Request allowed."
+  defp door_said(_resolved, _rejected), do: "Request rejected."
 
   # The removal of a person's disk, off the event: its answer can take
   # minutes, and one runs at a time. It carries the ask the page holds for

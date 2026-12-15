@@ -1005,7 +1005,6 @@ defmodule PrismWeb.ProgramsLiveTest do
 
   # The ask and the answer are the owner's: the reset's declared words,
   # filled with the program's name, and what it says it emptied.
-  @tag :astra
   test "S26 resetting the browser profile does not mention uninstalling OpenCode",
        %{conn: conn, athanor: athanor} do
     controller!()
@@ -1029,7 +1028,6 @@ defmodule PrismWeb.ProgramsLiveTest do
     refute card.sentence =~ "Set up installs it again"
   end
 
-  @tag :astra
   test "S26 resetting the shipped OpenCode warns that the program goes too",
        %{conn: conn, athanor: athanor} do
     controller!()
@@ -1050,7 +1048,6 @@ defmodule PrismWeb.ProgramsLiveTest do
     assert ask_card(view).sentence =~ "OpenCode"
   end
 
-  @tag :astra
   test "S56 the folder limit in the definition keeps the size the person chose" do
     change = fn mib ->
       {:ok, columns} =
@@ -1228,6 +1225,38 @@ defmodule PrismWeb.ProgramsLiveTest do
       assert has_element?(view, "#set-up-window #set-up-check", "Checking…")
       assert has_element?(view, ~s(#set-up-window [data-test="set-up-check"]))
       assert has_element?(view, ~s(#set-up-window [data-test="set-up-install"]), "Install")
+    end
+
+    test "a check refused again shows the program's own reason", %{
+      conn: conn,
+      athanor: a
+    } do
+      fake = controller!()
+      row = brain_row!(a)
+      known!(a, row, :version, "2.1.337")
+      known!(a, row, :checked, %{at: DateTime.utc_now(), ready: false})
+      {view, _} = mount_athanor(conn, "/programs", a)
+      view |> element(~s(tr[data-name="claude-code"] button[data-test="check"])) |> render_click()
+      caller = self()
+
+      drives!(
+        fake,
+        row,
+        fn ->
+          cell(view, "claude-code", "state") == "Check failed" and
+            not has_element?(view, "#set-up-check", "Checking…")
+        end,
+        %{
+          "check" => fn req ->
+            send(caller, :answered_check)
+            %{"t" => "refused", "reason" => "Please sign in again", "id" => req["id"]}
+          end
+        }
+      )
+
+      assert_received :answered_check
+      render_async(view, 5_000)
+      assert has_element?(view, "#set-up-check", "Please sign in again")
     end
 
     # OpenCode answers on its own free models with nothing signed in, and

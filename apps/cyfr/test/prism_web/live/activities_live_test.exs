@@ -335,6 +335,53 @@ defmodule PrismWeb.ActivitiesLiveTest do
     refute has_element?(view, "#activity-focus")
   end
 
+  test "a linked request part of which cannot be read says so, and Refresh reads it again", %{
+    conn: conn
+  } do
+    ctx = athanor_context()
+    policy!(ctx.athanor_id, ctx.request_id, "read it after recovery")
+
+    {view, before} =
+      ExUnit.CaptureLog.with_log(fn ->
+        Arca.Repo.query!("ALTER TABLE policy_logs RENAME TO policy_logs_temporarily_unavailable")
+
+        try do
+          {v, _} = mount_athanor(conn, "/activities?id=#{ctx.request_id}")
+          settled_render(v)
+
+          {v,
+           v
+           |> element("#activity-focus")
+           |> render()
+           |> LazyHTML.from_fragment()
+           |> LazyHTML.text()}
+        after
+          Arca.Repo.query!(
+            "ALTER TABLE policy_logs_temporarily_unavailable RENAME TO policy_logs"
+          )
+        end
+      end)
+      |> elem(0)
+
+    render_click(view, "refresh", %{})
+    settled_render(view)
+
+    shown =
+      view
+      |> element("#activity-focus")
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.text()
+
+    {again, _} = mount_athanor(conn, "/activities?id=#{ctx.request_id}")
+    settled_render(again)
+    assert has_element?(again, "#activity-focus", "read it after recovery")
+
+    refute before =~ "Nothing is recorded"
+    assert before =~ "This request could not be read. Try Refresh."
+    assert shown =~ "read it after recovery"
+  end
+
   test "a request shown off the list stays open across a refresh, and the list never calls itself empty above it",
        %{conn: conn} do
     ctx = athanor_context()
