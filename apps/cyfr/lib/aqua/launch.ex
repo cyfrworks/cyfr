@@ -193,10 +193,11 @@ defmodule Aqua.Launch do
   defp no_launch, do: {:invalid_argument, "the step records no launch"}
 
   # The call the run was decided on is the step's own, compared as data:
-  # the same action and the same arguments, neither holding an action.
+  # the same action and the same arguments, neither holding an action,
+  # compared exactly (a decimal is not the whole number it equals).
   defp decided_on(%{action: action, args: recorded}, %{action: action, args: handed})
        when is_map(handed) do
-    if recorded == handed, do: :ok, else: {:error, not_decided()}
+    if recorded === handed, do: :ok, else: {:error, not_decided()}
   end
 
   defp decided_on(_recorded, _handed), do: {:error, not_decided()}

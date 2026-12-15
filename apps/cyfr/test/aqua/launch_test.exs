@@ -890,6 +890,55 @@ defmodule Aqua.LaunchTest do
     assert [_once] = launched_of(ctx, app)
   end
 
+  test "a decision that names an action the step's row does not runs nothing and asks the " <>
+         "gate nothing",
+       %{ctx: ctx, thread: thread, pins: pins} do
+    Cyfr.Test.Sandbox.stop_work_on_exit()
+    %{app: app, args: args} = quiet_app!(ctx)
+    turn = started!(%{ctx | origin: :interactive}, thread, pins)
+    decided = decided!(ctx, turn, args)
+    step = recorded_step!(ctx, turn, "execution.run", args)
+    attempts = attempts_of(ctx)
+    decisions = gate_runs(ctx)
+
+    for action <- ["run", "run_stream", nil] do
+      assert Launch.run(ctx, step, handed(decided, Map.put(args, "action", action))) ==
+               {:refused,
+                {:invalid_argument,
+                 "the call this run was decided on is not the one its step recorded, so nothing ran"}}
+
+      assert launched_of(ctx, app) == []
+      assert attempts_of(ctx) == attempts
+      assert gate_runs(ctx) == decisions
+    end
+  end
+
+  # What was decided is compared exactly: a decimal is not the whole number
+  # it equals, so a row that records one runs nothing the person decided
+  # on the other.
+  test "a step's row that records a decimal where the decision holds the whole number it " <>
+         "equals runs nothing and asks the gate nothing",
+       %{ctx: ctx, thread: thread, pins: pins} do
+    Cyfr.Test.Sandbox.stop_work_on_exit()
+    %{app: app, args: args} = quiet_app!(ctx)
+    turn = started!(%{ctx | origin: :interactive}, thread, pins)
+    decided = decided!(ctx, turn, put_in(args, ["args", "n"], 1))
+    step = recorded_step!(ctx, turn, "execution.run", put_in(args, ["args", "n"], 1.0))
+    {:ok, row} = Tape.message(ctx, step.message_id)
+    assert get_in(Arca.ThreadStorage.payload(row), ["arguments", "args", "n"]) === 1.0
+    attempts = attempts_of(ctx)
+    decisions = gate_runs(ctx)
+
+    assert Launch.run(ctx, step, decided) ==
+             {:refused,
+              {:invalid_argument,
+               "the call this run was decided on is not the one its step recorded, so nothing ran"}}
+
+    assert launched_of(ctx, app) == []
+    assert attempts_of(ctx) == attempts
+    assert gate_runs(ctx) == decisions
+  end
+
   test "an origin the sender's request names is not the turn's", %{
     ctx: ctx,
     thread: thread
