@@ -407,7 +407,7 @@ defmodule Opus.Brain do
   def max_tools, do: %{bytes: Wire.max_tools_bytes(), count: Wire.max_list()}
 
   @doc "Whether the service programs run on was greeted, or `word` once it is (`Opus.Programs.greeting/1`)."
-  @spec greeting(term()) :: :ok | :later
+  @spec greeting(term()) :: :ok | {:later, pos_integer()}
   defdelegate greeting(word), to: Programs
 
   @doc """

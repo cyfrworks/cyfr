@@ -14,8 +14,9 @@ defmodule Aqua.Harness.Program do
   or at a pause, the loop stops it (`stop/1`): it closes the session and
   waits for the answer (`Opus.Brain.close/1`), ok being the place back,
   and what is unanswered Opus still owes. A start carries no word of a
-  place: it opens at once and is admitted or refused on what is true
-  then. A loop that dies has the session closed by this process, which
+  place: it opens at once, or after the wait of a box that is starting
+  (`Opus.Programs.Box`, "Starting"), and is admitted or refused on what is
+  true then. A loop that dies has the session closed by this process, which
   watches it, and Stop stops it once the turn's fence moved and before
   the work stops. A later turn's open of the thread's session ends this
   one's first (`Opus.Brain`), so no two drivers run one native session.
@@ -127,11 +128,6 @@ defmodule Aqua.Harness.Program do
   carries the thread so far and what the work's calls answered, none of
   which runs again.
 
-  A turn recovery took over (its `recovery_attempts`) is opened as CYFR
-  starts, which may be seconds before Locus answers. Its session opens once
-  the programs' box has greeted the service (`Opus.Brain.greeting/1`),
-  or after two minutes, refused then as any open is. No other turn waits.
-
   ## A post deleted before it was handed over
 
   A post goes with the workspace thread it names. One that opened the
@@ -189,8 +185,6 @@ defmodule Aqua.Harness.Program do
   @context_separator "\n\n"
   # The kinds of row a fresh session's context carries: the thread's posts.
   @context_kinds ~w(text opening report nudge pointer turn_aborted)
-  # How long a recovered turn waits for the box to greet the service.
-  @greeting_ms :timer.minutes(2)
   # The phases of a start, which lasts until the work is taken.
   @starting [:opening, :starting, :started, :working]
   # The batch's effects that are events of the one writer
@@ -442,7 +436,7 @@ defmodule Aqua.Harness.Program do
   # A timer cancelled or replaced since its message was sent.
   def handle_info({:timeout, _stale, :silence}, state), do: {:noreply, state}
 
-  # A recovered turn's wait is over: the service greeted, or long enough.
+  # The wait of `open_session/1` is over: the service greeted, or long enough.
   def handle_info(:waited, %{phase: :waiting} = state), do: {:noreply, open_now(state)}
   def handle_info(:waited, state), do: {:noreply, state}
 
@@ -485,21 +479,18 @@ defmodule Aqua.Harness.Program do
   # ---------------------------------------------------------------------------
   # The session
 
-  # The service may start after CYFR does: a turn recovery took over opens
-  # once the box has greeted it. One a person just started opens at once.
-  defp open_session(%{work: %{turn: %{recovery_attempts: taken_over}}} = state)
-       when taken_over > 0 do
+  # While the programs' box is starting, the session opens once it has
+  # greeted its service, or once its time to start is over.
+  defp open_session(state) do
     case Opus.Brain.greeting(:waited) do
       :ok ->
         open_now(state)
 
-      :later ->
-        Process.send_after(self(), :waited, @greeting_ms)
+      {:later, left_ms} ->
+        Process.send_after(self(), :waited, left_ms)
         %{state | phase: :waiting}
     end
   end
-
-  defp open_session(state), do: open_now(state)
 
   # A start arms its clock and opens at once: an open that answers after
   # the clock ended finds that message waiting, ahead of any line.

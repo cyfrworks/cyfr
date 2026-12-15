@@ -4071,24 +4071,37 @@ defmodule Aqua.ProgramTest do
       refute @unreached in system_lines(ctx, thread, turn)
     end
 
-    test "its wait ends, and it says the program did not open",
-         %{ctx: ctx, thread: thread, row: row, fake: fake} do
-      turn = interrupted!(ctx, thread, row, fake)
-      controller = restarted_ahead!(fake)
-      adopting = adopt!(ctx, thread, turn)
-      held_back!(controller, adopting)
-
-      send(attendant!(ctx, turn), :waited)
-      assert {:failed, @unreached} = Task.await(adopting, 30_000)
-      assert @unreached in system_lines(ctx, thread, turn)
-      back!(fake, controller)
-    end
-
-    test "a turn a person starts then is refused at once",
+    test "a person's first message opens then too",
          %{ctx: ctx, thread: thread, row: row, fake: fake} do
       controller = restarted_ahead!(fake)
       turn = accept!(ctx, thread, row, "hello")
-      assert {:failed, @unreached} = ctx |> run(turn) |> Task.await(30_000)
+      loop = run(ctx, turn)
+      held_back!(controller, loop)
+
+      back!(fake, controller)
+      started!(fake, row)
+      _post = sent()
+      [input] = inputs(ctx, turn)
+      say(fake, row, accepted(input))
+      say(fake, row, idle(turn, [input.id]))
+      assert :completed = Task.await(loop, 30_000)
+    end
+
+    test "a service that stays away ends the wait with the box's time to start, and every " <>
+           "turn after it at once",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      controller = restarted_ahead!(fake)
+      starts_for!(controller, 2_000)
+      turn = accept!(ctx, thread, row, "hello")
+      loop = run(ctx, turn)
+      held_back!(controller, loop)
+      assert {:failed, @unreached} = Task.await(loop, 30_000)
+      assert system_lines(ctx, thread, turn) == [@unreached]
+
+      waited = :sys.get_state(controller).greeting
+      next = accept!(ctx, thread, row, "again")
+      assert {:failed, @unreached} = ctx |> run(next) |> Task.await(30_000)
+      assert :sys.get_state(controller).greeting == waited
       back!(fake, controller)
     end
 
@@ -4129,6 +4142,11 @@ defmodule Aqua.ProgramTest do
       controller
     end
 
+    defp starts_for!(controller, ms) do
+      until = System.monotonic_time(:millisecond) + ms
+      :sys.replace_state(controller, &%{&1 | starting_until: until})
+    end
+
     defp back!(fake, controller) do
       Scripted.up(fake)
       send(controller, :tick)
@@ -4141,17 +4159,17 @@ defmodule Aqua.ProgramTest do
       Task.async(fn -> Aqua.Loop.run_nested(ctx: ctx, turn_id: turn.id, mode: :adopt) end)
     end
 
-    defp held_back!(controller, adopting) do
+    defp held_back!(controller, loop) do
       Prima.Test.Wait.wait_until(
         fn ->
-          not Process.alive?(adopting.pid) or
+          not Process.alive?(loop.pid) or
             Map.get(:sys.get_state(controller), :greeting, []) != []
         end,
         10_000,
-        "the recovered turn to wait for the service"
+        "the turn to wait for the service"
       )
 
-      assert Process.alive?(adopting.pid), "the turn ended before the service answered"
+      assert Process.alive?(loop.pid), "the turn ended before the service answered"
     end
   end
 
