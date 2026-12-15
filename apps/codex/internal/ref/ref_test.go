@@ -188,10 +188,12 @@ func TestValidateParsedRefs(t *testing.T) {
 		"r:alice.foo:not-a-version": "must be semver",
 		"r:alice.foo:latest":        "'latest' is not a version: leave the version out instead (e.g. r:local.my-tool)",
 		"local.foo:0.1.0":           "a reference begins with its kind: r: for a reagent, t: for a tincture (r:local.foo:0.1.0)",
-		"foo":                       "a reference begins with its kind: r: for a reagent, t: for a tincture (r:foo)",
+		"foo":                       "a reference begins with its kind: r: for a reagent, t: for a tincture (r:local.foo)",
+		"foo:0.1.0":                 "a reference begins with its kind: r: for a reagent, t: for a tincture (r:local.foo:0.1.0)",
 		"reagent:local.foo":         "reagent is not a kind: a reference begins with r: for a reagent or t: for a tincture (r:local.foo)",
 		"c:local.foo:0.1.0":         "c is not a kind: a reference begins with r: for a reagent or t: for a tincture (r:local.foo:0.1.0)",
 		"s:local.foo":               "s: is reserved for scrolls, which are not entries yet",
+		"s:1.0.0":                   "s: is reserved for scrolls, which are not entries yet",
 		"r:foo:0.1.0":               "a reference is kind:namespace.name[:version] (e.g. r:local.my-tool:1.0.0 or t:stripe.com.widget)",
 	}
 	for s, want := range bad {

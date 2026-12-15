@@ -137,10 +137,12 @@ defmodule Compendium.Scaffold do
   ## Returns
 
   - `{:ok, result}` with status, reference, and list of created files
-  - `{:error, reason}` on validation failure or write error
+  - `{:error, {:conflict, sentence}}` when files already stand at the
+    version's path
+  - `{:error, sentence}` on any other refusal or a write error
   """
   @spec create(Context.t(), String.t(), String.t(), String.t(), keyword()) ::
-          {:ok, map()} | {:error, String.t()}
+          {:ok, map()} | {:error, String.t() | {:conflict, String.t()}}
   def create(%Context{} = ctx, name, kind, version, opts \\ []) do
     with :ok <- validate_name(name),
          :ok <- validate_kind(kind),
@@ -282,7 +284,12 @@ defmodule Compendium.Scaffold do
                "in place, or scaffold a new version or name"}
 
           Arca.exists?(Sanctum.Context.actor(ctx), path) ->
-            {:error, "Entry already exists: #{local_ref(kind, name, version)}"}
+            # Files stand here whether or not a build of them ever did, so
+            # the sentence claims no entry that works.
+            {:error,
+             {:conflict,
+              "There are already files for #{local_ref(kind, name, version)}, so nothing was " <>
+                "made. Files are not a build: inspect the entry to see whether it is built."}}
 
           true ->
             :ok

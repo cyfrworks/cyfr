@@ -1230,6 +1230,13 @@ export function shortReason(cause: string): string {
   return SHORT_REASONS.get(cause) ?? "Failed";
 }
 
+// Whose the runs listed are, said on a workspace thread's canvas, whose
+// heading names the workspace: the stream carries the whole CYFR's runs.
+// Null on the daily thread's, which stands for it all.
+export function scope(thread: Thread | null): string | null {
+  return thread?.kind === "workspace" ? "Your recent runs, in every workspace" : null;
+}
+
 // What the day says: the date, and one sentence about the held runs.
 export function today(state: State, now: Date): { date: string; sentence: string } {
   const date = said(calendarDay(now, state.zone), { weekday: "long", day: "numeric", month: "long" });

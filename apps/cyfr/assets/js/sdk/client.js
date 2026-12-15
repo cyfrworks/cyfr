@@ -635,13 +635,13 @@ export function createClient({
   }
 
   // Resolves once `subscription` may be sent: the frame holds its
-  // credential and, on a canvas, the pair is declared and the canvas shown.
+  // credential and, on a canvas, the pair is one its open names and the canvas shown.
   async function sendable({name, subject}) {
     if (!framed) throw noFrame()
     await identity()
     if (canvas === null) return
     if (!canvas.streams.has(pairKey({name, subject}))) {
-      throw new CyfrError("This canvas does not declare that stream.", "forbidden", "admission")
+      throw new CyfrError("This canvas may not read that stream here.", "forbidden", "admission")
     }
     // A hidden canvas reads nothing: it subscribes once shown, and the refresh it opens with covers what it missed.
     await shown()

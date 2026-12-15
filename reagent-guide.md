@@ -1117,7 +1117,7 @@ let tools = invoke::tool("tools".into(), "list".into(), "{}".into()).await?;
 
 #### CLI → MCP Tool Reference
 
-Every CLI command has a tool equivalent that a reagent, an agent or an HTTP client can call:
+These CLI commands have a tool equivalent that an HTTP client can call; a command that acts on this computer alone, such as `cyfr context list`, has none. A reagent or an agent reaches fewer of them, the ones `tools.list` names to it, and a reagent never any of `vault`, `oauth` or `call_log`:
 
 | CLI Command | MCP Tool | Action | Key Args |
 |---|---|---|---|
@@ -1519,7 +1519,7 @@ For the tincture development loop, see the [Tincture Reference](tincture-guide.m
 | `execution_id` | Unique ID — pass to `cyfr run --logs` for debugging |
 | `result` | The function's result in its JSON form |
 | `duration_ms` | Wall-clock run time |
-| `reference` | The reagent that ran, pinned to its version |
+| `reference` | The reagent that ran, as the call named it: with no version when the call gave none |
 | `policy_applied` | Effective policy used for this run |
 
 > **`cyfr build compile` registers** — a version built by hand with `cargo build` registers as its files land under `entries/`. The registry stores a SHA-256 digest and you'll get a `corrupt` refusal if the binary on disk doesn't match.

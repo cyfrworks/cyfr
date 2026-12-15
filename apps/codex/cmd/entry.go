@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/cyfr/codex/internal/mcp"
@@ -86,16 +87,20 @@ var searchCmd = &cobra.Command{
 			remoteLatest := rawText(entry.RemoteLatest)
 			updateAvailable, _ := entry.UpdateAvailable.Get()
 
-			versionDisplay := ""
+			// The row's own version, "(remote)" when it is not held. The
+			// update a registry offers is said on the rows it is between:
+			// local_version is the newest held of the entry, whichever
+			// version a row is.
+			versionDisplay := rawText(entry.Version)
+			if versionDisplay == "" {
+				versionDisplay = remoteLatest
+			}
+			held := slices.Contains(entry.HeldVersions, versionDisplay)
 			switch {
-			case updateAvailable && localVersion != "" && remoteLatest != "":
+			case updateAvailable && (versionDisplay == localVersion || versionDisplay == remoteLatest):
 				versionDisplay = localVersion + " → " + remoteLatest
-			case localVersion != "":
-				versionDisplay = localVersion
-			case remoteLatest != "":
-				versionDisplay = remoteLatest + " (remote)"
-			default:
-				versionDisplay = rawText(entry.Version)
+			case versionDisplay != "" && !held && remoteLatest != "":
+				versionDisplay += " (remote)"
 			}
 
 			reference, _ := entry.EntryRef.Get()
