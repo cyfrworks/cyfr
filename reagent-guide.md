@@ -1074,7 +1074,7 @@ tool: async func(name: string, action: string, args: json) -> result<json, error
 
 `run` runs a child and waits for its result, the JSON form of what its function returned, an `err` case included. `error` is CYFR's alone: the child was refused, or its run broke. Dropping the call stops the child. A child's events go on its own stream; its parent sees only its result. No credential travels in `args`: the child's own calls ask its own lines, answered by the person the root's run asks. `connection` names one of the person's own vault entries, by name, for the child's run to use where a credential need of its fits; a name that is none of them is refused `connection_not_granted`.
 
-`tool` calls a catalog tool the manifest names (`caps.tools`), as `name` and `action`, with `args` a JSON object, and answers the tool's result. The action is `action`'s alone: `args` holding an `action` member is refused `invalid_argument`. Each child and tool call takes a place in the root run's budget (`max_concurrent_tasks`) until it ends; past it, the next is refused as `resource_limit`.
+`tool` calls a catalog tool the manifest names (`caps.tools`), as `name` and `action`, with `args` a JSON object, and answers the tool's result. For a built-in operation the action is `action`'s alone: `args` holding an `action` member is refused `invalid_argument`. An outside server's tool (a `name` holding a colon, `server:tool`) is passed to the gate as given, its `args` unread, and the guest reads the gate's refusal, `dispatch_error`. Each child and tool call takes a place in the root run's budget (`max_concurrent_tasks`) until it ends; past it, the next is refused as `resource_limit`.
 
 When a parent's run ends — completed, failed, cancelled or lapsed — every descendant still live under it ends with it and gives its place back.
 
@@ -1085,7 +1085,7 @@ What `run` and `tool` are refused or failed with, as the refusal's `kind`:
 | `kind` | Cause |
 |------------|-------|
 | `invalid_request` | The call is malformed: no such function, arguments that do not fit its types (with the path), a reference that does not parse |
-| `invalid_argument` | A tool call's `args` hold `action`, which its `action` already names, or its `name` or `action` is not a tool's or an action's name |
+| `invalid_argument` | A built-in operation's tool call: its `args` hold `action`, which its `action` already names, or its `name` or `action` is not a tool's or an action's name. An outside server's tool (a `name` holding a colon) is not refused so: the gate's refusal is `dispatch_error` |
 | `request_too_large` | The call is past what the run's `max_request_size` allows |
 | `connection_not_granted` | The call named an entry (`connection`) that is none of the person's own vault entries; no other entry is used in its place. A revoked entry's name passes, and its credential line asks, unless the person's standing "don't allow" for that caller refuses it |
 | `credential_holder` | The run read a credential (`secrets.get`) or was dispensed a token, so it calls no reagent, itself included, and no tool |

@@ -871,10 +871,10 @@ fn tool_calls_answer_cyfrs_results_and_refusals_as_they_are() {
     );
     let tools = calls(&service, "tool_call", &job);
     assert_eq!(tools.len(), 4, "{:?}", service.ops());
-    // The body the invocation wrote is the shared vector's, byte for byte
-    // (tests/fixtures/host_api.json, which CYFR's host test answers): the
-    // tool's name and action beside its args, which are as the guest gave
-    // them.
+    // The body the invocation posted is the shared vector's, byte for byte
+    // and in the order the runner writes its members (tests/fixtures/
+    // host_api.json, which CYFR's host test answers): the tool's name and
+    // action beside its args, which are as the guest gave them.
     let vector = support::fixture("host_api.json")["calls"]
         .as_array()
         .expect("the vector's calls")
@@ -882,12 +882,8 @@ fn tool_calls_answer_cyfrs_results_and_refusals_as_they_are() {
         .find(|call| call["callback"] == "tool_call")
         .expect("the tool_call vector")["body"]
         .clone();
-    let written = cyfr_runner::wire::request_body(
-        "tool_call",
-        tools[0].args.as_object().expect("the call's args"),
-    );
     assert_eq!(
-        written.as_str(),
+        String::from_utf8_lossy(&tools[0].body),
         vector.as_str().expect("the vector's body")
     );
     // The lost answer leaves what the run did unknown.
@@ -2011,9 +2007,9 @@ async fn a_call_its_guest_posts_once_its_attempts_stop_is_given_is_not_sent() {
     };
     let tool = |text: &str| {
         cyfr_runner::imports::args([
-            ("name", json!("entry")),
             ("action", json!("search")),
-            ("args", json!(text)),
+            ("args", json!({"text": text})),
+            ("name", json!("entry")),
         ])
     };
     let (before, _opening) = host.post("tool_call", tool("before"), &ticket()).await;
@@ -2042,7 +2038,13 @@ async fn a_call_its_guest_posts_once_its_attempts_stop_is_given_is_not_sent() {
         .lock()
         .expect("the calls")
         .iter()
-        .map(|call| format!("{} {}", call.op, call.args["args"].as_str().unwrap_or("")))
+        .map(|call| {
+            format!(
+                "{} {}",
+                call.op,
+                call.args["args"]["text"].as_str().unwrap_or("")
+            )
+        })
         .collect();
     assert_eq!(ops, ["tool_call before", "renew "], "{ops:?}");
     assert_eq!(host.uncertain().await, json!([]));

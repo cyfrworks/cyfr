@@ -631,7 +631,7 @@ func TestABodyAsDeepAsARunnerSendsIsPostedAndOneDeeperClosesTheChannel(t *testin
 		depth    int
 	}{
 		{"complete", `{"v":4,"op":"complete","args":{"outcome":{"output":` + nestedArray(output) + `,"status":"completed"}}}`, output + 3},
-		{"tool_call", `{"v":4,"op":"tool_call","args":{"args":` + nestedArray(runnerwire.MaxInputDepth-1) + `,"name":"t"}}`,
+		{"tool_call", `{"v":4,"op":"tool_call","args":{"action":"read","args":{"items":` + nestedArray(runnerwire.MaxInputDepth-2) + `},"name":"t"}}`,
 			runnerwire.MaxInputDepth + 1},
 	} {
 		if got := wirejson.Depth([]byte(c.body)); got != c.depth || got > runnerwire.MaxCallDepth {
