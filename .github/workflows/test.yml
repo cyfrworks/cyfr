@@ -2143,22 +2143,22 @@ jobs:
       # digest from the local store, which only the containerd image store
       # gives a loaded or built image; the runner's daemon uses it.
       - name: The Compose proof (update)
-        if: contains(matrix.cases, 'update') && github.event_name != 'pull_request'
+        if: contains(matrix.cases, 'update')
         env:
           COMPOSE_PROOF_SKIP_BUILD: '1'
         run: tests/compose-proof/run.sh --case update --locus-image cyfr-locus:backends
       - name: The Compose proof (update-refused)
-        if: contains(matrix.cases, 'update-refused') && github.event_name != 'pull_request'
+        if: contains(matrix.cases, 'update-refused')
         env:
           COMPOSE_PROOF_SKIP_BUILD: '1'
         run: tests/compose-proof/run.sh --case update-refused --locus-image cyfr-locus:backends
       - name: The Compose proof (update-fail)
-        if: contains(matrix.cases, 'update-fail') && github.event_name != 'pull_request'
+        if: contains(matrix.cases, 'update-fail')
         env:
           COMPOSE_PROOF_SKIP_BUILD: '1'
         run: tests/compose-proof/run.sh --case update-fail --locus-image cyfr-locus:backends
       - name: The Compose proof (update-interrupt)
-        if: contains(matrix.cases, 'update-interrupt') && github.event_name != 'pull_request'
+        if: contains(matrix.cases, 'update-interrupt')
         env:
           COMPOSE_PROOF_SKIP_BUILD: '1'
         run: tests/compose-proof/run.sh --case update-interrupt --locus-image cyfr-locus:backends
