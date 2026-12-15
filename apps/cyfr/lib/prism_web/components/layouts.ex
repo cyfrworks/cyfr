@@ -115,8 +115,9 @@ defmodule PrismWeb.Layouts do
   The drawer off the page: a search row, a row opening the person's
   threads in Aqua's panel (`PrismWeb.AquaPanelLive`, the one list of
   them), and the mode's pages.
-  Stateless — opened and closed by `Phoenix.LiveView.JS`, rendered hidden
-  by every page, so navigating away closes it.
+  Stateless: a sheet (the `Sheet` hook, as `PrismWeb.CoreComponents.modal/1`)
+  every page renders closed, opened and closed in the browser, so
+  navigating away closes it.
   """
   attr :mode, :string, required: true
   attr :athanor_route, :string, default: nil
@@ -126,78 +127,86 @@ defmodule PrismWeb.Layouts do
     assigns = assign(assigns, :sections, Nav.sections(assigns.mode))
 
     ~H"""
-    <div
+    <dialog
       id="drawer"
-      class="hidden fixed inset-0 z-[72] pointer-events-auto"
-      role="dialog"
-      aria-modal="true"
+      phx-hook="Sheet"
+      phx-mounted={JS.ignore_attributes(["open"])}
+      data-closed
+      data-cancel={hide_drawer()}
+      aria-label="Menu"
+      class="fixed inset-0 m-0 h-full max-h-none w-full max-w-none overflow-hidden border-0 bg-transparent p-0 text-inherit backdrop:bg-transparent"
     >
-      <div class="absolute inset-0 bg-black/60" phx-click={hide_drawer()}></div>
-      <div class="absolute inset-y-0 left-0 flex w-72 max-w-[85vw] flex-col border-r border-gray-800 bg-gray-900 shadow-xl">
-        <div class="flex h-12 items-center justify-between border-b border-gray-800 px-4">
-          <span class="text-xs font-semibold uppercase tracking-wider text-gray-500">Menu</span>
-          <button
-            type="button"
-            phx-click={hide_drawer()}
-            class="rounded px-2 py-1 text-gray-400 hover:bg-gray-800 hover:text-gray-200"
-            aria-label="Close menu"
-          >
-            ×
-          </button>
-        </div>
-        <nav class="flex-1 space-y-1 overflow-y-auto p-3">
-          <button
-            type="button"
-            id="drawer-search"
-            phx-click={hide_drawer() |> JS.push("toggle", target: "#command-palette")}
-            class="flex w-full items-center gap-3 rounded-md px-3 py-2 text-sm text-gray-400 hover:bg-gray-800 hover:text-gray-200"
-          >
-            <.icon name="search" class="h-5 w-5 text-gray-500" /> Search…
-            <%!-- The client marks a Mac on the page's root (platform.js). --%>
-            <span class="ml-auto text-[10px] text-gray-600">
-              <span class="[html[data-mac]_&]:hidden">Ctrl+Shift+K</span>
-              <span class="hidden [html[data-mac]_&]:inline">⌘⇧K</span>
-            </span>
-          </button>
-          <button
-            type="button"
-            id="drawer-threads"
-            phx-click={
-              hide_drawer()
-              |> JS.push("open", target: "#aqua-panel-root")
-              |> JS.push("back", target: "#aqua-panel-root")
-            }
-            class="flex w-full items-center gap-3 rounded-md px-3 py-2 text-sm text-gray-300 hover:bg-gray-800/60 hover:text-white"
-          >
-            <.icon name="chat" class="h-5 w-5 text-gray-500" /> Your threads
-          </button>
-          <%= for {title, items} <- @sections do %>
-            <div :if={title} class="pt-4 pb-1">
-              <p class="px-3 text-xs font-semibold uppercase tracking-wider text-gray-500">
-                {title}
-              </p>
-            </div>
-            <.link
-              :for={item <- items}
-              id={Nav.dom_id("drawer-nav", item.key)}
-              navigate={Nav.href(item, @athanor_route)}
-              class={[
-                "flex items-center gap-3 rounded-md px-3 py-2 text-sm",
-                if(@active_nav == item.key,
-                  do: "bg-gray-800 text-white",
-                  else: "text-gray-300 hover:bg-gray-800/60 hover:text-white"
-                )
-              ]}
+      <.focus_wrap id="drawer-wrap">
+        <div class="absolute inset-0 bg-black/60" phx-click={hide_drawer()}></div>
+        <div
+          data-sheet
+          class="absolute inset-y-0 left-0 flex w-72 max-w-[85vw] flex-col border-r border-gray-800 bg-gray-900 shadow-xl"
+        >
+          <div class="flex h-12 items-center justify-between border-b border-gray-800 px-4">
+            <span class="text-xs font-semibold uppercase tracking-wider text-gray-500">Menu</span>
+            <button
+              type="button"
+              phx-click={hide_drawer()}
+              class="rounded px-2 py-1 text-gray-400 hover:bg-gray-800 hover:text-gray-200"
+              aria-label="Close menu"
             >
-              <.icon name={item.icon} class="h-5 w-5 text-gray-500" />
-              {item.label}
-            </.link>
-          <% end %>
-        </nav>
-      </div>
-    </div>
+              ×
+            </button>
+          </div>
+          <nav class="flex-1 space-y-1 overflow-y-auto p-3">
+            <button
+              type="button"
+              id="drawer-search"
+              phx-click={hide_drawer() |> JS.push("toggle", target: "#command-palette")}
+              class="flex w-full items-center gap-3 rounded-md px-3 py-2 text-sm text-gray-400 hover:bg-gray-800 hover:text-gray-200"
+            >
+              <.icon name="search" class="h-5 w-5 text-gray-500" /> Search…
+              <%!-- The client marks a Mac on the page's root (platform.js). --%>
+              <span class="ml-auto text-[10px] text-gray-600">
+                <span class="[html[data-mac]_&]:hidden">Ctrl+Shift+K</span>
+                <span class="hidden [html[data-mac]_&]:inline">⌘⇧K</span>
+              </span>
+            </button>
+            <button
+              type="button"
+              id="drawer-threads"
+              phx-click={
+                hide_drawer()
+                |> JS.push("open", target: "#aqua-panel-root")
+                |> JS.push("back", target: "#aqua-panel-root")
+              }
+              class="flex w-full items-center gap-3 rounded-md px-3 py-2 text-sm text-gray-300 hover:bg-gray-800/60 hover:text-white"
+            >
+              <.icon name="chat" class="h-5 w-5 text-gray-500" /> Your threads
+            </button>
+            <%= for {title, items} <- @sections do %>
+              <div :if={title} class="pt-4 pb-1">
+                <p class="px-3 text-xs font-semibold uppercase tracking-wider text-gray-500">
+                  {title}
+                </p>
+              </div>
+              <.link
+                :for={item <- items}
+                id={Nav.dom_id("drawer-nav", item.key)}
+                navigate={Nav.href(item, @athanor_route)}
+                class={[
+                  "flex items-center gap-3 rounded-md px-3 py-2 text-sm",
+                  if(@active_nav == item.key,
+                    do: "bg-gray-800 text-white",
+                    else: "text-gray-300 hover:bg-gray-800/60 hover:text-white"
+                  )
+                ]}
+              >
+                <.icon name={item.icon} class="h-5 w-5 text-gray-500" />
+                {item.label}
+              </.link>
+            <% end %>
+          </nav>
+        </div>
+      </.focus_wrap>
+    </dialog>
     """
   end
 
-  defp hide_drawer, do: JS.hide(to: "#drawer")
+  defp hide_drawer, do: JS.dispatch("cyfr:close-sheet", to: "#drawer")
 end

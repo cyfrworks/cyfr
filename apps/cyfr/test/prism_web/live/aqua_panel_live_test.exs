@@ -2342,6 +2342,43 @@ defmodule PrismWeb.AquaPanelLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
+  # Walk 20, W20: the button named one person and counted another's lines.
+  test "while the button names a chat it counts that chat's new lines alone",
+       %{conn: conn, me: me, other: other, team: team} do
+    {:ok, pair} = Sanctum.SharedThreads.create(instance(), other.user_id, "Elsewhere")
+
+    {:ok, :added} =
+      Sanctum.SharedThreads.add(instance(), other.user_id, pair.id, user_id: me.user_id)
+
+    view = desktop!(conn)
+    {panel, _html} = open_panel(view)
+    today = today!(me)
+    panel |> element("#shared-thread-#{team.id} button") |> render_click()
+    external!(panel, team)
+    panel |> element("#aqua-panel-button") |> render_click()
+    assert has_element?(panel, "#aqua-panel-button", team.title)
+
+    post = fire!(me, today, "Morning brief")
+    {:ok, _} = Sanctum.SharedThreads.post(instance(), other.user_id, pair.id, "over there")
+
+    wait_until(
+      fn ->
+        assigns = :sys.get_state(panel.pid).socket.assigns
+        assigns.unread == 1 and Enum.find(assigns.externals, &(&1.id == pair.id)).unread > 0
+      end,
+      5_000,
+      "the day's post #{post.id} and the other chat's line heard of"
+    )
+
+    assert counts(panel) == {0, 0}
+
+    {:ok, _} = Sanctum.SharedThreads.post(instance(), other.user_id, team.id, "over here")
+    wait_until(fn -> render(panel) && counts(panel) == {0, 1} end, 5_000, "the chat's own line")
+    assert has_element?(panel, ~s(#aqua-panel-chat-unread[aria-label="1 new in this chat"]))
+
+    Cyfr.Test.Sandbox.end_views()
+  end
+
   test "a desktop loaded with the panel closed leaves the threads as they were, and opening the panel makes today's",
        %{conn: conn, me: me} do
     actor = Sanctum.Context.actor(me)
@@ -2624,14 +2661,18 @@ defmodule PrismWeb.AquaPanelLiveTest do
       wait_until(fn -> has_element?(panel, afloat(post)) end, 5_000, "today's post floating")
       assert has_element?(panel, chat_afloat(said))
 
-      # Floated, not read: the chat's row counts it, and so does the button.
+      # Floated, not read: the chat's row counts it, and so does the button,
+      # which names the chat and so leaves today's post to the list.
       assert %{unread: 1} = listed_row(user, team)
       assert has_element?(panel, ~s(#shared-thread-#{team.id} [data-unread="1"]))
 
       wait_until(
-        fn -> render(panel) && counts(panel) == {1, 1} end,
+        fn ->
+          render(panel) && :sys.get_state(panel.pid).socket.assigns.unread == 1 &&
+            counts(panel) == {0, 1}
+        end,
         5_000,
-        "the chat's line and today's post counted"
+        "the chat's line counted, today's post heard of and not counted"
       )
 
       # Opened: the panel shows the chat and reads it, as it always has.

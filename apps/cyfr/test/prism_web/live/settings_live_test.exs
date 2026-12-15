@@ -1206,6 +1206,29 @@ defmodule PrismWeb.SettingsLiveTest do
     assert Sanctum.Tenancy.Users.prefs(user)["mode"] == "dev"
   end
 
+  # Walk 20, D32: the developer's counters stayed until a reload. The bar is
+  # a view of its own, so it hides them by the mode its page stands in.
+  test "lite chosen hides the top bar's developer counters on the page as it stands",
+       %{conn: conn} do
+    person = test_user()
+    conn = log_in_user(conn, person)
+    {:ok, row} = Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), person.user_id)
+
+    {:ok, _} =
+      Sanctum.Tenancy.Users.put_prefs(Arca.Test.SuiteBoot.instance(), row, %{"mode" => "dev"})
+
+    {view, _} = mount_athanor(conn, "/settings")
+    counters = ~s(#live-indicators[class*="[[data-mode=lite]_&]:hidden"])
+    assert view |> find_live_child("topbar") |> has_element?(counters)
+    assert has_element?(view, ~s(#chrome-top[data-mode="dev"]))
+
+    view |> element("button[phx-click=set_mode][phx-value-mode=lite]") |> render_click()
+    assert has_element?(view, ~s(#chrome-top[data-mode="lite"]))
+
+    view |> element("button[phx-click=set_mode][phx-value-mode=dev]") |> render_click()
+    assert has_element?(view, ~s(#chrome-top[data-mode="dev"]))
+  end
+
   # ---------------------------------------------------------------------------
   # The person's name and the keys on their account
   # ---------------------------------------------------------------------------

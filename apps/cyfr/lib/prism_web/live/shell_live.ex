@@ -281,7 +281,8 @@ defmodule PrismWeb.ShellLive do
   no activation, and the address opens it there (below). Every other
   refusal of a card's link is `not_found`, and the refusal of a visit
   address in the card also tells the person, on this view, that the
-  tincture is no longer shared with them, as a refused visit does.
+  tincture is no longer shared with them, as a refused visit does, or, of
+  a share they revoked themselves, that they stopped sharing it.
   `show` opens a file of a card of the
   thread the frame's credential is bound to, a picture in the shell's
   large view over the canvas and any other file as a download, and is
@@ -569,6 +570,7 @@ defmodule PrismWeb.ShellLive do
   # of a title on the handshake (`Prima.TinctureWire`).
   @daily_title "Today"
   @no_longer_shared "This tincture is no longer shared with you."
+  @stopped_sharing "You stopped sharing this tincture."
   @workspace_title "Workspace thread"
   @max_handshake_title 120
 
@@ -1705,10 +1707,10 @@ defmodule PrismWeb.ShellLive do
         |> move_page(visit_path(share_id))
         |> opened(frame, call, "opened")
 
-      :visit_refused ->
+      {:visit_refused, share_id} ->
         socket
         |> drop_message()
-        |> put_flash(:error, @no_longer_shared)
+        |> put_flash(:error, refused_sentence(socket.assigns.context, share_id))
         |> opened(frame, call, "refused", "not_found")
 
       :refused ->
@@ -1717,7 +1719,7 @@ defmodule PrismWeb.ShellLive do
   end
 
   # A visit address refused, whichever check refuses it first, is
-  # `:visit_refused`, so the person is told the one sentence alike.
+  # `:visit_refused`, so the person is told alike (`refused_sentence/2`).
   defp admit_link(ctx, frame, %{card: card, revision: revision, url: url}) do
     kind = Prima.Links.kind(url, Sanctum.addresses(ctx.instance))
 
@@ -1730,7 +1732,11 @@ defmodule PrismWeb.ShellLive do
         :none -> :refused
       end
     else
-      _refused -> if match?({:visit, _}, kind), do: :visit_refused, else: :refused
+      _refused ->
+        case kind do
+          {:visit, share_id} -> {:visit_refused, share_id}
+          _no_visit -> :refused
+        end
     end
   end
 
@@ -1744,11 +1750,11 @@ defmodule PrismWeb.ShellLive do
   defp visit_link(ctx, thread, share_id) when is_binary(thread) do
     case Sanctum.Shares.visit_in(ctx, share_id, thread) do
       admitted when admitted in [:visit, :own] -> {:visit, share_id}
-      {:error, _refused} -> :visit_refused
+      {:error, _refused} -> {:visit_refused, share_id}
     end
   end
 
-  defp visit_link(_ctx, _unbound, _share_id), do: :visit_refused
+  defp visit_link(_ctx, _unbound, share_id), do: {:visit_refused, share_id}
 
   # The visit `share_id` as the person may visit it now: its frame opened
   # as the active full launch; the owner's own window of the tincture, as
@@ -1809,15 +1815,30 @@ defmodule PrismWeb.ShellLive do
   # from the store, so neither list names it or its owner, and they are
   # told once.
   defp visit_refused(socket, share_id) do
+    %{context: ctx} = socket.assigns
+    key = {:full, share_id}
+
     socket
-    |> frames(&Frames.discard(socket.assigns.context, &1, {:full, share_id}))
+    |> frames(&Frames.discard(ctx, Frames.minimise_launch(ctx, &1, key), key))
     |> load_shared()
     |> put_flash(:error, @no_longer_shared)
   end
 
-  # The notice of visits that ended: one visit by its tincture's name,
-  # several by how many and their names, two of one name told apart by
-  # whose they are. Each revocation reaches the shell on its own news, so a
+  # What a card's refused visit link tells the person: a share they made and
+  # revoked is said as theirs, every other refusal in one sentence, whatever
+  # its cause.
+  defp refused_sentence(ctx, share_id) do
+    with {:ok, shares} <- Sanctum.Shares.list(ctx),
+         true <- Enum.any?(shares, &(&1.id == share_id and &1.status == "revoked")) do
+      @stopped_sharing
+    else
+      _not_theirs -> @no_longer_shared
+    end
+  end
+
+  # The notice of visits that ended, each named with whose it is, since
+  # the person may hold a tincture of their own of the same name; several
+  # by how many too. Each revocation reaches the shell on its own news, so a
   # notice still standing that told earlier ends is told again with these
   # added. A visit's frame is read as the frames stood before the change
   # that ended it; it keeps whose the visit is (`owner`).
@@ -1851,23 +1872,18 @@ defmodule PrismWeb.ShellLive do
 
   defp ended_sentence([], _ctx), do: @no_longer_shared
 
-  defp ended_sentence([%{name: name}], _ctx),
-    do: "The tincture #{name} is no longer shared with you."
+  defp ended_sentence([visit], ctx),
+    do: "#{owned_name(visit, ctx)} is no longer shared with you."
 
   defp ended_sentence(visits, ctx) do
-    alike = visits |> Enum.frequencies_by(& &1.name) |> Map.filter(fn {_, n} -> n > 1 end)
-
-    named =
-      visits
-      |> Enum.map(fn %{name: name, owner: owner} ->
-        if Map.has_key?(alike, name) and is_binary(owner),
-          do: "#{PrismWeb.People.label(owner, ctx)}'s #{name}",
-          else: name
-      end)
-      |> Enum.sort()
-
+    named = visits |> Enum.map(&owned_name(&1, ctx)) |> Enum.sort()
     "#{length(visits)} tinctures are no longer shared with you: #{and_list(named)}."
   end
+
+  defp owned_name(%{name: name, owner: owner}, ctx) when is_binary(owner),
+    do: "#{PrismWeb.People.label(owner, ctx)}'s #{name}"
+
+  defp owned_name(%{name: name}, _ctx), do: "The tincture #{name}"
 
   defp and_list(names) do
     {init, [last]} = Enum.split(names, -1)
@@ -3145,8 +3161,13 @@ defmodule PrismWeb.ShellLive do
   defp switch_followed(socket, params),
     do: followed(socket, &(&1 |> switch_target(params) |> switch_canvas()))
 
-  # A change the page's address did not ask for (a switch, the thread
-  # shown leaving the list, a seat that ends): when it picks another
+  # News that may take the thread shown away (it left the list, a seat
+  # ended): under a Dashboard page nothing moves the page, which the person
+  # is reading, and its close shows the thread then picked.
+  defp news(%{assigns: %{covered: true}} = socket, change), do: change.(socket)
+  defp news(socket, change), do: followed(socket, change)
+
+  # A change the page's address did not ask for: when it picks another
   # thread, the address follows it.
   defp followed(socket, change) do
     leaving = socket.assigns.shown
@@ -4546,12 +4567,12 @@ defmodule PrismWeb.ShellLive do
   # (`thread_announced/1`), and the address follows when the thread shown
   # left it.
   def handle_info(%Cyfr.Bus.ThreadListed{kind: :workspace}, socket),
-    do: {:noreply, followed(socket, &thread_announced/1)}
+    do: {:noreply, news(socket, &thread_announced/1)}
 
   # A thread gone: an archived thread picked goes with it.
   def handle_info(%Cyfr.Bus.ThreadListed{kind: :removed, id: id}, socket) do
     socket = update(socket, :archived, &Map.delete(&1, id))
-    {:noreply, followed(socket, &thread_announced/1)}
+    {:noreply, news(socket, &thread_announced/1)}
   end
 
   # A shared thread the person sat in changed (`:changed`: its title, its
@@ -4562,7 +4583,7 @@ defmodule PrismWeb.ShellLive do
   # What is shared with the person is read again too: a seat gained or
   # ended offers more or less with nothing written to any share.
   def handle_info(%Cyfr.Bus.SharedThreadChanged{kind: :changed, thread_id: id}, socket),
-    do: {:noreply, socket |> followed(&(&1 |> seat_changed(id) |> renamed())) |> load_shared()}
+    do: {:noreply, socket |> news(&(&1 |> seat_changed(id) |> renamed())) |> load_shared()}
 
   def handle_info(%Cyfr.Bus.SharedThreadChanged{}, socket), do: {:noreply, socket}
 
@@ -4823,34 +4844,57 @@ defmodule PrismWeb.ShellLive do
           &times;
         </button>
       </div>
-      <button
-        id="shell-devices"
-        type="button"
-        phx-click="devices"
-        data-test="shell-devices"
-        title="Your devices"
-        class="absolute bottom-2 left-2 z-[67] min-h-6 rounded-md bg-black/60 px-2 py-1 text-xs text-white/80 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-300"
-      >
-        Devices
-      </button>
-
-      <%!-- The tinctures shared with the person, each a link to its
-           visit's address, which the hook hands this view. --%>
-      <nav
-        :if={@shared_tinctures != []}
-        id="shell-shared"
-        aria-label="Shared with you"
-        class="absolute bottom-10 left-2 z-[67] flex max-w-xs flex-col gap-1 rounded-md bg-black/60 px-2 py-1 text-xs text-white/80"
-      >
-        <.link
-          :for={shared <- @shared_tinctures}
-          navigate={visit_path(shared.id)}
-          data-shared-visit={shared.id}
-          class="truncate hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-300"
+      <%!-- The shelf's left end: the person's devices and the tinctures
+           shared with them, buttons of the shell's own, so neither stands
+           over the page. --%>
+      <div id="shelf-start" class="shelf-start">
+        <button
+          id="shell-devices"
+          type="button"
+          phx-click="devices"
+          data-test="shell-devices"
+          title="Your devices"
+          aria-label="Your devices"
+          class="shelf-end-button"
         >
-          {shared.name}, {shared.owner_name}'s
-        </.link>
-      </nav>
+          <.icon name="device" class="h-4 w-4" />
+          <span class="shelf-start-name">Devices</span>
+        </button>
+        <button
+          :if={@shared_tinctures != []}
+          id="shell-shared-button"
+          type="button"
+          popovertarget="shell-shared"
+          title="Tinctures shared with you"
+          aria-label="Tinctures shared with you"
+          class="shelf-end-button"
+        >
+          <.icon name="palette" class="h-4 w-4" />
+          <span class="shelf-start-name">Shared</span>
+        </button>
+        <%!-- Each a link to its visit's address, which the hook hands this
+             view. The browser opens the list over the page at the button's
+             press, and closes it at a press away, Escape or the button; a
+             press on a link presses the button. --%>
+        <nav
+          :if={@shared_tinctures != []}
+          id="shell-shared"
+          popover
+          aria-label="Shared with you"
+          phx-click={Phoenix.LiveView.JS.dispatch("click", to: "#shell-shared-button")}
+          class="shelf-start-list"
+        >
+          <p class="px-3 py-1.5 text-xs text-text-tertiary">Shared with you</p>
+          <.link
+            :for={shared <- @shared_tinctures}
+            navigate={visit_path(shared.id)}
+            data-shared-visit={shared.id}
+            class="block truncate px-3 py-2 hover:bg-white/10 hover:text-text-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-300"
+          >
+            {shared.name}, {shared.owner_name}'s
+          </.link>
+        </nav>
+      </div>
 
       <%!-- The shelf's right end: the gear and Aqua's panel, the shell's
            own, drawn above the shelf and outside it (whose backdrop filter

@@ -1765,6 +1765,34 @@ defmodule PrismWeb.ShellThreadCanvasTest do
       assert has_element?(view, ~s(#shell-large-view img[alt="moon.png"]))
     end
 
+    # Walk 20, D22: denying the person whose chat was open closed Settings.
+    test "a chat shown under one of CYFR's pages that ends leaves the page standing, the daily thread under it; with no page, the address follows",
+         %{conn: conn, person: person} do
+      other = test_user()
+      instance = Arca.Test.SuiteBoot.instance()
+
+      for covered? <- [true, false] do
+        {:ok, chat} = Sanctum.SharedThreads.create(instance, other.user_id, "Chat")
+
+        {:ok, :added} =
+          Sanctum.SharedThreads.add(instance, other.user_id, chat.id, user_id: person.user_id)
+
+        view = shell!(conn)
+        show!(view, chat.id)
+        if covered?, do: render_hook(view, "page_shown", %{"path" => "/a/@me/settings"})
+        assert shown(view) == chat.id
+        moves = :sys.get_state(view.pid).socket.assigns.moves
+
+        :ok =
+          Sanctum.SharedThreads.remove(instance, other.user_id, chat.id, user_id: person.user_id)
+
+        render(view)
+        assert shown(view) == "daily"
+        moved = :sys.get_state(view.pid).socket.assigns.moves - moves
+        assert {covered?, moved} in [{true, 0}, {false, 1}]
+      end
+    end
+
     test "a frame's arrow moves nothing while one of CYFR's pages covers the canvas; the person's own arrow does",
          %{conn: conn, athanor: athanor, person: person} do
       edit!(person, %{"daily" => "t:local.no-canvas", "workspace" => "t:local.no-canvas"})

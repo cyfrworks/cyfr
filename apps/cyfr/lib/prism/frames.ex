@@ -270,7 +270,8 @@ defmodule Prism.Frames do
           subject: %{String.t() => String.t()} | nil,
           thread: %{String.t() => String.t()} | nil,
           share: String.t() | nil,
-          owner: String.t() | nil
+          owner: String.t() | nil,
+          digest: String.t() | nil
         }
 
   @typedoc "What the view signals a frame: its id and `frozen` or `live`."
@@ -818,7 +819,10 @@ defmodule Prism.Frames do
   changes nothing shown: `t` is answered as it was, and the caller tells
   the person the refusal. A visit held frozen is resumed before it is
   shown, so one refused at its resume is alike: its credential is
-  revoked, its frame forgotten, and the window shown stays as it was.
+  revoked, its frame forgotten, and the window shown stays as it was. A
+  visit held at another release than the owner's active one is let go and
+  opened anew: its calls would be refused, and what was typed into it and
+  never saved goes with it.
   """
   @spec visit(Context.t(), t(), String.t(), %{
           required(:tincture) => map(),
@@ -828,6 +832,12 @@ defmodule Prism.Frames do
   def visit(%Context{} = ctx, %__MODULE__{} = t, share_id, %{tincture: tincture} = visit)
       when is_binary(share_id) do
     key = {:full, share_id}
+
+    t =
+      case get(t, key) do
+        %{digest: digest} when digest != tincture.release_digest -> drop(ctx, vacate(t, key), key)
+        _current_or_none -> t
+      end
 
     case get(t, key) do
       %{state: :frozen} ->
@@ -844,7 +854,12 @@ defmodule Prism.Frames do
           %{state: :live} = frame ->
             t =
               t
-              |> hold(%{frame | share: share_id, owner: owner_id(visit)})
+              |> hold(%{
+                frame
+                | share: share_id,
+                  owner: owner_id(visit),
+                  digest: tincture.release_digest
+              })
               |> remember_mint(frame)
 
             settle(ctx, activate(t, key))
@@ -1090,8 +1105,10 @@ defmodule Prism.Frames do
   End the visit under `key`, whose credential was found revoked: the
   frame is forgotten, its credential left as the revocation left it, and
   the visit is kept for `take_ended/1`, by which the view tells the person
-  once. Visibility then settles. A frame no longer held, or one that is
-  no visit, changes nothing.
+  once. Visibility then settles: the visit in front gives way to the
+  canvas, never to another window held, which may be the person's own
+  tincture of the same name. A frame no longer held, or one that is no
+  visit, changes nothing.
   """
   @spec end_visit(Context.t(), t(), key()) :: t()
   def end_visit(%Context{} = ctx, %__MODULE__{} = t, key) do
@@ -1101,7 +1118,11 @@ defmodule Prism.Frames do
     end
   end
 
-  defp ended(t, key), do: %{forget(t, key) | ended: [key | t.ended]}
+  defp ended(t, key), do: %{(t |> vacate(key) |> forget(key)) | ended: [key | t.ended]}
+
+  # The launch under `key` no longer in front, and none in its place.
+  defp vacate(%{active: key} = t, key), do: %{t | active: nil}
+  defp vacate(t, _key), do: t
 
   # The frozen frame under `key` resumed: live with its bearer rotated, or,
   # refused, its credential revoked and the frame showing the refusal; a
@@ -1454,7 +1475,8 @@ defmodule Prism.Frames do
       subject: nil,
       thread: nil,
       share: nil,
-      owner: nil
+      owner: nil,
+      digest: nil
     }
   end
 
