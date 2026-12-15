@@ -1511,6 +1511,113 @@ defmodule Aqua.LoopTest do
              {"storage", "denied", "files.read is not one of the tools this work has"}
   end
 
+  test "a model's dotted call that also names a second action is refused as unhanded: that " <>
+         "refusal comes first",
+       %{ctx: ctx, thread: thread} do
+    turn = accept!(ctx, thread, "@aqua keep it")
+    keep = %{"action" => "read", "name" => "x", "content" => "y"}
+    script!([calls([{"c1", "notes.keep", keep}]), reply("done")])
+    assert :completed = Task.await(run(ctx, turn), 60_000)
+
+    {:ok, steps} = Tape.steps(ctx, turn)
+
+    assert Enum.map(Enum.filter(steps, &(&1.kind == "tool")), &{&1.outcome, &1.error}) == [
+             {"denied", "notes.keep is not one of the tools this work has"}
+           ]
+  end
+
+  # A restricted turn names a call as the person's list does
+  # (`Aqua.Loop.Policy.label/1`): an outside tool by its key, the ui
+  # event as ui.
+  test "a restricted turn refuses an outside call by its key and the ui event as ui",
+       %{ctx: ctx, thread: thread} do
+    parent = self()
+    stub = Cyfr.Test.HTTPStub.open()
+
+    Cyfr.Test.HTTPStub.stub(stub, "POST", "/mcp", fn conn ->
+      {:ok, raw, conn} = Plug.Conn.read_body(conn)
+      body = Jason.decode!(raw)
+      if body["method"] == "tools/call", do: send(parent, {:outside_call, body["params"]})
+
+      result =
+        case body["method"] do
+          "server/discover" -> %{"capabilities" => %{"tools" => %{}}}
+          "tools/list" -> %{"tools" => [%{"name" => "hello"}]}
+          "tools/call" -> %{"content" => [%{"type" => "text", "text" => "hello back"}]}
+        end
+
+      conn
+      |> Plug.Conn.put_resp_content_type("application/json")
+      |> Plug.Conn.resp(
+        200,
+        Jason.encode!(%{"jsonrpc" => "2.0", "id" => body["id"], "result" => result})
+      )
+    end)
+
+    {:ok, _} =
+      Arca.ConnectionStorage.insert(Sanctum.Context.actor(ctx), %{
+        cap: 0,
+        name: "greeter",
+        url: "http://127.0.0.1:#{stub.port}/mcp"
+      })
+
+    Opus.ToolServers.Proxy.invalidate_external_tools_cache(ctx)
+
+    on_exit(fn ->
+      Opus.ToolServers.ServerSupervisor.stop(Instances.a(), "greeter", ctx.athanor_id)
+      Opus.ToolServers.Proxy.invalidate_external_tools_cache(ctx)
+    end)
+
+    {:ok, _} =
+      Cyfr.Test.AquaTool.call(ctx, %{
+        "action" => "update",
+        "name" => "aqua",
+        "tools_add" => ["greeter:hello"]
+      })
+
+    # An earlier call's outcome is unknown: until a new turn starts only
+    # replay-safe reads run.
+    turn = accept!(ctx, thread, "@aqua greet")
+    start_supervised!({ScriptedWorker, ref: [@model, "r:local.http"], script: []})
+
+    ScriptedWorker.script([
+      calls([{"c1", "http", %{"action" => "get", "url" => "https://example.test/x"}}]),
+      {:crash, :before_response}
+    ])
+
+    assert {:paused, :uncertain} = Task.await(run(ctx, turn), 60_000)
+
+    {:ok, _} =
+      Tape.accept(ctx, thread.id, %{
+        message: %{author: ctx.user_id, sent_by: "person", content: "go on"},
+        steer_turn_id: turn.id
+      })
+
+    ScriptedWorker.script([
+      calls([{"c2", "ui", %{"action" => "navigate"}}, {"c3", "greeter__hello", %{}}]),
+      reply("done")
+    ])
+
+    assert :completed =
+             Task.await(
+               Task.async(fn ->
+                 Aqua.Loop.run_nested(ctx: ctx, turn_id: turn.id, mode: :resume)
+               end),
+               60_000
+             )
+
+    {:ok, steps} = Tape.steps(ctx, turn)
+    denied = for step <- steps, step.outcome == "denied", do: step.error
+    unknown = " may not run: an earlier call's outcome is unknown, "
+
+    assert Enum.any?(denied, &String.starts_with?(&1, "ui" <> unknown)), inspect(denied)
+
+    assert Enum.any?(denied, &String.starts_with?(&1, "greeter:hello" <> unknown)),
+           inspect(denied)
+
+    refute_received {:outside_call, _}
+  end
+
   test "two rounds that reuse one call id are each answered by their own row",
        %{ctx: ctx, thread: thread} do
     turn = accept!(ctx, thread, "@aqua close it twice")

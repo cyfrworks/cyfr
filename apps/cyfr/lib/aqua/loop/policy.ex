@@ -114,7 +114,7 @@ defmodule Aqua.Loop.Policy do
     case Map.get(offered, offered_key(call)) do
       "offered" -> call |> offered() |> asked_first(offered_key(call), opts)
       "off" -> {:deny, Aqua.Providers.Browser.turned_off()}
-      nil -> {:deny, "#{name(call)} is not among the tools #{title(opts)} is offered"}
+      nil -> {:deny, "#{label(call)} is not among the tools #{title(opts)} is offered"}
     end
   end
 
@@ -139,12 +139,22 @@ defmodule Aqua.Loop.Policy do
   defp offered_key(%Call{kind: :external, tool: tool}), do: tool
   defp offered_key(%Call{} = call), do: key(call)
 
-  defp name(%Call{kind: :external, tool: tool}), do: tool
-  defp name(%Call{} = call), do: key(call)
+  @doc """
+  The one label of a resolved call, as the person's list names it: an
+  outside server's tool by its key `server:tool`, the `ui` event as
+  `ui`, anything else by its operation's name (`Prima.OperationName`).
+  """
+  @spec label(Call.t()) :: String.t()
+  def label(%Call{kind: :external, tool: tool}), do: tool
+  def label(%Call{kind: :ui}), do: "ui"
+  def label(%Call{} = call), do: key(call)
 
   defp title(opts), do: Keyword.get(opts, :title) || "Aqua"
 
-  defp key(%Call{tool: tool, action: action}), do: "#{tool}.#{action}"
+  # Written only for a call the binding resolved (`Aqua.Loop.Binding`):
+  # a hand, a catalog action or a launch whose tool and action its lookup
+  # found, never what a caller sent.
+  defp key(%Call{tool: tool, action: action}), do: Prima.OperationName.name(tool, action)
 
   @doc """
   Whether `call` may run beside other calls of the same batch: only a
