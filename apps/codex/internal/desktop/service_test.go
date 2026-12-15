@@ -1816,12 +1816,12 @@ func TestTheChooserAsksDockerAtEachCheck(t *testing.T) {
 	}
 	var asked atomic.Int32
 	answers := []DockerAnswer{
-		{Sentence: "Docker does not answer this account", Commands: []string{"apt-get update"}},
+		{Sentence: "Docker does not answer this account", Commands: []string{"sudo apt-get update"}, Profile: "the profile"},
 		{Ready: true},
 	}
 	a.Docker = func(context.Context) DockerAnswer { return answers[asked.Add(1)-1] }
 	if got := a.post(t, "/bootstrap/docker", map[string]string{}); got.Docker == nil || got.Docker.Ready ||
-		got.Docker.Sentence != answers[0].Sentence || len(got.Docker.Commands) != 1 {
+		got.Docker.Sentence != answers[0].Sentence || len(got.Docker.Commands) != 1 || got.Docker.Profile != answers[0].Profile {
 		t.Fatalf("the first check answered %+v", got)
 	}
 	if got := a.post(t, "/bootstrap/docker", map[string]string{}); got.Docker == nil || !got.Docker.Ready {

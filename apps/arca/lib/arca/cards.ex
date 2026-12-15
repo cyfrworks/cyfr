@@ -17,7 +17,7 @@ defmodule Arca.Cards do
   from notes that thread where the row is written (`note/2`): a message
   row put into it (`Arca.ThreadStorage`), a card's row changed after it
   was written (`kept!/3`, `forget!/2`), a request delivered or stopped
-  (`Arca.TurnStorage`), and the thread made, its state, title or archive
+  and a crew member's turn paused or gone on (`Arca.TurnStorage`), and the thread made, its state, title or archive
   moving and its deletion. Each thread noted is announced once after the
   outermost transaction commits (`Arca.Repo.after_commit/2`), with the
   CYFR and the athanor of the writer that noted it. An announcement says
@@ -132,7 +132,17 @@ defmodule Arca.Cards do
   import Ecto.Query, only: [from: 2]
 
   alias Arca.Repo
-  alias Arca.Schemas.{Athanor, FrameCredential, FrameState, Message, SharedThreadMember, Thread}
+
+  alias Arca.Schemas.{
+    Athanor,
+    FrameCredential,
+    FrameState,
+    Message,
+    SharedThreadMember,
+    Thread,
+    Turn
+  }
+
   alias Arca.ThreadStorage
 
   @agent Prima.Author.agent()
@@ -1433,11 +1443,15 @@ defmodule Arca.Cards do
 
   # Each request as a job: asked when it was written, delivered when the
   # row that carried it into its member's thread was, ended when it was
-  # answered or stopped, and how it stands.
+  # answered or stopped, and how it stands. One delivered to a member whose
+  # turn there is paused, waiting on the person, reads `stopped` with no
+  # end, as its workspace thread does (`Arca.TurnStorage`'s "Workspace
+  # threads"), and `at work` again once that turn goes on.
   defp jobs(_athanor_id, []), do: %{}
 
   defp jobs(athanor_id, requests) do
     delivered = delivered(athanor_id, requests)
+    paused = paused(athanor_id, requests)
 
     outcomes =
       from(m in Message,
@@ -1450,6 +1464,7 @@ defmodule Arca.Cards do
     requests
     |> Enum.map(fn request ->
       delivered_at = Map.get(delivered, request.id)
+      paused? = MapSet.member?(paused, {request.thread_id, request.addressee})
 
       {request.card_id,
        %{
@@ -1458,7 +1473,7 @@ defmodule Arca.Cards do
          member: request.addressee,
          title: title(ThreadStorage.payload(request)),
          text: request.content,
-         state: job_state(request, delivered_at, outcomes),
+         state: job_state(request, delivered_at, paused?, outcomes),
          asked_at: request.inserted_at,
          delivered_at: delivered_at,
          ended_at: request.resolved_at
@@ -1471,12 +1486,34 @@ defmodule Arca.Cards do
   defp title(%{"title" => title}) when is_binary(title), do: title
   defp title(_payload), do: nil
 
-  defp job_state(%Message{status: "pending"}, nil, _outcomes), do: "asked"
-  defp job_state(%Message{status: "pending"}, _delivered, _outcomes), do: "at work"
-  defp job_state(%Message{status: "expired"}, _delivered, _outcomes), do: "stopped"
+  defp job_state(%Message{status: "pending"}, nil, _paused?, _outcomes), do: "asked"
+  defp job_state(%Message{status: "pending"}, _delivered, true, _outcomes), do: "stopped"
+  defp job_state(%Message{status: "pending"}, _delivered, false, _outcomes), do: "at work"
+  defp job_state(%Message{status: "expired"}, _delivered, _paused?, _outcomes), do: "stopped"
 
-  defp job_state(%Message{status: "answered", resolved_by: reply}, _delivered, outcomes),
-    do: Map.get(outcomes, reply) || "done"
+  defp job_state(
+         %Message{status: "answered", resolved_by: reply},
+         _delivered,
+         _paused?,
+         outcomes
+       ),
+       do: Map.get(outcomes, reply) || "done"
+
+  # The members whose thread under a request's room holds a paused turn, as
+  # `{room, member}`.
+  defp paused(athanor_id, requests) do
+    rooms = requests |> Enum.map(& &1.thread_id) |> Enum.uniq()
+
+    from(t in Turn,
+      join: c in Thread,
+      on: c.id == t.thread_id and c.athanor_id == t.athanor_id,
+      where: t.athanor_id == ^athanor_id and t.status == "paused",
+      where: c.kind == "crew" and c.parent_id in ^rooms,
+      select: {c.parent_id, c.agent}
+    )
+    |> Repo.all()
+    |> MapSet.new()
+  end
 
   # The row that carried each request into its member's thread: a row of
   # a crew thread under the request's room, sent as the request was, its

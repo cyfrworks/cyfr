@@ -177,4 +177,9 @@ defmodule Cyfr.StorageAnswerBoundTest do
     mid = div(lo + hi + 1, 2)
     if fits?.(mid), do: largest(mid, hi, fits?), else: largest(lo, mid - 1, fits?)
   end
+
+  test "the shipped files reagent gives its person five minutes to answer", %{ctx: ctx} do
+    {:ok, %{authority: authority}} = Opus.Admission.root(ctx, @files)
+    assert {:ok, 300_000} = Prima.Limits.timeout_ms(Prima.Authority.limits(authority))
+  end
 end
