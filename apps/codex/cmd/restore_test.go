@@ -1848,6 +1848,40 @@ func TestEntrypointLeavesTheAquaMountToItsOwner(t *testing.T) {
 	}
 }
 
+// The image's entrypoint closes the data mount to every other account
+// before the server starts, whatever modes the mount and what it holds
+// have: a standing CYFR's, or a copy moved in.
+func TestEntrypointClosesTheDataMountToOtherAccounts(t *testing.T) {
+	source, err := os.ReadFile(filepath.Join("..", "..", "..", "docker-entrypoint.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin, data := t.TempDir(), filepath.Join(t.TempDir(), "data")
+	if err := os.Mkdir(data, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(data, "cyfr.db"), []byte("words"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	started := filepath.Join(bin, "started")
+	for name, body := range map[string]string{
+		"setpriv": "#!/bin/sh\nls -ld '" + data + "' > '" + started + "'\n",
+		"chown":   "#!/bin/sh\nexit 0\n",
+	} {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte(body), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := exec.Command("sh", "-c", strings.ReplaceAll(string(source), "/app/data", data), "docker-entrypoint.sh", "bin/cyfr", "start")
+	cmd.Env = []string{"PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH")}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("the entrypoint answered %v:\n%s", err, out)
+	}
+	if got := read(t, started); !strings.HasPrefix(got, "drwx------") {
+		t.Errorf("the server starts on the data mount %q, want it closed to every account but its owner", got)
+	}
+}
+
 // The staged configuration is read as compose will read it in place: with
 // the project's override file after it. COMPOSE_FILE in cyfr's environment
 // names nothing, since the engine's runner takes every COMPOSE_* out of a

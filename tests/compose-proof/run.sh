@@ -158,7 +158,9 @@
 #          sudo, and starts the home; what the snapshot held is back,
 #          what was written since is gone, the
 #          storage root is the image's user's again, and .env and
-#          docker-compose.yml are the person's.
+#          docker-compose.yml are the person's. From the first start, and
+#          after the restore, the person, as any other account of the
+#          machine, can list nothing in data/.
 #
 #   runtime
 #          a reagent run on the shipped cyfr by the real runtime: the
@@ -270,8 +272,9 @@
 #          healthy with no CYFR and prints no setup link. Two CYFRs made
 #          by the operator's create inside the cyfr container each answer
 #          their own host through the published proxy listener, a host
-#          that is no CYFR's is refused 404 there, and no create answer
-#          the run prints holds a setup link. `cyfr backup` takes the
+#          that is no CYFR's is refused 404 there, no create answer
+#          the run prints holds a setup link, and the person can list
+#          nothing in data/. `cyfr backup` takes the
 #          machine, a third CYFR is made after it, and `cyfr restore`
 #          puts the snapshot back and declares every CYFR it holds: the
 #          two answer again, and the third is gone.
@@ -2653,6 +2656,7 @@ enterprise_case() {
   a="$(enterprise_create a.proof.example)" || exit 1
   b="$(enterprise_create b.proof.example)" || exit 1
   [ "$a" != "$b" ] || fail "the two CYFRs have one id"
+  data_closed "with two CYFRs made"
   for host in a.proof.example b.proof.example; do
     answer="$(enterprise_ask "$host")"
     [ "$answer" = '{"status": 200}' ] || fail "$host answers $answer through the proxy listener, not 200"
@@ -2686,12 +2690,21 @@ enterprise_case() {
 # restore-person
 # ---------------------------------------------------------------------------
 
+# data/ as another account of the machine meets it: this run's user, who is
+# neither root nor the image's, can list nothing in it.
+data_closed() {
+  local listed
+  ! listed="$(ls -A "$WORK/data" 2>/dev/null)" ||
+    fail "$1 another account of the machine lists data/ ($(stat -c %A "$WORK/data")): $(echo "$listed" | tr '\n' ' ')"
+}
+
 restore_person_case() {
   local snapshot status owners
   [ "$(id -u)" != 0 ] || fail "the restore-person case is a person's who is not root; this run is root's"
 
   step "restore-person: cyfr backup of the running home, which runs again after it"
   cli_ok up-first up
+  data_closed "after the first start"
   # In the storage before the snapshot, as the server writes, the image's
   # user's.
   docker run --rm ${PROOF_RUN_PREFIX:+--name "$RUN-write-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"} --network none --user 0 \
@@ -2720,6 +2733,7 @@ restore_person_case() {
   owners="$(docker run --rm --network none --user 0 -v "$WORK/data:/d:ro" --entrypoint sh "$IMAGE" -c '[ ! -e /d/written-since ] && [ "$(cat /d/proof/in-snapshot)" = kept ] && find /d -printf "%U\n" | sort -u')" ||
     fail "the file written since the snapshot is still there, or the snapshot's proof/in-snapshot did not come back"
   [ "$owners" = 999 ] || fail "after the restore data/ is owned by $(echo "$owners" | tr '\n' ' '), not the image's user alone"
+  data_closed "after the restore"
   for f in .env docker-compose.yml; do
     [ "$(stat -c %u "$WORK/$f")" = "$(id -u)" ] || fail "$f is not the person's after the restore"
   done
