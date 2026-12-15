@@ -815,15 +815,27 @@ defmodule PrismWeb.VaultLive do
     end
   end
 
-  # The names the person reads for the callers the uses were given for;
-  # unread, each is said by the end of its id.
+  # The names the person reads for the keys, schedules and webhooks the
+  # uses were given for, as a reagent's Permissions list reads them
+  # (`question.answers`, which names the person's own answers' callers
+  # alone), asked once of each reagent that has one; unread, each is said
+  # by the end of its id.
   defp caller_names(socket, entries) do
-    callers = for entry <- entries, use <- entry[:used_by] || [], do: use.caller
+    askers =
+      for entry <- entries,
+          use <- entry[:used_by] || [],
+          {:ok, {kind, _id}} when kind in [:key, :schedule, :webhook] <-
+            [Prima.Question.Caller.decode(use.caller)],
+          {:ok, %{namespace: publisher, name: name}} <- [Prima.EntryRef.parse(use.asker)],
+          uniq: true,
+          do: %{"publisher" => publisher, "name" => name}
 
-    case Sanctum.Questions.names(socket.assigns.context, callers) do
-      {:ok, names} -> names
-      {:error, _unread} -> %{}
-    end
+    Enum.reduce(askers, %{}, fn asker, names ->
+      case call_tool(socket, "question.answers", asker) do
+        {:ok, %{names: read}} -> Map.merge(names, read)
+        {:error, _unread} -> names
+      end
+    end)
   end
 
   # The person's shares, active and revoked, each with today's use.
