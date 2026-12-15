@@ -71,6 +71,7 @@ defmodule PrismWeb.SystemLayer.Pairing do
     ~H"""
     <section class="space-y-3" aria-label="Paired devices" data-test="pairing">
       <form
+        id={"#{@prompt_id}-install"}
         phx-change="pairing_entry"
         phx-submit="pairing_install"
         phx-target={@myself}
