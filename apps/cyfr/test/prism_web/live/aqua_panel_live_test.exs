@@ -4289,7 +4289,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
-    test "a person added in the new thread's chat ends the line of who was not added",
+    test "a person added in the new thread's chat takes back the refusal of their name, and the others stay said until the person leaves it",
          %{conn: conn, user: user} do
       dave = test_user()
 
@@ -4328,10 +4328,24 @@ defmodule PrismWeb.AquaPanelLiveTest do
       assert has_element?(chat, "#shared-flash-info", "Added.")
 
       wait_until(
-        fn -> not has_element?(panel, "#aqua-panel-error") end,
+        fn -> not has_element?(panel, "#aqua-panel-error", dave.namespace) end,
         5_000,
-        "the refusal before the add ended"
+        "the refusal of the name added taken back"
       )
+
+      assert has_element?(panel, "#aqua-panel-error", "Not added: nobody-here (")
+
+      chat |> element(~s([phx-click="ask_leave"])) |> render_click()
+      render(panel)
+      answer_ask(panel, "system-layer-panel")
+
+      wait_until(
+        fn -> has_element?(panel, "#aqua-panel-notice", "You left") end,
+        5_000,
+        "the chat left"
+      )
+
+      refute has_element?(panel, "#aqua-panel-error")
 
       Cyfr.Test.Sandbox.end_views()
     end

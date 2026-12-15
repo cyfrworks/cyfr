@@ -65,11 +65,11 @@ resolve afresh and keep the new lock.`,
 			callArgs.Resolve = ops.Value(resolve)
 		}
 
-		printed := map[string]bool{}
+		printed := map[string]int{}
 		show := progressPrinter()
 		result, err := client.CallToolWithProgress(cmd.Context(), ops.Build, callArgs, func(params map[string]any) {
 			show(params)
-			printed[str(params["phase"])+": "+str(params["message"])] = true
+			printed[str(params["phase"])+": "+str(params["message"])]++
 		})
 		if err != nil {
 			return handleToolError(afterLog(err, printed), "Compile failed")
@@ -98,30 +98,29 @@ resolve afresh and keep the new lock.`,
 }
 
 // afterLog is a failed build's refusal as it is said after the log: the
-// refusal's sentence is followed by the build's whole log, "phase: message"
-// a line, which printed holds as the progress showed it. Any line the
-// progress did not show is printed first, so the sentence alone ends the
-// output. Under --json, and when no log line follows the sentence, the
-// refusal is returned as it came.
-func afterLog(err error, printed map[string]bool) error {
-	refused := (*refusal.Error)(nil)
+// refusal's sentence is followed by the build's whole log, "stage: message"
+// a line, which the builder opens with the preparing stage. A line is
+// printed here as many times as the progress, counted in printed, did not
+// show it, so the log stands once and the sentence alone ends the output.
+// Any other refusal, and every one under --json, is returned as it came.
+func afterLog(err error, printed map[string]int) error {
+	var refused *refusal.Error
 	if flagJSON || !errors.As(err, &refused) {
 		return err
 	}
-	first, rest, _ := strings.Cut(refused.Message, "\n")
-	for at := range first {
-		logged, ok := strings.CutPrefix(first[at:], ": ")
-		if !ok || !printed[logged] {
-			continue
-		}
-		for line := range strings.Lines(rest) {
-			if line = strings.TrimSuffix(line, "\n"); !printed[line] {
-				fmt.Fprintln(os.Stderr, line)
-			}
-		}
-		return &refusal.Error{Class: refused.Class, Message: first[:at]}
+	sentence, log, _ := strings.Cut(refused.Message, ": ")
+	if !strings.HasPrefix(log, "preparing: ") {
+		return err
 	}
-	return err
+	for line := range strings.Lines(log) {
+		line = strings.TrimSuffix(line, "\n")
+		if printed[line] > 0 {
+			printed[line]--
+		} else {
+			fmt.Fprintln(os.Stderr, line)
+		}
+	}
+	return &refusal.Error{Class: refused.Class, Message: sentence}
 }
 
 var buildToolchainsCmd = &cobra.Command{

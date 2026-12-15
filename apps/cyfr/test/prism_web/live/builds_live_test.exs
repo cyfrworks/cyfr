@@ -80,6 +80,9 @@ defmodule PrismWeb.BuildsLiveTest do
     assert view |> element(~s([data-test="build-refusal"])) |> render() =~
              ~r/Build failed: \S/
 
+    # The notice is true of a refusal that has no log.
+    assert has_element?(view, "#flash-error", "Build failed. The reason is in Output.")
+
     render_submit(view, "compile", %{"reference" => @built})
     assert has_element?(view, ~s(option[value="#{@built}"][selected]))
 
@@ -88,14 +91,14 @@ defmodule PrismWeb.BuildsLiveTest do
   end
 
   # A refusal holds the build's whole log: the notice stands over the page,
-  # so it says in a line that the build failed and where the log is.
+  # so it says in a line that the build failed and where the reason is.
   test "a failed build's log is read in Output, line by line, and never in the notice",
        %{view: view} do
     log = "Compilation failed (exit 101): output: error[E0433]\noutput:   at src/lib.rs:3:5"
     send(view.pid, {:build_complete, {:error, log}})
 
     notice = element(view, "#flash-error")
-    assert render(notice) =~ "Build failed. The reason and the log are in Output."
+    assert render(notice) =~ "Build failed. The reason is in Output."
     refute render(notice) =~ "E0433"
     # The element's own markup: a match on its text runs the lines together.
     assert view |> element(~s([data-test="build-refusal"].whitespace-pre-wrap)) |> render() =~ log

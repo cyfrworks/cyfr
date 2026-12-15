@@ -159,7 +159,7 @@ defmodule PrismWeb.BuildsLive do
      |> put_flash(:info, "Build completed successfully.")}
   end
 
-  # A refusal carries the build's whole log, which Output shows and the
+  # A refusal may carry the build's whole log, which Output shows and the
   # notice only points at.
   def handle_info({:build_complete, {:error, reason}}, socket) do
     socket = assign(socket, :build_timeout, nil)
@@ -170,7 +170,7 @@ defmodule PrismWeb.BuildsLive do
      |> assign(:build_output, %{error: reason})
      |> assign(:building, false)
      |> assign(:build_id, nil)
-     |> put_flash(:error, "Build failed. The reason and the log are in Output.")}
+     |> put_flash(:error, "Build failed. The reason is in Output.")}
   end
 
   def handle_info({:task_timeout, :build, token}, socket) do

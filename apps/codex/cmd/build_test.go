@@ -42,48 +42,68 @@ func TestBuildValidate_PrintsTheRefusalAsGiven(t *testing.T) {
 	}
 }
 
-// A build that fails prints its log once, as it ran, and ends on the
-// failure: the refusal carries the log again, and its last line may be a
-// harmless warning. A line the progress did not bring is still shown, and
-// --json keeps the refusal whole.
+// A build that fails prints its log once, as many times a line as the build
+// said it, and ends on the failure, however much of the progress arrived:
+// the refusal carries the whole log again, and its last line may be a
+// harmless warning. A refusal that carries no log, and any under --json, is
+// said as it came.
 func TestBuildCompile_AFailedBuildsLogIsPrintedOnceAndTheFailureLast(t *testing.T) {
-	progress := func(phase, message string) string {
-		line, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "method": "notifications/progress",
-			"params": map[string]any{"phase": phase, "message": message}})
-		return "data: " + string(line) + "\n\n"
-	}
-	sentence := "Compilation failed (exit 101)"
-	whole := sentence + ": preparing: Preparing source files...\noutput: error[E0433]: no `exports`\noutput: lost on the way\noutput: warning: generated 1 warning"
-	result, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "result": map[string]any{
-		"isError": true, "content": []any{map[string]any{"type": "text", "text": whole}}}})
+	const failure = "Compilation failed (exit 101)"
+	const start = "preparing: Preparing source files..."
+	const reason = "output: error[E0433]: no `exports`"
+	const margin = "output:   |"
+	const warning = "output: warning: generated 1 warning"
+	whole := failure + ": " + strings.Join([]string{start, reason, margin, margin, warning}, "\n")
+	const full = "Build capacity is full (3 concurrent) — retry shortly"
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/event-stream")
-		io.WriteString(w, progress("preparing", "Preparing source files...")+
-			progress("output", "error[E0433]: no `exports`")+
-			progress("output", "warning: generated 1 warning")+
-			progress("error", "Build failed")+
-			"data: "+string(result)+"\n\n")
-	}))
-	t.Cleanup(srv.Close)
-	t.Setenv("HOME", t.TempDir())
-	t.Setenv("CYFR_TOKEN", "cyfr_sk_test")
+	for _, c := range []struct {
+		name, refusal, last string
+		progress, after     []string
+	}{
+		{"all of the progress", whole, failure, []string{start, reason, margin, margin, warning, "error: Build failed"}, nil},
+		{"a line lost on the way", whole, failure, []string{start, margin, margin, warning}, []string{reason}},
+		{"cut after a repeated line's first", whole, failure, []string{start, reason, margin}, []string{margin, warning}},
+		{"the first line lost", whole, failure, []string{reason, margin, margin, warning}, []string{start}},
+		{"no progress", whole, failure, nil, []string{start, reason, margin, margin, warning}},
+		{"a refusal with no log", full, full, []string{"error: Build failed"}, nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				for _, line := range c.progress {
+					phase, message, _ := strings.Cut(line, ": ")
+					packet, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "method": "notifications/progress",
+						"params": map[string]any{"phase": phase, "message": message}})
+					io.WriteString(w, "data: "+string(packet)+"\n\n")
+				}
+				io.WriteString(w, "data: "+toolError("unavailable", c.refusal)+"\n\n")
+			}))
+			t.Cleanup(srv.Close)
+			t.Setenv("HOME", t.TempDir())
+			t.Setenv("CYFR_TOKEN", "cyfr_sk_test")
 
-	_, stderr, status := run(t, srv.URL, "build", "compile", "r:local.bad:0.1.0")
-	want := "Compiling r:local.bad:0.1.0...\n" +
-		"[preparing] Preparing source files...\n" +
-		"[output] error[E0433]: no `exports`\n" +
-		"[output] warning: generated 1 warning\n" +
-		"[error] Build failed\n" +
-		"output: lost on the way\n" +
-		"Error: Compile failed: " + sentence + "\n"
-	if stderr != want || status != exitFailure {
-		t.Errorf("a failed build exits %d and says\n%s\nwant exit %d and\n%s", status, stderr, exitFailure, want)
-	}
+			want := "Compiling r:local.bad:0.1.0...\n"
+			for _, line := range c.progress {
+				phase, message, _ := strings.Cut(line, ": ")
+				want += "[" + phase + "] " + message + "\n"
+			}
+			shown := want
+			for _, line := range c.after {
+				want += line + "\n"
+			}
+			want += "Error: Compile failed: " + c.last + "\n"
 
-	_, stderr, status = run(t, srv.URL, "build", "compile", "r:local.bad:0.1.0", "--json")
-	encoded, _ := json.Marshal(map[string]string{"class": "", "message": whole})
-	if !strings.HasSuffix(stderr, "\n"+string(encoded)+"\n") || status != exitFailure {
-		t.Errorf("--json exits %d and says\n%s\nwant exit %d and the refusal whole", status, stderr, exitFailure)
+			_, stderr, status := run(t, srv.URL, "build", "compile", "r:local.bad:0.1.0")
+			if stderr != want || status != exitFailure {
+				t.Errorf("a failed build exits %d and says\n%s\nwant exit %d and\n%s", status, stderr, exitFailure, want)
+			}
+
+			encoded, _ := json.Marshal(map[string]string{"class": "unavailable", "message": c.refusal})
+			want = shown + string(encoded) + "\n"
+			_, stderr, status = run(t, srv.URL, "build", "compile", "r:local.bad:0.1.0", "--json")
+			if stderr != want || status != exitFailure {
+				t.Errorf("--json exits %d and says\n%s\nwant exit %d and\n%s", status, stderr, exitFailure, want)
+			}
+		})
 	}
 }

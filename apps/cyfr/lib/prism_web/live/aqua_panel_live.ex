@@ -254,8 +254,9 @@ defmodule PrismWeb.AquaPanelLive do
       # A thread with people being made, until its answer comes.
       |> assign(:creating?, false)
       |> assign(:error, nil)
-      # The names a new thread could not add, each with why, until someone
-      # is added there, another thread is picked or it is dismissed.
+      # The names a new thread could not add, each with why, until each is
+      # added there, the person leaves it or turns to another thread, or it
+      # is dismissed.
       |> assign(:unadded, [])
       # What the pane was last told, `{room, paste_to}` and in sight.
       |> assign(:told_room, nil)
@@ -469,8 +470,8 @@ defmodule PrismWeb.AquaPanelLive do
   defp turn_own(socket, thread),
     do: socket |> drop_external() |> assign(:showing, "thread") |> show(thread)
 
-  # What the list's red line says ends with the act that went through after
-  # it, as a page's refusal does (the FlashAutoHide hook).
+  # What the list's red line says, ended whole: dismissed, or the person
+  # left the chat or turned to another thread.
   defp end_refusal(socket), do: socket |> assign(:error, nil) |> assign(:unadded, [])
 
   defp show(socket, thread) do
@@ -804,7 +805,7 @@ defmodule PrismWeb.AquaPanelLive do
   # after the person's read mark, read under the person's own session. A
   # list that cannot be read is said and the rows stay as they were; a
   # reading that succeeds leaves what was said standing until the person
-  # dismisses it or does something that goes through (`end_refusal/1`).
+  # dismisses it or turns to another thread (`end_refusal/1`).
   defp read_external(socket) do
     ctx = socket.assigns.context
 
@@ -1453,12 +1454,12 @@ defmodule PrismWeb.AquaPanelLive do
     socket =
       if match?(%{external: %{id: ^id}}, socket.assigns), do: drop_external(socket), else: socket
 
-    {:noreply, socket |> assign(:error, nil) |> assign(:notice, {:info, sentence})}
+    {:noreply, socket |> end_refusal() |> assign(:notice, {:info, sentence})}
   end
 
-  # The chat added someone.
-  def handle_info({:person_added, id}, %{assigns: %{external: %{id: id}}} = socket),
-    do: {:noreply, end_refusal(socket)}
+  # The chat added someone: a refusal of that name there is answered.
+  def handle_info({:person_added, id, name}, %{assigns: %{external: %{id: id}}} = socket),
+    do: {:noreply, update(socket, :unadded, &List.keydelete(&1, name, 0))}
 
   # The screen shows another subject: the list marks it, and an open panel
   # turns to it unless the thread it shows belongs there; a closed one

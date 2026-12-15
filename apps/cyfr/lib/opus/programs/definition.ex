@@ -394,18 +394,15 @@ defmodule Opus.Programs.Definition do
   # The first host the keeper's list would not take, said by name; a list
   # whose every host is right by how many it may name.
   defp hosts_refusal([_ | _] = hosts) do
-    wrong = Enum.find(hosts, &(not Prima.Destination.exact_host?(&1)))
-    twice = List.first(hosts -- Enum.uniq(hosts))
-
-    cond do
-      wrong != nil ->
+    case {Enum.reject(hosts, &Prima.Destination.exact_host?/1), hosts -- Enum.uniq(hosts)} do
+      {[wrong | _], _repeated} ->
         "#{inspect(wrong)} is not an exact, lowercase hostname: " <>
           "no wildcard, scheme, port, address or trailing dot"
 
-      twice != nil ->
-        "#{inspect(twice)} is named twice: name each host once"
+      {[], [repeated | _]} ->
+        "#{inspect(repeated)} is named more than once: name each host once"
 
-      true ->
+      {[], []} ->
         hosts_refusal([])
     end
   end

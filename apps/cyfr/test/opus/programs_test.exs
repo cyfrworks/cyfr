@@ -1968,7 +1968,8 @@ defmodule Opus.ProgramsTest do
             {["API.anthropic.com"], ~s("API.anthropic.com" is not)},
             {["1.1.1.1"], ~s("1.1.1.1" is not)},
             {["2606:4700::1111"], ~s("2606:4700::1111" is not)},
-            {["a.example", "a.example"], ~s("a.example" is named twice)},
+            {["a.example", nil, "*.anthropic.com"], "nil is not an exact"},
+            {List.duplicate("a.example", 3), ~s("a.example" is named more than once)},
             {many, "A program's hosts are a list of 1 to 32"},
             {"api.anthropic.com", "A program's hosts are a list of 1 to 32"}
           ] do
