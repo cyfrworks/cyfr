@@ -15,6 +15,7 @@ defmodule Cyfr.BusPayloadTest do
   alias Cyfr.Bus.{
     ApiKeys,
     AthanorArchived,
+    AgentsChanged,
     Attention,
     Build,
     CallerInvalidated,
@@ -138,6 +139,7 @@ defmodule Cyfr.BusPayloadTest do
       FrameCredential.new(:revoked, "usr_payload", "fcr_payload"),
       Notify.new(@actor, :schedule_failed, %{schedule_id: "s", execution_id: "e"}),
       PacksChanged.new(@actor),
+      AgentsChanged.new(@actor),
       Ping.new(1),
       InstanceEvent.new(:opened, @instance),
       ScheduleCompleted.new(@actor),

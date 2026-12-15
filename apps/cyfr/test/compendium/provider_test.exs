@@ -143,6 +143,43 @@ defmodule Compendium.ProviderTest do
                read(anon, "compendium://assets/r:local.anon-read:1.0.0/README.md")
     end
 
+    # N11: what the API key checkbox says entry_read lets a key read: an
+    # entry's metadata and its files, a local one's included.
+    test "entry_read gates an entry's metadata and files, a local one's included",
+         %{ctx: ctx} do
+      {:ok, _} =
+        Registry.publish_bytes(ctx, @valid_wasm, %{name: "asset-test", version: "1.0.0"},
+          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+        )
+
+      Arca.Test.UnitFixtures.unit_write!(
+        ctx,
+        ["entries", "local", "r", "asset-test", "1.0.0"],
+        "config.json",
+        "an unpublished file"
+      )
+
+      key = fn perms -> %{ctx | auth_method: :api_key, permissions: MapSet.new(perms)} end
+
+      for uri <- [
+            "compendium://entries/r:local.asset-test:1.0.0",
+            "compendium://assets/r:local.asset-test:1.0.0/config.json"
+          ] do
+        assert {:error, %Prima.Refusal{reason: {:missing_permission, :entry_read}}} =
+                 read(key.([]), uri)
+
+        assert {:ok, _} = read(key.([:entry_read]), uri)
+      end
+
+      assert {:ok, %{content: bytes}} =
+               read(
+                 key.([:entry_read]),
+                 "compendium://assets/r:local.asset-test:1.0.0/config.json"
+               )
+
+      assert Base.decode64!(bytes) == "an unpublished file"
+    end
+
     test "reads asset from entry directory", %{ctx: ctx} do
       {:ok, _entry} =
         Registry.publish_bytes(
@@ -1019,7 +1056,7 @@ defmodule Compendium.ProviderTest do
                  "reference" => "r:local.pushed-tool:1.0.0"
                })
 
-      assert err_msg(reason) =~ "push tokens on the Registry page"
+      assert err_msg(reason) =~ "get a push token on the Registry page"
       refute_received {:registry_request, _}
     end
 
@@ -1044,7 +1081,7 @@ defmodule Compendium.ProviderTest do
                  "reference" => "r:local.pushed-tool:1.0.0"
                })
 
-      assert err_msg(reason) =~ "push tokens on the Registry page"
+      assert err_msg(reason) =~ "get a push token on the Registry page"
       assert {:error, :not_found} = Registry.CredentialStore.get(ctx, registry, "testns")
     end
 
@@ -1889,7 +1926,7 @@ defmodule Compendium.ProviderTest do
                  })
 
         assert Sanctum.Refusals.render(reason) ==
-                 "This CYFR holds no push token for alice: sync your push tokens on the Registry page."
+                 "This CYFR holds no push token for alice: get a push token on the Registry page."
       end
     end
 

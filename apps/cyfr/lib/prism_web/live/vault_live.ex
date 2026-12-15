@@ -740,6 +740,11 @@ defmodule PrismWeb.VaultLive do
   defp rotate_form(entry_id), do: "vault-rotate-form-" <> entry_id
   defp create_form, do: "vault-create-form"
 
+  # The empty Hosts box's grey words, which ask for a host and so are never
+  # read as one already in it.
+  defp hosts_placeholder(hosts) when hosts in [nil, []], do: "Type a host"
+  defp hosts_placeholder(hosts), do: "Type " <> Enum.join(hosts, " ")
+
   defp fields_placeholder(%{fields: [field | _]}), do: field <> "=…"
   defp fields_placeholder(_no_hint), do: "API key=…"
 
@@ -2052,11 +2057,11 @@ defmodule PrismWeb.VaultLive do
         <.input
           name="destination_hosts"
           required
-          placeholder={if @hosts in [nil, []], do: "api.example.com", else: Enum.join(@hosts, " ")}
+          placeholder={hosts_placeholder(@hosts)}
           value={Enum.join(Map.get(@to, "hosts", []), " ")}
         />
         <p :if={@hosts not in [nil, []]} class="mt-1 text-xs text-gray-400" data-test="need-hint">
-          It sends the key to {Enum.join(@hosts, ", ")}.
+          The reagent sends the key to {Enum.join(@hosts, ", ")}: type that here.
         </p>
       </div>
       <div class="grid grid-cols-2 gap-4">

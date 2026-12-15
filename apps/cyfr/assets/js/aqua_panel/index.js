@@ -156,8 +156,18 @@ export const AquaPanel = {
     const target = event.target
     if (!target || !target.closest) return
     if (target.closest("[data-aqua-menu-toggle]")) return this.menuOpen() ? this.closeMenu() : this.openMenu()
-    if (!target.closest("[data-aqua-handle]")) return
-    if (this.pulledLast) return (this.pulledLast = false)
+    // A press of the handle switched the level as it ended (`up`): the
+    // click it makes is swallowed wherever it lands, which under the
+    // sheet's pointer capture is the sheet, not the handle. Enter or Space
+    // on the handle, a click no pointer made (`detail` 0), switches it here
+    // even after a tap that made no click.
+    const pressed = this.pulledLast
+    this.pulledLast = false
+    if (!target.closest("[data-aqua-handle]") || (pressed && event.detail !== 0)) return
+    this.switchLevel()
+  },
+
+  switchLevel() {
     this.level = this.level === "full" ? "rest" : "full"
     this.draw()
   },
@@ -235,8 +245,8 @@ export const AquaPanel = {
     const g = this.end(event.pointerId)
     if (!g) return
     const dy = event.clientY - g.y
-    if (Math.abs(dy) < PULL_MIN_PX) return this.draw()
     this.pulledLast = true
+    if (Math.abs(dy) < PULL_MIN_PX) return this.switchLevel()
     const level = settled(this.level, dy, g.space)
     if (level === "closed") {
       this.draw(sheet("rest", g.space))

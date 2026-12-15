@@ -132,7 +132,7 @@ Running what you added and answering CYFR's questions need only your session. A 
 - re-enabling an API key or a webhook after a declared restore;
 - allowing a declared action always, for every caller;
 
-A request to the registry that your passkey signs, over the exact operation the account page shows in words, is that operation's own confirmation: **Sync push tokens** and verifying a publisher namespace on the Registry page ask nothing more.
+A request to the registry that your passkey signs, over the exact operation the account page shows in words, is that operation's own confirmation: **Get a push token** and verifying a publisher namespace on the Registry page ask nothing more.
 
 Asking for one opens a pending confirmation of that exact change, shown with a preview CYFR stores: the change, what it concerns, the athanor and the CYFR. It lives `confirmation_seconds` (five minutes by default). The client that asked holds a secret for it that no other client sees, and only that client completes the change; every other client names the request by its public ref. That client may also withdraw its own request while it waits, confirmed or not, with the same secret and the same credential: `cyfr` does when you press Ctrl-C at its wait, and says in one line what became of the request.
 
