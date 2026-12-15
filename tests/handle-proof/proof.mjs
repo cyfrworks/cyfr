@@ -262,8 +262,9 @@ async function heldKey(keys) {
 
 // "Get a push token" on A's Registry page: a registry request the passkey
 // signs at the sign page in the tab the system layer opens; the tab comes
-// back to A, which completes the request and says what it did. Answers
-// what the sign page asked and the tab's flash.
+// back to A, which completes the request and says what it did until
+// Continue is pressed, which leads back to the Registry page. Answers what
+// the sign page asked, what A said and where Continue led.
 async function sync(desk, keys, registryPage) {
   await desk.goto(registryPage);
   await connected(desk);
@@ -273,12 +274,12 @@ async function sync(desk, keys, registryPage) {
   ]);
   try {
     const asked = await usePasskey(tab, keys);
-    const back = asked.returned ? await landing(tab, AHome) : { landed: false };
-    const flash = back.landed
-      ? await tab.waitForSelector("#flash-info, #flash-error, #desk-flash-info, #desk-flash-error", { timeout: 60_000 })
-        .then((el) => el.innerText()).then((t) => t.replace(/\s+/g, " ").replace(/\s*×$/, "").trim()).catch(() => "")
+    const said = asked.returned
+      ? (await tab.locator('[data-test="registry-done"]').innerText({ timeout: 60_000 }).catch(() => "")).replace(/\s+/g, " ").trim()
       : "";
-    return { what: asked.what, landed: back.landed, error: back.error ?? asked.error ?? null, flash };
+    if (said) await tab.locator('[data-test="registered-continue"]').click();
+    const back = said ? await landing(tab, AHome) : { landed: false };
+    return { what: asked.what, landed: back.landed, error: back.error ?? asked.error ?? null, said };
   } finally {
     await keys.sync();
     await tab.close().catch(() => {});
@@ -482,7 +483,7 @@ async function main(chromium) {
   await park(desk);
   record.sync = synced;
   row("sync", synced.landed && /^Create a publishing token named “.+” at registry\.test$/.test(synced.what ?? "") &&
-    synced.flash.includes("You have a new push token."),
+    synced.said.includes("You have a new push token."),
   "Get a push token at A: the sign page shows the registry request in words, the passkey signs it, and A completes it", synced);
 
   // The sign page's completion reads the registry's terms version inside
@@ -577,7 +578,7 @@ async function main(chromium) {
   const unavailable = (await ask({ op: "refusal", cell: "a", reason: "registry_unavailable" })).sentence;
   record.banned_sync = refused;
   await claim("ban:a.sync_refused", "A's next sync shows banned's sentence, which no other sync refusal shares",
-    async () => ({ shown: refused.flash, shared_with: S.refusals.banned.shared_with }), {
+    async () => ({ shown: refused.said, shared_with: S.refusals.banned.shared_with }), {
       controls: [
         { field: ".shown", says: "registry_unavailable's sentence", corrupt: (o) => ({ ...o, shown: `That did not go through: ${unavailable}` }) },
         { field: ".shared_with", says: "a refusal sharing the sentence", corrupt: (o) => ({ ...o, shared_with: ["registry_unavailable"] }) },
