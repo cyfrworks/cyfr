@@ -253,6 +253,20 @@ defmodule Opus.Programs.TerminalTest do
       assert said.(key) == {"not running", "not running"}
     end
 
+    # The service refuses one status: an answer that read it twice said
+    # "unknown" beside the running program its second read found.
+    test "get's status and its programs are one read of the service", %{
+      ctx: ctx,
+      row: row,
+      fake: fake
+    } do
+      {_id, _session} = start!(ctx, row)
+      Scripted.refuse_once(fake, "status", "status_too_large")
+
+      assert {:ok, %{status: "unknown", programs: nil}} =
+               Operations.handle("programs", ctx, %{"action" => "get", "name" => row.name})
+    end
+
     test "is refused for what is not an enabled program of the caller's athanor, and for a bad size or bad words",
          %{ctx: ctx} do
       remote =
