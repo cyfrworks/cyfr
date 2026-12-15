@@ -122,6 +122,22 @@ test("a content page opens the device's confirmations in a window of their own, 
   assert.equal(contentOpen("https://evil.example/", ready), "deny")
 })
 
+test("the device's own page opens its terms in the person's browser, the account service's own page too, and the app's other pages open none", () => {
+  for (const state of [ready, linux]) {
+    for (const by of [LOOPBACK + "/", LOOPBACK + "/unlock", LOOPBACK + "/setup"]) {
+      assert.equal(contentOpen(account + "/legal/terms", state, by), "external", by)
+      assert.equal(contentOpen("https://registry.example.com/terms", state, by), "external", by)
+      for (const url of [home + "/", LOOPBACK + "/unlock", "javascript:alert(1)", "file:///etc/passwd", "http://localhost:9/", "https://ada:secret@example.org/"]) {
+        assert.equal(contentOpen(url, state, by), "deny", `${by} ${url}`)
+      }
+    }
+    for (const by of ["/bootstrap/", "/bootstrap/again", "/%62ootstrap/", "/rail/", "/update/"]) {
+      assert.equal(contentOpen(account + "/legal/terms", state, LOOPBACK + by), "deny", by)
+    }
+  }
+  assert.equal(contentOpen(account + "/legal/terms", before, LOOPBACK + "/"), "deny", "no CYFR open")
+})
+
 test("a web link the selected CYFR's own page opens goes to the person's browser, and no other address and no other page's", () => {
   const page = home + "/threads/thr_1"
   for (const state of [ready, linux]) {
@@ -133,7 +149,7 @@ test("a web link the selected CYFR's own page opens goes to the person's browser
     home + "/", home + "/threads", account + "/", account + "/account/new#x", LOOPBACK + "/", LOOPBACK + "/unlock", "not an address"]) {
     assert.notEqual(contentOpen(url, ready, page), "external", url)
   }
-  for (const by of ["", LOOPBACK + "/bootstrap/#road=passkey", LOOPBACK + "/", account + "/account/sign#x",
+  for (const by of ["", LOOPBACK + "/bootstrap/#road=passkey", LOOPBACK + "/rail/", account + "/account/sign#x",
     "https://example.org/", "http://" + new URL(home).host + "/", "about:blank", "not an address"]) {
     assert.equal(contentOpen("https://example.org/", ready, by), "deny", `from ${by}`)
   }

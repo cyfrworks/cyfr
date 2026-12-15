@@ -489,6 +489,39 @@ describe("/account/add and /account/devices", () => {
     assert.equal(await adding(env, await here(env), key).sign(), "listed")
   })
 
+  test("another device's link opened in the same tab shows that device's code, and the last one's is gone", async () => {
+    const net = world()
+    const link = ({public: key, kid}) => `#${new URLSearchParams({key, alg: "ed25519", kind: "device", code: kid.slice(7, 23)})}`
+    const [first, second] = [identity.keys.device_1, identity.keys.device_2]
+    const heard = {}
+    let doc
+    let loads = 0
+    // The tab: each load is the page's HTML and its script anew, over the
+    // address as it is then.
+    const load = async () => {
+      doc = Object.assign(documentFor("add"), {body: {dataset: {page: "add"}, hidden: false}})
+      globalThis.document = doc
+      await import(`../../account/main.js?load=${++loads}`)
+      await new Promise((resolve) => setTimeout(resolve, 20)) // sleep-ok: the page's read of its configuration
+    }
+    const location = {origin: ORIGIN, hostname: RP_ID, hash: link(first), reload: () => (location.reloading = load())}
+    globalThis.window = {location, localStorage: memoryStorage(), fetch: net.fetch, addEventListener: (type, then) => (heard[type] = then)}
+    try {
+      await load()
+      assert.equal(doc.getElementById("device-code").textContent, first.kid.slice(7, 23))
+      const before = doc
+      location.hash = link(second)
+      heard.hashchange?.()
+      assert.equal(before.body.hidden, true, "the last device's code is out of sight at once")
+      await location.reloading
+      assert.equal(doc.getElementById("device-code").textContent, second.kid.slice(7, 23))
+      assert.deepEqual([doc.getElementById("ask").hidden, doc.getElementById("added").hidden], [false, true])
+    } finally {
+      delete globalThis.window
+      delete globalThis.document
+    }
+  })
+
   test("refuses a link whose code is not its key's, or that names another kind", async () => {
     const device = identity.keys.device_1
     const good = {key: device.public, alg: "ed25519", kind: "device", code: device.kid.slice(7, 23)}

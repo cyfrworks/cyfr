@@ -221,18 +221,25 @@ func (s *Service) ask(run context.Context, epoch uint64, home string, from shell
 			return answer{Error: lockedSentence}
 		case !s.stillJoining(t):
 			return answer{Error: stoppedAsking(home)}
-		case errors.Is(err, link.ErrRelayUnreached):
-			a := joinAt(home, t.key)
-			if a.Join != nil {
-				a.Join.Offline = true
-			}
-			return a
-		case !errors.Is(err, link.ErrNotLetIn):
-			return answer{Error: "The link to " + home + " did not answer. Check this computer's connection, then connect again."}
 		}
-		return joinAt(home, t.key)
+		return t.unanswered(err)
 	}
 	return s.elsewhere(run, epoch, home, from, t)
+}
+
+// unanswered is the chooser's answer to an ask through t that failed with
+// err: this computer's request while t's CYFR does not let it in or the
+// relay is out of reach, which the answer says, else a sentence.
+func (t *through) unanswered(err error) answer {
+	offline := errors.Is(err, link.ErrRelayUnreached)
+	if !offline && !errors.Is(err, link.ErrNotLetIn) {
+		return answer{Error: "The link to " + t.home + " did not answer. Check this computer's connection, then connect again."}
+	}
+	a := joinAt(t.home, t.key)
+	if a.Join != nil {
+		a.Join.Offline = offline
+	}
+	return a
 }
 
 // answeredFor is a, the answer to a Connect at a CYFR reached by its link
@@ -391,7 +398,8 @@ func hostPort(u *url.URL) string {
 // link's token or an invitation's code, handed to the first hello and to
 // main, and the code its entry keeps, to the first hello alone. Handed
 // on, none is held in t any more. With no t it
-// changes nothing; a t closed serves no route.
+// changes nothing; a t closed serves no route. The shell asks through t
+// too, once that CYFR stops answering it (shell.Config.Ask).
 func (t *through) routed(cfg *shell.Config, proposal *Message) error {
 	if t == nil {
 		return nil
@@ -415,7 +423,7 @@ func (t *through) routed(cfg *shell.Config, proposal *Message) error {
 	case link.Invite:
 		proposal.Invite = t.secret
 	}
-	cfg.Invitation = t.kept
+	cfg.Invitation, cfg.Ask = t.kept, t.tunnel.Ask
 	t.role, t.secret, t.kept = link.Reach, "", ""
 	return nil
 }

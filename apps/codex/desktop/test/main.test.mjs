@@ -1744,6 +1744,22 @@ test("a confirmation window whose page is lost or failed to load closes alone, t
   }
 })
 
+test("a second press shows the confirmation's one window, read again, and never a second", async () => {
+  await signedIn()
+  const page = content()
+  const opened = confirmationOpened(page)
+  let shown = 0
+  opened.focus = () => { shown++ }
+  for (const ref of ["cfm_1", "cfm_2"]) {
+    const url = `http://127.0.0.1:7340/confirm?ref=${ref}`
+    assert.equal(page.webContents.opens({url}).action, "deny", "no second window")
+    assert.equal(opened.webContents.url, url)
+  }
+  assert.equal(shown, 2)
+  opened.destroy()
+  assert.equal(page.webContents.opens({url: "http://127.0.0.1:7340/confirm?ref=cfm_3"}).action, "allow", "once it closed, a press opens one")
+})
+
 test("a confirmation window's load given up, or a frame's that failed, leaves it open", async () => {
   await signedIn()
   const opened = confirmationOpened(content())
