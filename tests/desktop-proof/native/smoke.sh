@@ -52,6 +52,8 @@
 set -uo pipefail
 # shellcheck source=../sandbox.sh
 . "$(dirname "${BASH_SOURCE[0]}")/../sandbox.sh"
+# shellcheck source=processes.sh
+. "$(dirname "${BASH_SOURCE[0]}")/processes.sh"
 
 APP=${1:-}
 # Git Bash reads a Windows path too; the checks below want its own.
@@ -88,8 +90,9 @@ fi
 
 FAILED=0
 CHECKS=0
-STARTED=() # the process id of each app and listener the run started
+STARTED=() # the shell's child of each app and listener the run started
 WHY=
+ANSWER=
 
 pass() { CHECKS=$((CHECKS + 1)); echo "PASS $1${2:+: $2}"; }
 fail() { CHECKS=$((CHECKS + 1)); FAILED=$((FAILED + 1)); echo "FAIL $1: $2"; }
@@ -103,55 +106,33 @@ fail() { CHECKS=$((CHECKS + 1)); FAILED=$((FAILED + 1)); echo "FAIL $1: $2"; }
 # to 64 s on windows-11-arm against pwsh's 0.6 s, longer than the checks'
 # bounds.
 
-# Every running process as `PID PPID ARGS`, a line each; a zombie is none.
-# It fails when the system's list does.
-procs() {
-  if [ "$OS" = windows ]; then
-    pwsh -NoProfile -NonInteractive -Command \
-      '$ErrorActionPreference = "Stop"; Get-CimInstance Win32_Process | ForEach-Object { "{0} {1} {2}" -f $_.ProcessId, $_.ParentProcessId, $_.CommandLine }' | tr -d '\r'
-  else
-    ps -A -ww -o pid= -o ppid= -o stat= -o args= | awk '$3 !~ /^Z/ { $3 = ""; print }'
-  fi
-}
-
-# The processes below PID, as `PID ARGS`, a line each. It fails when they
-# cannot be listed, as when PID itself is not in the list.
-descendants() {
-  procs | awk -v root="$1" '
-    { pid = $1; parent[pid] = $2; $1 = ""; $2 = ""; sub(/^ +/, ""); args[pid] = $0 }
-    END {
-      for (p in parent) {
-        q = p
-        for (i = 0; i < 64 && (q in parent); i++) {
-          q = parent[q]
-          if (q == root) { print p, args[p]; break }
-        }
-      }
-      exit !(root in parent)
-    }'
-}
 renderers() { descendants "$1" | awk '/--type=renderer/ { print $1 }'; }
 cyfr_of() { descendants "$1" | awk '/desktop-serve/ { print $1; exit }'; }
 
-# 0 when the processes were listed and none of PIDS (process ids, as procs
-# reads them) is among them.
-none_alive() {
-  local list found
-  list=$(procs) && [ -n "$list" ] || return 1
-  found=$(awk -v want=" $* " 'index(want, " " $1 " ")' <<<"$list") || return 1
-  [ -z "$found" ]
+# 0 when the processes were listed and none of ROWS, as descendants
+# printed them, still runs.
+none_left() {
+  local left
+  left=$(still "$1") && [ -z "$left" ]
 }
 
 # The system's id of the shell's child PID, which on Windows is not the
-# shell's own.
-ospid() { if [ "$OS" = windows ]; then cat "/proc/$1/winpid"; else echo "$1"; fi; }
+# shell's own, and is another before the child has become its program: it
+# is read once the program has said something, never as it is launched.
+ospid() { if [ "$OS" = windows ]; then cat "/proc/$1/winpid" 2>/dev/null; else echo "$1"; fi; }
 oskill() {
   if [ "$OS" = windows ]; then taskkill //F //PID "$1" >/dev/null 2>&1; else kill -KILL "$1" 2>/dev/null; fi
 }
-# How a person's system ends the app: SIGTERM, or on Windows the forced end
-# Task Manager's End task gives.
+# How a person's system ends the app, the shell's child PID: SIGTERM, or on
+# Windows the forced end Task Manager's End task gives; ANSWER is what the
+# system said to it.
 terminate() {
-  if [ "$OS" = windows ]; then taskkill //F //PID "$2" >/dev/null 2>&1; else kill -TERM "$1" 2>/dev/null; fi
+  if [ "$OS" = windows ]; then ANSWER=$(taskkill //F //PID "$(ospid "$1")" 2>&1); else ANSWER=$(kill -TERM "$1" 2>&1); fi
+}
+# unended PID: why the app, terminated, has not ended: what the system said
+# to its termination, and its row in the system's list.
+unended() {
+  echo "the app still ran 30 s after it was terminated, which answered '$ANSWER': $(procs | awk -v app="$(ospid "$1")" '$1 == app')"
 }
 
 # within_from CAUSE SECONDS COMMAND...: polls COMMAND until it succeeds, 1
@@ -230,14 +211,13 @@ silent() {
 exit_of() { CODE=0; wait "$1" || CODE=$?; }
 
 # launch NAME ARGS...: starts the app with ARGS, its output in
-# $RUN/NAME.log; LAUNCHED is the shell's child and LAUNCHED_OS its system id.
+# $RUN/NAME.log; LAUNCHED is the shell's child.
 launch() {
   local name=$1
   shift
   "$APP" "$@" >"$RUN/$name.log" 2>&1 &
   LAUNCHED=$!
-  LAUNCHED_OS=$(ospid "$LAUNCHED")
-  STARTED+=("$LAUNCHED_OS")
+  STARTED+=("$LAUNCHED")
 }
 
 # ready NAME PID: the app launched as NAME says ready and its chooser
@@ -252,20 +232,25 @@ ready() {
   within 20 answers || { WHY="it said ready, and $CHOOSER did not answer 200 within 20 s"; return 1; }
 }
 
-# ends NAME PID OSPID: the app terminated ends within 30 s, every process
-# below it with it, and 7340 stops answering; WHY says what stayed.
+# ends PID: the app, the shell's child PID, terminated ends within 30 s,
+# every process below it with it, and 7340 stops answering; WHY says what
+# stayed, which is then stopped.
 ends() {
-  local below ended
-  if ! below=$(descendants "$3" | awk '{ print $1 }' | tr '\n' ' '); then
+  local below ended left p
+  if ! below=$(descendants "$(ospid "$1")"); then
     WHY="the processes below the app could not be listed, so their end could not be seen"
     return 1
   fi
   ended=$SECONDS
-  terminate "$2" "$3"
-  within 30 gone "$2" || { WHY="the app still ran 30 s after it was terminated"; return 1; }
-  # shellcheck disable=SC2086 # the process ids, one word each
-  if [ -n "$below" ] && ! within 30 none_alive $below; then
-    WHY="a process it started still ran 30 s after it ended: $(procs | awk -v want=" $below " 'index(want, " " $1 " ")')"
+  terminate "$1"
+  within 30 gone "$1" || { WHY=$(unended "$1"); return 1; }
+  if ! within 30 none_left "$below"; then
+    if left=$(still "$below"); then
+      WHY="a process it started still ran 30 s after it ended, each as its id, its parent's, its start and its command line:"$'\n'"$left"
+      while read -r p _; do [ -z "$p" ] || oskill "$p"; done <<<"$left"
+    else
+      WHY="the processes below the app could not be listed after it ended, so their end could not be seen"
+    fi
     return 1
   fi
   within_from "$ended" 20 silent || { WHY="127.0.0.1:7340 was not seen free within 20 s of the app being terminated"; return 1; }
@@ -275,6 +260,9 @@ cleanup() {
   local p q below
   trap - EXIT INT TERM HUP
   for p in ${STARTED[@]+"${STARTED[@]}"}; do
+    # One that has ended has no process to stop, and its id may be another's.
+    ! gone "$p" || continue
+    p=$(ospid "$p")
     below=$(descendants "$p" | awk '{ print $1 }')
     oskill "$p"
     for q in $below; do oskill "$q"; done
@@ -336,8 +324,9 @@ done
 # ---- one app: startup, sandbox, second launch, renderer lost, terminated ----
 
 launch first
-FIRST=$LAUNCHED FIRST_OS=$LAUNCHED_OS
+FIRST=$LAUNCHED
 if ready first "$FIRST"; then
+  FIRST_OS=$(ospid "$FIRST")
   if within 30 has_window "$FIRST_OS"; then
     pass startup "ready, $CHOOSER answers 200 and the app's window is on the screen"
   else
@@ -406,7 +395,7 @@ if ready first "$FIRST"; then
     fi
   fi
 
-  if ends first "$FIRST" "$FIRST_OS"; then
+  if ends "$FIRST"; then
     pass terminate "the app, its cyfr and every process it started ended, and 7340 is free"
   else
     fail terminate "$WHY"
@@ -418,18 +407,18 @@ else
     [ "$check" != sandbox ] || [ "$OS" = linux ] || continue
     fail "$check" "not run: the app did not start"
   done
-  oskill "$FIRST_OS"
+  oskill "$(ospid "$FIRST")"
   within 30 gone "$FIRST"
 fi
 
 # ---- cyfr lost: the app keeps running without it ----
 
 launch lost
-LOST=$LAUNCHED LOST_OS=$LAUNCHED_OS
+LOST=$LAUNCHED
 if ! ready lost "$LOST"; then
   fail cyfr "not run: the app did not start: $WHY"
 else
-  child=$(cyfr_of "$LOST_OS")
+  child=$(cyfr_of "$(ospid "$LOST")")
   if [ -z "$child" ]; then
     fail cyfr "no cyfr desktop-serve runs below the app"
   else
@@ -442,7 +431,7 @@ else
     elif gone "$LOST"; then
       exit_of "$LOST"
       fail cyfr "the app ended with its cyfr: exit $CODE"
-    elif ! ends lost "$LOST" "$LOST_OS"; then
+    elif ! ends "$LOST"; then
       fail cyfr "the app kept running without its cyfr, and then: $WHY"
     else
       pass cyfr "$(grep -F 'CYFR: cyfr ended: ' "$RUN/lost.log" | head -1); the app kept running until it was terminated"
@@ -454,14 +443,14 @@ fi
 
 node -e "require('net').createServer().listen(7340, '127.0.0.1', () => console.log('holding 7340'))" >"$RUN/holder.log" 2>&1 &
 HOLDER=$!
-STARTED+=("$(ospid "$HOLDER")")
+STARTED+=("$HOLDER")
 # Its end, by the cleanup's kill, is not news.
 disown "$HOLDER"
 if ! within 20 said holder 'holding 7340'; then
   fail port "not run: the listener did not take 127.0.0.1:7340"
 else
   launch occupied
-  OCC=$LAUNCHED OCC_OS=$LAUNCHED_OS
+  OCC=$LAUNCHED
   sentence='CYFR: cyfr ended: another program holds 127.0.0.1:7340: close the app using port 7340, then open CYFR again'
   if ! within 60 said occupied "$sentence"; then
     fail port "the app did not say '$sentence' within 60 s"
@@ -469,8 +458,8 @@ else
     exit_of "$OCC"
     fail port "the app ended with its cyfr: exit $CODE"
   else
-    terminate "$OCC" "$OCC_OS"
-    if within 30 gone "$OCC"; then pass port "$sentence"; else fail port "the app still ran 30 s after it was terminated"; fi
+    terminate "$OCC"
+    if within 30 gone "$OCC"; then pass port "$sentence"; else fail port "$(unended "$OCC")"; fi
   fi
 fi
 
