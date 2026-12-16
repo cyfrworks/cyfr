@@ -191,15 +191,13 @@ defmodule PrismWeb.SetupLive do
           </p>
           <div :if={@step == :open} class="space-y-4">
             <p :if={!@set_up?} class="text-sm text-gray-300 leading-relaxed">
-              This link makes you this CYFR's administrator, with your @name.
+              This link makes you this CYFR's administrator.
             </p>
             <p :if={@set_up?} data-test="setup-set-up" class="text-sm text-gray-300 leading-relaxed">
-              This CYFR is already set up. This link makes you one of its administrators, with your @name.
+              This CYFR is already set up. This link makes you one of its administrators.
             </p>
             <p data-test="account-host" class="text-sm text-gray-400 leading-relaxed">
-              Your @name is kept at {@directory_host}. {if @signed_in,
-                do: "This button takes you there and brings you back here.",
-                else: "These buttons take you there and bring you back here."}
+              {if @signed_in, do: "This button takes", else: "These buttons take"} you to {@directory_host} and back.
             </p>
             <button
               :if={@signed_in}

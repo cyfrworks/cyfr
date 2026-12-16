@@ -89,7 +89,7 @@ defmodule PrismWeb.LoginLiveTest do
     assert has_element?(view, ~s([data-test="not-set-up"]))
     # A person at the address alone learns where the setup link is printed.
     assert view |> element(~s([data-test="setup-link-where"])) |> render() =~
-             ~r/<code[^>]*>cyfr up<\/code>\s+prints its setup link for a browser/
+             ~r/<code[^>]*>cyfr up<\/code>\s+prints the link;/
 
     # Over SSH that link is held back, so the page says what gets a person in.
     over_ssh = view |> element(~s([data-test="setup-over-ssh"])) |> render()
@@ -203,7 +203,7 @@ defmodule PrismWeb.LoginLiveTest do
     {:ok, view, html} = live(conn, ~p"/login")
 
     assert view |> element(~s([data-test="signed-in"])) |> render() =~
-             "This browser is signed in to this CYFR."
+             "You are signed in."
 
     assert has_element?(view, ~s([data-test="signed-in"] a[href="/"]), "Go to CYFR")
     refute has_element?(view, ~s([data-test="sign-in"]))
@@ -338,7 +338,7 @@ defmodule PrismWeb.LoginLiveTest do
     html = render_async(view, @answered_ms)
 
     assert view |> element(~s([data-test="sign-in-error"])) |> render() =~
-             "Too many browsers already ask to add a passkey to this account."
+             "Too many passkeys already wait for this account."
 
     refute has_element?(view, ~s([data-test="passkey-waiting"]))
     refute_vocabulary(html)

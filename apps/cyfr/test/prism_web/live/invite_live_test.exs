@@ -51,7 +51,7 @@ defmodule PrismWeb.InviteLiveTest do
            |> String.replace(~r{<time [^>]*data-local.*?</time>}s, "") =~ "UTC"
 
     assert view |> element(~s([data-test="account-host"])) |> render() =~
-             "Your @name is kept at dir.example. These buttons take you there and bring you back here."
+             "These buttons take you to dir.example and back."
 
     refute_vocabulary(html)
 

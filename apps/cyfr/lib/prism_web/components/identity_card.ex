@@ -36,7 +36,7 @@ defmodule PrismWeb.IdentityCard do
         class="space-y-2"
       >
         <p class="text-sm text-gray-300">
-          This CYFR does not know your @name yet. Type it, and CYFR checks it with cyfr.run.
+          This CYFR does not know your @name yet. Type it here.
         </p>
         <div class="flex flex-wrap items-center gap-2">
           <span class="text-gray-400">@</span>

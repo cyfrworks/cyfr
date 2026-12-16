@@ -212,8 +212,8 @@ export async function usePasskey(page, keys, { timeoutMs = STEP_MS } = {}) {
 
 // A sign-in at `home` from a browser whose passkey the browser refuses, as
 // one holding none for the account does: the sentence the sign page says,
-// whether it shows its ways on, whether it offers "Make a passkey to
-// approve" and that opens the page asking the account's name, whether
+// whether it shows its ways on, whether it offers "Make a passkey"
+// and that opens the page asking the account's name, whether
 // "Use your recovery code" carries the sign page's request, and the
 // recovery page it opens.
 export async function refusedPasskey(page, keys, home, { timeoutMs = STEP_MS } = {}) {

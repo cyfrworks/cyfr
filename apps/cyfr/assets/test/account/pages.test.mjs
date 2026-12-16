@@ -656,7 +656,7 @@ describe("/account/devices adds a passkey", () => {
     return {...account, passkeyEnv: account.env, env, browser, doc, press, removeRow, error: () => doc.getElementById("list-error").textContent}
   }
   const ceremonies = (browser) => browser.calls.map((call) => Object.keys(call)[0])
-  const KEPT = "Add a passkey tries the same addition again. It makes no new passkey."
+  const KEPT = "Press Add a passkey again to add the one you made."
   const NOT_ADDED =
     "A new passkey was made on your device but was not added to your account, so it signs in nowhere. Press Add a passkey to try again, or delete that passkey from your device."
 
@@ -716,7 +716,7 @@ describe("/account/devices adds a passkey", () => {
       throw refused()
     }
     await press()
-    assert.equal(error(), "The passkey was not used. Try again when you are ready.")
+    assert.equal(error(), "The passkey was not used. Try again.")
     assert.deepEqual(ceremonies(browser), ["create"])
 
     browser.create = create
@@ -772,7 +772,7 @@ describe("/account/devices adds a passkey", () => {
       await flow.send()
     }
     await press()
-    assert.equal(error(), "Your account changed while this page was open. Start again.")
+    assert.equal(error(), "Your account changed meanwhile. Start again.")
     assert.equal(env.wire.posts.length, 1)
     const refusedBody = env.wire.posts[0]
     assert.equal(net.logs.get(identifier).length, 3, "only the device landed")
@@ -817,7 +817,7 @@ describe("/account/devices adds a passkey", () => {
       }
     })
     await press()
-    assert.equal(error(), "This device or password manager already holds a passkey for this account. Make the new passkey on another one.")
+    assert.equal(error(), "This device or password manager already has your passkey. Make the new one on another.")
     assert.deepEqual(ceremonies(browser), ["create"])
     assert.deepEqual(browser.calls[0].create.exclude.map(b64), [identity.keys.passkey_1.credential_id, third.credential_id], "exactly the passkeys, no device")
     assert.deepEqual(env.wire.posts, [])
@@ -866,7 +866,7 @@ describe("/account/devices adds a passkey", () => {
       throw Object.assign(new Error("not allowed"), {name: "NotAllowedError"})
     }
     await removeRow(identity.keys.device_1.kid)
-    assert.equal(error(), "The passkey was not used. Try again when you are ready.")
+    assert.equal(error(), "The passkey was not used. Try again.")
     assert.equal(doc.getElementById("add-note").textContent, KEPT)
     assert.equal(doc.getElementById("add-note").hidden, false)
     browser.assert = sign
@@ -887,7 +887,7 @@ describe("/account/devices adds a passkey", () => {
     assert.equal(error(), "")
     browser.calls.length = 0
     await press()
-    assert.equal(error(), "Your account changed while this page was open. Start again.")
+    assert.equal(error(), "Your account changed meanwhile. Start again.")
     assert.deepEqual(browser.calls, [], "the kept addition was tried, with no ceremony")
     assert.equal(env.wire.posts.filter((body) => body === addition).length, 2)
     assert.equal(doc.getElementById("add-note").hidden, true, "and dropped")
@@ -976,7 +976,7 @@ describe("/account/recover", () => {
     await doc.getElementById("enter-code").click()
     doc.getElementById("keys").children[0].children[1].click()
     await doc.getElementById("keys").children[0].children[2].click()
-    assert.equal(doc.getElementById("account-error").textContent, "Your account changed while this page was open. Start again.")
+    assert.equal(doc.getElementById("account-error").textContent, "Your account changed meanwhile. Start again.")
     assert.equal(doc.getElementById("retry").hidden, true)
     assert.equal(env.wire.posts.length, 1)
     const kids = () => doc.getElementById("keys").children.map((row) => row["data-kid"])
@@ -1589,7 +1589,7 @@ test("a sign-in's request past its time offers to start it again on each page th
       const doc = documentFor(page)
       await run(doc, {...env, now: () => request.expires_at, location: {hash: `#${carried(signIn.fragments.requests[name])}`}})
       assert.equal(doc.getElementById("refused").hidden, false, page)
-      assert.equal(doc.getElementById("refused-text").textContent, "This request has expired. Go back to your CYFR and start again.")
+      assert.equal(doc.getElementById("refused-text").textContent, "This request has expired. Start again at your CYFR.")
       assert.equal(doc.getElementById("start-again").hidden, !offered, `${page} ${name}`)
       if (!offered) continue
       assert.equal(doc.getElementById("start-again").href, request.return)
@@ -1648,7 +1648,7 @@ describe("the CYFR app's sign-in, app_sign_in.json", () => {
         const doc = documentFor(page)
         await run(doc, {...environment(null, world()), userAgent: APP, location: {hash: `#${text}`}})
         assert.equal(doc.getElementById("refused").hidden, false, `${page}: ${name}`)
-        assert.equal(doc.getElementById("refused-text").textContent, "This link is not one this page can answer.")
+        assert.equal(doc.getElementById("refused-text").textContent, "This link does not work here.")
       }
     }
     for (const {name, fragment: text, ...done} of appSignIn.dones) {
@@ -1779,7 +1779,7 @@ describe("the CYFR app's sign-in, app_sign_in.json", () => {
     const replaced = added().length
     await press()
     assert.deepEqual([ended, added().length], [[], replaced])
-    assert.equal(error(), "That recovery code no longer works for its account.")
+    assert.equal(error(), "That recovery code no longer works.")
   })
 
   test("in a browser the same address is the page a browser shows: the device's code to compare, and the account's own page", async () => {
@@ -1814,7 +1814,7 @@ describe("ways on", () => {
     assert.equal(doc.getElementById("ways").hidden, true)
     assert.equal(doc.getElementById("recover-link").href, `recover#request=${text}`)
     await doc.getElementById("use-passkey").click()
-    assert.equal(doc.getElementById("ask-error").textContent, "The passkey was not used. Try again when you are ready.")
+    assert.equal(doc.getElementById("ask-error").textContent, "The passkey was not used. Try again.")
     assert.equal(doc.getElementById("ways").hidden, false)
     refuse = false
     await doc.getElementById("use-passkey").click()
@@ -1836,12 +1836,12 @@ describe("ways on", () => {
     })
     const click = (id) => doc.getElementById(id).click()
     await click("use-passkey")
-    assert.equal(doc.getElementById("ask-error").textContent, "The passkey was not used. Try again when you are ready.")
+    assert.equal(doc.getElementById("ask-error").textContent, "The passkey was not used. Try again.")
     assert.equal(doc.getElementById("ways").hidden, false)
     click("offer-start")
     doc.getElementById("offer-name").value = "Not A Name!"
     await click("offer-make")
-    assert.match(doc.getElementById("offer-error").textContent, /^A name is 1 to 39/)
+    assert.match(doc.getElementById("offer-error").textContent, /^Use lowercase letters, digits and single hyphens/)
     click("offer-back")
     assert.deepEqual([doc.getElementById("ask").hidden, doc.getElementById("ways").hidden], [false, false])
   })
@@ -1891,7 +1891,7 @@ describe("ways on", () => {
     assert.equal(doc.getElementById("ask").hidden, false)
     doc.getElementById("offer-start").click()
 
-    for (const [typed, said] of [["Not A Name!", "A name is 1 to 39"], ["nobody", "No one has that @name yet."]]) {
+    for (const [typed, said] of [["Not A Name!", "Use lowercase letters, digits and single hyphens"], ["nobody", "No one has that @name yet."]]) {
       doc.getElementById("offer-name").value = typed
       await doc.getElementById("offer-make").click()
       assert.match(doc.getElementById("offer-error").textContent, new RegExp(said))
@@ -1957,7 +1957,7 @@ describe("ways on", () => {
     fire()
     const error = await pending.then(() => assert.fail("answered"), (e) => e)
     assert.equal(error.reason, "timed_out")
-    assert.equal(words(error), "Your browser did not answer within two minutes, so this page stopped waiting. Try again.")
+    assert.equal(words(error), "That took too long. Try again.")
     const refusing = {get: async () => { throw refused() }}
     const cancelled = await passkeys(refusing, RP_ID, {limit: 5, timers}).assert({challenge: new Uint8Array(32)}).catch((e) => e)
     assert.equal(cancelled.name, "NotAllowedError")
@@ -1980,7 +1980,7 @@ describe("ways on", () => {
     const html = (page) => readFileSync(new URL(`../../account/${page}.html`, import.meta.url), "utf8")
     assert.match(html("new").match(/<section id="done"[\s\S]*?<\/section>/)[0], /<a href="devices">/)
     for (const page of ["new", "recover"]) assert.doesNotMatch(html(page), /nobody can make you another/i)
-    for (const page of ["devices", "add"]) assert.match(html(page), /<div id="ways" hidden>[\s\S]*?href="recover"[\s\S]*?Add a passkey with your recovery code/)
+    for (const page of ["devices", "add"]) assert.match(html(page), /<div id="ways" hidden>[\s\S]*?No passkey here\? <a href="recover">Use your recovery code/)
   })
 
   test("the new page asks what to call the person, the field read by that question, and asks nobody to make an account", () => {
@@ -1999,10 +1999,10 @@ describe("ways on", () => {
     const sign = readFileSync(new URL("../../account/sign.html", import.meta.url), "utf8")
     const ways = sign.slice(sign.indexOf('<div id="ways" hidden>'), sign.indexOf("</section>", sign.indexOf('<div id="ways" hidden>')))
     assert.ok(ways.indexOf('id="recover-link">Use your recovery code</a>') < ways.indexOf('id="offer-start"'))
-    assert.match(ways, /approve it where your account is signed in already: in the CYFR app, or on your CYFR box's screen/)
+    assert.match(ways, /approve it in the CYFR app or on your CYFR box/)
     assert.equal(sign.match(/recovery code/g).length, 1)
     assert.equal(sign.match(/id="offer-start"/g).length, 1)
     const offer = sign.match(/<section id="offer" hidden>[\s\S]*?<\/section>/)[0]
-    assert.match(offer, /approve that code in Settings, under Devices, in the CYFR app or on your CYFR box's screen/)
+    assert.match(offer, /Approve it in the CYFR app or on your CYFR box, under Devices/)
   })
 })

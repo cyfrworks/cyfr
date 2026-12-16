@@ -110,8 +110,7 @@ defmodule PrismWeb.LoginLive do
   @window_ms 60_000
   @ticket_ttl_ms 60_000
   @not_owner "This server is not accepting sign-ins right now. Try again in a moment."
-  @lost "This browser no longer holds the sign-in you began here, or a newer one replaced " <>
-          "it, so nobody was signed in. Begin again below."
+  @lost "This browser holds no such sign-in, so nobody was signed in. Start again below."
   @unavailable "The server could not sign you in just now. Try again."
   @rate_limited "Too many sign-ins from here. Try again in a minute."
   @signed_in_already "This browser is signed in already, from another tab."
@@ -549,9 +548,7 @@ defmodule PrismWeb.LoginLive do
         "refused there, Use your recovery code shows."
 
   defp sentence(:too_many_waiting),
-    do:
-      "Too many browsers already ask to add a passkey to this account. Each is forgotten " <>
-        "five minutes after it was asked: try again then."
+    do: "Too many passkeys already wait for this account. Try again in five minutes."
 
   defp sentence({:door, _reason}), do: Sanctum.Door.refusal_message()
   defp sentence(:unavailable), do: @unavailable
@@ -665,18 +662,18 @@ defmodule PrismWeb.LoginLive do
           <div :if={!@set_up and !@checking} data-test="not-set-up" class="space-y-3">
             <h2 class="text-lg font-medium text-white text-center">This CYFR is not set up yet</h2>
             <p class="text-sm text-gray-300 leading-relaxed">
-              Its first person sets it up, and administers it, by opening its setup link, or
-              by pressing Open CYFR in the CYFR app that set it up.
+              Open its setup link, or press Open CYFR in the CYFR app that set it up. Whoever does
+              becomes its administrator.
             </p>
             <p data-test="setup-link-where" class="text-sm text-gray-300 leading-relaxed">
-              At the computer CYFR runs on, <code class="text-gray-100">cyfr up</code>
-              prints its setup link for a browser; a hosted CYFR's comes from its host.
+              On the computer CYFR runs on, <code class="text-gray-100">cyfr up</code>
+              prints the link; a hosted CYFR's comes from its host.
             </p>
             <p data-test="setup-over-ssh" class="text-sm text-gray-300 leading-relaxed">
               Over SSH, <code class="text-gray-100">cyfr up</code>
-              prints a link for the CYFR app alone: open that one in the app. For a browser,
+              prints a link for the CYFR app alone. For a browser,
               <code class="text-gray-100">cyfr access</code>
-              asks which way you want, starts it, and prints the setup link for your browser.
+              asks which way you want, starts it and prints the link.
             </p>
           </div>
 
@@ -686,7 +683,7 @@ defmodule PrismWeb.LoginLive do
             data-test="answer-checking"
             class="text-sm text-gray-300 text-center"
           >
-            Checking what you signed. You will see the answer when it comes.
+            Checking what you signed.
           </p>
 
           <div :if={@registered} data-test="registered" class="space-y-4">
@@ -744,7 +741,7 @@ defmodule PrismWeb.LoginLive do
           <div :if={@confirmed} role="status" data-test="confirmed" class="space-y-2 text-center">
             <h2 class="text-lg font-medium text-white">Confirmed</h2>
             <p class="text-sm text-gray-300">
-              This tab closes by itself. If it stays open, close it: the page that asked goes on.
+              This tab closes by itself. If it stays open, close it.
             </p>
           </div>
 
@@ -754,7 +751,7 @@ defmodule PrismWeb.LoginLive do
             data-test="signed-in"
             class="space-y-4 text-center"
           >
-            <p class="text-sm text-gray-200">This browser is signed in to this CYFR.</p>
+            <p class="text-sm text-gray-200">You are signed in.</p>
             <.link
               navigate={~p"/"}
               class="block w-full px-4 py-3 bg-indigo-900/60 hover:bg-indigo-900 text-white rounded-lg border border-indigo-700 transition-colors"
@@ -791,8 +788,6 @@ defmodule PrismWeb.LoginLive do
                 within five minutes it is forgotten, and nothing is added.
               </p>
             </div>
-
-            <h2 class="text-lg font-medium text-white text-center">Sign in to continue</h2>
 
             <button
               type="button"

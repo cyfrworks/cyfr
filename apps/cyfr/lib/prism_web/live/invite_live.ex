@@ -179,11 +179,11 @@ defmodule PrismWeb.InviteLive do
               data-test="invite-expires"
               class="text-xs text-gray-500"
             >
-              The invitation can be used once, until
+              This link works once, until
               <.local_time at={DateTime.to_iso8601(@invitation.expires_at)} />.
             </p>
             <p data-test="account-host" class="text-sm text-gray-400 leading-relaxed">
-              Your @name is kept at {@directory_host}. These buttons take you there and bring you back here.
+              These buttons take you to {@directory_host} and back.
             </p>
             <button
               type="button"

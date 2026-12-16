@@ -35,13 +35,13 @@ defmodule PrismWeb.SetupLiveTest do
     {:ok, view, _html} = live(conn, ~p"/setup")
     html = render_hook(view, "account_token", %{"token" => @token})
 
-    assert html =~ "This link makes you this CYFR&#39;s administrator, with your @name."
+    assert html =~ "This link makes you this CYFR&#39;s administrator."
     assert html =~ "Sign in with your @name"
     assert html =~ "Get your @name"
     refute html =~ "Become an administrator"
 
     assert view |> element(~s([data-test="account-host"])) |> render() =~
-             "Your @name is kept at dir.example. These buttons take you there and bring you back here."
+             "These buttons take you to dir.example and back."
 
     refute_vocabulary(html)
 
@@ -199,10 +199,10 @@ defmodule PrismWeb.SetupLiveTest do
     assert has_element?(
              view,
              ~s([data-test="setup-set-up"]),
-             "This CYFR is already set up. This link makes you one of its administrators, with your @name."
+             "This CYFR is already set up. This link makes you one of its administrators."
            )
 
-    refute html =~ "This link makes you this CYFR&#39;s administrator, with your @name."
+    refute html =~ "This link makes you this CYFR&#39;s administrator."
     refute_vocabulary(html)
   end
 
@@ -218,7 +218,7 @@ defmodule PrismWeb.SetupLiveTest do
 
     # One button, and the sentence over it says one.
     assert view |> element(~s([data-test="account-host"])) |> render() =~
-             "Your @name is kept at dir.example. This button takes you there and brings you back here."
+             "This button takes you to dir.example and back."
 
     view |> element(~s([data-test="setup-become"])) |> render_click()
     assert_push_event(view, "account:hop", %{url: sign})

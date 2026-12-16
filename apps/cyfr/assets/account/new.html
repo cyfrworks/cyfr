@@ -19,7 +19,7 @@
 </section>
 <section id="resume" hidden>
 <h1>Finish getting your @name</h1>
-<p>You started getting <strong id="resume-name"></strong> in this browser. Type the recovery code you saved to finish.</p>
+<p>Type the recovery code you saved to finish getting <strong id="resume-name"></strong>.</p>
 <label for="resume-code">Recovery code</label>
 <textarea id="resume-code" rows="3" autocomplete="off" autocapitalize="characters" spellcheck="false"></textarea>
 <div class="actions">
@@ -32,16 +32,14 @@
 <h1 id="name-title">What should we call you?</h1>
 <div class="name"><span>@</span><input id="name" type="text" aria-labelledby="name-title" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="39"></div>
 <p class="hint">One name for every CYFR. It's yours for life.</p>
-<p class="hint">Lowercase letters, digits and hyphens.</p>
 <div class="terms" id="terms" tabindex="0" role="region" aria-label="The terms" hidden></div>
 <p class="check" id="acceptance"><input type="checkbox" id="accept"> <label for="accept">I accept the <a id="policy-link" target="_blank" rel="noopener noreferrer">terms</a><span id="policy-version"></span></label></p>
 <div class="actions"><button type="button" class="primary" id="create">That's me</button></div>
-<p class="hint">You will be asked where to keep your passkey.</p>
 <p class="error" id="choose-error" role="alert" hidden></p>
 </section>
 <section id="show-code" hidden>
 <h1>Save your recovery code</h1>
-<p>If you lose your passkeys, this code is the only way to get your @name back. Keep it somewhere safe and private. Nobody else holds it.</p>
+<p>If you lose your passkeys, this is the only way back. Keep it somewhere safe.</p>
 <p class="code" id="code"></p>
 <div class="actions">
 <button type="button" id="copy">Copy</button>
@@ -52,13 +50,12 @@
 </section>
 <section id="working" hidden>
 <h1>Getting your @name</h1>
-<p>This takes a moment.</p>
 <p class="error" id="working-error" role="alert" hidden></p>
 <div class="actions"><button type="button" class="primary" id="retry" hidden>Try again</button></div>
 </section>
 <section id="rename" hidden>
 <h1>Choose another name</h1>
-<p>Someone else just took that name. The recovery code you saved still works.</p>
+<p>Someone else just took that name. Your recovery code still works.</p>
 <label for="rename-name">Your @name</label>
 <div class="name"><span>@</span><input id="rename-name" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="39"></div>
 <div class="actions"><button type="button" class="primary" id="rename-submit">Use this name</button></div>
@@ -66,7 +63,7 @@
 </section>
 <section id="policy-again" hidden>
 <h1>The terms changed</h1>
-<p>Accept the new terms to finish getting your @name.</p>
+<p>Accept them to finish getting your @name.</p>
 <div class="terms" id="terms-again" tabindex="0" role="region" aria-label="The new terms" hidden></div>
 <p class="check"><input type="checkbox" id="accept-again"> <label for="accept-again">I accept the <a id="policy-again-link" target="_blank" rel="noopener noreferrer">terms</a><span id="policy-again-version"></span></label></p>
 <div class="actions"><button type="button" class="primary" id="policy-again-submit">Continue</button></div>
@@ -74,12 +71,11 @@
 </section>
 <section id="done" hidden>
 <h1>Your @name is ready</h1>
-<p>Your passkey signs you in at any CYFR that admits you.</p>
-<p><a href="devices">See the passkeys and devices on your account</a></p>
+<p><a href="devices">See your passkeys and devices</a></p>
 </section>
 <section id="done-return" hidden>
 <h1>Your @name is ready</h1>
-<p>You will be asked for your passkey once more to sign you in.</p>
+<p>Use your passkey once more to sign in.</p>
 <div class="actions"><button type="button" class="primary" id="continue">Open your CYFR</button></div>
 <p class="error" id="return-error" role="alert" hidden></p>
 </section>
