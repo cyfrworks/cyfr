@@ -263,12 +263,12 @@ defmodule Sanctum.InvitationsTest do
       refute listed |> Enum.find(&(&1.id == open.id)) |> Map.has_key?(:app_code)
     end
 
-    test "offers the newcomer a name the invitation page reads, and refuses one that is no name" do
+    test "offers the newcomer a name, typed with its @, the invitation page reads, and refuses one that is no name" do
       alice = person!()
       thread = thread!(alice)
 
       assert {:ok, %{invitation: invitation, code: code}} =
-               Invitations.create(ctx(alice), thread.id, "mira")
+               Invitations.create(ctx(alice), thread.id, "@mira")
 
       assert row(invitation.id).name == "mira"
       assert {:ok, %{name: "mira"}} = Invitations.lookup(instance(), code)

@@ -266,8 +266,8 @@ defmodule PrismWeb.SettingsLive.SetupLive do
                 navigate={PrismWeb.Focus.path(@athanor_route, "/settings/people#allowlist")}
                 class="text-blue-400 hover:underline"
               >allowlist</.link>
-              decides who may sign in at all: allow an account, or * for anyone with a CYFR
-              account; a deny keeps one out.
+              decides who may sign in at all: allow an @name, or * for anyone who has one;
+              a deny keeps one out.
             </p>
           </li>
 

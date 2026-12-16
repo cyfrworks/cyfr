@@ -1,6 +1,6 @@
 # Identity and Recovery
 
-How a person has one account for every CYFR they use: their name, their identifier, the keys their devices keep and their recovery code; how a CYFR admits them; what each loss costs and how they come back. The account itself lives at an account service, cyfr.run unless the operator names another, and is changed on its account pages or from a device: a CYFR's setup link or an invitation link, opened in a browser, and **Set up CYFR** on the box's screen or in the CYFR app make one, and `/account/add` adds a device to it. No CYFR holds any of its keys: **Settings → Account** shows the name and identifier that CYFR knows you by, **Settings → Devices** lists your account's keys and your sessions at that CYFR, and the devices guide ([devices-guide.md](devices-guide.md)) covers devices and confirming changes.
+How a person has one `@name` for every CYFR they use, and the account behind it: their identifier, the keys their devices keep and their recovery code; how a CYFR admits them; what each loss costs and how they come back. The account itself lives at an account service, cyfr.run unless the operator names another, and is changed on its account pages or from a device: a CYFR's setup link or an invitation link, opened in a browser, and **Set up CYFR** on the box's screen or in the CYFR app make one, and `/account/add` adds a device to it. No CYFR holds any of its keys: **Settings → Account** shows the name and identifier that CYFR knows you by, **Settings → Devices** lists your account's keys and your sessions at that CYFR, and the devices guide ([devices-guide.md](devices-guide.md)) covers devices and confirming changes.
 
 ---
 
@@ -8,7 +8,7 @@ How a person has one account for every CYFR they use: their name, their identifi
 
 You have one account, and every CYFR you use admits that same account:
 
-- **Your name** (`@mira`) is how people find you: an administrator or someone in a shared thread adds you by it, and it is your personal namespace for what you publish. It is 1 to 39 lowercase letters and digits joined by single hyphens, it is yours for life, and nobody else can take it. It is never released and never changes: someone who wants another name makes another account.
+- **Your @name** (`@mira`) is how people find you: an administrator or someone in a shared thread adds you by it, and it is your personal namespace for what you publish. It is 1 to 39 lowercase letters and digits joined by single hyphens, it is yours for life, and nobody else can take it. It is never released and never changes: someone who wants another gets a new one, with an account of its own.
 - **Your identifier** (`per_…`) is the hash of the first entry of your account's log, and never changes. **Settings → Account** shows it; no other page asks for it.
 - **Your keys** are the passkeys your phones and computers keep for you and the keys your devices hold under their own PIN or passphrase. They live only there: no CYFR holds a key of yours, and the account service holds only their public halves.
 - **Your recovery code** holds one more key, which replaces any of the others. You keep it, apart from your devices.
@@ -17,11 +17,11 @@ The account service keeps your account's log: every change to its keys, in one o
 
 ### The account pages
 
-The account service serves these pages, `https://cyfr.run/account/…` unless your CYFR names another. The box's screen and the CYFR app also make an account ([Creating Your Account](#creating-your-account)), and add themselves to one through `/account/add` ([devices-guide.md](devices-guide.md)):
+The account service serves these pages, `https://cyfr.run/account/…` unless your CYFR names another. The box's screen and the CYFR app also get you one ([Getting Your @name](#getting-your-name)), and add themselves to an account through `/account/add` ([devices-guide.md](devices-guide.md)):
 
 | Page | What you do there |
 |---|---|
-| `/account/new` | Create your account: your name, your recovery code, your first passkey |
+| `/account/new` | Get your `@name`, with your recovery code and your first passkey |
 | `/account/sign` | Sign in to a CYFR, or confirm a change there, with your passkey; a CYFR sends you here |
 | `/account/add` | Add a device to your account, from the code the device shows |
 | `/account/devices` | See the passkeys and devices on your account, and remove one |
@@ -43,18 +43,18 @@ The account service is trusted to keep each log in one order and to answer hones
 
 ---
 
-## Creating Your Account
+## Getting Your @name
 
 ### In a browser
 
-A CYFR's setup link and its invitation links offer **Create your account** beside **Sign in with your account**. It opens `/account/new`, carrying that CYFR's sign-in request:
+A CYFR's setup link and its invitation links offer **Get your @name** beside **Sign in with your @name**. It opens `/account/new`, carrying that CYFR's sign-in request:
 
-1. **Your name.** Type it after the `@`, and accept the terms when the account service names them. **Create your account** checks the name there and says when it is taken, then makes your passkey: you are asked where to keep it. A browser that cannot make a usable passkey stops here, before you have saved anything, and says so.
+1. **What should we call you?** Type your name after the `@`, and accept the terms when the account service names them. **That's me** checks the name there and says when it is taken, then makes your passkey: you are asked where to keep it. A browser that cannot make a usable passkey stops here, before you have saved anything, and says so.
 2. **Your recovery code.** The page draws your recovery secret in the browser and shows your code: one line, `CYFR-` followed by fourteen groups of eight letters and digits. It spells your identifier and your recovery secret, with a check that catches a typo. **Copy** it into your password manager, or **Print** it.
 3. **I saved it** sends everything: the page registers your account, adds the passkey to it and claims your name. Nothing is sent before it.
 4. **Open your CYFR** asks for your passkey once more, and takes you back to the CYFR that sent you, signed in.
 
-A tab closed before **I saved it** sent nothing and kept nothing; the passkey it made stays in your passkey manager on no account, and you can remove it there. One closed after it keeps what it signed in this browser for 24 hours: open the page again, and **Finish creating your account** asks for the recovery code you saved and goes on from where it stopped, without making anything twice. If someone took your name a moment before, the page says your account is made and asks for another name; if the terms changed meanwhile, it asks you to accept them again. Your account and your code never depend on the name.
+A tab closed before **I saved it** sent nothing and kept nothing; the passkey it made stays in your passkey manager on no account, and you can remove it there. One closed after it keeps what it signed in this browser for 24 hours: open the page again, and **Finish getting your @name** asks for the recovery code you saved and goes on from where it stopped, without making anything twice. If someone took your name a moment before, the page says so, says that your recovery code still works, and asks for another name; if the terms changed meanwhile, it asks you to accept them again. Your account and your code never depend on the name.
 
 Your recovery code never passes through an address, a server or the browser's storage; the page holds it in memory until it is done and drops it.
 
@@ -85,11 +85,11 @@ Anyone holding a copy of your recovery code can do everything above, at once and
 
 ## Signing In at a CYFR
 
-**Sign in with your account** on a CYFR's sign-in page sends your browser to `/account/sign`, which says "Sign in to" that CYFR's address, or "Sign in to your CYFR" where that is its [private address](devices-guide.md#when-cyfrs-address-changes). Wherever the page says what is asked, it names under it the CYFR that asks, where your answer goes: close the page if you did not expect that address. Your passkey signs that CYFR's request, and the browser returns there; the CYFR checks the signature against your account's keys, asks its own allowlist, and signs you in. The request is that CYFR's own, bound to the browser that asked, used once, and gone after five minutes: a page whose request has run out, while a prompt waited too, says so and sends nothing, and **Start again**, which names that CYFR, takes you back to its sign-in page. The box's screen, and the CYFR app using the computer's key, sign in the same way on their own, after their local unlock ([devices-guide.md](devices-guide.md)).
+**Sign in with your @name** on a CYFR's sign-in page sends your browser to `/account/sign`, which says "Sign in to" that CYFR's address, or "Sign in to your CYFR" where that is its [private address](devices-guide.md#when-cyfrs-address-changes). Wherever the page says what is asked, it names under it the CYFR that asks, where your answer goes: close the page if you did not expect that address. Your passkey signs that CYFR's request, and the browser returns there; the CYFR checks the signature against your account's keys, asks its own allowlist, and signs you in. The request is that CYFR's own, bound to the browser that asked, used once, and gone after five minutes: a page whose request has run out, while a prompt waited too, says so and sends nothing, and **Start again**, which names that CYFR, takes you back to its sign-in page. The box's screen, and the CYFR app using the computer's key, sign in the same way on their own, after their local unlock ([devices-guide.md](devices-guide.md)).
 
 In the CYFR app on macOS and Windows, **Sign in with your passkey** opens that CYFR's sign-in page, and `/account/sign` opens in a window of the app's own, which shows only the account service's sign-in and recovery pages and returns the answer only to the CYFR window that asked. When the CYFR names an account service other than cyfr.run, the app shows its address and asks you to approve it before anything is sent there ([devices-guide.md](devices-guide.md#the-cyfr-app)). Each CYFR the app keeps has its own sign-in on this computer, tied to its exact address, port included: signing in or out at one leaves every other as it was, and switching between them signs you out of none. Signing out signs you out of the CYFR you are on alone. **Forget this CYFR on this computer** erases that CYFR's sign-in here and nothing at the CYFR itself.
 
-A browser that holds no passkey of yours, as one does when you made your account on a CYFR box, has two ways on, which the sign page shows once a passkey is refused there. **Use your recovery code** is the first: type the code, and the page greets you by your name, or by your identifier when your account has none, and says what the CYFR asked. **Add a passkey** makes one in this browser, adds it to your account and takes you back to the CYFR signed in with it. For anything but a sign-in, such as a change to confirm, the page then says what it is and waits for you to press **Use your passkey**. **Make a passkey to approve** is the second, where your account is signed in already in the CYFR app or on a CYFR box: it asks your name, makes a passkey for that account in this browser and returns it to the CYFR, which shows its code. On your box's screen, or in the CYFR app unlocked with the computer's key, **Settings → Devices** shows "A browser asks to add a passkey" with that code: check it is the same, press **Approve**, and type that device's PIN or passphrase; its key adds the passkey to your account. Then sign in again in the browser with the new passkey. With neither a box nor the CYFR app signed in to your account, use the recovery code instead. A passkey nobody approves adds nothing and is forgotten after five minutes; signing in with it before then is refused, saying it waits for approval.
+A browser that holds no passkey of yours, as one does when you made your account on a CYFR box, has two ways on, which the sign page shows once a passkey is refused there. **Use your recovery code** is the first: type the code, and the page greets you by your name, or by your identifier when your account has none, and says what the CYFR asked. **Add a passkey** makes one in this browser, adds it to your account and takes you back to the CYFR signed in with it. For anything but a sign-in, such as a change to confirm, the page then says what it is and waits for you to press **Use your passkey**. **Make a passkey** is the second, where your account is signed in already in the CYFR app or on a CYFR box: it asks your `@name`, makes a passkey for that account in this browser and returns it to the CYFR, which shows its code. On your box's screen, or in the CYFR app unlocked with the computer's key, **Settings → Devices** shows "A browser asks to add a passkey" with that code: check it is the same, press **Approve**, and type that device's PIN or passphrase; its key adds the passkey to your account. Then sign in again in the browser with the new passkey. With neither a box nor the CYFR app signed in to your account, use the recovery code instead. A passkey nobody approves adds nothing and is forgotten after five minutes; signing in with it before then is refused, saying it waits for approval.
 
 A sign-in with a passkey lasts until you sign out, until it goes unused for the CYFR's `session_ttl_hours` (30 days unless its administrator changed it), or until about 30 days after you signed in, however much you use it, whichever comes first. It lasts as long in the CYFR app, through quitting it and opening it again.
 
@@ -101,9 +101,9 @@ Each CYFR decides who it admits:
 
 Your first sign-in at a CYFR makes you a person there, with an athanor of your own. Your passkeys and devices sign you in at every CYFR that admits you, and you register nothing at each one.
 
-### Your name at a CYFR
+### Your @name at a CYFR
 
-A CYFR records your name once the account service confirms the name is your account's: at a sign-in, it asks the account service which name your identifier holds, so your first sign-in there names you; when you create your account from an invitation link and keep the name it offered; or when you type it under **Settings → Account → Finish your name**, which is the way back when the account service could not be reached at sign-in. Until then that CYFR has no name for you.
+A CYFR records your name once the account service confirms the name is your account's: at a sign-in, it asks the account service which name your identifier holds, so your first sign-in there names you; when you get your `@name` from an invitation link and keep the name it offered; or when you type it under **Settings → Account → Finish getting your @name**, which is the way back when the account service could not be reached at sign-in. Until then that CYFR has no name for you.
 
 ### Confirming a change
 
@@ -113,7 +113,7 @@ A change that needs a fresh confirmation, such as making an API key, is confirme
 
 An invitation link admits someone to a CYFR without opening it to everyone. The platform administrator creates one under **Settings → People**, **Invitation links** (**Create an invitation link**); anyone in a shared thread creates one that also seats the newcomer there, from the thread's header. The link is `<CYFR address>/invite#<code>`: it is shown once, works once, expires after seven days, and the CYFR keeps only the code's hash.
 
-The page names who invited you, and to which thread. **Sign in with your account** signs you in with the account you have; **Create your account** makes one first, with any name the invitation offers filled in, which you may change. Either redeems the invitation: it makes you a person there, with your own athanor, if you are not one yet, seats you in the thread, and lets your identifier in from then on, so you sign in later without the link. That entry shows in the CYFR's allowlist, where its administrator can remove it. A deny always wins: an account the CYFR denies is refused, and the invitation stays unspent.
+The page names who invited you, and to which thread. **Sign in with your @name** signs you in with the one you have; **Get your @name** gets you one first, with any name the invitation offers filled in, which you may change. Either redeems the invitation: it makes you a person there, with your own athanor, if you are not one yet, seats you in the thread, and lets your identifier in from then on, so you sign in later without the link. That entry shows in the CYFR's allowlist, where its administrator can remove it. A deny always wins: an account the CYFR denies is refused, and the invitation stays unspent.
 
 A link that has expired, been used or been revoked, whose issuer has since left the thread or been denied, or that was made before the CYFR was restored from a backup, says "This invitation can no longer be used."
 

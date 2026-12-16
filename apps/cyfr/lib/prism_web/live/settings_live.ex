@@ -59,7 +59,7 @@ defmodule PrismWeb.SettingsLive do
         </span>
         <span class="min-w-0">
           <span class="block truncate text-base font-medium text-white">
-            {if @context.namespace, do: "@" <> @context.namespace, else: "Finish your name"}
+            {if @context.namespace, do: "@" <> @context.namespace, else: "Finish getting your @name"}
           </span>
           <span class="block text-xs text-gray-400">Your account on this CYFR</span>
         </span>

@@ -5,7 +5,7 @@ defmodule PrismWeb.SetupLive do
   @moduledoc """
   `/setup`: the page the setup link opens (`<CYFR address>/setup#<token>`,
   which `cyfr up` prints and the CYFR app opens on macOS and Windows). Its
-  holder, with a new account or an existing one, becomes the CYFR's
+  holder, with a new @name or the one they have, becomes the CYFR's
   administrator, once: the first such opening sets the CYFR up. It never
   touches the machine.
 
@@ -19,7 +19,7 @@ defmodule PrismWeb.SetupLive do
   page goes to `/`, saying so, so the setup link can always be opened, whoever opens
   it.
 
-  The person signs in with their account, or creates it; a browser that
+  The person signs in with their @name, or gets one; a browser that
   holds a session that stands, which only a CYFR with people has, is
   offered "Become an administrator", which signs in the same way. On a
   CYFR that already has people the page says the link makes one more
@@ -191,15 +191,13 @@ defmodule PrismWeb.SetupLive do
           </p>
           <div :if={@step == :open} class="space-y-4">
             <p :if={!@set_up?} class="text-sm text-gray-300 leading-relaxed">
-              This link makes your account this CYFR's administrator.
+              This link makes you this CYFR's administrator.
             </p>
             <p :if={@set_up?} data-test="setup-set-up" class="text-sm text-gray-300 leading-relaxed">
-              This CYFR is already set up. This link makes your account one of its administrators.
+              This CYFR is already set up. This link makes you one of its administrators.
             </p>
             <p data-test="account-host" class="text-sm text-gray-400 leading-relaxed">
-              Your account lives at {@directory_host}. {if @signed_in,
-                do: "This button takes you there and brings you back here.",
-                else: "These buttons take you there and bring you back here."}
+              {if @signed_in, do: "This button takes", else: "These buttons take"} you to {@directory_host} and back.
             </p>
             <button
               :if={@signed_in}
@@ -217,7 +215,7 @@ defmodule PrismWeb.SetupLive do
               data-test="setup-sign-in"
               class="w-full px-4 py-3 bg-indigo-700 hover:bg-indigo-600 text-white rounded-lg transition-colors cursor-pointer"
             >
-              Sign in with your account
+              Sign in with your @name
             </button>
             <button
               :if={!@signed_in}
@@ -226,7 +224,7 @@ defmodule PrismWeb.SetupLive do
               data-test="setup-create"
               class="w-full px-4 py-3 bg-gray-800 hover:bg-gray-700 text-white rounded-lg border border-gray-700 transition-colors cursor-pointer"
             >
-              Create your account
+              Get your @name
             </button>
           </div>
         </div>

@@ -11,12 +11,12 @@ defmodule PrismWeb.Vocabulary do
   import ExUnit.Assertions
 
   # The words, with their plurals and forms, no page a person reads says.
-  @vocabulary ~r/\b(handles?|enroll\w*|director(?:y|ies)|registr(?:y|ies)|kits?|homes?|hubs?|cells?|nodes?|doors?|glass(?:es)?)\b/i
+  @vocabulary ~r/\b(handles?|enroll\w*|director(?:y|ies)|registr(?:y|ies)|kits?|homes?|hubs?|cells?|nodes?|doors?|glass(?:es)?|creat(?:e|ing) (?:an|your) account)\b/i
 
   @doc """
   `html`'s visible text holds none of the vocabulary rule's words: handle,
-  enroll, directory, registry, kit, home, hub, cell, node, door or glass,
-  whole words in any case, with their plurals and forms.
+  enroll, directory, registry, kit, home, hub, cell, node, door, glass,
+  or create an (or your) account, whole words in any case, with their plurals and forms.
   """
   def refute_vocabulary(html) when is_binary(html) do
     text = html |> LazyHTML.from_fragment() |> LazyHTML.to_tree() |> visible()

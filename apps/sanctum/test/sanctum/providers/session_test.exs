@@ -78,7 +78,7 @@ defmodule Sanctum.Providers.SessionTest do
     for {typed, reason, class, sentence} <- [
           {"taken", :name_not_theirs, :forbidden, "@taken is another account's name, not yours"},
           {"unheld", :name_unheld, :not_found,
-           "No account holds @unheld at cyfr.run: type the name you chose when you made your account"},
+           "No one has @unheld at cyfr.run yet: type the @name you chose"},
           {"lost", :registry_unavailable, :unavailable,
            "cyfr.run could not check that name just now; try again shortly"}
         ] do

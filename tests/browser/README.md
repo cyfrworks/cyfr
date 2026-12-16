@@ -161,7 +161,7 @@ makes an account at `/account/new` and reads the recovery code it shows
 (`readShownCode`, decoded by the bundle's own reader), in two halves a
 proof may hold apart (`beginAccount` up to the code shown, nothing sent;
 `finishAccount` sends it), and
-`continueToCyfr` answers the request a CYFR's "Create your account" sent
+`continueToCyfr` answers the request a CYFR's "Get your @name" sent
 along; `usePasskey` signs the request the sign page holds; `signIn` is a
 CYFR's sign-in, `confirmInTab` a confirmation the system layer opens in a
 new tab, whether the CYFR's return page confirmed it, and whether the tab

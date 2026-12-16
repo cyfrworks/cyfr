@@ -5,7 +5,7 @@
 //
 // The order: the name is checked at the registry and the policy, when the
 // registry names one, accepted by a checkbox beside its terms, drawn in the
-// page from `policy.url` (`showTerms`); "Create your account" draws
+// page from `policy.url` (`showTerms`); "That's me" draws
 // the recovery secret, signs the genesis with its key, creates the passkey
 // and signs, with the recovery key, its `add_key`, the `policy.accept` of
 // the version the person accepted and the `handle.claim`, holding all four
@@ -92,7 +92,7 @@ export class Creation {
   }
 
   /**
-   * "Create your account": draw the recovery secret, sign the genesis with
+   * "That's me": draw the recovery secret, sign the genesis with
    * its key, create the passkey and sign its `add_key` and the two registry
    * requests, all held in memory, and resolve to the code to show. A
    * passkey the browser cannot make, or hands over without its key, rejects

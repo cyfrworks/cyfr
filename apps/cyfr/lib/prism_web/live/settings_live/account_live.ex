@@ -5,7 +5,7 @@ defmodule PrismWeb.SettingsLive.AccountLive do
   @moduledoc """
   Settings' Account page: who the person is to this CYFR.
 
-    * **Your name** — the identity card (`PrismWeb.IdentityCard`): the
+    * **Your @name** — the identity card (`PrismWeb.IdentityCard`): the
       person's name and their account's identifier. A person with no name
       recorded here types the name their account holds, which is recorded
       once cyfr.run says it is theirs (`session.name`). The account itself,

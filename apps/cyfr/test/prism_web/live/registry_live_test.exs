@@ -1187,14 +1187,17 @@ defmodule PrismWeb.RegistryLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
-    test "adding a member sends their handle and role", %{conn: conn, user: user} do
+    test "adding a member sends their @name, typed with its @, and role", %{
+      conn: conn,
+      user: user
+    } do
       managed!(user, fn
         %{method: "POST", path: "/v1/namespaces/acme.dev/members"} -> {201, ""}
         request -> no_change(request)
       end)
 
       view = manage!(conn, "acme.dev")
-      view |> form("#add-member", %{"handle" => " carol ", "role" => "admin"}) |> render_submit()
+      view |> form("#add-member", %{"handle" => " @carol ", "role" => "admin"}) |> render_submit()
 
       post = sent("POST")
       assert bearer?(post, "cyfr_pt_acme")

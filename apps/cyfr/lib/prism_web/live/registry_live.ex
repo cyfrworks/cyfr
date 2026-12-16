@@ -253,9 +253,9 @@ defmodule PrismWeb.RegistryLive do
   end
 
   def handle_event("add-member", %{"handle" => handle, "role" => role}, socket) do
-    case String.trim(handle) do
+    case handle |> String.trim() |> String.trim_leading("@") do
       "" ->
-        {:noreply, put_flash(socket, :error, "Name the person to add by their handle.")}
+        {:noreply, put_flash(socket, :error, "Name the person to add by their @name.")}
 
       handle ->
         args = %{
@@ -1104,7 +1104,7 @@ defmodule PrismWeb.RegistryLive do
             <form id="add-member" phx-submit="add-member" class="mt-3 flex flex-wrap items-end gap-2">
               <div class="flex-1 min-w-[12rem]">
                 <label class="text-xs text-gray-500 uppercase" for="add-member-handle">
-                  Their handle
+                  Their @name
                 </label>
                 <input
                   id="add-member-handle"

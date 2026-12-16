@@ -60,7 +60,7 @@
 #   passkey first_passkey     on the passkey road, as on macOS and Windows,
 #                             in a second folder (the first CYFR taken
 #                             down): the CYFR set up opens at its setup
-#                             page, whose Create your account makes the
+#                             page, whose Get your @name makes the
 #                             account with a passkey in the account window,
 #                             and that account is its first person, in
 #                             Prism, live. The setup token spends itself
@@ -472,7 +472,7 @@ files=$(timeout 120 docker exec "$CLIENT_ID" sh -c "find /home/proof /tmp -path 
 profile=$(timeout 60 docker exec "$CLIENT_ID" sh -c 'find /home/proof/.config -mindepth 1 2>/dev/null | wc -l')
 if python3 -I -c 'import json,sys; sys.exit(0 if json.loads(sys.argv[1]).get("ok") is True else 1)' "$part" &&
   [ "$requests" = 0 ] && [ "$recorded" -gt 0 ] && [ "$MET" = 0 ] && [ -z "$files" ] && [ "$profile" -gt 0 ]; then
-  echo "PASS first_passkey: on the passkey road the CYFR set up opens at its setup page, whose Create your account makes the account with a passkey in the account window, and that account is its first person, in Prism, live; its setup token is in no address or header sent, met by the one scrub nowhere in all the run kept, and in no file of the app's"
+  echo "PASS first_passkey: on the passkey road the CYFR set up opens at its setup page, whose Get your @name makes the account with a passkey in the account window, and that account is its first person, in Prism, live; its setup token is in no address or header sent, met by the one scrub nowhere in all the run kept, and in no file of the app's"
 else
   failed "first_passkey: $part; requests sent carrying the token $requests (of them, $recorded the setup page's own), times the one scrub met a withheld secret in all the run kept $MET, files of the app's account or /tmp: ${files:-none} (its profile holds $profile entries)"
 fi

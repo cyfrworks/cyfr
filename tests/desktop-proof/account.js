@@ -125,7 +125,7 @@ export async function toSignIn() {
     : `location.assign(${literal(HOME + "/login")}); 1`)
   const at = await contentAt((u) => u.startsWith(HOME + "/login"), "the CYFR's sign-in page")
   await waitFor(() => js(at.webContents, `!!document.querySelector(".phx-connected") && !!document.querySelector('[data-test="sign-in"]')`),
-    "Sign in with your account")
+    "Sign in with your @name")
   return at
 }
 
@@ -156,7 +156,7 @@ export function lockDevice(w) {
     {onward: false})
 }
 
-/** Sign in with your account, pressed: the hop to the account window. */
+/** Sign in with your @name, pressed: the hop to the account window. */
 export async function startSignIn(w) {
   await js(w.webContents, `document.querySelector('[data-test="sign-in"]').click(); 1`)
   return accountAt(["ask"])
