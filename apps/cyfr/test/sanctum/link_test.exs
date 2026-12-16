@@ -289,7 +289,7 @@ defmodule Sanctum.LinkTest do
         Arca.PairedClients.record_install(actor(athanor_id), %{user_id: user_id, tunnel_key: key})
 
       :ok = Link.channel_open(instance(), "cyfr://link/1/4000/test")
-      :ok = Link.reconcile(instance(), %{hex(key) => "relay"})
+      :ok = Link.reconcile(instance(), %{hex(key) => "away"})
       refute_received {:link_drop, _peer}
 
       {:ok, _removed} = Arca.PairedClients.remove(actor(athanor_id), row.id)
@@ -398,6 +398,10 @@ defmodule Sanctum.LinkTest do
       third = reporting!("cyfr://link/1/4000/third")
       assert Link.path(instance(), peer) == nil
       report!(third, %{})
+      assert Link.path(instance(), peer) == nil
+
+      # One whose app closed is admitted still, and is not connected.
+      report!(third, %{peer => "away"})
       assert Link.path(instance(), peer) == nil
     end
 

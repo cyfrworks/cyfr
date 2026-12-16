@@ -203,6 +203,9 @@ const (
 const (
 	Direct = "direct"
 	Relay  = "relay"
+	// Away is a peer still admitted that was not heard from of late, as one
+	// whose app closed (pathOf).
+	Away = "away"
 )
 
 // The service's messages: its link when the channel opens, a key to
