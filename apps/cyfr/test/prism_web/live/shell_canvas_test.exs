@@ -3649,7 +3649,7 @@ defmodule PrismWeb.ShellCanvasTest do
     end
 
     test "a card's visit link to everyone's, another chat's, a key's, a revoked or a made-up " <>
-           "share is not_found alike for two members and the shares' owner, who are told",
+           "share is forbidden alike for two members and the shares' owner, who are told",
          %{conn: conn, bob_conn: bob_conn, bob: bob, thread: thread, ada_person: ada_person} =
            context do
       instance = Arca.Test.SuiteBoot.instance()
@@ -3729,13 +3729,13 @@ defmodule PrismWeb.ShellCanvasTest do
 
       expected =
         for call <- 60..64,
-            do: %{"call" => call, "outcome" => "refused", "reason" => "not_found"}
+            do: %{"call" => call, "outcome" => "refused", "reason" => "forbidden"}
 
       assert answers == [expected, expected, expected]
     end
 
     test "a member who left the chat and presses a card's visit link before their shell hears " <>
-           "of it is answered not_found and told",
+           "of it is answered forbidden and told",
          %{bob: bob, bob_conn: bob_conn, thread: thread, ada_person: ada_person} do
       share = tincture_share!(ada_person, "clock", %{audience: "thread", thread_id: thread.id})
       url = this_origin!() <> "/visit/" <> share.id
@@ -3751,7 +3751,7 @@ defmodule PrismWeb.ShellCanvasTest do
       link!(view, page.id, card, revision, url, 70)
 
       assert answer!(view, page.id, "opened") ==
-               %{"call" => 70, "outcome" => "refused", "reason" => "not_found"}
+               %{"call" => 70, "outcome" => "refused", "reason" => "forbidden"}
 
       assert flash(view) == "This tincture is no longer shared with you."
       refute_push_event(view, "navigate", %{}, 50)

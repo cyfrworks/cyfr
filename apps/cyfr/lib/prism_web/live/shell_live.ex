@@ -1655,7 +1655,7 @@ defmodule PrismWeb.ShellLive do
         socket
         |> drop_message()
         |> put_flash(:error, refused_sentence(socket.assigns.context, share_id))
-        |> opened(frame, call, "refused", "not_found")
+        |> opened(frame, call, "refused", "forbidden")
 
       :refused ->
         socket |> drop_message() |> opened(frame, call, "refused", "not_found")
@@ -1663,7 +1663,8 @@ defmodule PrismWeb.ShellLive do
   end
 
   # A visit address refused, whichever check refuses it first, is
-  # `:visit_refused`, so the person is told alike (`refused_sentence/2`).
+  # `:visit_refused`, so the person is told alike (`refused_sentence/2`) and
+  # the canvas hears one class, which says nothing of the card or the share.
   defp admit_link(ctx, frame, %{card: card, revision: revision, url: url}) do
     kind = Prima.Links.kind(url, Sanctum.addresses(ctx.instance))
 
