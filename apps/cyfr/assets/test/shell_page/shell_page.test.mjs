@@ -102,14 +102,6 @@ function mount() {
 }
 
 describe("the shell's navigate", () => {
-  test("hands the shell the person's change of whether the dock hides by itself", () => {
-    const {handlers, pushed} = mount()
-    const before = pushed.length
-    handlers.dock_autohide({on: true})
-    assert.equal(pushed.length, before + 1)
-    assert.match(JSON.stringify(pushed.at(-1)), /"dock_autohide".*"on":true/)
-  })
-
   test("moves the page to the Dashboard page the shell names", () => {
     const {handlers, moves} = mount()
     handlers.navigate({to: "/a/@alice/schedules"})

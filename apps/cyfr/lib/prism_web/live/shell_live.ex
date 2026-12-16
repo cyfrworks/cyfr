@@ -748,11 +748,6 @@ defmodule PrismWeb.ShellLive do
     end
   end
 
-  # The person changed whether the dock hides by itself, on Settings'
-  # Preferences page, which kept it and whose word the hook hands on.
-  def handle_event("dock_autohide", %{"on" => on}, socket) when is_boolean(on),
-    do: {:noreply, assign(socket, :dock_autohide, on)}
-
   # A visit's address, `/visit/<share>`, which the hook hands here each
   # time the page reaches it, or the dock's item of a visit
   # (`open_visit/2`). The address is used once, as a named one is: the
@@ -4439,6 +4434,13 @@ defmodule PrismWeb.ShellLive do
   def handle_info({PrismWeb.CanvasLive, :layout_unavailable}, socket) do
     if socket.assigns.showing == :pending,
       do: {:noreply, assign(socket, :showing, :none)},
+      else: {:noreply, socket}
+  end
+
+  # The person chose, on any of their screens, whether the dock hides.
+  def handle_info(%Cyfr.Bus.LayoutPublished{user_id: user_id, kind: :dock}, socket) do
+    if user_id == socket.assigns.context.user_id,
+      do: {:noreply, load_dock(socket)},
       else: {:noreply, socket}
   end
 

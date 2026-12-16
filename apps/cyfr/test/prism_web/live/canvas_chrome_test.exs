@@ -134,6 +134,12 @@ defmodule PrismWeb.CanvasChromeTest do
     :ok
   end
 
+  # The person's choice, made on Settings' Preferences page.
+  defp choose_dock!(conn, hide) do
+    {page, _html} = mount_athanor(conn, "/settings/preferences")
+    page |> element(~s([phx-click="set_dock"][phx-value-hide="#{hide}"])) |> render_click()
+  end
+
   defp shell!(conn, ctx, user) do
     installed!(ctx)
     layout!(ctx, user)
@@ -285,8 +291,6 @@ defmodule PrismWeb.CanvasChromeTest do
   # is the person's, read as the desktop opens and told as they change it.
   test "the dock hides by itself only for a person who chose it, its edge drawn then, and goes with the last tincture",
        %{conn: conn, ctx: ctx, user: user} do
-    instance = Arca.Test.SuiteBoot.instance()
-    {:ok, row} = Sanctum.Tenancy.Users.get(instance, user.user_id)
     hides = ~s(#canvas-dock[data-canvas-autohide="true"])
 
     view = shell!(conn, ctx, user)
@@ -294,11 +298,15 @@ defmodule PrismWeb.CanvasChromeTest do
     refute has_element?(view, hides)
     refute has_element?(view, "#canvas-dock-edge")
 
-    render_hook(view, "dock_autohide", %{"on" => true})
-    assert has_element?(view, hides)
-    assert has_element?(view, "#canvas-dock-edge")
+    # Chosen on one screen, it holds on every one of the person's.
+    {other, _html} = mount_desktop(conn)
+    choose_dock!(conn, true)
 
-    {:ok, _row} = Sanctum.Tenancy.Users.put_prefs(instance, row, %{"dock_autohide" => true})
+    for screen <- [view, other] do
+      assert has_element?(screen, hides)
+      assert has_element?(screen, "#canvas-dock-edge")
+    end
+
     {view, _html} = mount_desktop(conn)
     assert has_element?(view, hides)
 
@@ -334,7 +342,7 @@ defmodule PrismWeb.CanvasChromeTest do
     assert has_element?(view, hides)
 
     # A person whose dock hides keeps it hidden after the tincture closes.
-    render_hook(view, "dock_autohide", %{"on" => true})
+    choose_dock!(conn, true)
     render_click(view, "frame_close", %{"frame" => tile.id})
     assert has_element?(view, hides)
   end
