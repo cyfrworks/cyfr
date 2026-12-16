@@ -500,13 +500,18 @@ defmodule PrismWeb.AquaPanelLive do
   defp turn_own(socket, thread),
     do: socket |> drop_external() |> assign(:showing, "thread") |> show(thread)
 
-  # What the panel says of where the person is, the list's red line and the
-  # notice, ended: dismissed, or they left the chat or turned to another
-  # thread.
-  defp end_refusal(socket), do: assign(socket, error: nil, unadded: [], notice: nil)
+  # What the list's red line says of where the person is, ended: dismissed,
+  # or they left the chat or turned to another thread.
+  defp end_refusal(socket), do: socket |> assign(:error, nil) |> assign(:unadded, [])
+
+  # The news of the thread left, ended as another is shown.
+  defp end_news(%{assigns: %{notice: {:info, _left}}} = socket), do: assign(socket, :notice, nil)
+  defp end_news(socket), do: socket
 
   defp show(socket, thread) do
-    socket
+    held = socket.assigns.thread
+
+    if(held && thread && held.id != thread.id, do: end_news(socket), else: socket)
     |> leave_start()
     |> assign(:thread, thread)
     |> assign(:earlier, earlier?(socket, thread))
@@ -932,7 +937,7 @@ defmodule PrismWeb.AquaPanelLive do
     case read_shared(socket, id) do
       {:ok, _thread} ->
         socket =
-          socket |> leave_start() |> assign(pending: {id, to}, unadded: [], notice: nil)
+          socket |> leave_start() |> assign(pending: {id, to}, unadded: [])
 
         cond do
           socket.assigns.screen != id -> ask_screen(socket, id)
@@ -959,6 +964,7 @@ defmodule PrismWeb.AquaPanelLive do
           label: thread.name
         })
         |> land(pending_tab(socket.assigns, "chat"))
+        |> end_news()
         |> assign(:error, nil)
         |> show_today()
         |> mark_read()

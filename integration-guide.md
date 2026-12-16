@@ -1233,8 +1233,8 @@ CYFR is one product: deploy it as-is (SQLite, local FS) or configure
 S3 storage / a custom registry.
 
 The installation's first person, made by its setup, is its platform
-administrator, a mark on their person that only another administrator gives
-or takes away (**Settings → People**), never the last one: minted
+administrator, a mark on their person that an administrator gives, takes
+away or gives up (**Settings → People**), never the last one: minted
 their own athanor past the server caps, never denied by the allowlist, and able
 to run the operator verbs (`door.*`).
 The capability is over the instance: an operator works inside their

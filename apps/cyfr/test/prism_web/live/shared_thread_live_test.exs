@@ -906,6 +906,9 @@ defmodule PrismWeb.SharedThreadLiveTest do
     pane = open!(conn, alice, thread.id)
     long = String.duplicate("a", 32 * 1024 + 1)
 
+    kept = %{name: "keep.txt", content: "for later", type: "text/plain"}
+    pane |> file_input("#shared-composer", :files, [kept]) |> render_upload("keep.txt")
+
     pane |> form("#shared-composer", %{"content" => long}) |> render_submit()
 
     assert has_element?(
@@ -914,6 +917,12 @@ defmodule PrismWeb.SharedThreadLiveTest do
              "This message is 33 KiB, and a message's words are at most 32 KiB. " <>
                "Send the text as a file instead."
            )
+
+    # The file stays with the words, and goes with a post that is taken.
+    assert has_element?(pane, "#shared-composer-above", "keep.txt")
+    pane |> form("#shared-composer", %{"content" => "shorter"}) |> render_submit()
+    refute has_element?(pane, "#shared-composer-above", "keep.txt")
+    assert has_element?(pane, "#shared-messages", "keep.txt")
 
     Cyfr.Test.Sandbox.end_views()
   end

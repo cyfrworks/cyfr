@@ -446,10 +446,10 @@ defmodule PrismWeb.AnswersRunsTest do
           socket
         )
 
-      check = fn install ->
+      check = fn install, facts ->
         html =
           socket.assigns
-          |> Map.put(:install, install)
+          |> Map.merge(%{install: install, facts: facts})
           |> PrismWeb.SetUpComponent.render()
           |> rendered_to_string()
 
@@ -459,8 +459,13 @@ defmodule PrismWeb.AnswersRunsTest do
         |> Enum.count()
       end
 
-      assert check.(:running) == 0
-      assert check.({:refused, "No room."}) == 1
+      # The last: a listing under way at Install answers while it runs.
+      ready = %{row: :ready}
+      known = PrismWeb.SetUpComponent.facts(:ready, %{account: nil, version: "1.0.0"}, nil)
+      assert check.(:running, ready) == 0
+      assert check.({:refused, "No room."}, ready) == 1
+      assert check.({:refused, "No room."}, known) == 1
+      assert check.(:running, known) == 0
     end
 
     test "Set up's install answered its least answer is done, at the version it named",

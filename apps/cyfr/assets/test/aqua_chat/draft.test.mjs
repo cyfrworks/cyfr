@@ -13,7 +13,14 @@ import {afterEach, beforeEach, test} from "node:test"
 
 import AquaChat from "../../js/hooks/aqua_chat.js"
 
+const observed = new Map()
+
 beforeEach(() => {
+  globalThis.MutationObserver = class {
+    constructor(heard) { this.heard = heard }
+    observe(el) { observed.set(el, this.heard) }
+    disconnect() {}
+  }
   const kept = new Map()
   Object.defineProperty(globalThis, "sessionStorage", {
     value: {
@@ -28,7 +35,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-  for (const name of ["sessionStorage", "window", "document"]) delete globalThis[name]
+  for (const name of ["sessionStorage", "window", "document", "MutationObserver"]) delete globalThis[name]
 })
 
 // The composer as LiveView mounts it, its textarea naming its writer and
@@ -55,7 +62,8 @@ function mount(thread, author = "alice", initial = "", uploads = null) {
   })
   el.addEventListener("input", () => told.push(el.value))
   const hook = Object.create(AquaChat)
-  Object.assign(hook, {el, handleEvent() {}})
+  const heard = {}
+  Object.assign(hook, {el, handleEvent: (name, fn) => (heard[name] = fn)})
   hook.mounted()
   const type = (words) => {
     el.value = words
@@ -66,7 +74,7 @@ function mount(thread, author = "alice", initial = "", uploads = null) {
     el.value = ""
     hook.updated()
   }
-  return {el, hook, told, type, taken}
+  return {el, hook, heard, told, type, taken}
 }
 
 test("words typed come back, and are told to the server, when the box mounts again under its thread", () => {
@@ -198,33 +206,53 @@ test("a focused box whose thread changes in place leaves its words with the thre
 })
 
 // The upload input as LiveView keeps it: it takes the files it has not
-// numbered before, numbers them, and names those it holds until each is
-// removed or sent.
-function uploadInput(form) {
-  const held = []
-  const input = {
-    getAttribute: (name) =>
-      name === "data-phx-active-refs" ? held.map((file) => file._phxRef).join(",") : null,
-    dispatchEvent(event) {
-      form()?.dispatchEvent(event)
-      for (const file of event.detail.files) {
-        if (file._phxRef !== undefined) continue
-        file._phxRef = String(uploadInput.next++)
-        held.push(file)
-      }
-    }
-  }
-  return {input, held}
-}
-uploadInput.next = 0
+// numbered before, numbers them, and names those the server holds once it
+// answers, which the hook's observer of it then hears, after the box's own
+// redrawing.
+let numbered = 0
 
 function mountWithFiles(thread, author = "alice") {
+  const held = []
   let pane
-  const {input, held} = uploadInput(() => pane?.el.form)
+  let refs = ""
+  const answer = () => {
+    refs = held.map((file) => file._phxRef).join(",")
+    pane.hook.updated()
+    observed.get(input)()
+  }
+  const input = {
+    getAttribute: (name) => (name === "data-phx-active-refs" ? refs : null),
+    dispatchEvent(event) {
+      for (const file of event.detail.files) {
+        if (file._phxRef !== undefined) continue
+        file._phxRef = String(numbered++)
+        held.push(file)
+      }
+      pane?.el.form.dispatchEvent(event)
+    }
+  }
   pane = mount(thread, author, "", input)
-  const attach = (name) =>
+  const attach = (name) => {
     input.dispatchEvent(new CustomEvent("track-uploads", {detail: {files: [new File(["words"], name)]}}))
-  return {...pane, held, attach, names: () => held.map((file) => file.name)}
+    answer()
+  }
+  const remove = (name) => {
+    held.splice(held.findIndex((file) => file.name === name), 1)
+    answer()
+  }
+  // The pane turned to another thread: the server lets go of what it held.
+  const turn = (to) => {
+    held.splice(0)
+    pane.el.dataset.thread = to
+    pane.el.value = ""
+    answer()
+  }
+  const sent = () => {
+    held.splice(0)
+    pane.el.value = ""
+    answer()
+  }
+  return {...pane, attach, remove, turn, sent, names: () => held.map((file) => file.name)}
 }
 
 test("files attached and not sent come back with the words when the box mounts again, removed ones not", () => {
@@ -232,7 +260,7 @@ test("files attached and not sent come back with the words when the box mounts a
   first.type("see these")
   first.attach("production.txt")
   first.attach("wrong.txt")
-  first.held.splice(1, 1)
+  first.remove("wrong.txt")
   first.hook.destroyed()
 
   assert.deepEqual(mountWithFiles("other").names(), [])
@@ -241,11 +269,34 @@ test("files attached and not sent come back with the words when the box mounts a
   assert.deepEqual([again.el.value, again.names()], ["see these", ["production.txt"]])
 })
 
-test("files sent do not come back", () => {
-  const first = mountWithFiles("sent-files")
-  first.attach("production.txt")
-  first.held.length = 0
-  first.taken()
-  first.hook.destroyed()
-  assert.deepEqual(mountWithFiles("sent-files").names(), [])
+test("a file belongs to the thread it was attached in, and goes and comes back with its words in one box", () => {
+  const pane = mountWithFiles("daily")
+  pane.type("for the day")
+  pane.attach("daily-only.txt")
+  pane.turn("workspace")
+  assert.deepEqual([pane.el.value, pane.names()], ["", []])
+  pane.attach("work.txt")
+  pane.turn("daily")
+  assert.deepEqual([pane.el.value, pane.names()], ["for the day", ["daily-only.txt"]])
+  pane.hook.destroyed()
+  assert.deepEqual(mountWithFiles("workspace").names(), ["work.txt"])
+})
+
+test("files sent, or removed, are let go at once, while the box still lives", () => {
+  const pane = mountWithFiles("long")
+  pane.attach("sent.txt")
+  pane.sent()
+  pane.attach("removed.txt")
+  pane.remove("removed.txt")
+  assert.deepEqual(mountWithFiles("long").names(), [])
+})
+
+test("a send that joined another thread takes the words and files of the one it was typed in", () => {
+  const pane = mountWithFiles("yesterday")
+  pane.type("sent from yesterday")
+  pane.attach("sent.txt")
+  pane.turn("today")
+  pane.heard["aqua:sent"]({thread: "yesterday"})
+  const again = mountWithFiles("yesterday")
+  assert.deepEqual([again.el.value, again.names()], ["", []])
 })

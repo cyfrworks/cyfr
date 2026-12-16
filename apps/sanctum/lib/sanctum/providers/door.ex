@@ -317,8 +317,8 @@ defmodule Sanctum.Providers.Door do
           words: %{
             title: "Give administrator rights to",
             sentence:
-              "They may change this CYFR's settings for everyone on it, and take these rights " <>
-                "from any other administrator, you included. You may take them back."
+              "They may change this CYFR's settings for everyone on it, and could take " <>
+                "administrator rights from you."
           },
           answers: [admin_answer()]
         ),

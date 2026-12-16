@@ -46,6 +46,10 @@ beforeEach(() => {
   }
   Object.defineProperty(globalThis, "navigator", {value: {mediaDevices: {getUserMedia}}, configurable: true})
   globalThis.MediaRecorder = Recorder
+  globalThis.MutationObserver = class {
+    observe() {}
+    disconnect() {}
+  }
   globalThis.window = new EventTarget()
   globalThis.document = {
     activeElement: null,
@@ -65,7 +69,7 @@ beforeEach(() => {
 
 afterEach(() => {
   mock.timers.reset()
-  for (const name of ["MediaRecorder", "window", "document"]) delete globalThis[name]
+  for (const name of ["MediaRecorder", "MutationObserver", "window", "document"]) delete globalThis[name]
 })
 
 // The promises a capture waits on, run out.

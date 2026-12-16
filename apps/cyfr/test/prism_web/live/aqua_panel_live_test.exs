@@ -1075,6 +1075,22 @@ defmodule PrismWeb.AquaPanelLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
+  test "a file waiting in the box is the thread's it was attached in",
+       %{conn: conn, me: me} do
+    work = workspace!(me, "Moon report")
+    {panel, _html} = open_panel(settled_desktop!(conn))
+    pane = child!(panel, "aqua-panel-pane")
+    file = %{name: "daily-only.txt", content: "draft", type: "text/plain"}
+    form = "#aqua-panel-pane-composer"
+    pane |> file_input(form, :attachments, [file]) |> render_upload("daily-only.txt")
+    assert has_element?(pane, form, "daily-only.txt")
+
+    panel |> element("#aqua-panel-work-#{work.id} button") |> render_click()
+    pane = on_thread!(child!(panel, "aqua-panel-pane"), work.id)
+    refute has_element?(pane, form, "daily-only.txt")
+    Cyfr.Test.Sandbox.end_views()
+  end
+
   test "on a workspace thread's canvas the panel shows that thread and a send lands there; Today shows today's thread and its canvas",
        %{conn: conn, me: me} do
     work = workspace!(me, "Moon report")
@@ -4943,7 +4959,8 @@ defmodule PrismWeb.AquaPanelLiveTest do
     end
 
     test "a person added in the new group's chat takes back the refusal of their handle, and the others stay said until the person leaves it",
-         %{conn: conn, user: user, other: other, team: team} do
+         %{conn: conn, user: user, other: other, me: me} do
+      work = workspace!(me, "Moon report")
       dave = test_user()
 
       %{account: %{identifier: identifier}, dir: dir} =
@@ -5000,9 +5017,13 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
       refute has_element?(panel, "#aqua-panel-error")
 
-      # It is of the chat left, not of the one turned to next.
-      panel |> element("#shared-thread-#{team.id} button") |> render_click()
-      external!(panel, team)
+      # Another line dismissed leaves it; another thread shown, here by a
+      # canvas, ends it.
+      send(panel.pid, {:open, :list, garden.id})
+      panel |> element("#aqua-panel-error") |> render_click()
+      refute has_element?(panel, "#aqua-panel-error")
+      assert has_element?(panel, "#aqua-panel-notice", "You left")
+      show!(panel, work.id)
       refute has_element?(panel, "#aqua-panel-notice")
 
       Cyfr.Test.Sandbox.end_views()

@@ -56,8 +56,8 @@ defmodule PrismWeb.SharedThreadLive do
 
   The box carries Aqua's box's hook (`AquaChat`): Enter sends, Shift+Enter
   breaks the line, and what the box holds is kept in the browser as the
-  person's draft for this thread (`data-author`, `data-thread`), so closing
-  the panel loses no words. Attach, Insert, the box and Send stay in the
+  person's draft for this thread (`data-author`, `data-thread`), and
+  the files waiting in the page, so closing the panel loses neither. Attach, Insert, the box and Send stay in the
   panel however many files wait: the waiting files and the insert's list
   scroll above them.
 
@@ -694,17 +694,20 @@ defmodule PrismWeb.SharedThreadLive do
     socket
     |> assign(:post_refused, nil)
     |> assign(:input, "")
+    |> drop_files()
     |> load_messages()
     |> push_event("scroll:bottom", %{id: "shared-messages"})
   end
 
+  # The files waiting in the box, read and left there: a refused post keeps
+  # them, as it keeps the words, and `sent/1` lets go of both.
   defp files(socket) do
     files =
       consume_uploaded_entries(socket, :files, fn %{path: path}, entry ->
         # arca:bypass-ok=D — Plug-managed upload tmp file.
         bytes = File.read!(path)
 
-        {:ok,
+        {:postpone,
          %{
            "filename" => entry.client_name,
            "media_type" => entry.client_type,
@@ -721,6 +724,14 @@ defmodule PrismWeb.SharedThreadLive do
 
       {:error, "The files could not be read — nothing was sent."}
   end
+
+  defp drop_files(socket),
+    do:
+      Enum.reduce(
+        socket.assigns.uploads.files.entries,
+        socket,
+        &cancel_upload(&2, :files, &1.ref)
+      )
 
   defp person_name(person) do
     name = person |> String.trim() |> String.trim_leading("@")

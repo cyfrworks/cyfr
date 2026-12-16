@@ -355,8 +355,8 @@ defmodule PrismWeb.ThreadPaneLive do
 
   # Everything the pane knows of one thread — its rows, the runner's live
   # state and the subscription that keeps them current — replacing what it
-  # knew of the last: the tape, the cards, the draft and the turn's state
-  # are the thread's, never carried over, and so is a notice.
+  # knew of the last: the tape, the cards, the draft, its files among it,
+  # and the turn's state are the thread's, never carried over, and so is a notice.
   defp open_thread(socket, thread) do
     socket =
       socket
@@ -366,6 +366,7 @@ defmodule PrismWeb.ThreadPaneLive do
       |> assign(:thread, thread)
       |> assign(:assistant, nil)
       |> assign(:input, "")
+      |> drop_files()
       |> stream(:messages, [], reset: true)
       |> assign(:requests, %{})
       |> assign(:children, [])
@@ -752,7 +753,7 @@ defmodule PrismWeb.ThreadPaneLive do
         {:noreply, socket}
 
       true ->
-        case consume_attachments(socket) do
+        case read_attachments(socket) do
           {:ok, files} ->
             send_message(socket, message, files)
 
@@ -1382,7 +1383,10 @@ defmodule PrismWeb.ThreadPaneLive do
         room: asked_beside(socket.assigns.room)
       }
 
-      deliver(socket, envelope)
+      case offer(socket, envelope) do
+        {:refused, socket} -> {:noreply, socket}
+        {_taken, socket} -> {:noreply, drop_files(socket)}
+      end
     else
       {:error, reason} -> {:noreply, refuse(socket, reason)}
     end
@@ -1396,12 +1400,16 @@ defmodule PrismWeb.ThreadPaneLive do
   # files this session stored under the message id are discarded
   # (`discard_stored/2`), since a refused send would otherwise leave blobs
   # that belong to no row.
-  defp deliver(socket, envelope) do
+  defp deliver(socket, envelope), do: {:noreply, socket |> offer(envelope) |> elem(1)}
+
+  # What came of it: `:sent`, `:held` or `:refused`. The files in the box go
+  # with the words only as the box's own send is taken (`send_message/3`).
+  defp offer(socket, envelope) do
     ctx = socket.assigns.context
 
     case PrismWeb.Ops.call_tool(ctx, "thread.send", send_args(envelope)) do
       {:ok, answer} ->
-        {:noreply,
+        {:sent,
          socket
          |> assign(:held_send, nil)
          |> assign(:input, "")
@@ -1410,14 +1418,14 @@ defmodule PrismWeb.ThreadPaneLive do
          |> joined(answer[:thread])}
 
       {:error, :not_provisioned} ->
-        {:noreply,
+        {:held,
          socket
          |> assign(:held_send, envelope)
          |> assign(:input, "")
          |> mirror(envelope)}
 
       {:error, reason} ->
-        {:noreply,
+        {:refused,
          socket
          |> discard_stored(envelope)
          |> assign(:held_send, nil)
@@ -1493,12 +1501,16 @@ defmodule PrismWeb.ThreadPaneLive do
   end
 
   # The thread a send joined: today's daily thread, when the pane showed
-  # another day or none, is shown now, here and by the host.
+  # another day or none, is shown now, here and by the host, and the draft
+  # it was sent from goes (`aqua:sent`, the box's hook).
   defp joined(%{assigns: %{thread: %{id: id}}} = socket, id), do: socket
 
-  defp joined(socket, id) when is_binary(id) do
+  defp joined(%{assigns: %{thread: from}} = socket, id) when is_binary(id) do
     tell_host(socket, {:open_thread, id})
-    open_thread(socket, thread_of(socket.assigns.context, id))
+
+    socket
+    |> push_event("aqua:sent", %{thread: from && from.id})
+    |> open_thread(thread_of(socket.assigns.context, id))
   end
 
   defp joined(socket, _none), do: socket
@@ -1625,11 +1637,21 @@ defmodule PrismWeb.ThreadPaneLive do
     end
   end
 
-  defp consume_attachments(socket) do
+  defp drop_files(socket) do
+    Enum.reduce(
+      socket.assigns.uploads.attachments.entries,
+      socket,
+      &cancel_upload(&2, :attachments, &1.ref)
+    )
+  end
+
+  # The files waiting in the box, read and left there: a refused send keeps
+  # them, as it keeps the words.
+  defp read_attachments(socket) do
     files =
       consume_uploaded_entries(socket, :attachments, fn %{path: path}, entry ->
         # arca:bypass-ok=D — Plug-managed upload tmp file.
-        {:ok,
+        {:postpone,
          %{
            "filename" => entry.client_name,
            "media_type" => entry.client_type,
@@ -1642,7 +1664,7 @@ defmodule PrismWeb.ThreadPaneLive do
   rescue
     e ->
       Logger.warning(
-        "[ThreadPane] consume uploads failed: #{Prima.LogFilter.exception_message(e)}"
+        "[ThreadPane] reading uploads failed: #{Prima.LogFilter.exception_message(e)}"
       )
 
       {:error, :attachments_unreadable}
