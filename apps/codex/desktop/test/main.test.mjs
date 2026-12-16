@@ -44,7 +44,7 @@ const SIGN_IN_PAGE = "http://127.0.0.1:7340/"
 
 // ---- Electron, stood in for ----
 
-const world = {profiles: mkdtempSync(path.join(tmpdir(), "cyfr-main-test-")), profileCount: 0}
+const world = {profiles: mkdtempSync(path.join(tmpdir(), "cyfr-main-test-")), profileCount: 0, nativeTheme: {themeSource: "system"}}
 after(() => rmSync(world.profiles, {recursive: true, force: true}))
 
 // A launch: on a profile of its own, or on the one the last launch left
@@ -55,6 +55,7 @@ function reset({relaunch = false} = {}) {
     world.keys = {available: true, login: 1}
   }
   world.switches = []
+  world.nativeTheme.themeSource = "system"
   world.loads = []
   world.agents = []
   world.onScreen = false
@@ -409,7 +410,7 @@ mock.module("electron", {exports: {
       world.popups.push(menu)
       return menu
     }},
-  powerMonitor: world.powerMonitor, safeStorage: world.safeStorage, session: {fromPartition}, net: {request},
+  nativeTheme: world.nativeTheme, powerMonitor: world.powerMonitor, safeStorage: world.safeStorage, session: {fromPartition}, net: {request},
   shell: {openExternal: async (url) => { world.opened.push(url) }}
 }})
 let child = null
@@ -2038,6 +2039,14 @@ test("a confirmation window loads the address it was opened for, whatever frame 
   assert.deepEqual(world.opened, ["https://evil.example/"], "the signed-in page's web link, in the person's browser")
 })
 
+test("the app is dark whatever the system is, the account service's page with it; the box's screen is as its system is", async () => {
+  await started()
+  assert.equal(world.nativeTheme.themeSource, "dark")
+  if (process.platform !== "linux") return
+  await screenStarted()
+  assert.equal(world.nativeTheme.themeSource, "system")
+})
+
 test("the account window and a confirmation window are the app's window's own, centred over the content", async () => {
   // The content's rectangle on the screen: the window's content area at
   // AT, less the rail where it shows.
@@ -2046,7 +2055,7 @@ test("the account window and a confirmation window are the app's window's own, c
   const {parent, x, y, width, height, title} = account.options
   assert.equal(parent, frame())
   assert.equal(title, "Sign in to CYFR")
-  assert.deepEqual({x, y, width, height}, over(560, 760, 0), "with no rail")
+  assert.deepEqual({x, y, width, height}, over(520, 560, 0), "with no rail")
   await signedIn()
   const page = content()
   const opened = page.webContents.opens({url: "http://127.0.0.1:7340/confirm?ref=cfm_1"})

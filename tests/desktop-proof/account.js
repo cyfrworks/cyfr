@@ -116,7 +116,7 @@ export async function signInByPhone(second, name = NAME) {
   await js(second, `document.querySelector("#add").click(); 1`)
   await section(second, ["added"])
   await submit(w.webContents, "/enroll", {name})
-  await unlock(passphrase)
+  await signedIn()
   return passphrase
 }
 

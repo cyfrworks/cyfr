@@ -11,7 +11,6 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"path/filepath"
 	"slices"
 	"strings"
 
@@ -180,14 +179,11 @@ func (s *Service) railNow() railList {
 			if box != "" && home == box {
 				continue
 			}
-			name := rec.Name
-			switch {
-			case rec.Project != "" && rec.Project == s.Box:
+			name := called(rec)
+			if rec.Project != "" && rec.Project == s.Box {
 				// This box's folder made it at an address it names no more:
 				// the folder's name is This box's.
 				name = home
-			case name == "":
-				name = filepath.Base(rec.Project)
 			}
 			out.CYFRs = append(out.CYFRs, RailCYFR{Home: home, Name: name, Open: s.pages != nil && s.committed.Home == home})
 		}

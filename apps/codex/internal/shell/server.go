@@ -393,11 +393,12 @@ var actions = map[string]action{
 		srv.onward(ctx, w, r, f, proof)
 	}},
 	"/make": {run: func(ctx context.Context, srv *Server, w http.ResponseWriter, r *http.Request, f form) {
-		if drawn := srv.Shell.makeKey(ctx, f.get("secret"), f.get("again")); drawn != "" {
+		proof, drawn := srv.Shell.makeKey(ctx, f.get("secret"), f.get("again"))
+		if drawn != "" {
 			srv.drawn(ctx, w, r, f, drawn)
 			return
 		}
-		srv.onward(ctx, w, r, f, "")
+		srv.onward(ctx, w, r, f, proof)
 	}},
 	"/create": {run: func(ctx context.Context, srv *Server, w http.ResponseWriter, r *http.Request, f form) {
 		proof := srv.Shell.createOpened(ctx, string(f.get("name")), srv.accepted(f), f.get("secret"))

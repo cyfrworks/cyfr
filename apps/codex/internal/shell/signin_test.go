@@ -203,6 +203,33 @@ func TestSignIn_AKeyOnAStrangersAccountSignsNobodyIn(t *testing.T) {
 	}
 }
 
+// An approval signs in at once, under the key the person's passphrase made a
+// moment ago, from the page it was typed on; any other page leaves the
+// account locked, for that passphrase.
+func TestSignIn_AnApprovalAsksForThePassphraseNoMore(t *testing.T) {
+	for _, typed := range []bool{true, false} {
+		home, b, got := signingIn(t, nil)
+		p := b.shown()
+		b.post("/make", url.Values{"way": {"phone"}, "secret": {p}, "again": {p}})
+		rec, err := holder.Load(b.record)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ada, device, _ := home.account(t, "ada")
+		home.approve(t, ada, device, rec.PublicKey)
+		if !typed {
+			b.proof = ""
+		}
+		b.post("/enroll", url.Values{"name": {"ada"}})
+		switch asks := strings.Contains(b.page(), `action="/unlock"`); {
+		case typed && (len(got.opened) != 1 || got.opened[0].Identifier != ada || got.opened[0].Handle != "ada" || !bytes.Equal(got.key.Public(), rec.PublicKey)):
+			t.Errorf("approved, the app was given %+v:\n%s", got.opened, b.page())
+		case !typed && (len(got.opened) != 0 || !asks):
+			t.Errorf("from another page the app was given %+v:\n%s", got.opened, b.page())
+		}
+	}
+}
+
 // Sign in another way gives up the key being made and its record, so the
 // first page is back and another account never meets that key.
 func TestSignIn_AnotherWayGivesUpTheKeyBeingMade(t *testing.T) {

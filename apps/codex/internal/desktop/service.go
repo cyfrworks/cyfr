@@ -18,6 +18,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -556,7 +557,8 @@ type request struct {
 // as, asked first (request.Join). Retry says the Error is a CYFR's that does
 // not answer now, as while it restarts. Resume, before any
 // Connect of this run, is the CYFR selected last, elsewhere or a folder's,
-// which the chooser presses by itself once.
+// which the chooser presses by itself once, and Name what this computer calls
+// it, or the one the chooser asks to go on to (request.Address, of a state).
 // Folder is CYFR's folder on this computer, Found whether a CYFR is set
 // up there already, and Docker what this computer lacks for one.
 type answer struct {
@@ -570,6 +572,7 @@ type answer struct {
 	Next    string        `json:"next,omitempty"`
 	Retry   bool          `json:"retry,omitempty"`
 	Resume  string        `json:"resume,omitempty"`
+	Name    string        `json:"name,omitempty"`
 	// ResumeBox, on a box's screen with no CYFR selected last, is This
 	// box, which the chooser presses by itself once in its place.
 	ResumeBox bool `json:"resume_box,omitempty"`
@@ -618,7 +621,7 @@ func (s *Service) opened(home string) answer {
 	return answer{Home: home, Next: "/"}
 }
 
-func (s *Service) state(_ context.Context, epoch uint64, _ request) answer {
+func (s *Service) state(_ context.Context, epoch uint64, req request) answer {
 	// A chooser's first ask: no page shows a link's request any more, so
 	// the tunnel kept for one closes (unjoin), however the page before it
 	// went, by the rail, a reload or its loss.
@@ -628,13 +631,13 @@ func (s *Service) state(_ context.Context, epoch uint64, _ request) answer {
 	if j != nil {
 		s.unjoin(j.home)
 	}
-	a := s.shown()
+	a := s.shown(req.Address)
 	a.Epoch = epoch
 	return a
 }
 
-// shown is what the chooser shows now.
-func (s *Service) shown() answer {
+// shown is what the chooser shows now, going on to the CYFR at next, if any.
+func (s *Service) shown(next string) answer {
 	list, err := s.homes().Load()
 	if err != nil {
 		return answer{Error: "This computer's list of CYFRs could not be read (" + err.Error() + ")."}
@@ -653,7 +656,19 @@ func (s *Service) shown() answer {
 		a.Resume = list.Last
 		a.ResumeBox = list.Last == "" && s.Box != ""
 	}
+	if rec, held := list.Homes[cmp.Or(next, a.Resume)]; held {
+		a.Name = called(rec)
+	}
 	return a
+}
+
+// called is what this computer calls rec's CYFR: the name it has here, or a
+// folder's that the person gave none its folder's.
+func called(rec shell.ClientRecord) string {
+	if rec.Name == "" {
+		return filepath.Base(rec.Project)
+	}
+	return rec.Name
 }
 
 // homeOf reads a typed address as a CYFR's origin in its one spelling

@@ -1148,8 +1148,10 @@ func (s *Shell) checkSecret(secret, again []byte) (bool, error) {
 func (s *Shell) Make(secret, again []byte) { s.makeKey(context.Background(), secret, again) }
 
 // makeKey is Make, answering the passphrase it drew when the chip could
-// not keep the PIN, or "".
-func (s *Shell) makeKey(ctx context.Context, secret, again []byte) (drawn string) {
+// not keep the PIN, or "". In the app the key stays open for the approval to
+// sign in with (enrollByPage), and proof is what it issues, or "": the
+// person typed its PIN or passphrase a moment ago.
+func (s *Shell) makeKey(ctx context.Context, secret, again []byte) (proof, drawn string) {
 	defer erase(secret, again)
 	_, give, ok := s.take(ctx)
 	if !ok {
@@ -1165,7 +1167,19 @@ func (s *Shell) makeKey(ctx context.Context, secret, again []byte) (drawn string
 	if s.keyElsewhere() {
 		return
 	}
-	_, _ = s.newRecord(secret, again)
+	rec, err := s.newRecord(secret, again)
+	if err != nil || s.cfg.SignIn == nil {
+		return
+	}
+	key, err := s.openRecord(rec, secret)
+	if err != nil {
+		return // the approval leaves it locked, for its PIN or passphrase
+	}
+	if !s.current() {
+		key.Erase()
+		return
+	}
+	s.key, proof = key, s.issueProof()
 	return
 }
 

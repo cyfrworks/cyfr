@@ -158,7 +158,7 @@ var pages = template.Must(template.New("page").Parse(`<!doctype html>
 <p class="code">{{.Passphrase}}</p>
 {{else if not .Digits}}{{if .Drawn}}<p>Type the passphrase this device showed you. If you did not write it down, show a new one: the one shown before stops working.</p>
 {{else}}<p>This device has no chip it can use to keep a short PIN safe, so it uses a passphrase, which this device shows once. Have something to write it down on.</p>{{end}}
-<form method="post" action="/passphrase">{{template "proof"}}{{template "way" .}}<button{{if not .Drawn}} autofocus{{end}}>Show {{if .Drawn}}a new{{else}}the{{end}} passphrase</button></form>
+<form method="post" action="/passphrase">{{template "proof"}}{{template "way" .}}<button{{if not .Drawn}} autofocus{{else if .SignIn}} class="quiet"{{end}}>Show {{if .Drawn}}a new{{else}}the{{end}} passphrase</button></form>
 {{end}}{{end}}
 {{define "way"}}{{if .Way}}<input type="hidden" name="way" value="{{.Way}}">{{end}}{{end}}
 {{define "signin"}}{{if eq .Way "new"}}

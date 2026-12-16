@@ -268,7 +268,7 @@ func TestTryAgainOnThisBoxsFirstOpeningPressesThisBox(t *testing.T) {
 func TestABoxOffersTheLastSelectedOverThisBox(t *testing.T) {
 	b := newOnBox(t)
 	seed(t, b.Homes, "https://work.example.com", shell.ClientRecord{})
-	if got := b.post(t, "/bootstrap/state", map[string]string{}); got != (answer{Home: "https://work.example.com", Resume: "https://work.example.com"}) {
+	if got := b.post(t, "/bootstrap/state", map[string]string{}); got != (answer{Home: "https://work.example.com", Resume: "https://work.example.com", Name: "CYFR"}) {
 		t.Fatalf("a start shows %+v", got)
 	}
 }

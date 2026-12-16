@@ -150,12 +150,12 @@ async function connectPhase() {
   row("approved", added.section === "added" && secondCode === enroll.code,
     "the second client shows the same code and adds the key with the passkey", {secondCode, added})
 
-  // signed_in: approved, and its six words given, the app is signed in: the
-  // rail with the account at its foot and no CYFR, beside Connect, which has
-  // nothing to tell. Nothing of the app has reached the CYFR.
+  // signed_in: approved, the app is signed in at once, its six words asked
+  // no more: the rail with the account at its foot and no CYFR, beside
+  // Connect, which has nothing to tell. Nothing of the app has reached the
+  // CYFR.
   const fromX = (await seen(new URL(HOME).hostname)).length
   await submit(page.webContents, "/enroll", {name: NAME})
-  await unlock(passphrase)
   let w = await chooserWindow()
   const chooser = await waitFor(async () => {
     const c = await js(w.webContents, `({choose: !document.querySelector("#choose").hidden, notice: document.querySelector("#notice").textContent})`)
@@ -163,7 +163,7 @@ async function connectPhase() {
   }, "the chooser's answer")
   const reachedX = (await reachedSince(new URL(HOME).hostname, fromX)).length
   row("signed_in", chooser.notice === "" && stateReads[0] === 403 && await accountShown() === `@${NAME}` && (await rows()).length === 0 && reachedX === 0 && !accountWindow(),
-    "signed in, the app shows the account and no CYFR, at Connect, with nothing to tell, though the page's first request went before main heard of it, and nothing has reached the CYFR",
+    "approved, the app is signed in at once: it shows the account and no CYFR, at Connect, with nothing to tell, though the page's first request went before main heard of it, and nothing has reached the CYFR",
     {...chooser, reads: [...stateReads], account: await accountShown(), reachedX})
 
   // code_reader: a picture of a CYFR's code, a setup link as long as a

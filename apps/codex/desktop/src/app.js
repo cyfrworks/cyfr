@@ -23,7 +23,7 @@ import {randomBytes} from "node:crypto"
 import {mkdirSync, readFileSync, renameSync, writeFileSync} from "node:fs"
 import path from "node:path"
 
-import {BaseWindow, BrowserWindow, Menu, WebContentsView, app, dialog, safeStorage, session, shell} from "electron"
+import {BaseWindow, BrowserWindow, Menu, WebContentsView, app, dialog, nativeTheme, safeStorage, session, shell} from "electron"
 
 import {RUN_HEADER, lines, readFromCyfr, toCyfr} from "./process.js"
 import {ACCOUNT_STORE, APP_AGENT, LOCALHOST_IS_IPV4, LOOPBACK, accountLoad, documentHeaders, grants, linkRoute, parse, printed,
@@ -741,7 +741,7 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
   function openAccount(address) {
     ensureFrame()
     closeAccount()
-    const w = window(accountSession(), {...overContent(560, 760), parent: frame, title: "Sign in to CYFR"}, (w) => {
+    const w = window(accountSession(), {...overContent(520, 560), parent: frame, title: "Sign in to CYFR"}, (w) => {
       const gone = () => {
         if (accountWindow === w) on({type: "account-gone"})
       }
@@ -1025,6 +1025,9 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
     // No menu: its accelerators would close the window or cover the
     // on-screen keyboard (full screen).
     if (screen) Menu.setApplicationMenu(null)
+    // The app's pages are dark whatever the system's are, and the account
+    // service's, its dialogs and its windows' frames are so beside them.
+    else nativeTheme.themeSource = "dark"
     if (touchIdGroup && process.platform === "darwin") app.configureWebAuthn({touchID: {keychainAccessGroup: touchIdGroup}})
     startCyfr()
   })

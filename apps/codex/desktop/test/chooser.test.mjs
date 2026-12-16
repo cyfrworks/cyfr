@@ -294,7 +294,7 @@ test("a CYFR selected last that does not open says why, and Try again presses it
     const NOT_RUNNING = "The CYFR in /home/ada/cyfr is not running."
     const {$, went} = await chooser("", {cyfr: HOME, resume: HOME}, {error: NOT_RUNNING}, hash)
     assert.equal($("notice").textContent, NOT_RUNNING, hash)
-    assert.deepEqual([$("choose").hidden, $("reopen").hidden], [false, false], `${hash}: Connect and Try again`)
+    assert.deepEqual(shownOf($), ["choose", "reopen"], `${hash}: Connect and Try again`)
     assert.deepEqual([went.byItself, went.pressed], [[], []], `${hash}: nothing else opens`)
     $("reopen").onclick()
     await settled()
@@ -307,62 +307,34 @@ test("a CYFR selected last that does not open says why, and Try again presses it
 })
 
 // A CYFR this computer keeps that does not answer now (retry) is tried again
-// by the app every three seconds, until it opens or the person does
-// something else; on a box's screen the person presses Try again.
+// by the app every three seconds until it opens, its name alone on the page
+// beside what it said; on a box's screen the person presses Try again.
 const SILENT = {cyfr: HOME, error: `The CYFR at ${HOME} did not answer.`, retry: true}
 const KEPT = ["/bootstrap/connect", {address: HOME, kept: true}]
+const shownOf = ($) => ["choose", "wait", "road", "ask", "join", "setup", "reach", "reopen"].filter((id) => !$(id).hidden)
 
-test("in the app a CYFR kept that does not answer is tried again every three seconds until it opens, whichever way its press came", async () => {
-  for (const [state, hash] of [[{cyfr: HOME, resume: HOME}, APP], [{}, `${APP}&connect=${encodeURIComponent(HOME)}`]]) {
+test("in the app a CYFR kept is opened with its name alone on the page, and one that does not answer is tried again every three seconds until it opens, whichever way its press came", async () => {
+  for (const [state, hash, next] of [[{cyfr: HOME, resume: HOME, name: "The studio"}, APP, undefined], [{name: "The studio"}, `${APP}&connect=${encodeURIComponent(HOME)}`, HOME]]) {
     const {$, went} = await chooser("", state, OPEN, hash, {setup: {"/bootstrap/connect": [SILENT, SILENT, OPEN]}})
+    assert.equal(went.bodies[0].address, next, "cyfr is asked what it calls the one main names")
     assert.deepEqual(went.asked, [KEPT], hash)
-    assert.equal($("notice").textContent, `${SILENT.error} The app keeps trying.`)
-    assert.deepEqual([$("choose").hidden, $("reopen").hidden], [false, false], "Connect and Try again stand meanwhile")
-    assert.equal(await wait(went), 3000)
-    assert.deepEqual(went.asked, [KEPT, KEPT], "the same press again")
-    assert.equal($("notice").textContent, `${SILENT.error} The app keeps trying.`)
-    assert.equal(await wait(went), 3000)
-    assert.equal(went.asked.length, 3)
+    for (const asks of [2, 3]) {
+      assert.deepEqual([shownOf($), $("which").textContent], [["wait"], "The studio"], "nothing to press meanwhile")
+      assert.equal($("notice").textContent, `${SILENT.error} The app keeps trying.`)
+      assert.equal(await wait(went), 3000)
+      assert.equal(went.asked.length, asks)
+      assert.deepEqual(went.asked.at(-1), KEPT, "the same press again")
+    }
     assert.deepEqual([went.timers, went.byItself], [[], []], "open, it is main's to show, and is tried no more")
   }
 })
 
-test("what the person does ends the app's trying: a Connect, Set up, or Try again, which tries once for both", async () => {
-  const answered = () => ({setup: {"/bootstrap/connect": [SILENT, {error: "That is not a CYFR."}]}, docker: [{docker: {ready: true}}]})
-  const kept = {cyfr: HOME, resume: HOME, folder: "/home/ada/cyfr"}
-  const typed = await chooser("", kept, OPEN, APP, answered())
-  typed.$("address").value = "https://bob.example"
-  typed.$("connect").fire("submit")
-  await settled()
-  await wait(typed.went)
-  assert.deepEqual(typed.went.asked, [KEPT, ["/bootstrap/connect", {address: "https://bob.example"}]], "a Connect")
-  assert.deepEqual([typed.$("notice").textContent, typed.$("address").value, typed.went.timers], ["That is not a CYFR.", "https://bob.example", []])
-
-  const setting = await chooser("", kept, OPEN, APP, answered())
-  setting.$("here").fire("click")
-  await settled()
-  await wait(setting.went)
-  assert.deepEqual(setting.went.asked, [KEPT, ["/bootstrap/docker", {}]], "Set up")
-  assert.equal(setting.$("setup").hidden, false)
-
-  const pressed = await chooser("", kept, OPEN, APP, {setup: {"/bootstrap/connect": [SILENT, SILENT, OPEN]}})
-  pressed.$("reopen").onclick()
-  await settled()
-  assert.equal(pressed.went.asked.length, 2)
-  await wait(pressed.went)
-  assert.equal(pressed.went.asked.length, 2, "the try set before the press asks nothing")
-  await wait(pressed.went)
-  assert.equal(pressed.went.asked.length, 3, "the press's own does")
-})
-
-test("an answer to the app's own try that comes once the person went to Set up draws nothing over it", async () => {
+test("what a CYFR that does not answer said stands while it is tried again", async () => {
   const held = Promise.withResolvers()
-  const {$, went} = await chooser("", {cyfr: HOME, resume: HOME, folder: "/home/ada/cyfr"}, OPEN, APP,
-    {setup: {"/bootstrap/connect": [held.promise]}, docker: [{docker: {ready: true}}]})
-  $("here").fire("click")
-  held.resolve(SILENT)
-  await settled()
-  assert.deepEqual([$("setup").hidden, $("choose").hidden, $("notice").textContent, $("reopen").hidden, went.timers], [false, true, "", true, []])
+  const {$, went} = await chooser("", {cyfr: HOME, resume: HOME, name: "The studio"}, OPEN, APP, {setup: {"/bootstrap/connect": [SILENT, held.promise]}})
+  await wait(went)
+  assert.equal(went.asked.length, 2, "asked again, not answered")
+  assert.equal($("notice").textContent, `${SILENT.error} The app keeps trying.`)
 })
 
 test("a CYFR that answered a refusal, and any on a box's screen, is tried again by the person alone", async () => {
