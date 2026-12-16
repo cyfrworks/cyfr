@@ -309,7 +309,7 @@ trust() {
     cid=$(docker ps -q --filter "label=com.docker.compose.project.working_dir=$1" --filter label=com.docker.compose.service=cyfr | head -n 1)
     if [ -n "$cid" ]; then
       said=$(timeout 60 docker exec -u app "$cid" /app/bin/cyfr rpc \
-        ':public_key.cacerts_load("/run/cyfr-proof/authority.pem"); IO.puts("TRUST=ok")' 2>&1 | sed -n 's/^TRUST=//p' | tail -n 1)
+        ':public_key.cacerts_load("/run/cyfr-proof/authority.pem"); IO.puts("TRUST=ok")' 2>&1 | sed -n 's/^TRUST=//p' | tail -n 1) || true
       [ "$said" != ok ] || { echo ok; return; }
       said=${said:-"its node did not answer"}
     fi
