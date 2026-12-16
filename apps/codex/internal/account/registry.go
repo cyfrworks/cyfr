@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
@@ -218,6 +219,27 @@ func (r Registry) Handle(ctx context.Context, name string) (HandleAnswer, error)
 		return HandleAnswer{}, err
 	}
 	return ReadHandle(body, name, r.Host())
+}
+
+// NameOf reads the name identifier holds, as Handle answers it: a *Refusal
+// (handle_not_found) for an account with none.
+func (r Registry) NameOf(ctx context.Context, identifier string) (HandleAnswer, error) {
+	if !IsIdentifier(identifier) {
+		return HandleAnswer{}, refused("unknown_identity")
+	}
+	_, body, err := call(ctx, r.Client, http.MethodGet, r.Origin+"/v1/identities/"+identifier+"/handle", nil)
+	if err != nil {
+		return HandleAnswer{}, err
+	}
+	var named struct {
+		Handle string `json:"handle"`
+	}
+	_ = json.Unmarshal(body, &named)
+	answer, err := ReadHandle(body, named.Handle, r.Host())
+	if err == nil && answer.Identifier != identifier {
+		return HandleAnswer{}, refused("malformed_answer")
+	}
+	return answer, err
 }
 
 // Send sends a signed operation's bytes: nil for its success, its

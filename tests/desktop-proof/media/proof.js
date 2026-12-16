@@ -13,8 +13,8 @@ import {createServer} from "node:http"
 import {BrowserWindow, app} from "electron"
 
 import api from "../../fixtures/worker_api.json"
-import {accountAndDevice, connectOnward} from "../account.js"
-import {HOME, atBootstrap, atHome, chooserWindow, contentAt, inputs, js, literal, log, row, run, sleep, waitFor} from "../lib.js"
+import {accountAndSetup, connectTo, signInByPhone} from "../account.js"
+import {HOME, atBootstrap, chooserWindow, inputs, js, literal, log, row, run, sleep, waitFor} from "../lib.js"
 
 // ---- the grant: this entry's alone ----
 
@@ -150,6 +150,8 @@ async function recording(wc) {
 
 async function mediaPhase() {
   await workerStatus()
+  const {second} = await accountAndSetup(inputs)
+  await signInByPhone(second)
 
   // grant_chooser: the chooser itself, in the content window, pinned: its
   // origin keeps the entry's grant from it, so it has what the app gives
@@ -161,10 +163,8 @@ async function mediaPhase() {
   row("grant_chooser", atChooser.chooser && atChooser.got[0] === "NotAllowedError" && atChooser.got[1] === "granted",
     "granted, the chooser in the same content window has only the app's own grant: the camera, and no microphone", atChooser)
 
-  await accountAndDevice(inputs, connectOnward)
-  const w = await contentAt(atHome, "Prism")
+  const w = await connectTo()
   const wc = w.webContents
-  await waitFor(() => js(wc, `!!document.querySelector(".phx-connected")`), "Prism's page connected")
   await openComposer(wc)
   await js(wc, WATCH)
 
@@ -325,7 +325,7 @@ async function mediaPhase() {
   const atClose = (await asks(wc))[closing.at]
   row("composer_closed", atClose.live === 0, "the composer closing stops a recording's track", {atClose})
 
-  // lock: the device's Lock ends a recording with the page that holds it.
+  // lock: the app's Lock ends a recording with the page that holds it.
   await openComposer(wc)
   await recording(wc)
   const renderer = wc.getOSProcessId()

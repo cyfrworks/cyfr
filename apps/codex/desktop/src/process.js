@@ -4,12 +4,11 @@
 // The private messages between this main process and the cyfr it starts
 // (tests/fixtures/desktop-process.json): one JSON object a line, each with
 // version 2, its type and exactly its type's fields: text, but for attempt,
-// the proposal's number, id, a departure's or an erase's, and offer, an
-// update's, whole ones from 1, erased's ok, true or false, erase's home
-// and account, and forget's and name's home, each an origin in its one
-// spelling, and name's name an account's handle.
+// the proposal's number, id, a departure's or the account window's opening's,
+// and offer, an update's, whole ones from 1; forget's and name's home an
+// origin in its one spelling, and name's name a person's name for a CYFR.
 
-import {isHandle} from "../../../cyfr/assets/account/registry.js"
+import {isName} from "./policy.js"
 
 export const VERSION = 2
 
@@ -22,25 +21,31 @@ export const RUN_HEADER = "Cyfr-Run"
 
 const FIELDS = {
   ready: {required: ["url"], optional: ["rail", "update"]},
-  home: {required: ["home", "account", "attempt"], optional: ["setup", "invite", "proxy"]},
-  opened: {required: ["home", "attempt"]},
-  locked: {required: [], optional: ["home", "account"], together: ["home", "account"]},
+  "signed-in": {required: ["rail"]},
+  "signed-out": {required: []},
+  account: {required: ["id", "url"]},
+  home: {required: ["home", "attempt"], optional: ["proxy"]},
+  opened: {required: ["home", "attempt"], optional: ["url"]},
+  locked: {required: [], optional: ["home"]},
   ending: {required: []},
   left: {required: ["id"]},
-  erase: {required: ["id", "home"], optional: ["account"]},
+  store: {required: [], optional: ["key"]},
   "home-ready": {required: ["home", "attempt"]},
   lock: {required: []},
   leave: {required: ["id"]},
   shutdown: {required: []},
   forget: {required: ["home"]},
-  erased: {required: ["id", "ok"]},
+  name: {required: ["home", "name"]},
+  "sign-out": {required: []},
+  "account-done": {required: ["id", "fragment"]},
+  "account-closed": {required: ["id"]},
   update: {required: ["offer"]},
-  "update-closed": {required: []},
-  name: {required: ["home", "name"]}
+  "update-closed": {required: []}
 }
 
-const FROM_CYFR = ["ready", "home", "opened", "locked", "ending", "left", "erase"]
-const FROM_MAIN = ["home-ready", "lock", "leave", "shutdown", "forget", "erased", "update", "update-closed", "name"]
+const FROM_CYFR = ["ready", "signed-in", "signed-out", "account", "home", "opened", "locked", "ending", "left"]
+const FROM_MAIN = ["store", "home-ready", "lock", "leave", "shutdown", "forget", "name", "sign-out", "account-done", "account-closed",
+  "update", "update-closed"]
 
 export class Refused extends Error {
   constructor(reason) {
@@ -93,33 +98,22 @@ export function readFromCyfr(line) {
     const valid = whole(key) ? Number.isSafeInteger(m[key]) && m[key] > 0 : typeof m[key] === "string" && m[key] !== ""
     if (!valid) throw new Refused("fields")
   }
-  // Fields that come together or not at all.
-  const {together = []} = FIELDS[m.type]
-  const named = together.filter((k) => Object.hasOwn(m, k)).length
-  if (named !== 0 && named !== together.length) throw new Refused("fields")
-  // A setup token in its one form, which the CYFR's setup page reads; an
-  // invitation's code in its one form, 32 bytes of unpadded base64url,
-  // which the CYFR's invitation page reads; and the engine's route to a
-  // CYFR reached by its link, a SOCKS5 proxy on 127.0.0.1 alone.
-  if (Object.hasOwn(m, "setup") && !/^[0-9a-f]{64}$/.test(m.setup)) throw new Refused("fields")
-  if (Object.hasOwn(m, "invite") && !/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/.test(m.invite)) throw new Refused("fields")
+  // The engine's route to a CYFR reached by its link is a SOCKS5 proxy on
+  // 127.0.0.1 alone.
   if (Object.hasOwn(m, "proxy") && !loopbackProxy(m.proxy)) throw new Refused("fields")
-  // What an erase names is erased by its origin: nothing else is one.
-  if (m.type === "erase" && ![m.home, m.account ?? m.home].every(isOrigin)) throw new Refused("fields")
   return m
 }
 
 /** One line of a message main sends cyfr. */
 export function toCyfr(type, fields = {}) {
   if (!FROM_MAIN.includes(type)) throw new Error(`main does not send ${type}`)
-  const {required} = FIELDS[type]
+  const {required, optional = []} = FIELDS[type]
   const m = {version: VERSION, type}
-  for (const key of required) {
+  for (const key of [...required, ...optional.filter((k) => fields[k])]) {
     if (!Object.hasOwn(fields, key)) throw new Error(`${type} needs ${key}`)
     if (whole(key) && !(Number.isSafeInteger(fields[key]) && fields[key] > 0)) throw new Error(`${type} needs ${key} as a whole number from 1`)
-    if (key === "ok" && typeof fields.ok !== "boolean") throw new Error(`${type} needs ok as true or false`)
     if (["forget", "name"].includes(type) && key === "home" && !isOrigin(fields.home)) throw new Error(`${type} needs home as an origin`)
-    if (key === "name" && !isHandle(fields.name)) throw new Error(`name needs name as an account's handle`)
+    if (key === "name" && !isName(fields.name)) throw new Error("name needs a name for a CYFR")
     m[key] = fields[key]
   }
   return JSON.stringify(m) + "\n"

@@ -9,22 +9,28 @@ import {test} from "node:test"
 
 import {readFileSync} from "node:fs"
 
-import {fragment} from "../../../cyfr/assets/account/sign_in.js"
 import {ACTS, EXTERNAL, initial, step} from "../src/states.js"
 
 const READY = "http://127.0.0.1:7340/bootstrap/#token=dG9rZW4"
 const HOME = "https://cyfr.example.com"
 const ACCOUNT = "https://cyfr.run"
-const home = (h = HOME, attempt = 1) => ({type: "home", message: {type: "home", home: h, account: ACCOUNT, attempt}})
+// The project the box's screen runs for.
+const BOX = "/home/ana/cyfr"
+// A CYFR's page the app's key signs in, as cyfr names it in opened.
+const SIGNED = "/auth/device/complete#dGlja2V0"
+const home = (h = HOME, attempt = 1) => ({type: "home", message: {type: "home", home: h, attempt}})
 // cyfr's left answering the leave numbered id.
 const leftOf = (id) => ({type: "left", message: {type: "left", id}})
-// cyfr's opened of h, the proposal numbered attempt.
-const openedAt = (h = HOME, attempt = 1) => ({type: "opened", home: h, message: {type: "opened", home: h, attempt}})
-const locked = (h = "") => ({type: "locked", message: h ? {type: "locked", home: h, account: ACCOUNT} : {type: "locked"}})
+// cyfr's opened of h, the proposal numbered attempt: in the app with the
+// page main loads, and on the box's screen (boxOpened) with none.
+const openedAt = (h = HOME, attempt = 1, url = h + SIGNED) => ({type: "opened", home: h, url, message: {type: "opened", home: h, attempt, url}})
+const boxOpened = (h = HOME, attempt = 1) => ({type: "opened", home: h, message: {type: "opened", home: h, attempt}})
+const locked = (h = "") => ({type: "locked", message: h ? {type: "locked", home: h} : {type: "locked"}})
 
-// The state after events from the start, and every effect on the way.
-function run(events, accountRoad = false) {
-  let s = initial(accountRoad)
+// The state after events from the start, in the app or on the box's screen
+// (`screen`), and every effect on the way.
+function run(events, screen = "") {
+  let s = initial(screen)
   const effects = []
   for (const e of events) {
     const next = step(s, e)
@@ -36,33 +42,28 @@ function run(events, accountRoad = false) {
 
 const RAIL = "http://127.0.0.1:7340/rail/#read=cmVhZA"
 const UPDATE = "http://127.0.0.1:7340/update/#read=cmVhZA"
+// cyfr ready with the app's account signed in, as the rail's address says;
+// the box's screen's is the same, its rail always there.
 const ready = {type: "ready", url: READY, message: {type: "ready", url: READY, rail: RAIL, update: UPDATE}}
-// The box's screen's ready: the chooser, the rail and Update CYFR, as a
-// desktop's.
-const boxReady = ready
+// cyfr ready with nobody signed in.
+const signInReady = {type: "ready", url: READY, message: {type: "ready", url: READY, update: UPDATE}}
+const signedIn = {type: "signed-in", message: {type: "signed-in", rail: RAIL}}
+const signedOut = {type: "signed-out", message: {type: "signed-out"}}
 // Begun by the document showing, unless `over` says another began it.
 const navigate = (over) => ({type: "navigate", window: "content", url: HOME + "/", target: "top", asker: "top", showing: READY,
   by: over.showing ?? READY, ...over})
-// A request HOME issued for its own /login, current for an hour: a
-// sign-in's or a confirmation's, at the account page that takes it.
-const REQUESTS = JSON.parse(readFileSync(new URL("../../../../tests/fixtures/sign_in.json", import.meta.url)))["requests"]
-const requestFor = (kind, over = {}) => ({...REQUESTS[kind === "confirmation" ? "confirm" : "sign_in"].request,
-  audience: HOME, return: HOME + "/login", expires_at: Date.now() + 3_600_000, ...over})
-const signed = (kind, over) => `${ACCOUNT}/account/sign#${fragment(requestFor(kind, over))}`
-// The account window's top-frame load, begun by the account's own page,
-// which shows the ceremony's request.
-const accountNavigate = (over) => ({type: "account-navigate", window: "account", target: "top", asker: "top",
-  by: signed(over.kind ?? "sign-in"), ...over})
 // The content window's top frame given HOME, as the device's pages open it.
 const given = navigate({showing: "http://127.0.0.1:7340/"})
-// What main locks for: being sent to sign in, on the passkey road.
-const signedOut = navigate({url: HOME + "/login?error=signed_out", showing: HOME + "/threads", redirect: true})
-const forgot = {type: "forgot", cleared: true}
-const notForgot = {type: "forgot", cleared: false}
-const taken = {type: "taken", taken: true}
-const notTaken = {type: "taken", taken: false}
-const proposed = [ready, home(), taken]
+// A page of HOME's sent by it to its sign-in page.
+const toSignIn = navigate({url: HOME + "/login?error=signed_out", showing: HOME + "/threads", redirect: true})
+// What main locks for on the box's screen: a page lost there.
+const lost = {type: "lost"}
+const forgot = {type: "forgot"}
+const proposed = [ready, home()]
 const open = [...proposed, openedAt(HOME)]
+const boxOpen = [...proposed, boxOpened(HOME)]
+// The two places main runs, each with its CYFR opened there.
+const PLACES = [["the app", "", open], ["the box's screen", BOX, boxOpen]]
 
 test("cyfr's ready shows the chooser; a second ready, or another first page, ends cyfr", () => {
   assert.deepEqual(run([ready]).s.name, "chooser")
@@ -71,11 +72,51 @@ test("cyfr's ready shows the chooser; a second ready, or another first page, end
   assert.equal(run([{type: "ready", url: "https://evil.example/"}]).s.name, "ended")
 })
 
+test("a ready with no rail says nobody is signed in: the sign-in alone shows, with no rail, and opens no CYFR; on the box's screen it ends cyfr", () => {
+  const {s, effects} = run([signInReady])
+  assert.equal(s.name, "chooser")
+  assert.deepEqual(effects, [{say: "ready"}, {unrail: true}, {signin: true}])
+  for (const e of [home(), openedAt(HOME)]) {
+    const r = step(s, e)
+    assert.deepEqual([r.state.name, r.state.home, r.do], ["chooser", "", []], `${e.type}, from before the account signed out`)
+  }
+  assert.equal(run([signInReady], BOX).s.name, "ended")
+})
+
+test("signed-in shows the rail and the chooser, the account window closed; before ready, with another address, or on the box's screen it ends cyfr", () => {
+  const {s, effects} = run([signInReady, signedIn])
+  assert.deepEqual([s.name, s.signedIn], ["chooser", true])
+  assert.deepEqual(effects.slice(-5), [{say: "signed in"}, {unaccount: true}, {close: true}, {rail: {url: RAIL}}, {chooser: []}])
+  assert.equal(run([signedIn]).s.name, "ended", "before ready")
+  for (const rail of [undefined, "https://evil.example/rail/#read=cmVhZA", "http://127.0.0.1:7340/bootstrap/#read=cmVhZA"]) {
+    assert.equal(run([signInReady, {type: "signed-in", message: {type: "signed-in", rail}}]).s.name, "ended", String(rail))
+  }
+  assert.equal(run([ready, signedIn], BOX).s.name, "ended", "on the box's screen")
+})
+
+test("signed-out closes everything of the account's, from any state, and the sign-in alone shows; what was on the way then does nothing", () => {
+  const from = {"the chooser": [ready], "a proposal": proposed, "a CYFR open": open, "a departure": [...open, selects(BOB)],
+    "a lock": [...open, locked()], "the account window": [signInReady, opening()]}
+  for (const [name, events] of Object.entries(from)) {
+    const {s, effects, kinds} = run([...events, signedOut])
+    assert.deepEqual(effects.slice(kinds.lastIndexOf("say")), [{say: "signed out"}, {unaccount: true}, {unupdate: true}, {close: true}, {unrail: true},
+      {signin: true}], name)
+    assert.deepEqual([s.name, s.signedIn, s.home, s.opening, s.railURL], ["chooser", false, "", null, ""], name)
+    for (const late of [leftOf(1), parted(1), {type: "late", id: 1}, forgot, home(BOB, 9), openedAt(HOME), accountGone,
+      {type: "rename-chosen", home: BOB}, {type: "sign-out-chosen"}]) {
+      const r = step(s, late)
+      assert.deepEqual([r.state.name, r.state.home, r.do], ["chooser", "", []], `${name}: ${late.type}`)
+    }
+  }
+  assert.equal(run([signedOut]).s.name, "ended", "before ready")
+  assert.equal(run([ready, signedOut], BOX).s.name, "ended", "on the box's screen")
+})
+
 test("a proposal is answered home-ready and replaced by the next until cyfr says it opened", () => {
   const {s, effects} = run(proposed)
   assert.equal(s.name, "proposed")
   assert.deepEqual(effects.at(-1), {send: {type: "home-ready", fields: {home: HOME, attempt: 1}}})
-  assert.equal(run([...proposed, home("https://bob.example", 2), taken]).s.home, "https://bob.example", "after a failure")
+  assert.equal(run([...proposed, home("https://bob.example", 2)]).s.home, "https://bob.example", "after a failure")
   assert.equal(run(open).s.name, "open")
   assert.equal(run([...open, home("https://bob.example", 2)]).s.name, "ended", "a proposal after a commit")
   assert.equal(run([...proposed, openedAt("https://bob.example")]).s.name, "ended")
@@ -84,57 +125,57 @@ test("a proposal is answered home-ready and replaced by the next until cyfr says
 })
 
 test("nothing loads and no window opens before ready", () => {
-  const s = initial(false)
+  const s = initial()
   for (const e of [{type: "navigate", window: "content", url: READY, target: "top", asker: "top", showing: ""},
-    {type: "account-navigate", url: HOME + "/login", target: "top"}]) {
+    {type: "account-navigate", url: OPENED, target: "top"}]) {
     assert.equal(step(s, e).allow, false, e.type)
   }
   assert.equal(step(s, {type: "open-window", url: "http://127.0.0.1:7340/confirm?ref=c"}).open, "deny")
 })
 
 test("the computer's lock and sleep are no events of main's, which locks for neither", () => {
-  for (const before of [[ready], proposed, open]) {
-    for (const type of ["lock", "lock-screen", "suspend"]) {
-      assert.deepEqual(run([...before, {type, why: type}], true), run(before, true), type)
+  for (const [where, screen, opened] of PLACES) {
+    for (const before of [[ready], proposed, opened]) {
+      for (const type of ["lock", "lock-screen", "suspend"]) {
+        assert.deepEqual(run([...before, {type, why: type}], screen), run(before, screen), `${where}: ${type}`)
+      }
     }
   }
 })
 
-test("main's own lock closes the content first, then tells cyfr, waits for its locked and forgets nothing", () => {
-  const waiting = step(run(proposed, true).s, signedOut)
-  assert.equal(waiting.allow, false, "nothing of a CYFR not yet open")
-  assert.deepEqual(waiting.do, [], "and so no lock of it")
-  const locking = run([...open, signedOut], true)
+test("main's own lock, on the box's screen, closes the content first, then tells cyfr, waits for its locked and forgets nothing", () => {
+  const locking = run([...boxOpen, lost], BOX)
   assert.equal(locking.s.name, "locking")
   const at = locking.kinds.lastIndexOf("say")
-  assert.equal(locking.effects[at].say, "locked: the CYFR asks for a sign-in")
-  assert.deepEqual(locking.effects.slice(at + 1), [{close: true}, {send: {type: "lock"}}])
+  assert.equal(locking.effects[at].say, "locked: the page was lost")
+  assert.deepEqual(locking.effects.slice(at + 1), [{close: true}, {unupdate: true}, {send: {type: "lock"}}])
   assert.equal(step(locking.s, given).allow, false, "nothing loads while locking")
-  assert.deepEqual(run([...open, signedOut, forgot], true).s.name, "locking", "only cyfr's locked ends it")
-  const past = run([...open, signedOut, locked(HOME)], true)
+  assert.deepEqual(run([...boxOpen, lost, forgot], BOX).s.name, "locking", "only cyfr's locked ends it")
+  const past = run([...boxOpen, lost, locked(HOME)], BOX)
   assert.equal(past.s.name, "open")
   assert.ok("chooser" in past.effects.at(-1))
   assert.ok(!past.kinds.includes("forget"))
 })
 
 test("cyfr's own locked is the device's session ending: forgotten, with nothing sent back, before the chooser shows", () => {
-  for (const road of [false, true]) {
-    for (const before of [[ready], proposed, open]) {
-      const locking = run([...before, locked(HOME)], road)
-      assert.equal(locking.s.name, "locking")
-      assert.deepEqual(locking.effects.slice(-3), [{say: "locked: the device locked"}, {close: true}, {forget: true}])
-      assert.equal(run([...before, locked(HOME), locked(HOME)], road).s.name, "locking", "the chooser waits for what is forgotten")
-      assert.deepEqual(run([...before, locked(HOME), forgot], road).effects.at(-1), {chooser: []})
+  for (const [where, screen, opened] of PLACES) {
+    for (const before of [[ready], proposed, opened]) {
+      const locking = run([...before, locked(HOME)], screen)
+      assert.equal(locking.s.name, "locking", where)
+      assert.deepEqual(locking.effects.slice(locking.kinds.lastIndexOf("say")), [{say: "locked: the device locked"}, {close: true},
+        ...(screen ? [{unupdate: true}] : []), {forget: true}], where)
+      assert.equal(run([...before, locked(HOME), locked(HOME)], screen).s.name, "locking", "the chooser waits for what is forgotten")
+      assert.deepEqual(run([...before, locked(HOME), forgot], screen).effects.at(-1), {chooser: []}, where)
     }
+    assert.equal(run([...opened, locked(HOME), forgot], screen).s.name, "open", where)
+    assert.equal(run([...opened, locked(), forgot], screen).s.name, "chooser", `${where}: a locked naming none`)
   }
-  assert.equal(run([...open, locked(HOME), forgot]).s.name, "open")
-  assert.equal(run([...open, locked(), forgot]).s.name, "chooser", "a locked naming none")
 })
 
 test("the lock is a barrier: what cyfr sent before its locked is dropped, and its locked says what main keeps to", () => {
   // What was on the pipe before cyfr read main's lock is dropped: cyfr
   // runs on and main keeps to what it committed.
-  const committed = run([...open, signedOut, home("https://bob.example", 2), openedAt(HOME), locked(HOME)], true)
+  const committed = run([...boxOpen, lost, home("https://bob.example", 2), boxOpened(HOME), locked(HOME)], BOX)
   assert.equal(committed.s.name, "open")
   assert.equal(committed.s.home, HOME)
   assert.ok(!committed.kinds.includes("end"))
@@ -142,89 +183,89 @@ test("the lock is a barrier: what cyfr sent before its locked is dropped, and it
   const cancelled = run([...proposed, locked(), home(), openedAt(HOME), forgot])
   assert.equal(cancelled.s.name, "chooser")
   assert.equal(cancelled.s.home, "")
-  const other = run([...open, signedOut, locked("https://bob.example")], true)
+  const other = run([...boxOpen, lost, locked("https://bob.example")], BOX)
   assert.equal(other.s.name, "chooser", "a locked naming another CYFR")
   const own = run([ready, locked(HOME), forgot])
   assert.equal(own.s.name, "chooser", "cyfr's own locked naming a CYFR main never kept to")
   assert.equal(own.s.home, "")
-  assert.equal(run([...proposed, locked(), forgot, home(HOME, 2), taken]).s.name, "proposed", "the next proposal after the lock")
+  assert.equal(run([...proposed, locked(), forgot, home(HOME, 2)]).s.name, "proposed", "the next proposal after the lock")
 })
 
-test("on the passkey road the content sent to the CYFR's sign-in page locks and shows both ways on", () => {
+test("in the app a page of the CYFR sent to its sign-in page is left, and comes back through the chooser, which opens that CYFR again", () => {
   for (const [name, over] of [
-    ["signing out in Prism", {}],
-    ["a kept sign-in that is over, as the app opens it in a view of its own", {url: HOME + "/login", showing: ""}],
+    ["the CYFR ending the session, by its redirect", {}],
     ["one of the CYFR's pages going there", {url: HOME + "/login", redirect: false}]]) {
-    const at = {...signedOut, ...over, by: over.showing ?? signedOut.by}
-    const r = step(run(open, true).s, at)
+    const at = {...toSignIn, ...over}
+    const r = step(run(open).s, at)
     assert.equal(r.allow, false, name)
-    assert.deepEqual(r.do.slice(1), [{close: true}, {send: {type: "lock"}}], name)
-    assert.deepEqual(run([...open, at, locked(HOME)], true).effects.at(-1), {chooser: []}, name)
+    assert.deepEqual(r.do, [{say: "left: the CYFR ended its pages' session"}, {close: true}, {part: {id: 1}},
+      {send: {type: "leave", fields: {id: 1}}}, {deadline: {id: 1}}], name)
+    const back = run([...open, at, parted(1), leftOf(1)])
+    assert.deepEqual([back.s.name, back.s.home], ["chooser", ""], name)
+    assert.deepEqual(back.effects.at(-1), {chooser: [], connect: HOME}, name)
   }
 })
 
-test("the sign-in page as a way on, its own loads, and the six-word road are never sent to sign in", () => {
+test("the sign-in page's own loads, the ticket's page's, and the box's screen's are never sent to sign in", () => {
   const login = HOME + "/login"
-  for (const [name, road, over, allow] of [
-    ["the chooser loading the sign-in page, which only main opens", true, {url: login, showing: "http://127.0.0.1:7340/bootstrap/", redirect: false}, false],
-    ["the sign-in page loading itself", true, {url: login, showing: login, redirect: false}, true],
-    ["the sign-in page's redirect to itself", true, {url: login + "?error=refused", showing: login}, true],
-    ["the six-word road", false, {}, true],
-    ["a page that is not the sign-in", true, {url: HOME + "/login/else"}, true],
-    ["a frame's load", true, {target: "frame", asker: "frame-inside"}],
-    ["a frame asking the top frame", true, {asker: "frame-outside"}, false],
-    ["a confirmation window", true, {window: "child"}]]) {
-    const r = step(run(open, road).s, {...signedOut, ...over, by: over.showing ?? signedOut.by})
+  for (const [name, screen, over, allow] of [
+    ["the chooser loading the sign-in page", "", {url: login, showing: "http://127.0.0.1:7340/bootstrap/", redirect: false}, false],
+    ["the sign-in page loading itself", "", {url: login, showing: login, redirect: false}, true],
+    ["the sign-in page's redirect to itself", "", {url: login + "?error=refused", showing: login}, true],
+    ["the page the app's ticket was spent on, where another would end the same way", "", {showing: HOME + SIGNED}, true],
+    ["main's own load of the ticket's page, which the CYFR sends there", "", {asker: "none", showing: HOME + SIGNED}, true],
+    ["the box's screen", BOX, {}, true],
+    ["a page that is not the sign-in", "", {url: HOME + "/login/else"}, true],
+    ["a frame's load", "", {target: "frame", asker: "frame-inside"}],
+    ["a frame asking the top frame", "", {asker: "frame-outside"}, false],
+    ["a confirmation window", "", {window: "child"}]]) {
+    const r = step(run(screen ? boxOpen : open, screen).s, {...toSignIn, ...over, by: over.showing ?? toSignIn.by})
     assert.equal(r.state.name, "open", name)
     assert.ok(!r.do.some((e) => e.close || e.send), name)
     if (allow !== undefined) assert.equal(r.allow, allow, name)
   }
 })
 
-test("main answers a proposal home-ready at once and keeps to a CYFR only once cyfr opened it, whichever road", () => {
-  for (const road of [false, true]) {
-    const waiting = run([ready, home()], road)
-    assert.deepEqual(waiting.effects.at(-1), {send: {type: "home-ready", fields: {home: HOME, attempt: 1}}})
-    assert.ok(!waiting.effects.some((e) => e.root || e.forget), "nothing opened or cleared for a proposal")
+test("main answers a proposal home-ready at once and keeps to a CYFR only once cyfr opened it, in the app and on the box's screen", () => {
+  for (const [where, screen, opened] of PLACES) {
+    const waiting = run([ready, home()], screen)
+    assert.deepEqual(waiting.effects.at(-1), {send: {type: "home-ready", fields: {home: HOME, attempt: 1}}}, where)
+    assert.ok(!waiting.effects.some((e) => e.page || e.forget), `${where}: nothing opened or cleared for a proposal`)
     for (const url of [HOME + "/", HOME + "/login", HOME + "/auth/device/complete/x"]) {
-      assert.equal(step(waiting.s, navigate({url})).allow, false, url)
+      assert.equal(step(waiting.s, navigate({url})).allow, false, `${where}: ${url}`)
     }
-    assert.equal(step(waiting.s, navigate({url: HOME + "/", target: "frame", asker: "frame-inside"})).allow, false, "nor a frame")
-    assert.equal(step(step(waiting.s, openedAt(HOME)).state, given).allow, true)
+    assert.deepEqual(step(waiting.s, toSignIn), {state: waiting.s, allow: false, do: []}, `${where}: nor a page sent to sign in, which leaves nothing`)
+    assert.equal(step(waiting.s, navigate({url: HOME + "/", target: "frame", asker: "frame-inside"})).allow, false, `${where}: nor a frame`)
+    assert.equal(step(step(waiting.s, opened.at(-1)).state, given).allow, true, where)
   }
 })
 
 test("each proposal is answered as it comes, and only the last one's opened opens", () => {
   const bob = "https://bob.example"
-  const over = run([ready, home(HOME, 1), home(bob, 2), home(HOME, 3)], true)
+  const over = run([ready, home(HOME, 1), home(bob, 2), home(HOME, 3)])
   assert.deepEqual(over.effects.filter((e) => e.send?.type === "home-ready").map((e) => e.send.fields.attempt), [1, 2, 3])
   assert.equal(step(over.s, openedAt(HOME, 1)).state.name, "ended", "an opened of an earlier proposal")
   assert.equal(step(over.s, openedAt(HOME, 3)).state.name, "open")
 })
 
-test("main alone opens a CYFR committed at its root, on the passkey road, and the notices are told by then", () => {
-  assert.deepEqual(run(open, true).effects.at(-1), {root: {home: HOME, path: "/"}})
-  assert.ok(!run(open, false).effects.some((e) => e.root))
-  const told = run([...open, locked(), notForgot], true)
-  assert.deepEqual(told.s.notices, ["unforgotten"])
-  assert.deepEqual(run([...open, locked(), notForgot, home(HOME, 2), taken, openedAt(HOME, 2)], true).s.notices, [])
+test("main alone loads the page cyfr names of a CYFR committed, in the app, and the notices are told by then; on the box's screen it loads none", () => {
+  assert.deepEqual(run(open).effects.at(-1), {page: {url: HOME + SIGNED}})
+  for (const url of [undefined, "https://bob.example" + SIGNED, "http://127.0.0.1:7340/", HOME + ":8443/", "not an address"]) {
+    const bad = run([...proposed, {type: "opened", home: HOME, url, message: {type: "opened", home: HOME, attempt: 1}}])
+    assert.equal(bad.s.name, "ended", `a page that is none of that CYFR's: ${url}`)
+    assert.ok(!bad.kinds.includes("page"), String(url))
+  }
+  const onBox = run(boxOpen, BOX)
+  assert.equal(onBox.s.name, "open")
+  assert.ok(!onBox.kinds.includes("page"), "the chooser there goes on to the device's pages")
+  assert.equal(run([...proposed, openedAt(HOME)], BOX).s.name, "ended", "a page named on the box's screen")
+  assert.deepEqual(run(unleft).s.notices, ["unleft"])
+  assert.deepEqual(run([...unleft, home(), openedAt(HOME)]).s.notices, [])
 })
 
-test("a CYFR no one is set up at opens at its setup page on the passkey road, the token held no longer, and the next home without one at its root", () => {
-  const first = {type: "home", message: {...home().message, setup: "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"}}
-  const opened = run([ready, first, taken, openedAt(HOME)], true)
-  assert.equal(opened.s.name, "open")
-  assert.deepEqual(opened.effects.filter((e) => e.root), [{root: {home: HOME, path: "/", setup: "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"}}], "its setup page")
-  assert.equal(opened.s.setup, "", "main holds the token until it is used, and no longer")
-  assert.ok(!opened.effects.some((e) => e.say?.includes("cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd")), "nothing said carries it")
-  const again = run([ready, first, taken, openedAt(HOME), locked(), forgot, home(HOME, 2), taken, openedAt(HOME, 2)], true)
-  assert.deepEqual(again.effects.filter((e) => e.root).at(-1), {root: {home: HOME, path: "/"}}, "a home with no token: its root")
-  const sixWords = run([ready, first, taken, openedAt(HOME)], false)
-  assert.ok(!sixWords.effects.some((e) => e.root), "on the six-word road main loads none: the device's pages make the first person")
-  assert.equal(step(sixWords.s, given).allow, true, "the device's pages give the CYFR")
-})
-
-const atWays = "http://127.0.0.1:7340/bootstrap/#road=passkey"
+const atWays = "http://127.0.0.1:7340/bootstrap/#on=app"
+// The sign-in's first page, at cyfr's own address.
+const SIGN_IN_PAGE = "http://127.0.0.1:7340/"
 const BOB = "https://bob.example:8443"
 const RAIL_DOC = "http://127.0.0.1:7340/rail/"
 // A press on the rail: a navigation of its page to `path`, which main
@@ -232,33 +273,51 @@ const RAIL_DOC = "http://127.0.0.1:7340/rail/"
 const railed = (path, over = {}) => ({type: "navigate", window: "rail", url: "http://127.0.0.1:7340" + path, target: "top",
   asker: "top", showing: RAIL_DOC, by: RAIL_DOC, ...over})
 const selects = (h) => railed("/rail/select?cyfr=" + encodeURIComponent(h))
+const named = (h, name) => railed("/rail/name?cyfr=" + encodeURIComponent(h) + "&name=" + encodeURIComponent(name))
 const UPDATE_DOC = "http://127.0.0.1:7340/update/"
 // A press on Update CYFR: a navigation of its page to `path`, which main
 // answers.
 const updated = (path, over = {}) => ({type: "navigate", window: "update", url: "http://127.0.0.1:7340" + path, target: "top",
   asker: "top", showing: UPDATE_DOC, by: UPDATE_DOC, ...over})
 const parted = (id) => ({type: "parted", id})
+// A departure cyfr did not answer in time, and the fresh cyfr ready: the
+// chooser keeps the notice of it (unleft).
+const late = {type: "late", id: 1}
+const unleft = [...open, selects(BOB), late, ready]
+const boxUnleft = [...boxOpen, selects(BOB), late, ready]
+
+// The account window, as cyfr has it opened and as its page ends
+// (tests/fixtures/app_sign_in.json).
+const SIGN_IN = JSON.parse(readFileSync(new URL("../../../../tests/fixtures/app_sign_in.json", import.meta.url)))
+const FRAGMENT = SIGN_IN.opens[1].fragment
+const OPENED = `${ACCOUNT}/account/add#${FRAGMENT}`
+const opening = (url = OPENED, id = 1) => ({type: "account", message: {type: "account", id, url}})
+const accountNavigate = (url, target = "top") => ({type: "account-navigate", url, target})
+const accountStarted = (url) => ({type: "account-started", url})
+const accountLanded = (url) => ({type: "account-landed", url})
+const accountGone = {type: "account-gone"}
+const closedOf = (id) => [{unaccount: true}, {send: {type: "account-closed", fields: {id}}}]
 
 test("a press on the rail for another CYFR leaves the one open, and the chooser connects to it once both left and parted", () => {
-  for (const road of [false, true]) {
-    const leaving = run([...open, selects(BOB)], road)
-    assert.equal(leaving.s.name, "locking")
+  for (const [where, screen, opened] of PLACES) {
+    const leaving = run([...opened, selects(BOB)], screen)
+    assert.equal(leaving.s.name, "locking", where)
     assert.deepEqual(leaving.effects.slice(-4), [{close: true}, {part: {id: 1}}, {send: {type: "leave", fields: {id: 1}}},
-      {deadline: {id: 1}}])
+      {deadline: {id: 1}}], where)
     assert.ok(!leaving.kinds.includes("forget"), "nothing of the CYFR left is forgotten")
-    assert.equal(run([...open, selects(BOB), leftOf(1)], road).s.name, "locking", "left alone")
-    assert.equal(run([...open, selects(BOB), parted(1)], road).s.name, "locking", "parted alone")
+    assert.equal(run([...opened, selects(BOB), leftOf(1)], screen).s.name, "locking", "left alone")
+    assert.equal(run([...opened, selects(BOB), parted(1)], screen).s.name, "locking", "parted alone")
     for (const order of [[leftOf(1), parted(1)], [parted(1), leftOf(1)]]) {
-      const done = run([...open, selects(BOB), ...order], road)
-      assert.equal(done.s.name, "chooser")
+      const done = run([...opened, selects(BOB), ...order], screen)
+      assert.equal(done.s.name, "chooser", where)
       assert.equal(done.s.home, "", "main keeps to none")
-      assert.deepEqual(done.effects.at(-1), {chooser: [], connect: BOB})
+      assert.deepEqual(done.effects.at(-1), {chooser: [], connect: BOB}, where)
     }
   }
-  const at = run([ready, selects(BOB)], true)
+  const at = run([ready, selects(BOB)])
   assert.deepEqual(at.effects.slice(-2), [{close: true}, {chooser: [], connect: BOB}], "from the chooser, at once")
   assert.ok(!at.effects.some((e) => e.send), "with nothing to leave")
-  assert.deepEqual(step(run(open, true).s, selects(HOME)).do, [{show: true}], "the CYFR open is shown")
+  assert.deepEqual(step(run(open).s, selects(HOME)).do, [{show: true}], "the CYFR open is shown")
 })
 
 test("a departure ends at its own left and parted alone, and the next is numbered after it", () => {
@@ -270,67 +329,83 @@ test("a departure ends at its own left and parted alone, and the next is numbere
     "a left of none": [parted(1), {type: "left", message: {type: "left"}}],
     "a parted of another id": [leftOf(1), parted(2)],
   })) {
-    assert.equal(run([...open, selects(BOB), ...events], true).s.name, "locking", what)
+    assert.equal(run([...open, selects(BOB), ...events]).s.name, "locking", what)
   }
-  assert.equal(run([...waiting, leftOf(1), leftOf(1)], true).s.name, "chooser", "a duplicate left does nothing")
-  assert.equal(run([...open, leftOf(1)], true).s.name, "open", "a left with no departure does nothing")
-  const second = run([...waiting, leftOf(1), home(HOME, 2), openedAt(HOME, 2), selects(BOB)], true)
+  assert.equal(run([...waiting, leftOf(1), leftOf(1)]).s.name, "chooser", "a duplicate left does nothing")
+  assert.equal(run([...open, leftOf(1)]).s.name, "open", "a left with no departure does nothing")
+  const second = run([...waiting, leftOf(1), home(HOME, 2), openedAt(HOME, 2), selects(BOB)])
   assert.deepEqual(second.effects.filter((e) => e.send?.type === "leave").at(-1), {send: {type: "leave", fields: {id: 2}}})
-  assert.equal(run([...waiting, leftOf(1), home(HOME, 2), openedAt(HOME, 2), selects(BOB), parted(2), leftOf(1)], true).s.name,
+  assert.equal(run([...waiting, leftOf(1), home(HOME, 2), openedAt(HOME, 2), selects(BOB), parted(2), leftOf(1)]).s.name,
     "locking", "the first departure's left, late, ends no second")
 })
 
 test("a departure past its deadline ends cyfr and starts a fresh one, which opens nothing by itself", () => {
-  const late = run([...open, selects(BOB), parted(1), {type: "late", id: 1}], true)
+  const late = run([...open, selects(BOB), parted(1), {type: "late", id: 1}])
   assert.equal(late.s.name, "starting")
   assert.deepEqual(late.effects.at(-1), {restart: true})
   assert.deepEqual(late.s.notices, ["unleft"])
-  const fresh = run([...open, selects(BOB), {type: "late", id: 1}, ready], true)
+  const fresh = run([...open, selects(BOB), {type: "late", id: 1}, ready])
   assert.deepEqual(fresh.effects.slice(-2), [{rail: {url: RAIL}}, {chooser: ["unleft"]}], "the chooser says why, and resumes none")
   assert.ok(!fresh.effects.some((e) => e.connect), "the CYFR pressed is not opened")
   for (const [what, events] of Object.entries({
     "a deadline of another id": [selects(BOB), {type: "late", id: 2}],
     "a deadline after the departure ended": [selects(BOB), parted(1), leftOf(1), {type: "late", id: 1}],
   })) {
-    assert.ok(!run([...open, ...events], true).kinds.includes("restart"), what)
+    assert.ok(!run([...open, ...events]).kinds.includes("restart"), what)
   }
 })
 
 test("Forget is a row's menu, which main draws; confirmed, the CYFR open is left first and only then forgotten", () => {
   const menu = railed("/rail/menu?cyfr=" + encodeURIComponent(BOB))
-  assert.deepEqual(step(run(open, true).s, menu).do, [{menu: {home: BOB}}])
-  assert.deepEqual(step(run(open, true).s, menu).state, run(open, true).s, "the menu changes nothing")
-  const other = step(run(open, true).s, {type: "forget-confirmed", home: BOB})
+  assert.deepEqual(step(run(open).s, menu).do, [{menu: {home: BOB}}])
+  assert.deepEqual(step(run(open).s, menu).state, run(open).s, "the menu changes nothing")
+  const other = step(run(open).s, {type: "forget-confirmed", home: BOB})
   assert.deepEqual(other.do, [{send: {type: "forget", fields: {home: BOB}}}], "another CYFR, at once")
   assert.equal(other.state.name, "open")
-  const own = run([...open, {type: "forget-confirmed", home: HOME}], true)
+  const own = run([...open, {type: "forget-confirmed", home: HOME}])
   assert.equal(own.s.name, "locking")
   assert.ok(!own.effects.some((e) => e.send?.type === "forget"), "nothing forgotten before it is left")
-  const done = run([...open, {type: "forget-confirmed", home: HOME}, parted(1), leftOf(1)], true)
+  const done = run([...open, {type: "forget-confirmed", home: HOME}, parted(1), leftOf(1)])
   assert.deepEqual(done.effects.slice(-2), [{send: {type: "forget", fields: {home: HOME}}}, {chooser: []}])
   for (const before of [[ready, home()], [...open, selects(BOB)]]) {
-    assert.deepEqual(step(run(before, true).s, {type: "forget-confirmed", home: BOB}).do, [], "not while a proposal or a departure waits")
+    assert.deepEqual(step(run(before).s, {type: "forget-confirmed", home: BOB}).do, [], "not while a proposal or a departure waits")
   }
   // On the box's screen the CYFR open is forgotten from This box, never
   // from its own row: nothing is left and nothing sent; another is as on a
   // desktop.
-  let onBox = initial(false, "/home/ana/cyfr")
-  for (const e of [boxReady, home(), openedAt(HOME)]) onBox = step(onBox, e).state
+  const onBox = run(boxOpen, BOX).s
   assert.deepEqual(step(onBox, {type: "forget-confirmed", home: HOME}), {state: onBox, do: []}, "the CYFR open, on the box")
   assert.deepEqual(step(onBox, {type: "forget-confirmed", home: BOB}).do, [{send: {type: "forget", fields: {home: BOB}}}], "another, on the box")
 })
 
-test("cyfr's erase is carried out, but never of the CYFR open", () => {
-  const erase = (h, account) => ({type: "erase", message: {type: "erase", id: 4, home: h, ...(account ? {account} : {})}})
-  assert.deepEqual(step(run(open, true).s, erase(BOB)).do, [{erase: {id: 4, home: BOB, account: ""}}])
-  assert.deepEqual(step(run(open, true).s, erase(BOB, ACCOUNT)).do, [{erase: {id: 4, home: BOB, account: ACCOUNT}}])
-  for (const before of [open, [ready, home()], [...open, selects(BOB)]]) {
-    assert.deepEqual(step(run(before, true).s, erase(HOME)).do, [{send: {type: "erased", fields: {id: 4, ok: false}}}])
+test("Rename has the rail's row take a name, and the name given goes to cyfr; nothing of it with nobody signed in", () => {
+  for (const [where, screen, opened] of PLACES) {
+    const s = run(opened, screen).s
+    assert.deepEqual(step(s, {type: "rename-chosen", home: BOB}), {state: s, do: [{rename: {home: BOB}}]}, where)
+    assert.deepEqual(step(s, named(BOB, "Bob's office")), {state: s, allow: false, do: [{send: {type: "name", fields: {home: BOB, name: "Bob's office"}}}]}, where)
+    for (const bad of [named(BOB, ""), named(BOB, " Bob"), named(BOB, "x".repeat(41)), named(BOB, "a\nb"), named("nonsense", "Bob"),
+      railed("/rail/name?cyfr=" + encodeURIComponent(BOB)), railed("/rail/name?name=Bob&cyfr=" + encodeURIComponent(BOB))]) {
+      assert.deepEqual(step(s, bad), {state: s, allow: false, do: []}, `${where}: ${bad.url}`)
+    }
+  }
+  const out = run([signInReady]).s
+  assert.deepEqual(step(out, {type: "rename-chosen", home: BOB}), {state: out, do: []})
+})
+
+test("the account at the rail's foot opens its menu, whose Sign out cyfr is told; with nobody signed in, and on the box's screen, neither does anything", () => {
+  for (const before of [[ready], open]) {
+    const s = run(before).s
+    assert.deepEqual(step(s, railed("/rail/account")), {state: s, allow: false, do: [{"account-menu": true}]}, "the menu changes nothing")
+    assert.deepEqual(step(s, {type: "sign-out-chosen"}), {state: s, do: [{send: {type: "sign-out"}}]}, "and Sign out is cyfr's to do")
+  }
+  for (const [where, s] of [["nobody signed in", run([signInReady]).s], ["the box's screen", run(boxOpen, BOX).s]]) {
+    assert.deepEqual(step(s, railed("/rail/account")), {state: s, allow: false, do: []}, where)
+    assert.deepEqual(step(s, {type: "sign-out-chosen"}), {state: s, do: []}, where)
   }
 })
 
 test("the rail's page loads nothing, and only its own top frame's presses act", () => {
-  const s = run(open, true).s
+  const s = run(open).s
   for (const [what, e] of Object.entries({
     "an address that is no press": railed("/"),
     "a press with more": railed("/rail/select?cyfr=" + encodeURIComponent(BOB) + "&x=1"),
@@ -346,25 +421,25 @@ test("the rail's page loads nothing, and only its own top frame's presses act", 
     assert.ok(!r.do.some((x) => x.send || x.close || x.menu || x.chooser), `${what}: ${JSON.stringify(r.do)}`)
   }
   for (const before of [[], [ready, home()], [...open, selects(BOB)]]) {
-    assert.deepEqual(step(run(before, true).s, selects(BOB)).do, [], "not while cyfr starts, a proposal or a departure waits")
+    assert.deepEqual(step(run(before).s, selects(BOB)).do, [], "not while cyfr starts, a proposal or a departure waits")
   }
 })
 
 test("Update CYFR opens from the rail's foot over the CYFR open, which stays; by itself at the first ready of an app the update opened again; never on the box's screen", () => {
-  const r = step(run(open, true).s, railed("/rail/update"))
+  const r = step(run(open).s, railed("/rail/update"))
   assert.deepEqual(r.do, [{update: {url: UPDATE}}])
   assert.equal(r.allow, false)
   assert.equal(r.state.name, "open", "the CYFR open is left as it is")
   assert.equal(r.state.home, HOME)
-  const updated = step(initial(true, "", true), ready)
+  const updated = step(initial("", true), ready)
   assert.deepEqual(updated.do.slice(-2), [{chooser: []}, {update: {url: UPDATE + "&updated=1"}}], "the update's reopen opens it, over the chooser")
   assert.equal(updated.state.updated, false, "once")
-  assert.ok(!run([ready], true).effects.some((e) => e.update), "opened plainly, nothing opens")
+  assert.ok(!run([ready]).effects.some((e) => e.update), "opened plainly, nothing opens")
   for (const before of [[], [ready, home()], [...open, selects(BOB)]]) {
-    assert.deepEqual(step(run(before, true).s, railed("/rail/update")).do, [], "not while cyfr starts, a proposal or a departure waits")
+    assert.deepEqual(step(run(before).s, railed("/rail/update")).do, [], "not while cyfr starts, a proposal or a departure waits")
   }
   const SCREEN_PAGE = "http://127.0.0.1:7340/"
-  const screen = initial(false, "/home/ana/cyfr", true)
+  const screen = initial(BOX, true)
   assert.ok(!step(screen, {type: "ready", url: SCREEN_PAGE, message: {type: "ready", url: SCREEN_PAGE}}).do.some((e) => e.update),
     "the box's screen opens no Update CYFR, --updated or not")
 })
@@ -373,14 +448,26 @@ test("Update CYFR opens from the rail's foot over the CYFR open, which stays; by
 // address, as a desktop is: it opens none by itself, --updated or not,
 // and a ready that names none ends it there too.
 test("the box's screen, ready with its rail and Update CYFR, opens none by itself, and a ready naming none ends it", () => {
-  const onBox = step(initial(false, "/home/ana/cyfr", true), boxReady)
+  const onBox = step(initial(BOX, true), ready)
   assert.ok(onBox.state.name === "chooser" && !onBox.do.some((e) => e.update), "the box's screen opens no Update CYFR, --updated or not")
   const noUpdate = {type: "ready", url: READY, message: {type: "ready", url: READY, rail: RAIL}}
-  assert.equal(step(initial(false, "/home/ana/cyfr"), noUpdate).state.name, "ended", "a ready naming no Update CYFR ends it there")
+  assert.equal(step(initial(BOX), noUpdate).state.name, "ended", "a ready naming no Update CYFR ends it there")
+})
+
+test("with nobody signed in Update CYFR opens from the sign-in's foot, the sign-in staying; signed in, no page of the content opens it", () => {
+  const press = navigate({url: "http://127.0.0.1:7340/rail/update", showing: SIGN_IN_PAGE})
+  for (const events of [[signInReady], [ready, signedOut], [signInReady, opening()]]) {
+    const before = run(events).s
+    assert.deepEqual(step(before, press), {state: before, allow: false, do: [{update: {url: UPDATE}}]})
+  }
+  for (const [where, screen, events] of [["at the chooser", "", [ready]], ["with a CYFR open", "", open], ["on the box's screen", BOX, [ready]]]) {
+    const before = run(events, screen).s
+    assert.deepEqual(step(before, press), {state: before, allow: false, do: []}, where)
+  }
 })
 
 test("Update CYFR's page loads nothing; its yes sends the offer it names, from its own top frame alone; its close is told to cyfr", () => {
-  const s = run(open, true).s
+  const s = run(open).s
   for (const [what, e] of Object.entries({
     "an address that is no press": updated("/update/"),
     "a yes naming no offer": updated("/update/start"),
@@ -403,140 +490,79 @@ test("Update CYFR's page loads nothing; its yes sends the offer it names, from i
   assert.deepEqual(step(s, updated("/update/start?offer=4")).do, [{send: {type: "update", fields: {offer: 4}}}])
   assert.deepEqual(step(s, updated("/update/close")).do, [{unupdate: true}])
   assert.deepEqual(step(s, {type: "update-closed"}).do, [{send: {type: "update-closed"}}])
-  assert.deepEqual(step(run([ready], true).s, updated("/update/start?offer=4")).do, [{send: {type: "update", fields: {offer: 4}}}],
+  assert.deepEqual(step(run([ready]).s, updated("/update/start?offer=4")).do, [{send: {type: "update", fields: {offer: 4}}}],
     "from the chooser too: the offer is cyfr's to judge")
   for (const before of [[], [...open, selects(BOB)]]) {
-    assert.deepEqual(step(run(before, true).s, updated("/update/start?offer=4")).do, [], "not while cyfr starts or a departure runs")
+    assert.deepEqual(step(run(before).s, updated("/update/start?offer=4")).do, [], "not while cyfr starts or a departure runs")
   }
 })
 
-test("a lock's forgetting that failed says that, and never another CYFR's words", () => {
-  assert.deepEqual(run([...open, locked(HOME), notForgot], true).effects.at(-1), {chooser: ["unforgotten"]})
-})
-
-test("a lost page is shown again and locks nothing", () => {
-  for (const road of [false, true]) {
-    const s = run(open, road).s
+test("in the app a lost page is shown again, a lost confirmation is closed alone, and neither locks", () => {
+  for (const before of [[signInReady], [ready], open]) {
+    const s = run(before).s
     assert.deepEqual(step(s, {type: "lost"}), {state: s, do: [{reload: true}]})
+    assert.deepEqual(step(s, {type: "lost", window: "child"}), {state: s, do: []})
   }
 })
 
 test("cyfr's loss ends main from any state, closing first, and signs nobody out", () => {
-  for (const before of [[], [ready], proposed, open, [...open, signedOut]]) {
-    const {s, kinds} = run([...before, {type: "gone", why: "it exited (1)"}], true)
+  for (const before of [[], [ready], proposed, open, [...open, toSignIn], [signInReady, opening()]]) {
+    const {s, kinds} = run([...before, {type: "gone", why: "it exited (1)"}])
     assert.equal(s.name, "ended")
-    assert.deepEqual(kinds.slice(-2), ["close", "end"])
+    assert.deepEqual(kinds.slice(-3), ["unaccount", "close", "end"])
     assert.ok(!kinds.includes("forget"))
   }
-  assert.deepEqual(run([...open, {type: "gone", why: "x"}, signedOut, ready, locked(HOME)], true).kinds.slice(-2), ["close", "end"],
+  assert.deepEqual(run([...open, {type: "gone", why: "x"}, toSignIn, ready, locked(HOME), signedIn, signedOut, opening()]).kinds.slice(-2), ["close", "end"],
     "nothing more once ended, a lock neither")
   assert.deepEqual(run([...open, {type: "gone", why: "x"}, {type: "quit"}]).effects.at(-1), {quit: true}, "but quitting, which goes")
 })
 
 test("the screen shell's ending closes at once and quits, settling no lock, so nothing opens after it", () => {
-  const screen = (events) => {
-    let st = initial(false, "/home/alice/cyfr")
-    const effects = []
-    for (const e of events) {
-      const next = step(st, e)
-      st = next.state
-      effects.push(...next.do)
-    }
-    return {s: st, effects}
-  }
-  const LOOP = boxReady
+  const screen = (events) => run(events, BOX)
   const LOCAL = "http://h-xeypbemm44chehc5.localhost:4000"
-  const mine = (attempt) => ({type: "home", message: {type: "home", home: LOCAL, account: "https://cyfr.run", attempt}})
-  const shown = [LOOP, mine(1), taken, openedAt(LOCAL)]
+  const mine = (attempt) => home(LOCAL, attempt)
+  const shown = [ready, mine(1), boxOpened(LOCAL)]
   const ending = {type: "ending", message: {type: "ending"}}
   for (const [name, before] of Object.entries({"open": shown, "locking, the forget still running": [...shown, locked()],
-    "locking, a later proposal heard": [...shown, locked(), mine(2)], "proposed": [LOOP, mine(1)], "at the chooser": [LOOP]})) {
+    "locking, a later proposal heard": [...shown, locked(), mine(2)], "proposed": [ready, mine(1)], "at the chooser": [ready]})) {
     const {s, effects} = screen([...before, ending])
     const last = effects.slice(-2)
     assert.equal(s.name, "ended", name)
     assert.deepEqual(last, [{close: true}, {say: "cyfr ended: the screen shell is ending", quit: true}], name)
-    const after = screen([...before, ending, forgot, taken, mine(3), locked(), {type: "gone", why: "it exited (0)"}])
+    const after = screen([...before, ending, forgot, mine(3), locked(), {type: "gone", why: "it exited (0)"}])
     assert.deepEqual(after.effects.slice(effects.length), [], `${name}: nothing after the ending`)
   }
 })
 
 test("quitting closes and quits, from any state, and signs nobody out", () => {
-  for (const before of [[ready], proposed, open, [...open, signedOut]]) {
-    const {kinds} = run([...before, {type: "quit"}], true)
+  for (const before of [[ready], proposed, open, [...open, toSignIn]]) {
+    const {kinds} = run([...before, {type: "quit"}])
     assert.deepEqual(kinds.slice(-2), ["close", "quit"])
     assert.ok(!kinds.includes("forget"))
   }
 })
 
-test("a hop is the content window's top frame asking; a frame asking, or a confirmation window, is refused", () => {
-  const nav = (over) => ({type: "navigate", window: "content", url: ACCOUNT + "/account/sign#x", target: "top", asker: "top",
-    showing: HOME + "/login", by: HOME + "/login", ...over})
-  const s = run(open, true).s
-  assert.deepEqual(step(s, nav({})).do, [{hop: {url: ACCOUNT + "/account/sign#x", kind: "sign-in"}}])
-  for (const refused of [{asker: "frame-inside"}, {asker: "frame-outside"}, {target: "frame"}, {window: "child"}, {asker: "none"}]) {
-    const r = step(s, nav(refused))
-    assert.equal(r.allow, false, JSON.stringify(refused))
-    assert.deepEqual(r.do, [], JSON.stringify(refused))
-  }
-  const locking = step(s, signedOut).state
-  assert.equal(step(locking, nav({url: HOME + "/"})).allow, false, "nothing loads while locking")
-})
-
-test("the account window's top frame returns; its frames load nothing and end nothing", () => {
-  const s = run(open, true).s
-  const back = (kind) => step(s, accountNavigate({url: HOME + "/login#a", kind}))
-  assert.deepEqual(back("sign-in").do, [{unhop: true}, {deliver: {url: HOME + "/login#a"}}])
-  assert.deepEqual(back("confirmation").do, [{unhop: true}, {confirmation: {url: HOME + "/login#a"}}])
-  assert.equal(back("confirmation").state.returning, null, "a confirmation's answer reloads nothing")
-  assert.deepEqual(back(null), {state: s, allow: false, do: [{unhop: true}]}, "no ceremony of the content window showing: nothing is delivered")
-  assert.deepEqual(step(s, {type: "account-navigate", url: HOME + "/login#a", target: "frame"}), {state: s, allow: false, do: []})
-  assert.deepEqual(step(s, {type: "account-navigate", url: HOME + "/", target: "top"}).do, [{unhop: true}])
-})
-
-const ANSWER = HOME + "/login#a"
-const returned = [...open, accountNavigate({url: ANSWER, kind: "sign-in"})]
-const ownStart = {type: "started", url: ANSWER, sameDocument: true}
-const reloads = (events) => run([...returned, ...events], true).kinds.filter((k) => k === "reload").length
-
-test("a sign-in's return reloads once, when the navigation main made for it lands as a change of fragment", () => {
-  const landed = {type: "landed", url: ANSWER}
-  assert.equal(reloads([ownStart, {type: "delivered"}, landed]), 1)
-  assert.equal(reloads([ownStart, {type: "delivered"}, landed, ownStart, landed]), 1, "once")
-})
-
-test("every other outcome withdraws a sign-in's return, and no later landing at its address reloads", () => {
-  const later = [ownStart, {type: "landed", url: ANSWER}]
-  const landing = [ownStart, {type: "delivered"}]
-  const outcomes = {
-    "no navigation started within main's call": [{type: "delivered"}],
-    "main's load started as a whole document": [{...ownStart, sameDocument: false}, {type: "delivered"}],
-    "superseded by another address": [...landing, {type: "started", url: HOME + "/elsewhere", sameDocument: false}],
-    "superseded by the same address": [...landing, ownStart],
-    "a document committed": [...landing, {type: "committed"}],
-    "the load failed": [...landing, {type: "load-failed"}],
-    "main's load call ended before it landed": [...landing, {type: "load-ended", url: ANSWER}],
-    "another fragment landed": [...landing, {type: "landed", url: HOME + "/login#b"}],
-    "a lock": [...landing, signedOut],
-    "cyfr's own lock": [...landing, locked(HOME)],
-    "the window gone": [...landing, {type: "quit"}],
-    "cyfr gone": [...landing, {type: "gone", why: "it exited"}]
-  }
-  for (const [name, events] of Object.entries(outcomes)) {
-    assert.equal(run([...returned, ...events], true).s.returning, null, name)
-    assert.equal(reloads([...events, ...later]), 0, name)
-  }
-})
-
 const failed = (over) => ({type: "load-failed", code: -106, url: HOME + "/threads", ...over})
 
-test("a CYFR's page whose load failed shows the chooser saying so, and locks, closes and forgets nothing", () => {
-  for (const road of [true, false]) {
-    for (const code of [-21, -106, -202, -324, -379]) {
-      const before = {...run(open, road).s, notices: ["unforgotten"]}
-      const r = step(before, failed({code}))
-      assert.deepEqual(r.do, [{say: `unanswered: the CYFR's page did not load (${code})`}, {back: ["unforgotten", "unanswered"]}])
-      assert.deepEqual(r.state, before, "nothing of main's changes")
-    }
+test("on the box's screen a CYFR's page whose load failed shows the chooser saying so, and locks, closes and forgets nothing", () => {
+  for (const code of [-21, -106, -202, -324, -379]) {
+    const before = {...run(boxOpen, BOX).s, notices: ["unleft"]}
+    const r = step(before, failed({code}))
+    assert.deepEqual(r.do, [{say: `unanswered: the CYFR's page did not load (${code})`}, {back: ["unleft", `unanswered ${HOME}`]}])
+    assert.deepEqual(r.state, before, "nothing of main's changes")
+  }
+})
+
+test("in the app a CYFR's page whose load failed is left, and the chooser then connects to that CYFR again, forgetting nothing", () => {
+  for (const code of [-21, -106, -202, -324, -379]) {
+    const leaving = run([...open, failed({code})])
+    assert.equal(leaving.s.name, "locking")
+    assert.deepEqual(leaving.effects.slice(-5), [{say: `left: the CYFR's page did not load (${code})`}, {close: true}, {part: {id: 1}},
+      {send: {type: "leave", fields: {id: 1}}}, {deadline: {id: 1}}])
+    const back = run([...open, failed({code}), leftOf(1), parted(1)])
+    assert.deepEqual([back.s.name, back.s.home], ["chooser", ""])
+    assert.deepEqual(back.effects.at(-1), {chooser: [], connect: HOME}, "which tries it until it answers")
+    assert.ok(!back.kinds.includes("forget"))
   }
 })
 
@@ -547,77 +573,190 @@ test("a load given up, one elsewhere and one with no CYFR open are no failure of
     "the account service's": [open, failed({url: ACCOUNT + "/account/sign"})],
     "another port of its host": [open, failed({url: HOME + ":9443/"})],
     "no CYFR": [[ready], failed({})],
-    "being taken": [[ready, home()], failed({})],
+    "nobody signed in": [[signInReady], failed({})],
     "proposed": [proposed, failed({})],
-    "locking": [[...open, signedOut], failed({})],
+    "locking": [[...open, locked()], failed({})],
+    "a departure": [[...open, toSignIn], failed({})],
     "ended": [[...open, {type: "quit"}], failed({})]
   }
   for (const [name, [events, event]] of Object.entries(cases)) {
-    const s = run(events, true).s
+    const s = run(events).s
     assert.deepEqual(step(s, event), {state: s, do: []}, name)
   }
 })
 
 test("a lock that follows a load's failure has nothing of it to tell", () => {
-  const {effects} = run([...open, failed({}), locked(HOME), forgot], true)
+  const {effects} = run([...boxOpen, failed({}), locked(HOME), forgot], BOX)
   assert.deepEqual(effects.filter((e) => e.chooser).at(-1), {chooser: []})
 })
 
-test("Try again and Sign in with your passkey are the passkey road's alone, with a CYFR open, and their addresses never load", () => {
-  for (const [events, road] of [[open, false], [proposed, true], [[ready], true]]) {
-    const s = run(events, road).s
-    for (const url of [AGAIN, SIGNIN]) assert.deepEqual(step(s, navigate({url, showing: CHOOSER_DOC})), {state: s, allow: false, do: []}, url)
-  }
-})
-
-test("the chooser loads no page of the CYFR open: its sign-in is the CYFR's own view's, at its sign-in page", () => {
-  // The lock of being sent to sign in keeps the CYFR open, and the chooser shows.
-  const signIn = navigate({url: HOME + "/login", showing: HOME + "/threads", redirect: true})
-  const {s, effects} = run([...open, signIn, locked(HOME)], true)
-  assert.equal(s.name, "open")
-  assert.deepEqual(effects.at(-1), {chooser: []})
-  for (const url of [HOME + "/login", HOME + "/"]) {
-    assert.deepEqual(step(s, navigate({url, showing: CHOOSER_DOC})), {state: s, allow: false, do: []}, url)
-  }
-  assert.deepEqual(step(s, navigate({url: SIGNIN, showing: CHOOSER_DOC})).do, [{root: {home: HOME, path: "/login"}}])
-})
-
-test("an earlier load call's end leaves the return on its way", () => {
-  assert.equal(reloads([ownStart, {type: "delivered"}, {type: "load-ended", url: HOME + "/login#before"}, {type: "landed", url: ANSWER}]), 1)
-})
-
-test("before ready and while locking, a top-frame load in the account window is refused and ends any ceremony; a frame's ends nothing", () => {
-  const states = {starting: initial(true), locking: run([...open, signedOut], true).s}
-  for (const [name, s] of Object.entries(states)) {
-    for (const url of [ACCOUNT + "/account/sign", ANSWER, HOME + "/"]) {
-      const at = {type: "account-navigate", url, kind: "sign-in"}
-      assert.deepEqual(step(s, {...at, target: "top"}), {state: s, allow: false, do: [{unhop: true}]}, `${name}: ${url}`)
-      assert.deepEqual(step(s, {...at, target: "frame"}), {state: s, allow: false, do: []}, `${name}, a frame: ${url}`)
+test("the chooser loads no page of the CYFR open: in the app main alone does, and on the box's screen the device's pages give it", () => {
+  // A lock that keeps to the CYFR leaves it open, and the chooser shows.
+  for (const [where, screen, opened] of PLACES) {
+    const {s, effects} = run([...opened, locked(HOME), forgot], screen)
+    assert.equal(s.name, "open", where)
+    assert.deepEqual(effects.at(-1), {chooser: []}, where)
+    for (const url of [HOME + "/login", HOME + "/", HOME + SIGNED]) {
+      assert.deepEqual(step(s, navigate({url, showing: CHOOSER_DOC})), {state: s, allow: false, do: []}, `${where}: ${url}`)
     }
   }
 })
 
-const CHOOSER = "http://127.0.0.1:7340/bootstrap/#notice=unforgotten"
-const unforgottenLock = [...open, locked(HOME), notForgot]
-const deviceLock = [locked(HOME), forgot]
-const shownNotices = (events) => run(events, true).effects.filter((x) => x.chooser).at(-1).chooser
+test("the account window opens at the address cyfr named, one of the account service's two pages with the app's fragment, and any other ends cyfr", () => {
+  const s = run([signInReady]).s
+  for (const {name, fragment} of SIGN_IN.opens) {
+    for (const page of ["/account/add", "/account/recover"]) {
+      const url = `${ACCOUNT}${page}#${fragment}`
+      const r = step(s, opening(url, 7))
+      assert.deepEqual(r, {state: {...s, opening: {id: 7, url}}, do: [{account: {url}}]}, `${page}: ${name}`)
+    }
+  }
+  const again = run([signInReady, opening(), opening(OPENED, 2)])
+  assert.deepEqual([again.s.opening.id, again.effects.slice(-2)], [2, [{account: {url: OPENED}}, {account: {url: OPENED}}]], "another in place of the one open")
+  for (const [why, url] of Object.entries({
+    "plain http": OPENED.replace("https:", "http:"), "another of its pages": `${ACCOUNT}/account/sign#${FRAGMENT}`,
+    "a query": `${ACCOUNT}/account/add?x=1#${FRAGMENT}`, "a user name": OPENED.replace("https://", "https://ada@"),
+    "no fragment": ACCOUNT + "/account/add", "a fragment that names no attempt": `${ACCOUNT}/account/add#${SIGN_IN.refused_opens[0].fragment}`,
+    "no address": "account"
+  })) {
+    const bad = run([signInReady, opening(url)])
+    assert.equal(bad.s.name, "ended", why)
+    assert.ok(!bad.kinds.includes("account"), why)
+  }
+})
+
+test("an account message opens nothing while somebody is signed in, whatever it names", () => {
+  for (const [name, before, screen] of [["the chooser", [ready]], ["a proposal", proposed], ["a CYFR open", open], ["a departure", [...open, selects(BOB)]],
+    ["a lock", [...open, locked()]], ["signed in since", [signInReady, signedIn]], ["the box's screen", [ready], BOX]]) {
+    const s = run(before, screen).s
+    for (const url of [OPENED, "https://evil.example/"]) assert.deepEqual(step(s, opening(url)), {state: s, do: []}, name)
+  }
+})
+
+// Every address that is not the live opening's own, for the account window.
+const elsewhere = {
+  "another attempt's fragment at the recovery page": `${ACCOUNT}/account/recover#${SIGN_IN.opens[2].fragment}`,
+  "another attempt's fragment at its own page": `${ACCOUNT}/account/add#${SIGN_IN.opens[0].fragment}`,
+  "its fragment with more": OPENED + "&more=1",
+  "the recovery page with no fragment": ACCOUNT + "/account/recover",
+  "another origin": `https://evil.example/account/recover#${FRAGMENT}`,
+  "another port": `${ACCOUNT}:8443/account/add#${FRAGMENT}`,
+  "plain http": OPENED.replace("https:", "http:"),
+  "another path": `${ACCOUNT}/account/sign#${FRAGMENT}`,
+  "a path under its own": `${ACCOUNT}/account/add/x#${FRAGMENT}`,
+  "a query": `${ACCOUNT}/account/recover?next=x#${FRAGMENT}`,
+  "a user name": OPENED.replace("https://", "https://ada@"),
+  "a CYFR's page": HOME + "/",
+  "the app's own page": "http://127.0.0.1:7340/",
+  "no address": "nonsense"
+}
+
+test("the account window loads the live opening's fragment at its two pages alone, and any other load is refused and ends the opening, told once", () => {
+  const s = run([signInReady, opening(OPENED, 4)]).s
+  for (const page of ["/account/add", "/account/recover"]) {
+    const own = `${ACCOUNT}${page}#${FRAGMENT}`
+    assert.deepEqual(step(s, accountStarted(own)), {state: s, do: []}, page)
+    assert.deepEqual(step(s, accountNavigate(own)), {state: s, allow: true, do: []}, page)
+  }
+  const done = `${ACCOUNT}/account/add#${SIGN_IN.dones[0].fragment}`
+  assert.equal(step(s, accountNavigate(done)).allow, false, "an answer is no page it loads")
+  for (const [why, url] of Object.entries(elsewhere)) {
+    const over = {...s, opening: null}
+    assert.deepEqual(step(s, accountNavigate(url)), {state: over, allow: false, do: closedOf(4)}, why)
+    assert.deepEqual(step(s, accountStarted(url)), {state: over, do: closedOf(4)}, `${why}, however it began`)
+    assert.deepEqual(step(over, accountStarted(url)).do, [], `${why}: told once`)
+  }
+  for (const url of [OPENED, ...Object.values(elsewhere)]) {
+    assert.deepEqual(step(s, accountNavigate(url, "frame")), {state: s, allow: false, do: []}, `a frame loads nothing and ends nothing: ${url}`)
+  }
+})
+
+test("with no opening live the account window loads nothing, before ready, at the sign-in, signed in and while locking", () => {
+  for (const [name, events] of Object.entries({"starting": [], "the sign-in": [signInReady], "an opening ended": [signInReady, opening(), accountGone],
+    "the chooser": [ready], "a CYFR open": open, "locking": [...open, locked()]})) {
+    const s = run(events).s
+    for (const url of [OPENED, HOME + "/"]) {
+      assert.deepEqual(step(s, accountNavigate(url)), {state: s, allow: false, do: []}, `${name}: ${url}`)
+      assert.deepEqual(step(s, accountNavigate(url, "frame")), {state: s, allow: false, do: []}, `${name}, a frame: ${url}`)
+    }
+  }
+})
+
+test("no page opens the account window: a navigation or a new window of a CYFR's page, or of the sign-in's, to the opening's own address opens none", () => {
+  const states = {"a CYFR open": run(open).s, "the chooser": run([ready]).s, "the sign-in": run([signInReady]).s,
+    "the sign-in, its window open": run([signInReady, opening()]).s}
+  const pages = [HOME + "/settings", "http://127.0.0.1:7340/", "http://127.0.0.1:7340/bootstrap/", ACCOUNT + "/account/add"]
+  for (const [name, s] of Object.entries(states)) {
+    for (const url of [OPENED, OPENED.replace("/add", "/recover")]) {
+      for (const by of pages) {
+        for (const over of [{}, {redirect: true}, {asker: "none", by: ""}, {asker: "frame-inside"}, {target: "frame", asker: "frame-inside"}, {window: "child"}]) {
+          assert.deepEqual(step(s, navigate({url, showing: by, ...over})), {state: s, allow: false, do: []}, `${name}: from ${by}, ${JSON.stringify(over)}`)
+        }
+        const r = step(s, {type: "open-window", url, by})
+        assert.deepEqual([r.state, r.open], [s, "deny"], `${name}: a window of ${by}`)
+        assert.ok(r.do.every((e) => e.external), `${name}: at the most the person's browser shows it: ${JSON.stringify(r.do)}`)
+      }
+    }
+  }
+})
+
+test("the account window's page ends it at its answer, which cyfr is told whole and once, under the opening's number", () => {
+  const s = run([signInReady, opening(OPENED, 5)]).s
+  assert.ok(SIGN_IN.dones.length > 0)
+  for (const {name, fragment} of SIGN_IN.dones) {
+    for (const page of ["/account/add", "/account/recover"]) {
+      const answer = `${ACCOUNT}${page}#${fragment}`
+      assert.deepEqual(step(s, accountStarted(answer)), {state: s, do: []}, `${name}: its start says nothing`)
+      const r = step(s, accountLanded(answer))
+      assert.deepEqual(r, {state: {...s, opening: null}, do: [{unaccount: true}, {send: {type: "account-done", fields: {id: 5, fragment}}}]}, `${page}: ${name}`)
+      for (const after of [accountLanded(answer), accountStarted(answer), accountGone]) {
+        assert.deepEqual(step(r.state, after).do, [], `${name}: nothing more at ${after.type}`)
+      }
+    }
+  }
+  const {fragment} = SIGN_IN.dones[0]
+  for (const [why, url] of Object.entries({"its own address": OPENED, "another origin's": `https://evil.example/account/add#${fragment}`,
+    "another page's": `${ACCOUNT}/account/sign#${fragment}`, "one with a query": `${ACCOUNT}/account/add?x#${fragment}`, "no answer": `${ACCOUNT}/account/add#undone=1`})) {
+    assert.deepEqual(step(s, accountLanded(url)), {state: s, do: []}, why)
+  }
+})
+
+test("an account window that closed, lost its page or did not load is told once, as closed, and main's own close tells nothing", () => {
+  const told = (effects) => effects.filter((e) => e.send?.type.startsWith("account-"))
+  const shown = [signInReady, opening(OPENED, 3)]
+  const closed = run([...shown, accountGone, accountGone])
+  assert.deepEqual(closed.effects.slice(-2), closedOf(3))
+  assert.equal(told(closed.effects).length, 1)
+  assert.equal(closed.s.name, "chooser", "the sign-in stays")
+  for (const [why, event] of Object.entries({"signed in": signedIn, "signed out": signedOut, "another opening": opening(OPENED, 4), "cyfr gone": {type: "gone", why: "x"},
+    "quitting": {type: "quit"}})) {
+    assert.deepEqual(told(run([...shown, event]).effects), [], why)
+  }
+})
+
+const CHOOSER = "http://127.0.0.1:7340/bootstrap/#on=app&notice=unleft"
+const deviceLock = [locked(), forgot]
+const shownNotices = (events, screen) => run(events, screen).effects.filter((x) => x.chooser).at(-1).chooser
 
 test("a lock over a chooser that is keeping a notice leaves the notice there", () => {
-  assert.deepEqual(shownNotices([...unforgottenLock, ...deviceLock]), ["unforgotten"], "cyfr's own lock")
-  assert.deepEqual(shownNotices([...unforgottenLock, ...deviceLock, ...deviceLock]), ["unforgotten"], "and another")
-  assert.deepEqual(shownNotices([...unforgottenLock, signedOut, locked(HOME), forgot]), ["unforgotten"], "main's own lock")
-  assert.deepEqual(shownNotices([...unforgottenLock, locked(HOME), notForgot]), ["unforgotten"], "the same notice again is said once")
+  for (const [where, screen, events] of [["the app", "", unleft], ["the box's screen", BOX, boxUnleft]]) {
+    assert.deepEqual(shownNotices(events, screen), ["unleft"], where)
+    assert.deepEqual(shownNotices([...events, ...deviceLock], screen), ["unleft"], `${where}: cyfr's own lock`)
+    assert.deepEqual(shownNotices([...events, ...deviceLock, ...deviceLock], screen), ["unleft"], `${where}: and another`)
+  }
+  assert.deepEqual(shownNotices([...boxUnleft, lost, locked()], BOX), ["unleft"], "main's own lock")
+  assert.deepEqual(shownNotices([...boxUnleft, home(), boxOpened(), selects(BOB), late, ready], BOX), ["unleft"], "the same notice again is said once")
 })
 
 test("only a way on taken from the chooser clears what it was keeping", () => {
   const from = (over) => navigate({url: "http://127.0.0.1:7340/", showing: CHOOSER, ...over})
-  for (const [name, way] of [["Use this computer's key", from({})], ["Sign in with your passkey", from({url: SIGNIN})]]) {
-    assert.deepEqual(shownNotices([...unforgottenLock, way, ...deviceLock]), [], name)
-  }
-  for (const [name, event] of [["a frame's load", from({target: "frame"})], ["a load refused", from({url: "https://evil.example/"})],
-    ["a confirmation window's", from({window: "child"})], ["the chooser itself again", from({url: CHOOSER})],
-    ["a lost page shown again", {type: "lost"}], ["a second launch", {type: "second-instance"}]]) {
-    assert.deepEqual(shownNotices([...unforgottenLock, event, ...deviceLock]), ["unforgotten"], name)
+  for (const [where, screen, events] of [["the app", "", unleft], ["the box's screen", BOX, boxUnleft]]) {
+    assert.deepEqual(shownNotices([...events, from({}), ...deviceLock], screen), [], `${where}: Use this device's key`)
+    for (const [name, event] of [["a frame's load", from({target: "frame"})], ["a load refused", from({url: "https://evil.example/"})],
+      ["a confirmation window's", from({window: "child"})], ["the chooser itself again", from({url: CHOOSER})],
+      ...(screen ? [] : [["a lost page shown again", lost]]), ["a second launch", {type: "second-instance"}]]) {
+      assert.deepEqual(shownNotices([...events, event, ...deviceLock], screen), ["unleft"], `${where}: ${name}`)
+    }
   }
 })
 
@@ -630,7 +769,7 @@ test("a second launch shows the content window, and nothing once ended", () => {
 // (cmd/app_update.go askAppToQuit), until a launch finds none running.
 test("a second launch with --quit ends the app as a quit does, from every state; the box's screen is shown, never ended", () => {
   const asked = {type: "second-instance", quit: true}
-  for (const [name, events] of Object.entries({"starting": [], "the chooser": [ready], "proposed": proposed, "open": open,
+  for (const [name, events] of Object.entries({"starting": [], "the sign-in": [signInReady], "the chooser": [ready], "proposed": proposed, "open": open,
     "after cyfr ended": [...open, {type: "gone", why: "it exited (1)"}]})) {
     const quit = step(run(events).s, {type: "quit"})
     const next = step(run(events).s, asked)
@@ -638,28 +777,20 @@ test("a second launch with --quit ends the app as a quit does, from every state;
     assert.equal(next.state.name, "ended", name)
     assert.deepEqual(next.do.at(-1), {quit: true}, name)
   }
-  let s = initial(false, "/home/ana/cyfr")
-  for (const e of [boxReady, home(), taken, openedAt(HOME)]) s = step(s, e).state
+  const s = run(boxOpen, BOX).s
   assert.equal(s.name, "open", "the box's screen opened")
   assert.deepEqual(step(s, asked), {state: s, do: [{show: true}]}, "the box's screen")
 })
 
 // One row or more for each act of ACTS: where it is pressed, and what
-// follows only a press. An act with no row fails.
+// follows only a press, in the state `from`, else with a CYFR open. An act
+// with no row fails.
 const CHOOSER_DOC = "http://127.0.0.1:7340/bootstrap/"
-const AGAIN = CHOOSER_DOC + "again"
-const SIGNIN = CHOOSER_DOC + "signin"
-const SIGN_IN = signed("sign-in")
 const DOCKER_PAGE = "https://docs.docker.com/engine/install/"
 const PRESSES = {
   external: [
     {name: "Docker's page", event: navigate({url: DOCKER_PAGE, showing: atWays}),
       acted: (r) => r.do.some((e) => e.external?.url === DOCKER_PAGE)}],
-  reopen: [
-    {name: "Try again", event: navigate({url: AGAIN, showing: atWays}),
-      acted: (r) => r.do.some((e) => e.root?.home === HOME && e.root.path === "/") && r.state.notices.length === 0},
-    {name: "Sign in with your passkey", event: navigate({url: SIGNIN, showing: atWays}),
-      acted: (r) => r.do.some((e) => e.root?.home === HOME && e.root.path === "/login") && r.state.notices.length === 0}],
   select: [
     {name: "a CYFR on the rail", event: selects(BOB), acted: (r) => r.do.some((e) => e.send?.type === "leave")}],
   connect: [
@@ -667,24 +798,23 @@ const PRESSES = {
     {name: "Set up on the rail", event: railed("/rail/setup"), acted: (r) => r.do.some((e) => e.send?.type === "leave")}],
   menu: [
     {name: "a row's menu on the rail", event: railed("/rail/menu?cyfr=" + encodeURIComponent(BOB)), acted: (r) => r.do.some((e) => e.menu)}],
+  name: [
+    {name: "a row's new name on the rail", event: named(BOB, "Bob"), acted: (r) => r.do.some((e) => e.send?.type === "name")}],
+  account: [
+    {name: "the account on the rail", event: railed("/rail/account"), acted: (r) => r.do.some((e) => e["account-menu"])}],
   update: [
     {name: "Update CYFR on the rail", event: railed("/rail/update"), acted: (r) => r.do.some((e) => e.update?.url === UPDATE)}],
+  updateSignedOut: [
+    {name: "Update CYFR at the sign-in's foot", from: run([signInReady]).s, event: navigate({url: "http://127.0.0.1:7340/rail/update", showing: SIGN_IN_PAGE}),
+      acted: (r) => r.do.some((e) => e.update?.url === UPDATE)}],
   start: [
     {name: "Update CYFR's yes", event: updated("/update/start?offer=4"),
       acted: (r) => r.do.some((e) => e.send?.type === "update" && e.send.fields.offer === 4)}],
   close: [
     {name: "Update CYFR's Close", event: updated("/update/close"), acted: (r) => r.do.some((e) => e.unupdate)}],
   onward: [
-    {name: "Use this computer's key", event: navigate({url: "http://127.0.0.1:7340/", showing: atWays}),
-      acted: (r) => r.state.notices.length === 0}],
-  hop: [
-    {name: "Sign in with your @name", event: navigate({url: SIGN_IN, showing: HOME + "/login"}),
-      acted: (r) => r.do.some((e) => e.hop)}],
-  answer: [
-    {name: "a sign-in's answer", event: accountNavigate({url: HOME + "/login#a", kind: "sign-in"}),
-      acted: (r) => r.do.some((e) => e.deliver) && !!r.state.returning},
-    {name: "a confirmation's answer", event: accountNavigate({url: HOME + "/login#a", kind: "confirmation"}),
-      acted: (r) => r.do.some((e) => e.confirmation)}]
+    {name: "Use this device's key", event: navigate({url: "http://127.0.0.1:7340/", showing: atWays}),
+      acted: (r) => r.state.notices.length === 0}]
 }
 
 test("every act the person presses is in this table", () => {
@@ -692,26 +822,27 @@ test("every act the person presses is in this table", () => {
 })
 
 test("an act is no redirect, and is begun by the top frame's own document that offers it, at its origin", () => {
-  const s = {...run(open, true).s, notices: ["unforgotten"]}
+  const s = {...run(open).s, notices: ["unleft"]}
   const askers = ["top", "frame-inside", "frame-outside", "none"]
-  const documents = {chooser: CHOOSER_DOC, "the chooser with its road": atWays, "the device's pages": "http://127.0.0.1:7340/",
-    "the CYFR's page": HOME + "/login", "the account's page": SIGN_IN, "another site": "https://evil.example/bootstrap/",
+  const documents = {chooser: CHOOSER_DOC, "the chooser as main loads it": atWays, "the device's pages": "http://127.0.0.1:7340/",
+    "the CYFR's page": HOME + "/login", "the account's page": OPENED, "another site": "https://evil.example/bootstrap/",
     "the chooser's path at the CYFR": HOME + "/bootstrap/", "the chooser's path on another port": "http://127.0.0.1:7341/bootstrap/",
-    "the CYFR's host on another port": HOME + ":9443/login", "the account's path on another port": ACCOUNT + ":9443/account/sign",
+    "the CYFR's host on another port": HOME + ":9443/login", "the account's path on another port": ACCOUNT + ":9443/account/add",
     "the rail": RAIL_DOC, "the rail's path on another port": "http://127.0.0.1:7341/rail/", "Update CYFR": UPDATE_DOC,
     "Update CYFR's path on another port": "http://127.0.0.1:7341/update/", none: ""}
-  const offers = {external: ["chooser", "the chooser with its road"], reopen: ["chooser", "the chooser with its road"], select: ["the rail"], connect: ["the rail"], menu: ["the rail"], onward: ["chooser", "the chooser with its road"],
-    update: ["the rail"], start: ["Update CYFR"], close: ["Update CYFR"],
-    hop: ["the CYFR's page", "the chooser's path at the CYFR"], answer: ["the account's page"]}
+  const offers = {external: ["chooser", "the chooser as main loads it"], select: ["the rail"], connect: ["the rail"], menu: ["the rail"],
+    name: ["the rail"], account: ["the rail"], onward: ["chooser", "the chooser as main loads it"], update: ["the rail"],
+    // With nobody signed in, main loads no page of cyfr's there but the sign-in's.
+    updateSignedOut: ["chooser", "the chooser as main loads it", "the device's pages", "the rail", "Update CYFR"],
+    start: ["Update CYFR"], close: ["Update CYFR"]}
   for (const [act, rows] of Object.entries(PRESSES)) {
-    for (const {name, event, acted} of rows) {
+    for (const {name, event, acted, from = s} of rows) {
       for (const redirect of [false, true]) {
         for (const asker of askers) {
           for (const [whose, by] of Object.entries(documents)) {
             // The engine's shape of a redirect: the first document's frame is
             // still the initiator, and the window still shows it.
-            // The account's page shows the request of its ceremony.
-            const r = step(s, {...event, redirect, asker, by: whose === "the account's page" ? signed(event.kind ?? "sign-in") : by})
+            const r = step(from, {...event, redirect, asker, by})
             const press = !redirect && asker === "top" && offers[act].includes(whose)
             assert.equal(acted(r), press, `${name}: redirect ${redirect}, by ${asker} of ${whose}`)
             if (!press && act !== "onward") assert.equal(r.allow, false, `${name}, refused: ${redirect} ${asker} ${whose}`)
@@ -722,23 +853,18 @@ test("an act is no redirect, and is begun by the top frame's own document that o
   }
 })
 
-test("on the box's screen the chooser sets nothing up and offers no passkey's acts, from any page of it", () => {
-  const screen = (events) => {
-    let s = initial(false, "/home/ana/cyfr")
-    for (const e of [boxReady, ...events]) s = step(s, e).state
-    return s
-  }
+test("on the box's screen the chooser sets nothing up and the rail has no account to sign out, from any page of it", () => {
   // Update CYFR and its yes are the box's only with a CYFR open, its
   // device unlocked: on the chooser, its lock page, neither acts.
-  const states = {"the chooser": screen([]), "a CYFR open": screen([home(), taken, openedAt(HOME)])}
+  const states = {"the chooser": run([ready], BOX).s, "a CYFR open": run(boxOpen, BOX).s}
   for (const [where, s] of Object.entries(states)) {
-    for (const act of where === "the chooser" ? ["external", "reopen", "update", "start"] : ["external", "reopen"]) {
+    for (const act of where === "the chooser" ? ["external", "account", "update", "start"] : ["external", "account"]) {
       for (const {name, event, acted} of PRESSES[act]) {
         for (const by of ["http://127.0.0.1:7340/", CHOOSER_DOC, atWays, RAIL_DOC, UPDATE_DOC]) {
           const r = step(s, {...event, by, showing: by})
           assert.ok(!acted(r), `${where}: ${name} from ${by} acted`)
           assert.equal(r.allow, false, `${where}: ${name} from ${by} loaded`)
-          assert.ok(!r.do.some((e) => e.external || e.root || e.forget), `${where}: ${name} from ${by}: ${JSON.stringify(r.do)}`)
+          assert.ok(!r.do.some((e) => e.external || e.page || e.forget), `${where}: ${name} from ${by}: ${JSON.stringify(r.do)}`)
         }
       }
     }
@@ -751,47 +877,44 @@ test("on the box's screen the chooser sets nothing up and offers no passkey's ac
 // does, with a CYFR open, and its yes is sent to cyfr; a lock closes the
 // window in the one lock step, as it closes the content.
 test("on the box's screen Update CYFR opens with a CYFR open, its yes goes to cyfr, and a lock closes it", () => {
-  let s = initial(false, "/home/ana/cyfr")
-  for (const e of [boxReady, home(), taken, openedAt(HOME)]) s = step(s, e).state
+  const s = run(boxOpen, BOX).s
   const opened = step(s, railed("/rail/update"))
   assert.deepEqual(opened.do, [{update: {url: UPDATE}}], "the rail's foot opens Update CYFR")
   const yes = step(s, {...PRESSES.start[0].event, by: UPDATE_DOC, showing: UPDATE_DOC})
   assert.ok(PRESSES.start[0].acted(yes), "its yes is sent to cyfr")
   const locked = step(s, {type: "locked", message: {type: "locked"}})
   assert.ok(locked.do.some((e) => e.unupdate) && locked.do.some((e) => e.close), `a lock closes Update CYFR with the content: ${JSON.stringify(locked.do)}`)
-  const desk = run([ready, home(), taken, openedAt(HOME)]).s
+  const desk = run(open).s
   assert.ok(!step(desk, {type: "locked", message: {type: "locked"}}).do.some((e) => e.unupdate), "on a desktop a lock leaves its window to its page")
 })
 
 test("This box on the rail is the box's alone: on its screen it leaves the CYFR open and opens the chooser at This box", () => {
   const box = railed("/rail/box")
-  let s = initial(false, "/home/ana/cyfr")
-  for (const e of [boxReady, home(), taken, openedAt(HOME)]) s = step(s, e).state
+  const s = run(boxOpen, BOX).s
   const r = step(s, box)
   assert.equal(r.allow, false)
   assert.ok(r.do.some((e) => e.send?.type === "leave"), "the CYFR open is left first")
   const id = r.state.departing
   const done = [parted(id), leftOf(id)].reduce((x, e) => step(x.state, e), r)
   assert.deepEqual(done.do.filter((e) => e.chooser), [{chooser: [], way: "box"}])
-  const atChooser = step(initial(false, "/home/ana/cyfr"), boxReady).state
+  const atChooser = run([ready], BOX).s
   assert.deepEqual(step(atChooser, box).do, [{close: true}, {chooser: [], way: "box"}], "from the chooser at once")
-  for (const desktop of [false, true]) {
-    const there = run(open, desktop).s
-    const refused = step(there, box)
-    assert.ok(refused.allow === false && refused.do.length === 0 && refused.state === there, `a desktop's rail has no This box (${desktop})`)
-  }
+  const there = run(open).s
+  const refused = step(there, box)
+  assert.ok(refused.allow === false && refused.do.length === 0 && refused.state === there, "a desktop's rail has no This box")
 })
 
-// CYFR is set up in its one folder: the chooser has no Change…, and its
-// old address for one is no act of main's, asking the system nothing,
-// sending cyfr nothing and never loading.
-test("the chooser's address for another folder is no act: it asks nothing and never loads", () => {
-  for (const road of [false, true]) {
-    const s = run([ready], road).s
-    for (const tail of ["pick", "pick?epoch=3&pick=2", "folder"]) {
-      const r = step(s, navigate({url: CHOOSER_DOC + tail, showing: CHOOSER_DOC, by: CHOOSER_DOC}))
-      assert.equal(r.allow, false, `${tail} never loads`)
-      assert.deepEqual(r.do, [], `${tail} does nothing`)
+// CYFR is set up in its one folder: the chooser has no Change…. No address
+// under the chooser's is an act of main's: one there asks the system
+// nothing, sends cyfr nothing and never loads.
+test("an address under the chooser's is no act: it asks nothing and never loads", () => {
+  for (const [where, screen, opened] of PLACES) {
+    for (const s of [run([ready], screen).s, run(opened, screen).s]) {
+      for (const tail of ["pick", "pick?epoch=3&pick=2", "folder", "again", "signin"]) {
+        const r = step(s, navigate({url: CHOOSER_DOC + tail, showing: CHOOSER_DOC, by: CHOOSER_DOC}))
+        assert.equal(r.allow, false, `${where}: ${tail} never loads`)
+        assert.deepEqual(r.do, [], `${where}: ${tail} does nothing`)
+      }
     }
   }
 })
@@ -800,24 +923,26 @@ test("a web link of the CYFR open's own page opens in the person's browser and n
   const url = "https://example.org/post?x=1"
   const page = HOME + "/threads/thr_1"
   const asked = (s, over = {}) => step(s, {type: "open-window", url, by: page, ...over})
-  for (const road of [false, true]) {
-    const s = run(open, road).s
-    assert.deepEqual(asked(s), {state: s, open: "deny", do: [{external: {url}}]})
-    assert.deepEqual(asked(s, {by: "http://127.0.0.1:7340/"}), {state: s, open: "deny", do: [{external: {url}}]}, "the terms, from the device's pages")
-    for (const [why, over] of [["from the chooser's page", {by: READY}], ["from Update CYFR's page", {by: "http://127.0.0.1:7340/update/"}],
-      ["from another origin's page", {by: "https://example.org/"}], ["from no document", {by: ""}],
-      ["a file", {url: "file:///etc/passwd"}], ["a script", {url: "javascript:alert(1)"}],
-      ["an address with a credential", {url: "https://ada:secret@example.org/"}], ["the CYFR's own page", {url: HOME + "/threads"}],
-      ["the account service's page", {url: ACCOUNT + "/"}], ["the device's page", {url: "http://127.0.0.1:7340/unlock"}]]) {
-      assert.deepEqual(asked(s, over), {state: s, open: "deny", do: []}, why)
-    }
+  const s = run(open).s
+  assert.deepEqual(asked(s), {state: s, open: "deny", do: [{external: {url}}]})
+  assert.deepEqual(asked(s, {url: ACCOUNT + "/account/devices"}), {state: s, open: "deny", do: [{external: {url: ACCOUNT + "/account/devices"}}]},
+    "the account service's page, which Settings links to")
+  for (const [why, over] of [["from the chooser's page", {by: READY}], ["from Update CYFR's page", {by: "http://127.0.0.1:7340/update/"}],
+    ["from another origin's page", {by: "https://example.org/"}], ["from no document", {by: ""}],
+    ["a file", {url: "file:///etc/passwd"}], ["a script", {url: "javascript:alert(1)"}],
+    ["an address with a credential", {url: "https://ada:secret@example.org/"}], ["the CYFR's own page", {url: HOME + "/threads"}],
+    ["the device's page", {url: "http://127.0.0.1:7340/unlock"}]]) {
+    assert.deepEqual(asked(s, over), {state: s, open: "deny", do: []}, why)
   }
-  for (const [why, events, road] of [["at the chooser", [ready]], ["proposed", proposed], ["locking", [...open, signedOut], true]]) {
-    const s = run(events, road).s
-    assert.deepEqual(asked(s), {state: s, open: "deny", do: []}, why)
+  for (const before of [[signInReady], open]) {
+    const there = run(before).s
+    assert.deepEqual(asked(there, {by: "http://127.0.0.1:7340/"}), {state: there, open: "deny", do: [{external: {url}}]}, "the terms, from the device's pages")
   }
-  let onBox = initial(false, "/home/ana/cyfr")
-  for (const e of open) onBox = step(onBox, e).state
+  for (const [why, events] of [["at the chooser", [ready]], ["at the sign-in", [signInReady]], ["proposed", proposed], ["locking", [...open, locked()]]]) {
+    const at = run(events).s
+    assert.deepEqual(asked(at), {state: at, open: "deny", do: []}, why)
+  }
+  const onBox = run(boxOpen, BOX).s
   assert.equal(onBox.name, "open")
   assert.deepEqual(asked(onBox), {state: onBox, open: "deny", do: []}, "on the box's screen")
   assert.equal(step(onBox, navigate({url, showing: page})).allow, false, "the top frame's navigation to it")
@@ -860,14 +985,12 @@ test("the chooser's links open in the person's browser: Docker's pages, as the v
 // once it read ending.
 test("the screen ends on the CYFR its cyfr committed whatever the order of their messages", () => {
   const CYFR = "http://h-xeypbemm44chehc5.localhost:4000"
-  // Its account service, outside it: no CYFR serves accounts.
-  const ACCOUNTS = "https://cyfr.run"
   // split models a cyfr whose lock moves its epoch in one step and tells
   // main in a later one (what review 9900 found): a selection begun between
   // the two is told before the lock's locked, which names what was
   // committed at the first step.
   const initialWorld = (endable, split = false) => ({
-    main: initial(false, "/home/alice/cyfr"),
+    main: initial(BOX),
     go: {ready: false, epoch: 0, attempt: 0, proposed: null, committed: "", presses: 2, locks: 2, keyboard: 1,
       ending: false, exited: false, endable, split, telling: []},
     toMain: [], toGo: [], pending: [], showing: "", lost: 1, trace: []
@@ -877,7 +1000,7 @@ test("the screen ends on the CYFR its cyfr committed whatever the order of their
     if (w.go.ending) return
     w.go.epoch++
     w.go.proposed = null
-    const m = {type: "locked", message: w.go.committed ? {type: "locked", home: w.go.committed, account: ACCOUNTS} : {type: "locked"}}
+    const m = {type: "locked", message: w.go.committed ? {type: "locked", home: w.go.committed} : {type: "locked"}}
     if (w.go.split) w.go.telling.push(m)
     else w.toMain.push(m)
   }
@@ -885,10 +1008,10 @@ test("the screen ends on the CYFR its cyfr committed whatever the order of their
     w.main = next.state
     for (const effect of next.do) {
       if (effect.send) w.toGo.push({type: effect.send.type, ...(effect.send.fields ?? {})})
-      if (effect.forget) w.pending.push({type: "forgot", cleared: true})
+      if (effect.forget) w.pending.push(forgot)
       if (effect.part) w.pending.push({type: "parted", id: effect.part.id})
       if (effect.chooser) w.showing = "chooser"
-      if ((effect.chooser || effect.root) && w.endingRead) w.openedForEnding = true
+      if (effect.chooser && w.endingRead) w.openedForEnding = true
       if (effect.close) w.showing = ""
       if (effect.end || effect.quit) w.ended = JSON.stringify(effect)
     }
@@ -911,7 +1034,7 @@ test("the screen ends on the CYFR its cyfr committed whatever the order of their
         if (m.type === "home-ready" && p && m.attempt === p.attempt && p.epoch === x.go.epoch) {
           x.go.proposed = null
           x.go.committed = CYFR
-          x.toMain.push(openedAt(CYFR, p.attempt))
+          x.toMain.push(boxOpened(CYFR, p.attempt))
         }
         if (m.type === "lock") lock(x)
         if (m.type === "leave") {
@@ -926,7 +1049,7 @@ test("the screen ends on the CYFR its cyfr committed whatever the order of their
     if (!w.go.ready) {
       out.push(["cyfr says ready", (x) => {
         x.go.ready = true
-        x.toMain.push(boxReady)
+        x.toMain.push(ready)
       }])
     }
     // The chooser asks cyfr itself; it shows only once main loaded it.
@@ -935,7 +1058,7 @@ test("the screen ends on the CYFR its cyfr committed whatever the order of their
         x.go.presses--
         x.go.attempt++
         x.go.proposed = {attempt: x.go.attempt, epoch: x.go.epoch}
-        x.toMain.push({type: "home", message: {type: "home", home: CYFR, account: ACCOUNTS, attempt: x.go.attempt}})
+        x.toMain.push(home(CYFR, x.go.attempt))
       }])
     }
     if (w.go.endable && !w.go.ending) {
@@ -996,8 +1119,7 @@ test("ending is the last word of a run: after it main ends, and a left, which th
   const vectors = JSON.parse(readFileSync(new URL("../../../../tests/fixtures/desktop-process.json", import.meta.url)))
   assert.ok(vectors["endings"].length > 0)
   for (const {name, from_cyfr: said} of vectors["endings"]) {
-    let s = initial(false, "/home/ana/cyfr")
-    for (const e of [boxReady, home(), taken, openedAt(HOME)]) s = step(s, e).state
+    let s = run(boxOpen, BOX).s
     const effects = []
     for (const m of said) {
       const r = step(s, {type: m.type, message: m})
@@ -1011,87 +1133,34 @@ test("ending is the last word of a run: after it main ends, and a left, which th
   }
 })
 
-test("every load of a page that takes a request, at any load of the account window, is the one reader's: none with no request, an expired one or another CYFR's", () => {
-  const s = run(open, true).s
-  for (const kind of ["sign-in", "confirmation"]) {
-    const ok = kind === "sign-in" ? `${ACCOUNT}/account/new#name=&request=${fragment(requestFor(kind))}` : signed(kind)
-    assert.deepEqual(step(s, accountNavigate({url: ok, kind})), {state: s, allow: true, do: []}, `${kind}: its own request`)
-    for (const [url, why] of [[ACCOUNT + "/account/new", "no request"], [ACCOUNT + "/account/sign", "no request"],
-      [`${ACCOUNT}/account/new#name=&request=${fragment(requestFor("sign-in", {expires_at: Date.now() - 1}))}`, "expired"],
-      [signed(kind, {expires_at: Date.now() - 1}), "expired"],
-      [`${ACCOUNT}/account/new#name=&request=${fragment(requestFor("sign-in", {audience: "https://bob.example", return: "https://bob.example/login"}))}`, "another CYFR's"],
-      [signed(kind, {audience: "https://bob.example", return: "https://bob.example/login"}), "another CYFR's"]]) {
-      assert.deepEqual(step(s, accountNavigate({url, kind})), {state: s, allow: false, do: [{unhop: true}]}, `${kind}: ${why}: ${url.split("#")[0]}`)
+test("an attempt's number only goes up: a home not above the highest proposed changes nothing, while proposed, locking, or after a lock or a departure to the chooser", () => {
+  for (const [where, screen, opens] of [["the app", "", openedAt], ["the box's screen", BOX, boxOpened]]) {
+    const newer = run([ready, home(HOME, 2)], screen).s
+    for (const older of [home(BOB, 1), home(HOME, 1), home(BOB, 2)]) {
+      assert.deepEqual(step(newer, older), {state: newer, do: []}, `${where}, ${newer.name}: attempt ${older.message.attempt}`)
     }
-  }
-  assert.deepEqual(step(s, accountNavigate({url: signed("sign-in"), kind: null})), {state: s, allow: false, do: [{unhop: true}]},
-    "no ceremony the content window now showing began")
-})
-
-const TOKEN = "ab".repeat(32)
-const withSetup = (attempt = 1, setup = TOKEN) => ({type: "home", message: {...home(HOME, attempt).message, setup}})
-
-test("main holds a setup token for its attempt alone, however that attempt ends", () => {
-  const holding = [ready, withSetup()]
-  assert.equal(run(holding, true).s.setup, TOKEN, "while it is proposed")
-  const ends = {
-    opened: [...holding, openedAt(HOME)],
-    "a lock while proposed": [...holding, locked()],
-    "cyfr gone": [...holding, {type: "gone", why: "it ended"}],
-    "the screen shell ending": [...holding, {type: "ending"}],
-    "a quit while proposed": [...holding, {type: "quit"}],
-    "a quit once ended": [...holding, {type: "gone", why: "it ended"}, {type: "quit"}],
-  }
-  for (const [end, events] of Object.entries(ends)) {
-    const {s} = run(events, true)
-    assert.ok(!s.setup, `${end}: no token held (${s.name})`)
-    assert.ok(!JSON.stringify(s).includes(TOKEN), `${end}: nowhere in main's state`)
-  }
-  assert.equal(run([...holding, withSetup(2, "cd".repeat(32))], true).s.setup, "cd".repeat(32), "a newer proposal's replaces it")
-  assert.equal(run([...holding, home(HOME, 2)], true).s.setup, "", "a newer proposal with none ends it")
-})
-
-test("an attempt's number only goes up: a home not above the highest proposed changes nothing, after a lock or a departure to the chooser too", () => {
-  const newer = run([ready, withSetup(2)], true).s
-  for (const older of [withSetup(1, "cd".repeat(32)), home(HOME, 1), withSetup(2, "cd".repeat(32))]) {
-    assert.deepEqual(step(newer, older), {state: newer, do: []}, `${newer.name}: attempt ${older.message.attempt}`)
-  }
-  const ends = {
-    "a lock while proposed and its end": [ready, withSetup(2), locked(), forgot],
-    "a lock and its end": [ready, withSetup(2), openedAt(HOME, 2), locked(), forgot],
-    "a departure": [ready, withSetup(2), openedAt(HOME, 2), selects(BOB), parted(1), leftOf(1)],
-  }
-  for (const [end, events] of Object.entries(ends)) {
-    const back = run(events, true).s
-    assert.equal(back.name, "chooser", end)
-    for (const older of [withSetup(2, "cd".repeat(32)), withSetup(1, "cd".repeat(32))]) {
-      assert.deepEqual(step(back, older), {state: back, do: []}, `${end}, at ${back.name}: attempt ${older.message.attempt} again`)
+    const locking = run([ready, home(), opens(), locked(HOME), home(BOB, 3)], screen).s
+    assert.equal(locking.name, "locking", where)
+    assert.deepEqual(step(locking, home(BOB, 2)), {state: locking, do: []}, `${where}, while locking`)
+    const ends = {
+      "a lock while proposed and its end": [ready, home(HOME, 2), locked(), forgot],
+      "a lock and its end": [ready, home(HOME, 2), opens(HOME, 2), locked(), forgot],
+      "a departure": [ready, home(HOME, 2), opens(HOME, 2), selects(BOB), parted(1), leftOf(1)],
     }
-    assert.equal(step(back, withSetup(3)).state.name, "proposed", `${end}: the next attempt is proposed`)
-  }
-})
-
-test("on the box's screen a home's setup token is dropped as it arrives, so no state holds one, and an older home changes nothing", () => {
-  const onScreen = (events) => {
-    let s = initial(false, "/home/alice/cyfr")
-    for (const e of events) s = step(s, e).state
-    return s
-  }
-  assert.ok(!JSON.stringify(onScreen([boxReady, withSetup(1)])).includes(TOKEN), "proposed: no token")
-  const s = onScreen([boxReady, withSetup(1), openedAt(HOME), locked(HOME), withSetup(3)])
-  assert.equal(s.name, "locking")
-  assert.ok(!JSON.stringify(s).includes(TOKEN), "a proposal heard while locking: no token")
-  assert.deepEqual(step(s, withSetup(2, "cd".repeat(32))), {state: s, do: []}, "an older home changes nothing")
-  for (const [end, e] of [["quit", {type: "quit"}], ["gone", {type: "gone", why: "it ended"}], ["ending", {type: "ending"}]]) {
-    const after = step(s, e).state
-    assert.ok(!JSON.stringify(after).includes(TOKEN), `${end}: no token`)
+    for (const [end, events] of Object.entries(ends)) {
+      const back = run(events, screen).s
+      assert.equal(back.name, "chooser", `${where}: ${end}`)
+      for (const older of [home(BOB, 2), home(BOB, 1)]) {
+        assert.deepEqual(step(back, older), {state: back, do: []}, `${where}: ${end}, at ${back.name}: attempt ${older.message.attempt} again`)
+      }
+      assert.equal(step(back, home(BOB, 3)).state.name, "proposed", `${where}: ${end}: the next attempt is proposed`)
+    }
   }
 })
 
 // A lock while a CYFR is proposed holds the proposal: its opened crossing
 // the lock, and the locked naming it, keep main to that CYFR.
 test("a proposal crossed by a lock is kept when main keeps to it", () => {
-  let s = initial(false, "/fixture/cyfr")
-  for (const e of [boxReady, home(), {type: "lost"}, openedAt(), locked(HOME), {type: "forgot", cleared: true}]) s = step(s, e).state
+  const {s} = run([ready, home(), lost, boxOpened(), locked(HOME), forgot], BOX)
   assert.deepEqual({name: s.name, home: s.home}, {name: "open", home: HOME})
 })

@@ -1,5 +1,5 @@
 {
-  "description": "The private messages between the CYFR app's main process and the cyfr program it starts (cyfr desktop-serve): one JSON object a line, on cyfr's stdout (cyfr to main) and its stdin (main to cyfr), each carrying version 2 and its type, and exactly its type's fields. cyfr binds 127.0.0.1:7340 before it sends ready, the chooser's address with the run token in its fragment, and for the CYFR app rail, the rail's page's address with its read token in its fragment, which reads the list of CYFRs and authorizes nothing else; the box's screen (cyfr internal screen-shell) says the same but Update CYFR's address, its own folder's CYFR its This box, and the same messages follow. home names the CYFR selected, the account service's origin approved for it, its attempt, a whole number from 1, no larger than both sides read exactly, that cyfr gives each proposal of a run, and optionally its setup: the setup token, 64 lowercase hexadecimal digits, of a CYFR on this computer that no one is set up at yet, which main on the passkey road opens at its setup page with that token in the address's fragment alone, and on the six-word road ignores, the device's pages making the first person there. Each side honours only its current attempt: main answers the last proposal it read, echoing home and attempt, home-ready, and cyfr takes an answer to the attempt waiting for it alone; an answer to any other changes nothing. Only after home-ready does cyfr hand a page the CYFR's ticket. home is a proposal until opened, naming the same home and attempt, says cyfr committed it: until then main keeps to none and loads nothing of it, and a lock, a failure or a timeout leaves main able to take cyfr's next home; after it main keeps to that CYFR and takes no other. locked says the device locked, naming the CYFR cyfr holds committed, if any, with home's fields: main destroys its content windows and shows the chooser, and keeps to that CYFR, or none. A lock main begins ends at cyfr's next locked: a home or opened read before it belongs to before the lock and is dropped. main sends lock to lock, leave to lock and let go of the CYFR committed, which cyfr's next locked then names no more (main sends it only once it cleared what it kept of that CYFR), with its id, a whole number from 1, no larger than both sides read exactly, that main gives each departure of a run, and shutdown to end; cyfr answers a leave with left, naming its id, once it let go of that CYFR and ended every session of the device's there, after the locked its lock says: only the left of the departure main waits for ends it, and no locked, nor a left of another id, does; the end of cyfr's stdin ends it too. An end of cyfr sends no locked: main hears the end itself and forgets no sign-in at it. As the box's screen, the shell's last lock, at its end, says ending in place of locked, and the shell says nothing after it: main closes its windows at once and ends, as at cyfr's end, and opens nothing more for it; cyfr desktop-serve says nothing at its end. ending is the last message of a run: nothing follows it, not even the left of a leave that the last lock answered, so endings lists what main hears after such a leave. main sends forget, naming a CYFR's origin, once the person confirmed Forget of it on this computer and main left it: cyfr marks it being forgotten, so nothing opens it, and asks main to erase each store it keeps of it, with erase, its id a whole number from 1 that cyfr gives each erase of a run, home the CYFR's origin and account, where present, an account service's origin whose ceremony storage at that CYFR is the store, and none for the CYFR's content storage; main answers each with erased, its id and ok, true once that store is empty and false where it could not be emptied; cyfr removes the CYFR from its list once every erase it asked for it is answered ok, keeps it unopenable while one is not, and asks again at the next forget or at its next start; an erased of an id not waiting changes nothing. main sends name, naming a CYFR's origin and an account's handle, 1 to 39 of a-z, 0-9 and single inner hyphens, once the person confirmed with that account at the passkey prompt of a ceremony for that CYFR: cyfr keeps it in that CYFR's entry of its list, where the list holds one, and adds none. external_pages are the pages the chooser may link to, Docker's own pages on installing it: main opens one in the person's browser on a press of the chooser's link, never in the app's window, and opens no other page of the chooser's; a web link the open CYFR's own page opens goes to the person's browser too. account_services is the rule both sides hold a home's account service to: https alone, since no CYFR serves accounts, its own private address included, each origin in its one spelling: no default port, no leading zero in a port and none past 65535. A line that is not one object, lacks version or carries another, names a type its reader does not read, or has a field missing, unknown or of the wrong kind is refused with the reason named, by the side named in to. run_header names the header of the chooser's requests that carries the run token, which main adds to those of the chooser's own document alone, the one main's load of the chooser committed, and cyfr reads nowhere else.",
+  "description": "The private messages between the CYFR app's main process and the cyfr program it starts (cyfr desktop-serve), and between a box's screen's and its own (cyfr internal screen-shell): one JSON object a line, on cyfr's stdout (cyfr to main) and its stdin (main to cyfr), each carrying version 2 and its type, and exactly its type's fields. In the CYFR app main speaks first: store, with key, the 32-byte key the system's key store keeps for this person, unpadded base64url, absent where the app uses none; cyfr says ready only once it has read it. A box's screen sends none. cyfr binds 127.0.0.1:7340 before it sends ready: the chooser's address with the run token in its fragment, rail, the rail's page's address, and update, Update CYFR's, each with the read token in its fragment, which reads the list of CYFRs and the update's offer and authorizes nothing else. In the CYFR app rail is absent while no account's key is open. signed-in says the CYFR app's account is signed in and its key open, with the rail's address: main shows the rail and the chooser. signed-out says no account's key is open, whoever is signed in, or that a sign-in came to nothing: main closes all it shows and shows the sign-in. sign-out is the person's Sign out. account asks main to open the account service's page at url in the account window, its id a whole number from 1 that cyfr gives each opening of a run; main answers that opening once, account-done with the fragment its page ended at (app_sign_in.json, dones), or account-closed where the window closed without one, and cyfr takes an answer to the opening it waits for alone. home names the CYFR selected, its attempt, a whole number from 1, no larger than both sides read exactly, that cyfr gives each proposal of a run, and, for a CYFR reached by its link, proxy, the engine's route to it: a SOCKS5 proxy on 127.0.0.1. Each side honours only its current attempt: main answers the last proposal it read, echoing home and attempt, home-ready, and cyfr takes an answer to the attempt waiting for it alone; an answer to any other changes nothing. home is a proposal until opened, naming the same home and attempt, says cyfr committed it: until then main keeps to none and loads nothing of it, and a lock, a failure or a timeout leaves main able to take cyfr's next home; after it main keeps to that CYFR and takes no other. In the CYFR app opened carries url, the address that signs the app's pages in there, once, which main loads and gives no page; on a box's screen it carries none, and the chooser goes on to the device's pages. locked says the device locked, naming the CYFR cyfr holds committed, if any: main destroys its content windows and shows the chooser, and keeps to that CYFR, or none. In the CYFR app, whose own lock is a signed-out, it names none: cyfr let go of the CYFR open, main having left it or its connection having ended. A lock main begins ends at cyfr's next locked: a home or opened read before it belongs to before the lock and is dropped. main sends lock to lock, leave to lock and let go of the CYFR committed, which cyfr's next locked then names no more (main sends it only once it cleared what it kept of that CYFR), with its id, a whole number from 1, no larger than both sides read exactly, that main gives each departure of a run, and shutdown to end; cyfr answers a leave with left, naming its id, once it let go of that CYFR and ended every session of the device's there, after the locked its lock says: only the left of the departure main waits for ends it, and no locked, nor a left of another id, does; the end of cyfr's stdin ends it too. An end of cyfr sends no locked and no signed-out: main hears the end itself, and an account signed in stays so. As the box's screen, the shell's last lock, at its end, says ending in place of locked, and the shell says nothing after it: main closes its windows at once and ends, as at cyfr's end, and opens nothing more for it; cyfr desktop-serve says nothing at its end. ending is the last message of a run: nothing follows it, not even the left of a leave that the last lock answered, so endings lists what main hears after such a leave. main sends forget, naming a CYFR's origin, once the person confirmed Forget of it on this computer and main left it: cyfr removes it from its list at once. main sends name, naming a CYFR's origin and what the person calls it on this computer, 1 to 40 characters on one line with no space at either end: cyfr keeps it in that CYFR's entry of its list, where the list holds one, and adds none. external_pages are the pages the chooser may link to, Docker's own pages on installing it: main opens one in the person's browser on a press of the chooser's link, never in the app's window, and opens no other page of the chooser's; a web link the open CYFR's own page opens goes to the person's browser too. account_services is the rule cyfr holds a CYFR's account service to: https alone, since no CYFR serves accounts, its own private address included, each origin in its one spelling: no default port, no leading zero in a port and none past 65535. A line that is not one object, lacks version or carries another, names a type its reader does not read, or has a field missing, unknown or of the wrong kind is refused with the reason named, by the side named in to. run_header names the header of the chooser's requests that carries the run token, which main adds to those of the chooser's own document alone, the one main's load of the chooser committed, and cyfr reads nowhere else.",
   "version": 2,
   "run_header": "Cyfr-Run",
   "go_to_main": [
@@ -8,36 +8,56 @@
       "message": {"version": 2, "type": "ready", "url": "http://127.0.0.1:7340/bootstrap/#token=Zm9vYmFyYmF6"}
     },
     {
-      "name": "the chooser and the rail are served (the CYFR app)",
+      "name": "the chooser and the rail are served",
       "message": {"version": 2, "type": "ready", "url": "http://127.0.0.1:7340/bootstrap/#token=Zm9vYmFyYmF6", "rail": "http://127.0.0.1:7340/rail/#read=cmFpbHRva2Vu"}
     },
     {
+      "name": "the chooser, the rail and Update CYFR are served (the CYFR app, its account's key open, and a box's screen)",
+      "message": {"version": 2, "type": "ready", "url": "http://127.0.0.1:7340/bootstrap/#token=Zm9vYmFyYmF6", "rail": "http://127.0.0.1:7340/rail/#read=cmFpbHRva2Vu", "update": "http://127.0.0.1:7340/update/#read=cmFpbHRva2Vu"}
+    },
+    {
+      "name": "the sign-in and Update CYFR are served (the CYFR app, no account's key open)",
+      "message": {"version": 2, "type": "ready", "url": "http://127.0.0.1:7340/bootstrap/#token=Zm9vYmFyYmF6", "update": "http://127.0.0.1:7340/update/#read=cmFpbHRva2Vu"}
+    },
+    {
+      "name": "the app's account is signed in and its key open",
+      "message": {"version": 2, "type": "signed-in", "rail": "http://127.0.0.1:7340/rail/#read=cmFpbHRva2Vu"}
+    },
+    {
+      "name": "no account's key is open",
+      "message": {"version": 2, "type": "signed-out"}
+    },
+    {
+      "name": "the account window is to open the account service's page",
+      "message": {"version": 2, "type": "account", "id": 1, "url": "https://cyfr.run/account/add#app=1&attempt=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8&key=P3Flvi4pf67G8zPGXth8vUY2FhmOnILBbcr6mtLHD-U&alg=ed25519&kind=device&code=96aad24ea69f89ca&known="}
+    },
+    {
       "name": "a remote CYFR is selected",
-      "message": {"version": 2, "type": "home", "home": "https://cyfr.example.com", "account": "https://cyfr.run", "attempt": 1}
+      "message": {"version": 2, "type": "home", "home": "https://cyfr.example.com", "attempt": 1}
     },
     {
-      "name": "a CYFR on this computer, at its private address, with an account service elsewhere",
-      "message": {"version": 2, "type": "home", "home": "http://h-xeypbemm44chehc5.localhost:4000", "account": "https://accounts.example.com", "attempt": 12}
-    },
-    {
-      "name": "a CYFR on this computer that no one is set up at carries its setup token",
-      "message": {"version": 2, "type": "home", "home": "http://h-xeypbemm44chehc5.localhost:4000", "account": "http://h-xeypbemm44chehc5.localhost:4000", "attempt": 2, "setup": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"}
+      "name": "a CYFR on this computer, at its private address",
+      "message": {"version": 2, "type": "home", "home": "http://h-xeypbemm44chehc5.localhost:4000", "attempt": 12}
     },
     {
       "name": "a CYFR reached by its link, with the engine's route to its private address",
-      "message": {"version": 2, "type": "home", "home": "http://h-xeypbemm44chehc5.localhost:4000", "account": "https://cyfr.run", "attempt": 3, "proxy": "socks5://127.0.0.1:41234"}
+      "message": {"version": 2, "type": "home", "home": "http://h-xeypbemm44chehc5.localhost:4000", "attempt": 3, "proxy": "socks5://127.0.0.1:41234"}
     },
     {
-      "name": "a setup link's CYFR carries its setup token and its route",
-      "message": {"version": 2, "type": "home", "home": "http://h-xeypbemm44chehc5.localhost:4000", "account": "https://cyfr.run", "attempt": 4, "setup": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd", "proxy": "socks5://127.0.0.1:65535"}
+      "name": "a route at the last port",
+      "message": {"version": 2, "type": "home", "home": "http://h-xeypbemm44chehc5.localhost:4000", "attempt": 4, "proxy": "socks5://127.0.0.1:65535"}
     },
     {
-      "name": "an invitation link's CYFR carries its invitation's code and its route",
-      "message": {"version": 2, "type": "home", "home": "http://h-xeypbemm44chehc5.localhost:4000", "account": "https://cyfr.run", "attempt": 5, "invite": "ERLG3SlV6B15nuMvUVF4AoIyZsTSq6JI9Kbdae8H9A0", "proxy": "socks5://127.0.0.1:1"}
+      "name": "a route at the first port",
+      "message": {"version": 2, "type": "home", "home": "http://h-xeypbemm44chehc5.localhost:4000", "attempt": 5, "proxy": "socks5://127.0.0.1:1"}
     },
     {
-      "name": "the CYFR proposed is committed",
+      "name": "the CYFR proposed is committed (a box's screen)",
       "message": {"version": 2, "type": "opened", "home": "https://cyfr.example.com", "attempt": 1}
+    },
+    {
+      "name": "the CYFR proposed is committed, with the address that signs the app's pages in there (the CYFR app)",
+      "message": {"version": 2, "type": "opened", "home": "https://cyfr.example.com", "attempt": 1, "url": "https://cyfr.example.com/auth/device/complete#dGlja2V0"}
     },
     {
       "name": "the device locked, no CYFR committed",
@@ -45,7 +65,7 @@
     },
     {
       "name": "the device locked, its CYFR committed",
-      "message": {"version": 2, "type": "locked", "home": "https://cyfr.example.com", "account": "https://cyfr.run"}
+      "message": {"version": 2, "type": "locked", "home": "https://cyfr.example.com"}
     },
     {
       "name": "the box's screen shell is ending",
@@ -54,21 +74,17 @@
     {
       "name": "cyfr let go of the CYFR main left",
       "message": {"version": 2, "type": "left", "id": 1}
-    },
-    {
-      "name": "main is asked to erase a CYFR's content storage",
-      "message": {"version": 2, "type": "erase", "id": 1, "home": "https://cyfr.example.com"}
-    },
-    {
-      "name": "main is asked to erase an account service's ceremony storage at a CYFR",
-      "message": {"version": 2, "type": "erase", "id": 2, "home": "https://cyfr.example.com", "account": "https://cyfr.run"}
-    },
-    {
-      "name": "the chooser, the rail and Update CYFR are served (the CYFR app)",
-      "message": {"version": 2, "type": "ready", "url": "http://127.0.0.1:7340/bootstrap/#token=Zm9vYmFyYmF6", "rail": "http://127.0.0.1:7340/rail/#read=cmFpbHRva2Vu", "update": "http://127.0.0.1:7340/update/#read=cmFpbHRva2Vu"}
     }
   ],
   "main_to_go": [
+    {
+      "name": "main's first message, the system's key store keeping a key for the app",
+      "message": {"version": 2, "type": "store", "key": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc"}
+    },
+    {
+      "name": "main's first message, with no key store in use",
+      "message": {"version": 2, "type": "store"}
+    },
     {
       "name": "main made what it keeps the selected CYFR's",
       "message": {"version": 2, "type": "home-ready", "home": "https://cyfr.example.com", "attempt": 3}
@@ -90,12 +106,24 @@
       "message": {"version": 2, "type": "forget", "home": "https://cyfr.example.com"}
     },
     {
-      "name": "main erased a store",
-      "message": {"version": 2, "type": "erased", "id": 1, "ok": true}
+      "name": "the person named a CYFR on this computer",
+      "message": {"version": 2, "type": "name", "home": "https://cyfr.example.com", "name": "Ada's CYFR, Büro 2"}
     },
     {
-      "name": "main could not erase a store",
-      "message": {"version": 2, "type": "erased", "id": 2, "ok": false}
+      "name": "a name of 40 characters, the most, each of two UTF-16 units",
+      "message": {"version": 2, "type": "name", "home": "https://cyfr.example.com", "name": "🏠🏠🏠🏠🏠🏠🏠🏠🏠🏠🏠🏠🏠🏠🏠🏠🏠🏠🏠🏠🏠🏠🏠🏠🏠🏠🏠🏠🏠🏠🏠🏠🏠🏠🏠🏠🏠🏠🏠🏠"}
+    },
+    {
+      "name": "the person signed out",
+      "message": {"version": 2, "type": "sign-out"}
+    },
+    {
+      "name": "the account window's page ended at its answer",
+      "message": {"version": 2, "type": "account-done", "id": 1, "fragment": "done=per_4ee91ba73aee72e286aefcf58355ac22f64778aadfb55108293a65a9593fabb5&kid=sha256:96aad24ea69f89ca7c75682731165eae5043b7395109b6246f21c3a4a72d1fb4&attempt=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"}
+    },
+    {
+      "name": "the account window closed without an answer",
+      "message": {"version": 2, "type": "account-closed", "id": 2}
     },
     {
       "name": "the person said yes to the offer Update CYFR showed, numbered 4",
@@ -104,10 +132,6 @@
     {
       "name": "the Update CYFR window closed",
       "message": {"version": 2, "type": "update-closed"}
-    },
-    {
-      "name": "the person confirmed as the account ada at the CYFR's passkey prompt",
-      "message": {"version": 2, "type": "name", "home": "https://cyfr.example.com", "name": "ada"}
     }
   ],
   "endings": [
@@ -181,68 +205,78 @@
     {"name": "two objects on one line", "to": "go", "line": "{\"version\":2,\"type\":\"lock\"}{\"version\":2,\"type\":\"lock\"}", "reason": "shape"},
     {"name": "forget without its CYFR", "to": "go", "line": "{\"version\":2,\"type\":\"forget\"}", "reason": "fields"},
     {"name": "forget of an address that is not a CYFR's origin", "to": "go", "line": "{\"version\":2,\"type\":\"forget\",\"home\":\"https://cyfr.example.com/\"}", "reason": "fields"},
-    {"name": "forget naming a store", "to": "go", "line": "{\"version\":2,\"type\":\"forget\",\"home\":\"https://cyfr.example.com\",\"account\":\"https://cyfr.run\"}", "reason": "fields"},
-    {"name": "erased without its answer", "to": "go", "line": "{\"version\":2,\"type\":\"erased\",\"id\":1}", "reason": "fields"},
-    {"name": "erased with its answer as text", "to": "go", "line": "{\"version\":2,\"type\":\"erased\",\"id\":1,\"ok\":\"true\"}", "reason": "fields"},
-    {"name": "erased whose answer is null", "to": "go", "line": "{\"version\":2,\"type\":\"erased\",\"id\":1,\"ok\":null}", "reason": "fields"},
-    {"name": "erased without its id", "to": "go", "line": "{\"version\":2,\"type\":\"erased\",\"ok\":true}", "reason": "fields"},
-    {"name": "erased as erase none", "to": "go", "line": "{\"version\":2,\"type\":\"erased\",\"id\":0,\"ok\":true}", "reason": "fields"},
-    {"name": "erased naming a CYFR", "to": "go", "line": "{\"version\":2,\"type\":\"erased\",\"id\":1,\"ok\":true,\"home\":\"https://cyfr.example.com\"}", "reason": "fields"},
-    {"name": "erase, which cyfr sends, sent to it", "to": "go", "line": "{\"version\":2,\"type\":\"erase\",\"id\":1,\"home\":\"https://cyfr.example.com\"}", "reason": "type"},
+    {"name": "forget naming an account service", "to": "go", "line": "{\"version\":2,\"type\":\"forget\",\"home\":\"https://cyfr.example.com\",\"account\":\"https://cyfr.run\"}", "reason": "fields"},
+    {"name": "a yes naming no offer", "to": "go", "line": "{\"version\":2,\"type\":\"update\",\"offer\":0}", "reason": "fields"},
+    {"name": "a yes naming its offer in text", "to": "go", "line": "{\"version\":2,\"type\":\"update\",\"offer\":\"4\"}", "reason": "fields"},
+    {"name": "a yes naming the release it goes to", "to": "go", "line": "{\"version\":2,\"type\":\"update\",\"offer\":4,\"target\":\"9.9.9\"}", "reason": "fields"},
+    {"name": "a closed Update CYFR naming an offer", "to": "go", "line": "{\"version\":2,\"type\":\"update-closed\",\"offer\":4}", "reason": "fields"},
+    {"name": "a name message without the name", "to": "go", "line": "{\"version\":2,\"type\":\"name\",\"home\":\"https://cyfr.example.com\"}", "reason": "fields"},
+    {"name": "a name without its CYFR", "to": "go", "line": "{\"version\":2,\"type\":\"name\",\"name\":\"Work\"}", "reason": "fields"},
+    {"name": "a name of an address that is not a CYFR's origin", "to": "go", "line": "{\"version\":2,\"type\":\"name\",\"home\":\"https://cyfr.example.com/\",\"name\":\"Work\"}", "reason": "fields"},
+    {"name": "an empty name", "to": "go", "line": "{\"version\":2,\"type\":\"name\",\"home\":\"https://cyfr.example.com\",\"name\":\"\"}", "reason": "fields"},
+    {"name": "a name of 41 characters", "to": "go", "line": "{\"version\":2,\"type\":\"name\",\"home\":\"https://cyfr.example.com\",\"name\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}", "reason": "fields"},
+    {"name": "a name with a line break", "to": "go", "line": "{\"version\":2,\"type\":\"name\",\"home\":\"https://cyfr.example.com\",\"name\":\"Work\\nHome\"}", "reason": "fields"},
+    {"name": "a name with a space at its start", "to": "go", "line": "{\"version\":2,\"type\":\"name\",\"home\":\"https://cyfr.example.com\",\"name\":\" Work\"}", "reason": "fields"},
+    {"name": "a name with a space at its end", "to": "go", "line": "{\"version\":2,\"type\":\"name\",\"home\":\"https://cyfr.example.com\",\"name\":\"Work \"}", "reason": "fields"},
+    {"name": "store whose key is a byte short", "to": "go", "line": "{\"version\":2,\"type\":\"store\",\"key\":\"BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBw\"}", "reason": "fields"},
+    {"name": "store whose key is a byte long", "to": "go", "line": "{\"version\":2,\"type\":\"store\",\"key\":\"BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcB\"}", "reason": "fields"},
+    {"name": "store whose key is padded", "to": "go", "line": "{\"version\":2,\"type\":\"store\",\"key\":\"BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=\"}", "reason": "fields"},
+    {"name": "store whose key names nothing", "to": "go", "line": "{\"version\":2,\"type\":\"store\",\"key\":\"\"}", "reason": "fields"},
+    {"name": "store with an unknown field", "to": "go", "line": "{\"version\":2,\"type\":\"store\",\"key\":\"BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc\",\"why\":\"start\"}", "reason": "fields"},
+    {"name": "sign-out naming an account", "to": "go", "line": "{\"version\":2,\"type\":\"sign-out\",\"account\":\"ada\"}", "reason": "fields"},
+    {"name": "account-done without its fragment", "to": "go", "line": "{\"version\":2,\"type\":\"account-done\",\"id\":1}", "reason": "fields"},
+    {"name": "account-done whose fragment is empty", "to": "go", "line": "{\"version\":2,\"type\":\"account-done\",\"id\":1,\"fragment\":\"\"}", "reason": "fields"},
+    {"name": "account-done without its id", "to": "go", "line": "{\"version\":2,\"type\":\"account-done\",\"fragment\":\"done=per_4ee91ba73aee72e286aefcf58355ac22f64778aadfb55108293a65a9593fabb5&kid=sha256:96aad24ea69f89ca7c75682731165eae5043b7395109b6246f21c3a4a72d1fb4&attempt=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\"}", "reason": "fields"},
+    {"name": "account-done as opening none", "to": "go", "line": "{\"version\":2,\"type\":\"account-done\",\"id\":0,\"fragment\":\"done=per_4ee91ba73aee72e286aefcf58355ac22f64778aadfb55108293a65a9593fabb5&kid=sha256:96aad24ea69f89ca7c75682731165eae5043b7395109b6246f21c3a4a72d1fb4&attempt=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\"}", "reason": "fields"},
+    {"name": "account-closed without its id", "to": "go", "line": "{\"version\":2,\"type\":\"account-closed\"}", "reason": "fields"},
+    {"name": "account-closed with a fragment", "to": "go", "line": "{\"version\":2,\"type\":\"account-closed\",\"id\":1,\"fragment\":\"done=per_4ee91ba73aee72e286aefcf58355ac22f64778aadfb55108293a65a9593fabb5&kid=sha256:96aad24ea69f89ca7c75682731165eae5043b7395109b6246f21c3a4a72d1fb4&attempt=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\"}", "reason": "fields"},
+    {"name": "signed-in, which cyfr sends, sent to it", "to": "go", "line": "{\"version\":2,\"type\":\"signed-in\",\"rail\":\"http://127.0.0.1:7340/rail/#read=cmFpbHRva2Vu\"}", "reason": "type"},
+    {"name": "account, which cyfr sends, sent to it", "to": "go", "line": "{\"version\":2,\"type\":\"account\",\"id\":1,\"url\":\"https://cyfr.run/account/add\"}", "reason": "type"},
     {"name": "no version", "to": "main", "line": "{\"type\":\"locked\"}", "reason": "version"},
     {"name": "the version before", "to": "main", "line": "{\"version\":1,\"type\":\"locked\"}", "reason": "version"},
     {"name": "another version", "to": "main", "line": "{\"version\":3,\"type\":\"locked\"}", "reason": "version"},
     {"name": "a message main sends, sent to it", "to": "main", "line": "{\"version\":2,\"type\":\"lock\"}", "reason": "type"},
     {"name": "ready without its address", "to": "main", "line": "{\"version\":2,\"type\":\"ready\"}", "reason": "fields"},
-    {"name": "home without its account service", "to": "main", "line": "{\"version\":2,\"type\":\"home\",\"home\":\"https://cyfr.example.com\",\"attempt\":1}", "reason": "fields"},
-    {"name": "home without its attempt", "to": "main", "line": "{\"version\":2,\"type\":\"home\",\"home\":\"https://cyfr.example.com\",\"account\":\"https://cyfr.run\"}", "reason": "fields"},
-    {"name": "home whose attempt is null", "to": "main", "line": "{\"version\":2,\"type\":\"home\",\"home\":\"https://cyfr.example.com\",\"account\":\"https://cyfr.run\",\"attempt\":null}", "reason": "fields"},
-    {"name": "home past the largest whole number both sides read", "to": "main", "line": "{\"version\":2,\"type\":\"home\",\"home\":\"https://cyfr.example.com\",\"account\":\"https://cyfr.run\",\"attempt\":9007199254740992}", "reason": "fields"},
-    {"name": "home as attempt none", "to": "main", "line": "{\"version\":2,\"type\":\"home\",\"home\":\"https://cyfr.example.com\",\"account\":\"https://cyfr.run\",\"attempt\":0}", "reason": "fields"},
-    {"name": "home with its attempt as a string", "to": "main", "line": "{\"version\":2,\"type\":\"home\",\"home\":\"https://cyfr.example.com\",\"account\":\"https://cyfr.run\",\"attempt\":\"1\"}", "reason": "fields"},
-    {"name": "home as a part of an attempt", "to": "main", "line": "{\"version\":2,\"type\":\"home\",\"home\":\"https://cyfr.example.com\",\"account\":\"https://cyfr.run\",\"attempt\":1.5}", "reason": "fields"},
+    {"name": "home without its attempt", "to": "main", "line": "{\"version\":2,\"type\":\"home\",\"home\":\"https://cyfr.example.com\"}", "reason": "fields"},
+    {"name": "home whose attempt is null", "to": "main", "line": "{\"version\":2,\"type\":\"home\",\"home\":\"https://cyfr.example.com\",\"attempt\":null}", "reason": "fields"},
+    {"name": "home past the largest whole number both sides read", "to": "main", "line": "{\"version\":2,\"type\":\"home\",\"home\":\"https://cyfr.example.com\",\"attempt\":9007199254740992}", "reason": "fields"},
+    {"name": "home as attempt none", "to": "main", "line": "{\"version\":2,\"type\":\"home\",\"home\":\"https://cyfr.example.com\",\"attempt\":0}", "reason": "fields"},
+    {"name": "home with its attempt as a string", "to": "main", "line": "{\"version\":2,\"type\":\"home\",\"home\":\"https://cyfr.example.com\",\"attempt\":\"1\"}", "reason": "fields"},
+    {"name": "home as a part of an attempt", "to": "main", "line": "{\"version\":2,\"type\":\"home\",\"home\":\"https://cyfr.example.com\",\"attempt\":1.5}", "reason": "fields"},
     {"name": "an unknown field", "to": "main", "line": "{\"version\":2,\"type\":\"locked\",\"why\":\"sleep\"}", "reason": "fields"},
-    {"name": "locked naming a CYFR without its account service", "to": "main", "line": "{\"version\":2,\"type\":\"locked\",\"home\":\"https://cyfr.example.com\"}", "reason": "fields"},
     {"name": "ending naming a CYFR", "to": "main", "line": "{\"version\":2,\"type\":\"ending\",\"home\":\"https://cyfr.example.com\"}", "reason": "fields"},
     {"name": "opened naming no home", "to": "main", "line": "{\"version\":2,\"type\":\"opened\",\"attempt\":1}", "reason": "fields"},
     {"name": "opened without its attempt", "to": "main", "line": "{\"version\":2,\"type\":\"opened\",\"home\":\"https://cyfr.example.com\"}", "reason": "fields"},
     {"name": "left without its id", "to": "main", "line": "{\"version\":2,\"type\":\"left\"}", "reason": "fields"},
     {"name": "left as departure none", "to": "main", "line": "{\"version\":2,\"type\":\"left\",\"id\":0}", "reason": "fields"},
     {"name": "left naming a CYFR", "to": "main", "line": "{\"version\":2,\"type\":\"left\",\"id\":1,\"home\":\"https://cyfr.example.com\"}", "reason": "fields"},
-    {"name": "a route that is no SOCKS5 proxy", "to": "main", "line": "{\"version\":2,\"type\":\"home\",\"home\":\"http://h-xeypbemm44chehc5.localhost:4000\",\"account\":\"https://cyfr.run\",\"attempt\":1,\"proxy\":\"http://127.0.0.1:41234\"}", "reason": "fields"},
-    {"name": "a route off loopback", "to": "main", "line": "{\"version\":2,\"type\":\"home\",\"home\":\"http://h-xeypbemm44chehc5.localhost:4000\",\"account\":\"https://cyfr.run\",\"attempt\":1,\"proxy\":\"socks5://192.168.1.2:41234\"}", "reason": "fields"},
-    {"name": "a route by the name localhost", "to": "main", "line": "{\"version\":2,\"type\":\"home\",\"home\":\"http://h-xeypbemm44chehc5.localhost:4000\",\"account\":\"https://cyfr.run\",\"attempt\":1,\"proxy\":\"socks5://localhost:41234\"}", "reason": "fields"},
-    {"name": "a route with a path", "to": "main", "line": "{\"version\":2,\"type\":\"home\",\"home\":\"http://h-xeypbemm44chehc5.localhost:4000\",\"account\":\"https://cyfr.run\",\"attempt\":1,\"proxy\":\"socks5://127.0.0.1:41234/\"}", "reason": "fields"},
-    {"name": "a route at port none", "to": "main", "line": "{\"version\":2,\"type\":\"home\",\"home\":\"http://h-xeypbemm44chehc5.localhost:4000\",\"account\":\"https://cyfr.run\",\"attempt\":1,\"proxy\":\"socks5://127.0.0.1:0\"}", "reason": "fields"},
-    {"name": "a route past the last port", "to": "main", "line": "{\"version\":2,\"type\":\"home\",\"home\":\"http://h-xeypbemm44chehc5.localhost:4000\",\"account\":\"https://cyfr.run\",\"attempt\":1,\"proxy\":\"socks5://127.0.0.1:65536\"}", "reason": "fields"},
-    {"name": "a route with a leading zero in its port", "to": "main", "line": "{\"version\":2,\"type\":\"home\",\"home\":\"http://h-xeypbemm44chehc5.localhost:4000\",\"account\":\"https://cyfr.run\",\"attempt\":1,\"proxy\":\"socks5://127.0.0.1:041234\"}", "reason": "fields"},
-    {"name": "an invitation code a byte short", "to": "main", "line": "{\"version\":2,\"type\":\"home\",\"home\":\"http://h-xeypbemm44chehc5.localhost:4000\",\"account\":\"https://cyfr.run\",\"attempt\":1,\"invite\":\"ERLG3SlV6B15nuMvUVF4AoIyZsTSq6JI9Kbdae8H9A\"}", "reason": "fields"},
-    {"name": "an invitation code in another spelling of its last byte", "to": "main", "line": "{\"version\":2,\"type\":\"home\",\"home\":\"http://h-xeypbemm44chehc5.localhost:4000\",\"account\":\"https://cyfr.run\",\"attempt\":1,\"invite\":\"ERLG3SlV6B15nuMvUVF4AoIyZsTSq6JI9Kbdae8H9A1\"}", "reason": "fields"},
-    {"name": "an invitation code with padding", "to": "main", "line": "{\"version\":2,\"type\":\"home\",\"home\":\"http://h-xeypbemm44chehc5.localhost:4000\",\"account\":\"https://cyfr.run\",\"attempt\":1,\"invite\":\"ERLG3SlV6B15nuMvUVF4AoIyZsTSq6JI9Kbdae8H9A0=\"}", "reason": "fields"},
-    {"name": "a setup that is not a setup token", "to": "main", "line": "{\"version\":2,\"type\":\"home\",\"home\":\"http://h-xeypbemm44chehc5.localhost:4000\",\"account\":\"http://h-xeypbemm44chehc5.localhost:4000\",\"attempt\":1,\"setup\":\"CDCDCDCDCDCDCDCDCDCDCDCDCDCDCDCDCDCDCDCDCDCDCDCDCDCDCDCDCDCDCDCD\"}", "reason": "fields"},
-    {"name": "a road, which a home no longer names", "to": "main", "line": "{\"version\":2,\"type\":\"home\",\"home\":\"http://h-xeypbemm44chehc5.localhost:4000\",\"account\":\"http://h-xeypbemm44chehc5.localhost:4000\",\"attempt\":1,\"road\":\"device\"}", "reason": "fields"},
+    {"name": "a route that is no SOCKS5 proxy", "to": "main", "line": "{\"version\":2,\"type\":\"home\",\"home\":\"http://h-xeypbemm44chehc5.localhost:4000\",\"attempt\":1,\"proxy\":\"http://127.0.0.1:41234\"}", "reason": "fields"},
+    {"name": "a route off loopback", "to": "main", "line": "{\"version\":2,\"type\":\"home\",\"home\":\"http://h-xeypbemm44chehc5.localhost:4000\",\"attempt\":1,\"proxy\":\"socks5://192.168.1.2:41234\"}", "reason": "fields"},
+    {"name": "a route by the name localhost", "to": "main", "line": "{\"version\":2,\"type\":\"home\",\"home\":\"http://h-xeypbemm44chehc5.localhost:4000\",\"attempt\":1,\"proxy\":\"socks5://localhost:41234\"}", "reason": "fields"},
+    {"name": "a route with a path", "to": "main", "line": "{\"version\":2,\"type\":\"home\",\"home\":\"http://h-xeypbemm44chehc5.localhost:4000\",\"attempt\":1,\"proxy\":\"socks5://127.0.0.1:41234/\"}", "reason": "fields"},
+    {"name": "a route at port none", "to": "main", "line": "{\"version\":2,\"type\":\"home\",\"home\":\"http://h-xeypbemm44chehc5.localhost:4000\",\"attempt\":1,\"proxy\":\"socks5://127.0.0.1:0\"}", "reason": "fields"},
+    {"name": "a route past the last port", "to": "main", "line": "{\"version\":2,\"type\":\"home\",\"home\":\"http://h-xeypbemm44chehc5.localhost:4000\",\"attempt\":1,\"proxy\":\"socks5://127.0.0.1:65536\"}", "reason": "fields"},
+    {"name": "a route with a leading zero in its port", "to": "main", "line": "{\"version\":2,\"type\":\"home\",\"home\":\"http://h-xeypbemm44chehc5.localhost:4000\",\"attempt\":1,\"proxy\":\"socks5://127.0.0.1:041234\"}", "reason": "fields"},
+    {"name": "a road, which a home no longer names", "to": "main", "line": "{\"version\":2,\"type\":\"home\",\"home\":\"http://h-xeypbemm44chehc5.localhost:4000\",\"attempt\":1,\"road\":\"device\"}", "reason": "fields"},
     {"name": "a folder asked for by cyfr", "to": "main", "line": "{\"version\":2,\"type\":\"pick-folder\",\"id\":\"f1\",\"suggested\":\"/home/ada/cyfr\"}", "reason": "type"},
-    {"name": "erase without its id", "to": "main", "line": "{\"version\":2,\"type\":\"erase\",\"home\":\"https://cyfr.example.com\"}", "reason": "fields"},
-    {"name": "erase without its CYFR", "to": "main", "line": "{\"version\":2,\"type\":\"erase\",\"id\":1}", "reason": "fields"},
-    {"name": "erase of an address that is not a CYFR's origin", "to": "main", "line": "{\"version\":2,\"type\":\"erase\",\"id\":1,\"home\":\"https://cyfr.example.com/a\"}", "reason": "fields"},
-    {"name": "erase of an account service that is not an origin", "to": "main", "line": "{\"version\":2,\"type\":\"erase\",\"id\":1,\"home\":\"https://cyfr.example.com\",\"account\":\"https://cyfr.run/directory\"}", "reason": "fields"},
-    {"name": "erase as erase none", "to": "main", "line": "{\"version\":2,\"type\":\"erase\",\"id\":0,\"home\":\"https://cyfr.example.com\"}", "reason": "fields"},
     {"name": "forget, which main sends, sent to it", "to": "main", "line": "{\"version\":2,\"type\":\"forget\",\"home\":\"https://cyfr.example.com\"}", "reason": "type"},
     {"name": "ready with a rail naming nothing", "to": "main", "line": "{\"version\":2,\"type\":\"ready\",\"url\":\"http://127.0.0.1:7340/\",\"rail\":\"\"}", "reason": "fields"},
     {"name": "a ready whose Update CYFR names nothing", "to": "main", "line": "{\"version\":2,\"type\":\"ready\",\"url\":\"http://127.0.0.1:7340/bootstrap/#token=Zm9v\",\"update\":\"\"}", "reason": "fields"},
     {"name": "a yes, which main sends, sent to it", "to": "main", "line": "{\"version\":2,\"type\":\"update\",\"offer\":4}", "reason": "type"},
-    {"name": "a yes naming no offer", "to": "go", "line": "{\"version\":2,\"type\":\"update\",\"offer\":0}", "reason": "fields"},
-    {"name": "a yes naming its offer in text", "to": "go", "line": "{\"version\":2,\"type\":\"update\",\"offer\":\"4\"}", "reason": "fields"},
-    {"name": "a yes naming the release it goes to", "to": "go", "line": "{\"version\":2,\"type\":\"update\",\"offer\":4,\"target\":\"9.9.9\"}", "reason": "fields"},
-    {"name": "a closed Update CYFR naming an offer", "to": "go", "line": "{\"version\":2,\"type\":\"update-closed\",\"offer\":4}", "reason": "fields"},
-    {"name": "a name without its account", "to": "go", "line": "{\"version\":2,\"type\":\"name\",\"home\":\"https://cyfr.example.com\"}", "reason": "fields"},
-    {"name": "a name without its CYFR", "to": "go", "line": "{\"version\":2,\"type\":\"name\",\"name\":\"ada\"}", "reason": "fields"},
-    {"name": "a name of an address that is not a CYFR's origin", "to": "go", "line": "{\"version\":2,\"type\":\"name\",\"home\":\"https://cyfr.example.com/\",\"name\":\"ada\"}", "reason": "fields"},
-    {"name": "a name as the passkey spells it, with its @", "to": "go", "line": "{\"version\":2,\"type\":\"name\",\"home\":\"https://cyfr.example.com\",\"name\":\"@ada\"}", "reason": "fields"},
-    {"name": "a name in capitals", "to": "go", "line": "{\"version\":2,\"type\":\"name\",\"home\":\"https://cyfr.example.com\",\"name\":\"Ada\"}", "reason": "fields"},
-    {"name": "a name past 39 characters", "to": "go", "line": "{\"version\":2,\"type\":\"name\",\"home\":\"https://cyfr.example.com\",\"name\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}", "reason": "fields"},
-    {"name": "a name ending in a hyphen", "to": "go", "line": "{\"version\":2,\"type\":\"name\",\"home\":\"https://cyfr.example.com\",\"name\":\"ada-\"}", "reason": "fields"},
     {"name": "a name, which main sends, sent to it", "to": "main", "line": "{\"version\":2,\"type\":\"name\",\"home\":\"https://cyfr.example.com\",\"name\":\"ada\"}", "reason": "type"},
-    {"name": "not an object", "to": "main", "line": "\"ready\"", "reason": "shape"}
+    {"name": "not an object", "to": "main", "line": "\"ready\"", "reason": "shape"},
+    {"name": "home naming an account service", "to": "main", "line": "{\"version\":2,\"type\":\"home\",\"home\":\"https://cyfr.example.com\",\"attempt\":1,\"account\":\"https://cyfr.run\"}", "reason": "fields"},
+    {"name": "home with a setup token, which the first hello alone carries", "to": "main", "line": "{\"version\":2,\"type\":\"home\",\"home\":\"http://h-xeypbemm44chehc5.localhost:4000\",\"attempt\":1,\"setup\":\"cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd\"}", "reason": "fields"},
+    {"name": "home with an invitation's code, which the first hello alone carries", "to": "main", "line": "{\"version\":2,\"type\":\"home\",\"home\":\"http://h-xeypbemm44chehc5.localhost:4000\",\"attempt\":1,\"invite\":\"ERLG3SlV6B15nuMvUVF4AoIyZsTSq6JI9Kbdae8H9A0\"}", "reason": "fields"},
+    {"name": "locked naming an account service", "to": "main", "line": "{\"version\":2,\"type\":\"locked\",\"home\":\"https://cyfr.example.com\",\"account\":\"https://cyfr.run\"}", "reason": "fields"},
+    {"name": "opened whose address names nothing", "to": "main", "line": "{\"version\":2,\"type\":\"opened\",\"home\":\"https://cyfr.example.com\",\"attempt\":1,\"url\":\"\"}", "reason": "fields"},
+    {"name": "signed-in without its rail", "to": "main", "line": "{\"version\":2,\"type\":\"signed-in\"}", "reason": "fields"},
+    {"name": "signed-out naming an account", "to": "main", "line": "{\"version\":2,\"type\":\"signed-out\",\"account\":\"ada\"}", "reason": "fields"},
+    {"name": "account without its id", "to": "main", "line": "{\"version\":2,\"type\":\"account\",\"url\":\"https://cyfr.run/account/add\"}", "reason": "fields"},
+    {"name": "account as opening none", "to": "main", "line": "{\"version\":2,\"type\":\"account\",\"id\":0,\"url\":\"https://cyfr.run/account/add\"}", "reason": "fields"},
+    {"name": "account without its page", "to": "main", "line": "{\"version\":2,\"type\":\"account\",\"id\":1}", "reason": "fields"},
+    {"name": "store, which main sends, sent to it", "to": "main", "line": "{\"version\":2,\"type\":\"store\"}", "reason": "type"},
+    {"name": "sign-out, which main sends, sent to it", "to": "main", "line": "{\"version\":2,\"type\":\"sign-out\"}", "reason": "type"},
+    {"name": "account-done, which main sends, sent to it", "to": "main", "line": "{\"version\":2,\"type\":\"account-done\",\"id\":1,\"fragment\":\"done=per_4ee91ba73aee72e286aefcf58355ac22f64778aadfb55108293a65a9593fabb5&kid=sha256:96aad24ea69f89ca7c75682731165eae5043b7395109b6246f21c3a4a72d1fb4&attempt=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\"}", "reason": "type"}
   ]
 }

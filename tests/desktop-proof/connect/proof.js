@@ -1,17 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// The six-word road against a real CYFR (../README.md), on the proofs'
-// shared entry (../lib.js). The app is launched three times: `connect`,
-// the road itself, then `remembered` and `changed`, which read the
-// account service this computer approved.
+// The app's one sign-in and a CYFR in it, against a real CYFR
+// (../README.md), on the proofs' shared entry (../lib.js): signed in by an
+// approval on the person's other device, as Linux offers, this computer's
+// key under its six words. The app is launched twice: `connect`, the road
+// itself, then `remembered`, which is asked for the six words once and opens
+// the CYFR by itself.
+
+import {readFileSync, writeFileSync} from "node:fs"
+import path from "node:path"
 
 import {app, nativeImage} from "electron"
 
 import {atChooser} from "../../../apps/codex/desktop/src/states.js"
 import vector from "../../fixtures/link_code.json"
+import {accountWindow, connectTo, makeAccount, prismAt, setUp, signInPage, unlock, wayTo} from "../account.js"
 import {fromCause, processLoss} from "../bound.mjs"
-import {DIRECTORY, HOME, LOOPBACK, NAME, appWindows, arm, rail, childOfFrame, atBootstrap, atDevice, atHome, bare, childOfThis, chooserWindow, content, contentAt, decided, decisions, fault, frontLength, afterLock, closedAtLock, harvest, history, historyAtLock, inputs, js, judged, literal, load, PHASE, lockDetail, lockedOut, log, machine, openCYFR, opens, pageKilled, processState, question, reachedSince, record, refused, reloaded, row, run, secondClient, section, seen, sessionCookie, shownAgain, signOutsSince, signedOutOnward, sleep, submit, submitConnect, text, throughComputerLock, toldUnanswered, unansweredLoad, undisturbed, waitFor} from "../lib.js"
+import {DIRECTORY, HOME, LOOPBACK, NAME, PHASE, accountShown, appWindows, arm, rail, childOfFrame, atBootstrap, atHome, bare, childOfThis, chooserWindow,
+  closedAs, closedOut, content, decided, decisions, fault, frontLength, history, inputs, js, judged, literal, load, log, machine, opens,
+  pageKilled, processState, reachedSince, record, refused, reloaded, row, rows, run, secondClient, section, seen, sessionCookie, shownAgain,
+  signOutsSince, sleep, submit, submitConnect, text, throughComputerLock, unansweredLoad, undisturbed, waitFor} from "../lib.js"
 
 // The chooser's first request (assets/chooser.js) and main's word that the
 // chooser's document committed (did-navigate) reach main on different
@@ -43,6 +52,9 @@ app.on("web-contents-created", (_event, wc) => {
   })
 })
 
+// Where this launch's six words wait for the next: the app's own user's file
+// in the proof's container, out of what the run keeps.
+const WORDS = path.join(app.getPath("home"), "proof-words")
 // An account service the CYFR names once reconfigured (the front's
 // directory fault); nothing answers at it.
 const OTHER_DIRECTORY = "https://other.test"
@@ -85,30 +97,12 @@ async function connectPhase() {
   const second = await secondClient()
 
   // account: @desk-a made at the account directory with the passkey.
-  await load(second, `${DIRECTORY}/account/new#name=${NAME}`)
-  await arm()
-  await section(second, ["choose"])
-  await js(second, `document.querySelector("#name").value = ${literal(NAME)};
-    document.querySelector("#name").dispatchEvent(new Event("input", {bubbles: true}));
-    const a = document.querySelector("#acceptance:not([hidden]) #accept"); if (a) a.click();
-    document.querySelector("#create").click()`)
-  const code = await section(second, ["show-code"])
-  await js(second, `document.querySelector("#saved").click()`)
-  const made = await section(second, ["done", "done-return"])
-  await harvest()
-  row("account", made.section?.startsWith("done") && code.section === "show-code",
-    `@${NAME} made at ${DIRECTORY}'s pages with a passkey, on the second client`, made)
+  const code = await makeAccount(second)
+  row("account", /^CYFR-/.test(code), `@${NAME} made at ${DIRECTORY}'s pages with a passkey, on the second client`)
 
   // setup: x.test set up by signing in with that account through its link.
-  await load(second, `${HOME}/setup#${inputs.setup_token}`)
-  await waitFor(() => js(second, `!!document.querySelector('[data-test="setup-sign-in"]')`), "the setup page")
-  await js(second, `document.querySelector('[data-test="setup-sign-in"]').click()`)
-  await waitFor(() => new URL(second.getURL()).pathname === "/account/sign", "the sign page")
-  await arm()
-  await section(second, ["ask"])
-  await js(second, `document.querySelector("#use-passkey").click()`)
-  const landed = await waitFor(() => atHome(second.getURL()) && second.getURL(), "the second client to land at the CYFR")
-  row("setup", !!landed, `${HOME} set up by @${NAME}, signed in on the second client`, {at: bare(landed)})
+  await setUp(second, HOME, inputs.setup_token)
+  row("setup", atHome(second.getURL()), `${HOME} set up by @${NAME}, signed in on the second client`, {at: bare(second.getURL())})
 
   // media_control: this run's camera and microphone are there to grant: a
   // browser that grants them, the second client on the CYFR's page, gets
@@ -119,17 +113,58 @@ async function connectPhase() {
   row("media_control", control.every((m) => m === "granted"),
     "the run's camera and microphone are granted to a page by a browser that allows them", {control})
 
-  // chooser: the app's first page, with nothing to tell and, on this
-  // road, no passkey.
-  let w = await contentAt(atBootstrap, "the chooser")
+  // signed_out: with nobody signed in the app is its sign-in alone, in the
+  // whole window.
+  const first = await signInPage()
+  const ways = await js(first.webContents, `[...document.querySelectorAll("main button, main a.button")].map((b) => b.textContent.trim())`)
+  const bounds = first.getBounds()
+  row("signed_out", !rail() && ways.join() === "Get your @name,Approve on your phone,Use your recovery code" && bounds.x === 0 && bounds.width >= 1000,
+    "the app opens at its sign-in, which fills the window, with no rail, and offers what this computer can do", {ways, bounds})
+
+  // enrolment_page: the passphrase drawn and given, the enrolment page
+  // with the key's code beside the account service's address. That the
+  // key is made under the passphrase is the holder's tests' to show.
+  const {w: page, passphrase} = await wayTo("phone")
+  await submit(page.webContents, "/make", {secret: passphrase, again: passphrase})
+  const enroll = await waitFor(() => js(page.webContents, `(() => {
+    const h = [...document.querySelectorAll("h1")].map((x) => x.textContent)
+    if (!h.includes("Add this device to your account")) return null
+    const b = [...document.querySelectorAll("p b")].map((x) => x.textContent)
+    return {code: b[0], service: b[1], add: document.querySelector("p.code")?.textContent.trim()}
+  })()`), "the enrolment page")
+  row("enrolment_page", enroll.service === DIRECTORY && /^[0-9a-z]{16}$/i.test(enroll.code) && enroll.add.startsWith(DIRECTORY + "/account/add#"),
+    "with a passphrase given, the enrolment page shows the key's code beside the account service's address", {...enroll, add: bare(enroll.add)})
+
+  // admission_refused: "I approved it" before any approval is refused.
+  await submit(page.webContents, "/enroll", {name: NAME})
+  const refusal = await waitFor(() => js(page.webContents, `document.querySelector(".notice")?.textContent.trim() || null`), "a refusal")
+  row("admission_refused", /not on @?desk-a|not .*account/i.test(refusal) && !rail(), "a computer not yet approved is refused, and says so", {refusal})
+
+  // approved: the second client approves the key with the account's passkey.
+  await load(second, enroll.add)
+  await arm()
+  await section(second, ["ask"])
+  const secondCode = await js(second, `document.querySelector("#device-code").textContent.trim()`)
+  await js(second, `document.querySelector("#add").click()`)
+  const added = await section(second, ["added"])
+  row("approved", added.section === "added" && secondCode === enroll.code,
+    "the second client shows the same code and adds the key with the passkey", {secondCode, added})
+
+  // signed_in: approved, the app is signed in at once, its six words asked
+  // no more: the rail with the account at its foot and no CYFR, beside
+  // Connect, which has nothing to tell. Nothing of the app has reached the
+  // CYFR.
+  const fromX = (await seen(new URL(HOME).hostname)).length
+  await submit(page.webContents, "/enroll", {name: NAME})
+  let w = await chooserWindow()
   const chooser = await waitFor(async () => {
-    const c = await js(w.webContents, `({choose: !document.querySelector("#choose").hidden, notice: document.querySelector("#notice").textContent,
-      ways: ["#passkey"].filter((id) => document.querySelector(id).getClientRects().length > 0)})`)
+    const c = await js(w.webContents, `({choose: !document.querySelector("#choose").hidden, notice: document.querySelector("#notice").textContent})`)
     return c.choose && (c.notice || stateReads.includes(200)) ? c : null
   }, "the chooser's answer")
-  row("chooser", chooser.notice === "" && chooser.ways.length === 0 && stateReads[0] === 403,
-    "the app opens at Connect to a CYFR, with nothing to tell, though its first request went before main heard of the page",
-    {...chooser, reads: [...stateReads]})
+  const reachedX = (await reachedSince(new URL(HOME).hostname, fromX)).length
+  row("signed_in", chooser.notice === "" && stateReads[0] === 403 && await accountShown() === `@${NAME}` && (await rows()).length === 0 && reachedX === 0 && !accountWindow(),
+    "approved, the app is signed in at once: it shows the account and no CYFR, at Connect, with nothing to tell, though the page's first request went before main heard of it, and nothing has reached the CYFR",
+    {...chooser, reads: [...stateReads], account: await accountShown(), reachedX})
 
   // code_reader: a picture of a CYFR's code, a setup link as long as a
   // real one, dropped on Connect puts the link in the field and connects
@@ -142,7 +177,7 @@ async function connectPhase() {
   {read: {...read, field: read.field === vector["link"] ? "the link" : read.field.length}, blank})
 
   // camera: Use the camera gets this run's camera, video alone, at
-  // Connect, whose microphone is refused; leaving Connect for the question
+  // Connect, whose microphone is refused; the page going as the CYFR opens
   // below ends its tracks.
   await js(w.webContents, `document.querySelector("#camera").click(); 1`)
   const camera = await waitFor(() => js(w.webContents, `(() => { const v = document.querySelector("#seen")
@@ -151,74 +186,37 @@ async function connectPhase() {
     return {kinds: proofTracks.map((t) => t.kind), button: document.querySelector("#camera").textContent, said: document.querySelector("#read").textContent} })()`),
   "the camera's picture at Connect")
   const microphone = await js(w.webContents, `navigator.mediaDevices.getUserMedia({audio: true}).then((m) => { m.getTracks().forEach((t) => t.stop()); return "granted" }, (e) => e.name)`)
-
-  // custom_directory: an account service other than cyfr.run is shown
-  // whole and asked about.
-  const dirBefore = (await seen("dir.test")).length
-  await submitConnect(w.webContents)
-  const asked = await question(w.webContents)
+  await js(w.webContents, `document.querySelector("#camera").click(); 1`)
   const ended = await waitFor(() => js(w.webContents, `(window.proofTracks.every((t) => t.readyState === "ended") &&
     document.querySelector("#seen").hidden && document.querySelector("#seen").srcObject === null) || null`), "the camera to stop")
   row("camera", camera.kinds.join() === "video" && camera.button === "Close the camera" && camera.said === "Hold the code up to the camera." &&
     microphone === "NotAllowedError" && ended === true,
-  "Connect gets the camera, video alone, while the microphone is refused to it; once Connect is left the camera's tracks end",
+  "Connect gets the camera, video alone, while the microphone is refused to it; closed there, the camera's tracks end",
   {camera, microphone})
-  row("custom_directory", asked.home === HOME && asked.service === DIRECTORY,
-    "a CYFR on another account service than cyfr.run shows it whole and asks about it", asked)
-  await js(w.webContents, `document.querySelector("#decline").click()`)
-  const declined = await waitFor(() => js(w.webContents, `document.querySelector("#notice").textContent || null`), "the decline")
 
-  // decline: Cancel said nothing was sent, and from the first question to
-  // the approval below nothing of the app reached the account service.
-  const again = await (async () => { await submitConnect(w.webContents); return question(w.webContents) })()
-  const reached = (await reachedSince("dir.test", dirBefore)).map((r) => `${r.method} ${r.path}`)
-  row("decline", declined === "Nothing was sent to that account service." && again.service === DIRECTORY && reached.length === 0,
-    "Cancel says nothing was sent; until the account service is approved nothing of the app reaches it, and the next Connect asks again",
-    {declined, reached})
+  // other_service: a CYFR that names another account service than the one
+  // the app is signed in at is refused by name, opens nothing and is not
+  // listed.
+  await fault("x.test", "directory", {directory: OTHER_DIRECTORY})
+  await submitConnect(w.webContents)
+  const other = await waitFor(async () => {
+    const words = await js(w.webContents, `document.querySelector("#notice").textContent`)
+    return words && !words.endsWith("\u2026") ? words : null
+  }, "the refusal")
+  await fault("x.test", "none")
+  row("other_service", other === `This device's account is at the account service ${DIRECTORY}, not at ${OTHER_DIRECTORY}, which this CYFR uses, so nothing was sent there.` &&
+    (await rows()).length === 0, "a CYFR whose people's accounts are elsewhere is refused by name, and is not listed", {other})
 
-  // device_pages: approved, the device's pages.
-  await js(w.webContents, `document.querySelector("#approve").click()`)
-  w = await contentAt(atDevice, "the device's pages")
-  const setupPage = await waitFor(async () => (await text(w.webContents)).includes("Set up CYFR"), "the setup page")
-  row("device_pages", setupPage, "once approved, the device's pages open in the content window", {url: bare(w.webContents.getURL())})
-
-  // enrolment_page: the passphrase drawn and given, the enrolment page
-  // with the key's code beside the account service's address. That the
-  // key is made under the passphrase is the holder's tests' to show.
-  await submit(w.webContents, "/passphrase")
-  const passphrase = await waitFor(() => js(w.webContents, `document.querySelector("p.code")?.textContent.trim() || null`), "the passphrase")
-  await submit(w.webContents, "/make", {secret: passphrase, again: passphrase})
-  const enroll = await waitFor(() => js(w.webContents, `(() => {
-    const h = [...document.querySelectorAll("h1")].map((x) => x.textContent)
-    if (!h.includes("Add this device to your account")) return null
-    const b = [...document.querySelectorAll("p b")].map((x) => x.textContent)
-    return {code: b[0], service: b[1], add: document.querySelector("p.code")?.textContent.trim()}
-  })()`), "the enrolment page")
-  row("enrolment_page", enroll.service === DIRECTORY && /^[0-9a-z]{16}$/i.test(enroll.code) && enroll.add.startsWith(DIRECTORY + "/account/add#"),
-    "with a passphrase given, the enrolment page shows the key's code beside the account service's address", {...enroll, add: bare(enroll.add)})
-
-  // admission_refused: "I approved it" before any approval is refused.
-  await submit(w.webContents, "/enroll", {name: NAME})
-  const refusal = await waitFor(() => js(w.webContents, `document.querySelector(".notice")?.textContent.trim() || null`), "a refusal")
-  row("admission_refused", /not on @?desk-a|not .*account/i.test(refusal), "a device not yet approved is refused, and says so", {refusal})
-
-  // approved: the second client approves the key with the account's passkey.
-  await load(second, enroll.add)
-  await arm()
-  await section(second, ["ask"])
-  const secondCode = await js(second, `document.querySelector("#device-code").textContent.trim()`)
-  await js(second, `document.querySelector("#add").click()`)
-  const added = await section(second, ["added"])
-  row("approved", added.section === "added" && secondCode === enroll.code,
-    "the second client shows the same code and adds the key with the passkey", {secondCode, added})
-
-  // prism: the device is admitted and opens Prism in the content window.
-  await submit(w.webContents, "/enroll", {name: NAME})
-  await openCYFR(w, passphrase)
-  w = await contentAt(atHome, "Prism")
-  await waitFor(() => js(w.webContents, `!!document.querySelector(".phx-connected")`), "Prism's page connected")
-  const first = await sessionCookie(w)
-  row("prism", !!first, "the admitted device opens Prism in the content window, signed in", {url: bare(w.webContents.getURL())})
+  // prism: Connect opens Prism, nothing asked: the key the app holds is the
+  // CYFR's one answer. The rail lists it, called CYFR.
+  const typedBefore = history.length
+  w = await connectTo()
+  const firstCookie = await sessionCookie(w)
+  const listed = await rows()
+  row("prism", !!firstCookie && !history.slice(typedBefore).some((u) => u.startsWith(LOOPBACK + "/") && !atBootstrap(u) && !u.startsWith(LOOPBACK + "/rail/")) &&
+    listed.length === 1 && listed[0].cyfr === HOME && listed[0].name === "CYFR" && listed[0].open,
+  "Connect opens Prism signed in, with no page between that asks anything, and the rail lists the CYFR",
+  {url: bare(w.webContents.getURL()), listed})
 
   // A frame of Prism's page, of its own origin, which the page allows the
   // camera and the microphone. Prism's own permissions policy leaves both
@@ -272,6 +270,37 @@ async function connectPhase() {
   row("navigation", opened && windowAnswer === "deny" && awayPrevented && topAsked === "asked" && topPrevented && atHome(w.webContents.getURL()),
     "main refuses the top frame elsewhere, a window elsewhere and a frame moving the top frame", nav)
 
+  // chooser_refused: what the chooser says on main's behalf is main's alone
+  // to decide. Prism's page cannot send the window to the chooser with a
+  // notice, by a navigation or by a redirect of a load of the CYFR's (the
+  // engine's answer in the CYFR's place, by the session's request hook,
+  // which the app does not use: the front sends a load to https alone); and
+  // its history holds no entry of the chooser's to go back to.
+  await judged("chooser_refused",
+    "Prism's page cannot send the window to the chooser, by a navigation or a redirect, and its history holds no chooser to go back to: main refuses each and the page stays",
+    async () => {
+      const to = `${LOOPBACK}/bootstrap/#on=app&notice=unleft`, hop = "/proof-chooser"
+      const wc = w.webContents
+      await js(wc, "window.proofStays = true; 1")
+      const at = decisions.length
+      await js(wc, `location.assign(${literal(to)}); 1`)
+      const navigated = await decided(wc, to, false, "main's decision on the page's load of the chooser")
+      let redirected
+      wc.session.webRequest.onBeforeRequest({urls: [HOME + hop]}, (_details, callback) => callback({redirectURL: to}))
+      try {
+        await js(wc, `location.assign(${literal(hop)}); 1`)
+        redirected = await waitFor(() => decisions.slice(at).find((d) => d.window === wc.id && d.name === "will-redirect" && d.main &&
+          atBootstrap(d.url)), "main's decision on the redirect to the chooser", 30_000)
+      } finally {
+        wc.session.webRequest.onBeforeRequest(null)
+      }
+      await waitFor(() => !wc.isLoading(), "the window at rest")
+      const stayed = await js(wc, "window.proofStays === true")
+      const entries = wc.navigationHistory.getAllEntries().map((e) => e.url)
+      return [navigated === true && redirected.prevented === true && stayed === true && entries.length > 0 && entries.every((url) => url.startsWith(HOME + "/")),
+        {navigated, redirected: redirected.prevented, stayed, entries: entries.map(bare)}]
+    })
+
   // confirm: an API key asked for in Prism waits on a confirmation on this
   // device, in a window of the device's own, with the passphrase again.
   const segment = await js(w.webContents, `(() => { const a = [...document.querySelectorAll("a[href^='/a/']")][0];
@@ -320,19 +349,23 @@ async function connectPhase() {
     "a key asked for in Prism waits on this device's own window: a wrong passphrase is refused and asked again, the right one confirms it",
     {wrong, keyAfterWrong, child: confirm.isDestroyed() ? "closed" : bare(confirm.webContents.getURL())})
 
-  // lock: the device's Lock in Prism's top bar. cyfr's lock ends the
-  // session through the device's channel; the app posts no sign-out.
-  let out = await lockedOut(w, "the device's Lock", () => js(w.webContents, `document.querySelector('[data-test="device-lock"]').click(); 1`))
-  row("lock", signedOutOnward(out) && out.signOuts.length === 0 && out.left === null,
-    "the device's Lock closes Prism, the session that opened a page opens nothing, and the app forgot it", lockDetail(out))
+  // lock: the device's Lock in Prism's top bar locks the app: its session
+  // ends through the device's channel, with no sign-out of the app's, and the
+  // app shows its locked page alone.
+  const locks = () => closedOut(w, "the device's Lock", () => js(w.webContents, `document.querySelector('[data-test="device-lock"]').click(); 1`))
+  let out = await locks()
+  row("lock", closedAs(out, `Unlock CYFR as @${NAME}`),
+    "the device's Lock closes Prism, the session that opened a page opens nothing, and the app asks for its six words", out)
 
-  // reconnect: unlocked again with the passphrase, a new session.
-  const start = await openCYFR(out.back, passphrase)
-  w = await contentAt(atHome, "Prism again")
-  await waitFor(() => js(w.webContents, `!!document.querySelector(".phx-connected")`), "Prism's page connected")
+  // reconnect: the six words open the app, which opens the CYFR by itself
+  // under a new session.
+  await unlock(passphrase)
+  w = await prismAt()
   const renewed = await sessionCookie(w)
-  row("reconnect", start[0] === "locked" && !!renewed && renewed !== out.cookie,
-    "the lock left the device locked; its passphrase opens Prism again under a new session", {start})
+  row("reconnect", !!renewed && renewed !== out.cookie,
+    "the six words open the app, and it opens the CYFR again by itself under a new session")
+
+  writeFileSync(WORDS, passphrase, {mode: 0o600})
 
   // computer_lock: the computer's lock and sleep are not the app's.
   const through = await throughComputerLock(w)
@@ -345,60 +378,42 @@ async function connectPhase() {
   row("renderer_killed", shownAgain(killed),
     "Prism's page's process killed: the page is shown again in its window, signed in as before", killed)
 
-  // unanswered, opened_again: a page of the CYFR that did not load gives
-  // way to the chooser, and its way on opens Prism with the device unlocked
-  // all along.
+  // unanswered: a page of the CYFR that did not load gives way to the
+  // chooser, which says so and opens the CYFR again once it answers.
   await judged("unanswered",
-    "a page of the CYFR that did not load gives way to the chooser in the same window, naming the CYFR, the device's session as it was",
+    "a page of the CYFR that did not load gives way to the chooser, which says the CYFR did not answer and opens it again by itself once it does, with nothing asked",
     async () => {
-      const {cookie, ...detail} = await unansweredLoad(w)
-      return [toldUnanswered({cookie, ...detail}, false), detail]
-    })
-  await judged("opened_again",
-    "the chooser's way on shows the device's unlocked page, and Open CYFR there opens Prism with no passphrase asked",
-    async () => {
-      await js(w.webContents, `document.querySelector("#words").click(); 1`)
-      const reopenedPast = await openCYFR(w, passphrase)
-      const reopened = await waitFor(async () => content() === w && js(w.webContents, `!!document.querySelector(".phx-connected")`),
-        "Prism opened again", 30_000)
-      return [JSON.stringify(reopenedPast) === '["unlocked"]' && reopened === true, {reopenedPast, reopened}]
+      const {back, ...detail} = await unansweredLoad(w)
+      w = back
+      return [detail.failed && /did not answer|could not be reached|Nothing answers/.test(detail.words) && !!await sessionCookie(w), detail]
     })
 
   // offline_lock: with the CYFR's front down (its control answered so) the
-  // lock still closes Prism at once and, with nothing to tell, the chooser
-  // goes on to the locked device's page; the session ends with the channel.
-  let unreached
+  // lock still closes Prism at once, and the session ends with the channel.
   await judged("offline_lock",
-    "a lock while the CYFR cannot be reached closes Prism at once and goes on to the locked device's page, and the session ends with the channel",
+    "a lock while the CYFR cannot be reached closes Prism at once and shows the locked app, and the session ends with the channel",
     async () => {
-      const offline = {cookie: await sessionCookie(w), from: await frontLength(),
-        lockedBefore: closedAtLock.length}
-      offline.before = await opens(offline.cookie)
-      let ended, lockedPage
+      const cookie = await sessionCookie(w)
+      const before = await opens(cookie)
+      const from = await frontLength()
+      let gone, heading
       try {
         await fault("x.test", "down")
-        ended = fromCause(() => js(w.webContents, `document.querySelector('[data-test="device-lock"]').click(); 1`),
-          () => refusalOf(offline.cookie), ONE_MINUTE)
-        // The lock's own load of the CYFR fails before cyfr says locked: the
-        // chooser that tells of it goes with the content the lock closes.
-        await waitFor(() => closedAtLock.length > offline.lockedBefore, "main's lock")
-        // The failure's chooser is in history before the lock and is not the lock's.
-        unreached = await afterLock(historyAtLock[offline.lockedBefore], "a lock while the CYFR is unreachable")
-        lockedPage = await waitFor(() => js(unreached.back.webContents, `!!document.querySelector('form[action="/unlock"]')`),
-          "the locked device's page")
+        gone = fromCause(() => js(w.webContents, `document.querySelector('[data-test="device-lock"]').click(); 1`),
+          () => refusalOf(cookie), ONE_MINUTE)
+        heading = await waitFor(async () => {
+          const c = content()
+          return c && c !== w && !c.webContents.isLoading() && !rail() && js(c.webContents, `document.querySelector("h1").textContent.trim()`)
+        }, "the locked app's page")
       } finally {
         await fault("x.test", "none")
       }
-      const atOnce = closedAtLock.slice(offline.lockedBefore)
-      const offlineEnded = await ended
-      return [offline.before.opens && atOnce.length > 0 && atOnce.every(Boolean) && unreached.shown &&
-        unreached.told === null && lockedPage && offlineEnded.within &&
-        (await signOutsSince(offline.from)).length === 0,
-      {before: offline.before, ended: offlineEnded, atOnce, chooser: unreached.told}]
+      const sessionGone = await gone
+      return [before.opens && heading === `Unlock CYFR as @${NAME}` && sessionGone.within && (await signOutsSince(from)).length === 0,
+        {before, heading, ended: sessionGone}]
     })
-  await openCYFR(unreached.back, passphrase)
-  w = await contentAt(atHome, "Prism again")
-  await waitFor(() => js(w.webContents, `!!document.querySelector(".phx-connected")`), "Prism's page connected")
+  await unlock(passphrase)
+  w = await prismAt()
 
   // The forced crash, recorded and not asserted (../README.md): the
   // engine's own crash of Prism's page, which on some machines begins and
@@ -427,6 +442,8 @@ async function connectPhase() {
     signOuts.length === 0 && sessionLost.within,
   "cyfr's loss closes the content and tells the person; the device's session ends with its channel, with no sign-out of the app's",
   {told: told.replace(/^.*<p>/, "").replace(/<\/p>$/, ""), before, ended: sessionLost, signOuts})
+  return {system: ["system_quit_lost",
+    "ended by the system after cyfr's loss, the app quits, and never from inside the engine's before-quit"]}
 }
 
 // The engine's forced crash of window `w`'s page, and what followed.
@@ -456,63 +473,22 @@ async function forcedCrash(w) {
   return {pid, reported: null, state, machine: machine(), afterKill}
 }
 
-// What a Connect in the chooser `w` led to: the question about an
-// account service, or the device's pages without one.
-async function connected(w) {
-  await submitConnect(w.webContents)
-  return landed()
-}
-
-// Where the content went: the question about an account service, or the
-// device's pages without one.
-function landed() {
-  return waitFor(async () => {
-    const c = content()
-    if (!c || c.webContents.isLoading()) return null
-    if (atDevice(c.webContents.getURL())) return {next: "the device's pages"}
-    if (!atBootstrap(c.webContents.getURL())) return null
-    return js(c.webContents, `document.querySelector("#confirm").hidden ? null :
-      ({next: "asked", home: document.querySelector("#named").textContent, service: document.querySelector("#service").textContent})`)
-  }, "the device's pages or a question")
-}
-
-// remembered: launched again, the app presses the CYFR selected last by
-// itself; the account service this computer approved for it is not asked
-// about again, and the device's pages ask for the passphrase again: this
-// road keeps no sign-in.
+// remembered: launched again, the app asks for its six words once, and then
+// opens the CYFR selected last by itself.
 async function rememberedPhase() {
-  await judged("remembered", "launched again, the app opens the CYFR selected last by itself, and its approved account service is not asked about again",
-    async () => {
-      const next = await landed()
-      return [next.next === "the device's pages", next]
-    })
-  const locked = await js(content().webContents, `!!document.querySelector('form[action="/unlock"]')`)
-  row("asks_again", locked && !(await sessionCookie(content())),
-    "launched again, the six-word road keeps no session and asks for the passphrase again", {locked})
+  const w = await waitFor(async () => {
+    const c = content()
+    return c && !c.webContents.isLoading() && js(c.webContents, `!!document.querySelector('form[action="/unlock"]')`).then((yes) => yes ? c : null)
+  }, "the locked app's page")
+  const heading = await js(w.webContents, `document.querySelector("h1").textContent.trim()`)
+  row("asks_again", heading === `Unlock CYFR as @${NAME}` && !rail() && !(await sessionCookie(w)),
+    "launched again, the app keeps no session, shows no CYFR and asks for its six words", {heading})
+  const passphrase = readFileSync(WORDS, "utf8")
+  await judged("remembered", "its six words given, the app opens the CYFR selected last by itself, with nothing more asked", async () => {
+    await unlock(passphrase)
+    const prism = await prismAt()
+    return [!!await sessionCookie(prism), {at: bare(prism.webContents.getURL())}]
+  })
 }
 
-// changed: the CYFR now names another account service (its front
-// rewrites the account directory its sign-in page names): Connect asks
-// about that one though the earlier was approved, and the earlier
-// approval has ended: named again, it is asked about again.
-async function changedPhase() {
-  // The CYFR selected last opens by itself at the launch; Connect on the
-  // rail leaves it for the chooser.
-  await landed()
-  await js((await waitFor(() => rail(), "the rail")).webContents, `location.assign("/rail/connect"); 1`)
-  const w = await chooserWindow()
-  await fault("x.test", "directory", {directory: OTHER_DIRECTORY})
-  const other = await connected(w)
-  row("directory_changed", other.next === "asked" && other.service === OTHER_DIRECTORY,
-    "a CYFR that names another account service than the one approved is asked about afresh", other)
-  await js(w.webContents, `document.querySelector("#decline").click()`)
-  await waitFor(() => js(w.webContents, `document.querySelector("#notice").textContent || null`), "the decline")
-  await fault("x.test", "none")
-  const dirBefore = (await seen("dir.test")).length
-  const back = await connected(w)
-  const reached = (await reachedSince("dir.test", dirBefore)).length
-  row("approval_ended", back.next === "asked" && back.service === DIRECTORY && reached === 0,
-    "once the CYFR named another, the earlier approval has ended: named again, it is asked about again, and nothing reached it", {...back, reached})
-}
-
-run("connect", {connect: connectPhase, remembered: rememberedPhase, changed: changedPhase})
+run("connect", {connect: connectPhase, remembered: rememberedPhase})

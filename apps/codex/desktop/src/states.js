@@ -8,55 +8,60 @@
 //
 // The states:
 //   starting   cyfr runs and has not said ready
-//   chooser    the chooser or the device's pages show; main keeps to no CYFR
+//   chooser    the sign-in, the chooser or the device's pages show; main
+//              keeps to no CYFR
 //   proposed   cyfr proposed `home` as its `attempt` and main answered it
-//              home-ready at once: what main keeps of a CYFR is that
-//              CYFR's own by its address (policy.js homePartition), so
-//              nothing is made or cleared for a proposal, and a storage is
-//              opened only once cyfr committed it. It still keeps to none
+//              home-ready at once: nothing is made for a proposal but the
+//              route to it (rerouted). It still keeps to none
 //   open       cyfr committed `home`; main keeps to it, and takes no other
 //   locking    a lock runs: the content is closed; it ends once cyfr's
 //              locked has arrived (`barrier`) and what the lock forgets
 //              is forgotten (`forgotten`); main then keeps to the CYFR it
 //              kept to before the lock if locked names that same one, and
-//              to none otherwise. A departure, a press on the rail that
-//              leaves the CYFR open, waits instead for both cyfr's left
-//              answering its leave's id (`departing`) and the end of every
-//              page of that CYFR and of its connections (`parted`): no
-//              locked, no left of another id and no other teardown ends
-//              it. Its deadline (DEPARTURE_MS) passed first, main does not
-//              trust that cyfr to have let go: it ends it and starts a
-//              fresh one, which opens nothing by itself (`unleft`)
+//              to none otherwise. A departure, which leaves the CYFR open
+//              for another or for itself again, waits instead for both
+//              cyfr's left answering its leave's id (`departing`) and the
+//              end of every page of that CYFR and of its connections
+//              (`parted`): no locked, no left of another id and no other
+//              teardown ends it. Its deadline (DEPARTURE_MS) passed first,
+//              main does not trust that cyfr to have let go: it ends it and
+//              starts a fresh one, which opens nothing by itself (`unleft`)
 //   ended      cyfr is gone and the app quits; nothing opens again
+//
+// The account is the app's, and cyfr's to open and close: `signedIn` is
+// whether its key is open there, as ready (by the rail's address), signed-in
+// and signed-out say it. Signed in, the rail and the chooser show; otherwise
+// the sign-in alone, with no rail. On the box's screen it is always so: what
+// is locked there is each CYFR's own page.
+//
+// `opening` is the account window's one opening, cyfr's account, by its
+// number and its address: the account service's page, which puts this
+// computer's key on the person's account. That window loads that address, the
+// recovery page with the same fragment after it, and nothing else, whoever
+// asks; no page opens it. It ends once: at the fragment its page ends at,
+// which cyfr is told whole (account-done) and judges, or as the window
+// closes, for whatever reason (account-closed).
 //
 // A lock is the device's, never the computer's: the app does not lock
 // when the computer locks or sleeps, when a page is lost (it is shown
-// again) or as it quits. There are two:
-//   cyfr's locked, unasked   the device's session ended (its Lock, or its
-//                            connection lost): the content's storage is
-//                            forgotten with it
-//   sent to sign in          on the passkey road, the CYFR sent the
-//                            content to its sign-in page: nobody is signed
-//                            in, so the chooser shows both ways on
-// Only the first forgets, and no end and no departure does: on the
-// passkey road the sign-in is the CYFR's ordinary browser session, one
-// for each CYFR, kept across quitting, starting again and switching to
-// another CYFR, and ended by signing out in Prism, by that CYFR, or by
-// Forget on the rail, which cyfr carries out by asking main to erase each
-// store (erase). A clear that fails says so on the chooser
-// (`unforgotten`).
+// again) or as it quits. cyfr's locked, unasked, says the session at the CYFR
+// open ended: the content's storage is forgotten with it, as every storage
+// here is memory's, and the chooser shown next opens that CYFR again by the
+// account's key. So does a page of the CYFR that did not load, and one the
+// CYFR sent to its sign-in page, each a departure that comes back to it.
 //
 // The rail, the list of CYFRs beside the content, is main's: cyfr serves
 // its page and its read alone, and every press there is a navigation main
 // answers (ACTS, window "rail") and never loads. Selecting another CYFR
 // leaves the one open (a departure) and then shows the chooser connecting
-// to it; Connect and Set up leave it the same way; Forget is the row's
-// menu, which main draws and confirms with the person, then leaves that
-// CYFR if it is open, and only then tells cyfr to forget it.
+// to it; Connect and Set up leave it the same way; Rename and Forget are the
+// row's menu, which main draws, and whose Forget it confirms with the
+// person, then leaves that CYFR if it is open, and only then tells cyfr to
+// forget it. Sign out is the menu of the account at the rail's foot.
 //
 // Update CYFR is main's too: cyfr serves its page and its read alone, and
 // main shows it in a window of its own over the content, in the app's own
-// store, from the rail's foot, or by itself as cyfr is ready when the
+// store, from the rail's foot, or the sign-in's where nobody is signed in, or by itself as cyfr is ready when the
 // update the page started opened the app again (--updated, `updated`),
 // on that update's record. Its yes is a navigation main answers (ACTS,
 // window "update"), naming the offer shown by its number, which main
@@ -65,24 +70,22 @@
 // it closes as the cyfr that served it ends (app.js). The box's screen
 // has none of it in this part.
 //
-// The box's screen (`screen`, its project; app.js) is the six-word road
-// with the same rail and chooser, and what only the box has: This box on
+// The box's screen (`screen`, its project; app.js) is the same rail and
+// chooser, and what only the box has: This box on
 // the rail (`box`), the CYFR its folder names, opened by the chooser; no
-// setup on this computer. There every lost or failed
+// setup on this computer; the device's own pages at each CYFR, which unlock
+// it. There every lost or failed
 // page ends in a lock: a page lost, the content's or a confirmation's, and
 // a failed load of the device's own page are each a lock, and so is cyfr's
 // end, after which the app quits, to be started again locked; on a desktop
-// a lost page is shown again and a lost confirmation is closed alone. Its
+// a lost page is shown again and a lost confirmation is closed alone. A
+// CYFR's page whose load failed there is no lock: the content window shows
+// the chooser saying so (`unanswered`), and nothing is closed or forgotten.
+// Its
 // last lock, at cyfr's end, says ending in place of locked: main closes at
 // once and ends as at cyfr's end, settling no lock, so whatever is still to
 // arrive (a forget answered, the exit), no window opens for a cyfr that is
 // going.
-//
-// A CYFR's page whose load failed, as the engine reports it, is no lock:
-// the content window shows the chooser saying so (`unanswered`), and
-// nothing is closed or forgotten. That notice is that chooser's alone: a
-// lock's own load can fail just before the lock is heard, and the lock's
-// chooser has nothing of it to tell.
 //
 // What the chooser tells is main's alone to decide: a notice comes with a
 // load of the chooser main makes for what it observed (chooser, back),
@@ -93,83 +96,56 @@
 // nowhere else.
 //
 // `notices` is what main has to tell and the person has not yet gone on
-// from: every lock carries it, and the chooser shows it and
-// stays. Only a way on taken from the chooser, its top frame leaving it,
+// from, each a notice of the chooser's by its name, with the CYFR it is of
+// after it where its words name one: every lock carries it, and the chooser
+// shows it and stays. Only a way on taken from the chooser, its top frame leaving it,
 // clears it.
 //
-// `returning` is a sign-in's answer on its way into the content window,
-// from its deliver effect to the one navigation that made:
-//   sent       main's load is being made; the engine says that navigation
-//              started within the call that makes it, so before delivered
-//   landing    it started as a change of the fragment alone, which leaves
-//              Prism's page standing though Prism reads an answer only as
-//              its page loads: that navigation landing is the one reload
-// Every other outcome withdraws it, and nothing reloads: another
-// navigation starting (main's started as a whole document, or one that
-// supersedes it, whatever its address), a document committing, a load
-// failing, none started within the call, main's load call ending before
-// it landed (resolved or rejected), another CYFR, a lock, an end.
-//
 // The effects (app.js carries each out at once, in order):
-//   close                    destroy every content, confirmation and
-//                            account view and cancel any ceremony
+//   close                    destroy every content and confirmation view
 //   part {id}                once every page close destroyed is gone and
 //                            its sessions' connections are closed,
 //                            answers parted with id
 //   deadline {id}            answers late with id after DEPARTURE_MS
 //   restart                  end cyfr and start a fresh one
 //   forget                   clear the content session's storage; answers
-//                            a forgot event, saying whether it is cleared
-//   erase {id, home, account}  clear that store, idempotently, and tell
-//                            cyfr erased with id and whether it is empty
-//   rail {url}               show the rail's page beside the content
+//                            a forgot event
+//   rail {url}, unrail       show the rail's page beside the content, or
+//                            nothing there
+//   account {url}, unaccount  the account window at url, in place of one
+//                            open, or closed
 //   update {url}             show Update CYFR in its window over the
 //                            content, or bring that window forward
 //   unupdate                 close Update CYFR's window
 //   menu {home}              the row's menu of the CYFR at home, which
-//                            answers forget-confirmed once the person
-//                            chose Forget and confirmed it
-//   root {home, path, setup, invite}  open the content at that CYFR's
-//                            path, its root or its sign-in page, in its
-//                            own kept storage, or with setup its setup
-//                            page, with invite its invitation page, the
-//                            token or the code in the fragment alone
-//   route {proxy}            off the passkey road, give the content's
-//                            session, memory's, the route to the CYFR
+//                            answers rename-chosen, or forget-confirmed once
+//                            the person chose Forget and confirmed it
+//   account-menu             the account's, which answers sign-out-chosen
+//   rename {home}            the rail's row of that CYFR takes a name
+//   route {proxy}            give the content's session the route to the CYFR
 //                            proposed or kept to (policy.js linkRoute),
 //                            or with "" its own setting back (rerouted);
 //                            a content session made while main keeps to
-//                            that CYFR is given it too where that CYFR
-//                            opens in it: its kept one on the passkey
-//                            road, memory's off it (routeOf)
+//                            that CYFR is given it too (routeOf)
 //   send {type, fields}      a message to cyfr
+//   signin                   open the content at the sign-in
 //   chooser {notices}        open the content at the chooser; with
 //                            connect, connecting to that CYFR; with way
 //                            "setup", at setting up on this computer
 //   back {notices}           show the chooser, a document of main's load,
-//                            in the content window as it stands where its
-//                            store is memory's
+//                            in the content window as it stands
+//   page {url}               load url, the CYFR's, in the content window
 //   end {why}                kill cyfr and tell the person (never on the
 //                            box's screen)
 //   quit                     once forgotten, or the wait for it is up,
 //                            shut cyfr down and quit; on the box's screen
 //                            the app's one end, at once (app.js)
-//   hop {url, kind}, unhop
-//   deliver {url}            load a sign-in's answer into the content
-//                            window; answers delivered as that call
-//                            returns, and load-ended as its promise settles
-//   unreachable {account}    tell the person, over the window and the page
-//                            the sign-in began on, which stays as it was,
-//                            that the account pages at account could not
-//                            be reached from this computer
 //   reload                   load the content window's page again
-//   confirmation {url}       open a confirmation's answer in a window of
-//                            the content's session
 //   show                     bring the content window forward
 //   external {url}           open url in the person's browser
 //   say {line}
 
-import {LOOPBACK, accountLoad, contentNavigation, contentOpen, homeMessage, parse, railPress, updatePress} from "./policy.js"
+import {LOOPBACK, accountDone, accountLoad, accountOpens, contentNavigation, contentOpen, homeMessage, parse, railPress, updatePress} from "./policy.js"
 
 /** How long a departure waits for cyfr's left and the old pages' end. */
 export const DEPARTURE_MS = 20_000
@@ -178,8 +154,8 @@ export const DEPARTURE_MS = 20_000
  * The state main starts in; `updated` where an update Update CYFR started
  * opened the app (--updated), which opens Update CYFR on its record once.
  */
-export function initial(accountRoad, screen = "", updated = false) {
-  return {name: "starting", accountRoad: accountRoad && !screen, screen, readyURL: "", home: "", account: "", proxy: "", returning: null,
+export function initial(screen = "", updated = false) {
+  return {name: "starting", screen, readyURL: "", signedIn: false, opening: null, home: "", proxy: "",
     notices: [], leaves: 0, seen: 0, updated: updated && !screen}
 }
 
@@ -191,13 +167,15 @@ export function initial(accountRoad, screen = "", updated = false) {
 export const routeOf = (s) => s.home ? s.proxy ?? "" : ""
 
 /** What main keeps to in state `s`, as the policies read it. */
-export const kept = (s) => s.name === "open"
-  ? {home: s.home, account: s.account, accountRoad: s.accountRoad}
-  : {home: "", account: "", accountRoad: s.accountRoad}
+export const kept = (s) => ({home: s.name === "open" ? s.home : ""})
+
+// What the content shows where no CYFR is open: the chooser, as `how` says,
+// or with nobody signed in the sign-in.
+const front = (s, how) => s.signedIn ? how : {signin: true}
 
 // Into ended, the way every end goes: close, then `last`.
 function ending(s, last) {
-  return {state: {...s, name: "ended", returning: null}, do: [{close: true}, last]}
+  return {state: {...s, name: "ended"}, do: [{unaccount: true}, {close: true}, last]}
 }
 // cyfr's end, or the app's at what cyfr said, for why: on the box's screen
 // the app's one end (quit), after the sentence, which its launcher answers
@@ -208,7 +186,6 @@ const same = (s, effects = []) => ({state: s, do: effects})
 // does; on the box's screen its service is stopped instead, and the app is
 // shown as at any second launch.
 const askedToQuit = (s, e) => e.type === "second-instance" && e.quit === true && !s.screen
-const withdrawn = (s, effects = []) => same(s.returning ? {...s, returning: null} : s, effects)
 const adding = (notices, notice) => !notice || notices.includes(notice) ? notices : [...notices, notice]
 export const atChooser = (url) => {
   const u = parse(url)
@@ -228,12 +205,6 @@ const railFree = (s) => ["chooser", "open"].includes(s.name)
 // The rail's ways at the foot, by place: Set up CYFR on this computer on a
 // desktop, This box on the box's screen.
 const railWays = (s) => s.screen ? ["connect", "box"] : ["connect", "setup"]
-// The chooser's Try again and its Sign in with your passkey: addresses
-// main alone answers, never loaded, each the CYFR open in its own kept
-// storage, at its root or at its sign-in page. A CYFR's page never loads
-// in the chooser's view, whose storage is memory's (policy.js
-// contentNavigation): a sign-in there would be lost at the next start.
-const REOPEN = {[LOOPBACK + "/bootstrap/again"]: "/", [LOOPBACK + "/bootstrap/signin"]: "/login"}
 
 /**
  * The pages the chooser may link to, Docker's own on installing it, each
@@ -273,6 +244,9 @@ export const ACTS = {
   update: {window: "rail", by: (_, url) => atRail(url),
     to: (s, e) => railFree(s) && (!s.screen || s.name === "open") && railPress(e.url)?.act === "update" && !!s.updateURL,
     then: (s) => ({state: s, allow: false, do: [{update: {url: s.updateURL}}]})},
+  // Update CYFR, at the foot of the sign-in, which has no rail beside it.
+  updateSignedOut: {window: "content", by: (s, url) => !s.screen && !s.signedIn && parse(url)?.origin === LOOPBACK,
+    to: (s, e) => ACTS.update.to(s, e), then: (s) => ACTS.update.then(s)},
   // Update CYFR's yes, from its own page alone: cyfr is told the offer's
   // number, and starts only the offer it holds under it.
   start: {window: "update", by: (_, url) => atUpdate(url),
@@ -282,37 +256,31 @@ export const ACTS = {
   close: {window: "update", by: (_, url) => atUpdate(url),
     to: (s, e) => updatePress(e.url)?.act === "close",
     then: (s) => ({state: s, allow: false, do: [{unupdate: true}]})},
-  // A row's menu on the rail, which main draws: its Forget is confirmed
-  // there (forget-confirmed).
+  // A row's menu on the rail, which main draws (rename-chosen,
+  // forget-confirmed).
   menu: {window: "rail", by: (_, url) => atRail(url),
     to: (s, e) => railFree(s) && railPress(e.url)?.act === "menu",
     then: (s, e) => ({state: s, allow: false, do: [{menu: {home: railPress(e.url).home}}]})},
-  // Try again, on the chooser of a CYFR whose page did not load, and Sign
-  // in with your passkey, on the chooser of a CYFR that asked for a
-  // sign-in: each comes here only once cyfr answered at the press
-  // (bootstrap.go onward), and opens the CYFR open in its own view.
-  reopen: {window: "content", by: (_, url) => atChooser(url),
-    to: (s, e) => s.accountRoad && s.name === "open" && Object.hasOwn(REOPEN, e.url),
-    then: (s, e) => ({state: {...s, notices: []}, allow: false, do: [{root: {home: s.home, path: REOPEN[e.url]}}]})},
+  // The name a person gave a CYFR in its row (rename).
+  name: {window: "rail", by: (_, url) => atRail(url),
+    to: (_, e) => railPress(e.url)?.act === "name",
+    then: (s, e) => {
+      const {home, name} = railPress(e.url)
+      return {state: s, allow: false, do: [{send: {type: "name", fields: {home, name}}}]}
+    }},
+  // The account at the rail's foot: its menu, which signs out.
+  account: {window: "rail", by: (_, url) => atRail(url),
+    to: (s, e) => !s.screen && s.signedIn && railPress(e.url)?.act === "account",
+    then: (s) => ({state: s, allow: false, do: [{"account-menu": true}]})},
   // Docker's page on installing it, linked from the chooser. The box's
   // screen sets nothing up, and has none.
   external: {window: "content", by: (_, url) => atChooser(url),
     to: (s, e) => !s.screen && EXTERNAL.includes(e.url),
     then: (s, e) => ({state: s, allow: false, do: [{external: {url: e.url}}]})},
-  // A way on from the chooser: this computer's key's, the device's pages.
+  // A way on from the chooser on the box's screen: the device's pages.
   onward: {window: "content", by: (_, url) => atChooser(url),
     to: (s, e) => contentNavigation(e, kept(s)) === "allow",
-    then: (s) => ({state: {...s, notices: []}, allow: true, do: []})},
-  // Sign in with your @name, on a page of the CYFR: the account hop.
-  hop: {window: "content", by: (s, url) => s.name === "open" && parse(url)?.origin === s.home,
-    to: (s, e) => contentNavigation(e, kept(s)) === "hop",
-    then: (s, e) => ({state: s, allow: false, do: [{hop: {url: e.url, kind: "sign-in"}}]})},
-  // A ceremony's answer, from the account service's page.
-  answer: {window: "account", by: (s, url, e) => accountLoad(url, kept(s), e.kind) === "allow",
-    to: (s, e) => !!e.kind && accountLoad(e.url, kept(s), e.kind) === "return",
-    then: (s, e) => e.kind === "confirmation"
-      ? {state: s, allow: false, do: [{unhop: true}, {confirmation: {url: e.url}}]}
-      : {state: {...s, returning: {url: e.url, at: "sent"}}, allow: false, do: [{unhop: true}, {deliver: {url: e.url}}]}}
+    then: (s) => ({state: {...s, notices: []}, allow: true, do: []})}
 }
 
 // The act navigation `e` is, if any: none is a redirect, and each is begun
@@ -324,14 +292,16 @@ function pressed(s, e) {
   return Object.values(ACTS).find((act) => act.window === e.window && act.by(s, e.by, e) && act.to(s, e))
 }
 
-// Whether a load main allows is the CYFR sending the content's top frame
-// to its sign-in page: by a redirect, or by one of its other pages. That
-// page's own loads are not, nor is a way on taken to it (ACTS, read first).
+// Whether a load main allows is the CYFR sending one of its pages, in the
+// app's content, to its sign-in page: the session those pages hold has
+// ended, and the app's key opens another. A CYFR that sends the page its
+// ticket was spent on there (/auth/) is left there: another ticket would end
+// the same way.
 function sentToSignIn(s, e) {
-  if (!s.accountRoad || e.window !== "content" || e.target !== "top") return false
-  const signIn = (u) => !!u && u.origin === kept(s).home && u.pathname === "/login"
+  if (s.screen || e.window !== "content" || e.target !== "top") return false
   const [to, from] = [parse(e.url), parse(e.showing)]
-  return signIn(to) && !signIn(from) && (!!e.redirect || from?.origin === kept(s).home)
+  return !!to && to.origin === kept(s).home && to.pathname === "/login" &&
+    !!from && from.origin === to.origin && from.pathname !== "/login" && !from.pathname.startsWith("/auth/")
 }
 
 // A lock from state s: the content closes at once. cyfr is told, unless
@@ -341,34 +311,36 @@ function sentToSignIn(s, e) {
 // may have committed it as the lock began, its opened crossing the lock,
 // and its locked then names it, which main keeps to (settle) as cyfr does.
 function lock(s, why, heard = null) {
-  const before = s.name === "proposed" ? {home: s.home, account: s.account, accountRoad: s.accountRoad} : kept(s)
-  const next = {...s, name: "locking", before, barrier: heard !== null,
-    keep: heard, forgotten: heard === null, returning: null}
+  const before = s.name === "proposed" ? {home: s.home} : kept(s)
+  const next = {...s, name: "locking", before, barrier: heard !== null, keep: heard, forgotten: heard === null}
   return {state: next, do: [{say: `locked: ${why}`}, {close: true}, ...(s.screen ? [{unupdate: true}] : []),
     heard ? {forget: true} : {send: {type: "lock"}}]}
 }
 
 // Away from what the content shows, to `then`: the chooser, connecting to
-// a CYFR (connect) or at a way (way), or a CYFR forgotten (forget). From a
+// a CYFR (connect) or at a way (way), telling something (notice), or a CYFR
+// forgotten (forget). From a
 // CYFR open that is a departure: its pages close at once, cyfr is told to
 // leave it, numbered as this run's next departure, and `then` follows
 // only once cyfr's left names that number and those pages and their
-// connections have ended (parted), within DEPARTURE_MS. Nothing of that
-// CYFR's is forgotten. From the chooser `then` follows at once.
-function away(s, then) {
-  if (s.name !== "open") return beyond({...s, returning: null}, then, [{close: true}])
+// connections have ended (parted), within DEPARTURE_MS. So is it from one
+// proposed, which cyfr may have committed meanwhile. From the chooser `then`
+// follows at once.
+function away(s, then, why = "the person chose another") {
+  if (!["open", "proposed"].includes(s.name)) return beyond(s, then, [{close: true}])
   const id = s.leaves + 1
-  const next = {...s, name: "locking", before: kept(s), barrier: false, keep: null, forgotten: true, returning: null,
+  const next = {...s, name: "locking", before: kept(s), barrier: false, keep: null, forgotten: true,
     leaves: id, departing: id, parted: false, then}
-  return {state: next, do: [{say: "left: the person chose another"}, {close: true}, {part: {id}},
+  return {state: next, do: [{say: `left: ${why}`}, {close: true}, {part: {id}},
     {send: {type: "leave", fields: {id}}}, {deadline: {id}}]}
 }
 
 // What follows a way away from the content, in chooser state `s`.
-function beyond(s, then, effects = []) {
-  const next = {...s, name: "chooser", home: "", account: "", proxy: "", notices: []}
+function beyond(s, {notice, ...then}, effects = []) {
+  const notices = adding([], notice)
+  const next = {...s, name: "chooser", home: "", proxy: "", notices}
   if (then.forget) return {state: next, do: [...effects, {send: {type: "forget", fields: {home: then.forget}}}, {chooser: []}]}
-  return {state: next, do: [...effects, {chooser: [], ...then}]}
+  return {state: next, do: [...effects, {chooser: notices, ...then}]}
 }
 
 // A lock past its barrier that has forgotten what it forgets: main keeps to the
@@ -378,44 +350,33 @@ function beyond(s, then, effects = []) {
 function settle(s) {
   if (s.departing) return s.departed && s.parted ? beyond(chooserOf(s), s.then) : same(s)
   if (!s.barrier || !s.forgotten) return same(s)
-  const m = s.keep
-  const again = !!m.home && m.home === s.before.home && m.account === s.before.account
-  const next = {name: again ? "open" : "chooser", accountRoad: s.accountRoad, screen: s.screen, readyURL: s.readyURL,
-    railURL: s.railURL, updateURL: s.updateURL, home: again ? m.home : "", account: again ? m.account : "",
-    proxy: again ? s.proxy : "", returning: null, notices: s.notices, leaves: s.leaves, seen: s.seen}
-  const shown = {chooser: s.notices}
-  if (!s.wanted) return {state: next, do: [shown]}
-  const taken = step(next, {type: "home", message: s.wanted})
-  return {state: taken.state, do: [shown, ...taken.do]}
+  const again = !!s.keep.home && s.keep.home === s.before.home
+  const next = {...chooserOf(s), ...(again ? {name: "open", home: s.keep.home, proxy: s.proxy} : {})}
+  return {state: next, do: [front(next, {chooser: s.notices})]}
 }
 
-// The chooser's state after a departure: main keeps to none.
-const chooserOf = (s) => ({name: "chooser", accountRoad: s.accountRoad, screen: s.screen, readyURL: s.readyURL, railURL: s.railURL,
-  updateURL: s.updateURL, home: "", account: "", proxy: "", returning: null, notices: s.notices, leaves: s.leaves, seen: s.seen})
+// The chooser's state, main keeping to none.
+const chooserOf = (s) => ({name: "chooser", screen: s.screen, readyURL: s.readyURL, railURL: s.railURL,
+  updateURL: s.updateURL, signedIn: s.signedIn, opening: s.opening, home: "", proxy: "", notices: s.notices, leaves: s.leaves, seen: s.seen})
+
+// The account window's opening ended without its page's answer.
+const closed = (s) => s.opening
+  ? {state: {...s, opening: null}, do: [{unaccount: true}, {send: {type: "account-closed", fields: {id: s.opening.id}}}]} : same(s)
 
 /**
  * The state after event `e` in state `s`, and the effects that carry it
- * out: {state, do: [effect]}. A home's setup token and invitation code
- * live for its attempt alone: from that home message while it is
- * proposed, and no longer, however the attempt ends (opened, a lock, an
- * end or a quit); each travels on only in the root effect of its opening.
+ * out: {state, do: [effect]}.
  */
-export function step(s, e) {
-  const next = advance(s, e)
-  return rerouted(s, (next.state.setup || next.state.invite) && next.state.name !== "proposed"
-    ? {...next, state: {...next.state, setup: "", invite: ""}} : next)
-}
+export const step = (s, e) => rerouted(s, advance(s, e))
 
-// Off the passkey road a CYFR opens in the content's session, memory's,
-// which shows the chooser first: it is given the route of a CYFR proposed
+// A CYFR opens in the content's session, memory's, which shows the chooser
+// first: it is given the route of a CYFR proposed
 // with one, and its own setting back as soon as main keeps to no CYFR with
 // one (a proposal that opened nothing, a newer one with none, a lock or a
 // departure that keeps to none), so no dead route outlives its CYFR there.
-// On the passkey road a CYFR opens in its kept session, which is given the
-// route as it is made (app.js), and memory's takes none.
 function rerouted(s, next) {
   const [was, now] = [routeOf(s), routeOf(next.state)]
-  if (s.accountRoad || was === now || next.state.name === "ended") return next
+  if (was === now || next.state.name === "ended") return next
   return {...next, do: [{route: {proxy: now}}, ...next.do]}
 }
 
@@ -428,53 +389,59 @@ function advance(s, e) {
       // The box's screen shows the rail and Update CYFR as a desktop does.
       const rail = e.message?.rail ?? ""
       const update = e.message?.update ?? ""
-      if (s.name !== "starting" || !e.url.startsWith(LOOPBACK + "/bootstrap/#token=") || !rail.startsWith(LOOPBACK + "/rail/#read=") ||
+      if (s.name !== "starting" || !e.url.startsWith(LOOPBACK + "/bootstrap/#token=") || (s.screen ? !railURL(rail) : rail && !railURL(rail)) ||
         !update.startsWith(LOOPBACK + "/update/#read=")) {
         return stopped(s, "its first page was not the chooser")
       }
       // The app the update opened again opens Update CYFR on its record,
       // once: a cyfr started again later opens nothing by itself.
-      return {state: {...s, name: "chooser", readyURL: e.url, railURL: rail, updateURL: update, updated: false},
-        do: [{say: "ready"}, {rail: {url: rail}}, {chooser: s.notices},
-          ...(s.updated ? [{update: {url: update + "&updated=1"}}] : [])]}
+      const next = {...s, name: "chooser", readyURL: e.url, railURL: rail, updateURL: update, signedIn: rail !== "", updated: false}
+      return {state: next, do: [{say: "ready"}, rail ? {rail: {url: rail}} : {unrail: true}, front(next, {chooser: s.notices}),
+        ...(s.updated ? [{update: {url: update + "&updated=1"}}] : [])]}
     }
+    // The account's key open: the app shows its CYFRs.
+    case "signed-in": {
+      const rail = e.message?.rail ?? ""
+      if (s.name === "starting" || s.screen || !railURL(rail)) return stopped(s, "it signed in where nobody could")
+      const next = {...chooserOf(s), signedIn: true, opening: null, railURL: rail}
+      return {state: next, do: [{say: "signed in"}, {unaccount: true}, {close: true}, {rail: {url: rail}}, {chooser: s.notices}]}
+    }
+    // No account's key open, for whatever reason, or a sign-in that came to
+    // nothing: the sign-in alone shows, loaded anew for what it has to say.
+    case "signed-out": {
+      if (s.name === "starting" || s.screen) return stopped(s, "it signed out where nobody could")
+      const next = {...chooserOf(s), signedIn: false, opening: null, railURL: "", notices: []}
+      return {state: next, do: [{say: "signed out"}, {unaccount: true}, {unupdate: true}, {close: true}, {unrail: true}, {signin: true}]}
+    }
+    // The account window, opened for the person's press on the sign-in, in
+    // place of one open.
+    case "account":
+      if (s.name !== "chooser" || s.signedIn) return same(s) // from before a sign-in
+      if (!accountOpens(e.message.url)) return stopped(s, "it named an account page this app does not open")
+      return same({...s, opening: {id: e.message.id, url: e.message.url}}, [{account: {url: e.message.url}}])
     case "home": {
-      // The box's screen makes its first person by the device's pages: a
-      // home's setup token is dropped as it arrives, so none is ever held.
-      // An invitation is taken at the CYFR's invitation page, with the
-      // account's passkey: off the passkey road its code is dropped the
-      // same way, the device's first hello bringing it instead.
-      const {setup: _dropped, ...rest} = e.message
-      const taken = s.screen ? rest : e.message
-      const {invite: _unused, ...uninvited} = taken
-      const m = s.accountRoad ? taken : uninvited
+      const m = e.message
       // An attempt's number only goes up: a home not above the highest
       // proposed, and the one queued, changes nothing, in any state.
       if (Number.isSafeInteger(m.attempt) && m.attempt <= s.seen) return same(s)
       const seen = Number.isSafeInteger(m.attempt) ? m.attempt : s.seen
-      // From before the lock.
-      if (s.name === "locking") return same({...s, seen})
+      // From before the lock, or before the account signed out.
+      if (s.name === "locking" || !s.signedIn && s.name === "chooser") return same({...s, seen})
       if (!["chooser", "proposed"].includes(s.name) || !homeMessage(m)) {
         return stopped(s, "it named a CYFR this app does not open")
       }
-      return {state: {...s, name: "proposed", home: m.home, account: m.account, attempt: m.attempt, seen, setup: m.setup ?? "",
-        invite: m.invite ?? "", proxy: m.proxy ?? "", returning: null},
+      return {state: {...s, name: "proposed", home: m.home, attempt: m.attempt, seen, proxy: m.proxy ?? ""},
         do: [{say: `home: ${m.home}`}, {send: {type: "home-ready", fields: {home: m.home, attempt: m.attempt}}}]}
     }
     case "opened":
-      if (s.name === "locking") return same(s) // from before the lock
-      if (s.name !== "proposed" || e.home !== s.home || e.message.attempt !== s.attempt) {
+      if (s.name === "locking" || !s.signedIn && s.name === "chooser") return same(s) // from before the lock, or the sign-out
+      if (s.name !== "proposed" || e.home !== s.home || e.message.attempt !== s.attempt ||
+        (s.screen ? e.url !== undefined : parse(e.url)?.origin !== s.home)) {
         return stopped(s, "it opened a CYFR this app was not keeping to")
       }
-      // On the passkey road main loads the CYFR's own page: its setup page
-      // while no one is set up there (home's setup token, held until here
-      // and no longer), its invitation page for an invitation's link
-      // (home's invitation code, the same way), else its root. On the
-      // six-word road the chooser goes to the device's pages.
-      return s.accountRoad
-        ? same({...s, name: "open", setup: "", invite: "", notices: []}, [{root: {home: s.home, path: "/",
-          ...(s.setup ? {setup: s.setup} : s.invite ? {invite: s.invite} : {})}}])
-        : same({...s, name: "open", setup: ""})
+      // The app loads the CYFR's page its key signs in; on the box's screen
+      // the chooser goes on to the device's pages.
+      return s.screen ? same({...s, name: "open"}) : same({...s, name: "open", notices: []}, [{page: {url: e.url}}])
     case "locked": {
       const m = e.message
       if (s.name === "starting") return same(s)
@@ -495,26 +462,16 @@ function advance(s, e) {
     // itself: the chooser it shows says why (unleft), so it resumes none.
     case "late":
       if (s.name !== "locking" || !s.departing || e.id !== s.departing) return same(s)
-      return {state: {...initial(s.accountRoad, s.screen), notices: adding(s.notices, "unleft")},
+      return {state: {...initial(s.screen), notices: adding(s.notices, "unleft")},
         do: [{say: "cyfr did not let go of the CYFR left in time: starting it again"}, {restart: true}]}
-    // cyfr asks for a store of a CYFR it forgets to be erased; never the
-    // open one's, which cyfr does not forget.
-    case "erase": {
-      const m = e.message
-      const open = ["open", "proposed"].includes(s.name) && s.home === m.home || s.name === "locking" && s.before?.home === m.home
-      return same(s, open ? [{send: {type: "erased", fields: {id: m.id, ok: false}}}]
-        : [{erase: {id: m.id, home: m.home, account: m.account ?? ""}}])
-    }
     case "ending":
       return step(s, {type: "gone", why: "the screen shell is ending"})
     case "gone":
       return stopped(s, e.why)
 
     // ---- the system, the windows, the person ----
-    case "forgot": {
-      if (s.name !== "locking" || s.departing) return same(s)
-      return settle({...s, forgotten: true, notices: e.cleared ? s.notices : adding(s.notices, "unforgotten")})
-    }
+    case "forgot":
+      return s.name !== "locking" || s.departing ? same(s) : settle({...s, forgotten: true})
     // The person chose Forget in a row's menu and confirmed it: the CYFR
     // is left first if it is open. On the box's screen the CYFR open is
     // not forgotten from its own row (cyfr refuses it): from This box.
@@ -523,6 +480,10 @@ function advance(s, e) {
       if (s.screen && s.name === "open" && s.home === e.home) return same(s)
       return s.name === "open" && s.home === e.home ? away(s, {forget: e.home})
         : same(s, [{send: {type: "forget", fields: {home: e.home}}}])
+    case "rename-chosen":
+      return same(s, s.signedIn && e.home ? [{rename: {home: e.home}}] : [])
+    case "sign-out-chosen":
+      return same(s, s.signedIn && !s.screen ? [{send: {type: "sign-out"}}] : [])
     case "lost":
       if (!s.screen) return same(s, e.window === "child" ? [] : [{reload: true}])
       return ["starting", "locking"].includes(s.name) ? same(s)
@@ -534,39 +495,27 @@ function advance(s, e) {
     // Update CYFR's window closed: the offer it showed is dropped.
     case "update-closed":
       return same(s, [{send: {type: "update-closed"}}])
-
-    // The content window's top frame, as the engine reports it, read for
-    // the answer on its way there (`returning`) alone.
-    case "started":
-      return s.returning?.at === "sent" && e.sameDocument && e.url === s.returning.url
-        ? same({...s, returning: {url: e.url, at: "landing"}}) : withdrawn(s)
-    case "delivered":
-      return s.returning?.at === "landing" ? same(s) : withdrawn(s)
-    case "landed":
-      return withdrawn(s, s.returning?.at === "landing" && e.url === s.returning.url ? [{reload: true}] : [])
-    case "committed":
-      return withdrawn(s)
     case "load-failed":
       if (s.screen && e.code !== ABORTED && parse(e.url)?.origin === LOOPBACK && !["starting", "locking"].includes(s.name)) {
         return lock(s, `the device's own page did not load (${e.code})`)
       }
-      if (e.code === ABORTED || s.name !== "open" || parse(e.url)?.origin !== s.home) return withdrawn(s)
-      return withdrawn(s, [{say: `unanswered: the CYFR's page did not load (${e.code})`}, {back: adding(s.notices, "unanswered")}])
-    case "load-ended":
-      return e.url === s.returning?.url ? withdrawn(s) : same(s)
+      if (e.code === ABORTED || s.name !== "open" || parse(e.url)?.origin !== s.home) return same(s)
+      return s.screen ? same(s, [{say: `unanswered: the CYFR's page did not load (${e.code})`}, {back: adding(s.notices, `unanswered ${s.home}`)}])
+        : away(s, {connect: s.home}, `the CYFR's page did not load (${e.code})`)
     // A content session could not be given the route of the CYFR main
     // keeps to by its link (app.js): nothing of that CYFR's loaded there,
     // and loading it without the route would send its requests to this
-    // computer's own loopback. The lock closes it, and its chooser says
+    // computer's own loopback. It is closed, and the chooser says
     // why (unrouted).
-    case "unrouted":
+    case "unrouted": {
       if (!routeOf(s) || ["starting", "locking"].includes(s.name)) return same(s)
-      return lock({...s, notices: adding(s.notices, "unrouted")}, "the way to the CYFR could not be set")
+      const notice = `unrouted ${s.home}`
+      return s.screen ? lock({...s, notices: adding(s.notices, notice)}, "the way to the CYFR could not be set")
+        : away(s, {notice}, "the way to the CYFR could not be set")
+    }
 
     // A load in a window of the content's own (the content window or a
-    // confirmation window): a hop or being sent to sign in acts, from the
-    // content window alone. Nothing loads before
-    // ready or while locking.
+    // confirmation window). Nothing loads before ready or while locking.
     case "navigate": {
       if (["starting", "locking"].includes(s.name)) return {state: s, allow: false, do: []}
       const act = pressed(s, e)
@@ -574,55 +523,48 @@ function advance(s, e) {
       // The rail's page and Update CYFR's load nothing: a press is an act
       // or nothing.
       if (e.window === "rail" || e.window === "update") return {state: s, allow: false, do: []}
-      const where = contentNavigation(e, kept(s))
-      if (where === "allow") {
-        if (sentToSignIn(s, e)) return {...lock(s, "the CYFR asks for a sign-in"), allow: false}
-        return {state: s, allow: true, do: []}
-      }
-      return {state: s, allow: false, do: []}
+      if (contentNavigation(e, kept(s)) !== "allow") return {state: s, allow: false, do: []}
+      if (sentToSignIn(s, e)) return {...away(s, {connect: s.home}, "the CYFR ended its pages' session"), allow: false}
+      return {state: s, allow: true, do: []}
     }
     // A window.open of the content's page (`by`, the document its top
-    // frame committed): the device's confirmation windows, a confirmation
-    // hop, or a web link of the CYFR open's own page or of the device's
+    // frame committed): the device's confirmation windows, or a web link of
+    // the CYFR open's own page or of the device's
     // (its terms), which the person's browser opens and the app never does.
     // The box's screen has no browser of the person's.
     case "open-window": {
       if (["starting", "locking"].includes(s.name)) return {state: s, open: "deny", do: []}
       const what = contentOpen(e.url, kept(s), e.by)
-      if (what === "external") return {state: s, open: "deny", do: s.screen ? [] : [{external: {url: e.url}}]}
-      return {state: s, open: what === "child" ? "child" : "deny", do: what === "hop" ? [{hop: {url: e.url, kind: "confirmation"}}] : []}
+      return {state: s, open: what === "child" ? "child" : "deny",
+        do: what === "external" && !s.screen ? [{external: {url: e.url}}] : []}
     }
-    // A load in the account window: its top frame shows the ceremony or
-    // answers (ACTS), as the kind of ceremony the content window now showing
-    // began (`kind`, none otherwise); anything else ends the ceremony, and so
-    // does every top-frame load before ready and while locking, when no
-    // ceremony may go on. A frame loads nothing and ends nothing, ever.
-    // A navigation the account window's top frame started, however it
-    // began: a page that takes a request goes on only as the one reader
-    // reads it for the ceremony shown; anything else ends the ceremony but
-    // the CYFR's /login, the answer's address. Only the page's own
-    // navigation reaches that (main cancels it every time, so it never
-    // lands here for a history move or a reload to find), and the engine
-    // raises will-navigate after this, where the act takes it or ends the
-    // ceremony.
-    case "account-started": {
-      const where = ["starting", "locking"].includes(s.name) ? "block" : accountLoad(e.url, kept(s), e.kind)
-      return where === "allow" || where === "return" ? same(s) : same(s, [{unhop: true}])
-    }
-    // The account window's top-frame load failed (main passes no ABORTED
-    // one, and only main observes it): the ceremony ends, and a sign-in's
-    // person is told the account pages it was sent to could not be reached.
-    case "account-failed":
-      return e.kind === "sign-in" && s.name === "open"
-        ? same(s, [{unhop: true}, {unreachable: {account: s.account}}])
-        : same(s, [{unhop: true}])
+
+    // ---- the account window ----
+
+    // A navigation its top frame started, however it began (the page's own,
+    // a reload, a history move, a change of fragment): its opening's own
+    // addresses or its page's answer, or the opening ends.
+    case "account-started":
+      return s.opening && (accountLoad(e.url, s.opening.url) || accountDone(e.url, s.opening.url) !== null) ? same(s) : closed(s)
+    // What can still be refused before its request is sent. A frame loads
+    // nothing and ends nothing, ever.
     case "account-navigate": {
       if (e.target !== "top") return {state: s, allow: false, do: []}
-      if (["starting", "locking"].includes(s.name)) return {state: s, allow: false, do: [{unhop: true}]}
-      if (accountLoad(e.url, kept(s), e.kind) === "allow") return {state: s, allow: true, do: []}
-      const act = pressed(s, e)
-      return act ? act.then(s, e) : {state: s, allow: false, do: [{unhop: true}]}
+      return s.opening && accountLoad(e.url, s.opening.url) ? {state: s, allow: true, do: []} : {...closed(s), allow: false}
     }
+    // Its page changed its own address without loading another, which is how
+    // it ends (tests/fixtures/app_sign_in.json, dones): cyfr judges what it
+    // says, against the attempt it drew.
+    case "account-landed": {
+      const fragment = s.opening ? accountDone(e.url, s.opening.url) : null
+      if (fragment === null) return same(s)
+      return {state: {...s, opening: null}, do: [{unaccount: true}, {send: {type: "account-done", fields: {id: s.opening.id, fragment}}}]}
+    }
+    // Closed by the person, its page lost, or a load of it failed.
+    case "account-gone":
+      return closed(s)
   }
   return same(s)
 }
+
+const railURL = (url) => url.startsWith(LOOPBACK + "/rail/#read=")

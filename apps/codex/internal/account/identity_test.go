@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -165,6 +166,39 @@ func TestIdentity_ChainsWalkToTheirStateOrRefusal(t *testing.T) {
 		r, ok := err.(*Refusal)
 		if !ok || r.Reason != c.Error.Reason || r.Index != c.Error.Index || r.Field != c.Error.Field || r.Kind != c.Error.Kind {
 			t.Errorf("%s: %+v, want %+v", c.Name, err, *c.Error)
+		}
+	}
+}
+
+// A log shows a key taken off once it listed it and lists it no more, by a
+// removal or by a recovery that replaced it, and shows nothing of a key it has
+// not listed yet.
+func TestIdentity_AKeyIsTakenOffOnlyOnceListed(t *testing.T) {
+	v := readIdentity(t)
+	steps := []struct {
+		entry string
+		off   []string
+	}{
+		{"alice_genesis", nil},
+		{"alice_add_device_1", nil},
+		{"alice_add_passkey_1", nil},
+		{"alice_add_device_2_by_passkey", nil},
+		{"alice_remove_device_1", []string{"device_1"}},
+		{"alice_add_recovery", []string{"device_1"}},
+		{"alice_recover", []string{"device_1", "passkey_1", "device_2"}},
+		{"alice_readd_device_1", []string{"passkey_1", "device_2"}},
+	}
+	var log []any
+	for _, step := range steps {
+		log = append(log, v.Entries[step.entry].Entry)
+		s, err := Walk(log)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{"device_1", "passkey_1", "device_2"} {
+			if got := s.TakenOff(v.Keys[name].Kid); got != slices.Contains(step.off, name) {
+				t.Errorf("after %s, %s taken off: %v", step.entry, name, got)
+			}
 		}
 	}
 }

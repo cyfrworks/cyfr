@@ -27,9 +27,8 @@ type Discovered struct {
 // ServiceOf is directory as the account service of the CYFR at home, when
 // the app may open that CYFR with it: an https account service, and no
 // other. No CYFR serves accounts, so no plain http origin is one, a CYFR's
-// own private address included. The app's main process holds the same
-// rule (apps/codex/desktop/src/policy.js homeMessage;
-// tests/fixtures/desktop-process.json, account_services).
+// own private address included (tests/fixtures/desktop-process.json,
+// account_services).
 func ServiceOf(home, directory string) (Discovered, bool) {
 	origin, _, ok := DirectoryOrigin(directory)
 	if !ok || !IsHome(home) || !strings.HasPrefix(directory, "https://") {

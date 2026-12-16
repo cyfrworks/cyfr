@@ -131,11 +131,63 @@ func openSoftware(b *SoftwareBlob, passphrase, aad []byte) ([]byte, error) {
 func passphraseAEAD(passphrase, salt []byte, cost argonCost) (cipher.AEAD, error) {
 	key := argon2.IDKey(passphrase, salt, cost.time, cost.memoryKiB, argonThreads, argonKeyLen)
 	defer clear(key)
+	return aeadOf(key)
+}
+
+// aeadOf is AES-256-GCM under key.
+func aeadOf(key []byte) (cipher.AEAD, error) {
 	block, err := aes.NewCipher(key)
 	if err != nil {
 		return nil, err
 	}
 	return cipher.NewGCM(block)
+}
+
+// WrappedBlob is a seed encrypted with AES-256-GCM under the wrapping key
+// the system's key store keeps. The wrapping key is 32 random bytes, so
+// nothing is derived.
+type WrappedBlob struct {
+	Nonce      []byte `json:"nonce"`
+	Ciphertext []byte `json:"ciphertext"`
+}
+
+// WrapSize is the wrapping key's length, an AES-256 key's.
+const WrapSize = 32
+
+// sealWrapped encrypts seed under wrap with a fresh nonce.
+func sealWrapped(seed, wrap, aad []byte) (*WrappedBlob, error) {
+	if len(wrap) != WrapSize {
+		return nil, fmt.Errorf("%w: the wrapping key is %d bytes", ErrSecretShape, len(wrap))
+	}
+	aead, err := aeadOf(wrap)
+	if err != nil {
+		return nil, err
+	}
+	b := &WrappedBlob{Nonce: make([]byte, nonceSize)}
+	if _, err := rand.Read(b.Nonce); err != nil {
+		return nil, err
+	}
+	b.Ciphertext = aead.Seal(nil, b.Nonce, seed, aad)
+	return b, nil
+}
+
+// openWrapped decrypts b's seed with wrap. The caller erases it.
+func openWrapped(b *WrappedBlob, wrap, aad []byte) ([]byte, error) {
+	if len(wrap) != WrapSize {
+		return nil, fmt.Errorf("%w: the wrapping key is %d bytes", ErrSecretShape, len(wrap))
+	}
+	if len(b.Nonce) != nonceSize {
+		return nil, errors.New("the key record's nonce has the wrong length")
+	}
+	aead, err := aeadOf(wrap)
+	if err != nil {
+		return nil, err
+	}
+	seed, err := aead.Open(nil, b.Nonce, b.Ciphertext, aad)
+	if err != nil {
+		return nil, ErrWrongSecret
+	}
+	return seed, nil
 }
 
 // GeneratePassphrase draws six words uniformly from the 2048-word list, 11

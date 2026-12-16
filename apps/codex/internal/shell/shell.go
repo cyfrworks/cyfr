@@ -8,6 +8,10 @@
 // literal loopback to a box's screen or the CYFR app. Through the device
 // channel the device proves the person to a CYFR.
 //
+// The CYFR app's account is the app's, not a CYFR's: one Shell signs in to
+// it (SignIn), the app holds its key open, and the Shell at each CYFR
+// borrows that key (Config.Held), so nothing is typed there.
+//
 // The PIN opens the device's key (internal/holder) in this package alone
 // and goes nowhere else:
 // a CYFR receives only signatures, never a PIN, a passphrase or anything
@@ -52,6 +56,7 @@ import (
 	"github.com/cyfr/codex/internal/holder"
 	"github.com/cyfr/codex/internal/link"
 	"github.com/cyfr/codex/internal/ops"
+	"github.com/cyfr/codex/internal/presence"
 	"github.com/cyfr/codex/internal/refusal"
 )
 
@@ -96,6 +101,27 @@ type Config struct {
 	// Connect does (link.Tunnel.Ask): link.ErrNotLetIn is its silence. nil
 	// for any other CYFR.
 	Ask func(context.Context) error
+	// Style is the pages' style; "" is the box's screen's.
+	Style string
+	// Wrap is the key this system's key store keeps for the person, which
+	// opens a key encrypted under it (holder.Record.ByStore), nil for a
+	// system that keeps none. ByStore makes a key here so, with no PIN,
+	// where the system can also ask whether they are there.
+	Wrap    []byte
+	ByStore bool
+	// Prove asks the person, by the system's own prompt, to show they are
+	// there, before a key Wrap opens is opened again; presence.Prove unless
+	// a test replaces it.
+	Prove func(ctx context.Context, reason string) error
+	// Held, in the CYFR app, is its account's key, which the app holds open
+	// for its every CYFR: Open connects with it, and no lock of this shell
+	// erases it.
+	Held *holder.Key
+	// Lost, in the CYFR app, is told once a channel that ended under this
+	// shell has been closed.
+	Lost func()
+	// SignIn makes this the app's sign-in, at no CYFR; nil for any other.
+	SignIn *SignIn
 	// Passphrase holds the passphrase a software setup showed for every
 	// shell of one run of the program (the CYFR app's or a box's screen),
 	// so a setup left and come back to keeps the one it showed; nil holds
@@ -275,8 +301,8 @@ type Shell struct {
 	locks   []map[string]any
 	renewal *time.Timer
 	notice  string
-	// typed is the name the last Set up or Make my account form carried,
-	// drawn into its field again where that form is shown after a refusal.
+	// typed is the name given last to get one, drawn into its field again
+	// where that page is shown after a refusal.
 	typed string
 	// unreached marks a lock CYFR's going away made, or an unlock that met
 	// its silence over the link, while its sentence is the notice: a
@@ -485,6 +511,12 @@ func New(cfg Config) (*Shell, error) {
 	if cfg.Chip == nil {
 		cfg.Chip = holder.ChipPresent
 	}
+	if cfg.Style == "" {
+		cfg.Style = style
+	}
+	if cfg.Prove == nil {
+		cfg.Prove = presence.Prove
+	}
 	if cfg.Restart == nil {
 		cfg.Restart = func() {}
 	}
@@ -503,7 +535,7 @@ func New(cfg Config) (*Shell, error) {
 	if cfg.Directory == "" {
 		cfg.Directory = account.DefaultDirectory
 	}
-	if cfg.Clients == nil {
+	if cfg.Clients == nil && cfg.SignIn == nil {
 		entry, err := Homes(filepath.Join(filepath.Dir(cfg.Record), "homes.json")).Entry(cfg.Address)
 		if err != nil {
 			return nil, fmt.Errorf("this device's list of CYFRs cannot be read (%v)", err)
@@ -519,8 +551,10 @@ func New(cfg Config) (*Shell, error) {
 	case !errors.Is(err, fs.ErrNotExist):
 		return nil, fmt.Errorf("this device's key record %s cannot be read (%v)", cfg.Record, err)
 	}
-	if s.here, err = cfg.Clients.Load(); err != nil {
-		return nil, fmt.Errorf("this device's standing at %s cannot be read (%v)", cfg.Address, err)
+	if cfg.Clients != nil {
+		if s.here, err = cfg.Clients.Load(); err != nil {
+			return nil, fmt.Errorf("this device's standing at %s cannot be read (%v)", cfg.Address, err)
+		}
 	}
 	if s.unfinished, err = s.readAttempt(); err != nil {
 		return nil, fmt.Errorf("the account this device was making cannot be read (%v)", err)
@@ -697,8 +731,11 @@ const (
 
 // View is what a page draws.
 type View struct {
-	Page    Page
-	Kind    holder.Kind
+	Page Page
+	Kind holder.Kind
+	// Store is whether the system's key store opens this device's key, or
+	// would the one its setup makes, so that nothing is typed for it.
+	Store   bool
 	Chip    bool
 	Notice  string
 	Storage disk.Report
@@ -832,7 +869,7 @@ func (s *Shell) drawPassphrase(ctx context.Context) string {
 	}
 	defer give()
 	s.refresh()
-	if s.rec != nil || (s.cfg.Chip() && s.passphrase() == "") || s.keyElsewhere() {
+	if s.rec != nil || s.cfg.ByStore || (s.cfg.Chip() && s.passphrase() == "") || s.keyElsewhere() {
 		return ""
 	}
 	if !s.current() {
@@ -884,8 +921,12 @@ func (s *Shell) known() View {
 			v.TermsTitle, v.TermsText = s.text.terms.Title, s.text.terms.Markdown
 		}
 	}
+	v.Store = s.cfg.ByStore
 	if s.rec != nil {
-		v.Kind = s.rec.Kind
+		v.Kind, v.Store = s.rec.Kind, s.rec.ByStore()
+	}
+	if s.rec != nil && s.cfg.SignIn != nil {
+		v.Name = s.rec.Handle
 	}
 	switch m := s.making; {
 	case s.rec == nil:
@@ -1012,6 +1053,9 @@ type Unbound struct {
 
 func (u *Unbound) Error() string { return u.Sentence }
 
+// Sentence is what the person reads for err, a failure of this package's.
+func Sentence(err error) string { return sentence(err) }
+
 // sentence is what the person reads for a failure of this screen.
 func sentence(err error) string {
 	var locked unwatchedError
@@ -1038,12 +1082,18 @@ func sentence(err error) string {
 		return fmt.Sprintf("CYFR is refusing attempts for the moment. Try again in %d %s.", refusing.Seconds, unit)
 	case errors.As(err, &refused):
 		return refused.Message
+	case errors.Is(err, presence.ErrNotProved):
+		return "This computer did not get your confirmation, so nothing was done. Try again."
+	case errors.Is(err, errUnanswered):
+		return "Nobody answered this computer's prompt, so nothing was done. Try again."
+	case errors.Is(err, presence.ErrUnavailable):
+		return fmt.Sprintf("This computer could not ask for your confirmation (%v). Check that its login password, Touch ID or Windows Hello is set up, then try again.", err)
 	case errors.Is(err, holder.ErrWrongSecret), errors.Is(err, holder.ErrSecretShape):
 		return "That is not this device's PIN or passphrase. Nothing was sent anywhere."
 	case errors.Is(err, holder.ErrLockedOut):
 		return "Too many wrong PINs: this device's chip takes one more try every ten minutes."
 	case errors.Is(err, ErrRevoked):
-		return "CYFR does not take this device now: it was removed, CYFR does not admit your account, or CYFR was restored from a backup, which suspends every device. Unlocking it again asks CYFR again."
+		return "CYFR does not take this device now: it was removed, CYFR does not admit your account, or CYFR was restored from a backup, which suspends every device. Trying again asks CYFR again."
 	case errors.Is(err, ErrUnavailable):
 		return "CYFR could not be reached. Check that it is running, then try again."
 	case errors.Is(err, errTicketUnread):
@@ -1057,7 +1107,7 @@ func sentence(err error) string {
 	case errors.As(err, &dir) && dir.Code == "gone":
 		return "That account was closed."
 	case errors.As(err, &dir) && dir.Code == "not_found":
-		return "No account is listed by that name."
+		return "No one has that @name yet."
 	case errors.As(err, &intent):
 		return intent.Error() + "."
 	}
@@ -1068,6 +1118,9 @@ func sentence(err error) string {
 // same both times, six digits for the chip, or the passphrase the page
 // showed where there is no chip. It answers whether the chip holds it.
 func (s *Shell) checkSecret(secret, again []byte) (bool, error) {
+	if s.cfg.ByStore {
+		return false, nil // the system's key store keeps it: nothing is typed
+	}
 	if string(secret) != string(again) {
 		s.say("The two entries differ. Enter the same one twice.")
 		return false, errors.New("differ")
@@ -1097,8 +1150,10 @@ func (s *Shell) checkSecret(secret, again []byte) (bool, error) {
 func (s *Shell) Make(secret, again []byte) { s.makeKey(context.Background(), secret, again) }
 
 // makeKey is Make, answering the passphrase it drew when the chip could
-// not keep the PIN, or "".
-func (s *Shell) makeKey(ctx context.Context, secret, again []byte) (drawn string) {
+// not keep the PIN, or "". In the app the key stays open for the approval to
+// sign in with (enrollByPage), and proof is what it issues, or "": the
+// person typed its PIN or passphrase a moment ago.
+func (s *Shell) makeKey(ctx context.Context, secret, again []byte) (proof, drawn string) {
 	defer erase(secret, again)
 	_, give, ok := s.take(ctx)
 	if !ok {
@@ -1114,7 +1169,19 @@ func (s *Shell) makeKey(ctx context.Context, secret, again []byte) (drawn string
 	if s.keyElsewhere() {
 		return
 	}
-	_, _ = s.newRecord(secret, again)
+	rec, err := s.newRecord(secret, again)
+	if err != nil || s.cfg.SignIn == nil {
+		return
+	}
+	key, err := s.openRecord(rec, secret)
+	if err != nil {
+		return // the approval leaves it locked, for its PIN or passphrase
+	}
+	if !s.current() {
+		key.Erase()
+		return
+	}
+	s.key, proof = key, s.issueProof()
 	return
 }
 
@@ -1127,15 +1194,20 @@ func (s *Shell) drawnSince(before string, drawn *string) {
 	}
 }
 
-func (s *Shell) newRecord(secret, again []byte) (*holder.Record, error) {
+// drawRecord draws this device's key, kept under the system's key store, or
+// the PIN or passphrase given twice, and writes it nowhere.
+func (s *Shell) drawRecord(secret, again []byte) (*holder.Record, error) {
 	chip, err := s.checkSecret(secret, again)
 	if err != nil {
 		return nil, err
 	}
 	var rec *holder.Record
-	if chip {
+	switch {
+	case s.cfg.ByStore:
+		rec, err = holder.NewWrapped(s.cfg.Wrap)
+	case chip:
 		rec, err = holder.NewChip(secret)
-	} else {
+	default:
 		rec, err = holder.NewSoftware(secret)
 	}
 	if !s.current() {
@@ -1148,6 +1220,15 @@ func (s *Shell) newRecord(secret, again []byte) (*holder.Record, error) {
 	}
 	if err != nil {
 		s.say("This device could not make its key: %v.", err)
+		return nil, err
+	}
+	return rec, nil
+}
+
+// newRecord is drawRecord, its record written where none is.
+func (s *Shell) newRecord(secret, again []byte) (*holder.Record, error) {
+	rec, err := s.drawRecord(secret, again)
+	if err != nil {
 		return nil, err
 	}
 	err = rec.Create(s.cfg.Record)
@@ -1165,6 +1246,44 @@ func (s *Shell) newRecord(secret, again []byte) (*holder.Record, error) {
 	return rec, nil
 }
 
+// openRecord opens rec with the PIN or passphrase in secret, or with the
+// system's key store's key.
+func (s *Shell) openRecord(rec *holder.Record, secret []byte) (*holder.Key, error) {
+	if rec.ByStore() {
+		secret = s.cfg.Wrap
+	}
+	return openKey(rec, secret)
+}
+
+// fresh opens rec's key again for one act of the person's, never the key
+// held open: with the PIN or passphrase in secret, or, where the system's key
+// store opens it, once the system's prompt found them there, saying reason.
+// Why it did not open is said, but to a window closed at the prompt: the next
+// one to open would show it.
+func (s *Shell) fresh(ctx context.Context, rec *holder.Record, secret []byte, reason string) (key *holder.Key, err error) {
+	if rec.ByStore() {
+		err = s.cfg.Prove(ctx, reason)
+	}
+	switch {
+	case errors.Is(err, context.Canceled):
+		return nil, err
+	case errors.Is(err, context.DeadlineExceeded):
+		err = errUnanswered
+	case err == nil && !s.current():
+		err = errLocked
+	case err == nil:
+		key, err = s.openRecord(rec, secret)
+	}
+	if err != nil {
+		s.say("%s", s.sentence(err))
+	}
+	return key, err
+}
+
+// errUnanswered is the system's prompt left standing until the time of the
+// action that asked it was over.
+var errUnanswered = errors.New("nobody answered the system's prompt")
+
 // Setup makes this device's key and an account whose first key it is,
 // named name, its policy accepted when the directory names one: the key is
 // written and held open, and the account's recovery code is shown, before
@@ -1176,14 +1295,16 @@ func (s *Shell) Setup(ctx context.Context, name, accepted string, secret, again 
 
 // setup is Setup, answering the proof the opened key issues, or "" when
 // the key was not opened, and the passphrase it drew when the chip could
-// not keep the PIN, or "".
-func (s *Shell) setup(ctx context.Context, name, accepted string, secret, again []byte) (proof, drawn string) {
+// not keep the PIN, or "". named is that the PIN or passphrase is asked next:
+// none was given yet, with a name nobody has, or one that did not serve.
+func (s *Shell) setup(ctx context.Context, name, accepted string, secret, again []byte) (proof, drawn string, named bool) {
 	defer erase(secret, again)
 	ctx, give, ok := s.take(ctx)
 	if !ok {
 		return
 	}
 	defer give()
+	name = typedName(name)
 	s.typed = name
 	defer s.drawnSince(s.passphrase(), &drawn)
 	s.refresh()
@@ -1194,10 +1315,14 @@ func (s *Shell) setup(ctx context.Context, name, accepted string, secret, again 
 	if s.keyElsewhere() {
 		return
 	}
+	if len(secret) == 0 && !s.cfg.ByStore {
+		_, named = s.checkNew(ctx, name, accepted)
+		return
+	}
 	// The PIN or passphrase is checked before the account service is
 	// asked anything, so a refused one is said even with it out of reach.
 	if _, err := s.checkSecret(secret, again); err != nil {
-		return
+		return "", "", true
 	}
 	c, ok := s.checkNew(ctx, name, accepted)
 	if !ok {
@@ -1207,7 +1332,7 @@ func (s *Shell) setup(ctx context.Context, name, accepted string, secret, again 
 	if err != nil {
 		return
 	}
-	key, err := openKey(rec, secret)
+	key, err := s.openRecord(rec, secret)
 	if err != nil {
 		s.say("%s", s.sentence(err))
 		return
@@ -1239,32 +1364,37 @@ func (s *Shell) Create(ctx context.Context, name, accepted string) {
 // createOpened is Create for a page, whose form carries the PIN: the PIN
 // opens the key first, which issues the proof the recovery code is shown
 // to, and the key is erased again. It answers that proof, or "" when the
-// key was not opened, and then nothing is made.
-func (s *Shell) createOpened(ctx context.Context, name, accepted string, secret []byte) string {
+// key was not opened, and then nothing is made; named is setup's.
+func (s *Shell) createOpened(ctx context.Context, name, accepted string, secret []byte) (proof string, named bool) {
 	defer erase(secret)
 	ctx, give, ok := s.take(ctx)
 	if !ok {
-		return ""
+		return "", false
 	}
 	defer give()
+	name = typedName(name)
 	s.typed = name
 	s.refresh()
 	if !s.creatable() {
-		return ""
+		return "", false
 	}
-	key, err := openKey(s.rec, secret)
+	if len(secret) == 0 && !s.rec.ByStore() {
+		_, named = s.checkNew(ctx, name, accepted)
+		return "", named
+	}
+	key, err := s.openRecord(s.rec, secret)
 	erase(secret) // before any network; the deferred one is every other exit's
 	if err != nil {
 		s.say("%s", s.sentence(err))
-		return ""
+		return "", true
 	}
 	key.Erase()
 	if !s.current() {
-		return ""
+		return "", false
 	}
-	proof := s.issueProof()
+	proof = s.issueProof()
 	s.create(ctx, name, accepted)
-	return proof
+	return proof, false
 }
 
 // creatable is whether a key made before waits for an account of its own.
@@ -1383,13 +1513,19 @@ func (s *Shell) readTerms(parent context.Context) {
 	}
 }
 
+// typedName is an @name as a person typed it, the @ the page shows before the
+// field typed again or not.
+func typedName(name string) string { return strings.TrimPrefix(strings.TrimSpace(name), "@") }
+
+const nameShape = "Use lowercase letters, digits and single hyphens, 39 at most."
+
 // checkNew reads the directory's configuration and checks a new account's
 // name and acceptance before anything is made.
 func (s *Shell) checkNew(ctx context.Context, name, accepted string) (account.Config, bool) {
 	// Terms the shell knows already are checked before the account service
 	// is asked, so their refusal is said even with it out of reach.
 	if s.configured && s.terms != nil && accepted != s.terms.Version {
-		s.say("To make your account, accept the terms.")
+		s.say("To get your @name, accept the terms.")
 		return account.Config{}, false
 	}
 	c, err := s.config(ctx)
@@ -1403,18 +1539,18 @@ func (s *Shell) checkNew(ctx context.Context, name, accepted string) (account.Co
 		return c, false
 	}
 	if c.Policy != nil && accepted != c.Policy.Version {
-		s.say("To make your account, accept the terms.")
+		s.say("To get your @name, accept the terms.")
 		return c, false
 	}
 	switch err := account.CheckName(ctx, account.Registry{Origin: c.Registry, Client: s.cfg.Client}, name); {
 	case err == nil:
 		return c, true
 	case errors.Is(err, account.ErrNameTaken):
-		s.say("Someone holds the name @%s. Choose another.", name)
+		s.say("Someone has @%s already. Choose another.", name)
 	case !account.IsHandle(name):
-		s.say("A name is 1 to 39 of a-z, 0-9 and single hyphens inside it.")
+		s.say(nameShape)
 	default:
-		s.say("The name could not be checked (%s). Nothing was made; try again.", s.sentence(err))
+		s.say("@%s could not be checked (%s). Nothing was made; try again.", name, s.sentence(err))
 	}
 	return c, false
 }
@@ -1437,6 +1573,13 @@ func (s *Shell) begin(c account.Config, name, accepted string) {
 		return
 	}
 	s.making = &making{attempt: a, key: key, code: code}
+	if s.cfg.SignIn != nil {
+		// Closed at the recovery code, the app opens on PageResume, whose
+		// Sign in another way gives it up (startOver). A box has no such way
+		// out, so it keeps nothing until the code is saved. saved keeps it
+		// again, and says where it could not.
+		_ = s.saveAttempt(a)
+	}
 }
 
 // asPage runs act for a page's request only when it carries the current
@@ -1595,9 +1738,9 @@ func (s *Shell) rename(ctx context.Context, name string) {
 	if m == nil || !m.taken || s.listedElsewhere(m) {
 		return
 	}
-	name = strings.TrimPrefix(strings.TrimSpace(name), "@")
+	name = typedName(name)
 	if !account.IsHandle(name) {
-		s.say("A name is 1 to 39 of a-z, 0-9 and single hyphens inside it.")
+		s.say(nameShape)
 		return
 	}
 	m.attempt.Name, m.taken = name, false
@@ -1629,11 +1772,11 @@ func (s *Shell) submit(ctx context.Context) {
 	switch {
 	case errors.Is(err, account.ErrNameTaken):
 		m.taken = true
-		s.say("Someone holds the name @%s. Choose another: your account is made, and takes a name once one is free.", m.attempt.Name)
+		s.say("Someone has @%s already. Choose another.", m.attempt.Name)
 		return
 	case errors.Is(err, account.ErrNameReserved):
 		m.taken = true
-		s.say("The name @%s is reserved. Choose another: your account is made, and takes a name once one is free.", m.attempt.Name)
+		s.say("@%s is reserved. Choose another.", m.attempt.Name)
 		return
 	case errors.Is(err, account.ErrPolicyChanged):
 		m.attempt.Accepted = ""
@@ -1644,13 +1787,13 @@ func (s *Shell) submit(ctx context.Context) {
 				s.text = &termsText{policy: *c.Policy, terms: t}
 			}
 		}
-		s.say("The account service's terms changed: accept them to finish.")
+		s.say("The terms changed. Accept them to finish.")
 		return
 	case err != nil:
-		s.say("Your account is not finished: %s", s.sentence(err))
+		s.say("%s", s.sentence(err))
 		return
 	}
-	s.rec.Identifier, s.rec.Directory = m.attempt.Identifier, m.attempt.Directory
+	s.rec.Identifier, s.rec.Directory, s.rec.Handle = m.attempt.Identifier, m.attempt.Directory, m.attempt.Name
 	if err := s.rec.Save(s.cfg.Record); err != nil {
 		s.say("This device could not save its account (%v). Try again.", err)
 		return
@@ -1664,6 +1807,14 @@ func (s *Shell) submit(ctx context.Context) {
 // firstConnection opens the key held since a setup, once its account
 // lists it, or leaves the device locked for its PIN.
 func (s *Shell) firstConnection(ctx context.Context) {
+	if s.key == nil && s.rec.ByStore() {
+		key, err := s.openRecord(s.rec, nil)
+		if err != nil {
+			s.say("%s", s.sentence(err))
+			return
+		}
+		s.key = key
+	}
 	if s.key == nil {
 		return
 	}
@@ -1701,9 +1852,9 @@ func (s *Shell) enroll(ctx context.Context, name string, wait time.Duration, use
 	if s.rec == nil || s.rec.Identifier != "" || s.making != nil || s.unfinished != nil {
 		return
 	}
-	name = strings.TrimPrefix(strings.TrimSpace(name), "@")
+	name = typedName(name)
 	if !account.IsHandle(name) {
-		s.say("A name is 1 to 39 of a-z, 0-9 and single hyphens inside it.")
+		s.say(nameShape)
 		return
 	}
 	c, err := s.config(ctx)
@@ -1715,10 +1866,10 @@ func (s *Shell) enroll(ctx context.Context, name string, wait time.Duration, use
 	var ref *account.Refusal
 	switch {
 	case errors.As(err, &ref) && ref.Reason == "handle_not_found":
-		s.say("No account is called @%s.", name)
+		s.say("No one has @%s yet.", name)
 		return
 	case err != nil:
-		s.say("The name could not be looked up (%s).", s.sentence(err))
+		s.say("@%s could not be looked up (%s).", name, s.sentence(err))
 		return
 	case found.Directory != s.cfg.Directory:
 		// The account service this CYFR uses is the one approved for it;
@@ -1766,7 +1917,7 @@ func (s *Shell) enroll(ctx context.Context, name string, wait time.Duration, use
 		s.say("This machine's key is on another account already, added by another screen here.")
 		return
 	}
-	s.rec.Identifier, s.rec.Directory = found.Identifier, found.Directory
+	s.rec.Identifier, s.rec.Directory, s.rec.Handle = found.Identifier, found.Directory, found.Handle
 	if err := s.rec.Save(s.cfg.Record); err != nil {
 		s.say("This device could not save its account (%v). Try again.", err)
 		return
@@ -1783,8 +1934,12 @@ func (s *Shell) enroll(ctx context.Context, name string, wait time.Duration, use
 // the certificate held here, which that removal retired at this CYFR: the device shows its code again and waits to be approved as a
 // first enrollment does, with the same key, and says hello once listed.
 // A log that cannot be read, or an account that is gone, changes nothing:
-// the unlock goes on and the CYFR decides.
+// the unlock goes on and the CYFR decides. The app's sign-in reads nothing
+// here: its account's key is the app's to check (desktop.Service).
 func (s *Shell) CheckListed(ctx context.Context) {
+	if s.cfg.SignIn != nil {
+		return
+	}
 	ctx, give, ok := s.take(ctx)
 	if !ok {
 		return
@@ -1809,7 +1964,7 @@ func (s *Shell) CheckListed(ctx context.Context) {
 		return
 	}
 	unlisted := *s.rec
-	unlisted.Identifier, unlisted.Directory = "", ""
+	unlisted.Identifier, unlisted.Directory, unlisted.Handle = "", "", ""
 	if err := unlisted.Save(s.cfg.Record); err != nil {
 		s.say("Your account no longer lists this device's key, and this device could not keep that (%v). Try again.", err)
 		return
@@ -1842,10 +1997,9 @@ func (s *Shell) unlock(ctx context.Context, secret []byte) string {
 		s.key.Erase()
 		s.key = nil
 	}
-	key, err := openKey(s.rec, secret)
+	key, err := s.fresh(ctx, s.rec, secret, "unlock your account")
 	erase(secret) // before any network; the deferred one is every other exit's
 	if err != nil {
-		s.say("%s", s.sentence(err))
 		return ""
 	}
 	if !s.current() {
@@ -1867,13 +2021,15 @@ func (s *Shell) unlock(ctx context.Context, secret []byte) string {
 	return proof
 }
 
-// elsewhere is the sentence for whose account, at the account service at,
-// which is not the one this CYFR uses: nothing is sent there. Every road
+// Elsewhere is the sentence for whose account, at the account service at,
+// which is not uses, the one a CYFR uses: nothing is sent there. Every road
 // that meets such an account says it in these words.
-func (s *Shell) elsewhere(whose, at string) string {
+func Elsewhere(whose, at, uses string) string {
 	return fmt.Sprintf("%s is at the account service %s, not at %s, which this CYFR uses, so nothing was sent there.",
-		whose, at, s.cfg.Directory)
+		whose, at, uses)
 }
+
+func (s *Shell) elsewhere(whose, at string) string { return Elsewhere(whose, at, s.cfg.Directory) }
 
 // elsewhereError refuses a connection to a CYFR whose account service is
 // not the one this machine's key's account is at: the key serves that one
@@ -1892,9 +2048,18 @@ func (e elsewhereError) Error() string { return string(e) }
 // says one hello, and the CYFR's door decides. A client unknown here is
 // dropped with its certificate, so this device is a new one there, which
 // may bring an invitation. A refused proof drops nothing.
+//
+// At no CYFR (SignIn) there is nothing to connect to: the app takes the key.
 func (s *Shell) connect(ctx context.Context, key *holder.Key) error {
 	if err := s.watched(); err != nil {
 		return err
+	}
+	if s.cfg.SignIn != nil {
+		if err := s.cfg.SignIn.Opened(s.rec, key); err != nil {
+			return err
+		}
+		s.key = nil
+		return nil
 	}
 	if s.rec.Directory != "" && s.rec.Directory != s.cfg.Directory {
 		return elsewhereError(s.elsewhere("This device's account", s.rec.Directory))
@@ -1982,7 +2147,7 @@ func (s *Shell) connect(ctx context.Context, key *holder.Key) error {
 // Uninvited follows the refusal of a device's first hello that brought
 // no setup token and no invitation, at a CYFR reached by its link: what a
 // newcomer does next.
-const Uninvited = "If you were sent an invitation link, paste it in Connect, then unlock again."
+const Uninvited = "If you were sent an invitation link, paste it in Connect."
 
 // SetUpAlready follows the refusal of a first hello that brought a setup
 // link's token, at a CYFR reached by that link: its entry in the app's
@@ -2089,17 +2254,25 @@ func (s *Shell) scheduleRenewal(g *generation) {
 // lock page.
 func (s *Shell) watch(ch *Channel, g *generation) {
 	<-ch.Done()
+	if s.ended(ch, g) && s.cfg.Lost != nil {
+		s.cfg.Lost()
+	}
+}
+
+// ended is watch's lock, and is whether it was this channel's end that
+// locked.
+func (s *Shell) ended(ch *Channel, g *generation) bool {
 	// A lock that ended g locks, and is why, also where what it cut short
 	// is what ended the channel.
 	locked, first := s.end(g)
 	if !first {
-		return
+		return false
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	defer locked()
 	if s.ch != ch {
-		return
+		return false
 	}
 	err := ch.Err()
 	s.lock(s.sentence(err), errors.Is(err, ErrUnavailable))
@@ -2107,6 +2280,7 @@ func (s *Shell) watch(ch *Channel, g *generation) {
 	if errors.Is(err, ErrRevoked) {
 		s.forget()
 	}
+	return true
 }
 
 // errNoProof is a request for a ticket without the current proof.
@@ -2125,6 +2299,11 @@ func (s *Shell) Ticket(ctx context.Context, proof []byte) (string, error) {
 	if !s.holds(proof) {
 		return "", errNoProof
 	}
+	return s.ticket(ctx)
+}
+
+// ticket is a reserved session's address. The caller holds the shell.
+func (s *Shell) ticket(ctx context.Context) (string, error) {
 	ticket, err := s.reserve(ctx)
 	if err != nil {
 		return "", err
@@ -2338,7 +2517,7 @@ func (s *Shell) lock(why string, unreached bool) {
 		cancel()
 		ch.Close()
 	}
-	if s.key != nil {
+	if s.key != nil && s.key != s.cfg.Held {
 		s.key.Erase()
 	}
 	if making != nil {
@@ -2371,7 +2550,7 @@ func (s *Shell) watched() error {
 // What a locked device says where it is asked to confirm or approve.
 const (
 	unlockToConfirm = "Unlock this device first, then confirm the change again from the page that asked."
-	unlockToApprove = "Unlock this device first, then approve the passkey again from Your devices."
+	unlockToApprove = "Unlock this device first, then approve the passkey again in Settings, under Devices."
 )
 
 // confirmWindow is how long a drawn confirmation or passkey request may
@@ -2501,7 +2680,8 @@ func (s *Shell) answer(ctx context.Context, ref string, key Signer) error {
 // Decide answers the drawn confirmation: cancelled, timed out or changed
 // at the CYFR since it was drawn, nothing is signed. Otherwise the PIN
 // opens the key afresh (the chip authorizes again; a passphrase decrypts
-// again), never the key this unlock holds, and that key signs the CYFR's
+// again; the system's prompt asks again), never the key this unlock holds,
+// and that key signs the CYFR's
 // request, which confirmation.confirm presents. The page says what the
 // CYFR answered.
 func (s *Shell) Decide(ctx context.Context, ref string, confirm bool, secret []byte) {
@@ -2539,10 +2719,12 @@ func (s *Shell) Decide(ctx context.Context, ref string, confirm bool, secret []b
 		s.say("The change CYFR holds is not the one shown, so nothing was signed.")
 		return
 	}
-	fresh, err := openKey(s.rec, secret)
+	fresh, err := s.fresh(ctx, s.rec, secret, "confirm “"+strings.TrimSuffix(drawn.Question(), "?")+"”")
 	erase(secret) // before any network; the deferred one is every other exit's
 	if err != nil {
-		s.say("%s", s.sentence(err))
+		if errors.Is(err, errUnanswered) {
+			drawn.drawn = s.cfg.Now() // shown once more, for its button to ask again
+		}
 		return
 	}
 	if !s.current() {
@@ -2559,7 +2741,7 @@ func (s *Shell) Decide(ctx context.Context, ref string, confirm bool, secret []b
 		s.say("CYFR did not take the confirmation: %s", s.sentence(err))
 		return
 	}
-	s.say("Confirmed on this device. The page that asked finishes the change and shows its result.")
+	s.say("Confirmed on this device.")
 }
 
 // errNotWaiting is a passkey request the CYFR does not hold: none by that
@@ -2664,7 +2846,7 @@ func (s *Shell) DecidePasskey(ctx context.Context, ref, digest string, approve b
 	switch {
 	case drawn == nil || drawn.Ref != ref || digest == "" ||
 		subtle.ConstantTimeCompare([]byte(drawn.Digest), []byte(digest)) != 1:
-		s.say("That request changed since this window showed its code, so nothing was added. Approve it again from Your devices.")
+		s.say("That request changed since this window showed its code, so nothing was added. Approve it again in Settings, under Devices.")
 		return false
 	case !approve:
 		s.passkey = nil
@@ -2673,7 +2855,7 @@ func (s *Shell) DecidePasskey(ctx context.Context, ref, digest string, approve b
 		return true
 	case s.cfg.Now().Sub(drawn.drawn) >= confirmWindow:
 		s.passkey = nil
-		s.say("That request waited too long, so nothing was added. Approve it again from Your devices.")
+		s.say("That request waited too long, so nothing was added. Approve it again in Settings, under Devices.")
 		return false
 	}
 	now, err := s.waiting(ctx, ref)
@@ -2688,10 +2870,12 @@ func (s *Shell) DecidePasskey(ctx context.Context, ref, digest string, approve b
 		s.say("%s", s.waitingSentence(err))
 		return false
 	}
-	fresh, err := openKey(s.rec, secret)
+	fresh, err := s.fresh(ctx, s.rec, secret, "add the passkey "+drawn.Code+" to your account")
 	erase(secret) // before any network; the deferred one is every other exit's
 	if err != nil {
-		s.say("%s", s.sentence(err))
+		if errors.Is(err, errUnanswered) {
+			drawn.drawn = s.cfg.Now() // shown once more, for its button to ask again
+		}
 		return false
 	}
 	if !s.current() {
@@ -2724,7 +2908,7 @@ func (s *Shell) DecidePasskey(ctx context.Context, ref, digest string, approve b
 		s.say("Your account's answer did not arrive, so this device does not know whether the passkey was added. " +
 			"Sign in with it in the browser that asked, or look at your account's devices page, which lists every key.")
 	case errors.Is(err, account.ErrUnreachable):
-		s.say("Your account could not be reached just now. Nothing was added; approve it again from Your devices.")
+		s.say("Your account could not be reached just now. Nothing was added; approve it again in Settings, under Devices.")
 	default:
 		s.say("The passkey was not added: %s", s.sentence(err))
 	}

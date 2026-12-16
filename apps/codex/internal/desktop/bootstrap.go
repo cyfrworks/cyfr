@@ -17,27 +17,20 @@ import (
 // The script holds no credential: main adds the run token to its
 // requests (RunHeader). It takes everything off the address and writes
 // answers as text, never markup.
-// What main says, the road and the notices, is read from an address that
-// names its road, which main's own loads do and no page's can reach
+// What main says, whether the page is the app's or a box's and the notices, is
+// read from an address that
+// says which, which main's own loads do and no page's can reach
 // (desktop/src/policy.js chooserPath refuses every navigation to the
 // chooser's addresses, a frame's and a redirect's among them). It is kept in this
 // entry of the history, where no page of another origin writes: a reload
 // of main's load still shows it, and coming back to the entry by history
 // (main refuses a page that move, and is not asked for the engine's own)
-// shows the road and no notice.
-// On the passkey road the script
-// connects the CYFR elsewhere remembered by itself as the app starts,
-// leaves a CYFR just connected to main, which opens it at its root, and
-// asks main by addresses main alone answers to open the CYFR open again:
-// at its sign-in page (the passkey's way on) or, where main says its page
-// did not load, at its root (Try again). Main opens either in that CYFR's
-// own view, with its kept sign-in, never in the chooser's, so each goes on
-// (onward) only once a Connect at it, posted at the press, answers with
-// next.
-// With a CYFR open it goes on to the device's pages by itself only when
-// it has nothing to tell (a notice main put in the address, or one
-// cyfr's answer names): with a notice it stays, as it does on the
-// passkey road, until the person takes a way on.
+// shows no notice.
+// In the app the script opens the CYFR remembered by itself as the page is
+// first shown, and leaves a CYFR opened to main, which loads it. On a box's
+// screen, with a CYFR open, it goes on to the device's pages by itself only when
+// it has nothing to tell (a notice main put in the address): with a notice it
+// stays until the person takes the way on.
 //
 // The page, its style and its script are files of their own (assets/),
 // embedded: the vocabulary check reads them as a person reads them. Each

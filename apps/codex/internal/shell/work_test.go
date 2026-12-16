@@ -242,7 +242,7 @@ func TestServer_ARequestsContextEndsWithTheWork(t *testing.T) {
 			return nil, r.Context().Err()
 		})}
 	})
-	go b.aloud()
+	go at(b, "/?way=new")
 	var ctx context.Context
 	select {
 	case ctx = <-entered:

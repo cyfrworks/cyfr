@@ -110,31 +110,39 @@ func keepStandInControls() {
 
 // workHere has setup's work done in this process, over this test's engine
 // and Docker: for what reads a folder, never a run, which takes the
-// working directory and the signals of a process of its own.
+// working directory and the signals of a process of its own. Nobody waits
+// for a reading a page let go of (workBegunBy), and one in this process reads
+// the stand-ins set before this: the test's end waits for each before it puts
+// those back.
 func workHere(t *testing.T) {
 	t.Helper()
 	saved := startWork
-	t.Cleanup(func() { startWork = saved })
+	var begun sync.WaitGroup
+	t.Cleanup(func() {
+		begun.Wait()
+		startWork = saved
+	})
 	startWork = func(_ context.Context, args []string) (workBegin, error) {
 		if args[0] == workRun {
 			return nil, errors.New("a run takes a process of its own")
 		}
-		return func() (*workProcess, error) { return workInThisProcess(args), nil }, nil
+		return func() (*workProcess, error) { return workInThisProcess(&begun, args), nil }, nil
 	}
 }
 
-// workInThisProcess is setup's work args done in this process.
-func workInThisProcess(args []string) *workProcess {
+// workInThisProcess is setup's work args done in this process, counted in
+// begun until it has ended.
+func workInThisProcess(begun *sync.WaitGroup, args []string) *workProcess {
 	{
 		in, toWork := io.Pipe()
 		fromWork, out := io.Pipe()
 		ended := make(chan error, 1)
-		go func() {
+		begun.Go(func() {
 			err := runSetupWork(context.Background(), in, out, args)
 			out.Close()
 			in.Close()
 			ended <- err
-		}()
+		})
 		// Work in this process cannot be killed: its pipes are cut instead.
 		kill := func() { toWork.Close(); fromWork.Close() }
 		return &workProcess{in: toWork, out: fromWork, wait: func() error { return <-ended }, kill: kill}

@@ -6,6 +6,7 @@ package desktop
 import (
 	"bufio"
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -66,8 +67,8 @@ func TestCyfrWritesEachMessageAsPinned(t *testing.T) {
 			o := c.Message
 			attempt, _ := o["attempt"].(float64)
 			id, _ := o["id"].(float64)
-			m := Message{Type: str(o, "type"), Attempt: uint64(attempt), ID: uint64(id), URL: str(o, "url"), Home: str(o, "home"), Account: str(o, "account"),
-				Rail: str(o, "rail"), Update: str(o, "update"), Setup: str(o, "setup"), Invite: str(o, "invite"), Proxy: str(o, "proxy")}
+			m := Message{Type: str(o, "type"), Attempt: uint64(attempt), ID: uint64(id), URL: str(o, "url"), Home: str(o, "home"),
+				Rail: str(o, "rail"), Update: str(o, "update"), Proxy: str(o, "proxy")}
 			read, write := io.Pipe()
 			t.Cleanup(func() { read.Close() })
 			if err := NewWriter(write, nil).Queue(m); err != nil {
@@ -103,10 +104,15 @@ func TestCyfrReadsEachMessageFromMain(t *testing.T) {
 			_ = json.Unmarshal(c.Message, &o)
 			attempt, _ := o["attempt"].(float64)
 			id, _ := o["id"].(float64)
-			ok, _ := o["ok"].(bool)
 			offer, _ := o["offer"].(float64)
-			if m.Type != o["type"] || m.Home != str(o, "home") || m.Attempt != uint64(attempt) || m.ID != uint64(id) || m.OK != ok ||
-				m.Offer != uint64(offer) || m.Name != str(o, "name") {
+			want := Message{Type: str(o, "type"), Home: str(o, "home"), Attempt: uint64(attempt), ID: uint64(id), Offer: uint64(offer),
+				Name: str(o, "name"), Fragment: str(o, "fragment")}
+			if key := str(o, "key"); key != "" {
+				if want.Key, err = base64.RawURLEncoding.DecodeString(key); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if !reflect.DeepEqual(m, want) {
 				t.Fatalf("read %+v from %s", m, c.Message)
 			}
 		})
@@ -143,11 +149,15 @@ func TestCyfrSendsNothingMainSends(t *testing.T) {
 			t.Errorf("sent %s", typ)
 		}
 	}
-	if err := NewWriter(io.Discard, nil).Queue(Message{Type: TypeHome, Home: "https://x", Account: "https://y"}); err == nil {
-		t.Error("sent home without its attempt")
-	}
-	if err := NewWriter(io.Discard, nil).Queue(Message{Type: TypeHome, Home: "https://x", Attempt: 1}); err == nil {
-		t.Error("sent home without its account service")
+	for what, m := range map[string]Message{
+		"home without its attempt":     {Type: TypeHome, Home: "https://x"},
+		"signed-in without its rail":   {Type: TypeSignedIn},
+		"account without its opening":  {Type: TypeAccount, URL: "https://x/account/add"},
+		"account without its own page": {Type: TypeAccount, ID: 1},
+	} {
+		if err := NewWriter(io.Discard, nil).Queue(m); err == nil {
+			t.Errorf("sent %s", what)
+		}
 	}
 }
 

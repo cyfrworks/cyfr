@@ -20,13 +20,15 @@ defmodule Prima.Device do
 
     * `hello` — the first connection: `kid`, the device key's kid as the
       account's log lists it; `identifier`, the account it is a key of;
-      `holder_kind`, what holds the key under its local unlock, `chip` or
-      `software`; `display_name`, the name it shows, text of at most 64
-      bytes; and, when it brings one, `admission`, what admits a person
-      new here, one of: `{"setup": token}`, the installation's setup token
-      (64 lowercase hexadecimal characters), or `{"invitation": code}`, an
-      invitation's code (32 bytes of unpadded base64url in its one
-      spelling), which a device given an invitation's link brings.
+      `holder_kind`, what holds the key: `chip`, the device's security chip
+      under a PIN, or `software`, the device's disk, encrypted under a
+      passphrase or the system's own key store; `display_name`, the name it
+      shows, text of at most 64 bytes; and, when it brings one, `admission`,
+      what admits a person new here, one of: `{"setup": token}`, the
+      installation's setup token (64 lowercase hexadecimal characters), or
+      `{"invitation": code}`, an invitation's code (32 bytes of unpadded
+      base64url in its one spelling), which a device given an invitation's
+      link brings.
     * `sign_in_answer` — `answer`, the device's answer to the request
       (`Prima.SignIn.DeviceAnswer`).
     * `connect` — `client_id` and the `certificate` (`Prima.DeviceCert`)
@@ -201,9 +203,9 @@ defmodule Prima.Device do
   end
 
   @doc """
-  What holds a device's key under its local unlock, as a hello names it
-  and a paired client records it: a TPM `chip` or a passphrase-wrapped
-  `software` file.
+  What holds a device's key, as a hello names it (`hello`, above) and a
+  paired client records it: a TPM `chip` or a `software` file, encrypted
+  under a passphrase or the system's own key store.
   """
   @spec holder_kinds() :: [String.t()]
   def holder_kinds, do: @holder_kinds

@@ -59,11 +59,12 @@ test("the token file's Tailwind colours are those of the Tailwind the console pi
 // The pages' own styles and the app's window name no colour of their own:
 // a hex, rgb, hsl or oklch value is the token file's alone. A CYFR's
 // tile takes its hue from its address (rail.js), at the one tone the rail
-// gives every CYFR.
+// gives every CYFR. What the device's pages print (device.css) is black on
+// the paper's white.
 test("the pages' own styles and the window's ground write no colour but the token file's", () => {
   const value = /#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|oklch|lab|lch|color-mix)\(/gi
-  for (const name of ["chooser.css", "rail.css", "update.css"]) {
-    const own = asset(name).replaceAll("hsl(var(--hue) 38% 30%)", "")
+  for (const name of ["chooser.css", "rail.css", "update.css", "device.css"]) {
+    const own = asset(name).replaceAll("hsl(var(--hue) 38% 30%)", "").replace(/@media print\{(?:[^{}]*\{[^{}]*\})*\}/, "")
     assert.deepEqual(own.match(value) ?? [], [], name)
     for (const [, used] of own.matchAll(/var\((--[a-z0-9-]+)\)/g)) {
       if (used === "--hue") continue

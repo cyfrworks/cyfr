@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -18,6 +20,7 @@ import (
 	"time"
 
 	"github.com/cyfr/codex/internal/account"
+	"github.com/cyfr/codex/internal/holder"
 	"github.com/cyfr/codex/internal/shell"
 )
 
@@ -43,7 +46,9 @@ type onBox struct {
 
 func newOnBox(t *testing.T) *onBox {
 	t.Helper()
-	b := &onBox{app: newApp(t, t.TempDir(), offline())}
+	b := &onBox{app: newService(t, offline())}
+	device := t.TempDir()
+	b.Homes, b.Record = shell.Homes(filepath.Join(device, "homes.json")), filepath.Join(device, "holder.json")
 	b.at.Store(localAddress)
 	b.answers.Store(true)
 	b.Box = boxFolder
@@ -102,8 +107,8 @@ func (b *onBox) said() string {
 func (b *onBox) openBox(t *testing.T, home string) {
 	t.Helper()
 	done := b.connect(t, "/bootstrap/box", map[string]string{})
-	if m := b.next(t); m.Type != TypeHome || m.Home != home || m.Setup != "" {
-		t.Fatalf("This box proposed %+v, not %s with no setup token", m, home)
+	if m := b.next(t); m.Type != TypeHome || m.Home != home {
+		t.Fatalf("This box proposed %+v, not %s", m, home)
 	}
 	b.ready(home)
 	if got := answered(t, done); got.Next != "/" {
@@ -168,14 +173,14 @@ func TestEveryLockOnABoxHidesBeforeMainIsTold(t *testing.T) {
 // waiting for it to answer rather than refusing; after a lock the last
 // selected is offered instead. A folder at a new address opens that address
 // as an entry of its own, the entry the old reading made left as it was
-// and shown as a row of its own, which Forget forgets, the box unlocked,
-// while This box's is never forgotten.
+// and shown as a row of its own, called by its address, which Forget forgets,
+// the box unlocked, while This box's is never forgotten.
 func TestThisBoxOpensWhatItsFolderNamesNow(t *testing.T) {
 	b := newOnBox(t)
 	if got := b.post(t, "/bootstrap/state", map[string]string{}); got != (answer{ResumeBox: true}) {
 		t.Fatalf("a first start shows %+v", got)
 	}
-	if got := b.rail(t, 0).CYFRs; len(got) != 1 || got[0] != (RailCYFR{Home: localAddress, Box: true, Folder: boxFolder}) {
+	if got := b.rail(t, 0).CYFRs; len(got) != 1 || got[0] != (RailCYFR{Home: localAddress, Box: true}) {
 		t.Fatalf("a first start's rail shows %+v", got)
 	}
 	b.answers.Store(false)
@@ -184,7 +189,7 @@ func TestThisBoxOpensWhatItsFolderNamesNow(t *testing.T) {
 		t.Fatalf("This box not answering yet does not wait for it: %d %s", w.Code, w.Body)
 	}
 	b.answers.Store(true)
-	if got := b.rail(t, 0).CYFRs; len(got) != 1 || got[0] != (RailCYFR{Home: localAddress, Box: true, Folder: boxFolder, Open: true}) {
+	if got := b.rail(t, 0).CYFRs; len(got) != 1 || got[0] != (RailCYFR{Home: localAddress, Box: true, Open: true}) {
 		t.Fatalf("the rail shows %+v", got)
 	}
 	old, _ := held(t, b.Homes, localAddress)
@@ -202,22 +207,24 @@ func TestThisBoxOpensWhatItsFolderNamesNow(t *testing.T) {
 		t.Fatalf("the new address's entry is %+v", now)
 	}
 	rail := b.rail(t, 0).CYFRs
-	if len(rail) != 2 || rail[0] != (RailCYFR{Home: moved, Box: true, Folder: boxFolder, Open: true}) ||
-		rail[1] != (RailCYFR{Home: localAddress, Folder: boxFolder}) {
+	if len(rail) != 2 || rail[0] != (RailCYFR{Home: moved, Box: true, Open: true}) ||
+		rail[1] != (RailCYFR{Home: localAddress, Name: localAddress}) {
 		t.Fatalf("the rail shows %+v", rail)
 	}
 	var open atomic.Bool
 	open.Store(true)
 	unlockedAs(t, &open)
 	b.Forget(localAddress)
-	b.erases(t, 2)
+	if rec, ok := held(t, b.Homes, localAddress); ok {
+		t.Fatalf("the old reading's entry is still %+v", rec)
+	}
 	// Not even once it is left, the box unlocked as it was.
 	b.Leave(2)
 	b.next(t)
 	b.next(t)
 	b.Forget(moved)
 	b.quiet(t)
-	if rec, ok := held(t, b.Homes, moved); !ok || rec.Forgetting {
+	if rec, ok := held(t, b.Homes, moved); !ok || rec.Project != boxFolder {
 		t.Fatalf("This box's entry was forgotten: %+v", rec)
 	}
 }
@@ -244,7 +251,7 @@ func TestTryAgainOnThisBoxsFirstOpeningPressesThisBox(t *testing.T) {
 		t.Fatal("a first opening that failed left an entry")
 	}
 	done := b.connect(t, "/bootstrap/connect", map[string]string{"address": localAddress, "kept": "true"})
-	if m := b.next(t); m.Type != TypeHome || m.Home != localAddress || m.Setup != "" {
+	if m := b.next(t); m.Type != TypeHome || m.Home != localAddress {
 		t.Fatalf("Try again proposed %+v, not This box", m)
 	}
 	b.ready(localAddress)
@@ -260,8 +267,8 @@ func TestTryAgainOnThisBoxsFirstOpeningPressesThisBox(t *testing.T) {
 // After a CYFR was selected, a box's start offers it, not This box.
 func TestABoxOffersTheLastSelectedOverThisBox(t *testing.T) {
 	b := newOnBox(t)
-	seed(t, b.Homes, "https://work.example.com", shell.ClientRecord{Directory: account.DefaultDirectory})
-	if got := b.post(t, "/bootstrap/state", map[string]string{}); got != (answer{Home: "https://work.example.com", Resume: "https://work.example.com"}) {
+	seed(t, b.Homes, "https://work.example.com", shell.ClientRecord{})
+	if got := b.post(t, "/bootstrap/state", map[string]string{}); got != (answer{Home: "https://work.example.com", Resume: "https://work.example.com", Name: "CYFR"}) {
 		t.Fatalf("a start shows %+v", got)
 	}
 }
@@ -269,8 +276,7 @@ func TestABoxOffersTheLastSelectedOverThisBox(t *testing.T) {
 // On a box's screen only This box's shell makes the machine's key: on a
 // new box, a CYFR elsewhere opened first shows where the key is made,
 // offers no way to make it there and makes none, whatever is posted; This
-// box then opens for its owner and makes it. A desktop's shell makes it at
-// a CYFR elsewhere.
+// box then opens for its owner and makes it.
 func TestOnlyThisBoxMakesTheKey(t *testing.T) {
 	const work = "https://work.example.com"
 	b := newOnBox(t)
@@ -279,15 +285,15 @@ func TestOnlyThisBoxMakesTheKey(t *testing.T) {
 	b.ready(work)
 	answered(t, done)
 	b.opened(t, work)
-	if page := b.get("/").Body.String(); !strings.Contains(page, "This box makes its key") || strings.Contains(page, `action="/passphrase"`) {
+	if page := b.get("/").Body.String(); !strings.Contains(page, "This box makes its key") || strings.Contains(page, `href="/?way=`) {
 		t.Fatalf("a CYFR elsewhere on a new box offers to make the key:\n%s", page)
 	}
 	pass := "correct horse battery staple again twice"
-	if drawn := codeShape.FindStringSubmatch(b.form("/passphrase", nil).Body.String()); drawn != nil {
+	if drawn := codeShape.FindStringSubmatch(b.press("/passphrase", nil).Body.String()); drawn != nil {
 		pass = drawn[1]
 	}
 	for _, path := range []string{"/make", "/setup"} {
-		b.form(path, url.Values{"name": {"alice"}, "secret": {pass}, "again": {pass}})
+		b.press(path, url.Values{"name": {"alice"}, "secret": {pass}, "again": {pass}})
 	}
 	if _, err := os.Stat(b.Record); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("a key was made at a CYFR elsewhere (%v)", err)
@@ -299,26 +305,16 @@ func TestOnlyThisBoxMakesTheKey(t *testing.T) {
 	b.next(t)
 	b.next(t)
 	b.openBox(t, localAddress)
-	if page := b.answered(t); strings.Contains(page, "This box makes its key") || !strings.Contains(page, `action="/passphrase"`) {
+	if page := b.answered(t); strings.Contains(page, "This box makes its key") || !strings.Contains(page, `href="/?way=new"`) {
 		t.Fatalf("This box does not offer to make the key:\n%s", page)
 	}
-	drawn := codeShape.FindStringSubmatch(b.form("/passphrase", nil).Body.String())
+	drawn := codeShape.FindStringSubmatch(b.press("/passphrase", nil).Body.String())
 	if drawn == nil {
 		t.Fatal("This box drew no passphrase")
 	}
-	b.form("/make", url.Values{"secret": {drawn[1]}, "again": {drawn[1]}})
+	b.press("/make", url.Values{"secret": {drawn[1]}, "again": {drawn[1]}})
 	if _, err := os.Stat(b.Record); err != nil {
 		t.Fatalf("This box made no key (%v)", err)
-	}
-
-	a := newApp(t, t.TempDir(), offline())
-	done = a.connect(t, "/bootstrap/connect", map[string]string{"address": work})
-	a.next(t)
-	a.ready(work)
-	answered(t, done)
-	a.opened(t, work)
-	if page := a.get("/").Body.String(); strings.Contains(page, "This box makes its key") || !strings.Contains(page, `action="/passphrase"`) {
-		t.Fatalf("a desktop does not offer to make the key at a CYFR elsewhere:\n%s", page)
 	}
 }
 
@@ -343,14 +339,14 @@ func TestABoxForgetsOnlyAnotherWhileUnlocked(t *testing.T) {
 	var open atomic.Bool
 	unlockedAs(t, &open)
 	b := newOnBox(t)
-	seed(t, b.Homes, other, shell.ClientRecord{Directory: account.DefaultDirectory})
-	seed(t, b.Homes, work, shell.ClientRecord{Directory: account.DefaultDirectory})
+	seed(t, b.Homes, other, shell.ClientRecord{})
+	seed(t, b.Homes, work, shell.ClientRecord{})
 	refused := func(why, home string) {
 		t.Helper()
 		b.Forget(home)
 		b.quiet(t)
-		if rec, _ := held(t, b.Homes, home); rec.Forgetting {
-			t.Fatalf("%s: %s was marked to be forgotten", why, home)
+		if _, ok := held(t, b.Homes, home); !ok {
+			t.Fatalf("%s: %s was forgotten", why, home)
 		}
 	}
 
@@ -410,7 +406,10 @@ func TestABoxForgetsOnlyAnotherWhileUnlocked(t *testing.T) {
 	selectWork()
 	open.Store(true)
 	b.Forget(other)
-	b.erases(t, 1)
+	if rec, ok := held(t, b.Homes, other); ok {
+		t.Fatalf("with the box unlocked %s is still %+v", other, rec)
+	}
+	b.quiet(t)
 }
 
 // A box's selections start locked and nothing late of one publishes: This
@@ -418,7 +417,8 @@ func TestABoxForgetsOnlyAnotherWhileUnlocked(t *testing.T) {
 // no ticket on; a press answered after a lock opens nothing; and its
 // setup token is read only at the device's first hello, never at the
 // press. A CYFR elsewhere gets nothing of the box's folder: no work begun
-// for it, no setup token, the folder unread.
+// for it, no setup token, and the folder read for its account service alone,
+// each such reading ended.
 func TestABoxsSelectionsStartLockedAndGiveACYFRElsewhereNothing(t *testing.T) {
 	b := newOnBox(t)
 	b.openBox(t, localAddress)
@@ -450,12 +450,17 @@ func TestABoxsSelectionsStartLockedAndGiveACYFRElsewhereNothing(t *testing.T) {
 	}
 	b.quiet(t)
 
-	reads := 0
+	var readings []*shell.Work
 	read := b.Local
-	b.Local = func(project string) (Local, error) { reads++; return read(project) }
+	b.Local = func(project string) (Local, error) {
+		l, err := read(project)
+		readings = append(readings, l.Work)
+		return l, err
+	}
+	token, _ := b.broughtBy()
 	done = b.connect(t, "/bootstrap/connect", map[string]string{"address": "https://work.example.com"})
-	if m := b.next(t); m.Type != TypeHome || m.Setup != "" {
-		t.Fatalf("a CYFR elsewhere was proposed %+v", m)
+	if m := b.next(t); m.Type != TypeHome || *token != "" {
+		t.Fatalf("a CYFR elsewhere was proposed %+v, its first hello bringing %q", m, *token)
 	}
 	b.ready("https://work.example.com")
 	answered(t, done)
@@ -463,30 +468,39 @@ func TestABoxsSelectionsStartLockedAndGiveACYFRElsewhereNothing(t *testing.T) {
 	b.Service.mu.Lock()
 	here := b.here
 	b.Service.mu.Unlock()
-	if here != nil || reads != 0 || b.tokens.Load() != 0 {
-		t.Fatalf("a CYFR elsewhere got the box's folder: its work %v, %d readings, %d setup tokens", here, reads, b.tokens.Load())
+	kept := slices.ContainsFunc(readings, func(w *shell.Work) bool { return w.Context().Err() == nil })
+	if here != nil || kept || b.tokens.Load() != 0 {
+		t.Fatalf("a CYFR elsewhere got the box's folder: its work %v, a reading kept %v, %d setup tokens", here, kept, b.tokens.Load())
 	}
 }
 
-// What This box's selection begins is that selection's own: its Work ends
-// as the box leaves it, as a selection of it that does not open ends (a
+// What This box's selection begins is that selection's own: its Work lasts
+// through a lock, which keeps that CYFR, and ends as the box leaves it, as a selection of it that does not open ends (a
 // lock before main answered), and as the service ends, while the service,
 // its listener and the watches above it, goes on to open This box again.
 func TestThisBoxsWorkEndsWithItsSelection(t *testing.T) {
 	b := newOnBox(t)
-	works := make(chan *shell.Work, 8)
+	var mu sync.Mutex
+	var readings []*shell.Work
 	local := b.Local
 	b.Local = func(project string) (Local, error) {
 		l, err := local(project)
-		works <- l.Work
+		mu.Lock()
+		readings = append(readings, l.Work)
+		mu.Unlock()
 		return l, err
 	}
-	ends := func(what string, w *shell.Work) {
+	// ends is every work begun for the box's folder so far ended.
+	ends := func(what string) {
 		t.Helper()
-		select {
-		case <-w.Context().Done():
-		case <-time.After(5 * time.Second):
-			t.Fatalf("This box's work outlived %s", what)
+		mu.Lock()
+		defer mu.Unlock()
+		for _, w := range readings {
+			select {
+			case <-w.Context().Done():
+			case <-time.After(5 * time.Second):
+				t.Fatalf("This box's work outlived %s", what)
+			}
 		}
 	}
 	lives := func(what string, w *shell.Work) {
@@ -497,30 +511,31 @@ func TestThisBoxsWorkEndsWithItsSelection(t *testing.T) {
 	}
 
 	b.openBox(t, localAddress)
-	w := <-works
+	w := b.here.Work
 	lives("while it is open", w)
+	b.Lock("Locked.")
+	b.next(t)
+	lives("at a lock, which keeps the CYFR open", w)
 	b.Leave(1)
 	b.next(t)
 	b.next(t)
-	ends("the departure from it", w)
+	ends("the departure from it")
 
 	done := b.connect(t, "/bootstrap/box", map[string]string{})
 	if m := b.next(t); m.Type != TypeHome {
 		t.Fatalf("This box proposed %+v", m)
 	}
-	w = <-works
 	b.Lock("Locked.")
 	if got := answered(t, done); got.Error == "" {
 		t.Fatalf("a selection a lock cut short answered %+v", got)
 	}
 	b.next(t)
-	ends("its selection that did not open", w)
+	ends("its selection that did not open")
 
 	b.openBox(t, localAddress)
-	w = <-works
-	lives("while it is open again", w)
+	lives("while it is open again", b.here.Work)
 	b.End()
-	ends("the service's end", w)
+	ends("the service's end")
 }
 
 // A departure in flight is waited for by the service's end: the shell it
@@ -663,7 +678,7 @@ func TestThisBoxIsWhatItsFolderNamesNow(t *testing.T) {
 		b.at.Store(at)
 		b.openBox(t, at)
 	}
-	if rail := b.rail(t, 0).CYFRs; rail[0] != (RailCYFR{Home: localAddress, Box: true, Folder: boxFolder, Open: true}) {
+	if rail := b.rail(t, 0).CYFRs; rail[0] != (RailCYFR{Home: localAddress, Box: true, Open: true}) {
 		t.Fatalf("after A, B, A the rail shows %+v", rail)
 	}
 	// Unlocked at another CYFR, so that This box is none of the CYFR open.
@@ -678,19 +693,19 @@ func TestThisBoxIsWhatItsFolderNamesNow(t *testing.T) {
 	b.opened(t, work)
 	open.Store(true)
 	b.Forget(localAddress)
-	b.quiet(t)
-	if rec, _ := held(t, b.Homes, localAddress); rec.Forgetting {
-		t.Fatal("This box, as its folder names it now, was marked to be forgotten")
+	if _, ok := held(t, b.Homes, localAddress); !ok {
+		t.Fatal("This box, as its folder names it now, was forgotten")
 	}
 	b.unread.Store(true)
 	b.Forget(moved)
-	b.quiet(t)
-	if rec, _ := held(t, b.Homes, moved); rec.Forgetting {
-		t.Fatal("an entry of a folder that cannot be read was marked to be forgotten")
+	if _, ok := held(t, b.Homes, moved); !ok {
+		t.Fatal("an entry of a folder that cannot be read was forgotten")
 	}
 	b.unread.Store(false)
 	b.Forget(moved)
-	b.erases(t, 2) // its content and the ceremony its opening recorded
+	if rec, ok := held(t, b.Homes, moved); ok {
+		t.Fatalf("an entry the folder names no more is still %+v", rec)
+	}
 
 	if err := os.WriteFile(string(b.Homes), []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
@@ -701,18 +716,18 @@ func TestThisBoxIsWhatItsFolderNamesNow(t *testing.T) {
 	}
 }
 
-// A lock while the device's page of a CYFR elsewhere waits on that CYFR's
+// A lock while the device's page that asks a name waits on that CYFR's
 // account service (its terms, up to 3 s) is taken at once: the page's read
 // holds nothing the lock needs, and the lock ends it.
-func TestALockDuringAnEnrolmentPageIsTakenAtOnce(t *testing.T) {
+func TestALockDuringThePageThatAsksANameIsTakenAtOnce(t *testing.T) {
 	b := newOnBox(t)
 	b.openBox(t, localAddress)
 	b.answered(t)
-	drawn := codeShape.FindStringSubmatch(b.form("/passphrase", nil).Body.String())
+	drawn := codeShape.FindStringSubmatch(b.press("/passphrase", nil).Body.String())
 	if drawn == nil {
 		t.Fatal("no passphrase drawn")
 	}
-	b.form("/make", url.Values{"secret": {drawn[1]}, "again": {drawn[1]}})
+	b.press("/make", url.Values{"secret": {drawn[1]}, "again": {drawn[1]}})
 	b.Leave(1)
 	b.next(t)
 	b.next(t)
@@ -731,7 +746,7 @@ func TestALockDuringAnEnrolmentPageIsTakenAtOnce(t *testing.T) {
 	b.opened(t, work)
 	read := make(chan struct{})
 	go func() {
-		b.get("/")
+		b.get("/?way=" + shell.WayNew)
 		close(read)
 	}()
 	<-asked
@@ -745,5 +760,73 @@ func TestALockDuringAnEnrolmentPageIsTakenAtOnce(t *testing.T) {
 	case <-read:
 	case <-time.After(time.Second):
 		t.Fatal("the page went on waiting after the lock")
+	}
+}
+
+// The passphrase a setup showed is the run's: This box left and opened again
+// in the same run shows the setup the same one, and a new run of the screen
+// keeps nothing of it.
+func TestASetupLeftAndComeBackToInOneRunKeepsItsPassphrase(t *testing.T) {
+	b := newOnBox(t)
+	open := func(b *onBox) string {
+		t.Helper()
+		b.openBox(t, localAddress)
+		b.Service.mu.Lock()
+		sh := b.sh
+		b.Service.mu.Unlock()
+		return sh.View().Passphrase
+	}
+	p := open(b)
+	if p == "" {
+		t.Fatal("the setup shows no passphrase")
+	}
+	b.Leave(1)
+	b.next(t)
+	b.next(t)
+	if again := open(b); again != p {
+		t.Fatalf("the setup come back to in the same run shows %q, not %q", again, p)
+	}
+	b.End()
+	b.next(t)
+	next := newOnBox(t)
+	next.Homes, next.Record = b.Homes, b.Record
+	if other := open(next); other == p || other == "" {
+		t.Fatalf("a new run shows %q", other)
+	}
+}
+
+// A box's screen left open at a CYFR reached by its link, which that CYFR
+// lets in no more, as after a restore, shows this computer's request on the
+// device's lock page, the same one a new press shows, once the link is
+// silent; let in again, the page asks for the passphrase.
+func TestAnOpenBoxShowsItsRequestOnceItsCYFRNoLongerLetsItIn(t *testing.T) {
+	const phrase = "abandon ability able about above absent"
+	b := newOnBox(t)
+	la := linkedOn(t, b.app)
+	rec, err := holder.NewSoftware([]byte(phrase))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.Identifier, rec.Directory = identifierOf("ada"), account.DefaultDirectory
+	if err := rec.Save(la.Record); err != nil {
+		t.Fatal(err)
+	}
+	home, _ := la.openLinked(t)
+	request := la.requestOf(t, home)
+
+	la.in.Store(false)
+	la.stub.CloseClientConnections() // as the restore ends every one
+	la.press("/unlock", url.Values{"secret": {phrase}})
+	page := ""
+	for deadline := time.Now().Add(10 * time.Second); !strings.Contains(page, request); time.Sleep(10 * time.Millisecond) { // sleep-ok: the page's next reading
+		if page = la.get("/").Body.String(); time.Now().After(deadline) {
+			t.Fatalf("the open screen never showed its request:\n%s", page)
+		}
+	}
+	la.in.Store(true)
+	for deadline := time.Now().Add(10 * time.Second); !strings.Contains(page, `action="/unlock"`); time.Sleep(10 * time.Millisecond) { // sleep-ok: the page's next reading
+		if page = la.get("/").Body.String(); time.Now().After(deadline) {
+			t.Fatalf("let in again, the page does not ask for the passphrase:\n%s", page)
+		}
 	}
 }

@@ -1010,11 +1010,10 @@ func TestAFirstPersonWhereOnlySetupsWorkReachesDocker(t *testing.T) {
 				t.Fatal(err)
 			}
 			p.publishing(p.project, cyfr.port, logNotSetUp)
+			cyfr.admitting, cyfr.holds = home, accounts
 			a := newLocalApp(t, p.project, accounts)
 			token, _ := parseEnvFile(readEnv(t, p.project)).value(setupTokenVar)
-			a.setup = token
-			a.open(home, home)
-			a.makeAccount()
+			a.opens(home, home)
 			admission, _ := helloOf(t, cyfr)["admission"].(map[string]any)
 			if token == "" || admission["setup"] != token {
 				t.Fatalf("the first hello carries no token of that folder's")

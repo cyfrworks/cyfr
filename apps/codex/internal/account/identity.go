@@ -105,6 +105,8 @@ type State struct {
 	Seq        int64
 	Keys       []Key
 	Recovery   [][]byte
+	// added is the kid of every key an entry ever listed.
+	added []string
 }
 
 // Key is the listed key kid names.
@@ -114,6 +116,13 @@ func (s State) Key(kid string) (Key, bool) {
 		return Key{}, false
 	}
 	return s.Keys[i], true
+}
+
+// TakenOff is whether the log listed the key kid names and lists it no more. A
+// log that never did shows nothing of that key: it may be an older copy.
+func (s State) TakenOff(kid string) bool {
+	_, listed := s.Key(kid)
+	return !listed && slices.Contains(s.added, kid)
 }
 
 func (s State) recoveryKey(signer string) ([]byte, bool) {
@@ -463,6 +472,11 @@ func extend(s State, v any) (State, *Refusal) {
 			return s, invalid("recovery")
 		}
 		s.Recovery = e.recovery
+	}
+	for _, k := range s.Keys {
+		if !slices.Contains(s.added, k.Kid) {
+			s.added = append(slices.Clone(s.added), k.Kid)
+		}
 	}
 	s.Head, _ = Hash(e.m)
 	s.Seq = e.seq

@@ -341,6 +341,10 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"apps/prima/test/prima/identity_test.exs", ~w(addresses)}
     ],
     "app_sign_in.json" => [
+      {"apps/codex/desktop/test/main.test.mjs", ~w(user_agents opens dones)},
+      {"apps/codex/desktop/test/policy.test.mjs", ~w(user_agents opens refused_opens dones)},
+      {"apps/codex/desktop/test/states.test.mjs", ~w(opens refused_opens dones)},
+      {"apps/codex/internal/desktop/signin_test.go", ~w(opens dones)},
       {"apps/cyfr/assets/test/account/pages.test.mjs",
        ~w(user_agents opens refused_opens answers dones)}
     ],
@@ -431,7 +435,6 @@ defmodule Cyfr.CrossLanguageDriftTest do
     ],
     "desktop-process.json" => [
       {"apps/codex/cmd/setup_project_test.go", ~w(external_pages)},
-      {"apps/codex/desktop/test/policy.test.mjs", ~w(account_services)},
       {"apps/codex/desktop/test/process.test.mjs",
        ~w(version run_header go_to_main main_to_go refused)},
       {"apps/codex/desktop/test/states.test.mjs", ~w(endings external_pages)},
@@ -770,9 +773,6 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"tests/locus-runtime-image/worker_auth.py", ~w(ops codes)}
     ],
     "sign_in.json" => [
-      {"apps/codex/desktop/test/main.test.mjs", ~w(home requests)},
-      {"apps/codex/desktop/test/policy.test.mjs", ~w(home max_fragment_bytes requests)},
-      {"apps/codex/desktop/test/states.test.mjs", ~w(requests)},
       {"apps/codex/internal/account/wire_test.go",
        ~w(answer_refusals answers keys request_refusals requests)},
       {"apps/cyfr/assets/test/account/pages.test.mjs",

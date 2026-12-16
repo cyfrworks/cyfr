@@ -131,6 +131,7 @@ func newUninstallScenario(t *testing.T) *uninstallScenario {
 		t.Fatal(err)
 	}
 	t.Setenv("HOME", s.home)
+	t.Setenv("XDG_CONFIG_HOME", "") // Linux's override of the account's own
 	s.docker = &uninstallDocker{dir: s.dir, inUse: map[string]bool{}, absent: map[string]bool{}}
 	s.downDocker = &uninstallDocker{dir: s.down}
 
@@ -840,27 +841,63 @@ func TestUninstallLeavesAPackagesProgramToThePackage(t *testing.T) {
 	}
 }
 
-// The account's device folder, its key and the CYFR it connects to, is
-// outside the project folder: the uninstall leaves it and names it, with
-// the settings beside it in ~/.cyfr and the one command that removes them.
+// This account's keys, the box's screen's and the CYFR app's, with the CYFRs
+// each connects to, are outside the project folder: the uninstall leaves
+// them and names them, with the settings beside them in ~/.cyfr and the one
+// command that removes them.
 func TestUninstallLeavesAndNamesTheDeviceKey(t *testing.T) {
+	for _, where := range []string{"device", filepath.Join("app", "accounts", "per_0")} {
+		t.Run(where, func(t *testing.T) {
+			s := newUninstallScenario(t)
+			key := filepath.Join(s.home, ".cyfr", where, "holder.json")
+			s.write(key, "{}")
+			plan, _ := s.plan()
+			out, err := s.run(true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			own := filepath.Join(s.home, ".cyfr")
+			if line := "  this program's settings and this account's device key, in " + own + "\n"; !strings.Contains(plan, "It leaves, as they are:\n") || !strings.Contains(plan, line) {
+				t.Errorf("the plan does not leave %q:\n%s", line, plan)
+			}
+			if line := "  this program's settings and this account's device key, in " + own + ", which this command removes:\n    rm -rf -- '" + own + "'\n"; !strings.Contains(out, line) {
+				t.Errorf("the uninstall did not name the device key with its removal:\n%s", out)
+			}
+			if _, err := os.Stat(key); err != nil {
+				t.Errorf("the device key is gone: %v", err)
+			}
+		})
+	}
+}
+
+// What the CYFR app keeps of its own stays, named with its removal: on macOS
+// and Windows it holds the key that the device keys are encrypted under. With
+// no app ever run here, nothing is said of it.
+func TestUninstallLeavesAndNamesTheAppsOwnData(t *testing.T) {
 	s := newUninstallScenario(t)
-	device := filepath.Join(s.home, ".cyfr", "device")
-	s.write(filepath.Join(device, "holder.json"), "{}")
+	if plan, _ := s.plan(); strings.Contains(plan, "the CYFR app's own data") {
+		t.Errorf("the plan names data of an app never run here:\n%s", plan)
+	}
+	configs, err := os.UserConfigDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := filepath.Join(configs, "CYFR")
+	key := filepath.Join(data, "wrapping-key")
+	s.write(key, "wrapped")
 	plan, _ := s.plan()
 	out, err := s.run(true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	own := filepath.Join(s.home, ".cyfr")
-	if line := "  this program's settings and this account's device key, in " + own + "\n"; !strings.Contains(plan, "It leaves, as they are:\n") || !strings.Contains(plan, line) {
+	if line := "  the CYFR app's own data, in " + data + "\n"; !strings.Contains(plan, line) {
 		t.Errorf("the plan does not leave %q:\n%s", line, plan)
 	}
-	if line := "  this program's settings and this account's device key, in " + own + ", which this command removes:\n    rm -rf -- '" + own + "'\n"; !strings.Contains(out, line) {
-		t.Errorf("the uninstall did not name the device key with its removal:\n%s", out)
+	if line := "  the CYFR app's own data, in " + data + ", which this command removes:\n    rm -rf -- '" + data + "'\n"; !strings.Contains(out, line) {
+		t.Errorf("the uninstall did not name the app's data with its removal:\n%s", out)
 	}
-	if _, err := os.Stat(filepath.Join(device, "holder.json")); err != nil {
-		t.Errorf("the device key is gone: %v", err)
+	if _, err := os.Stat(key); err != nil {
+		t.Errorf("the app's data is gone: %v", err)
 	}
 }
 

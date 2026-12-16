@@ -44,7 +44,7 @@ The program or its link stays when CYFR's folder holds it, or holds what it reso
 
 CYFR never asks for, reads or keeps a password. When the screen service, the app or the link is to go, an account outside the sudo and admin groups is refused before anything is shown or asked, with those commands as one sudo line for whoever administers the machine. Otherwise, after the question and before the stack stops, CYFR says whose password sudo will ask for, when it will ask, and sudo asks in its own prompt; a refused password changes nothing, and so does a sudo that needs a password with no terminal to ask at.
 
-It leaves every file in CYFR's folder as cyfr down leaves it (the compose file, the Caddyfile, .env, .gitignore, the guides, .cyfr/, data/, backups/), the stack's volumes, ~/.cyfr with this program's settings and this account's device key, and the AppArmor profile .env names, which every CYFR on the machine may share. It ends by naming each by its path, with the command that removes it.
+It leaves every file in CYFR's folder as cyfr down leaves it (the compose file, the Caddyfile, .env, .gitignore, the guides, .cyfr/, data/, backups/), the stack's volumes, ~/.cyfr with this program's settings and this account's device key, the CYFR app's own data folder, and the AppArmor profile .env names, which every CYFR on the machine may share. It ends by naming each by its path, with the command that removes it.
 
 Each step is said as it is done; when one fails, the command says what is already gone and what is still here.`,
 	Example: "  cyfr uninstall\n  cyfr uninstall --yes",
@@ -112,6 +112,11 @@ type uninstallPlan struct {
 	// nothing: it goes with the cache. ownLink is where it links, where it
 	// is a link, which alone goes. "" otherwise.
 	ownGone, ownLink string
+	// appData is the folder the CYFR app's engine keeps for this account,
+	// with the key that this account's device keys are encrypted under on
+	// macOS and Windows (desktop/src/app.js wrappingKey): it stays. ""
+	// when there is none or the folder holds it.
+	appData string
 	// appArmor is the AppArmor profile this CYFR runs under, as .env names
 	// it, else this cyfr's, when this machine has it loaded: every CYFR on
 	// the machine may share it, so it stays. "" when there is none.
@@ -199,6 +204,12 @@ func readUninstallPlan() (*uninstallPlan, error) {
 	if own, err := config.DefaultConfigDir(); err == nil && !resolvesInto(realDir, own) {
 		p.readOwn(own)
 	}
+	// The engine's own place for an app of this name (app.getPath userData).
+	if configs, err := os.UserConfigDir(); err == nil {
+		if data := filepath.Join(configs, "CYFR"); !resolvesInto(realDir, data) {
+			p.appData = data
+		}
+	}
 	name := apparmor.ProfileName
 	if values, err := access.ReadEnvValues(filepath.Join(p.dir, ".env")); err == nil && values[appArmorEnv] != "" {
 		name = values[appArmorEnv]
@@ -242,9 +253,12 @@ func (p *uninstallPlan) readOwn(own string) {
 			p.owns = append(p.owns, "this program's settings")
 		}
 	}
-	if device, err := shell.DeviceFolder(); err == nil {
-		if _, err := os.Lstat(device); err == nil {
-			p.owns = append(p.owns, "this account's device key")
+	for _, keys := range []func() (string, error){shell.DeviceFolder, shell.AppFolder} {
+		if folder, err := keys(); err == nil {
+			if _, err := os.Lstat(folder); err == nil {
+				p.owns = append(p.owns, "this account's device key")
+				break
+			}
 		}
 	}
 }
@@ -364,6 +378,9 @@ func (p *uninstallPlan) show(out io.Writer) {
 	if p.own != "" {
 		fmt.Fprintln(out, "  "+p.ownWords())
 	}
+	if p.appData != "" {
+		fmt.Fprintln(out, "  the CYFR app's own data, in "+p.appData)
+	}
 	if p.appArmor != "" {
 		fmt.Fprintf(out, "  this machine's AppArmor profile %s, which every CYFR on it may share\n", p.appArmor)
 	}
@@ -477,8 +494,8 @@ func linkRemoval() string { return shellQuote([]string{"rm", "-f", "--", usrLoca
 
 // left names what the uninstall left, each by its path, with the one
 // command that removes it where no package tool or installer does: CYFR's
-// folder, the stack's volumes, this program's folder for this account and
-// the AppArmor profile, each of which holds the person's data or may serve
+// folder, the stack's volumes, this program's folder for this account, the
+// CYFR app's own and the AppArmor profile, each of which holds the person's data or may serve
 // another CYFR, so this command removes none of them itself. In a run
 // through the docker group (groupRunning) the volumes' command is said to
 // need a new login, since this terminal's docker is refused until then.
@@ -491,6 +508,9 @@ func (p *uninstallPlan) left(volumes []string) string {
 	}
 	if p.own != "" {
 		fmt.Fprintf(&b, "  %s, which this command removes:\n    %s\n", p.ownWords(), removal(p.own, false))
+	}
+	if p.appData != "" {
+		fmt.Fprintf(&b, "  the CYFR app's own data, in %s, which this command removes:\n    %s\n", p.appData, removal(p.appData, false))
 	}
 	if p.msi {
 		b.WriteString("  the CYFR app and the cyfr inside it, which Windows Installer removes: CYFR in Windows' Settings, Apps, Installed apps\n")

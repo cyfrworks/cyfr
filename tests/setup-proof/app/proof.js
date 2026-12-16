@@ -1,37 +1,39 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// The setup proof in the installed app (../app.sh): the app's own setup
-// of CYFR on this computer, from no Docker to Prism, driven from inside its
-// main process (tests/desktop-proof/lib.js). Everything is real: Docker,
+// The setup proof in the installed app (../app.sh): the app signed in by an
+// account made in it, then its own setup of CYFR on this computer, from no
+// Docker to Prism, driven from inside its main process
+// (tests/desktop-proof/lib.js). Everything is real: Docker,
 // sg, Compose, the CYFR set up and the app, which sets CYFR up in the
 // folder the run seeded (inputs.folder), named to it by CYFR_FOLDER in its
 // environment (app.sh launch), as CYFR's one folder.
 import electron from "electron"
 import {createHash} from "node:crypto"
-import {existsSync, readFileSync, writeFileSync} from "node:fs"
+import {existsSync, readFileSync, rmSync, writeFileSync} from "node:fs"
 import path from "node:path"
 
 import * as lib from "../../desktop-proof/lib.js"
-import {accountAt, accountWindow, armWindow} from "../../desktop-proof/account.js"
+import {signInPage, signedIn, unlock} from "../../desktop-proof/account.js"
 
 const {FIXTURE, inputs, row, judged, waitFor, js, submit, contentAt, atBootstrap, atDevice, atHome} = lib
 const FOLDER = inputs.folder
+const NAME = "desk-setup"
+// Where the first launch's six words wait for the next ones: the app's own
+// user's file in the proof's container, out of what the run keeps.
+const WORDS = path.join(electron.app.getPath("home"), "proof-words")
+const unlocked = () => unlock(readFileSync(WORDS, "utf8"))
+// The device's pages the app went to since `from`: the ones that ask for
+// something. A CYFR opened by the app's key shows none.
+const askedSince = (from) => lib.history.slice(from).filter((url) => atDevice(url) && !/^\/(rail|update)\//.test(new URL(url).pathname))
 
-// The passkey launch records the network service's events from its start
-// (each session's record is the service's whole), for app.sh to read what
-// was sent: no request line or header, a referrer among them, carries the
-// setup token. The record keeps each request's address as the engine holds
-// it, fragment and all, so it stays in the fixture and is not uploaded.
-// The stores are the CYFR's own and its account service's, as main names
-// them (src/policy.js homePartition, accountPartition).
-const digest = (origin) => createHash("sha256").update(origin, "ascii").digest("hex")
-const PARTITIONS = [`persist:cyfr-home-v2-${digest(lib.HOME)}`,
-  `persist:cyfr-account-v2-${digest(lib.HOME)}-${digest(new URL(lib.DIRECTORY).origin)}`]
-const sessions = () => [electron.session.defaultSession, ...PARTITIONS.map((p) => electron.session.fromPartition(p))]
-if (lib.PHASE === "passkey") {
-  electron.app.whenReady().then(() => Promise.all(sessions().map((ses, i) => ses.netLog.startLogging(path.join(FIXTURE, `netlog-${i}.json`)))))
-}
+// The second launch records the network service's events from its start (a
+// session's record is the service's whole), for app.sh to read what was
+// sent: no request line or header, a referrer among them, carries the setup
+// token. The record keeps each request's address as the engine holds it,
+// fragment and all, so it stays in the fixture and is not uploaded.
+const netLog = () => electron.session.defaultSession.netLog
+if (lib.PHASE === "second") electron.app.whenReady().then(() => netLog().startLogging(path.join(FIXTURE, "netlog.json")))
 
 // A word with app.sh, which acts on the host: the proof asks, app.sh does
 // it and answers.
@@ -90,14 +92,6 @@ const said = (w) => js(w.webContents, `document.querySelector("#notice").textCon
 // those of them from the `from`th on that start anything.
 const calls = () => readFileSync("/tmp/docker-times", "utf8").split("\n").filter((l) => /^\S/.test(l))
 const starts = (from) => calls().slice(from).filter((l) => !/^\S+ exit /.test(l) && /(^| )(up|start|run)( |$)/.test(l.replace(/^\S+ /, "")))
-// Prism of the launch's CYFR, the store main keeps it in (src/policy.js
-// homePartition), and the digest of the sign-in that store keeps.
-const atCYFR = (url) => url.startsWith(lib.HOME + "/") && !/^\/(login|setup|auth\/|account\/)/.test(new URL(url).pathname)
-const store = () => electron.session.fromPartition(PARTITIONS[0])
-async function signedIn() {
-  const kept = await store().cookies.get({name: "_cyfr_key"})
-  return kept.length === 1 ? createHash("sha256").update(kept[0].value).digest("hex").slice(0, 16) : ""
-}
 // A press on the rail: its own top frame going to `to`, which main answers.
 async function railTo(to) {
   const r = await waitFor(() => lib.rail(), "the rail")
@@ -126,14 +120,48 @@ async function inFolder(w) {
   if (s.change) throw new Error("the setup screen offers another folder")
 }
 
-async function prism() {
-  const w = await contentAt(atHome, "Prism")
-  return waitFor(() => js(w.webContents, `!!document.querySelector("[data-phx-main].phx-connected") || null`), "Prism's live connection")
+// Prism live, and the person it names.
+async function prism(ms) {
+  const w = await waitFor(() => {
+    const c = lib.content()
+    return c && !c.webContents.isLoading() && atHome(c.webContents.getURL()) ? c : null
+  }, "Prism", ms)
+  await waitFor(() => js(w.webContents, `!!document.querySelector("[data-phx-main].phx-connected") || null`), "Prism's live connection")
+  return (await lib.text(w.webContents)).includes(`@${NAME}`) ? `@${NAME}` : "someone else"
+}
+
+// Set up on the rail, as a person goes there: the chooser at CYFR's folder.
+async function setUpHere() {
+  await railTo("/rail/setup")
+  const w = await waitFor(async () => {
+    const c = lib.content()
+    return c && !c.webContents.isLoading() && atBootstrap(c.webContents.getURL()) && await js(c.webContents, `!document.querySelector("#setup").hidden`) ? c : null
+  }, "Set up CYFR on this computer")
+  await answered(w)
+  await inFolder(w)
+  return w
 }
 
 lib.run("setup", {
   async first() {
-    const w = await contentAt(atBootstrap, "the chooser")
+    // signed_in: an account made in the app signs it in, with nothing of the
+    // account service's shown: its recovery code, then the app with no CYFR.
+    const s = (await signInPage()).webContents
+    await js(s, `document.querySelector('a[href="/?way=new"]').click(); 1`)
+    // The name alone, with the terms the account service names ticked; then
+    // the passphrase.
+    await waitFor(() => js(s, `!!document.querySelector('form[action="/setup"] input[name="accept"]') && location.search === "?way=new"`), "What should we call you?")
+    await submit(s, "/setup", {name: NAME, accept: "yes"})
+    await waitFor(() => js(s, `!!document.querySelector('form[action="/passphrase"]')`), "the page after the name")
+    await submit(s, "/passphrase")
+    const words = await waitFor(() => js(s, `document.querySelector("p.code")?.textContent.trim() || null`), "the passphrase")
+    writeFileSync(WORDS, words, {mode: 0o600})
+    await submit(s, "/setup", {secret: words, again: words})
+    await waitFor(() => js(s, `[...document.querySelectorAll("h1")].some((h) => h.textContent === "Your recovery code") || null`), "the recovery code")
+    await submit(s, "/saved")
+    const w = await signedIn()
+    row("signed_in", await lib.accountShown() === `@${NAME}` && (await rows()).length === 0,
+      "an account made in the app signs it in, and it lists no CYFR", {account: await lib.accountShown()})
     await waitFor(async () => (await shown(w)).folder || null, "the folder shown")
     await press(w, "here")
     const id = w.webContents.id
@@ -171,11 +199,8 @@ lib.run("setup", {
     return "quit"
   },
   async again() {
-    const w = await contentAt(atBootstrap, "the chooser")
-    await waitFor(async () => (await shown(w)).folder || null, "the folder shown")
-    await press(w, "here")
-    await answered(w)
-    await inFolder(w)
+    await unlocked()
+    const w = await setUpHere()
     const before = envHash()
     step("Set up and start pressed")
     await press(w, "start")
@@ -238,33 +263,25 @@ lib.run("setup", {
         now.kinds.join() === "none,tailnet,domain,proxy" && refused === NOT_JOINED && envHash() === before && starts(from).length === 0
       return [ok, {now, refused, starts: starts(from), envUnchanged: envHash() === before}]
     })
-    await press(c, "go")
-    await judged("first_person", "Open CYFR opens it at its first person's page, and the first person's setup ends in Prism, live", async () => {
-      const d = await contentAt(atDevice, "the device's pages")
-      const offered = (await lib.text(d.webContents)).includes("Set up CYFR")
-      // The folder's CYFR, answering now, trusts the run's authority before
-      // it reads its first person's account at dir.test.
-      const trusted = await ask("trust-again", 200_000)
-      await submit(d.webContents, "/passphrase")
-      const passphrase = await waitFor(() => js(d.webContents, `document.querySelector("p.code")?.textContent.trim() || null`), "the passphrase")
-      // The account service names a policy: its terms box ticked.
-      await submit(d.webContents, "/setup", {name: "desk-setup", secret: passphrase, again: passphrase, accept: "yes"})
-      await waitFor(() => js(d.webContents, `[...document.querySelectorAll("h1")].some((h) => h.textContent === "Your recovery code") || null`), "the recovery code")
-      await submit(d.webContents, "/saved")
-      return [offered && trusted === "ok" && await prism(), {offered, trusted}]
+    // The folder's CYFR, answering now, trusts the run's authority before it
+    // reads its first person's account at dir.test.
+    const trusted = await ask("trust-again", 200_000)
+    await judged("first_person", "Open CYFR opens it in Prism, live, with the account signed in to the app as its first person and nothing more asked", async () => {
+      const from = lib.history.length
+      await press(c, "go")
+      const who = await prism()
+      return [trusted === "ok" && who === `@${NAME}` && askedSince(from).length === 0, {trusted, who, asked: askedSince(from)}]
     })
   },
-  // The passkey road, as on macOS and Windows, on a second folder: its
-  // CYFR opens at its own setup page, whose Get your @name makes the
-  // account with a passkey in the app's account window (a virtual
-  // authenticator stands in for the computer's), and that account is its
-  // first person.
-  async passkey() {
-    const w = await contentAt(atBootstrap, "the chooser")
-    await waitFor(async () => (await shown(w)).folder || null, "the folder shown")
-    await press(w, "here")
-    await answered(w)
-    await inFolder(w)
+  // A second folder: Set up and start, pressed once, ends in Prism there,
+  // with the account signed in to the app as that CYFR's first person.
+  async second() {
+    await unlocked()
+    const w = await setUpHere()
+    // The start's end is held (app.sh's docker) until the CYFR it started
+    // trusts the run's authority, so the app opens it only then.
+    writeFileSync("/tmp/up-hold", "")
+    const from = lib.history.length
     await press(w, "start")
     const token = await waitFor(() => existsSync(path.join(FOLDER, ".env")) &&
       /^CYFR_SETUP_TOKEN=([0-9a-f]{64})$/m.exec(readFileSync(path.join(FOLDER, ".env"), "utf8"))?.[1], "the folder's setup token")
@@ -272,90 +289,59 @@ lib.run("setup", {
     // The row is app.sh's, decided once the app has quit: this launch's
     // part of it (what the person sees) is written for it here.
     const part = await (async () => {
-      // A whole setup first, files, settings, download and start.
-      const setup = await waitFor(() => {
-        const c = lib.content()
-        return c && !c.webContents.isLoading() && c.webContents.getURL().startsWith(lib.HOME + "/setup") ? c : null
-      }, "the CYFR's setup page", 300_000)
-      const opened = setup.webContents.getURL() === `${lib.HOME}/setup#${token}`
-      await waitFor(() => js(setup.webContents, `!!document.querySelector('[data-test="setup-create"]') && !!document.querySelector(".phx-connected")`),
-        "Get your @name")
-      // The CYFR answers: it trusts the run's authority before it reads
-      // the account made at dir.test.
-      const trusted = await ask("trust-passkey", 200_000)
-      await js(setup.webContents, `document.querySelector('[data-test="setup-create"]').click(); 1`)
-      const a = await waitFor(() => accountWindow(), "the app's account window")
-      await armWindow(a)
-      await lib.section(a.webContents, ["choose"])
-      const at = new URL(a.webContents.getURL()).pathname
-      const atOrigin = new URL(a.webContents.getURL()).origin
-      await js(a.webContents, `document.querySelector("#name").value = "desk-first";
-        document.querySelector("#name").dispatchEvent(new Event("input", {bubbles: true}));
-        const ok = document.querySelector("#acceptance:not([hidden]) #accept"); if (ok) ok.click();
-        document.querySelector("#create").click(); 1`)
-      await lib.section(a.webContents, ["show-code"])
-      await js(a.webContents, `document.querySelector("#saved").click(); 1`)
-      await lib.section(a.webContents, ["done-return"])
-      await armWindow(a)
-      await js(a.webContents, `document.querySelector("#continue").click(); 1`)
-      const live = await prism()
-      return {ok: opened && trusted === "ok" && atOrigin === lib.DIRECTORY && at === "/account/new" && !!live && !accountWindow(),
-        detail: {opened, trusted, at: atOrigin + at}}
+      const trusted = await ask("trust-second", 300_000)
+      rmSync("/tmp/up-hold")
+      const who = await prism(120_000)
+      const listed = await rows()
+      return {ok: trusted === "ok" && who === `@${NAME}` && askedSince(from).length === 0 && listed.some((l) => l.cyfr === lib.HOME && l.open),
+        detail: {trusted, who, asked: askedSince(from), listed}}
     })().catch((e) => ({ok: false, threw: String(e?.message ?? e)}))
-    writeFileSync(path.join(FIXTURE, "first-passkey.json"), JSON.stringify(part))
-    // The sign-in it leaves, by digest, which the later launches' CYFR is
-    // to be opened under.
-    writeFileSync(path.join(FIXTURE, "passkey-session"), await signedIn())
-    await Promise.all(sessions().map((ses) => ses.netLog.stopLogging()))
+    writeFileSync(path.join(FIXTURE, "second.json"), JSON.stringify(part))
+    await netLog().stopLogging()
     return "quit"
   },
-  // The passkey launch's folder, the one a person has on this computer,
-  // its CYFR stopped by cyfr down there (app.sh): the CYFR selected last
-  // does not open as the app starts, and says why; after cyfr up there,
-  // Try again opens it, signed in from its own store on disk.
+  // The second launch's folder, the one a person has on this computer, its
+  // CYFR stopped by cyfr down there (app.sh): the CYFR selected last does
+  // not open as the app starts, and the app says why; after cyfr up there it
+  // opens by itself.
   async stopped() {
+    await unlocked()
     const from = calls().length
+    const at = lib.history.length
     const w = await contentAt(atBootstrap, "the chooser")
-    await judged("stopped_reopen", "the folder's CYFR selected last, stopped by cyfr down in its folder, does not open as the app starts: the chooser says why, naming the folder, and offers Try again, the rail lists it, and nothing of its stack starts",
+    await judged("stopped_reopen", "the folder's CYFR selected last, stopped by cyfr down in its folder, does not open as the app starts: the app says why, naming the folder, and that it keeps trying, the rail lists it, and nothing of its stack starts",
       async () => {
         const notice = await waitFor(async () => (await said(w)).includes(FOLDER) && said(w), "the reason, naming the folder")
-        const again = await js(w.webContents, `!document.querySelector("#reopen").hidden`)
         const listed = await waitFor(async () => lib.rail() && (await rows()).length ? rows() : null, "the rail's rows")
         const started = starts(from)
-        return [again && listed.some((r) => r.cyfr === lib.HOME) && started.length === 0, {notice, again, listed, started}]
+        return [notice.endsWith("The app keeps trying.") && listed.some((r) => r.cyfr === lib.HOME) && started.length === 0, {notice, listed, started}]
       })
-    await judged("try_again", "after cyfr up in its folder, Try again opens it, signed in as the passkey launch left it, from its own store kept on disk",
-      async () => {
-        // cyfr up (300 s), then the trust load (120 s, and one last try of
-        // at most 60 s begun inside them), and a margin.
-        const up = await ask("up", 510_000)
-        await press(w, "reopen")
-        const c = await contentAt(atCYFR, "the CYFR's Prism")
-        const live = await waitFor(() => js(c.webContents, `!!document.querySelector("[data-phx-main].phx-connected") || null`), "Prism live")
-        const own = c.webContents.session === store() && !!store().getStoragePath()
-        const session = await signedIn()
-        const before = readFileSync(path.join(FIXTURE, "passkey-session"), "utf8")
-        return [up === "0" && !!live && own && !!session && session === before, {up, at: c.webContents.getURL().split("#")[0], own, same: session === before}]
-      })
+    await judged("opened_again", "after cyfr up in its folder it opens by itself, with nothing pressed or asked", async () => {
+      // cyfr up (300 s), then the trust load (120 s, and one last try of
+      // at most 60 s begun inside them), and a margin.
+      const up = await ask("up", 510_000)
+      const who = await prism()
+      return [up === "0" && who === `@${NAME}` && askedSince(at).length === 0, {up, who, asked: askedSince(at)}]
+    })
     return "quit"
   },
   // Stopped again by cyfr down: its row pressed on the rail says why and
   // starts nothing.
   async pressed() {
+    await unlocked()
     const w = await contentAt(atBootstrap, "the chooser")
-    await waitFor(() => js(w.webContents, `!document.querySelector("#reopen").hidden || null`), "the reopen's answer")
+    await waitFor(async () => (await said(w)).includes(FOLDER) || null, "the app's own try answered")
     await judged("stopped_press", "pressing the folder's row on the rail while its CYFR is stopped by cyfr down says why, naming the folder, and nothing of its stack starts",
       async () => {
-        await js(w.webContents, `document.querySelector("#notice").textContent = ""; 1`)
         const from = calls().length
         await railTo("/rail/select?cyfr=" + encodeURIComponent(lib.HOME))
         const notice = await waitFor(async () => {
           const c = lib.content()
-          return c && atBootstrap(c.webContents.getURL()) && (await said(c)).includes(FOLDER) ? said(c) : null
+          return c && c !== w && atBootstrap(c.webContents.getURL()) && (await said(c)).includes(FOLDER) ? said(c) : null
         }, "the reason, naming the folder")
         const started = starts(from)
         return [started.length === 0, {notice, started}]
       })
     return "quit"
   },
-}, {accountRoad: ["passkey", "stopped", "pressed"].includes(lib.PHASE)})
+})

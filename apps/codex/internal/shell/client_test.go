@@ -174,7 +174,7 @@ func TestEnroll_WaitsForTheApprovalThenSaysHello(t *testing.T) {
 	}
 
 	enrollNow(sh, t.Context(), "nobody", time.Second)
-	if v := sh.View(); v.Page != PageEnroll || !strings.Contains(v.Notice, "No account is called @nobody") {
+	if v := sh.View(); v.Page != PageEnroll || !strings.Contains(v.Notice, "No one has @nobody yet.") {
 		t.Fatalf("an unknown name: %+v", v)
 	}
 	go func() {
@@ -337,11 +337,11 @@ func TestAnInvitationsCodeTheEntryKeepsIsSpentByTheFirstHello(t *testing.T) {
 			if _, code, _, err := f.Join(invite); err != nil || code != home.invitation {
 				t.Fatal(code, err)
 			}
-			sel, err := f.Select(at, home.accounts.URL(), true, Typed)
+			sel, err := f.Select(at, Typed)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := sel.Commit(""); err != nil {
+			if err := sel.Commit(); err != nil {
 				t.Fatal(err)
 			}
 			sh := invitedDevice(t, home, dir, sel, "", home.invitation)

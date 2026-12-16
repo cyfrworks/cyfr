@@ -4,12 +4,11 @@
 package shell
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -19,14 +18,18 @@ import (
 	"github.com/cyfr/codex/internal/link"
 )
 
-// DeviceDir is this user's device folder, ~/.cyfr/device, made when it is
-// not there and kept private to this account each time it is used
-// (privateFolder): the key's record (holder.json), the account being made
-// beside it, and the list of CYFRs (homes.json) of every road this user's
-// CYFR app or screen takes: one key for the user, admitted at each CYFR
-// on its own.
-func DeviceDir() (string, error) {
-	dir, err := DeviceFolder()
+// DeviceDir is this user's device folder, ~/.cyfr/device, a box's screen's:
+// the key's record (holder.json), the account being made beside it, and the
+// list of CYFRs (homes.json), one key for the user, admitted at each CYFR on
+// its own. AppDir is the CYFR app's, ~/.cyfr/app, with a folder for each
+// account signed in there (desktop.Accounts). Each is made when it is not
+// there and kept private to this account each time it is used
+// (privateFolder).
+func DeviceDir() (string, error) { return private(DeviceFolder()) }
+
+func AppDir() (string, error) { return private(AppFolder()) }
+
+func private(dir string, err error) (string, error) {
 	if err != nil {
 		return "", err
 	}
@@ -39,57 +42,46 @@ func DeviceDir() (string, error) {
 	return dir, nil
 }
 
-// DeviceFolder is DeviceDir's path, made or not.
-func DeviceFolder() (string, error) {
+// DeviceFolder is DeviceDir's path and AppFolder AppDir's, made or not.
+func DeviceFolder() (string, error) { return ownFolder("device") }
+
+func AppFolder() (string, error) { return ownFolder("app") }
+
+func ownFolder(name string) (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(home, ".cyfr", "device"), nil
+	return filepath.Join(home, ".cyfr", name), nil
 }
 
 // ClientRecord is this device's standing at one CYFR of the list (Homes):
-// the folder a CYFR on this computer is set up in (Project), the account
-// service's directory approved for a CYFR elsewhere (Directory), and the
-// client that CYFR admitted this device's key as, with the certificate it
-// connects under there. Generation is the list's count of changes
+// the folder a CYFR on this computer is set up in (Project), and the client
+// that CYFR admitted this device's key as, with the certificate it connects
+// under there. Generation is the list's count of changes
 // (HomeList.Generations) when this entry came to be or its admission last
-// changed: a writer bound to another writes nothing. Ceremonies are the
-// account services' origins the app was let keep a ceremony's storage for
-// at this CYFR, every one of which a Forget erases; Forgetting marks an
-// entry being forgotten, which nothing opens, adds again or renews until
-// it is gone. Link is the link of a CYFR reached through it, whose
-// private address is the entry's, and InstallKey the installation key
-// this computer is let onto that CYFR's device list by
-// (link.NewInstallKey): both are kept from the link's paste on, before
-// that CYFR lets this computer in, so the request this computer shows
-// stays the same until the entry is forgotten. Link is the link alone
+// changed: a writer bound to another writes nothing. Link is the link of a
+// CYFR reached through it, whose private address is the entry's, and
+// InstallKey the installation key this computer is let onto that CYFR's
+// device list by (link.NewInstallKey): both are kept from the link's paste
+// on, before that CYFR lets this computer in, so the request this computer
+// shows stays the same until the entry is forgotten. Link is the link alone
 // (link.Reach), or an invitation's link whole (link.Invite), its code
 // kept from its paste, while this device is not admitted there, so that a
 // quit before the device's first hello brought it loses nothing (Join);
 // the code goes once that hello is admitted or refused for good (spend),
-// or with the entry. On the passkey road, where this computer's key is
-// offered beside the passkey, a code the browser spent on the CYFR's
-// invitation page goes the same way: at that key's first admitted hello,
 // or with the entry. It is never shown or logged: the list's file is this
-// user's alone (Homes). Name is the account the person last confirmed
-// with at this CYFR's passkey prompt, by its handle (Homes.Name).
+// user's alone (Homes). Name is what this computer calls that CYFR, the
+// person's own name for it or the one it was given as it was added
+// (HomeList.name), "" for a folder's, which its folder names.
 type ClientRecord struct {
 	Project     string          `json:"project,omitempty"`
-	Directory   string          `json:"directory,omitempty"`
 	Link        string          `json:"link,omitempty"`
 	InstallKey  string          `json:"install_key,omitempty"`
 	ClientID    string          `json:"client_id,omitempty"`
 	Certificate json.RawMessage `json:"certificate,omitempty"`
 	Generation  uint64          `json:"generation"`
-	Ceremonies  []string        `json:"ceremonies,omitempty"`
-	Forgetting  bool            `json:"forgetting,omitempty"`
 	Name        string          `json:"name,omitempty"`
-}
-
-// errForgetting refuses a selection of an entry being forgotten.
-func errForgetting(home string) error {
-	return fmt.Errorf("%s is being forgotten on this computer", home)
 }
 
 // ClientStore keeps this device's ClientRecord at one CYFR. Update reads
@@ -144,6 +136,28 @@ func (l *HomeList) remove(home string) {
 	}
 }
 
+// name gives every CYFR elsewhere that has no name one of its own: CYFR, then
+// CYFR 2 and on, the first no other entry has, in the order of their
+// addresses where several have none.
+func (l *HomeList) name() {
+	taken := map[string]bool{}
+	for _, rec := range l.Homes {
+		taken[rec.Name] = true
+	}
+	for _, home := range slices.Sorted(maps.Keys(l.Homes)) {
+		rec := l.Homes[home]
+		if rec.Name != "" || rec.Project != "" {
+			continue
+		}
+		rec.Name = "CYFR"
+		for n := 2; taken[rec.Name]; n++ {
+			rec.Name = fmt.Sprintf("CYFR %d", n)
+		}
+		taken[rec.Name] = true
+		l.Homes[home] = rec
+	}
+}
+
 // admitted is whether change from a to b is a change of admission: another
 // client, or a certificate held where none was, or none where one was. A
 // renewal, a new certificate for the same client, is none.
@@ -151,10 +165,11 @@ func admitted(a, b ClientRecord) bool {
 	return a.ClientID != b.ClientID || (len(a.Certificate) == 0) != (len(b.Certificate) == 0)
 }
 
-// Homes keeps this user's list of CYFRs in a file of its own, private to
-// its owner: homes.json in the device folder (DeviceDir). Only the process
-// holding the shell's listener writes it. A file that is not such a list
-// is refused, and never written over.
+// Homes keeps a list of CYFRs in a file of its own, private to its owner:
+// homes.json beside the key they admit (DeviceDir, or an account's folder in
+// AppDir). Only the process holding the shell's listener writes it. A file
+// that is not such a list is refused, and never written over; a field of an
+// entry this program does not know is dropped at its next write.
 type Homes string
 
 // Load reads the list; none is an empty one.
@@ -168,9 +183,7 @@ func (f Homes) Load() (HomeList, error) {
 		return l, err
 	}
 	var read HomeList
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if dec.Decode(&read) != nil || dec.Decode(new(json.RawMessage)) != io.EOF {
+	if json.Unmarshal(raw, &read) != nil {
 		return l, fmt.Errorf("%s is not a list of CYFRs", f)
 	}
 	if read.Version != HomesVersion {
@@ -193,6 +206,7 @@ func (f Homes) Load() (HomeList, error) {
 	if _, ok := read.Homes[read.Last]; read.Last != "" && !ok {
 		return l, fmt.Errorf("%s names a last CYFR it does not hold", f)
 	}
+	read.name()
 	return read, nil
 }
 
@@ -214,16 +228,14 @@ func linked(home string, rec ClientRecord) bool {
 // reaches by, at its private address: the one its entry there keeps, or,
 // where the list holds none there, a new one kept in a new entry with the
 // link, which moves the list's count; the invitation's code the entry
-// keeps (code, or ""); and whether that CYFR opened here before, its
-// entry naming an account service it kept a ceremony's storage for, as
-// every opening of a CYFR elsewhere adds and nothing but a Forget
-// removes, once that CYFR let this installation in (opened). A link the
+// keeps (code, or ""); and whether the key is new (fresh), which no device
+// of that CYFR can have let in yet. A link the
 // entry holds is replaced by l, which names the same server and port, so
 // a link given anew (its relay region chosen again) is the one kept: an
 // invitation's whole, a newer invitation's code replacing one kept, while
 // this device is not admitted there; any other alone, keeping a code the
-// entry holds. An entry being forgotten or a folder's is refused.
-func (f Homes) Join(l link.Link) (key, code string, opened bool, err error) {
+// entry holds. A folder's entry is refused.
+func (f Homes) Join(l link.Link) (key, code string, fresh bool, err error) {
 	if l.Role != link.Invite {
 		l.Role, l.Secret = link.Reach, ""
 	}
@@ -232,14 +244,11 @@ func (f Homes) Join(l link.Link) (key, code string, opened bool, err error) {
 	err = f.Update(func(list *HomeList) bool {
 		rec, held := list.Homes[home]
 		switch {
-		case held && rec.Forgetting:
-			refused = errForgetting(home)
-			return false
 		case held && rec.Project != "":
 			refused = fmt.Errorf("this computer lists %s as the CYFR in %s, not as one reached by its link", home, rec.Project)
 			return false
 		case held && rec.InstallKey != "":
-			key, opened = rec.InstallKey, len(rec.Ceremonies) > 0
+			key = rec.InstallKey
 			// An admitted device brings no invitation again (Shell.admission).
 			if was, _ := link.ParseLink(rec.Link); rec.ClientID != "" {
 				l.Role, l.Secret = link.Reach, ""
@@ -257,14 +266,14 @@ func (f Homes) Join(l link.Link) (key, code string, opened bool, err error) {
 			refused = fmt.Errorf("this computer lists %s as a CYFR it reaches without a link", home)
 			return false
 		}
-		key, code = link.NewInstallKey(), l.Secret
+		key, code, fresh = link.NewInstallKey(), l.Secret, true
 		list.add(home, ClientRecord{Link: l.String(), InstallKey: key})
 		return true
 	})
 	if err := errors.Join(err, refused); err != nil {
 		return "", "", false, err
 	}
-	return key, code, opened, nil
+	return key, code, fresh, nil
 }
 
 // spend drops code, an invitation's, from rec's link where that link
@@ -303,6 +312,7 @@ func (f Homes) Update(change func(*HomeList) bool) error {
 	if !change(&list) {
 		return nil
 	}
+	list.name()
 	return writeJSON(string(f), list)
 }
 
@@ -330,10 +340,6 @@ type Selection struct {
 	// bound is the list's count for home as the selection read it, or as
 	// its own last write left it: it writes only while that is so.
 	bound uint64
-	// approved is whether the directory in rec was approved in this
-	// selection (or is cyfr.run), rather than taken from an approval the
-	// entry held, which may have ended since.
-	approved bool
 }
 
 // Row is how a selection began: from an entry of the list a person
@@ -349,21 +355,17 @@ type Row uint64
 const Typed Row = 0
 
 // Row is the entry at home as a person pressed it, and its record as the
-// same reading holds it: refused where the list holds none there, or holds
-// one being forgotten.
+// same reading holds it: refused where the list holds none there.
 func (f Homes) Row(home string) (Row, ClientRecord, error) {
 	l, err := f.Load()
 	if err != nil {
 		return Typed, ClientRecord{}, err
 	}
-	switch rec, held := l.Homes[home]; {
-	case !held:
+	rec, held := l.Homes[home]
+	if !held {
 		return Typed, ClientRecord{}, errUnkept
-	case rec.Forgetting:
-		return Typed, ClientRecord{}, errForgetting(home)
-	default:
-		return Row(rec.Generation), rec, nil
 	}
+	return Row(rec.Generation), rec, nil
 }
 
 // errUnkept refuses a selection begun from a row the list holds no more.
@@ -382,56 +384,49 @@ func (l *HomeList) begin(home string, from Row) (uint64, error) {
 	return at, nil
 }
 
-// Select begins selecting home, a remote CYFR's origin, with directory the
-// account service for it, approved in this selection or not, from a row or
+// Select begins selecting home, a remote CYFR's origin, from a row or
 // an address typed (Row); it writes nothing. An address the list holds as
 // a folder's CYFR is refused: a folder's entry never becomes one
 // elsewhere.
-func (f Homes) Select(home, directory string, approved bool, from Row) (*Selection, error) {
-	l, err := f.Load()
+func (f Homes) Select(home string, from Row) (*Selection, error) {
+	rec, bound, err := f.selecting(home, from)
 	if err != nil {
 		return nil, err
 	}
-	bound, err := l.begin(home, from)
-	if err != nil {
-		return nil, err
-	}
-	rec, held := l.Homes[home]
-	switch {
-	case held && rec.Forgetting:
-		return nil, errForgetting(home)
-	case held && rec.Project != "":
+	if rec.Project != "" {
 		return nil, fmt.Errorf("this computer lists %s as the CYFR in %s, not as one elsewhere", home, rec.Project)
 	}
-	rec.Directory = directory
-	return &Selection{file: f, home: home, rec: rec, approved: approved, bound: bound}, nil
+	return &Selection{file: f, home: home, rec: rec, bound: bound}, nil
 }
 
 // SelectLocal begins selecting the CYFR at home set up in project, a local
-// project's absolute directory, from a row or an address (Row). Its
-// account service is that project's own setting, so the entry keeps no
-// approval of one; it writes nothing. An address the list holds as a CYFR
-// elsewhere, or as another folder's, is refused.
+// project's absolute directory, from a row or an address (Row); it writes
+// nothing. An address the list holds as a CYFR elsewhere, or as another
+// folder's, is refused.
 func (f Homes) SelectLocal(home, project string, from Row) (*Selection, error) {
-	l, err := f.Load()
+	rec, bound, err := f.selecting(home, from)
 	if err != nil {
 		return nil, err
 	}
-	bound, err := l.begin(home, from)
-	if err != nil {
-		return nil, err
-	}
-	rec, held := l.Homes[home]
 	switch {
-	case held && rec.Forgetting:
-		return nil, errForgetting(home)
-	case held && rec.Project == "":
+	case rec.Generation != 0 && rec.Project == "":
 		return nil, fmt.Errorf("this computer lists %s as a CYFR elsewhere, not as the one in %s", home, project)
-	case held && rec.Project != project:
+	case rec.Generation != 0 && rec.Project != project:
 		return nil, fmt.Errorf("this computer lists %s as the CYFR in %s, not as the one in %s", home, rec.Project, project)
 	}
-	rec.Project, rec.Directory = project, ""
-	return &Selection{file: f, home: home, rec: rec, approved: true, bound: bound}, nil
+	rec.Project = project
+	return &Selection{file: f, home: home, rec: rec, bound: bound}, nil
+}
+
+// selecting is home's entry, its zero value where the list holds none, and
+// the count its selection from from is bound to.
+func (f Homes) selecting(home string, from Row) (ClientRecord, uint64, error) {
+	l, err := f.Load()
+	if err != nil {
+		return ClientRecord{}, 0, err
+	}
+	bound, err := l.begin(home, from)
+	return l.Homes[home], bound, err
 }
 
 // Entry is the selection of whatever the list holds at home, as it holds
@@ -470,8 +465,6 @@ func (s *Selection) Update(change func(*ClientRecord) bool) error {
 		}
 		cur, held := l.Homes[s.home]
 		switch {
-		case held && cur.Forgetting:
-			return false
 		case held:
 			before := cur
 			if !change(&cur) {
@@ -504,14 +497,10 @@ func (s *Selection) bind(written ClientRecord) {
 }
 
 // Commit writes the selection once the app opened it: its entry is added
-// where the list holds none at its address, or kept, with the account
-// service's address written only when this selection approved it (one it
-// took from the entry stays as the entry holds it now, ended or not),
-// ceremony, an account service's origin, among those a Forget erases
-// ("" adds none), and it is the CYFR selected last. An address whose
-// entry came, went or was admitted anew since the selection read it, or
-// whose entry is being forgotten, refuses it.
-func (s *Selection) Commit(ceremony string) error {
+// where the list holds none at its address, or kept, and it is the CYFR
+// selected last. An address whose entry came, went or was admitted anew
+// since the selection read it refuses it.
+func (s *Selection) Commit() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var refused error
@@ -521,27 +510,10 @@ func (s *Selection) Commit(ceremony string) error {
 			refused = fmt.Errorf("this computer's list changed at %s meanwhile", s.home)
 			return false
 		}
-		cur, held := l.Homes[s.home]
-		switch {
-		case held && cur.Forgetting:
-			refused = errForgetting(s.home)
-			return false
-		case held:
-			if s.approved && cur.Project == "" {
-				cur.Directory = s.rec.Directory
-			}
-		default:
-			rec := ClientRecord{Project: s.rec.Project, ClientID: s.rec.ClientID, Certificate: s.rec.Certificate}
-			if s.approved {
-				rec.Directory = s.rec.Directory
-			}
-			cur = l.add(s.home, rec)
+		if _, held := l.Homes[s.home]; !held {
+			cur := l.add(s.home, s.rec)
 			added = &cur
 		}
-		if ceremony != "" && !slices.Contains(cur.Ceremonies, ceremony) {
-			cur.Ceremonies = append(cur.Ceremonies, ceremony)
-		}
-		l.Homes[s.home] = cur
 		l.Last = s.home
 		return true
 	})
@@ -551,46 +523,9 @@ func (s *Selection) Commit(ceremony string) error {
 	return errors.Join(err, refused)
 }
 
-// EndApproval forgets the account service approved for home unless it is
-// keep, the address the CYFR names now: an approval stands only while the
-// CYFR names it.
-func (f Homes) EndApproval(home, keep string) error {
-	return f.Update(func(l *HomeList) bool {
-		c, held := l.Homes[home]
-		if !held || c.Project != "" || c.Directory == "" || c.Directory == keep {
-			return false
-		}
-		c.Directory = ""
-		l.Homes[home] = c
-		return true
-	})
-}
-
-// Forgetting marks the entry at home as being forgotten, and no longer the
-// CYFR selected last: from here nothing opens it, adds it again or renews
-// it, until Forgotten removes it. It answers the entry as it stands, and
-// false where the list holds none at home.
-func (f Homes) Forgetting(home string) (ClientRecord, bool, error) {
-	var rec ClientRecord
-	var held bool
-	err := f.Update(func(l *HomeList) bool {
-		rec, held = l.Homes[home]
-		if !held {
-			return false
-		}
-		rec.Forgetting = true
-		l.Homes[home] = rec
-		if l.Last == home {
-			l.Last = ""
-		}
-		return true
-	})
-	return rec, held && err == nil, err
-}
-
-// Name keeps name, an account's handle, as the account confirmed with at
-// home's passkey prompt, in the entry the list holds at home; it adds
-// none.
+// Name calls the CYFR at home name on this computer, in the entry the list
+// holds there; "" gives it the name a CYFR added now would get, and a
+// folder's its folder's.
 func (f Homes) Name(home, name string) error {
 	return f.Update(func(l *HomeList) bool {
 		rec, held := l.Homes[home]
@@ -603,15 +538,25 @@ func (f Homes) Name(home, name string) error {
 	})
 }
 
-// Forgotten removes the entry at home, numbered generation, once every
-// store a Forget erases is erased; another entry there is left.
-func (f Homes) Forgotten(home string, generation uint64) error {
+// Forget removes the entry at home.
+func (f Homes) Forget(home string) error {
 	return f.Update(func(l *HomeList) bool {
-		rec, held := l.Homes[home]
-		if !held || rec.Generation != generation || !rec.Forgetting {
-			return false
-		}
+		_, held := l.Homes[home]
 		l.remove(home)
-		return true
+		return held
+	})
+}
+
+// Readmit drops each entry's client and certificate, which an account's key
+// before this one was admitted under; the CYFRs, their links and their
+// installation keys stay.
+func (f Homes) Readmit() error {
+	return f.Update(func(l *HomeList) bool {
+		for home, rec := range l.Homes {
+			l.Generations++
+			rec.ClientID, rec.Certificate, rec.Generation = "", nil, l.Generations
+			l.Homes[home] = rec
+		}
+		return len(l.Homes) > 0
 	})
 }

@@ -89,8 +89,8 @@ func TestAShellThatMayNotMakeTheKeyMakesNone(t *testing.T) {
 	home := newFakeHome(t)
 	dir := t.TempDir()
 	b := newBoxAt(t, home, dir, home.accounts.URL(), func(c *Config) { c.KeyElsewhere = where })
-	page := b.page()
-	if !strings.Contains(page, where) || strings.Contains(page, `action="/setup"`) || strings.Contains(page, `action="/make"`) ||
+	page := at(b, "/?way=new") + at(b, "/?way=phone") + b.page()
+	if !strings.Contains(page, where) || strings.Contains(page, `href="/?way=`) || strings.Contains(page, `action="/setup"`) || strings.Contains(page, `action="/make"`) ||
 		strings.Contains(page, `action="/passphrase"`) {
 		t.Fatalf("the page of a shell that may not make the key:\n%s", page)
 	}

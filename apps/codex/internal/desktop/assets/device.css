@@ -1,0 +1,20 @@
+body{min-height:100vh;display:grid;grid-template:1fr auto/minmax(0,1fr);place-items:center}
+.foot{margin:0;padding:0 24px 20px;font-size:13px}.foot a{color:var(--color-text-secondary)}
+main{box-sizing:border-box;width:100%;max-width:30rem;padding:48px 24px}
+h1{margin:0 0 12px;font-size:26px;line-height:1.2;font-weight:650;letter-spacing:-.02em;overflow-wrap:anywhere}h1:not(:first-child){margin-top:28px}
+.mark{display:block;border-radius:14px;margin-bottom:22px}.mark+h1{margin-top:0}
+p{margin:12px 0}.lead{margin:8px 0 24px;color:var(--color-text-secondary);font-size:15px}.or{margin:20px 0 8px;color:var(--color-text-secondary)}
+label{display:block;margin:16px 0;color:var(--color-text-secondary);font-size:13px;font-weight:500}label input{margin-top:6px}
+.at{display:flex;align-items:baseline;gap:6px;margin-bottom:6px;color:var(--color-text-primary);font-size:15px}.at input{flex:1}
+.box{display:flex;align-items:center;gap:8px}.box input:not([type=radio]){width:auto;margin:0}
+form{margin:16px 0}form button{margin-right:8px}
+details{margin:16px 0}h1+.choices{margin-top:24px}.choices{display:flex;flex-direction:column;gap:10px}.choices form{margin:0}.choices button,.choices .button{width:100%;margin:0}
+.notice{padding:10px 14px;border-radius:8px;background:var(--color-surface-raised);border:1px solid var(--color-border-default)}
+.warn{color:var(--color-status-warning)}
+.code{padding:10px 12px;border-radius:8px;background:var(--color-surface-raised);border:1px solid var(--color-border-default);font:13px ui-monospace,SFMono-Regular,Menlo,monospace;word-break:break-all}span.code{padding:2px 6px;border-radius:4px}
+button.link{padding:0;background:none;color:var(--color-text-secondary);font-size:13px;text-decoration:underline}
+.terms{white-space:pre-wrap;max-height:40vh;overflow:auto;padding:10px 12px;border-radius:8px;background:var(--color-surface-raised)}
+.qr svg{display:block;width:14rem;height:14rem;border-radius:8px}
+dl{display:grid;grid-template-columns:minmax(5rem,auto) minmax(0,1fr);gap:8px 16px;margin:16px 0}dt{color:var(--color-text-secondary)}dd{margin:0;overflow-wrap:anywhere}
+.decide{position:sticky;bottom:0;margin:0;padding:12px 0;background:var(--color-surface-base)}
+@media print{body{background:#fff;color:#000}button,form,.notice,.warn{display:none}.code{background:none;color:#000}}

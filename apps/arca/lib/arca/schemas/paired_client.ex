@@ -41,9 +41,8 @@ defmodule Arca.Schemas.PairedClient do
 
   @doc """
   What holds a protected device's key, as its hello names it
-  (`Prima.Device.holder_kinds/0`): a TPM `chip` or a passphrase-wrapped
-  `software` file. Information a person reads, never an input to a
-  decision.
+  (`Prima.Device.holder_kinds/0`). Information a person reads, never an
+  input to a decision.
   """
   @spec holder_kinds() :: [String.t()]
   def holder_kinds, do: Prima.Device.holder_kinds()

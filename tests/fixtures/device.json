@@ -442,7 +442,7 @@
       "message": {
         "error": {
           "class": "forbidden",
-          "message": "This device was removed from this CYFR. To use it here again, press Allow again beside it in Your devices, signed in here another way."
+          "message": "This device was removed from this CYFR. To use it here again, press Allow again beside it in Settings, under Devices, signed in here another way."
         },
         "protocol": "cyfr-device/v1",
         "type": "refused"

@@ -5,19 +5,16 @@ import assert from "node:assert/strict"
 import {readFileSync} from "node:fs"
 import {test} from "node:test"
 
-import {fragment} from "../../../cyfr/assets/account/sign_in.js"
 import {
-  LOOPBACK, SWITCHES, accountLoad, contentNavigation, contentOpen, documentHeaders, grants, homeMessage, printed, readHop,
-  railPress, relyingParty, screenProject, unlistedSwitch, updatePress
+  APP_AGENT, LOOPBACK, SWITCHES, accountDone, accountLoad, accountOpens, contentNavigation, contentOpen, documentHeaders, grants, homeMessage,
+  isName, printed, railPress, screenProject, unlistedSwitch, updatePress
 } from "../src/policy.js"
 
-const processes = JSON.parse(readFileSync(new URL("../../../../tests/fixtures/desktop-process.json", import.meta.url)))
-const signIn = JSON.parse(readFileSync(new URL("../../../../tests/fixtures/sign_in.json", import.meta.url)))
-const home = signIn["home"]
+const signIn = JSON.parse(readFileSync(new URL("../../../../tests/fixtures/app_sign_in.json", import.meta.url)))
+const home = "https://cyfr.example.com"
 const account = "https://accounts.example.com"
-const ready = {home, account, accountRoad: true}
-const linux = {home, account, accountRoad: false}
-const before = {home: "", account: "", accountRoad: true}
+const ready = {home}
+const before = {home: ""}
 
 // A navigation of a content window's top frame from `from`, or of a frame.
 const top = (url, state, showing = home + "/login", asker = "top") => contentNavigation({url, target: "top", asker, showing}, state)
@@ -28,9 +25,10 @@ test("a content window loads the device's pages, then the selected CYFR, and not
   assert.equal(top(LOOPBACK + "/", before, ""), "allow", "the device's pages")
   assert.equal(top(home + "/", before), "block", "the CYFR before main keeps to it")
   assert.equal(top(home + "/threads?x=1", ready), "allow")
-  assert.equal(top(account + "/account/new#x", ready), "hop", "the page that makes an account, a hop")
-  assert.equal(top(account + "/account/new#x", linux), "block", "no account road on Linux")
-  for (const chooser of [LOOPBACK + "/bootstrap/", LOOPBACK + "/bootstrap/#token=t&road=passkey"]) {
+  for (const page of ["/account/add", "/account/recover", "/account/sign", "/account/new"]) {
+    for (const state of [before, ready]) assert.equal(top(account + page + "#x", state), "block", `the account service's ${page}`)
+  }
+  for (const chooser of [LOOPBACK + "/bootstrap/", LOOPBACK + "/bootstrap/#token=t&on=app"]) {
     assert.equal(top(home + "/login", ready, chooser), "block", "no CYFR's page in the chooser's view, its sign-in neither")
     assert.equal(top(LOOPBACK + "/", ready, chooser), "allow", "the chooser goes on to the device's pages")
   }
@@ -43,16 +41,18 @@ test("a content window loads the device's pages, then the selected CYFR, and not
 test("no content window and no frame loads the rail's or Update CYFR's pages or presses, however spelled", () => {
   for (const own of ["/rail/", "/rail/update", "/update/", "/update/#read=t", "/update/start?offer=1", "/update/close", "/update/read",
     "/%75pdate/start?offer=1", "/update%2Fstart?offer=1"]) {
-    for (const state of [before, ready, linux]) {
+    for (const state of [before, ready]) {
       assert.equal(top(LOOPBACK + own, state, LOOPBACK + "/"), "block", own)
       assert.equal(frame(LOOPBACK + own, state), "block", own)
     }
   }
 })
 
-test("a press on the rail's foot opens Update CYFR; Update CYFR's presses name an offer by its number, or close it", () => {
-  assert.deepEqual(railPress(LOOPBACK + "/rail/update"), {act: "update"})
-  for (const no of ["/rail/update?x=1", "/rail/update#x", "/rail/updates"]) assert.equal(railPress(LOOPBACK + no), null, no)
+test("a press on the rail's foot opens Update CYFR or the account's menu; Update CYFR's presses name an offer by its number, or close it", () => {
+  for (const act of ["update", "account"]) {
+    assert.deepEqual(railPress(LOOPBACK + "/rail/" + act), {act})
+    for (const no of [`/rail/${act}?x=1`, `/rail/${act}#x`, `/rail/${act}s`]) assert.equal(railPress(LOOPBACK + no), null, no)
+  }
   assert.deepEqual(updatePress(LOOPBACK + "/update/start?offer=4"), {act: "start", offer: 4})
   assert.deepEqual(updatePress(LOOPBACK + "/update/close"), {act: "close"})
   for (const no of ["/update/start", "/update/start?offer=0", "/update/start?offer=04", "/update/start?offer=-1", "/update/start?offer=1.5",
@@ -64,30 +64,26 @@ test("a press on the rail's foot opens Update CYFR; Update CYFR's presses name a
   assert.equal(updatePress("http://user@127.0.0.1:7340/update/start?offer=4"), null, "with a user")
 })
 
-test("only the content window's top frame, showing the selected CYFR's page, hops, to the sign-in route and the page that makes an account alone", () => {
-  assert.equal(top(account + "/account/sign#x", ready), "hop")
-  assert.equal(top(account + "/account/new#x", ready), "hop")
-  for (const [showing, asker, why] of [[home + "/setup", "none", "asked by no frame"], [LOOPBACK + "/bootstrap/", "top", "from the device's pages"],
-    ["https://evil.example/", "top", "from another page"]]) {
-    assert.equal(top(account + "/account/new#x", ready, showing, asker), "block", `the page that makes an account, ${why}`)
+test("a row's new name is one CYFR and one name, 1 to 40 characters on one line with no space at either end", () => {
+  const at = (name, more = "") => `${LOOPBACK}/rail/name?cyfr=${encodeURIComponent(home)}&name=${encodeURIComponent(name)}${more}`
+  for (const name of ["Bob", "Bob's office, 2nd floor", "x".repeat(40), "\u{1F600}".repeat(40), "野"]) {
+    assert.equal(isName(name), true, name)
+    assert.deepEqual(railPress(at(name)), {act: "name", home, name}, name)
   }
-  assert.equal(top(account + "/account/recover#x", ready), "block", "recovery is reached inside the account window")
-  assert.equal(top(account + "/account/sign#x", ready, home + "/login", "none"), "block", "asked by no frame")
-  assert.equal(top(account + "/account/sign#x", linux), "block", "no account road on Linux")
-  assert.equal(top(account + "/account/sign#x", ready, LOOPBACK + "/bootstrap/"), "block", "from the device's pages")
-  assert.equal(top(account + "/account/sign#x", ready, "https://evil.example/"), "block", "from another page")
-})
-
-test("a CYFR and its account service at one https origin: the account pages hop, never load as the CYFR's page", () => {
-  const same = {home, account: home, accountRoad: true}
-  assert.equal(top(home + "/account/sign#x", same), "hop")
-  assert.equal(top(home + "/account/recover", same), "block")
-  assert.equal(top(home + "/account/sign#x", {...same, accountRoad: false}), "block")
-  assert.equal(top(home + "/threads", same), "allow")
+  for (const name of ["", " ", " Bob", "Bob ", "a\nb", "a\tb", "a\u0000b", "x".repeat(41), "\u{1F600}".repeat(41)]) {
+    assert.equal(isName(name), false, JSON.stringify(name))
+    assert.equal(railPress(at(name)), null, JSON.stringify(name))
+  }
+  for (const no of [undefined, null, 4, "\ud800"]) assert.equal(isName(no), false)
+  for (const no of [at("Bob", "&x=1"), at("Bob", "&name=Ann"), at("Bob", "#x"), at("Bob").replace("/rail/name", "/rail/select"),
+    `${LOOPBACK}/rail/name?name=Bob&cyfr=${encodeURIComponent(home)}`, at("Bob").replace(encodeURIComponent(home), "nonsense"),
+    at("Bob").replace(LOOPBACK, "http://127.0.0.1:7341")]) {
+    assert.equal(railPress(no), null, no)
+  }
 })
 
 test("a frame navigates itself or a frame inside it to what a frame may load, and never the top frame or another frame", () => {
-  for (const url of [account + "/account/sign#x", home + "/threads", LOOPBACK + "/lock"]) {
+  for (const url of [account + "/account/add#x", home + "/threads", LOOPBACK + "/lock"]) {
     for (const asker of ["frame-inside", "frame-outside"]) {
       assert.equal(top(url, ready, home + "/", asker), "block", `${asker}: the top frame to ${url}`)
     }
@@ -95,39 +91,29 @@ test("a frame navigates itself or a frame inside it to what a frame may load, an
   assert.equal(frame(home + "/threads", ready, "frame-outside"), "block", "a sibling frame")
   assert.equal(frame(home + "/threads", ready, "frame-inside"), "allow", "itself, to an address a frame may load")
   assert.equal(frame(home + "/threads", ready, "top"), "allow", "the top frame's own frame")
-  assert.equal(frame("https://evil.example/", ready, "frame-inside"), "block", "itself, to an address no frame loads")
-})
-
-test("a frame never hops and never loads a ceremony's route, by navigation or by redirect", () => {
-  const same = {home, account: home, accountRoad: true}
-  for (const state of [ready, same, linux]) {
-    for (const route of ["/account/sign#x", "/account/new#x", "/account/recover"]) {
-      assert.equal(frame(state.account + route, state), "block", `${state.account}${route}`)
-    }
-  }
-  assert.equal(frame(home + "/threads", ready), "allow")
   assert.equal(frame("about:blank", ready), "allow")
-  assert.equal(frame("https://evil.example/", ready), "block")
-  assert.equal(frame(home + "/", before), "block")
+  assert.equal(frame("https://evil.example/", ready, "frame-inside"), "block", "itself, to an address no frame loads")
+  assert.equal(frame(home + "/", before), "block", "the CYFR before main keeps to it")
+  for (const page of ["/account/add#x", "/account/recover#x", "/account/sign#x", "/account/new#x"]) {
+    assert.equal(frame(account + page, ready), "block", `the account service's ${page}`)
+  }
 })
 
-test("a content page opens the device's confirmations in a window of their own, a confirmation hop, and nothing else", () => {
+test("a content page opens the device's confirmations in a window of their own, and nothing else", () => {
   assert.equal(contentOpen(LOOPBACK + "/confirm?ref=cfm_1", ready), "child")
   assert.equal(contentOpen(LOOPBACK + "/passkey?ref=pk_1", before), "child")
   assert.equal(contentOpen(LOOPBACK + "/unlock", ready), "deny")
-  assert.equal(contentOpen(account + "/account/sign#x", ready), "hop")
-  assert.equal(contentOpen(account + "/account/sign#x", linux), "deny")
-  assert.equal(contentOpen(account + "/account/new#x", ready), "deny", "an account is made by a hop of the top frame alone")
+  for (const page of ["/account/add#x", "/account/recover#x", "/account/sign#x"]) assert.equal(contentOpen(account + page, ready), "deny", page)
   assert.equal(contentOpen(home + "/", ready), "deny")
   assert.equal(contentOpen("https://evil.example/", ready), "deny")
 })
 
-test("the device's own page opens its terms in the person's browser, the account service's own page too, and the app's other pages open none", () => {
-  for (const state of [ready, linux]) {
+test("the device's own page, the sign-in's among them, opens its terms in the person's browser, and the app's other pages open none", () => {
+  for (const state of [ready, before]) {
     for (const by of [LOOPBACK + "/", LOOPBACK + "/unlock", LOOPBACK + "/setup"]) {
       assert.equal(contentOpen(account + "/legal/terms", state, by), "external", by)
       assert.equal(contentOpen("https://registry.example.com/terms", state, by), "external", by)
-      for (const url of [home + "/", LOOPBACK + "/unlock", "javascript:alert(1)", "file:///etc/passwd", "http://localhost:9/", "https://ada:secret@example.org/"]) {
+      for (const url of [LOOPBACK + "/unlock", "javascript:alert(1)", "file:///etc/passwd", "http://localhost:9/", "https://ada:secret@example.org/"]) {
         assert.equal(contentOpen(url, state, by), "deny", `${by} ${url}`)
       }
     }
@@ -135,21 +121,20 @@ test("the device's own page opens its terms in the person's browser, the account
       assert.equal(contentOpen(account + "/legal/terms", state, LOOPBACK + by), "deny", by)
     }
   }
-  assert.equal(contentOpen(account + "/legal/terms", before, LOOPBACK + "/"), "deny", "no CYFR open")
+  assert.equal(contentOpen(home + "/", ready, LOOPBACK + "/"), "deny", "the CYFR's own page, with it open")
 })
 
 test("a web link the selected CYFR's own page opens goes to the person's browser, and no other address and no other page's", () => {
   const page = home + "/threads/thr_1"
-  for (const state of [ready, linux]) {
-    assert.equal(contentOpen("https://example.org/a?b=c#d", state, page), "external")
-    assert.equal(contentOpen("http://example.org/", state, page), "external")
-  }
+  assert.equal(contentOpen("https://example.org/a?b=c#d", ready, page), "external")
+  assert.equal(contentOpen("http://example.org/", ready, page), "external")
+  assert.equal(contentOpen(account + "/account/devices", ready, page), "external", "the account service's page, which Settings links to")
   for (const url of ["file:///etc/passwd", "javascript:alert(1)", "data:text/html,x", "blob:https://example.org/1", "about:blank",
     "mailto:ada@example.org", "ftp://example.org/", "https://ada:secret@example.org/", "https://ada@example.org/",
-    home + "/", home + "/threads", account + "/", account + "/account/new#x", LOOPBACK + "/", LOOPBACK + "/unlock", "not an address"]) {
+    home + "/", home + "/threads", LOOPBACK + "/", LOOPBACK + "/unlock", "not an address"]) {
     assert.notEqual(contentOpen(url, ready, page), "external", url)
   }
-  for (const by of ["", LOOPBACK + "/bootstrap/#road=passkey", LOOPBACK + "/rail/", account + "/account/sign#x",
+  for (const by of ["", LOOPBACK + "/bootstrap/#on=app", LOOPBACK + "/rail/", account + "/account/sign#x",
     "https://example.org/", "http://" + new URL(home).host + "/", "about:blank", "not an address"]) {
     assert.equal(contentOpen("https://example.org/", ready, by), "deny", `from ${by}`)
   }
@@ -168,93 +153,65 @@ test("a web link the selected CYFR's own page opens goes to the person's browser
   assert.equal(top("https://example.org/", ready, page), "block", "the top frame's own navigation to it")
 })
 
-const hop = (request) => `${account}/account/sign#${fragment(request)}`
+// The account window's addresses, as the app composes them and as its page
+// ends (tests/fixtures/app_sign_in.json).
+const PAGES = ["/account/add", "/account/recover"]
+const at = (page, fragment) => `${account}${page}#${fragment}`
 
-test("a hop carries a current sign-in or confirmation the selected CYFR issued for its own /login", () => {
-  const now = 1790000000000
-  let read = 0
-  for (const [name, {request}] of Object.entries(signIn["requests"])) {
-    const forHome = {...request, return: home + "/login"}
-    if (request.purpose === "registry") {
-      assert.equal(readHop(hop(forHome), ready, now), null, name)
-      continue
+test("cyfr has the account window opened at the account service's two pages alone, with the app's fragment for one attempt", () => {
+  assert.ok(signIn.opens.length > 0)
+  for (const {name, fragment} of signIn.opens) {
+    for (const page of PAGES) assert.equal(accountOpens(at(page, fragment)), true, `${page}: ${name}`)
+    for (const [why, url] of Object.entries({
+      "plain http": at(PAGES[0], fragment).replace("https:", "http:"), "another page": at("/account/sign", fragment), "a page under it": at("/account/add/x", fragment),
+      "a query": `${account}/account/add?x=1#${fragment}`, "a user name": at(PAGES[0], fragment).replace("https://", "https://ada@"),
+      "no fragment": account + PAGES[0], "a fragment with something before the app's": at(PAGES[0], "x=1&" + fragment), "no address": fragment
+    })) {
+      assert.equal(accountOpens(url), false, `${why}: ${name}`)
     }
-    read++
-    const kind = request.purpose === "sign_in" ? "sign-in" : "confirmation"
-    const other = kind === "sign-in" ? "confirmation" : "sign-in"
-    assert.deepEqual(readHop(hop(forHome), ready, kind, now), forHome, name)
-    assert.equal(readHop(hop(forHome), ready, other, now), null, `${name}, as a ${other}`)
-    assert.equal(readHop(hop(request), ready, kind, now), null, `${name}, returning elsewhere`)
-    assert.equal(readHop(hop(forHome), ready, kind, request.expires_at), null, `${name}, expired`)
-    assert.equal(readHop(hop(forHome), {...ready, home: "https://bob.example"}, kind, now), null, `${name}, for another CYFR`)
-    assert.equal(readHop(hop(forHome).replace(account, "https://evil.example"), ready, kind, now), null, `${name}, at another service`)
-    assert.equal(readHop(hop(forHome).replace("/account/sign#", "/account/sign?x=1#"), ready, kind, now), null, `${name}, with a query`)
   }
-  assert.ok(read > 0)
-  assert.equal(readHop(`${account}/account/sign#${"A".repeat(signIn["max_fragment_bytes"] + 1)}`, ready, "sign-in", now), null)
-  assert.equal(readHop(`${account}/account/sign#not-a-request`, ready, "sign-in", now), null)
+  const [none] = signIn.refused_opens
+  assert.equal(accountOpens(at(PAGES[0], none.fragment)), false, none.name)
+  assert.equal(accountOpens(at(PAGES[0], signIn.dones[0].fragment)), false, "a page's answer")
 })
 
-// The page that makes an account, as a CYFR's Get your @name sends
-// the person there: the name it offers, then the sign-in's request.
-const made = (request, name = "") => `${account}/account/new#name=${name}&request=${fragment(request)}`
-
-test("a hop to the page that makes an account carries a current sign-in the selected CYFR issued for its own /login, read by the one reader", () => {
-  const now = 1790000000000
-  let read = 0
-  for (const [name, {request}] of Object.entries(signIn["requests"])) {
-    const forHome = {...request, return: home + "/login"}
-    if (request.purpose !== "sign_in") {
-      assert.equal(readHop(made(forHome), ready, "confirmation", now), null, `${name}: no confirmation makes an account`)
-      continue
+test("the account window loads the fragment it was opened with at the account service's two pages, and no other address", () => {
+  for (const {name, fragment} of signIn.opens) {
+    const others = signIn.opens.filter((o) => o.fragment !== fragment).map((o) => o.fragment)
+    for (const page of PAGES) {
+      const opened = at(page, fragment)
+      for (const own of PAGES) assert.equal(accountLoad(at(own, fragment), opened), true, `${own}, opened at ${page}: ${name}`)
+      for (const other of [...others, fragment + "&x=1", "app=1", ...signIn.dones.map((d) => d.fragment)]) {
+        for (const own of PAGES) assert.equal(accountLoad(at(own, other), opened), false, `another fragment at ${own}: ${other}`)
+      }
+      for (const url of [account + page, at("/account/sign", fragment), at("/account/devices", fragment), at("/", fragment), at(page + "/x", fragment),
+        `${account}${page}?x=1#${fragment}`, opened.replace(account, "https://evil.example"), opened.replace(account, account + ":8443"),
+        opened.replace("https:", "http:"), opened.replace("https://", "https://ada@"), opened.replace("https://", "https://:secret@"), home + "/", LOOPBACK + "/", "about:blank",
+        "data:text/html,x", "not an address"]) {
+        assert.equal(accountLoad(url, opened), false, url)
+      }
     }
-    read++
-    assert.deepEqual(readHop(made(forHome), ready, "sign-in", now), forHome, name)
-    assert.deepEqual(readHop(made(forHome, "mira"), ready, "sign-in", now), forHome, `${name}, a name offered`)
-    assert.equal(readHop(made(forHome), ready, "confirmation", now), null, `${name}, as a confirmation`)
-    assert.equal(readHop(made(request), ready, "sign-in", now), null, `${name}, returning elsewhere`)
-    assert.equal(readHop(made(forHome), ready, "sign-in", request.expires_at), null, `${name}, expired`)
-    assert.equal(readHop(made(forHome), {...ready, home: "https://bob.example"}, "sign-in", now), null, `${name}, for another CYFR`)
-    assert.equal(readHop(made(forHome).replace(account, "https://evil.example"), ready, "sign-in", now), null, `${name}, at another service`)
-    assert.equal(readHop(made(forHome).replace("/account/new#", "/account/new?x=1#"), ready, "sign-in", now), null, `${name}, with a query`)
-    assert.equal(readHop(made(forHome) + "&more=1", ready, "sign-in", now), null, `${name}, with another field`)
-    assert.equal(readHop(made(forHome).replace("#name=&", "#"), ready, "sign-in", now), null, `${name}, with no name field`)
-    assert.equal(readHop(`${account}/account/new#${fragment(forHome)}`, ready, "sign-in", now), null, `${name}, as the sign-in's fragment`)
   }
-  assert.ok(read > 0)
 })
 
-test("the account window loads the sign-in page and the page that makes an account with a request the one reader reads for its ceremony, the recovery continuation, and returns only to the CYFR's /login", () => {
-  const now = 1790000000000
-  const signing = {...signIn["requests"]["sign_in"].request, return: home + "/login"}
-  const confirming = {...signIn["requests"]["confirm"].request, return: home + "/login"}
-  assert.equal(accountLoad(hop(signing), ready, "sign-in", now), "allow")
-  assert.equal(accountLoad(made(signing), ready, "sign-in", now), "allow")
-  assert.equal(accountLoad(hop(confirming), ready, "confirmation", now), "allow")
-  // A page that takes a request, at any load of the window, whatever
-  // ceremony it shows: with no request, an expired one or another CYFR's.
-  for (const kind of ["sign-in", "confirmation", null]) {
-    for (const [address, why] of [[account + "/account/new", "no request"], [account + "/account/sign", "no request"],
-      [account + "/account/new#x", "no request read"], [made(signing).replace("/account/new", "/account/sign"), "not its page's fragment"],
-      [made(signing), "expired", signing.expires_at], [hop(signing), "expired", signing.expires_at],
-      [made({...signing, audience: "https://bob.example", return: "https://bob.example/login"}), "another CYFR's"],
-      [hop({...confirming, audience: "https://bob.example", return: "https://bob.example/login"}), "another CYFR's"]]) {
-      const at = why === "expired" ? signing.expires_at : now
-      assert.equal(accountLoad(address, ready, kind, at), "block", `${kind}: ${why}: ${address.split("#")[0]}`)
+test("the account window's page ends at its answer, the whole fragment, at the service it was opened at and no other address", () => {
+  assert.ok(signIn.dones.length > 0)
+  const opened = at(PAGES[0], signIn.opens[0].fragment)
+  for (const {name, fragment} of signIn.dones) {
+    for (const page of PAGES) assert.equal(accountDone(at(page, fragment), opened), fragment, `${page}: ${name}`)
+    for (const url of [at(PAGES[0], fragment).replace(account, "https://evil.example"), at("/account/sign", fragment), `${account}/account/add?x=1#${fragment}`,
+      at(PAGES[0], fragment).replace("https:", "http:"), at(PAGES[0], fragment).replace("https://", "https://ada@"), at(PAGES[0], "x=1&" + fragment),
+      account + PAGES[0], "not an address"]) {
+      assert.equal(accountDone(url, opened), null, url)
     }
   }
-  assert.equal(accountLoad(made(signing), ready, "confirmation", now), "block", "a confirmation makes no account")
-  assert.equal(accountLoad(made(signing), ready, null, now), "block", "no ceremony")
-  assert.equal(accountLoad(hop(signing), ready, "confirmation", now), "block", "a sign-in's request in a confirmation")
-  assert.equal(accountLoad(account + "/account/recover", ready), "allow")
-  assert.equal(accountLoad(home + "/login#answer", ready), "return")
-  assert.equal(accountLoad(home + "/login?next=/x#answer", ready), "block")
-  for (const elsewhere of [home + "/", home + "/threads", account + "/account/devices", account + "/account/add", account + "/", "https://idp.example/authorize"]) {
-    assert.equal(accountLoad(elsewhere, ready, "sign-in", now), "block", elsewhere)
-  }
-  const same = {home: account, account, accountRoad: true}
-  assert.equal(accountLoad(account + "/login#a", same), "return", "a CYFR at its account service's origin")
-  assert.equal(accountLoad(account + "/", same), "block")
+  assert.equal(accountDone(opened, opened), null, "its own address")
+})
+
+test("the app's name in the account window's user agent is the one product the account pages know it by", () => {
+  const agent = signIn.user_agents.find((u) => u.app).user_agent
+  assert.deepEqual(agent.split(" ").filter((product) => product.startsWith("CYFR-App")), [APP_AGENT])
+  for (const u of signIn.user_agents) assert.equal(u.user_agent.split(" ").includes(APP_AGENT), u.app, u.name)
 })
 
 test("no page is granted a device, a capture or a credential", () => {
@@ -271,7 +228,7 @@ test("no page is granted a device, a capture or a credential", () => {
 test("the camera goes to the chooser's code reader alone, for video alone", () => {
   const reader = {chooser: true, top: true, url: LOOPBACK + "/bootstrap/", media: ["video"]}
   assert.equal(grants("media", reader), true)
-  assert.equal(grants("media", {...reader, url: LOOPBACK + "/bootstrap/#road=words&box=1"}), true, "whatever main's address says")
+  assert.equal(grants("media", {...reader, url: LOOPBACK + "/bootstrap/#on=box"}), true, "whatever main's address says")
   for (const [why, over] of [
     ["the microphone", {media: ["audio"]}],
     ["the camera with the microphone", {media: ["video", "audio"]}],
@@ -374,11 +331,9 @@ test("only --screen-project makes the app a screen, and only for a project it na
   for (const platform of ["darwin", "win32"]) assert.equal(screenProject(true, "/home/ana/cyfr", platform), null, platform)
 })
 
-test("home names a CYFR and an https account service", () => {
-  assert.equal(homeMessage({home, account}), true)
-  assert.equal(homeMessage({home, account: "http://accounts.example.com"}), false)
-  assert.equal(homeMessage({home: "javascript:x", account}), false)
-  assert.equal(relyingParty("https://accounts.example.com:8443"), "accounts.example.com")
+test("home names a CYFR's origin", () => {
+  assert.equal(homeMessage({home}), true)
+  for (const no of ["javascript:x", home + "/", "cyfr.example.com", undefined]) assert.equal(homeMessage({home: no}), false, String(no))
 })
 
 test("nothing the app prints carries an address's fragment or query, or a path's credential", () => {
@@ -404,27 +359,19 @@ test("what the app prints keeps what is no address's fragment, query or credenti
     "Failed to load URL: https://x.test:8443 with error: ERR_FAILED")
 })
 
-test("main takes a home's account service by the rule cyfr holds", () => {
-  assert.ok(processes.account_services.length > 0)
-  for (const s of processes.account_services) assert.equal(homeMessage({home: s.home, account: s.account}), s.accepted, s.name)
-})
-
 test("a local CYFR's own pages load at its private address, and nothing else of this computer loads", () => {
   const origin = "http://h-xeypbemm44chehc5.localhost:4000"
-  const local = {home: origin, account: "https://cyfr.run", accountRoad: true}
+  const local = {home: origin}
   assert.equal(top(origin + "/threads", local, LOOPBACK + "/"), "allow")
   assert.equal(top(origin + "/account/new#x", local, origin + "/login"), "allow", "the CYFR's own page")
   for (const elsewhere of ["http://h-xeypbemm44chehc5.localhost:4100/", "http://localhost:4000/", "http://127.0.0.1:4000/", "http://h-xeypbemm44chehc5.localhost:4100/account/sign"]) {
     assert.equal(top(elsewhere, local, origin + "/login"), "block", elsewhere)
-    assert.equal(accountLoad(elsewhere, local), "block", elsewhere)
+    assert.equal(accountLoad(elsewhere, at(PAGES[0], signIn.opens[0].fragment)), false, elsewhere)
   }
 })
 
-test("main reads a CYFR's address and its account service's by the one grammar every side reads", () => {
+test("main reads a CYFR's address by the one grammar every side reads", () => {
   const addresses = JSON.parse(readFileSync(new URL("../../../../tests/fixtures/addresses.json", import.meta.url))).addresses
   assert.ok(addresses.length > 0)
-  for (const a of addresses) {
-    assert.equal(homeMessage({home: a.value, account: "https://cyfr.run"}), a.home, a.value)
-    if (a.value.startsWith("https://")) assert.equal(homeMessage({home: "https://cyfr.example.com", account: a.value}), a.home, a.value)
-  }
+  for (const a of addresses) assert.equal(homeMessage({home: a.value}), a.home, a.value)
 })

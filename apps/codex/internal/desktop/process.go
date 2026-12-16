@@ -8,6 +8,7 @@
 package desktop
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
 	"errors"
@@ -16,10 +17,14 @@ import (
 	"os/signal"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/cyfr/codex/internal/account"
+	"github.com/cyfr/codex/internal/holder"
 )
 
 // Version is the one version of the messages: every message carries it,
@@ -32,17 +37,30 @@ const MaxLine = 64 << 10
 // The messages cyfr sends the app's main process.
 const (
 	// Ready names the first page: the chooser, its run token in the
-	// fragment; and, for the CYFR app, the rail's page and Update CYFR's,
-	// the read token in each fragment, which reads the list of CYFRs and
-	// the update's offer and changes nothing.
+	// fragment; Update CYFR's page, and, with an account signed in and on a
+	// box's screen, the rail's, the read token in each fragment, which reads
+	// the list of CYFRs and the update's offer and changes nothing.
 	TypeReady = "ready"
-	// Home names the CYFR selected, the account service approved for it and
-	// how to reach it, as a numbered attempt; main answers the attempt it
-	// holds current, home-ready, with its number.
+	// SignedIn says the CYFR app's account signed in and its key open: main
+	// shows the rail, at its address, and the chooser.
+	TypeSignedIn = "signed-in"
+	// SignedOut says no account's key is open, nobody signed in or the one
+	// signed in locked: main closes all it shows, the rail and the account
+	// window too, and shows the sign-in.
+	TypeSignedOut = "signed-out"
+	// Account asks main to open the account service's page at url in the
+	// account window, numbered id: one opening, which main answers once, by
+	// account-done or account-closed of that id.
+	TypeAccount = "account"
+	// Home names the CYFR selected and how to reach it, as a numbered
+	// attempt; main answers the attempt it holds current, home-ready, with
+	// its number.
 	TypeHome = "home"
 	// Opened says cyfr committed the CYFR home proposed, naming it and its
 	// attempt: main holds it as selected from then on, and until then
-	// takes cyfr's next proposal.
+	// takes cyfr's next proposal. In the CYFR app its url signs the app's
+	// pages in there, once, and main loads it: no page is ever given it. A
+	// box's screen goes on to the device's pages itself.
 	TypeOpened = "opened"
 	// Locked says the device locked, naming the CYFR cyfr holds committed,
 	// if any, as home names one: main's lock waits for it, and main keeps
@@ -56,14 +74,15 @@ const (
 	// CYFR committed, every session of the device's there ended: it is the
 	// one answer that ends a departure, and a locked is none.
 	TypeLeft = "left"
-	// Erase asks main to clear, idempotently, what it keeps for home: its
-	// content storage, or with account the ceremony's storage of that
-	// account service at it. main answers erased with the same id.
-	TypeErase = "erase"
 )
 
 // The messages the app's main process sends cyfr.
 const (
+	// Store is main's first message to the CYFR app's cyfr, which says
+	// ready only once it has it: key is the wrapping key the system's key
+	// store keeps for this person (Electron's safeStorage), absent where the
+	// app uses none.
+	TypeStore     = "store"
 	TypeHomeReady = "home-ready"
 	TypeLock      = "lock"
 	// Leave locks and lets go of the CYFR committed, numbered by main as
@@ -73,11 +92,17 @@ const (
 	TypeLeave    = "leave"
 	TypeShutdown = "shutdown"
 	// Forget is the person's confirmed Forget of the CYFR at home on this
-	// computer, which main sends only once it left that CYFR: cyfr marks it
-	// being forgotten and asks main to erase each of its stores (erase).
+	// computer, which main sends only once it left that CYFR.
 	TypeForget = "forget"
-	// Erased answers erase of the same id: ok once that store is empty.
-	TypeErased = "erased"
+	// Name is what the person calls the CYFR at home on this computer.
+	TypeName = "name"
+	// SignOut is the person's Sign out.
+	TypeSignOut = "sign-out"
+	// AccountDone is the fragment the account window's page ended at
+	// (tests/fixtures/app_sign_in.json, dones), and AccountClosed that window
+	// closed without one, each of the opening id.
+	TypeAccountDone   = "account-done"
+	TypeAccountClosed = "account-closed"
 	// Update is the person's yes on Update CYFR to the offer it showed,
 	// by its number: main sends it from that window's own page alone, and
 	// cyfr starts only the offer it holds under that number, once.
@@ -85,64 +110,70 @@ const (
 	// UpdateClosed says the Update CYFR window closed: the offer it showed
 	// is dropped.
 	TypeUpdateClosed = "update-closed"
-	// Name is the account the person confirmed with at the passkey prompt
-	// of a ceremony for the CYFR at home, by its handle: cyfr keeps it in
-	// that CYFR's entry of the list (shell.Homes.Name).
-	TypeName = "name"
 )
 
 // fields is each message's fields beyond version and type, those that may
 // be absent marked optional.
 var fields = map[string]struct{ required, optional []string }{
-	TypeReady:        {required: []string{"url"}, optional: []string{"rail", "update"}},
-	TypeHome:         {required: []string{"home", "account", "attempt"}, optional: []string{"setup", "invite", "proxy"}},
-	TypeOpened:       {required: []string{"home", "attempt"}},
-	TypeLocked:       {optional: []string{"home", "account"}},
-	TypeEnding:       {},
-	TypeLeft:         {required: []string{"id"}},
-	TypeErase:        {required: []string{"id", "home"}, optional: []string{"account"}},
-	TypeHomeReady:    {required: []string{"home", "attempt"}},
-	TypeLock:         {},
-	TypeLeave:        {required: []string{"id"}},
-	TypeShutdown:     {},
-	TypeForget:       {required: []string{"home"}},
-	TypeErased:       {required: []string{"id", "ok"}},
-	TypeUpdate:       {required: []string{"offer"}},
-	TypeUpdateClosed: {},
-	TypeName:         {required: []string{"home", "name"}},
+	TypeReady:         {required: []string{"url"}, optional: []string{"rail", "update"}},
+	TypeSignedIn:      {required: []string{"rail"}},
+	TypeSignedOut:     {},
+	TypeAccount:       {required: []string{"id", "url"}},
+	TypeHome:          {required: []string{"home", "attempt"}, optional: []string{"proxy"}},
+	TypeOpened:        {required: []string{"home", "attempt"}, optional: []string{"url"}},
+	TypeLocked:        {optional: []string{"home"}},
+	TypeEnding:        {},
+	TypeLeft:          {required: []string{"id"}},
+	TypeStore:         {optional: []string{"key"}},
+	TypeHomeReady:     {required: []string{"home", "attempt"}},
+	TypeLock:          {},
+	TypeLeave:         {required: []string{"id"}},
+	TypeShutdown:      {},
+	TypeForget:        {required: []string{"home"}},
+	TypeName:          {required: []string{"home", "name"}},
+	TypeSignOut:       {},
+	TypeAccountDone:   {required: []string{"id", "fragment"}},
+	TypeAccountClosed: {required: []string{"id"}},
+	TypeUpdate:        {required: []string{"offer"}},
+	TypeUpdateClosed:  {},
 }
 
-var fromMain = []string{TypeHomeReady, TypeLock, TypeLeave, TypeShutdown, TypeForget, TypeErased, TypeUpdate, TypeUpdateClosed, TypeName}
+var fromMain = []string{TypeStore, TypeHomeReady, TypeLock, TypeLeave, TypeShutdown, TypeForget, TypeName, TypeSignOut,
+	TypeAccountDone, TypeAccountClosed, TypeUpdate, TypeUpdateClosed}
 
 // Message is one message in either direction. Attempt is a proposal's
-// number, from 1, and ID a departure's (leave and left), from 1.
+// number, from 1, and ID a departure's (leave and left) or an opening's of
+// the account window (account and its answers), from 1.
 type Message struct {
 	Type    string
 	URL     string
 	Home    string
-	Account string
 	Attempt uint64
 	ID      uint64
-	// Rail and Update are ready's addresses of the rail's page and of
-	// Update CYFR's; OK is erased's answer and Offer update's number.
+	// Rail and Update are the addresses of the rail's page and of Update
+	// CYFR's, and Offer update's number.
 	Rail   string
 	Update string
-	OK     bool
 	Offer  uint64
-	// Setup is the setup token of a CYFR on this computer that no one is
-	// set up at yet: on the passkey road main opens its setup page with
-	// it, in the address's fragment alone, where the first person is made.
-	Setup string
-	// Invite is the invitation code of a link that carries one
-	// (link.Invite): on the passkey road main opens the CYFR's invitation
-	// page with it, in the address's fragment alone.
-	Invite string
 	// Proxy is the engine's route to a CYFR reached by its link,
 	// socks5://127.0.0.1:<port> (link.ServeSOCKS): main gives that CYFR's
-	// sessions this proxy alone, its own loopback bypass taken away.
+	// session this proxy alone, its own loopback bypass taken away.
 	Proxy string
-	// Name is name's account, by its handle (account.IsHandle).
+	// Name is name's, the person's own name for a CYFR (isName).
 	Name string
+	// Key is store's wrapping key, and Fragment account-done's.
+	Key      []byte
+	Fragment string
+}
+
+// maxName bounds the person's own name for a CYFR, in characters.
+const maxName = 40
+
+// isName is whether v may name a CYFR: 1 to maxName characters on one
+// line, with no space at either end.
+func isName(v string) bool {
+	return v != "" && utf8.ValidString(v) && utf8.RuneCountInString(v) <= maxName && strings.TrimSpace(v) == v &&
+		!strings.ContainsFunc(v, unicode.IsControl)
 }
 
 // maxWhole is the largest whole number both sides read exactly, a
@@ -184,53 +215,80 @@ func ReadFromMain(line []byte) (Message, error) {
 		return Message{}, refuse("type")
 	}
 	want := fields[typ]
-	if len(m) != 2+len(want.required) {
+	given := 2 + len(want.required)
+	for _, f := range want.optional {
+		if _, ok := m[f]; ok {
+			given++
+		}
+	}
+	if len(m) != given {
 		return Message{}, refuse("fields")
 	}
 	msg := Message{Type: typ}
-	for _, f := range want.required {
+	for _, f := range slices.Concat(want.required, want.optional) {
 		raw, ok := m[f]
-		if !ok {
+		switch {
+		case !ok && slices.Contains(want.optional, f):
+			continue
+		case !ok:
 			return Message{}, refuse("fields")
 		}
-		if f == "attempt" || f == "id" || f == "offer" {
-			n := &msg.Attempt
-			switch f {
-			case "id":
-				n = &msg.ID
-			case "offer":
-				n = &msg.Offer
-			}
+		if n := msg.whole(f); n != nil {
 			if string(raw) == "null" || json.Unmarshal(raw, n) != nil || *n == 0 || *n > maxWhole {
 				return Message{}, refuse("fields")
 			}
-			continue
-		}
-		if f == "ok" {
-			if string(raw) != "true" && string(raw) != "false" {
-				return Message{}, refuse("fields")
-			}
-			msg.OK = string(raw) == "true"
 			continue
 		}
 		var s string
 		if json.Unmarshal(raw, &s) != nil || s == "" {
 			return Message{}, refuse("fields")
 		}
-		// The CYFR a forget or a name names is an origin in its one
-		// spelling, and a name's account a handle.
-		if f == "home" && (typ == TypeForget || typ == TypeName) && !account.IsHome(s) ||
-			f == "name" && !account.IsHandle(s) {
-			return Message{}, refuse("fields")
-		}
+		valid := true
 		switch f {
 		case "home":
-			msg.Home = s
+			// The CYFR a forget or a name names is an origin in its one
+			// spelling.
+			msg.Home, valid = s, typ == TypeHomeReady || account.IsHome(s)
 		case "name":
-			msg.Name = s
+			msg.Name, valid = s, isName(s)
+		case "key":
+			msg.Key, valid = account.UnB64(s, holder.WrapSize, holder.WrapSize)
+		case "fragment":
+			msg.Fragment = s
+		}
+		if !valid {
+			return Message{}, refuse("fields")
 		}
 	}
 	return msg, nil
+}
+
+// ReadStore reads main's first message to the app's cyfr from in, which must
+// be store, and answers its key, nil for none.
+func ReadStore(in *bufio.Reader) ([]byte, error) {
+	line, err := in.ReadSlice('\n')
+	if err != nil {
+		return nil, errors.Join(refuse("store"), err)
+	}
+	m, err := ReadFromMain(line)
+	clear(line)
+	if err == nil && m.Type != TypeStore {
+		err = refuse("type")
+	}
+	return m.Key, err
+}
+
+// whole is where m holds its field f, when f is a number.
+func (m *Message) whole(f string) *uint64 {
+	switch f {
+	case "attempt":
+		return &m.Attempt
+	case "id":
+		return &m.ID
+	case "offer":
+		return &m.Offer
+	}
+	return nil
 }
 
 // object is m as its line carries it.
@@ -239,19 +297,14 @@ func (m Message) object() (map[string]any, error) {
 	if !ok || slices.Contains(fromMain, m.Type) {
 		return nil, fmt.Errorf("cyfr does not send %q", m.Type)
 	}
-	values := map[string]string{"url": m.URL, "rail": m.Rail, "update": m.Update, "home": m.Home, "account": m.Account,
-		"setup": m.Setup, "invite": m.Invite, "proxy": m.Proxy}
+	values := map[string]string{"url": m.URL, "rail": m.Rail, "update": m.Update, "home": m.Home, "proxy": m.Proxy}
 	o := map[string]any{"version": Version, "type": m.Type}
 	for _, f := range want.required {
-		if f == "attempt" || f == "id" {
-			n := m.Attempt
-			if f == "id" {
-				n = m.ID
-			}
-			if n == 0 {
+		if n := m.whole(f); n != nil {
+			if *n == 0 {
 				return nil, fmt.Errorf("%s needs %s", m.Type, f)
 			}
-			o[f] = n
+			o[f] = *n
 			continue
 		}
 		if values[f] == "" {

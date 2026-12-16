@@ -8,28 +8,27 @@
 // What main does is decided in one place, states.js: every event, from
 // cyfr, from a window or from the system, goes through its `step`, and
 // this file carries out the effects it answers, in order, and nothing
-// else. cyfr serves the chooser, the rail and the device's pages on
-// loopback. main shows them in its one window: the rail, the list of CYFRs,
-// in a view of its own at the window's left, and the content beside it,
-// in a view that is replaced whenever what it shows changes owner. The
-// chooser and the device's pages have a memory-only session, new at every
-// lock. On macOS and Windows a person may sign in with the account's
-// passkey instead, and is then kept signed in as a browser keeps them:
-// each CYFR's pages open in a session kept on disk that is that CYFR's
-// alone, by its address (policy.js homePartition). The CYFR's own sign-in
-// page hops to its account service, which opens in the account window, in
-// a session of that CYFR and account service alone, and the answer
-// returns only to the content session that hopped.
+// else. cyfr serves the sign-in, the chooser, the rail and the device's pages
+// on loopback. main shows them in its one window: the rail, the list of
+// CYFRs, in a view of its own at the window's left, once someone is signed
+// in, and the content beside it,
+// in a view that is replaced whenever what it shows changes owner, with a
+// memory-only session new each time. The account is the app's: the account
+// service's page signs it in, once, in the account window, and from then on
+// cyfr opens each CYFR under this computer's key and answers the address main
+// loads.
 
 import {spawn} from "node:child_process"
+import {randomBytes} from "node:crypto"
+import {mkdirSync, readFileSync, renameSync, writeFileSync} from "node:fs"
+import path from "node:path"
 
-import {BaseWindow, BrowserWindow, Menu, WebContentsView, app, dialog, session, shell} from "electron"
+import {BaseWindow, BrowserWindow, Menu, WebContentsView, app, dialog, nativeTheme, safeStorage, session, shell} from "electron"
 
-import {isHandle} from "../../../cyfr/assets/account/registry.js"
 import {RUN_HEADER, lines, readFromCyfr, toCyfr} from "./process.js"
-import {LOCALHOST_IS_IPV4, LOOPBACK, accountLoad, accountPartition, documentHeaders, grants, homePartition, linkRoute, printed, readHop,
-  relyingParty, screenProject, unlistedSwitch} from "./policy.js"
-import {ABORTED, DEPARTURE_MS, atChooser, initial, kept, routeOf, step} from "./states.js"
+import {ACCOUNT_STORE, APP_AGENT, LOCALHOST_IS_IPV4, LOOPBACK, accountLoad, documentHeaders, grants, linkRoute, parse, printed,
+  screenProject, unlistedSwitch} from "./policy.js"
+import {ABORTED, DEPARTURE_MS, atChooser, initial, routeOf, step} from "./states.js"
 
 const READY_WITHIN_MS = 20_000
 /** How long a killed cyfr has to exit before a fresh one starts all the same. */
@@ -45,13 +44,6 @@ const GROUND = "#0f0f1a"
 // The input events by which a person acts in a page (Electron's
 // input-event types): a press, a touch or a key, never the page's own focus.
 const PERSON_INPUT = new Set(["mouseDown", "touchStart", "gestureTapDown", "rawKeyDown", "keyDown"])
-// How many times a clear goes over a kept storage. A closing page's
-// scripts write until its process has gone, also after a clear that began
-// once its view was destroyed, and no header rule sees those writes: the
-// second pass takes them, and no measured case had any left after it. A
-// response to such a page sets nothing (policy.js documentHeaders).
-const PASSES = 2
-
 const SECURE = {
   sandbox: true,
   contextIsolation: true,
@@ -105,11 +97,12 @@ function askerOf(event, contents) {
 }
 
 /**
- * Start the app around the cyfr at `cyfr` (an absolute path). `say`
+ * Start the app around the cyfr at `cyfr` (an absolute path). `keyStore` is
+ * whether this system's own key store keeps the app's key (wrappingKey), and
+ * `say`
  * reports what happens, one line a step, for whoever started the app.
  */
-export function startApp({cyfr, accountRoad = process.platform === "darwin" || process.platform === "win32",
-  touchIdGroup = "", say = (line) => print(`CYFR: ${line}`), endSelf = () => process.kill(process.pid, "SIGKILL")}) {
+export function startApp({cyfr, keyStore = process.platform === "darwin" || process.platform === "win32", touchIdGroup = "", say = (line) => print(`CYFR: ${line}`), endSelf = () => process.kill(process.pid, "SIGKILL")}) {
   ownOutput()
   // Every switch but the few the app takes (policy.js SWITCHES) is
   // refused: the engine would open a debugging port, lift the sandbox or
@@ -138,8 +131,8 @@ export function startApp({cyfr, accountRoad = process.platform === "darwin" || p
     return
   }
   // The box's screen (cmd/screen_app.go): one frameless, maximized window
-  // with no menu, the six-word road's memory-only storage and no chooser,
-  // shown by the screen shell cyfr runs in that project's folder.
+  // with no menu, shown by the screen shell cyfr runs in that project's
+  // folder.
   const screen = screenProject(app.commandLine.hasSwitch("screen-project"), app.commandLine.getSwitchValue("screen-project"),
     process.platform)
   if (screen === null) {
@@ -147,7 +140,6 @@ export function startApp({cyfr, accountRoad = process.platform === "darwin" || p
     app.exit(2)
     return
   }
-  accountRoad = accountRoad && !screen
   app.enableSandbox()
   if (!app.requestSingleInstanceLock()) {
     say("another CYFR app runs for this account: it is shown instead")
@@ -156,28 +148,26 @@ export function startApp({cyfr, accountRoad = process.platform === "darwin" || p
   }
 
   app.commandLine.appendSwitch("host-resolver-rules", LOCALHOST_IS_IPV4)
-  let state = initial(accountRoad, screen, app.commandLine.hasSwitch("updated"))
+  let state = initial(screen, app.commandLine.hasSwitch("updated"))
   let child = null
   let frame = null // the app's one window, holding the rail and the content
   let keyboardHeld = null // the part of frame that last held the keyboard, "rail" or "content" (keyboardBack)
   let rail = null // the rail's view
   let railURL = "" // its address, as the last ready gave it
-  let menuOpen = null // the row menu shown, or its Forget's dialog: {menu, asked}
+  let menuOpen = null // the rail's menu shown, or its Forget's dialog: {menu, asked}
   let content = null // the content's view
   let contentSession = null
-  let contentKept = false // whether contentSession is a CYFR's kept one
+  let routed = Promise.resolve(true) // whether contentSession took the last route it was given
   const children = new Set() // the content's confirmation windows
   let accountWindow = null
   let updateWindow = null // Update CYFR's window, over the content
-  let hop = null // {kind, request, from, timer}
   let generation = 0
   // Every page closed and not yet gone, and the sessions it used, which a
   // departure waits for (part).
   let closing = {pages: [], sessions: new Set()}
-  // What is being forgotten or erased, one after the other, which quitting
+  // What is being forgotten, one after the other, which quitting
   // waits for, so long (ending).
   let forgetting = Promise.resolve()
-  const guarded = new Set() // the partitions given their rules
 
   // ---- the one place: every event goes through step ----
 
@@ -201,22 +191,40 @@ export function startApp({cyfr, accountRoad = process.platform === "darwin" || p
     if (effect.forget) {
       // A session in memory is never used again, cleared or not.
       const ses = contentSession
-      const done = forgetting.then(() => contentKept ? clear(ses) : discard(ses))
+      const done = forgetting.then(() => Promise.resolve(ses?.clearStorageData()).then(() => {}, () => {}))
       forgetting = done
-      done.then((cleared) => on({type: "forgot", cleared}))
+      done.then(() => on({type: "forgot"}))
     }
-    if (effect.erase) erase(effect.erase)
     if (effect.rail) openRail(effect.rail.url)
+    if (effect.unrail) closeRail()
+    if (effect.account) openAccount(effect.account.url)
+    if (effect.unaccount) closeAccount()
     if (effect.update) openUpdate(effect.update.url)
     if (effect.unupdate) closeUpdate()
     if (effect.menu) rowMenu(effect.menu.home)
-    if (effect.route && contentSession && !contentKept) {
+    if (effect["account-menu"]) railMenu([{label: "Sign out", click: () => on({type: "sign-out-chosen"})}])
+    if (effect.rename && rail) {
+      // A change of its fragment alone, which the rail's page hears.
+      rail.webContents.focus()
+      rail.webContents.loadURL(`${LOOPBACK}/rail/#rename=${encodeURIComponent(effect.rename.home)}`).catch(() => {})
+    }
+    if (effect.route && contentSession) {
       const ses = contentSession, {proxy} = effect.route
-      ses.setProxy(proxy ? linkRoute(proxy) : {mode: "system"}).catch(() => {
+      routed = ses.setProxy(proxy ? linkRoute(proxy) : {mode: "system"}).then(() => true, () => {
         if (proxy && contentSession === ses) on({type: "unrouted"})
+        return false
       })
     }
-    if (effect.root) openHome(effect.root.home, effect.root.path, effect.root.setup, effect.root.invite)
+    if (effect.signin) openContent(`${LOOPBACK}/`, freshSession())
+    if (effect.page && content) {
+      // A linked CYFR's page loads only once its session has its route:
+      // with none the engine takes its private name to this computer's own
+      // loopback, and the address, which signs its page in, with it.
+      const v = content, {url} = effect.page
+      routed.then((ok) => {
+        if (ok && content === v) v.webContents.loadURL(url).catch(() => {})
+      })
+    }
     if (effect.chooser) openContent(chooserAddress(effect.chooser, effect), freshSession())
     if (effect.back) back(chooserAddress(effect.back, effect))
     if (effect.end) {
@@ -234,9 +242,8 @@ export function startApp({cyfr, accountRoad = process.platform === "darwin" || p
       // loop's next turns, where it can hang the main thread (Gtk loading
       // an icon through glycin) before anything of main's runs again, an
       // exit of the engine's included. So once cyfr is told, the process
-      // ends itself by the kernel. Nothing of the screen's session is on
-      // disk (accountRoad is never the screen's), and cyfr ends with its
-      // pipe.
+      // ends itself by the kernel. Nothing of a session is on
+      // disk, and cyfr ends with its pipe.
       if (child && child.exitCode === null) {
         send("shutdown")
         child.stdin.end()
@@ -254,20 +261,7 @@ export function startApp({cyfr, accountRoad = process.platform === "darwin" || p
         app.quit()
       })
     }
-    if (effect.hop) startHop(effect.hop.url, effect.hop.kind)
-    if (effect.unhop) endHop()
-    if (effect.unreachable) unreachable(effect.unreachable.account)
-    if (effect.deliver && content) {
-      const {url} = effect.deliver
-      // The engine settles the call after its landing when it succeeds;
-      // it may reject before one, with no did-fail-load.
-      const ended = () => on({type: "load-ended", url})
-      content.webContents.loadURL(url).then(ended, ended)
-      // That load's navigation has started by now, and been heard.
-      on({type: "delivered"})
-    }
     if (effect.reload && content) content.webContents.reload()
-    if (effect.confirmation && content) openConfirmation(effect.confirmation.url)
     if (effect.external) shell.openExternal(effect.external.url).catch(() => say("the person's browser did not open"))
     if (effect.show && frame && !frame.isDestroyed()) {
       if (frame.isMinimized()) frame.restore()
@@ -275,21 +269,16 @@ export function startApp({cyfr, accountRoad = process.platform === "darwin" || p
     }
   }
 
-  // A row's menu on the rail, drawn by main: Forget, confirmed by the
-  // person in a dialog that names the CYFR's address and what it loses.
+  // A row's menu on the rail, drawn by main: Rename, and Forget, confirmed by
+  // the person in a dialog that names the CYFR's address and what it loses.
   // The context key or a long press opens it as a right-click does.
   // Each closes with the window (closeContent), a lock's or a departure's,
   // as cancelled: no answer of a menu shown before reaches the state after.
   function rowMenu(home) {
-    if (!frame || frame.isDestroyed()) return
-    unmenu()
-    const shown = {asked: new AbortController(), menu: null, frame}
-    menuOpen = shown
-    const confirm = () => {
-      if (menuOpen !== shown) return
+    const confirm = (shown) => {
       dialog.showMessageBox(frame, {
         type: "warning", title: "CYFR", message: `Forget the CYFR at ${home} on this computer?`,
-        detail: "This computer's sign-in there, its approval and its admission are removed. Your account, the CYFR itself " +
+        detail: "It leaves this app's list, with its link, its name and this computer's admission there. Your account, the CYFR itself " +
           "and this computer's key stay as they are.",
         buttons: ["Forget", "Cancel"], cancelId: 1, defaultId: 1, noLink: true, signal: shown.asked.signal
       }).then(({response}) => {
@@ -300,7 +289,19 @@ export function startApp({cyfr, accountRoad = process.platform === "darwin" || p
         if (menuOpen === shown) menuOpen = null
       })
     }
-    shown.menu = Menu.buildFromTemplate([{label: "Forget this CYFR on this computer", click: confirm}])
+    railMenu([{label: "Rename", click: () => on({type: "rename-chosen", home})},
+      {label: "Forget this CYFR on this computer", click: confirm}])
+  }
+  // A menu of the rail's, each item's click given the menu it was shown in
+  // while it still stands.
+  function railMenu(items) {
+    if (!frame || frame.isDestroyed()) return
+    unmenu()
+    const shown = {asked: new AbortController(), menu: null, frame}
+    menuOpen = shown
+    shown.menu = Menu.buildFromTemplate(items.map(({label, click}) => ({label, click: () => {
+      if (menuOpen === shown) click(shown)
+    }})))
     shown.menu.popup({window: frame})
   }
   function unmenu() {
@@ -312,12 +313,11 @@ export function startApp({cyfr, accountRoad = process.platform === "darwin" || p
   }
 
   // The app's one way out, `end`. It waits END_WAITS_MS at the most for
-  // what is being forgotten or erased, and never runs in the turn that
+  // what is being forgotten, and never runs in the turn that
   // asked for it: where the system began the quit (SIGTERM, Cmd+Q, a
   // logout) the engine runs the microtasks before its before-quit returns,
   // and a quit made there re-enters the one under way, which then never
-  // ends. An erase the bound cuts off is answered by nobody, so cyfr asks
-  // for it again at its next start.
+  // ends.
   function ending(end) {
     let timer
     const bound = new Promise((resolve) => { timer = setTimeout(resolve, END_WAITS_MS) })
@@ -328,63 +328,17 @@ export function startApp({cyfr, accountRoad = process.platform === "darwin" || p
     Promise.race([forgetting, bound]).then(go, go)
   }
 
-  // The chooser's address: cyfr's own, with the road this app offers,
-  // which is main's alone to say, what main has to tell, and where it goes
-  // on: connecting to a CYFR the rail selected, or setting up.
   // The chooser's address, as main alone loads it (no page reaches it,
-  // policy.js chooserPath): cyfr's own, with the road this app offers,
-  // what main has to tell, and where it goes on. The run token in ready's
+  // policy.js chooserPath): cyfr's own, with whether it is the app's or a
+  // box's screen's, which is main's alone to say,
+  // what main has to tell, and where it goes on: connecting to a CYFR the
+  // rail selected, or setting up. The run token in ready's
   // address is main's to keep (runToken), and none of the chooser's.
-  // On the box's screen it says so (box), and the chooser offers no setup.
   const chooserAddress = (notices, {connect = "", way = ""} = {}) =>
-    `${LOOPBACK}/bootstrap/#road=${accountRoad ? "passkey" : "words"}` + (screen ? "&box=1" : "") +
-      (notices.length ? `&notice=${notices.join(",")}` : "") +
+    `${LOOPBACK}/bootstrap/#on=${screen ? "box" : "app"}` +
+      (notices.length ? `&notice=${encodeURIComponent(notices.join(","))}` : "") +
       (connect ? `&connect=${encodeURIComponent(connect)}` : "") + (way ? `&way=${way}` : "")
   const runToken = () => new URLSearchParams(state.readyURL.split("#")[1] ?? "").get("token") ?? ""
-
-  const discard = (ses) => Promise.resolve(ses?.clearStorageData()).then(() => true, () => true)
-
-  /**
-   * Whether all a kept storage holds is gone, on disk too; `say` hears why
-   * a clear failed in what the app itself knows: the name of the call that
-   * threw, never the text of its error, or each cookie left by its name and
-   * site, never its value.
-   */
-  async function clear(ses) {
-    let call
-    let left
-    try {
-      for (let pass = 0; pass < PASSES; pass++) {
-        call = "clearStorageData"
-        await ses.clearStorageData()
-        call = "clearCache"
-        await ses.clearCache()
-        call = "flushStore"
-        await ses.cookies.flushStore()
-        // The engine's promise does not say that it deleted: the cookies do.
-        call = "cookies.get"
-        left = await ses.cookies.get({})
-        if (left.length === 0) return true
-      }
-      say(`not cleared: left ${left.map((c) => `${c.name} at ${c.domain}`).join(", ")}`)
-    } catch {
-      say(`not cleared: ${call} threw`)
-    }
-    return false
-  }
-
-  // cyfr's erase: the store it names emptied, after whatever is being
-  // forgotten, and erased told. Off the passkey road nothing is kept on
-  // disk, so there is nothing to erase.
-  function erase({id, home, account}) {
-    const answer = ofThisRun()
-    const done = forgetting.then(() => {
-      if (!accountRoad) return true
-      return clear(account ? kept_(accountPartition(home, account), "account") : kept_(homePartition(home)))
-    })
-    forgetting = done.then(() => {}, () => {})
-    done.then(answer((ok) => send("erased", {id, ok})), answer(() => send("erased", {id, ok: false})))
-  }
 
   // ---- the window owner: every window and view the app has is made here ----
 
@@ -400,23 +354,21 @@ export function startApp({cyfr, accountRoad = process.platform === "darwin" || p
     ses.setDisplayMediaRequestHandler((_request, callback) => callback({}))
   }
 
-  // A kept storage, given its rules before anything loads in it, once.
-  // The engine writes cookies within half a minute, which an app that is
-  // killed does not have.
-  function kept_(partition, kind = "content") {
-    const ses = session.fromPartition(partition)
-    if (!guarded.has(partition)) {
-      guarded.add(partition)
-      guard(ses, kind)
-      const {cookies} = ses
-      cookies.on("changed", () => cookies.flushStore().catch(() => {}))
-      if (kind === "account") ses.on("select-webauthn-account", chooseAccount)
+  // The account window's store, given its rules before anything loads in it,
+  // once. Its user agent names the app, and no other's does.
+  let accountStore = null
+  function accountSession() {
+    if (!accountStore) {
+      accountStore = session.fromPartition(ACCOUNT_STORE)
+      guard(accountStore, "account")
+      accountStore.setUserAgent(`${accountStore.getUserAgent()} ${APP_AGENT}`)
+      accountStore.on("select-webauthn-account", chooseAccount)
     }
-    return ses
+    return accountStore
   }
 
-  // A content session of memory alone, new for each content opened: the
-  // chooser's, the device's pages', the six-word road's.
+  // A content session of memory alone, new for each content opened, so a
+  // CYFR's pages never meet what an opening before left.
   function freshSession() {
     const ses = session.fromPartition(`cyfr-${process.pid}-${++generation}`)
     guard(ses, "content")
@@ -613,6 +565,17 @@ export function startApp({cyfr, accountRoad = process.platform === "darwin" || p
     return appStore
   }
 
+  function closeRail() {
+    railURL = ""
+    const r = rail
+    rail = null
+    if (!r) return
+    keyboardHeld = null
+    frame?.contentView.removeChildView(r)
+    if (!r.webContents.isDestroyed()) r.webContents.close()
+    layout()
+  }
+
   // The rail's view, in the app's own session: loaded again at each
   // ready, whose read token is new.
   function openRail(url) {
@@ -675,11 +638,11 @@ export function startApp({cyfr, accountRoad = process.platform === "darwin" || p
 
   // The content's view, at `address` in session `ses`: what showed before
   // is closed already (close), or is closed now.
-  function openContent(address, ses, kept = false) {
+  function openContent(address, ses) {
     ensureFrame()
     if (content) dropContent()
     contentSession = ses
-    contentKept = kept
+    routed = Promise.resolve(true)
     const v = new WebContentsView({webPreferences: {...SECURE, session: ses}})
     const heard = (event) => {
       if (content === v) on(event)
@@ -692,7 +655,7 @@ export function startApp({cyfr, accountRoad = process.platform === "darwin" || p
     ends(contents, {failed: (code, url) => heard({type: "load-failed", code, url}), lost: () => heard({type: "lost"})})
     confine(contents, "content")
     // The window handler opens only the device's two loopback confirmation
-    // routes, and asks for the confirmation hop and a web link of the CYFR
+    // routes, and asks for a web link of the CYFR
     // open's page in the person's browser (step's open-window), as the
     // document committed in the top frame (`by`). Electron does not say
     // which frame asked; Prism's own frame rules refuse every frame it
@@ -728,57 +691,39 @@ export function startApp({cyfr, accountRoad = process.platform === "darwin" || p
       ends(opened.webContents, confirmationEnds(opened))
       confine(opened.webContents, "child", first)
     })
-    contents.on("did-start-navigation", (details) => {
-      if (details.isMainFrame) heard({type: "started", url: details.url, sameDocument: details.isSameDocument})
-    })
     // The chooser's document is the one a commit at the chooser's address
     // made, which only main's own load of it can begin (policy.js
     // chooserPath); a change of address within a document makes no
-    // document the chooser's, and another document's commit ends it.
+    // document the chooser's, and another document's commit ends it. In the
+    // app the CYFR's page takes its place, and its history goes with it: a
+    // step back would show a chooser whose CYFR is open already.
     contents.on("did-navigate", (_event, url) => {
       if (atChooser(url)) choosers.add(contents)
-      else choosers.delete(contents)
-      heard({type: "committed"})
-    })
-    contents.on("did-navigate-in-page", (_event, url, isMainFrame) => {
-      if (isMainFrame) heard({type: "landed", url})
+      else if (choosers.delete(contents) && !screen) contents.navigationHistory.clear()
     })
     frame.contentView.addChildView(v)
     layout()
-    // A session the CYFR main keeps to by its link opens in, its kept one
-    // on the passkey road and memory's off it, is given its route before
-    // anything loads in it (states.js routeOf); one that cannot be given
-    // loads nothing.
-    const proxy = kept || !state.accountRoad ? routeOf(state) : ""
+    // A session the CYFR main keeps to by its link opens in is given its
+    // route before anything loads in it (states.js routeOf); one that cannot
+    // be given loads nothing.
+    const proxy = routeOf(state)
     if (!proxy) return void contents.loadURL(address).catch(() => {})
     ses.setProxy(linkRoute(proxy)).then(() => {
       if (content === v) contents.loadURL(address).catch(() => {})
     }, () => heard({type: "unrouted"}))
   }
 
-  // The CYFR at `home`, opened at `path` in its own kept storage, which
-  // is made only now that cyfr committed it, or with `setup` at its setup
-  // page, or with `invite` at its invitation page, the token or the code
-  // in the fragment alone.
-  function openHome(home, path, setup = "", invite = "") {
-    const address = setup ? `${home}/setup#${setup}` : invite ? `${home}/invite#${invite}` : home + path
-    openContent(address, kept_(homePartition(home)), true)
-  }
-
-  // The chooser shown in place of a CYFR's page that did not load, as a
-  // document of main's own load. Where the content's store is memory's, in
-  // the content's view as it stands, whose tab holds the device's
-  // unlocking (its page's sessionStorage); otherwise in a view of its own,
-  // so no kept storage holds the chooser. Each step only while that
+  // The chooser shown in place of a CYFR's page that did not load, on the
+  // box's screen, as a document of main's own load in the content's view as
+  // it stands, whose tab holds the device's
+  // unlocking (its page's sessionStorage). Each step only while that
   // content still stands: a lock or a departure in between closed it.
   function back(address) {
     const v = content
-    const ses = contentKept ? null : contentSession
     const standing = (then) => () => {
       if (v && content === v) then()
     }
     setImmediate(standing(() => {
-      if (!ses) return openContent(address, freshSession())
       // Into a chooser already showing, a load that changes only its
       // fragment makes no new document, and the page would not read
       // main's words: that load is then reloaded, which makes one.
@@ -789,54 +734,52 @@ export function startApp({cyfr, accountRoad = process.platform === "darwin" || p
     }))
   }
 
+  // The account window at `address`, in place of one open: the account
+  // service's page that signs the app in (states.js opening). Closed by the
+  // person, or its page failed or lost, the opening ends; main's own close
+  // tells nothing.
   function openAccount(address) {
-    const {home, account} = kept(state)
-    const ses = kept_(accountPartition(home, account), "account")
-    const ceremony = () => hop && content && hop.from === content ? hop.kind : null
-    // Its page lost, the hop ends, which closes it; its page failed to
-    // load (a refused or replaced load, ABORTED, is none), step ends the
-    // hop too and has main say why (unreachable).
-    const w = window(ses, {...overContent(560, 760), parent: frame ?? undefined}, (w) => {
+    ensureFrame()
+    closeAccount()
+    const w = window(accountSession(), {...overContent(520, 560), parent: frame, title: "Sign in to CYFR"}, (w) => {
       const gone = () => {
-        if (accountWindow === w) endHop()
+        if (accountWindow === w) on({type: "account-gone"})
       }
-      const failed = (code, url) => {
-        if (code !== ABORTED) setImmediate(() => {
-          if (accountWindow === w) on({type: "account-failed", url, kind: ceremony()})
-        })
-      }
-      return {failed, lost: gone}
+      return {failed: closingLoad(gone), lost: gone}
     })
     accountWindow = w
     const contents = w.webContents
+    const heard = (event) => accountWindow === w ? on(event) : {allow: false}
     // Every navigation of the top frame, however it began (the page's own,
     // main's load or reload, a history move, a change of fragment), starts
-    // here: the one reader decides it, and a refused one ends the ceremony.
+    // here: the one reader decides it, and a refused one ends the opening.
     contents.on("did-start-navigation", (details) => {
-      if (details.isMainFrame) on({type: "account-started", url: details.url, kind: ceremony()})
+      if (details.isMainFrame) heard({type: "account-started", url: details.url})
     })
     // What that event cannot do: cancel a navigation before its request is
-    // sent, and take a press of the page's as an act (the answer). The
-    // engine raises these for the page's own navigations, a redirect and a
-    // frame's alone.
-    const ask = (event, redirect = false) => {
-      const decided = on({type: "account-navigate", window: "account", url: event.url, target: event.isMainFrame ? "top" : "frame",
-        ...begun(event, contents), redirect, kind: ceremony()})
-      if (!decided.allow) event.preventDefault()
+    // sent. The engine raises these for the page's own navigations, a
+    // redirect and a frame's alone.
+    const ask = (event) => {
+      if (!heard({type: "account-navigate", url: event.url, target: event.isMainFrame ? "top" : "frame"}).allow) event.preventDefault()
     }
-    contents.on("will-navigate", (event) => ask(event))
-    contents.on("will-redirect", (event) => ask(event, true))
+    contents.on("will-navigate", ask)
+    contents.on("will-redirect", ask)
     contents.on("will-frame-navigate", (event) => {
       if (!event.isMainFrame) ask(event)
     })
-    contents.setWindowOpenHandler(() => ({action: "deny"}))
-    w.on("closed", () => {
-      if (accountWindow === w) {
-        accountWindow = null
-        endHop()
-      }
+    // The page ends by changing its own address, which loads nothing.
+    contents.on("did-navigate-in-page", (_event, url, isMainFrame) => {
+      if (isMainFrame) heard({type: "account-landed", url})
     })
-    w.loadURL(address)
+    contents.setWindowOpenHandler(() => ({action: "deny"}))
+    w.on("closed", () => heard({type: "account-gone"}))
+    w.loadURL(address).catch(() => {})
+  }
+
+  function closeAccount() {
+    const w = accountWindow
+    accountWindow = null
+    if (w && !w.isDestroyed()) w.destroy()
   }
 
   function message(text) {
@@ -879,10 +822,9 @@ export function startApp({cyfr, accountRoad = process.platform === "darwin" || p
     if (!v.webContents.isDestroyed()) v.webContents.close()
   }
 
-  // Close the content at once: the ceremony cancelled and every content
+  // Close the content at once: every content
   // view and confirmation window destroyed, whatever a page does.
   function closeContent() {
-    endHop()
     const windows = [...children].filter((w) => !w.isDestroyed())
     children.clear()
     for (const w of windows) {
@@ -901,8 +843,7 @@ export function startApp({cyfr, accountRoad = process.platform === "darwin" || p
   // A departure's teardown: every page closed has gone, and the
   // connections of the sessions they used, live sockets among them, are
   // closed; then parted, with the departure's id. A teardown whose cyfr has
-  // ended does neither: a fresh run may have opened one of those stores
-  // again, and its pages' connections are its own. The old pages' own
+  // ended does neither. The old pages' own
   // destruction ended their requests and sockets.
   function part(id) {
     const release = ofThisRun()
@@ -913,51 +854,9 @@ export function startApp({cyfr, accountRoad = process.platform === "darwin" || p
       .then(release(() => on({type: "parted", id})), () => {})
   }
 
-  // ---- the account road: a hop, its window, its return ----
-
-  function startHop(url, kind) {
-    const request = readHop(url, kept(state), kind)
-    if (!request || hop || !content) return
-    hop = {kind, request, from: content, timer: setTimeout(endHop, Math.max(0, request.expires_at - Date.now()))}
-    openAccount(url)
-  }
-
-  function openConfirmation(url) {
-    const w = window(contentSession, {...overContent(520, 640), parent: frame, show: true}, confirmationEnds)
-    children.add(w)
-    w.on("closed", () => children.delete(w))
-    confine(w.webContents, "child")
-    w.loadURL(url)
-  }
-
-  // A sign-in whose account pages did not load, said over the app's window
-  // by main, which saw it fail: the page the sign-in began on stays.
-  function unreachable(account) {
-    if (!frame || frame.isDestroyed()) return
-    dialog.showMessageBox(frame, {
-      type: "warning", title: "CYFR",
-      message: `The account pages at ${account} could not be reached from this computer.`,
-      buttons: ["OK"], noLink: true
-    }).catch(() => {})
-  }
-
-  function endHop() {
-    if (!hop) return
-    clearTimeout(hop.timer)
-    hop = null
-    const w = accountWindow
-    accountWindow = null
-    if (w && !w.isDestroyed()) {
-      closed(w.webContents)
-      w.destroy()
-    }
-  }
-
-  // The passkey picker of the account window's ceremony: a request that
+  // The passkey picker of the account window's page: a request that
   // offers one account is answered with it, and among several the person
-  // picks, asked to confirm as one for a confirmation and to sign in as one
-  // for a sign-in. The account answered, by the handle its passkey names
-  // (@handle), goes to cyfr, which keeps it with the CYFR (name).
+  // picks.
   function chooseAccount(event, details, callback) {
     event.preventDefault()
     let answered = false
@@ -966,34 +865,55 @@ export function startApp({cyfr, accountRoad = process.platform === "darwin" || p
       answered = true
       callback(id ?? null)
     }
-    const frame = details.frame
-    const top = (f) => accountWindow && !accountWindow.isDestroyed() && f &&
-      f.processId === accountWindow.webContents.mainFrame.processId &&
-      f.routingId === accountWindow.webContents.mainFrame.routingId &&
-      accountLoad(f.url, kept(state), hop?.kind) === "allow"
-    const current = hop && top(frame) && details.relyingPartyId === relyingParty(kept(state).account) &&
-      details.accounts.length > 0
-    if (!current) return answer(null)
-    const pick = (account) => {
-      answer(account.credentialId)
-      const handle = /^@(.*)$/.exec(account.displayName || account.name || "")?.[1]
-      if (isHandle(handle)) send("name", {home: kept(state).home, name: handle})
+    const w = accountWindow
+    const current = () => {
+      const [top, f] = [w && !w.isDestroyed() && w === accountWindow ? w.webContents.mainFrame : null, details.frame]
+      return !!state.opening && !!top && !!f && f.processId === top.processId && f.routingId === top.routingId &&
+        accountLoad(f.url, state.opening.url)
     }
-    if (details.accounts.length === 1) return pick(details.accounts[0])
+    if (!current() || details.relyingPartyId !== parse(state.opening.url).hostname || details.accounts.length === 0) return answer(null)
+    if (details.accounts.length === 1) return answer(details.accounts[0].credentialId)
     const names = details.accounts.map((a) => a.displayName || a.name || "A passkey")
-    dialog.showMessageBox(accountWindow, {
-      type: "question", title: "CYFR", message: hop.kind === "confirmation" ? "Confirm as" : "Sign in as",
+    dialog.showMessageBox(w, {
+      type: "question", title: "CYFR", message: "Sign in as",
       buttons: [...names, "Cancel"], cancelId: names.length, defaultId: 0, noLink: true
-    }).then(({response}) => {
-      if (hop && top(frame) && response < names.length) pick(details.accounts[response])
-      else answer(null)
-    }, () => answer(null))
+    }).then(({response}) => answer(current() && response < names.length ? details.accounts[response].credentialId : null), () => answer(null))
+  }
+
+  /**
+   * The wrapping key this computer's accounts' keys are encrypted under
+   * (internal/holder WrappedBlob), as the system's key store keeps it: 32
+   * random bytes drawn once, in a file of the app's own that the login
+   * keychain (macOS) or the login's data protection (Windows) alone decrypts.
+   * One those open no more is drawn anew, and the keys under it are lost with
+   * it: each account then signs in again. "" where the key store does not
+   * answer, as a keychain the person did not open does not, or there is none.
+   */
+  function wrappingKey() {
+    if (!keyStore || !safeStorage.isEncryptionAvailable()) return ""
+    const file = path.join(app.getPath("userData"), "wrapping-key")
+    try {
+      const key = safeStorage.decryptString(readFileSync(file))
+      if (/^[A-Za-z0-9_-]{43}$/.test(key)) return key
+    } catch {
+      // none yet, or none the key store opens
+    }
+    try {
+      const key = randomBytes(32).toString("base64url")
+      mkdirSync(path.dirname(file), {recursive: true})
+      writeFileSync(`${file}.new`, safeStorage.encryptString(key), {mode: 0o600})
+      renameSync(`${file}.new`, file)
+      return key
+    } catch {
+      say("the system's key store kept no key for this app")
+      return ""
+    }
   }
 
   // ---- cyfr ----
 
   let send = () => {}
-  // An answer belongs to the cyfr run that asked: a teardown or an erase
+  // An answer belongs to the cyfr run that asked: a teardown
   // begun under a cyfr that has since ended (a restart, a loss) releases
   // nothing and answers nobody, whatever its id, as ids start again with
   // each run.
@@ -1041,6 +961,8 @@ export function startApp({cyfr, accountRoad = process.platform === "darwin" || p
     send = (type, fields) => {
       if (child === mine && mine.stdin.writable) mine.stdin.write(toCyfr(type, fields))
     }
+    // The app's cyfr says ready only once it has this, the first message.
+    if (!screen) send("store", {key: wrappingKey()})
     readiness = setTimeout(() => heard({type: "gone", why: "it did not get ready"}), READY_WITHIN_MS)
     mine.stdout.setEncoding("utf8")
     const feed = lines((line) => {
@@ -1103,6 +1025,9 @@ export function startApp({cyfr, accountRoad = process.platform === "darwin" || p
     // No menu: its accelerators would close the window or cover the
     // on-screen keyboard (full screen).
     if (screen) Menu.setApplicationMenu(null)
+    // The app's pages are dark whatever the system's are, and the account
+    // service's, its dialogs and its windows' frames are so beside them.
+    else nativeTheme.themeSource = "dark"
     if (touchIdGroup && process.platform === "darwin") app.configureWebAuthn({touchID: {keychainAccessGroup: touchIdGroup}})
     startCyfr()
   })

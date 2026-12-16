@@ -188,8 +188,8 @@ func TestMakeThisChangeMakesOnlyTheChangeShown(t *testing.T) {
 	}{
 		{"no preview issued", nil},
 		{"a lock", func(a *app, _ chan WaysAnswer) {
-			a.Lock("Locked.")
-			<-a.sent
+			a.locks(t)
+			a.unlocks(t)
 		}},
 		{"a newer preview refused", func(a *app, answers chan WaysAnswer) {
 			answers <- WaysAnswer{Error: access.Refuse("tailnet_not_joined", nil).Message()}
@@ -315,10 +315,7 @@ func TestAPreviewHeldAcrossADropKeepsNothing(t *testing.T) {
 			a.post(t, "/bootstrap/start", map[string]string{})
 			t.Cleanup(func() { d.ends <- nil })
 		}},
-		{"a lock", func(_ *testing.T, a *app) {
-			a.Lock("Locked.")
-			<-a.sent
-		}},
+		{"a lock", func(t *testing.T, a *app) { a.locks(t) }},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			a := newApp(t, t.TempDir(), nil)

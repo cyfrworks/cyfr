@@ -37,7 +37,7 @@ def check(what, ok, said=""):
 
 
 # The setup page's own words, as box.sh gives them.
-PHRASES = ["Show the passphrase", "Your name, yours for life", "saved it", "accept the terms",
+PHRASES = ["Show the passphrase", "Get your", "saved it", "accept the terms",
            "could not be reached"]
 # The passphrase a review typed, each word read split in two-letter pieces,
 # and a recovery code's groups read spaced and in mixed case (review #2857).

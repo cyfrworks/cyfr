@@ -1,10 +1,10 @@
 const f=new URLSearchParams(location.hash.slice(1)),$=i=>document.getElementById(i);
 const was=history.state||{},reloaded=(performance.getEntriesByType("navigation")[0]||{}).type==="reload";
-const main=f.has("road")?{road:f.get("road"),box:f.get("box")==="1",told:(f.get("notice")||"").split(","),connect:f.get("connect")||"",way:f.get("way")||""}:{road:was.road,box:was.box,told:reloaded&&was.told||[]},passkey=main.road==="passkey";
+const main=f.has("on")?{on:f.get("on"),box:f.get("on")==="box",told:(f.get("notice")||"").split(","),connect:f.get("connect")||"",way:f.get("way")||""}:{on:was.on,box:was.box,told:reloaded&&was.told||[]};
 if(main.box)$("here").hidden=true;
 history.replaceState(main,"",location.pathname);
-const notices={unanswered:"The CYFR at {CYFR} did not answer.",unforgotten:"The app locked, and could not clear the sign-in it kept on this computer. To clear it, forget this CYFR on this computer from its menu on the left.",unleft:"The CYFR you left did not let go in time, so the app started again and opened nothing. Choose a CYFR on the left to open it.",unrouted:"The app could not open its way to the CYFR at {CYFR}, so it loaded nothing from it. Connect again."};
-let asked=null,started=false,epoch=0,run=0,found=false,busy=false,checks=0;
+const notices={unanswered:"The CYFR at {CYFR} did not answer.",unleft:"The CYFR you left did not let go in time, so the app started again and opened nothing. Choose a CYFR on the left to open it.",unrouted:"The app could not open its way to the CYFR at {CYFR}, so it loaded nothing from it. Connect again."};
+let asked="",started=false,epoch=0,run=0,found=false,busy=false,checks=0;
 const steps={terminal:"Linking cyfr as /usr/local/bin/cyfr, so cyfr up, cyfr down and the rest work in Terminal: macOS asks for your password",noterminal:"cyfr is not in Terminal. To link it, run there: sudo mkdir -p /usr/local/bin && sudo ln -s /Applications/CYFR.app/Contents/Resources/cyfr /usr/local/bin/cyfr",files:"Getting CYFR's files",settings:"Writing its settings",images:"Downloading CYFR",start:"Starting CYFR"};
 // bad: the sentence says something failed or was refused.
 function say(t,bad){$("notice").textContent=t||"";$("notice").className=bad?"bad":""}
@@ -28,7 +28,7 @@ $("progress").hidden=false;$("progress").textContent=["Setting up CYFR in "+p.fo
 $("recheck").hidden=$("start").hidden=true;offer();if(p.done)say("CYFR is set up in "+p.folder+" and started.");
 if(busy)post("/bootstrap/setup",{seen:p.seq}).then(a=>a.setup?progress(a.setup):say(a.error,true));else if(started){started=false;if(p.steps.includes("noterminal"))offer();else opening()}}
 function begin(){started=true;say("");post("/bootstrap/start",{run}).then(a=>{folder(a);if(a.setup)progress(a.setup);if(a.error)say(a.error,true)})}
-function opening(){$("go").hidden=true;say("Opening CYFR\u2026");post("/bootstrap/open",{run}).then(a=>{if(a.next){if(!passkey)location.replace(a.next);return}say(a.error||"CYFR did not open.",true);$("go").hidden=false})}
+function opening(){$("go").hidden=true;say("Opening CYFR\u2026");post("/bootstrap/open",{run}).then(a=>{if(a.next){if(main.box)location.replace(a.next);return}say(a.error||"CYFR did not open.",true);$("go").hidden=false})}
 function ask(p,b){return fetch(p,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(Object.assign({epoch},b))})}
 function answer(r){return r.ok?r.json():{error:"This page is not the app's own. Quit the app and open it again."}}
 function stopped(){return{error:"The app's connection stopped. Quit it and open it again."}}
@@ -38,7 +38,7 @@ function post(p,b){return ask(p,b).then(answer,stopped)}
 // cyfr refuses it (403) having done nothing. So the first read of the state
 // alone is asked again, for under two seconds in all, before the page says
 // it is not the app's own.
-function state(wait){return ask("/bootstrap/state",{}).then(r=>r.status===403&&wait<2000?new Promise(t=>setTimeout(t,wait)).then(()=>state(wait*2)):answer(r),stopped)}
+function state(wait){return ask("/bootstrap/state",main.connect?{address:main.connect}:{}).then(r=>r.status===403&&wait<2000?new Promise(t=>setTimeout(t,wait)).then(()=>state(wait*2)):answer(r),stopped)}
 // A CYFR reached by its link that has not let this computer in: its
 // request, drawn here as a QR code from the modules cyfr answers with, its
 // code in groups of four and its check. Three seconds after each answer
@@ -46,11 +46,8 @@ function state(wait){return ask("/bootstrap/state",{}).then(r=>r.status===403&&w
 // tunnel cyfr keeps for that request alone, until the CYFR lets this
 // computer in or the person cancels, which cyfr is told (cancel): an ask
 // the CYFR does not answer takes the link's ten seconds. Where cyfr could
-// not reach the link's relay (offline), the page says so beside it. Where
-// the CYFR open answers so at the passkey road's way on (onward), as one
-// restored from a backup does, onto is that way on, taken once it lets this
-// computer in again; Cancel shows both ways on again.
-let joinAt=null,joinNo=0,joinHome="",onto="";
+// not reach the link's relay (offline), the page says so beside it.
+let joinAt=null,joinNo=0,joinHome="";
 // A QR code drawn from the modules cyfr answers with: a dark path on a
 // light square of side size.
 function qr(size,path,label){const n="http://www.w3.org/2000/svg",svg=document.createElementNS(n,"svg"),bg=document.createElementNS(n,"rect"),dark=document.createElementNS(n,"path");
@@ -59,23 +56,32 @@ bg.setAttribute("width",size);bg.setAttribute("height",size);bg.setAttribute("fi
 function draw(j){$("qr").replaceChildren(qr(j.size,j.path,"This computer's request as a QR code"))}
 function joined(a){joinHome=a.cyfr;$("joining").textContent=a.cyfr;$("request").textContent=a.join.request;$("code").textContent=a.join.code.replace(/(.{4})(?=.)/g,"$1 ");$("check").textContent=a.join.check;$("relay").hidden=!a.join.offline;draw(a.join);
 const at=joinAt,no=++joinNo;setTimeout(()=>{if(at===joinAt&&no===joinNo)post("/bootstrap/connect",Object.assign({again:true},at)).then(a=>{if(at===joinAt&&no===joinNo)connected(a)})},3000)}
-function unjoin(){joinAt=null;onto="";joinNo++;$("copied").textContent=""}
-function show(a,told){say(a.error||told,true);asked=a.confirm?a:null;const stay=!!(a.next&&(passkey||told)),join=!!(a.join&&joinAt);if(!join)unjoin();$("join").hidden=!join;if(join)joined(a);$("confirm").hidden=!asked;$("choose").hidden=!!asked||stay||join;$("road").hidden=!stay;
-if(asked){$("named").textContent=a.cyfr;$("service").textContent=a.confirm}
-if(stay){$("open").textContent=a.cyfr;$("passkey").hidden=$("either").hidden=!passkey;$("again").hidden=!passkey||!main.told.includes("unanswered");$("passkey").onclick=()=>onward(a.cyfr,"/bootstrap/signin");$("again").onclick=()=>onward(a.cyfr,"/bootstrap/again");$("words").onclick=()=>location.assign(a.next)}
-else if(a.next)location.replace(a.next)}
-function connected(a){if(!(passkey&&a.next))show(a);else if(onto)location.assign(onto)}
+function unjoin(){joinAt=null;joinNo++;$("copied").textContent=""}
+// A link's CYFR is joined only on the person's yes (joining names them). One
+// open is main's to show, in the app; on a box's screen the page goes on to
+// the device's pages, or, with something to tell, offers them.
+function show(a,told){say(a.error||told,true);const ask=!!a.joining,stay=!!(a.next&&told),join=!!(a.join&&joinAt);if(!join)unjoin();$("wait").hidden=true;$("join").hidden=!join;if(join)joined(a);$("ask").hidden=!ask;$("choose").hidden=ask||stay||join;$("road").hidden=!stay;
+if(ask)$("me").textContent=a.joining;
+if(stay){$("open").textContent=a.cyfr;$("words").onclick=()=>location.assign(a.next)}
+else if(a.next&&main.box)location.replace(a.next)}
+function connected(a){if(main.box||!a.next)show(a)}
 // While a Connect the chooser made is in flight, its Connect form takes
 // no press: the answer it waits for says what comes next.
 function held(p){$("connecting").disabled=true;return p.finally(()=>{$("connecting").disabled=false})}
-function onward(at,to){say("Connecting\u2026");post("/bootstrap/connect",{address:at}).then(a=>{if(a.join){joinAt={address:at};onto=to;show(a)}else if(a.next)location.assign(to);else say(a.error,true)})}
-function reopen(at){$("address").value=at;$("reopen").hidden=true;say("Connecting\u2026");joinAt={address:at,kept:true};held(post("/bootstrap/connect",joinAt)).then(a=>{if(a.error){$("reopen").hidden=false;$("reopen").onclick=()=>reopen(at)}connected(a)})}
+// A CYFR this computer keeps is opened, in the app with its name (called)
+// alone on the page. One that does not answer now, as one restarting does
+// not, is tried again by the app every three seconds until it opens; what it
+// said stands meanwhile, and the rail is the way elsewhere.
+let called="";
+function opens(name){if(main.box)return;$("choose").hidden=true;$("wait").hidden=false;$("which").textContent=name}
+function reopen(at,again){$("address").value=at;$("reopen").hidden=true;opens(called||at);if(!again)say(main.box?"Connecting\u2026":"");joinAt={address:at,kept:true};held(post("/bootstrap/connect",joinAt)).then(a=>{if(a.error&&a.retry&&!main.box){say(a.error+" The app keeps trying.",true);setTimeout(()=>reopen(at,true),3000);return}if(a.error){$("reopen").hidden=false;$("reopen").onclick=()=>reopen(at)}connected(a)})}
 function box(){$("reopen").hidden=true;say("Opening This box\u2026");held(post("/bootstrap/box",{})).then(a=>{if(a.error){$("reopen").hidden=false;$("reopen").onclick=box}connected(a)})}
-function connect(address,kept){$("reopen").hidden=true;say("Connecting\u2026");joinAt=kept?{address,kept}:{address};held(post("/bootstrap/connect",joinAt)).then(connected)}
+function connect(address,join){asked=address;$("reopen").hidden=true;say("Connecting\u2026");joinAt=join?{address,join}:{address};held(post("/bootstrap/connect",joinAt)).then(connected)}
 // A setup done before this load is the run its presses carry, never drawn:
 // whether its CYFR still runs is not known here, so the page shows the ways
 // on, Set up and start (which sets up again) and Connect among them.
-state(125).then(a=>{epoch=a.epoch||0;if(a.cyfr)$("address").value=a.cyfr;folder(a);const told=main.told.map(n=>notices[n]).filter(Boolean).join(" ").replace("{CYFR}",a.cyfr||"");show(a,told);if(a.setup)run=a.setup.run;if(a.setup&&!a.setup.done)progress(a.setup);else if(main.connect){$("address").value=main.connect;connect(main.connect,true)}else if(main.way==="setup"&&!main.box)here();else if(main.way==="box"&&main.box)box();else if(a.resume&&!told)reopen(a.resume);else if(a.resume_box&&main.box&&!told)box()});
+if(main.connect)opens("");
+state(125).then(a=>{epoch=a.epoch||0;called=a.name||"";const of=main.told.map(n=>n.split(" ")[1]).find(Boolean);if(of||a.cyfr)$("address").value=of||a.cyfr;folder(a);const told=main.told.map(n=>n.split(" ")).filter(([n])=>notices[n]).map(([n,of])=>notices[n].replace("{CYFR}",of||"")).join(" ");show(a,told);if(a.setup)run=a.setup.run;if(a.setup&&!a.setup.done)progress(a.setup);else if(main.connect)reopen(main.connect);else if(main.way==="setup"&&!main.box)here();else if(main.way==="box"&&main.box)box();else if(a.resume&&!told)reopen(a.resume);else if(a.resume_box&&main.box&&!told)box()});
 $("connect").addEventListener("submit",e=>{e.preventDefault();connect($("address").value)});
 // The address field holds one address, and the app fills in the CYFR shown:
 // a paste into it selects the whole field first, so the browser's own paste
@@ -142,13 +148,13 @@ $("recheck").addEventListener("click",()=>check());
 $("start").addEventListener("click",begin);
 $("go").addEventListener("click",opening);
 $("back").addEventListener("click",()=>{checks++;say("");$("setup").hidden=true;$("choose").hidden=false});
-$("approve").addEventListener("click",()=>{say("Connecting\u2026");post("/bootstrap/approve",{cyfr:asked.cyfr,directory:asked.confirm}).then(connected)});
-$("decline").addEventListener("click",()=>{const at=asked;show({});if(at)post("/bootstrap/cancel",{cyfr:at.cyfr});say("Nothing was sent to that account service.")});
+$("yes").addEventListener("click",()=>connect(asked,true));
+$("no").addEventListener("click",()=>{show({});say("")});
 // What Copy did is said beside it, in sight wherever it was pressed.
 function copy(from,to,failed){navigator.clipboard.writeText($(from).textContent).then(()=>{$(to).textContent="Copied."},()=>{$(to).textContent=failed})}
 $("copy").addEventListener("click",()=>copy("request","copied","The request could not be copied: select it and copy it."));
 $("copyrun").addEventListener("click",()=>copy("commands","copiedrun","The commands could not be copied: select them and copy them."));
-$("unjoin").addEventListener("click",()=>{const at=joinAt&&joinHome,open=onto;unjoin();show(open?{cyfr:at,next:"/"}:{});if(at)post("/bootstrap/cancel",{cyfr:at});say("This computer is not let in. Its request stays the same: connect again to show it.")});
+$("unjoin").addEventListener("click",()=>{const at=joinAt&&joinHome;unjoin();show({});if(at)post("/bootstrap/cancel",{cyfr:at});say("This computer is not let in. Its request stays the same: connect again to show it.")});
 // Ways in: how the CYFR set up in the folder shown is reached, and a change
 // of its browser address. The kinds, who reaches CYFR by each, the options
 // each takes and every sentence are the engine's, as cyfr access says them.

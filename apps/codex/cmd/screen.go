@@ -68,7 +68,7 @@ var accessScreenCmd = &cobra.Command{
 	Use:         "screen <on|off>",
 	Annotations: map[string]string{hostingAnnotation: "yes"},
 	Short:       "Show CYFR on this machine's own screen, or give the screen back to its login prompt",
-	Long: `Show CYFR full-screen on this machine's own screen at power-on, alone on it with no login prompt, on Ubuntu 26.04 LTS on amd64 or arm64. The screen runs the CYFR app on this machine, self-contained: it sets CYFR up with your name and a PIN (a passphrase on a machine without a TPM chip), making your account with this box its first device and showing your recovery code, or adds the box to the account you have once a device of yours approves it; then it opens Prism. It locks after five minutes without input, whatever is playing on it, at a suspend and from its Lock, and unlocks with the PIN. It never starts or stops CYFR.
+	Long: `Show CYFR full-screen on this machine's own screen at power-on, alone on it with no login prompt, on Ubuntu 26.04 LTS on amd64 or arm64. The screen runs the CYFR app on this machine, self-contained: it gets you your @name, with a PIN (a passphrase on a machine without a TPM chip) and this box as its first device, and shows your recovery code, or adds the box to the account you have once a device of yours approves it; then it opens Prism. It locks after five minutes without input, whatever is playing on it, at a suspend and from its Lock, and unlocks with the PIN. It never starts or stops CYFR.
 
   on   shows CYFR on the screen from the next power-on: it says what it does, shows the commands and runs them through one sudo, asking nothing; Ctrl-C at sudo's prompt stops with nothing changed. Where the machine lacks the CYFR app of this cyfr's release, it first downloads the app's package and installs it only as the release's signed checksums name it. Run it again to rewrite what shows CYFR.
   off  gives the screen back to its login prompt, leaving the packages, the CYFR app among them`,
@@ -558,8 +558,8 @@ func runScreenShell(ctx context.Context, listen func() (net.Listener, error), in
 	// aimed at that shell's pid.
 	_ = exec.Command("pkill", "-x", "wvkbd-mobintl").Run()
 	_ = exec.Command("pkill", "-f", "--", "^swayidle -d -w -C /dev/null before-sleep kill -USR1 ").Run()
-	// The list of CYFRs is shared with the CYFR app: only the process
-	// holding the listener writes it, so it is taken first.
+	// Only the process holding the listener writes the list of CYFRs, so it
+	// is taken first.
 	ln, err := listen()
 	if err != nil {
 		return fmt.Errorf("The screen cannot take %s, which another program holds (%v)", shell.Listen, err)
@@ -579,6 +579,7 @@ func runScreenShell(ctx context.Context, listen func() (net.Listener, error), in
 	svc := newDesktopService(ctx, device, dir, app.say)
 	svc.Docker, svc.Setup, svc.Ways = nil, nil, nil
 	svc.Box, svc.Hide = dir, app.hide
+	svc.Homes, svc.Record = shell.Homes(filepath.Join(device, "homes.json")), filepath.Join(device, "holder.json")
 	svc.Shell = func(c *shell.Config) {
 		c.Unwatched = watches.Unwatched
 		// Read as each page is drawn: a `cyfr update` of the folder at the
@@ -615,7 +616,7 @@ func runScreenShell(ctx context.Context, listen func() (net.Listener, error), in
 	}
 	ran := make(chan error, 1)
 	if ctx.Err() == nil {
-		app.show(desktop.Message{Type: desktop.TypeReady, URL: svc.ReadyURL(), Rail: svc.RailURL(), Update: svc.UpdateURL()})
+		app.show(svc.Ready())
 		go func() { ran <- svc.Run(in) }()
 	}
 

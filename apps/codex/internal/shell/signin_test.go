@@ -1,0 +1,638 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+package shell
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io/fs"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/cyfr/codex/internal/account"
+	"github.com/cyfr/codex/internal/holder"
+	"github.com/cyfr/codex/internal/presence"
+)
+
+// taken is what the app was given by its sign-in's pages, and kept the record
+// it answers for the one account kept here, ada's.
+type taken struct {
+	ways    []string
+	offered *holder.Record
+	kept    *holder.Record
+	opened  []*holder.Record
+	key     *holder.Key
+}
+
+// signingIn is the app's sign-in over the account service home's people
+// use, keeping its key under a passphrase unless edit says otherwise.
+func signingIn(t *testing.T, edit func(*Config)) (*fakeHome, *box, *taken) {
+	t.Helper()
+	home, got := newFakeHome(t), &taken{}
+	b := newBoxAt(t, home, t.TempDir(), home.accounts.URL(), func(c *Config) {
+		c.Address, c.SetupToken, c.DataDir = "", nil, ""
+		c.SignIn = &SignIn{
+			Window: func(_ context.Context, way string, rec *holder.Record, key *holder.Key) error {
+				got.ways, got.offered = append(got.ways, way), rec
+				key.Erase()
+				return nil
+			},
+			Kept: func() bool { return got.kept != nil },
+			Return: func(_ context.Context, handle string) (*holder.Record, error) {
+				if got.kept == nil || handle != "ada" {
+					return nil, errors.New("Nobody of that name is kept here.")
+				}
+				return got.kept, nil
+			},
+			Opened: func(rec *holder.Record, key *holder.Key) error {
+				got.opened, got.key = append(got.opened, rec), key
+				return nil
+			},
+		}
+		if edit != nil {
+			edit(c)
+		}
+	})
+	return home, b, got
+}
+
+var theStore = bytes.Repeat([]byte{7}, holder.WrapSize)
+
+// byStore keeps the app's key under the system's key store, whose prompt
+// answers as prompt does.
+func byStore(prompt func(reason string) error) func(*Config) {
+	return func(c *Config) {
+		c.Wrap, c.ByStore = theStore, true
+		c.Prove = func(_ context.Context, reason string) error { return prompt(reason) }
+	}
+}
+
+func at(b *box, path string) string { return body(b.do(http.MethodGet, path, "", nil)) }
+
+// The app's first page offers what this system and this computer can do: a
+// passkey where the app uses them, an approval on a phone where it does not,
+// and a return by name only where an account kept here can be opened, the same
+// on every system. Update CYFR is at the foot of every page, since an app too
+// old to sign in has no other.
+func TestSignIn_OffersWhatThisComputerCanDo(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		edit   func(*Config)
+		offers []string
+		not    []string
+	}{
+		{"Linux, with nothing kept", nil,
+			[]string{"Get your @name", "Approve on your phone", "Use your recovery code"},
+			[]string{"passkey", `action="/return"`}},
+		{"Linux, with an account kept", func(c *Config) { c.SignIn.Kept = func() bool { return true } },
+			[]string{`action="/return"`, "Get your @name"}, []string{"passkey", `type="password"`}},
+		{"a Mac", func(c *Config) { c.SignIn.Passkeys = true; byStore(func(string) error { return nil })(c) },
+			[]string{"Sign in with your passkey", "Get your @name", "Use your recovery code"},
+			[]string{"Approve on your phone", `type="password"`, `action="/return"`}},
+		{"a Mac, with an account kept", func(c *Config) {
+			c.SignIn.Passkeys, c.SignIn.Kept = true, func() bool { return true }
+			byStore(func(string) error { return nil })(c)
+		}, []string{`action="/return"`, "Sign in with your passkey", "Get your @name", "Use your recovery code"},
+			[]string{`type="password"`}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			_, b, _ := signingIn(t, c.edit)
+			page := at(b, "/")
+			for _, words := range c.offers {
+				if !strings.Contains(page, words) {
+					t.Errorf("the page does not offer %q:\n%s", words, page)
+				}
+			}
+			for _, words := range c.not {
+				if strings.Contains(page, words) {
+					t.Errorf("the page offers %q", words)
+				}
+			}
+			for _, way := range []string{"", "?way=new", "?way=recovery"} {
+				if page := at(b, "/"+way); !strings.Contains(page, `<a href="/rail/update">Update CYFR</a>`) {
+					t.Errorf("no Update CYFR at the foot of %q:\n%s", way, page)
+				}
+			}
+		})
+	}
+}
+
+// An account made on the app's own pages, its key under the system's key
+// store: nothing is typed but the name, the recovery code is shown before
+// anything is sent, and the app is given the account's open key, which a
+// lock of the pages erases no more.
+func TestSignIn_AnAccountMadeUnderTheKeyStoreAsksForNoPIN(t *testing.T) {
+	home, b, got := signingIn(t, byStore(func(string) error { t.Error("a setup asked the system's prompt"); return nil }))
+	page := at(b, "/?way=new")
+	if !strings.Contains(page, `action="/setup"`) || strings.Contains(page, `name="secret"`) || strings.Contains(page, `action="/passphrase"`) {
+		t.Fatalf("the page that makes an account:\n%s", page)
+	}
+	b.post("/setup", url.Values{"way": {"new"}, "name": {"ada"}})
+	if code := b.recovery(); code == "" || home.accounts.Holder("ada") != "" || len(got.opened) != 0 {
+		t.Fatalf("before the code was said saved: code %q, the name held by %q", code, home.accounts.Holder("ada"))
+	}
+	b.post("/saved", nil)
+	if len(got.opened) != 1 || got.opened[0].Handle != "ada" || got.opened[0].Identifier != home.accounts.Holder("ada") ||
+		!got.opened[0].ByStore() || got.opened[0].Kind != holder.KindSoftware {
+		t.Fatalf("the app was given %+v", got.opened)
+	}
+	b.shell.Lock("")
+	if !bytes.Equal(got.key.Public(), got.opened[0].PublicKey) {
+		t.Fatal("the app's key is not the account's")
+	}
+	if len(home.hellosSeen()) != 0 {
+		t.Fatal("signing in reached a CYFR")
+	}
+}
+
+// The account window is offered a key of its own at each press, which no
+// file holds, under the passphrase shown where this computer keeps keys so.
+func TestSignIn_TheAccountWindowIsOfferedAFreshKeyEachTime(t *testing.T) {
+	_, b, got := signingIn(t, nil)
+	page := body(b.post("/passphrase", url.Values{"way": {"recovery"}}))
+	m := codeShape.FindStringSubmatch(page)
+	if m == nil || !strings.Contains(page, `action="/window"`) || !strings.Contains(page, `value="recovery"`) {
+		t.Fatalf("the passphrase's page lost its way:\n%s", page)
+	}
+	b.post("/window", url.Values{"way": {"recovery"}, "secret": {m[1]}, "again": {m[1]}})
+	first := got.offered
+	b.post("/window", url.Values{"way": {"recovery"}, "secret": {m[1]}, "again": {m[1]}})
+	if len(got.ways) != 2 || got.ways[0] != WayRecovery || bytes.Equal(first.PublicKey, got.offered.PublicKey) {
+		t.Fatalf("offered %v", got.ways)
+	}
+	if _, err := first.Open([]byte(m[1])); err != nil {
+		t.Fatalf("the key offered is not under the passphrase shown: %v", err)
+	}
+	if _, err := os.Stat(b.record); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("a file holds a key offered (%v)", err)
+	}
+	// A refused passphrase is said on the page it was typed on.
+	w := b.post("/window", url.Values{"way": {"recovery"}, "secret": {m[1]}, "again": {"another"}})
+	if at := w.Header().Get("Location"); at != "/?way=recovery" || len(got.ways) != 2 {
+		t.Fatalf("a refused passphrase went to %q, %v", at, got.ways)
+	}
+	// No way but the window's two.
+	b.post("/window", url.Values{"way": {"phone"}, "secret": {m[1]}, "again": {m[1]}})
+	if len(got.ways) != 2 {
+		t.Fatalf("the window was opened for %v", got.ways)
+	}
+}
+
+// An account kept here under a passphrase returns by its name, then that
+// passphrase, asked only once the name is one this computer keeps.
+func TestSignIn_AnAccountKeptHereReturnsByItsNameThenItsPassphrase(t *testing.T) {
+	_, b, got := signingIn(t, nil)
+	p, err := holder.GeneratePassphrase()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.kept, err = holder.NewSoftware([]byte(p)); err != nil {
+		t.Fatal(err)
+	}
+	refused := b.post("/return", url.Values{"name": {"bob"}})
+	if page := b.page(); refused.Header().Get("Location") != "/" || !strings.Contains(page, "Nobody of that name is kept here.") || strings.Contains(page, `type="password"`) {
+		t.Fatalf("a name nobody has here is answered %d:\n%s\n%s", refused.Code, body(refused), page)
+	}
+	asks := func(page string) bool {
+		return strings.Contains(page, "Sign in as @ada") && strings.Contains(page, `name="name" value="ada"`) && strings.Contains(page, `name="secret"`)
+	}
+	if page := body(b.post("/return", url.Values{"name": {" @ada "}})); !asks(page) || strings.Contains(page, `role="status"`) || len(got.opened) != 0 {
+		t.Fatalf("her name is answered with:\n%s", page)
+	}
+	if page := body(b.post("/return", url.Values{"name": {"ada"}, "secret": {otherPassphrase(t, p)}})); !asks(page) ||
+		!strings.Contains(page, "That is not this device's PIN or passphrase") || len(got.opened) != 0 {
+		t.Fatalf("another passphrase is answered with:\n%s", page)
+	}
+	b.post("/return", url.Values{"name": {"ada"}, "secret": {p}})
+	if len(got.opened) != 1 || got.opened[0] != got.kept || !bytes.Equal(got.key.Public(), got.kept.PublicKey) {
+		t.Fatalf("the app was given %+v", got.opened)
+	}
+}
+
+// One kept under the system's key store returns by its name and the system's
+// prompt, with nothing more typed; refused there, the page offers it again.
+func TestSignIn_AnAccountKeptUnderTheKeyStoreReturnsByItsNameAndThePrompt(t *testing.T) {
+	answer, asked := presence.ErrNotProved, 0
+	_, b, got := signingIn(t, byStore(func(string) error { asked++; return answer }))
+	var err error
+	if got.kept, err = holder.NewWrapped(theStore); err != nil {
+		t.Fatal(err)
+	}
+	page := body(b.post("/return", url.Values{"name": {"ada"}}))
+	if asked != 1 || !strings.Contains(page, "did not get your confirmation") || !strings.Contains(page, "Sign in as @ada") ||
+		strings.Contains(page, `name="secret"`) || len(got.opened) != 0 {
+		t.Fatalf("refused at the prompt, asked %d times:\n%s", asked, page)
+	}
+	answer = nil
+	b.post("/return", url.Values{"name": {"ada"}})
+	if asked != 2 || len(got.opened) != 1 || !bytes.Equal(got.key.Public(), got.kept.PublicKey) {
+		t.Fatalf("asked %d times, the app was given %+v", asked, got.opened)
+	}
+}
+
+// A phone's approval signs the account of the name typed in, and no other:
+// this computer's key on a stranger's account signs nobody in.
+func TestSignIn_AKeyOnAStrangersAccountSignsNobodyIn(t *testing.T) {
+	home, b, got := signingIn(t, nil)
+	p := b.shown()
+	b.post("/make", url.Values{"way": {"phone"}, "secret": {p}, "again": {p}})
+	rec, err := holder.Load(b.record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mine, _, _ := home.account(t, "ada")
+	stranger, device, _ := home.account(t, "mallory")
+	home.approve(t, stranger, device, rec.PublicKey)
+	if _, listed := home.accounts.State(t, stranger).Key(account.Kid(rec.PublicKey)); !listed {
+		t.Fatal("the stranger's account does not list the key")
+	}
+	b.shell.enrollByPage(t.Context(), "ada", 10*time.Millisecond, nil)
+	if rec, _ := holder.Load(b.record); rec.Identifier != "" || len(got.opened) != 0 {
+		t.Fatalf("%s's key on a stranger's account signed in %q", mine, rec.Identifier)
+	}
+}
+
+// An approval signs in at once, under the key the person's passphrase made a
+// moment ago, from the page it was typed on; any other page leaves the
+// account locked, for that passphrase.
+func TestSignIn_AnApprovalAsksForThePassphraseNoMore(t *testing.T) {
+	for _, typed := range []bool{true, false} {
+		home, b, got := signingIn(t, nil)
+		p := b.shown()
+		b.post("/make", url.Values{"way": {"phone"}, "secret": {p}, "again": {p}})
+		rec, err := holder.Load(b.record)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ada, device, _ := home.account(t, "ada")
+		home.approve(t, ada, device, rec.PublicKey)
+		if !typed {
+			b.proof = ""
+		}
+		b.post("/enroll", url.Values{"name": {"ada"}})
+		switch asks := strings.Contains(b.page(), `action="/unlock"`); {
+		case typed && (len(got.opened) != 1 || got.opened[0].Identifier != ada || got.opened[0].Handle != "ada" || !bytes.Equal(got.key.Public(), rec.PublicKey)):
+			t.Errorf("approved, the app was given %+v:\n%s", got.opened, b.page())
+		case !typed && (len(got.opened) != 0 || !asks):
+			t.Errorf("from another page the app was given %+v:\n%s", got.opened, b.page())
+		}
+	}
+}
+
+// Waiting for an approval, the app offers a name of one's own in its place, as
+// a box does, and the key made takes it: by its passphrase, or by nothing typed
+// under the system's key store.
+func TestSignIn_AWaitForAnApprovalOffersANameInItsPlace(t *testing.T) {
+	for _, stored := range []bool{false, true} {
+		edit := byStore(func(string) error { t.Error("a setup asked the system's prompt"); return nil })
+		if !stored {
+			edit = nil
+		}
+		home, b, got := signingIn(t, edit)
+		fields := url.Values{"way": {"phone"}}
+		if !stored {
+			p := b.shown()
+			fields["secret"], fields["again"] = []string{p}, []string{p}
+		}
+		b.post("/make", fields)
+		if page := b.page(); !strings.Contains(page, "Add this device to your account") || !strings.Contains(page, `href="/?way=new"`) {
+			t.Fatalf("stored %v: waiting for an approval:\n%s", stored, page)
+		}
+		rec, err := holder.Load(b.record)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if page := at(b, "/?way=new"); !strings.Contains(page, `action="/create"`) || !strings.Contains(page, "What should we call you?") {
+			t.Fatalf("stored %v: the page that asks the name:\n%s", stored, page)
+		}
+		fields.Set("way", "new")
+		fields.Set("name", "ada")
+		b.post("/create", fields)
+		b.post("/saved", nil)
+		if len(got.opened) != 1 || !bytes.Equal(got.opened[0].PublicKey, rec.PublicKey) || got.opened[0].Identifier != home.accounts.Holder("ada") {
+			t.Fatalf("stored %v: the app was given %+v:\n%s", stored, got.opened, b.page())
+		}
+	}
+}
+
+// Sign in another way gives up the key being made and its record, so the
+// first page is back and another account never meets that key.
+func TestSignIn_AnotherWayGivesUpTheKeyBeingMade(t *testing.T) {
+	_, b, _ := signingIn(t, nil)
+	p := b.shown()
+	b.post("/setup", url.Values{"way": {"new"}, "name": {"ada"}, "secret": {p}, "again": {p}})
+	if _, err := os.Stat(b.record); err != nil {
+		t.Fatal(err)
+	}
+	b.post("/back", nil)
+	if entries, _ := os.ReadDir(b.dir); len(entries) != 0 {
+		t.Fatalf("given up, the folder holds %v", entries)
+	}
+	if page := b.page(); !strings.Contains(page, "Sign in to CYFR") {
+		t.Fatalf("after Sign in another way:\n%s", page)
+	}
+}
+
+// The locked account's page opens its key and gives it to the app; its Sign
+// out is the app's, and gives up nothing here.
+func TestSignIn_TheLockedAccountsPageOpensItOrSignsOut(t *testing.T) {
+	home, b, got := signingIn(t, nil)
+	p := b.setUp("ada")
+	b.post("/saved", nil)
+	rec := got.opened[0]
+	left := 0
+	locked := newBoxAt(t, home, b.dir, home.accounts.URL(), func(c *Config) {
+		c.Address, c.SetupToken = "", nil
+		c.SignIn = &SignIn{Leave: func() { left++ }, Opened: func(rec *holder.Record, key *holder.Key) error { got.key = key; return nil }}
+	})
+	if page := locked.page(); !strings.Contains(page, "Unlock CYFR as @ada") || !strings.Contains(page, `action="/signout"`) ||
+		strings.Contains(page, `action="/back"`) {
+		t.Fatalf("the locked account's page:\n%s", page)
+	}
+	got.key = nil
+	locked.post("/unlock", url.Values{"secret": {otherPassphrase(t, p)}})
+	if got.key != nil {
+		t.Fatal("another passphrase opened the key")
+	}
+	locked.post("/unlock", url.Values{"secret": {p}})
+	if got.key == nil || !bytes.Equal(got.key.Public(), rec.PublicKey) {
+		t.Fatal("its passphrase did not open the key")
+	}
+	locked.post("/back", nil)
+	locked.post("/signout", nil)
+	if _, err := os.Stat(locked.record); err != nil || left != 1 {
+		t.Fatalf("signed out %d times, the record %v", left, err)
+	}
+}
+
+// A box's screen has none of the sign-in's routes.
+func TestSignIn_ABoxHasNoneOfItsRoutes(t *testing.T) {
+	_, b := aBox(t, func(*Config) {})
+	for _, path := range []string{"/window", "/return", "/back", "/signout"} {
+		if w := b.post(path, nil); w.Code != http.StatusNotFound {
+			t.Errorf("%s answered %d on a box", path, w.Code)
+		}
+	}
+}
+
+// appAt is the app's shell at home, under the key of an account home admits.
+func appAt(t *testing.T, edit func(*Config)) (*fakeHome, *box, *holder.Key) {
+	t.Helper()
+	home, b, got := signingIn(t, byStore(func(string) error { return nil }))
+	b.post("/setup", url.Values{"way": {"new"}, "name": {"ada"}})
+	b.post("/saved", nil)
+	home.mu.Lock()
+	home.openDoor = true
+	home.mu.Unlock()
+	app := newBoxAt(t, home, b.dir, home.accounts.URL(), func(c *Config) {
+		byStore(func(string) error { return nil })(c)
+		c.Held = got.key
+		c.SetupToken = nil
+		if edit != nil {
+			edit(c)
+		}
+	})
+	return home, app, got.key
+}
+
+// A CYFR in the app opens under the key the app holds, with nothing typed,
+// and no lock of that CYFR's, the person's or a lost connection's, erases
+// it: the same key opens it again.
+func TestHeld_ACYFROpensUnderTheAppsKeyAndLeavesItOpen(t *testing.T) {
+	var home *fakeHome
+	lost := make(chan struct{}, 4)
+	home, app, key := appAt(t, func(c *Config) { c.Lost = func() { lost <- struct{}{} } })
+	open := func() {
+		t.Helper()
+		address, err := app.shell.Open(t.Context())
+		if err != nil || !strings.HasPrefix(address, home.address()+"/auth/device/complete#") || !app.shell.Unlocked() {
+			t.Fatalf("opened at %q, %v", address, err)
+		}
+		if len(key.Public()) == 0 {
+			t.Fatal("the app's key is gone")
+		}
+	}
+	open()
+	app.shell.Lock("")
+	select {
+	case <-lost:
+		t.Fatal("a lock was told as a lost connection")
+	default:
+	}
+	open()
+	home.closeChannels(1001)
+	select {
+	case <-lost:
+	case <-time.After(10 * time.Second):
+		t.Fatal("a lost connection was not told")
+	}
+	open()
+	if n := len(home.hellosSeen()); n != 1 {
+		t.Fatalf("the CYFR was introduced %d times", n)
+	}
+}
+
+// A change is confirmed by the system's prompt, which names it, each time:
+// refused there, nothing is signed, and the change stays to be confirmed.
+func TestHeld_AChangeIsConfirmedByTheSystemsPrompt(t *testing.T) {
+	var asked []string
+	var answer error
+	home, app, _ := appAt(t, func(c *Config) {
+		c.Prove = func(_ context.Context, reason string) error { asked = append(asked, reason); return answer }
+	})
+	if _, err := app.shell.Open(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	home.mu.Lock()
+	home.pending["cnr_1"] = map[string]any{"operation": "vault.create", "preview": map[string]any{"resource": "github"}}
+	home.mu.Unlock()
+	page := at(app, "/confirm?ref=cnr_1")
+	if !strings.Contains(page, "vault.create github?") || strings.Contains(page, `name="secret"`) {
+		t.Fatalf("the confirmation's page:\n%s", page)
+	}
+	decide := url.Values{"ref": {"cnr_1"}, "decision": {"confirm"}}
+	answer = presence.ErrNotProved
+	if page := body(app.post("/confirm/decide", decide)); !strings.Contains(page, "did not get your confirmation") || home.heard("confirmation.confirm") {
+		t.Fatalf("refused at the prompt:\n%s", page)
+	}
+	answer = nil
+	if page := body(app.post("/confirm/decide", decide)); !strings.Contains(page, "Confirmed on this device") || !home.heard("confirmation.confirm") {
+		t.Fatalf("confirmed at the prompt:\n%s", page)
+	}
+	if len(asked) != 2 || asked[0] != "confirm “vault.create github”" {
+		t.Fatalf("the prompt was asked %q", asked)
+	}
+}
+
+// A passkey a browser asks for is approved by the system's prompt too, which
+// names its code.
+func TestHeld_APasskeyIsApprovedByTheSystemsPrompt(t *testing.T) {
+	var asked []string
+	answer := presence.ErrNotProved
+	home, app, _ := appAt(t, func(c *Config) {
+		c.Prove = func(_ context.Context, reason string) error { asked = append(asked, reason); return answer }
+	})
+	if _, err := app.shell.Open(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	key := newPasskey(t)
+	home.mu.Lock()
+	home.waiting["pkw_1"] = waitingPasskey("pkw_1", key)
+	home.mu.Unlock()
+	if page := at(app, "/passkey?ref=pkw_1"); strings.Contains(page, `name="secret"`) {
+		t.Fatalf("the passkey's page asks for a PIN:\n%s", page)
+	}
+	decide := url.Values{"ref": {"pkw_1"}, "key": {keyDigest(key)}, "decision": {"approve"}}
+	identifier := home.accounts.Holder("ada")
+	app.post("/passkey/decide", decide)
+	if _, listed := home.accounts.State(t, identifier).Key(key.Kid); listed {
+		t.Fatal("refused at the prompt, the passkey was added")
+	}
+	answer = nil
+	app.post("/passkey/decide", decide)
+	if _, listed := home.accounts.State(t, identifier).Key(key.Kid); !listed || len(asked) != 2 ||
+		asked[1] != "add the passkey "+account.ShortCode(key.Kid)+" to your account" {
+		t.Fatalf("approved at the prompt, listed %v, asked %q", listed, asked)
+	}
+}
+
+// anActionsTime is a request's time, over once the test says so.
+type anActionsTime struct {
+	context.Context
+	over chan struct{}
+}
+
+func (a anActionsTime) Done() <-chan struct{} { return a.over }
+
+func (a anActionsTime) Err() error {
+	select {
+	case <-a.over:
+		return context.DeadlineExceeded
+	default:
+		return nil
+	}
+}
+
+// The system's prompt, left standing until the time of what asked it is over,
+// is said in words, and the same button asks again: the change and the passkey
+// shown have not waited too long for that.
+func TestHeld_APromptLeftStandingIsSaidAndAsksAgain(t *testing.T) {
+	key := newPasskey(t)
+	for _, c := range []struct {
+		page, button string
+		decide       url.Values
+		done         func(*fakeHome) bool
+	}{
+		{"/confirm", "Confirm</button>", url.Values{"ref": {"cnr_1"}, "decision": {"confirm"}},
+			func(home *fakeHome) bool { return home.heard("confirmation.confirm") }},
+		{"/passkey", "Approve</button>", url.Values{"ref": {"pkw_1"}, "key": {keyDigest(key)}, "decision": {"approve"}},
+			func(home *fakeHome) bool {
+				_, listed := home.accounts.State(t, home.accounts.Holder("ada")).Key(key.Kid)
+				return listed
+			}},
+	} {
+		within := anActionsTime{t.Context(), make(chan struct{})}
+		left := true
+		var home *fakeHome
+		var app *box
+		home, app, _ = appAt(t, func(c *Config) {
+			c.Prove = func(ctx context.Context, _ string) error {
+				if !left {
+					return nil
+				}
+				app.now.Add(int64(confirmWindow))
+				close(within.over)
+				<-ctx.Done()
+				return ctx.Err()
+			}
+		})
+		if _, err := app.shell.Open(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		home.mu.Lock()
+		home.pending["cnr_1"] = map[string]any{"operation": "vault.create", "preview": map[string]any{"resource": "github"}}
+		home.waiting["pkw_1"] = waitingPasskey("pkw_1", key)
+		home.mu.Unlock()
+		at(app, c.page+"?ref="+c.decide.Get("ref"))
+		r := httptest.NewRequestWithContext(within, http.MethodPost, "http://"+Listen+c.page+"/decide", strings.NewReader(c.decide.Encode()))
+		r.Header.Set("Origin", Origin)
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		w := httptest.NewRecorder()
+		app.srv.ServeHTTP(w, r)
+		if page := body(w); !strings.Contains(page, "Nobody answered this computer's prompt, so nothing was done.") || strings.Contains(page, "deadline") ||
+			!strings.Contains(page, c.button) || c.done(home) {
+			t.Errorf("%s, left standing, shows:\n%s", c.page, page)
+		}
+		left = false
+		if page := body(app.post(c.page+"/decide", c.decide)); !c.done(home) {
+			t.Errorf("%s, asked again, shows:\n%s", c.page, page)
+		}
+	}
+}
+
+// A window closed at the system's prompt leaves no words for the next one,
+// which shows what it was asked for and asks again.
+func TestHeld_AWindowClosedAtThePromptLeavesNoWords(t *testing.T) {
+	key := newPasskey(t)
+	for page, decide := range map[string]url.Values{
+		"/confirm": {"ref": {"cnr_1"}, "decision": {"confirm"}},
+		"/passkey": {"ref": {"pkw_1"}, "key": {keyDigest(key)}, "decision": {"approve"}},
+	} {
+		window, closes := context.WithCancel(t.Context())
+		home, app, _ := appAt(t, func(c *Config) {
+			c.Prove = func(ctx context.Context, _ string) error { closes(); <-ctx.Done(); return ctx.Err() }
+		})
+		if _, err := app.shell.Open(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		home.mu.Lock()
+		home.pending["cnr_1"] = map[string]any{"operation": "vault.create", "preview": map[string]any{"resource": "github"}}
+		home.waiting["pkw_1"] = waitingPasskey("pkw_1", key)
+		home.mu.Unlock()
+		at(app, page+"?ref="+decide.Get("ref"))
+		r := httptest.NewRequestWithContext(window, http.MethodPost, "http://"+Listen+page+"/decide", strings.NewReader(decide.Encode()))
+		r.Header.Set("Origin", Origin)
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		app.srv.ServeHTTP(httptest.NewRecorder(), r)
+		if window.Err() == nil {
+			t.Fatalf("%s: the prompt was never asked", page)
+		}
+		if next := at(app, page+"?ref="+decide.Get("ref")); strings.Contains(next, `class="notice"`) || !strings.Contains(next, `action="`+page+`/decide"`) {
+			t.Errorf("%s, opened again, shows:\n%s", page, next)
+		}
+	}
+}
+
+// Prism's Lock locks the app where the app says what it does, not the CYFR's
+// shell alone.
+func TestHeld_PrismsLockIsTheApps(t *testing.T) {
+	_, app, _ := appAt(t, nil)
+	if _, err := app.shell.Open(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	said := ""
+	app.srv.Lock = func(why string) { said = why }
+	if w := app.do(http.MethodGet, "/lock", "", nil); w.Code != http.StatusSeeOther || said != "Locked." || !app.shell.Unlocked() {
+		t.Fatalf("Prism's Lock answered %d, told the app %q", w.Code, said)
+	}
+}
+
+// The pages' style is the one given, allowed by its hash alone.
+func TestStyle_IsTheOneGiven(t *testing.T) {
+	_, b, _ := signingIn(t, func(c *Config) { c.Style = "body{color:red}main>p{margin:0}" })
+	w := b.do(http.MethodGet, "/", "", nil)
+	if page := w.Body.String(); !strings.Contains(page, "<style>body{color:red}main>p{margin:0}</style>") ||
+		!strings.Contains(w.Header().Get("Content-Security-Policy"), "style-src "+hash("body{color:red}main>p{margin:0}")+";") {
+		t.Fatalf("%s\n%s", w.Header().Get("Content-Security-Policy"), page)
+	}
+	if b.srv.homeOrigin() != "" || strings.Contains(w.Header().Get("Content-Security-Policy"), "://") {
+		t.Fatalf("a sign-in names an origin of a CYFR's: %s", w.Header().Get("Content-Security-Policy"))
+	}
+}

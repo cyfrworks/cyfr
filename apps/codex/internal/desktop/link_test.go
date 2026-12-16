@@ -12,9 +12,9 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -25,7 +25,6 @@ import (
 	"golang.org/x/net/proxy"
 
 	"github.com/cyfr/codex/internal/account"
-	"github.com/cyfr/codex/internal/holder"
 	"github.com/cyfr/codex/internal/link"
 	"github.com/cyfr/codex/internal/shell"
 )
@@ -136,7 +135,13 @@ type linkedApp struct {
 
 func newLinkedApp(t *testing.T, dir string) *linkedApp {
 	t.Helper()
-	la := &linkedApp{}
+	return linkedOn(t, newApp(t, dir, nil))
+}
+
+// linkedOn is a, an app or a box's screen, as a linkedApp.
+func linkedOn(t *testing.T, a *app) *linkedApp {
+	t.Helper()
+	la := &linkedApp{app: a}
 	la.stub = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		la.mu.Lock()
 		la.hosts = append(la.hosts, r.Host)
@@ -148,15 +153,18 @@ func newLinkedApp(t *testing.T, dir string) *linkedApp {
 		io.WriteString(w, "prism")
 	}))
 	t.Cleanup(la.stub.Close)
-	la.app = newApp(t, dir, &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+	la.Client = &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
 		la.mu.Lock()
 		la.own = append(la.own, r.URL.String())
 		la.mu.Unlock()
 		return nil, fmt.Errorf("offline")
-	})})
+	})}
 	shellOf := la.Shell
 	la.Shell = func(c *shell.Config) {
 		shellOf(c)
+		if c.SignIn != nil {
+			return
+		}
 		la.mu.Lock()
 		la.shell = c.Client
 		la.mu.Unlock()
@@ -176,12 +184,67 @@ func newLinkedApp(t *testing.T, dir string) *linkedApp {
 	return la
 }
 
+// paste is the chooser's Connect of the link text once the person said yes to
+// joining its CYFR.
+func paste(text string) map[string]string { return map[string]string{"address": text, "join": "true"} }
+
+// A link pasted into the app's chooser first asks whether to join its CYFR as
+// the account signed in: until the person's yes nothing of it is kept, no
+// tunnel is opened and that CYFR is asked nothing. One that admitted this
+// computer before is opened without asking, and a box's screen asks nothing.
+func TestALinkAsksBeforeItJoins(t *testing.T) {
+	text, l := linkVector(t, "invite")
+	home := l.Public().Address(l.Port)
+	la := newLinkedApp(t, t.TempDir())
+	la.in.Store(true)
+	for range 2 { // asked again, as after a Cancel of the question
+		if got := la.post(t, "/bootstrap/connect", map[string]string{"address": text}); got != (answer{Home: home, Joining: "@ada"}) {
+			t.Fatalf("a link pasted answered %+v", got)
+		}
+	}
+	if list, _ := la.homes().Load(); len(list.Homes) != 0 || len(la.tunnels) != 0 || len(la.hosts) != 0 {
+		t.Fatalf("before the yes the list keeps %+v, with %d tunnels, and the CYFR was asked for %v", list, len(la.tunnels), la.hosts)
+	}
+	la.quiet(t)
+	opens := func(la *linkedApp, body map[string]string) {
+		t.Helper()
+		done := la.connect(t, "/bootstrap/connect", body)
+		if m := la.next(t); m.Type != TypeHome || m.Home != home {
+			t.Fatalf("main heard %+v", m)
+		}
+		la.ready(home)
+		if got := answered(t, done); got.Next != "/" {
+			t.Fatalf("Connect answered %+v", got)
+		}
+		la.opened(t, home)
+	}
+	opens(la, paste(text))
+
+	// Left, that CYFR having admitted this computer.
+	la.Leave(1)
+	la.next(t)
+	la.next(t)
+	if err := la.homes().Update(func(list *shell.HomeList) bool {
+		rec := list.Homes[home]
+		rec.ClientID, rec.Certificate = "pcl_1", json.RawMessage(`{"a":1}`)
+		list.Homes[home] = rec
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	opens(la, map[string]string{"address": text})
+
+	box := linkedOn(t, newOnBox(t).app)
+	box.in.Store(true)
+	opens(box, map[string]string{"address": text})
+}
+
 // A link pasted into the chooser makes this computer's installation key
 // for that CYFR, kept with the link alone in its entry at the private
 // address, and shows the request that key names, its code and check and
-// its QR code, at once, asking nothing, while that CYFR never opened here;
-// pasted again, after a Cancel too, it shows the same request at once,
-// and the chooser's ask asks through the same tunnel. Once let in, the
+// its QR code, at once, asking nothing, as no one can have let that key in
+// yet; pasted again, after a Cancel too, it asks first and shows the same
+// request, and the chooser's ask asks through the same tunnel. Once let in, the
 // CYFR's sign-in page is read through the tunnel at its private address,
 // the CYFR is proposed at that address with the engine's route, a proxy
 // that reaches it through the tunnel, and opened. Nothing for the CYFR
@@ -190,19 +253,18 @@ func newLinkedApp(t *testing.T, dir string) *linkedApp {
 // client does, and never through the tunnel. Leaving it ends the tunnel
 // and the route.
 func TestALinkJoinsOnceLetInAndReachesItsPrivateAddressAlone(t *testing.T) {
-	dir := t.TempDir()
-	la := newLinkedApp(t, dir)
+	la := newLinkedApp(t, t.TempDir())
 	text, l := linkVector(t, "")
 	home := l.Public().Address(l.Port)
 
-	first := la.post(t, "/bootstrap/connect", map[string]string{"address": " " + text + " "})
+	first := la.post(t, "/bootstrap/connect", paste(" "+text+" "))
 	if first.Join == nil || first.Home != home || first.Next != "" || first.Error != "" {
 		t.Fatalf("an installation not let in answered %+v", first)
 	}
 	if len(la.tunnels) != 1 || la.tunnels[0].asks != 0 {
 		t.Fatalf("the request was shown after asking: %d tunnels, %d asks", len(la.tunnels), la.tunnels[0].asks)
 	}
-	list, err := la.Homes.Load()
+	list, err := la.homes().Load()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -219,17 +281,17 @@ func TestALinkJoinsOnceLetInAndReachesItsPrivateAddressAlone(t *testing.T) {
 		first.Join.Size < 21 || !strings.HasPrefix(first.Join.Path, "M") {
 		t.Fatalf("the request shown is %+v", first.Join)
 	}
-	again := la.post(t, "/bootstrap/connect", map[string]string{"address": text})
-	if again.Join == nil || again.Join.Request != first.Join.Request || len(la.tunnels) != 1 || la.tunnels[0].asks != 0 {
-		t.Fatalf("pasted again: %+v, %d tunnels", again, len(la.tunnels))
+	again := la.post(t, "/bootstrap/connect", paste(text))
+	if again.Join == nil || again.Join.Request != first.Join.Request || len(la.tunnels) != 1 || la.tunnels[0].asks != 1 {
+		t.Fatalf("pasted again: %+v, %d tunnels, %d asks", again, len(la.tunnels), la.tunnels[0].asks)
 	}
 	if asked := la.post(t, "/bootstrap/connect", map[string]string{"address": text, "again": "true"}); asked.Join == nil ||
-		asked.Join.Request != first.Join.Request || len(la.tunnels) != 1 || la.tunnels[0].asks != 1 {
+		asked.Join.Request != first.Join.Request || len(la.tunnels) != 1 || la.tunnels[0].asks != 2 {
 		t.Fatalf("asked again: %+v, %d tunnels", asked, len(la.tunnels))
 	}
 	la.post(t, "/bootstrap/cancel", map[string]string{"cyfr": home})
-	if after := la.post(t, "/bootstrap/connect", map[string]string{"address": text}); after.Join == nil ||
-		after.Join.Request != first.Join.Request || len(la.tunnels) != 2 || la.tunnels[1].asks != 0 {
+	if after := la.post(t, "/bootstrap/connect", paste(text)); after.Join == nil ||
+		after.Join.Request != first.Join.Request || len(la.tunnels) != 2 || la.tunnels[1].asks != 1 {
 		t.Fatalf("pasted after a Cancel: %+v, %d tunnels", after, len(la.tunnels))
 	}
 	la.quiet(t)
@@ -240,7 +302,7 @@ func TestALinkJoinsOnceLetInAndReachesItsPrivateAddressAlone(t *testing.T) {
 	la.in.Store(true)
 	done := la.connect(t, "/bootstrap/connect", map[string]string{"address": text, "again": "true"})
 	m := la.next(t)
-	if m.Type != TypeHome || m.Home != home || m.Account != account.DefaultDirectory || m.Setup != "" || m.Invite != "" ||
+	if m.Type != TypeHome || m.Home != home ||
 		!strings.HasPrefix(m.Proxy, "socks5://127.0.0.1:") {
 		t.Fatalf("main heard %+v", m)
 	}
@@ -340,7 +402,7 @@ func TestALinksRequestListsItsCYFROnTheRail(t *testing.T) {
 	defer cancel()
 	read := make(chan *httptest.ResponseRecorder, 1)
 	go func() { read <- la.readRail(ctx, la.ReadToken, before.Seq) }()
-	if a := la.post(t, "/bootstrap/connect", map[string]string{"address": text}); a.Join == nil {
+	if a := la.post(t, "/bootstrap/connect", paste(text)); a.Join == nil {
 		t.Fatalf("the link answered %+v", a)
 	}
 	w := <-read
@@ -348,7 +410,7 @@ func TestALinksRequestListsItsCYFROnTheRail(t *testing.T) {
 	if w.Body.Len() == 0 || json.Unmarshal(w.Body.Bytes(), &got) != nil {
 		t.Fatalf("the rail did not hear the link's CYFR listed: %d %q", w.Code, w.Body)
 	}
-	if want := []RailCYFR{{Home: l.Public().Address(l.Port)}}; len(got.CYFRs) != 1 || got.CYFRs[0] != want[0] {
+	if want := []RailCYFR{{Home: l.Public().Address(l.Port), Name: "CYFR"}}; len(got.CYFRs) != 1 || got.CYFRs[0] != want[0] {
 		t.Fatalf("the rail shows %+v", got.CYFRs)
 	}
 }
@@ -358,8 +420,7 @@ func TestALinksRequestListsItsCYFROnTheRail(t *testing.T) {
 // naming no reason of the parser's: neither keeps anything or opens a
 // tunnel.
 func TestALinkTheAppCannotReadSaysWhyAndKeepsNothing(t *testing.T) {
-	dir := t.TempDir()
-	la := newLinkedApp(t, dir)
+	la := newLinkedApp(t, t.TempDir())
 	text, _ := linkVector(t, "setup")
 	newer := strings.Replace(text, "cyfr://link/1/", "cyfr://link/2/", 1)
 	if got := la.post(t, "/bootstrap/connect", map[string]string{"address": newer}); !strings.Contains(got.Error, "newer CYFR app") ||
@@ -371,57 +432,44 @@ func TestALinkTheAppCannotReadSaysWhyAndKeepsNothing(t *testing.T) {
 	if got.Error != "That is not a whole CYFR link. Copy it again, whole." {
 		t.Fatalf("a cut link answered %+v", got)
 	}
-	if list, _ := la.Homes.Load(); len(list.Homes) != 0 || len(la.tunnels) != 0 {
+	if list, _ := la.homes().Load(); len(list.Homes) != 0 || len(la.tunnels) != 0 {
 		t.Fatalf("a refused link kept %+v and opened %d tunnels", list, len(la.tunnels))
 	}
 }
 
-// A setup link's token and an invitation link's code each go to main with
-// the proposal and to the device's first hello, at its first
-// Connect, which asks first: a CYFR with no person lets every
-// installation in, and an invitation lets in the one it was made for. The
-// list keeps the setup link's token never, and the invitation's link whole
-// until the device's first hello spends its code (shell.Homes.Join), in
-// the list's own file, private to its owner; once handed on neither is
-// held with the tunnel or the CYFR committed.
-func TestALinksRoleGoesWithItsProposal(t *testing.T) {
+// A setup link's token and an invitation link's code each go to the
+// device's first hello alone, at its first Connect, which asks first: a CYFR
+// with no person lets every installation in, and an invitation lets in the
+// one it was made for. Main is told of neither. The list keeps the setup
+// link's token never, and the invitation's link whole until the device's
+// first hello spends its code (shell.Homes.Join), in the list's own file,
+// private to its owner; once handed on neither is held with the tunnel or
+// the CYFR committed.
+func TestALinksRoleGoesToTheFirstHelloAlone(t *testing.T) {
 	for _, role := range []string{"setup", "invite"} {
 		t.Run(role, func(t *testing.T) {
-			dir := t.TempDir()
-			la := newLinkedApp(t, dir)
+			la := newLinkedApp(t, t.TempDir())
 			la.in.Store(true)
 			text, l := linkVector(t, role)
-			var hello, invitation string
-			la.Shell = func(c *shell.Config) {
-				c.Chip = func() bool { return false }
-				if c.SetupToken != nil {
-					hello, _ = c.SetupToken(context.Background())
-				}
-				invitation = c.Invitation
-			}
-			done := la.connect(t, "/bootstrap/connect", map[string]string{"address": text})
+			hello, invitation := la.broughtBy()
+			done := la.connect(t, "/bootstrap/connect", paste(text))
 			m := la.next(t)
-			want := Message{Type: TypeHome, Home: l.Public().Address(l.Port), Account: account.DefaultDirectory, Attempt: m.Attempt, Proxy: m.Proxy}
-			if role == "setup" {
-				want.Setup = l.Secret
-			} else {
-				want.Invite = l.Secret
-			}
-			if m != want || (role == "setup") != (hello == l.Secret) || role == "invite" && hello != "" ||
-				(role == "invite") != (invitation == l.Secret) || role == "setup" && invitation != "" {
-				t.Fatalf("main heard %+v, the first hello brings the token %q and the code %q", m, hello, invitation)
+			want := Message{Type: TypeHome, Home: l.Public().Address(l.Port), Attempt: 1, Proxy: m.Proxy}
+			if !reflect.DeepEqual(m, want) || (role == "setup") != (*hello == l.Secret) || role == "invite" && *hello != "" ||
+				(role == "invite") != (*invitation == l.Secret) || role == "setup" && *invitation != "" {
+				t.Fatalf("main heard %+v, the first hello brings the token %q and the code %q", m, *hello, *invitation)
 			}
 			la.ready(want.Home)
 			if got := answered(t, done); got.Next != "/" {
 				t.Fatalf("Connect answered %+v", got)
 			}
-			la.mu.Lock()
+			la.app.mu.Lock()
 			linked, committed := la.linked, la.committed
-			la.mu.Unlock()
-			if linked == nil || linked.held() != "" || committed.Setup != "" || committed.Invite != "" || committed.Home != want.Home {
+			la.app.mu.Unlock()
+			if linked == nil || linked.held() != "" || !reflect.DeepEqual(committed, want) {
 				t.Fatalf("the CYFR open still holds the link's secret: %+v", committed)
 			}
-			file := filepath.Join(dir, "homes.json")
+			file := string(la.homes())
 			raw, _ := os.ReadFile(file)
 			if strings.Contains(string(raw), l.Secret) != (role == "invite") {
 				t.Fatalf("the list keeps the link's secret %v: %s", role == "invite", raw)
@@ -429,7 +477,7 @@ func TestALinksRoleGoesWithItsProposal(t *testing.T) {
 			if info, err := os.Stat(file); err != nil || info.Mode().Perm() != 0o600 {
 				t.Fatalf("the list's file is %v, %v", info.Mode(), err)
 			}
-			list, _ := la.Homes.Load()
+			list, _ := la.homes().Load()
 			kept := l
 			if role == "setup" {
 				kept.Role, kept.Secret = link.Reach, ""
@@ -444,15 +492,14 @@ func TestALinksRoleGoesWithItsProposal(t *testing.T) {
 // A newcomer who pasted an invitation's link and quit before the device's
 // first hello brought its code finds it kept: in a new run of the app,
 // the CYFR's row pressed hands the code its entry keeps to the device's
-// shell, whose first hello brings it, and never to main, which opens no
-// invitation's page for it; a row whose CYFR has not let this computer in
-// yet asks first, as the invitation's paste did.
+// shell, whose first hello brings it, and never to main; a row whose CYFR has
+// not let this computer in yet asks first, as the invitation's paste did.
 func TestAnInvitationsCodeKeptOverAQuitGoesToTheFirstHelloAlone(t *testing.T) {
 	dir := t.TempDir()
 	la := newLinkedApp(t, dir)
 	text, l := linkVector(t, "invite")
 	home := l.Public().Address(l.Port)
-	if first := la.post(t, "/bootstrap/connect", map[string]string{"address": text}); first.Join == nil || la.tunnels[0].asks != 1 {
+	if first := la.post(t, "/bootstrap/connect", paste(text)); first.Join == nil || la.tunnels[0].asks != 1 {
 		t.Fatalf("an invitation not let in yet answered %+v, asking %d times", first, la.tunnels[0].asks)
 	}
 
@@ -466,32 +513,31 @@ func TestAnInvitationsCodeKeptOverAQuitGoesToTheFirstHelloAlone(t *testing.T) {
 	// Another run, once it has.
 	again := newLinkedApp(t, dir)
 	again.in.Store(true)
-	var invitation string
-	again.Shell = func(c *shell.Config) { invitation = c.Invitation }
+	_, invitation := again.broughtBy()
 	done := again.connect(t, "/bootstrap/connect", map[string]string{"address": home, "kept": "true"})
 	m := again.next(t)
-	if m.Type != TypeHome || m.Home != home || m.Invite != "" || invitation != l.Secret {
-		t.Fatalf("main heard %+v, and the first hello brings %q", m, invitation)
+	if !reflect.DeepEqual(m, Message{Type: TypeHome, Home: home, Attempt: 1, Proxy: m.Proxy}) || *invitation != l.Secret {
+		t.Fatalf("main heard %+v, and the first hello brings %q", m, *invitation)
 	}
 	again.ready(home)
 	if got := answered(t, done); got.Next != "/" {
 		t.Fatalf("the row answered %+v", got)
 	}
-	if list, _ := again.Homes.Load(); list.Homes[home].Link != text {
+	if list, err := again.homes().Load(); err != nil || list.Homes[home].Link != text {
 		t.Fatalf("the list keeps %+v", list.Homes[home])
 	}
 }
 
 // A CYFR this computer reaches by its link, pressed on the rail by its
 // private address, connects through the link and the installation key
-// its entry keeps: the same request, asked again, until it lets this
-// computer in, shown at once, as that CYFR never opened here.
+// its entry keeps, which that CYFR may have let in meanwhile, so it is asked
+// first: the same request is shown until it lets this computer in.
 func TestARowReachedByItsLinkAsksWithTheKeyItKeeps(t *testing.T) {
 	dir := t.TempDir()
 	la := newLinkedApp(t, dir)
 	text, l := linkVector(t, "")
 	home := l.Public().Address(l.Port)
-	first := la.post(t, "/bootstrap/connect", map[string]string{"address": text})
+	first := la.post(t, "/bootstrap/connect", paste(text))
 	if first.Join == nil {
 		t.Fatalf("answered %+v", first)
 	}
@@ -499,7 +545,7 @@ func TestARowReachedByItsLinkAsksWithTheKeyItKeeps(t *testing.T) {
 	again := newLinkedApp(t, dir)
 	got := again.post(t, "/bootstrap/connect", map[string]string{"address": home, "kept": "true"})
 	if got.Join == nil || got.Join.Request != first.Join.Request || len(again.keys) != 1 || again.keys[0] != la.keys[0] ||
-		again.tunnels[0].asks != 0 {
+		again.tunnels[0].asks != 1 {
 		t.Fatalf("the row answered %+v, keys %v then %v", got, la.keys, again.keys)
 	}
 }
@@ -512,11 +558,10 @@ func (t *through) held() string {
 }
 
 // Each way away from a link's request closes the tunnel its link was
-// given for at once: the person's Cancel of the request, their Cancel of
-// the account service asked about, Forget of that CYFR, and a lock. The
-// link's secret goes with it, nothing of that link is held after it, the
-// chooser's next ask opens no tunnel and asks nothing, and the account
-// service declined cannot be approved.
+// given for at once: the person's Cancel of the request, Forget of that CYFR,
+// a lock and a sign-out. The link's secret goes with it, nothing of that link
+// is held after it, and the chooser's next ask opens no tunnel and asks
+// nothing.
 func TestEveryWayAwayFromALinksRequestClosesItsTunnel(t *testing.T) {
 	for name, away := range map[string]func(la *linkedApp, home string){
 		"Cancel": func(la *linkedApp, home string) {
@@ -524,35 +569,16 @@ func TestEveryWayAwayFromALinksRequestClosesItsTunnel(t *testing.T) {
 				t.Fatalf("Cancel answered %+v", got)
 			}
 		},
-		"Cancel of the account service": func(la *linkedApp, home string) {
-			if got := la.post(t, "/bootstrap/cancel", map[string]string{"cyfr": home}); got.Error != "" {
-				t.Fatalf("Cancel answered %+v", got)
-			}
-			if got := la.post(t, "/bootstrap/approve", map[string]string{"cyfr": home, "directory": "https://accounts.example.com/directory"}); got.Error == "" {
-				t.Fatalf("an account service declined was approved: %+v", got)
-			}
-		},
-		"Forget": func(la *linkedApp, home string) { la.Forget(home) },
-		"a lock": func(la *linkedApp, _ string) {
-			la.Lock("the test")
-			if m := la.next(t); m.Type != TypeLocked {
-				t.Fatalf("main heard %+v", m)
-			}
-		},
+		"Forget":     func(la *linkedApp, home string) { la.Forget(home) },
+		"a lock":     func(la *linkedApp, _ string) { la.locks(t) },
+		"a sign-out": func(la *linkedApp, _ string) { la.SignOut(); la.next(t) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			la := newLinkedApp(t, t.TempDir())
 			text, l := linkVector(t, "setup")
 			home := l.Public().Address(l.Port)
-			if got := la.post(t, "/bootstrap/connect", map[string]string{"address": text}); got.Join == nil {
+			if got := la.post(t, "/bootstrap/connect", paste(text)); got.Join == nil {
 				t.Fatalf("a link given first answered %+v", got)
-			}
-			if name == "Cancel of the account service" {
-				la.directory.Store("https://accounts.example.com/directory")
-				la.in.Store(true)
-				if got := la.post(t, "/bootstrap/connect", map[string]string{"address": text, "again": "true"}); got.Confirm == "" {
-					t.Fatalf("the CYFR's account service was not asked about: %+v", got)
-				}
 			}
 			la.mu.Lock()
 			held := la.joining
@@ -569,10 +595,13 @@ func TestEveryWayAwayFromALinksRequestClosesItsTunnel(t *testing.T) {
 				time.Sleep(10 * time.Millisecond) // sleep-ok: a lock closes the tunnel apart from its answer; bounded above
 			}
 			la.mu.Lock()
-			joining, pending := la.joining, la.pending
+			joining := la.joining
 			la.mu.Unlock()
-			if joining != nil || pending != nil || held.held() != "" {
-				t.Fatalf("still held: joining %v, pending %v, secret %q", joining, pending, held.held())
+			if joining != nil || held.held() != "" {
+				t.Fatalf("still held: joining %v, secret %q", joining, held.held())
+			}
+			if la.account() == nil { // signed in again, by the key kept here
+				la.signedInAgain(t)
 			}
 			asks := tun.asks
 			got := la.post(t, "/bootstrap/connect", map[string]string{"address": text, "again": "true"})
@@ -590,7 +619,7 @@ func TestACancelWhileItsCYFRIsProposedOpensNothing(t *testing.T) {
 	la := newLinkedApp(t, t.TempDir())
 	text, l := linkVector(t, "")
 	home := l.Public().Address(l.Port)
-	if got := la.post(t, "/bootstrap/connect", map[string]string{"address": text}); got.Join == nil {
+	if got := la.post(t, "/bootstrap/connect", paste(text)); got.Join == nil {
 		t.Fatalf("a link given first answered %+v", got)
 	}
 	la.in.Store(true)
@@ -628,7 +657,7 @@ func TestACancelWhileItsCYFRIsProposedOpensNothing(t *testing.T) {
 func TestAChooserShownAnewClosesALinksTunnel(t *testing.T) {
 	la := newLinkedApp(t, t.TempDir())
 	text, l := linkVector(t, "setup")
-	if got := la.post(t, "/bootstrap/connect", map[string]string{"address": text}); got.Join == nil {
+	if got := la.post(t, "/bootstrap/connect", paste(text)); got.Join == nil {
 		t.Fatalf("a link given first answered %+v", got)
 	}
 	la.mu.Lock()
@@ -651,7 +680,7 @@ func TestAChooserShownAnewClosesALinksTunnel(t *testing.T) {
 func TestASetupLinkNotLetInAsksBeforeItShowsItsRequest(t *testing.T) {
 	la := newLinkedApp(t, t.TempDir())
 	text, _ := linkVector(t, "setup")
-	if got := la.post(t, "/bootstrap/connect", map[string]string{"address": text}); got.Join == nil || la.tunnels[0].asks != 1 {
+	if got := la.post(t, "/bootstrap/connect", paste(text)); got.Join == nil || la.tunnels[0].asks != 1 {
 		t.Fatalf("answered %+v after %d asks", got, la.tunnels[0].asks)
 	}
 }
@@ -661,7 +690,7 @@ func TestASetupLinkNotLetInAsksBeforeItShowsItsRequest(t *testing.T) {
 func TestAnAskWhoseRelayIsOutOfReachShowsTheRequestSayingSo(t *testing.T) {
 	la := newLinkedApp(t, t.TempDir())
 	text, _ := linkVector(t, "")
-	if got := la.post(t, "/bootstrap/connect", map[string]string{"address": text}); got.Join == nil || got.Join.Offline {
+	if got := la.post(t, "/bootstrap/connect", paste(text)); got.Join == nil || got.Join.Offline {
 		t.Fatalf("the first Connect answered %+v", got)
 	}
 	la.offline.Store(true)
@@ -688,7 +717,7 @@ func TestALinksConnectEndingInAnErrorClosesItsTunnel(t *testing.T) {
 		la.mu.Unlock()
 		return account.Discovered{}, fmt.Errorf("its sign-in page did not answer")
 	}
-	got := la.post(t, "/bootstrap/connect", map[string]string{"address": text})
+	got := la.post(t, "/bootstrap/connect", paste(text))
 	if got.Error == "" || got.Join != nil || got.Next != "" {
 		t.Fatalf("Connect answered %+v", got)
 	}
@@ -701,56 +730,38 @@ func TestALinksConnectEndingInAnErrorClosesItsTunnel(t *testing.T) {
 }
 
 // A link's CYFR whose selection cannot be remembered opens nothing, and
-// its tunnel and the route served for its proposal close with that error:
-// at the chooser's ask, and at the approval of an account service asked
-// about.
+// its tunnel and the route served for its proposal close with that error.
 func TestALinksCommitEndingInAnErrorClosesItsTunnel(t *testing.T) {
-	for _, way := range []string{"the ask", "the approval"} {
-		t.Run(way, func(t *testing.T) {
-			dir := t.TempDir()
-			la := newLinkedApp(t, dir)
-			text, l := linkVector(t, "")
-			home := l.Public().Address(l.Port)
-			if got := la.post(t, "/bootstrap/connect", map[string]string{"address": text}); got.Join == nil {
-				t.Fatalf("a link given first answered %+v", got)
-			}
-			la.in.Store(true)
-			var done <-chan answer
-			if way == "the approval" {
-				const other = "https://accounts.example.com/directory"
-				la.directory.Store(other)
-				if got := la.post(t, "/bootstrap/connect", map[string]string{"address": text, "again": "true"}); got.Confirm == "" {
-					t.Fatalf("the account service was not asked about: %+v", got)
-				}
-				readOnly(t, dir)
-				done = la.connect(t, "/bootstrap/approve", map[string]string{"cyfr": home, "directory": other})
-			} else {
-				readOnly(t, dir)
-				done = la.connect(t, "/bootstrap/connect", map[string]string{"address": text, "again": "true"})
-			}
-			m := la.next(t)
-			if m.Type != TypeHome || m.Proxy == "" {
-				t.Fatalf("main heard %+v", m)
-			}
-			la.ready(home)
-			if got := answered(t, done); got.Next != "" || !strings.Contains(got.Error, "could not remember") {
-				t.Fatalf("answered %+v", got)
-			}
-			la.quiet(t)
-			la.mu.Lock()
-			joining, linked := la.joining, la.linked
-			la.mu.Unlock()
-			if joining != nil || linked != nil || !la.tunnels[0].isClosed() {
-				t.Fatalf("after the error: joining %v, linked %v, tunnel closed %v", joining, linked, la.tunnels[0].isClosed())
-			}
-			socks, err := proxy.SOCKS5("tcp", strings.TrimPrefix(m.Proxy, "socks5://"), nil, proxy.Direct)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := (&http.Client{Transport: &http.Transport{Dial: socks.Dial}}).Get(home + "/"); err == nil {
-				t.Error("the route served for the proposal still carries the CYFR")
-			}
-		})
+	la := newLinkedApp(t, t.TempDir())
+	text, l := linkVector(t, "")
+	home := l.Public().Address(l.Port)
+	if got := la.post(t, "/bootstrap/connect", paste(text)); got.Join == nil {
+		t.Fatalf("a link given first answered %+v", got)
+	}
+	la.in.Store(true)
+	readOnly(t, filepath.Dir(string(la.homes())))
+	done := la.connect(t, "/bootstrap/connect", map[string]string{"address": text, "again": "true"})
+	m := la.next(t)
+	if m.Type != TypeHome || m.Proxy == "" {
+		t.Fatalf("main heard %+v", m)
+	}
+	la.ready(home)
+	if got := answered(t, done); got.Next != "" || !strings.Contains(got.Error, "could not remember") {
+		t.Fatalf("answered %+v", got)
+	}
+	la.quiet(t)
+	la.mu.Lock()
+	joining, linked := la.joining, la.linked
+	la.mu.Unlock()
+	if joining != nil || linked != nil || !la.tunnels[0].isClosed() {
+		t.Fatalf("after the error: joining %v, linked %v, tunnel closed %v", joining, linked, la.tunnels[0].isClosed())
+	}
+	socks, err := proxy.SOCKS5("tcp", strings.TrimPrefix(m.Proxy, "socks5://"), nil, proxy.Direct)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (&http.Client{Transport: &http.Transport{Dial: socks.Dial}}).Get(home + "/"); err == nil {
+		t.Error("the route served for the proposal still carries the CYFR")
 	}
 }
 
@@ -781,7 +792,7 @@ func TestTheEndAnotherLinkAndAnotherCYFREachCloseALinksTunnel(t *testing.T) {
 	text, l := linkVector(t, "")
 	shown := func(t *testing.T) *linkedApp {
 		la := newLinkedApp(t, t.TempDir())
-		if got := la.post(t, "/bootstrap/connect", map[string]string{"address": text}); got.Join == nil {
+		if got := la.post(t, "/bootstrap/connect", paste(text)); got.Join == nil {
 			t.Fatalf("a link given first answered %+v", got)
 		}
 		return la
@@ -800,7 +811,7 @@ func TestTheEndAnotherLinkAndAnotherCYFREachCloseALinksTunnel(t *testing.T) {
 		ci.Region[0].Nodes[0].HostName = "moved.example.com"
 		moved := l
 		moved.Tailcat = ci.Addr()
-		if got := la.post(t, "/bootstrap/connect", map[string]string{"address": moved.String()}); got.Join == nil || len(la.tunnels) != 2 {
+		if got := la.post(t, "/bootstrap/connect", paste(moved.String())); got.Join == nil || len(la.tunnels) != 2 {
 			t.Fatalf("the link given anew answered %+v, %d tunnels", got, len(la.tunnels))
 		}
 		closedWithin(t, la.tunnels[0])
@@ -828,13 +839,12 @@ func TestTheEndAnotherLinkAndAnotherCYFREachCloseALinksTunnel(t *testing.T) {
 // A later ask that fails before its link is read, at the reading of the
 // list, answers its error the one way too: the tunnel closes.
 func TestAnAskWhoseListCannotBeReadClosesItsTunnel(t *testing.T) {
-	dir := t.TempDir()
-	la := newLinkedApp(t, dir)
+	la := newLinkedApp(t, t.TempDir())
 	text, _ := linkVector(t, "")
-	if got := la.post(t, "/bootstrap/connect", map[string]string{"address": text}); got.Join == nil {
+	if got := la.post(t, "/bootstrap/connect", paste(text)); got.Join == nil {
 		t.Fatalf("a link given first answered %+v", got)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "homes.json"), []byte("not a list"), 0o600); err != nil {
+	if err := os.WriteFile(string(la.homes()), []byte("not a list"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	got := la.post(t, "/bootstrap/connect", map[string]string{"address": text, "again": "true"})
@@ -849,50 +859,6 @@ func TestAnAskWhoseListCannotBeReadClosesItsTunnel(t *testing.T) {
 	}
 }
 
-// The passphrase a setup showed is the run's: the CYFR left, a lock, and
-// opened again in the same run shows the setup the same one, and a new
-// run of the app keeps nothing of it.
-func TestASetupLeftAndComeBackToInOneRunKeepsItsPassphrase(t *testing.T) {
-	dir := t.TempDir()
-	open := func(la *linkedApp, body map[string]string) string {
-		t.Helper()
-		la.Shell = func(c *shell.Config) { c.Chip = func() bool { return false } }
-		done := la.connect(t, "/bootstrap/connect", body)
-		m := la.next(t)
-		for m.Type != TypeHome {
-			m = la.next(t)
-		}
-		la.ready(m.Home)
-		if got := answered(t, done); got.Next != "/" {
-			t.Fatalf("Connect answered %+v", got)
-		}
-		la.mu.Lock()
-		sh := la.sh
-		la.mu.Unlock()
-		return sh.View().Passphrase
-	}
-	la := newLinkedApp(t, dir)
-	la.in.Store(true)
-	text, l := linkVector(t, "")
-	home := l.Public().Address(l.Port)
-	if first := la.post(t, "/bootstrap/connect", map[string]string{"address": text}); first.Join == nil {
-		t.Fatalf("answered %+v", first)
-	}
-	p := open(la, map[string]string{"address": text, "again": "true"})
-	if p == "" {
-		t.Fatal("the setup shows no passphrase")
-	}
-	la.Leave(1)
-	if again := open(la, map[string]string{"address": home, "kept": "true"}); again != p {
-		t.Fatalf("the setup come back to in the same run shows %q, not %q", again, p)
-	}
-	other := newLinkedApp(t, dir)
-	other.in.Store(true)
-	if next := open(other, map[string]string{"address": home, "kept": "true"}); next == p || next == "" {
-		t.Fatalf("a new run shows %q", next)
-	}
-}
-
 // openLinked opens the CYFR the link vectors' link reaches, once let in,
 // and answers its address and that link.
 func (la *linkedApp) openLinked(t *testing.T) (home, text string) {
@@ -900,7 +866,7 @@ func (la *linkedApp) openLinked(t *testing.T) (home, text string) {
 	la.in.Store(true)
 	text, l := linkVector(t, "")
 	home = l.Public().Address(l.Port)
-	la.post(t, "/bootstrap/connect", map[string]string{"address": text})
+	la.post(t, "/bootstrap/connect", paste(text))
 	done := la.connect(t, "/bootstrap/connect", map[string]string{"address": text, "again": "true"})
 	if m := la.next(t); m.Type != TypeHome {
 		t.Fatalf("main heard %+v", m)
@@ -913,10 +879,45 @@ func (la *linkedApp) openLinked(t *testing.T) (home, text string) {
 	return home, text
 }
 
+// The tunnel of the CYFR open through its link ends as the app lets go of that
+// CYFR, however it does: left, locked, signed out, its connection lost or the
+// app ended.
+func TestTheTunnelOfALinksCYFREndsAsTheAppLetsGoOfIt(t *testing.T) {
+	for name, letGo := range map[string]func(la *linkedApp, open *shell.Config){
+		"left":       func(la *linkedApp, _ *shell.Config) { la.Leave(1) },
+		"locked":     func(la *linkedApp, _ *shell.Config) { la.Lock("Locked."); la.retiring.Wait() },
+		"signed out": func(la *linkedApp, _ *shell.Config) { la.SignOut(); la.retiring.Wait() },
+		// As the shell does at its channel's end: its lock, then that its
+		// channel has been closed.
+		"lost":  func(la *linkedApp, open *shell.Config) { la.sh.Lock("CYFR stopped answering."); open.Lost() },
+		"ended": func(la *linkedApp, _ *shell.Config) { la.End() },
+	} {
+		t.Run(name, func(t *testing.T) {
+			la := newLinkedApp(t, t.TempDir())
+			var open *shell.Config
+			adapt := la.Shell
+			la.Shell = func(c *shell.Config) {
+				adapt(c)
+				if c.SignIn == nil {
+					open = c
+				}
+			}
+			la.openLinked(t)
+			if la.tunnels[0].isClosed() {
+				t.Fatal("the tunnel of the CYFR open is closed")
+			}
+			letGo(la, open)
+			if !la.tunnels[0].isClosed() {
+				t.Fatal("the tunnel of the CYFR let go of is open")
+			}
+		})
+	}
+}
+
 // requestOf is the request of the installation key the list keeps for home.
 func (la *linkedApp) requestOf(t *testing.T, home string) string {
 	t.Helper()
-	list, err := la.Homes.Load()
+	list, err := la.homes().Load()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -927,68 +928,48 @@ func (la *linkedApp) requestOf(t *testing.T, home string) string {
 	return link.Request(link.InstallPublic(k))
 }
 
-// An app left open at a CYFR reached by its link, which that CYFR lets in
-// no more, as after a restore, shows this computer's request on the
-// device's lock page, the same one a reopened app shows, once the link is
-// silent; let in again, the page asks for the passphrase.
-func TestAnOpenAppShowsItsRequestOnceItsCYFRNoLongerLetsItIn(t *testing.T) {
-	dir := t.TempDir()
-	const phrase = "abandon ability able about above absent"
-	la := newLinkedApp(t, dir)
-	rec, err := holder.NewSoftware([]byte(phrase))
-	if err != nil {
-		t.Fatal(err)
-	}
-	rec.Identifier, rec.Directory = "per_"+strings.Repeat("e", 64), account.DefaultDirectory
-	if err := rec.Save(la.Record); err != nil {
-		t.Fatal(err)
-	}
-	home, _ := la.openLinked(t)
-	request := la.requestOf(t, home)
-
-	la.in.Store(false)
-	la.stub.CloseClientConnections() // as the restore ends every one
-	la.form("/unlock", url.Values{"secret": {phrase}})
-	page := ""
-	for deadline := time.Now().Add(10 * time.Second); !strings.Contains(page, request); time.Sleep(10 * time.Millisecond) { // sleep-ok: the page's next reading
-		if page = la.get("/").Body.String(); time.Now().After(deadline) {
-			t.Fatalf("the open app never showed its request:\n%s", page)
-		}
-	}
-	la.in.Store(true)
-	for deadline := time.Now().Add(10 * time.Second); !strings.Contains(page, `action="/unlock"`); time.Sleep(10 * time.Millisecond) { // sleep-ok: the page's next reading
-		if page = la.get("/").Body.String(); time.Now().After(deadline) {
-			t.Fatalf("let in again, the page does not ask for the passphrase:\n%s", page)
-		}
-	}
-}
-
-// On the passkey road the chooser's Try again at the CYFR open, reached by
-// its link, asks that link first: not let in any more, it answers this
-// computer's request and loads nothing, and once let in, the way on.
-func TestTryAgainAtALinksCYFRAnswersTheRequestOnceItNoLongerLetsThisComputerIn(t *testing.T) {
+// A CYFR reached by its link that ends this computer's connection and lets it
+// in no more, as after a restore, is let go of, and the chooser's own press of
+// it asks that link first: not let in any more, it answers this computer's
+// request, the same one, and opens nothing, and once let in, opens it.
+func TestALinksCYFRLostAnswersTheRequestOnceItNoLongerLetsThisComputerIn(t *testing.T) {
 	la := newLinkedApp(t, t.TempDir())
 	home, _ := la.openLinked(t)
+	request := la.requestOf(t, home)
 	la.in.Store(false)
-	for _, body := range []map[string]string{{"address": home}, {"address": home, "again": "true"}} {
-		if got := la.post(t, "/bootstrap/connect", body); got.Join == nil || got.Join.Request != la.requestOf(t, home) || got.Home != home || got.Next != "" {
-			t.Fatalf("Try again answered %+v", got)
+	la.sh.Lock("CYFR stopped answering.") // as the shell locks at its channel's end
+	if m := la.next(t); !reflect.DeepEqual(m, Message{Type: TypeLocked}) {
+		t.Fatalf("a lost connection said %+v", m)
+	}
+	if got := la.post(t, "/bootstrap/state", map[string]string{}); got.Resume != home {
+		t.Fatalf("the chooser shows %+v", got)
+	}
+	for _, body := range []map[string]string{{"address": home, "kept": "true"}, {"address": home, "kept": "true", "again": "true"}} {
+		if got := la.post(t, "/bootstrap/connect", body); got.Join == nil || got.Join.Request != request || got.Home != home || got.Next != "" {
+			t.Fatalf("its press answered %+v", got)
 		}
 	}
 	la.offline.Store(true)
-	if got := la.post(t, "/bootstrap/connect", map[string]string{"address": home}); got.Join == nil || !got.Join.Offline {
-		t.Fatalf("with the relay out of reach Try again answered %+v", got)
+	if got := la.post(t, "/bootstrap/connect", map[string]string{"address": home, "kept": "true"}); got.Join == nil || !got.Join.Offline {
+		t.Fatalf("with the relay out of reach its press answered %+v", got)
 	}
+	la.quiet(t)
 	la.offline.Store(false)
 	la.in.Store(true)
-	if got := la.post(t, "/bootstrap/connect", map[string]string{"address": home, "again": "true"}); got.Next != "/" || got.Join != nil {
-		t.Fatalf("let in, Try again answered %+v", got)
+	done := la.connect(t, "/bootstrap/connect", map[string]string{"address": home, "kept": "true", "again": "true"})
+	if m := la.next(t); m.Type != TypeHome || m.Home != home {
+		t.Fatalf("main heard %+v", m)
 	}
+	la.ready(home)
+	if got := answered(t, done); got.Next != "/" || got.Join != nil {
+		t.Fatalf("let in, its press answered %+v", got)
+	}
+	la.opened(t, home)
 }
 
 // The setup link of the CYFR in this computer's own folder, or its address
 // typed, pasted into Connect opens that folder's CYFR as Open CYFR does,
-// with its setup token, and the list keeps it as that folder's: never as a
+// its first hello bringing its setup token, and the list keeps it as that folder's: never as a
 // CYFR elsewhere, which Open CYFR would then refuse.
 func TestTheFoldersOwnLinkOrAddressOpensTheFoldersCYFR(t *testing.T) {
 	text, l := linkVector(t, "setup")
@@ -1004,9 +985,10 @@ func TestTheFoldersOwnLinkOrAddressOpensTheFoldersCYFR(t *testing.T) {
 				SetupToken: func(context.Context) (string, http.RoundTripper) { return "a-setup-token", nil }},
 				Answers: func(context.Context) error { return nil }}, nil
 		}
-		done := a.connect(t, "/bootstrap/connect", map[string]string{"address": typed})
-		if m := a.next(t); m.Type != TypeHome || m.Home != home || m.Setup != "a-setup-token" {
-			t.Fatalf("%s: main heard %+v, not the folder's CYFR with its setup token", typed, m)
+		token, _ := a.broughtBy()
+		done := a.connect(t, "/bootstrap/connect", paste(typed))
+		if m := a.next(t); m.Type != TypeHome || m.Home != home || *token != "a-setup-token" {
+			t.Fatalf("%s: main heard %+v, its first hello bringing %q, not the folder's CYFR with its setup token", typed, m, *token)
 		}
 		a.ready(home)
 		if got := answered(t, done); got.Next != "/" || got.Home != home {

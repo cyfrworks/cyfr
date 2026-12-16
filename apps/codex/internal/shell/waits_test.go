@@ -204,7 +204,7 @@ func TestRender_NoPageWaitsForAReading(t *testing.T) {
 		first     string
 		then      string
 	}{
-		"setup":     {true, "", "CYFR is starting", `action="/passphrase"`},
+		"setup":     {true, "", "CYFR is starting", `href="/?way=new"`},
 		"locked":    {false, "", "CYFR is starting", `action="/unlock"`},
 		"unwatched": {false, why, why, why},
 	} {
@@ -304,15 +304,12 @@ func TestRender_TheTermsAreReadBesideThePage(t *testing.T) {
 	}
 	g.reached(t)
 	g.open()
-	becomesTrue(t, "the setup form", func() bool {
-		page = b.aloud()
-		return strings.Contains(page, `action="/setup"`) || strings.Contains(page, `action="/passphrase"`)
-	})
+	becomesTrue(t, "the setup page", func() bool { page = b.aloud(); return strings.Contains(page, `href="/?way=new"`) })
 	if !b.shell.shown.Load().configured {
 		t.Fatal("the first form came before the terms were read")
 	}
-	if drawn := body(b.post("/passphrase", nil)); !strings.Contains(drawn, termsShown) {
-		t.Fatalf("the form names no terms:\n%s", drawn)
+	if page := at(b, "/?way=new"); !strings.Contains(page, termsShown) {
+		t.Fatalf("the form names no terms:\n%s", page)
 	}
 }
 

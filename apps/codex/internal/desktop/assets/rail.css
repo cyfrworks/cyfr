@@ -1,7 +1,6 @@
 html,body{height:100%;overflow:hidden}
 body{box-sizing:border-box;border-right:1px solid var(--color-border-default);font-size:12px;line-height:1.25}
 nav{display:flex;flex-direction:column;align-items:stretch;height:100%;padding:12px 0 10px;box-sizing:border-box}
-.mark{flex:none;margin:0 0 8px;text-align:center;font-weight:700;font-size:12px;letter-spacing:.02em}
 ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;align-items:center;gap:6px}
 #cyfrs{flex:1 1 0;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none;padding:4px 0;scroll-padding:4px 0}
 #cyfrs::-webkit-scrollbar{display:none}
@@ -17,9 +16,8 @@ a:focus-visible{outline:none}a:focus-visible .tile{box-shadow:0 0 0 2px var(--co
 a[aria-current]::before{content:"";position:absolute;left:0;top:8px;width:4px;height:32px;border-radius:0 4px 4px 0;background:var(--color-text-primary)}
 a[aria-current] .tile{box-shadow:0 0 0 2px var(--color-surface-base),0 0 0 4px var(--color-text-primary)}
 a[aria-current]:focus-visible .tile{box-shadow:0 0 0 2px var(--color-surface-base),0 0 0 4px var(--color-border-focus)}
-.cyfr.gone .tile{opacity:.45}
-.cyfr.gone .name{font-style:italic}
-.cyfr.failed .tile{opacity:1;box-shadow:0 0 0 2px var(--color-surface-base),0 0 0 4px var(--color-status-warning)}
+.account{padding:8px 0 4px;border-radius:8px}.account .name{font-weight:600;-webkit-line-clamp:2;overflow-wrap:anywhere}
+.cyfr input:not([type=radio]){width:62px;padding:2px 3px;border-radius:4px;font-size:10.5px;line-height:1.25;text-align:center}
 #said{flex:none;margin:6px 0 0;padding:0 4px;font-size:10.5px;color:var(--color-text-secondary);text-align:center}
 #said:empty{display:none}
 @media (prefers-reduced-motion:reduce){.tile{transition:none}}

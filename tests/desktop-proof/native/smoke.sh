@@ -13,7 +13,7 @@
 #              --no-sandbox, --disable-web-security,
 #              --ignore-certificate-errors), ends the app with 2, naming
 #              the switch
-#   startup    the app says ready, the chooser answers 200 on
+#   startup    the app says ready, its sign-in answers 200 on
 #              127.0.0.1:7340 and the app's window is on the screen, which
 #              it is only once its page has drawn
 #   profile    (Linux, macOS) the app makes its profile under the run's
@@ -23,7 +23,7 @@
 #   second     a second launch for the same account exits 0, saying the
 #              first is shown instead, and the first still serves
 #   renderer   with the content's renderer killed, a new renderer runs
-#              under the app, the chooser still answers, the window is on
+#              under the app, the sign-in still answers, the window is on
 #              the screen and the app locks nothing. That the page is shown
 #              again in it is the real-CYFR proofs' renderer_killed
 #   terminate  the app terminated (SIGTERM; on Windows the forced end Task
@@ -59,7 +59,7 @@ APP=${1:-}
 # Git Bash reads a Windows path too; the checks below want its own.
 if [ -n "$APP" ] && command -v cygpath >/dev/null; then APP=$(cygpath -u "$APP"); fi
 [ -n "$APP" ] && [ -x "$APP" ] || { echo "usage: bash $0 APP_EXECUTABLE (an installed CYFR app's executable)" >&2; exit 64; }
-CHOOSER=http://127.0.0.1:7340/bootstrap/
+SIGN_IN=http://127.0.0.1:7340/
 case "$(uname -s)" in
   Linux) OS=linux ;;
   Darwin) OS=macos ;;
@@ -197,12 +197,12 @@ unsaid() {
   [ $? = 1 ]
 }
 answers() {
-  [ "$(curl -s --noproxy '*' --max-time 5 -o /dev/null -w '%{http_code}' "$CHOOSER")" = 200 ]
+  [ "$(curl -s --noproxy '*' --max-time 5 -o /dev/null -w '%{http_code}' "$SIGN_IN")" = 200 ]
 }
 # The connection to 7340 was refused: curl's 7. Any other failure, an
 # answer cut short or none in time, is no free port.
 silent() {
-  curl -s --noproxy '*' --max-time 5 -o /dev/null "$CHOOSER"
+  curl -s --noproxy '*' --max-time 5 -o /dev/null "$SIGN_IN"
   [ $? = 7 ]
 }
 # exit_of PID: CODE is the status the shell's child PID, which has ended,
@@ -220,7 +220,7 @@ launch() {
   STARTED+=("$LAUNCHED")
 }
 
-# ready NAME PID: the app launched as NAME says ready and its chooser
+# ready NAME PID: the app launched as NAME says ready and its sign-in
 # answers; WHY says what it did instead.
 ready_or_gone() { said "$1" 'CYFR: ready' || gone "$2"; }
 ready() {
@@ -229,7 +229,7 @@ ready() {
     if gone "$2"; then exit_of "$2"; WHY="it exited $CODE before it said ready"; else WHY="it did not say ready within 60 s"; fi
     return 1
   fi
-  within 20 answers || { WHY="it said ready, and $CHOOSER did not answer 200 within 20 s"; return 1; }
+  within 20 answers || { WHY="it said ready, and $SIGN_IN did not answer 200 within 20 s"; return 1; }
 }
 
 # ends PID: the app, the shell's child PID, terminated ends within 30 s,
@@ -328,7 +328,7 @@ FIRST=$LAUNCHED
 if ready first "$FIRST"; then
   FIRST_OS=$(ospid "$FIRST")
   if within 30 has_window "$FIRST_OS"; then
-    pass startup "ready, $CHOOSER answers 200 and the app's window is on the screen"
+    pass startup "ready, $SIGN_IN answers 200 and the app's window is on the screen"
   else
     fail startup "ready, and no window of the app was on the screen within 30 s"
     windows_listed "$FIRST_OS"
@@ -351,7 +351,7 @@ if ready first "$FIRST"; then
   fi
 
   if [ "$OS" = linux ]; then
-    # The chooser answers on 7340 before its window's renderer need run.
+    # The sign-in answers on 7340 before its window's renderer need run.
     within 30 has_renderer "$FIRST_OS" || true
     list=$(renderers "$FIRST_OS") || list=
     # shellcheck disable=SC2086 # one process id a word
@@ -387,11 +387,11 @@ if ready first "$FIRST"; then
     elif ! unsaid first 'CYFR: locked:'; then
       fail renderer "the app locked as its renderer ended, or its output could not be read: $(grep -F 'CYFR: locked:' "$RUN/first.log" | head -1)"
     elif ! within 20 answers; then
-      fail renderer "a new renderer runs, and $CHOOSER did not answer 200"
+      fail renderer "a new renderer runs, and $SIGN_IN did not answer 200"
     elif ! within 20 has_window "$FIRST_OS"; then
       fail renderer "a new renderer runs, and no window of the app was on the screen within 20 s"
     else
-      pass renderer "a new renderer runs, the app's window is on the screen, the app locked nothing and the chooser answers"
+      pass renderer "a new renderer runs, the app's window is on the screen, the app locked nothing and the sign-in answers"
     fi
   fi
 

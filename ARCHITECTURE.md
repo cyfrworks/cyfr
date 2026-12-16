@@ -20,7 +20,7 @@ CYFR is a home for a person's work with AI and a place to talk with other people
 
 ### 1.3 What CYFR trusts
 
-- **Trusted:** the home's own code, with the system layer and the command line that runs its machine; the machine's operator; the platform administrator; the home's store; a person's passkey or a protected device's local unlock (§9.3); and the directory, for consistently ordered logs alone, with its account pages, trusted browser code.
+- **Trusted:** the home's own code, with the system layer and the command line that runs its machine; the machine's operator; the platform administrator; the home's store; a person's passkey or guarded device key (§9.3); and the directory, for consistently ordered logs alone, with its account pages, trusted browser code.
 - **Not trusted:** models and their output, reagents and tinctures, untrusted processes, another person's session, another home's word, and anything a guest hands back.
 - **Stated limits.** Fresh confirmation protects against a stolen session, not a compromised administrator. A recovery code, a backup or a session is authority to whoever holds it, and malware on an unlocked device can use its key until it is removed from the account. A private server that cannot reach the directory admits its people on the keys it last read, so a removed key works until it reconnects. The gate decides CYFR's operations: a program harness's own tools run inside its box, bounded by its isolation (§5.7), not by the gate.
 - **The trusted computing base** is the control plane, which holds the decrypted credentials; Locus is the process boundary for untrusted code.
@@ -116,8 +116,8 @@ The order describes dependencies, not a request's path. Codex shares no code wit
 
 - The `cyfr` binary, speaking MCP to Emissary with an API key alone, its operation catalog, arguments and answers, generated from the gate's table. It signs no one in and confirms nothing.
 - The machine: its access engine alone owns the deployment file's access settings and the stack's access services (§6.8, §6.9).
-- The device's shell, on the box's screen and in the app: the one place a protected device's key is unlocked (§9.3).
-- The CYFR app: one home shown beside this computer's list, each sign-in in its store, each view kept to its home; on Linux a root service installs only a newer release it verified.
+- The device's shell, which alone opens a device's key (§9.3).
+- The CYFR app: one home shown beside its account's list, each view kept to its home; on Linux a root service installs only a newer release it verified.
 
 ### Locus: where untrusted things run
 
@@ -294,7 +294,7 @@ The account page returns only to the address that asked and tells its server not
 
 ### 9.3 Devices and fresh confirmation
 
-Who a person is, which devices they connected and whether a change needs a fresh confirmation are separate facts; no client holds a rank. Which changes need a fresh confirmation is one table of Sanctum's (`Sanctum.Pairing`), and the deciding home decides each (§5.4). One device key, bound to one account at one directory, is admitted at each home separately and, once removed there, stays out until readmitted; its shell refuses a home whose account directory is another.
+Who a person is, which devices they connected and whether a change needs a fresh confirmation are separate facts; no client holds a rank. Which changes need a fresh confirmation is one table of Sanctum's (`Sanctum.Pairing`), and the deciding home decides each (§5.4). One device key, bound to one account at one directory, is admitted at each home separately and, once removed there, stays out until readmitted; its shell refuses a home whose account directory is another. The CYFR app opens every home under one account's key, which a PIN or the computer's login guards, until a lock or sign-out.
 
 ### 9.4 Communication
 

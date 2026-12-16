@@ -79,7 +79,7 @@ cat >"$S/bin/case" <<'EOF'
 #!/bin/bash
 f=$(mktemp -d "$S/fixture.XXXXXX")
 mkdir "$f/out"
-echo '{"home": "https://x.test"}' >"$f/inputs.json"
+echo '{"home": "https://x.test", "directory": "https://dir.test"}' >"$f/inputs.json"
 echo "$2" >"$f/end"
 echo "$3" >"$f/xvfb-end"
 mkfifo "$f/app-output"

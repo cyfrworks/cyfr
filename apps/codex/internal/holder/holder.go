@@ -4,16 +4,18 @@
 // Package holder keeps a device's Ed25519 signing key behind a secret only
 // the person at the device knows: a six-digit PIN that the device's TPM
 // checks (the chip holder), or a generated six-word passphrase stretched with
-// Argon2id (the software holder). The home server sees the public key and
-// never the PIN, the passphrase or anything that verifies either.
+// Argon2id (the software holder); or, for the CYFR app on macOS and Windows,
+// behind a wrapping key the system's own key store keeps for the account
+// logged in there. The home server sees the public key and never the PIN,
+// the passphrase, the wrapping key or anything that verifies any of them.
 //
-// A machine keeps one record: its key serves every CYFR the person signs
-// in to, so the record names no CYFR, only the account whose log lists the
-// key once it does. A record holds the protected seed and nothing that
+// A record's key serves every CYFR the person signs in to, so the record
+// names no CYFR, only the account whose log lists the key once it does. A
+// record holds the protected seed and nothing that
 // opens it. Open asks the
-// chip, or runs Argon2id, on every call; no opened key or authorization
-// outlives the Key it returns. The package keeps no copy of a PIN or
-// passphrase; callers erase their own buffers.
+// chip, or decrypts, on every call; no opened key or authorization
+// outlives the Key it returns. The package keeps no copy of a secret it is
+// given; callers erase their own buffers.
 package holder
 
 import (
@@ -36,7 +38,8 @@ type Kind string
 const (
 	// KindChip is a seed sealed in the device's TPM under a six-digit PIN.
 	KindChip Kind = "chip"
-	// KindSoftware is a seed encrypted under a six-word passphrase.
+	// KindSoftware is a seed encrypted on the device's disk, under a
+	// six-word passphrase or under the system's key store (Record.ByStore).
 	KindSoftware Kind = "software"
 )
 
@@ -85,8 +88,9 @@ func (e *ChipRefusedError) Is(target error) bool { return target == ErrNoChip }
 
 // Record is a device's key holder as it is stored on disk: the protected
 // seed, its public key and, once the account's log lists the key, that
-// account's identifier and the directory its log lives at. A chip record
-// sets Chip alone; a software record sets Software alone.
+// account's identifier, the directory its log lives at and, where the
+// CYFR app keeps it, the name the account had as it signed in. A chip
+// record sets Chip alone; a software record sets Software or Wrapped alone.
 type Record struct {
 	Version int  `json:"version"`
 	Kind    Kind `json:"kind"`
@@ -95,9 +99,15 @@ type Record struct {
 	PublicKey  []byte        `json:"public_key"`
 	Chip       *ChipBlob     `json:"chip,omitempty"`
 	Software   *SoftwareBlob `json:"software,omitempty"`
+	Wrapped    *WrappedBlob  `json:"wrapped,omitempty"`
 	Identifier string        `json:"identifier,omitempty"`
 	Directory  string        `json:"directory,omitempty"`
+	Handle     string        `json:"handle,omitempty"`
 }
+
+// ByStore is whether the system's key store keeps what opens r, so that
+// nothing is typed to open it.
+func (r *Record) ByStore() bool { return r.Wrapped != nil }
 
 // ChipBlob is a seed sealed by the TPM: the sealed object's TPM2B_PUBLIC and
 // TPM2B_PRIVATE as TPM2_Create returned them. The private part is wrapped by
@@ -148,11 +158,11 @@ func (r *Record) check() error {
 	}
 	switch r.Kind {
 	case KindChip:
-		if r.Chip == nil || r.Software != nil || len(r.Chip.Parent) == 0 {
+		if r.Chip == nil || r.Software != nil || r.Wrapped != nil || len(r.Chip.Parent) == 0 {
 			return errors.New("a chip key record must carry the chip's blob and no other")
 		}
 	case KindSoftware:
-		if r.Software == nil || r.Chip != nil {
+		if (r.Software == nil) == (r.Wrapped == nil) || r.Chip != nil {
 			return errors.New("a software key record must carry its encrypted blob and no other")
 		}
 	default:
@@ -214,6 +224,12 @@ func (r *Record) Save(path string) error {
 	case err != nil && !errors.Is(err, fs.ErrNotExist):
 		return fmt.Errorf("save the key record %s over what is there: %w", path, err)
 	}
+	return r.Replace(path)
+}
+
+// Replace is Save whatever key the record at path holds: an account kept
+// on this device already is given a fresh key as it signs in again.
+func (r *Record) Replace(path string) error {
 	tmp, err := r.temp(path)
 	if err != nil {
 		return err
@@ -323,6 +339,21 @@ func NewSoftware(passphrase []byte) (*Record, error) {
 	return r, nil
 }
 
+// NewWrapped creates a fresh key and encrypts its seed under wrap, the
+// 32-byte key the system's key store keeps for this person.
+func NewWrapped(wrap []byte) (*Record, error) {
+	seed, pub, err := newSeed()
+	if err != nil {
+		return nil, err
+	}
+	defer clear(seed)
+	r := &Record{Version: recordVersion, Kind: KindSoftware, PublicKey: pub}
+	if r.Wrapped, err = sealWrapped(seed, wrap, r.aad()); err != nil {
+		return nil, err
+	}
+	return r, nil
+}
+
 // newSeed draws a new random seed, so a replacement device never reuses an
 // old one, and derives its public key. The caller erases the seed.
 func newSeed() (seed, pub []byte, err error) {
@@ -336,16 +367,18 @@ func newSeed() (seed, pub []byte, err error) {
 	return seed, pub, nil
 }
 
-// Open unseals or decrypts the seed with secret, a PIN for a chip record and
-// a passphrase for a software record, and returns the key once its public
-// key matches the record's. Every call goes back to the chip or to Argon2id.
+// Open unseals or decrypts the seed with secret, a PIN for a chip record, a
+// passphrase for a software record and the wrapping key for one the system's
+// key store opens (ByStore), and returns the key once its public key matches
+// the record's. Every call goes back to the chip or decrypts again.
 func (r *Record) Open(secret []byte) (*Key, error) {
 	if err := r.check(); err != nil {
 		return nil, err
 	}
 	var seed []byte
 	var err error
-	if r.Kind == KindChip {
+	switch {
+	case r.Kind == KindChip:
 		if err := CheckPIN(secret); err != nil {
 			return nil, err
 		}
@@ -353,7 +386,9 @@ func (r *Record) Open(secret []byte) (*Key, error) {
 			return nil, fmt.Errorf("%w: this build has no TPM support", ErrNoChip)
 		}
 		seed, err = chip.unseal(r.Chip, secret)
-	} else {
+	case r.ByStore():
+		seed, err = openWrapped(r.Wrapped, secret, r.aad())
+	default:
 		if err := CheckPassphrase(secret); err != nil {
 			return nil, err
 		}

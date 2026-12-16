@@ -18,42 +18,37 @@ import (
 )
 
 // A CYFR reached by its link (link.Link): the chooser's address field
-// takes a link beside an address. The link names the CYFR's private
+// takes a link beside an address. In the app it is first asked whether to
+// join that CYFR (joinFirst). The link names the CYFR's private
 // address, which is its entry's in the list (shell.Homes.Join), with this
 // computer's installation key there, kept from the paste on. The service
 // opens the tunnel to it under that key and asks to be let in: until the
 // CYFR lets this computer in, the chooser shows its request, as text and
-// as a QR code, with its code and check, at once where that CYFR never
-// opened here and the link only reaches, and asks again while it shows
+// as a QR code, with its code and check, at once where that key was made
+// for this link and the link only reaches, and asks again while it shows
 // it, through that tunnel alone (request.Again). Every answer to a
-// Connect through the link, and to the approval of its account service,
-// is given by one function (answeredFor), which closes the tunnel with
+// Connect through the link is given by one function (answeredFor), which
+// closes the tunnel with
 // the link's role and secret unless that answer is the request still
-// waiting, the account service asked about or the CYFR opened; and what
-// ends it without an answer closes it too: the person's Cancel there or of
-// the account service asked about (Service.cancel), Forget of that CYFR,
+// waiting or the CYFR opened; and what
+// ends it without an answer closes it too: the person's Cancel there
+// (Service.cancel), Forget of that CYFR,
 // a lock, a chooser shown anew (its first ask, Service.state), another
 // link given or CYFR opened, and the app's end. Once let in, the CYFR
-// is opened as one elsewhere, its account
-// service read and approved as any, with every connection of the
+// is opened as one elsewhere, with every connection of the
 // device's shell, HTTP and its channel, through the tunnel (Tunnel), and
 // the engine's to its pages through a proxy on loopback that carries that
 // one address alone (link.ServeSOCKS), named in home's proxy. A setup
-// link's token is handed to the first hello and to main as a folder's
-// is; an invitation's code the same way, main opening its page on the
-// passkey road and the first hello bringing it on either road, since a
-// person offered both ways picks one at each sign-in and whichever
-// redeems it first wins. Either is
+// link's token is handed to the first hello as a folder's
+// is, and an invitation's code the same way. Either is
 // held from its Connect until it is handed on with the proposal (routed)
-// or the tunnel closes, whichever is first; the CYFR committed keeps
-// neither (selectHome), and the shell drops either once the hello it
+// or the tunnel closes, whichever is first, and the shell drops either
+// once the hello it
 // brought is admitted (shell.Shell.admitted), the code also once that
 // hello is refused for good (shell.Shell.connect). The CYFR's entry keeps
 // an invitation's code too, from its paste until that hello spends it
 // (shell.Homes.Join): a Connect at that CYFR, its row pressed after a
-// quit among them, hands the code the entry keeps to the device's shell
-// alone, never to main, which opens the invitation's page only for the
-// link pasted.
+// quit among them, hands that code to the shell again.
 
 // Tunnel is a tunnel to one CYFR through its link (link.Tunnel): Ask is
 // nil once that CYFR lets this computer in, and DialContext reaches its
@@ -67,8 +62,8 @@ type Tunnel interface {
 // through is the tunnel to the CYFR at home, opened for its link under
 // key: the one a link was given for and that has not opened (joining), or
 // the one open (linked). client reaches that CYFR through it. kept is the
-// invitation's code that CYFR's entry keeps (shell.Homes.Join), for the
-// device's shell alone, under mu as role and secret are.
+// invitation's code that CYFR's entry keeps (shell.Homes.Join), under mu as
+// role and secret are.
 type through struct {
 	home, text, key string
 	host            string
@@ -170,15 +165,31 @@ func joinOf(key string) (*joinAnswer, error) {
 	return j, nil
 }
 
+// joinFirst is the question a link's CYFR is joined by in the app, Join this
+// CYFR as the account signed in, and whether it is to be asked: not at one
+// that admitted this computer before, whose link only opens it, and never on
+// a box's screen. Nothing of the link is kept or sent until the yes.
+func (s *Service) joinFirst(home string) (answer, bool) {
+	who := s.account()
+	if who == nil {
+		return answer{}, false
+	}
+	list, err := s.homes().Load()
+	if err != nil || list.Homes[home].ClientID != "" {
+		return answer{}, false // a list that cannot be read is said by connect
+	}
+	return answer{Home: home, Joining: who.called()}, true
+}
+
 // connectLink is a Connect at the CYFR at home, which l reaches: its
 // entry's installation key there, its tunnel, and either its opening or,
-// until it lets this computer in, its request. A CYFR that never opened
-// here has not let this installation in as far as this computer knows,
-// so for a link that only reaches its request is answered at once,
-// unasked; a setup link's CYFR, with no person yet, lets every
-// installation in, and an invitation's lets in the installation it was
-// made for, so either asks first, as a link whose CYFR's entry keeps an
-// invitation's code does. The chooser's next ask (again) asks
+// until it lets this computer in, its request. An installation key made for
+// this link is let in nowhere yet, so for a link that only reaches its
+// request is answered at once, unasked; a setup link's CYFR, with no person
+// yet, lets every installation in, and an invitation's lets in the
+// installation it was made for, so either asks first, as a link whose CYFR's
+// entry keeps an invitation's code does. At any other the tunnel is asked:
+// that CYFR alone knows whom it lets in. The chooser's next ask (again) asks
 // through the tunnel kept for it and opens none, so once that tunnel has
 // closed nothing is asked.
 func (s *Service) connectLink(run context.Context, epoch uint64, home string, l link.Link, from shell.Row, again bool) answer {
@@ -192,7 +203,7 @@ func (s *Service) connectLink(run context.Context, epoch uint64, home string, l 
 		}
 		return s.ask(run, epoch, home, from, t)
 	}
-	key, code, opened, err := s.Homes.Join(l)
+	key, code, fresh, err := s.homes().Join(l)
 	if err != nil {
 		return answer{Error: "This computer cannot keep the CYFR at " + home + ": " + err.Error() + "."}
 	}
@@ -206,7 +217,7 @@ func (s *Service) connectLink(run context.Context, epoch uint64, home string, l 
 		return answer{Error: "This app could not open the link to " + home + " (" + err.Error() + ")."}
 	}
 	t.keep(code)
-	if !opened && l.Role == link.Reach && code == "" {
+	if fresh && l.Role == link.Reach && code == "" {
 		return joinAt(home, key)
 	}
 	return s.ask(run, epoch, home, from, t)
@@ -243,14 +254,14 @@ func (t *through) unanswered(err error) answer {
 }
 
 // answeredFor is a, the answer to a Connect at a CYFR reached by its link
-// through t (Service.connect, past begin) or to the approval of its
-// account service: the one way the service gives either. Unless a is that CYFR's request still waiting
-// (Join), its account service asked about (Confirm) or that CYFR opened
+// through t (Service.connect, past begin): the one way the service gives
+// it. Unless a is that CYFR's request still waiting
+// (Join) or that CYFR opened
 // (Next), nothing asks for t any more, whatever ended it, so t closes, its
 // route and its role's secret with it, where it is still the tunnel
 // joining (drop).
 func (s *Service) answeredFor(t *through, a answer) answer {
-	if t != nil && a.Join == nil && a.Confirm == "" && a.Next == "" {
+	if t != nil && a.Join == nil && a.Next == "" {
 		s.drop(t)
 	}
 	return a
@@ -298,8 +309,7 @@ func (s *Service) joiningFor(home string, l link.Link) *through {
 }
 
 // unjoin closes the tunnel joining when it is the one for the CYFR at
-// home, and the account service a Connect through it waits on approval
-// for: nothing of that link, its installation key or its role's secret is
+// home: nothing of that link, its installation key or its role's secret is
 // held from here on.
 func (s *Service) unjoin(home string) {
 	if t := s.joiningAt(home); t != nil {
@@ -307,8 +317,7 @@ func (s *Service) unjoin(home string) {
 	}
 }
 
-// drop closes t, and the account service a Connect through it waits on
-// approval for, where t is still the tunnel joining; one no longer
+// drop closes t where t is still the tunnel joining; one no longer
 // joining was closed by what took its place.
 func (s *Service) drop(t *through) {
 	s.mu.Lock()
@@ -317,9 +326,6 @@ func (s *Service) drop(t *through) {
 		return
 	}
 	s.joining = nil
-	if s.pending != nil && s.pending.via == t {
-		s.pending = nil
-	}
 	s.mu.Unlock()
 	t.close()
 }
@@ -339,9 +345,6 @@ func (s *Service) joinedTo(home string, l link.Link, key string) (*through, erro
 		return t, nil
 	}
 	s.joining = nil
-	if s.pending != nil && s.pending.via == t {
-		s.pending = nil
-	}
 	s.mu.Unlock()
 	t.close()
 	tun, err := s.Tunnel(reach, key)
@@ -395,8 +398,7 @@ func hostPort(u *url.URL) string {
 
 // routed is what proposal and cfg carry of a CYFR reached by its link t:
 // the engine's route to it, served now and named in proposal, and a setup
-// link's token or an invitation's code, handed to the first hello and to
-// main, and the code its entry keeps, to the first hello alone. Handed
+// link's token or an invitation's code for the first hello. Handed
 // on, none is held in t any more. With no t it
 // changes nothing; a t closed serves no route. The shell asks through t
 // too, once that CYFR stops answering it (shell.Config.Ask).
@@ -415,13 +417,9 @@ func (t *through) routed(cfg *shell.Config, proposal *Message) error {
 	}
 	t.route = route
 	proposal.Proxy = route.Proxy()
-	switch t.role {
-	case link.Setup:
+	if t.role == link.Setup {
 		token := t.secret
-		proposal.Setup = token
 		cfg.SetupToken = func(context.Context) (string, http.RoundTripper) { return token, nil }
-	case link.Invite:
-		proposal.Invite = t.secret
 	}
 	cfg.Invitation, cfg.Ask = t.kept, t.tunnel.Ask
 	t.role, t.secret, t.kept = link.Reach, "", ""
