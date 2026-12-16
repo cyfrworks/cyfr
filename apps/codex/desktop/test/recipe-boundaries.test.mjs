@@ -63,7 +63,7 @@ await import(${JSON.stringify(new URL("../scripts/build.mjs", import.meta.url).h
 }
 
 const complete = (over = {}) => ({phase: "app", owner: "the-owners-word", ownerPid: process.pid, identity: "CYFR Works Inc. (AB12CD34EF)",
-  team: "AB12CD34EF", group: "AB12CD34EF.com.cyfrworks.cyfr.webauthn", profile: "/nowhere/embedded.provisionprofile",
+  team: "AB12CD34EF", profile: "/nowhere/embedded.provisionprofile",
   keychain: "/nowhere/signing.keychain-db", rehearsed: true, result: "/nowhere/result.json", ...over})
 
 test("the worker takes only its owner's word: a null, partial or foreign configuration is refused before anything packs",

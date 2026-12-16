@@ -36,8 +36,8 @@ const UPDATE = "http://127.0.0.1:7340/update/#read=cmFpbHRva2Vu"
 // The rail's width, at the window's left.
 const RAIL_WIDTH = 72
 
-// The one store kept on disk, the account window's, and the app's own pages'.
-const ACCOUNT_STORE = "persist:cyfr-account"
+// The account window's store, and the app's own pages'.
+const ACCOUNT_STORE = "cyfr-account"
 const RAIL_SESSION = `cyfr-app-${process.pid}`
 // The sign-in, the page of an app nobody is signed in to.
 const SIGN_IN_PAGE = "http://127.0.0.1:7340/"
@@ -749,12 +749,12 @@ test("with nobody signed in the sign-in alone fills the window, with no rail; si
   assert.ok(!child.killed)
 })
 
-test("the account window opens at the address cyfr names, over the app's window, in the one store kept on disk; a second in its place, and another address ends cyfr", async () => {
+test("the account window opens at the address cyfr names, over the app's window, in a store of its own in memory; a second in its place, and another address ends cyfr", async () => {
   const first = await signingIn()
   assert.equal(first.options.parent, frame())
   assert.equal(first.webContents.session.partition, ACCOUNT_STORE)
   assert.equal(typeof first.webContents.session.received, "function", "its session has the account's rules")
-  assert.deepEqual(stores(), [ACCOUNT_STORE])
+  assert.deepEqual(stores(), [], "nothing kept on disk")
   const again = `${ACCOUNT}/account/recover#${SIGN_IN.opens[0].fragment}`
   child.say({type: "account", id: 2, url: again})
   await settled()
@@ -777,7 +777,7 @@ test("an account message while somebody is signed in opens nothing, at the choos
     child.say({type: "account", id: 1, url: OPENED})
     await settled()
     assert.equal(accountWindow(), undefined)
-    assert.deepEqual(stores(), [])
+    assert.ok(!world.sessions.has(ACCOUNT_STORE))
     assert.ok(!page.destroyed && !child.killed, "nothing else changes")
   }
 })
@@ -794,7 +794,7 @@ test("no page opens the account window: a link of a CYFR's page to the account p
   await settled()
   assert.equal(accountWindow(), undefined)
   assert.equal(live().length, 1, "no window at all")
-  assert.deepEqual(stores(), [])
+  assert.ok(!world.sessions.has(ACCOUNT_STORE))
   assert.equal(page.webContents.url, HOME + "/")
   assert.deepEqual(world.opened, [OPENED], "a new window is the person's browser's, which is no app's")
 })
