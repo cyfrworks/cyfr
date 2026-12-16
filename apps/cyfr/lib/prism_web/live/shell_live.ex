@@ -37,8 +37,7 @@ defmodule PrismWeb.ShellLive do
 
   @moduledoc """
   The Prism shell, the person's screen: the canvas of each of their
-  threads, the tinctures opened over them, the system layer, the shelf's own controls (the gear
-  and Aqua's panel) and, when no canvas runs, the tincture picker. It
+  threads, the tinctures opened over them, the system layer, Aqua's panel and, when no canvas runs, the tincture picker. It
   fills the screen under the top bar.
 
   It is no route's page. The `:athanor` session's root layout renders it
@@ -50,9 +49,7 @@ defmodule PrismWeb.ShellLive do
   establishes the session itself (`CyfrWeb.ContextGuard`) and focuses on
   the person's own athanor (`PrismWeb.Focus` with no athanor named).
 
-  The shelf's right end is the shell's (`#shelf-end`): the gear, a link to
-  the Dashboard's Settings page, which opens as an overlay over the desktop
-  (`PrismWeb.Layouts`); and Aqua's panel (`PrismWeb.AquaPanelLive`), CYFR's
+  The shelf's right end is the shell's (`#shelf-end`): Aqua's panel (`PrismWeb.AquaPanelLive`), CYFR's
   one panel, which holds the list of the person's threads at the screen's
   left edge and, for the thread picked, its Aqua tab and, for a shared
   thread, its chat tab. The panel is this view's nested LiveView, so it
@@ -456,9 +453,7 @@ defmodule PrismWeb.ShellLive do
   the system layer a credential-entry prompt naming the tincture that
   asked; when the prompt closes the
   frame is told, through `frame_credential` and its bridge, whether an
-  entry was saved and nothing else. The shell's `Devices` control opens the
-  pairing prompt, where the person pairs or revokes a device, drawn over a
-  Dashboard page that covers the desktop as well.
+  entry was saved and nothing else.
 
   ## Requests
 
@@ -626,7 +621,6 @@ defmodule PrismWeb.ShellLive do
       |> assign(:spent, MapSet.new())
       |> assign(:credential_prompts, %{})
       |> assign(:requests, %{})
-      |> assign(:pairing_prompt, nil)
       |> assign(:large_view, nil)
       |> assign(:prompt_seq, 0)
       |> assign(:tinctures, [])
@@ -1127,17 +1121,6 @@ defmodule PrismWeb.ShellLive do
     end)
 
     {:noreply, socket}
-  end
-
-  # The person's devices: the system layer's pairing prompt, one at a time.
-  def handle_event("devices", _params, socket) do
-    if socket.assigns.pairing_prompt do
-      {:noreply, socket}
-    else
-      {prompt_id, socket} = next_prompt_id(socket, "pairing")
-      show_prompt(%{id: prompt_id, kind: :pairing, action: :pairing_revocation, subject: %{}})
-      {:noreply, assign(socket, :pairing_prompt, prompt_id)}
-    end
   end
 
   defp made_gesture(socket, event, params) do
@@ -2325,7 +2308,9 @@ defmodule PrismWeb.ShellLive do
   defp settings(socket, page, _ref) do
     mode = Prism.Mode.mode(socket.assigns[:ui_mode])
 
-    case Enum.find(PrismWeb.Nav.items(mode), &(&1.key == page)) do
+    items = PrismWeb.Nav.items(mode, socket.assigns.context.platform_admin)
+
+    case Enum.find(items, &(&1.key == page)) do
       %{} = item ->
         move_page(socket, PrismWeb.Nav.href(item, socket.assigns.athanor_route))
 
@@ -4153,8 +4138,7 @@ defmodule PrismWeb.ShellLive do
   # nothing of a frame's stands modal over the page's own asks.
   # An app keeps running under the page and its bridge forwards a verb
   # without the person's input, so the rule is the layer's, and none of
-  # the desktop's handlers decides it. The devices' prompt, which only the
-  # person's press raises, is drawn over the page, which stays as it is.
+  # the desktop's handlers decides it.
   # Whether the page's address, at the desktop's join and after each move,
   # is a Dashboard page's: anything but the desktop's own addresses
   # (`PrismWeb.DesktopLive.own?/1`, the router's answer). A join that names
@@ -4175,9 +4159,6 @@ defmodule PrismWeb.ShellLive do
           {:confirmed, offer} when offer in [:retry, :kept] -> leave_fallback(socket, subject)
           _other -> socket
         end
-
-      socket.assigns.pairing_prompt == id ->
-        if outcome == :dismissed, do: assign(socket, :pairing_prompt, nil), else: socket
 
       Map.has_key?(credentials, id) ->
         credential_closed(socket, id, Map.fetch!(credentials, id), outcome)
@@ -4361,8 +4342,7 @@ defmodule PrismWeb.ShellLive do
     end
   end
 
-  defp prompting?(%{credential_prompts: credentials, pairing_prompt: pairing}),
-    do: credentials != %{} or not is_nil(pairing)
+  defp prompting?(%{credential_prompts: credentials}), do: credentials != %{}
 
   # Where a card's icon and previews are read from: the version's files
   # under the person's asset credential. A digest or credential that
@@ -4431,7 +4411,7 @@ defmodule PrismWeb.ShellLive do
   end
 
   # Every prompt the shell shows is its own: the fallback's notice,
-  # pairing, a credential entry, a frame's request.
+  # a credential entry, a frame's request.
   @impl PrismWeb.SystemLayer.Hook
   def system_layer_report(id, outcome, socket) when is_binary(id),
     do: {:noreply, closed(socket, id, outcome)}
@@ -4866,22 +4846,9 @@ defmodule PrismWeb.ShellLive do
           &times;
         </button>
       </div>
-      <%!-- The shelf's left end: the person's devices and the tinctures
-           shared with them, buttons of the shell's own, so neither stands
-           over the page. --%>
+      <%!-- The shelf's left end: the tinctures shared with the person, a
+           button of the shell's own, so it stands over no page. --%>
       <div id="shelf-start" class="shelf-start">
-        <button
-          id="shell-devices"
-          type="button"
-          phx-click="devices"
-          data-test="shell-devices"
-          title="Your devices"
-          aria-label="Your devices"
-          class="shelf-end-button"
-        >
-          <.icon name="device" class="h-4 w-4" />
-          <span class="shelf-start-name">Devices</span>
-        </button>
         <button
           :if={@shared_tinctures != []}
           id="shell-shared-button"
@@ -4923,23 +4890,13 @@ defmodule PrismWeb.ShellLive do
         </nav>
       </div>
 
-      <%!-- The shelf's right end: the gear and Aqua's panel, the shell's
-           own, drawn above the shelf and outside it (whose backdrop filter
+      <%!-- The shelf's right end: Aqua's panel, drawn above the shelf and
+           outside it (whose backdrop filter
            would make it the containing block of the panel's fixed boxes).
-           The gear opens the Dashboard's Settings page as the overlay over
-           the desktop, a move of the page alone. The panel is a nested view
+           The panel is a nested view
            of the desktop, so a move between pages leaves it as it is; its
            container adds no box, so its button stands in this row. --%>
       <div id="shelf-end" class="shelf-end">
-        <.link
-          id="shelf-gear"
-          navigate={PrismWeb.Nav.href("/settings", @athanor_route)}
-          class="shelf-end-button"
-          aria-label="Settings"
-          title="Settings"
-        >
-          <.icon name="cog" class="h-4 w-4" />
-        </.link>
         {live_render(@socket, PrismWeb.AquaPanelLive,
           id: "aqua-panel",
           container: {:div, class: "contents"},
@@ -4971,8 +4928,7 @@ defmodule PrismWeb.ShellLive do
            person's confirmations are the page's layer's to draw, the
            desktop page's included (`PrismWeb.DesktopLive`). While a
            Dashboard page covers the desktop it draws none of the prompts
-           a frame can raise and keeps each as it stands; the devices'
-           prompt it draws over the page. --%>
+           a frame can raise and keeps each as it stands. --%>
       <.live_component
         module={PrismWeb.SystemLayer}
         id={PrismWeb.SystemLayer.desktop_layer_id()}

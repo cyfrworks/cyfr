@@ -1908,7 +1908,7 @@ defmodule Cyfr.Boundaries do
       # link from one of its own (`Prima.Links.kind/2`).
       addresses: 1,
       # Settings' How this CYFR is reached shows the browser address and
-      # its kind (`PrismWeb.SettingsLive`).
+      # its kind (`PrismWeb.SettingsLive.SetupLive`).
       browser: 1,
       browser_address: 1,
       # A tincture frame's call runs as its tincture under this context

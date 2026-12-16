@@ -6,15 +6,12 @@ import {afterEach, beforeEach, test} from "node:test"
 
 import CommandPalette from "../../js/hooks/command_palette.js"
 
-let keydown, drawer
+let keydown
 beforeEach(() => {
-  drawer = null
   globalThis.window = {addEventListener: (_type, fn) => (keydown = fn), removeEventListener: () => {}}
-  globalThis.document = {querySelector: (selector) => (selector === "#drawer[open]" ? drawer : null)}
 })
 afterEach(() => {
   delete globalThis.window
-  delete globalThis.document
 })
 
 // The hook on a palette element whose search field records each focus.
@@ -40,16 +37,10 @@ test("the palette's show_canvas is handed to the desktop's own element", () => {
   assert.deepEqual(pushed, [["#shell-page", "show_canvas", {}]])
 })
 
-// Review 1207, 6: the menu, modal, stood over a palette no key reached.
-test("the shortcut pressed in the open menu closes the menu, then opens the palette", () => {
+test("the shortcut opens the palette", () => {
   const {pushed} = mount(false)
-  const key = {key: "K", ctrlKey: true, metaKey: true, shiftKey: true, altKey: false, preventDefault: () => {}}
-  drawer = {dispatchEvent: (event) => pushed.push(["drawer", event.type])}
-  keydown(key)
-  assert.deepEqual(pushed.map(([, event]) => event), ["cyfr:close-sheet", "toggle"])
-  drawer = null
-  keydown(key)
-  assert.equal(pushed.length, 3)
+  keydown({key: "K", ctrlKey: true, metaKey: true, shiftKey: true, altKey: false, preventDefault: () => {}})
+  assert.deepEqual(pushed.map(([, event]) => event), ["toggle"])
 })
 
 test("opening the palette puts the focus in its search field", () => {

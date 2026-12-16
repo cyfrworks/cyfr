@@ -29,6 +29,7 @@
 // which the server renders empty with `phx-update="ignore"`, so no patch
 // touches them. Every event goes from the hook's own element.
 
+import {settingsOpen} from "../hooks/settings_window.js"
 import {
   DRAG_MIN_PX,
   dividerWidth,
@@ -101,10 +102,10 @@ export const WindowGestures = {
     globalThis.document?.removeEventListener?.("visibilitychange", this._onVisibility)
   },
 
-  // The keys: what windowChord reads (`_windowChord`). True when the key
-  // was the canvas's.
+  // The keys: what windowChord reads (`_windowChord`), unless Settings
+  // covers the canvas. True when the key was the canvas's.
   _windowKey(event) {
-    const chord = windowChord(event)
+    const chord = settingsOpen() ? null : windowChord(event)
     if (chord === null) return false
     event.preventDefault?.()
     this._windowChord(chord)

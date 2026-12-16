@@ -222,16 +222,16 @@ def answer(text, what):
     return value["status"], (value.get("headers") or {}).get("Location"), body
 unsigned, signed, segment = sys.argv[1:4]
 # Without the cookie / sends to the sign-in page. With it, / is that
-# person's desktop: answered 200, its gear naming their own athanor's
+# person's desktop: answered 200, its Settings link naming their own athanor's
 # settings page.
 want_unsigned = (302, ["/login"])
-gear = f'href="/a/{segment}/settings"'
+link = f'href="/a/{segment}/settings"'
 status, location, _body = answer(unsigned, "without the cookie")
 if status is not None and (status, location) != want_unsigned:
     problems.append(f"without the cookie / answered {(status, location)}, not {want_unsigned}")
 status, location, body = answer(signed, "with the cookie")
-if status is not None and (status != 200 or gear not in body):
-    problems.append(f"with the person's cookie / answered {status} {location}, not 200 with the shell's {gear}")
+if status is not None and (status != 200 or link not in body):
+    problems.append(f"with the person's cookie / answered {status} {location}, not 200 with the shell's {link}")
 for p in problems:
     print(p)
 sys.exit(1 if problems else 0)

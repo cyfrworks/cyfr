@@ -3,8 +3,8 @@
 
 defmodule PrismWeb.CommandPaletteLiveComponent do
   @moduledoc """
-  The command palette (⌘⇧K, the topbar's search icon, the drawer's
-  Search… row) — fuzzy-search across the mode's pages and, in `dev`, recent
+  The command palette (⌘⇧K, the topbar's search icon, Settings'
+  Search row) — fuzzy-search across the mode's pages and, in `dev`, recent
   activity, entries and tinctures. A typed search also lists the
   person's threads whose title holds it (`Aqua.threads/2`'s `title:`,
   over every thread of theirs), each opened on the desktop by its key
@@ -136,16 +136,16 @@ defmodule PrismWeb.CommandPaletteLiveComponent do
     items =
       cond do
         is_nil(ctx) ->
-          nav_items(mode)
+          nav_items(mode, false)
 
         Prism.Mode.dev?(mode) ->
-          nav_items(mode) ++
+          nav_items(mode, ctx.platform_admin) ++
             context_actions(socket.assigns[:active_context]) ++
             recent_request_items(ctx) ++
             tincture_items(ctx)
 
         true ->
-          nav_items(mode) ++ tincture_items(ctx)
+          nav_items(mode, ctx.platform_admin) ++ tincture_items(ctx)
       end
 
     socket
@@ -271,8 +271,9 @@ defmodule PrismWeb.CommandPaletteLiveComponent do
     |> Enum.filter(&String.contains?(String.downcase(&1.label), needle))
   end
 
-  defp nav_items(mode) do
-    for item <- PrismWeb.Nav.items(mode), do: nav_item(item.label, item.path, item.icon)
+  defp nav_items(mode, administrator?) do
+    for item <- PrismWeb.Nav.items(mode, administrator?),
+        do: nav_item(item.label, item.path, item.icon)
   end
 
   defp nav_item(label, path, icon) do

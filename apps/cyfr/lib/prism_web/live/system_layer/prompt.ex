@@ -8,8 +8,8 @@ defmodule PrismWeb.SystemLayer.Prompt do
       %{id: binary, kind: kind, action: Sanctum.Pairing.action() | nil, subject: map}
 
   `action` names the action the prompt confirms, from Sanctum's action
-  table (`Sanctum.Pairing.actions/0`): a credential entry and the
-  pairing prompt each name one; a confirmation whose record this
+  table (`Sanctum.Pairing.actions/0`): a credential entry names
+  one; a confirmation whose record this
   client could not read carries `nil`. Whether the change needs a fresh
   confirmation is decided where the change is, never by the prompt.
   `subject` is what the prompt shows and what its confirmation
@@ -35,10 +35,6 @@ defmodule PrismWeb.SystemLayer.Prompt do
       `share.create`. While it is shown the layer keeps the
       sheet's choice on it as `choice` (`Share.choice/2`); an arriving
       prompt carrying one is refused, so a choice ends with its prompt;
-    * `:pairing` — nothing: the prompt reads the person's paired clients
-      itself, and removes one through `pairing.remove` or allows a removed
-      device again through `pairing.allow_again` when the person asks
-      (`PrismWeb.SystemLayer.Pairing`);
     * `:request` — a frame's request of one of the person's own acts,
       under the action `:approval`: `operation`, its name (`tool.action`),
       and `args`, the call that runs once the person approves it,
@@ -97,7 +93,7 @@ defmodule PrismWeb.SystemLayer.Prompt do
   Anything else is refused as `:invalid_prompt`: nothing is drawn.
   """
 
-  @kinds [:credential_entry, :share, :pairing, :request, :confirmation, :question, :ask]
+  @kinds [:credential_entry, :share, :request, :confirmation, :question, :ask]
   @keys [:id, :kind, :action, :subject]
   @max_id_bytes 128
 
@@ -127,7 +123,6 @@ defmodule PrismWeb.SystemLayer.Prompt do
   @type kind ::
           :credential_entry
           | :share
-          | :pairing
           | :request
           | :confirmation
           | :question
@@ -282,7 +277,6 @@ defmodule PrismWeb.SystemLayer.Prompt do
   defp action(:share, :credential_sharing), do: :ok
   defp action(:request, :approval), do: :ok
   defp action(:question, :approval), do: :ok
-  defp action(:pairing, :pairing_revocation), do: :ok
   defp action(:ask, nil), do: :ok
 
   defp action(_kind, _action), do: {:error, :invalid_prompt}
@@ -339,8 +333,6 @@ defmodule PrismWeb.SystemLayer.Prompt do
        do: {:ok, subject},
        else: {:error, :invalid_prompt}
   end
-
-  defp subject(:pairing, subject) when map_size(subject) == 0, do: {:ok, %{}}
 
   defp subject(
          :confirmation,

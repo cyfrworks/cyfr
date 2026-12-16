@@ -48,7 +48,7 @@
 //                    and her vault offers nothing
 //   deny_person      Bea, in Traders, is offered Company AI's share and a
 //                    claim through it is admitted and counted; denied at the
-//                    door on the Settings page, she is offered nothing, the
+//                    door on Settings' People page, she is offered nothing, the
 //                    same claim is refused and counts nothing, and nothing of
 //                    a share changes
 //   admin_focus      no link on the administrator's page leads into Ana's
@@ -664,7 +664,7 @@ async function entryIds(page, vault, count) {
 // set up with it through its setup link, and the session their browser
 // then holds handed to run.sh (`admin_session`), which reads it from the
 // cookie: their person, athanor and route segment. The setup page asks
-// nothing: their Settings page names them from their first sign-in on,
+// nothing: Settings names them from their first sign-in on,
 // with the name home.test asked by their identifier at the registry it
 // names (dir.test).
 async function signUpAdmin(page) {
@@ -676,7 +676,7 @@ async function signUpAdmin(page) {
   adminSegment = session.segment || null;
   let named = null;
   if (adminSegment) {
-    await open(page, pagePath(adminSegment, "/settings"));
+    await open(page, pagePath(adminSegment, "/settings/account"));
     named = await page.locator('[data-test="identity-name"]').innerText({ timeout: 30_000 })
       .then((text) => text.trim()).catch(() => null);
   }
@@ -770,7 +770,7 @@ async function shareKey(page, vault, entryId, spec) {
   return { asked, shown, chosen, capped, shared, confirmation, key_on_page: holdsKey(await page.content()) };
 }
 
-// The door's form on the Settings page, its value typed, then `action`
+// The door's form on Settings' People page, its value typed, then `action`
 // (allow or deny) clicked once the button carries it.
 async function door(page, settings, value, action) {
   await open(page, settings);
@@ -981,7 +981,7 @@ async function main() {
     // -----------------------------------------------------------------------
     const passkey = await signUpAdmin(admin);
     record.share_key = { passkey };
-    settings = pagePath(adminSegment, "/settings");
+    settings = pagePath(adminSegment, "/settings/people");
     vault = pagePath(adminSegment, "/vault");
     const madeAi = await createKey(admin, vault, AI);
     record.share_key.ai = madeAi;
@@ -1345,7 +1345,7 @@ async function main() {
         claimAnswer(beaAfter, [{ admitted: false, refusal: "denied" }]) && same(deniedLines, linesDenied) &&
         deniedState.held,
       "Bea, in Traders, is offered Company AI's share and her claim through it is admitted and counted; denied at " +
-        "the door on the Settings page, she is offered nothing, the same claim is refused as denied and counts " +
+        "the door on Settings' People page, she is offered nothing, the same claim is refused as denied and counts " +
         "nothing, and no share changes; the whole state is the model before and after",
       { bea_before: beaBefore, bea_after: beaAfter, shared_by_you: deniedLines, offered_state: offeredState.compared,
         state: deniedState.compared })) return;

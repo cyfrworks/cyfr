@@ -735,6 +735,30 @@ defmodule Sanctum.SignInTest do
       assert {:ok, []} = SignIn.waiting(ctx, nil)
     end
 
+    test "one a device decided is listed no more, and still counts against the bound",
+         %{account: account, ctx: ctx, other: other} do
+      refs =
+        for _ <- 1..SignIn.max_waiting() do
+          {request, _url} = minted(:sign_in, other)
+          {answer, _passkey} = offer(request, account)
+          assert {:ok, %{waiting: code}} = answered(answer, other)
+          {:ok, waiting} = SignIn.waiting(ctx, nil)
+          Enum.find(waiting, &(&1.code == code)).ref
+        end
+
+      [decided | _] = refs
+      assert :ok = SignIn.settle(ctx, decided)
+      assert :ok = SignIn.settle(ctx, decided)
+      assert :ok = SignIn.settle(ctx, "another-ref")
+      assert {:ok, []} = SignIn.waiting(ctx, decided)
+      {:ok, left} = SignIn.waiting(ctx, nil)
+      assert Enum.sort(Enum.map(left, & &1.ref)) == Enum.sort(refs -- [decided])
+
+      {request, _url} = minted(:sign_in, other)
+      {answer, _passkey} = offer(request, account)
+      assert {:error, :too_many_waiting} = answered(answer, other)
+    end
+
     test "a device that adds another waiting passkey than the browser's page showed signs that browser in nowhere",
          %{dir: dir, account: account, ctx: ctx, other: other} do
       {first, _url} = minted(:sign_in, other)

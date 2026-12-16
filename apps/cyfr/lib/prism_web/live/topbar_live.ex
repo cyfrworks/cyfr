@@ -7,9 +7,12 @@ defmodule PrismWeb.TopbarLive do
   layout, remounted with every page: the brand (back to the canvas the
   desktop shows, at its thread's address: `PrismWeb.ShellLive`'s
   `show_canvas`),
-  the link to the person's Aqua page, the drawer button (the Dashboard's
-  pages, each opening over the desktop), a search icon for the palette,
-  the person, how many files
+  the link to the person's Aqua page, the Settings button (the window of
+  icons, `PrismWeb.SettingsLive`), a search icon for the palette,
+  the person, that they administer this CYFR, with the way to its setup
+  page, until they close it, how many passkeys wait to be added to their account
+  (`PrismWeb.WaitingPasskeys`; while Settings covers the bar, said in
+  Settings' own header, `#settings-notices`, instead), how many files
   people have offered the person and wait for their answer (`file.offers`,
   read again whenever their own topic, `Cyfr.Bus.file_offers/1`, says one
   moved), how many of the person's confirmations, reagents' questions and
@@ -57,6 +60,7 @@ defmodule PrismWeb.TopbarLive do
 
   alias Cyfr.Bus
   alias Cyfr.Bus.Notify
+  alias PrismWeb.WaitingPasskeys
 
   @recent_requests_limit 5
   @recent_tincture_limit 5
@@ -88,6 +92,8 @@ defmodule PrismWeb.TopbarLive do
       if is_binary(ctx.user_id),
         do: Bus.subscribe_global(ctx.instance, Bus.file_offers(ctx.user_id))
 
+      WaitingPasskeys.subscribe(ctx)
+
       if ui_mode == "dev", do: subscribe_indicators(ctx)
       send(self(), :load_topbar)
     end
@@ -107,7 +113,10 @@ defmodule PrismWeb.TopbarLive do
      |> assign(:ui_mode, ui_mode)
      |> assign(:athanor_route, PrismWeb.Focus.route_of(ctx))
      |> assign(:platform_requests, 0)
+     |> assign(:administers, false)
      |> assign(:offers_waiting, 0)
+     |> assign(:passkeys_waiting, 0)
+     |> assign(:settings, session["settings"] == true)
      |> assign(:answers_waiting, 0)
      |> assign(:hearing, nil)
      |> assign(:open_popover, nil)
@@ -140,7 +149,7 @@ defmodule PrismWeb.TopbarLive do
   end
 
   # How many people wait at the door — an operator's number, nobody else's.
-  # The chip is a cue to Settings; a read that fails keeps it, saying the
+  # The chip is a cue to Settings' People; a read that fails keeps it, saying the
   # requests could not be read, so a pending request never vanishes.
   defp platform_requests(%{platform_admin: true, instance: instance}) do
     case Sanctum.Door.Store.requests(instance) do
@@ -150,6 +159,27 @@ defmodule PrismWeb.TopbarLive do
   end
 
   defp platform_requests(_ctx), do: 0
+
+  # Whether the bar tells an administrator that they are one: until they
+  # close it here (`users.prefs`' `admin_setup_closed`). It is told to each
+  # of them, since nothing records who was first.
+  defp administers?(%{platform_admin: true, user_id: user_id} = ctx) when is_binary(user_id) do
+    case Sanctum.Tenancy.Users.get(ctx.instance, user_id) do
+      {:ok, user} -> Sanctum.Tenancy.Users.prefs(user)["admin_setup_closed"] != true
+      _unread -> false
+    end
+  end
+
+  defp administers?(_ctx), do: false
+
+  # How many passkeys browsers offered wait for a device of the person's. A
+  # read that fails shows none: the Devices page says it failed.
+  defp load_passkeys_waiting(socket) do
+    case WaitingPasskeys.read(socket.assigns.context) do
+      {:ok, waiting} -> assign(socket, :passkeys_waiting, length(waiting))
+      {:error, _unread} -> assign(socket, :passkeys_waiting, 0)
+    end
+  end
 
   # ============================================================================
   # Events
@@ -164,6 +194,16 @@ defmodule PrismWeb.TopbarLive do
   # The count's press: what waits is read again as the cards come back.
   def handle_event("count_answers", _params, socket),
     do: {:noreply, load_answers_waiting(socket)}
+
+  def handle_event("administers_close", _params, %{assigns: %{context: ctx}} = socket) do
+    with {:ok, user} <- Sanctum.Tenancy.Users.get(ctx.instance, ctx.user_id),
+         {:ok, _user} <-
+           Sanctum.Tenancy.Users.put_prefs(ctx.instance, user, %{"admin_setup_closed" => true}) do
+      {:noreply, assign(socket, :administers, false)}
+    else
+      _unwritten -> {:noreply, put_flash(socket, :error, "Couldn't save that just now.")}
+    end
+  end
 
   def handle_event("close_popover", _params, socket) do
     {:noreply, assign(socket, :open_popover, nil)}
@@ -180,6 +220,8 @@ defmodule PrismWeb.TopbarLive do
     socket =
       socket
       |> assign(:platform_requests, platform_requests(ctx))
+      |> assign(:administers, administers?(ctx))
+      |> load_passkeys_waiting()
       |> load_offers_waiting()
       |> hear_answers()
       |> load_initial_state()
@@ -249,6 +291,23 @@ defmodule PrismWeb.TopbarLive do
   def handle_info(%Notify{athanor_id: :platform}, socket) do
     {:noreply, assign(socket, :platform_requests, platform_requests(socket.assigns.context))}
   end
+
+  # A passkey was offered or decided, one's time ended, or a session of the
+  # person's began, as the first sign-in with one added does.
+  def handle_info(%Notify{kind: :passkey_waiting}, socket),
+    do: {:noreply, load_passkeys_waiting(socket)}
+
+  def handle_info(:waiting_passkeys, socket), do: {:noreply, load_passkeys_waiting(socket)}
+
+  def handle_info(
+        %Bus.Session{user_id: user_id},
+        %{assigns: %{passkeys_waiting: count, context: %{user_id: user_id}}} = socket
+      )
+      when count > 0,
+      do: {:noreply, load_passkeys_waiting(socket)}
+
+  def handle_info(%Bus.Session{}, socket), do: {:noreply, socket}
+  def handle_info(%Notify{}, socket), do: {:noreply, socket}
 
   # An offer of several files is announced once per file: the messages
   # already queued behind this one ask for the same count.
@@ -613,19 +672,18 @@ defmodule PrismWeb.TopbarLive do
       >
         {Phoenix.Flash.get(@flash, kind)}
       </div>
-      <!-- The drawer, the brand, the person's Aqua -->
-      <div class="flex items-center gap-2 lg:w-[15rem] lg:pl-1">
-        <button
+      <!-- Settings, the brand, the person's Aqua -->
+      <div class="flex shrink-0 items-center gap-2 lg:w-[15rem] lg:pl-1">
+        <.link
           :if={@authenticated}
-          type="button"
-          id="open-drawer"
-          phx-click={Phoenix.LiveView.JS.dispatch("cyfr:open-sheet", to: "#drawer")}
+          id="open-settings"
+          navigate={PrismWeb.Nav.href("/settings", @athanor_route)}
           class="rounded-md p-1.5 text-gray-400 hover:bg-gray-800 hover:text-gray-200"
-          aria-label="Open menu"
-          title="Menu"
+          aria-label="Settings"
+          title="Settings"
         >
           <.icon name="menu" class="h-5 w-5" />
-        </button>
+        </.link>
         <button
           id="brand"
           type="button"
@@ -645,11 +703,44 @@ defmodule PrismWeb.TopbarLive do
         </.link>
       </div>
 
-      <div class="flex items-center gap-2">
+      <div class="flex min-w-0 items-center gap-2">
+        <!-- Until an administrator closes it, that they are one -->
+        <span
+          :if={@administers and @context.platform_admin}
+          id="administers"
+          class="inline-flex min-w-0 items-center overflow-hidden rounded-full bg-blue-500/20 text-[11px] text-blue-200"
+        >
+          <.link
+            navigate={PrismWeb.Focus.path(@athanor_route, "/settings/setup")}
+            class="truncate rounded-l-full py-0.5 pl-2 pr-1 hover:bg-blue-500/30"
+            title="You administer this CYFR: set it up for the people you let in"
+          >
+            <span class="sm:hidden">Administrator</span>
+            <span class="hidden sm:inline">You administer this CYFR</span>
+          </.link>
+          <button
+            type="button"
+            id="administers-close"
+            phx-click="administers_close"
+            class="shrink-0 rounded-r-full py-0.5 pl-1 pr-2 hover:bg-blue-500/30"
+            aria-label="Do not show this again"
+            title="Do not show this again"
+          >
+            ×
+          </button>
+        </span>
+        <!-- A passkey a browser offered, until a device adds it or it expires -->
+        <.passkey_waiting
+          :if={@passkeys_waiting > 0 and not @settings}
+          athanor_route={@athanor_route}
+        />
+        <.portal :if={@settings} id="passkeys-waiting-portal" target="#settings-notices">
+          <.passkey_waiting :if={@passkeys_waiting > 0} athanor_route={@athanor_route} />
+        </.portal>
         <!-- Door requests: an operator's chip -->
         <.link
           :if={@platform_requests == :unread or @platform_requests > 0}
-          navigate={PrismWeb.Focus.path(@athanor_route, "/settings")}
+          navigate={PrismWeb.Focus.path(@athanor_route, "/settings/people")}
           id="door-requests"
           class="inline-flex items-center gap-1 rounded-full bg-amber-500/20 px-2 py-0.5 text-[11px] text-amber-200 hover:bg-amber-500/30"
           title="People waiting for sign-in approval"
@@ -1023,6 +1114,8 @@ defmodule PrismWeb.TopbarLive do
               </div>
             </dl>
             <.link
+              :if={!PrismWeb.DeviceUnlockController.shell?(@context)}
+              id="topbar-sign-out"
               href={~p"/auth/logout"}
               method="post"
               class="mt-3 flex items-center justify-center gap-2 rounded-md border border-gray-700 px-3 py-1.5 text-xs text-gray-300 hover:bg-gray-800 hover:text-white transition-colors"
@@ -1110,6 +1203,21 @@ defmodule PrismWeb.TopbarLive do
         {render_slot(@popover)}
       </div>
     </div>
+    """
+  end
+
+  attr :athanor_route, :string, default: nil
+
+  defp passkey_waiting(assigns) do
+    ~H"""
+    <.link
+      navigate={PrismWeb.Focus.path(@athanor_route, "/settings/devices")}
+      id="passkeys-waiting"
+      class="inline-flex shrink-0 items-center gap-1 rounded-full bg-violet-500/20 px-2 py-0.5 text-[11px] text-violet-200 hover:bg-violet-500/30"
+      title="A browser asks to add a passkey to your account"
+    >
+      <span class="h-1.5 w-1.5 rounded-full bg-violet-400" /> Passkey waiting
+    </.link>
     """
   end
 end

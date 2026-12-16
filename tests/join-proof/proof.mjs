@@ -52,10 +52,10 @@ const ask = (request, options) => askRunSh(request, { outDir, timeoutMs: 300_000
 
 const atH = async (identifier) => (await ask({ op: "people" })).people.find((p) => p.identifier === identifier) || null;
 
-// An invitation the operator makes on H's Settings page: the link it shows
+// An invitation the operator makes on H's People page, in Settings: the link it shows
 // once, its code joined to the secrets.
 async function invite(page, segment) {
-  await page.goto(`${H.origin}/a/${encodeURIComponent(segment)}/settings`);
+  await page.goto(`${H.origin}/a/${encodeURIComponent(segment)}/settings/people`);
   await page.waitForSelector(".phx-connected", { timeout: 60_000 });
   await page.locator('[data-test="invitation-create"]').click();
   const link = (await page.locator('[data-test="invitation-link"]').textContent({ timeout: 30_000 })).trim();

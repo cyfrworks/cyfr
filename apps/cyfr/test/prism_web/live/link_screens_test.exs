@@ -1,33 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-defmodule PrismWeb.LinkScreensTest.Host do
-  @moduledoc false
-  # A page mounted through the context guard, holding the layer as the
-  # shell does, and showing the prompts it is sent.
-  use Phoenix.LiveView
-
-  on_mount {CyfrWeb.ContextGuard, :protected}
-
-  @impl true
-  def mount(_params, _session, socket), do: {:ok, socket}
-
-  @impl true
-  def handle_info({:prompt, prompt}, socket) do
-    PrismWeb.SystemLayer.show("system-layer", prompt)
-    {:noreply, socket}
-  end
-
-  def handle_info(_message, socket), do: {:noreply, socket}
-
-  @impl true
-  def render(assigns) do
-    ~H"""
-    <.live_component module={PrismWeb.SystemLayer} id="system-layer" context={@context} listen />
-    """
-  end
-end
-
 defmodule PrismWeb.LinkScreensTest do
   @moduledoc """
   The screens of the link's device list. Settings' invitation form and a
@@ -51,7 +24,6 @@ defmodule PrismWeb.LinkScreensTest do
   import Prima.Test.Wait
 
   alias Arca.Schemas.{Invitation, PairedClient}
-  alias PrismWeb.LinkScreensTest.Host
   alias Sanctum.Link
   alias Sanctum.TestContext.Authenticator
 
@@ -95,7 +67,7 @@ defmodule PrismWeb.LinkScreensTest do
       key = key()
       %{code: code, check: check} = Link.code(hex(key))
 
-      {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings")
+      {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings/people")
       assert has_element?(view, ~s([data-test="invitation-server-link"]), @link)
       refute has_element?(view, ~s([data-test="invitation-server-link-none"]))
 
@@ -217,7 +189,7 @@ defmodule PrismWeb.LinkScreensTest do
       {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
       request = Link.request(hex(key()))
 
-      {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings")
+      {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings/people")
 
       for typed <- ["cyfr-jo", "cyfr-joi", "cyfr-join", request] do
         view
@@ -365,13 +337,7 @@ defmodule PrismWeb.LinkScreensTest do
           relayed_peer => "relay"
         })
 
-      {:ok, view, _html} =
-        live_isolated(conn, Host, session: view_session(%{"athanor_id" => athanor.id}))
-
-      send(
-        view.pid,
-        {:prompt, %{id: "pairing-1", kind: :pairing, action: :pairing_revocation, subject: %{}}}
-      )
+      {view, _html} = mount_athanor(conn, "/settings/devices")
 
       wait_until(
         fn ->
@@ -399,7 +365,7 @@ defmodule PrismWeb.LinkScreensTest do
       link!(@link)
       :ok = Link.reconcile(Arca.Test.SuiteBoot.instance(), %{peer => "relay"})
 
-      {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings")
+      {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings/people")
 
       wait_until(
         fn -> has_element?(view, ~s([data-test="install-path"])) end,
@@ -431,7 +397,7 @@ defmodule PrismWeb.LinkScreensTest do
       assert row.user_id == ada.user_id
       Cyfr.Test.Sandbox.end_views()
 
-      {other, _html} = build_conn() |> log_in_user(ada) |> mount_athanor("/settings")
+      {other, _html} = build_conn() |> log_in_user(ada) |> mount_athanor("/settings/people")
       refute has_element?(other, ~s([data-test="installs"]))
       refute render(other) =~ Link.code(peer).code
       Cyfr.Test.Sandbox.end_views()
@@ -446,18 +412,11 @@ defmodule PrismWeb.LinkScreensTest do
       athanor = seated_athanor()
       authenticator = Sanctum.TestContext.passkey!(user.user_id)
 
-      {:ok, view, _html} =
-        live_isolated(conn, Host, session: view_session(%{"athanor_id" => athanor.id}))
-
-      send(
-        view.pid,
-        {:prompt, %{id: "pairing-1", kind: :pairing, action: :pairing_revocation, subject: %{}}}
-      )
+      {view, _html} = mount_athanor(conn, "/settings/devices")
 
       wait_until(
         fn ->
-          has_element?(view, ~s([data-test="pairing-install"])) and
-            not has_element?(view, ~s([data-test="pairing-reading"]))
+          has_element?(view, ~s([data-test="pairing-install"]))
         end,
         2_000,
         "the Devices list"
@@ -474,19 +433,13 @@ defmodule PrismWeb.LinkScreensTest do
          %{conn: conn, view: view} do
       help = view |> element(~s([data-test="pairing-install-help"])) |> render()
       assert help =~ "This is for your own devices."
-      refute help =~ "Invitation links"
+      refute help =~ "invitation link"
 
       admin = test_user()
       {:ok, _} = Sanctum.TestContext.ensure_platform(admin.user_id)
       conn = log_in_user(conn, admin)
 
-      {:ok, admin_view, _html} =
-        live_isolated(conn, Host, session: view_session(%{"athanor_id" => seated_athanor().id}))
-
-      send(
-        admin_view.pid,
-        {:prompt, %{id: "pairing-1", kind: :pairing, action: :pairing_revocation, subject: %{}}}
-      )
+      {admin_view, _html} = mount_athanor(conn, "/settings/devices")
 
       wait_until(
         fn -> has_element?(admin_view, ~s([data-test="pairing-install-help"])) end,
@@ -497,8 +450,10 @@ defmodule PrismWeb.LinkScreensTest do
       help = admin_view |> element(~s([data-test="pairing-install-help"])) |> render()
       assert help =~ "This is for your own devices."
 
-      assert help =~
-               ~r/To let another person in, make an invitation link for them in Settings, under\s+Invitation links\./
+      assert String.replace(text(help), ~r{\s+}, " ") =~
+               "To let another person in, make an invitation link for them on the People page."
+
+      assert help =~ ~r{href="[^"]*/settings/people"}
     end
 
     # A passkey's proof given from this client, as the account pages
@@ -542,7 +497,7 @@ defmodule PrismWeb.LinkScreensTest do
 
     defp listed!(view, code) do
       wait_until(
-        fn -> has_element?(view, ~s([data-test="pairing-client-name"]), "CYFR app " <> code) end,
+        fn -> has_element?(view, ~s([data-test="device-name"]), "CYFR app " <> code) end,
         2_000,
         "the installation listed by its code"
       )

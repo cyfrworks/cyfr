@@ -145,7 +145,11 @@ defmodule Cyfr.Bus do
       match: {:exact, "bus:requests"},
       template: "tenant:<athanor_id>:bus:requests",
       producers: ["Cyfr.TelemetryBridge"],
-      consumers: ["PrismWeb.ActivitiesLive", "PrismWeb.SettingsLive", "PrismWeb.TopbarLive"],
+      consumers: [
+        "PrismWeb.ActivitiesLive",
+        "PrismWeb.SettingsLive.SystemLive",
+        "PrismWeb.TopbarLive"
+      ],
       reason: "an /mcp request of the athanor was answered, so its call log grew"
     },
     %{
@@ -400,6 +404,7 @@ defmodule Cyfr.Bus do
         "PrismWeb.AquaPanelLive",
         "PrismWeb.AquaLive",
         "PrismWeb.ThreadPaneLive",
+        "PrismWeb.WaitingPasskeys",
         "Aqua.Runner"
       ],
       reason: "the athanor's fan-in: what its person's open views hear happened"
@@ -599,10 +604,10 @@ defmodule Cyfr.Bus do
       match: {:exact, "sanctum:sessions"},
       template: "sanctum:sessions",
       producers: ["Cyfr.TelemetryBridge"],
-      consumers: ["CyfrWeb.ContextGuard", "PrismWeb.SystemLayer.Listener"],
+      consumers: ["CyfrWeb.ContextGuard"],
       reason:
-        "an internal auth signal keyed by person; a revocation reaches every socket, and a " <>
-          "shown Devices list is read again"
+        "an internal auth signal keyed by person; a revocation reaches every socket, and " <>
+          "a session begun goes on to the view, whose lists of people and devices follow it"
     },
     %{
       key: :frame_credentials,
@@ -714,7 +719,7 @@ defmodule Cyfr.Bus do
       match: {:exact, "platform:notify"},
       template: "platform:notify",
       producers: ["Cyfr.TelemetryBridge"],
-      consumers: ["PrismWeb.SettingsLive", "PrismWeb.TopbarLive"],
+      consumers: ["PrismWeb.SettingsLive.PeopleLive", "PrismWeb.TopbarLive"],
       reason: "the audience is the operator, outside any athanor"
     },
     %{
@@ -807,10 +812,10 @@ defmodule Cyfr.Bus do
       match: {:exact, "cyfr:settings_changed"},
       template: "cyfr:settings_changed",
       producers: ["Cyfr.Platform.Settings"],
-      consumers: ["PrismWeb.SettingsLive"],
+      consumers: ["PrismWeb.SettingsLive.PlatformLive"],
       reason:
         "the platform settings are a CYFR's, not an athanor's: a committed write, " <>
-          "which the Settings page lists again"
+          "which Settings' Platform page lists again"
     },
     %{
       key: :shares,

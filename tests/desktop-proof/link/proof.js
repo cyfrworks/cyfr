@@ -118,7 +118,9 @@ async function linkPhase() {
   await select(HOME)
   await contentAt(atDevice, "the device's pages at x.test")
   w = await unlockTo(HOME, passphrase)
-  await js(w.webContents, `document.querySelector('[data-test="shell-devices"]').click(); 1`)
+  await js(w.webContents, `document.querySelector("#open-settings").click(); 1`)
+  await waitFor(() => js(w.webContents, `!!document.querySelector("#settings-icon-devices")`), "Settings' icons")
+  await js(w.webContents, `document.querySelector("#settings-icon-devices").click(); 1`)
   await waitFor(() => js(w.webContents, `!!document.querySelector('[data-test="pairing-install-entry"]')`), "Devices")
   await js(w.webContents, `(() => { const i = document.querySelector('[data-test="pairing-install-entry"]'); i.value = ${literal(first.request)};
     i.dispatchEvent(new Event("input", {bubbles: true})); document.querySelector('[data-test="pairing-install"]').requestSubmit(); return 1 })()`)
@@ -133,7 +135,7 @@ async function linkPhase() {
   // The installation's row is named by its code, the one the chooser
   // showed in groups of four.
   const named = "CYFR app " + first.code.replaceAll(" ", "")
-  const installs = await waitFor(() => js(w.webContents, `(() => { const n = [...document.querySelectorAll('[data-test="pairing-client-name"]')]
+  const installs = await waitFor(() => js(w.webContents, `(() => { const n = [...document.querySelectorAll('[data-test="device-name"]')]
     .map((x) => x.textContent.trim()).filter((t) => t.startsWith("CYFR app")); return n.length ? n : null })()`), "the installation on Devices")
   row("approved", installs.length === 1 && installs[0] === named,
     "Devices takes the pasted request, confirmed on this device, and lists the installation by the code it showed", {installs, named})

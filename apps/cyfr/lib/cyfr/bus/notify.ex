@@ -26,7 +26,8 @@ defmodule Cyfr.Bus.Notify do
     :execution_failed,
     :schedule_failed,
     :passkey_registered,
-    :passkey_recovered
+    :passkey_recovered,
+    :passkey_waiting
   ]
 
   @payload_keys [
@@ -50,6 +51,7 @@ defmodule Cyfr.Bus.Notify do
           | :schedule_failed
           | :passkey_registered
           | :passkey_recovered
+          | :passkey_waiting
 
   @type t :: %__MODULE__{
           instance: Prima.Instance.t() | nil,

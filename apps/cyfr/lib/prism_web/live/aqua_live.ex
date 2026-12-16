@@ -161,7 +161,6 @@ defmodule PrismWeb.AquaLive do
       |> assign(:said, %{})
       # Check again's run while it is out: its monitor.
       |> assign(:checking_all, nil)
-      |> assign(:admin_next, admin_next?(socket.assigns[:context]))
 
     # Subscribe before the load asks whether the athanor is ready: a fill
     # that finishes in between must still reach this page.
@@ -620,18 +619,6 @@ defmodule PrismWeb.AquaLive do
 
   defp count([_one]), do: "one model"
   defp count(ids), do: "#{length(ids)} models"
-
-  # The administrator's own setup follows Aqua's until they have seen it
-  # (`users.prefs`' `admin_setup_seen`, which Settings writes).
-  defp admin_next?(%Sanctum.Context{platform_admin: true, user_id: user_id} = ctx)
-       when is_binary(user_id) do
-    case Sanctum.Tenancy.Users.get(ctx.instance, user_id) do
-      {:ok, user} -> Sanctum.Tenancy.Users.prefs(user)["admin_setup_seen"] != true
-      _unread -> false
-    end
-  end
-
-  defp admin_next?(_ctx), do: false
 
   # Shape: %{"models" => %{provider => [ids]}, "refs" => %{...}}. Only
   # the page's latest ask decides what it says: an answer of an earlier
@@ -1577,15 +1564,6 @@ defmodule PrismWeb.AquaLive do
           down={@down}
         />
       </div>
-
-      <p :if={@admin_next} data-test="admin-next" class="text-xs">
-        <.link
-          navigate={PrismWeb.Focus.path(@athanor, "/settings?setup=1")}
-          class="text-indigo-300 hover:underline"
-        >
-          Next: set up this CYFR for the people you let in
-        </.link>
-      </p>
 
       <.live_component module={NotesComponent} id="aqua-notes-section" context={@context} />
 

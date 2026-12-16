@@ -256,7 +256,7 @@ defmodule PrismWeb.AnswersRunsTest do
     {:ok, own} =
       Sanctum.Tenancy.Athanors.get_by_owner(Arca.Test.SuiteBoot.instance(), ops.user_id)
 
-    {view, _html} = build_conn() |> log_in_user(ops) |> mount_athanor("/settings", own)
+    {view, _html} = build_conn() |> log_in_user(ops) |> mount_athanor("/settings/people", own)
 
     LeastAnswers.serve(Opus.Programs.Operations, fn ->
       render_click(view, "door_remove_disk", %{"person" => "usr_least"})

@@ -229,7 +229,33 @@ defmodule Prism.Router do
             live "/api-keys", ApiKeysLive, :index, metadata: %{auth: :browser_authenticated}
             live "/webhooks", WebhooksLive, :index, metadata: %{auth: :browser_authenticated}
             live "/schedules", SchedulesLive, :index, metadata: %{auth: :browser_authenticated}
+            # Settings: the window of icons, and each of its own pages.
             live "/settings", SettingsLive, :index, metadata: %{auth: :browser_authenticated}
+
+            live "/settings/account", SettingsLive.AccountLive, :index,
+              metadata: %{auth: :browser_authenticated}
+
+            live "/settings/devices", SettingsLive.DevicesLive, :index,
+              metadata: %{auth: :browser_authenticated}
+
+            live "/settings/preferences", SettingsLive.PreferencesLive, :index,
+              metadata: %{auth: :browser_authenticated}
+
+            live "/settings/people", SettingsLive.PeopleLive, :index,
+              metadata: %{auth: :browser_authenticated}
+
+            live "/settings/platform", SettingsLive.PlatformLive, :index,
+              metadata: %{auth: :browser_authenticated}
+
+            live "/settings/memory", SettingsLive.MemoryLive, :index,
+              metadata: %{auth: :browser_authenticated}
+
+            live "/settings/setup", SettingsLive.SetupLive, :index,
+              metadata: %{auth: :browser_authenticated}
+
+            live "/settings/system", SettingsLive.SystemLive, :index,
+              metadata: %{auth: :browser_authenticated}
+
             live "/programs", ProgramsLive, :index, metadata: %{auth: :browser_authenticated}
             live "/mcp-servers", McpServersLive, :index, metadata: %{auth: :browser_authenticated}
             live "/tips", TipsLive, :index, metadata: %{auth: :browser_authenticated}

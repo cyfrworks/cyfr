@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -64,6 +65,7 @@ type fakeHome struct {
 	confirmed []map[string]any
 	pending   map[string]map[string]any // ref -> record
 	waiting   map[string]map[string]any // ref -> a passkey a browser asks to add
+	settled   []string                  // the refs a device said were decided
 	// ticket, when set, is what an unlock's proof is answered in place of
 	// the ticket for the session it reserved.
 	ticket func(session string) map[string]any
@@ -594,6 +596,9 @@ func (h *fakeHome) intent(op string, args, binding map[string]any) (any, any) {
 			return map[string]any{"waiting": []any{rec}}, nil
 		}
 		return map[string]any{"waiting": []any{}}, nil
+	case "pairing.settle":
+		h.settled = append(h.settled, stringOf(args, "ref"))
+		return map[string]any{"ref": args["ref"]}, nil
 	case "confirmation.request":
 		ref, _ := args["ref"].(string)
 		rec := h.pending[ref]
@@ -623,6 +628,13 @@ func (h *fakeHome) intent(op string, args, binding map[string]any) (any, any) {
 		return map[string]any{"ref": args["ref"], "state": "confirmed"}, nil
 	}
 	return nil, map[string]any{"class": "unknown"}
+}
+
+// decided is the refs a device said were decided.
+func (h *fakeHome) decided() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.settled)
 }
 
 // answered is whether answer is the device's signature, by the key the

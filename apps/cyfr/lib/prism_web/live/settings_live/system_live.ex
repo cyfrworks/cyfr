@@ -1,0 +1,196 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+defmodule PrismWeb.SettingsLive.SystemLive do
+  @moduledoc """
+  Settings' System page: this CYFR's version, uptime and services, as
+  anyone signed in reads them (`system.status`), and the calls made in the
+  person's own athanor in the last hour (`call_log.stats`), read again as
+  each call is announced.
+  """
+
+  use PrismWeb, :live_view
+
+  @behaviour PrismWeb.SystemLayer.Hook
+  on_mount PrismWeb.SystemLayer.Hook
+
+  import PrismWeb.SettingsLive.Page, only: [page: 1]
+
+  @impl true
+  def mount(_params, _session, socket) do
+    if connected?(socket) do
+      actor = Sanctum.Context.actor(socket.assigns.context)
+      Cyfr.Bus.subscribe(actor, Cyfr.Bus.requests(actor))
+      # Paint first: the system's status probes the registry.
+      send(self(), :load)
+    end
+
+    {:ok,
+     socket
+     |> assign(:page_title, "System")
+     |> assign(:active_nav, "system")
+     |> assign(:loading, true)
+     |> assign(:system_status, nil)
+     |> assign(:log_stats, %{total: 0, errors: 0, avg_duration_ms: 0, error_rate: 0.0})}
+  end
+
+  @impl true
+  def handle_info(:load, socket),
+    do: {:noreply, socket |> load_system_status() |> load_log_stats() |> assign(:loading, false)}
+
+  def handle_info(%Cyfr.Bus.Request{}, socket) do
+    {:noreply, load_log_stats(socket)}
+  end
+
+  def handle_info(msg, socket) do
+    Prima.LoggerContext.unexpected(__MODULE__, msg, :debug)
+    {:noreply, socket}
+  end
+
+  defp load_system_status(socket) do
+    case call_tool(socket, "system.status", %{}) do
+      {:ok, status} -> assign(socket, :system_status, status)
+      {:error, _} -> assign(socket, :system_status, %{})
+    end
+  end
+
+  defp load_log_stats(socket) do
+    case call_tool(socket, "call_log.stats", %{}) do
+      {:ok, stats} ->
+        assign(socket, :log_stats, %{
+          total: stats[:total] || 0,
+          errors: stats[:errors] || 0,
+          avg_duration_ms: stats[:avg_duration_ms] || 0,
+          error_rate: stats[:error_rate] || 0.0
+        })
+
+      _ ->
+        socket
+    end
+  end
+
+  defp services_map(nil), do: %{}
+  defp services_map(services) when is_map(services), do: services
+  defp services_map(_), do: %{}
+
+  defp service_dot("ok"), do: "bg-green-400"
+  defp service_dot("error"), do: "bg-red-400"
+  defp service_dot("degraded"), do: "bg-yellow-400"
+  defp service_dot(_), do: "bg-gray-400"
+
+  defp format_uptime(nil), do: "-"
+
+  defp format_uptime(seconds) when is_number(seconds) do
+    cond do
+      seconds >= 86400 ->
+        days = div(trunc(seconds), 86400)
+        hours = div(rem(trunc(seconds), 86400), 3600)
+        "#{days}d #{hours}h"
+
+      seconds >= 3600 ->
+        hours = div(trunc(seconds), 3600)
+        mins = div(rem(trunc(seconds), 3600), 60)
+        "#{hours}h #{mins}m"
+
+      seconds >= 60 ->
+        mins = div(trunc(seconds), 60)
+        secs = rem(trunc(seconds), 60)
+        "#{mins}m #{secs}s"
+
+      true ->
+        "#{trunc(seconds)}s"
+    end
+  end
+
+  defp format_uptime(_), do: "-"
+  @impl true
+  def render(assigns) do
+    services = services_map(f(assigns.system_status, :services))
+    mcp = f(assigns.system_status, :mcp) || %{}
+
+    assigns =
+      assigns
+      |> assign(:services, services)
+      |> assign(:mcp, mcp)
+
+    ~H"""
+    <.page title="System" context={@context} loading={@loading}>
+      <.card>
+        <h3 class="text-sm font-medium text-gray-400 mb-4">System Status</h3>
+        <%!-- Two to a row at every width: the page opens in a window narrower
+                than the screen, and a version such as 0.6.0-alpha.19 is shown
+                whole on one line. --%>
+        <div class="grid grid-cols-2 gap-4">
+          <div>
+            <dt class="text-xs text-gray-500 uppercase">Version</dt>
+            <dd data-test="version" class="text-sm text-white mt-1 font-mono whitespace-nowrap">
+              {f(@system_status, :version) || "-"}
+            </dd>
+          </div>
+          <div>
+            <dt class="text-xs text-gray-500 uppercase">Uptime</dt>
+            <dd class="text-2xl font-bold text-white mt-1">
+              {format_uptime(f(@system_status, :uptime_seconds))}
+            </dd>
+          </div>
+          <div>
+            <dt class="text-xs text-gray-500 uppercase">MCP Protocol</dt>
+            <dd class="text-sm text-white mt-1 font-mono">
+              {f(@mcp, :protocol_version) || "-"}
+            </dd>
+            <dd class="text-xs text-gray-500 mt-0.5">
+              {f(@mcp, :tools_count) || 0} tools, {f(@mcp, :resources_count) ||
+                0} resources
+            </dd>
+          </div>
+        </div>
+      </.card>
+
+      <%!-- Services --%>
+      <.card :if={@services != %{}}>
+        <h3 class="text-sm font-medium text-gray-400 mb-4">Services</h3>
+        <div class="flex flex-wrap gap-x-4 gap-y-2">
+          <%= for {name, status} <- Enum.sort(@services) do %>
+            <span class="flex items-center gap-1.5">
+              <span class={["h-2 w-2 rounded-full", service_dot(to_string(status))]} />
+              <span class="text-sm text-gray-300">{name}</span>
+            </span>
+          <% end %>
+        </div>
+      </.card>
+
+      <%!-- The person's own athanor's requests in the last hour --%>
+      <.card>
+        <section id="request-stats">
+          <h3 class="text-sm font-medium text-gray-400 mb-1">Your requests, last hour</h3>
+          <p class="text-xs text-gray-500 mb-4">
+            The calls made in your own athanor in the last hour, by you, your tinctures, schedules
+            and API keys, and how many failed. Each call, a failed one with its reason, is on
+            <.link
+              navigate={PrismWeb.Focus.path(assigns[:athanor_route], "/activities")}
+              class="underline"
+              data-test="activities-link"
+            >Activities</.link> (dev mode). Nobody's athanor but yours is counted here.
+          </p>
+          <div class="grid grid-cols-3 gap-4">
+            <div>
+              <dt class="text-xs text-gray-500 uppercase">Requests</dt>
+              <dd class="text-2xl font-bold text-white mt-1">{@log_stats.total}</dd>
+            </div>
+            <div>
+              <dt class="text-xs text-gray-500 uppercase">Failed</dt>
+              <dd class={"text-2xl font-bold mt-1 #{if @log_stats.error_rate > 0, do: "text-red-400", else: "text-green-400"}"}>
+                {@log_stats.error_rate}%
+              </dd>
+            </div>
+            <div>
+              <dt class="text-xs text-gray-500 uppercase">Average time</dt>
+              <dd class="text-2xl font-bold text-white mt-1">{@log_stats.avg_duration_ms}ms</dd>
+            </div>
+          </div>
+        </section>
+      </.card>
+    </.page>
+    """
+  end
+end

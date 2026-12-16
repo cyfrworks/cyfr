@@ -4,7 +4,7 @@
 defmodule PrismWeb.SystemLayer do
   @moduledoc """
   The system layer: what Prism alone draws above every frame —
-  credential-entry, sharing, pairing, request, confirmation and question
+  credential-entry, sharing, request, confirmation and question
   prompts, a page's own yes or no, the fallback's notice, and the restore
   checklist. It presents a prompt
   and never
@@ -38,11 +38,7 @@ defmodule PrismWeb.SystemLayer do
   modal, while each keeps its place and what it holds (a credential
   entry's waiting record) and the facts of its records are
   still taken, so it is drawn again as it stands once the layer is
-  uncovered. The pairing prompt alone is drawn over the page: only the
-  person's press on the desktop's own chrome raises it, never a frame.
-  When it waits behind a prompt hidden under the page, it stays there and
-  the layer says, in a line over the page, that something on the desktop
-  waits for an answer. The browser clears a prompt's forms as it closes, so
+  uncovered. The browser clears a prompt's forms as it closes, so
   a typed value is typed again. A prompt
   (`PrismWeb.SystemLayer.Prompt`) arrives by `show/2`, which is
   `send_update(PrismWeb.SystemLayer, id: id, prompt: prompt)`. A prompt that arrives while another is open
@@ -135,9 +131,6 @@ defmodule PrismWeb.SystemLayer do
       (`credential_sharing`); the prompt reports `:confirmed` once the
       share is made, and shows a refusal's sentence and stays open
       otherwise;
-    * pairing — `pairing.list` and `pairing.waiting` when it opens, and
-      `pairing.remove` and `pairing.allow_again`, each a sensitive change
-      the layer confirms like any other;
     * a frame's request — the call the prompt names (`tool` and `args`),
       dispatched as the layer's own change once the person approves it,
       with the preview CYFR built of exactly that call drawn first and
@@ -234,8 +227,8 @@ defmodule PrismWeb.SystemLayer do
   and shows every record already waiting, since no fact announces them
   again; after that, each of the person's clients opens a prompt on a
   record's `opened` fact. A prompt is drawn without reading the store, so
-  it shows while the store cannot answer; only what it reads (the
-  listener's open, the pairing prompt's list) waits for the store. The
+  it shows while the store cannot answer; only the listener's open waits
+  for the store. The
   asking client knows its own record by the ref of the secret it holds
   and marks that prompt as its own. The asking client shows the request waiting, then
   approved once the record's ref reads `confirmed`, wherever the proof
@@ -328,7 +321,7 @@ defmodule PrismWeb.SystemLayer do
   alias Phoenix.LiveView.JS
   alias Prism.Fallback
   alias PrismWeb.Ops
-  alias PrismWeb.SystemLayer.{Listener, Pairing, Prompt, Question, RestoreChecklist, Share}
+  alias PrismWeb.SystemLayer.{Listener, Prompt, Question, RestoreChecklist, Share}
   alias Sanctum.Context
 
   @layer_id "system-layer"
@@ -699,7 +692,6 @@ defmodule PrismWeb.SystemLayer do
        listening: nil,
        panels: %{},
        held: %{},
-       pairing: nil,
        notice: nil,
        notice_error: nil,
        restore_checklist: :unread,
@@ -715,16 +707,15 @@ defmodule PrismWeb.SystemLayer do
 
   @impl true
   # A prompt is drawn without reading the store, so it shows whether or not
-  # the store can answer; the reads it triggers — the listener's open and
-  # the pairing prompt's list — run on a current context
-  # (`CyfrWeb.ContextGuard.guard/2`), as does every update that reads the
+  # the store can answer; the read it triggers, the listener's open, runs
+  # on a current context (`CyfrWeb.ContextGuard.guard/2`), as does every update that reads the
   # context. A fact of the stream is taken only in the focus its listener
   # was opened for (`deliver/3`).
   def update(%{prompt: prompt} = assigns, socket) do
     socket = socket |> assign(Map.drop(assigns, [:prompt])) |> place(prompt)
 
     {:noreply, socket} =
-      CyfrWeb.ContextGuard.guard(socket, &{:noreply, &1 |> listen() |> load_shown()})
+      CyfrWeb.ContextGuard.guard(socket, &{:noreply, listen(&1)})
 
     {:ok, socket}
   end
@@ -756,17 +747,6 @@ defmodule PrismWeb.SystemLayer do
     {:noreply, socket} =
       CyfrWeb.ContextGuard.deliver(socket, tag, fn socket ->
         CyfrWeb.ContextGuard.guard(socket, &{:noreply, receipt_stale(&1)})
-      end)
-
-    {:ok, socket}
-  end
-
-  # A session began or ended (`Listener`): a device or a passkey that came,
-  # went or connected, so the Devices list shown here is read again.
-  def update(%{stale: :devices, tag: tag}, socket) do
-    {:noreply, socket} =
-      CyfrWeb.ContextGuard.deliver(socket, tag, fn socket ->
-        CyfrWeb.ContextGuard.guard(socket, &{:noreply, devices_stale(&1)})
       end)
 
     {:ok, socket}
@@ -916,7 +896,7 @@ defmodule PrismWeb.SystemLayer do
   # as another client's request. That duplicate is accepted: the desktop
   # and the page are root views of their own, and short of a relay between
   # their processes no layer can draw for both. It is rare (a frame's
-  # credential entry or a pairing change that asks for a fresh
+  # credential entry that asks for a fresh
   # confirmation), and both prompts follow the one record, so a proof or a
   # cancel in either ends the wait in both. Where both draw it on one page,
   # the browser keeps the asking layer's card and puts the listening one's
@@ -1044,7 +1024,7 @@ defmodule PrismWeb.SystemLayer do
   # A question no card here holds yet, drawn as it was read.
   defp draw_question(socket, entry) do
     case Prompt.question(entry) do
-      {:ok, prompt} -> if known?(socket, prompt.id), do: socket, else: arrive(socket, prompt)
+      {:ok, prompt} -> if known?(socket, prompt.id), do: socket, else: place(socket, prompt)
       {:error, :invalid_prompt} -> socket
     end
   end
@@ -1138,7 +1118,7 @@ defmodule PrismWeb.SystemLayer do
           origin: :stream,
           status: status
         })
-        |> arrive(prompt)
+        |> place(prompt)
 
       {:error, :invalid_prompt} ->
         socket
@@ -1231,7 +1211,7 @@ defmodule PrismWeb.SystemLayer do
               status: :waiting
             })
             |> mark_form(ask.form, prompt.id)
-            |> arrive(prompt)
+            |> place(prompt)
             |> approve_landed(ref, Map.get(entry, :state) == "confirmed")
 
           {:error, :invalid_prompt} ->
@@ -1478,11 +1458,8 @@ defmodule PrismWeb.SystemLayer do
   # Arrival and the queue
   # ---------------------------------------------------------------------------
 
-  # Placing a prompt reads nothing (`place/2`, `step/1`), so it is drawn
-  # whatever the store answers; what a shown prompt reads, the pairing
-  # prompt's list, is read after (`load_shown/1`), under the guard.
-  defp arrive(socket, prompt), do: socket |> place(prompt) |> load_shown()
-
+  # Placing a prompt reads nothing, so it is drawn whatever the store
+  # answers.
   defp place(socket, prompt) do
     case Prompt.validate(prompt) do
       {:ok, prompt} ->
@@ -1505,7 +1482,7 @@ defmodule PrismWeb.SystemLayer do
   # one the tab put away goes to the end of the line, put away.
   defp take(socket, prompt) do
     if is_nil(socket.assigns.current) and not away?(prompt),
-      do: socket |> assign(current: prompt, error: nil) |> mark_shown(),
+      do: assign(socket, current: prompt, error: nil),
       else: assign(socket, queue: socket.assigns.queue ++ [prompt])
   end
 
@@ -1531,39 +1508,19 @@ defmodule PrismWeb.SystemLayer do
     match?(%{id: ^id}, current) or Enum.any?(queue, &(&1.id == id))
   end
 
-  defp advance(socket), do: socket |> step() |> load_shown()
+  defp advance(socket), do: step(socket)
 
   # The next card in line that is not put away; the ones put away keep
   # their place.
   defp step(%{assigns: %{queue: queue}} = socket) do
     case Enum.split_while(queue, &away?/1) do
       {away, [next | rest]} ->
-        socket
-        |> assign(current: next, queue: away ++ rest, error: nil)
-        |> mark_shown()
+        assign(socket, current: next, queue: away ++ rest, error: nil)
 
       {away, []} ->
-        assign(socket, current: nil, queue: away, error: nil, pairing: nil)
+        assign(socket, current: nil, queue: away, error: nil)
     end
   end
-
-  # The pairing prompt, as it is shown, has its list still to read.
-  defp mark_shown(%{assigns: %{current: %{kind: :pairing, id: id}}} = socket),
-    do: assign(socket, pairing: %{prompt_id: id, clients: :unread, waiting: :unread})
-
-  defp mark_shown(socket), do: assign(socket, pairing: nil)
-
-  # What a shown prompt reads: for the pairing prompt, the person's paired
-  # clients and the passkeys waiting for their account.
-  defp load_shown(%{assigns: %{pairing: %{clients: :unread} = pairing}} = socket),
-    do:
-      assign(socket, :pairing, %{
-        pairing
-        | clients: clients(socket),
-          waiting: waiting_passkeys(socket)
-      })
-
-  defp load_shown(socket), do: socket
 
   defp report(id, outcome), do: send(self(), {:system_layer, id, outcome})
 
@@ -1800,57 +1757,6 @@ defmodule PrismWeb.SystemLayer do
     else
       _unkept -> {:noreply, socket}
     end
-  end
-
-  def handle_event(event, %{"id" => id, "client" => client_id}, socket)
-      when event in ["pairing_remove", "pairing_allow_again"] and is_binary(client_id) do
-    change = if event == "pairing_remove", do: :pairing_remove, else: :pairing_allow_again
-
-    CyfrWeb.ContextGuard.guard(socket, fn socket ->
-      case open(socket, id, [:pairing]) do
-        {:ok, prompt} -> {:noreply, pairing_change(socket, prompt, {change, client_id})}
-        :none -> {:noreply, socket}
-      end
-    end)
-  end
-
-  # An installation of the CYFR app allowed onto the device list: a pasted
-  # request is approved as it is; a typed code is resolved once, and the
-  # person approves the request it named after comparing its check
-  # (`Sanctum.Pairing.resolve/2`).
-  def handle_event("pairing_install", %{"prompt" => id, "entry" => entry}, socket)
-      when is_binary(entry) do
-    CyfrWeb.ContextGuard.guard(socket, fn socket ->
-      case open(socket, id, [:pairing]) do
-        {:ok, prompt} -> {:noreply, pairing_install(socket, prompt, entry)}
-        :none -> {:noreply, socket}
-      end
-    end)
-  end
-
-  # What is typed into it, read as it is typed, so a list read again under
-  # it keeps it.
-  def handle_event("pairing_entry", %{"prompt" => id, "entry" => entry}, socket)
-      when is_binary(entry) do
-    CyfrWeb.ContextGuard.guard(socket, fn socket ->
-      case open(socket, id, [:pairing]) do
-        {:ok, prompt} ->
-          {:noreply, assign(socket, :pairing, Map.put(pairing_of(socket, prompt), :entry, entry))}
-
-        :none ->
-          {:noreply, socket}
-      end
-    end)
-  end
-
-  def handle_event("pairing_approve", %{"id" => id, "request" => request}, socket)
-      when is_binary(request) do
-    CyfrWeb.ContextGuard.guard(socket, fn socket ->
-      case open(socket, id, [:pairing]) do
-        {:ok, prompt} -> {:noreply, pairing_change(socket, prompt, {:pairing_approve, request})}
-        :none -> {:noreply, socket}
-      end
-    end)
   end
 
   # A passkey of the person's account confirms at the account pages, in a
@@ -2137,9 +2043,6 @@ defmodule PrismWeb.SystemLayer do
         socket = to_front(socket, prompt_id)
 
         case socket.assigns.current do
-          %{id: ^prompt_id, kind: :pairing} = prompt ->
-            pairing_change(socket, prompt, repeat)
-
           %{id: ^prompt_id, kind: :share} = prompt ->
             {:share_create, args} = repeat
             share_create(socket, prompt, args)
@@ -2173,8 +2076,6 @@ defmodule PrismWeb.SystemLayer do
 
         socket
         |> assign(current: Map.delete(prompt, :away), queue: behind ++ queue, error: nil)
-        |> mark_shown()
-        |> load_shown()
 
       _gone ->
         socket
@@ -2634,112 +2535,6 @@ defmodule PrismWeb.SystemLayer do
     do: update_prompt(socket, id, &Map.put(&1, :said, Ops.error_message(reason)))
 
   # ---------------------------------------------------------------------------
-  # Pairing
-  # ---------------------------------------------------------------------------
-
-  defp clients(socket) do
-    case Ops.call_tool(socket.assigns.context, "pairing.list", %{}) do
-      {:ok, %{clients: clients}} -> {:ok, clients}
-      {:error, reason} -> {:error, Ops.error_message(reason)}
-    end
-  end
-
-  # The shown list read again in place, what is typed and what a typed code
-  # named kept; a layer that shows none reads nothing.
-  defp devices_stale(%{assigns: %{current: %{kind: :pairing}, pairing: %{} = pairing}} = socket) do
-    assign(socket, :pairing, %{
-      pairing
-      | clients: clients(socket),
-        waiting: waiting_passkeys(socket)
-    })
-  end
-
-  defp devices_stale(socket), do: socket
-
-  defp waiting_passkeys(socket) do
-    case Ops.call_tool(socket.assigns.context, "pairing.waiting", %{}) do
-      {:ok, %{waiting: waiting}} -> {:ok, waiting}
-      {:error, reason} -> {:error, Ops.error_message(reason)}
-    end
-  end
-
-  # A device removed from this CYFR or allowed again, each confirmed
-  # afresh, then the list read again.
-  defp pairing_change(socket, prompt, {change, client_id} = repeat)
-       when change in [:pairing_remove, :pairing_allow_again] do
-    tool = if change == :pairing_remove, do: "pairing.remove", else: "pairing.allow_again"
-
-    case layer_call(socket, prompt, repeat, tool, %{"client_id" => client_id}) do
-      {:asked, socket} ->
-        socket
-
-      {:done, {:ok, _changed}, socket} ->
-        socket
-        |> assign(:pairing, %{pairing_of(socket, prompt) | clients: clients(socket)})
-        |> assign(:error, nil)
-
-      {:done, {:error, reason}, socket} ->
-        refuse(socket, prompt, reason, Ops.error_message(reason))
-    end
-  end
-
-  # An installation's request, approved afresh; then the list read again.
-  defp pairing_change(socket, prompt, {:pairing_approve, request} = repeat) do
-    case layer_call(socket, prompt, repeat, "pairing.approve", %{"request" => request}) do
-      {:asked, socket} ->
-        socket
-
-      {:done, {:ok, _approved}, socket} ->
-        socket
-        |> assign(
-          :pairing,
-          Map.merge(pairing_of(socket, prompt), %{
-            clients: clients(socket),
-            install: nil,
-            entry: nil
-          })
-        )
-        |> assign(:error, nil)
-
-      {:done, {:error, reason}, socket} ->
-        refuse(socket, prompt, reason, Ops.error_message(reason))
-    end
-  end
-
-  defp pairing_install(socket, prompt, entry) do
-    case Sanctum.Link.request_key(entry) do
-      {:ok, _peer} ->
-        pairing_change(socket, prompt, {:pairing_approve, String.trim(entry)})
-
-      :error ->
-        case Ops.call_tool(socket.assigns.context, "pairing.resolve", %{"code" => entry}) do
-          {:ok, %{request: request, check: check}} ->
-            socket
-            |> assign(
-              :pairing,
-              Map.put(pairing_of(socket, prompt), :install, %{request: request, check: check})
-            )
-            |> assign(:error, nil)
-
-          {:error, reason} ->
-            socket
-            |> assign(:pairing, Map.put(pairing_of(socket, prompt), :install, nil))
-            |> refuse(prompt, reason, Ops.error_message(reason))
-        end
-    end
-  end
-
-  defp pairing_of(socket, prompt) do
-    case socket.assigns.pairing do
-      %{prompt_id: id} = pairing when id == prompt.id ->
-        pairing
-
-      _other ->
-        %{prompt_id: prompt.id, clients: {:ok, []}, waiting: {:ok, []}}
-    end
-  end
-
-  # ---------------------------------------------------------------------------
   # The restore checklist
   # ---------------------------------------------------------------------------
 
@@ -2861,7 +2656,7 @@ defmodule PrismWeb.SystemLayer do
           origin: :layer,
           status: :waiting
         })
-        |> arrive(prompt)
+        |> place(prompt)
 
       {:error, :invalid_prompt} ->
         Ops.call_tool(socket, "confirmation.cancel", %{"ref" => ref})
@@ -2935,21 +2730,11 @@ defmodule PrismWeb.SystemLayer do
   defp can_prove?(%Sanctum.Context{} = context), do: Sanctum.Pairing.can_confirm?(context)
   defp can_prove?(_context), do: false
 
-  # What a covered layer still draws over the page. An app keeps running
-  # under a page and its bridge forwards a verb without the person's input,
-  # so no prompt a frame can raise stands modal over the page's own asks.
-  # The pairing prompt carries nothing of a frame's and only the person's
-  # press on the desktop's own Devices control raises it, which no frame
-  # draws or reaches.
-  defp over_page?(%{kind: :pairing}), do: true
-  defp over_page?(_prompt), do: false
-
-  # The prompt drawn: the open one, or none while the layer is covered and
-  # the open one is not drawn over a page (`render/1`).
-  defp shown(%{covered: true, current: current}) do
-    if over_page?(current), do: current
-  end
-
+  # The prompt drawn: the open one, or none while the layer is covered. An
+  # app keeps running under a page and its bridge forwards a verb without
+  # the person's input, so no prompt of the desktop's stands modal over the
+  # page's own asks.
+  defp shown(%{covered: true}), do: nil
   defp shown(%{current: current}), do: current
 
   # ---------------------------------------------------------------------------
@@ -2959,18 +2744,13 @@ defmodule PrismWeb.SystemLayer do
   @impl true
   def render(assigns) do
     # The prompt drawn, `shown`: the open one, or none while the layer is
-    # covered and the open one is not drawn over a page, when it keeps its
+    # covered, when it keeps its
     # place and state and is drawn again as it stands. Derived on every
     # render from `covered` and `current` together, so the browser sees the
     # dialog open again once the layer is uncovered, though `current`
     # itself never moved.
     shown = shown(assigns)
 
-    # A prompt drawn over a page that waits behind one hidden there (the
-    # devices', behind a frame's) is not put in front of it, which may hold
-    # an approved change waiting for its proof; the person is told instead
-    # where the hidden one is.
-    held_back = assigns.covered and is_nil(shown) and Enum.any?(assigns.queue, &over_page?/1)
     may = shown && may_confirm?(assigns[:context], shown)
     offered = question_offered(assigns)
 
@@ -2990,7 +2770,6 @@ defmodule PrismWeb.SystemLayer do
     assigns =
       assign(assigns,
         shown: shown,
-        held_back: held_back,
         may: may,
         offered: offered,
         panel: panel,
@@ -3079,8 +2858,6 @@ defmodule PrismWeb.SystemLayer do
             may={@may}
             myself={@myself}
             id={@id}
-            pairing={@pairing}
-            shell={@shell}
             context={assigns[:context]}
             sharing={sharing?(@held, @shown.id)}
           />
@@ -3123,18 +2900,6 @@ defmodule PrismWeb.SystemLayer do
           </p>
         </div>
       </dialog>
-
-      <%!-- Above the Devices button, over the shelf's own, so it stands over
-           the page that covers the desktop. --%>
-      <p
-        :if={@held_back}
-        id={"#{@id}-held-back"}
-        data-test="held-back"
-        role="status"
-        class="pointer-events-none absolute bottom-12 left-2 z-[67] max-w-xs rounded-md bg-black/70 px-2 py-1 text-xs text-white/90"
-      >
-        Something on your canvas is waiting for your answer. Go back to the canvas to see it.
-      </p>
 
       <.notice :if={@notice} id={@id} notice={@notice} error={@notice_error} myself={@myself} />
 
@@ -3245,8 +3010,6 @@ defmodule PrismWeb.SystemLayer do
   attr :may, :boolean, required: true
   attr :myself, :any, required: true
   attr :id, :string, required: true
-  attr :pairing, :map, default: nil
-  attr :shell, :boolean, default: false
   attr :context, :any, default: nil
   attr :sharing, :boolean, default: false
 
@@ -3366,19 +3129,6 @@ defmodule PrismWeb.SystemLayer do
       myself={@myself}
       choice={Share.drawn(@prompt)}
       sharing={@sharing}
-    />
-    """
-  end
-
-  defp body(%{prompt: %{kind: :pairing}} = assigns) do
-    ~H"""
-    <Pairing.devices
-      prompt_id={@prompt.id}
-      pairing={@pairing}
-      shell={@shell}
-      administrator={match?(%Context{platform_admin: true}, @context)}
-      myself={@myself}
-      button_class={button_class(false)}
     />
     """
   end
@@ -3826,7 +3576,6 @@ defmodule PrismWeb.SystemLayer do
   defp title(%{kind: :share, subject: %{name: name}}),
     do: "#{Sanctum.Catalog.words("share.create").title} #{name}"
 
-  defp title(%{kind: :pairing}), do: "Your devices"
   defp title(%{kind: :ask, subject: %{title: title}}), do: title
 
   # The one answer to a reagent's question that needs a fresh
@@ -3909,12 +3658,6 @@ defmodule PrismWeb.SystemLayer do
     do:
       "Offer this key to everyone on this CYFR or to one of your threads. They allow it to " <>
         "what they run, and confirming it here is a fresh confirmation."
-
-  defp description(%{kind: :pairing}),
-    do:
-      "Remove a device from this CYFR, or allow a removed one again, each with a fresh " <>
-        "confirmation. Its key stays on your account: removing it there ends the device " <>
-        "everywhere."
 
   defp description(%{kind: :request}),
     do:
@@ -4007,11 +3750,7 @@ defmodule PrismWeb.SystemLayer.Listener do
   # question's card offers may have changed (`stale: :questions`): the
   # layer reads the store again under its own session. It hears the
   # person's file offers move (`Cyfr.Bus.file_offers/1`) and tells the
-  # layer only that a request's receipt may have (`stale: :receipts`). And
-  # it hears sessions begin and end (`Cyfr.Bus.sessions/0`), as a device's
-  # unlock, a passkey's first sign-in and a removal each do, and tells the
-  # layer that the Devices list may have changed (`stale: :devices`), for
-  # the person's own sessions alone.
+  # layer only that a request's receipt may have (`stale: :receipts`).
   #
   # A listener whose mailbox holds more than 1,000 messages has fallen too
   # far behind to hand its facts on faithfully: it ends as at its deadline,
@@ -4071,12 +3810,11 @@ defmodule PrismWeb.SystemLayer.Listener do
     with :ok <- Cyfr.Bus.subscribe(actor, Cyfr.Bus.granted_topic(actor, grant)),
          :ok <- Cyfr.Bus.subscribe(actor, Cyfr.Bus.vault_changed(actor)),
          :ok <- Cyfr.Bus.subscribe_global(actor.instance, Cyfr.Bus.shares()),
-         :ok <- Cyfr.Bus.subscribe_global(actor.instance, Cyfr.Bus.sessions()),
          :ok <- file_offers(actor) do
       send(starter, {ready, :subscribed})
       remaining = max(DateTime.diff(grant.deadline, DateTime.utc_now(), :millisecond), 0)
       Process.send_after(self(), {__MODULE__, :deadline}, remaining)
-      loop({view, layer, actor.user_id}, monitor, grant, tag, payload_struct(grant))
+      loop({view, layer}, monitor, grant, tag, payload_struct(grant))
     else
       {:error, reason} -> send(starter, {ready, {:error, reason}})
     end
@@ -4094,7 +3832,7 @@ defmodule PrismWeb.SystemLayer.Listener do
   defp payload_struct(%Prima.StreamGrant{topic: key}),
     do: Enum.find_value(Cyfr.Bus.topics(), fn row -> row.key == key && row.struct end)
 
-  defp loop({view, layer, user_id} = to, monitor, grant, tag, payload) do
+  defp loop({view, layer} = to, monitor, grant, tag, payload) do
     receive do
       {:DOWN, ^monitor, :process, _pid, _reason} ->
         :ok
@@ -4127,9 +3865,6 @@ defmodule PrismWeb.SystemLayer.Listener do
       %Cyfr.Bus.FileOffer{} ->
         stale(to, monitor, grant, tag, payload, :receipts)
 
-      %Cyfr.Bus.Session{user_id: ^user_id} ->
-        stale(to, monitor, grant, tag, payload, :devices)
-
       _other ->
         loop(to, monitor, grant, tag, payload)
     end
@@ -4145,7 +3880,7 @@ defmodule PrismWeb.SystemLayer.Listener do
 
   # What a question's card offers, a request's receipt or the Devices list
   # may have changed: the layer is told so, and nothing of the change.
-  defp stale({view, layer, _user_id} = to, monitor, grant, tag, payload, what \\ :questions) do
+  defp stale({view, layer} = to, monitor, grant, tag, payload, what \\ :questions) do
     if overflowing?() do
       Phoenix.LiveView.send_update(view, PrismWeb.SystemLayer, id: layer, listen: :ended)
     else

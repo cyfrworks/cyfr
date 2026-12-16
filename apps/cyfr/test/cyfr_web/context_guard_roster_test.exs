@@ -24,7 +24,10 @@ defmodule CyfrWeb.ContextGuardRosterTest do
     DesktopLive ChatRedirectLive AquaLive FilesLive ActivitiesLive
     EnforcementsLive ExecutionsLive CompendiumLive EntryLive RegistryLive
     MyReportsLive BuildsLive VaultLive ApiKeysLive WebhooksLive
-    SchedulesLive SettingsLive ProgramsLive McpServersLive TipsLive LegalLive
+    SchedulesLive SettingsLive
+    SettingsLive.AccountLive SettingsLive.DevicesLive SettingsLive.PreferencesLive
+    SettingsLive.PeopleLive SettingsLive.PlatformLive SettingsLive.MemoryLive
+    SettingsLive.SetupLive SettingsLive.SystemLive ProgramsLive McpServersLive TipsLive LegalLive
   )
 
   # The sign-in page and the invitation page are what an anonymous caller
@@ -93,7 +96,8 @@ defmodule CyfrWeb.ContextGuardRosterTest do
     # or Remove.
     "live/mcp_servers_live.ex" => {1, [{"live/mcp_servers_live.ex", :call}]},
     # A person's disk removed, whose answer can take minutes.
-    "live/settings_live.ex" => {1, [{"live/settings_live.ex", :disk_removal}]},
+    "live/settings_live/people_live.ex" =>
+      {1, [{"live/settings_live/people_live.ex", :disk_removal}]},
     # A program's Close from a page that shows its terminal's frame, which
     # waits for its place to be back, answered to the frame's one owner.
     "live/components/terminal_component.ex" =>

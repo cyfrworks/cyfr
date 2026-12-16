@@ -159,13 +159,16 @@ defmodule Sanctum.SignIn do
   person approves only the code the browser in front of them shows.
   Whether the identifier names a person here, or an account at all, is
   never said: the page and the bound read the same for any account. `waiting/2` lists a person's own waiting
-  passkeys, which their devices list (`pairing.waiting`): a device of the
+  passkeys, which their devices list (`pairing.waiting`), and their open
+  pages are told as one comes and as a device of theirs decided it
+  (`settle/2`, `Sanctum.Notify`'s `:passkey_waiting`): a device of the
   account adds one to the account's log with its own key, after the
   person compares its code, and the browser then signs in with it like
   any passkey. A waiting passkey leaves only when its time ends, added or
   not, so nothing an outsider can see of the bound says whether anyone
   signed in here: the owner's own list leaves out one the account's log
-  already lists, read for the owner now. One never added adds nothing.
+  already lists, read for the owner now, and one a device of theirs
+  decided, added or refused. One never added adds nothing.
   A sign-in signed by one still waiting, which the account's log read now
   does not list, is refused `:passkey_waiting` once its key, as the
   browser offered it, verifies the answer: only the holder of that
@@ -651,6 +654,7 @@ defmodule Sanctum.SignIn do
          {:ok, home} <- answered_at(instance, opts),
          {:ok, key} <- offered(answer, held.request, home, now),
          :ok <- wait(instance, answer.identifier, key, now) do
+      tell_owner(instance, answer.identifier)
       {:ok, %{purpose: :sign_in, waiting: NewPasskey.code(key)}}
     end
   end
@@ -721,8 +725,19 @@ defmodule Sanctum.SignIn do
     end
   end
 
-  defp put(instance, key, waiting) do
-    case Sanctum.CyfrCache.put(instance, key, waiting, Prima.SignIn.lifetime_ms()) do
+  # The person's open pages hear that what waits changed (`Sanctum.Notify`). Whether
+  # the account has a person here is read off the answer's path, so the
+  # answer takes as long for any account.
+  defp tell_owner(instance, identifier) do
+    Task.Supervisor.start_child(Sanctum.TaskSupervisor, fn ->
+      with {:ok, %{id: user_id}} <- Users.get_by_identifier(instance, identifier),
+           {:ok, %{id: athanor_id}} <- Sanctum.Tenancy.Athanors.get_by_owner(instance, user_id),
+           do: Sanctum.Notify.broadcast(instance, athanor_id, :passkey_waiting)
+    end)
+  end
+
+  defp put(instance, key, waiting, lifetime \\ Prima.SignIn.lifetime_ms()) do
+    case Sanctum.CyfrCache.put(instance, key, waiting, lifetime) do
       :ok -> :ok
       {:error, _unavailable} -> {:error, :unavailable}
     end
@@ -731,8 +746,9 @@ defmodule Sanctum.SignIn do
   @doc """
   The passkeys browsers offered for the caller's own account and that wait
   for a device of it to add them (the module doc), oldest first; with a
-  `ref`, that one alone, or none. A passkey the account's log lists now,
-  read for the caller from its directory, is left out: it was added. A log
+  `ref`, that one alone, or none. One a device of theirs decided
+  (`settle/2`) is left out, and so is one the account's log lists now,
+  read for the caller from its directory: it was added. A log
   that cannot be read leaves out none, and the device that adds one says
   when the account lists it already. Only a person here with an account
   has any: `:unauthenticated` for any other caller, `:unavailable` when
@@ -747,6 +763,7 @@ defmodule Sanctum.SignIn do
         instance
         |> Sanctum.CyfrCache.match(waiting_key(identifier, ref || :_))
         |> Enum.map(&elem(&1, 1))
+        |> Enum.reject(&Map.has_key?(&1, :decided))
 
       listed = if offered == [], do: [], else: listed(instance, identifier)
 
@@ -758,6 +775,34 @@ defmodule Sanctum.SignIn do
   end
 
   def waiting(%Context{}, _ref), do: {:error, :unauthenticated}
+
+  @doc """
+  A device of the caller's decided the passkey that waits under `ref`,
+  added or refused: the caller's lists leave it out from now on, and their
+  open pages are told. It is still held, and counted against
+  `max_waiting/0`, until its time ends (the module doc). One no longer
+  held is decided already.
+  """
+  @spec settle(Context.t(), String.t()) :: :ok | {:error, :unauthenticated | :unavailable}
+  def settle(%Context{user_id: user_id, instance: instance}, ref)
+      when is_binary(user_id) and is_binary(ref) do
+    with {:ok, identifier} <- account_of(instance, user_id) do
+      key = waiting_key(identifier, ref)
+
+      with {:ok, waiting} <- Sanctum.CyfrCache.get(instance, key),
+           left = waiting.asked_at + Prima.SignIn.lifetime_ms() - System.system_time(:millisecond),
+           true <- left > 0,
+           :ok <- put(instance, key, Map.put(waiting, :decided, true), left) do
+        tell_owner(instance, identifier)
+        :ok
+      else
+        {:error, _unanswered} = error -> error
+        _no_longer_held -> :ok
+      end
+    end
+  end
+
+  def settle(%Context{}, _ref), do: {:error, :unauthenticated}
 
   # The kids the account's log lists now, read from its directory.
   defp listed(instance, identifier) do

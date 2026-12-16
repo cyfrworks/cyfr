@@ -77,7 +77,7 @@ defmodule PrismWeb.SettingsDiskRemovalTest do
   end
 
   defp mount!(%{ops: ops, own: own}) do
-    {view, _html} = build_conn() |> log_in_user(ops) |> mount_athanor("/settings", own)
+    {view, _html} = build_conn() |> log_in_user(ops) |> mount_athanor("/settings/people", own)
     view
   end
 
@@ -287,7 +287,7 @@ defmodule PrismWeb.SettingsDiskRemovalTest do
     }
 
     assert {:noreply, socket} =
-             PrismWeb.SettingsLive.handle_info(
+             PrismWeb.SettingsLive.PeopleLive.handle_info(
                {:DOWN, monitor, :process, self(), :killed},
                socket
              )
