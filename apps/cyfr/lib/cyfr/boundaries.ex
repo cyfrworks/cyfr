@@ -682,7 +682,7 @@ defmodule Cyfr.Boundaries do
           "change of a thread goes through the `shared_thread` tool. " <>
           "`Sanctum.TinctureAccess` is the shell's read of a visit as the person may " <>
           "make it now (`get_shared/3` at `:active`, `PrismWeb.ShellLive`), at a visit's " <>
-          "address, and `Sanctum.Shares` the shell's list of " <>
+          "address, and `Sanctum.Shares` the shell's and the top bar's list of " <>
           "the tinctures shared with the person (`offered/1`), its read of a card's " <>
           "visit link with the person's seat in the card's thread (`visit_in/3`) and " <>
           "the sharing sheet's chats by the names a share's card gives them (`chats/1`); " <>

@@ -850,7 +850,8 @@ defmodule Cyfr.BoundariesTest do
                {"Cyfr.RetentionScheduler", :sweep_usage, 1},
                {"PrismWeb.ShellLive", :offered, 1},
                {"PrismWeb.ShellLive", :visit_in, 3},
-               {"PrismWeb.SystemLayer.Share", :chats, 1}
+               {"PrismWeb.SystemLayer.Share", :chats, 1},
+               {"PrismWeb.TopbarLive", :offered, 1}
              ]
 
       assert [compendium, cyfr, console] =
