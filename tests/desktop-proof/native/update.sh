@@ -19,7 +19,7 @@
 #
 #   installed    A's package installs as a person installs it, and the
 #                app's own cyfr answers A
-#   opened       the app at A opens: the chooser answers on 127.0.0.1:7340
+#   opened       the app at A opens: its sign-in answers on 127.0.0.1:7340
 #   refused_open (Windows) with the app open, B's installer over it and
 #                A's removal each end 1603 saying CYFR is open (the
 #                package's own OPEN_REFUSED, read from msi-project.mjs,
@@ -36,16 +36,17 @@
 #                PATH that records any run and runs nothing: none is run
 #   answers      the app's own cyfr answers B
 #   reopened     the app the update closed is gone and the app opens
-#                again: a new process, whose chooser answers
+#                again: a new process, whose sign-in answers
 #
 # Then A again, and the same update by the app's own window, as a person
-# makes it: a click on the rail's foot, Update CYFR, opens its window, and
+# makes it with nobody signed in: a click on the sign-in's foot, Update
+# CYFR, opens its window, and
 # Return presses its focused button (xdotool on Linux, System Events and
 # CoreGraphics on macOS, user32 on Windows). The newest
 # release is the folder's file latest. A docker that records each call is
 # first on the app's PATH:
 #
-#   window_opened      the rail's foot opens Update CYFR, offering the
+#   window_opened      the sign-in's foot opens Update CYFR, offering the
 #                      newest release, U
 #   window_unverified  its yes runs the update, which refuses before
 #                      anything closes: Update CYFR says U did not verify,
@@ -156,7 +157,7 @@ within() {
     sleep 0.5 # sleep-ok: the gap between two polls of an observable condition, bounded by SECONDS
   done
 }
-answers() { [ "$(curl -s --noproxy '*' --max-time 5 -o /dev/null -w '%{http_code}' http://127.0.0.1:7340/bootstrap/)" = 200 ]; }
+answers() { [ "$(curl -s --noproxy '*' --max-time 5 -o /dev/null -w '%{http_code}' http://127.0.0.1:7340/)" = 200 ]; }
 
 # The installed app's executable and its own cyfr, as cyfr reads them
 # (apps/codex/cmd/installed_app_*.go).
@@ -324,10 +325,10 @@ windows_said() {
   esac
 }
 
-# A click on the rail's foot, Update CYFR, once the app's window is placed
-# at the screen's corner at 1000 by 700, which a runner's screen holds
-# whole: 36 points from its left, 45 from its content's bottom.
-press_rail_update() {
+# A click on the sign-in's foot, Update CYFR, once the app's window is
+# placed at the screen's corner at 1000 by 700, which a runner's screen
+# holds whole: in the middle of its content, 30 points from its bottom.
+press_update() {
   case "$OS" in
     linux)
       local W X Y WIDTH HEIGHT SCREEN
@@ -337,7 +338,7 @@ press_rail_update() {
       [ -n "$W" ] || return 1
       xdotool windowmove --sync "$W" 0 0 && xdotool windowsize --sync "$W" 1000 700 || return 1
       eval "$(xdotool getwindowgeometry --shell "$W")"
-      xdotool mousemove --sync $((X + 36)) $((Y + HEIGHT - 45)) click 1 ;;
+      xdotool mousemove --sync $((X + WIDTH / 2)) $((Y + HEIGHT - 30)) click 1 ;;
     darwin)
       local at
       at=$(osascript -e 'tell application "System Events" to tell process "CYFR"
@@ -347,7 +348,7 @@ press_rail_update() {
         delay 1
         set {x, y} to position of window "CYFR"
         set {w, h} to size of window "CYFR"
-        return ((x + 36) as text) & " " & ((y + h - 45) as text)
+        return ((x + w / 2) as text) & " " & ((y + h - 30) as text)
       end tell') || return 1
       osascript -l JavaScript -e "ObjC.import('CoreGraphics'); const p = \$.CGPointMake(${at% *}, ${at#* });
         for (const t of [\$.kCGEventLeftMouseDown, \$.kCGEventLeftMouseUp]) {
@@ -374,19 +375,19 @@ public static class U {
         # a background process may not bring forward (SetForegroundWindow).
         [void][U]::SetWindowPos($h, [IntPtr](-1), 0, 0, 1000, 700, 0x40); Start-Sleep -Milliseconds 500
         [void][U]::SetForegroundWindow($h); $r = New-Object U+R; [void][U]::GetClientRect($h, [ref]$r)
-        $p = New-Object U+P; $p.X = 36; $p.Y = $r.B - 45; [void][U]::ClientToScreen($h, [ref]$p)
+        $p = New-Object U+P; $p.X = [int]($r.Rt / 2); $p.Y = $r.B - 30; [void][U]::ClientToScreen($h, [ref]$p)
         [void][U]::SetCursorPos($p.X, $p.Y); Start-Sleep -Milliseconds 100
         [U]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 50; [U]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)' ;;
   esac
 }
 
-# Update CYFR opened from the rail's foot, its title holding TEXT: pressed
+# Update CYFR opened from the sign-in's foot, its title holding TEXT: pressed
 # again until it shows, as a person presses again a press the app missed
-# while its rail was still loading.
+# while its page was still loading.
 opens_update() {
   local tries
   for tries in 1 2 3 4 5 6; do
-    press_rail_update && within 10 titled "$1" && return 0
+    press_update && within 10 titled "$1" && return 0
   done
   return 1
 }
@@ -579,7 +580,7 @@ run() {
   "$APP" >"$LOGS/app-a.log" 2>&1 &
   if within 60 answers && within 10 running; then
     before=$(first_pid)
-    pass opened "the app at $A runs ($before) and its chooser answers"
+    pass opened "the app at $A runs ($before) and its sign-in answers"
   else
     fail opened "the app at $A did not open within 60 s: $(tail -5 "$LOGS/app-a.log")"
   fi
@@ -623,9 +624,9 @@ run() {
 
   if [ -n "$before" ] && within 30 not_alive "$before" && within 60 running && within 60 answers; then
     after=$(first_pid)
-    pass reopened "the app the update closed ($before) is gone, and the app runs again ($after), its chooser answering"
+    pass reopened "the app the update closed ($before) is gone, and the app runs again ($after), its sign-in answering"
   else
-    fail reopened "the app the update closed ($before) $(alive "$before" && echo 'still runs' || echo 'is gone'), and $(running && echo 'one runs' || echo 'none runs') whose chooser $(answers && echo answers || echo 'does not answer')"
+    fail reopened "the app the update closed ($before) $(alive "$before" && echo 'still runs' || echo 'is gone'), and $(running && echo 'one runs' || echo 'none runs') whose sign-in $(answers && echo answers || echo 'does not answer')"
   fi
 
   window "$dir" "$arch"
@@ -789,7 +790,7 @@ window() {
     before=$(first_pid)
   fi
   if [ -n "$before" ] && opens_update "release $U"; then
-    pass window_opened "the rail's foot opened Update CYFR offering $U"
+    pass window_opened "the sign-in's foot opened Update CYFR offering $U"
   else
     fail window_opened "no Update CYFR offering $U opened; the app's windows: $(windows_said | tr '\n' ';')"
     return
