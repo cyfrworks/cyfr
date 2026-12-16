@@ -4179,7 +4179,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
       |> render_submit()
 
       render_async(panel, 5_000)
-      assert has_element?(panel, "#aqua-panel-error", "That is not a handle")
+      assert has_element?(panel, "#aqua-panel-error", "That is not an @name")
       {:ok, threads} = Sanctum.SharedThreads.list(instance(), user.user_id)
       refute Enum.any?(threads, &(&1.title == "Nope"))
 
@@ -4249,7 +4249,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
       |> render_submit()
 
       render_async(panel, 5_000)
-      assert has_element?(panel, "#aqua-panel-error", "No account with that name yet")
+      assert has_element?(panel, "#aqua-panel-error", "No one has that @name yet")
       {:ok, threads} = Sanctum.SharedThreads.list(instance(), user.user_id)
       refute Enum.any?(threads, &(&1.title == "Garden"))
 
@@ -4273,7 +4273,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
         |> render_submit()
 
         render_async(panel, 5_000)
-        assert has_element?(panel, "#aqua-panel-error", "That is not a handle")
+        assert has_element?(panel, "#aqua-panel-error", "That is not an @name")
         {:ok, threads} = Sanctum.SharedThreads.list(instance(), user.user_id)
         refute Enum.any?(threads, &(&1.title == "Garden"))
         panel |> element(~s(#aqua-panel-error button[aria-label="Dismiss"])) |> render_click()
@@ -4301,7 +4301,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
       external!(panel, garden)
       {:ok, people} = Sanctum.SharedThreads.people(instance(), user.user_id, garden.id)
       assert [] = for(%{status: "invited"} = invited <- people, do: invited)
-      assert has_element?(panel, "#aqua-panel-error", "Not added: slow-name (No account with")
+      assert has_element?(panel, "#aqua-panel-error", "Not added: slow-name (No one has")
       assert has_element?(panel, "#new-group-toggle", "New group")
 
       Cyfr.Test.Sandbox.end_views()
@@ -4580,7 +4580,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
       {:ok, threads} = Sanctum.SharedThreads.list(instance(), user.user_id)
       refute Enum.any?(threads, &(&1.title == "Slow"))
-      assert has_element?(panel, "#aqua-panel-error", "No account with that name yet")
+      assert has_element?(panel, "#aqua-panel-error", "No one has that @name yet")
       refute render(panel) =~ "Starting…"
 
       Cyfr.Test.Sandbox.end_views()

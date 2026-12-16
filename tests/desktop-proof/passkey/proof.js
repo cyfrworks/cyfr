@@ -142,7 +142,7 @@ async function passkeyPhase() {
   const none = await askError(a)
   const offer = await waitFor(() => js(a.webContents, `!document.querySelector("#ways").hidden && !document.querySelector("#offer-way").hidden`),
     "the offer to make a passkey")
-  row("no_passkey", hop.account === DIRECTORY && none === "The passkey was not used. Try again when you are ready." && offer,
+  row("no_passkey", hop.account === DIRECTORY && none === "The passkey was not used. Try again." && offer,
     "Sign in opens the app's account window at the account service; with no passkey there it says so and offers to make one", {hop, none})
 
   // offer: a passkey made in the account window for @desk-a; the answer
@@ -329,7 +329,7 @@ async function passkeyPhase() {
   w = await signedInPrism()
   const who = await js(w.webContents, `document.body.innerText.includes(${literal("@" + NAME)})`)
   row("choose_cancel", offeredBoth.length === 2 && offeredBoth.includes(`@${NAME}`) && offeredBoth.includes(`@${OTHER}`) &&
-    cancelled === "The passkey was not used. Try again when you are ready." && who,
+    cancelled === "The passkey was not used. Try again." && who,
   "the app offers both accounts' passkeys; Cancel signs no one in, and choosing @desk-a signs in as @desk-a", {offered: offeredBoth, cancelled})
 
   // account_unavailable: with the account service unreachable (its front

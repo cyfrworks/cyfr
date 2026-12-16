@@ -2692,6 +2692,8 @@ plant_unit "vocabulary.sh refuses a retired name in camel case" \
   apps/locus/keeper/internal/wire/vocabulary_plant.go "var comp""onentMembers = map[string]bool{}"
 plant_unit "vocabulary.sh reads the workflows" \
   .github/workflows/vocabulary-plant.yml "name: Build cata""lysts"
+plant_unit "vocabulary.sh refuses a page that asks a person to make an account" \
+  config/vocabulary_plant.exs "Crea""te your account"
 plant_unit "vocabulary.sh refuses an exported Go name holding a retired function form" \
   apps/locus/keeper/internal/wire/vocabulary_plant.go "func mustGetComp""onentForAthanor() {}"
 plant_unit "vocabulary.sh refuses a retired function name in exported camel case" \

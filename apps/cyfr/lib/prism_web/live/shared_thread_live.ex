@@ -989,8 +989,8 @@ defmodule PrismWeb.SharedThreadLive do
             name="name"
             value={@invite_typed["name"]}
             maxlength="39"
-            placeholder="Their name (optional)"
-            aria-label="Their name (optional)"
+            placeholder="Their @name (optional)"
+            aria-label="Their @name (optional)"
             class="min-w-0 flex-[1_1_10rem] rounded border border-gray-700 bg-gray-950 px-2 py-1 text-xs text-white"
           />
           <input
@@ -1091,8 +1091,8 @@ defmodule PrismWeb.SharedThreadLive do
           <input
             type="text"
             name="person"
-            placeholder="Add someone by name"
-            aria-label="Add someone by name"
+            placeholder="Add someone by @name"
+            aria-label="Add someone by @name"
             class="flex-1 rounded border border-gray-700 bg-gray-950 px-2 py-1 text-xs text-white placeholder-gray-500"
           />
           <button

@@ -412,7 +412,7 @@ defmodule Sanctum.SignInTest do
     end
   end
 
-  # Create your account on the setup and invitation pages sends the browser
+  # Get your @name on the setup and invitation pages sends the browser
   # to the new page offered a name; the answer records it as the person's
   # name only once the registry names the answering account by it.
   describe "a name offered at the new page" do

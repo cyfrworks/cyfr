@@ -545,7 +545,7 @@ defmodule Sanctum.Providers.AthanorMemberDoorToolsTest do
     assert {:error, reason} = call(admin, "door", %{"action" => "deny", "value" => "@nobody"})
 
     assert Refusals.render(reason) ==
-             "No account with that name yet: check the spelling, or ask them to make one."
+             "No one has that @name yet: check the spelling, or ask them to get one."
 
     assert {:error, {:invalid_argument, message}} =
              call(admin, "door", %{"action" => "allow", "value" => "@Not-A-Handle"})

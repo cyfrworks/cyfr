@@ -195,7 +195,7 @@ test("a hop carries a current sign-in or confirmation the selected CYFR issued f
   assert.equal(readHop(`${account}/account/sign#not-a-request`, ready, "sign-in", now), null)
 })
 
-// The page that makes an account, as a CYFR's Create your account sends
+// The page that makes an account, as a CYFR's Get your @name sends
 // the person there: the name it offers, then the sign-in's request.
 const made = (request, name = "") => `${account}/account/new#name=${name}&request=${fragment(request)}`
 

@@ -678,7 +678,7 @@ const PRESSES = {
     {name: "Use this computer's key", event: navigate({url: "http://127.0.0.1:7340/", showing: atWays}),
       acted: (r) => r.state.notices.length === 0}],
   hop: [
-    {name: "Sign in with your account", event: navigate({url: SIGN_IN, showing: HOME + "/login"}),
+    {name: "Sign in with your @name", event: navigate({url: SIGN_IN, showing: HOME + "/login"}),
       acted: (r) => r.do.some((e) => e.hop)}],
   answer: [
     {name: "a sign-in's answer", event: accountNavigate({url: HOME + "/login#a", kind: "sign-in"}),

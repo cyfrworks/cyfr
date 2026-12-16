@@ -167,7 +167,7 @@ export async function run(doc, env) {
     const rows = listing(recovery).map((key) => keyRow(doc, key, (button) => act(button, () => recovery.removeKey(key.kid))))
     $(doc, "keys").replaceChildren(...rows)
     $(doc, "no-keys").hidden = rows.length > 0
-    say(doc, "added-note", recovery.landed?.kind === "add_key" ? "Your passkey is added. It signs you in at every CYFR that admits you." : "")
+    say(doc, "added-note", recovery.landed?.kind === "add_key" ? "Your passkey is added." : "")
     only(doc, "account")
   }
 
