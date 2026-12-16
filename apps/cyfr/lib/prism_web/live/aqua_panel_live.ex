@@ -2088,7 +2088,7 @@ defmodule PrismWeb.AquaPanelLive do
                   >
                     <span
                       aria-hidden="true"
-                      class="flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border border-border-default text-[10px] leading-none"
+                      class="flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border border-text-muted text-[10px] leading-none"
                     >
                       {if held?(@group.picked, person), do: "✓"}
                     </span>
