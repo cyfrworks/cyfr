@@ -736,6 +736,7 @@
 
   // account/network.js
   var MAX_PAGES = 64;
+  var ANSWER_MS = 15 * 1e3;
   var Unreachable = class extends Error {
     constructor() {
       super("unreachable");
@@ -744,18 +745,32 @@
   async function call(fetchFn, url, { method = "GET", body } = {}) {
     let response;
     let text2;
-    try {
+    const controller = new AbortController();
+    let timer;
+    const late = new Promise((_resolve, reject) => {
+      timer = setTimeout(() => {
+        controller.abort();
+        reject(new Unreachable());
+      }, ANSWER_MS);
+    });
+    const answer2 = async () => {
       response = await fetchFn(url, {
         method,
         body,
         headers: body ? { "content-type": "application/json" } : {},
         credentials: "omit",
         cache: "no-store",
-        referrerPolicy: "no-referrer"
+        referrerPolicy: "no-referrer",
+        signal: controller.signal
       });
       text2 = await response.text();
+    };
+    try {
+      await Promise.race([answer2(), late]);
     } catch (_error) {
       throw new Unreachable();
+    } finally {
+      clearTimeout(timer);
     }
     if (response.status >= 500) throw new Unreachable();
     let json;
