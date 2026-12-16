@@ -1007,7 +1007,13 @@ test("the account window's limit begins anew with each page it loads: the recove
     world.stalled = true
     void w.webContents.loadURL(recover)
     await turns()
-    mock.timers.tick(ACCOUNT_WITHIN_MS + 1)
+    mock.timers.tick(ACCOUNT_WITHIN_MS - 1)
+    // A frame's load in that page, or a move within it, begins nothing anew.
+    w.webContents.emit("did-start-navigation", {url: recover, isMainFrame: false, isSameDocument: false})
+    w.webContents.emit("did-start-navigation", {url: recover, isMainFrame: true, isSameDocument: true})
+    await turns()
+    assert.equal(w.destroyed, false, "it still has the rest of its time")
+    mock.timers.tick(1)
     await turns()
     assert.deepEqual([w.destroyed, told()], [true, failedOf(9)])
   } finally {

@@ -1082,9 +1082,6 @@ func (s *Service) selectHome(run context.Context, epoch uint64, sel *shell.Selec
 // app's account's key, for why err. A key taken off its account (standing), as
 // one removed under Devices is, signs that account out.
 func (s *Service) notOpened(run context.Context, epoch uint64, home string, who *signedIn, err error) answer {
-	if errors.Is(err, context.DeadlineExceeded) {
-		err = shell.ErrUnavailable // the chooser's own deadline
-	}
 	silent := errors.Is(err, shell.ErrUnavailable) || errors.Is(err, account.ErrUnreachable)
 	if !silent && s.live(epoch) && errors.Is(s.standing(run, who.rec), errTakenOff) {
 		s.shut(nil, errTakenOff.Error())
