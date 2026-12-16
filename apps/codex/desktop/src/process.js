@@ -39,13 +39,14 @@ const FIELDS = {
   "sign-out": {required: []},
   "account-done": {required: ["id", "fragment"]},
   "account-closed": {required: ["id"]},
+  "account-failed": {required: ["id"]},
   update: {required: ["offer"]},
   "update-closed": {required: []}
 }
 
 const FROM_CYFR = ["ready", "signed-in", "signed-out", "account", "home", "opened", "locked", "ending", "left"]
 const FROM_MAIN = ["store", "home-ready", "lock", "leave", "shutdown", "forget", "name", "sign-out", "account-done", "account-closed",
-  "update", "update-closed"]
+  "account-failed", "update", "update-closed"]
 
 export class Refused extends Error {
   constructor(reason) {

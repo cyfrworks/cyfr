@@ -1102,6 +1102,39 @@ func TestAClosedWindowsKeyIsErased(t *testing.T) {
 	}
 }
 
+// A window that did not open its page is told on the sign-in's page, once,
+// with its key erased; one the person closed says nothing, and the end of an
+// opening before the live one changes nothing.
+func TestAWindowThatDidNotOpenItsPageIsTold(t *testing.T) {
+	const said = "The sign-in window could not open the account service's page. Check this computer's connection, then try again."
+	accounts := accounttest.New(t)
+	a := signingApp(t, accounts, t.TempDir(), false)
+	m, _ := a.window(t, shell.WayRecovery, nil)
+	a.AccountClosed(m.ID)
+	a.quiet(t)
+	if page := a.page(); strings.Contains(page, said) {
+		t.Fatalf("a window the person closed says:\n%s", page)
+	}
+	m, _ = a.window(t, shell.WayRecovery, nil)
+	a.mu.Lock()
+	key := a.opening.key
+	a.mu.Unlock()
+	a.AccountFailed(m.ID - 1)
+	a.quiet(t)
+	if erased(key) {
+		t.Fatal("an opening before it ended the live one")
+	}
+	a.AccountFailed(m.ID)
+	if page := a.refusedOn(t); !strings.Contains(page, said) {
+		t.Fatalf("a window that did not open its page says:\n%s", page)
+	}
+	if !erased(key) {
+		t.Fatal("the key is still open")
+	}
+	a.AccountFailed(m.ID)
+	a.quiet(t)
+}
+
 // Who is signed in is written last: a sign-in whose key this computer could
 // not keep leaves nobody signed in.
 func TestASignInThatCouldNotBeKeptNamesNobody(t *testing.T) {

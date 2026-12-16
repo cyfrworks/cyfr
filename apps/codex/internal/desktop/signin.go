@@ -389,6 +389,16 @@ func (s *Service) answered(id uint64) *opening {
 // gone, whatever its page did with it.
 func (s *Service) AccountClosed(id uint64) { s.answered(id).end() }
 
+// AccountFailed is main's account-failed: the opening came to nothing, and the
+// person is told.
+func (s *Service) AccountFailed(id uint64) {
+	if o := s.answered(id); o != nil {
+		s.nothing(o, errWindowFailed)
+	}
+}
+
+var errWindowFailed = errors.New("The sign-in window could not open the account service's page. Check this computer's connection, then try again.")
+
 // AccountDone is main's account-done: the account the page named is signed
 // in once its log is read and lists the key named.
 func (s *Service) AccountDone(id uint64, fragment string) {
@@ -397,15 +407,18 @@ func (s *Service) AccountDone(id uint64, fragment string) {
 	}
 }
 
-// arrive ends the opening o at fragment. What came to nothing is said on the
-// pages it was begun on, and main shows them again where the app still does.
+// arrive ends the opening o at fragment.
 func (s *Service) arrive(o *opening, fragment string) {
 	ctx, cancel := context.WithTimeout(context.Background(), signInWithin)
 	defer cancel()
-	err := s.arrived(ctx, o, fragment)
-	if err == nil {
-		return
+	if err := s.arrived(ctx, o, fragment); err != nil {
+		s.nothing(o, err)
 	}
+}
+
+// nothing ends the opening o, which came to nothing as err says: on the pages
+// it was begun on, which main shows again where the app still does.
+func (s *Service) nothing(o *opening, err error) {
 	o.end()
 	// Before s.mu: an action of those pages holds them as it signs in.
 	o.from.Tell(shell.Sentence(err))

@@ -296,7 +296,9 @@ const accountNavigate = (url, target = "top") => ({type: "account-navigate", url
 const accountStarted = (url) => ({type: "account-started", url})
 const accountLanded = (url) => ({type: "account-landed", url})
 const accountGone = {type: "account-gone"}
+const accountFailed = {type: "account-failed"}
 const closedOf = (id) => [{unaccount: true}, {send: {type: "account-closed", fields: {id}}}]
+const failedOf = (id) => [{unaccount: true}, {send: {type: "account-failed", fields: {id}}}]
 
 test("a press on the rail for another CYFR leaves the one open, and the chooser connects to it once both left and parted", () => {
   for (const [where, screen, opened] of PLACES) {
@@ -662,8 +664,8 @@ test("the account window loads the live opening's fragment at its two pages alon
   assert.equal(step(s, accountNavigate(done)).allow, false, "an answer is no page it loads")
   for (const [why, url] of Object.entries(elsewhere)) {
     const over = {...s, opening: null}
-    assert.deepEqual(step(s, accountNavigate(url)), {state: over, allow: false, do: closedOf(4)}, why)
-    assert.deepEqual(step(s, accountStarted(url)), {state: over, do: closedOf(4)}, `${why}, however it began`)
+    assert.deepEqual(step(s, accountNavigate(url)), {state: over, allow: false, do: failedOf(4)}, why)
+    assert.deepEqual(step(s, accountStarted(url)), {state: over, do: failedOf(4)}, `${why}, however it began`)
     assert.deepEqual(step(over, accountStarted(url)).do, [], `${why}: told once`)
   }
   for (const url of [OPENED, ...Object.values(elsewhere)]) {
@@ -721,11 +723,12 @@ test("the account window's page ends it at its answer, which cyfr is told whole 
   }
 })
 
-test("an account window that closed, lost its page or did not load is told once, as closed, and main's own close tells nothing", () => {
+test("an account window the person closed is told once, as closed, one that lost its page or did not load it as failed, and main's own close tells nothing", () => {
   const told = (effects) => effects.filter((e) => e.send?.type.startsWith("account-"))
   const shown = [signInReady, opening(OPENED, 3)]
   const closed = run([...shown, accountGone, accountGone])
   assert.deepEqual(closed.effects.slice(-2), closedOf(3))
+  assert.deepEqual(run([...shown, accountFailed, accountFailed, accountGone]).effects.slice(-2), failedOf(3))
   assert.equal(told(closed.effects).length, 1)
   assert.equal(closed.s.name, "chooser", "the sign-in stays")
   for (const [why, event] of Object.entries({"signed in": signedIn, "signed out": signedOut, "another opening": opening(OPENED, 4), "cyfr gone": {type: "gone", why: "x"},

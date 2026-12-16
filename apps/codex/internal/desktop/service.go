@@ -1809,6 +1809,8 @@ func (s *Service) Run(in io.Reader) error {
 			s.AccountDone(m.ID, m.Fragment)
 		case TypeAccountClosed:
 			s.AccountClosed(m.ID)
+		case TypeAccountFailed:
+			s.AccountFailed(m.ID)
 		case TypeUpdate:
 			s.StartUpdate(m.Offer)
 		case TypeUpdateClosed:

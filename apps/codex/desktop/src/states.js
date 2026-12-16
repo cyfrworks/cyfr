@@ -39,8 +39,9 @@
 // computer's key on the person's account. That window loads that address, the
 // recovery page with the same fragment after it, and nothing else, whoever
 // asks; no page opens it. It ends once: at the fragment its page ends at,
-// which cyfr is told whole (account-done) and judges, or as the window
-// closes, for whatever reason (account-closed).
+// which cyfr is told whole (account-done) and judges, as the person closes the
+// window (account-closed), or as the window does not open its page or keep it
+// (account-failed), which cyfr tells the person.
 //
 // A lock is the device's, never the computer's: the app does not lock
 // when the computer locks or sleeps, when a page is lost (it is shown
@@ -359,9 +360,11 @@ function settle(s) {
 const chooserOf = (s) => ({name: "chooser", screen: s.screen, readyURL: s.readyURL, railURL: s.railURL,
   updateURL: s.updateURL, signedIn: s.signedIn, opening: s.opening, home: "", proxy: "", notices: s.notices, leaves: s.leaves, seen: s.seen})
 
-// The account window's opening ended without its page's answer.
-const closed = (s) => s.opening
-  ? {state: {...s, opening: null}, do: [{unaccount: true}, {send: {type: "account-closed", fields: {id: s.opening.id}}}]} : same(s)
+// The account window's opening ended without its page's answer, as `type`
+// tells cyfr: by the person, or otherwise.
+const ended = (s, type) => s.opening
+  ? {state: {...s, opening: null}, do: [{unaccount: true}, {send: {type, fields: {id: s.opening.id}}}]} : same(s)
+const failed = (s) => ended(s, "account-failed")
 
 /**
  * The state after event `e` in state `s`, and the effects that carry it
@@ -545,12 +548,12 @@ function advance(s, e) {
     // a reload, a history move, a change of fragment): its opening's own
     // addresses or its page's answer, or the opening ends.
     case "account-started":
-      return s.opening && (accountLoad(e.url, s.opening.url) || accountDone(e.url, s.opening.url) !== null) ? same(s) : closed(s)
+      return s.opening && (accountLoad(e.url, s.opening.url) || accountDone(e.url, s.opening.url) !== null) ? same(s) : failed(s)
     // What can still be refused before its request is sent. A frame loads
     // nothing and ends nothing, ever.
     case "account-navigate": {
       if (e.target !== "top") return {state: s, allow: false, do: []}
-      return s.opening && accountLoad(e.url, s.opening.url) ? {state: s, allow: true, do: []} : {...closed(s), allow: false}
+      return s.opening && accountLoad(e.url, s.opening.url) ? {state: s, allow: true, do: []} : {...failed(s), allow: false}
     }
     // Its page changed its own address without loading another, which is how
     // it ends (tests/fixtures/app_sign_in.json, dones): cyfr judges what it
@@ -560,9 +563,12 @@ function advance(s, e) {
       if (fragment === null) return same(s)
       return {state: {...s, opening: null}, do: [{unaccount: true}, {send: {type: "account-done", fields: {id: s.opening.id, fragment}}}]}
     }
-    // Closed by the person, its page lost, or a load of it failed.
+    // Closed by the person.
     case "account-gone":
-      return closed(s)
+      return ended(s, "account-closed")
+    // Its page lost, a load of it failed, or not loaded in time.
+    case "account-failed":
+      return failed(s)
   }
   return same(s)
 }

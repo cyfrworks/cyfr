@@ -31,6 +31,8 @@ import {ACCOUNT_STORE, APP_AGENT, LOCALHOST_IS_IPV4, LOOPBACK, accountLoad, docu
 import {ABORTED, DEPARTURE_MS, atChooser, initial, routeOf, step} from "./states.js"
 
 const READY_WITHIN_MS = 20_000
+/** How long the account window's page has to load before the person is told it did not. */
+export const ACCOUNT_WITHIN_MS = 20_000
 /** How long a killed cyfr has to exit before a fresh one starts all the same. */
 export const RESTART_WAIT_MS = 5_000
 // How long the app's end waits for a clear or a flush under way.
@@ -735,17 +737,22 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
   }
 
   // The account window at `address`, in place of one open: the account
-  // service's page that signs the app in (states.js opening). Closed by the
-  // person, or its page failed or lost, the opening ends; main's own close
-  // tells nothing.
+  // service's page that signs the app in (states.js opening). It shows
+  // before its page does, since the sign-in behind it is back on its first
+  // page by then and nothing else says one is on its way. Closed by the
+  // person, or its page failed, lost or not loaded in ACCOUNT_WITHIN_MS, the
+  // opening ends; main's own close tells nothing.
   function openAccount(address) {
     ensureFrame()
     closeAccount()
-    const w = window(accountSession(), {...overContent(520, 560), parent: frame, title: "Sign in to CYFR"}, (w) => {
-      const gone = () => {
-        if (accountWindow === w) on({type: "account-gone"})
+    const w = window(accountSession(), {...overContent(520, 560), show: true, parent: frame, title: "Sign in to CYFR"}, (w) => {
+      const failed = () => {
+        if (accountWindow === w) on({type: "account-failed"})
       }
-      return {failed: closingLoad(gone), lost: gone}
+      const late = setTimeout(failed, ACCOUNT_WITHIN_MS)
+      w.webContents.once("did-finish-load", () => clearTimeout(late))
+      w.on("closed", () => clearTimeout(late))
+      return {failed: closingLoad(failed), lost: failed}
     })
     accountWindow = w
     const contents = w.webContents
