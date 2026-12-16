@@ -38,7 +38,7 @@ defmodule PrismWeb.IdentityCard do
         <p class="text-sm text-gray-300">
           This CYFR does not know your @name yet. Type it, and CYFR checks it with cyfr.run.
         </p>
-        <div class="flex items-center gap-2">
+        <div class="flex flex-wrap items-center gap-2">
           <span class="text-gray-400">@</span>
           <input
             type="text"
@@ -51,7 +51,7 @@ defmodule PrismWeb.IdentityCard do
           <button
             type="submit"
             phx-disable-with="Checking…"
-            class="px-3 py-1.5 text-xs rounded bg-indigo-900 text-indigo-100 border border-indigo-700 hover:bg-indigo-800"
+            class="px-3 py-1.5 text-xs rounded bg-indigo-900 text-indigo-100 border border-indigo-700 hover:bg-indigo-800 whitespace-nowrap"
           >
             Finish getting your @name
           </button>
