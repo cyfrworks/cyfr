@@ -2013,6 +2013,18 @@ describe("ways on", () => {
     }
   })
 
+  // The device's own page asks the name and has the button (shell/pages.go,
+  // enroll); a CYFR keeps the keys it read for identity_freshness_seconds.
+  test("the add page ends on what is left to do at the device, by its button's own words, and the devices page says how long a removed key may last", () => {
+    const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8")
+    const added = read("../../account/add.html").match(/<section id="added" hidden>([\s\S]*?)<\/section>/)[1]
+    const [, button] = read("../../../../codex/internal/shell/pages.go").match(/action="\/enroll">.*Your @name.*<button>([^<]+)<\/button><\/form>/)
+    assert.ok(added.includes(`On your device, type your @name and press <b>${button}</b>.`), added)
+    const bound = read("../../../lib/cyfr/platform/settings/roster.ex").match(/:identity_freshness_seconds,\s+:duration_s,\s+([\d_]+),/)[1]
+    assert.equal(Number(bound), 5 * 60, "the five minutes the devices page names")
+    assert.match(read("../../account/devices.html").match(/<section id="list" hidden>[\s\S]*?<\/section>/)[0], /can still open a CYFR for a while, usually up to five minutes\./)
+  })
+
   test("the sign page offers a passkey approved elsewhere after the recovery code, once", () => {
     const sign = readFileSync(new URL("../../account/sign.html", import.meta.url), "utf8")
     assert.ok(sign.indexOf('id="recover-link"') < sign.indexOf('<div id="offer-way" hidden>'))
