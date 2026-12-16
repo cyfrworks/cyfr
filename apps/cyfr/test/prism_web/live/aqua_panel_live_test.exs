@@ -3709,6 +3709,38 @@ defmodule PrismWeb.AquaPanelLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    # The hand shows the list or a thread, never both, so a refusal drawn in
+    # the list is seen there only with the list showing.
+    test "a chat gone meanwhile is refused in the list, which then shows, and one that stands opens alone, both from a closed panel",
+         %{conn: conn, team: team, user: user, other: other} do
+      panel = child!(desktop!(conn), "aqua-panel")
+      refute has_element?(panel, "#aqua-panel-sheet")
+      send(panel.pid, {:open, :list, team.id})
+      external!(panel, team)
+
+      assert has_element?(
+               panel,
+               ~s(#aqua-panel-root[data-showing="thread"] #aqua-panel-sheet[data-to="chat"])
+             )
+
+      gone = child!(desktop!(conn), "aqua-panel")
+
+      :ok =
+        Sanctum.SharedThreads.remove(instance(), other.user_id, team.id, user_id: user.user_id)
+
+      send(gone.pid, {:open, :list, team.id})
+      render(gone)
+      assert has_element?(gone, ~s(#aqua-panel-root[data-showing="list"]))
+
+      assert has_element?(
+               gone,
+               "#aqua-panel-list #aqua-panel-error",
+               "That thread cannot be opened"
+             )
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     test "the shell opens the panel on the list, on one thread alone, on an External thread's chat and on its Aqua tab",
          %{conn: conn, me: me, team: team} do
       plans = workspace!(me, "Plans")
