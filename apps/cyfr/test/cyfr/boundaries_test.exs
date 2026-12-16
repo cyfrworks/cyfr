@@ -822,7 +822,7 @@ defmodule Cyfr.BoundariesTest do
     # and for an opening's announcement of the shares a declared restore
     # revoked.
     test "the host reaches the shares for the usage sweep, the restore's announcement, the " <>
-           "shell's and the top bar's list of the tinctures shared with the person, a card's visit link, the " <>
+           "shell's list of the tinctures shared with the person, a card's visit link, the " <>
            "sharing sheet's chats and an uninstall's shares alone" do
       assert Boundaries.sanctum_exports()["Sanctum.Shares"] == [
                announce_each: 4,
