@@ -225,8 +225,8 @@ func TestTheAccountWindowsContract(t *testing.T) {
 		Opens []struct {
 			Name, Attempt, Key, Fragment string
 			Known                        []string
-		}
-		Dones []struct{ Name, Identifier, Kid, Attempt, Fragment string }
+		} `json:"opens"`
+		Dones []struct{ Name, Identifier, Kid, Attempt, Fragment string } `json:"dones"`
 	}
 	if err := json.Unmarshal(raw, &v); err != nil || len(v.Opens) == 0 || len(v.Dones) == 0 {
 		t.Fatalf("the contract reads as %d opens and %d dones (%v)", len(v.Opens), len(v.Dones), err)

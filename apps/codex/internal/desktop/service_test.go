@@ -5,6 +5,7 @@ package desktop
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -30,13 +31,13 @@ import (
 	"github.com/cyfr/codex/internal/account"
 	"github.com/cyfr/codex/internal/account/accounttest"
 	"github.com/cyfr/codex/internal/disk"
+	"github.com/cyfr/codex/internal/holder"
 	"github.com/cyfr/codex/internal/setup"
 	"github.com/cyfr/codex/internal/shell"
 )
 
-// app is a Service as the app's cyfr runs it, over a list of CYFRs and a
-// key record of its own, with the messages it sends main collected and
-// the directory each CYFR names set by the test.
+// app is a Service under test: the messages it sends main, the attempt it
+// proposed last, how many sign-in pages it read and the directory each names.
 type app struct {
 	*Service
 	sent       chan Message
@@ -45,15 +46,29 @@ type app struct {
 	directory  atomic.Value
 }
 
+// app is a Service as the app's cyfr runs it, signed in as @ada, over an
+// account's folder of its own, with the messages it sends main collected and
+// the directory each CYFR names set by the test. A CYFR selected opens as
+// openAt stands in for it, with no channel. Over the folder of an app before
+// it, it is that app started again, signed in under the same key.
 func newApp(t *testing.T, dir string, client *http.Client) *app {
+	t.Helper()
+	a := newService(t, client)
+	standInForOpening(t)
+	a.Accounts, a.Wrap, a.Prompt = Accounts(filepath.Join(dir, "app")), testStore, true
+	a.signedInAs(t, "ada")
+	return a
+}
+
+// newService is a Service that is no one's yet: newApp's, or a box's screen's
+// (newOnBox), whose list, key and shells are its own.
+func newService(t *testing.T, client *http.Client) *app {
 	t.Helper()
 	a := &app{sent: make(chan Message, 16)}
 	a.directory.Store(account.DefaultDirectory)
 	a.Service = &Service{
 		Token:       "the-run-token",
 		ReadToken:   "the-read-token",
-		Homes:       shell.Homes(filepath.Join(dir, "homes.json")),
-		Record:      filepath.Join(dir, "holder.json"),
 		Client:      client,
 		DisplayName: "laptop",
 		Tell: func(m Message) {
@@ -71,11 +86,117 @@ func newApp(t *testing.T, dir string, client *http.Client) *app {
 		Shell: func(c *shell.Config) {
 			c.Chip = func() bool { return false }
 			c.Detect = func(string) disk.Report { return disk.Report{Root: disk.Unknown, Data: disk.Unknown} }
+			c.Prove = func(context.Context, string) error { return nil }
 		},
 	}
-	// Registered after dir's own removal, so it runs before it.
+	// Registered after the test's folders' own removal, so it runs before it.
 	t.Cleanup(func() { a.setupGone(t) })
 	return a
+}
+
+// testStore is the wrapping key the system's key store keeps in a test.
+var testStore = bytes.Repeat([]byte{7}, holder.WrapSize)
+
+// ticketed is the address that signs the app's pages in at a CYFR it opened,
+// as standInForOpening answers it.
+const ticketed = "https://cyfr.test/auth/device/complete#ticket"
+
+// standInForOpening has every CYFR the app selects open at once, its
+// connection standing, at an address that signs the app's pages in.
+func standInForOpening(t *testing.T) {
+	t.Helper()
+	wasOpen, wasUnlocked := openAt, unlocked
+	openAt = func(*shell.Shell, context.Context) (string, error) {
+		return ticketed, nil
+	}
+	unlocked = func(*shell.Shell) bool { return true }
+	t.Cleanup(func() { openAt, unlocked = wasOpen, wasUnlocked })
+}
+
+// identifierOf is a stand-in account's identifier, its own for each name.
+func identifierOf(name string) string { return fmt.Sprintf("per_%064x", name) }
+
+// signedInAs starts the app signed in as name, under the key its folder keeps
+// for that account or, where it keeps none, a new one under the system's key
+// store.
+func (a *app) signedInAs(t *testing.T, name string) {
+	t.Helper()
+	rec, err := a.Accounts.load(identifierOf(name))
+	if err != nil {
+		if rec, err = holder.NewWrapped(testStore); err != nil {
+			t.Fatal(err)
+		}
+		rec.Identifier, rec.Directory, rec.Handle = identifierOf(name), account.DefaultDirectory, name
+	}
+	if err := a.Accounts.signIn(rec); err != nil {
+		t.Fatal(err)
+	}
+	a.Start()
+}
+
+// locks locks the app, which closes its account: main hears signed-out, and
+// the account stays signed in.
+func (a *app) locks(t *testing.T) {
+	t.Helper()
+	a.Lock("Locked.")
+	if m := a.next(t); m.Type != TypeSignedOut {
+		t.Fatalf("main heard %+v, not the app locked", m)
+	}
+}
+
+// unlocks is the person's Unlock on the locked app's page: the system's prompt
+// finds them there, and main hears signed-in.
+func (a *app) unlocks(t *testing.T) {
+	t.Helper()
+	a.press("/unlock", nil)
+	if m := a.next(t); m.Type != TypeSignedIn {
+		t.Fatalf("main heard %+v, not the app unlocked", m)
+	}
+}
+
+// signedInAgain signs @ada in again, locked or signed out, under the key kept
+// here, as the account window's answer does.
+func (a *app) signedInAgain(t *testing.T) {
+	t.Helper()
+	rec, err := a.Accounts.load(identifierOf("ada"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := rec.Open(testStore)
+	if err == nil {
+		err = a.signIn(rec, key)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m := a.next(t); m.Type != TypeSignedIn {
+		t.Fatalf("main heard %+v", m)
+	}
+}
+
+// isOpen is whether the app holds a CYFR open.
+func (a *app) isOpen() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.pages != nil
+}
+
+// broughtBy has each CYFR selected from now on say what its shell's first
+// hello would bring: the setup token, and the invitation's code.
+func (a *app) broughtBy() (setup, invitation *string) {
+	setup, invitation = new(string), new(string)
+	adapt := a.Shell
+	a.Shell = func(c *shell.Config) {
+		adapt(c)
+		if c.SignIn != nil {
+			return
+		}
+		*setup, *invitation = "", c.Invitation
+		if c.SetupToken != nil {
+			*setup, _ = c.SetupToken(context.Background())
+		}
+	}
+	return setup, invitation
 }
 
 // setupGone waits, within 10 s, for a setup begun to have ended: its work
@@ -107,7 +228,7 @@ func (a *app) setupGone(t *testing.T) {
 // request is a request as the chooser's page sends it, main's RunHeader
 // added (body's "token" in its place, none where that is empty), changed by
 // edit: in the epoch now unless body names one, its numbers as numbers and
-// kept and again as bools.
+// kept, again and join as bools.
 func (a *app) request(ctx context.Context, path string, body map[string]string, edit func(*http.Request)) *httptest.ResponseRecorder {
 	token, named := body["token"]
 	if !named {
@@ -120,7 +241,7 @@ func (a *app) request(ctx context.Context, path string, body map[string]string, 
 		if n, err := strconv.ParseUint(v, 10, 64); err == nil && (k == "epoch" || k == "run") {
 			sent[k] = n
 		}
-		if k == "kept" || k == "again" {
+		if k == "kept" || k == "again" || k == "join" {
 			sent[k] = v == "true"
 		}
 	}
@@ -178,10 +299,16 @@ func (a *app) next(t *testing.T) Message {
 func (a *app) ready(home string) { a.HomeReady(home, a.proposed.Load()) }
 
 // opened is cyfr telling main it committed home, which it says once a
-// selection opened and never before.
+// selection opened and never before: in the app with the address that signs
+// its pages in there, on a box's screen with none.
 func (a *app) opened(t *testing.T, home string) {
 	t.Helper()
-	if m := a.next(t); m.Type != TypeOpened || m.Home != home {
+	m := a.next(t)
+	want := Message{Type: TypeOpened, Home: home, Attempt: a.proposed.Load()}
+	if a.Box == "" {
+		want.URL = ticketed
+	}
+	if !reflect.DeepEqual(m, want) {
 		t.Fatalf("main heard %+v, not that %s opened", m, home)
 	}
 }
@@ -243,7 +370,7 @@ func TestTheChoosersTokenIsMainsHeaderAlone(t *testing.T) {
 		"the token in the body alone":             {func(r *http.Request) { inBody(r); r.Header.Del(RunHeader) }, http.StatusBadRequest},
 		"the token in the address":                {func(r *http.Request) { r.Header.Del(RunHeader); r.URL.RawQuery = "token=" + a.Token }, http.StatusForbidden},
 	} {
-		for _, path := range []string{"/bootstrap/state", "/bootstrap/connect", "/bootstrap/approve", "/bootstrap/docker",
+		for _, path := range []string{"/bootstrap/state", "/bootstrap/connect", "/bootstrap/cancel", "/bootstrap/docker",
 			"/bootstrap/start", "/bootstrap/setup", "/bootstrap/open"} {
 			// Bounded: a request taken would wait at a setup.
 			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
@@ -299,33 +426,36 @@ func TestTheChooserTakesOnlyAnHTTPSAddress(t *testing.T) {
 	}
 }
 
-// A CYFR whose directory is cyfr.run opens at once: main hears home, and
-// only once main answers home-ready for that CYFR are the device's pages
-// served.
+// A CYFR of the app's own account service opens at once: main hears home, and
+// only once main answers home-ready for that CYFR is it opened, with the
+// address that signs the app's pages in there, which main alone is given. The
+// app's own address is the chooser's throughout.
 func TestACYFROnTheDefaultDirectoryOpensOnceMainIsReady(t *testing.T) {
-	dir := t.TempDir()
-	a := newApp(t, dir, offline())
-	if w := a.get("/"); w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/bootstrap/" {
-		t.Fatalf("before a CYFR is selected / answered %d %s", w.Code, w.Header().Get("Location"))
+	const home = "https://cyfr.example.com"
+	a := newApp(t, t.TempDir(), offline())
+	toChooser := func(when string) {
+		t.Helper()
+		if w := a.get("/"); w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/bootstrap/" {
+			t.Fatalf("%s / answered %d %s", when, w.Code, w.Header().Get("Location"))
+		}
 	}
+	toChooser("before a CYFR is selected")
 	done := a.connect(t, "/bootstrap/connect", map[string]string{"address": " CYFR.example.com/ "})
-	if m := a.next(t); m.Type != TypeHome || m.Home != "https://cyfr.example.com" || m.Account != account.DefaultDirectory {
+	if m := a.next(t); !reflect.DeepEqual(m, Message{Type: TypeHome, Home: home, Attempt: 1}) {
 		t.Fatalf("main heard %+v", m)
 	}
 	a.ready("https://another.example.com")
-	if w := a.get("/"); w.Code != http.StatusSeeOther {
-		t.Fatal("the device's pages were served before main was ready")
+	if a.isOpen() {
+		t.Fatal("the CYFR was opened before main was ready")
 	}
-	a.ready("https://cyfr.example.com")
-	if got := answered(t, done); got.Next != "/" || got.Error != "" {
+	a.ready(home)
+	if got := answered(t, done); got != (answer{Home: home, Next: "/"}) {
 		t.Fatalf("answered %+v", got)
 	}
-	a.opened(t, "https://cyfr.example.com")
-	if w := a.get("/"); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Set up CYFR") {
-		t.Fatalf("the device's pages are not served: %d %s", w.Code, w.Body)
-	}
-	if home, c := a.last(t); home != "https://cyfr.example.com" || c.Directory != account.DefaultDirectory || c.Project != "" {
-		t.Fatalf("remembered %s as %+v", home, c)
+	a.opened(t, home)
+	toChooser("with a CYFR open")
+	if last, c := a.last(t); last != home || c.Name != "CYFR" || c.Project != "" {
+		t.Fatalf("remembered %s as %+v", last, c)
 	}
 	if got := a.post(t, "/bootstrap/connect", map[string]string{"address": "another.example.com"}); got.Error == "" {
 		t.Fatalf("a second CYFR was selected in one run: %+v", got)
@@ -351,32 +481,36 @@ func TestAHomeReadyForAnotherCYFROpensNothing(t *testing.T) {
 	if got.Next != "" || got.Error == "" {
 		t.Fatalf("answered %+v", got)
 	}
-	if w := a.get("/"); w.Code != http.StatusSeeOther {
-		t.Fatal("the device's pages were served")
+	if a.isOpen() {
+		t.Fatal("a CYFR was opened")
 	}
+	a.quiet(t)
 }
 
 // The chooser's answers and requests name a CYFR by the field its script
 // reads and sends, cyfr: the page and the service are one exchange.
 func TestTheChooserAndTheServiceNameACYFRAlike(t *testing.T) {
 	a := newApp(t, t.TempDir(), nil)
-	a.directory.Store("https://accounts.example.com")
-	w := a.request(context.Background(), "/bootstrap/connect", map[string]string{"address": "cyfr.example.com"}, nil)
+	seed(t, a.homes(), "https://cyfr.example.com", shell.ClientRecord{})
+	w := a.request(context.Background(), "/bootstrap/state", map[string]string{}, nil)
 	var raw map[string]any
 	if err := json.Unmarshal(w.Body.Bytes(), &raw); err != nil || raw["cyfr"] != "https://cyfr.example.com" {
 		t.Fatalf("answered %s", w.Body)
 	}
-	for _, read := range []string{"a.cyfr", "{cyfr:asked.cyfr,"} {
+	for _, read := range []string{"a.cyfr", "{cyfr:at}"} {
 		if !strings.Contains(bootstrapScript, read) {
 			t.Fatalf("the chooser's script does not use %q", read)
 		}
 	}
 }
 
-// Another directory than cyfr.run is shown whole and approved once before
-// anything contacts it; a run that finds the one approved goes on at
-// once, and a CYFR that names another asks again.
-func TestAnotherDirectoryIsApprovedBeforeAnythingContactsIt(t *testing.T) {
+// A CYFR of another account service than this one's is refused in one
+// sentence naming both, before anything contacts that service, whether it is
+// elsewhere or the CYFR of this computer's folder: nothing is proposed, and the
+// list stays as it was. This one's is the app's own, or on a box's screen the
+// one its folder names.
+func TestAnotherDirectoryIsRefusedBeforeAnythingContactsIt(t *testing.T) {
+	const elsewhere = "https://cyfr.example.com"
 	var contacted atomic.Int32
 	service := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		contacted.Add(1)
@@ -384,97 +518,69 @@ func TestAnotherDirectoryIsApprovedBeforeAnythingContactsIt(t *testing.T) {
 	}))
 	defer service.Close()
 	custom := service.URL + "/accounts"
-	dir := t.TempDir()
-	a := newApp(t, dir, service.Client())
-	a.directory.Store(custom)
-
-	got := a.post(t, "/bootstrap/connect", map[string]string{"address": "cyfr.example.com"})
-	if got.Confirm != custom || got.Home != "https://cyfr.example.com" || got.Next != "" {
-		t.Fatalf("answered %+v", got)
+	for name, on := range map[string]func() *app{
+		"the app": func() *app {
+			a := newApp(t, t.TempDir(), service.Client())
+			a.Folder = localFolder
+			a.Local = func(string) (Local, error) {
+				return Local{Shell: shell.Config{Address: localAddress, Client: service.Client(), Directory: custom},
+					Answers: func(context.Context) error { contacted.Add(1); return nil }}, nil
+			}
+			return a
+		},
+		"a box's screen": func() *app {
+			b := newOnBox(t)
+			b.Client = service.Client()
+			return b.app
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := on()
+			a.directory.Store(custom)
+			want := answer{Error: "This device's account is at the account service " + account.DefaultDirectory + ", not at " + custom +
+				", which this CYFR uses, so nothing was sent there."}
+			asks := map[string]map[string]string{"/bootstrap/connect": {"address": elsewhere}}
+			if a.Box == "" {
+				asks["/bootstrap/open"] = map[string]string{}
+			}
+			for path, body := range asks {
+				if got := answered(t, a.connect(t, path, body)); got != want {
+					t.Errorf("%s answered %+v, want %+v", path, got, want)
+				}
+			}
+			a.quiet(t)
+			if l, err := a.homes().Load(); err != nil || len(l.Homes) != 0 || contacted.Load() != 0 {
+				t.Errorf("refused, the list is %+v (%v) and the service was contacted %d times", l, err, contacted.Load())
+			}
+		})
 	}
-	if got := a.post(t, "/bootstrap/approve", map[string]string{"cyfr": "https://cyfr.example.com", "directory": "https://cyfr.run"}); got.Error == "" {
-		t.Fatalf("another directory than the one shown was approved: %+v", got)
-	}
-	if got := a.post(t, "/bootstrap/approve", map[string]string{"cyfr": "https://cyfr.example.com", "directory": custom}); got.Error == "" {
-		t.Fatalf("an approval was taken twice: %+v", got)
-	}
-	a.quiet(t)
-	if n := contacted.Load(); n != 0 {
-		t.Fatalf("the account service was contacted %d times before its approval", n)
-	}
-
-	a.post(t, "/bootstrap/connect", map[string]string{"address": "cyfr.example.com"})
-	done := a.connect(t, "/bootstrap/approve", map[string]string{"cyfr": "https://cyfr.example.com", "directory": custom})
-	if m := a.next(t); m.Type != TypeHome || m.Account != service.URL {
-		t.Fatalf("main heard %+v", m)
-	}
-	a.ready("https://cyfr.example.com")
-	if got := answered(t, done); got.Next != "/" {
-		t.Fatalf("answered %+v", got)
-	}
-	a.opened(t, "https://cyfr.example.com")
-
-	again := newApp(t, dir, service.Client())
-	again.directory.Store(custom)
-	done = again.connect(t, "/bootstrap/connect", map[string]string{"address": "cyfr.example.com"})
-	if m := again.next(t); m.Type != TypeHome {
-		t.Fatalf("the approved directory was asked about again: %+v", m)
-	}
-	again.ready("https://cyfr.example.com")
-	answered(t, done)
-
-	moved := newApp(t, dir, service.Client())
-	moved.directory.Store(service.URL + "/elsewhere")
-	if got := moved.post(t, "/bootstrap/connect", map[string]string{"address": "cyfr.example.com"}); got.Confirm != service.URL+"/elsewhere" {
-		t.Fatalf("a changed directory went on unapproved: %+v", got)
-	}
-	moved.quiet(t)
-
-	// Declined: the CYFR named another account service, which ended the
-	// approval of the first; naming the first again asks again.
-	back := newApp(t, dir, service.Client())
-	back.directory.Store(custom)
-	if got := back.post(t, "/bootstrap/connect", map[string]string{"address": "cyfr.example.com"}); got.Confirm != custom {
-		t.Fatalf("a return to the account service approved before went on unasked: %+v", got)
-	}
-	back.quiet(t)
 }
 
 // A failed or unfinished selection leaves the list as it was, and one
-// opened adds its own entry beside the others: the device's screen keeps
-// its working client whatever the app selects.
+// opened adds its own entry beside the others, which keep their clients
+// whatever the app selects.
 func TestASelectionThatDidNotSucceedLeavesTheList(t *testing.T) {
-	dir := t.TempDir()
+	const home = "https://cyfr.example.com"
 	working := shell.ClientRecord{Project: "/home/ada/cyfr", ClientID: "pcl_box", Certificate: json.RawMessage(`{"box":1}`)}
-	seed(t, shell.Homes(filepath.Join(dir, "homes.json")), localAddress, working)
-	before, _ := os.ReadFile(filepath.Join(dir, "homes.json"))
-	unchanged := func(when string) {
-		t.Helper()
-		if after, _ := os.ReadFile(filepath.Join(dir, "homes.json")); string(after) != string(before) {
-			t.Fatalf("%s the list became %s", when, after)
-		}
+	a := newApp(t, t.TempDir(), offline())
+	seed(t, a.homes(), localAddress, working)
+	before := a.record(t)
+
+	giveUp := a.cancellable(t, home)
+	a.next(t)
+	giveUp()
+	if after := a.record(t); after != before {
+		t.Fatalf("after a selection cancelled before main was ready, the list became %s", after)
 	}
 
-	cancelled := newApp(t, dir, offline())
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan *httptest.ResponseRecorder, 1)
-	go func() {
-		done <- cancelled.request(ctx, "/bootstrap/connect", map[string]string{"address": "cyfr.example.com"}, nil)
-	}()
-	cancelled.next(t)
-	cancel()
-	<-done
-	unchanged("after a selection cancelled before main was ready,")
-
-	opened := newApp(t, dir, offline())
-	answer := opened.connect(t, "/bootstrap/connect", map[string]string{"address": "cyfr.example.com"})
-	opened.next(t)
-	opened.ready("https://cyfr.example.com")
-	if got := answered(t, answer); got.Next != "/" {
+	opened := a.connect(t, "/bootstrap/connect", map[string]string{"address": home})
+	a.next(t)
+	a.ready(home)
+	if got := answered(t, opened); got.Next != "/" {
 		t.Fatalf("answered %+v", got)
 	}
-	l, err := opened.Homes.Load()
-	if err != nil || !sameEntry(l.Homes[localAddress], working) || l.Homes["https://cyfr.example.com"].ClientID != "" || l.Last != "https://cyfr.example.com" {
+	l, err := a.homes().Load()
+	if err != nil || !sameEntry(l.Homes[localAddress], working) || l.Homes[home].ClientID != "" || l.Last != home {
 		t.Fatalf("after a selection opened but never admitted, the list is %+v (%v)", l, err)
 	}
 }
@@ -482,30 +588,29 @@ func TestASelectionThatDidNotSucceedLeavesTheList(t *testing.T) {
 // A lock while the app waits for main's home-ready ends that selection:
 // a home-ready after it opens nothing.
 func TestALockEndsASelectionWaitingForMain(t *testing.T) {
+	const home = "https://cyfr.example.com"
 	a := newApp(t, t.TempDir(), offline())
-	done := a.connect(t, "/bootstrap/connect", map[string]string{"address": "cyfr.example.com"})
+	done := a.connect(t, "/bootstrap/connect", map[string]string{"address": home})
 	a.next(t)
-	a.Lock("Locked.")
-	if m := a.next(t); m.Type != TypeLocked {
-		t.Fatalf("main heard %+v", m)
-	}
-	a.ready("https://cyfr.example.com")
-	if got := answered(t, done); got.Next != "" || got.Error == "" {
+	a.locks(t)
+	a.ready(home)
+	if got := answered(t, done); got != (answer{Error: lockedSentence}) {
 		t.Fatalf("a locked selection answered %+v", got)
 	}
-	if w := a.get("/"); w.Code != http.StatusSeeOther {
-		t.Fatal("the device's pages were served after the lock")
+	if a.isOpen() {
+		t.Fatal("a CYFR was opened after the lock")
 	}
 	// main keeps no CYFR from this Connect: cyfr never said it opened one,
 	// and proposes again for the next.
 	a.quiet(t)
-	again := a.connect(t, "/bootstrap/connect", map[string]string{"address": "cyfr.example.com"})
+	a.unlocks(t)
+	again := a.connect(t, "/bootstrap/connect", map[string]string{"address": home})
 	if m := a.next(t); m.Type != TypeHome {
 		t.Fatalf("the next Connect proposed nothing: %+v", m)
 	}
-	a.ready("https://cyfr.example.com")
+	a.ready(home)
 	answered(t, again)
-	a.opened(t, "https://cyfr.example.com")
+	a.opened(t, home)
 }
 
 var (
@@ -513,57 +618,45 @@ var (
 	codeShape  = regexp.MustCompile(`<p class="code">([^<]+)</p>`)
 )
 
-// form posts a form of the device's own pages, as their script sends it.
-func (a *app) form(path string, fields url.Values) *httptest.ResponseRecorder {
-	r := httptest.NewRequest(http.MethodPost, "http://"+shell.Listen+path, strings.NewReader(fields.Encode()))
-	r.Host = shell.Listen
-	r.Header.Set("Origin", shell.Origin)
-	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	w := httptest.NewRecorder()
-	a.ServeHTTP(w, r)
-	return w
-}
-
-// A lock at the recovery-code page, before the device's first connection,
-// erases the key that setup holds and the page's proof: the code no longer
-// shows to the page that holds the proof.
+// A lock at the recovery-code page of a box's screen, before the device's
+// first connection, erases the key that setup holds and the page's proof: the
+// code no longer shows to the page that holds the proof.
 func TestALockBeforeTheFirstConnectionErasesTheKeyAndTheProof(t *testing.T) {
-	accounts := accounttest.New(t)
-	a := newApp(t, t.TempDir(), nil)
-	a.directory.Store(accounts.URL())
-	if got := a.post(t, "/bootstrap/connect", map[string]string{"address": "cyfr.example.com"}); got.Confirm != accounts.URL() {
-		t.Fatalf("answered %+v", got)
+	accounts := accounttest.NewTLS(t)
+	b := newOnBox(t)
+	folder := b.Local
+	b.Local = func(project string) (Local, error) {
+		l, err := folder(project)
+		l.Shell.Directory, l.Shell.Client = accounts.URL(), accounts.Client()
+		return l, err
 	}
-	done := a.connect(t, "/bootstrap/approve", map[string]string{"cyfr": "https://cyfr.example.com", "directory": accounts.URL()})
-	a.next(t)
-	a.ready("https://cyfr.example.com")
-	answered(t, done)
-	a.opened(t, "https://cyfr.example.com")
+	b.openBox(t, localAddress)
+	b.answered(t)
 
-	drawn := codeShape.FindStringSubmatch(a.form("/passphrase", nil).Body.String())
+	drawn := codeShape.FindStringSubmatch(b.press("/passphrase", nil).Body.String())
 	if drawn == nil {
 		t.Fatal("no passphrase was drawn")
 	}
-	setup := a.form("/setup", url.Values{"name": {"alice"}, "secret": {drawn[1]}, "again": {drawn[1]}}).Body.String()
+	setup := b.press("/setup", url.Values{"name": {"alice"}, "secret": {drawn[1]}, "again": {drawn[1]}}).Body.String()
 	proof, code := proofShape.FindStringSubmatch(setup), codeShape.FindStringSubmatch(setup)
 	if proof == nil || code == nil {
 		t.Fatalf("setup did not reach the recovery code:\n%s", setup)
 	}
-	if !strings.Contains(a.form("/recovery", url.Values{"proof": {proof[1]}}).Body.String(), code[1]) {
+	if !strings.Contains(b.press("/recovery", url.Values{"proof": {proof[1]}}).Body.String(), code[1]) {
 		t.Fatal("the page holding the proof is shown no recovery code before the lock")
 	}
-	a.Lock("Locked.")
-	if m := a.next(t); m.Type != TypeLocked {
+	b.Lock("Locked.")
+	if m := b.next(t); m.Type != TypeLocked {
 		t.Fatalf("main heard %+v", m)
 	}
-	if page := a.form("/recovery", url.Values{"proof": {proof[1]}}).Body.String(); strings.Contains(page, code[1]) {
+	if page := b.press("/recovery", url.Values{"proof": {proof[1]}}).Body.String(); strings.Contains(page, code[1]) {
 		t.Fatalf("the proof still shows the recovery code after the lock:\n%s", page)
 	}
 }
 
 // Every end of main's messages locks the device and says none of it:
 // shutdown, the pipe's end and a line that is not main's, which also ends
-// the run with its refusal. Only main's lock is answered locked. That an
+// the run with its refusal. Only main's lock is answered, signed-out. That an
 // end locked shows in the selection it ended.
 func TestEveryEndOfMainsMessagesLocksAndSaysNoLock(t *testing.T) {
 	for _, tc := range []struct {
@@ -591,7 +684,7 @@ func TestEveryEndOfMainsMessagesLocksAndSaysNoLock(t *testing.T) {
 				t.Fatalf("the end did not lock: the selection answered %+v", got)
 			}
 			for range tc.said {
-				if m := a.next(t); m.Type != TypeLocked {
+				if m := a.next(t); m.Type != TypeSignedOut {
 					t.Fatalf("main heard %+v", m)
 				}
 			}
@@ -668,51 +761,16 @@ func TestALockDuringDiscoveryEndsTheConnect(t *testing.T) {
 	}
 	done := a.connect(t, "/bootstrap/connect", map[string]string{"address": "cyfr.example.com"})
 	<-reading
-	a.Lock("Locked.")
-	if m := a.next(t); m.Type != TypeLocked {
-		t.Fatalf("main heard %+v", m)
-	}
+	a.locks(t)
 	close(release)
 	if got := answered(t, done); got.Next != "" || got.Error == "" {
 		t.Fatalf("a Connect begun before the lock answered %+v", got)
 	}
 	a.ready("https://cyfr.example.com")
 	a.quiet(t)
-	if w := a.get("/"); w.Code != http.StatusSeeOther {
-		t.Fatal("the device's pages were served after the lock")
+	if a.isOpen() {
+		t.Fatal("a CYFR was opened after the lock")
 	}
-}
-
-// An approval stands only while the CYFR names the address approved: one
-// that names cyfr.run, even in a Connect that never opened, ends it, and
-// naming the first address again asks again.
-func TestAnApprovalEndsWhenTheCYFRNamesTheDefault(t *testing.T) {
-	dir := t.TempDir()
-	custom := "https://accounts.example.com"
-	first := newApp(t, dir, offline())
-	first.directory.Store(custom)
-	first.post(t, "/bootstrap/connect", map[string]string{"address": "cyfr.example.com"})
-	done := first.connect(t, "/bootstrap/approve", map[string]string{"cyfr": "https://cyfr.example.com", "directory": custom})
-	first.next(t)
-	first.ready("https://cyfr.example.com")
-	answered(t, done)
-
-	moved := newApp(t, dir, offline())
-	ctx, cancel := context.WithCancel(context.Background())
-	cancelled := make(chan *httptest.ResponseRecorder, 1)
-	go func() {
-		cancelled <- moved.request(ctx, "/bootstrap/connect", map[string]string{"address": "cyfr.example.com"}, nil)
-	}()
-	moved.next(t)
-	cancel()
-	<-cancelled
-
-	back := newApp(t, dir, offline())
-	back.directory.Store(custom)
-	if got := back.post(t, "/bootstrap/connect", map[string]string{"address": "cyfr.example.com"}); got.Confirm != custom {
-		t.Fatalf("a return to the address approved before went on unasked: %+v", got)
-	}
-	back.quiet(t)
 }
 
 // signalling is a request body that says when the handler first reads it.
@@ -743,10 +801,7 @@ func TestAConnectStillArrivingWhenTheLockLandsPublishesNothing(t *testing.T) {
 	served := make(chan struct{})
 	go func() { a.ServeHTTP(w, r); close(served) }()
 	<-body.reading
-	a.Lock("Locked.")
-	if m := a.next(t); m.Type != TypeLocked {
-		t.Fatalf("main heard %+v", m)
-	}
+	a.locks(t)
 	_, _ = io.WriteString(pw, `{"address":"cyfr.example.com"}`)
 	pw.Close()
 	<-served
@@ -782,11 +837,18 @@ func TestASecondConnectWhileOneIsInFlightIsRefused(t *testing.T) {
 
 // Every exit of a Connect leaves the service able to take the next: one
 // whose CYFR main got ready for but that could not be remembered ends
-// unopened, and the next Connect goes on.
+// unopened, the connection its shell made there locked, and the next Connect
+// goes on.
 func TestAConnectThatFailsAfterHomeReadyLeavesTheServiceFree(t *testing.T) {
-	dir := t.TempDir()
-	record := filepath.Join(dir, "homes.json")
-	a := newApp(t, dir, offline())
+	a := newApp(t, t.TempDir(), offline())
+	record := string(a.homes())
+	var locked atomic.Int32
+	adapt := a.Shell
+	a.Shell = func(c *shell.Config) {
+		adapt(c)
+		was := c.Restart
+		c.Restart = func() { locked.Add(1); was() }
+	}
 	done := a.connect(t, "/bootstrap/connect", map[string]string{"address": "cyfr.example.com"})
 	a.next(t)
 	if err := os.Mkdir(record, 0o700); err != nil {
@@ -795,6 +857,9 @@ func TestAConnectThatFailsAfterHomeReadyLeavesTheServiceFree(t *testing.T) {
 	a.ready("https://cyfr.example.com")
 	if got := answered(t, done); got.Next != "" || got.Error == "" {
 		t.Fatalf("a Connect that could not remember its CYFR answered %+v", got)
+	}
+	if n := locked.Load(); n != 1 || a.isOpen() {
+		t.Fatalf("the shell it opened was locked %d times, a CYFR open %v", n, a.isOpen())
 	}
 	if err := os.Remove(record); err != nil {
 		t.Fatal(err)
@@ -810,34 +875,33 @@ func TestAConnectThatFailsAfterHomeReadyLeavesTheServiceFree(t *testing.T) {
 	a.opened(t, "https://cyfr.example.com")
 }
 
-// An open CYFR's answer offers the device's pages, and so does the chooser
-// shown again after a lock, whichever road the app offers: cyfr is not
-// told the road, and names no address of that CYFR to load.
+// On a box's screen an open CYFR's answer offers the device's pages, and so
+// does the chooser shown again after a lock, which keeps that CYFR: it names
+// no address of that CYFR to load.
 func TestAnOpenCYFRAnswersEveryChooserAlike(t *testing.T) {
-	a := newApp(t, t.TempDir(), offline())
-	done := a.connect(t, "/bootstrap/connect", map[string]string{"address": "cyfr.example.com"})
-	a.next(t)
-	a.ready("https://cyfr.example.com")
-	want := answer{Home: "https://cyfr.example.com", Next: "/"}
+	const home = "https://cyfr.example.com"
+	b := newOnBox(t)
+	done := b.connect(t, "/bootstrap/connect", map[string]string{"address": home})
+	b.next(t)
+	b.ready(home)
+	want := answer{Home: home, Next: "/"}
 	if got := answered(t, done); got != want {
 		t.Fatalf("answered %+v", got)
 	}
-	a.opened(t, "https://cyfr.example.com")
-	a.Lock("")
-	a.next(t)
+	b.opened(t, home)
+	b.Lock("")
+	b.next(t)
 	want.Epoch = 1 // the time since that lock, which the page's requests that act carry
-	if got := a.post(t, "/bootstrap/state", map[string]string{}); got != want {
+	if got := b.post(t, "/bootstrap/state", map[string]string{}); got != want {
 		t.Fatalf("the chooser after a lock shows %+v", got)
 	}
 }
 
-// At launch the chooser is given the CYFR remembered, which on the passkey
-// road it connects by itself, once a run: after any Connect began it is
-// given none.
+// At launch the chooser is given the CYFR remembered, which it connects by
+// itself, once a run: after any Connect began it is given none.
 func TestARememberedCYFRResumesOnce(t *testing.T) {
-	dir := t.TempDir()
-	seed(t, shell.Homes(filepath.Join(dir, "homes.json")), "https://cyfr.example.com", shell.ClientRecord{Directory: account.DefaultDirectory})
-	a := newApp(t, dir, offline())
+	a := newApp(t, t.TempDir(), offline())
+	seed(t, a.homes(), "https://cyfr.example.com", shell.ClientRecord{})
 	if got := a.post(t, "/bootstrap/state", map[string]string{}); got.Resume != "https://cyfr.example.com" || got.Home != "https://cyfr.example.com" {
 		t.Fatalf("the chooser shows %+v", got)
 	}
@@ -889,15 +953,15 @@ func TestALeaveLetsGoOfTheCYFROpen(t *testing.T) {
 	if m := a.next(t); m.Type != TypeLocked || m.Home != "" {
 		t.Fatalf("main heard %+v, not a lock keeping to none", m)
 	}
-	if m := a.next(t); m != (Message{Type: TypeLeft, ID: 1}) {
+	if m := a.next(t); !reflect.DeepEqual(m, Message{Type: TypeLeft, ID: 1}) {
 		t.Fatalf("main heard %+v, not its leave answered", m)
 	}
 	a.quiet(t)
 	if got := a.post(t, "/bootstrap/state", map[string]string{}); got.Next != "" || got.Resume != "" || got.Home != first {
 		t.Fatalf("the chooser shows %+v", got)
 	}
-	if w := a.get("/"); w.Code != http.StatusSeeOther {
-		t.Fatal("the device's pages of the CYFR left are still served")
+	if w := a.get("/confirm"); a.isOpen() || w.Code != http.StatusSeeOther {
+		t.Fatalf("the device's pages of the CYFR left still answer %d", w.Code)
 	}
 	open(a, second)
 	if home, _ := a.last(t); home != second {
@@ -908,21 +972,22 @@ func TestALeaveLetsGoOfTheCYFROpen(t *testing.T) {
 	}
 }
 
-// Every locked names the CYFR cyfr holds committed, as home named it, and
-// none before one is committed: main keeps to what it names.
+// On a box's screen every locked names the CYFR cyfr holds committed, as home
+// named it, and none before one is committed: main keeps to what it names.
 func TestLockedNamesTheCommittedCYFR(t *testing.T) {
-	a := newApp(t, t.TempDir(), offline())
-	a.Lock("Locked.")
-	if m := a.next(t); m.Type != TypeLocked || m.Home != "" || m.Account != "" {
+	const home = "https://cyfr.example.com"
+	b := newOnBox(t)
+	b.Lock("Locked.")
+	if m := b.next(t); !reflect.DeepEqual(m, Message{Type: TypeLocked}) {
 		t.Fatalf("before a commit main heard %+v", m)
 	}
-	done := a.connect(t, "/bootstrap/connect", map[string]string{"address": "cyfr.example.com"})
-	a.next(t)
-	a.ready("https://cyfr.example.com")
+	done := b.connect(t, "/bootstrap/connect", map[string]string{"address": home})
+	b.next(t)
+	b.ready(home)
 	answered(t, done)
-	a.opened(t, "https://cyfr.example.com")
-	a.Lock("Locked.")
-	if m := a.next(t); m.Type != TypeLocked || m.Home != "https://cyfr.example.com" || m.Account != account.DefaultDirectory {
+	b.opened(t, home)
+	b.Lock("Locked.")
+	if m := b.next(t); m.Type != TypeLocked || m.Home != home {
 		t.Fatalf("after the commit main heard %+v", m)
 	}
 }
@@ -938,7 +1003,7 @@ const (
 func rememberLocal(t *testing.T, dir, directory string, running *atomic.Bool) *app {
 	t.Helper()
 	a := newApp(t, dir, offline())
-	seed(t, a.Homes, localAddress, shell.ClientRecord{Project: localFolder})
+	seed(t, a.homes(), localAddress, shell.ClientRecord{Project: localFolder})
 	a.Local = func(project string) (Local, error) {
 		if project != localFolder {
 			t.Errorf("the app read %s, not the folder remembered", project)
@@ -957,7 +1022,7 @@ func rememberLocal(t *testing.T, dir, directory string, running *atomic.Bool) *a
 // record is the list of CYFRs as its file holds it.
 func (a *app) record(t *testing.T) string {
 	t.Helper()
-	raw, err := os.ReadFile(string(a.Homes))
+	raw, err := os.ReadFile(string(a.homes()))
 	if err != nil && !os.IsNotExist(err) {
 		t.Fatal(err)
 	}
@@ -967,7 +1032,7 @@ func (a *app) record(t *testing.T) string {
 // last is the CYFR the list holds as selected last, and its entry.
 func (a *app) last(t *testing.T) (string, shell.ClientRecord) {
 	t.Helper()
-	l, err := a.Homes.Load()
+	l, err := a.homes().Load()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -997,10 +1062,6 @@ func sameEntry(a, b shell.ClientRecord) bool {
 	return string(x) == string(y)
 }
 
-// The folder remembered opens on one press: its address is in the
-// chooser's field and the one the chooser presses by itself (Resume), and
-// that press opens it with the account service its own settings name,
-// reading no sign-in page and asking nothing, cyfr.run or not.
 // A remembered local CYFR whose folder names its own address as its
 // account service opens nothing, and says the app takes an https one: no
 // CYFR serves accounts, its own private address included.
@@ -1016,26 +1077,31 @@ func TestALocalCYFRNamingItsOwnAddressAsItsAccountServiceIsRefused(t *testing.T)
 	a.quiet(t)
 }
 
+// The folder remembered opens on one press: its address is in the
+// chooser's field and the one the chooser presses by itself (Resume), and
+// that press opens it with the account service its own settings name, the
+// app's own, cyfr.run or not, reading no sign-in page and asking nothing.
 func TestARememberedLocalCYFROpensOnOnePress(t *testing.T) {
-	for _, tc := range []struct{ name, directory, origin string }{
-		{"cyfr.run", account.DefaultDirectory, account.DefaultDirectory},
-		{"another https service", "https://accounts.example.com/cyfr", "https://accounts.example.com"},
+	for _, tc := range []struct{ name, directory string }{
+		{"cyfr.run", account.DefaultDirectory},
+		{"another https service", "https://accounts.example.com/cyfr"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var running atomic.Bool
 			running.Store(true)
 			a := rememberLocal(t, t.TempDir(), tc.directory, &running)
+			a.Directory = tc.directory
 			_, before := a.last(t)
 			shown := a.post(t, "/bootstrap/state", map[string]string{})
 			if shown != (answer{Home: localAddress, Resume: localAddress}) {
 				t.Fatalf("the chooser shows %+v", shown)
 			}
 			done := a.connect(t, "/bootstrap/connect", map[string]string{"address": shown.Home})
-			if m := a.next(t); m != (Message{Type: TypeHome, Home: localAddress, Account: tc.origin, Attempt: 1}) {
+			if m := a.next(t); !reflect.DeepEqual(m, Message{Type: TypeHome, Home: localAddress, Attempt: 1}) {
 				t.Fatalf("main heard %+v", m)
 			}
-			if w := a.get("/"); w.Code != http.StatusSeeOther {
-				t.Fatal("the device's pages were served before main was ready")
+			if a.isOpen() {
+				t.Fatal("the CYFR was opened before main was ready")
 			}
 			a.ready(localAddress)
 			want := answer{Home: localAddress, Next: "/"}
@@ -1043,25 +1109,17 @@ func TestARememberedLocalCYFROpensOnOnePress(t *testing.T) {
 				t.Fatalf("answered %+v", got)
 			}
 			a.opened(t, localAddress)
-			if w := a.get("/"); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Set up CYFR") {
-				t.Fatalf("the device's pages are not served: %d %s", w.Code, w.Body)
-			}
 			if n := a.discovered.Load(); n != 0 {
 				t.Fatalf("%d sign-in pages were read", n)
 			}
-			// Opening it records only its account service's origin among the
-			// stores a Forget erases; the entry is otherwise as it was.
-			before.Ceremonies = []string{tc.origin}
 			if last, got := a.last(t); last != localAddress || !reflect.DeepEqual(got, before) {
 				t.Fatalf("the list holds %s last, its entry %+v", last, got)
 			}
 			if got := a.post(t, "/bootstrap/state", map[string]string{}); got != want {
 				t.Fatalf("the chooser of the open CYFR shows %+v", got)
 			}
-			a.Lock("Locked.")
-			if m := a.next(t); m != (Message{Type: TypeLocked, Home: localAddress, Account: tc.origin, Attempt: 1}) {
-				t.Fatalf("main heard %+v", m)
-			}
+			a.locks(t)
+			a.quiet(t)
 		})
 	}
 }
@@ -1074,11 +1132,11 @@ func TestALocalCYFRThatDoesNotAnswerIsNamedAndOpensNothing(t *testing.T) {
 	before := a.record(t)
 	got := a.post(t, "/bootstrap/connect", map[string]string{"address": localAddress})
 	want := "The CYFR in /home/ada/cyfr is not running."
-	if got != (answer{Error: want}) {
+	if got != (answer{Error: want, Retry: true}) {
 		t.Fatalf("answered %+v", got)
 	}
 	a.quiet(t)
-	if w := a.get("/"); w.Code != http.StatusSeeOther || a.record(t) != before {
+	if a.isOpen() || a.record(t) != before {
 		t.Fatal("a CYFR that does not answer opened or changed the record")
 	}
 	running.Store(true)
@@ -1130,7 +1188,7 @@ func TestACYFRElsewhereNamingPlainHTTPIsRefused(t *testing.T) {
 		})}
 		a := newApp(t, t.TempDir(), client)
 		a.Discover = account.Discover
-		if got := a.post(t, "/bootstrap/connect", map[string]string{"address": "cyfr.example.com"}); got.Next != "" || got.Confirm != "" || got.Error == "" {
+		if got := a.post(t, "/bootstrap/connect", map[string]string{"address": "cyfr.example.com"}); got.Next != "" || got.Error == "" {
 			t.Errorf("%s: answered %+v", directory, got)
 		}
 		a.quiet(t)
@@ -1143,7 +1201,8 @@ func TestACYFRElsewhereNamingPlainHTTPIsRefused(t *testing.T) {
 // A Connect that reads no CYFR's sign-in page says which case the app
 // can tell it is, and what to check, in a sentence of its own: no
 // computer by that name, nothing answering at that port, a certificate
-// this computer does not trust, or something answering that is not a CYFR.
+// this computer does not trust, or something answering that is not a CYFR,
+// which alone is not tried again by itself (Retry).
 func TestAConnectThatReadsNoCYFRSaysWhichCase(t *testing.T) {
 	notCYFR := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		io.WriteString(w, "<p>A shop.</p>")
@@ -1185,8 +1244,8 @@ func TestAConnectThatReadsNoCYFRSaysWhichCase(t *testing.T) {
 	} {
 		a := newApp(t, t.TempDir(), &http.Client{Transport: c.transport})
 		a.Discover = account.Discover
-		if got := a.post(t, "/bootstrap/connect", map[string]string{"address": c.address}); got.Error != c.want {
-			t.Errorf("%s: answered %q, want %q", c.name, got.Error, c.want)
+		if got := a.post(t, "/bootstrap/connect", map[string]string{"address": c.address}); got != (answer{Error: c.want, Retry: c.name != "not a CYFR"}) {
+			t.Errorf("%s: answered %+v, want %q", c.name, got, c.want)
 		}
 		a.quiet(t)
 	}
@@ -1217,7 +1276,7 @@ func TestOnlyTheRememberedFolderOpensOverPlainHTTP(t *testing.T) {
 // CYFR elsewhere still goes on; the chooser's list asks no folder.
 func TestAFolderThatCannotBeReadLeavesConnect(t *testing.T) {
 	a := newApp(t, t.TempDir(), offline())
-	seed(t, a.Homes, localAddress, shell.ClientRecord{Project: localFolder})
+	seed(t, a.homes(), localAddress, shell.ClientRecord{Project: localFolder})
 	read := 0
 	a.Local = func(string) (Local, error) { read++; return Local{}, errors.New("no .env") }
 	if got := a.post(t, "/bootstrap/state", map[string]string{}); got != (answer{Home: localAddress, Resume: localAddress}) || read != 0 {
@@ -1238,10 +1297,10 @@ func TestAFolderThatCannotBeReadLeavesConnect(t *testing.T) {
 // last before it.
 func TestTheChooserOffersTheCYFROpenNotTheLastBefore(t *testing.T) {
 	for home, held := range map[string]shell.ClientRecord{localAddress: {Project: localFolder},
-		"https://first.example.com": {Directory: account.DefaultDirectory}} {
+		"https://first.example.com": {}} {
 		a := newApp(t, t.TempDir(), offline())
 		held.ClientID, held.Certificate = "pcl_held", json.RawMessage(`{"held":1}`)
-		seed(t, a.Homes, home, held)
+		seed(t, a.homes(), home, held)
 		done := a.connect(t, "/bootstrap/connect", map[string]string{"address": "second.example.com"})
 		a.next(t)
 		a.ready("https://second.example.com")
@@ -1265,7 +1324,7 @@ func TestConnectTakesEverySpellingOfTheFoldersAddress(t *testing.T) {
 		{localAddress, localAddress + "/"},
 	} {
 		a := newApp(t, t.TempDir(), offline())
-		seed(t, a.Homes, tc.home, shell.ClientRecord{Project: localFolder})
+		seed(t, a.homes(), tc.home, shell.ClientRecord{Project: localFolder})
 		a.Local = func(string) (Local, error) {
 			return Local{Shell: shell.Config{Address: tc.home, Client: offline(), Directory: account.DefaultDirectory},
 				Answers: func(context.Context) error { return nil }}, nil
@@ -1289,7 +1348,7 @@ func TestConnectTakesEverySpellingOfTheFoldersAddress(t *testing.T) {
 // has now, which only a new entry opens.
 func TestAnAddressFromAnEarlierReadingOpensNothing(t *testing.T) {
 	a := newApp(t, t.TempDir(), offline())
-	seed(t, a.Homes, localAddress, shell.ClientRecord{Project: localFolder})
+	seed(t, a.homes(), localAddress, shell.ClientRecord{Project: localFolder})
 	now := localAddress
 	a.Local = func(string) (Local, error) {
 		return Local{Shell: shell.Config{Address: now, Client: offline(), Directory: account.DefaultDirectory},
@@ -1301,7 +1360,7 @@ func TestAnAddressFromAnEarlierReadingOpensNothing(t *testing.T) {
 	if got.Next != "" || got.Error != "The CYFR in /home/ada/cyfr is at "+now+" now, not "+localAddress+". Connect to "+now+" to add it." {
 		t.Fatalf("answered %+v", got)
 	}
-	if _, held := held(t, a.Homes, now); held {
+	if _, held := held(t, a.homes(), now); held {
 		t.Fatal("the new address was added")
 	}
 	a.quiet(t)
@@ -1320,10 +1379,11 @@ func (a *app) openedFolder(t *testing.T) {
 	a.opened(t, localAddress)
 }
 
-// After a lock the passkey's way on to a folder's CYFR, a page loaded with
-// the sign-in kept and no connection of the shell's, asks that CYFR at the
-// press and goes on only on its answer. The chooser shown asks it nothing.
-func TestThePasskeyWayOnNeedsTheFoldersCYFRStillAnswering(t *testing.T) {
+// The connection to a folder's CYFR lost, the app lets go of it, and the
+// chooser main then shows presses it again by itself: that press asks the
+// folder's CYFR, and opens it only on its answer. The chooser shown asks it
+// nothing.
+func TestAFolderWhoseConnectionWasLostOpensAgainOnceItAnswers(t *testing.T) {
 	var running atomic.Bool
 	running.Store(true)
 	a := rememberLocal(t, t.TempDir(), account.DefaultDirectory, &running)
@@ -1339,73 +1399,47 @@ func TestThePasskeyWayOnNeedsTheFoldersCYFRStillAnswering(t *testing.T) {
 		return l, err
 	}
 	a.openedFolder(t)
-	a.Lock("Locked.")
-	a.next(t)
-	open := answer{Home: localAddress, Next: "/", Epoch: 1} // shown since the lock above
 	running.Store(false)
-	asked.Store(0)
-	if got := a.post(t, "/bootstrap/state", map[string]string{}); got != open || asked.Load() != 0 {
-		t.Fatalf("the chooser shows %+v, having asked %d times", got, asked.Load())
+	a.sh.Lock("CYFR stopped answering.") // as the shell locks at its channel's end
+	if m := a.next(t); !reflect.DeepEqual(m, Message{Type: TypeLocked}) {
+		t.Fatalf("a lost connection said %+v", m)
 	}
-	gone := answer{Home: localAddress, Error: "The CYFR in " + localFolder + " is not running."}
-	if got := a.post(t, "/bootstrap/connect", map[string]string{"address": localAddress}); got != gone {
+	asked.Store(0)
+	shown := a.post(t, "/bootstrap/state", map[string]string{})
+	if shown != (answer{Home: localAddress, Resume: localAddress, Epoch: 1}) || asked.Load() != 0 {
+		t.Fatalf("the chooser shows %+v, having asked %d times", shown, asked.Load())
+	}
+	gone := answer{Error: "The CYFR in " + localFolder + " is not running.", Retry: true}
+	if got := a.post(t, "/bootstrap/connect", map[string]string{"address": shown.Resume, "kept": "true"}); got != gone {
 		t.Fatalf("with the folder's CYFR gone the press answered %+v", got)
 	}
 	a.quiet(t)
 	running.Store(true)
-	if got := a.post(t, "/bootstrap/connect", map[string]string{"address": localAddress}); got != (answer{Home: localAddress, Next: "/"}) {
-		t.Fatalf("with it back the press answered %+v", got)
-	}
+	a.openedFolder(t)
 	a.quiet(t)
 	if asked.Load() != 2 || a.discovered.Load() != 0 {
 		t.Fatalf("two presses asked %d times and read %d sign-in pages", asked.Load(), a.discovered.Load())
 	}
 }
 
-// Try again's press comes with no lock before it: a page of the open
-// folder's CYFR did not load. It asks that CYFR all the same.
-func TestTryAgainNeedsTheFoldersCYFRStillAnswering(t *testing.T) {
+// A lock ends a press of a folder's CYFR while it asks whether that CYFR
+// answers, and a second press waits for none.
+func TestALockEndsAFoldersPressWhileItAsks(t *testing.T) {
 	var running atomic.Bool
 	running.Store(true)
 	a := rememberLocal(t, t.TempDir(), account.DefaultDirectory, &running)
-	a.openedFolder(t)
-	running.Store(false)
-	gone := answer{Home: localAddress, Error: "The CYFR in " + localFolder + " is not running."}
-	if got := a.post(t, "/bootstrap/connect", map[string]string{"address": localAddress}); got != gone {
-		t.Fatalf("with the open folder's CYFR gone the press answered %+v", got)
-	}
-	a.quiet(t)
-	running.Store(true)
-	if got := a.post(t, "/bootstrap/connect", map[string]string{"address": localAddress}); got != (answer{Home: localAddress, Next: "/"}) {
-		t.Fatalf("with it back the press answered %+v", got)
-	}
-	a.quiet(t)
-}
-
-// A lock ends the press while it asks, and a second press waits for none.
-func TestALockEndsThePasskeyWayOnWhileItAsks(t *testing.T) {
-	var running atomic.Bool
-	running.Store(true)
-	a := rememberLocal(t, t.TempDir(), account.DefaultDirectory, &running)
-	var held atomic.Bool
 	var once sync.Once
 	asking := make(chan struct{})
 	read := a.Local
 	a.Local = func(project string) (Local, error) {
 		l, err := read(project)
-		answers := l.Answers
 		l.Answers = func(ctx context.Context) error {
-			if !held.Load() {
-				return answers(ctx)
-			}
 			once.Do(func() { close(asking) })
 			<-ctx.Done()
 			return nil // an answer that came as the lock did
 		}
 		return l, err
 	}
-	a.openedFolder(t)
-	held.Store(true)
 	press := a.connect(t, "/bootstrap/connect", map[string]string{"address": localAddress})
 	select {
 	case <-asking:
@@ -1418,14 +1452,15 @@ func TestALockEndsThePasskeyWayOnWhileItAsks(t *testing.T) {
 	if got := answered(t, second); got != (answer{Error: busySentence}) {
 		t.Fatalf("a second press answered %+v", got)
 	}
-	a.Lock("Locked.")
+	a.locks(t)
 	if got := answered(t, press); got != (answer{Error: lockedSentence}) {
 		t.Fatalf("a press the lock ended answered %+v", got)
 	}
+	a.quiet(t)
 }
 
-// Main's leave lets go of the folder's CYFR whole: the passkey's way on to
-// the CYFR chosen next asks that folder nothing.
+// Main's leave lets go of the folder's CYFR whole: the CYFR chosen next opens,
+// and is shown open, asking that folder nothing.
 func TestAFolderLeftIsAskedNoMore(t *testing.T) {
 	const next = "https://bob.example.com"
 	var running atomic.Bool
@@ -1436,12 +1471,12 @@ func TestAFolderLeftIsAskedNoMore(t *testing.T) {
 	if m := a.next(t); m.Type != TypeLocked || m.Home != "" {
 		t.Fatalf("main heard %+v, not a lock naming none", m)
 	}
+	running.Store(false)
 	done := a.connect(t, "/bootstrap/connect", map[string]string{"address": next})
 	a.next(t)
 	a.ready(next)
 	answered(t, done)
 	a.opened(t, next)
-	running.Store(false)
 	if got := a.post(t, "/bootstrap/connect", map[string]string{"address": next}); got != (answer{Home: next, Next: "/"}) {
 		t.Fatalf("the press at the CYFR chosen next answered %+v", got)
 	}
@@ -1486,7 +1521,7 @@ func TestTheLastFolderOpensAtLaunch(t *testing.T) {
 		t.Fatalf("a launch shows %+v", shown)
 	}
 	done := first.connect(t, "/bootstrap/connect", map[string]string{"address": shown.Resume, "kept": "true"})
-	if m := first.next(t); m != (Message{Type: TypeHome, Home: localAddress, Account: account.DefaultDirectory, Attempt: 1}) {
+	if m := first.next(t); !reflect.DeepEqual(m, Message{Type: TypeHome, Home: localAddress, Attempt: 1}) {
 		t.Fatalf("main heard %+v", m)
 	}
 	first.ready(localAddress)
@@ -1507,13 +1542,15 @@ func TestTheLastFolderOpensAtLaunch(t *testing.T) {
 }
 
 // A CYFR elsewhere selected last beside a folder stays one elsewhere: the
-// launch offers it, and its press asks it, reading no folder.
+// launch offers it, and its press asks it, reading no folder and bringing it
+// no setup token.
 func TestTheLastElsewhereBesideAFolderStaysElsewhere(t *testing.T) {
 	const elsewhere = "https://second.example.com"
 	var running atomic.Bool
 	running.Store(true)
 	a := rememberLocal(t, t.TempDir(), account.DefaultDirectory, &running)
-	seed(t, a.Homes, elsewhere, shell.ClientRecord{Directory: account.DefaultDirectory})
+	seed(t, a.homes(), elsewhere, shell.ClientRecord{})
+	token, _ := a.broughtBy()
 	read := a.Local
 	reads := 0
 	a.Local = func(project string) (Local, error) { reads++; return read(project) }
@@ -1522,8 +1559,8 @@ func TestTheLastElsewhereBesideAFolderStaysElsewhere(t *testing.T) {
 		t.Fatalf("a launch shows %+v", shown)
 	}
 	done := a.connect(t, "/bootstrap/connect", map[string]string{"address": shown.Resume, "kept": "true"})
-	if m := a.next(t); m.Type != TypeHome || m.Home != elsewhere || m.Setup != "" {
-		t.Fatalf("main heard %+v", m)
+	if m := a.next(t); m.Type != TypeHome || m.Home != elsewhere || *token != "" {
+		t.Fatalf("main heard %+v, and the first hello brings %q", m, *token)
 	}
 	a.ready(elsewhere)
 	answered(t, done)
@@ -1540,8 +1577,8 @@ func TestALastThatFailsOpensNeither(t *testing.T) {
 	const elsewhere = "https://second.example.com"
 	var running atomic.Bool
 	a := rememberLocal(t, t.TempDir(), account.DefaultDirectory, &running)
-	seed(t, a.Homes, elsewhere, shell.ClientRecord{Directory: account.DefaultDirectory})
-	seed(t, a.Homes, localAddress, shell.ClientRecord{Project: localFolder})
+	seed(t, a.homes(), elsewhere, shell.ClientRecord{})
+	seed(t, a.homes(), localAddress, shell.ClientRecord{Project: localFolder})
 	before := a.record(t)
 	shown := a.post(t, "/bootstrap/state", map[string]string{})
 	if shown.Resume != localAddress {
@@ -1613,8 +1650,8 @@ func TestAnAnswerToAnEarlierAttemptChangesNothing(t *testing.T) {
 	case <-time.After(100 * time.Millisecond): // sleep-ok: how long the test watches for what must not happen
 	}
 	a.quiet(t)
-	if w := a.get("/"); w.Code != http.StatusSeeOther {
-		t.Fatal("an answer to another attempt served the device's pages")
+	if a.isOpen() {
+		t.Fatal("an answer to another attempt opened a CYFR")
 	}
 	a.HomeReady(first, current)
 	if got := answered(t, done); got.Next != "/" || got.Home != first {
@@ -1701,16 +1738,20 @@ func TestALockWaitsOnNoProposalOrOpenedMainHasNotRead(t *testing.T) {
 
 // Everything begun for a folder's CYFR ends as the app lets go of it: a
 // reading the app made and did not select at once (a press whose CYFR did
-// not answer), the CYFR selected as
-// the app leaves it (main's leave) or ends, and none before.
+// not answer), the CYFR selected as the app leaves it, locks, signs out, ends
+// or loses its connection, and none before.
 func TestTheAppEndsWhatAFolderBeganAsItLetsGo(t *testing.T) {
-	for name, letGo := range map[string]func(a *app){
-		"left":  func(a *app) { a.lock("", true) },
-		"ended": func(a *app) { a.End() },
+	for name, letGo := range map[string]func(a *app, open *shell.Config){
+		"left":       func(a *app, _ *shell.Config) { a.Leave(1) },
+		"ended":      func(a *app, _ *shell.Config) { a.End() },
+		"locked":     func(a *app, _ *shell.Config) { a.Lock("Locked."); a.retiring.Wait() },
+		"signed out": func(a *app, _ *shell.Config) { a.SignOut(); a.retiring.Wait() },
+		// As the shell does at its channel's end: its lock, then that its
+		// channel has been closed.
+		"lost": func(a *app, open *shell.Config) { a.sh.Lock("CYFR stopped answering."); open.Lost() },
 	} {
 		t.Run(name, func(t *testing.T) {
 			var running atomic.Bool
-			running.Store(true)
 			a := rememberLocal(t, t.TempDir(), account.DefaultDirectory, &running)
 			var works []*shell.Work
 			var mu sync.Mutex
@@ -1725,13 +1766,19 @@ func TestTheAppEndsWhatAFolderBeganAsItLetsGo(t *testing.T) {
 			}
 			// The lock's hide, the first act after locked, finds the CYFR's
 			// Work not yet ended: the lock's one entry runs before the let-go.
-			var endedAtHide atomic.Int32
+			var hides, endedAtHide atomic.Int32
+			var open *shell.Config
 			adapt := a.Shell
 			a.Shell = func(c *shell.Config) {
 				adapt(c)
+				if c.SignIn != nil {
+					return
+				}
+				open = c
 				hide := c.Restart
 				c.Restart = func() {
 					mu.Lock()
+					hides.Add(1)
 					if works[len(works)-1].Context().Err() != nil {
 						endedAtHide.Add(1)
 					}
@@ -1739,7 +1786,6 @@ func TestTheAppEndsWhatAFolderBeganAsItLetsGo(t *testing.T) {
 					hide()
 				}
 			}
-			running.Store(false)
 			a.post(t, "/bootstrap/connect", map[string]string{"address": localAddress, "kept": "true"})
 			running.Store(true)
 			a.openedFolder(t)
@@ -1754,16 +1800,15 @@ func TestTheAppEndsWhatAFolderBeganAsItLetsGo(t *testing.T) {
 					t.Fatal("a reading the app did not select was not ended")
 				}
 			}
-			a.lock("Locked.", false)
 			if selected.Context().Err() != nil {
 				t.Fatal("the CYFR selected was ended while the app held it")
 			}
-			letGo(a)
+			letGo(a, open)
 			if selected.Context().Err() == nil {
 				t.Fatal("the CYFR the app let go of was not ended")
 			}
-			if n := endedAtHide.Load(); n != 0 {
-				t.Fatalf("%d hides found the CYFR's Work ended already: the let-go ran before the lock", n)
+			if hides.Load() != 1 || endedAtHide.Load() != 0 {
+				t.Fatalf("%d hides, %d of which found the CYFR's Work ended already: the let-go ran before the lock", hides.Load(), endedAtHide.Load())
 			}
 		})
 	}
@@ -1834,10 +1879,7 @@ func TestTheChooserAsksDockerAtEachCheck(t *testing.T) {
 	a.Docker = func(context.Context) DockerAnswer { close(entered); <-held; return DockerAnswer{Ready: true} }
 	check := a.connect(t, "/bootstrap/docker", map[string]string{})
 	<-entered
-	a.Lock("Locked.")
-	if m := a.next(t); m.Type != TypeLocked {
-		t.Fatalf("main heard %+v", m)
-	}
+	a.locks(t)
 	close(held)
 	if got := answered(t, check); got.Docker != nil || got.Error != lockedSentence {
 		t.Fatalf("a check across a lock answered %+v", got)
@@ -2025,8 +2067,8 @@ func TestSetUpAndStartRunsOneSetupAtATime(t *testing.T) {
 	a.quiet(t)
 }
 
-// No lock ends a setup: its run goes on, the chooser shown after the lock
-// shows its progress again, and nothing opens by itself.
+// No lock ends a setup: its run goes on, the chooser shown once the app is
+// unlocked shows its progress again, and nothing opens by itself.
 func TestASetupGoesOnThroughALockAndShowsAgain(t *testing.T) {
 	a := newApp(t, t.TempDir(), nil)
 	a.Folder = "/home/ada/cyfr"
@@ -2034,11 +2076,9 @@ func TestASetupGoesOnThroughALockAndShowsAgain(t *testing.T) {
 	a.post(t, "/bootstrap/start", map[string]string{})
 	ctx := <-d.ctxs
 	d.step("files")
-	a.Lock("Locked.")
-	if m := a.next(t); m.Type != TypeLocked {
-		t.Fatalf("main heard %+v", m)
-	}
+	a.locks(t)
 	d.step("settings")
+	a.unlocks(t)
 	shown := a.post(t, "/bootstrap/state", map[string]string{})
 	if shown.Setup == nil || !slices.Equal(shown.Setup.Steps, []string{"files", "settings"}) || shown.Next != "" {
 		t.Fatalf("the chooser after the lock was shown %+v", shown)
@@ -2087,7 +2127,8 @@ func TestALockEndsTheWaitForASetupsStep(t *testing.T) {
 
 // The CYFR set up opens on Open, or on the chooser that pressed Set up and
 // start as it ends, as a folder's CYFR opens: main told home, then opened,
-// with its setup token while no one is set up there. Nothing opens while
+// its first hello bringing the setup token while no one is set up there,
+// which main is told nothing of. Nothing opens while
 // no CYFR is set up in the folder, or while its setup runs.
 func TestTheCYFRSetUpOpensOnceDone(t *testing.T) {
 	a := newApp(t, t.TempDir(), offline())
@@ -2095,6 +2136,7 @@ func TestTheCYFRSetUpOpensOnceDone(t *testing.T) {
 	var setUp atomic.Bool
 	a.Local = settingUpLocal(&setUp, func() string { return "a-setup-token" })
 	d := driveSetup(a)
+	token, _ := a.broughtBy()
 	if got := a.post(t, "/bootstrap/open", map[string]string{}); got.Error == "" || got.Next != "" {
 		t.Fatalf("nothing set up opened: %+v", got)
 	}
@@ -2110,8 +2152,8 @@ func TestTheCYFRSetUpOpensOnceDone(t *testing.T) {
 		t.Fatalf("the setup ended %+v", s)
 	}
 	done := a.connect(t, "/bootstrap/open", map[string]string{"run": "1"})
-	if m := a.next(t); m.Type != TypeHome || m.Home != localAddress || m.Setup != "a-setup-token" {
-		t.Fatalf("main heard %+v, not the CYFR set up with its setup token", m)
+	if m := a.next(t); !reflect.DeepEqual(m, Message{Type: TypeHome, Home: localAddress, Attempt: 1}) || *token != "a-setup-token" {
+		t.Fatalf("main heard %+v, and the first hello brings %q, not the folder's setup token", m, *token)
 	}
 	a.ready(localAddress)
 	if got := answered(t, done); got.Next != "/" || got.Home != localAddress {
@@ -2121,8 +2163,8 @@ func TestTheCYFRSetUpOpensOnceDone(t *testing.T) {
 }
 
 // The setup token follows the CYFR's state, not the press: after a
-// relaunch, Connect to the folder just set up carries it while no one is
-// set up there, and none once someone is.
+// relaunch, the first hello of Connect to the folder just set up brings it
+// while no one is set up there, and none once someone is.
 func TestAFolderCarriesItsSetupTokenWhileNoOneIsSetUpThere(t *testing.T) {
 	for _, c := range []struct {
 		name, token string
@@ -2141,13 +2183,14 @@ func TestAFolderCarriesItsSetupTokenWhileNoOneIsSetUpThere(t *testing.T) {
 			first.End()
 			next := newApp(t, dir, offline())
 			next.Local = settingUpLocal(setUp, func() string { return c.token })
+			brought, _ := next.broughtBy()
 			shown := next.post(t, "/bootstrap/state", map[string]string{})
 			done := next.connect(t, "/bootstrap/connect", map[string]string{"address": shown.Home})
 			m := next.next(t)
 			next.ready(localAddress)
 			answered(t, done)
-			if m.Type != TypeHome || m.Setup != c.token {
-				t.Fatalf("Connect after the relaunch proposed %+v, want setup %q", m, c.token)
+			if m.Type != TypeHome || *brought != c.token {
+				t.Fatalf("Connect after the relaunch proposed %+v, its first hello bringing %q, want %q", m, *brought, c.token)
 			}
 		})
 	}
@@ -2185,7 +2228,7 @@ func TestASetupBesideAnotherCYFRIsAddedAndOpensFromItsFolder(t *testing.T) {
 	if home, c := a.last(t); home != "http://h-xeypbemm44chehc5.localhost:4100" || c.Project != other {
 		t.Fatalf("the list's last is %s, %+v", home, c)
 	}
-	if l, _ := a.Homes.Load(); l.Homes[localAddress].Project != localFolder {
+	if l, _ := a.homes().Load(); l.Homes[localAddress].Project != localFolder {
 		t.Fatalf("the CYFR beside it is gone: %+v", l)
 	}
 	// The app started again: the CYFR set up last is offered, and the
@@ -2298,7 +2341,8 @@ func TestStartAfterASetupDoneSetsUpAgain(t *testing.T) {
 }
 
 // The chooser that pressed Set up and start opens its CYFR as the setup
-// ends: from before a lock, however late it arrives, it opens nothing.
+// ends: from before a lock, however late it arrives, the app unlocked again
+// too, it opens nothing.
 func TestAnOpenFromBeforeALockOpensNothing(t *testing.T) {
 	var running atomic.Bool
 	running.Store(true)
@@ -2310,10 +2354,8 @@ func TestAnOpenFromBeforeALockOpensNothing(t *testing.T) {
 	if s := a.setupAfter(t, started.Setup.Seq); !s.Done {
 		t.Fatal("the setup did not finish")
 	}
-	a.Lock("Locked.")
-	if m := a.next(t); m.Type != TypeLocked {
-		t.Fatalf("main heard %+v", m)
-	}
+	a.locks(t)
+	a.unlocks(t)
 	got := a.post(t, "/bootstrap/open", map[string]string{"run": "1", "epoch": strconv.FormatUint(before, 10)})
 	if got.Error != lockedSentence || got.Next != "" {
 		t.Fatalf("an open from before the lock answered %+v", got)
@@ -2362,7 +2404,6 @@ func TestTheFolderSetUpIsOfferedAfterTheAppStartsAgain(t *testing.T) {
 func TestEveryRequestAndMessageThatActsIsRefusedWhenStale(t *testing.T) {
 	routes := map[string]generation{
 		"/bootstrap/connect": carriesEpoch,
-		"/bootstrap/approve": carriesEpoch,
 		"/bootstrap/cancel":  carriesEpoch,
 		"/bootstrap/start":   carriesEpoch | carriesRun,
 		"/bootstrap/open":    carriesEpoch | carriesRun,
@@ -2384,8 +2425,8 @@ func TestEveryRequestAndMessageThatActsIsRefusedWhenStale(t *testing.T) {
 		}
 	}
 	fields := map[generation]string{carriesEpoch: "epoch", carriesRun: "run"}
-	// A setup done (run 1) and a lock (epoch 1), with a CYFR elsewhere
-	// remembered (Resume): what the page shows.
+	// A setup done (run 1) and a lock (epoch 1), the app unlocked again, with
+	// a CYFR elsewhere remembered (Resume): what the page shows.
 	shown := func(t *testing.T) (*app, *atomic.Int32) {
 		a := newApp(t, t.TempDir(), offline())
 		a.Folder = localFolder
@@ -2398,10 +2439,9 @@ func TestEveryRequestAndMessageThatActsIsRefusedWhenStale(t *testing.T) {
 		started := a.post(t, "/bootstrap/start", map[string]string{})
 		a.setupAfter(t, started.Setup.Seq)
 		// A CYFR elsewhere that admitted this device, selected last.
-		seed(t, a.Homes, "https://cyfr.example.com", shell.ClientRecord{Directory: account.DefaultDirectory,
-			ClientID: "pcl_1", Certificate: json.RawMessage(`{"a":1}`)})
-		a.Lock("Locked.")
-		a.next(t)
+		seed(t, a.homes(), "https://cyfr.example.com", shell.ClientRecord{ClientID: "pcl_1", Certificate: json.RawMessage(`{"a":1}`)})
+		a.locks(t)
+		a.unlocks(t)
 		return a, &runs
 	}
 	unchanged := func(t *testing.T, a *app, before answer, record string, runs *atomic.Int32, what string) {
@@ -2425,7 +2465,7 @@ func TestEveryRequestAndMessageThatActsIsRefusedWhenStale(t *testing.T) {
 				body := map[string]string{"epoch": "1", "run": "1", "address": localAddress}
 				body[name] = "0"
 				got := a.post(t, path, body)
-				if got.Next != "" || got.Confirm != "" {
+				if got.Next != "" {
 					t.Fatalf("with a stale %s, %s answered %+v", name, path, got)
 				}
 				if field == carriesEpoch && got.Error != lockedSentence {
@@ -2479,8 +2519,8 @@ func TestAWriteToMainThatFailsEndsTheService(t *testing.T) {
 	}
 }
 
-// A lock tells main locked without waiting for main to take it: with main
-// reading nothing, the lock returns all the same.
+// A lock tells main without waiting for main to take it: with main reading
+// nothing, the lock returns all the same.
 func TestALockTellsMainWithoutWaiting(t *testing.T) {
 	a := newApp(t, t.TempDir(), offline())
 	told := make(chan Message, 1)
@@ -2495,7 +2535,7 @@ func TestALockTellsMainWithoutWaiting(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("the lock waited for main")
 	}
-	if m := <-told; m.Type != TypeLocked {
+	if m := <-told; m.Type != TypeSignedOut {
 		t.Fatalf("main was told %+v", m)
 	}
 }
@@ -2588,35 +2628,40 @@ func TestLeavingEndsTheFolderWorkThoughTheHidePanics(t *testing.T) {
 
 // A selection whose request ended while main's home-ready for it was also
 // waiting commits nothing, whichever the service reads first: last stays
-// the CYFR committed before it.
+// the CYFR committed before it, in the app and on a box's screen.
 func TestACancelledSelectionCommitsNothing(t *testing.T) {
 	const first, next = "https://a.example.com", "https://b.example.com"
-	dir := t.TempDir()
-	f := shell.Homes(filepath.Join(dir, "homes.json"))
-	seed(t, f, first, shell.ClientRecord{Directory: account.DefaultDirectory})
-	for range 64 {
-		sel, err := f.Select(next, account.DefaultDirectory, true, shell.Typed)
-		if err != nil {
-			t.Fatal(err)
-		}
-		s := &Service{Homes: f, Record: filepath.Join(dir, "holder.json")}
-		ctx, cancel := context.WithCancel(context.Background())
-		// Both pending before the selection reads either: main's answer
-		// and the request's end.
-		s.Tell = func(m Message) {
-			if m.Type == TypeHome {
-				s.ready <- struct{}{}
+	for name, on := range map[string]func() *app{
+		"the app":        func() *app { return newApp(t, t.TempDir(), offline()) },
+		"a box's screen": func() *app { return newOnBox(t).app },
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := on()
+			f := a.homes()
+			seed(t, f, first, shell.ClientRecord{})
+			for range 64 {
+				sel, err := f.Select(next, shell.Typed)
+				if err != nil {
+					t.Fatal(err)
+				}
+				ctx, cancel := context.WithCancel(context.Background())
+				// Both pending before the selection reads either: main's
+				// answer and the request's end.
+				a.Tell = func(m Message) {
+					if m.Type == TypeHome {
+						a.Service.ready <- struct{}{}
+						cancel()
+					}
+				}
+				got := a.selectHome(ctx, 0, sel, shell.Config{Address: next, Client: offline()}, nil, nil)
 				cancel()
+				if got.Next != "" || got.Error == "" {
+					t.Fatalf("a cancelled selection answered %+v", got)
+				}
+				if l, err := f.Load(); err != nil || l.Last != first || len(l.Homes) != 1 {
+					t.Fatalf("a cancelled selection moved the list to %+v (%v)", l, err)
+				}
 			}
-		}
-		got := s.selectHome(ctx, 0, sel, shell.Config{Address: next, Client: offline()}, nil, nil,
-			Message{Type: TypeHome, Home: next, Account: account.DefaultDirectory})
-		cancel()
-		if got.Next != "" || got.Error == "" {
-			t.Fatalf("a cancelled selection answered %+v", got)
-		}
-		if l, err := f.Load(); err != nil || l.Last != first || len(l.Homes) != 1 {
-			t.Fatalf("a cancelled selection moved the list to %+v (%v)", l, err)
-		}
+		})
 	}
 }

@@ -233,13 +233,13 @@ func TestAnOfferIsDroppedAtALockAndAtASelection(t *testing.T) {
 	a := rememberLocal(t, t.TempDir(), account.DefaultDirectory, &running)
 	u := newUpdating(t, a, appPlan)
 	a.shown(t, offeredAs(1))
-	a.Lock("Locked.")
-	a.next(t)
+	a.locks(t)
 	a.StartUpdate(1)
 	if len(u.begun) != 0 {
 		t.Fatal("a yes to an offer a lock dropped started")
 	}
 	a.shown(t, offeredAs(2))
+	a.unlocks(t)
 	a.openedFolder(t)
 	a.StartUpdate(2)
 	if len(u.begun) != 0 {

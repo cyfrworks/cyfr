@@ -12,7 +12,6 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"regexp"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -50,7 +49,7 @@ func (a *app) rail(t *testing.T, seen uint64) railList {
 // read carries the run token.
 func TestTheRailsReadTokenChangesNothing(t *testing.T) {
 	a := newApp(t, t.TempDir(), offline())
-	seed(t, a.Homes, "https://work.example.com", shell.ClientRecord{Directory: "https://cyfr.run/directory"})
+	seed(t, a.homes(), "https://work.example.com", shell.ClientRecord{})
 	before := a.record(t)
 	for path := range chooserRoutes {
 		body := map[string]string{"token": a.ReadToken, "address": "https://other.example.com", "epoch": "0", "run": "0"}
@@ -102,9 +101,9 @@ func TestABoxsRailOffersNoSetUpBeforeItsListAnswers(t *testing.T) {
 // change, and otherwise waits for the next one.
 func TestTheRailWaitsForTheListsNextChange(t *testing.T) {
 	a := newApp(t, t.TempDir(), offline())
-	seed(t, a.Homes, "https://work.example.com", shell.ClientRecord{Directory: "https://cyfr.run/directory"})
+	seed(t, a.homes(), "https://work.example.com", shell.ClientRecord{})
 	first := a.rail(t, 0)
-	if want := []RailCYFR{{Home: "https://work.example.com"}}; !reflect.DeepEqual(first.CYFRs, want) {
+	if want := []RailCYFR{{Home: "https://work.example.com", Name: "CYFR"}}; !reflect.DeepEqual(first.CYFRs, want) {
 		t.Fatalf("the rail shows %+v", first.CYFRs)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
@@ -117,7 +116,7 @@ func TestTheRailWaitsForTheListsNextChange(t *testing.T) {
 	a.Forget("https://work.example.com")
 	select {
 	case l := <-got:
-		if want := []RailCYFR{{Home: "https://work.example.com", Forgetting: true}}; !reflect.DeepEqual(l.CYFRs, want) || l.Seq == first.Seq {
+		if len(l.CYFRs) != 0 || l.Seq == first.Seq {
 			t.Fatalf("the rail shows %+v at %d", l.CYFRs, l.Seq)
 		}
 	case <-time.After(5 * time.Second):
@@ -125,21 +124,7 @@ func TestTheRailWaitsForTheListsNextChange(t *testing.T) {
 	}
 }
 
-// erases is what main is asked to erase next, n of them, by store.
-func (a *app) erases(t *testing.T, n int) map[string]uint64 {
-	t.Helper()
-	out := map[string]uint64{}
-	for range n {
-		m := a.next(t)
-		if m.Type != TypeErase {
-			t.Fatalf("main heard %+v, not an erase", m)
-		}
-		out[m.Home+" "+m.Account] = m.ID
-	}
-	a.quiet(t)
-	return out
-}
-
+// held is the entry the list f holds at home, if any.
 func held(t *testing.T, f shell.Homes, home string) (shell.ClientRecord, bool) {
 	t.Helper()
 	l, err := f.Load()
@@ -150,21 +135,19 @@ func held(t *testing.T, f shell.Homes, home string) (shell.ClientRecord, bool) {
 	return rec, ok
 }
 
-// A row the rail showed before its Forget ended, pressed after, adds
+// Forget removes a CYFR at once, as the one selected last too, and nothing of
+// it is kept here. A row the rail showed before it, pressed after, adds
 // nothing: a press of a CYFR this computer keeps is answered with a
 // sentence, asks the CYFR nothing and lists it no more; Connect is the one
 // way to add it again.
 func TestAPressOfARowForgottenMeanwhileAddsNothing(t *testing.T) {
 	const home = "https://work.example.com"
 	a := newApp(t, t.TempDir(), offline())
-	seed(t, a.Homes, home, shell.ClientRecord{Directory: account.DefaultDirectory})
+	seed(t, a.homes(), home, shell.ClientRecord{ClientID: "pcl_1", Certificate: json.RawMessage(`{"a":1}`)})
 	a.Forget(home)
-	for _, id := range a.erases(t, 1) {
-		a.Erased(id, true)
-	}
 	a.quiet(t)
-	if _, ok := held(t, a.Homes, home); ok {
-		t.Fatal("the CYFR is still listed")
+	if last, _ := a.last(t); last != "" || strings.Contains(a.record(t), "pcl_1") || len(a.rail(t, 0).CYFRs) != 0 {
+		t.Fatalf("forgotten, %q is selected last and the list is %s", last, a.record(t))
 	}
 	asked := a.discovered.Load()
 	got := a.post(t, "/bootstrap/connect", map[string]string{"address": home, "kept": "true"})
@@ -172,83 +155,17 @@ func TestAPressOfARowForgottenMeanwhileAddsNothing(t *testing.T) {
 		t.Fatalf("the press answered %+v", got)
 	}
 	a.quiet(t)
-	if _, ok := held(t, a.Homes, home); ok || a.discovered.Load() != asked {
+	if _, ok := held(t, a.homes(), home); ok || a.discovered.Load() != asked {
 		t.Fatalf("the press added the CYFR (%v) or asked it (%d)", ok, a.discovered.Load()-asked)
 	}
-}
-
-// Forget marks the CYFR being forgotten, so nothing opens or adds it, asks
-// main to erase its content and each account service's ceremony storage
-// it recorded, and removes it once every erase succeeded; a late or
-// repeated answer changes nothing.
-func TestForgetErasesEveryStoreThenRemovesTheCYFR(t *testing.T) {
-	const home, ceremony = "https://work.example.com", "https://cyfr.run"
-	a := newApp(t, t.TempDir(), offline())
-	seed(t, a.Homes, home, shell.ClientRecord{Directory: "https://cyfr.run/directory", Ceremonies: []string{ceremony}})
-	a.Forget(home)
-	ids := a.erases(t, 2)
-	if _, ok := ids[home+" "]; !ok {
-		t.Fatalf("its content was not asked to be erased: %v", ids)
+	again := a.connect(t, "/bootstrap/connect", map[string]string{"address": home})
+	a.next(t)
+	a.ready(home)
+	if got := answered(t, again); got.Next != "/" {
+		t.Fatalf("Connect to the CYFR forgotten answered %+v", got)
 	}
-	if _, ok := ids[home+" "+ceremony]; !ok {
-		t.Fatalf("its ceremony's storage was not asked to be erased: %v", ids)
-	}
-	if last, _ := a.last(t); last != "" {
-		t.Fatalf("%s is still the CYFR selected last", last)
-	}
-	if _, err := a.Homes.Select(home, "https://cyfr.run/directory", true, shell.Typed); err == nil {
-		t.Fatal("a CYFR being forgotten was selected")
-	}
-	if got := a.post(t, "/bootstrap/connect", map[string]string{"address": home}); got.Error == "" {
-		t.Fatalf("a CYFR being forgotten was connected to: %+v", got)
-	}
-	a.quiet(t)
-	a.Erased(ids[home+" "], true)
-	a.Erased(ids[home+" "], true)
-	if rec, ok := held(t, a.Homes, home); !ok || !rec.Forgetting {
-		t.Fatalf("the CYFR went before its every store was erased: %+v %v", rec, ok)
-	}
-	a.Erased(ids[home+" "+ceremony], true)
-	if _, ok := held(t, a.Homes, home); ok {
-		t.Fatal("the CYFR is still listed once every store was erased")
-	}
-	before := a.record(t)
-	a.Erased(ids[home+" "+ceremony], true)
-	a.Erased(99, false)
-	if a.record(t) != before || len(a.rail(t, 0).CYFRs) != 0 {
-		t.Fatal("a late erased changed the list")
-	}
-	a.quiet(t)
-}
-
-// An erase that failed keeps the CYFR listed and unopenable, shown as not
-// forgotten; Forget again asks for every erase again, and removes it once
-// they succeed.
-func TestAFailedEraseKeepsTheCYFRUntilForgetSucceeds(t *testing.T) {
-	const home = "https://work.example.com"
-	a := newApp(t, t.TempDir(), offline())
-	seed(t, a.Homes, home, shell.ClientRecord{Directory: "https://cyfr.run/directory", Ceremonies: []string{"https://cyfr.run"}})
-	a.Forget(home)
-	ids := a.erases(t, 2)
-	a.Erased(ids[home+" "], false)
-	a.Erased(ids[home+" https://cyfr.run"], true)
-	if rec, ok := held(t, a.Homes, home); !ok || !rec.Forgetting {
-		t.Fatalf("a CYFR whose erase failed is %+v %v", rec, ok)
-	}
-	if want := []RailCYFR{{Home: home, Forgetting: true, Failed: true}}; !reflect.DeepEqual(a.rail(t, 0).CYFRs, want) {
-		t.Fatalf("the rail shows %+v", a.rail(t, 0).CYFRs)
-	}
-	a.Forget(home)
-	again := a.erases(t, 2)
-	a.Erased(ids[home+" "], true)
-	if _, ok := held(t, a.Homes, home); !ok {
-		t.Fatal("an erase of the failed Forget's answered the retry")
-	}
-	for _, id := range again {
-		a.Erased(id, true)
-	}
-	if _, ok := held(t, a.Homes, home); ok {
-		t.Fatal("the CYFR is still listed once its retry erased every store")
+	if rec, ok := held(t, a.homes(), home); !ok || rec.ClientID != "" {
+		t.Fatalf("connected to again, its entry is %+v %v", rec, ok)
 	}
 }
 
@@ -256,7 +173,7 @@ func TestAFailedEraseKeepsTheCYFRUntilForgetSucceeds(t *testing.T) {
 func TestTheOpenCYFRIsNotForgotten(t *testing.T) {
 	const home = "https://work.example.com"
 	a := newApp(t, t.TempDir(), offline())
-	seed(t, a.Homes, home, shell.ClientRecord{Directory: "https://cyfr.run/directory"})
+	seed(t, a.homes(), home, shell.ClientRecord{})
 	a.mu.Lock()
 	a.pages, a.committed = &shell.Server{}, Message{Type: TypeHome, Home: home}
 	a.mu.Unlock()
@@ -264,22 +181,21 @@ func TestTheOpenCYFRIsNotForgotten(t *testing.T) {
 	a.Forget(home)
 	a.quiet(t)
 	if a.record(t) != before {
-		t.Fatal("the open CYFR was marked being forgotten")
+		t.Fatal("the open CYFR was forgotten")
 	}
 }
 
-// The account main names for a CYFR, the one the person confirmed with at
-// its passkey prompt, is kept in that CYFR's entry of the list; a CYFR the
-// list does not hold is given no entry.
-func TestTheAccountMainNamesIsKeptInTheCYFRsEntry(t *testing.T) {
+// What the person calls a CYFR, as main's name says it, is kept in that
+// CYFR's entry of the list; a CYFR the list does not hold is given no entry.
+func TestTheNameMainGivesIsKeptInTheCYFRsEntry(t *testing.T) {
 	const home, other = "https://work.example.com", "https://other.example.com"
 	a := newApp(t, t.TempDir(), offline())
-	seed(t, a.Homes, home, shell.ClientRecord{Directory: "https://cyfr.run/directory"})
+	seed(t, a.homes(), home, shell.ClientRecord{})
 	in, out := io.Pipe()
 	ran := make(chan error, 1)
 	go func() { ran <- a.Run(in) }()
 	for _, h := range []string{home, other} {
-		fmt.Fprintf(out, `{"version":%d,"type":"name","home":%q,"name":"ada"}`+"\n", Version, h)
+		fmt.Fprintf(out, `{"version":%d,"type":"name","home":%q,"name":"Ada's work"}`+"\n", Version, h)
 	}
 	fmt.Fprintf(out, `{"version":%d,"type":"shutdown"}`+"\n", Version)
 	select {
@@ -290,126 +206,77 @@ func TestTheAccountMainNamesIsKeptInTheCYFRsEntry(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("cyfr did not end")
 	}
-	if rec, ok := held(t, a.Homes, home); !ok || rec.Name != "ada" {
+	if rec, ok := held(t, a.homes(), home); !ok || rec.Name != "Ada's work" {
 		t.Fatalf("the CYFR's entry is %+v %v", rec, ok)
 	}
-	if rec, ok := held(t, a.Homes, other); ok {
+	if rec, ok := held(t, a.homes(), other); ok {
 		t.Fatalf("a name added an entry: %+v", rec)
 	}
 }
 
-// The rail's list carries, beside each CYFR's address and folder, the
-// account the person last confirmed with there (shell.ClientRecord.Name),
-// which the page calls a CYFR elsewhere by (rail.js); a CYFR with none
-// carries no name.
-func TestTheRailsListCarriesTheAccountKeptForEachCYFR(t *testing.T) {
+// The rail's list carries the person signed in and, beside each CYFR's
+// address, what this computer calls it (shell.ClientRecord.Name): the
+// person's own name, the one it was given as it was added, or a folder's
+// CYFR its folder's name where the person gave it none.
+func TestTheRailsListCarriesWhatEachCYFRIsCalled(t *testing.T) {
+	const second = "http://h-xeypbemm44chehc5.localhost:4100"
 	a := newApp(t, t.TempDir(), offline())
-	seed(t, a.Homes, "https://work.example.com", shell.ClientRecord{Directory: "https://cyfr.run/directory", Name: "ada"})
-	seed(t, a.Homes, "https://other.example.com", shell.ClientRecord{Directory: "https://cyfr.run/directory"})
-	seed(t, a.Homes, localAddress, shell.ClientRecord{Project: localFolder, Name: "ana"})
+	seed(t, a.homes(), "https://work.example.com", shell.ClientRecord{Name: "Work"})
+	seed(t, a.homes(), "https://other.example.com", shell.ClientRecord{})
+	seed(t, a.homes(), localAddress, shell.ClientRecord{Project: localFolder})
+	seed(t, a.homes(), second, shell.ClientRecord{Project: "/home/ada/lab", Name: "The lab"})
 	w := a.readRail(context.Background(), a.ReadToken, 0)
 	var got struct {
-		CYFRs []map[string]any `json:"cyfrs"`
+		Account string           `json:"account"`
+		CYFRs   []map[string]any `json:"cyfrs"`
 	}
 	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &got) != nil {
 		t.Fatalf("the rail's read answered %d %s", w.Code, w.Body)
 	}
 	want := []map[string]any{
-		{"cyfr": localAddress, "folder": localFolder, "name": "ana"},
-		{"cyfr": "https://other.example.com"},
-		{"cyfr": "https://work.example.com", "name": "ada"},
+		{"cyfr": localAddress, "name": "cyfr"},
+		{"cyfr": second, "name": "The lab"},
+		{"cyfr": "https://other.example.com", "name": "CYFR"},
+		{"cyfr": "https://work.example.com", "name": "Work"},
 	}
-	if !reflect.DeepEqual(got.CYFRs, want) {
-		t.Fatalf("the rail's list is %v", got.CYFRs)
-	}
-}
-
-// A Forget the app did not finish, ended before every erase was answered,
-// is resumed when cyfr next runs, before any message of main's is read:
-// the CYFR stays unopenable meanwhile and goes once its erases succeed.
-func TestAnInterruptedForgetIsResumedAtTheNextRun(t *testing.T) {
-	const home = "https://work.example.com"
-	dir := t.TempDir()
-	first := newApp(t, dir, offline())
-	seed(t, first.Homes, "https://other.example.com", shell.ClientRecord{Directory: "https://cyfr.run/directory"})
-	seed(t, first.Homes, home, shell.ClientRecord{Directory: "https://cyfr.run/directory", Ceremonies: []string{"https://cyfr.run"}})
-	first.Forget(home)
-	first.erases(t, 2)
-	first.End()
-
-	next := newApp(t, dir, offline())
-	in, out := io.Pipe()
-	ran := make(chan error, 1)
-	go func() { ran <- next.Run(in) }()
-	ids := next.erases(t, 2)
-	if rec, ok := held(t, next.Homes, home); !ok || !rec.Forgetting {
-		t.Fatalf("the CYFR being forgotten is %+v %v", rec, ok)
-	}
-	keys := []string{}
-	for k, id := range ids {
-		keys = append(keys, k)
-		fmt.Fprintf(out, `{"version":%d,"type":"erased","id":%d,"ok":true}`+"\n", Version, id)
-	}
-	slices.Sort(keys)
-	if want := []string{home + " ", home + " https://cyfr.run"}; !slices.Equal(keys, want) {
-		t.Fatalf("the resumed Forget erases %v", keys)
-	}
-	fmt.Fprintf(out, `{"version":%d,"type":"shutdown"}`+"\n", Version)
-	select {
-	case err := <-ran:
-		if err != nil {
-			t.Fatal(err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("cyfr did not end")
-	}
-	if _, ok := held(t, next.Homes, home); ok {
-		t.Fatal("the resumed Forget left the CYFR listed")
-	}
-	if _, ok := held(t, next.Homes, "https://other.example.com"); !ok {
-		t.Fatal("Forget took another CYFR with it")
+	if got.Account != "@ada" || !reflect.DeepEqual(got.CYFRs, want) {
+		t.Fatalf("the rail shows %s and %v", got.Account, got.CYFRs)
 	}
 }
 
-// A press of a row whose CYFR names a changed account service asks the
-// person to approve it; the rail is free meanwhile, so the person can
-// Forget that row before pressing Approve. The approval updates the row it
-// began from, and finds none: it adds nothing.
-func TestAnApprovalBegunFromARowForgottenMeanwhileAddsNothing(t *testing.T) {
+// A press of a row reads its CYFR's sign-in page, then waits for main to get
+// ready; the rail is free meanwhile, so the person can Forget that row before
+// it opens. The press opens the row it began from, and finds none: it adds
+// nothing, and main is told nothing opened.
+func TestAPressOfARowForgottenWhileItOpensAddsNothing(t *testing.T) {
 	const home = "https://work.example.com"
-	const changed = "https://account.example.com/directory"
-	a := newApp(t, t.TempDir(), offline())
-	seed(t, a.Homes, home, shell.ClientRecord{Directory: account.DefaultDirectory})
-	a.directory.Store(changed)
-	asked := a.post(t, "/bootstrap/connect", map[string]string{"address": home, "kept": "true"})
-	if asked.Confirm != changed {
-		t.Fatalf("kept press answered %+v, wanted approval for %s", asked, changed)
-	}
-	a.Forget(home)
-	for _, id := range a.erases(t, 1) {
-		a.Erased(id, true)
-	}
-	if _, ok := held(t, a.Homes, home); ok {
-		t.Fatal("Forget did not remove the row")
-	}
-	approval := a.connect(t, "/bootstrap/approve", map[string]string{"cyfr": home, "directory": changed})
-	select {
-	case m := <-a.sent:
-		if m.Type != TypeHome || m.Home != home {
-			t.Fatalf("unexpected message %+v", m)
-		}
-		a.ready(home)
-		a.opened(t, home)
-		got := answered(t, approval)
-		if _, ok := held(t, a.Homes, home); ok {
-			t.Fatalf("approval from the kept press added the forgotten CYFR again: %+v", got)
-		}
-	case got := <-approval:
-		if got.Error == "" {
-			t.Fatalf("approval answered %+v", got)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("approval neither proposed nor answered")
+	for _, at := range []string{"its sign-in page read", "main getting ready"} {
+		t.Run(at, func(t *testing.T) {
+			a := newApp(t, t.TempDir(), offline())
+			seed(t, a.homes(), home, shell.ClientRecord{})
+			discover := a.Discover
+			a.Discover = func(ctx context.Context, c *http.Client, home string) (account.Discovered, error) {
+				if at == "its sign-in page read" {
+					a.Forget(home)
+				}
+				return discover(ctx, c, home)
+			}
+			press := a.connect(t, "/bootstrap/connect", map[string]string{"address": home, "kept": "true"})
+			if at == "main getting ready" {
+				if m := a.next(t); m.Type != TypeHome || m.Home != home {
+					t.Fatalf("main heard %+v", m)
+				}
+				a.Forget(home)
+				a.ready(home)
+			}
+			if got := answered(t, press); got.Next != "" || got.Error == "" {
+				t.Fatalf("the press answered %+v", got)
+			}
+			if _, ok := held(t, a.homes(), home); ok || a.isOpen() {
+				t.Fatalf("the press added the forgotten CYFR again (%v) or opened it (%v)", ok, a.isOpen())
+			}
+			a.quiet(t)
+		})
 	}
 }
 
@@ -418,18 +285,12 @@ func TestAnApprovalBegunFromARowForgottenMeanwhileAddsNothing(t *testing.T) {
 func TestAFolderPressForgottenDuringItsCheckAddsNothing(t *testing.T) {
 	const home = "http://h-xeypbemm44chehc5.localhost:4100"
 	a := newApp(t, t.TempDir(), offline())
-	seed(t, a.Homes, home, shell.ClientRecord{Project: localFolder})
+	seed(t, a.homes(), home, shell.ClientRecord{Project: localFolder})
 	a.Local = func(string) (Local, error) {
 		return Local{
 			Shell: shell.Config{Address: home, Client: offline(), Directory: account.DefaultDirectory},
 			Answers: func(context.Context) error {
-				rec, held, err := a.Homes.Forgetting(home)
-				if err != nil {
-					return err
-				}
-				if held {
-					return a.Homes.Forgotten(home, rec.Generation)
-				}
+				a.Forget(home)
 				return nil
 			},
 		}, nil
@@ -443,7 +304,7 @@ func TestAFolderPressForgottenDuringItsCheckAddsNothing(t *testing.T) {
 		a.ready(home)
 		a.opened(t, home)
 		got := answered(t, done)
-		if _, ok := held(t, a.Homes, home); ok {
+		if _, ok := held(t, a.homes(), home); ok {
 			t.Fatalf("the kept press put the forgotten folder back on the rail: %+v", got)
 		}
 	case got := <-done:
@@ -468,18 +329,15 @@ func TestAForgottenFolderPressAsksNoServer(t *testing.T) {
 	}
 	forget := func(a *app) {
 		a.Forget(home)
-		for _, id := range a.erases(t, 1) {
-			a.Erased(id, true)
-		}
-		if _, ok := held(t, a.Homes, home); ok {
+		if _, ok := held(t, a.homes(), home); ok {
 			t.Fatal("Forget did not remove the row")
 		}
 	}
 
 	a := newApp(t, t.TempDir(), offline())
-	seed(t, a.Homes, home, shell.ClientRecord{Project: localFolder})
+	seed(t, a.homes(), home, shell.ClientRecord{Project: localFolder})
 	a.Local = answering
-	pressed, rec, err := a.Homes.Row(home)
+	pressed, rec, err := a.homes().Row(home)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -487,12 +345,12 @@ func TestAForgottenFolderPressAsksNoServer(t *testing.T) {
 	if got := a.folderRow(t.Context(), 0, home, rec.Project, pressed); got.Error == "" {
 		t.Fatalf("the forgotten folder's press answered %+v", got)
 	}
-	if _, ok := held(t, a.Homes, home); ok || a.discovered.Load() != 0 {
+	if _, ok := held(t, a.homes(), home); ok || a.discovered.Load() != 0 {
 		t.Fatalf("the press put the row back (%v) or asked %d servers", ok, a.discovered.Load())
 	}
 
 	b := newApp(t, t.TempDir(), offline())
-	seed(t, b.Homes, home, shell.ClientRecord{Project: localFolder})
+	seed(t, b.homes(), home, shell.ClientRecord{Project: localFolder})
 	b.Local = answering
 	forget(b)
 	if got := b.post(t, "/bootstrap/connect", map[string]string{"address": home, "kept": "true"}); got.Error == "" || b.discovered.Load() != 0 {

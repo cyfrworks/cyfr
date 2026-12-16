@@ -931,11 +931,14 @@ func (s *Service) openLocal(run context.Context, epoch uint64, project string, l
 		return answer{Error: fmt.Sprintf("The CYFR in %s names %s as its account service. The app takes an https address.",
 			project, l.Shell.Directory)}
 	}
-	if a, other := s.otherService(l.Shell.Directory); other {
-		return a
-	}
-	// This box is not asked at the press: its pages ask, apart, and wait.
+	// This box is not asked at the press: its pages ask, apart, and wait. Its
+	// account service is the one every other CYFR's is held to (service).
 	l.waits = s.Box != "" && project == s.Box
+	if !l.waits {
+		if a, other := s.otherService(l.Shell.Directory); other {
+			return a
+		}
+	}
 	if !l.waits {
 		if err := l.Answers(run); err != nil {
 			if !s.live(epoch) {
@@ -997,7 +1000,7 @@ func (s *Service) selectHome(run context.Context, epoch uint64, sel *shell.Selec
 		}
 	} else {
 		if who == nil {
-			return answer{Error: signedOutSentence}
+			return answer{Error: lockedSentence} // closed since begin
 		}
 		cfg.Record, cfg.Held, cfg.Wrap, cfg.Style = s.Accounts.record(who.rec.Identifier), who.key, s.Wrap, deviceStyle
 		// What was begun for a CYFR whose connection ended by itself ends

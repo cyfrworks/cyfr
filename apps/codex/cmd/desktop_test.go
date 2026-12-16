@@ -8,6 +8,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -21,7 +23,9 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
+	"github.com/cyfr/codex/internal/account"
 	"github.com/cyfr/codex/internal/desktop"
+	"github.com/cyfr/codex/internal/holder"
 	"github.com/cyfr/codex/internal/shell"
 )
 
@@ -48,6 +52,20 @@ func ownListener() (listen func() (net.Listener, error), address func() string) 
 	return listen, address
 }
 
+// signedInApp signs @ada in to the CYFR app of the account whose own folder
+// home is, and answers the first line main then says: the store its key is
+// kept under.
+func signedInApp(t *testing.T, home string) string {
+	t.Helper()
+	rec, err := holder.NewWrapped(storeKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.Identifier, rec.Directory, rec.Handle = "per_"+strings.Repeat("a", 64), account.DefaultDirectory, "ada"
+	keepsAccount(t, filepath.Join(home, ".cyfr", "app"), rec)
+	return fmt.Sprintf(`{"version":%d,"type":"store","key":%q}`+"\n", desktop.Version, account.B64(storeKey))
+}
+
 // A message to main that cannot be written ends desktop-serve: with main's
 // end of the pipe closed, the write of ready fails, the serve returns,
 // saying why, and nothing is served on its port afterwards.
@@ -62,6 +80,7 @@ func TestDesktopServeEndsWhenAWriteToMainFails(t *testing.T) {
 	listen, address := ownListener()
 	ended := make(chan error, 1)
 	go func() { ended <- runDesktopServe(context.Background(), listen, inR, outW) }()
+	go func() { _, _ = io.WriteString(inW, `{"version":2,"type":"store"}`+"\n") }()
 	select {
 	case err := <-ended:
 		if err == nil || !strings.Contains(err.Error(), "could not be written") {
@@ -77,7 +96,8 @@ func TestDesktopServeEndsWhenAWriteToMainFails(t *testing.T) {
 }
 
 // The app's cyfr binds the shell's listener before it says ready with the
-// chooser's address and its run token, holds it alone, and ends when main
+// chooser's address and its run token and, its account signed in under the
+// key main's store names, the rail's, holds it alone, and ends when main
 // says shutdown, locking and saying no lock of it.
 func TestDesktopServeSaysReadyHoldsItsPortAndEndsOnShutdown(t *testing.T) {
 	home := t.TempDir()
@@ -87,7 +107,9 @@ func TestDesktopServeSaysReadyHoldsItsPortAndEndsOnShutdown(t *testing.T) {
 	outR, outW := io.Pipe()
 	ended := make(chan error, 1)
 	listen, address := ownListener()
+	store := signedInApp(t, home)
 	go func() { ended <- runDesktopServe(context.Background(), listen, inR, outW); outW.Close() }()
+	go func() { _, _ = io.WriteString(inW, store) }()
 	lines := bufio.NewScanner(outR)
 	read := func() map[string]any {
 		t.Helper()
@@ -106,6 +128,9 @@ func TestDesktopServeSaysReadyHoldsItsPortAndEndsOnShutdown(t *testing.T) {
 	if ready["type"] != "ready" || ready["version"] != float64(desktop.Version) || !ok || len(token) != 43 {
 		t.Fatalf("ready was %v", ready)
 	}
+	if rail, _ := ready["rail"].(string); !strings.HasPrefix(rail, "http://127.0.0.1:7340/rail/#read=") {
+		t.Fatalf("with an account signed in, ready was %v", ready)
+	}
 	chooser := func() (*http.Response, error) {
 		req, err := http.NewRequest(http.MethodGet, "http://"+address()+"/bootstrap/", nil)
 		if err != nil {
@@ -123,8 +148,10 @@ func TestDesktopServeSaysReadyHoldsItsPortAndEndsOnShutdown(t *testing.T) {
 		!strings.Contains(err.Error(), "close the app using port 7340") {
 		t.Fatalf("a second cyfr took the port: %v", err)
 	}
-	if info, err := os.Stat(filepath.Join(home, ".cyfr", "device")); err != nil || !info.IsDir() {
-		t.Fatalf("the device folder is %v (%v)", info, err)
+	for _, name := range []string{"device", "app"} {
+		if info, err := os.Stat(filepath.Join(home, ".cyfr", name)); err != nil || !info.IsDir() {
+			t.Fatalf("the %s folder is %v (%v)", name, info, err)
+		}
 	}
 	connecting := connectHeld(t, address(), token)
 	if _, err := io.WriteString(inW, `{"version":2,"type":"shutdown"}`+"\n"); err != nil {
@@ -152,6 +179,50 @@ func TestDesktopServeSaysReadyHoldsItsPortAndEndsOnShutdown(t *testing.T) {
 	if resp, err := chooser(); err == nil {
 		resp.Body.Close()
 		t.Fatal("the port is still served after shutdown")
+	}
+}
+
+// The app's cyfr says ready only once main said where its key is kept: a
+// first message that is another, or a pipe that ends, ends it with nothing
+// said and nothing served.
+func TestDesktopServeHearsMainsStoreBeforeItSaysReady(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	for name, first := range map[string]string{"another message": `{"version":2,"type":"lock"}` + "\n", "the pipe's end": ""} {
+		t.Run(name, func(t *testing.T) {
+			var said bytes.Buffer
+			listen, address := ownListener()
+			if err := runDesktopServe(t.Context(), listen, strings.NewReader(first), &said); !errors.Is(err, desktop.ErrRefused) || said.Len() != 0 {
+				t.Fatalf("it ended with %v, having said %q", err, said.String())
+			}
+			if c, err := net.DialTimeout("tcp", address(), time.Second); err == nil {
+				c.Close()
+				t.Fatal("its port is still served")
+			}
+		})
+	}
+}
+
+// The app signs in at cyfr.run, or at the account service its own environment
+// names, by its https address; any other ends it before it takes its port.
+func TestDesktopServeTakesItsAccountServiceFromItsEnvironment(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	for set, want := range map[string]string{"": account.DefaultDirectory, "https://accounts.example.com/cyfr": "https://accounts.example.com/cyfr"} {
+		t.Setenv(directoryVar, set)
+		if got, err := accountService(); err != nil || got != want {
+			t.Errorf("with %s=%s the app signs in at %q (%v)", directoryVar, set, got, err)
+		}
+	}
+	for _, set := range []string{"http://accounts.example.com", "accounts.example.com", "https://accounts.example.com/#x"} {
+		t.Setenv(directoryVar, set)
+		took := false
+		listen := func() (net.Listener, error) { took = true; return nil, errors.New("taken") }
+		if err := runDesktopServe(t.Context(), listen, strings.NewReader(""), io.Discard); err == nil || !strings.Contains(err.Error(), directoryVar+"="+set) || took {
+			t.Errorf("with %s=%s desktop-serve answered %v, its port asked for %v", directoryVar, set, err, took)
+		}
 	}
 }
 
@@ -284,7 +355,9 @@ func shownFolder(t *testing.T) string {
 	outR, outW := io.Pipe()
 	ended := make(chan error, 1)
 	listen, address := ownListener()
+	store := signedInApp(t, os.Getenv("HOME"))
 	go func() { ended <- runDesktopServe(t.Context(), listen, inR, outW); outW.Close() }()
+	go func() { _, _ = io.WriteString(inW, store) }()
 	lines := bufio.NewScanner(outR)
 	var ready struct{ URL string }
 	if !lines.Scan() || json.Unmarshal(lines.Bytes(), &ready) != nil {

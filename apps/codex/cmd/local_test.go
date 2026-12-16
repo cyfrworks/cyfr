@@ -4,6 +4,7 @@
 package cmd
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -15,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"runtime"
 	"slices"
@@ -32,6 +34,7 @@ import (
 	"github.com/cyfr/codex/internal/account/accounttest"
 	"github.com/cyfr/codex/internal/desktop"
 	"github.com/cyfr/codex/internal/disk"
+	"github.com/cyfr/codex/internal/holder"
 	"github.com/cyfr/codex/internal/shell"
 )
 
@@ -47,54 +50,111 @@ const (
 	startedAt   = "2026-10-28T00:01:02.123456789Z"
 )
 
-// localApp is desktop-serve's service over a folder set up on this
-// computer, remembered, the working directory elsewhere: what it says to
-// main, and its requests as the app's pages send them.
+// localApp is the service of the CYFR app (desktop-serve) or of a box's
+// screen, over a folder set up on this computer, remembered, the working
+// directory elsewhere: what it says to main, and its requests as its pages
+// send them.
 type localApp struct {
 	*desktop.Service
 	t    *testing.T
 	sent chan desktop.Message
-	// account is the origin of the folder's account service, which main
-	// is told with the CYFR.
-	account string
-	// proposed counts the attempts open heard; setup is the setup token
-	// the next open's home carries: the one the folder's reading offers at
-	// the press while no one is set up there, else none.
+	// proposed counts the attempts open heard.
 	proposed uint64
-	setup    string
 }
 
-// newLocalApp is the app over the folder in project, whose .env names
-// accounts as its account service.
+// newLocalApp is the CYFR app over the folder in project, whose .env names
+// accounts as its account service, signed in to an account there as @alice.
 func newLocalApp(t *testing.T, project string, accounts *accounttest.Service) *localApp {
 	t.Helper()
-	// A folder's stand-in says no one is set up there until a test says
-	// otherwise: its home carries the folder's setup token.
-	a := &localApp{t: t, sent: make(chan desktop.Message, 16), account: accounts.URL(), setup: testToken}
+	c, err := account.Directory{URL: accounts.URL(), Client: accounts.Client()}.Config(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec, err := holder.NewWrapped(storeKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The account's first key is this computer's.
+	now := func() int64 { return time.Now().UnixMilli() }
+	made, _, recovery, err := account.Begin(c, "alice", "", rec.PublicKey, now())
+	if err == nil {
+		err = account.Submit(t.Context(), &made, recovery, now, accounts.Client(), func(account.Attempt) error { return nil })
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.Identifier, rec.Directory, rec.Handle = made.Identifier, accounts.URL(), "alice"
+	app := t.TempDir()
+	keepsAccount(t, app, rec)
+	a := newLocalService(t, accounts)
+	a.Accounts, a.Directory, a.Wrap, a.Prompt = desktop.Accounts(app), accounts.URL(), storeKey, true
+	a.Start()
+	a.remembers(shell.Homes(filepath.Join(app, "accounts", rec.Identifier, "homes.json")), project)
+	return a
+}
+
+// newLocalBox is a box's screen over its folder project, its machine's key
+// not made yet.
+func newLocalBox(t *testing.T, project string, accounts *accounttest.Service) *localApp {
+	t.Helper()
+	a, device := newLocalService(t, accounts), t.TempDir()
+	a.Box, a.Homes, a.Record = project, shell.Homes(filepath.Join(device, "homes.json")), filepath.Join(device, "holder.json")
+	a.remembers(a.Homes, project)
+	return a
+}
+
+func newLocalService(t *testing.T, accounts *accounttest.Service) *localApp {
+	t.Helper()
+	a := &localApp{t: t, sent: make(chan desktop.Message, 16)}
 	a.Service = newDesktopService(t.Context(), t.TempDir(), "", func(m desktop.Message) { a.sent <- m })
+	a.Client = accounts.Client()
 	a.Shell = func(c *shell.Config) {
 		c.Chip = func() bool { return false }
 		c.Detect = func(string) disk.Report { return disk.Report{Root: disk.Unknown, Data: disk.Unknown} }
 		c.Client = reachingAccounts(c.Client, accounts)
 	}
-	// The folder is the CYFR selected last, at the address its reading
-	// names.
+	t.Cleanup(a.End)
+	return a
+}
+
+// remembers makes the folder project's CYFR the one selected last in list, at
+// the address its reading names, and leaves the working directory.
+func (a *localApp) remembers(list shell.Homes, project string) {
+	a.t.Helper()
 	l, err := a.Local(project)
 	if err != nil {
-		t.Fatal(err)
+		a.t.Fatal(err)
 	}
 	home := l.Shell.Address
 	l.Work.End()
-	sel, err := a.Homes.SelectLocal(home, project, shell.Typed)
+	sel, err := list.SelectLocal(home, project, shell.Typed)
 	if err == nil {
-		err = sel.Commit("")
+		err = sel.Commit()
+	}
+	if err != nil {
+		a.t.Fatal(err)
+	}
+	a.t.Chdir(a.t.TempDir())
+}
+
+// storeKey is the key the system's key store keeps for the app in a test.
+var storeKey = bytes.Repeat([]byte{7}, holder.WrapSize)
+
+// keepsAccount signs rec's account in to the app whose folder app is, as
+// desktop.Accounts keeps it.
+func keepsAccount(t *testing.T, app string, rec *holder.Record) {
+	t.Helper()
+	folder := filepath.Join(app, "accounts", rec.Identifier)
+	err := os.MkdirAll(folder, 0o700)
+	if err == nil {
+		err = rec.Replace(filepath.Join(folder, "holder.json"))
+	}
+	if err == nil {
+		err = os.WriteFile(filepath.Join(app, "current"), []byte(rec.Identifier+"\n"), 0o600)
 	}
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Chdir(t.TempDir())
-	t.Cleanup(func() { a.Lock("") })
-	return a
 }
 
 func (a *localApp) post(path, kind, body string) *httptest.ResponseRecorder {
@@ -148,16 +208,19 @@ func (a *localApp) form(path string, fields url.Values) string {
 	return a.post(path, "application/x-www-form-urlencoded", fields.Encode()).Body.String()
 }
 
-// open presses Connect at typed and takes it to the device's pages.
-func (a *localApp) open(typed, home string) {
+// open presses Connect at typed, which proposes home, runs each of meanwhile
+// while main gets ready for it, and answers what Connect does: in the app,
+// whose account's key opens the CYFR as main is ready, once that CYFR
+// answered its hello.
+func (a *localApp) open(typed, home string, meanwhile ...func()) chooserAnswer {
 	a.t.Helper()
 	a.proposed++
-	want := desktop.Message{Type: desktop.TypeHome, Home: home, Account: a.account, Attempt: a.proposed, Setup: a.setup}
+	want := desktop.Message{Type: desktop.TypeHome, Home: home, Attempt: a.proposed}
 	done := make(chan chooserAnswer, 1)
 	go func() { done <- a.chooser("/bootstrap/connect", map[string]string{"address": typed}) }()
 	select {
 	case m := <-a.sent:
-		if m != want {
+		if !reflect.DeepEqual(m, want) {
 			a.t.Fatalf("main heard %+v", m)
 		}
 	case got := <-done:
@@ -165,9 +228,22 @@ func (a *localApp) open(typed, home string) {
 	case <-time.After(20 * time.Second):
 		a.t.Fatal("Connect said nothing to main")
 	}
+	for _, then := range meanwhile {
+		then()
+	}
 	a.HomeReady(home, a.proposed)
-	if got := <-done; got.Next != "/" {
+	return <-done
+}
+
+// opens is open, which must open home: main hears so, in the app with the
+// address at that CYFR that signs its pages in.
+func (a *localApp) opens(typed, home string, meanwhile ...func()) {
+	a.t.Helper()
+	if got := a.open(typed, home, meanwhile...); got != (chooserAnswer{Home: home, Next: "/"}) {
 		a.t.Fatalf("Connect answered %+v", got)
+	}
+	if m := a.heard(); m.Type != desktop.TypeOpened || m.Home != home || (a.Box == "") != strings.HasPrefix(m.URL, home+"/auth/device/complete#") {
+		a.t.Fatalf("main heard %+v", m)
 	}
 }
 
@@ -189,10 +265,17 @@ func (a *localApp) refused(home, words string) {
 	}
 }
 
-// makeAccount makes the device's account and goes on to its first
-// connection, answering the passphrase that unlocks it.
+// makeAccount makes the account of the box's screen a, once its pages show
+// its CYFR answers, and goes on to its first connection, answering the
+// passphrase that unlocks it.
 func (a *localApp) makeAccount() string {
 	a.t.Helper()
+	for deadline := time.Now().Add(20 * time.Second); strings.Contains(a.page(), "CYFR is starting"); {
+		if time.Now().After(deadline) {
+			a.t.Fatal("the box's page still waits for its CYFR")
+		}
+		time.Sleep(10 * time.Millisecond) // sleep-ok: polls the pages' own reading, which runs apart
+	}
 	return makeAccountOn(a.t, a)
 }
 
@@ -226,10 +309,12 @@ type listening struct {
 	hellos chan map[string]any
 	// admitting is the address this CYFR admits a hello at, "" when it
 	// refuses each; connects is each client it was then sent a connect by.
-	// holds is whether it then gives that client its standing and keeps
-	// the channel until the device closes it, refusing whatever it asks.
+	// holds is the account service it reads an account's keys at where it
+	// then gives that client its standing and keeps the channel until the
+	// device closes it, answering its sessions (session) and refusing
+	// whatever else it asks; nil where it ends the channel instead.
 	admitting string
-	holds     bool
+	holds     *accounttest.Service
 	connects  chan map[string]any
 }
 
@@ -266,15 +351,49 @@ func (l *listening) admit(ctx context.Context, conn *websocket.Conn, hello map[s
 	}
 	if connect := read(); connect["type"] == "connect" {
 		l.connects <- connect
-		if l.holds && send(map[string]any{"type": "standing"}) {
+		if l.holds != nil && send(map[string]any{"type": "standing"}) {
 			for m := read(); m != nil; m = read() {
-				if m["type"] == "intent" && !send(map[string]any{"type": "answer", "id": m["id"],
-					"error": map[string]any{"class": "unavailable"}}) {
+				if m["type"] != "intent" {
+					continue
+				}
+				answer := map[string]any{"type": "answer", "id": m["id"]}
+				if result := l.session(m, hello, id, athanor, soon); result != nil {
+					answer["result"] = result
+				} else {
+					answer["error"] = map[string]any{"class": "unavailable"}
+				}
+				if !send(answer) {
 					return
 				}
 			}
 		}
 	}
+}
+
+// session is what l answers the client id, admitted by hello, for a session
+// of its own: its challenge, its ticket and its end, or nil for any other
+// intent.
+func (l *listening) session(intent, hello map[string]any, id, athanor string, soon int64) map[string]any {
+	args, _ := intent["args"].(map[string]any)
+	switch {
+	case intent["operation"] == "session.lock":
+		return map[string]any{"locked": true}
+	case intent["operation"] != "session.unlock":
+		return nil
+	case args["proof"] != nil:
+		return map[string]any{"ticket": "a-ticket", "session_id": "ses_1", "expires_at": soon}
+	}
+	identifier, _ := hello["identifier"].(string)
+	kid, _ := hello["kid"].(string)
+	state, err := account.Walk(l.holds.Log(identifier))
+	if err != nil {
+		return nil
+	}
+	key, _ := state.Key(kid)
+	return map[string]any{"challenge": map[string]any{
+		"protocol": shell.ProofProtocol, "purpose": "unlock", "home": l.admitting, "athanor": athanor, "client_id": id,
+		"device_key": account.B64(key.Pub), "nonce": strings.Repeat("A", 43), "expires_at": soon, "session_id": "ses_1",
+	}}
 }
 
 func (l *listening) reached() (conns, requests int) {
@@ -581,7 +700,7 @@ func noHello(t *testing.T, l *listening, who string) {
 // The app opens the CYFR of the folder remembered, wherever cyfr's working
 // directory is and whatever its environment says, by one reading of the
 // folder's own .env: its address, and its account service, an https one
-// apart from it. The device's first hello brings the setup token only while
+// apart from it, the app's own. Its first hello brings the setup token only while
 // that container's log says no one is set up, and no start is asked of the
 // engine.
 func TestTheAppOpensTheRememberedFoldersCYFR(t *testing.T) {
@@ -589,15 +708,12 @@ func TestTheAppOpensTheRememberedFoldersCYFR(t *testing.T) {
 		name, log, exit string
 		busy            bool
 		carries         bool
-		// setup is the home's token: the folder's where the press read no
-		// one set up; the lock is taken after the press.
-		setup string
 	}{
-		{"no one set up", "booting\n" + logNotSetUp, "0", false, true, testToken},
-		{"someone set up", logNotSetUp + logSetUp, "0", false, false, ""},
-		{"set up at the boot", "booting\n", "0", false, false, ""},
-		{"a log unread", logNotSetUp, "1", false, false, ""},
-		{"another command holds the lock", logNotSetUp, "0", true, false, testToken},
+		{"no one set up", "booting\n" + logNotSetUp, "0", false, true},
+		{"someone set up", logNotSetUp + logSetUp, "0", false, false},
+		{"set up at the boot", "booting\n", "0", false, false},
+		{"a log unread", logNotSetUp, "1", false, false},
+		{"another command holds the lock", logNotSetUp, "0", true, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s := newLocalStack(t)
@@ -611,6 +727,7 @@ func TestTheAppOpensTheRememberedFoldersCYFR(t *testing.T) {
 			t.Setenv("CYFR_PORT", "4999")
 
 			home := testPrivateAt + strconv.Itoa(cyfr.port)
+			cyfr.admitting, cyfr.holds = home, s.accounts
 			a := newLocalApp(t, s.project, s.accounts)
 			if got := a.chooser("/bootstrap/state", nil); got.Home != home || got.Next != "" || got.Error != "" {
 				t.Fatalf("the chooser shows %+v", got)
@@ -618,9 +735,10 @@ func TestTheAppOpensTheRememberedFoldersCYFR(t *testing.T) {
 			if s.engine.locks != 0 || len(s.engine.calls) != 0 {
 				t.Fatalf("showing the folder took the lock %d times or called docker %v", s.engine.locks, s.engine.calls)
 			}
-			a.setup = c.setup
-			a.open(home, home)
-			if c.busy {
+			a.opens(home, home, func() {
+				if !c.busy {
+					return
+				}
 				e, err := openEngine(s.project)
 				if err != nil {
 					t.Fatal(err)
@@ -629,9 +747,8 @@ func TestTheAppOpensTheRememberedFoldersCYFR(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				defer unlock()
-			}
-			a.makeAccount()
+				t.Cleanup(unlock)
+			})
 			admission, _ := helloOf(t, cyfr)["admission"].(map[string]any)
 			if got, carried := admission["setup"]; carried != c.carries || carried && got != testToken {
 				t.Fatalf("the first hello's admission is %v", admission)
@@ -730,9 +847,10 @@ func TestAConnectionOutlivingItsContainerCarriesNothing(t *testing.T) {
 }
 
 // A retained address never receives a token read for another, nor one read
-// when the folder's CYFR no longer runs there: after the open, the folder
-// changed or stopped, the next first hello is not sent and nothing more
-// reaches the address kept.
+// when the folder's CYFR no longer runs there: the folder changed or stopped
+// after the press that read it, as the app opens that CYFR, or after the open
+// on a box's screen, as its device is unlocked there, the next first hello is
+// not sent and nothing more reaches the address kept.
 func TestARetainedAddressNeverReceivesTheSetupToken(t *testing.T) {
 	for _, c := range []struct {
 		name, words string
@@ -750,32 +868,49 @@ func TestARetainedAddressNeverReceivesTheSetupToken(t *testing.T) {
 		}},
 		{"the stack stopped and another program took the port", "Docker shows no CYFR of", func(s localStack, _, _ int) { s.stopped() }},
 	} {
-		t.Run(c.name, func(t *testing.T) {
-			s := newLocalStack(t)
-			first, second := newListening(t, http.NotFoundHandler()), newListening(t, http.NotFoundHandler())
-			s.env(first.port)
-			s.runs("c0ffee", s.project, nil, first.port)
-			home := testPrivateAt + strconv.Itoa(first.port)
-			a := newLocalApp(t, s.project, s.accounts)
-			a.open(home, home)
-			passphrase := a.makeAccount()
-			helloOf(t, first) // refused by this stand-in, so the next unlock says hello again
-
-			c.change(s, first.port, second.port)
-			conns, requests := first.reached()
-			a.form("/unlock", url.Values{"secret": {passphrase}})
-			noHello(t, first, "the address kept")
-			noHello(t, second, "the folder's new address")
-			if now, asked := first.reached(); now != conns || asked != requests {
-				t.Fatalf("the address kept got %d connections and %d requests more", now-conns, asked-requests)
-			}
-			if now, _ := second.reached(); now != 0 {
-				t.Fatalf("the new address was sent %d connections by a shell of the old", now)
-			}
-			if page := a.page(); !strings.Contains(page, c.words) {
-				t.Fatalf("the page does not say why:\n%s", page)
-			}
-		})
+		// opened is a retained shell's next first hello, with the folder
+		// changed before it, and what its person then reads.
+		for on, opened := range map[string]func(s localStack, first *listening, home string, change func()) string{
+			"the app": func(s localStack, _ *listening, home string, change func()) string {
+				got := newLocalApp(s.t, s.project, s.accounts).open(home, home, change)
+				if got.Next != "" {
+					s.t.Fatalf("Connect answered %+v", got)
+				}
+				return got.Error
+			},
+			"a box's screen": func(s localStack, first *listening, home string, change func()) string {
+				b := newLocalBox(s.t, s.project, s.accounts)
+				b.opens(home, home)
+				passphrase := b.makeAccount()
+				helloOf(s.t, first) // refused by this stand-in, so the next unlock says hello again
+				change()
+				b.form("/unlock", url.Values{"secret": {passphrase}})
+				return b.page()
+			},
+		} {
+			t.Run(c.name+" "+on, func(t *testing.T) {
+				s := newLocalStack(t)
+				first, second := newListening(t, http.NotFoundHandler()), newListening(t, http.NotFoundHandler())
+				s.env(first.port)
+				s.runs("c0ffee", s.project, nil, first.port)
+				var conns, requests int
+				said := opened(s, first, testPrivateAt+strconv.Itoa(first.port), func() {
+					c.change(s, first.port, second.port)
+					conns, requests = first.reached()
+				})
+				noHello(t, first, "the address kept")
+				noHello(t, second, "the folder's new address")
+				if now, asked := first.reached(); now != conns || asked != requests {
+					t.Fatalf("the address kept got %d connections and %d requests more", now-conns, asked-requests)
+				}
+				if now, _ := second.reached(); now != 0 {
+					t.Fatalf("the new address was sent %d connections by a shell of the old", now)
+				}
+				if !strings.Contains(said, c.words) {
+					t.Fatalf("the person is not told why:\n%s", said)
+				}
+			})
+		}
 	}
 }
 
@@ -829,15 +964,15 @@ func TestTheTokensConnectionIsTheContainerRead(t *testing.T) {
 					}
 				})
 				a := newLocalApp(t, s.project, s.accounts)
-				a.open(home, home)
-				s.afterDocker["logs"] = func() {
-					read = true
-					conns, requests = cyfr.reached()
-					if when == "before the dial" {
-						c.change(s, cyfr.port)
+				got := a.open(home, home, func() {
+					s.afterDocker["logs"] = func() {
+						read = true
+						conns, requests = cyfr.reached()
+						if when == "before the dial" {
+							c.change(s, cyfr.port)
+						}
 					}
-				}
-				a.makeAccount()
+				})
 				if !read {
 					t.Fatal("setup was never read")
 				}
@@ -846,8 +981,8 @@ func TestTheTokensConnectionIsTheContainerRead(t *testing.T) {
 				if asked != requests || when == "before the dial" && now != conns {
 					t.Fatalf("it got %d connections and %d requests", now-conns, asked-requests)
 				}
-				if page := a.page(); !strings.Contains(page, c.words) {
-					t.Fatalf("the page does not say why:\n%s", page)
+				if got.Next != "" || !strings.Contains(got.Error, c.words) {
+					t.Fatalf("Connect answered %+v, and not why", got)
 				}
 			})
 		}
@@ -886,10 +1021,8 @@ func TestTheTokensConnectionFollowsNoRedirect(t *testing.T) {
 	t.Cleanup(func() { computersProxy = savedProxy })
 	computersProxy = func(*http.Request) (*url.URL, error) { return nil, nil }
 	a := newLocalApp(t, s.project, s.accounts)
-	a.open(home, home)
-	a.makeAccount()
-	if !turned || len(strayed) != 0 {
-		t.Fatalf("redirected %v, it connected to %v", turned, strayed)
+	if got := a.open(home, home); got.Next != "" || !turned || len(strayed) != 0 {
+		t.Fatalf("redirected %v, it connected to %v and answered %+v", turned, strayed, got)
 	}
 }
 
@@ -898,14 +1031,15 @@ func TestTheTokensConnectionFollowsNoRedirect(t *testing.T) {
 // everything cyfr sends that CYFR, the setup token and the channel among
 // it, goes to the loopback listener its folder's container publishes,
 // under the private address's name, and nothing to its browser address or
-// through a proxy, and main is told no route for its pages.
+// through a proxy, and main is told no route for its pages, which it loads at
+// the private address too.
 func TestEveryBrowserAddressIsReachedOnThisComputer(t *testing.T) {
 	for _, c := range []struct{ mode string }{{access.BrowserDomain}, {access.BrowserProxy}, {access.BrowserTailnet}} {
 		t.Run(c.mode, func(t *testing.T) {
 			s := newLocalStack(t)
 			cyfr := newListening(t, http.NotFoundHandler())
 			home := s.envReached(c.mode, cyfr.port)
-			cyfr.admitting = home
+			cyfr.admitting, cyfr.holds = home, s.accounts
 			s.runs("c0ffee", s.project, nil, cyfr.port) // and no proxy's container
 			here := "127.0.0.1:" + strconv.Itoa(cyfr.port)
 			dialled, proxied := onlyOnThisComputer(t, here, nil)
@@ -913,8 +1047,7 @@ func TestEveryBrowserAddressIsReachedOnThisComputer(t *testing.T) {
 			if !strings.HasPrefix(home, testPrivateAt) {
 				t.Fatalf("the folder is read at %s", home)
 			}
-			a.open(home, home)
-			a.makeAccount()
+			a.opens(home, home)
 			admission, _ := helloOf(t, cyfr)["admission"].(map[string]any)
 			if admission["setup"] != testToken {
 				t.Fatalf("the first hello's admission is %v", admission)
@@ -963,7 +1096,7 @@ func TestAFirstPersonIsAdmittedAtABoxInTailnetAccess(t *testing.T) {
 	device := t.TempDir()
 	clients, err := shell.Homes(filepath.Join(device, "homes.json")).SelectLocal(local.Shell.Address, s.project, shell.Typed)
 	if err == nil {
-		err = clients.Commit("")
+		err = clients.Commit()
 	}
 	if err != nil {
 		t.Fatal(err)
@@ -995,6 +1128,7 @@ func TestAFolderOnPort80GoesAllTheWayThrough(t *testing.T) {
 		t.Run("typed "+typed, func(t *testing.T) {
 			s := newLocalStack(t)
 			cyfr := newListening(t, http.NotFoundHandler())
+			cyfr.admitting, cyfr.holds = home, s.accounts
 			s.env(80)
 			s.runs("c0ffee", s.project, nil, 80)
 			dialled := standInDial(t, "127.0.0.1:80", cyfr, nil)
@@ -1003,8 +1137,7 @@ func TestAFolderOnPort80GoesAllTheWayThrough(t *testing.T) {
 			if shown.Home != home || shown.Error != "" {
 				t.Fatalf("the chooser shows %+v", shown)
 			}
-			a.open(cmp.Or(typed, shown.Home), home)
-			a.makeAccount()
+			a.opens(cmp.Or(typed, shown.Home), home)
 			admission, _ := helloOf(t, cyfr)["admission"].(map[string]any)
 			if admission["setup"] != testToken {
 				t.Fatalf("the first hello's admission is %v", admission)
@@ -1127,31 +1260,34 @@ func TestAFolderThatCannotBeOpenedBlamesNoDocker(t *testing.T) {
 	}
 }
 
-// unlockedLocalApp is a localApp unlocked at its folder's CYFR, every
-// restart of its pages passing through restarted once main was told.
-func unlockedLocalApp(t *testing.T, restarted func()) (a *localApp, home string) {
+// unlockedLocal is what newOn makes, the app (newLocalApp) or a box's screen
+// (newLocalBox), unlocked at its folder's CYFR, every restart of that CYFR's
+// pages passing through restarted once main was told.
+func unlockedLocal(t *testing.T, newOn func(*testing.T, string, *accounttest.Service) *localApp, restarted func()) (a *localApp, home string) {
 	t.Helper()
 	s := newLocalStack(t)
 	cyfr := newListening(t, http.NotFoundHandler())
 	home = testPrivateAt + strconv.Itoa(cyfr.port)
-	cyfr.admitting, cyfr.holds = home, true
+	cyfr.admitting, cyfr.holds = home, s.accounts
 	s.env(cyfr.port)
 	s.runs("c0ffee", s.project, nil, cyfr.port)
-	a = newLocalApp(t, s.project, s.accounts)
+	a = newOn(t, s.project, s.accounts)
 	adapt := a.Shell
 	a.Shell = func(c *shell.Config) {
 		adapt(c)
+		if c.SignIn != nil {
+			return
+		}
 		say := c.Restart
 		c.Restart = func() {
 			say()
 			restarted()
 		}
 	}
-	a.open(home, home)
-	if m := a.heard(); m.Type != desktop.TypeOpened {
-		t.Fatalf("main heard %+v", m)
+	a.opens(home, home)
+	if a.Box != "" {
+		a.makeAccount()
 	}
-	a.makeAccount()
 	return a, home
 }
 
@@ -1167,22 +1303,38 @@ func (a *localApp) heard() desktop.Message {
 	return desktop.Message{}
 }
 
-// A lock that closed a channel is said once, by the shell as it restarts
-// the pages.
+// A lock that closed a channel is said once, as the shell restarts the pages:
+// the app's, which closes its account, signed-out, and a box's screen's
+// locked, naming the CYFR it keeps.
 func TestALockOfAnUnlockedAppIsSaidOnce(t *testing.T) {
-	var restarts int
-	a, home := unlockedLocalApp(t, func() { restarts++ })
-	a.Lock("Locked.")
-	if restarts != 1 {
-		t.Fatalf("the pages restarted %d times: the app was not unlocked", restarts)
-	}
-	if m := a.heard(); m.Type != desktop.TypeLocked || m.Home != home {
-		t.Fatalf("main heard %+v", m)
-	}
-	select {
-	case m := <-a.sent:
-		t.Fatalf("main heard the one lock again: %+v", m)
-	default:
+	for name, c := range map[string]struct {
+		on   func(*testing.T, string, *accounttest.Service) *localApp
+		said func(home string) desktop.Message
+	}{
+		"the app": {newLocalApp, func(string) desktop.Message { return desktop.Message{Type: desktop.TypeSignedOut} }},
+		"a box's screen": {newLocalBox, func(home string) desktop.Message {
+			return desktop.Message{Type: desktop.TypeLocked, Home: home, Attempt: 1}
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			restarts := make(chan struct{}, 4)
+			a, home := unlockedLocal(t, c.on, func() { restarts <- struct{}{} })
+			a.Lock("Locked.")
+			select {
+			case <-restarts:
+			case <-time.After(20 * time.Second):
+				t.Fatal("the pages did not restart: nothing was unlocked")
+			}
+			if m := a.heard(); !reflect.DeepEqual(m, c.said(home)) {
+				t.Fatalf("main heard %+v", m)
+			}
+			a.End() // after it nothing of that lock is still to come
+			select {
+			case m := <-a.sent:
+				t.Fatalf("main heard the one lock again: %+v", m)
+			default:
+			}
+		})
 	}
 }
 
@@ -1191,13 +1343,14 @@ func TestALockOfAnUnlockedAppIsSaidOnce(t *testing.T) {
 // heard its locked and no left.
 func TestALeaveIsAnsweredOnceTheLockLetGo(t *testing.T) {
 	hiding, release := make(chan struct{}), make(chan struct{})
-	var held atomic.Bool
-	a, _ := unlockedLocalApp(t, func() {
-		if held.CompareAndSwap(false, true) {
+	var holding atomic.Bool
+	a, _ := unlockedLocal(t, newLocalApp, func() {
+		if holding.CompareAndSwap(true, false) {
 			close(hiding)
 			<-release
 		}
 	})
+	holding.Store(true)
 	letGo := sync.OnceFunc(func() { close(release) })
 	t.Cleanup(letGo)
 	ran := make(chan error, 1)
@@ -1219,23 +1372,24 @@ func TestALeaveIsAnsweredOnceTheLockLetGo(t *testing.T) {
 	if err := <-ran; err != nil {
 		t.Fatal(err)
 	}
-	if m := a.heard(); m != (desktop.Message{Type: desktop.TypeLeft, ID: 7}) {
+	if m := a.heard(); !reflect.DeepEqual(m, desktop.Message{Type: desktop.TypeLeft, ID: 7}) {
 		t.Fatalf("main heard %+v, not its leave answered", m)
 	}
 }
 
-// Main's leave that arrives while the shell's own lock still restarts the
-// pages is answered a locked naming none all the same: the lock before it
+// Main's leave that arrives while the own lock of a box's shell still restarts
+// the pages is answered a locked naming none all the same: the lock before it
 // named the CYFR main then left, and main keeps to that until told.
 func TestALeaveDuringTheShellsOwnLockLeavesMainOnNone(t *testing.T) {
 	restarting, release := make(chan struct{}), make(chan struct{})
-	var once sync.Once
-	a, home := unlockedLocalApp(t, func() {
-		once.Do(func() {
+	var holding atomic.Bool
+	a, home := unlockedLocal(t, newLocalBox, func() {
+		if holding.CompareAndSwap(true, false) {
 			close(restarting)
 			<-release
-		})
+		}
 	})
+	holding.Store(true)
 	letGo := sync.OnceFunc(func() { close(release) })
 	t.Cleanup(letGo)
 	pressedLock := make(chan struct{})
