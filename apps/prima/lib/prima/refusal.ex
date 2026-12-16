@@ -1588,7 +1588,7 @@ defmodule Prima.Refusal do
     do:
       {:forbidden,
        "This device was removed from this CYFR. To use it here again, press Allow again " <>
-         "beside it in Your devices, signed in here another way."}
+         "beside it in Settings, under Devices, signed in here another way."}
 
   # An admission other than setup onto a CYFR with no person:
   # its first person is its administrator, made only by its setup.
