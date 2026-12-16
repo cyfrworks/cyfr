@@ -36,8 +36,8 @@ const UPDATE = "http://127.0.0.1:7340/update/#read=cmFpbHRva2Vu"
 // The rail's width, at the window's left.
 const RAIL_WIDTH = 72
 
-// The one store kept on disk, the account window's, and the app's own pages'.
-const ACCOUNT_STORE = "persist:cyfr-account"
+// The account window's store, and the app's own pages'.
+const ACCOUNT_STORE = "cyfr-account"
 const RAIL_SESSION = `cyfr-app-${process.pid}`
 // The sign-in, the page of an app nobody is signed in to.
 const SIGN_IN_PAGE = "http://127.0.0.1:7340/"
@@ -55,6 +55,7 @@ function reset({relaunch = false} = {}) {
     world.keys = {available: true, login: 1}
   }
   world.switches = []
+  world.passkeys = []
   world.nativeTheme.themeSource = "system"
   world.loads = []
   world.agents = []
@@ -317,7 +318,7 @@ world.app = Object.assign(new EventEmitter(), {
     hasSwitch: (name) => ({"screen-project": world.screen, quit: world.quitSwitch,
       updated: world.updatedSwitch})[name] !== undefined,
     appendSwitch: (...a) => world.switches.push(a)},
-  enableSandbox() {}, configureWebAuthn() {},
+  enableSandbox() {}, configureWebAuthn: (options) => world.passkeys.push(options),
   // Taken unless another app of this account holds it (world.lockHeld).
   requestSingleInstanceLock(data) {
     world.lockAsked.push(data)
@@ -748,12 +749,12 @@ test("with nobody signed in the sign-in alone fills the window, with no rail; si
   assert.ok(!child.killed)
 })
 
-test("the account window opens at the address cyfr names, over the app's window, in the one store kept on disk; a second in its place, and another address ends cyfr", async () => {
+test("the account window opens at the address cyfr names, over the app's window, in a store of its own in memory; a second in its place, and another address ends cyfr", async () => {
   const first = await signingIn()
   assert.equal(first.options.parent, frame())
   assert.equal(first.webContents.session.partition, ACCOUNT_STORE)
   assert.equal(typeof first.webContents.session.received, "function", "its session has the account's rules")
-  assert.deepEqual(stores(), [ACCOUNT_STORE])
+  assert.deepEqual(stores(), [], "nothing kept on disk")
   const again = `${ACCOUNT}/account/recover#${SIGN_IN.opens[0].fragment}`
   child.say({type: "account", id: 2, url: again})
   await settled()
@@ -776,7 +777,7 @@ test("an account message while somebody is signed in opens nothing, at the choos
     child.say({type: "account", id: 1, url: OPENED})
     await settled()
     assert.equal(accountWindow(), undefined)
-    assert.deepEqual(stores(), [])
+    assert.ok(!world.sessions.has(ACCOUNT_STORE))
     assert.ok(!page.destroyed && !child.killed, "nothing else changes")
   }
 })
@@ -793,7 +794,7 @@ test("no page opens the account window: a link of a CYFR's page to the account p
   await settled()
   assert.equal(accountWindow(), undefined)
   assert.equal(live().length, 1, "no window at all")
-  assert.deepEqual(stores(), [])
+  assert.ok(!world.sessions.has(ACCOUNT_STORE))
   assert.equal(page.webContents.url, HOME + "/")
   assert.deepEqual(world.opened, [OPENED], "a new window is the person's browser's, which is no app's")
 })
@@ -1049,12 +1050,12 @@ test("a key that could not be kept is none cyfr is given, and the app says so", 
   assert.ok(said.includes("the system's key store kept no key for this app"), said.join("; "))
 })
 
-test("on macOS and Windows the app keeps its key under the system's key store by itself, and on Linux it asks that store nothing", async () => {
+// The app started on each system as a person starts it, with no switch:
+// this test's path reads as one on Windows.
+async function onEachSystem(check) {
   const platform = Object.getOwnPropertyDescriptor(process, "platform"), argv = process.argv
-  for (const [system, uses] of [["darwin", true], ["win32", true], ["linux", false]]) {
+  for (const system of ["darwin", "win32", "linux"]) {
     Object.defineProperty(process, "platform", {...platform, value: system})
-    // The app as a person starts it, with no switch: this test's path
-    // reads as one on Windows.
     process.argv = argv.slice(0, 1)
     try {
       reset()
@@ -1062,15 +1063,41 @@ test("on macOS and Windows the app keeps its key under the system's key store by
       await settled()
       child.say({type: "ready", url: READY, update: UPDATE})
       await settled()
-      assert.equal(child.heard[0].type, "store", system)
-      assert.equal("key" in child.heard[0], uses, system)
-      assert.equal(existsSync(keyFile()), uses, system)
+      check(system)
     } finally {
       Object.defineProperty(process, "platform", platform)
       process.argv = argv
     }
   }
+}
+
+// With its port taken cyfr ends before it reads its first message, and the
+// write of it then fails, after main has gone on.
+test("a cyfr that ended before it read what main wrote it is told by its own sentence, and by no error of main's", async () => {
+  reset()
+  const said = []
+  startApp({cyfr: "/opt/cyfr/resources/cyfr", keyStore: true, say: (line) => said.push(line)})
+  await settled()
+  child.stdin.emit("error", Object.assign(new Error("write EPIPE"), {code: "EPIPE"}))
+  child.stderr.write("Error: another program holds 127.0.0.1:7340\n")
+  await settled()
+  child.emit("exit", 1, null)
+  await settled()
+  assert.deepEqual(said, ["cyfr ended: another program holds 127.0.0.1:7340"])
 })
+
+test("on macOS and Windows the app keeps its key under the system's key store by itself, and on Linux it asks that store nothing", () =>
+  onEachSystem((system) => {
+    const uses = system !== "linux"
+    assert.equal(child.heard[0].type, "store", system)
+    assert.equal("key" in child.heard[0], uses, system)
+    assert.equal(existsSync(keyFile()), uses, system)
+  }))
+
+// The passkeys Safari has, and none kept in the app beside them: with both,
+// the engine asks the app which to use. Only macOS has the setting.
+test("on macOS the app takes the system's own passkeys alone", () =>
+  onEachSystem((system) => assert.deepEqual(world.passkeys, system === "darwin" ? [{platformPasskeys: true}] : [], system)))
 
 // ---- the rail ----
 

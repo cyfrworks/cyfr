@@ -14,7 +14,7 @@ import {DIRECTORY, HOME, NAME, arm, atBootstrap, atDevice, atHome, content, cont
   load, rail, section, secondClient, submit, waitFor} from "./lib.js"
 
 // The account window's store (src/policy.js ACCOUNT_STORE).
-const ACCOUNT_STORE = "persist:cyfr-account"
+const ACCOUNT_STORE = "cyfr-account"
 
 /** The app's account window, or undefined. */
 export const accountWindow = () => BrowserWindow.getAllWindows().find((w) => !w.isDestroyed() &&

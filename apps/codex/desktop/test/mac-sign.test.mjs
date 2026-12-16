@@ -8,7 +8,7 @@ import path from "node:path"
 import {test} from "node:test"
 
 import {Refused} from "../scripts/check-package.mjs"
-import {APPLE, APP_ID, REHEARSAL, checkProfile, entitlements, ignoring, kindOf, signingInputs, webauthnGroup} from "../scripts/mac-sign.mjs"
+import {APPLE, APP_ID, REHEARSAL, checkProfile, entitlements, ignoring, kindOf, signingInputs} from "../scripts/mac-sign.mjs"
 import {run} from "../scripts/run.mjs"
 
 const team = "AB12CD34EF"
@@ -28,11 +28,10 @@ const rehearsal = {CYFR_REHEARSAL_CERTIFICATE: der, CYFR_REHEARSAL_CERTIFICATE_P
 const refusal = (name) => (e) => e instanceof Refused && e.message.includes(name) &&
   !Object.values({...real, ...rehearsal}).some((v) => e.message.includes(v))
 
-test("a distribution build takes every Apple input, and its group from the team", () => {
+test("a distribution build takes every Apple input", () => {
   const got = signingInputs(real)
   assert.equal(got.identity, `CYFR Works Inc. (${team})`)
   assert.equal(got.team, team)
-  assert.equal(got.group, `${team}.${APP_ID}.webauthn`)
   assert.deepEqual(got.notary, {key: p8, keyId, issuer})
   assert.equal(got.rehearsed, false)
   assert.deepEqual(got.profile, Buffer.from(der, "base64"))
@@ -57,9 +56,8 @@ test("a distribution build refuses each missing Apple input, naming it and no va
 })
 
 // The app's identifier is the company's, cyfrworks.com, for CYFR.
-test("the app's identifier is com.cyfrworks.cyfr, and its WebAuthn group the team's under it", () => {
+test("the app's identifier is com.cyfrworks.cyfr", () => {
   assert.equal(APP_ID, "com.cyfrworks.cyfr")
-  assert.equal(webauthnGroup(team), `${team}.com.cyfrworks.cyfr.webauthn`)
 })
 
 // The Apple inputs, exactly: the notary's team key, and no Apple ID.
@@ -82,18 +80,28 @@ test("a rehearsal takes its own inputs, refuses any Apple input beside them and 
   assert.throws(() => signingInputs(rehearsal), refusal("APPLE_CERTIFICATE"))
 })
 
-const group = webauthnGroup(team)
+const DOMAINS = "com.apple.developer.associated-domains"
 const profile = (change = {}) => ({
   ProvisionsAllDevices: true, TeamIdentifier: [team], ExpirationDate: new Date("2027-11-23T00:00:00Z"),
   ...change,
   Entitlements: {"com.apple.application-identifier": `${team}.${APP_ID}`, "com.apple.developer.team-identifier": team,
-    "keychain-access-groups": [`${team}.*`], ...change.Entitlements}
+    [DOMAINS]: "*", ...change.Entitlements}
 })
 const now = new Date("2026-11-23T00:00:00Z")
 
-test("the app's Developer ID profile passes, with the group exactly or the team's wildcard", () => {
-  checkProfile(profile(), {team, group, now})
-  checkProfile(profile({Entitlements: {"keychain-access-groups": [group]}}), {team, group, now})
+test("the app's Developer ID profile passes, authorising any domain, as Apple writes it, or the passkeys' own", () => {
+  checkProfile(profile(), {team, now})
+  for (const domains of [["*"], ["webcredentials:cyfr.run"]]) checkProfile(profile({Entitlements: {[DOMAINS]: domains}}), {team, now})
+})
+
+// The profile alpha.20 was signed with, and one made before the capability
+// was turned on: whoever builds reads what to do about it.
+test("a profile that does not authorise the passkeys' domain is refused, saying what to turn on and where the new one goes", () => {
+  for (const domains of [undefined, [], ["webcredentials:example.com"], ["applinks:cyfr.run"]]) {
+    assert.throws(() => checkProfile(profile({Entitlements: {"keychain-access-groups": [`${team}.*`], [DOMAINS]: domains}}), {team, now}),
+      (e) => e instanceof Refused && /Associated Domains for com\.cyfrworks\.cyfr under Identifiers/.test(e.message) &&
+        /APPLE_PROVISIONING_PROFILE/.test(e.message), String(domains))
+  }
 })
 
 test("a wrong profile is refused", () => {
@@ -102,20 +110,17 @@ test("a wrong profile is refused", () => {
     "another team's": profile({TeamIdentifier: ["ZZ99ZZ99ZZ"]}),
     "another team's entitlement": profile({Entitlements: {"com.apple.developer.team-identifier": "ZZ99ZZ99ZZ"}}),
     "another app's": profile({Entitlements: {"com.apple.application-identifier": `${team}.com.cyfrworks.other`}}),
-    "no keychain groups": profile({Entitlements: {"keychain-access-groups": undefined}}),
-    "another group": profile({Entitlements: {"keychain-access-groups": [`${team}.${APP_ID}.other`]}}),
-    "another team's wildcard": profile({Entitlements: {"keychain-access-groups": ["ZZ99ZZ99ZZ.*"]}}),
     "expired": profile({ExpirationDate: new Date("2026-11-22T23:59:59Z")}),
     "no expiry": profile({ExpirationDate: undefined})
   }
-  for (const [name, p] of Object.entries(cases)) assert.throws(() => checkProfile(p, {team, group, now}), Refused, name)
-  assert.throws(() => checkProfile(undefined, {team, group, now}), Refused, "nothing decoded")
+  for (const [name, p] of Object.entries(cases)) assert.throws(() => checkProfile(p, {team, now}), Refused, name)
+  assert.throws(() => checkProfile(undefined, {team, now}), Refused, "nothing decoded")
 })
 
-test("only the app holds the group and the camera; the helpers hold V8's JIT; nothing holds another device", () => {
-  const want = entitlements(team, group)
+test("only the app holds the passkeys' domain and the camera; the helpers hold V8's JIT; nothing holds another device", () => {
+  const want = entitlements(team)
   assert.deepEqual(want.main, {"com.apple.security.cs.allow-jit": true, "com.apple.application-identifier": `${team}.${APP_ID}`,
-    "com.apple.developer.team-identifier": team, "keychain-access-groups": [group], "com.apple.security.device.camera": true})
+    "com.apple.developer.team-identifier": team, [DOMAINS]: ["webcredentials:cyfr.run"], "com.apple.security.device.camera": true})
   assert.deepEqual(want.helper, {"com.apple.security.cs.allow-jit": true})
   assert.deepEqual(want.none, {})
   for (const dict of Object.values(want)) {

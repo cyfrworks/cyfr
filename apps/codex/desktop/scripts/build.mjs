@@ -22,7 +22,7 @@
 //
 // A pull request's build signs nothing. On macOS --distribution makes the
 // package a person downloads: signed with the Developer ID identity, the
-// provisioning profile that authorises the app's WebAuthn group embedded,
+// provisioning profile that authorises the app's passkeys embedded,
 // notarised and stapled, then checked (mac-sign.mjs, which names its
 // inputs). It refuses to finish without every input and never falls back
 // to an unsigned package. --rehearse signs with a self-made identity and
@@ -94,8 +94,8 @@ if (values.distribution && os === "darwin" && !values.worker) {
   process.exit(0)
 }
 // The worker's part of a distribution, as its owner wrote it and on the
-// owner's word alone (ownerConfig): the phase, the identity's name, team
-// and group, the profile's path, the unlocked keychain's path, whether it
+// owner's word alone (ownerConfig): the phase, the identity's name and
+// team, the profile's path, the unlocked keychain's path, whether it
 // is a rehearsal, where its result goes and, for the DMG, the notarised
 // app.
 let signing = null
@@ -118,10 +118,7 @@ mkdirSync(app, {recursive: true})
 
 await bundle({
   entryPoints: [path.join(root, "src", "main.js")], outfile: path.join(app, "main.js"), bundle: true,
-  platform: "node", format: "cjs", target: "node22", external: ["electron"], legalComments: "none",
-  // Touch ID keeps passkeys in the WebAuthn group, which only a signed
-  // app whose profile authorises it may use.
-  define: {__CYFR_WEBAUTHN_GROUP__: JSON.stringify(signing?.group ?? "")}
+  platform: "node", format: "cjs", target: "node22", external: ["electron"], legalComments: "none"
 })
 writeFileSync(path.join(app, "package.json"), JSON.stringify({
   name: pkg.name, productName: "CYFR", version: values.version, description: pkg.description,
@@ -155,7 +152,7 @@ const signed = {}
 if (signing) {
   Object.assign(process.env, {CSC_KEYCHAIN: signing.keychain, CSC_FOR_PULL_REQUEST: "true"})
   mac = {...mac, identity: signing.identity, type: "distribution", provisioningProfile: signing.profile,
-    sign: signer(writeEntitlements(stage, signing.team, signing.group), staged.helper.sha256, signed), notarize: false}
+    sign: signer(writeEntitlements(stage, signing.team), staged.helper.sha256, signed), notarize: false}
   // The app phase stops at the signed app; the DMG phase makes the
   // notarised app's image and signs it, packing and signing nothing again
   // (electron-builder's prepackaged skips both).
@@ -279,7 +276,7 @@ function ownerConfig(file, {distribution, os}) {
   const string = (v) => typeof v === "string" && v !== ""
   const complete = config !== null && typeof config === "object" && !Array.isArray(config) &&
     ["app", "dmg"].includes(config.phase) && string(config.owner) && Number.isInteger(config.ownerPid) &&
-    ["identity", "team", "group", "profile", "keychain", "result"].every((k) => string(config[k])) &&
+    ["identity", "team", "profile", "keychain", "result"].every((k) => string(config[k])) &&
     typeof config.rehearsed === "boolean" && (config.phase === "app" || string(config.app))
   if (!complete) throw new Refused("the worker's configuration is not complete")
   if (process.env.CYFR_BUILD_OWNER !== config.owner || process.ppid !== config.ownerPid) {

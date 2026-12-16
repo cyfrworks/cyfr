@@ -8,9 +8,9 @@
 // rail and Update CYFR. A content session, in memory and new for each content
 // opened, holds the sign-in or the chooser, and once cyfr opened it the CYFR
 // selected, so no account's pages ever meet what another's left. The account
-// session, kept on disk since macOS keeps a passkey's place in it, holds the
-// account service's pages that sign the app in, in the account window alone,
-// and is the one session whose user agent names the app.
+// session, in memory, holds the account service's pages that sign the app in,
+// in the account window alone, and is the one session whose user agent names
+// the app.
 
 import {isHome} from "../../../cyfr/assets/account/encoding.js"
 
@@ -21,7 +21,7 @@ export const LOOPBACK = "http://127.0.0.1:7340"
 const ACCOUNT_PAGES = ["/account/add", "/account/recover"]
 
 /** The account window's store. */
-export const ACCOUNT_STORE = "persist:cyfr-account"
+export const ACCOUNT_STORE = "cyfr-account"
 
 /**
  * What the account window's user agent holds beside the engine's, by which
