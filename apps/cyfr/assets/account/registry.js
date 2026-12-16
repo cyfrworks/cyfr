@@ -170,6 +170,15 @@ export function refusal(bytes) {
 }
 
 /**
+ * Read the registry's answer for the one name `identifier` holds, asked of
+ * `registry`: as `handleAnswer`, an answer for another account refused.
+ */
+export function nameAnswer(bytes, identifier, registry) {
+  const found = handleAnswer(bytes, parse(bytes)?.handle, registry)
+  return found.answer && found.answer.identifier !== identifier ? {error: "malformed_answer"} : found
+}
+
+/**
  * Read the registry's answer for `handle` asked of `registry` (its host):
  * `{answer: {registry, handle, identifier, directory}}`, or `{error}`, the
  * envelope's refusal or "malformed_answer".

@@ -32,10 +32,10 @@ import {attempts} from "../attempts.js"
 import {codeFor, drawRecovery, readCode} from "../recovery.js"
 import {compose, isHandle, signWith as signRequest} from "../registry.js"
 import {here} from "./common.js"
-import {readSigned, sign} from "./sign.js"
+import {goBack, readSigned, sign} from "./sign.js"
 import {markdown} from "../markdown.js"
 import {readTerms} from "../network.js"
-import {$, attempt, copyCode, drawCode, only, say, words} from "../view.js"
+import {$, attempt, copyCode, drawCode, only, say, tell, words} from "../view.js"
 
 const STEPS = ["register", "append", "name", "done"]
 
@@ -230,7 +230,7 @@ export async function run(doc, env) {
     if (request && request.purpose !== "sign_in") refuse("bad_link")
     creation = await Creation.open(env)
   } catch (error) {
-    say(doc, "refused-text", words(error))
+    tell(doc, "refused-text", error)
     only(doc, "refused")
     return
   }
@@ -335,10 +335,5 @@ export async function run(doc, env) {
   )
 
   const go = $(doc, "continue")
-  go.addEventListener("click", () =>
-    attempt(doc, go, "return-error", async () => {
-      if (env.now() >= request.expires_at) refuse("expired")
-      env.navigate(await sign(request, env))
-    })
-  )
+  go.addEventListener("click", () => attempt(doc, go, "return-error", () => goBack(request, env, () => sign(request, env))))
 }

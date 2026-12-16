@@ -51,7 +51,7 @@ The script installs `cyfr` once cosign has verified the release's signature, and
 
 CYFR runs in Docker. On Ubuntu 26.04 LTS at a terminal, `cyfr up` installs what the machine lacks, Docker and the AppArmor profile that Locus, CYFR's sandbox, runs under: it shows the commands, then runs them with `sudo`, which asks for your login password once for the install and `cyfr up` together. Ubuntu's universe archive must be on (`sudo add-apt-repository universe`). Elsewhere, install Docker first: [Docker Desktop](https://www.docker.com/products/docker-desktop/) on macOS and Windows, or your distribution's packages on another Linux.
 
-`cyfr up` ends on the next step: in the CYFR app on your computer (below), press Connect, then scan the code it prints or paste its setup link, `cyfr://link/…/setup#…`. On the server's own screen it also prints a setup link for a browser there, `http://h-….localhost:4000/setup#…`, which it leaves out over SSH. `cyfr access link show` prints the link again, and a browser on another computer is added with [`cyfr access browser`](#how-cyfr-is-reached).
+`cyfr up` ends on the next step: in the CYFR app on your computer (below), press Connect, then scan the code it prints or paste its setup link, `cyfr://link/…/setup#…`. On the server's own screen it also prints a setup link for a browser there, `http://h-….localhost:4000/setup#…`, which it leaves out over SSH. At a terminal it then asks whether you want another way in: Tailscale, a domain, your own proxy or, where a monitor is connected to an Ubuntu 26.04 LTS machine with no desktop, that computer's own screen. Enter keeps the app alone, and [`cyfr access`](#how-cyfr-is-reached) asks again, any time. `cyfr access link show` prints the link again.
 
 ### On a desktop
 
@@ -180,7 +180,7 @@ To build nothing, set `CYFR_LOCUS_BUILDS_KEY=` empty in `.env`, then run `cyfr d
 
 ### How CYFR is reached
 
-`cyfr access browser` adds or changes the browser address. It shows the change and asks first (`--yes` answers):
+`cyfr access`, at a terminal, says how CYFR is reached and asks whether you want another way in, as the first `cyfr up` does, then starts the one you choose. `cyfr access browser` with a kind adds or changes the browser address directly. Either shows the change and asks first (`--yes` answers for the second):
 
 - `cyfr access browser tailnet`
 - `cyfr access browser domain --domain cyfr.example.com`
@@ -193,9 +193,9 @@ To build nothing, set `CYFR_LOCUS_BUILDS_KEY=` empty in `.env`, then run `cyfr d
 
 **A tailnet address.** In the Tailscale admin console's DNS page, turn on MagicDNS and HTTPS certificates. `cyfr access browser tailnet` joins this machine to your tailnet: open the link it prints and approve the machine. Its tailnet name becomes public in certificate logs, so use a randomized tailnet name and a neutral machine name (`cyfr`, unless `--hostname` gives another).
 
-**A domain address.** Point the domain at this machine and open ports 80 and 443; Caddy obtains the certificate.
+**A domain address.** Point the domain at this machine and open ports 80 and 443; Caddy obtains the certificate. Where another program, such as nginx, already holds one of those ports, `cyfr` says so and offers your own proxy instead.
 
-**Your own proxy.** Forward to `127.0.0.1:4001`, passing `Host`, `X-Forwarded-For`, `X-Forwarded-Proto` and the WebSocket upgrade, with buffers that hold CYFR's response headers. The address you give is the one the browser shows, port included, and `--proxy-hops` is how many proxies stand in front of CYFR. This nginx site serves CYFR on port 8443, after `cyfr access browser proxy --domain cyfr.example.com:8443 --proxy-hops 1`:
+**Your own proxy.** Forward to `127.0.0.1:4001`, passing `Host`, `X-Forwarded-For`, `X-Forwarded-Proto` and the WebSocket upgrade, with buffers that hold CYFR's response headers. The address you give is the one the browser shows, port included, and `--proxy-hops` is how many proxies stand in front of CYFR; `cyfr access` takes it as 1. The proxy runs on this machine itself: one on another machine, or in a Docker network of its own, does not reach that address. For nginx, `cyfr` prints the site filled in with your address and writes it to `nginx-site.conf` in CYFR's folder, changing nothing of nginx; once nginx serves it, `cyfr` offers to check from this machine that CYFR's sign-in page and its WebSocket come through. This nginx site serves CYFR on port 8443, after `cyfr access browser proxy --domain cyfr.example.com:8443 --proxy-hops 1`:
 
 ```nginx
 map $http_upgrade $connection_upgrade {
@@ -243,7 +243,7 @@ SERVER=you@cyfr.example.com
 ssh -L 4000:127.0.0.1:4000 "$SERVER"
 ```
 
-That address opens a CYFR whose first person is set up. Before then its page asks for a setup link, and over SSH `cyfr up` prints one for the CYFR app alone. Set up in the app, or give CYFR an address your browser reaches: on the server, run `cyfr access browser` to see the ways, then run it again with the one you pick, such as `cyfr access browser tailnet`. That prints the setup link for your browser.
+That address opens a CYFR whose first person is set up. Before then its page asks for a setup link, and over SSH `cyfr up` prints one for the CYFR app alone. Set up in the app, or give CYFR an address your browser reaches: on the server, run `cyfr access` and choose one. That prints the setup link for your browser.
 
 ## Production Configuration
 

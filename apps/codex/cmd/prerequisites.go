@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"os/user"
@@ -19,6 +20,7 @@ import (
 	"regexp"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -65,6 +67,11 @@ type machineSeams struct {
 	groups func(ctx context.Context, account string) []string
 	// displayManager is whether a display manager has the screen.
 	displayManager func() bool
+	// monitor is whether a monitor is connected to this machine.
+	monitor func() bool
+	// portTaken is whether a program answers at port on this machine's
+	// loopback.
+	portTaken func(port int) bool
 	// screenService is whether the cyfr-screen service is enabled, and
 	// whether it runs (any state but inactive and failed); err is not nil
 	// when systemctl gave no state for whether it runs (it could not run,
@@ -165,6 +172,21 @@ var machine = machineSeams{
 	running: func() bool { return exec.Command("systemctl", "is-active", "--quiet", "docker").Run() == nil },
 	displayManager: func() bool {
 		return exec.Command("systemctl", "is-active", "--quiet", "display-manager").Run() == nil
+	},
+	monitor: func() bool {
+		connectors, _ := filepath.Glob("/sys/class/drm/*/status")
+		return slices.ContainsFunc(connectors, func(path string) bool {
+			status, err := os.ReadFile(path)
+			return err == nil && strings.TrimSpace(string(status)) == "connected"
+		})
+	},
+	portTaken: func(port int) bool {
+		conn, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), time.Second)
+		if err != nil {
+			return false
+		}
+		conn.Close()
+		return true
 	},
 	screenService: func() (bool, bool, error) {
 		enabled := runWithin(10*time.Second, exec.Command("systemctl", "is-enabled", "--quiet", "cyfr-screen")) == nil

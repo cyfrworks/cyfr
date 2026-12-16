@@ -4,6 +4,7 @@
 package cmd
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -155,12 +156,13 @@ func (r releaseFiles) Write(bool) error {
 }
 
 // firstUp is `cyfr up --no-pull` run as the cyfr process runs it, at a
-// terminal when terminal, whose input fails the test when it is read: it
-// answers what it printed and its error.
-func firstUp(t *testing.T, terminal bool) (string, error) {
+// terminal when terminal, where the person types answers, a line each, and
+// a read past them fails the test: it answers what it printed and its
+// error.
+func firstUp(t *testing.T, terminal bool, answers ...string) (string, error) {
 	t.Helper()
 	askTerminal = func() bool { return terminal }
-	askInput = noInput{t}
+	askInput = typed(t, answers...)
 	return runCommand(t, t.Context(), "up", "--no-pull")
 }
 
@@ -171,15 +173,26 @@ func firstSetupLine(t *testing.T, address string) string {
 	return "Open " + address + "/setup#" + setupTokenOf(t) + " to set up its first person.\n"
 }
 
+// typed is a terminal where the person types lines, each ended by Enter:
+// a read past them fails the test.
+func typed(t *testing.T, lines ...string) io.Reader {
+	return bufio.NewReader(io.MultiReader(strings.NewReader(answersText(lines)), noInput{t}))
+}
+
 // cyfr up on a machine with no CYFR is the first run: at a terminal or
-// with none, it asks nothing (noInput fails a read), sets CYFR up in its
-// folder reached from this computer only, with no join and no switch,
-// starts it and ends on the setup link at its private address.
-func TestTheFirstRunAsksNothingAndStartsOnThisComputer(t *testing.T) {
+// with none, it sets CYFR up in its folder reached from this computer
+// only, starts it and says the setup link at its private address. With no
+// terminal it asks nothing (a read fails the test); at one, Enter at its
+// one question, of another way in, makes no join and no switch.
+func TestTheFirstRunStartsOnThisComputer(t *testing.T) {
 	for _, terminal := range []bool{true, false} {
 		t.Run(fmt.Sprint("terminal ", terminal), func(t *testing.T) {
 			s := newFirstRunScenario(t)
-			out, err := firstUp(t, terminal)
+			var answers []string
+			if terminal {
+				answers = []string{""}
+			}
+			out, err := firstUp(t, terminal, answers...)
 			if err != nil {
 				t.Fatalf("cyfr up: %v\n%s", err, out)
 			}
@@ -336,7 +349,7 @@ func TestAFirstRunLackingDockerAndTheProfileGoesToSudoOnce(t *testing.T) {
 	m := standInMachine(t)
 	m.appArmor, m.reachableAfter = true, true
 	s := newFirstRunScenario(t)
-	out, err := firstUp(t, true)
+	out, err := firstUp(t, true, "")
 	if err != nil {
 		t.Fatalf("cyfr up: %v\n%s", err, out)
 	}
@@ -584,9 +597,10 @@ func TestTheFirstRunWritesTheSetupTokenAndPrintsTheSetupLink(t *testing.T) {
 // running, then the next step: making its first person in the CYFR app,
 // with the setup link and its code; then, on this machine's own terminal
 // alone, its address on this computer and the setup link there, which
-// over SSH open nothing where the person sits; then the other ways in, one
-// short line each. So on a machine with a display or none.
-func TestTheFirstRunEndsOnTheWaysIn(t *testing.T) {
+// over SSH open nothing where the person sits. Last it asks whether they
+// want another way in, and Enter ends it there. So on a machine with a
+// display or none.
+func TestTheFirstRunEndsOnTheAppThenAsksForAnotherWayIn(t *testing.T) {
 	for _, display := range []bool{true, false} {
 		for _, remote := range []bool{false, true} {
 			t.Run(fmt.Sprintf("display %v, over SSH %v", display, remote), func(t *testing.T) {
@@ -597,7 +611,7 @@ func TestTheFirstRunEndsOnTheWaysIn(t *testing.T) {
 				saved := machine.remote
 				t.Cleanup(func() { machine.remote = saved })
 				machine.remote = func() bool { return remote }
-				out, err := firstUp(t, true)
+				out, err := firstUp(t, true, "")
 				if err != nil {
 					t.Fatalf("cyfr up: %v\n%s", err, out)
 				}
@@ -609,9 +623,13 @@ func TestTheFirstRunEndsOnTheWaysIn(t *testing.T) {
 				if !remote {
 					want += "\n  Prism on this computer: " + projectPrivate(t) + "/\n" + firstSetupLine(t, projectPrivate(t))
 				}
-				want += "\nOther ways in, any time:\n" +
-					"  cyfr access browser      use a web browser instead of the app\n" +
-					"  cyfr access link show    print the link again\n"
+				want += "\nDo you want another way in?\n" +
+					"  1. No, the app is enough (`cyfr access` asks again, any time)\n" +
+					"  2. Tailscale, for your own devices\n" +
+					"  3. A domain, for anyone who signs in, on this machine's ports 80 and 443\n" +
+					"  4. My own proxy, such as nginx, which serves a domain\n" +
+					"Tailscale, a domain or a proxy restarts CYFR; the CYFR app's link stays good.\n" +
+					"Choose [1]: "
 				if !strings.HasSuffix(out, want) || remote && strings.Contains(out, ".localhost:") {
 					t.Errorf("the first run ended:\n%s\nwant it to end:\n%s", out, want)
 				}
@@ -674,7 +692,7 @@ func TestAnInterruptedFirstRunEndsAndCyfrUpGoesOnFromThere(t *testing.T) {
 	}
 
 	_ = os.Remove(filepath.Join(s.fake, "pull.block"))
-	out, err := firstUp(t, true)
+	out, err := firstUp(t, true, "")
 	if err != nil {
 		t.Fatalf("cyfr up after the interrupt: %v\n%s", err, out)
 	}
@@ -805,7 +823,7 @@ func TestAnUnfinishedSetupIsNamedOnceAndCyfrUpGoesOnFromIt(t *testing.T) {
 				t.Errorf("cyfr uninstall with no terminal answered %v, want its plan shown and nothing removed", err)
 			}
 			starts := s.engine.starts
-			out, err := firstUp(t, true)
+			out, err := firstUp(t, true, "")
 			if err != nil || s.engine.starts != starts+1 || accessOf(t) != access.BrowserNone {
 				t.Errorf("cyfr up answered %v, started %d times and left CYFR reached as %q, want the first run finished and started:\n%s", err, s.engine.starts-starts, accessOf(t), out)
 			}

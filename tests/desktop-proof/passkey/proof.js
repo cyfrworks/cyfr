@@ -412,8 +412,8 @@ async function passkeyPhase() {
   {frame, homeRefused, redirectRefused: redirectRefused.prevented, reachedX, serviceRefused, reachedService})
 
   // recovery: with no passkey on this computer, the recovery code adds one
-  // in the account window's recovery page, which returns to the sign-in and
-  // signs in with it.
+  // in the account window's recovery page, which answers the sign-in with it
+  // and returns to the CYFR.
   a = await startSignIn(await toSignIn())
   await armWindow(a, [])
   await usePasskey(a)
@@ -423,21 +423,15 @@ async function passkeyPhase() {
   await section(a.webContents, ["enter"])
   await js(a.webContents, `document.querySelector("#code-input").value = ${literal(recovery)};
     document.querySelector("#enter-code").click(); 1`)
-  await section(a.webContents, ["account"])
+  await section(a.webContents, ["make"])
   await armWindow(a, [])
   const before = held.size
-  await js(a.webContents, `document.querySelector("#passkey-name").value = ${literal(NAME)};
-    document.querySelector("#add-passkey").click(); 1`)
-  await waitFor(() => js(a.webContents, `!document.querySelector("#return").hidden`), "the way back to the sign-in")
-  const fresh = [...held.values()].slice(before)
-  await js(a.webContents, `document.querySelector("#return-link").click(); 1`)
-  await section(a.webContents, ["ask"])
-  await armWindow(a, fresh)
   answerWith(() => 0)
-  await usePasskey(a)
+  await js(a.webContents, `document.querySelector("#make-passkey").click(); 1`)
   w = await signedInPrism()
+  const fresh = [...held.values()].slice(before)
   row("recovery", fresh.length === 1 && !!(await sessionCookie(w)),
-    "the recovery code adds a passkey in the account window, which returns to the sign-in and signs in with it", {added: fresh.length})
+    "the recovery code adds a passkey in the account window, which signs in with it and returns to the CYFR", {added: fresh.length})
 
   // wrong_window: an answer made for another browser's sign-in, given to
   // the CYFR's sign-in page in the app (opened by the chooser's Sign in

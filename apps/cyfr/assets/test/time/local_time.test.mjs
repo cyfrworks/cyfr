@@ -41,8 +41,7 @@ describe("the one form of a time a person reads", () => {
 
   test("is the form the account pages list a key's addition in", () => {
     const at = "2026-12-06T22:22:00Z"
-    const label = inZone("Asia/Singapore", () => keyLabel({kind: "passkey", code: "36c1c4e07c80a2b5", added: at, current: false}, "en-GB"))
-    assert.equal(label, "Passkey 36c1c4e07c80a2b5, added 7 Dec 2026, 06:22 GMT+8")
-    assert.equal(keyLabel({kind: "device", code: "62ff81170203f188", current: true}), "Device 62ff81170203f188 (the passkey in use)")
+    const label = inZone("Asia/Singapore", () => keyLabel({kind: "passkey", at, current: false}, "en-GB"))
+    assert.equal(label, "Passkey, added 7 Dec 2026, 06:22 GMT+8")
   })
 })

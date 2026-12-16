@@ -651,8 +651,8 @@ defmodule Cyfr.Boundaries do
         Sanctum Sanctum.ApiKey Sanctum.BearerToken Sanctum.Caller
         Sanctum.Catalog Sanctum.ClientIp
         Sanctum.Context Sanctum.Decisions
-        Sanctum.DeviceUnlock Sanctum.Door Sanctum.Gate Sanctum.Invitations
-        Sanctum.Link
+        Sanctum.DeviceUnlock Sanctum.Door Sanctum.Gate Sanctum.Handle
+        Sanctum.Invitations Sanctum.Link
         Sanctum.Newcomer Sanctum.Pairing Sanctum.PolicyLog
         Sanctum.Refusals Sanctum.CallLog Sanctum.Session
         Sanctum.Shares Sanctum.SharedThreads Sanctum.SignIn
@@ -714,6 +714,9 @@ defmodule Cyfr.Boundaries do
           "bound on the anonymous sign-in requests it mints; and the guard's read of " <>
           "the listener a page came in by (`CyfrWeb.ContextGuard.entry/1`). " <>
           "`Sanctum.Gate` is the gate the console's and the web tier's calls pass. " <>
+          "`Sanctum.Handle` is the threads panel's question whether an account holds the " <>
+          "handle typed into a new group (`identifier/2`), asked before the group is made, " <>
+          "which grants nothing: the add that follows decides. " <>
           "`Sanctum.Catalog` is the stream ingress's read of a stream's declaration " <>
           "(`CyfrWeb.SSE`) and the Aqua page's read of the table's declarations and of " <>
           "what a chain reaches. `Sanctum.Refusals` classifies and renders a refusal " <>
@@ -2076,6 +2079,9 @@ defmodule Cyfr.Boundaries do
       open_stream: 2,
       open_stream: 3
     ],
+    # A handle typed into a new group, asked before the group is made, so
+    # one no account holds makes none.
+    "Sanctum.Handle" => [identifier: 2],
     "Sanctum.IdentityFreshness" => [sweep: 2],
     # The invitation page reads an invitation through the peer it came by;
     # a shared thread's pane shows the link only where its person may
