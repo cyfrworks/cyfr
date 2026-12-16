@@ -370,6 +370,9 @@
 :root:has(#system-layer-desktop-notice[data-reason="not_ready"]) #canvas-notice [data-reason="not_ready"],
 :root:has(#system-layer-desktop-notice[data-reason="not_validated"]) #canvas-notice [data-reason="not_validated"],
 :root:has(#system-layer-desktop-notice[data-reason="gone"]) #canvas-notice [data-reason="gone"] { display: inline; }
+/* A phone's bar has room for one notice in words: the canvas's, while it
+ * stands, before that the person administers this CYFR. */
+@media (width < 640px) { :root:has(#system-layer-desktop-notice) #administers { display: none; } }
 #topbar > div:first-child { font-family: var(--chrome-font, inherit); }
 
 /* Where the window's controls stand and how its name sits. */
