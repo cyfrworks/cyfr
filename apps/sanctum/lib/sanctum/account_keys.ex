@@ -35,6 +35,7 @@ defmodule Sanctum.AccountKeys do
   # are built with the same file (apps/cyfr/assets/account/pages/common.js).
   @makers_path Path.expand("../../priv/passkey_makers.json", __DIR__)
   @external_resource @makers_path
+  # arca:bypass-ok=C — compile-time embed of the tracked maker names.
   @makers @makers_path |> File.read!() |> Jason.decode!()
 
   @typedoc "One session of the person's here, under the key that signed it."
