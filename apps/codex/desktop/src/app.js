@@ -157,6 +157,7 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
   let menuOpen = null // the rail's menu shown, or its Forget's dialog: {menu, asked}
   let content = null // the content's view
   let contentSession = null
+  let routed = Promise.resolve(true) // whether contentSession took the last route it was given
   const children = new Set() // the content's confirmation windows
   let accountWindow = null
   let updateWindow = null // Update CYFR's window, over the content
@@ -209,12 +210,21 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
     }
     if (effect.route && contentSession) {
       const ses = contentSession, {proxy} = effect.route
-      ses.setProxy(proxy ? linkRoute(proxy) : {mode: "system"}).catch(() => {
+      routed = ses.setProxy(proxy ? linkRoute(proxy) : {mode: "system"}).then(() => true, () => {
         if (proxy && contentSession === ses) on({type: "unrouted"})
+        return false
       })
     }
     if (effect.signin) openContent(`${LOOPBACK}/`, freshSession())
-    if (effect.page && content) content.webContents.loadURL(effect.page.url).catch(() => {})
+    if (effect.page && content) {
+      // A linked CYFR's page loads only once its session has its route:
+      // with none the engine takes its private name to this computer's own
+      // loopback, and the address, which signs its page in, with it.
+      const v = content, {url} = effect.page
+      routed.then((ok) => {
+        if (ok && content === v) v.webContents.loadURL(url).catch(() => {})
+      })
+    }
     if (effect.chooser) openContent(chooserAddress(effect.chooser, effect), freshSession())
     if (effect.back) back(chooserAddress(effect.back, effect))
     if (effect.end) {
@@ -632,6 +642,7 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
     ensureFrame()
     if (content) dropContent()
     contentSession = ses
+    routed = Promise.resolve(true)
     const v = new WebContentsView({webPreferences: {...SECURE, session: ses}})
     const heard = (event) => {
       if (content === v) on(event)
