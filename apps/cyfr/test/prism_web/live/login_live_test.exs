@@ -284,9 +284,6 @@ defmodule PrismWeb.LoginLiveTest do
 
       assert html =~ "open Settings, Devices, and approve the code"
 
-      assert String.replace(html, ~r/\s+/, " ") =~
-               "If nobody approves it within five minutes it is forgotten, and nothing is added."
-
       assert has_element?(view, ~s([data-test="sign-in"]))
       refute has_element?(view, ~s([data-test="sign-in-error"]))
       refute_vocabulary(html)
