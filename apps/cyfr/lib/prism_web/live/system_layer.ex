@@ -2541,7 +2541,7 @@ defmodule PrismWeb.SystemLayer do
   # ---------------------------------------------------------------------------
 
   # Read once per page by a layer that listens, for a person who can
-  # confirm, and again after each re-enable. A layer that does not listen
+  # confirm, and again after each re-enable, refused or not. A layer that does not listen
   # hears no record's confirmation, so it could not repeat a re-enable,
   # and the page's own layer draws the checklist once. A read the store
   # does not answer leaves the checklist unread, for the next update.
@@ -2616,7 +2616,7 @@ defmodule PrismWeb.SystemLayer do
             reenabled(socket, operation)
 
           {:error, reason} ->
-            assign(socket, :restore_error, Ops.error_message(reason))
+            socket |> load_checklist() |> assign(:restore_error, Ops.error_message(reason))
         end
 
       :error ->
@@ -2673,8 +2673,9 @@ defmodule PrismWeb.SystemLayer do
   end
 
   # The confirmed record's change, made again once with its secret. A
-  # re-enable done closes its prompt and reads the checklist again; one
-  # refused shows the refusal in the prompt, which the person closes.
+  # re-enable done closes its prompt; one refused shows the refusal in the
+  # prompt, which the person closes. Either way the checklist is read
+  # again: it may have been done on another screen.
   defp reenable_again(socket, prompt, operation, id) do
     case RestoreChecklist.request(
            socket.assigns.restore_checklist,
@@ -2691,7 +2692,7 @@ defmodule PrismWeb.SystemLayer do
             socket |> forget_reenable(prompt.id) |> advance() |> reenabled(operation)
 
           {:done, {:error, reason}, socket} ->
-            assign(socket, :error, Ops.error_message(reason))
+            socket |> load_checklist() |> assign(:error, Ops.error_message(reason))
         end
 
       :error ->
