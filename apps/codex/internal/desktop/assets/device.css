@@ -8,7 +8,7 @@ label{display:block;margin:16px 0;color:var(--color-text-secondary);font-size:13
 .at{display:flex;align-items:baseline;gap:6px;margin-bottom:6px;color:var(--color-text-primary);font-size:15px}.at input{flex:1}
 .box{display:flex;align-items:center;gap:8px}.box input:not([type=radio]){width:auto;margin:0}
 form{margin:16px 0}form button{margin-right:8px}
-.choices{display:flex;flex-direction:column;gap:10px}.choices form{margin:0}.choices button,.choices .button{width:100%;margin:0}
+details{margin:16px 0}h1+.choices{margin-top:24px}.choices{display:flex;flex-direction:column;gap:10px}.choices form{margin:0}.choices button,.choices .button{width:100%;margin:0}
 .notice{padding:10px 14px;border-radius:8px;background:var(--color-surface-raised);border:1px solid var(--color-border-default)}
 .warn{color:var(--color-status-warning)}
 .code{padding:10px 12px;border-radius:8px;background:var(--color-surface-raised);border:1px solid var(--color-border-default);font:13px ui-monospace,SFMono-Regular,Menlo,monospace;word-break:break-all}span.code{padding:2px 6px;border-radius:4px}

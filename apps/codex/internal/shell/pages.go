@@ -10,7 +10,7 @@ import "html/template"
 // keyboard.
 const style = `body{background:#0b1418;color:#e8f1f2;font:1.25rem system-ui,sans-serif;margin:0;display:grid;grid-template-columns:minmax(0,1fr);place-items:center;min-height:90vh}
 main{max-width:37rem;width:100%;box-sizing:border-box;padding:1.5rem}h1{font-size:1.6rem;color:#7fd6d0}
-input{font-size:1.5rem;padding:.5rem;width:100%;box-sizing:border-box;margin:.25rem 0 .75rem}.box input{width:auto;margin:0 .5rem 0 0}
+label{display:block;margin:.75rem 0}input{font-size:1.5rem;padding:.5rem;width:100%;box-sizing:border-box;margin:.25rem 0}details{margin:.75rem 0}.box input{width:auto;margin:0 .5rem 0 0}
 .terms{font-size:1rem;white-space:pre-wrap;max-height:40vh;overflow:auto;background:#162229;padding:.6rem}
 button,a.button{font-size:1.3rem;padding:.7rem 1.4rem;margin:.3rem .3rem .3rem 0;border-radius:.4rem;border:0;background:#2a9d8f;color:#fff}
 a.button{display:inline-block;text-decoration:none}button.quiet,a.quiet{background:#33444a}.at{display:flex;align-items:baseline;gap:.4rem;font-size:1.5rem}.notice{background:#3b2a12;padding:.6rem;border-radius:.4rem}
@@ -148,7 +148,7 @@ var pages = template.Must(template.New("page").Parse(`<!doctype html>
 <p class="code">{{.Passphrase}}</p>
 {{else if not .Digits}}{{if .Drawn}}<p>Type the passphrase shown last, or show a new one in its place.</p>
 {{else}}<p>Have something to write it down on.</p>{{end}}
-<form method="post" action="/passphrase">{{template "proof"}}{{template "way" .}}<button{{if not .Drawn}} autofocus{{else if .SignIn}} class="quiet"{{end}}>Show {{if .Drawn}}a new{{else}}the{{end}} passphrase</button></form>
+<form method="post" action="/passphrase">{{template "proof"}}{{template "way" .}}<button{{if .Drawn}} class="quiet"{{else}} autofocus{{end}}>Show {{if .Drawn}}a new{{else}}the{{end}} passphrase</button></form>
 {{end}}{{end}}
 {{define "way"}}{{if .Way}}<input type="hidden" name="way" value="{{.Way}}">{{end}}{{if .Named}}<input type="hidden" name="name" value="{{.Name}}">{{if .Accepted}}<input type="hidden" name="accept" value="yes">{{end}}{{end}}{{end}}
 {{define "way in"}}{{if and (eq .Way "new") (not .Named)}}
@@ -173,7 +173,6 @@ var pages = template.Must(template.New("page").Parse(`<!doctype html>
 <form method="post" action="/return">{{template "proof"}}<input type="hidden" name="name" value="{{.Name}}">
 {{if not .Store}}{{template "typed" .}}{{end}}
 <button{{if .Store}} autofocus{{end}}>Sign in</button></form>
-{{if not .Store}}<p>Lost the {{if .Digits}}PIN{{else}}passphrase{{end}}? Sign in another way, with your recovery code.</p>{{end}}
 {{else}}
 <h1>{{if not .SignIn}}Add this device to your account{{else if eq .Way "phone"}}Approve on your phone{{else if eq .Way "recovery"}}Use your recovery code{{else}}Sign in with your passkey{{end}}</h1>
 <p>First, {{if .Digits}}choose a PIN{{else}}your passphrase{{end}}. {{template "asked when" .}}</p>
