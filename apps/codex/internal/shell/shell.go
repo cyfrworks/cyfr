@@ -1510,7 +1510,7 @@ func (s *Shell) readTerms(parent context.Context) {
 // field typed again or not.
 func typedName(name string) string { return strings.TrimPrefix(strings.TrimSpace(name), "@") }
 
-const nameShape = "An @name is 1 to 39 of a-z, 0-9 and single hyphens inside it."
+const nameShape = "Use lowercase letters, digits and single hyphens, 39 at most."
 
 // checkNew reads the directory's configuration and checks a new account's
 // name and acceptance before anything is made.
@@ -1773,7 +1773,7 @@ func (s *Shell) submit(ctx context.Context) {
 				s.text = &termsText{policy: *c.Policy, terms: t}
 			}
 		}
-		s.say("The account service's terms changed: accept them to finish.")
+		s.say("The terms changed. Accept them to finish.")
 		return
 	case err != nil:
 		s.say("%s", s.sentence(err))

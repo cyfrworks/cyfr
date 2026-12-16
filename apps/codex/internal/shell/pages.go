@@ -82,7 +82,7 @@ var pages = template.Must(template.New("page").Parse(`<!doctype html>
 <p><a class="button quiet" href="/?way=new">Get your @name</a></p>{{end}}
 {{else if eq .Page "recovery"}}
 <h1>Your recovery code</h1>
-<p>If you ever lose your devices, this code brings your account @{{.Name}} back. Keep it off this device: scan it, or print it.</p>
+<p>If you lose your devices, this is the only way back to @{{.Name}}. Keep it off this {{if .SignIn}}computer{{else}}device{{end}}: scan it, or print it.</p>
 {{if .RecoveryCode}}<div class="qr">{{.QR}}</div>
 <p class="code">{{.RecoveryCode}}</p>
 <button id="print" type="button" class="quiet">Print</button><script>{{.Print}}</script>
@@ -94,7 +94,7 @@ var pages = template.Must(template.New("page").Parse(`<!doctype html>
 <form method="post" action="/saved">{{template "proof"}}{{if .Accept}}{{template "terms" .}}{{end}}<button autofocus>Try again</button></form>
 {{else if eq .Page "resume"}}
 <h1>Finish getting your @name</h1>
-<p>This device began getting you @{{.Name}}. Type its recovery code to finish.</p>
+<p>Type the recovery code you saved to finish getting @{{.Name}}.</p>
 <form method="post" action="/resume">{{template "proof"}}<label>Recovery code<input name="code" type="password" autocomplete="off" autofocus required title=""></label><button>Finish</button></form>
 {{else if eq .Page "locked"}}
 <h1>{{if .SignIn}}Unlock CYFR{{if .Name}} as @{{.Name}}{{end}}{{else}}CYFR is locked{{end}}</h1>

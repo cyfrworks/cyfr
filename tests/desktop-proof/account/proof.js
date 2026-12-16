@@ -21,7 +21,7 @@ const OTHER = "desk-b"
 const X_HOST = new URL(HOME).hostname
 const DIR_HOST = new URL(DIRECTORY).hostname
 const AGENT = "CYFR-App/1"
-const UNUSED = "The passkey was not used. Try again when you are ready."
+const UNUSED = "The passkey was not used. Try again."
 
 // Window `w` given a fresh virtual authenticator holding `credentials`, and
 // the focus a ceremony needs; an authenticator lives in the page it was
@@ -201,7 +201,7 @@ async function accountPhase() {
   // saying so, or closing, is no evidence of it.
   await client.webContents.session.clearStorageData()
   await load(second, HOME + "/login")
-  await waitFor(() => js(second, `!!document.querySelector(".phx-connected") && !!document.querySelector('[data-test="sign-in"]')`), "Sign in with your account")
+  await waitFor(() => js(second, `!!document.querySelector(".phx-connected") && !!document.querySelector('[data-test="sign-in"]')`), "Sign in with your @name")
   await js(second, `document.querySelector('[data-test="sign-in"]').click(); 1`)
   await waitFor(() => new URL(second.getURL()).pathname === "/account/sign", "the sign page")
   await arm()

@@ -138,8 +138,8 @@ async function openAfresh(page, url) {
 
 // An account made at `/account/new`: at `directory`'s page with `name`
 // in its fragment, or, with no directory, on the page the browser was sent
-// to (a CYFR's "Create your account", whose request the page answers
-// after). `name` typed, "Create your account", which makes the passkey,
+// to (a CYFR's "Get your @name", whose request the page answers
+// after). `name` typed, "That's me", which makes the passkey,
 // the code read (`readShownCode`), "I saved it", which submits.
 // Answers the code, the section the page ends on (`done`, or `done-return`
 // when a CYFR's request waits) and any error it says.
@@ -212,8 +212,8 @@ export async function usePasskey(page, keys, { timeoutMs = STEP_MS } = {}) {
 
 // A sign-in at `home` from a browser whose passkey the browser refuses, as
 // one holding none for the account does: the sentence the sign page says,
-// whether it shows its ways on, whether it offers "Make a passkey to
-// approve" and that opens the page asking the account's name, whether
+// whether it shows its ways on, whether it offers "Make a passkey"
+// and that opens the page asking the account's name, whether
 // "Use your recovery code" carries the sign page's request, and the
 // recovery page it opens.
 export async function refusedPasskey(page, keys, home, { timeoutMs = STEP_MS } = {}) {
@@ -379,7 +379,7 @@ export async function signIn(page, keys, home, { timeoutMs = STEP_MS } = {}) {
 }
 
 // `home` set up by its first person through its setup link (`token` in
-// the fragment): "Sign in with your account", the sign page's passkey, and
+// the fragment): "Sign in with your @name", the sign page's passkey, and
 // the landing; answers what the sign page asked and where the browser
 // landed.
 export async function setUp(page, keys, home, token, { timeoutMs = STEP_MS } = {}) {

@@ -524,7 +524,7 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
           <h3 class="text-sm font-medium text-gray-400 mb-1">Invitation links</h3>
           <p class="text-xs text-gray-500 mb-4">
             A link makes someone new a person here, with their own athanor. Someone who
-            already has a CYFR name signs in with it from the same link. It works once and
+            already has an @name signs in with it from the same link. It works once and
             expires after seven days. To bring someone into a thread, invite them from the
             thread; every link, a thread's too, is listed here.
           </p>
@@ -545,12 +545,12 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
             class="mt-4 flex flex-wrap gap-2 items-end"
           >
             <label class="min-w-48 flex-1 text-xs text-gray-500">
-              Their name (optional)
+              Their @name (optional)
               <.input
                 name="name"
                 value={@invitation_typed["name"]}
                 id={"invitation-name-#{@invitation_form}"}
-                placeholder="filled in on their new account page"
+                placeholder="filled in when they get theirs"
               />
             </label>
             <label :if={@linkable?} class="min-w-48 flex-1 text-xs text-gray-500">
@@ -618,7 +618,7 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
             class="mt-2 text-xs text-gray-500"
             data-test="invitation-name-words"
           >
-            The name only fills in their new account page, and they may change it. It does not tie the link to them.
+            The @name is filled in for them when they get theirs, and they may change it. It does not tie the link to them.
           </p>
           <.request_check
             request={@invitation_typed["request"]}

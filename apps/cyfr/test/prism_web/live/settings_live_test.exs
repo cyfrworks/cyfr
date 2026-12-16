@@ -203,7 +203,7 @@ defmodule PrismWeb.SettingsLiveTest do
       assert has_element?(
                view,
                ~s([data-test="invitation-name-words"]),
-               "The name only fills in their new account page, and they may change it. " <>
+               "The @name is filled in for them when they get theirs, and they may change it. " <>
                  "It does not tie the link to them."
              )
 
@@ -692,7 +692,7 @@ defmodule PrismWeb.SettingsLiveTest do
     door_entry(view, "door_deny", "@nobody")
 
     assert render(view) =~
-             "No account with that name yet: check the spelling, or ask them to make one."
+             "No one has that @name yet: check the spelling, or ask them to get one."
 
     assert ask_card(view) == nil
 
@@ -729,7 +729,7 @@ defmodule PrismWeb.SettingsLiveTest do
     door_entry(view, "door_allow", "@nobody")
 
     assert render(view) =~
-             "No account with that name yet: check the spelling, or ask them to make one."
+             "No one has that @name yet: check the spelling, or ask them to get one."
 
     ExUnit.CaptureLog.capture_log(fn ->
       door_entry(view, "door_allow", "@down")
@@ -1369,12 +1369,12 @@ defmodule PrismWeb.SettingsLiveTest do
 
       refute has_element?(view, ~s([data-test="identity-name"]))
       card = view |> element(~s([data-test="identity"])) |> render()
-      assert card =~ "Finish your name"
+      assert card =~ "Finish getting your @name"
       PrismWeb.Vocabulary.refute_vocabulary(card)
 
       for {typed, sentence} <- [
             {"taken", "@taken is another account&#39;s name, not yours"},
-            {"unheld", "No account holds @unheld at cyfr.run"}
+            {"unheld", "No one has @unheld at cyfr.run yet"}
           ] do
         view
         |> element(~s([data-test="identity-name-form"]))

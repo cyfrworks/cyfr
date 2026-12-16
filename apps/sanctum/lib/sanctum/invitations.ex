@@ -116,7 +116,7 @@ defmodule Sanctum.Invitations do
   @doc """
   Issue an invitation naming the shared thread `thread_id`, or none
   (`nil`), offering its newcomer `name`, or none (`nil`), a name by
-  `Sanctum.Newcomer.name/1`, and, for a private invitation, bound to the
+  `Sanctum.Newcomer.name/1` with or without its `@`, and, for a private invitation, bound to the
   one installation of the CYFR app whose `request` it names
   (`Sanctum.Link.request_key/1`), or none (`nil`): that installation
   reaches this server through the link until the invitation is redeemed
@@ -128,6 +128,8 @@ defmodule Sanctum.Invitations do
           {:ok, %{invitation: view(), code: String.t()}} | {:error, term()}
   def create(%Context{user_id: user_id} = ctx, thread_id, name \\ nil, request \\ nil)
       when is_binary(user_id) do
+    name = name && String.trim_leading(name, "@")
+
     with :ok <- offered(name),
          {:ok, tunnel_key} <- bound(request),
          :ok <- issuable(ctx, thread_id) do

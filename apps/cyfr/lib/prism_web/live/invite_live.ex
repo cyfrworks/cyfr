@@ -18,7 +18,7 @@ defmodule PrismWeb.InviteLive do
   `invitation_invalid` sentence. Its expiry shows in the one form a person
   reads a time, in their own zone (`PrismWeb.CoreComponents.local_time/1`).
 
-  Otherwise the newcomer signs in with their account, or creates it, the
+  Otherwise the newcomer signs in with their @name, or gets one, the
   new page offered the name the invitation carries: this CYFR mints a
   sign-in request bound to this browser and holding the code's hash, never
   the code (`Sanctum.SignIn.request/3`), and the page sends the browser to
@@ -179,11 +179,11 @@ defmodule PrismWeb.InviteLive do
               data-test="invite-expires"
               class="text-xs text-gray-500"
             >
-              The invitation can be used once, until
+              This link works once, until
               <.local_time at={DateTime.to_iso8601(@invitation.expires_at)} />.
             </p>
             <p data-test="account-host" class="text-sm text-gray-400 leading-relaxed">
-              Your account lives at {@directory_host}. These buttons take you there and bring you back here.
+              These buttons take you to {@directory_host} and back.
             </p>
             <button
               type="button"
@@ -191,7 +191,7 @@ defmodule PrismWeb.InviteLive do
               data-test="invite-sign-in"
               class="w-full px-4 py-3 bg-indigo-700 hover:bg-indigo-600 text-white rounded-lg transition-colors cursor-pointer"
             >
-              Sign in with your account
+              Sign in with your @name
             </button>
             <button
               type="button"
@@ -199,7 +199,7 @@ defmodule PrismWeb.InviteLive do
               data-test="invite-create"
               class="w-full px-4 py-3 bg-gray-800 hover:bg-gray-700 text-white rounded-lg border border-gray-700 transition-colors cursor-pointer"
             >
-              Create your account
+              Get your @name
             </button>
           </div>
 

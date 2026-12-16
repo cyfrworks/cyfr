@@ -770,7 +770,7 @@ func TestSetup_TheNameIsAskedFirstThenThePassphrase(t *testing.T) {
 		if page := b.page(); !strings.Contains(page, `href="/?way=new"`) || !strings.Contains(page, ">Get your @name</a>") || strings.Contains(page, `name="name"`) {
 			t.Fatalf("app %v: the first page:\n%s", app, page)
 		}
-		for said, name := range map[string]string{"Someone has @bob already.": "bob", "An @name is 1 to 39 of a-z": "Not One"} {
+		for said, name := range map[string]string{"Someone has @bob already.": "bob", "Use lowercase letters, digits and single hyphens, 39 at most.": "Not One"} {
 			w := b.post("/setup", url.Values{"way": {WayNew}, "name": {name}})
 			page := at(b, "/?way=new")
 			if w.Header().Get("Location") != "/?way=new" || !strings.Contains(page, said) || !strings.Contains(page, `value="`+name+`"`) ||

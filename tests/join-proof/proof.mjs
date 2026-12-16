@@ -99,7 +99,7 @@ async function main(browser) {
     "H's operator makes their account at the pages and sets H up by signing in with it", record.operator)) return;
 
   // invited: a newcomer with no account yet opens the operator's link,
-  // creates their account through H's request, and H admits them under
+  // gets their @name through H's request, and H admits them under
   // the invitation.
   const link = await invite(op, operator.segment);
   const opened = await openInvitation(person, link);
@@ -118,7 +118,7 @@ async function main(browser) {
     !opened.refused && !record.invited.opened.shows_code && made.section === "done-return" &&
       returned.label === "Open your CYFR" && personLanded.landed && joined?.admission === "invitation" &&
       joined.sessions.length === 1 && personLog?.kinds.join() === "genesis,add_key",
-    "an invitation link, opened by a newcomer, sends them to the account pages with H's request: they create their account there, " +
+    "an invitation link, opened by a newcomer, sends them to the account pages with H's request: they get their @name there, " +
       "the page signs H's request with the new passkey, and H admits the account under the invitation and signs them in",
     record.invited)) return;
 

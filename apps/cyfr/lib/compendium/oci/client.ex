@@ -954,8 +954,8 @@ defmodule Compendium.OCI.Client do
 
         :not_claimed ->
           {:error,
-           "You have no name recorded here yet. Record the name your account holds under " <>
-             "Your name in Settings before publishing to #{registry}."}
+           "This CYFR does not know your @name yet. Type it in Settings, under Your @name, " <>
+             "before publishing to #{registry}."}
 
         {:error, _reason} ->
           {:error,

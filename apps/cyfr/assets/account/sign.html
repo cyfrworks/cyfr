@@ -20,22 +20,21 @@
 <section id="ask" hidden>
 <h1 class="account" id="what"></h1>
 <p class="account" id="what-by"></p>
-<p>You will be asked for your passkey.</p>
 <div class="actions"><button type="button" class="primary" id="use-passkey">Use your passkey</button></div>
 <p class="error" id="ask-error" role="alert" hidden></p>
 <div id="ways" hidden>
-<p>No passkey for your account in this browser?</p>
+<p>No passkey here?</p>
 <div class="actions"><a class="button" href="recover" id="recover-link">Use your recovery code</a></div>
 <div id="offer-way" hidden>
-<p>Or make a passkey here and approve it where your account is signed in already: in the CYFR app, or on your CYFR box's screen.</p>
-<div class="actions"><button type="button" id="offer-start">Make a passkey to approve</button></div>
+<p>Or make one, and approve it in the CYFR app or on your CYFR box.</p>
+<div class="actions"><button type="button" id="offer-start">Make a passkey</button></div>
 </div>
 </div>
 </section>
 <section id="offer" hidden>
-<h1>Make a passkey in this browser</h1>
-<p>Type your name, then make the passkey. CYFR shows its code next: approve that code in Settings, under Devices, in the CYFR app or on your CYFR box's screen, then sign in with the new passkey.</p>
-<label for="offer-name">Your name</label>
+<h1>Make a passkey</h1>
+<p>CYFR shows a code next. Approve it in the CYFR app or on your CYFR box, under Devices.</p>
+<label for="offer-name">Your @name</label>
 <div class="name"><span>@</span><input id="offer-name" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="39"></div>
 <div class="actions">
 <button type="button" class="primary" id="offer-make">Make a passkey</button>

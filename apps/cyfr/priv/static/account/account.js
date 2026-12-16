@@ -851,33 +851,33 @@
   // account/view.js
   var WORDS = {
     unreachable: "CYFR could not be reached. Check your connection and try again.",
-    expired: "This request has expired. Go back to your CYFR and start again.",
-    too_large: "This link is not one this page can answer.",
-    invalid_fragment: "This link is not one this page can answer.",
-    bad_link: "This link is not one this page can answer.",
+    expired: "This request has expired. Start again at your CYFR.",
+    too_large: "This link does not work here.",
+    invalid_fragment: "This link does not work here.",
+    bad_link: "This link does not work here.",
     bad_config: "This page is not set up correctly. Try again later.",
     gone: "This account no longer exists.",
     not_found: "This account is not known here.",
     no_account: "That passkey does not belong to an account here.",
-    unknown_passkey: "That passkey is no longer on its account. Use another passkey, or your recovery code.",
+    unknown_passkey: "That passkey was removed. Use another one, or your recovery code.",
     not_proven: "That passkey could not be checked. Try again.",
     no_passkey: "This account has no passkey. Add one with your recovery code first.",
     name_taken: "That name is taken. Choose another.",
-    name_invalid: "A name is 1 to 39 lowercase letters, digits and single hyphens, starting and ending with a letter or digit.",
-    policy_changed: "The terms changed. Accept the new terms to finish.",
-    name_unknown: "No account has that name. Check what you typed.",
+    name_invalid: "Use lowercase letters, digits and single hyphens, 39 at most.",
+    policy_changed: "The terms changed. Accept them to finish.",
+    name_unknown: "No one has that @name yet. Check what you typed.",
     not_a_code: "That is not a recovery code. Check what you typed.",
-    typo: "That recovery code has a typo. Check each group and try again.",
-    code_replaced: "That recovery code no longer works for its account.",
+    typo: "That recovery code has a typo. Check each group.",
+    code_replaced: "That recovery code no longer works.",
     other_code: "That recovery code is for another account.",
-    stale_head: "Your account changed while this page was open. Start again.",
+    stale_head: "Your account changed meanwhile. Start again.",
     duplicate_key: "That is already on your account.",
-    cancelled: "The passkey was not used. Try again when you are ready.",
+    cancelled: "The passkey was not used. Try again.",
     made_not_added: "A new passkey was made on your device but was not added to your account, so it signs in nowhere. Press Add a passkey to try again, or delete that passkey from your device.",
-    already_held: "This device or password manager already holds a passkey for this account. Make the new passkey on another one.",
-    timed_out: "Your browser did not answer within two minutes, so this page stopped waiting. Try again.",
-    no_public_key: "This browser made a passkey but did not hand over its key. Use Safari, Chrome or Firefox.",
-    rate_limited: "Too many requests from your network just now. Wait a minute and try again."
+    already_held: "This device or password manager already has your passkey. Make the new one on another.",
+    timed_out: "That took too long. Try again.",
+    no_public_key: "This browser's passkeys do not work here. Use Safari, Chrome or Firefox.",
+    rate_limited: "Too many tries. Wait a minute and try again."
   };
   function words(error) {
     if (error instanceof Unreachable) return WORDS.unreachable;
@@ -1205,7 +1205,7 @@
       kept.delete(what);
       session = { ...session, ...read2 };
     };
-    const note = () => say(doc, "add-note", kept.has("add") ? "Add a passkey tries the same addition again. It makes no new passkey." : "");
+    const note = () => say(doc, "add-note", kept.has("add") ? "Press Add a passkey again to add the one you made." : "");
     const remove = (button, kid2) => attempt(doc, button, "list-error", async () => {
       const retry = kept.has(kid2);
       if (!retry) {
@@ -1690,7 +1690,7 @@
       if (found.error !== "handle_not_found") refuse(found.error);
     }
     /**
-     * "Create your account": draw the recovery secret, sign the genesis with
+     * "That's me": draw the recovery secret, sign the genesis with
      * its key, create the passkey and sign its `add_key` and the two registry
      * requests, all held in memory, and resolve to the code to show. A
      * passkey the browser cannot make, or hands over without its key, rejects
@@ -2043,7 +2043,7 @@
       const rows = listing(recovery2).map((key) => keyRow(doc, key, (button) => act(button, () => recovery2.removeKey(key.kid))));
       $(doc, "keys").replaceChildren(...rows);
       $(doc, "no-keys").hidden = rows.length > 0;
-      say(doc, "added-note", recovery2.landed?.kind === "add_key" ? "Your passkey is added. It signs you in at every CYFR that admits you." : "");
+      say(doc, "added-note", recovery2.landed?.kind === "add_key" ? "Your passkey is added." : "");
       only(doc, "account");
     };
     const act = (button, action) => attempt(doc, button, "account-error", async () => {

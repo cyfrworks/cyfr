@@ -78,7 +78,7 @@ export async function run(doc, env) {
   }
 
   // What the next press of Add a passkey does with a kept addition.
-  const note = () => say(doc, "add-note", kept.has("add") ? "Add a passkey tries the same addition again. It makes no new passkey." : "")
+  const note = () => say(doc, "add-note", kept.has("add") ? "Press Add a passkey again to add the one you made." : "")
 
   const remove = (button, kid) =>
     attempt(doc, button, "list-error", async () => {

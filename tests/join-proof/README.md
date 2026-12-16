@@ -3,7 +3,7 @@
 `run.sh` proves, on the browser harness (`tests/browser/`), that people
 join a CYFR someone else runs with their accounts: its operator sets it
 up by signing in with their own account, a newcomer redeems the
-operator's invitation in the browser by creating their account at the
+operator's invitation in the browser by getting their @name at the
 account pages, and the CYFR confirms a newcomer's change by their
 passkey. Both are on `.test` names behind the harness's TLS front:
 
@@ -38,7 +38,7 @@ proof stops at the first row a later one rests on.
 | Step | What holds |
 |---|---|
 | `operator` | `@join-op` is made at `dir.test`'s pages and sets H up through its setup link by signing in with the account (`admission` `setup`) |
-| `invited` | the operator makes an invitation on H's People page, in Settings; a newcomer with no account opens the link, which names no code on the page, and taps "Create your account": the new page, holding H's sign-in request, makes `@join-b`, shows and saves its code, makes its passkey and then signs H's request with it ("Open your CYFR"); H admits the account under the invitation (`admission` `invitation`) and signs them in |
+| `invited` | the operator makes an invitation on H's People page, in Settings; a newcomer with no account opens the link, which names no code on the page, and taps "Get your @name": the new page, holding H's sign-in request, makes `@join-b`, shows and saves its code, makes its passkey and then signs H's request with it ("Open your CYFR"); H admits the account under the invitation (`admission` `invitation`) and signs them in |
 | `spent` | the same link a second time says it can no longer be used |
 | `confirm` | the newcomer asks for an API key at H, which waits on a fresh confirmation: "Confirm with a passkey" opens the sign page in a new tab, which says "Confirm a change to your CYFR"; the passkey signs it, the tab returns to H, whose return page confirms the record, the tab closes itself, and the waiting page makes the key |
 

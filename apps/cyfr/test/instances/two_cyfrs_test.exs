@@ -106,7 +106,7 @@ defmodule Cyfr.Instances.TwoCyfrsTest do
     end
 
     test "A's setup token opens A's setup and nothing at B", %{b: b} do
-      shown!(setup_page(:a, @token_a), "Create your account", true)
+      shown!(setup_page(:a, @token_a), "Get your @name", true)
 
       before = snapshot(b)
       {view, _html} = setup_view(:b)
@@ -114,7 +114,7 @@ defmodule Cyfr.Instances.TwoCyfrsTest do
       assert_redirect(view, "/")
       unchanged!(b, before)
 
-      shown!(setup_page(:b, @token_b), "Create your account", true)
+      shown!(setup_page(:b, @token_b), "Get your @name", true)
     end
 
     test "a sign-in A's page asked for is taken by nothing at B and signs no one in there; then it signs in at A",

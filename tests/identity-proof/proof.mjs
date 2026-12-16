@@ -160,10 +160,10 @@ async function main(browser, proxy) {
   const stranger = await (await browser.newContext()).newPage();
   record.refused_passkey = await refusedPasskey(stranger, passkeys(), A);
   if (!row("refused_passkey",
-    record.refused_passkey.error === "The passkey was not used. Try again when you are ready." && record.refused_passkey.ways &&
+    record.refused_passkey.error === "The passkey was not used. Try again." && record.refused_passkey.ways &&
       record.refused_passkey.offered && record.refused_passkey.carries && record.refused_passkey.recover === "enter",
     "a browser holding no passkey for the account signs in at A: the sign page says the passkey was not used, offers the recovery " +
-      "code, whose link carries A's request to the recovery page, and making a passkey in this browser (Make a passkey to approve, " +
+      "code, whose link carries A's request to the recovery page, and making a passkey in this browser (Make a passkey, " +
       "which asks the account's name)",
     record.refused_passkey)) return;
 

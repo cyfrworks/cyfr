@@ -26,11 +26,10 @@
 </section>
 <section id="signed-in" hidden>
 <h1>You are signed in</h1>
-<p>The CYFR app goes on in a moment.</p>
 </section>
 <section id="make" hidden>
 <h1>Welcome back, <span class="account" id="make-name"></span></h1>
-<p>Add a passkey in this browser. It signs you in from now on. Use it next to go on with this:</p>
+<p>Add a passkey to go on with this:</p>
 <p><strong class="account" id="make-what"></strong></p>
 <p class="account" id="make-what-by"></p>
 <div class="actions"><button type="button" class="primary" id="make-passkey">Add a passkey</button></div>
@@ -53,16 +52,16 @@
 <div class="actions"><button type="button" class="primary" id="add-passkey">Add a passkey</button></div>
 <p id="added-note" role="status" hidden></p>
 <h2>Recovery codes</h2>
-<p class="hint">Another recovery code works beside this one.</p>
+<p class="hint">The one you have keeps working.</p>
 <div class="actions"><button type="button" id="add-code">Add another recovery code</button></div>
-<p class="hint">Replacing everything removes every passkey, device and recovery code, and gives you one new recovery code.</p>
+<p class="hint">Removes every passkey, device and recovery code, and gives you one new code.</p>
 <div class="actions"><button type="button" class="danger" id="replace">Replace everything</button></div>
 <p class="error" id="account-error" role="alert" hidden></p>
 <div class="actions"><button type="button" class="primary" id="retry" hidden>Try again</button></div>
 </section>
 <section id="show-code" hidden>
 <h1>Save your recovery code</h1>
-<p>This code brings you back into your account if you lose your passkeys. Keep it somewhere safe and private. Nobody else holds it.</p>
+<p>If you lose your passkeys, this brings you back. Keep it somewhere safe.</p>
 <p class="code" id="code"></p>
 <div class="actions">
 <button type="button" id="copy">Copy</button>
