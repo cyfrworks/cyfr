@@ -1147,8 +1147,12 @@ defmodule PrismWeb.AquaPanelLiveTest do
     assert has_element?(panel, "#aqua-panel-step-#{wrote}", "Wrote a file")
     assert has_element?(panel, "#aqua-panel-step-#{read}", "Read a page on the web")
 
+    # The menu is the pane's, which the steps hide, so none is offered.
+    refute has_element?(panel, "#aqua-panel-more")
+
     panel |> element("#aqua-panel-tab-thread") |> render_click()
     refute has_element?(panel, "#aqua-panel-steps")
+    assert has_element?(panel, "#aqua-panel-more")
 
     Cyfr.Test.Sandbox.end_views()
   end
@@ -2911,6 +2915,26 @@ defmodule PrismWeb.AquaPanelLiveTest do
       5_000,
       "the next day's posts counted"
     )
+
+    Cyfr.Test.Sandbox.end_views()
+  end
+
+  test "the strip and the panel turn to the new day with nothing announced, the thread read staying",
+       %{conn: conn, me: me} do
+    :ok = Aqua.put_reading(Arca.Test.SuiteBoot.instance(), me.user_id, %{"time_zone" => @west})
+    {panel, _html} = open_panel(desktop!(conn))
+    before = Aqua.today(me)
+    icon = &"#aqua-strip [aria-label*='#{Calendar.strftime(&1, "%a %-d %b %Y")}']"
+    assert has_element?(panel, icon.(before))
+    refute has_element?(panel, "#aqua-panel-today")
+
+    :ok = Aqua.put_reading(Arca.Test.SuiteBoot.instance(), me.user_id, %{"time_zone" => @east})
+    send(panel.pid, :day)
+
+    assert has_element?(panel, icon.(Aqua.today(me)))
+    refute has_element?(panel, icon.(before))
+    assert has_element?(panel, "#aqua-panel-day-name", Calendar.strftime(before, "%-d %b"))
+    assert has_element?(panel, "#aqua-panel-today", "Today")
 
     Cyfr.Test.Sandbox.end_views()
   end
@@ -4887,7 +4911,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
     end
 
     test "a person added in the new group's chat takes back the refusal of their handle, and the others stay said until the person leaves it",
-         %{conn: conn, user: user, other: other} do
+         %{conn: conn, user: user, other: other, team: team} do
       dave = test_user()
 
       %{account: %{identifier: identifier}, dir: dir} =
@@ -4943,6 +4967,11 @@ defmodule PrismWeb.AquaPanelLiveTest do
       )
 
       refute has_element?(panel, "#aqua-panel-error")
+
+      # It is of the chat left, not of the one turned to next.
+      panel |> element("#shared-thread-#{team.id} button") |> render_click()
+      external!(panel, team)
+      refute has_element?(panel, "#aqua-panel-notice")
 
       Cyfr.Test.Sandbox.end_views()
     end
