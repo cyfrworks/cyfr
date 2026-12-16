@@ -257,6 +257,10 @@ defmodule Sanctum.Providers.Pairing do
       {:record,
        [
          text("client_id"),
+         text("kid",
+           nullable: true,
+           description: "The key of the person's account it stands on, null for an installation"
+         ),
          text("standing"),
          text("source",
            description: "The credential it stands on"
@@ -457,6 +461,7 @@ defmodule Sanctum.Providers.Pairing do
   defp listed(client) do
     %{
       client_id: client.client_id,
+      kid: client.kid,
       standing: client.standing,
       source: client.source,
       paired_at: Prima.Time.iso8601(client.paired_at),

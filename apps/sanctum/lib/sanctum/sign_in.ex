@@ -159,7 +159,8 @@ defmodule Sanctum.SignIn do
   person approves only the code the browser in front of them shows.
   Whether the identifier names a person here, or an account at all, is
   never said: the page and the bound read the same for any account. `waiting/2` lists a person's own waiting
-  passkeys, which their devices list (`pairing.waiting`): a device of the
+  passkeys, which their devices list (`pairing.waiting`), and their open
+  pages are told as one comes (`Sanctum.Notify`'s `:passkey_waiting`): a device of the
   account adds one to the account's log with its own key, after the
   person compares its code, and the browser then signs in with it like
   any passkey. A waiting passkey leaves only when its time ends, added or
@@ -651,6 +652,7 @@ defmodule Sanctum.SignIn do
          {:ok, home} <- answered_at(instance, opts),
          {:ok, key} <- offered(answer, held.request, home, now),
          :ok <- wait(instance, answer.identifier, key, now) do
+      tell_owner(instance, answer.identifier)
       {:ok, %{purpose: :sign_in, waiting: NewPasskey.code(key)}}
     end
   end
@@ -719,6 +721,17 @@ defmodule Sanctum.SignIn do
         :ok
       end
     end
+  end
+
+  # The person's open pages hear that one waits (`Sanctum.Notify`). Whether
+  # the account has a person here is read off the answer's path, so the
+  # answer takes as long for any account.
+  defp tell_owner(instance, identifier) do
+    Task.Supervisor.start_child(Sanctum.TaskSupervisor, fn ->
+      with {:ok, %{id: user_id}} <- Users.get_by_identifier(instance, identifier),
+           {:ok, %{id: athanor_id}} <- Sanctum.Tenancy.Athanors.get_by_owner(instance, user_id),
+           do: Sanctum.Notify.broadcast(instance, athanor_id, :passkey_waiting)
+    end)
   end
 
   defp put(instance, key, waiting) do

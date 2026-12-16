@@ -4,7 +4,7 @@
 defmodule PrismWeb.IdentityCard do
   @moduledoc """
   The person's name and their account's identifier in Settings
-  (`PrismWeb.SettingsLive`): the name this CYFR recorded for them and the
+  (`PrismWeb.SettingsLive.AccountLive`): the name this CYFR recorded for them and the
   identifier that names their account. Their account, its keys and
   its recovery code are the account pages', never this CYFR's.
 

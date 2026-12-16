@@ -64,10 +64,10 @@ defmodule PrismWeb.TipsLiveTest do
     assert has_element?(
              view,
              "#tip-people",
-             "While CYFR has no browser address, an invitation link for a browser opens only on this computer: cyfr access browser gives it one."
+             "While CYFR has no browser address, an invitation link for a browser opens only on this computer: cyfr access gives it one."
            )
 
-    assert has_element?(view, "#tip-people code", "cyfr access browser")
+    assert has_element?(view, "#tip-people code", "cyfr access")
 
     assert has_element?(
              view,

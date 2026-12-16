@@ -6,27 +6,31 @@ defmodule PrismWeb.NavTest do
 
   alias PrismWeb.Nav
 
-  test "lite is the everyday pages, flat" do
-    keys = Enum.map(Nav.items("lite"), & &1.key)
-
-    assert keys ==
-             ~w(aqua files vault schedules webhooks api_keys programs mcp_servers settings tips legal)
-
-    refute "executions" in keys
-    assert [{nil, items}] = Nav.sections("lite")
-    assert length(items) == length(keys)
-  end
-
-  test "dev is every page, sectioned, webhooks and enforcements included" do
-    keys = Enum.map(Nav.items("dev"), & &1.key)
-
-    for key <-
-          ~w(files executions enforcements compendium builds registry api_keys webhooks reports) do
-      assert key in keys, "dev lacks #{key}"
+  test "lite is the everyday pages, dev adds the Developer ones, each in its group" do
+    titles = fn mode, administrator? ->
+      mode |> Nav.sections(administrator?) |> Enum.map(&elem(&1, 0))
     end
 
-    titles = Nav.sections("dev") |> Enum.map(&elem(&1, 0))
-    assert titles == [nil, "Observability", "Entries", "Configuration", "Other"]
+    assert titles.("lite", false) == ["You", "Connections", "About"]
+    assert titles.("dev", false) == ["You", "Connections", "Developer", "About"]
+    assert titles.("dev", true) == ["You", "Connections", "This CYFR", "Developer", "About"]
+
+    developer = Enum.map(Nav.items("dev"), & &1.key) -- Enum.map(Nav.items("lite"), & &1.key)
+    assert developer == ~w(activities executions enforcements compendium builds registry reports)
+  end
+
+  test "the administrators' pages are offered to an administrator alone" do
+    for mode <- ~w(lite dev) do
+      assert Enum.map(Nav.items(mode, true), & &1.key) -- Enum.map(Nav.items(mode), & &1.key) ==
+               ~w(people platform memory setup)
+    end
+  end
+
+  test "Settings and Aqua are pages with no icon" do
+    icons = for {_title, items} <- Nav.sections("dev", true), item <- items, do: item.key
+    keys = Enum.map(Nav.items("dev", true), & &1.key)
+    assert keys -- icons == ~w(aqua settings)
+    assert Nav.shown?("/aqua", "lite")
   end
 
   test "a mode shows its pages, a record under one and the desktop, and nothing else" do
@@ -45,22 +49,21 @@ defmodule PrismWeb.NavTest do
     end
   end
 
-  test "an unknown mode is the default, lite, and ids keep the sidebar's spelling" do
+  test "an unknown mode is the default, lite, and an id spells its key with hyphens" do
     assert Nav.items(nil) == Nav.items("lite")
-    assert Nav.dom_id("nav", "api_keys") == "nav-api-keys"
-    assert Nav.dom_id("drawer-nav", "programs") == "drawer-nav-programs"
+    assert Nav.dom_id("settings-icon", "api_keys") == "settings-icon-api-keys"
   end
 
   test "every nav destination is a routed page" do
-    # The sidebar, the drawer and the palette all derive from Nav; a nav
-    # item whose path the router does not serve is a dead link on every
-    # one of them. Dev mode is the full set.
+    # Settings' icons and the palette derive from Nav; a nav
+    # item whose path the router does not serve is a dead link on
+    # both. Dev mode, for an administrator, is the full set.
     route_paths =
       Cyfr.Boundaries.routes()
       |> Enum.map(& &1.path)
       |> MapSet.new()
 
-    for item <- Nav.items("dev") do
+    for item <- Nav.items("dev", true) do
       expected = "/a/:athanor" <> item.path
 
       assert MapSet.member?(route_paths, expected),
@@ -103,7 +106,7 @@ defmodule PrismWeb.NavTest do
 
     assert Nav.page?(focus |> String.replace(":athanor", "home"))
 
-    for mode <- ~w(dev lite), item <- Nav.items(mode) do
+    for mode <- ~w(dev lite), item <- Nav.items(mode, true) do
       assert Nav.page?(Nav.href(item, "home")),
              "#{mode} nav offers #{item.path}, the router does not"
     end

@@ -464,6 +464,78 @@
         },
         %{
           verb: "GET",
+          path: "/a/:athanor/settings/account",
+          plug: "Phoenix.LiveView.Plug",
+          plug_opts: ":index",
+          auth: "browser_authenticated",
+          live_view: "PrismWeb.SettingsLive.AccountLive",
+          pipe_through: ["browser"]
+        },
+        %{
+          verb: "GET",
+          path: "/a/:athanor/settings/devices",
+          plug: "Phoenix.LiveView.Plug",
+          plug_opts: ":index",
+          auth: "browser_authenticated",
+          live_view: "PrismWeb.SettingsLive.DevicesLive",
+          pipe_through: ["browser"]
+        },
+        %{
+          verb: "GET",
+          path: "/a/:athanor/settings/memory",
+          plug: "Phoenix.LiveView.Plug",
+          plug_opts: ":index",
+          auth: "browser_authenticated",
+          live_view: "PrismWeb.SettingsLive.MemoryLive",
+          pipe_through: ["browser"]
+        },
+        %{
+          verb: "GET",
+          path: "/a/:athanor/settings/people",
+          plug: "Phoenix.LiveView.Plug",
+          plug_opts: ":index",
+          auth: "browser_authenticated",
+          live_view: "PrismWeb.SettingsLive.PeopleLive",
+          pipe_through: ["browser"]
+        },
+        %{
+          verb: "GET",
+          path: "/a/:athanor/settings/platform",
+          plug: "Phoenix.LiveView.Plug",
+          plug_opts: ":index",
+          auth: "browser_authenticated",
+          live_view: "PrismWeb.SettingsLive.PlatformLive",
+          pipe_through: ["browser"]
+        },
+        %{
+          verb: "GET",
+          path: "/a/:athanor/settings/preferences",
+          plug: "Phoenix.LiveView.Plug",
+          plug_opts: ":index",
+          auth: "browser_authenticated",
+          live_view: "PrismWeb.SettingsLive.PreferencesLive",
+          pipe_through: ["browser"]
+        },
+        %{
+          verb: "GET",
+          path: "/a/:athanor/settings/setup",
+          plug: "Phoenix.LiveView.Plug",
+          plug_opts: ":index",
+          auth: "browser_authenticated",
+          live_view: "PrismWeb.SettingsLive.SetupLive",
+          pipe_through: ["browser"]
+        },
+        %{
+          verb: "GET",
+          path: "/a/:athanor/settings/system",
+          plug: "Phoenix.LiveView.Plug",
+          plug_opts: ":index",
+          auth: "browser_authenticated",
+          live_view: "PrismWeb.SettingsLive.SystemLive",
+          pipe_through: ["browser"]
+        },
+        %{
+          verb: "GET",
           path: "/a/:athanor/tips",
           plug: "Phoenix.LiveView.Plug",
           plug_opts: ":index",

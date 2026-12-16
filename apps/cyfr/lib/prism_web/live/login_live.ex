@@ -544,8 +544,9 @@ defmodule PrismWeb.LoginLive do
   defp sentence(:passkey_waiting),
     do:
       "This browser's passkey is not on your account yet: it waits for approval. Approve " <>
-        "its code in Your devices, in the CYFR app or on your CYFR box's screen. With " <>
-        "neither, press Sign in with your account and add a passkey with your recovery code."
+        "its code in the CYFR app or on your CYFR box's screen, in Settings, under Devices. With " <>
+        "neither, press Sign in with your account and then Use your passkey: once it is " <>
+        "refused there, Use your recovery code shows."
 
   defp sentence(:too_many_waiting),
     do:
@@ -674,9 +675,8 @@ defmodule PrismWeb.LoginLive do
             <p data-test="setup-over-ssh" class="text-sm text-gray-300 leading-relaxed">
               Over SSH, <code class="text-gray-100">cyfr up</code>
               prints a link for the CYFR app alone: open that one in the app. For a browser,
-              <code class="text-gray-100">cyfr access browser</code>
-              lists the ways; run it again with the one you pick, such as <code class="text-gray-100">cyfr access browser tailnet</code>, and it prints the
-              setup link for your browser.
+              <code class="text-gray-100">cyfr access</code>
+              asks which way you want, starts it, and prints the setup link for your browser.
             </p>
           </div>
 
@@ -784,7 +784,7 @@ defmodule PrismWeb.LoginLive do
             >
               <p class="font-medium text-white">Approve this browser's passkey</p>
               <p>
-                In the CYFR app or on your CYFR box's screen, open Your devices, check that it
+                In the CYFR app or on your CYFR box's screen, open Settings, then Devices, check that it
                 shows the code
                 <span class="font-mono text-white" data-test="passkey-code">{@waiting}</span>
                 and approve it. Then sign in below with your passkey. If nobody approves it

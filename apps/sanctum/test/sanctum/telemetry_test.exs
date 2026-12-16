@@ -171,7 +171,8 @@ defmodule Sanctum.TelemetryTest do
                :execution_failed,
                :schedule_failed,
                :passkey_registered,
-               :passkey_recovered
+               :passkey_recovered,
+               :passkey_waiting
              ]
     end
 

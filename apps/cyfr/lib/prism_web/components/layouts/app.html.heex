@@ -4,7 +4,7 @@
 <div id="page-layer" class="pointer-events-none absolute inset-0 flex flex-col">
   <% mode = Prism.Mode.mode(assigns[:ui_mode]) %>
   <% overlay? = assigns[:overlay] != false %>
-  <!-- The chrome: brand, the drawer, the person — and in dev the live indicators. -->
+  <!-- The chrome: brand, Settings, the person — and in dev the live indicators. -->
   <%!-- The bar draws under Aqua's list and panel, so a sheet that fills a
         phone's screen covers it whole; while one of its menus is open the
         bar draws above them (`PrismWeb.CanvasLive`'s order). The mode it
@@ -33,8 +33,8 @@
   <div class="pointer-events-auto">
     <.flash_group flash={@flash} />
   </div>
-  <!-- The command palette (⌘⇧K, the topbar's search icon, the drawer's
-       Search… row). The companion JS hook listens for the shortcut and
+  <!-- The command palette (⌘⇧K, the topbar's search icon, Settings'
+       Search row). The companion JS hook listens for the shortcut and
        pushes toggle/close into this component. -->
   <div class="pointer-events-auto">
     <.live_component
@@ -48,33 +48,47 @@
     />
   </div>
 
-  <div class="pointer-events-auto">
-    <.drawer mode={mode} athanor_route={@athanor_route} active_nav={assigns[:active_nav]} />
-  </div>
-
-  <%!-- A Dashboard page: an overlay over the desktop's apps' area, from the
-        top bar to the shelf, which stays in reach. A panel inset on the
-        desk, the whole area in the hand. Opening one is a move within the
-        session, never a page load, so the desktop's frames keep running
-        under it; its close goes back to the desktop. --%>
+  <%!-- A Dashboard page: Settings' one window over the desktop's apps'
+        area, from the top bar to the shelf, which stays in reach. A window
+        on the desk, the whole area in the hand. Opening a page is a move
+        within the session, never a page load, so the desktop's frames keep
+        running under it; its close goes back to the desktop. --%>
   <section
     :if={overlay?}
     id="settings-overlay"
     aria-label={assigns[:page_title] || "Settings"}
     class="settings-overlay @container pointer-events-auto z-[65] flex overflow-hidden bg-gray-950 text-gray-200"
   >
-    <.sidebar
-      :if={Prism.Mode.dev?(mode)}
-      mode={mode}
-      athanor_route={@athanor_route}
-      active_nav={assigns[:active_nav]}
-    />
     <div class="relative flex min-w-0 flex-1 flex-col">
       <%!-- The close stands in a row of its own, so it covers none of the
             page's controls. It asks the desktop for the canvas it shows,
             whose thread's address the page moves to (`PrismWeb.ShellLive`,
             `show_canvas`). --%>
-      <div class="flex h-8 shrink-0 items-center justify-end border-b border-gray-800/60 px-2">
+      <div class="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-gray-800/60 px-3">
+        <% here = Nav.item(assigns[:active_nav]) %>
+        <nav id="settings-crumbs" aria-label="Breadcrumb" class="min-w-0 text-sm">
+          <ol class="flex min-w-0 items-center gap-2">
+            <li :if={here && here.key != "settings"} class="shrink-0">
+              <.link
+                id="settings-all"
+                navigate={Nav.href("/settings", @athanor_route)}
+                class="rounded px-1 py-1 text-gray-400 hover:bg-gray-800 hover:text-gray-200"
+              >
+                Settings
+              </.link>
+            </li>
+            <li
+              :if={here && here.key != "settings"}
+              aria-hidden="true"
+              class="shrink-0 text-gray-600"
+            >
+              ›
+            </li>
+            <li aria-current="page" class="truncate px-1 text-gray-200">
+              {(here && here.label) || assigns[:page_title] || "Settings"}
+            </li>
+          </ol>
+        </nav>
         <button
           id="settings-close"
           type="button"
@@ -86,7 +100,7 @@
           ×
         </button>
       </div>
-      <main class="@container relative flex min-h-0 flex-1 flex-col overflow-y-auto p-4 lg:@2xl:p-8">
+      <main class="@container relative flex min-h-0 flex-1 flex-col overflow-y-auto p-4 @2xl:p-8">
         <div
           id="page-loading"
           phx-hook="PageLoadingIndicator"

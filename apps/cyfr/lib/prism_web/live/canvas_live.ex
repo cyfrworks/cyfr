@@ -34,7 +34,7 @@ defmodule PrismWeb.CanvasLive do
   panel (70, `PrismWeb.AquaPanelLive`), so a sheet that fills a phone's
   screen covers the bar; the top bar while one
   of its menus is open (71), over the panels; the command palette (80); and
-  the drawer (`PrismWeb.Layouts`) and the system layer's prompts, which the
+  the system layer's prompts, which the
   browser draws in its top layer above every z-index. Raising an app
   restyles its wrapper and never moves it. A window or tile raised above a
   full app hides it (`Prism.Frames`); the full app keeps its placement
@@ -114,7 +114,7 @@ defmodule PrismWeb.CanvasLive do
   tincture shows, leaves a page over the desktop and moves the keyboard
   into its window, `frame_focus`), and the browser view and the
   playground window while minimised; and
-  room at the right end for the shell's gear and Aqua's one button
+  room at the right end for Aqua's one button
   (`PrismWeb.ShellLive`, `#shelf-end`). The hook
   reads a horizontal swipe on the shelf as a move to the next or the
   previous thread. The list is derived at each render from the frames the
@@ -600,8 +600,8 @@ defmodule PrismWeb.CanvasLive do
       </p>
 
       <%!-- The shelf is Prism's: no canvas draws or reaches it. Its left
-           end leaves room for the shell's own buttons, its right end for the
-           gear and Aqua's one button, which the shell draws. --%>
+           end leaves room for the shell's own buttons, its right end for
+           Aqua's one button, which the shell draws. --%>
       <nav
         :if={@shelf}
         id="canvas-shelf"
@@ -822,7 +822,7 @@ defmodule PrismWeb.CanvasLive do
   # a menu of minimise, Back to window (`window`, an app over the canvas
   # at a desk), Share (a tincture of the person's own), close and the
   # other open tinctures, each a push to the shell, and close. The
-  # menu is shown and hidden in the page alone, as the drawer is: its
+  # menu is shown and hidden in the page alone: its
   # `hidden` class, never the attribute (which the stylesheet hides with
   # `!important`), is what `JS.toggle`'s inline display overrides, and a
   # patch keeps what the toggle set, More's `aria-expanded` with it. Every

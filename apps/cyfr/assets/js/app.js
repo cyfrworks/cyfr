@@ -8,7 +8,6 @@ import IframeBridge from "./hooks/iframe_bridge"
 import CommandPalette from "./hooks/command_palette"
 import ShellPage from "./hooks/shell_page"
 import PageLoadingIndicator from "./hooks/page_loading_indicator"
-import OptimisticNav from "./hooks/optimistic_nav"
 import Thread from "./hooks/thread"
 import AquaChat from "./hooks/aqua_chat"
 import {AquaFloat, AquaPanel, AquaPanelKeys} from "./aqua_panel"
@@ -37,7 +36,6 @@ Hooks.IframeBridge = IframeBridge
 Hooks.CommandPalette = CommandPalette
 Hooks.ShellPage = ShellPage
 Hooks.PageLoadingIndicator = PageLoadingIndicator
-Hooks.OptimisticNav = OptimisticNav
 Hooks.Thread = Thread
 Hooks.AquaChat = AquaChat
 Hooks.AquaPanel = AquaPanel

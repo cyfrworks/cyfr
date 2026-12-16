@@ -89,8 +89,8 @@ defmodule Cyfr.PlatformSettingsTwoCyfrsTest do
 
   test "B's Settings page does not refresh on A's change, and refreshes on its own",
        %{a: a, b: b} do
-    view_a = settings_page!(:a, a)
-    view_b = settings_page!(:b, b)
+    view_a = settings_page!(:a, a, "platform")
+    view_b = settings_page!(:b, b, "platform")
     {:ok, %{revision: revision}} = Store.all(b)
     assert revision!(view_b) == revision
 
@@ -118,19 +118,21 @@ defmodule Cyfr.PlatformSettingsTwoCyfrsTest do
        %{a: a, b: b} do
     no_link = "An invitation link made here opens in a browser, at this CYFR's address."
 
-    view_b = settings_page!(:b, b, "?setup=1")
+    view_b = settings_page!(:b, b, "people")
     assert has_element?(view_b, ~s([data-test="invitation-no-link"]), no_link)
     refute has_element?(view_b, ~s([data-test="invitation-private"]))
     refute has_element?(view_b, ~s([data-test="invitation-server-link-none"]))
 
+    setup_b = settings_page!(:b, b, "setup")
+
     assert has_element?(
-             view_b,
+             setup_b,
              ~s([data-test="setup-reach-how"]),
              "People come in from a browser at its browser address, where an invitation link opens."
            )
 
-    refute has_element?(view_b, ~s([data-test="setup-reach-how"]), "by this CYFR's link")
-    refute has_element?(view_b, ~s([data-test="setup-reach-how"]), "not connected")
+    refute has_element?(setup_b, ~s([data-test="setup-reach-how"]), "by this CYFR's link")
+    refute has_element?(setup_b, ~s([data-test="setup-reach-how"]), "not connected")
 
     # A thread's invitation form at B says the same.
     {:ok, thread} = Sanctum.SharedThreads.create(b, Arca.Test.Actor.owner_id(), "Plans")
@@ -141,7 +143,7 @@ defmodule Cyfr.PlatformSettingsTwoCyfrsTest do
 
     # The control: A, which has a private address, tells how to send its
     # link, not yet connected here.
-    view_a = settings_page!(:a, a, "?setup=1")
+    view_a = settings_page!(:a, a, "people")
     assert has_element?(view_a, ~s([data-test="invitation-private"]), "send them this")
 
     assert has_element?(
@@ -151,19 +153,18 @@ defmodule Cyfr.PlatformSettingsTwoCyfrsTest do
            )
 
     refute has_element?(view_a, ~s([data-test="invitation-no-link"]))
-    assert has_element?(view_a, ~s([data-test="setup-reach-how"]))
     assert has_element?(view_a, "#invite-cyfr")
     refute has_element?(view_a, "#invite-cyfr", no_link)
   end
 
   test "Settings' invitation form at B, which can have no link, asks for no CYFR app's request; A's does",
        %{a: a, b: b} do
-    view_b = settings_page!(:b, b)
+    view_b = settings_page!(:b, b, "people")
     assert has_element?(view_b, ~s(#invitation-form input[name="name"]))
     refute has_element?(view_b, ~s(#invitation-form input[name="request"]))
     refute render(view_b) =~ "Their CYFR app&#39;s request"
 
-    view_a = settings_page!(:a, a)
+    view_a = settings_page!(:a, a, "people")
     assert has_element?(view_a, ~s(#invitation-form input[name="request"]))
   end
 
@@ -218,11 +219,10 @@ defmodule Cyfr.PlatformSettingsTwoCyfrsTest do
   end
 
   # The seeded athanor's owner, an administrator of `instance` signed in
-  # at its host, on that athanor's Settings page (`query`, its setup open
-  # by "?setup=1").
-  defp settings_page!(side, instance, query \\ "") do
+  # at its host, on the page `page` of that athanor's Settings.
+  defp settings_page!(side, instance, page) do
     {:ok, athanor} = Sanctum.Tenancy.Athanors.get(instance, Sanctum.TestContext.athanor_id())
-    path = PrismWeb.Focus.path(Sanctum.Tenancy.Athanors.route_slug(athanor), "/settings") <> query
+    path = PrismWeb.Focus.path(Sanctum.Tenancy.Athanors.route_slug(athanor), "/settings/" <> page)
     {:ok, view, _html} = side |> signed_in!(instance) |> live(path)
 
     # The page paints, then loads: the listing is read once `:load` is served.

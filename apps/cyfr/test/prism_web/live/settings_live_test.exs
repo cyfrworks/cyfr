@@ -3,8 +3,10 @@
 
 defmodule PrismWeb.SettingsLiveTest do
   @moduledoc """
-  Settings: the door and the platform settings are the operator's
-  sections and nobody else's; the lite/dev preference is every person's
+  Settings: the window of icons, whose breadcrumb leads back to it from
+  every page, and Settings' own pages. The People, Platform, Memory and
+  Setup pages are the administrator's and refuse anyone else at their
+  addresses too; the lite/dev preference is every person's
   own. The person's name and their account's identifier are shown, and
   every key of their account is listed, a passkey by its maker and a
   device by its name, with the person's sessions here under each, each
@@ -18,15 +20,90 @@ defmodule PrismWeb.SettingsLiveTest do
   alias PrismWeb.MemoryWords
   alias Sanctum.Test.RegistryStub
 
+  @administrators ~w(people platform memory setup)
+
+  defp icons(view) do
+    for item <- PrismWeb.Nav.items("dev", true),
+        has_element?(view, "#" <> PrismWeb.Nav.dom_id("settings-icon", item.key)),
+        do: item.key
+  end
+
+  describe "the window" do
+    test "holds each page of the person's mode as an icon, the administrators' and the developer's for neither",
+         %{conn: conn} do
+      person = test_user()
+      {view, _html} = conn |> log_in_user(person) |> mount_athanor("/settings")
+
+      assert icons(view) ==
+               ~w(account devices preferences files schedules vault api_keys webhooks programs
+                  mcp_servers system tips legal)
+
+      assert has_element?(view, "#settings-person", "@" <> person.namespace)
+      assert has_element?(view, ~s(#settings-search[phx-click*="command-palette"]))
+      refute has_element?(view, "#settings-all")
+
+      # Aqua's page is the top bar's.
+      assert has_element?(find_live_child(view, "topbar"), "#aqua-link")
+
+      {:ok, row} = Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), person.user_id)
+
+      {:ok, _} =
+        Sanctum.Tenancy.Users.put_prefs(Arca.Test.SuiteBoot.instance(), row, %{"mode" => "dev"})
+
+      {view, _html} = build_conn() |> log_in_user(person) |> mount_athanor("/settings")
+      assert "executions" in icons(view)
+      assert "reports" in icons(view)
+      assert Enum.filter(icons(view), &(&1 in @administrators)) == []
+    end
+
+    test "an icon opens its page in the same window, and the breadcrumb leads back to all",
+         %{conn: conn} do
+      ops = test_user()
+      {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
+      conn = log_in_user(conn, ops)
+      {view, _html} = mount_athanor(conn, "/settings")
+      assert Enum.filter(icons(view), &(&1 in @administrators)) == @administrators
+
+      for key <- icons(view) do
+        {view, _html} = mount_athanor(conn, "/settings")
+        icon = view |> element("#" <> PrismWeb.Nav.dom_id("settings-icon", key))
+        {:ok, page, _html} = icon |> render_click() |> follow_redirect(conn)
+        label = PrismWeb.Nav.item(key).label
+
+        assert has_element?(page, "#settings-overlay #settings-crumbs [aria-current]", label), key
+
+        {:ok, all, _html} =
+          page |> element("#settings-all") |> render_click() |> follow_redirect(conn)
+
+        assert has_element?(all, "#settings-icon-" <> String.replace(key, "_", "-")), key
+        Cyfr.Test.Sandbox.end_views()
+      end
+    end
+
+    test "an administrators' page refuses anyone else at its address, and draws none of itself",
+         %{conn: conn} do
+      conn = log_in_user(conn, test_user())
+
+      for key <- @administrators do
+        {view, _html} = mount_athanor(conn, "/settings/" <> key)
+        assert has_element?(view, ~s([data-test="administrators-only"])), key
+        refute has_element?(view, "#settings section"), key
+      end
+    end
+  end
+
   test "the door section is shown to a platform admin and to nobody else", %{conn: conn} do
     person = test_user()
-    {view, html} = conn |> log_in_user(person) |> mount_athanor("/settings")
+    {view, html} = conn |> log_in_user(person) |> mount_athanor("/settings/people")
     refute html =~ "Server allowlist"
     refute has_element?(view, "button[phx-click=door_allow]")
 
     ops = test_user()
     {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
-    {admin_view, admin_html} = build_conn() |> log_in_user(ops) |> mount_athanor("/settings")
+
+    {admin_view, admin_html} =
+      build_conn() |> log_in_user(ops) |> mount_athanor("/settings/people")
+
     assert admin_html =~ "Server allowlist"
 
     # Every person here is an account's, admitted by an allow, `*` or an
@@ -99,7 +176,7 @@ defmodule PrismWeb.SettingsLiveTest do
       ctx = Sanctum.TestContext.session!(ops.user_id)
       {:ok, %{invitation: threaded}} = Sanctum.Invitations.create(ctx, thread.id)
 
-      {view, html} = conn |> log_in_user(ops) |> mount_athanor("/settings")
+      {view, html} = conn |> log_in_user(ops) |> mount_athanor("/settings/people")
       assert html =~ "Invitation links"
 
       # Before any link is made, the form says what Settings' setup says:
@@ -200,7 +277,7 @@ defmodule PrismWeb.SettingsLiveTest do
       assert has_element?(view, revoke)
 
       # Shown once: the page read again lists the link and no longer shows it.
-      {again, html} = build_conn() |> log_in_user(ops) |> mount_athanor("/settings")
+      {again, html} = build_conn() |> log_in_user(ops) |> mount_athanor("/settings/people")
       refute has_element?(again, ~s([data-test="invitation-new"]))
       refute html =~ code
 
@@ -227,7 +304,7 @@ defmodule PrismWeb.SettingsLiveTest do
       ctx = Sanctum.TestContext.session!(ops.user_id)
       {:ok, %{invitation: other}} = Sanctum.Invitations.create(ctx, nil, "uj-other")
 
-      {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings")
+      {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings/people")
       view |> form("#invitation-form", %{"name" => "uj-rook"}) |> render_submit()
       assert has_element?(view, ~s([data-test="invitation-link"]))
 
@@ -265,7 +342,7 @@ defmodule PrismWeb.SettingsLiveTest do
       ctx = Sanctum.TestContext.session!(ops.user_id)
       {:ok, %{invitation: link}} = Sanctum.Invitations.create(ctx, nil, "uj-used")
 
-      {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings")
+      {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings/people")
       revoke = ~s([data-test="invitation-revoke"][phx-value-id="#{link.id}"])
       view |> element(revoke) |> render_click()
       assert ask_card(view) == revoke_ask("uj-used")
@@ -285,7 +362,7 @@ defmodule PrismWeb.SettingsLiveTest do
     test "a person who is not the administrator sees their own thread links with Revoke, and makes none here",
          %{conn: conn} do
       person = test_user()
-      {view, html} = conn |> log_in_user(person) |> mount_athanor("/settings")
+      {view, html} = conn |> log_in_user(person) |> mount_athanor("/settings/account")
       refute html =~ "Invitation links"
       refute has_element?(view, ~s([data-test="invite-cyfr"]))
 
@@ -299,7 +376,7 @@ defmodule PrismWeb.SettingsLiveTest do
       ctx = Sanctum.TestContext.session!(person.user_id)
       {:ok, %{invitation: invitation}} = Sanctum.Invitations.create(ctx, thread.id, "uj-oren")
 
-      {view, _html} = build_conn() |> log_in_user(person) |> mount_athanor("/settings")
+      {view, _html} = build_conn() |> log_in_user(person) |> mount_athanor("/settings/account")
       assert has_element?(view, ~s(#invite-cyfr tr), ~r/uj-oren\s*Crew thread\s*pending/)
       refute has_element?(view, ~s([data-test="invitation-create"]))
 
@@ -323,10 +400,10 @@ defmodule PrismWeb.SettingsLiveTest do
     mira = test_user()
     {:ok, mira_row} = Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), mira.user_id)
 
-    {view, _html} = conn |> log_in_user(mira) |> mount_athanor("/settings")
+    {view, _html} = conn |> log_in_user(mira) |> mount_athanor("/settings/people")
     refute has_element?(view, "#allowlist")
 
-    {view, _html} = build_conn() |> log_in_user(ops) |> mount_athanor("/settings")
+    {view, _html} = build_conn() |> log_in_user(ops) |> mount_athanor("/settings/people")
 
     admins =
       view |> render() |> LazyHTML.from_fragment() |> LazyHTML.query(~s([data-test="admin"]))
@@ -351,7 +428,7 @@ defmodule PrismWeb.SettingsLiveTest do
       )
 
     # Mira, now an administrator, sees the allowlist and changes it.
-    {view, _html} = build_conn() |> log_in_user(mira) |> mount_athanor("/settings")
+    {view, _html} = build_conn() |> log_in_user(mira) |> mount_athanor("/settings/people")
     assert has_element?(view, "#allowlist")
     assert has_element?(view, ~s([data-test="admin"][data-id="#{mira.user_id}"]))
 
@@ -387,7 +464,7 @@ defmodule PrismWeb.SettingsLiveTest do
     assert Sanctum.Tenancy.platform_admin?(Arca.Test.SuiteBoot.instance(), mira.user_id)
   end
 
-  test "the page says in words what Mode, the request card, a setting and the sign-in are, and Remove asks first",
+  test "the pages say in words what Mode, the request card, a setting and the sign-in are, and Remove asks first",
        %{conn: conn} do
     ops = test_user()
     {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
@@ -395,26 +472,29 @@ defmodule PrismWeb.SettingsLiveTest do
     {:ok, wildcard} =
       Sanctum.Door.Store.allow(Arca.Test.SuiteBoot.instance(), "wildcard", "*", ops.user_id)
 
-    {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings")
+    conn = log_in_user(conn, ops)
+    {preferences, _html} = mount_athanor(conn, "/settings/preferences")
+    words = "Executions, where each run's failure says why"
+    assert has_element?(preferences, ~s(#mode-words [data-test="mode-dev"]), words)
+    assert has_element?(preferences, ~s(#mode-words [data-test="mode-lite"]), "everyday work")
 
-    assert has_element?(view, "#mode-words", "Executions, where each run's failure says why")
+    {system, _html} = mount_athanor(conn, "/settings/system")
+    assert has_element?(system, "#request-stats h3", "Your requests, last hour")
+    assert has_element?(system, "#request-stats", "Nobody's athanor but yours is counted here.")
 
-    # The lite words name every page lite's menu lists, and the dev words none of them.
-    for %{label: label} <- PrismWeb.Nav.items("lite") do
-      assert has_element?(view, ~s(#mode-words [data-test="mode-lite"]), label)
-      refute has_element?(view, ~s(#mode-words [data-test="mode-dev"]), label)
-    end
-
-    assert has_element?(view, "#request-stats h3", "Your requests, last hour")
-    assert has_element?(view, "#request-stats", "Nobody's athanor but yours is counted here.")
     # Every session's, the CYFR app's among them: no browser is named.
-    assert view |> element(~s([data-test="auth-method"])) |> render() |> words() == "your account"
+    {account, _html} = mount_athanor(conn, "/settings/account")
+
+    assert account |> element(~s([data-test="auth-method"])) |> render() |> words() ==
+             "your account"
 
     {:ok, %Cyfr.Platform.Settings.Roster.Entry{doc: doc}} =
       Cyfr.Platform.Settings.Roster.fetch("max_athanors")
 
-    assert has_element?(view, ~s([data-test="setting-doc"]), doc)
+    {platform, _html} = mount_athanor(conn, "/settings/platform")
+    assert has_element?(platform, ~s([data-test="setting-doc"]), doc)
 
+    {view, _html} = mount_athanor(conn, "/settings/people")
     remove = ~s([data-test="door-remove"][phx-value-id="#{wildcard.id}"])
     view |> element(remove) |> render_click()
 
@@ -423,10 +503,9 @@ defmodule PrismWeb.SettingsLiveTest do
     assert has_element?(view, remove)
 
     for html <- [
-          view |> element("#mode-words") |> render(),
-          view |> element("#request-stats") |> render(),
-          view |> element(~s([data-test="api-keys-link"])) |> render(),
-          view |> element("#host-decisions") |> render()
+          preferences |> element("#mode-words") |> render(),
+          system |> element("#request-stats") |> render(),
+          platform |> element("#host-decisions") |> render()
         ],
         do: PrismWeb.Vocabulary.refute_vocabulary(html)
   end
@@ -441,7 +520,7 @@ defmodule PrismWeb.SettingsLiveTest do
     other = "per_" <> Prima.Digest.sha256_hex("other-#{System.unique_integer([:positive])}")
     {:ok, theirs} = Sanctum.Door.Store.allow(instance, "identifier", other, ops.user_id)
 
-    {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings")
+    {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings/people")
 
     assert {:error, :platform_admin} = Sanctum.Door.Store.remove(instance, own.id, "allow")
     assert has_element?(view, "#allowlist tr", identifier)
@@ -458,7 +537,7 @@ defmodule PrismWeb.SettingsLiveTest do
     {:ok, _} =
       Sanctum.Door.Store.allow(Arca.Test.SuiteBoot.instance(), "wildcard", "*", ops.user_id)
 
-    {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings")
+    {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings/people")
 
     headers =
       view
@@ -480,18 +559,11 @@ defmodule PrismWeb.SettingsLiveTest do
     assert has_element?(view, ~s(#allowlist td:last-child[data-label="Entry"][class~="block"]))
   end
 
-  test "the page links to API Keys", %{conn: conn} do
-    person = test_user()
-    {view, _html} = conn |> log_in_user(person) |> mount_athanor("/settings")
-
-    assert has_element?(view, ~s([data-test="api-keys-link"] a[href$="/api-keys"]))
-  end
-
   test "the request card names the page where a failed request with no execution is read", %{
     conn: conn
   } do
     person = test_user()
-    {view, _html} = conn |> log_in_user(person) |> mount_athanor("/settings")
+    {view, _html} = conn |> log_in_user(person) |> mount_athanor("/settings/system")
 
     assert has_element?(
              view,
@@ -503,7 +575,8 @@ defmodule PrismWeb.SettingsLiveTest do
 
     # A failed call that starts no execution: revoking an invitation that
     # does not exist.
-    render_click(view, "invitation_revoke", %{"id" => "inv_missing"})
+    {account, _html} = build_conn() |> log_in_user(person) |> mount_athanor("/settings/account")
+    render_click(account, "invitation_revoke", %{"id" => "inv_missing"})
 
     {activities, _html} = build_conn() |> log_in_user(person) |> mount_athanor("/activities")
     assert has_element?(activities, "tr", ~r/invitation\.revoke.*failed/s)
@@ -534,7 +607,7 @@ defmodule PrismWeb.SettingsLiveTest do
         request_id: request_id
       )
 
-    {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings")
+    {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings/platform")
     assert has_element?(view, "#host-decisions tr", ~r/tools\.list\s*refused/)
 
     view
@@ -550,7 +623,7 @@ defmodule PrismWeb.SettingsLiveTest do
 
     # Someone who is not the administrator sees neither.
     person = test_user()
-    {view, _html} = build_conn() |> log_in_user(person) |> mount_athanor("/settings")
+    {view, _html} = build_conn() |> log_in_user(person) |> mount_athanor("/settings/platform")
     refute has_element?(view, "#host-decisions")
   end
 
@@ -560,7 +633,7 @@ defmodule PrismWeb.SettingsLiveTest do
        %{conn: conn} do
     ops = test_user()
     {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
-    {view, html} = conn |> log_in_user(ops) |> mount_athanor("/settings")
+    {view, html} = conn |> log_in_user(ops) |> mount_athanor("/settings/people")
 
     assert html =~ "Server allowlist"
 
@@ -596,7 +669,7 @@ defmodule PrismWeb.SettingsLiveTest do
       "down" => :close
     })
 
-    {view, html} = conn |> log_in_user(ops) |> mount_athanor("/settings")
+    {view, html} = conn |> log_in_user(ops) |> mount_athanor("/settings/people")
 
     assert has_element?(
              view,
@@ -680,7 +753,7 @@ defmodule PrismWeb.SettingsLiveTest do
     {:ok, _} =
       Sanctum.Door.Store.allow(Arca.Test.SuiteBoot.instance(), "wildcard", "*", ops.user_id)
 
-    {view, _html} = build_conn() |> log_in_user(ops) |> mount_athanor("/settings")
+    {view, _html} = build_conn() |> log_in_user(ops) |> mount_athanor("/settings/people")
 
     assert has_element?(view, "th", "Name")
 
@@ -707,7 +780,7 @@ defmodule PrismWeb.SettingsLiveTest do
     person = test_user()
     {:ok, identifier} = Sanctum.Tenancy.Users.identifier(instance, person.user_id)
 
-    {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings")
+    {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings/people")
 
     # The deny and the allow name the same account, so the allow lets them in.
     door_entry(view, "door_deny", identifier)
@@ -736,7 +809,7 @@ defmodule PrismWeb.SettingsLiveTest do
     {:ok, _} =
       Sanctum.Door.Store.allow(Arca.Test.SuiteBoot.instance(), "wildcard", "*", ops.user_id)
 
-    {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings")
+    {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings/people")
     assert has_element?(view, "#admins [data-test=admin]")
 
     Arca.Repo.query!("ALTER TABLE server_allowlist RENAME TO server_allowlist_unavailable")
@@ -760,7 +833,7 @@ defmodule PrismWeb.SettingsLiveTest do
     {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
     id = "per_" <> Prima.Digest.sha256_hex("asked-allow-#{System.unique_integer([:positive])}")
 
-    {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings")
+    {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings/people")
     door_entry(view, "door_allow", id)
 
     assert ask_card(view) == owner_ask("door.allow", id, "Allow")
@@ -799,7 +872,7 @@ defmodule PrismWeb.SettingsLiveTest do
         RegistryStub.refusal(:handle_not_found)
     end)
 
-    {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings")
+    {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings/people")
     door_entry(view, "door_deny", "@robin")
     assert ask_card(view).title =~ "@robin"
 
@@ -821,7 +894,7 @@ defmodule PrismWeb.SettingsLiveTest do
     {:ok, _} = Sanctum.Door.Store.allow(instance, "wildcard", "*", ops.user_id)
     {:ok, deny} = Sanctum.Door.Store.deny(instance, "identifier", id, ops.user_id)
 
-    {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings")
+    {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings/people")
     view |> element(~s([data-test="door-remove"][phx-value-id="#{deny.id}"])) |> render_click()
 
     assert answer_ask(view) =~ "The entry is removed."
@@ -839,7 +912,7 @@ defmodule PrismWeb.SettingsLiveTest do
     {:ok, _} = Sanctum.Door.Store.allow(instance, "wildcard", "*", ops.user_id)
     {:ok, allow} = Sanctum.Door.Store.allow(instance, "identifier", id, ops.user_id)
 
-    {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings")
+    {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings/people")
     view |> element(~s([data-test="door-remove"][phx-value-id="#{allow.id}"])) |> render_click()
     assert ask_card(view).title =~ id
 
@@ -894,7 +967,7 @@ defmodule PrismWeb.SettingsLiveTest do
     Arca.Repo.query!("ALTER TABLE invitations RENAME TO invitations_unavailable")
 
     ExUnit.CaptureLog.capture_log(fn ->
-      {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings")
+      {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings/people")
       send(self(), {:view, view})
     end)
 
@@ -923,8 +996,7 @@ defmodule PrismWeb.SettingsLiveTest do
       {:ok, _} =
         Sanctum.Door.Store.allow(Arca.Test.SuiteBoot.instance(), "wildcard", "*", ops.user_id)
 
-      {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings")
-      %{view: view}
+      %{conn: log_in_user(conn, ops)}
     end
 
     # The page reads again; its process answers the render only after.
@@ -938,7 +1010,8 @@ defmodule PrismWeb.SettingsLiveTest do
     end
 
     test "the allowlist and its requests each say they could not be read, never No entries",
-         %{view: view} do
+         %{conn: conn} do
+      {view, _html} = mount_athanor(conn, "/settings/people")
       assert has_element?(view, ~s([data-test="door-entry-name"]))
       Arca.Repo.query!("ALTER TABLE server_allowlist RENAME TO server_allowlist_unavailable")
       html = read_again(view)
@@ -957,7 +1030,8 @@ defmodule PrismWeb.SettingsLiveTest do
 
     test "the platform settings that could not be read show no revision as current, and no " <>
            "setting to save",
-         %{view: view} do
+         %{conn: conn} do
+      {view, _html} = mount_athanor(conn, "/settings/platform")
       assert has_element?(view, "#settings-revision", ~r/Store revision \d+/)
       Arca.Repo.query!("ALTER TABLE platform_settings RENAME TO platform_settings_unavailable")
       read_again(view)
@@ -974,7 +1048,8 @@ defmodule PrismWeb.SettingsLiveTest do
     end
 
     test "the host's decisions that could not be read say so, never that there are none",
-         %{view: view} do
+         %{conn: conn} do
+      {view, _html} = mount_athanor(conn, "/settings/platform")
       Arca.Repo.query!("ALTER TABLE decision_logs RENAME TO decision_logs_unavailable")
       html = read_again(view)
 
@@ -991,7 +1066,7 @@ defmodule PrismWeb.SettingsLiveTest do
   test "a refused deny is shown as the door gives it, with nothing over it", %{conn: conn} do
     ops = test_user()
     {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
-    {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings")
+    {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings/people")
 
     door_entry(view, "door_deny", ops.user_id)
     refused = answer_ask(view)
@@ -1058,7 +1133,7 @@ defmodule PrismWeb.SettingsLiveTest do
     {:ok, :created, _} =
       Sanctum.Door.Store.request(Arca.Test.SuiteBoot.instance(), "identifier", asked, ops.user_id)
 
-    {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings")
+    {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings/people")
 
     assert has_element?(
              view,
@@ -1101,12 +1176,12 @@ defmodule PrismWeb.SettingsLiveTest do
     Application.put_env(:cyfr, :deployment_pinned, [{"max_athanors", 5}])
 
     person = test_user()
-    {_view, html} = conn |> log_in_user(person) |> mount_athanor("/settings")
+    {_view, html} = conn |> log_in_user(person) |> mount_athanor("/settings/platform")
     refute html =~ "Platform settings"
 
     ops = test_user()
     {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
-    {view, html} = build_conn() |> log_in_user(ops) |> mount_athanor("/settings")
+    {view, html} = build_conn() |> log_in_user(ops) |> mount_athanor("/settings/platform")
 
     assert html =~ "Platform settings"
     assert html =~ "reaches new and refreshed work at once"
@@ -1174,7 +1249,7 @@ defmodule PrismWeb.SettingsLiveTest do
         for _ <- 1..2 do
           ops = test_user()
           {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
-          {view, _} = build_conn() |> log_in_user(ops) |> mount_athanor("/settings")
+          {view, _} = build_conn() |> log_in_user(ops) |> mount_athanor("/settings/platform")
           view
         end
 
@@ -1220,7 +1295,7 @@ defmodule PrismWeb.SettingsLiveTest do
 
   test "the mode preference is written to the person's row", %{conn: conn} do
     person = test_user()
-    {view, _} = conn |> log_in_user(person) |> mount_athanor("/settings")
+    {view, _} = conn |> log_in_user(person) |> mount_athanor("/settings/preferences")
 
     view |> element("button[phx-click=set_mode][phx-value-mode=lite]") |> render_click()
     {:ok, user} = Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), person.user_id)
@@ -1242,7 +1317,7 @@ defmodule PrismWeb.SettingsLiveTest do
     {:ok, _} =
       Sanctum.Tenancy.Users.put_prefs(Arca.Test.SuiteBoot.instance(), row, %{"mode" => "dev"})
 
-    {view, _} = mount_athanor(conn, "/settings")
+    {view, _} = mount_athanor(conn, "/settings/preferences")
     counters = ~s(#live-indicators[class*="[[data-mode=lite]_&]:hidden"])
     assert view |> find_live_child("topbar") |> has_element?(counters)
     assert has_element?(view, ~s(#chrome-top[data-mode="dev"]))
@@ -1262,7 +1337,7 @@ defmodule PrismWeb.SettingsLiveTest do
     test "shows the name this CYFR recorded and the account's identifier", %{conn: conn} do
       person = test_user()
       %{identifier: identifier} = Sanctum.TestContext.account!(person.user_id)
-      {view, _html} = conn |> log_in_user(person) |> mount_athanor("/settings")
+      {view, _html} = conn |> log_in_user(person) |> mount_athanor("/settings/account")
 
       assert view |> element(~s([data-test="identity-name"])) |> render() =~
                "@" <> person.namespace
@@ -1289,7 +1364,9 @@ defmodule PrismWeb.SettingsLiveTest do
         dir.url
       )
 
-      {view, _html} = conn |> log_in_user(person, claim: false) |> mount_athanor("/settings")
+      {view, _html} =
+        conn |> log_in_user(person, claim: false) |> mount_athanor("/settings/account")
+
       refute has_element?(view, ~s([data-test="identity-name"]))
       card = view |> element(~s([data-test="identity"])) |> render()
       assert card =~ "Finish your name"
@@ -1320,7 +1397,7 @@ defmodule PrismWeb.SettingsLiveTest do
     end
   end
 
-  describe "keys on your account" do
+  describe "your devices" do
     @apple "fbfc3007-154e-4ecc-8c0b-6e020557d7bd"
     @safari "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15"
 
@@ -1406,7 +1483,7 @@ defmodule PrismWeb.SettingsLiveTest do
     # When a key was added, as its row's time names the instant, in ms.
     defp added_at(view, kid) do
       [at | _signed_in] =
-        view |> element(~s([data-test="key"][data-kid="#{kid}"])) |> render() |> times()
+        view |> element(~s([data-test="device"][data-kid="#{kid}"])) |> render() |> times()
 
       {:ok, at, 0} = DateTime.from_iso8601(at)
       DateTime.to_unix(at, :millisecond)
@@ -1429,21 +1506,22 @@ defmodule PrismWeb.SettingsLiveTest do
       {own, _own_id} = keyed_session!(person, passkey_kid, @safari)
       {_terminal, terminal_id} = keyed_session!(person, device_kid, nil)
 
-      {view, _html} = conn |> signed_in_as(own) |> mount_athanor("/settings")
-      card = text(view, ~s([data-test="keys"]))
-      assert card =~ "Keys on your account"
-      refute card =~ "Devices connected here"
-      refute card =~ "Sign out this passkey"
-      refute card =~ "Sign out this device"
-      PrismWeb.Vocabulary.refute_vocabulary(view |> element(~s([data-test="keys"])) |> render())
+      {view, _html} = conn |> signed_in_as(own) |> mount_athanor("/settings/devices")
+      card = text(view, ~s([data-test="devices"]))
 
-      passkey_row = text(view, ~s([data-test="key"][data-kid="#{passkey_kid}"]))
+      PrismWeb.Vocabulary.refute_vocabulary(
+        view
+        |> element(~s([data-test="devices"]))
+        |> render()
+      )
+
+      passkey_row = text(view, ~s([data-test="device"][data-kid="#{passkey_kid}"]))
       assert passkey_row =~ "Apple Passwords passkey, added"
       assert added_at(view, passkey_kid) == passkey_added.at
       assert passkey_row =~ "Safari on macOS"
       assert passkey_row =~ "(this session)"
 
-      device_row = text(view, ~s([data-test="key"][data-kid="#{device_kid}"]))
+      device_row = text(view, ~s([data-test="device"][data-kid="#{device_kid}"]))
       assert device_row =~ "Moon&#39;s terminal, added"
       assert added_at(view, device_kid) == device_added.at
 
@@ -1452,14 +1530,27 @@ defmodule PrismWeb.SettingsLiveTest do
       # but as an element's text until the page's script runs.
       refute String.replace(card, ~r{<time [^>]*data-local.*?</time>}s, "") =~ "UTC"
 
-      for time <- view |> element(~s([data-test="keys"])) |> render() |> times(),
+      for time <- view |> element(~s([data-test="devices"])) |> render() |> times(),
           do: assert({:ok, _at, 0} = DateTime.from_iso8601(time))
 
       refute device_row =~ "(this session)"
 
+      # One row for the device's key, its client here and its session: the
+      # two lists join on the key.
       assert view
-             |> element(~s([data-test="keys-account"]))
-             |> render() =~ ~s(href="#{dir.url}/account/devices")
+             |> render()
+             |> LazyHTML.from_fragment()
+             |> LazyHTML.query(~s([data-test="device"]))
+             |> Enum.count() == 2
+
+      here = ~s([data-test="device"][data-kid="#{device_kid}"] )
+      assert has_element?(view, here <> ~s([data-test="pairing-remove"]), "Remove from this CYFR")
+
+      assert has_element?(
+               view,
+               here <> ~s([data-test="device-account"][href="#{dir.url}/account/devices"]),
+               "Remove from your account"
+             )
 
       # A session signs out alone: the terminal's goes, its key stays listed.
       view
@@ -1467,7 +1558,7 @@ defmodule PrismWeb.SettingsLiveTest do
       |> render_click()
 
       refute has_element?(view, ~s([data-test="session"][data-id="#{terminal_id}"]))
-      assert has_element?(view, ~s([data-test="key"][data-kid="#{device_kid}"]))
+      assert has_element?(view, ~s([data-test="device"][data-kid="#{device_kid}"]))
       assert render(view) =~ "Signed out."
     end
 
@@ -1478,7 +1569,7 @@ defmodule PrismWeb.SettingsLiveTest do
 
       conn = log_in_user(conn, person)
       {own, own_id} = keyed_session!(person, device_kid, @safari)
-      {view, _html} = conn |> signed_in_as(own) |> mount_athanor("/settings")
+      {view, _html} = conn |> signed_in_as(own) |> mount_athanor("/settings/devices")
 
       view |> element(~s([data-test="session-end"][phx-value-id="#{own_id}"])) |> render_click()
       assert_redirect(view, "/login")
@@ -1557,7 +1648,7 @@ defmodule PrismWeb.SettingsLiveTest do
            "and changes nothing" do
       admin = person!(true)
       Cyfr.Test.SanctumValues.browser!({:tailnet, "https://cyfr.tail1234.ts.net"})
-      {view, _html} = mount_athanor(admin.conn, "/settings?setup=1", admin.own)
+      {view, _html} = mount_athanor(admin.conn, "/settings/setup", admin.own)
 
       # With a browser address, a link opens anywhere, and the form says nothing of this computer.
       refute has_element?(view, ~s([data-test="invitation-form-local"]))
@@ -1584,7 +1675,7 @@ defmodule PrismWeb.SettingsLiveTest do
 
       # With no browser address the kind is none and the address says so.
       Cyfr.Test.SanctumValues.browser!(nil)
-      {view, _html} = mount_athanor(admin.conn, "/settings?setup=1", admin.own)
+      {view, _html} = mount_athanor(admin.conn, "/settings/setup", admin.own)
 
       assert texts(view, ~s([data-test="setup-reach-now"] dd)) ==
                ["none", Sanctum.private_address(Arca.Test.SuiteBoot.instance()), "None"]
@@ -1592,7 +1683,7 @@ defmodule PrismWeb.SettingsLiveTest do
       assert texts(view, ~s([data-test="setup-reach-how"])) == [
                "No one on another computer can come in yet: this CYFR has no browser address, " <>
                  "and its link is not connected. A browser needs a browser address: cyfr access " <>
-                 "browser gives it one. On the machine that runs CYFR, the CYFR app's Ways in, or " <>
+                 "gives it one. On the machine that runs CYFR, the CYFR app's Ways in, or " <>
                  "cyfr access, changes how it is reached."
              ]
 
@@ -1601,18 +1692,18 @@ defmodule PrismWeb.SettingsLiveTest do
       # With the link connected, the usual case since the first run turns
       # it on, people come in with the CYFR app by it, from anywhere.
       :ok = Sanctum.Link.channel_open(Arca.Test.SuiteBoot.instance(), "cyfr://link/1/4000/setup")
-      {view, _html} = mount_athanor(admin.conn, "/settings?setup=1", admin.own)
+      {view, _html} = mount_athanor(admin.conn, "/settings/setup", admin.own)
 
       assert texts(view, ~s([data-test="setup-reach-how"])) == [
                "People come in with the CYFR app by this CYFR's link: their app shows a " <>
                  "request, which you paste into the invitation form, and the link it makes " <>
-                 "admits that app alone. A browser needs a browser address: cyfr access browser " <>
+                 "admits that app alone. A browser needs a browser address: cyfr access " <>
                  "gives it one. On the machine that runs CYFR, the CYFR app's Ways in, or cyfr " <>
                  "access, changes how it is reached."
              ]
 
       Cyfr.Test.SanctumValues.browser!({:tailnet, "https://cyfr.tail1234.ts.net"})
-      {view, _html} = mount_athanor(admin.conn, "/settings?setup=1", admin.own)
+      {view, _html} = mount_athanor(admin.conn, "/settings/setup", admin.own)
 
       assert texts(view, ~s([data-test="setup-reach-how"])) == [
                "People come in from a browser at its browser address, where an invitation " <>
@@ -1636,7 +1727,7 @@ defmodule PrismWeb.SettingsLiveTest do
         |> CyfrWeb.ConnCase.admitted(Arca.Test.SuiteBoot.instance())
         |> log_in_user(admin.user, address: "https://studio.example.com")
 
-      {view, _html} = mount_athanor(conn, "/settings?setup=1", admin.own)
+      {view, _html} = mount_athanor(conn, "/settings/setup", admin.own)
 
       [setup] = texts(view, ~s([data-test="setup"]))
       refute setup =~ "machine"
@@ -1649,16 +1740,14 @@ defmodule PrismWeb.SettingsLiveTest do
              ]
     end
 
-    test "opens for an administrator at ?setup=1, writes that it was seen, says each step, " <>
-           "and is offered again from Settings once closed" do
+    test "opens for an administrator, writes that it was seen, and says each step" do
       admin = person!(true)
-      {view, _html} = mount_athanor(admin.conn, "/settings?setup=1", admin.own)
+      {view, _html} = mount_athanor(admin.conn, "/settings/setup", admin.own)
 
       assert has_element?(view, ~s([data-test="setup"]))
-      refute has_element?(view, ~s([data-test="setup-open"]))
       assert seen(admin) == true
 
-      assert texts(view, ~s([data-test="setup"] ol > li > span)) == [
+      assert texts(view, ~s([data-test="setup"] ol > li > span:first-of-type)) == [
                "Share a key with everyone.",
                "Let people in.",
                "How this CYFR is reached.",
@@ -1684,33 +1773,55 @@ defmodule PrismWeb.SettingsLiveTest do
       assert administrators =~ "the database, the files stored on that machine"
       assert administrators =~ "Files kept in S3 storage are not in it"
       refute administrators =~ "everything"
-      assert has_element?(view, ~s([data-test="setup"] a[href="#admins"]))
-      assert has_element?(view, ~s([data-test="setup"] a[href="#invite-cyfr"]))
-      assert has_element?(view, ~s([data-test="setup"] a[href="#allowlist"]))
+      assert has_element?(view, ~s([data-test="setup"] a[href$="/settings/people#admins"]))
+      assert has_element?(view, ~s([data-test="setup"] a[href$="/settings/people#invite-cyfr"]))
+      assert has_element?(view, ~s([data-test="setup"] a[href$="/settings/people#allowlist"]))
       PrismWeb.Vocabulary.refute_vocabulary(view |> element(~s([data-test="setup"])) |> render())
 
       # No key yet: the first step says where one is connected.
       assert has_element?(view, ~s([data-test="setup-no-key"]), "Connect one on your Aqua page.")
 
-      view |> element(~s([data-test="setup-close"])) |> render_click()
-      refute has_element?(view, ~s([data-test="setup"]))
-      view |> element(~s([data-test="setup-open"])) |> render_click()
-      assert has_element?(view, ~s([data-test="setup"]))
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "each step says it is done once its store says so, and not before" do
+      admin = person!(true)
+      Cyfr.Test.SanctumValues.browser!(nil)
+
+      done = fn view, step ->
+        has_element?(view, ~s([data-test="#{step}"] [data-test="setup-done"]))
+      end
+
+      steps = ~w(setup-share setup-let-in setup-reach setup-administrators)
+      {view, _html} = mount_athanor(admin.conn, "/settings/setup", admin.own)
+      render(view)
+      for step <- steps, do: refute(done.(view, step), step)
+
+      {people, _html} = mount_athanor(admin.conn, "/settings/people", admin.own)
+      people |> form("#invitation-form") |> render_submit()
+
+      Cyfr.Test.SanctumValues.browser!({:tailnet, "https://cyfr.tail1234.ts.net"})
+      {:ok, _} = Sanctum.TestContext.ensure_platform(test_user().user_id)
+      {view, _html} = mount_athanor(admin.conn, "/settings/setup", admin.own)
+      render(view)
+      for step <- steps -- ["setup-share"], do: assert(done.(view, step), step)
+      refute done.(view, "setup-share")
       Cyfr.Test.Sandbox.end_views()
     end
 
     test "opens for nobody but an administrator, read from their row as it is now" do
       person = person!(false)
-      {view, _html} = mount_athanor(person.conn, "/settings?setup=1", person.own)
+      {view, _html} = mount_athanor(person.conn, "/settings/setup", person.own)
       refute has_element?(view, ~s([data-test="setup"]))
-      refute has_element?(view, ~s([data-test="setup-open"]))
+      assert has_element?(view, ~s([data-test="administrators-only"]))
       assert seen(person) == nil
 
       # An administrator whose mark was taken away while signed in: the
       # session still remembers the capability, the row does not.
       admin = person!(true)
       {view, _html} = mount_athanor(admin.conn, "/settings", admin.own)
-      assert has_element?(view, ~s([data-test="setup-open"]))
+      icon = element(view, "#settings-icon-setup")
+      assert has_element?(icon)
 
       {1, _} =
         Arca.Repo.update_all(
@@ -1718,7 +1829,7 @@ defmodule PrismWeb.SettingsLiveTest do
           set: [platform_admin_at: nil]
         )
 
-      view |> element(~s([data-test="setup-open"])) |> render_click()
+      {:ok, view, _html} = icon |> render_click() |> follow_redirect(admin.conn)
       refute has_element?(view, ~s([data-test="setup"]))
       assert seen(admin) == nil
 
@@ -1733,7 +1844,7 @@ defmodule PrismWeb.SettingsLiveTest do
            "nothing" do
       admin = person!(true)
       market = key!(admin, "market key", @market)
-      {view, _html} = mount_athanor(admin.conn, "/settings?setup=1", admin.own)
+      {view, _html} = mount_athanor(admin.conn, "/settings/setup", admin.own)
       share = ~s([data-test="setup-key-share"][phx-value-id="#{market.id}"])
       assert has_element?(view, share)
 
@@ -1754,7 +1865,7 @@ defmodule PrismWeb.SettingsLiveTest do
            "person's own athanor, open nothing and keep the page up" do
       admin = person!(true)
       market = key!(admin, "market key", @market)
-      {view, _html} = mount_athanor(admin.conn, "/settings?setup=1", admin.own)
+      {view, _html} = mount_athanor(admin.conn, "/settings/setup", admin.own)
 
       for state <- [:unread, :not_own] do
         :sys.replace_state(view.pid, fn channel ->
@@ -1785,7 +1896,7 @@ defmodule PrismWeb.SettingsLiveTest do
           set: [inserted_at: ~U[2026-01-01 00:00:00.000000Z]]
         )
 
-      {view, _html} = mount_athanor(admin.conn, "/settings?setup=1", admin.own)
+      {view, _html} = mount_athanor(admin.conn, "/settings/setup", admin.own)
 
       assert texts(view, ~s([data-test="setup-key"] > span:first-child)) ==
                ["zulu key", "alpha key"]
@@ -2016,7 +2127,7 @@ defmodule PrismWeb.SettingsLiveTest do
         %{{t, "srv_t"} => %{name: "claude", shown: "program"}}
       )
 
-      {view, _html} = build_conn() |> log_in_user(ops) |> mount_athanor("/settings")
+      {view, _html} = build_conn() |> log_in_user(ops) |> mount_athanor("/settings/memory")
       section = view |> element("#memory-use") |> render()
 
       assert section =~ "Memory use"
@@ -2046,7 +2157,7 @@ defmodule PrismWeb.SettingsLiveTest do
       PrismWeb.Vocabulary.refute_vocabulary(section)
 
       for person <- [terry, alice] do
-        {view, html} = build_conn() |> log_in_user(person) |> mount_athanor("/settings")
+        {view, html} = build_conn() |> log_in_user(person) |> mount_athanor("/settings/memory")
         refute html =~ "Memory use"
         refute has_element?(view, "#memory-use")
       end
@@ -2069,7 +2180,7 @@ defmodule PrismWeb.SettingsLiveTest do
         %{{o, "srv_o"} => %{name: "everything", shown: "program"}}
       )
 
-      {view, _html} = build_conn() |> log_in_user(ops) |> mount_athanor("/settings")
+      {view, _html} = build_conn() |> log_in_user(ops) |> mount_athanor("/settings/memory")
 
       use_line = fn ->
         view
@@ -2153,7 +2264,7 @@ defmodule PrismWeb.SettingsLiveTest do
       first = 384 + div(Prima.LocusPool.machine_bytes(4_800 * @mib - floor), @mib)
       record!([used(1, o, subject: "srv_a", mib: 90)], names)
       charged.(first)
-      {view, _html} = build_conn() |> log_in_user(ops) |> mount_athanor("/settings")
+      {view, _html} = build_conn() |> log_in_user(ops) |> mount_athanor("/settings/memory")
 
       assert use_line.(view) ==
                "In use: #{first}.0 MB / 4.7 GB, of which the work listed below uses 90.0 MB now" <>
@@ -2205,7 +2316,7 @@ defmodule PrismWeb.SettingsLiveTest do
         %{{o, "srv_e"} => %{name: "everything", shown: "tool"}}
       )
 
-      {view, _html} = build_conn() |> log_in_user(ops) |> mount_athanor("/settings")
+      {view, _html} = build_conn() |> log_in_user(ops) |> mount_athanor("/settings/memory")
 
       assert cells(view, ~s(#memory-use [data-test="memory-machine"] table)) == [
                ["@#{ops_name(o)}", "terminal", "everything", "233.0 MB"],
@@ -2250,7 +2361,7 @@ defmodule PrismWeb.SettingsLiveTest do
         }
       )
 
-      {view, _html} = build_conn() |> log_in_user(ops) |> mount_athanor("/settings")
+      {view, _html} = build_conn() |> log_in_user(ops) |> mount_athanor("/settings/memory")
 
       table =
         view |> element("#memory-days") |> render() |> LazyHTML.from_fragment()
@@ -2327,7 +2438,7 @@ defmodule PrismWeb.SettingsLiveTest do
       o = own_athanor_id(ops)
       record!([used(1, o, kind: "run", mib_ms: 1_000, measured_ms: 1_000, peak: 1)], %{})
 
-      {view, _html} = build_conn() |> log_in_user(ops) |> mount_athanor("/settings")
+      {view, _html} = build_conn() |> log_in_user(ops) |> mount_athanor("/settings/memory")
       days = view |> element("#memory-days") |> render() |> LazyHTML.from_fragment()
 
       refute view |> element("#memory-days") |> render() =~ "overflow-x-auto"
@@ -2353,7 +2464,7 @@ defmodule PrismWeb.SettingsLiveTest do
       Arca.Repo.update_all(from(a in Arca.Schemas.Athanor, where: a.id == ^o), set: [slug: long])
       record!([used(1, o, kind: "run", mib_ms: 1_000, measured_ms: 1_000, peak: 1)], %{})
 
-      {view, _html} = build_conn() |> log_in_user(ops) |> mount_athanor("/settings")
+      {view, _html} = build_conn() |> log_in_user(ops) |> mount_athanor("/settings/memory")
 
       [person] =
         view
@@ -2416,7 +2527,7 @@ defmodule PrismWeb.SettingsLiveTest do
         %{}
       )
 
-      {view, _html} = build_conn() |> log_in_user(ops) |> mount_athanor("/settings")
+      {view, _html} = build_conn() |> log_in_user(ops) |> mount_athanor("/settings/memory")
       days = view |> element("#memory-days") |> render()
 
       assert days =~ Date.to_iso8601(today)
@@ -2447,7 +2558,7 @@ defmodule PrismWeb.SettingsLiveTest do
         %{}
       )
 
-      {view, _html} = build_conn() |> log_in_user(ops) |> mount_athanor("/settings")
+      {view, _html} = build_conn() |> log_in_user(ops) |> mount_athanor("/settings/memory")
       assert view |> element("#memory-days") |> render() =~ Date.to_iso8601(Date.add(today, -6))
 
       # The mark taken away as `Sanctum.TestContext.ensure_platform/1` sets it.
@@ -2474,7 +2585,7 @@ defmodule PrismWeb.SettingsLiveTest do
       o = own_athanor_id(ops)
       record!([used(1, o, subject: "srv_o", mib: 500, peak: 500)], %{})
 
-      {view, _html} = build_conn() |> log_in_user(ops) |> mount_athanor("/settings")
+      {view, _html} = build_conn() |> log_in_user(ops) |> mount_athanor("/settings/memory")
       assert view |> element("#memory-use") |> render() =~ "500.0 MB"
 
       Arca.Repo.query!("ALTER TABLE memory_endpoints RENAME TO memory_endpoints_unavailable")
@@ -2522,11 +2633,11 @@ defmodule PrismWeb.SettingsLiveTest do
             no_room: [@spaces <> ": the machine has too little memory for one beside CYFR."]
           ] do
         record!([], %{}, Opus.Programs.local(), 0, wall)
-        {view, html} = build_conn() |> log_in_user(ops) |> mount_athanor("/settings")
+        {view, html} = build_conn() |> log_in_user(ops) |> mount_athanor("/settings/memory")
         assert wall_lines(view) == lines, inspect(wall)
 
-        # Above the invitations, the decision it is read for.
-        [before, _after] = String.split(render(view), ~s(data-test="invite-cyfr"), parts: 2)
+        # Above the numbers, which come from the same read.
+        [before, _after] = String.split(render(view), ~s(data-test="memory-use"), parts: 2)
         assert before =~ ~s(data-test="programs-wall"), inspect(wall)
         refute Enum.join(wall_lines(view), " ") =~ ~r/\b(VM|KVM|namespace|wall|keeper|guest)\b/i
         assert html =~ ~s(data-test="programs-wall")
@@ -2549,7 +2660,7 @@ defmodule PrismWeb.SettingsLiveTest do
         set: [heard_at: DateTime.add(DateTime.utc_now(), -3_600, :second)]
       )
 
-      {view, _html} = build_conn() |> log_in_user(ops) |> mount_athanor("/settings")
+      {view, _html} = build_conn() |> log_in_user(ops) |> mount_athanor("/settings/memory")
       assert wall_lines(view) == @unknown
 
       Arca.Repo.delete_all(Arca.Schemas.MemoryEndpoint)
@@ -2569,7 +2680,7 @@ defmodule PrismWeb.SettingsLiveTest do
       {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
       record!([], %{}, "wrk_page", 0, :given)
 
-      {view, _html} = build_conn() |> log_in_user(ops) |> mount_athanor("/settings")
+      {view, _html} = build_conn() |> log_in_user(ops) |> mount_athanor("/settings/memory")
 
       assert view
              |> render()
@@ -2580,7 +2691,10 @@ defmodule PrismWeb.SettingsLiveTest do
       refute has_element?(view, ~s([data-test="programs-wall"]))
 
       record!([], %{}, Opus.Programs.local(), 0, :given)
-      {view, _html} = build_conn() |> log_in_user(test_user()) |> mount_athanor("/settings")
+
+      {view, _html} =
+        build_conn() |> log_in_user(test_user()) |> mount_athanor("/settings/memory")
+
       refute has_element?(view, ~s([data-test="programs-wall"]))
     end
 
@@ -2597,7 +2711,7 @@ defmodule PrismWeb.SettingsLiveTest do
         set: [heard_at: an_hour_ago]
       )
 
-      {view, _html} = build_conn() |> log_in_user(ops) |> mount_athanor("/settings")
+      {view, _html} = build_conn() |> log_in_user(ops) |> mount_athanor("/settings/memory")
       section = view |> element("#memory-use") |> render()
 
       refute section =~ "Machine"
@@ -2636,7 +2750,7 @@ defmodule PrismWeb.SettingsLiveTest do
       {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
       record!([], %{})
 
-      {view, _html} = build_conn() |> log_in_user(ops) |> mount_athanor("/settings")
+      {view, _html} = build_conn() |> log_in_user(ops) |> mount_athanor("/settings/memory")
       section = view |> element("#memory-use") |> render()
 
       assert section =~ "No person&#39;s work uses memory now."
@@ -2667,7 +2781,7 @@ defmodule PrismWeb.SettingsLiveTest do
         names
       )
 
-      {view, _html} = build_conn() |> log_in_user(ops) |> mount_athanor("/settings")
+      {view, _html} = build_conn() |> log_in_user(ops) |> mount_athanor("/settings/memory")
 
       rows = fn ->
         view
@@ -2719,7 +2833,7 @@ defmodule PrismWeb.SettingsLiveTest do
         %{}
       )
 
-      {view, _html} = build_conn() |> log_in_user(ops) |> mount_athanor("/settings")
+      {view, _html} = build_conn() |> log_in_user(ops) |> mount_athanor("/settings/memory")
 
       sizes = fn ->
         view

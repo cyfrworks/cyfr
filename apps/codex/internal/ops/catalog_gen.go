@@ -9841,20 +9841,20 @@ func (answer *BrowserStatusAnswer) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// BrowserStatusAnswerBrowser is one of "turned off in Programs", "added", "not added", "named for another program".
+// BrowserStatusAnswerBrowser is one of "turned off in Programs", "added", "named for another program", "not added".
 type BrowserStatusAnswerBrowser string
 
 // UnmarshalJSON reads only the values the declaration lists.
 func (value *BrowserStatusAnswerBrowser) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "turned off in Programs", "added", "not added", "named for another program")
+	return decodeEnum(data, (*string)(value), "turned off in Programs", "added", "named for another program", "not added")
 }
 
-// BrowserStatusAnswerApart is one of "turned off in Programs", "added", "not added", "named for another program".
+// BrowserStatusAnswerApart is one of "turned off in Programs", "added", "named for another program", "not added".
 type BrowserStatusAnswerApart string
 
 // UnmarshalJSON reads only the values the declaration lists.
 func (value *BrowserStatusAnswerApart) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "turned off in Programs", "added", "not added", "named for another program")
+	return decodeEnum(data, (*string)(value), "turned off in Programs", "added", "named for another program", "not added")
 }
 
 // BrowserTurnOffAnswer is what browser.turn_off answers.
@@ -14669,7 +14669,9 @@ func (answer *PairingListAnswer) UnmarshalJSON(data []byte) error {
 
 type PairingListAnswerClientsItem struct {
 	ClientId string `json:"client_id"`
-	Standing string `json:"standing"`
+	// The key of the person's account it stands on, null for an installation
+	Kid      *string `json:"kid"`
+	Standing string  `json:"standing"`
 	// The credential it stands on
 	Source string `json:"source"`
 	// ISO 8601

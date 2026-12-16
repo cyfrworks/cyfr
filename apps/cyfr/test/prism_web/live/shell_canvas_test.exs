@@ -968,15 +968,15 @@ defmodule PrismWeb.ShellCanvasTest do
       # Every canvas layer under the full frame.
       assert has_element?(view, ~s([data-canvas-place="canvas"][inert]))
 
-      # The full frame and its capsule, the shell's own Devices control, the
-      # system layer and the shelf's right end, the gear and the one nested
+      # The full frame and its capsule, the
+      # system layer and the shelf's right end, the one nested
       # panel, stay reachable. The top bar is the page's, outside the
       # desktop.
       refute has_element?(view, ~s([data-canvas-place="full"][inert]))
       refute has_element?(view, ~s([inert] button[phx-click="close_active_tincture"]))
 
       for reachable <-
-            ~w(#shell-devices #system-layer-desktop #shelf-end #shelf-gear #aqua-panel) do
+            ~w(#system-layer-desktop #shelf-end #aqua-panel) do
         assert has_element?(view, reachable), reachable
         refute has_element?(view, "[inert] #{reachable}"), reachable
         refute has_element?(view, "#{reachable}[inert]"), reachable
@@ -3333,7 +3333,7 @@ defmodule PrismWeb.ShellCanvasTest do
       refute has_element?(view, "#shell-picker [draggable], #shell-picker [data-share-tincture]")
 
       # Walk 20, D30: the list stood over the page. It is closed until its
-      # button, in the shelf's left end beside Devices, opens it.
+      # button, in the shelf's left end, opens it.
       assert has_element?(view, ~s(#shelf-start > nav#shell-shared[popover]))
 
       assert has_element?(
@@ -3342,7 +3342,7 @@ defmodule PrismWeb.ShellCanvasTest do
                "Shared"
              )
 
-      assert has_element?(view, "#shelf-start > #shell-devices", "Devices")
+      refute has_element?(view, "#shell-devices, #shelf-gear")
       assert has_element?(view, item <> ~s([popovertargetaction="hide"]), "keeper, Ada's")
 
       view |> element(item) |> render_click()
@@ -4794,12 +4794,11 @@ defmodule PrismWeb.ShellCanvasTest do
       assert has_element?(view, "#system-layer-desktop-notice")
     end
 
-    test "no safe mode is left to ask for: no chip, and the Devices chip stays",
+    test "no safe mode is left to ask for: no chip",
          %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
       two_canvases!(ctx, user, athanor)
       view = shell!(conn)
       refute has_element?(view, "#shell-safe-mode")
-      assert has_element?(view, "#shell-devices", "Devices")
       refute render(view) =~ ~r/safe mode/i
     end
 

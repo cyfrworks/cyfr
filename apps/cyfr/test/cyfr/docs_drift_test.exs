@@ -49,7 +49,9 @@ defmodule Cyfr.DocsDriftTest do
     doc = SourceTree.read(@readme)
 
     settings =
-      SourceTree.read(Path.join(@repo_root, "apps/cyfr/lib/prism_web/live/settings_live.ex"))
+      SourceTree.read(
+        Path.join(@repo_root, "apps/cyfr/lib/prism_web/live/settings_live/people_live.ex")
+      )
 
     [paragraph] = Regex.run(~r/\*\*Let someone else in\.\*\*[^\n]*/, doc)
 

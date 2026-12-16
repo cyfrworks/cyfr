@@ -48,7 +48,7 @@ defmodule PrismWeb.OneModeTest do
       end
     end
 
-    test "a Dashboard page draws over the desktop, with the page list and a close back to it",
+    test "a Dashboard page draws over the desktop, with the way back to all of them and a close back to it",
          %{conn: conn, athanor: athanor} do
       {view, _html} = mount_athanor(conn, "/vault")
       assert has_element?(view, "#settings-overlay")
@@ -57,21 +57,25 @@ defmodule PrismWeb.OneModeTest do
       # page moves to.
       assert has_element?(view, canvas_asked("#settings-close"))
       assert has_element?(find_live_child(view, "topbar"), canvas_asked("#brand"))
-      assert has_element?(view, "#drawer")
+
+      assert has_element?(
+               view,
+               ~s(#settings-all[href="/a/#{route(athanor)}/settings"]),
+               "Settings"
+             )
 
       html = conn |> get("/a/#{route(athanor)}/vault") |> html_response(200)
       assert desktop?(html)
     end
 
-    test "the top bar has no mode switch, and its drawer button stands on every page",
+    test "the top bar has no mode switch, and its Settings button stands on every page",
          %{conn: conn} do
       for path <- ["/vault", ""] do
         {view, _html} = mount_athanor(conn, path)
         bar = find_live_child(view, "topbar")
         refute has_element?(bar, "#mode-switch"), path
         refute has_element?(bar, "[data-mode]"), path
-        assert has_element?(bar, "#open-drawer"), path
-        refute has_element?(bar, "#open-drawer[hidden]"), path
+        assert has_element?(bar, ~s(#open-settings[href$="/settings"])), path
       end
     end
 
@@ -88,15 +92,11 @@ defmodule PrismWeb.OneModeTest do
   end
 
   describe "the shelf's right end" do
-    test "holds the gear to the Settings page and the one nested panel, the desktop's own",
-         %{conn: conn, athanor: athanor} do
+    test "holds the one nested panel, the desktop's own",
+         %{conn: conn} do
       {view, html} = mount_desktop(conn)
 
-      assert has_element?(
-               view,
-               ~s(#shelf-end #shelf-gear[href="/a/#{route(athanor)}/settings"][data-phx-link="redirect"])
-             )
-
+      refute has_element?(view, "#shelf-end a")
       refute find_live_child(view, "chat-overlay")
       assert find_live_child(view, "aqua-panel")
       assert html =~ ~s(phx-hook="ShellPage")

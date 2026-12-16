@@ -3,20 +3,22 @@
 
 defmodule PrismWeb.Nav do
   @moduledoc """
-  The Dashboard's pages of an athanor, once: what the sidebar (dev), the
-  drawer (both UI modes) and the command palette list, and in which UI
-  mode. Each opens as an overlay over the person's desktop
-  (`PrismWeb.Layouts`); the desktop itself (`desktop_path/0`, the
-  athanor's own address) is no page of the list and is shown in every UI
-  mode (`shown?/2`).
+  Prism's pages of an athanor, once: what Settings' window of icons
+  (`PrismWeb.SettingsLive`), its breadcrumb (`PrismWeb.Layouts`), the
+  command palette and a canvas's `settings` offer, in which UI mode and to
+  whom. Each opens in that window over the person's desktop; the desktop
+  itself (`desktop_path/0`, the athanor's own address) is no page of the
+  list and is shown in every UI mode (`shown?/2`).
 
-  `lite` is Aqua, files, the Vault, schedules, webhooks, API keys,
-  programs, MCP servers, settings, tips and legal. `dev` adds the ops surfaces, sectioned. Keys are the
-  pages' `active_nav` values; the DOM id a surface renders is
-  `<prefix>-<key>` with underscores as hyphens. Every page lives under
-  `/a/<athanor>`, and `href/2` is the one place a path becomes a link.
-  `page?/1` is where a link the assistant proposes is checked against what
-  the router serves.
+  `lite` is the pages for everyday work; `dev` adds the Developer ones. The
+  section `:administrators` is this CYFR's, offered to its administrators
+  alone, and each of its pages refuses anyone else at its address too. An
+  item of no section has no icon: Settings itself, and Aqua, which the top
+  bar holds. Keys are the pages' `active_nav` values; the DOM id a surface
+  renders is `<prefix>-<key>` with underscores as hyphens. Every page lives
+  under `/a/<athanor>`, and `href/2` is the one place a path becomes a
+  link. `page?/1` is where a link the assistant proposes is checked against
+  what the router serves.
   """
 
   @type item :: %{
@@ -24,7 +26,7 @@ defmodule PrismWeb.Nav do
           label: String.t(),
           path: String.t(),
           icon: String.t(),
-          section: atom(),
+          section: atom() | nil,
           modes: [String.t()]
         }
 
@@ -34,104 +36,14 @@ defmodule PrismWeb.Nav do
   # The desktop, the athanor's own address under `/a/<athanor>`.
   @desktop_path "/"
 
-  # In dev order; the lite order is its own list below.
+  # In the order Settings shows them.
   @items [
-    %{key: "aqua", label: "Aqua", path: "/aqua", icon: "user", section: :top, modes: @both},
-    %{key: "files", label: "Files", path: "/files", icon: "folder", section: :top, modes: @both},
     %{
-      key: "activities",
-      label: "Activities",
-      path: "/activities",
-      icon: "play",
-      section: :observability,
-      modes: @dev
-    },
-    %{
-      key: "executions",
-      label: "Executions",
-      path: "/executions",
-      icon: "cube",
-      section: :observability,
-      modes: @dev
-    },
-    %{
-      key: "schedules",
-      label: "Schedules",
-      path: "/schedules",
-      icon: "clock",
-      section: :observability,
-      modes: @both
-    },
-    %{
-      key: "enforcements",
-      label: "Enforcements",
-      path: "/enforcements",
-      icon: "shield",
-      section: :observability,
-      modes: @dev
-    },
-    %{
-      key: "compendium",
-      label: "Compendium",
-      path: "/compendium",
-      icon: "cube",
-      section: :entries,
-      modes: @dev
-    },
-    %{
-      key: "builds",
-      label: "Builds",
-      path: "/builds",
-      icon: "wrench",
-      section: :entries,
-      modes: @dev
-    },
-    %{
-      key: "registry",
-      label: "Registry",
-      path: "/registry",
-      icon: "globe",
-      section: :entries,
-      modes: @dev
-    },
-    %{
-      key: "vault",
-      label: "Vault",
-      path: "/vault",
-      icon: "key",
-      section: :configuration,
-      modes: @both
-    },
-    %{
-      key: "api_keys",
-      label: "API Keys",
-      path: "/api-keys",
-      icon: "lock",
-      section: :configuration,
-      modes: @both
-    },
-    %{
-      key: "webhooks",
-      label: "Webhooks",
-      path: "/webhooks",
-      icon: "link",
-      section: :configuration,
-      modes: @both
-    },
-    %{
-      key: "programs",
-      label: "Programs",
-      path: "/programs",
-      icon: "globe",
-      section: :configuration,
-      modes: @both
-    },
-    %{
-      key: "mcp_servers",
-      label: "MCP servers",
-      path: "/mcp-servers",
-      icon: "link",
-      section: :configuration,
+      key: "aqua",
+      label: "Aqua",
+      path: "/aqua",
+      icon: "user",
+      section: nil,
       modes: @both
     },
     %{
@@ -139,82 +51,238 @@ defmodule PrismWeb.Nav do
       label: "Settings",
       path: "/settings",
       icon: "cog",
-      section: :configuration,
+      section: nil,
       modes: @both
     },
     %{
-      key: "tips",
-      label: "Tips",
-      path: "/tips",
-      icon: "document",
-      section: :other,
+      key: "account",
+      label: "Account",
+      path: "/settings/account",
+      icon: "user",
+      section: :you,
       modes: @both
+    },
+    %{
+      key: "devices",
+      label: "Devices",
+      path: "/settings/devices",
+      icon: "device",
+      section: :you,
+      modes: @both
+    },
+    %{
+      key: "preferences",
+      label: "Preferences",
+      path: "/settings/preferences",
+      icon: "palette",
+      section: :you,
+      modes: @both
+    },
+    %{
+      key: "files",
+      label: "Files",
+      path: "/files",
+      icon: "folder",
+      section: :you,
+      modes: @both
+    },
+    %{
+      key: "schedules",
+      label: "Schedules",
+      path: "/schedules",
+      icon: "clock",
+      section: :you,
+      modes: @both
+    },
+    %{
+      key: "vault",
+      label: "Vault",
+      path: "/vault",
+      icon: "key",
+      section: :connections,
+      modes: @both
+    },
+    %{
+      key: "api_keys",
+      label: "API Keys",
+      path: "/api-keys",
+      icon: "lock",
+      section: :connections,
+      modes: @both
+    },
+    %{
+      key: "webhooks",
+      label: "Webhooks",
+      path: "/webhooks",
+      icon: "link",
+      section: :connections,
+      modes: @both
+    },
+    %{
+      key: "programs",
+      label: "Programs",
+      path: "/programs",
+      icon: "grid",
+      section: :connections,
+      modes: @both
+    },
+    %{
+      key: "mcp_servers",
+      label: "MCP servers",
+      path: "/mcp-servers",
+      icon: "globe",
+      section: :connections,
+      modes: @both
+    },
+    %{
+      key: "people",
+      label: "People",
+      path: "/settings/people",
+      icon: "chat",
+      section: :administrators,
+      modes: @both
+    },
+    %{
+      key: "platform",
+      label: "Platform",
+      path: "/settings/platform",
+      icon: "shield",
+      section: :administrators,
+      modes: @both
+    },
+    %{
+      key: "memory",
+      label: "Memory",
+      path: "/settings/memory",
+      icon: "cube",
+      section: :administrators,
+      modes: @both
+    },
+    %{
+      key: "setup",
+      label: "Setup",
+      path: "/settings/setup",
+      icon: "clipboard",
+      section: :administrators,
+      modes: @both
+    },
+    %{
+      key: "activities",
+      label: "Activities",
+      path: "/activities",
+      icon: "play",
+      section: :developer,
+      modes: @dev
+    },
+    %{
+      key: "executions",
+      label: "Executions",
+      path: "/executions",
+      icon: "cube",
+      section: :developer,
+      modes: @dev
+    },
+    %{
+      key: "enforcements",
+      label: "Enforcements",
+      path: "/enforcements",
+      icon: "shield",
+      section: :developer,
+      modes: @dev
+    },
+    %{
+      key: "compendium",
+      label: "Compendium",
+      path: "/compendium",
+      icon: "grid",
+      section: :developer,
+      modes: @dev
+    },
+    %{
+      key: "builds",
+      label: "Builds",
+      path: "/builds",
+      icon: "wrench",
+      section: :developer,
+      modes: @dev
+    },
+    %{
+      key: "registry",
+      label: "Registry",
+      path: "/registry",
+      icon: "globe",
+      section: :developer,
+      modes: @dev
     },
     %{
       key: "reports",
       label: "Reports",
       path: "/reports",
       icon: "flag",
-      section: :other,
+      section: :developer,
       modes: @dev
+    },
+    %{
+      key: "system",
+      label: "System",
+      path: "/settings/system",
+      icon: "cog",
+      section: :about,
+      modes: @both
+    },
+    %{
+      key: "tips",
+      label: "Tips",
+      path: "/tips",
+      icon: "chat",
+      section: :about,
+      modes: @both
     },
     %{
       key: "legal",
       label: "Legal",
       path: "/legal",
       icon: "document",
-      section: :other,
+      section: :about,
       modes: @both
     }
   ]
 
-  @lite_order ~w(aqua files vault schedules webhooks api_keys programs mcp_servers settings tips legal)
-
   @sections [
-    {:top, nil},
-    {:observability, "Observability"},
-    {:entries, "Entries"},
-    {:configuration, "Configuration"},
-    {:other, "Other"}
+    you: "You",
+    connections: "Connections",
+    administrators: "This CYFR",
+    developer: "Developer",
+    about: "About"
   ]
 
-  @doc "The pages a mode offers, in that mode's order."
-  @spec items(String.t()) :: [item()]
-  def items(mode) do
+  @doc "The pages `mode` offers, with the administrators' own for an administrator."
+  @spec items(String.t(), boolean()) :: [item()]
+  def items(mode, administrator? \\ false) do
     mode = Prism.Mode.mode(mode)
 
-    case mode do
-      "lite" ->
-        for key <- @lite_order,
-            item = Enum.find(@items, &(&1.key == key)),
-            do: item
-
-      _ ->
-        for item <- @items, mode in item.modes, do: item
-    end
+    for item <- @items,
+        mode in item.modes,
+        administrator? or item.section != :administrators,
+        do: item
   end
 
-  @doc """
-  The pages of a mode grouped by section, `[{title | nil, [item]}]`, empty
-  sections dropped. Lite is one unnamed group.
-  """
-  @spec sections(String.t()) :: [{String.t() | nil, [item()]}]
-  def sections(mode) do
-    case Prism.Mode.mode(mode) do
-      "lite" ->
-        [{nil, items("lite")}]
+  @doc "Settings' groups of icons, `[{title, [item]}]`, the empty ones dropped."
+  @spec sections(String.t(), boolean()) :: [{String.t(), [item()]}]
+  def sections(mode, administrator?) do
+    items = items(mode, administrator?)
 
-      mode ->
-        items = items(mode)
-
-        for {section, title} <- @sections,
-            group = Enum.filter(items, &(&1.section == section)),
-            group != [],
-            do: {title, group}
-    end
+    for {section, title} <- @sections,
+        group = Enum.filter(items, &(&1.section == section)),
+        group != [],
+        do: {title, group}
   end
 
-  @doc "The DOM id a surface gives a page's link: `nav-api-keys`, `drawer-nav-files`."
+  @doc "The page whose `active_nav` is `key`, whatever the mode, or nil."
+  @spec item(String.t() | nil) :: item() | nil
+  def item(key), do: Enum.find(@items, &(&1.key == key))
+
+  @doc "The DOM id a surface gives a page's link: `settings-icon-api-keys`."
   @spec dom_id(String.t(), String.t()) :: String.t()
   def dom_id(prefix, key), do: prefix <> "-" <> String.replace(key, "_", "-")
 
@@ -228,15 +296,15 @@ defmodule PrismWeb.Nav do
 
   @doc """
   Whether `mode` shows the page at `path` (query string allowed): one of
-  its items, or a record under one, or the desktop, shown in every UI
-  mode.
+  its items, an administrators' one included, which refuses anyone else
+  itself, or a record under one, or the desktop, shown in every UI mode.
   """
   @spec shown?(String.t(), String.t()) :: boolean()
   def shown?(path, mode) when is_binary(path) do
     base = path |> String.split("?", parts: 2) |> hd()
 
     base == @desktop_path or
-      Enum.any?(items(mode), fn %{path: page} ->
+      Enum.any?(items(mode, true), fn %{path: page} ->
         base == page or String.starts_with?(base, page <> "/")
       end)
   end

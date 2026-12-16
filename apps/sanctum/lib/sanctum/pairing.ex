@@ -569,7 +569,8 @@ defmodule Sanctum.Pairing do
   The context person's paired clients in the athanor in focus that are
   active or that they removed here, oldest first, the passkeys of their
   account that signed in here among them (`Sanctum.SignIn` records
-  them): each with its id, its standing (`active` or `removed`), the
+  them): each with its id, the account key it stands on (`kid`, nil for
+  an installation of the app), its standing (`active` or `removed`), the
   credential it stands on (`device_cert` or `passkey`), when it was
   paired or first signed in here, when its current certificate expires
   (nil for none current, and always for a passkey and a removed device),
@@ -599,6 +600,7 @@ defmodule Sanctum.Pairing do
 
     %{
       client_id: row.id,
+      kid: row.kid,
       standing: row.standing,
       source: row.source_kind,
       paired_at: row.inserted_at,

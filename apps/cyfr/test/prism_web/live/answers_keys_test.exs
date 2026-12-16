@@ -6,8 +6,7 @@ defmodule PrismWeb.AnswersKeysTest do
   The pages that read a completed write of the keys and sign-in tools read
   it by what its entry requires: handed the least answer the declaration
   allows (`Cyfr.Test.LeastAnswers`), each still shows the act done. The
-  keys, webhooks and vault pages, the settings page's name, and the system
-  layer's pairing.
+  keys, webhooks and vault pages, Settings' name and Devices.
   """
 
   use PrismWeb.ConnCase, async: false
@@ -148,7 +147,7 @@ defmodule PrismWeb.AnswersKeysTest do
   describe "the settings page" do
     test "a name recorded, answered its least answer, shows the name it answered",
          %{conn: conn} do
-      {view, _html} = conn |> log_in_user(test_user()) |> mount_athanor("/settings")
+      {view, _html} = conn |> log_in_user(test_user()) |> mount_athanor("/settings/account")
       %{name: name} = least("session", "name", "name")
       serve(fn -> render_click(view, "identity_name", %{"name" => "least"}) end)
       assert view |> element(~s([data-test="identity-name"])) |> render() =~ ">@#{name}</p>"
@@ -158,34 +157,16 @@ defmodule PrismWeb.AnswersKeysTest do
     end
   end
 
-  describe "the system layer's pairing" do
+  describe "the Devices page" do
     test "a code resolved, answered its least answer, shows the check to compare",
          %{conn: conn} do
-      conn = log_in_user(conn, test_user())
-      athanor = seated_athanor()
-
-      {:ok, view, _html} =
-        live_isolated(conn, __MODULE__.Host,
-          session: view_session(%{"athanor_id" => athanor.id, "test" => self()})
-        )
-
+      {view, _html} = conn |> log_in_user(test_user()) |> mount_athanor("/settings/devices")
       %{check: check, request: request} = least("pairing", "resolve", "request")
 
       serve(fn ->
-        send(
-          view.pid,
-          {:prompt, %{id: "pairing-1", kind: :pairing, action: :pairing_revocation, subject: %{}}}
-        )
-
-        wait_until(
-          fn -> has_element?(view, ~s([data-test="pairing-install"])) end,
-          2_000,
-          "Devices"
-        )
-
         view
         |> element(~s([data-test="pairing-install"]))
-        |> render_submit(%{"prompt" => "pairing-1", "entry" => "not-a-request"})
+        |> render_submit(%{"entry" => "not-a-request"})
       end)
 
       assert view |> element(~s([data-test="pairing-install-check-value"])) |> render() =~ check
@@ -195,32 +176,5 @@ defmodule PrismWeb.AnswersKeysTest do
                ~s([data-test="pairing-install-approve"][phx-value-request="#{request}"])
              )
     end
-  end
-end
-
-defmodule PrismWeb.AnswersKeysTest.Host do
-  @moduledoc false
-  # A page mounted through the context guard, holding the system layer as
-  # the shell does, and showing the prompts it is sent.
-  use Phoenix.LiveView
-
-  on_mount {CyfrWeb.ContextGuard, :protected}
-
-  @impl true
-  def mount(_params, session, socket), do: {:ok, assign(socket, test: session["test"])}
-
-  @impl true
-  def handle_info({:prompt, prompt}, socket) do
-    PrismWeb.SystemLayer.show("system-layer", prompt)
-    {:noreply, socket}
-  end
-
-  def handle_info(_message, socket), do: {:noreply, socket}
-
-  @impl true
-  def render(assigns) do
-    ~H"""
-    <.live_component module={PrismWeb.SystemLayer} id="system-layer" context={@context} listen />
-    """
   end
 end

@@ -6,7 +6,8 @@ defmodule Sanctum.Notify do
   What a person's tray shows: members joining or leaving, invites,
   allowlist requests, executions finishing, schedules failing, a passkey
   registered under the first-method rule or the administrator's
-  authorization, and a passkey the platform administrator recovered —
+  authorization, a passkey the platform administrator recovered, and a
+  passkey a browser offered that waits for a device to add it —
   about one athanor, or, for its operators, about the server.
 
   This module owns the vocabulary (`t:kind/0`, `kinds/0`) and the
@@ -24,7 +25,8 @@ defmodule Sanctum.Notify do
     :execution_failed,
     :schedule_failed,
     :passkey_registered,
-    :passkey_recovered
+    :passkey_recovered,
+    :passkey_waiting
   ]
 
   @type kind ::
@@ -36,6 +38,7 @@ defmodule Sanctum.Notify do
           | :schedule_failed
           | :passkey_registered
           | :passkey_recovered
+          | :passkey_waiting
 
   @doc "The tray's closed vocabulary, in the order `t:kind/0` names it."
   @spec kinds() :: [kind()]
