@@ -19,11 +19,11 @@ const WORDS = {
   not_found: "This account is not known here.",
   no_account: "That passkey does not belong to an account here.",
   unknown_passkey: "That passkey is no longer on its account. Use another passkey, or your recovery code.",
+  not_proven: "That passkey could not be checked. Try again.",
   no_passkey: "This account has no passkey. Add one with your recovery code first.",
   name_taken: "That name is taken. Choose another.",
   name_invalid: "A name is 1 to 39 lowercase letters, digits and single hyphens, starting and ending with a letter or digit.",
   policy_changed: "The terms changed. Accept the new terms to finish.",
-  name_elsewhere: "That name is not this account's. Type your account's own name.",
   name_unknown: "No account has that name. Check what you typed.",
   not_a_code: "That is not a recovery code. Check what you typed.",
   typo: "That recovery code has a typo. Check each group and try again.",
@@ -63,6 +63,19 @@ export function say(doc, id, text) {
 }
 
 /**
+ * Say what went wrong in the element `id`. A CYFR's sign-in request past
+ * its time, which the error then carries, also shows `start-again`, the
+ * way to start the sign-in again at the CYFR that sent it.
+ */
+export function tell(doc, id, error) {
+  say(doc, id, words(error))
+  const request = error.detail?.request
+  if (request?.purpose !== "sign_in") return
+  $(doc, "start-again").setAttribute("href", request.return)
+  $(doc, "start-again").hidden = false
+}
+
+/**
  * A passkey the browser refused: the person cancelled, or this browser
  * holds no passkey the page may use, which the page cannot tell apart.
  */
@@ -71,7 +84,8 @@ export const refusedPasskey = (error) => error?.name === "NotAllowedError"
 /**
  * Run `action` with `button` disabled, showing what went wrong in the
  * element `errorId`; a page with an element `ways` shows it, the ways on,
- * after a refused passkey, and hides it otherwise.
+ * after a refused passkey, and hides it otherwise. A request past its time
+ * takes no answer, so its button goes.
  */
 export async function attempt(doc, button, errorId, action) {
   button.disabled = true
@@ -81,7 +95,8 @@ export async function attempt(doc, button, errorId, action) {
   try {
     await action()
   } catch (error) {
-    say(doc, errorId, words(error))
+    tell(doc, errorId, error)
+    button.hidden = Boolean(error.detail?.request)
     if (ways) ways.hidden = !refusedPasskey(error)
   } finally {
     button.disabled = false
@@ -89,11 +104,13 @@ export async function attempt(doc, button, errorId, action) {
 }
 
 /**
- * A key's row: its label and a Remove button that asks first, then calls
- * `remove(button)` from its own Remove; the passkey in use gets no button.
+ * A key's row, named by its kid: its label and a Remove button that asks
+ * first, then calls `remove(button)` from its own Remove; the passkey in
+ * use gets no button.
  */
-export function keyRow(doc, label, {current, remove}) {
+export function keyRow(doc, label, {kid, current, remove}) {
   const row = doc.createElement("li")
+  row.setAttribute("data-kid", kid)
   const text = doc.createElement("span")
   text.textContent = label
   row.append(text)

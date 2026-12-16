@@ -5,10 +5,13 @@
 // is served by, an account named by a passkey, an entry signed by it, and
 // a new passkey made for an account.
 
-import {Refusal, b64, jcs, refuse} from "../encoding.js"
-import {attach, challenge, passkeyAdded, userId} from "../identity.js"
+import {doneFragment} from "../app_sign_in.js"
+import {Refusal, b64, directoryOrigin, jcs, refuse, unb64} from "../encoding.js"
+import {attach, challenge, next, passkeyAdded, userId} from "../identity.js"
+import {MAKERS} from "../makers.js"
 import {directory, readConfig, registry} from "../network.js"
-import {isHandle} from "../registry.js"
+import {only} from "../view.js"
+import {verifyAssertion} from "../webauthn.js"
 import {shownTime} from "../../js/local_time.js"
 
 /**
@@ -22,42 +25,57 @@ export async function here(env) {
   return {config, directory: directory(config.directory, env.fetch), registry: registry(config.registry, env.fetch)}
 }
 
+const proofOf = ({authenticatorData, clientData, signature}) => ({authenticator_data: authenticatorData, client_data: clientData, signature})
+
 /**
- * The account a passkey names: a discoverable assertion over a page-local
- * challenge, whose user handle names the account, then its log, which
- * must list that passkey.
+ * The account a passkey proves: a discoverable assertion over a challenge
+ * drawn for it alone, whose user handle names the account, then its log,
+ * which must list that passkey, and the assertion verified by the key
+ * listed. An assertion that does not verify is `not_proven`.
  */
 export async function namedByPasskey(env, dir) {
-  const picked = await env.passkeys.assert({challenge: env.random(32)})
+  const asked = env.random(32)
+  const picked = await env.passkeys.assert({challenge: asked})
   if (!picked.identifier) refuse("no_account")
   const {state, entries} = await dir.read(picked.identifier)
   const passkey = state.keys.find((key) => key.kind === "passkey" && key.credential_id === b64(picked.credentialId))
   if (!passkey) refuse("unknown_passkey")
+  const {origin, host} = directoryOrigin(dir.url)
+  if ((await verifyAssertion(proofOf(picked), unb64(passkey.pub, 65), asked, origin, host)) !== "ok") refuse("not_proven")
   return {identifier: picked.identifier, state, entries, passkey, credentialId: picked.credentialId}
 }
 
 /** `entry` signed by the session's passkey: a second assertion, restricted to it, over the entry's challenge. */
 export async function signedByPasskey(env, session, entry) {
   const made = await env.passkeys.assert({challenge: await challenge(entry), allow: [session.credentialId]})
-  return attach(entry, {authenticator_data: made.authenticatorData, client_data: made.clientData, signature: made.signature})
+  return attach(entry, proofOf(made))
 }
 
-/** Check that `name` is the account `identifier`'s own, as the registry answers it: throws `name_invalid` or `name_elsewhere`. */
-export async function ownName(place, identifier, name) {
-  if (!isHandle(name)) refuse("name_invalid")
-  const found = await place.registry.handle(name)
-  if (found.answer?.identifier !== identifier) refuse("name_elsewhere")
+/** The entry that adds the device key `device` to the session's account, signed by its passkey. */
+export const deviceAdded = (env, session, device) =>
+  signedByPasskey(env, session, next(session.state, "add_key", {key: device}, {at: env.now(), signer: session.passkey.kid}))
+
+/** What a person calls the account `identifier`: its name as the registry answers it, or the identifier of one with none. */
+export async function shownName(place, identifier) {
+  const found = await place.registry.nameOf(identifier)
+  if (found.answer) return `@${found.answer.handle}`
+  return found.error === "handle_not_found" ? identifier : refuse(found.error)
 }
 
 /**
- * A new passkey for the account `identifier`, shown as its name `name`,
- * which the caller has checked is the account's own (`ownName`): the
- * `add_key` fields it is listed by, for the page's own signer to sign.
- * `exclude`, raw credential ids, are the passkeys it may not replace
- * (`passkeys().create`).
+ * A new passkey for the account `identifier`, shown as `name`
+ * (`shownName`): the `add_key` fields it is listed by, for the page's own
+ * signer to sign. `exclude`, raw credential ids, are the passkeys it may
+ * not replace (`passkeys().create`).
  */
 export async function newPasskey(env, identifier, name, exclude = []) {
-  return passkeyAdded(await env.passkeys.create({userId: userId(identifier), name: `@${name}`, challenge: env.random(32), exclude}))
+  return passkeyAdded(await env.passkeys.create({userId: userId(identifier), name, challenge: env.random(32), exclude}))
+}
+
+/** End the app's sign-in `app` as `answer`, the account and the kid of its key this computer holds: the page says so, and its address tells the app. */
+export function endAppSignIn(doc, env, app, answer) {
+  only(doc, "signed-in")
+  env.end(doneFragment(app, answer))
 }
 
 /**
@@ -87,23 +105,28 @@ export async function appendOnce(dir, identifier, entry, retry, refused = () => 
 /** A key's short code, as a device shows it: the first 16 hex digits of its kid. */
 export const shortCode = (kid) => kid.slice("sha256:".length, "sha256:".length + 16)
 
-/** When each listed key was added: the `at` of the entry that listed it last. */
-export function addedAt(entries) {
-  const at = new Map()
+/** When each listed key was added, the `at` of the entry that listed it last, and a passkey's maker where that entry named one this page knows. */
+function addedAt(entries) {
+  const added = new Map()
   for (const entry of entries) {
-    if (entry.kind === "add_key") at.set(entry.key.kid, entry.at)
-    if (entry.kind === "recover") for (const key of entry.keys) at.set(key.kid, entry.at)
+    if (entry.kind === "add_key") added.set(entry.key.kid, {at: entry.at, maker: MAKERS[entry.aaguid]})
+    if (entry.kind === "recover") for (const key of entry.keys) added.set(key.kid, {at: entry.at})
   }
-  return at
+  return added
 }
 
-const KINDS = {passkey: "Passkey", device: "Device"}
+/** The keys an account's log lists, as the pages list them; `current` is the kid of the passkey in use, where one is. */
+export function listing({state, entries}, current = null) {
+  const added = addedAt(entries)
+  return state.keys.map(({kid, kind}) => ({kid, kind, ...added.get(kid), current: kid === current}))
+}
 
 /**
- * How the pages list one key: its kind, short code and when it was added,
- * in the one form a person reads a time (`shownTime/2`).
+ * How the pages list one key: a passkey by its maker, a device by the code
+ * it shows, and when it was added, in the one form a person reads a time
+ * (`shownTime/2`).
  */
-export function keyLabel({kind, code, added, current}, locale = undefined) {
-  const at = added === undefined ? null : shownTime(added, locale)
-  return `${KINDS[kind]} ${code}${current ? " (the passkey in use)" : ""}${at === null ? "" : `, added ${at}`}`
+export function keyLabel({kid, kind, maker, at, current}, locale = undefined) {
+  const what = kind === "device" ? `Device ${shortCode(kid)}` : maker ? `${maker} passkey` : "Passkey"
+  return `${what}${current ? " (the passkey in use)" : ""}, added ${shownTime(at, locale)}`
 }

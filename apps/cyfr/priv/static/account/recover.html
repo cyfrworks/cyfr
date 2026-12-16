@@ -24,22 +24,35 @@
 <div class="actions"><button type="button" class="primary" id="enter-code">Continue</button></div>
 <p class="error" id="enter-error" role="alert" hidden></p>
 </section>
+<section id="signed-in" hidden>
+<h1>You are signed in</h1>
+<p>The CYFR app goes on in a moment.</p>
+</section>
+<section id="make" hidden>
+<h1>Welcome back, <span class="account" id="make-name"></span></h1>
+<p>Make a passkey in this browser. It takes you back to your CYFR, and signs you in from now on.</p>
+<div class="actions"><button type="button" class="primary" id="make-passkey">Make a passkey</button></div>
+<p class="error" id="make-error" role="alert" hidden></p>
+</section>
+<section id="added" hidden>
+<h1>Your passkey is added</h1>
+<p>You will be asked for it once more as you go back to your CYFR.</p>
+<div class="actions"><button type="button" class="primary" id="continue">Open your CYFR</button></div>
+<p class="error" id="return-error" role="alert" hidden></p>
+</section>
 <section id="account" hidden>
 <h1>Your account</h1>
 <h2>Passkeys and devices</h2>
 <ul class="keys" id="keys"></ul>
 <p class="hint" id="no-keys" hidden>Your account has no passkey or device.</p>
 <h2>Add a passkey</h2>
-<label for="passkey-name">Your account's name</label>
-<div class="name"><span>@</span><input id="passkey-name" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="39"></div>
-<p class="hint">The new passkey shows this name when you pick it.</p>
 <div class="actions"><button type="button" class="primary" id="add-passkey">Add a passkey</button></div>
+<p id="added-note" role="status" hidden></p>
 <h2>Recovery codes</h2>
 <p class="hint">Another recovery code works beside this one.</p>
 <div class="actions"><button type="button" id="add-code">Add another recovery code</button></div>
 <p class="hint">Replacing everything removes every passkey, device and recovery code, and gives you one new recovery code.</p>
 <div class="actions"><button type="button" class="danger" id="replace">Replace everything</button></div>
-<div class="actions" id="return" hidden><a class="button primary" id="return-link">Open your CYFR</a></div>
 <p class="error" id="account-error" role="alert" hidden></p>
 <div class="actions"><button type="button" class="primary" id="retry" hidden>Try again</button></div>
 </section>
@@ -54,6 +67,7 @@
 </div>
 <p class="error" id="code-error" role="alert" hidden></p>
 </section>
+<p class="actions"><a class="button primary" id="start-again" hidden>Start the sign-in again</a></p>
 </main>
 </body>
 </html>
