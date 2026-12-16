@@ -16,7 +16,7 @@
 
 import {Refusal, isDirectoryUrl, isHome, isObject, jcs, refuse} from "./encoding.js"
 import {walk} from "./identity.js"
-import {ROUTES, handleAnswer, refusal} from "./registry.js"
+import {ROUTES, handleAnswer, nameAnswer, refusal} from "./registry.js"
 
 const MAX_PAGES = 64
 
@@ -155,6 +155,12 @@ export function registry(origin, fetchFn) {
     async handle(name) {
       const {text} = await call(fetchFn, `${origin}/v1/handles/${encodeURIComponent(name)}`)
       return handleAnswer(text, name, host)
+    },
+
+    /** The name `identifier` holds: `{answer}`, or `{error}` (`handle_not_found` for an account with none). */
+    async nameOf(identifier) {
+      const {text} = await call(fetchFn, `${origin}/v1/identities/${identifier}/handle`)
+      return nameAnswer(text, identifier, host)
     },
 
     /** Send a signed operation's bytes: resolves to the registry's answer, or throws its refusal. */

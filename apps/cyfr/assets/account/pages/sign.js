@@ -6,18 +6,19 @@
 // `return`. The page names no account (the browser's passkey picker does)
 // and sends nothing to its own server for a sign-in or a confirmation; a
 // registry signature reads the account's log first, since the registry
-// request it signs names the passkey's kid. A browser that holds no
-// passkey of the account may make one for a sign-in (`offer`): the person
-// names the account, and the new passkey goes back to the CYFR, which
-// shows its code for a device of the account to add it.
+// request it signs names the passkey's kid. A refused passkey shows two
+// ways on: the recovery code, whose page carries the request
+// (`recover.js`), and for a sign-in a passkey made here (`offer`): the
+// person names the account, and the new passkey goes back to the CYFR,
+// which shows its code for a device of the account to add it.
 
 import {fromB64url} from "../base64url.js"
-import {Refusal, b64, refuse} from "../encoding.js"
+import {b64, refuse} from "../encoding.js"
 import {keyOf, userId} from "../identity.js"
 import {isHandle} from "../registry.js"
 import {here} from "./common.js"
 import {answer, digest, fragment, newPasskey, parseFragment, readRequest} from "../sign_in.js"
-import {$, attempt, only, say, words} from "../view.js"
+import {$, attempt, cyfrAt, only, tell} from "../view.js"
 
 // Each operation in words, naming every field of the body it signs.
 const OPERATIONS = {
@@ -31,17 +32,47 @@ const OPERATIONS = {
 
 /** What the person is asked to sign, in words. */
 export function describe(request) {
-  if (request.purpose === "sign_in") return `Sign in to ${request.audience}`
+  if (request.purpose === "sign_in") return `Sign in to ${cyfrAt(request.audience)}`
   if (request.purpose === "confirm") return "Confirm a change to your CYFR"
   const {operation, body, registry} = request.registry_request
   return OPERATIONS[operation](body, registry)
 }
 
-/** The request a fragment carries, refused when malformed or past its expiry at `now`. */
-export function readSigned(text, now) {
-  const request = readRequest(parseFragment(text))
-  if (now >= request.expires_at) refuse("expired")
+/**
+ * Draw `request` where a person decides on it: what it asks in the element
+ * `id`, and under it, in `<id>-by`, the CYFR that asks and gets the answer.
+ * A registry request's signature covers no CYFR, so whoever gets it can use
+ * it: the person is the one who stops a stranger's.
+ */
+export function showAsked(doc, id, request) {
+  $(doc, id).textContent = describe(request)
+  $(doc, `${id}-by`).textContent = `Asked by ${cyfrAt(request.audience)}, where your answer goes. Close this page if you did not expect that.`
+}
+
+/**
+ * `request` while its time at `now` has not passed, nor that of the
+ * registry request it holds: throws `expired`, carrying the request.
+ */
+function current(request, now) {
+  if (now >= Math.min(request.expires_at, request.registry_request?.expires_at ?? Infinity)) refuse("expired", {request})
   return request
+}
+
+/** The request a fragment carries, refused when malformed (`bad_link`) or past its expiry at `now`. */
+export function readSigned(text, now) {
+  return current(readRequest(parseFragment(text)), now)
+}
+
+/**
+ * Go to `request`'s return with the answer `answered()` resolves to, its
+ * URL, if the request's time lasts until then: a prompt left waiting past
+ * it sends nothing.
+ */
+export async function goBack(request, env, answered) {
+  current(request, env.now())
+  const url = await answered()
+  current(request, env.now())
+  env.navigate(url)
 }
 
 /**
@@ -49,21 +80,25 @@ export function readSigned(text, now) {
  * with the answer in the fragment. A registry request is signed by a
  * passkey of the account it names: with one passkey listed that one is
  * asked; with several, the person first picks one over a page-local
- * challenge, since the digest names the signer before it is signed.
+ * challenge, since the digest names the signer before it is signed. With
+ * `made`, a passkey this page has just added (`{identifier, key}`), that
+ * one alone is asked, and the answer names its account.
  */
-export async function sign(request, env) {
+export async function sign(request, env, made = null) {
   if (request.purpose !== "registry") {
-    const assertion = await env.passkeys.assert({challenge: await digest(request)})
-    if (!assertion.identifier) refuse("no_account")
-    return `${request.return}#${fragment(answer(request, assertion))}`
+    const allow = made ? [fromB64url(made.key.credential_id)] : undefined
+    const assertion = await env.passkeys.assert({challenge: await digest(request), allow})
+    const identifier = made?.identifier ?? assertion.identifier
+    if (!identifier) refuse("no_account")
+    return `${request.return}#${fragment(answer(request, {...assertion, identifier}))}`
   }
 
   const place = await here(env)
   const {state} = await place.directory.read(request.registry_request.identifier)
   const listed = state.keys.filter((key) => key.kind === "passkey")
   if (listed.length === 0) refuse("no_passkey")
-  let chosen = listed[0]
-  if (listed.length > 1) {
+  let chosen = made?.key ?? listed[0]
+  if (!made && listed.length > 1) {
     const picked = await env.passkeys.assert({challenge: env.random(32), allow: listed.map((key) => fromB64url(key.credential_id))})
     chosen = listed.find((key) => key.credential_id === b64(picked.credentialId))
     if (!chosen) refuse("unknown_passkey")
@@ -95,27 +130,20 @@ export function run(doc, env) {
   try {
     request = readSigned(env.location.hash.slice(1), env.now())
   } catch (error) {
-    say(doc, "refused-text", error instanceof Refusal ? words(error) : words(new Refusal("bad_link")))
+    tell(doc, "refused-text", error)
     only(doc, "refused")
     return
   }
-  $(doc, "what").textContent = describe(request)
-  for (const id of ["recover-link", "offer-recover-link"]) $(doc, id).setAttribute("href", `recover#request=${env.location.hash.slice(1)}`)
+  showAsked(doc, "what", request)
+  $(doc, "recover-link").setAttribute("href", `recover#request=${env.location.hash.slice(1)}`)
   $(doc, "offer-way").hidden = request.purpose !== "sign_in"
   $(doc, "offer-start").addEventListener("click", () => only(doc, "offer"))
+  $(doc, "offer-back").addEventListener("click", () => only(doc, "ask"))
   const make = $(doc, "offer-make")
   make.addEventListener("click", () =>
-    attempt(doc, make, "offer-error", async () => {
-      if (env.now() >= request.expires_at) refuse("expired")
-      env.navigate(await offer(request, $(doc, "offer-name").value.trim().toLowerCase(), env))
-    })
+    attempt(doc, make, "offer-error", () => goBack(request, env, () => offer(request, $(doc, "offer-name").value.trim().toLowerCase(), env)))
   )
   only(doc, "ask")
   const button = $(doc, "use-passkey")
-  button.addEventListener("click", () =>
-    attempt(doc, button, "ask-error", async () => {
-      if (env.now() >= request.expires_at) refuse("expired")
-      env.navigate(await sign(request, env))
-    })
-  )
+  button.addEventListener("click", () => attempt(doc, button, "ask-error", () => goBack(request, env, () => sign(request, env))))
 }

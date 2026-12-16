@@ -6,7 +6,8 @@
 // signs in while the directory is unreachable (plan §9). Each is fetched
 // from the network first, so a fixed page reaches the next visit, and
 // served from the cache when the network fails or is slower than
-// NETWORK_MS. Nothing else is touched: config.json, the directory's log and
+// NETWORK_MS, each under its address without the fragment, which may hold
+// a request or the app's attempt. Nothing else is touched: config.json, the directory's log and
 // the registry always go to the network.
 
 const CACHE = "cyfr-account-v1"
@@ -41,15 +42,17 @@ self.addEventListener("fetch", (event) => {
 
 async function respond(request) {
   const cache = await caches.open(CACHE)
+  const page = new URL(request.url)
+  page.hash = ""
   try {
     const response = await Promise.race([
       fetch(request),
       new Promise((_resolve, reject) => setTimeout(() => reject(new Error("slow")), NETWORK_MS))
     ])
-    if (response.ok && !response.redirected) await cache.put(request.url, response.clone())
+    if (response.ok && !response.redirected) await cache.put(page.href, response.clone())
     return response
   } catch (error) {
-    const cached = await cache.match(request.url)
+    const cached = await cache.match(page.href)
     if (cached) return cached
     throw error
   }

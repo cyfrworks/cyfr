@@ -32,6 +32,9 @@ const env = {
   now: () => Date.now(),
   random: (size) => crypto.getRandomValues(new Uint8Array(size)),
   navigate: (url) => window.location.assign(url),
+  // The address alone changes: the page goes on showing what it shows.
+  end: (fragment) => window.history.replaceState(null, "", `#${fragment}`),
+  userAgent: navigator.userAgent,
   print: () => window.print()
 }
 

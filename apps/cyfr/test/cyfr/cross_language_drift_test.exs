@@ -340,6 +340,10 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"apps/cyfr/assets/test/account/identity.test.mjs", ~w(addresses)},
       {"apps/prima/test/prima/identity_test.exs", ~w(addresses)}
     ],
+    "app_sign_in.json" => [
+      {"apps/cyfr/assets/test/account/pages.test.mjs",
+       ~w(user_agents opens refused_opens answers dones)}
+    ],
     "authority_wire.json" => [
       {"apps/locus/keeper/internal/wire/authority/authority_test.go",
        ~w(version read refused egress)},
