@@ -10,7 +10,7 @@ import ShellPage from "./hooks/shell_page"
 import PageLoadingIndicator from "./hooks/page_loading_indicator"
 import Thread from "./hooks/thread"
 import AquaChat from "./hooks/aqua_chat"
-import {AquaFloat, AquaPanel, AquaPanelKeys} from "./aqua_panel"
+import {AquaFloat, AquaPanel, AquaPanelKeys, AquaStrip} from "./aqua_panel"
 import MarkdownContent from "./hooks/markdown_content"
 import FlashAutoHide from "./hooks/flash_auto_hide"
 import Terminal from "./hooks/terminal"
@@ -43,6 +43,7 @@ Hooks.AquaPanel = AquaPanel
 Hooks.Sheet = Sheet
 Hooks.SettingsWindow = SettingsWindow
 Hooks.AquaPanelKeys = AquaPanelKeys
+Hooks.AquaStrip = AquaStrip
 Hooks.AquaFloat = AquaFloat
 Hooks.MarkdownContent = MarkdownContent
 Hooks.Canvas = Canvas

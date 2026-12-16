@@ -1711,7 +1711,7 @@ defmodule PrismWeb.ShellDesktopTest do
         "the panel open"
       )
 
-      assert_push_event(panel, "aqua:list", %{})
+      assert has_element?(panel, ~s(#aqua-panel-root[data-showing="list"]))
       refute_push_event(view, "navigate", _)
       assert %{id: ^main, state: :live} = canvas(view)
     end

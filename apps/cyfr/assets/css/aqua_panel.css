@@ -1,13 +1,15 @@
 /* SPDX-License-Identifier: Apache-2.0
  * Copyright 2026 CYFR Works Inc.
  *
- * The Aqua panel (PrismWeb.AquaPanelLive): the list of the person's
- * threads and the one panel. On the desk the list (`#aqua-panel-list`)
+ * The Aqua panel (PrismWeb.AquaPanelLive): the strip and the list of the
+ * person's threads and the one panel. On the desk the strip (`#aqua-strip`)
  * stands at the screen's left edge from the top bar down, whether or not
  * the panel is open, its width the one custom property --thread-list, set
- * only where the list is drawn: its box from the first paint, its rows once
- * the panel connects; none for a person whose panel has no athanor of their
- * own, whose column goes at connect, and none in the hand. The
+ * only where the strip is drawn: its box from the first paint, its icons
+ * once the panel connects; none for a person whose panel has no athanor of
+ * their own, whose column goes at connect, and none in the hand. The list
+ * (`#aqua-panel-list`) stands over the canvas beside it while the panel's
+ * root says `data-showing="list"`. The
  * desktop's area, a Dashboard page and the dock
  * begin after it (canvas_chrome.css). On the desk the panel
  * (`#aqua-panel-sheet`) is docked: a column at the screen's right edge
@@ -27,14 +29,20 @@
  * them in the hand, as text on the page with no box. The hand starts under
  * 1024 CSS pixels, the width js/canvas/geometry.js names. */
 
-/* The docked panel's width, and the list's column, on the desk. */
+/* The docked panel's width, and the strip's, on the desk. */
 :root { --aqua-dock: max(300px, min(380px, 30vw)); }
 @media (width >= 1024px) {
-  :root:has(#aqua-panel-list) { --thread-list: 15rem; }
+  :root:has(#aqua-strip) { --thread-list: 68px; }
   :root:has(#aqua-panel-sheet) { --aqua-docked: var(--aqua-dock); }
 }
 
-#aqua-panel-list {
+/* The strip wears the canvas's chrome, as the top bar and the dock do. The
+ * CYFR app's list of CYFRs stands at its left: that one is named squares on
+ * the app's near-black, this one smaller icons with no name under them, on
+ * the top bar's ground, the thread shown on a plate that reaches the canvas. */
+.aqua-strip {
+  --strip-ground: var(--chrome-ground, var(--color-surface-raised));
+  --strip-ink: var(--chrome-ink, var(--color-text-primary));
   position: fixed;
   z-index: 70;
   top: 3rem;
@@ -43,15 +51,156 @@
   width: var(--thread-list);
   display: flex;
   flex-direction: column;
+  align-items: center;
+  padding: 6px 0 10px;
+  border-right: 1px solid color-mix(in srgb, var(--strip-ink) 16%, var(--strip-ground));
+  background: var(--strip-ground);
+  color: var(--strip-ink);
+  font-family: var(--chrome-font, inherit);
+}
+/* As tall as its icons, and no taller than the strip leaves it: the hook
+ * takes out what stands past its foot. */
+#aqua-strip-threads { position: relative; width: 100%; min-height: 0; flex: 0 1 auto; display: flex; flex-direction: column; }
+#aqua-strip-threads > li { position: relative; flex-shrink: 0; display: grid; place-items: center; height: 48px; }
+#aqua-strip-threads > li[hidden] { display: none; }
+#aqua-strip-threads > li:first-child { height: 57px; padding-bottom: 8px; border-bottom: 1px solid color-mix(in srgb, var(--strip-ink) 16%, var(--strip-ground)); margin-bottom: 4px; }
+#aqua-strip-threads > li:has([aria-current])::before {
+  content: "";
+  position: absolute;
+  inset: 0 -1px 0 8px;
+  border-right: 3px solid var(--strip-ink);
+  border-radius: 10px 0 0 10px;
+  background: color-mix(in srgb, var(--strip-ink) 14%, var(--strip-ground));
+}
+#aqua-strip-threads > li:first-child:has([aria-current])::before { bottom: 8px; }
+
+/* White on a dark colour of the thread's own hue, readable whatever the
+ * ground; today is the ground's ink and ground the other way round. */
+.aqua-strip-icon {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--strip-ink) 25%, transparent);
+  background: oklch(0.43 0.1 var(--hue, 0));
+  color: white;
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1;
+}
+.aqua-strip-icon[data-shape="people"] { border-radius: 9999px; }
+.aqua-strip-icon[data-shape="day"] { background: var(--strip-ink); color: var(--strip-ground); }
+.aqua-strip-icon:hover { filter: brightness(1.15); }
+.aqua-strip :focus-visible { outline: 2px solid var(--strip-ink); outline-offset: 2px; }
+.aqua-strip-icon > .aqua-count { position: absolute; right: -9px; bottom: -8px; box-shadow: 0 0 0 2px var(--strip-ground); }
+.aqua-strip-waits,
+.aqua-strip-act[data-waits]::after {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  width: 16px;
+  height: 16px;
+  border-radius: 9999px;
+  background: #fbbf24;
+  box-shadow: 0 0 0 2px var(--strip-ground);
+  color: #1c1917;
+  font-size: 0.6875rem;
+  font-weight: 800;
+  line-height: 16px;
+  text-align: center;
+}
+.aqua-strip-act[data-waits]::after { content: "!"; }
+.aqua-strip-act[data-new]:not([data-waits])::after {
+  content: "";
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  width: 10px;
+  height: 10px;
+  border-radius: 9999px;
+  background: var(--chrome-accent, var(--color-accent-primary));
+  box-shadow: 0 0 0 2px var(--strip-ground);
+}
+
+/* A thread's whole name beside its icon, under the pointer or the keyboard. */
+.aqua-strip-name {
+  display: none;
+  position: absolute;
+  z-index: 1;
+  left: calc(100% + 4px);
+  top: 50%;
+  translate: 0 -50%;
+  width: max-content;
+  max-width: 20rem;
+  padding: 6px 10px;
+  border: 1px solid var(--color-border-default);
+  border-radius: 8px;
+  background: var(--color-surface-overlay);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.45);
+  color: var(--color-text-primary);
+  font-size: 0.75rem;
+  pointer-events: none;
+}
+.aqua-strip-icon:focus-visible + .aqua-strip-name { display: block; }
+@media (hover: hover) { .aqua-strip-icon:hover + .aqua-strip-name { display: block; } }
+
+.aqua-strip-act {
+  position: relative;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  margin-top: 6px;
+  border: 1px solid color-mix(in srgb, var(--strip-ink) 35%, transparent);
+  border-radius: 9999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+#aqua-strip-start { border-style: dashed; font-size: 1.125rem; font-weight: 400; }
+#aqua-strip-all { margin-top: auto; }
+.aqua-strip-act:hover,
+.aqua-strip-act[aria-expanded="true"] { background: color-mix(in srgb, var(--strip-ink) 14%, transparent); }
+
+#aqua-panel-list {
+  position: fixed;
+  z-index: 70;
+  top: 3rem;
+  bottom: 0;
+  left: var(--thread-list);
+  width: 18rem;
+  display: flex;
+  flex-direction: column;
   overflow: hidden;
   border-right: 1px solid var(--color-border-default);
   background: var(--color-surface-raised);
+  box-shadow: 16px 0 40px rgb(0 0 0 / 0.45);
   color: var(--color-text-primary);
+}
+
+#aqua-panel-list-cover { display: none; }
+/* Over the canvas, the list takes the presses beside it and the strip's
+ * stand over those, with Aqua's panel under all three. */
+@media (width >= 1024px) {
+  #aqua-panel-root[data-showing="list"] :is(.aqua-strip, #aqua-panel-list) { z-index: 71; }
+  #aqua-panel-root[data-showing="list"] #aqua-panel-list-cover { display: block; position: fixed; z-index: 71; inset: 0; }
+
+  /* With the list away, only what it refuses stands, beside the strip. */
+  #aqua-panel-root:not([data-showing="list"]) #aqua-panel-list {
+    bottom: auto;
+    margin: 8px;
+    border: 1px solid var(--color-border-default);
+    border-radius: 10px;
+  }
+  #aqua-panel-root:not([data-showing="list"]) #aqua-panel-list:not(:has(> #aqua-panel-error)),
+  #aqua-panel-root:not([data-showing="list"]) #aqua-panel-list > :not(#aqua-panel-error) { display: none; }
 }
 
 /* The way back to the list, and the list's own close: the hand's alone,
  * where the list is the sheet's and hides the sheet's ×. */
-#aqua-panel-root [phx-click="back"],
+#aqua-panel-back,
 #aqua-panel-list-close { display: none; }
 
 .aqua-panel {
@@ -182,15 +331,17 @@
   /* The list is the sheet's while the panel is open and its root says
    * `list`, filling the screen as the sheet does at full height; the thread
    * picked is the sheet's otherwise. */
+  .aqua-strip,
   #aqua-panel-list { display: none; }
   #aqua-panel-root[data-showing="list"]:has(#aqua-panel-sheet) #aqua-panel-list {
     display: flex;
     inset: 0;
     width: auto;
     border-right-width: 0;
+    box-shadow: none;
   }
   #aqua-panel-root[data-showing="list"] #aqua-panel-sheet { visibility: hidden; }
-  #aqua-panel-root [phx-click="back"],
+  #aqua-panel-back,
   #aqua-panel-list-close { display: grid; }
 
   .aqua-panel {

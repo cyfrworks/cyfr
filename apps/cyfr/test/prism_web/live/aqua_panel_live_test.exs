@@ -1781,15 +1781,17 @@ defmodule PrismWeb.AquaPanelLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
-  test "the desktop's first paint carries the button and the list's box, with no row and no sheet; a session that no longer establishes is sent to sign in",
+  test "the desktop's first paint carries the button and the strip's box, with no icon, no row and no sheet; a session that no longer establishes is sent to sign in",
        %{conn: conn, mine: mine} do
     html = conn |> get(athanor_path("", mine)) |> html_response(200)
     assert html =~ ~s(id="aqua-panel-button")
     refute html =~ "aqua-panel-sheet"
 
-    # The list's box stands from the first paint, so the column it takes
-    # is there before the panel connects; its rows come once connected.
-    assert html =~ ~s(id="aqua-panel-list")
+    # The strip's box stands from the first paint, so the column it takes
+    # is there before the panel connects; its icons come once connected, as
+    # the list's rows do.
+    assert html =~ ~s(id="aqua-strip")
+    refute html =~ "aqua-strip-threads"
     refute html =~ "aqua-panel-search"
     refute html =~ "aqua-panel-daily-row"
 
@@ -2364,7 +2366,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
     wait_until(
       fn ->
         assigns = :sys.get_state(panel.pid).socket.assigns
-        assigns.unread == 1 and Enum.find(assigns.externals, &(&1.id == pair.id)).unread > 0
+        assigns.unread == 1 and Enum.find(assigns.threads, &(&1.id == pair.id)).unread > 0
       end,
       5_000,
       "the day's post #{post.id} and the other chat's line heard of"
@@ -2832,7 +2834,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
       try do
         send(panel.pid, Cyfr.Bus.SharedThreadChanged.new(:changed, other.user_id, team.id))
         told!(panel, &(&1 == []))
-        assert has_element?(panel, "#aqua-panel-error", "Your shared threads could not be read")
+        assert has_element?(panel, "#aqua-panel-error", "Your threads could not be read")
       after
         Arca.Repo.query!("ALTER TABLE thread_members_gone RENAME TO thread_members")
       end
@@ -3714,7 +3716,12 @@ defmodule PrismWeb.AquaPanelLiveTest do
       send(panel.pid, {:open, :list, nil})
       render(panel)
       assert has_element?(panel, "#aqua-panel-sheet")
-      assert_push_event(panel, "aqua:list", %{})
+      assert has_element?(panel, ~s(#aqua-panel-root[data-showing="list"]))
+
+      # With an External thread named, the list stays before it.
+      send(panel.pid, {:open, :list, team.id})
+      external!(panel, team)
+      assert has_element?(panel, ~s(#aqua-panel-root[data-showing="list"]))
 
       send(panel.pid, {:open, :chat, team.id})
       external!(panel, team)
@@ -3732,6 +3739,161 @@ defmodule PrismWeb.AquaPanelLiveTest do
       wait_until(fn ->
         render(panel) && has_element?(panel, ~s(#aqua-panel-sheet[data-to="chat"]))
       end)
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+  end
+
+  describe "the strip of threads" do
+    defp strip(panel), do: drawn(panel, "#aqua-strip-threads", "aqua-strip-thread-")
+
+    defp icon(panel, id, what \\ "button"),
+      do: element(panel, ~s(#aqua-strip-thread-#{id} #{what}))
+
+    defp letters(panel, id) do
+      [text] =
+        Regex.run(~r/<span aria-hidden="true">\s*(.*?)\s*</s, render(icon(panel, id)),
+          capture: :all_but_first
+        )
+
+      text
+    end
+
+    test "today first, then threads and chats in one order by their latest message, which a message said moves up, the person's own too; each icon its letters, shape, count and what waits",
+         %{conn: conn, me: me, user: user, other: other, team: team} do
+      today = today!(me)
+      report = workspace!(me, "Moon report")
+      waiting = workspace!(me, "Penang")
+      asks!(me, waiting)
+      shelved = workspace!(me, "Shelved")
+      _post = finished!(me, shelved)
+      {:ok, _} = Threads.archive(Sanctum.Context.actor(me), shelved.id)
+      {:ok, pair} = Sanctum.SharedThreads.pair(instance(), user.user_id, other.user_id)
+      active_at!(report, 30)
+      active_at!(waiting, 20)
+
+      panel = child!(settled_desktop!(conn), "aqua-panel")
+      # The pair, with nothing said yet, stands by its making, after the
+      # line the chat of the team holds.
+      assert strip(panel) == ["daily", pair.id, team.id, waiting.id, report.id]
+
+      assert letters(panel, "daily") == to_string(today.day.day)
+      assert letters(panel, report.id) == "MR"
+      assert letters(panel, waiting.id) == "P"
+      assert letters(panel, team.id) =~ ~r/^P\d$/
+
+      shapes =
+        for id <- strip(panel),
+            do: {id, has_element?(icon(panel, id, ~s(button[data-shape="people"])))}
+
+      assert for({id, true} <- shapes, do: id) == [pair.id, team.id]
+
+      assert render(icon(panel, team.id, ".aqua-count")) =~ ~r/>\s*1\s*</
+      assert render(icon(panel, team.id)) =~ ~s(aria-label="#{team.title}, 1 new")
+      assert has_element?(icon(panel, waiting.id, ".aqua-strip-waits"))
+      assert render(icon(panel, waiting.id)) =~ ~r/aria-label="Penang,[^"]*Needs you"/
+      refute has_element?(icon(panel, report.id, ".aqua-strip-waits"))
+      colour = Regex.run(~r/--hue: \d+/, render(icon(panel, report.id)))
+      assert [_] = colour
+
+      # A post in the oldest moves its icon up, counted.
+      _post = finished!(me, report)
+      wait_until(fn -> strip(panel) == ["daily", report.id, pair.id, team.id, waiting.id] end)
+      assert render(icon(panel, report.id, ".aqua-count")) =~ ~r/>\s*1\s*</
+      assert Regex.run(~r/--hue: \d+/, render(icon(panel, report.id))) == colour
+
+      # So does the person's own line, which is new to no one here.
+      {:ok, _} = Sanctum.SharedThreads.post(instance(), user.user_id, pair.id, "there?")
+      wait_until(fn -> strip(panel) == ["daily", pair.id, report.id, team.id, waiting.id] end)
+      refute has_element?(icon(panel, pair.id, ".aqua-count"))
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "an icon pressed shows its thread and is the one marked; a waiting daily card marks today's",
+         %{conn: conn, me: me, team: team} do
+      work = workspace!(me, "Moon report")
+      desktop = settled_desktop!(conn)
+      panel = child!(desktop, "aqua-panel")
+
+      marked = fn ->
+        for id <- strip(panel), has_element?(icon(panel, id, "button[aria-current]")), do: id
+      end
+
+      assert marked.() == ["daily"]
+
+      render_click(icon(panel, work.id))
+      assert screen(desktop) == work.id
+      wait_until(fn -> marked.() == [work.id] end)
+      refute has_element?(panel, "#aqua-panel-sheet")
+
+      render_click(icon(panel, team.id))
+      external!(panel, team)
+      assert marked.() == [team.id]
+
+      render_click(icon(panel, "daily"))
+      assert screen(desktop) == "daily"
+      wait_until(fn -> marked.() == ["daily"] end)
+
+      refute has_element?(icon(panel, "daily", ".aqua-strip-waits"))
+      daily_asks!(me, "Call Ana?")
+      wait_until(fn -> has_element?(icon(panel, "daily", ".aqua-strip-waits")) end)
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "All shows the list, which holds every thread the strip does; a pick, All again or a press beside it leaves it, and + shows its People alone",
+         %{conn: conn, me: me, team: team} do
+      works = for n <- 1..30, do: workspace!(me, "Work #{n}")
+      desktop = settled_desktop!(conn)
+      panel = child!(desktop, "aqua-panel")
+      listed = fn -> has_element?(panel, ~s(#aqua-panel-root[data-showing="list"])) end
+      refute listed.()
+
+      # Nothing of the panel's comes or goes as the list does, so the page's
+      # patch moves no chat out of its place.
+      parts = fn ->
+        for part <-
+              panel
+              |> render()
+              |> LazyHTML.from_fragment()
+              |> LazyHTML.query("#aqua-panel-root > *"),
+            do: LazyHTML.attribute(part, "id")
+      end
+
+      away = parts.()
+      panel |> element("#aqua-strip-all") |> render_click()
+      assert listed.()
+      assert parts.() == away
+      assert has_element?(panel, ~s(#aqua-strip-all[aria-expanded="true"]))
+      assert length(strip(panel)) == 32
+      for work <- works, do: assert(has_element?(panel, "#aqua-panel-work-#{work.id} button"))
+      assert has_element?(panel, "#shared-thread-#{team.id} button")
+
+      panel |> element("#aqua-panel-work-#{hd(works).id} button") |> render_click()
+      assert screen(desktop) == hd(works).id
+      refute listed.()
+
+      for way <- ["#aqua-strip-all", "#aqua-panel-list-cover"] do
+        panel |> element("#aqua-strip-all") |> render_click()
+        assert listed.()
+        panel |> element(way) |> render_click()
+        refute listed.()
+      end
+
+      panel |> element("#aqua-strip-all") |> render_click()
+      render_click(icon(panel, "daily"))
+      refute listed.()
+
+      panel |> element("#aqua-strip-start") |> render_click()
+      assert listed.()
+      assert_push_event(panel, "aqua:people", %{})
+      assert has_element?(panel, "#aqua-panel-people #new-group-toggle")
+      # People alone, and All brings the threads back.
+      refute has_element?(panel, "#aqua-panel-works")
+      panel |> element("#aqua-strip-all") |> render_click()
+      assert listed.()
+      assert has_element?(panel, "#aqua-panel-works")
 
       Cyfr.Test.Sandbox.end_views()
     end
@@ -4657,7 +4819,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
       try do
         panel = child!(desktop!(conn), "aqua-panel")
 
-        assert has_element?(panel, "#aqua-panel-error", "Your shared threads could not be read")
+        assert has_element?(panel, "#aqua-panel-error", "Your threads could not be read")
         refute render(panel) =~ "No active chats"
       after
         Arca.Repo.query!("ALTER TABLE thread_members_gone RENAME TO thread_members")

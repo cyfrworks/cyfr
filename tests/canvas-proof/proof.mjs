@@ -1508,8 +1508,9 @@ async function stepAquaAfloat(page, name, viewport) {
 // finds it, and Settings opened from the top bar covers the panel and all
 // else with its close found; closed, the area
 // reaches the window's right edge again. In
-// the hand the panel is the sheet across the screen and the area keeps its
-// width.
+// the hand the panel is the sheet across the screen, the area keeps its
+// width, and there is no strip of threads, whose case on the desk is
+// `stripOfThreads`.
 async function stepAquaDocked(page, name, viewport) {
   const edges = () => page.evaluate(() => {
     const box = (el) => {
@@ -1573,15 +1574,86 @@ async function stepAquaDocked(page, name, viewport) {
       open.area.right === p.left && open.icon.right <= p.left && reach.settings && reach.button &&
       settings !== null && settings.page !== null && settings.page.left === 0 && settings.page.top === 0 &&
       settings.page.right === open.width && settings.page.bottom === open.height && settings.close && beside.held;
-  const held = closed.area.right === closed.width && docked && after.area.right === after.width;
+  const strip = hand ? { held: !(await page.locator("#aqua-strip").isVisible()) && closed.area.left === 0 } : await stripOfThreads(page);
+  const held = closed.area.right === closed.width && docked && after.area.right === after.width && strip.held;
   note("aqua_docked", name, held, {
     viewport: `${viewport.width}x${viewport.height}`,
     closed: { area_right: closed.area.right },
     open: { panel: p, area_right: open.area.right, icon_right: open.icon && open.icon.right, top_bar_bottom: open.topbar && open.topbar.bottom, reached: reach },
     settings,
     beside: beside && beside.detail,
+    strip,
     closed_again: { area_right: after.area.right },
   });
+}
+
+// The list of threads before the person, as the panel's root says it.
+const LISTED = '#aqua-panel-root[data-showing="list"]';
+
+// The strip of threads, on the desk, with eighteen threads beside the
+// proof's own, more than fit: the canvas begins at its edge; the icons drawn are the
+// latest, whole and inside it, its + and All found by the hit test; All
+// shows the list over the canvas, which keeps its width, every thread's row
+// in it, and a press over the canvas leaves the list; and a post in the
+// oldest of them brings its icon up under today's. One thread's name shows
+// beside its icon under the pointer, over the canvas.
+async function stripOfThreads(page) {
+  const names = Array.from({ length: 18 }, (_, i) => `strip-${i}`);
+  for (const name of names) await makeThread(name, "t:local.canvas");
+  const ids = names.map((name) => threads.get(name));
+  const read = () => page.evaluate(() => {
+    const strip = document.getElementById("aqua-strip").getBoundingClientRect();
+    const hit = (el) => {
+      const r = el.getBoundingClientRect();
+      const at = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+      return !!at && (at === el || el.contains(at));
+    };
+    const icons = [...document.querySelectorAll("#aqua-strip-threads > li")].filter((li) => li.getClientRects().length > 0);
+    const acts = ["aqua-strip-start", "aqua-strip-all"].map((id) => document.getElementById(id));
+    return {
+      right: strip.right, area: document.querySelector(".canvas-shell").getBoundingClientRect().left,
+      listed: document.querySelectorAll("#aqua-strip-threads > li").length,
+      shown: icons.map((li) => li.id.replace("aqua-strip-thread-", "")),
+      inside: icons.every((li) => { const r = li.getBoundingClientRect(); return r.top >= strip.top && r.bottom <= acts[0].getBoundingClientRect().top; }),
+      found: [...icons.map((li) => li.querySelector("button")), ...acts].every(hit),
+    };
+  });
+  const latest = [...ids].reverse();
+  const order = (first) => lib.waitFor(async () => { const s = await read(); return s.shown[1] === first ? s : null; }, { timeoutMs: 20_000, what: `the icon of ${first} under today's` });
+  const closed = await order(latest[0]);
+
+  await page.hover(`#aqua-strip-thread-${latest[0]} button`);
+  const name = await page.$eval(`#aqua-strip-thread-${latest[0]} .aqua-strip-name`, (el) => {
+    const r = el.getBoundingClientRect();
+    const style = getComputedStyle(el);
+    return { text: el.textContent.trim(), left: r.left, shown: style.display !== "none" && r.width > 0 };
+  });
+
+  await page.click("#aqua-strip-all");
+  await page.waitForSelector(LISTED);
+  const over = await page.evaluate((ids) => ({
+    area: document.querySelector(".canvas-shell").getBoundingClientRect().left,
+    left: document.getElementById("aqua-panel-list").getBoundingClientRect().left,
+    rows: ids.every((id) => document.querySelector(`#aqua-panel-work-${id} button`)?.getClientRects().length > 0),
+    focus: document.activeElement?.id,
+  }), ids);
+  over.strip = (await read()).found;
+  const size = page.viewportSize();
+  await page.mouse.click(size.width - 300, size.height / 2);
+  const left = await page.waitForSelector(LISTED, { state: "detached", timeout: 10_000 }).then(() => true, () => false);
+
+  const said = await ask({ op: "say", thread: ids[0], text: "The oldest speaks" });
+  if (!OK(said)) throw new Error(`the line was not said: ${JSON.stringify(said)}`);
+  const risen = await order(ids[0]);
+  await stopThread(names[0]);
+  for (const name of names) await archiveThread(page, name);
+
+  const whole = (s) => s.inside && s.found && near(s.right, s.area, 1) && s.shown[0] === "daily";
+  const held = whole(closed) && closed.shown.length < closed.listed &&
+    closed.shown.slice(1).every((id, i) => id === latest[i]) && name.shown && name.text.startsWith(names.at(-1)) && name.left >= closed.right - 8 &&
+    near(over.area, closed.area, 1) && near(over.left, closed.right, 1) && over.rows && over.strip && over.focus === "aqua-panel-search" && left &&
+    whole(risen);
+  return { held, detail: { edge: closed.right, canvas_begins: closed.area, listed: closed.listed, shown: closed.shown.length, whole: whole(closed), name, all: over, left_by_a_press: left, risen: whole(risen) } };
 }
 
 // Each control under `root` (a selector) that the page draws, scrolled to
@@ -1659,12 +1731,15 @@ async function fallenBesideDocked(page, window) {
   return { held: all(dock) && all(offers), dock, offers };
 }
 
-// A row of the list of threads pressed: on the desk the list stands beside
-// the canvas; in the hand it is the open panel's sheet while its root says
-// `list`, reached by the sheet's way back.
+// A row of the list of threads pressed: on the desk the strip's All shows
+// the list over the canvas; in the hand it is the open panel's sheet while
+// its root says `list`, reached by the sheet's way back.
 async function pressInList(page, selector) {
   const list = page.locator("#aqua-panel-list");
-  if (!(await list.isVisible())) {
+  if (await page.locator("#aqua-strip-all").isVisible()) {
+    await page.locator("#aqua-strip-all").click();
+    await page.waitForSelector(LISTED);
+  } else if (!(await list.isVisible())) {
     if (!(await page.locator("#aqua-panel-sheet").count())) await page.locator("#aqua-panel-button").click();
     await page.waitForSelector("#aqua-panel-sheet");
     if (!(await list.isVisible())) await page.locator('#aqua-panel-sheet [phx-click="back"]').first().click();

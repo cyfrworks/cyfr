@@ -228,9 +228,17 @@ defmodule Aqua.ThreadListTest do
     _newer = for _n <- 1..200, do: {:ok, _} = Arca.Test.Days.thread(ada.actor)
 
     assert {:ok, [%{id: id, kind: :workspace, archived: false}]} =
-             Aqua.threads(ada.ctx, kind: :workspace, archived: false)
+             Aqua.threads(ada.ctx, kinds: [:workspace], archived: false)
 
     assert id == older.id
+
+    # With the shared ones, one read in one order, the latest first.
+    {:ok, trip} = SharedThreads.create(Instances.a(), ada.user.id, "Trip")
+
+    assert {:ok, [%{kind: :shared} = shared, %{kind: :workspace} = own]} =
+             Aqua.threads(ada.ctx, kinds: [:workspace, :shared], archived: false)
+
+    assert {shared.id, own.id} == {trip.id, older.id}
   end
 
   test "a title is found as a search folds text, in no post's body, past the list's window, " <>

@@ -9,8 +9,9 @@
  * (PrismWeb.ShellLive); the desktop's area and a Dashboard page's
  * overlay over all of it (PrismWeb.Layouts); and the top bar's ground. Stacking is CanvasLive's:
  * tiles 20, windows from 30 (to 61), the shield 63, a full app 64, the dock
- * and Aqua's icon 66, the top bar 66, the dock's edge 67, Aqua's list and
- * panel 70, the top bar while one of its menus is open 71, and Settings over
+ * and Aqua's icon 66, the top bar 66, the dock's edge 67, the strip
+ * of threads and Aqua's panel 70, the list over the canvas and the top bar
+ * while one of its menus is open 71, and Settings over
  * them all 72.
  *
  * Written against a desktop's chrome tokens (Prima.Manifest.Chrome), which
@@ -291,10 +292,10 @@
 :root[data-chrome-glyphs="pixel"] .aqua-icon { border-radius: 0; }
 
 /* The desktop's area (PrismWeb.Layouts' root): under the top bar,
- * beginning after the list of threads' column on the desk (--thread-list,
+ * beginning after the strip of threads on the desk (--thread-list,
  * aqua_panel.css) and ending before Aqua's panel while it is docked
  * (--aqua-docked, the same file's). The dock and Aqua's icon are inside it,
- * so they begin after the list and end before the panel too, and a dock
+ * so they begin after the strip and end before the panel too, and a dock
  * hidden below the foot is clipped, never scrolled to. */
 .canvas-shell {
   position: absolute;
@@ -303,7 +304,7 @@
 }
 
 /* Settings (PrismWeb.Layouts): its window over all of Prism, the top bar,
- * the list of threads, the dock and Aqua among it, under the command
+ * the strip of threads, the dock and Aqua among it, under the command
  * palette (80) and the prompts. Prism's own theme, never a desktop's
  * chrome. */
 .settings-overlay { position: fixed; inset: 0; z-index: 72; }
