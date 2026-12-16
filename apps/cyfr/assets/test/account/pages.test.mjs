@@ -9,7 +9,7 @@ import {doneFragment, readAppSignIn} from "../../account/app_sign_in.js"
 import {passkeys} from "../../account/ceremony.js"
 import {Refusal, b64, concat, jcs, sha256, unb64, utf8} from "../../account/encoding.js"
 import {extend, keyOf, userId, walk} from "../../account/identity.js"
-import {Unreachable} from "../../account/network.js"
+import {ANSWER_MS, Unreachable} from "../../account/network.js"
 import {adding, readDevice, run as addRun} from "../../account/pages/add.js"
 import {here, listing, namedByPasskey} from "../../account/pages/common.js"
 import {removal, run as devicesRun} from "../../account/pages/devices.js"
@@ -1921,6 +1921,42 @@ describe("ways on", () => {
       await doc.getElementById("use-passkey").click()
       assert.equal(doc.getElementById("ask-error").textContent, "The passkey was not used. Try again.", request.purpose)
       assert.equal(doc.getElementById("offer-way").hidden, true, request.purpose)
+    }
+  })
+
+  // Every section starts hidden, so a page shows nothing before it has read its
+  // configuration.
+  test("every page whose configuration never comes, or comes in part, says so itself in time", async (t) => {
+    const now = signIn.verify.find((c) => c.name === "a passkey signs in").now_ms
+    const device = appSignIn.opens[0].fragment
+    const pages = {
+      add: [addRun, `#${device}`],
+      recover: [recoveryRun, `#${device}`],
+      devices: [devicesRun, "#"],
+      new: [createdRun, "#"]
+    }
+    const never = new Promise(() => {})
+    const stalls = {"no answer": () => never, "half an answer": async () => ({status: 200, text: () => never})}
+    for (const [page, [run, hash]] of Object.entries(pages)) {
+      for (const [how, stalled] of Object.entries(stalls)) {
+        t.mock.timers.enable({apis: ["setTimeout"]})
+        const doc = documentFor(page)
+        let signal
+        const env = {...environment(null, world()), now: () => now, userAgent: "Electron CYFR-App/1", location: {hash}, storage: null}
+        const ended = run(doc, {...env, fetch: (_url, init) => ((signal = init.signal), stalled())})
+        // A page reads its address first, which takes the engine's own time.
+        while (!signal) await settled()
+        await settled()
+        t.mock.timers.tick(ANSWER_MS - 1)
+        await settled()
+        assert.equal(doc.getElementById("refused").hidden, true, `${page}, ${how}: waits`)
+        t.mock.timers.tick(1)
+        await ended
+        assert.equal(doc.getElementById("refused").hidden, false, `${page}, ${how}`)
+        assert.match(doc.getElementById("refused-text").textContent, /^CYFR could not be reached\./, `${page}, ${how}`)
+        assert.equal(signal.aborted, true, `${page}, ${how}: the request ends too`)
+        t.mock.timers.reset()
+      }
     }
   })
 

@@ -762,6 +762,88 @@ func TestAWaitToBeLetInLastsUntilTheCYFROpensOrRefuses(t *testing.T) {
 	}
 }
 
+// The chooser bounds its own request: a CYFR still opening as that bound ends
+// has answered nothing, so the same request stays shown.
+func TestAWaitOutlastsTheChoosersOwnDeadline(t *testing.T) {
+	la := newLinkedApp(t, t.TempDir())
+	text, l := linkVector(t, "")
+	home := l.Public().Address(l.Port)
+	first := la.post(t, "/bootstrap/connect", paste(text))
+	if first.Join == nil {
+		t.Fatal("no request")
+	}
+	la.in.Store(true)
+	originalBound := chooserBound
+	t.Cleanup(func() { chooserBound = originalBound })
+	chooserBound = time.Second
+	openAt = func(_ *shell.Shell, ctx context.Context) (string, error) {
+		<-ctx.Done()
+		return "", ctx.Err()
+	}
+	poll := la.connect(t, "/bootstrap/connect", map[string]string{"address": text, "again": "true", "join": "true"})
+	if m := la.next(t); m.Type != TypeHome {
+		t.Fatalf("no home proposal: %s", m.Type)
+	}
+	la.ready(home)
+	got := answered(t, poll)
+	if got.Join == nil || got.Join.Request != first.Join.Request {
+		t.Errorf("wait ended on an unanswered session.unlock: %q, retry=%v", got.Error, got.Retry)
+	}
+}
+
+// A wait goes on through a tunnel made anew: whatever ends the join while that
+// one is made, the person's Cancel, a departure, a lock, a sign-out or the
+// chooser shown anew, ends it too, and the ask answers no wait.
+func TestAJoinEndedWhileItsTunnelIsMadeLeavesNone(t *testing.T) {
+	for _, end := range []string{"cancel", "leave", "lock", "signout", "state"} {
+		t.Run(end, func(t *testing.T) {
+			la := newLinkedApp(t, t.TempDir())
+			text, l := linkVector(t, "")
+			home := l.Public().Address(l.Port)
+			if a := la.post(t, "/bootstrap/connect", paste(text)); a.Join == nil {
+				t.Fatal("no request")
+			}
+			la.in.Store(true)
+			la.Discover = func(context.Context, *http.Client, string) (account.Discovered, error) {
+				return account.Discovered{}, account.ErrUnreachable
+			}
+			original := la.Tunnel
+			started, resume := make(chan struct{}), make(chan struct{})
+			la.Tunnel = func(l link.Link, key string) (Tunnel, error) {
+				close(started)
+				<-resume
+				return original(l, key)
+			}
+			poll := la.connect(t, "/bootstrap/connect", map[string]string{"address": text, "again": "true", "join": "true"})
+			select {
+			case <-started:
+			case a := <-poll:
+				t.Fatalf("ended without replacement: %s", a.Error)
+			case <-time.After(5 * time.Second):
+				close(resume)
+				t.Fatal("did not start replacement")
+			}
+			switch end {
+			case "cancel":
+				la.post(t, "/bootstrap/cancel", map[string]string{"cyfr": home})
+			case "leave":
+				la.Leave(1)
+			case "lock":
+				la.Lock("Locked.")
+			case "signout":
+				la.SignOut()
+			case "state":
+				la.post(t, "/bootstrap/state", nil)
+			}
+			close(resume)
+			answer := answered(t, poll)
+			if la.joiningAt(home) != nil || !la.tunnels[1].isClosed() {
+				t.Errorf("new tunnel left after %s: joining=%v, replacement closed=%v, answered waiting=%v", end, la.joiningAt(home) != nil, la.tunnels[1].isClosed(), answer.Join != nil)
+			}
+		})
+	}
+}
+
 // A link's Connect that ends in an error before any request showed
 // closes its tunnel with the link's secret: a setup link let in, whose
 // CYFR's sign-in page cannot be read.

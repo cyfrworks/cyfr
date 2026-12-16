@@ -1751,12 +1751,22 @@ defmodule PrismWeb.AquaPanelLive do
             else: open_on(socket, nil)
 
         cond do
-          not shared?(ref) -> on_tab(socket, tab)
-          tab == :list -> pick_external(socket, ref, "chat")
-          true -> pick_external(socket, ref, to_string(tab))
+          not shared?(ref) ->
+            on_tab(socket, tab)
+
+          tab == :list ->
+            socket |> assign(:error, nil) |> pick_external(ref, "chat") |> refused_in_sight()
+
+          true ->
+            pick_external(socket, ref, to_string(tab))
         end
     end
   end
+
+  # A thread named and not opened is refused in the list, which the hand
+  # shows alone.
+  defp refused_in_sight(%{assigns: %{error: nil}} = socket), do: socket
+  defp refused_in_sight(socket), do: list_threads(socket)
 
   defp on_tab(socket, :list), do: list_threads(socket)
 

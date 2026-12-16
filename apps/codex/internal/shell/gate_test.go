@@ -896,7 +896,7 @@ func entries() map[string]func(b *box, ctx context.Context, p string) {
 		"window":         func(b *box, ctx context.Context, p string) { b.shell.window(ctx, WayRecovery, secret(p), secret(p)) },
 		"Open":           func(b *box, ctx context.Context, _ string) { b.shell.Open(ctx) },
 		"setup":          func(b *box, ctx context.Context, p string) { b.shell.setup(ctx, "bob", "", secret(p), secret(p)) },
-		"tell":           func(b *box, ctx context.Context, _ string) { b.shell.tell(ctx, "told") },
+		"tell":           func(b *box, ctx context.Context, _ string) { b.shell.tell(ctx, "told", nil) },
 		"unlock":         func(b *box, ctx context.Context, p string) { b.shell.unlock(ctx, secret(p)) },
 	}
 }

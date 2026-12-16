@@ -417,16 +417,21 @@ func (s *Service) arrive(o *opening, fragment string) {
 }
 
 // nothing ends the opening o, which came to nothing as err says: on the pages
-// it was begun on, which main shows again where the app still does.
+// it was begun on, which main shows again, where the app still shows them and
+// no other opening was begun on them since, whose window that would close.
 func (s *Service) nothing(o *opening, err error) {
 	o.end()
-	// Before s.mu: an action of those pages holds them as it signs in.
-	o.from.Tell(shell.Sentence(err))
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.signer == o.from && !s.ended {
+	// Those pages are held here, so no action of theirs begins an opening or
+	// signs in meanwhile.
+	o.from.TellIf(shell.Sentence(err), func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.signer != o.from || s.ended || s.openings != o.id {
+			return false
+		}
 		s.Tell(Message{Type: TypeSignedOut})
-	}
+		return true
+	})
 }
 
 // arrived signs in the account o's page ended at.

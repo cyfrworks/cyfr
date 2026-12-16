@@ -251,8 +251,9 @@ var proxyClient *http.Client
 // proxyFault is what keeps a browser at home, the address the person's
 // proxy serves, from a CYFR: "" when its sign-in page (account.Discover)
 // and the live connection of its pages both come through, by a certificate
-// browsers elsewhere take (publicly). It cannot tell which CYFR answers. No connection to home proves nothing, since a
-// machine may not reach its own domain from inside its network.
+// with a public log's receipt (publicly). It cannot tell which CYFR answers.
+// No connection to home proves nothing, since a machine may not reach its own
+// domain from inside its network.
 func proxyFault(ctx context.Context, home string) string {
 	if _, err := account.Discover(ctx, proxyClient, home); err != nil {
 		why := err.Error()
@@ -275,7 +276,7 @@ func proxyFault(ctx context.Context, home string) string {
 	}
 	_ = ws.CloseNow()
 	if !publicly(answer.TLS) {
-		return fmt.Sprintf("%s brings CYFR, by a certificate this computer trusts and no public authority issued. A browser on another computer warns and stops, until that computer trusts it too. A certificate from a public authority, such as Let's Encrypt, opens everywhere.", home)
+		return fmt.Sprintf("%s brings CYFR, by a certificate this computer trusts and no public authority issued. A browser on another computer warns and stops, until that computer trusts it too. A public authority, such as Let's Encrypt, issues one that browsers know.", home)
 	}
 	return ""
 }
@@ -284,10 +285,12 @@ func proxyFault(ctx context.Context, home string) string {
 // certificate logs (RFC 6962 3.3).
 var logged = asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 11129, 2, 4, 2}
 
-// publicly is whether the certificate of the connection c carries a public
-// log's receipt, in itself or beside it: the browsers refuse a public
-// authority's without one, and an authority of a person's own, whose
-// certificate this machine may be set to trust, gives none.
+// publicly is whether the certificate of the connection c, which this machine
+// trusts, carries a public log's receipt, in itself or beside it. It is a sign
+// and no proof: the receipt is not checked, and says nothing of any other
+// computer. A public authority's certificate has one, since browsers refuse it
+// without, and one a person made, or their own authority, has none, which is
+// the case told here.
 func publicly(c *tls.ConnectionState) bool {
 	return c != nil && len(c.PeerCertificates) > 0 && (len(c.SignedCertificateTimestamps) > 0 ||
 		slices.ContainsFunc(c.PeerCertificates[0].Extensions, func(e pkix.Extension) bool { return e.Id.Equal(logged) }))

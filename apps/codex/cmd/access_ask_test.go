@@ -356,6 +356,9 @@ func TestOwnProxyGetsItsSiteAndIsChecked(t *testing.T) {
 			}
 			const question = "Once your proxy serves " + home + ", check it from here? (yes/no) [yes]: "
 			_, checked, _ := strings.Cut(out.String(), question)
+			if strings.Contains(checked, "everywhere") {
+				t.Errorf("the check speaks for other computers:\n%s", checked)
+			}
 			if !strings.HasPrefix(checked, c.said) || strings.Count(out.String(), question) != len(answers)-1 {
 				t.Errorf("the check said:\n%s\nwant:\n%s", checked, c.said)
 			}

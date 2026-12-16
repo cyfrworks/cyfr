@@ -166,4 +166,9 @@ func (s *Shell) Open(ctx context.Context) (string, error) {
 }
 
 // Tell shows sentence on the next page.
-func (s *Shell) Tell(sentence string) { s.tell(context.Background(), sentence) }
+func (s *Shell) Tell(sentence string) { s.tell(context.Background(), sentence, nil) }
+
+// TellIf shows sentence on the next page where still answers true (tell).
+func (s *Shell) TellIf(sentence string, still func() bool) {
+	s.tell(context.Background(), sentence, still)
+}
