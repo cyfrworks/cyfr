@@ -282,7 +282,7 @@ defmodule PrismWeb.LoginLiveTest do
       assert view |> element(~s([data-test="passkey-code"])) |> render() =~
                binary_part(key.kid, 7, 16)
 
-      assert html =~ "open Settings, then Devices"
+      assert html =~ "open Settings, Devices, and approve the code"
 
       assert String.replace(html, ~r/\s+/, " ") =~
                "If nobody approves it within five minutes it is forgotten, and nothing is added."
@@ -373,7 +373,7 @@ defmodule PrismWeb.LoginLiveTest do
     html = render_async(view, @answered_ms)
 
     assert view |> element(~s([data-test="passkey-waiting"])) |> render() |> squeezed() =~
-             "In the CYFR app or on your CYFR box's screen, open Settings, then Devices"
+             ~r/In the CYFR app or on your CYFR box's screen, open Settings, Devices, and approve the code [0-9a-f]{16} within five minutes\. Then sign in below\. With neither, sign in below with your recovery code\./
 
     refute_vocabulary(html)
 

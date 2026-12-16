@@ -766,11 +766,10 @@ defmodule PrismWeb.LoginLive do
             >
               <p class="font-medium text-white">Approve this browser's passkey</p>
               <p>
-                In the CYFR app or on your CYFR box's screen, open Settings, then Devices, check that it
-                shows the code
+                In the CYFR app or on your CYFR box's screen, open Settings, Devices, and approve the code
                 <span class="font-mono text-white" data-test="passkey-code">{@waiting}</span>
-                and approve it. Then sign in below with your passkey. If nobody approves it
-                within five minutes it is forgotten, and nothing is added.
+                within five minutes. Then sign in below. With neither, sign in below with your
+                recovery code.
               </p>
             </div>
 
