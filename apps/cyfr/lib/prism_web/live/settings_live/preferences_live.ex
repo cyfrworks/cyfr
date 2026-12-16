@@ -70,7 +70,7 @@ defmodule PrismWeb.SettingsLive.PreferencesLive do
     ~H"""
     <.page title="Preferences" context={@context}>
       <.card>
-        <h3 class="text-sm font-medium text-gray-400 mb-4">Preferences</h3>
+        <h3 class="text-sm font-medium text-gray-400 mb-4">Mode</h3>
         <p id="mode-words" class="text-xs text-gray-500 mb-3">
           <span data-test="mode-lite">
             <strong>lite</strong> shows the pages for everyday work.
@@ -83,7 +83,6 @@ defmodule PrismWeb.SettingsLive.PreferencesLive do
           What you may do is the same in both.
         </p>
         <div class="flex items-center gap-3">
-          <span class="text-sm text-gray-300">Mode</span>
           <.button
             :for={m <- ["lite", "dev"]}
             variant={if @mode == m, do: "primary", else: "ghost"}

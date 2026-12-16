@@ -61,6 +61,9 @@ defmodule Sanctum.Providers.Pairing do
       when a browser offered it (`asked_at`). A device of the account
       reads one by its `ref`, draws its code, and adds the key with its
       own; nothing here adds it.
+    * `settle` is that device's word that the person decided the one `ref`
+      names, added or refused, after which `waiting` leaves it out; it
+      answers the `ref`.
   """
 
   alias Prima.{Arg, DeviceCert, Operation}
@@ -207,6 +210,30 @@ defmodule Sanctum.Providers.Pairing do
           planes: [:external],
           consent: :interactive,
           answers: [waiting_answer()]
+        ),
+        Operation.new(
+          "pairing",
+          "settle",
+          "Say that a waiting passkey was decided on your device",
+          [
+            Arg.new("ref", :string,
+              required: true,
+              description: "settle: the waiting passkey's ref"
+            )
+          ],
+          kind: :write,
+          planes: [:external],
+          consent: :interactive,
+          answers: [
+            Arg.new("settled", {:record, [text("ref")]},
+              description: "The passkey that waits no more"
+            )
+          ],
+          words: %{
+            title: "Stop showing a waiting passkey",
+            sentence:
+              "Your pages show it no longer. It is added to your account only if a device of yours added it."
+          }
         )
       ],
       description:
@@ -418,6 +445,14 @@ defmodule Sanctum.Providers.Pairing do
       {:ok, %{waiting: Enum.map(waiting, &offered/1)}}
     end
   end
+
+  def handle(%Context{} = ctx, %{"action" => "settle", "ref" => ref})
+      when is_binary(ref) and ref != "" do
+    with :ok <- Sanctum.SignIn.settle(ctx, ref), do: {:ok, %{ref: ref}}
+  end
+
+  def handle(_ctx, %{"action" => "settle"}),
+    do: {:error, {:invalid_argument, "Missing required argument: ref"}}
 
   def handle(_ctx, %{"action" => action}) when action in ["remove", "allow_again"],
     do: {:error, {:invalid_argument, "Missing required argument: client_id"}}

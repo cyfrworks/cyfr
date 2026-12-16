@@ -7,7 +7,8 @@ defmodule Sanctum.Notify do
   allowlist requests, executions finishing, schedules failing, a passkey
   registered under the first-method rule or the administrator's
   authorization, a passkey the platform administrator recovered, and a
-  passkey a browser offered that waits for a device to add it —
+  passkey a browser offered that came to wait for a device to add it, or
+  was decided on one —
   about one athanor, or, for its operators, about the server.
 
   This module owns the vocabulary (`t:kind/0`, `kinds/0`) and the

@@ -13,6 +13,7 @@ defmodule PrismWeb.SettingsLive.Page do
 
   use PrismWeb, :html
 
+  alias Phoenix.LiveView.JS
   alias PrismWeb.SystemLayer
 
   attr :title, :string, required: true
@@ -37,7 +38,14 @@ defmodule PrismWeb.SettingsLive.Page do
         Only an administrator of this CYFR can open this page.
       </p>
       <div :if={@loading and not @refused} class="text-center text-gray-500 py-12">Loading...</div>
-      <div :if={not @loading and not @refused} class="space-y-6">
+      <%!-- A link to one of the page's sections lands once they are drawn. The
+            id makes the body a new element, never the loading line changed. --%>
+      <div
+        :if={not @loading and not @refused}
+        id="settings-body"
+        class="space-y-6"
+        phx-mounted={JS.dispatch("phx:to-section")}
+      >
         {render_slot(@inner_block)}
       </div>
 

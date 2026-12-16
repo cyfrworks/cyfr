@@ -184,6 +184,7 @@ const (
 	PairingRemove           = "remove"
 	PairingRenew            = "renew"
 	PairingResolve          = "resolve"
+	PairingSettle           = "settle"
 	PairingWaiting          = "waiting"
 	PolicyLogCorrelate      = "correlate"
 	PolicyLogGet            = "get"
@@ -338,7 +339,7 @@ var Actions = map[string][]string{
 	"layout":        {"arrange", "edit", "get"},
 	"notes":         {"forget", "keep", "list", "pin", "read", "search"},
 	"oauth":         {"delete_client", "list", "set_client"},
-	"pairing":       {"allow_again", "approve", "installs", "list", "remove", "renew", "resolve", "waiting"},
+	"pairing":       {"allow_again", "approve", "installs", "list", "remove", "renew", "resolve", "settle", "waiting"},
 	"policy_log":    {"correlate", "get", "list"},
 	"programs":      {"create", "delete", "disable", "enable", "get", "list", "open", "refresh", "remove_disk", "reset_home", "restart", "sign_in", "sign_in_code", "test", "update", "upgrade"},
 	"question":      {"answer", "answers", "forget", "pending", "set"},
@@ -689,6 +690,8 @@ func ArgsFor(tool, action string) any {
 		return &PairingRenewArgs{}
 	case "pairing.resolve":
 		return &PairingResolveArgs{}
+	case "pairing.settle":
+		return &PairingSettleArgs{}
 	case "pairing.waiting":
 		return &PairingWaitingArgs{}
 	case "policy_log.correlate":
@@ -1211,6 +1214,8 @@ func AnswerFor(tool, action string) any {
 		return &PairingRenewAnswer{}
 	case "pairing.resolve":
 		return &PairingResolveAnswer{}
+	case "pairing.settle":
+		return &PairingSettleAnswer{}
 	case "pairing.waiting":
 		return &PairingWaitingAnswer{}
 	case "policy_log.correlate":
@@ -5209,6 +5214,32 @@ func (args *PairingResolveArgs) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	*args = PairingResolveArgs(value)
+	return nil
+}
+
+// PairingSettleArgs carries arguments for pairing.settle.
+type PairingSettleArgs struct {
+	// settle: the waiting passkey's ref
+	Ref string `json:"ref"`
+}
+
+// MarshalJSON supplies the operation's fixed action discriminator.
+func (args PairingSettleArgs) MarshalJSON() ([]byte, error) {
+	type fields PairingSettleArgs
+	return json.Marshal(struct {
+		Action string `json:"action"`
+		fields
+	}{Action: PairingSettle, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *PairingSettleArgs) UnmarshalJSON(data []byte) error {
+	type fields PairingSettleArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = PairingSettleArgs(value)
 	return nil
 }
 
@@ -14800,6 +14831,22 @@ func (answer *PairingResolveAnswer) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	*answer = PairingResolveAnswer(value)
+	return nil
+}
+
+// PairingSettleAnswer is what pairing.settle answers.
+type PairingSettleAnswer struct {
+	Ref string `json:"ref"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *PairingSettleAnswer) UnmarshalJSON(data []byte) error {
+	type fields PairingSettleAnswer
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = PairingSettleAnswer(value)
 	return nil
 }
 

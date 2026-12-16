@@ -523,9 +523,9 @@ defmodule PrismWeb.TopbarLiveTest do
              "⌘⇧K"
   end
 
-  test "each administrator is told they administer this CYFR until they open its setup page, and nobody else is",
+  test "each administrator is told they administer this CYFR until they close it, and nobody else is",
        %{conn: conn} do
-    notice = ~s(#administers[href$="/settings/setup"])
+    notice = ~s(#administers a[href$="/settings/setup"])
 
     for _administrator <- 1..2 do
       ops = test_user()
@@ -534,7 +534,10 @@ defmodule PrismWeb.TopbarLiveTest do
       {view, _html} = mount_athanor(conn, "/vault")
       assert view |> topbar() |> has_element?(notice, "You administer this CYFR")
 
+      # A look at the setup page leaves it: only its × takes it away.
       {setup, _html} = mount_athanor(conn, "/settings/setup")
+      assert setup |> topbar() |> has_element?(notice)
+      setup |> topbar() |> element("#administers-close") |> render_click()
       refute setup |> topbar() |> has_element?("#administers")
       {view, _html} = mount_athanor(conn, "/vault")
       refute view |> topbar() |> has_element?("#administers")

@@ -122,7 +122,7 @@ defmodule PrismWeb.Nav do
       key: "programs",
       label: "Programs",
       path: "/programs",
-      icon: "grid",
+      icon: "terminal",
       section: :connections,
       modes: @both
     },
@@ -138,7 +138,7 @@ defmodule PrismWeb.Nav do
       key: "people",
       label: "People",
       path: "/settings/people",
-      icon: "chat",
+      icon: "users",
       section: :administrators,
       modes: @both
     },
@@ -146,7 +146,7 @@ defmodule PrismWeb.Nav do
       key: "platform",
       label: "Platform",
       path: "/settings/platform",
-      icon: "shield",
+      icon: "sliders",
       section: :administrators,
       modes: @both
     },
@@ -154,7 +154,7 @@ defmodule PrismWeb.Nav do
       key: "memory",
       label: "Memory",
       path: "/settings/memory",
-      icon: "cube",
+      icon: "chip",
       section: :administrators,
       modes: @both
     },
@@ -210,7 +210,7 @@ defmodule PrismWeb.Nav do
       key: "registry",
       label: "Registry",
       path: "/registry",
-      icon: "globe",
+      icon: "box",
       section: :developer,
       modes: @dev
     },
@@ -234,7 +234,7 @@ defmodule PrismWeb.Nav do
       key: "tips",
       label: "Tips",
       path: "/tips",
-      icon: "chat",
+      icon: "bulb",
       section: :about,
       modes: @both
     },

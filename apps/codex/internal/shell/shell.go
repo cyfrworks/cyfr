@@ -2669,6 +2669,7 @@ func (s *Shell) DecidePasskey(ctx context.Context, ref, digest string, approve b
 	case !approve:
 		s.passkey = nil
 		s.say("Nothing was added.")
+		s.settle(ctx, ref)
 		return true
 	case s.cfg.Now().Sub(drawn.drawn) >= confirmWindow:
 		s.passkey = nil
@@ -2711,9 +2712,11 @@ func (s *Shell) DecidePasskey(ctx context.Context, ref, digest string, approve b
 	switch {
 	case err == nil:
 		s.say("Added to your account. The browser that asked signs in with its passkey now.")
+		s.settle(ctx, ref)
 		return true
 	case errors.Is(err, account.ErrListed):
 		s.say("Your account lists that passkey already.")
+		s.settle(ctx, ref)
 		return true
 	case errors.Is(err, account.ErrNotListed):
 		s.say("Your account does not list this device any more, so it cannot add a passkey.")
@@ -2726,6 +2729,13 @@ func (s *Shell) DecidePasskey(ctx context.Context, ref, digest string, approve b
 		s.say("The passkey was not added: %s", s.sentence(err))
 	}
 	return false
+}
+
+// settle tells the CYFR that the person decided ref's passkey request
+// here, added or refused, so their open pages show it no longer. A CYFR
+// that does not hear it forgets the request when its time ends.
+func (s *Shell) settle(ctx context.Context, ref string) {
+	_, _ = s.ch.Call(ctx, "pairing.settle", map[string]any{"ref": ref})
 }
 
 // same is whether the confirmation at the CYFR is still the one drawn:

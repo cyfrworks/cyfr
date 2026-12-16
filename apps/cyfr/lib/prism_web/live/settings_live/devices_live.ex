@@ -507,7 +507,7 @@ defmodule PrismWeb.SettingsLive.DevicesLive do
               <ul class="space-y-1">
                 <li
                   :for={session <- row.key.sessions}
-                  class="flex items-center justify-between gap-2 text-xs text-gray-400"
+                  class="flex flex-col items-start justify-between gap-1 text-xs text-gray-400 @2xl:flex-row @2xl:items-center @2xl:gap-2"
                   data-test="session"
                   data-id={session.session_id}
                 >
@@ -519,6 +519,8 @@ defmodule PrismWeb.SettingsLive.DevicesLive do
                   </span>
                   <.button
                     variant="ghost"
+                    size="sm"
+                    class="-ml-3 shrink-0 @2xl:-mr-3 @2xl:ml-0"
                     phx-click="session_end"
                     phx-value-id={session.session_id}
                     data-test="session-end"
@@ -542,7 +544,7 @@ defmodule PrismWeb.SettingsLive.DevicesLive do
   defp client(assigns) do
     ~H"""
     <div
-      class="flex items-start justify-between gap-2 text-xs text-gray-400"
+      class="flex flex-col items-start justify-between gap-1 text-xs text-gray-400 @2xl:flex-row @2xl:gap-2"
       data-test="pairing-client"
       data-client={@client.client_id}
     >
@@ -574,6 +576,8 @@ defmodule PrismWeb.SettingsLive.DevicesLive do
         :if={@client.standing == "removed"}
         type="button"
         variant="ghost"
+        size="sm"
+        class="-ml-3 shrink-0 @2xl:-mr-3 @2xl:ml-0"
         phx-click="pairing_allow_again"
         phx-value-client={@client.client_id}
         data-test="pairing-allow-again"
@@ -584,6 +588,8 @@ defmodule PrismWeb.SettingsLive.DevicesLive do
         :if={@client.standing != "removed"}
         type="button"
         variant="ghost"
+        size="sm"
+        class="-ml-3 shrink-0 @2xl:-mr-3 @2xl:ml-0"
         phx-click="pairing_remove"
         phx-value-client={@client.client_id}
         data-test="pairing-remove"

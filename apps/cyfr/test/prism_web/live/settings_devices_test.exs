@@ -521,5 +521,31 @@ defmodule PrismWeb.SettingsDevicesTest do
       refute has_element?(devices, ~s([data-test="pairing-waiting"]))
       Cyfr.Test.Sandbox.end_views()
     end
+
+    # What a device says once its person approved or refused it takes the
+    # notice off every open page of theirs, with no sign-in and no wait.
+    test "goes from the top bar and from Devices as a device decides it", %{conn: conn} do
+      person = test_user()
+      identifier = Sanctum.TestContext.account!(person.user_id).identifier
+      conn = log_in_user(conn, person)
+      {vault, _html} = mount_athanor(conn, "/vault")
+      {devices, _html} = mount_athanor(conn, "/settings/devices")
+      bar = find_live_child(vault, "topbar")
+      waiting = ~s([data-test="pairing-waiting"])
+
+      offered!(identifier)
+      wait_until(fn -> has_element?(bar, "#passkeys-waiting") end, 5_000, "the notice")
+      wait_until(fn -> has_element?(devices, waiting) end, 5_000, "the passkey on Devices")
+
+      ctx = :sys.get_state(devices.pid).socket.assigns.context
+      {:ok, [%{ref: ref}]} = Sanctum.SignIn.waiting(ctx, nil)
+
+      assert {:ok, %{ref: ^ref}} =
+               Sanctum.Gate.call_external("pairing", ctx, %{"action" => "settle", "ref" => ref})
+
+      wait_until(fn -> not has_element?(bar, "#passkeys-waiting") end, 5_000, "the notice gone")
+      wait_until(fn -> not has_element?(devices, waiting) end, 5_000, "the passkey gone")
+      Cyfr.Test.Sandbox.end_views()
+    end
   end
 end

@@ -1631,11 +1631,6 @@ defmodule PrismWeb.SettingsLiveTest do
       entry
     end
 
-    defp seen(%{user: user}) do
-      {:ok, row} = Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), user.user_id)
-      Sanctum.Tenancy.Users.prefs(row)["admin_setup_seen"]
-    end
-
     defp texts(view, selector) do
       view
       |> render()
@@ -1740,12 +1735,11 @@ defmodule PrismWeb.SettingsLiveTest do
              ]
     end
 
-    test "opens for an administrator, writes that it was seen, and says each step" do
+    test "opens for an administrator, and says each step" do
       admin = person!(true)
       {view, _html} = mount_athanor(admin.conn, "/settings/setup", admin.own)
 
       assert has_element?(view, ~s([data-test="setup"]))
-      assert seen(admin) == true
 
       assert texts(view, ~s([data-test="setup"] ol > li > span:first-of-type)) == [
                "Share a key with everyone.",
@@ -1814,7 +1808,6 @@ defmodule PrismWeb.SettingsLiveTest do
       {view, _html} = mount_athanor(person.conn, "/settings/setup", person.own)
       refute has_element?(view, ~s([data-test="setup"]))
       assert has_element?(view, ~s([data-test="administrators-only"]))
-      assert seen(person) == nil
 
       # An administrator whose mark was taken away while signed in: the
       # session still remembers the capability, the row does not.
@@ -1831,7 +1824,6 @@ defmodule PrismWeb.SettingsLiveTest do
 
       {:ok, view, _html} = icon |> render_click() |> follow_redirect(admin.conn)
       refute has_element?(view, ~s([data-test="setup"]))
-      assert seen(admin) == nil
 
       # Nor does the first step's event open a sheet outside the setup.
       market = key!(admin, "market key", @market)

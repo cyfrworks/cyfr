@@ -6,9 +6,7 @@ defmodule PrismWeb.SettingsLive.SetupLive do
   Settings' Setup page: setting this CYFR up for the people let in, a
   guided order over controls that exist, for a person whose row carries
   the administrator's mark when it opens (never the session's remembered
-  capability). Opening it writes `admin_setup_seen` in their
-  `users.prefs`, which ends the top bar's word that they administer this
-  CYFR.
+  capability).
 
   Each step says whether it is done, as the stores read now: a key shared
   with everyone, an invitation made, a browser address, a second
@@ -44,56 +42,24 @@ defmodule PrismWeb.SettingsLive.SetupLive do
      socket
      |> assign(:page_title, "Setup")
      |> assign(:active_nav, "setup")
-     |> assign(:setup, setup_open?(socket))
+     |> assign(:setup, administrator?(socket))
      |> assign(:setup_keys, {:listed, []})
      |> assign(:done, MapSet.new())}
-  end
-
-  # Opening the administrator's setup once is what the top bar stops
-  # saying they administer this CYFR on (`users.prefs`' `admin_setup_seen`).
-  defp setup_open?(socket) do
-    case setup_standing(socket) do
-      {:ok, user} ->
-        if connected?(socket), do: setup_seen(socket.assigns.context.instance, user)
-        true
-
-      :none ->
-        false
-    end
   end
 
   # Whether the person may use the administrator's setup: they carry the
   # mark as their row reads now (`Sanctum.Tenancy.revalidate/1`), never by
   # the session's remembered capability. Asked when it opens and again at
   # each of its acts, so a mark taken away while it is open closes it.
-  defp setup_standing(%{assigns: %{context: %Sanctum.Context{user_id: user_id} = ctx}})
-       when is_binary(user_id) do
-    with {:ok, %Sanctum.Context{platform_admin: true}} <- Sanctum.Tenancy.revalidate(ctx),
-         {:ok, user} <- Sanctum.Tenancy.Users.get(ctx.instance, user_id) do
-      {:ok, user}
-    else
-      _not_an_administrator -> :none
-    end
-  end
+  defp administrator?(%{assigns: %{context: %Sanctum.Context{} = ctx}}),
+    do: match?({:ok, %Sanctum.Context{platform_admin: true}}, Sanctum.Tenancy.revalidate(ctx))
 
-  defp setup_standing(_socket), do: :none
+  defp administrator?(_socket), do: false
 
   defp setup_still_open(%{assigns: %{setup: true}} = socket),
-    do: assign(socket, :setup, match?({:ok, _user}, setup_standing(socket)))
+    do: assign(socket, :setup, administrator?(socket))
 
   defp setup_still_open(socket), do: socket
-
-  defp setup_seen(instance, user) do
-    case Sanctum.Tenancy.Users.put_prefs(instance, user, %{"admin_setup_seen" => true}) do
-      {:ok, _user} ->
-        :ok
-
-      {:error, reason} ->
-        Logger.warning(
-          "[SettingsLive.SetupLive] admin_setup_seen was not written: #{inspect(reason)}"
-        )
-    end
-  end
 
   @impl true
   def handle_event("setup_share", %{"id" => id}, %{assigns: %{setup: true}} = socket) do

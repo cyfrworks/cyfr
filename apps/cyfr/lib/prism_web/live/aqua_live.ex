@@ -161,7 +161,6 @@ defmodule PrismWeb.AquaLive do
       |> assign(:said, %{})
       # Check again's run while it is out: its monitor.
       |> assign(:checking_all, nil)
-      |> assign(:admin_next, admin_next?(socket.assigns[:context]))
 
     # Subscribe before the load asks whether the athanor is ready: a fill
     # that finishes in between must still reach this page.
@@ -244,16 +243,6 @@ defmodule PrismWeb.AquaLive do
   end
 
   def handle_event("check_all", _params, socket), do: {:noreply, socket}
-
-  def handle_event("admin_next_close", _params, %{assigns: %{context: ctx}} = socket) do
-    with {:ok, user} <- Sanctum.Tenancy.Users.get(ctx.instance, ctx.user_id),
-         {:ok, _user} <-
-           Sanctum.Tenancy.Users.put_prefs(ctx.instance, user, %{"admin_setup_closed" => true}) do
-      {:noreply, assign(socket, :admin_next, false)}
-    else
-      _unwritten -> {:noreply, put_flash(socket, :error, "Couldn't save that just now.")}
-    end
-  end
 
   # The person asks for the model list again after it could not be read.
   def handle_event("read_models", _params, socket) do
@@ -630,18 +619,6 @@ defmodule PrismWeb.AquaLive do
 
   defp count([_one]), do: "one model"
   defp count(ids), do: "#{length(ids)} models"
-
-  # The administrator's own setup follows Aqua's until they close the link
-  # here (`users.prefs`' `admin_setup_closed`), not from the first look.
-  defp admin_next?(%Sanctum.Context{platform_admin: true, user_id: user_id} = ctx)
-       when is_binary(user_id) do
-    case Sanctum.Tenancy.Users.get(ctx.instance, user_id) do
-      {:ok, user} -> Sanctum.Tenancy.Users.prefs(user)["admin_setup_closed"] != true
-      _unread -> false
-    end
-  end
-
-  defp admin_next?(_ctx), do: false
 
   # Shape: %{"models" => %{provider => [ids]}, "refs" => %{...}}. Only
   # the page's latest ask decides what it says: an answer of an earlier
@@ -1587,25 +1564,6 @@ defmodule PrismWeb.AquaLive do
           down={@down}
         />
       </div>
-
-      <p :if={@admin_next} data-test="admin-next" class="text-xs">
-        <.link
-          navigate={PrismWeb.Focus.path(@athanor, "/settings/setup")}
-          class="text-indigo-300 hover:underline"
-        >
-          Next: set up this CYFR for the people you let in
-        </.link>
-        <button
-          type="button"
-          phx-click="admin_next_close"
-          aria-label="Close: do not show this again"
-          title="Do not show this again"
-          data-test="admin-next-close"
-          class="ml-2 rounded px-2 py-1 text-gray-400 hover:bg-gray-800 hover:text-gray-200"
-        >
-          ×
-        </button>
-      </p>
 
       <.live_component module={NotesComponent} id="aqua-notes-section" context={@context} />
 

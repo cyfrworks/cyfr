@@ -1337,6 +1337,13 @@
 {"args":{"code":""},"logged":{"code":"[REDACTED]"},"name":"code \"\"","outcome":{"passed":{"code":""}}},
 {"args":{"action":"resolve","code":"x"},"logged":{"action":"resolve","code":"[REDACTED]"},"name":"second action","named":true,"outcome":{"passed":{"code":"x"}}}
 ]},
+{"action":"settle","answer_schemas":{"settled":{"additionalProperties":false,"properties":{"ref":{"type":"string"}},"required":["ref"],"type":"object"}},"answers":{"settled":{"full":{"ref":"x"},"least":{"ref":"x"},"whole":{"ref":"x"}}},"planes":["external"],"tool":"pairing","examples":[
+{"args":{"ref":"x"},"name":"base","outcome":{"passed":{"ref":"x"}}},
+{"args":{},"name":"ref absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: ref"}}},
+{"args":{"ref":null},"canonical":{"class":"invalid_argument","message":"pairing.settle: the argument ref is null; leave it out to keep it as it stands, or give it a value. An argument that can be cleared names the value that clears it in its description"},"name":"ref null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'ref' must be a string"}}},
+{"args":{"ref":""},"name":"ref \"\"","outcome":{"passed":{"ref":""}}},
+{"args":{"action":"settle","ref":"x"},"name":"second action","named":true,"outcome":{"passed":{"ref":"x"}}}
+]},
 {"action":"waiting","answer_schemas":{"waiting":{"additionalProperties":false,"properties":{"waiting":{"items":{"additionalProperties":false,"properties":{"asked_at":{"type":"string"},"code":{"type":"string"},"key":{},"ref":{"type":"string"}},"required":["ref","code","key","asked_at"],"type":"object"},"type":"array"}},"required":["waiting"],"type":"object"}},"answers":{"waiting":{"full":{"waiting":[{"asked_at":"x","code":"x","key":{"f":1.0,"n":9007199254740993},"ref":"x"}]},"least":{"waiting":[]},"whole":{"waiting":[{"asked_at":"x","code":"x","key":{"f":1.0,"n":9007199254740993},"ref":"x"}]}}},"planes":["external"],"tool":"pairing","examples":[
 {"args":{},"name":"base","outcome":{"passed":{}}},
 {"args":{"ref":null},"canonical":{"class":"invalid_argument","message":"pairing.waiting: the argument ref is null; leave it out to keep it as it stands, or give it a value. An argument that can be cleared names the value that clears it in its description"},"name":"ref null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'ref' must be a string"}}},

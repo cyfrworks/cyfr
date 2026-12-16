@@ -542,9 +542,9 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
             id="invitation-form"
             phx-change="invitation_form_changed"
             phx-submit="invitation_create"
-            class="mt-4 flex gap-2 items-end"
+            class="mt-4 flex flex-wrap gap-2 items-end"
           >
-            <label class="flex-1 text-xs text-gray-500">
+            <label class="min-w-48 flex-1 text-xs text-gray-500">
               Their name (optional)
               <.input
                 name="name"
@@ -553,7 +553,7 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
                 placeholder="filled in on their new account page"
               />
             </label>
-            <label :if={@linkable?} class="flex-1 text-xs text-gray-500">
+            <label :if={@linkable?} class="min-w-48 flex-1 text-xs text-gray-500">
               Their CYFR app's request (optional)
               <.input
                 name="request"

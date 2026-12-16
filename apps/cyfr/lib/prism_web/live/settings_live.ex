@@ -34,7 +34,7 @@ defmodule PrismWeb.SettingsLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <div id="settings" class="mx-auto max-w-4xl space-y-6">
+    <div id="settings" class="space-y-6">
       <button
         type="button"
         id="settings-search"
