@@ -627,7 +627,7 @@ const ACTIVE_APP = '[data-canvas-frame][data-canvas-active="true"]';
 const activeApp = (page) => page.$(ACTIVE_APP).then((el) => el !== null).catch(() => false);
 
 // A point of the shelf's own stretch, at its midline left of its right end
-// (#shelf-end, the gear and Aqua's one button, the shell's own and no part of
+// (#shelf-end, Aqua's one button, the shell's own and no part of
 // the shelf), where no button or link is: a press there is the shelf's.
 const shelfStretch = (page) =>
   page.evaluate(() => {
@@ -1416,10 +1416,9 @@ async function stepAquaAfloat(page, name, viewport) {
 // aqua_docked: on the desk Aqua's panel, opened from its button, is docked
 // at the screen's right edge from under the top bar to the foot: the
 // desktop's area, its shelf with it, ends at the panel's left edge, the
-// shelf's gear and the panel's button stay where the browser's hit test
-// finds them, and Settings opened from the gear ends there too with its
-// close found and its side menu folded (the page, a size container, is too
-// narrow for it; the top bar's menu holds the same pages); closed, the area
+// panel's button stays where the browser's hit test
+// finds it, and Settings opened from the top bar ends there too with its
+// close found; closed, the area
 // reaches the window's right edge again. In
 // the hand the panel is the sheet across the screen and the area keeps its
 // width.
@@ -1458,19 +1457,15 @@ async function stepAquaDocked(page, name, viewport) {
   await page.waitForSelector("#aqua-panel-sheet");
   await painted();
   const open = await edges();
-  const reach = hand ? null : { gear: await found("#shelf-gear"), button: await found("#aqua-panel-button") };
+  const reach = hand ? null : { settings: await found("#open-settings"), button: await found("#aqua-panel-button") };
 
-  // Settings, from the gear, only when the gear is there to press.
+  // Settings, from the top bar, only when its button is there to press.
   let settings = null;
-  if (!hand && reach.gear) {
-    await page.click("#shelf-gear");
+  if (!hand && reach.settings) {
+    await page.click("#open-settings");
     await page.waitForSelector("#settings-overlay", { timeout: 15_000 });
     await painted();
-    const menu = await page.evaluate(() => {
-      const nav = document.querySelector("#settings-overlay > nav");
-      return nav ? getComputedStyle(nav).display : null;
-    });
-    settings = { page: (await edges()).page, close: await found("#settings-close"), side_menu: menu };
+    settings = { page: (await edges()).page, close: await found("#settings-close") };
     await page.click("#settings-close");
     await page.waitForSelector("#settings-overlay", { state: "detached", timeout: 15_000 });
   }
@@ -1488,9 +1483,8 @@ async function stepAquaDocked(page, name, viewport) {
   const docked = hand
     ? p !== null && p.left === 0 && p.right === open.width && open.area.right === open.width
     : p !== null && p.right === open.width && p.top === open.topbar.bottom && p.bottom === open.height &&
-      open.area.right === p.left && open.shelf.right <= p.left && reach.gear && reach.button &&
-      settings !== null && settings.page !== null && settings.page.right <= p.left && settings.close &&
-      settings.side_menu !== "flex" && beside.held;
+      open.area.right === p.left && open.shelf.right <= p.left && reach.settings && reach.button &&
+      settings !== null && settings.page !== null && settings.page.right <= p.left && settings.close && beside.held;
   const held = closed.area.right === closed.width && docked && after.area.right === after.width;
   note("aqua_docked", name, held, {
     viewport: `${viewport.width}x${viewport.height}`,
@@ -2895,9 +2889,9 @@ async function stepWindows(page, name, viewport) {
   const frame = await page.$eval(wrapperSel, (e) => e.getAttribute("data-canvas-frame"));
   const wrapper = `[data-canvas-frame="${frame}"]`;
   const before = await layoutRead();
-  // The shelf stays above the window: nothing stands over its gear.
-  const reach = await boxesOn(page, { gear: "#shelf-gear" }, ["gear"]);
-  const shelfOnTop = !!reach && reach.hit.gear === true;
+  // The shelf stays above the window: nothing stands over Aqua's button.
+  const reach = await boxesOn(page, { aqua: "#aqua-panel-button" }, ["aqua"]);
+  const shelfOnTop = !!reach && reach.hit.aqua === true;
 
   // Drag the window by its title bar, 200 pixels left and 40 down.
   const title = await boxOn(page, `${wrapper} .canvas-app-name`);
@@ -2923,7 +2917,7 @@ async function stepWindows(page, name, viewport) {
 
   note("window_drag", name,
     shelfOnTop && shieldMidDrag && read !== null && read.placement === "window" && read.geometry.x < 5000,
-    { shelf_on_top: shelfOnTop, gear: reach && reach.boxes.gear, shield_mid_drag: shieldMidDrag, before: { revision: before.revision, geometry: "5000 0 5000 10000" }, drawn, read_back: read });
+    { shelf_on_top: shelfOnTop, aqua: reach && reach.boxes.aqua, shield_mid_drag: shieldMidDrag, before: { revision: before.revision, geometry: "5000 0 5000 10000" }, drawn, read_back: read });
 
   // What covers the canvas: the window's rectangle, in the canvas frame's
   // own pixels, and nothing else.
@@ -3212,24 +3206,23 @@ async function stepCrashFallback(page, name, viewport) {
   const windowBefore = desk ? await lib.waitFor(() => shownWindow(page), { timeoutMs: 30_000, what: "the crash canvas's window" }) : null;
   const aquaBefore = await aquaState(page);
   const line = await fallbackNotice(page, 40_000);
-  // The line stands in the shelf's strip, level with the Devices chip after
-  // which it stands, over none of the shelf's own controls, the Devices
-  // chip nor the buttons at the shelf's right end (#shelf-end), and under
-  // nothing.
+  // The line stands in the shelf's strip, level with Aqua's button before
+  // which it stands, over none of the shelf's own controls nor the button at
+  // the shelf's right end (#shelf-end), and under nothing.
   const strip = await boxesOn(page, {
-    notice: "#system-layer-desktop-notice", shelf: "#canvas-shelf", devices: "#shell-devices",
+    notice: "#system-layer-desktop-notice", shelf: "#canvas-shelf", aqua: "#aqua-panel-button",
   }, ["notice"]);
   const s = (strip && strip.boxes) || {};
-  const controls = await page.$$eval("#canvas-shelf button, #shell-devices, #shelf-end .shelf-end-button", (els) =>
+  const controls = await page.$$eval("#canvas-shelf button, #shelf-end .shelf-end-button", (els) =>
     els.filter((e) => e.getClientRects().length > 0).map((e) => {
       const r = e.getBoundingClientRect();
       return { control: e.id || e.getAttribute("aria-label") || e.getAttribute("data-canvas") || e.tagName, x: r.x, y: r.y, width: r.width, height: r.height };
     })).catch(() => null);
   const under = (controls || []).filter((c) => overlap(s.notice, c)).map((c) => c.control);
   const centre = (box) => box.y + box.height / 2;
-  const inStrip = !!(s.notice && s.shelf && s.devices) && Array.isArray(controls) && controls.length > 1 &&
+  const inStrip = !!(s.notice && s.shelf && s.aqua) && Array.isArray(controls) && controls.length > 0 &&
     s.notice.y >= s.shelf.y - 1 && s.notice.y + s.notice.height <= s.shelf.y + s.shelf.height + 1 &&
-    near(centre(s.notice), centre(s.devices), 1) && s.notice.x >= s.devices.x + s.devices.width - 1 &&
+    near(centre(s.notice), centre(s.aqua), 1) && s.notice.x + s.notice.width <= s.aqua.x + 1 &&
     under.length === 0 && strip.hit.notice === true;
   const marks = await instrument(page);
   // The loads of each frame since the switch, by place: the validation
@@ -4195,7 +4188,7 @@ async function stepDisconnect(page, name, proxy, viewport) {
   await showCanvas(page, "start");
 }
 
-// page_reload: Settings opened from the shelf's gear over a workspace
+// page_reload: Settings opened from the top bar over a workspace
 // thread's canvas and the page reloaded: the same thread's canvas is under
 // the page, and the page's close leaves that thread's address.
 async function stepPageReload(page, name) {
@@ -4212,7 +4205,7 @@ async function stepPageReload(page, name) {
 
   await showCanvas(page, "markets");
   const atThread = await atPath(thread, "the address of markets");
-  await page.click("#shelf-gear");
+  await page.click("#open-settings");
   const opened = await atPath(settings, "the Settings page's address");
   await page.waitForSelector("#settings-overlay", { timeout: 15_000 });
 

@@ -166,7 +166,9 @@ async function passkeyPhase() {
   // saying so, or closing, is no evidence of it.
   const listedBefore = await addedKeys(second)
   w = await devicePrism(passphrase)
-  await js(w.webContents, `document.querySelector('[data-test="shell-devices"]').click(); 1`)
+  await js(w.webContents, `document.querySelector("#open-settings").click(); 1`)
+  await waitFor(() => js(w.webContents, `!!document.querySelector("#settings-icon-devices")`), "Settings' icons")
+  await js(w.webContents, `document.querySelector("#settings-icon-devices").click(); 1`)
   const listed = await waitFor(() => js(w.webContents, `document.querySelector('[data-test="pairing-waiting-code"]')?.textContent.trim() || null`),
     "the passkey waiting in Your devices")
   // A card's buttons take no press until a moment after it is drawn
@@ -238,10 +240,13 @@ async function passkeyPhase() {
 
   // devices: Your devices lists this sign-in as a passkey with its
   // description.
-  await js(w.webContents, `document.querySelector('[data-test="shell-devices"]').click(); 1`)
-  const listedAs = await waitFor(() => js(w.webContents, `[...document.querySelectorAll('[data-test="pairing-client"]')].map((li) => ({
-    name: li.querySelector('[data-test="pairing-client-name"]')?.textContent.trim(),
-    holder: li.querySelector('[data-test="pairing-holder"]')?.textContent.trim()})).filter((c) => c.name === "Passkey")[0] || null`),
+  await js(w.webContents, `document.querySelector("#open-settings").click(); 1`)
+  await waitFor(() => js(w.webContents, `!!document.querySelector("#settings-icon-devices")`), "Settings' icons")
+  await js(w.webContents, `document.querySelector("#settings-icon-devices").click(); 1`)
+  const listedAs = await waitFor(() => js(w.webContents, `[...document.querySelectorAll('[data-test="device"]')].map((row) => ({
+    name: row.querySelector('[data-test="device-name"]')?.textContent.replace(/\\s+/g, " ").trim(),
+    removal: row.querySelector('[data-test="pairing-remove"]')?.textContent.trim(),
+    holder: row.querySelector('[data-test="pairing-holder"]')?.textContent.trim()})).filter((c) => c.removal === "Sign out this passkey")[0] || null`),
   "a passkey in Your devices")
   row("devices", listedAs.holder === "Signs in and confirms with your face, fingerprint or screen lock.",
     "Your devices lists the passkey and how it signs in", listedAs)

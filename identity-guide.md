@@ -1,6 +1,6 @@
 # Identity and Recovery
 
-How a person has one account for every CYFR they use: their name, their identifier, the keys their devices keep and their recovery code; how a CYFR admits them; what each loss costs and how they come back. The account itself lives at an account service, cyfr.run unless the operator names another, and is changed on its account pages or from a device: a CYFR's setup link or an invitation link, opened in a browser, and **Set up CYFR** on the box's screen or in the CYFR app make one, and `/account/add` adds a device to it. No CYFR holds any of its keys: **Settings → Your name** shows the name and identifier that CYFR knows you by, **Settings → Keys on your account** lists your account's keys and your sessions at that CYFR, and the devices guide ([devices-guide.md](devices-guide.md)) covers devices and confirming changes.
+How a person has one account for every CYFR they use: their name, their identifier, the keys their devices keep and their recovery code; how a CYFR admits them; what each loss costs and how they come back. The account itself lives at an account service, cyfr.run unless the operator names another, and is changed on its account pages or from a device: a CYFR's setup link or an invitation link, opened in a browser, and **Set up CYFR** on the box's screen or in the CYFR app make one, and `/account/add` adds a device to it. No CYFR holds any of its keys: **Settings → Account** shows the name and identifier that CYFR knows you by, **Settings → Devices** lists your account's keys and your sessions at that CYFR, and the devices guide ([devices-guide.md](devices-guide.md)) covers devices and confirming changes.
 
 ---
 
@@ -9,7 +9,7 @@ How a person has one account for every CYFR they use: their name, their identifi
 You have one account, and every CYFR you use admits that same account:
 
 - **Your name** (`@mira`) is how people find you: an administrator or someone in a shared thread adds you by it, and it is your personal namespace for what you publish. It is 1 to 39 lowercase letters and digits joined by single hyphens, it is yours for life, and nobody else can take it. It is never released and never changes: someone who wants another name makes another account.
-- **Your identifier** (`per_…`) is the hash of the first entry of your account's log, and never changes. Settings shows it; no other page asks for it.
+- **Your identifier** (`per_…`) is the hash of the first entry of your account's log, and never changes. **Settings → Account** shows it; no other page asks for it.
 - **Your keys** are the passkeys your phones and computers keep for you and the keys your devices hold under their own PIN or passphrase. They live only there: no CYFR holds a key of yours, and the account service holds only their public halves.
 - **Your recovery code** holds one more key, which replaces any of the others. You keep it, apart from your devices.
 
@@ -95,13 +95,13 @@ Each CYFR decides who it admits:
 
 - **Its setup** admits its first person, who administers it, through the setup link or the box's own screen, and the link then opens nothing. The host of a hosted CYFR can issue a new one at any time: it admits whoever signs in through it, once, as one more administrator.
 - **An invitation** admits whoever redeems it, once (below).
-- **Its allowlist** admits an account its administrator allowed by name on **Settings → Server allowlist**, or anyone while it holds `*`. A deny always wins.
+- **Its allowlist** admits an account its administrator allowed by name under **Settings → People**, in the **Server allowlist**, or anyone while it holds `*`. A deny always wins.
 
 Your first sign-in at a CYFR makes you a person there, with an athanor of your own. Your passkeys and devices sign you in at every CYFR that admits you, and you register nothing at each one.
 
 ### Your name at a CYFR
 
-A CYFR records your name once the account service confirms the name is your account's: at a sign-in, it asks the account service which name your identifier holds, so your first sign-in there names you; when you create your account from an invitation link and keep the name it offered; or when you type it under **Settings → Your name → Finish your name**, which is the way back when the account service could not be reached at sign-in. Until then that CYFR has no name for you.
+A CYFR records your name once the account service confirms the name is your account's: at a sign-in, it asks the account service which name your identifier holds, so your first sign-in there names you; when you create your account from an invitation link and keep the name it offered; or when you type it under **Settings → Account → Finish your name**, which is the way back when the account service could not be reached at sign-in. Until then that CYFR has no name for you.
 
 ### Confirming a change
 
@@ -109,7 +109,7 @@ A change that needs a fresh confirmation, such as making an API key, is confirme
 
 ### Joining by an invitation link
 
-An invitation link admits someone to a CYFR without opening it to everyone. The platform administrator creates one on **Settings**, under **Invitation links** (**Create an invitation link**); anyone in a shared thread creates one that also seats the newcomer there, from the thread's header. The link is `<CYFR address>/invite#<code>`: it is shown once, works once, expires after seven days, and the CYFR keeps only the code's hash.
+An invitation link admits someone to a CYFR without opening it to everyone. The platform administrator creates one under **Settings → People**, **Invitation links** (**Create an invitation link**); anyone in a shared thread creates one that also seats the newcomer there, from the thread's header. The link is `<CYFR address>/invite#<code>`: it is shown once, works once, expires after seven days, and the CYFR keeps only the code's hash.
 
 The page names who invited you, and to which thread. **Sign in with your account** signs you in with the account you have; **Create your account** makes one first, with any name the invitation offers filled in, which you may change. Either redeems the invitation: it makes you a person there, with your own athanor, if you are not one yet, seats you in the thread, and lets your identifier in from then on, so you sign in later without the link. That entry shows in the CYFR's allowlist, where its administrator can remove it. A deny always wins: an account the CYFR denies is refused, and the invitation stays unspent.
 
