@@ -450,7 +450,7 @@ defmodule PrismWeb.LinkScreensTest do
       help = admin_view |> element(~s([data-test="pairing-install-help"])) |> render()
       assert help =~ "This is for your own devices."
 
-      assert text(help) =~
+      assert String.replace(text(help), ~r{\s+}, " ") =~
                "To let another person in, make an invitation link for them on the People page."
 
       assert help =~ ~r{href="[^"]*/settings/people"}

@@ -9841,20 +9841,20 @@ func (answer *BrowserStatusAnswer) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// BrowserStatusAnswerBrowser is one of "turned off in Programs", "added", "named for another program", "not added".
+// BrowserStatusAnswerBrowser is one of "turned off in Programs", "added", "not added", "named for another program".
 type BrowserStatusAnswerBrowser string
 
 // UnmarshalJSON reads only the values the declaration lists.
 func (value *BrowserStatusAnswerBrowser) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "turned off in Programs", "added", "named for another program", "not added")
+	return decodeEnum(data, (*string)(value), "turned off in Programs", "added", "not added", "named for another program")
 }
 
-// BrowserStatusAnswerApart is one of "turned off in Programs", "added", "named for another program", "not added".
+// BrowserStatusAnswerApart is one of "turned off in Programs", "added", "not added", "named for another program".
 type BrowserStatusAnswerApart string
 
 // UnmarshalJSON reads only the values the declaration lists.
 func (value *BrowserStatusAnswerApart) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "turned off in Programs", "added", "named for another program", "not added")
+	return decodeEnum(data, (*string)(value), "turned off in Programs", "added", "not added", "named for another program")
 }
 
 // BrowserTurnOffAnswer is what browser.turn_off answers.

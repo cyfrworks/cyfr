@@ -11,8 +11,6 @@ defmodule PrismWeb.AnswersKeysTest do
 
   use PrismWeb.ConnCase, async: false
 
-  import Prima.Test.Wait
-
   # The least answer `tool.action` declares for its entry `entry`.
   defp least(tool, action, entry) do
     [declared] = Enum.filter(Sanctum.Provider.tools(), &(&1.name == tool))
