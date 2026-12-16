@@ -201,6 +201,22 @@ install_package() {
   esac
 }
 
+# macOS lets the app read its keychain item, whose key opens the app's own
+# (desktop/src/app.js wrappingKey), with no question only where it is the
+# program the item is for: a release by its identifier and the team that
+# signed it, the same at each release, and an unsigned build, as A and B are,
+# by its code's hash alone, so B would wait at its start on a prompt that asks
+# for the keychain's password. The item is made first, for any program, as a
+# release's signature makes it for the next, and in a keychain of the run's
+# own: the account's keeps a second list, of the programs' signers.
+keychain_for_both() {
+  local keychain="$LOGS/proof.keychain-db"
+  security create-keychain -p proof "$keychain" && security set-keychain-settings "$keychain" &&
+    security list-keychains -d user -s "$keychain" && security default-keychain -d user -s "$keychain" &&
+    security add-generic-password -s "CYFR Safe Storage" -a "CYFR Key" -w "$(openssl rand -base64 16)" -A "$keychain" ||
+    { echo "update: the app's keychain item could not be made for both releases" >&2; exit 1; }
+}
+
 # Every app this account runs asked to end, as cyfr update asks.
 quit_all() {
   [ -x "$APP" ] || return 0
@@ -577,6 +593,7 @@ run() {
     fi
   fi
 
+  [ "$OS" != darwin ] || keychain_for_both
   "$APP" >"$LOGS/app-a.log" 2>&1 &
   if within 60 answers && within 10 running; then
     before=$(first_pid)
