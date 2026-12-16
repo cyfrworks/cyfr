@@ -361,6 +361,15 @@
 :root[data-chrome-colours] #topbar > div:first-child :where(.text-white, .text-gray-200, .text-gray-300, .text-gray-400) {
   color: var(--chrome-ink);
 }
+/* The bar's buttons to what the desktop draws, each while it is there. */
+#shell-shared-button,
+#canvas-notice,
+#canvas-notice [data-reason] { display: none; }
+:root:has(#shell-shared) #shell-shared-button,
+:root:has(#system-layer-desktop-notice) #canvas-notice { display: inline-flex; }
+:root:has(#system-layer-desktop-notice[data-reason="not_ready"]) #canvas-notice [data-reason="not_ready"],
+:root:has(#system-layer-desktop-notice[data-reason="not_validated"]) #canvas-notice [data-reason="not_validated"],
+:root:has(#system-layer-desktop-notice[data-reason="gone"]) #canvas-notice [data-reason="gone"] { display: inline; }
 #topbar > div:first-child { font-family: var(--chrome-font, inherit); }
 
 /* Where the window's controls stand and how its name sits. */

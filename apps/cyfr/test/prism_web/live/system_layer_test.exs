@@ -2427,7 +2427,7 @@ defmodule PrismWeb.SystemLayerTest do
 
       assert has_element?(
                view,
-               ~s(#system-layer-notice[role="status"][data-notice-id="fallback-1"]),
+               ~s(#system-layer-notice[popover][data-reason="gone"][data-notice-id="fallback-1"]),
                "Your canvas stopped. Showing the standard one."
              )
 

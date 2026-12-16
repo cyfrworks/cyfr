@@ -310,7 +310,7 @@ defmodule PrismWeb.ShellLive do
   (`Sanctum.Shares.offered/1`, read at its connected mount and again at
   every share's change, `Cyfr.Bus.shares/0`, and every change of a
   shared thread they sit in), each "‹tincture›, ‹owner›'s", its press
-  opening the visit: a share revoked leaves the list at once. A window of
+  opening the visit, in a list the top bar's Shared opens: a share revoked leaves the list at once. A window of
   the person's own tincture offers Share (`share_tincture`), which opens
   the sharing sheet on the desktop's layer; only the person's confirm of
   the sheet makes a share.
@@ -4755,6 +4755,33 @@ defmodule PrismWeb.ShellLive do
           &times;
         </button>
       </div>
+      <%!-- The tinctures shared with the person. The browser opens the list
+           over the page at the press of the top bar's button, and closes it
+           at a press away, Escape, the button or an item's press, which
+           opens the visit as its item in the dock does. A press into a
+           frame, which the page never hears, closes it too
+           (`canvas/windows.js`). --%>
+      <nav
+        :if={@shared_tinctures != []}
+        id="shell-shared"
+        popover
+        aria-label="Shared with you"
+        class="fixed inset-auto right-2 top-[3.25rem] m-0 max-h-[calc(100dvh-4.5rem)] w-max max-w-[min(20rem,calc(100vw-1rem))] overflow-y-auto rounded-lg border border-gray-700 bg-gray-900 py-1 text-sm text-gray-300 shadow-xl"
+      >
+        <p class="px-3 py-1.5 text-xs text-gray-500">Shared with you</p>
+        <button
+          :for={shared <- @shared_tinctures}
+          type="button"
+          popovertarget="shell-shared"
+          popovertargetaction="hide"
+          phx-click={Phoenix.LiveView.JS.push("open_visit", value: %{share: shared.id, from: "dock"})}
+          data-shared-visit={shared.id}
+          class="block w-full truncate px-3 py-2 text-left hover:bg-gray-800 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-300"
+        >
+          {shared.name}, {shared.owner_name}'s
+        </button>
+      </nav>
+
       <%!-- Aqua's panel and its floating icon, above the dock and outside it
            (whose backdrop filter would make it the containing block of the
            panel's fixed boxes). The panel is a nested view of the desktop,

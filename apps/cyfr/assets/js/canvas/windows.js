@@ -407,12 +407,13 @@ function tileShare(wrapper) {
 
 // A full app's More menu open as the page loses focus to a frame, whose
 // keys the page never hears: shut, as Escape on the page shuts it, and
-// More told it is collapsed (`canvas_live.ex`'s `shut_menu/2`); so is the
-// top bar's list of shared tinctures, which the browser closes at every
-// other press away (`topbar_live.ex`'s `#shell-shared`).
+// More told it is collapsed (`canvas_live.ex`'s `shut_menu/2`); so is
+// what the top bar opened, the shared tinctures (`#shell-shared`) or the
+// fallen canvas's notice, which the browser closes at every other press
+// away.
 export function shutCapsuleMenus(doc) {
   if (!doc || typeof doc.querySelectorAll !== "function") return
-  doc.querySelector("#shell-shared:popover-open")?.hidePopover()
+  doc.querySelector("[popover]:popover-open")?.hidePopover()
   for (const menu of doc.querySelectorAll('[id^="capsule-menu-"]')) {
     if (!menu.style || menu.style.display === "none" || menu.style.display === "") continue
     menu.style.display = "none"

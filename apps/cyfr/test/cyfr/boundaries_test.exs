@@ -850,8 +850,7 @@ defmodule Cyfr.BoundariesTest do
                {"Cyfr.RetentionScheduler", :sweep_usage, 1},
                {"PrismWeb.ShellLive", :offered, 1},
                {"PrismWeb.ShellLive", :visit_in, 3},
-               {"PrismWeb.SystemLayer.Share", :chats, 1},
-               {"PrismWeb.TopbarLive", :offered, 1}
+               {"PrismWeb.SystemLayer.Share", :chats, 1}
              ]
 
       assert [compendium, cyfr, console] =
@@ -880,7 +879,7 @@ defmodule Cyfr.BoundariesTest do
       assert "apps/cyfr/lib/prism_web/**/*.ex" in console.from
 
       assert console.reason =~
-               "the shell's and the top bar's list of the tinctures shared with the person (`offered/1`)"
+               "the shell's list of the tinctures shared with the person (`offered/1`)"
 
       assert console.reason =~
                "visit link with the person's seat in the card's thread (`visit_in/3`)"

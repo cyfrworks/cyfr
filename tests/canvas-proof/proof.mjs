@@ -777,8 +777,9 @@ async function prompt(page) {
   }).catch(() => null);
 }
 
-// The fallback's one line, as the system layer draws it outside every
-// frame: its words and its offers, or null while none is drawn.
+// The fallback's notice, as the system layer draws it outside every frame:
+// its words and its offers, or null while none is drawn. It is closed until
+// the top bar's button opens it (`openNotice`).
 async function notice(page) {
   return page.evaluate(() => {
     const el = document.getElementById("system-layer-desktop-notice");
@@ -793,6 +794,11 @@ async function notice(page) {
 
 const fallbackNotice = (page, timeoutMs = 20_000) =>
   lib.waitFor(async () => (await notice(page)) || null, { timeoutMs, stepMs: 50, what: "the fallback's notice" });
+
+async function openNotice(page) {
+  if (!(await page.$("#system-layer-desktop-notice:popover-open"))) await page.click("#canvas-notice");
+  await page.waitForSelector("#system-layer-desktop-notice:popover-open");
+}
 
 // The window the shown canvas holds open, by its frame, or null.
 const shownWindow = (page) =>
@@ -1631,9 +1637,9 @@ async function besideDocked(page) {
 }
 
 // Beside Aqua's docked panel while a canvas has fallen back (crash_fallback,
-// on the desk): the fallback's line standing and `window`, canvas-full's,
+// on the desk): the fallback's notice opened and `window`, canvas-full's,
 // minimised from its title bar: its chip on the dock and each of the
-// line's offers reached. The window comes back from its chip and the panel
+// notice's offers reached. The window comes back from its chip and the panel
 // closes after.
 async function fallenBesideDocked(page, window) {
   const all = (r) => !!r && r.controls.length > 0 && r.controls.every((c) => c.hit);
@@ -1643,7 +1649,9 @@ async function fallenBesideDocked(page, window) {
   const chip = '#canvas-dock-apps [data-canvas-minimised="true"]';
   await lib.waitFor(async () => ((await page.$$(chip)).length === 1 ? true : null), { timeoutMs: 15_000, what: "canvas-full minimised on the dock" });
   const dock = await reachedUnder(page, "#canvas-dock", "[data-canvas-dock-app]");
+  await openNotice(page);
   const offers = await reachedUnder(page, "#system-layer-desktop-notice", "button");
+  await page.keyboard.press("Escape");
   await page.$eval(chip, (b) => b.click());
   await lib.waitFor(async () => ((await page.$$(chip)).length === 0 ? true : null), { timeoutMs: 15_000, what: "canvas-full restored from its chip" });
   await page.locator("#aqua-panel-close").click();
@@ -3192,11 +3200,13 @@ async function stepValidationFailures(page, name) {
 // load of its frame (desktop.md section 6: a live canvas falls back when its
 // frame dies, not when its page throws), and no `failed` reaches the shell.
 // The shipped canvas shows in its place, the window over it on the desk
-// stays open, the same frame, and Aqua is as it was; one line offers to try
-// again and the kept version. On the desk, with Aqua's panel docked and the
-// window minimised, its chip and the line's offers stay in reach
-// (`fallenBesideDocked`). Restoring the kept version restores it, the line
-// goes, and the kept version opens.
+// stays open, the same frame, and Aqua is as it was; the top bar says the
+// canvas stopped and nothing lies over the canvas, so a window at its top
+// left keeps every control of its title bar; its press opens the notice,
+// which offers to try again and the kept version. On the desk, with Aqua's
+// panel docked and the window minimised, its chip and the notice's offers
+// stay in reach (`fallenBesideDocked`). Restoring the kept version restores
+// it, the notice goes, and the kept version opens.
 async function stepCrashFallback(page, name, viewport) {
   const written = await ask({ op: "write", canvas: "canvas-broken", kind: "broken-crash", desktop: { feeds: ["broken-crash"] } });
   if (!OK(written)) throw new Error(`canvas.write refused canvas-broken: ${JSON.stringify(written)}`);
@@ -3214,20 +3224,27 @@ async function stepCrashFallback(page, name, viewport) {
   const windowBefore = desk ? await lib.waitFor(() => shownWindow(page), { timeoutMs: 30_000, what: "the crash canvas's window" }) : null;
   const aquaBefore = await aquaState(page);
   const line = await fallbackNotice(page, 40_000);
-  // The line stands at the top of the canvas's area, over none of the
-  // dock's items, Aqua's icon nor a full app's capsule, and under nothing.
-  const strip = await boxesOn(page, {
-    notice: "#system-layer-desktop-notice", area: ".canvas-shell",
-  }, ["notice"]);
-  const s = (strip && strip.boxes) || {};
-  const controls = await page.$$eval('#canvas-dock button, #aqua-panel-button, [data-canvas-shown="true"] [aria-label="Tincture controls"]', (els) =>
-    els.filter((e) => e.getClientRects().length > 0).map((e) => {
-      const r = e.getBoundingClientRect();
-      return { control: e.id || e.getAttribute("aria-label") || e.tagName, x: r.x, y: r.y, width: r.width, height: r.height };
-    })).catch(() => null);
-  const under = (controls || []).filter((c) => overlap(s.notice, c)).map((c) => c.control);
-  const atTop = within(s.notice, s.area) && s.notice.y - s.area.y <= 16 &&
-    Array.isArray(controls) && controls.length > 0 && under.length === 0 && strip.hit.notice === true;
+  // The top bar says it, in the bar and under nothing; the notice itself is
+  // closed. Each control of a window at the canvas's top left is found by
+  // the browser's hit test.
+  const strip = await boxesOn(page, { button: "#canvas-notice", bar: "#topbar" }, ["button"]);
+  const said = {
+    words: await page.$eval("#canvas-notice", (el) => el.innerText.trim()),
+    in_the_bar: within(strip.boxes.button, strip.boxes.bar), reached: strip.hit.button,
+    closed: (await page.$("#system-layer-desktop-notice:popover-open")) === null, title_bar: null,
+  };
+  if (desk) {
+    const place = async (geometry) => {
+      await arrange("crash", { desk: { tinctures: [{ ...windowed[0], geometry }] }, hand: { tinctures: [] } });
+      const at = `${geometry.x} ${geometry.y} ${geometry.w} ${geometry.h}`;
+      await page.waitForSelector(`[data-canvas-shown="true"][data-canvas-geometry="${at}"]`, { timeout: 10_000 });
+    };
+    await place({ x: 0, y: 0, w: 4000, h: 10000 });
+    said.title_bar = await reachedUnder(page, '[data-canvas-shown="true"] .canvas-titlebar', "button");
+    await place(windowed[0].geometry);
+  }
+  said.held = said.words === "Canvas stopped" && said.in_the_bar && said.reached === true && said.closed &&
+    (!desk || (said.title_bar.controls.length === 5 && said.title_bar.controls.every((c) => c.hit)));
   const marks = await instrument(page);
   // The loads of each frame since the switch, by place: the validation
   // frame loads once; the live canvas frame, which reloaded itself, twice;
@@ -3245,6 +3262,7 @@ async function stepCrashFallback(page, name, viewport) {
   const aquaAfter = await aquaState(page);
   const kept = line.offers.find((o) => o.offer === "kept");
   const docked = desk ? await fallenBesideDocked(page, windowAfter) : null;
+  await openNotice(page);
   await page.click('#system-layer-desktop-notice button[phx-value-offer="kept"]');
   await lib.waitFor(async () => ((await notice(page)) === null ? true : null), { timeoutMs: 20_000, what: "the fallback's notice gone" });
   const shown = await showCanvas(page, "crash");
@@ -3258,7 +3276,7 @@ async function stepCrashFallback(page, name, viewport) {
     activated.working === written.ok.version && activated.kept === before.working &&
       receiptsOf(marks, from, null, "ready").length >= 1 && reloaded === 1 &&
       receiptsOf(marks, from, null, "failed").length === 0 &&
-      line.text.startsWith("Your canvas stopped. Showing the standard one.") && atTop &&
+      line.text.startsWith("Your canvas stopped. Showing the standard one.") && said.held &&
       !!kept && kept.label === "Restore the last working one" && line.offers.map((o) => o.offer).join(",") === "retry,kept" &&
       drawn.headings.includes(LAUNCHERS) && windowKept && JSON.stringify(aquaAfter) === JSON.stringify(aquaBefore) &&
       (!desk || (docked !== null && docked.held)) &&
@@ -3266,7 +3284,7 @@ async function stepCrashFallback(page, name, viewport) {
     {
       activated: { version: written.ok.version, working: activated.working, kept: activated.kept, validation_readies: receiptsOf(marks, from, null, "ready").length },
       crashed: { canvas_frame_loads: loadsOf("canvas"), validation_frame_loads: loadsOf("validation"), canvas_frames_loaded_twice: reloaded, failed_verbs: receiptsOf(marks, from, null, "failed").length },
-      fallback_line: { at_the_canvas_top: atTop, nothing_over_it: strip && strip.hit.notice, controls_under_it: under, boxes: s, controls },
+      in_the_top_bar: said,
       fallback: { line: line.text, offers: line.offers.map((o) => o.offer), kept_offer: kept && kept.label, in_place: drawn.headings.slice(0, 3), window: desk ? { before: windowBefore, after: windowAfter, kept: windowKept } : "none in the hand", aqua: { before: aquaBefore, after: aquaAfter } },
       restored: { working: restored.working, kept: restored.kept, opened: text },
       beside_docked: docked,
@@ -4430,7 +4448,11 @@ async function measurement(page) {
 // the starting threads' arrangements as a browser starts on them.
 async function recover(page) {
   await openShell(page).catch(() => null);
-  if (await notice(page)) await page.click('#system-layer-desktop-notice button[phx-value-offer="retry"]').catch(() => null);
+  if (await notice(page)) {
+    await openNotice(page)
+      .then(() => page.click('#system-layer-desktop-notice button[phx-value-offer="retry"]'))
+      .catch(() => null);
+  }
   for (const name of order.filter((n) => n !== "start" && !BASE_THREADS.some((t) => t.name === n))) {
     await archiveThread(page, name).catch(() => null);
   }

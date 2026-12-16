@@ -10,10 +10,7 @@ defmodule PrismWeb.TopbarLive do
   the link to the person's Aqua page, the Settings button (the window of
   icons, `PrismWeb.SettingsLive`), a search icon for the palette,
   the person, that they administer this CYFR, with the way to its setup
-  page, until they close it, the list of tinctures shared with the person
-  (`Sanctum.Shares.offered/1`, read again as a share or a seat of theirs
-  changes), whose press opens the visit on the desktop (`open_visit`), how
-  many passkeys wait to be added to their account
+  page, until they close it, how many passkeys wait to be added to their account
   (`PrismWeb.WaitingPasskeys`; while Settings covers the bar, said in
   Settings' own header, `#settings-notices`, instead), how many files
   people have offered the person and wait for their answer (`file.offers`,
@@ -21,6 +18,12 @@ defmodule PrismWeb.TopbarLive do
   moved), how many of the person's confirmations, reagents' questions and
   frames' requests wait for their answer, and — for a platform admin — how
   many door requests wait.
+
+  Two buttons open what the desktop draws, each shown while it is there
+  (`assets/css/canvas_chrome.css`), so the bar reads and holds nothing of
+  either: the fallen canvas's notice (`PrismWeb.SystemLayer`), what
+  happened in a few words, and the tinctures shared with the person
+  (`PrismWeb.ShellLive`).
 
   What waits for the person's answer is counted from attention's one list,
   the person's `attention.changes` (`Cyfr.Providers.Attention`), opened
@@ -95,11 +98,6 @@ defmodule PrismWeb.TopbarLive do
       if is_binary(ctx.user_id),
         do: Bus.subscribe_global(ctx.instance, Bus.file_offers(ctx.user_id))
 
-      if is_binary(ctx.user_id),
-        do: Bus.subscribe_global(ctx.instance, Bus.shared_threads(ctx.user_id))
-
-      Bus.subscribe_global(ctx.instance, Bus.shares())
-
       WaitingPasskeys.subscribe(ctx)
 
       if ui_mode == "dev", do: subscribe_indicators(ctx)
@@ -123,7 +121,6 @@ defmodule PrismWeb.TopbarLive do
      |> assign(:platform_requests, 0)
      |> assign(:administers, false)
      |> assign(:offers_waiting, 0)
-     |> assign(:shared_tinctures, [])
      |> assign(:passkeys_waiting, 0)
      |> assign(:settings, session["settings"] == true)
      |> assign(:answers_waiting, 0)
@@ -232,7 +229,6 @@ defmodule PrismWeb.TopbarLive do
       |> assign(:administers, administers?(ctx))
       |> load_passkeys_waiting()
       |> load_offers_waiting()
-      |> load_shared()
       |> hear_answers()
       |> load_initial_state()
 
@@ -317,15 +313,6 @@ defmodule PrismWeb.TopbarLive do
       do: {:noreply, load_passkeys_waiting(socket)}
 
   def handle_info(%Bus.Session{}, socket), do: {:noreply, socket}
-
-  # What is shared with the person may have changed: a share anywhere, or a
-  # thread they sit in.
-  def handle_info(%Bus.ShareChanged{}, socket), do: {:noreply, load_shared(socket)}
-
-  def handle_info(%Bus.SharedThreadChanged{kind: :changed}, socket),
-    do: {:noreply, load_shared(socket)}
-
-  def handle_info(%Bus.SharedThreadChanged{}, socket), do: {:noreply, socket}
   def handle_info(%Notify{}, socket), do: {:noreply, socket}
 
   # An offer of several files is announced once per file: the messages
@@ -415,14 +402,6 @@ defmodule PrismWeb.TopbarLive do
 
       _unread ->
         socket
-    end
-  end
-
-  # The tinctures shared with the person; a read that fails keeps the list.
-  defp load_shared(socket) do
-    case Sanctum.Shares.offered(socket.assigns.context) do
-      {:ok, shared} -> assign(socket, :shared_tinctures, shared)
-      {:error, _unanswered} -> socket
     end
   end
 
@@ -756,6 +735,23 @@ defmodule PrismWeb.TopbarLive do
             ×
           </button>
         </span>
+        <!-- The canvas shown fell back to the standard one -->
+        <span role="status" class="contents">
+          <button
+            id="canvas-notice"
+            type="button"
+            popovertarget="system-layer-desktop-notice"
+            title="Your canvas: what happened, and what you can do"
+            class="min-w-0 items-center gap-1 rounded-full bg-amber-500/20 px-2 py-0.5 text-[11px] text-amber-200 hover:bg-amber-500/30"
+          >
+            <span class="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400" />
+            <span class="truncate">
+              <span data-reason="not_ready">Canvas did not start</span>
+              <span data-reason="not_validated">New canvas not used</span>
+              <span data-reason="gone">Canvas stopped</span>
+            </span>
+          </button>
+        </span>
         <!-- A passkey a browser offered, until a device adds it or it expires -->
         <.passkey_waiting
           :if={@passkeys_waiting > 0 and not @settings}
@@ -809,48 +805,17 @@ defmodule PrismWeb.TopbarLive do
           <span class="h-1.5 w-1.5 rounded-full bg-violet-400" />
           {@answers_waiting} waiting
         </button>
-        <%!-- The tinctures shared with the person. The browser opens the list
-              over the page at the button's press, and closes it at a press
-              away, Escape, the button or an item's press, which opens the
-              visit as its item in the dock does. A press into a frame, which
-              the page never hears, closes it too (`canvas/windows.js`). --%>
         <button
-          :if={@shared_tinctures != []}
           id="shell-shared-button"
           type="button"
           popovertarget="shell-shared"
           title="Tinctures shared with you"
           aria-label="Tinctures shared with you"
-          class="inline-flex shrink-0 items-center gap-1.5 rounded-md p-1.5 text-gray-400 hover:bg-gray-800 hover:text-gray-200"
+          class="shrink-0 items-center gap-1.5 rounded-md p-1.5 text-gray-400 hover:bg-gray-800 hover:text-gray-200"
         >
           <.icon name="palette" class="h-4 w-4" />
           <span class="hidden md:inline">Shared</span>
         </button>
-        <nav
-          :if={@shared_tinctures != []}
-          id="shell-shared"
-          popover
-          aria-label="Shared with you"
-          class="fixed inset-auto right-2 top-[3.25rem] m-0 max-h-[calc(100dvh-4.5rem)] w-max max-w-[min(20rem,calc(100vw-1rem))] overflow-y-auto rounded-lg border border-gray-700 bg-gray-900 py-1 text-sm text-gray-300 shadow-xl"
-        >
-          <p class="px-3 py-1.5 text-xs text-gray-500">Shared with you</p>
-          <button
-            :for={shared <- @shared_tinctures}
-            type="button"
-            popovertarget="shell-shared"
-            popovertargetaction="hide"
-            phx-click={
-              Phoenix.LiveView.JS.push("open_visit",
-                target: "#shell-page",
-                value: %{share: shared.id, from: "dock"}
-              )
-            }
-            data-shared-visit={shared.id}
-            class="block w-full truncate px-3 py-2 text-left hover:bg-gray-800 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-300"
-          >
-            {shared.name}, {shared.owner_name}'s
-          </button>
-        </nav>
         <!-- Search: the palette, by click as well as Ctrl+Shift+K (⌘⇧K on a Mac) -->
         <button
           :if={@authenticated}

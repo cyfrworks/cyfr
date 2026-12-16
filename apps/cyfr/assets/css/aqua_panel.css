@@ -8,12 +8,12 @@
  * only where the list is drawn: its box from the first paint, its rows once
  * the panel connects; none for a person whose panel has no athanor of their
  * own, whose column goes at connect, and none in the hand. The
- * desktop's area, a Dashboard page, the dock and the fallback's line
+ * desktop's area, a Dashboard page and the dock
  * begin after it (canvas_chrome.css). On the desk the panel
  * (`#aqua-panel-sheet`) is docked: a column at the screen's right edge
  * from under the top bar to the foot, its width --aqua-dock, fixed, and
  * while it is drawn --aqua-docked is that width, where the desktop's area,
- * a Dashboard page, the fallback's line and the boxes fixed to the
+ * a Dashboard page and the boxes fixed to the
  * window's right end (canvas_chrome.css, PrismWeb.SystemLayer) end; closed,
  * it takes no room. In the hand it is a sheet from the bottom, with a
  * handle, placed by its hook (js/aqua_panel/) through four custom

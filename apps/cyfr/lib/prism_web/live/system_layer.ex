@@ -299,9 +299,11 @@ defmodule PrismWeb.SystemLayer do
   ## The fallback's notice
 
   When the person's canvas falls back to the shipped one (`Prism.Fallback`),
-  the view places one line at the canvas's top with `send_update(
+  the view places a notice with `send_update(
   PrismWeb.SystemLayer, id: id, notice: %{id: id, fallback: fallback,
-  standard: standard})`, and takes it away with `notice: nil`. Its sentence
+  standard: standard})`, and takes it away with `notice: nil`. The top bar says in a few words what
+  happened while it is there (`PrismWeb.TopbarLive`), and a press there opens
+  it, so it lies over nothing the person did not ask it to. Its sentence
   names the fallback's reason: the canvas did not start (`:not_ready`), its
   new version could not be used (`:not_validated`), or it stopped
   (`:gone`); then what its place holds, as the view tells it (`standard`):
@@ -312,7 +314,7 @@ defmodule PrismWeb.SystemLayer do
   opens at once. Its offers are the fallback's: trying again reports
   `{:system_layer, id, {:confirmed, :retry}}` and dispatches nothing; the
   kept version reports `{:confirmed, :kept}` once `canvas.restore`
-  answers, and a refusal is said on the line. The view opens the canvas
+  answers, and a refusal is said in the sentence's place. The view opens the canvas
   again on either; the layer stops and starts no frame itself.
   """
 
@@ -2923,11 +2925,9 @@ defmodule PrismWeb.SystemLayer do
   attr :error, :string, default: nil
   attr :myself, :any, required: true
 
-  # The fallback's one line, at the top of the canvas's area (z-index 67),
-  # from its left and short of a full app's capsule at its right, so the
-  # capsule stays in reach. One line: the sentence, or a refusal in its
-  # place, gives way first, then the offers, each keeping its whole label
-  # as its title.
+  # The fallback's notice, which the browser opens under the top bar at the
+  # press of its button there (`#canvas-notice`), and closes at a press
+  # away, the button or Escape.
   defp notice(assigns) do
     assigns =
       assign(assigns,
@@ -2940,38 +2940,29 @@ defmodule PrismWeb.SystemLayer do
     ~H"""
     <div
       id={"#{@id}-notice"}
-      role="status"
+      popover
+      role="group"
+      aria-label="Your canvas"
       data-test="fallback-notice"
       data-notice-id={@notice.id}
-      class="pointer-events-none absolute left-2 top-2 z-[67] flex h-[26px] max-w-[min(34rem,calc(100%-7rem))] items-center whitespace-nowrap"
+      data-reason={@notice.fallback.reason}
+      class="pointer-events-auto fixed inset-auto right-2 top-[3.25rem] m-0 w-max max-w-[min(22rem,calc(100vw-1rem))] rounded-lg border border-gray-700 bg-gray-900 p-3 text-sm text-gray-200 shadow-xl"
     >
-      <div class="pointer-events-auto flex h-full min-w-0 max-w-full items-center gap-x-1.5 overflow-hidden rounded-md bg-black/70 px-2 text-xs text-white/90">
-        <span :if={is_nil(@error)} title={@sentence} class="min-w-0 shrink-[100] truncate">
-          {@sentence}
-        </span>
-        <span
-          :if={@error}
-          role="alert"
-          title={@error}
-          class="min-w-0 shrink-[100] truncate text-red-300"
+      <p :if={is_nil(@error)}>{@sentence}</p>
+      <p :if={@error} role="alert" class="text-red-300">{@error}</p>
+      <div class="mt-3 flex flex-wrap gap-2">
+        <button
+          :for={offered <- @offers}
+          type="button"
+          phx-click="notice_choose"
+          phx-target={@myself}
+          phx-value-id={@notice.id}
+          phx-value-offer={offered.offer}
+          data-offer={offered.offer}
+          class={button_class(false)}
         >
-          {@error}
-        </span>
-        <%= for {offered, index} <- Enum.with_index(@offers) do %>
-          <span :if={index > 0} aria-hidden="true" class="shrink-0">·</span>
-          <button
-            type="button"
-            phx-click="notice_choose"
-            phx-target={@myself}
-            phx-value-id={@notice.id}
-            phx-value-offer={offered.offer}
-            data-offer={offered.offer}
-            title={offer_label(offered)}
-            class="min-w-0 truncate font-medium text-blue-300 underline underline-offset-2 hover:text-blue-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-300"
-          >
-            {offer_label(offered)}
-          </button>
-        <% end %>
+          {offer_label(offered)}
+        </button>
       </div>
     </div>
     """

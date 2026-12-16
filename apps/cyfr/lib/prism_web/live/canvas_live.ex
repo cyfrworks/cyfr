@@ -27,7 +27,7 @@ defmodule PrismWeb.CanvasLive do
   to 61); a workspace thread's browser view (62); a thread's playground
   window (63); a full app (64); the
   canvas's own controls, 66 to 69 (the dock and Aqua's icon
-  66, the dock's edge and the fallback's line 67,
+  66, the dock's edge 67,
   the layout note 68, the connection notice 69); the top bar (66); the
   panel (70, `PrismWeb.AquaPanelLive`), so a sheet that fills a phone's
   screen covers the bar; the top bar while one
