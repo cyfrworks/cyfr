@@ -837,8 +837,9 @@ func TestAJoinEndedWhileItsTunnelIsMadeLeavesNone(t *testing.T) {
 			}
 			close(resume)
 			answer := answered(t, poll)
-			if la.joiningAt(home) != nil || !la.tunnels[1].isClosed() {
-				t.Errorf("new tunnel left after %s: joining=%v, replacement closed=%v, answered waiting=%v", end, la.joiningAt(home) != nil, la.tunnels[1].isClosed(), answer.Join != nil)
+			closedWithin(t, la.tunnels[1])
+			if la.joiningAt(home) != nil || answer.Join != nil {
+				t.Errorf("after %s: joining=%v, answered waiting=%v", end, la.joiningAt(home) != nil, answer.Join != nil)
 			}
 		})
 	}
