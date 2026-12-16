@@ -1424,10 +1424,14 @@ defmodule Opus.Record do
   @doc """
   What started the run a record, or its stored row, stands for
   (`Prima.Origin`): a root's origin, and nil for a child or for a row read
-  without its origin. A stored row answers as the record read from it
-  does, so a child's row, which stores its parent's origin, answers nil.
+  without its origin, and for a visit's root, whose visitor started it and
+  not the person whose run it is. A stored row answers as the record read
+  from it does, so a child's row, which stores its parent's origin,
+  answers nil.
   """
   @spec origin(t() | map()) :: Prima.Origin.t() | nil
+  def origin(%{visitor_id: visitor}) when is_binary(visitor), do: nil
+
   def origin(%__MODULE__{admitted: %{origin: origin}}), do: origin
 
   def origin(row) when is_map(row) do
