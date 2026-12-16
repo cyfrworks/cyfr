@@ -875,7 +875,7 @@ defmodule PrismWeb.SetUpComponent do
   # The check is offered to a program installed and signed in where it
   # needs to be, while what this window's check answered is shown, and to
   # one whose row stands and is not known installed: its answer is what
-  # then says.
+  # then says, but while this window installs it, when it has none.
   defp checkable(%{installed?: true} = assigns),
     do:
       assign(
@@ -884,7 +884,13 @@ defmodule PrismWeb.SetUpComponent do
         assigns.signed_in? or assigns.optional? or assigns.check != nil
       )
 
-  defp checkable(assigns), do: assign(assigns, :checkable?, assigns.facts[:row] == :ready)
+  defp checkable(assigns),
+    do:
+      assign(
+        assigns,
+        :checkable?,
+        assigns.facts[:row] == :ready and assigns.install != :running
+      )
 
   # Whether Set up's own terminal of the program runs now: shown in the
   # window and not ended, refused or closed.
