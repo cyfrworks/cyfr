@@ -10,6 +10,7 @@ import assert from "node:assert/strict"
 import {readFileSync, readdirSync} from "node:fs"
 import {describe, mock, test} from "node:test"
 
+import {endsClear} from "./foot.mjs"
 import {createClient} from "../../js/sdk/client.js"
 import {CREDENTIAL, HANDSHAKE, toFrameMessage} from "../../js/sdk/wire.js"
 import {eventually, fixture, stubSockets} from "../sdk/support.mjs"
@@ -2306,19 +2307,8 @@ describe("the desk's layout", () => {
 
   test("the page ends clear of the dock and Aqua's icon, which float over the screen's foot", () => {
     const css = readFileSync(new URL("src/index.css", VERSION), "utf8")
-    const chrome = readFileSync(new URL("../../css/canvas_chrome.css", import.meta.url), "utf8")
-    const value = (name) => chrome.match(new RegExp(`^  --${name}: (.*);$`, "m"))[1]
-    // The chrome's own sum: each name replaced by its value, the px added.
-    const px = (text) => {
-      const whole = text.replace(/var\(--([\w-]+)\)/g, (_, name) => `${px(value(name))}px`)
-      return [...whole.matchAll(/(\d+)px/g)].reduce((sum, [, n]) => sum + Number(n), 0)
-    }
-    const foot = px(value("canvas-foot"))
-    assert.ok(foot > 0)
-    for (const main of ["main", "main\\.stacked"]) {
-      const [, bottom] = css.match(new RegExp(`^${main} \\{\\n  padding: \\S+ \\S+ (\\d+)px;`, "m"))
-      assert.ok(Number(bottom) >= foot, `${main} leaves ${bottom}px of ${foot}px`)
-    }
+    endsClear(css, "main", 1)
+    endsClear(css, "main\\.stacked", 1)
   })
 
   test("Needs attention stays in its own column while no window covers it there", () => {

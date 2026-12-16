@@ -1,6 +1,6 @@
 {
   "name": "kanban",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "publisher": "local",
   "description": "Your thread's cards in four columns you keep, New, Next, Doing and To check: drag a card to another column, or press its Move and pick one, and a card with no column stands in New. Done holds the cards Aqua marks done or dropped, folded into one line that Show opens; no card is moved into Done or out of it. Each open card is answered, edited or dismissed in place.",
   "tags": ["canvas", "kanban"],

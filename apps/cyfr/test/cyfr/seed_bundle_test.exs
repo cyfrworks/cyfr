@@ -172,10 +172,10 @@ defmodule Cyfr.Test.SeedBundleTest do
     refute svg =~ ~r/<script|<foreignObject|<image|\son[a-z]+=|href="(?!#)|url\((?!#)/i, path
   end
 
-  test "the shipped kanban is 1.2.0 on the react template, reads the thread's cards alone, moves them by their params' column, and the publish check accepts it" do
+  test "the shipped kanban is 1.3.0 on the react template, reads the thread's cards alone, moves them by their params' column, and the publish check accepts it" do
     kanban = SeedBundle.local_unit!("t", "kanban")
     assert kanban.ref == "t:local.kanban"
-    assert kanban.version == "1.2.0"
+    assert kanban.version == "1.3.0"
     dir = Path.join(@entries, kanban.rel)
     assert dir |> Path.dirname() |> File.ls!() == [kanban.version]
 
@@ -250,10 +250,10 @@ defmodule Cyfr.Test.SeedBundleTest do
     refute svg =~ ~r/<script|<foreignObject|<image|\son[a-z]+=|href="(?!#)|url\((?!#)/i
   end
 
-  test "the shipped overview is 1.3.0 on the react template, reads the thread's cards and how the CYFR stands, answers and dismisses cards alone, and the publish check accepts it" do
+  test "the shipped overview is 1.4.0 on the react template, reads the thread's cards and how the CYFR stands, answers and dismisses cards alone, and the publish check accepts it" do
     overview = SeedBundle.local_unit!("t", "overview")
     assert overview.ref == "t:local.overview"
-    assert overview.version == "1.3.0"
+    assert overview.version == "1.4.0"
     dir = Path.join(@entries, overview.rel)
     assert dir |> Path.dirname() |> File.ls!() == [overview.version]
 
@@ -316,10 +316,10 @@ defmodule Cyfr.Test.SeedBundleTest do
     refute svg =~ ~r/<script|<foreignObject|<image|\son[a-z]+=|href="(?!#)|url\((?!#)/i
   end
 
-  test "the shipped village is 1.2.0 on the react template, reads the thread's cards alone, answers, dismisses and changes the words of cards alone, and the publish check accepts it" do
+  test "the shipped village is 1.3.0 on the react template, reads the thread's cards alone, answers, dismisses and changes the words of cards alone, and the publish check accepts it" do
     village = SeedBundle.local_unit!("t", "village")
     assert village.ref == "t:local.village"
-    assert village.version == "1.2.0"
+    assert village.version == "1.3.0"
     dir = Path.join(@entries, village.rel)
     assert dir |> Path.dirname() |> File.ls!() == [village.version]
 

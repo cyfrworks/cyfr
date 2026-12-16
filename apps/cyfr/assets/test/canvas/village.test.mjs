@@ -12,6 +12,7 @@ import assert from "node:assert/strict"
 import {readFileSync, readdirSync} from "node:fs"
 import {describe, test} from "node:test"
 
+import {endsClear} from "./foot.mjs"
 import {fixture} from "../sdk/support.mjs"
 
 import {
@@ -41,10 +42,10 @@ import {
   snapshotted,
   start,
   village
-} from "../../../../../seed/entries/local/t/village/1.2.0/src/model.ts"
-import * as model from "../../../../../seed/entries/local/t/village/1.2.0/src/model.ts"
+} from "../../../../../seed/entries/local/t/village/1.3.0/src/model.ts"
+import * as model from "../../../../../seed/entries/local/t/village/1.3.0/src/model.ts"
 
-const VERSION = new URL("../../../../../seed/entries/local/t/village/1.2.0/", import.meta.url)
+const VERSION = new URL("../../../../../seed/entries/local/t/village/1.3.0/", import.meta.url)
 const SCAFFOLD = new URL("../../../lib/compendium/scaffold.ex", import.meta.url)
 
 const read = (path) => readFileSync(new URL(path, VERSION), "utf8")
@@ -611,10 +612,10 @@ describe("a card's links", () => {
 })
 
 describe("the manifest", () => {
-  test("is the village at 1.2.0, reading the thread's cards alone, with an answer, a dismissal and a change of a card's words its only acts", () => {
+  test("is the village at 1.3.0, reading the thread's cards alone, with an answer, a dismissal and a change of a card's words its only acts", () => {
     const m = manifest()
     assert.equal(m.name, "village")
-    assert.equal(m.version, "1.2.0")
+    assert.equal(m.version, "1.3.0")
     assert.equal(m.type, undefined)
     const block = m.tincture
     assert.deepEqual(Object.keys(block).sort(), ["build", "canvas", "entry", "icon", "tagline"])
@@ -704,4 +705,8 @@ describe("a press no answer came to", () => {
     answers.push({outcome: "refused", reason: "uncertain"})
     assert.equal(await dismissCard(cyfr, thingOf(village(pictured(), NOW), "C2").card), "No answer came, so it is not known whether your change was saved: check the card before trying again")
   })
+})
+
+test("the page ends clear of the dock and Aqua's icon, which float over the screen's foot", () => {
+  endsClear(read("src/index.css"), "\\.strip", 1)
 })

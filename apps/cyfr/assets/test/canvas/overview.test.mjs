@@ -11,6 +11,7 @@ import assert from "node:assert/strict"
 import {readFileSync, readdirSync} from "node:fs"
 import {describe, test} from "node:test"
 
+import {endsClear} from "./foot.mjs"
 import {fixture} from "../sdk/support.mjs"
 
 import {
@@ -29,10 +30,10 @@ import {
   snapshotted,
   start,
   status
-} from "../../../../../seed/entries/local/t/overview/1.3.0/src/model.ts"
-import * as model from "../../../../../seed/entries/local/t/overview/1.3.0/src/model.ts"
+} from "../../../../../seed/entries/local/t/overview/1.4.0/src/model.ts"
+import * as model from "../../../../../seed/entries/local/t/overview/1.4.0/src/model.ts"
 
-const VERSION = new URL("../../../../../seed/entries/local/t/overview/1.3.0/", import.meta.url)
+const VERSION = new URL("../../../../../seed/entries/local/t/overview/1.4.0/", import.meta.url)
 const SCAFFOLD = new URL("../../../lib/compendium/scaffold.ex", import.meta.url)
 
 const read = (path) => readFileSync(new URL(path, VERSION), "utf8")
@@ -442,10 +443,10 @@ describe("the acts", () => {
 })
 
 describe("the manifest", () => {
-  test("is the overview at 1.3.0, reading the cards, the status and what waits for the person, with an answer and a dismissal its only acts", () => {
+  test("is the overview at 1.4.0, reading the cards, the status and what waits for the person, with an answer and a dismissal its only acts", () => {
     const m = manifest()
     assert.equal(m.name, "overview")
-    assert.equal(m.version, "1.3.0")
+    assert.equal(m.version, "1.4.0")
     assert.equal(m.type, undefined)
     const block = m.tincture
     assert.deepEqual(Object.keys(block).sort(), ["build", "canvas", "entry", "icon", "tagline"])
@@ -542,4 +543,8 @@ describe("a press no answer came to", () => {
     answers.push({outcome: "refused", reason: "uncertain"})
     assert.equal(await clearNote(cyfr, overview(pictured(), NOW).open.find((c) => c.clears)), "No answer came, so it is not known whether this took: check the card before trying again")
   })
+})
+
+test("the page ends clear of the dock and Aqua's icon, which float over the screen's foot", () => {
+  endsClear(read("src/index.css"), "main", 2)
 })

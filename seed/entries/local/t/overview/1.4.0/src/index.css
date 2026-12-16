@@ -37,8 +37,10 @@ body {
 }
 
 /* The page takes the whole width the canvas has. */
+/* It ends clear of the dock and Aqua's icon, which float over the last
+ * 116px of the screen. */
 main {
-  padding: 22px 26px 36px;
+  padding: 22px 26px 116px;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 14px;
@@ -680,7 +682,7 @@ input:focus-visible {
 
 @media (max-width: 639px) {
   main {
-    padding: 16px 12px 28px;
+    padding: 16px 12px 116px;
   }
 
   .figs {

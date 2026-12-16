@@ -478,7 +478,8 @@ body {
   border-color: #34345a;
 }
 
-/* What the village counts today, and what each look is. */
+/* What the village counts today, and what each look is. It ends clear of
+ * the dock and Aqua's icon, which float over the last 116px of the screen. */
 .strip {
   flex: 1;
   display: flex;
@@ -486,7 +487,7 @@ body {
   align-items: center;
   align-content: flex-start;
   gap: 8px 22px;
-  padding: 14px 16px 18px;
+  padding: 14px 16px 116px;
   font-size: 12px;
   color: var(--t2);
   border-top: 1px solid #1c1c30;
