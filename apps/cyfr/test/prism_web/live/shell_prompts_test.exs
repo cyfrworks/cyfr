@@ -689,7 +689,7 @@ defmodule PrismWeb.ShellPromptsTest do
       conn =
         Phoenix.LiveViewTest.put_connect_params(conn, %{"_path" => athanor_path("/settings")})
 
-      # The person restores the app from the shelf: under a page the
+      # The person restores the app from the dock: under a page the
       # canvas's own open is dropped.
       view = shell!(conn)
       render_hook(view, "app_restore", %{"ref" => "t:local.asking-dash"})

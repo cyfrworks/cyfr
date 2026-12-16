@@ -83,6 +83,6 @@ test("under Settings the desktop and Aqua hear no key, and a focus that lands th
   focus(inside("#settings-overlay"))
   focus(inside("#command-palette"))
   assert.equal(heard.focused, 0)
-  focus(inside("#canvas-shelf"))
+  focus(inside("#canvas-dock"))
   assert.equal(heard.focused, 1)
 })

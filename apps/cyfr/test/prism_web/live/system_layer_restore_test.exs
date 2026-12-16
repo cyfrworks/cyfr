@@ -299,10 +299,10 @@ defmodule PrismWeb.SystemLayerRestoreTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
-    test "stands above the shelf, which would cover its last row", %{view: view} do
+    test "stands above the dock and Aqua's icon, which would cover its last row", %{view: view} do
       assert has_element?(
                view,
-               ~s{[data-test="restore-checklist"][class~="bottom-[calc(var(--canvas-shelf-height)+1rem)]"]}
+               ~s{[data-test="restore-checklist"][class~="bottom-[var(--canvas-foot)]"]}
              )
 
       Cyfr.Test.Sandbox.end_views()

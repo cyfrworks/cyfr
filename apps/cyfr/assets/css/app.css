@@ -5,7 +5,7 @@
 @import "../vendor/xterm-6.0.0/xterm.css";
 /* The Aqua panel's placement, posture and edges. */
 @import "./aqua_panel.css";
-/* The canvas's window chrome and shelf. */
+/* The canvas's window chrome and dock. */
 @import "./canvas_chrome.css";
 
 /* =============================================================================

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-import {coveredRects, postureFor, swipeDirection} from "./geometry.js"
+import {coveredRects, postureFor, raises, swipeDirection} from "./geometry.js"
 import {
   CREDENTIAL_CLOSED_EVENT,
   DISCONNECTED,
@@ -19,7 +19,12 @@ import {wear} from "./chrome.js"
 import {WindowGestures} from "./windows.js"
 import {ANSWER_VERBS, APP_ANSWERS} from "../sdk/wire.js"
 
-const SHELF = "#canvas-shelf"
+// The dock, and the strip at the screen's foot a hidden one is found by.
+const DOCK = "#canvas-dock"
+const FOOT = "#canvas-dock, #canvas-dock-edge"
+
+// How long a swipe up keeps a hidden dock raised.
+const RAISED_MS = 4000
 
 // What a canvas is told covers it: the windows over it. A tile narrows its
 // frame instead, and a full app's cover is the frozen state.
@@ -68,8 +73,10 @@ const COVERING = ["window"]
  * window chords (`windowChord`), Ctrl+Alt with an arrow, M or W acting on
  * the active app, and with no active app the arrows moving to the
  * previous or the next thread as
- * `switch_canvas` (`previous` or `next`). A horizontal swipe on the shelf
- * moves too, leftward `next` and rightward `previous`. A frame's keys and pointer stay in the frame's
+ * `switch_canvas` (`previous` or `next`). A horizontal swipe on the dock
+ * or its edge moves too, leftward `next` and rightward `previous`; a swipe
+ * up from there raises a dock that hides by itself for RAISED_MS, where no
+ * pointer hovers (canvas_chrome.css shows it to one that does). A frame's keys and pointer stay in the frame's
  * document and never reach it: the arrows of the chord pressed in a frame
  * come from its bridge as `cyfr:frame-key`, the frame's `key` verb, and
  * act as the same keys pressed here do (`./windows.js`).
@@ -83,7 +90,7 @@ const COVERING = ["window"]
  * around the frames would bring back a frame the layer discarded meanwhile;
  * so every push goes from the hook's own element, and the layer, read as
  * that element's parent, is where the pointer is heard, its size measured,
- * its stylesheet scoped and its frames, hosts and shelf found.
+ * its stylesheet scoped and its frames, hosts and dock found.
  */
 const Canvas = {
   mounted() {
@@ -167,6 +174,7 @@ const Canvas = {
 
   destroyed() {
     this._wear(null)
+    clearTimeout(this._raised)
     if (this._frameWatch) this._frameWatch.disconnect()
     if (this._sizeWatch) this._sizeWatch.disconnect()
     this._windowsDestroy()
@@ -339,10 +347,10 @@ const Canvas = {
   },
 
   _swipeStart(event) {
-    const strip = event.target && typeof event.target.closest === "function" ? event.target.closest(SHELF) : null
+    const strip = event.target && typeof event.target.closest === "function" ? event.target.closest(FOOT) : null
     if (!strip) return
     this._swipe = {pointer: event.pointerId, x: event.clientX, y: event.clientY}
-    // Shelf buttons and links need their clicks. Capturing on the shelf would take them.
+    // Dock buttons and links need their clicks. Capturing on the dock would take them.
     if (event.target.closest("button, a")) return
     if (typeof strip.setPointerCapture === "function") strip.setPointerCapture(event.pointerId)
   },
@@ -351,8 +359,20 @@ const Canvas = {
     const start = this._swipe
     this._swipe = null
     if (!start || event.pointerId !== start.pointer) return
-    const direction = swipeDirection(start, {x: event.clientX, y: event.clientY})
+    const end = {x: event.clientX, y: event.clientY}
+    if (raises(start, end)) return this._raise()
+    const direction = swipeDirection(start, end)
     if (direction !== null && this._connected) this.pushEvent("switch_canvas", {direction})
+  },
+
+  // A dock that hides by itself, raised for a moment; the server draws the
+  // dock and leaves this attribute as it is.
+  _raise() {
+    const dock = this._layer.querySelector(DOCK)
+    if (!dock) return
+    dock.dataset.canvasRaised = "true"
+    clearTimeout(this._raised)
+    this._raised = setTimeout(() => delete dock.dataset.canvasRaised, RAISED_MS)
   },
 
   _broadcast(state) {

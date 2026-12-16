@@ -464,6 +464,31 @@ defmodule PrismWeb.SettingsLiveTest do
     assert Sanctum.Tenancy.platform_admin?(Arca.Test.SuiteBoot.instance(), mira.user_id)
   end
 
+  test "Preferences keeps whether the dock hides by itself, and hands the desktop the change", %{
+    conn: conn
+  } do
+    user = test_user()
+    instance = Arca.Test.SuiteBoot.instance()
+    {view, _html} = conn |> log_in_user(user) |> mount_athanor("/settings/preferences")
+    press = &~s([phx-click="set_dock"][phx-value-hide="#{&1}"])
+
+    kept = fn ->
+      {:ok, row} = Sanctum.Tenancy.Users.get(instance, user.user_id)
+      Map.fetch(Sanctum.Tenancy.Users.prefs(row), "dock_autohide")
+    end
+
+    assert has_element?(view, press.(false) <> ~s([aria-pressed="true"]), "Always show")
+
+    view |> element(press.(true), "Hide by itself") |> render_click()
+    assert_push_event(view, "dock_autohide", %{on: true})
+    assert has_element?(view, press.(true) <> ~s([aria-pressed="true"]))
+    assert kept.() == {:ok, true}
+
+    view |> element(press.(false)) |> render_click()
+    assert_push_event(view, "dock_autohide", %{on: false})
+    assert kept.() == :error
+  end
+
   test "the pages say in words what Mode, the request card, a setting and the sign-in are, and Remove asks first",
        %{conn: conn} do
     ops = test_user()

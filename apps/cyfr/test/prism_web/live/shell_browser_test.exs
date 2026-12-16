@@ -186,7 +186,7 @@ defmodule PrismWeb.ShellLive.BrowserLiveTest do
       view |> element(~s(#{full} [data-canvas-action="minimise"])) |> render_click()
       assert has_element?(view, ~s(#{full}[data-canvas-shown="false"]))
 
-      view |> element(~s(#canvas-shelf [data-canvas-shelf-app="browser"])) |> render_click()
+      view |> element(~s(#canvas-dock [data-canvas-dock-app="browser"])) |> render_click()
       assert has_element?(view, ~s(#{full}[data-canvas-shown="true"]))
     end
 

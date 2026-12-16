@@ -46,8 +46,8 @@ defmodule Prima.Layout do
       whether it is `minimised` (it keeps its placement), and exactly the
       keys its placement takes:
       * a `window` has its `geometry`: `x`, `y`, `w` and `h` in hundredths
-        of a percent of the tinctures' area (the screen between Prism's top bar
-        and its shelf), `x` and `y` from 0 and `w` and `h` from 1, each to
+        of a percent of the tinctures' area (the screen from Prism's top bar
+        down to its foot), `x` and `y` from 0 and `w` and `h` from 1, each to
         10000, so a window means the same on every device;
       * a `tile` has its `side`, `left` or `right`, and its `share` of the
         tinctures' area's width in hundredths of a percent, from 1 to 10000;

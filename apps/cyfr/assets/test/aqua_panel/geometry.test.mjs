@@ -64,11 +64,11 @@ describe("the sheet in the hand", () => {
 describe("where the closed panel's lines float in the hand", () => {
   const HAND = area(390, 844, 48)
 
-  test("the sheet at rest raised to stand on the shelf", () => {
+  test("the sheet at rest raised to stand on the dock", () => {
     assert.deepEqual(afloat(HAND, 792), {x: 0, y: 792 - 597, w: 390, h: 597})
-    // With no shelf, on the area's foot, as the sheet rests.
+    // With no dock, on the area's foot, as the sheet rests.
     assert.deepEqual(afloat(HAND), sheet("rest", HAND))
-    // A shelf standing higher than the sheet is tall leaves it the room above.
+    // A dock standing higher than the sheet is tall leaves it the room above.
     assert.deepEqual(afloat(HAND, 300), {x: 0, y: 48, w: 390, h: 252})
   })
 })

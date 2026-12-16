@@ -44,7 +44,7 @@
 // inert, so the page under it takes every press), mounts each time the
 // panel closes. On the desk aqua_panel.css stands the layer where the
 // docked panel stands; in the hand the hook stands it where geometry.js
-// `afloat` says, at the screen's foot above the shelf (`#canvas-shelf`),
+// `afloat` says, at the screen's foot above Aqua's icon (`BUTTON`),
 // and takes its properties off on the desk. Each line the server puts (`[data-afloat-line]`)
 // stays FLOAT_MS after its last change, which the hook hears as any change
 // of the DOM inside it, then fades out and is taken away; with reduced
@@ -67,7 +67,6 @@ const TOP_BAR = "topbar"
 const BUTTON = "aqua-panel-button"
 const PALETTE = "command-palette"
 const LIST = "aqua-panel-list"
-const SHELF = "canvas-shelf"
 const LINE = "[data-afloat-line]"
 const CHAT = "[data-afloat-chat]"
 // The chat's Insert (PrismWeb.SharedThreadLive) while its list is open, and
@@ -302,8 +301,8 @@ export const AquaFloat = {
     this.watch = new MutationObserver((records) => {
       let put = false
       for (const record of records) put = this.changed(record) || put
-      // The shelf and the button may have been drawn after the layer
-      // mounted: a line put stands the layer again, before it is painted.
+      // The icon may have been drawn after the layer mounted: a line put
+      // stands the layer again, before it is painted.
       if (put) this.draw()
     })
     this.watch.observe(this.el, {childList: true, subtree: true, characterData: true, attributes: true})
@@ -323,11 +322,11 @@ export const AquaFloat = {
     for (const line of this.el.querySelectorAll(LINE)) line.remove()
   },
 
-  // In the hand above the shelf; on the desk nothing, since the stylesheet
+  // In the hand above Aqua's icon; on the desk nothing, since the stylesheet
   // stands the layer where the docked panel stands.
   draw() {
     if (postureFor(window.innerWidth) !== "hand") return unplace(this.el)
-    place(this.el, afloat(panelSpace(), shelfTop()))
+    place(this.el, afloat(panelSpace(), iconTop()))
   },
 
   // A line put, or changed anywhere inside, stays FLOAT_MS more; a line put
@@ -476,11 +475,10 @@ function unplace(el) {
   for (const name of PLACED) el.style.removeProperty(name)
 }
 
-// The top of the shelf along the screen's foot, or nothing while none is
-// drawn.
-function shelfTop() {
-  const shelf = typeof document !== "undefined" && document.getElementById(SHELF)
-  return shelf ? shelf.getBoundingClientRect().top : undefined
+// The top of Aqua's icon, or nothing while none is drawn.
+function iconTop() {
+  const icon = typeof document !== "undefined" && document.getElementById(BUTTON)
+  return icon ? icon.getBoundingClientRect().top : undefined
 }
 
 // The floating line `node` is, or is inside.

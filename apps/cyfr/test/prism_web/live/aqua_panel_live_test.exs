@@ -4072,26 +4072,23 @@ defmodule PrismWeb.AquaPanelLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
-    test "two chats of one title: the one button names the open chat with what tells it apart " <>
-           "on a line of its own",
+    test "two chats of one title: Aqua's icon is named for the open chat with what tells it " <>
+           "apart",
          %{conn: conn, user: user, team: team} do
       {:ok, second} = Sanctum.SharedThreads.create(instance(), user.user_id, "Other")
       {:ok, _} = Sanctum.SharedThreads.rename(instance(), user.user_id, second.id, team.title)
       {:ok, %{name: name}} = Sanctum.SharedThreads.get(instance(), user.user_id, team.id)
-      {title, tells} = Sanctum.SharedThreads.name_parts(team.title, name)
-      assert tells != ""
+      refute name == team.title
 
       {panel, _html} = open_panel(desktop!(conn))
       panel |> element("#shared-thread-#{team.id} button") |> render_click()
       external!(panel, team)
 
-      assert has_element?(panel, "#aqua-panel-button .shelf-end-name > span", title)
-      assert has_element?(panel, "#aqua-panel-button-tells", String.trim(tells))
+      assert has_element?(panel, "#aqua-panel-button .sr-only", name)
 
-      # On the Aqua tab the button names Aqua, with nothing to tell apart.
+      # On the Aqua tab it is Aqua's.
       panel |> element("#aqua-panel-to-aqua") |> render_click()
-      assert has_element?(panel, "#aqua-panel-button .shelf-end-name", "Aqua")
-      refute has_element?(panel, "#aqua-panel-button-tells")
+      assert has_element?(panel, "#aqua-panel-button .sr-only", "Aqua")
 
       Cyfr.Test.Sandbox.end_views()
     end

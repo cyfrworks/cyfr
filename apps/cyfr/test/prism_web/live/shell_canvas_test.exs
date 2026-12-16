@@ -968,15 +968,14 @@ defmodule PrismWeb.ShellCanvasTest do
       # Every canvas layer under the full frame.
       assert has_element?(view, ~s([data-canvas-place="canvas"][inert]))
 
-      # The full frame and its capsule, the
-      # system layer and the shelf's right end, the one nested
-      # panel, stay reachable. The top bar is the page's, outside the
+      # The full frame and its capsule, the dock, the system layer and
+      # Aqua's corner, the one nested panel, stay reachable. The top bar is the page's, outside the
       # desktop.
       refute has_element?(view, ~s([data-canvas-place="full"][inert]))
       refute has_element?(view, ~s([inert] button[phx-click="close_active_tincture"]))
 
       for reachable <-
-            ~w(#system-layer-desktop #shelf-end #aqua-panel) do
+            ~w(#canvas-dock #system-layer-desktop #aqua-corner #aqua-panel) do
         assert has_element?(view, reachable), reachable
         refute has_element?(view, "[inert] #{reachable}"), reachable
         refute has_element?(view, "#{reachable}[inert]"), reachable
@@ -988,7 +987,7 @@ defmodule PrismWeb.ShellCanvasTest do
       refute has_element?(view, ~s([data-canvas-place="canvas"][inert]))
     end
 
-    # Where it stands, from the top bar's bottom edge to the shelf's top
+    # Where it stands, from the top bar's bottom edge to the dock's top
     # edge, is the canvas proof's to measure (`app_over_canvas`).
     test "a full app opens in the full place, its capsule inside",
          %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
@@ -1585,7 +1584,7 @@ defmodule PrismWeb.ShellCanvasTest do
       column = Frames.get(frames(view), {:app, "daily", "t:local.app-dash"})
       assert %{state: :live, visible: true} = column
 
-      assert render(view) =~ ~s(id="canvas-shelf")
+      assert render(view) =~ ~s(id="canvas-dock")
 
       # The chord at the daily thread, the first: no wrap.
       render_hook(view, "switch_canvas", %{"direction" => "previous"})
@@ -1998,19 +1997,19 @@ defmodule PrismWeb.ShellCanvasTest do
       assert dropped(view) == 0
     end
 
-    test "an app's chip on the shelf carries no drag's mark", %{conn: conn} do
+    test "an app's chip on the dock carries no drag's mark", %{conn: conn} do
       view = shell!(conn)
       canvas_verb!(view, canvas(view).id, :open, %{"ref" => "t:local.loose-dash"})
       settle!(view, fn -> Frames.get(frames(view), {:app, "daily", "t:local.loose-dash"}) end)
 
       assert has_element?(
                view,
-               ~s(#canvas-shelf-apps [data-canvas-shelf-app="t:local.loose-dash"])
+               ~s(#canvas-dock-apps [data-canvas-dock-app="t:local.loose-dash"])
              )
 
       refute has_element?(
                view,
-               "#canvas-shelf-apps [draggable], #canvas-shelf-apps [data-share-tincture]"
+               "#canvas-dock-apps [draggable], #canvas-dock-apps [data-share-tincture]"
              )
     end
 
@@ -2433,7 +2432,7 @@ defmodule PrismWeb.ShellCanvasTest do
       end
     end
 
-    # Review 1135, 8: a minimised window brought back from the shelf while a
+    # Review 1135, 8: a minimised window brought back from the dock while a
     # visit shows.
     test "a minimised window's item pressed under a visit brings the window back, the visit " <>
            "minimised",
@@ -2447,7 +2446,7 @@ defmodule PrismWeb.ShellCanvasTest do
       %{id: visit} = Frames.active(frames(view))
 
       view
-      |> element(~s(#canvas-shelf-apps [data-canvas-shelf-app="t:local.clock"]))
+      |> element(~s(#canvas-dock-apps [data-canvas-dock-app="t:local.clock"]))
       |> render_click()
 
       assert %{visible: true} = Frames.get(frames(view), {:app, "daily", "t:local.clock"})
@@ -2479,7 +2478,7 @@ defmodule PrismWeb.ShellCanvasTest do
       render_hook(view, "open_visit", %{"share" => share.id})
       %{id: id} = Frames.active(frames(view))
       render_click(view, "frame_minimise", %{"frame" => id})
-      item = ~s(#canvas-shelf-apps [data-canvas-shelf-app="#{id}"])
+      item = ~s(#canvas-dock-apps [data-canvas-dock-app="#{id}"])
       unlay!(owner, "keeper")
 
       view |> element(item) |> render_click()
@@ -2497,8 +2496,9 @@ defmodule PrismWeb.ShellCanvasTest do
       render_hook(view, "open_visit", %{"share" => share.id})
       %{id: id} = Frames.active(frames(view))
       render_click(view, "frame_minimise", %{"frame" => id})
-      item = ~s(#canvas-shelf-apps [data-canvas-shelf-app="#{id}"])
+      item = ~s(#canvas-dock-apps [data-canvas-dock-app="#{id}"])
       assert has_element?(view, item)
+      assert has_element?(view, "#shell-shared", "keeper, Ada's")
       stale_identity.(true)
 
       {:ok, _revoked} =
@@ -2517,7 +2517,7 @@ defmodule PrismWeb.ShellCanvasTest do
               has_element?(view, "#shell-shared", "keeper, Ada's")} == {false, false}
     end
 
-    # Review 1135, 4: the shelf is drawn from the open tinctures alone.
+    # Review 1135, 4: the dock is drawn from the open tinctures alone.
     test "a minimised launch keeps its item when the first layout read failed",
          %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
       canvas!(ctx, "markets")
@@ -2531,7 +2531,7 @@ defmodule PrismWeb.ShellCanvasTest do
       render_click(view, "frame_minimise", %{"frame" => id})
 
       assert %{visible: false} = Frames.find_frame(frames(view), id)
-      assert has_element?(view, ~s(#canvas-shelf-apps [data-canvas-shelf-app="#{id}"]))
+      assert has_element?(view, ~s(#canvas-dock-apps [data-canvas-dock-app="#{id}"]))
     end
 
     # Review 1135, 5: nothing moves until the pressed target is admitted.
@@ -2563,7 +2563,7 @@ defmodule PrismWeb.ShellCanvasTest do
       render_hook(view, "page_shown", %{"path" => "/a/@me/settings"})
       move = assigns(view).moves + 1
 
-      view |> element(~s(#canvas-shelf-apps [data-canvas-shelf-app="#{id}"])) |> render_click()
+      view |> element(~s(#canvas-dock-apps [data-canvas-dock-app="#{id}"])) |> render_click()
 
       assert %{id: ^id, visible: true} = Frames.active(frames(view))
       assert_push_event(view, "navigate", %{to: to, move: ^move})
@@ -2581,7 +2581,7 @@ defmodule PrismWeb.ShellCanvasTest do
       move = assigns(view).moves + 1
 
       view
-      |> element(~s(#canvas-shelf-apps [data-canvas-shelf-app="t:local.clock"]))
+      |> element(~s(#canvas-dock-apps [data-canvas-dock-app="t:local.clock"]))
       |> render_click()
 
       assert %{visible: true, minimised: false} =
@@ -2601,14 +2601,14 @@ defmodule PrismWeb.ShellCanvasTest do
       unlay!(owner, "keeper")
       moves = assigns(view).moves
 
-      view |> element(~s(#canvas-shelf-apps [data-canvas-shelf-app="#{id}"])) |> render_click()
+      view |> element(~s(#canvas-dock-apps [data-canvas-dock-app="#{id}"])) |> render_click()
 
       assert flash(view) == "This tincture is no longer shared with you."
       assert assigns(view).moves == moves
     end
 
     # Review 1135, 7: a tincture brought back takes the keyboard, so Escape
-    # typed next is its window's and not the shelf button's.
+    # typed next is its window's and not the dock button's.
     test "an item pressed hands the keyboard to the window it shows",
          %{conn: conn, everyone: share} do
       view = shell!(conn)
@@ -2616,7 +2616,7 @@ defmodule PrismWeb.ShellCanvasTest do
       %{id: id} = Frames.active(frames(view))
       render_click(view, "frame_minimise", %{"frame" => id})
 
-      view |> element(~s(#canvas-shelf-apps [data-canvas-shelf-app="#{id}"])) |> render_click()
+      view |> element(~s(#canvas-dock-apps [data-canvas-dock-app="#{id}"])) |> render_click()
 
       assert_push_event(view, "frame_focus", %{frame: ^id})
       assert has_element?(view, ~s([data-canvas-frame="#{id}"][tabindex="-1"]))
@@ -2630,7 +2630,7 @@ defmodule PrismWeb.ShellCanvasTest do
       render_click(view, "frame_minimise", %{"frame" => id})
       unlay!(owner, "keeper")
 
-      view |> element(~s(#canvas-shelf-apps [data-canvas-shelf-app="#{id}"])) |> render_click()
+      view |> element(~s(#canvas-dock-apps [data-canvas-dock-app="#{id}"])) |> render_click()
 
       refute_push_event(view, "frame_focus", %{}, 50)
     end
@@ -2659,7 +2659,7 @@ defmodule PrismWeb.ShellCanvasTest do
     end
 
     # R30: a minimised visit came back from neither its chat link nor the
-    # shelf.
+    # dock.
     test "a minimised visit is an item of Open tinctures naming its owner, and pressing it " <>
            "shows the same window again through the visit's own open",
          %{conn: conn, everyone: share} do
@@ -2673,7 +2673,7 @@ defmodule PrismWeb.ShellCanvasTest do
       render_click(view, "frame_minimise", %{"frame" => id})
       assert %{visible: false, state: :frozen} = Frames.get(frames(view), {:full, share_id})
 
-      item = ~s(#canvas-shelf-apps [data-canvas-shelf-app="#{id}"])
+      item = ~s(#canvas-dock-apps [data-canvas-dock-app="#{id}"])
       assert has_element?(view, item <> ~s([data-canvas-minimised="true"]), "keeper, Ada's")
 
       view |> element(item) |> render_click()
@@ -2881,7 +2881,7 @@ defmodule PrismWeb.ShellCanvasTest do
       assert %{id: ^own, visible: false} = Frames.get(frames(view), own_key)
       assert flash(view) == "The share of #{named(ada_person)}'s keeper you opened has ended."
 
-      item = ~s(#canvas-shelf-apps [data-canvas-shelf-app="#{own}"][data-canvas-minimised="true"])
+      item = ~s(#canvas-dock-apps [data-canvas-dock-app="#{own}"][data-canvas-minimised="true"])
 
       assert view |> element(item) |> render() |> LazyHTML.from_fragment() |> LazyHTML.text() =~
                ~r/keeper\s*\z/
@@ -2916,7 +2916,7 @@ defmodule PrismWeb.ShellCanvasTest do
       for name <- ["clock", "keeper"] do
         ref = "t:local." <> name
         assert %{minimised: true} = Frames.get(frames(view), {:app, "daily", ref})
-        assert has_element?(view, ~s(#canvas-shelf-apps [data-canvas-shelf-app="#{ref}"]))
+        assert has_element?(view, ~s(#canvas-dock-apps [data-canvas-dock-app="#{ref}"]))
       end
     end
 
@@ -2964,7 +2964,7 @@ defmodule PrismWeb.ShellCanvasTest do
       settle!(view, fn -> is_nil(Frames.get(frames(view), {:full, one.id})) end)
       assert flash(view) == "The share of #{named(owner)}'s keeper you opened has ended."
 
-      view |> element(~s(#shell-shared [data-shared-visit="#{everyone.id}"])) |> render_click()
+      render_hook(view, "open_visit", %{"share" => everyone.id, "from" => "dock"})
       assert %{visible: true, state: :live} = Frames.get(frames(view), {:full, everyone.id})
     end
 
@@ -3333,16 +3333,11 @@ defmodule PrismWeb.ShellCanvasTest do
       refute has_element?(view, "#shell-picker [draggable], #shell-picker [data-share-tincture]")
 
       # Walk 20, D30: the list stood over the page. It is closed until its
-      # button, in the shelf's left end, opens it.
-      assert has_element?(view, ~s(#shelf-start > nav#shell-shared[popover]))
-
-      assert has_element?(
-               view,
-               ~s(#shelf-start > #shell-shared-button[popovertarget="shell-shared"]),
-               "Shared"
-             )
-
-      refute has_element?(view, "#shell-devices, #shelf-gear")
+      # button, in the top bar, opens it.
+      assert has_element?(view, "nav#shell-shared[popover]")
+      {:ok, page, _html} = live(conn, "/")
+      bar = find_live_child(page, "topbar")
+      assert has_element?(bar, ~s(#shell-shared-button[popovertarget="shell-shared"]), "Shared")
       assert has_element?(view, item <> ~s([popovertargetaction="hide"]), "keeper, Ada's")
 
       view |> element(item) |> render_click()
@@ -4239,7 +4234,13 @@ defmodule PrismWeb.ShellCanvasTest do
       assert app_frame(view, "app-dash") == dash
       assert row(dash.id).state == "active"
 
-      # One line, offering to try again alone: no version is kept.
+      # A notice behind the top bar's button, offering to try again alone:
+      # no version is kept.
+      assert has_element?(
+               view,
+               ~s(#system-layer-desktop-notice[popover][data-reason="not_ready"])
+             )
+
       assert has_element?(
                view,
                "#system-layer-desktop-notice",
@@ -5203,7 +5204,7 @@ defmodule PrismWeb.ShellCanvasTest do
       assert %{key: {:app, "daily", "t:local.app-dash"}} = Frames.active(frames(view))
       assert %{visible: false} = app_frame(view, "side-dash")
 
-      # From the shelf, the canvas being hidden under the full app.
+      # From the dock, the canvas being hidden under the full app.
       gesture!(view, "app_restore", %{"ref" => "t:local.side-dash"})
       assert Frames.active(frames(view)) == nil
       assert %{visible: true, state: :live} = app_frame(view, "side-dash")
@@ -5744,10 +5745,10 @@ defmodule PrismWeb.ShellCanvasTest do
 
       render_hook(view, "frame_minimise", %{"frame" => "playground"})
       html = render(view)
-      assert html =~ ~s(data-canvas-shelf-app="playground")
+      assert html =~ ~s(data-canvas-dock-app="playground")
 
       render_hook(view, "app_restore", %{"ref" => "playground"})
-      refute render(view) =~ ~s(data-canvas-shelf-app="playground")
+      refute render(view) =~ ~s(data-canvas-dock-app="playground")
 
       send(view.pid, :write_layout)
       _ = render(view)

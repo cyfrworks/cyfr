@@ -19,6 +19,12 @@ defmodule PrismWeb.TopbarLive do
   frames' requests wait for their answer, and — for a platform admin — how
   many door requests wait.
 
+  Two buttons open what the desktop draws, each shown while it is there
+  (`assets/css/canvas_chrome.css`), so the bar reads and holds nothing of
+  either: the fallen canvas's notice (`PrismWeb.SystemLayer`), what
+  happened in a few words, and the tinctures shared with the person
+  (`PrismWeb.ShellLive`).
+
   What waits for the person's answer is counted from attention's one list,
   the person's `attention.changes` (`Cyfr.Providers.Attention`), opened
   through the gate (`Sanctum.Gate.open_stream/3`) and opened again at its
@@ -729,6 +735,23 @@ defmodule PrismWeb.TopbarLive do
             ×
           </button>
         </span>
+        <!-- The canvas shown fell back to the standard one -->
+        <span role="status" class="contents">
+          <button
+            id="canvas-notice"
+            type="button"
+            popovertarget="system-layer-desktop-notice"
+            title="Your canvas: what happened, and what you can do"
+            class="min-w-0 items-center gap-1 rounded-full bg-amber-500/20 px-2 py-0.5 text-[11px] text-amber-200 hover:bg-amber-500/30"
+          >
+            <span class="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400" />
+            <span class="truncate">
+              <span data-reason="not_ready">Canvas did not start</span>
+              <span data-reason="not_validated">New canvas not used</span>
+              <span data-reason="gone">Canvas stopped</span>
+            </span>
+          </button>
+        </span>
         <!-- A passkey a browser offered, until a device adds it or it expires -->
         <.passkey_waiting
           :if={@passkeys_waiting > 0 and not @settings}
@@ -781,6 +804,17 @@ defmodule PrismWeb.TopbarLive do
         >
           <span class="h-1.5 w-1.5 rounded-full bg-violet-400" />
           {@answers_waiting} waiting
+        </button>
+        <button
+          id="shell-shared-button"
+          type="button"
+          popovertarget="shell-shared"
+          title="Tinctures shared with you"
+          aria-label="Tinctures shared with you"
+          class="shrink-0 items-center gap-1.5 rounded-md p-1.5 text-gray-400 hover:bg-gray-800 hover:text-gray-200"
+        >
+          <.icon name="palette" class="h-4 w-4" />
+          <span class="hidden md:inline">Shared</span>
         </button>
         <!-- Search: the palette, by click as well as Ctrl+Shift+K (⌘⇧K on a Mac) -->
         <button

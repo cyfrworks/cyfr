@@ -57,7 +57,7 @@
 // the desktop is handed to the shell as `keynav`, Escape naming the window
 // the shell shows (this element's `data-frame`) as a Close press names
 // it, so one typed on a window since gone closes no other; and one typed into a
-// field or on a control (a button, a link: Enter on the shelf's Aqua is
+// field or on a control (a button, a link: Enter on the dock's Aqua is
 // the button's, never also the picker's launch), with a modifier held, or
 // anywhere inside what stands over the
 // desktop (the page's layer: a Dashboard page, the top bar, the palette;
@@ -190,6 +190,9 @@ const ShellPage = {
     // sends the page to is kept until the page's address next changes
     // (`_going`).
     this._seen = 0
+    // Settings' Preferences page kept whether the dock hides by itself: the
+    // desktop, which draws the dock, is told.
+    this.handleEvent("dock_autohide", ({on}) => this.pushEvent("dock_autohide", {on}))
     this.handleEvent("navigate", ({to, replace, move}) => {
       if (Number.isInteger(move)) this._seen = move
       if (typeof to === "string" && to.startsWith("/") && !to.startsWith("//")) {

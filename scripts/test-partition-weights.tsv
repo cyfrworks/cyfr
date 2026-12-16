@@ -680,7 +680,6 @@
 13.8	apps/cyfr/test/prism_web/live/shell_frame_test.exs
 2.0	apps/cyfr/test/prism_web/live/shell_live_test.exs
 2.7	apps/cyfr/test/prism_web/live/shell_live_visibility_test.exs
-9.4	apps/cyfr/test/prism_web/live/shell_programs_test.exs
 14.0	apps/cyfr/test/prism_web/live/shell_prompts_test.exs
 0.0	apps/cyfr/test/prism_web/live/shell_redirect_test.exs
 0.7	apps/cyfr/test/prism_web/live/shell_setup_grant_test.exs
