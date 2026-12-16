@@ -203,7 +203,7 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
     if (effect.unaccount) closeAccount()
     if (effect.update) openUpdate(effect.update.url)
     if (effect.unupdate) closeUpdate()
-    if (effect.menu) rowMenu(effect.menu.home)
+    if (effect.menu) rowMenu(effect.menu)
     if (effect["account-menu"]) railMenu([{label: "Sign out", click: () => on({type: "sign-out-chosen"})}])
     if (effect.rename && rail) {
       // A change of its fragment alone, which the rail's page hears.
@@ -272,15 +272,16 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
   }
 
   // A row's menu on the rail, drawn by main: Rename, and Forget, confirmed by
-  // the person in a dialog that names the CYFR's address and what it loses.
+  // the person in a dialog that names the CYFR as its row does, its address
+  // and what it loses.
   // The context key or a long press opens it as a right-click does.
   // Each closes with the window (closeContent), a lock's or a departure's,
   // as cancelled: no answer of a menu shown before reaches the state after.
-  function rowMenu(home) {
+  function rowMenu({home, name}) {
     const confirm = (shown) => {
       dialog.showMessageBox(frame, {
-        type: "warning", title: "CYFR", message: `Forget the CYFR at ${home} on this computer?`,
-        detail: "It leaves this app's list, with its link, its name and this computer's admission there. Your account, the CYFR itself " +
+        type: "warning", title: "CYFR", message: `Forget ${name} on this computer?`,
+        detail: `The CYFR at ${home} leaves this app's list, with its link, its name and this computer's admission there. Your account, the CYFR itself ` +
           "and this computer's key stay as they are.",
         buttons: ["Forget", "Cancel"], cancelId: 1, defaultId: 1, noLink: true, signal: shown.asked.signal
       }).then(({response}) => {

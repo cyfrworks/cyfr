@@ -358,8 +358,8 @@ test("a departure past its deadline ends cyfr and starts a fresh one, which open
 })
 
 test("Forget is a row's menu, which main draws; confirmed, the CYFR open is left first and only then forgotten", () => {
-  const menu = railed("/rail/menu?cyfr=" + encodeURIComponent(BOB))
-  assert.deepEqual(step(run(open).s, menu).do, [{menu: {home: BOB}}])
+  const menu = railed("/rail/menu?cyfr=" + encodeURIComponent(BOB) + "&name=Bob")
+  assert.deepEqual(step(run(open).s, menu).do, [{menu: {home: BOB, name: "Bob"}}])
   assert.deepEqual(step(run(open).s, menu).state, run(open).s, "the menu changes nothing")
   const other = step(run(open).s, {type: "forget-confirmed", home: BOB})
   assert.deepEqual(other.do, [{send: {type: "forget", fields: {home: BOB}}}], "another CYFR, at once")
@@ -800,7 +800,7 @@ const PRESSES = {
     {name: "Connect on the rail", event: railed("/rail/connect"), acted: (r) => r.do.some((e) => e.send?.type === "leave")},
     {name: "Set up on the rail", event: railed("/rail/setup"), acted: (r) => r.do.some((e) => e.send?.type === "leave")}],
   menu: [
-    {name: "a row's menu on the rail", event: railed("/rail/menu?cyfr=" + encodeURIComponent(BOB)), acted: (r) => r.do.some((e) => e.menu)}],
+    {name: "a row's menu on the rail", event: railed("/rail/menu?cyfr=" + encodeURIComponent(BOB) + "&name=Bob"), acted: (r) => r.do.some((e) => e.menu)}],
   name: [
     {name: "a row's new name on the rail", event: named(BOB, "Bob"), acted: (r) => r.do.some((e) => e.send?.type === "name")}],
   account: [

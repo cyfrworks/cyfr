@@ -114,7 +114,7 @@ defmodule CyfrWeb.Ingress.LinkControl do
       when map_size(m) == 3 and is_list(keys) and is_list(paths) and
              length(keys) == length(paths) ->
         if Enum.all?(keys, &Sanctum.ClientIp.peer?/1) and
-             Enum.all?(paths, &(&1 in ["direct", "relay"])),
+             Enum.all?(paths, &(&1 in ["direct", "relay", "away"])),
            do: {:ok, m},
            else: :error
 

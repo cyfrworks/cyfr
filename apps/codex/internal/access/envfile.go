@@ -448,10 +448,10 @@ func checkEnv(data []byte) error {
 // ReadEnvValues and Engine.Head, which read as compose does under this
 // process's environment, no value is taken or interpolated from the
 // environment, so whoever started this process sets nothing of what is
-// read.
+// read, and a folder with no .env is refused (fs.ErrNotExist).
 func ReadProjectAlone(dir string) (map[string]string, Head, string, error) {
 	data, err := os.ReadFile(filepath.Join(dir, ".env"))
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err != nil {
 		return nil, Head{}, "", redactorFor(nil, nil).err(err)
 	}
 	refused := redactorFor(data, nil)

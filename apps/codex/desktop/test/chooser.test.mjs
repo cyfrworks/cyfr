@@ -1265,6 +1265,23 @@ test("while a Connect is in flight the Connect form takes no press", async () =>
   assert.equal(went.asked.length, 3)
 })
 
+// A CYFR that let this computer in once and is silent may be off or gone, as
+// one whose server was uninstalled is: the page says so first, beside the
+// request for one that lets it in no more.
+test("a silent CYFR that let this computer in before is said not to be reached, and one that never did to be asked", async () => {
+  const PRIVATE = "http://h-xeypbemm44chehc5.localhost:4000"
+  const join = {request: "cyfr-join/1/" + "ab".repeat(32), code: "0123456789abcdef", check: "fedcba98", size: 29, path: "M4 4h1v1h-1z"}
+  for (const [before, said] of [[true, "Waiting for the CYFR at"], [false, "Let this computer into the CYFR at"]]) {
+    const {$} = await chooser("", {}, {cyfr: PRIVATE, join: {...join, before}})
+    $("address").value = "cyfr://link/1/4000/tcabc"
+    $("connect").fire("submit")
+    await settled()
+    assert.deepEqual([$("letin").textContent, $("joining").textContent, $("request").textContent], [said, PRIVATE, join.request])
+    assert.deepEqual([$("silent").hidden, $("invited").hidden, $("waiting").hidden], [!before, before, before])
+  }
+  assert.match(words(page), /It could not be reached\. Check that it is running: the app keeps asking\. If it no longer lets this computer in, allow it again:/)
+})
+
 test("a link's request whose relay this computer cannot reach says so beside it", async () => {
   const PRIVATE = "http://h-xeypbemm44chehc5.localhost:4000"
   const join = {cyfr: PRIVATE, join: {request: "cyfr-join/1/" + "ab".repeat(32), code: "0123456789abcdef", check: "fedcba98", size: 29,

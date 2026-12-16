@@ -25,6 +25,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/tailscale/tailcat"
+	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/tailcfg"
 	"tailscale.com/types/key"
 	"tailscale.com/types/logger"
@@ -571,18 +572,33 @@ func (s *Service) peers() []key.NodePublic {
 	return ks
 }
 
-// peersMessage is the peers, each with its path: direct while the
-// WireGuard engine has a direct address for it, else the relay.
+// heardWithin is how long after its last handshake a peer counts as
+// connected: an app that runs speaks more often than that, and WireGuard
+// shakes hands again within two minutes of a tunnel in use and drops its
+// keys after three.
+const heardWithin = 3 * time.Minute
+
+// pathOf is the path of the peer whose state in the WireGuard engine is ps,
+// nil for none, at now: direct while the engine has a direct address for it,
+// else the relay, and Away once it was not heard from within heardWithin.
+func pathOf(ps *ipnstate.PeerStatus, now time.Time) string {
+	switch {
+	case ps == nil || now.Sub(ps.LastHandshake) > heardWithin:
+		return Away
+	case ps.CurAddr != "":
+		return Direct
+	}
+	return Relay
+}
+
+// peersMessage is the peers, each with its path (pathOf). One that is away is
+// named too, since it stays admitted and the endpoint may still drop it.
 func (s *Service) peersMessage() peersMessage {
 	m := peersMessage{Type: "peers", Keys: []string{}, Paths: []string{}}
 	status := s.srv.Status().Peer
 	paths := map[string]string{}
 	for _, k := range s.peers() {
-		path := Relay
-		if ps, ok := status[k]; ok && ps.CurAddr != "" {
-			path = Direct
-		}
-		paths[hexKey(k)] = path
+		paths[hexKey(k)] = pathOf(status[k], time.Now())
 	}
 	for k := range paths {
 		m.Keys = append(m.Keys, k)

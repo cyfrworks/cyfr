@@ -148,6 +148,12 @@ test("a tile's letters are whole characters, also outside the basic plane", asyn
   assert.deepEqual(rows().map((r) => r.tile), ["\u{20BB7}", "\u{1D400}\u{1D401}"])
 })
 
+test("a row's menu is asked of main under that CYFR's address and the name its row shows", async () => {
+  const {row, went} = await rail([{cyfrs: [ANA, WORK], seq: 1}])
+  row(WORK.cyfr).fire("contextmenu")
+  assert.deepEqual(went, ["/rail/menu?cyfr=" + encodeURIComponent(WORK.cyfr) + "&name=" + encodeURIComponent(WORK.name)])
+})
+
 // The field a row takes a name in, where main asked for one (#rename).
 async function renaming(address = ANA.cyfr) {
   const shown = await rail([{cyfrs: [ANA, WORK], seq: 1}])

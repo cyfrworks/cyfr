@@ -33,8 +33,8 @@ export const APP_AGENT = "CYFR-App/1"
 /**
  * What a press on the rail asks of main, from the address the rail's page
  * navigates to, which main answers and never loads: select or menu (the
- * row's menu) of a CYFR, named by its origin, name, the name a person gave
- * it, or connect, setup, box
+ * row's menu, with what the row calls it) of a CYFR, named by its origin,
+ * name, the name a person gave it, or connect, setup, box
  * (This box, the box's own CYFR, whatever its folder names now), update
  * (Update CYFR) or account (the one signed in). Any other address is none
  * (null).
@@ -48,8 +48,9 @@ export function railPress(address) {
   const keys = [...u.searchParams.keys()]
   if (["connect", "setup", "box", "update", "account"].includes(act)) return u.search === "" ? {act} : null
   const home = u.searchParams.get("cyfr")
+  const name = u.searchParams.get("name")
+  if (act === "menu") return keys.join() === "cyfr,name" && isHome(home) && name !== "" ? {act, home, name} : null
   if (act === "name") {
-    const name = u.searchParams.get("name")
     return keys.join() === "cyfr,name" && isHome(home) && isName(name) ? {act, home, name} : null
   }
   return keys.length === 1 && keys[0] === "cyfr" && isHome(home) ? {act, home} : null

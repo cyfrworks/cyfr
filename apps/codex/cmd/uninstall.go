@@ -36,7 +36,7 @@ var uninstallCmd = &cobra.Command{
 	GroupID:     "server",
 	Long: `Take CYFR off this machine, with this program. It stops CYFR as cyfr down does and removes nothing else from your folder.
 
-cyfr uninstall shows what it removes and what it leaves, then asks once (--yes answers; with no terminal and no --yes it removes nothing; answered no, it removes nothing and exits 0). It stops the stack as cyfr down does, then removes:
+cyfr uninstall shows what it removes and what it leaves, then asks once (--yes answers; with no terminal and no --yes it removes nothing; answered no, it removes nothing and exits 0). It closes the CYFR app this account runs, stops the stack as cyfr down does, then removes:
 - the stack's networks, the tailnet join's among them, and the images its compose file names (one another container still uses stays, and is said);
 - this machine's screen service, when 'cyfr access screen on' installed it, giving the screen back to its login prompt, the CYFR app (the package cyfr-desktop), wherever the system's package records hold it and this program is not the app's own, and the link to this program in /usr/local/bin, each as root through sudo;
 - this program, by the path it runs from, and its record of the newest release in ~/.cyfr, with ~/.cyfr itself where that record is all it holds. A Homebrew install is left to 'brew uninstall --cask cyfr', and a cyfr a package of the system's installed, the CYFR app's among them, to the system's package tool.
@@ -567,13 +567,21 @@ func (r *uninstallRun) failed(step string, err error) error {
 	return errors.New(b.String())
 }
 
-// run removes, in order: the stack's containers, stopped as cyfr down
-// stops them, under the lock it keeps; the screen service, the CYFR app's
-// package and the link onto PATH as root; on macOS the app's bundle, once
-// the app is closed; the networks and images; and the program. The plan
-// holds nothing the project folder holds or holds the target of.
+// run closes the CYFR app this account runs, before anything stops or goes,
+// then removes, in order: the stack's containers, stopped as cyfr down
+// stops them, under the lock it keeps; the screen service, the app's
+// package and the link onto PATH as root; on macOS the app's bundle; the
+// networks and images; and the program. The plan holds nothing the project
+// folder holds or holds the target of.
 func (r *uninstallRun) run(ctx context.Context) error {
 	p := r.p
+	// An app left open writes its folder again once that is removed, however
+	// the app itself goes.
+	if ran, err := quitApp(); err != nil {
+		return fmt.Errorf("cyfr uninstall stopped: the CYFR app did not close (%w). Nothing was stopped or removed. Close the app, then run 'cyfr uninstall' again.", err)
+	} else if ran {
+		fmt.Fprintln(r.out, "Closed the CYFR app.")
+	}
 	e, unlock, _, err := stopStack(ctx, "uninstall", r.out)
 	if err != nil {
 		return r.failed("stopping the stack as cyfr down does", err)
@@ -601,9 +609,6 @@ func (r *uninstallRun) run(ctx context.Context) error {
 		r.done("the link " + usrLocalLink)
 	}
 	if p.bundle != "" {
-		if _, err := quitApp(); err != nil {
-			return r.failed("closing the CYFR app", err)
-		}
 		if err := os.RemoveAll(p.bundle); err != nil {
 			return r.failed("removing the CYFR app "+p.bundle, err)
 		}

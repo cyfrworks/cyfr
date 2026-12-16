@@ -27,6 +27,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/tailscale/tailcat"
 	"tailscale.com/derp/derpserver"
+	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/net/stun/stuntest"
 	"tailscale.com/tailcfg"
 	"tailscale.com/types/key"
@@ -189,6 +190,38 @@ func TestServiceForwardsNoControlPath(t *testing.T) {
 	if len(r.ep.opens) != 1 {
 		t.Errorf("the control path was asked for %d times, the service's own once", len(r.ep.opens))
 	}
+}
+
+// A peer that speaks is connected, by the path the engine has for it; one not
+// heard from for longer than WireGuard keeps a tunnel's keys is away, and is
+// named still, since it stays admitted.
+func TestAPeerNotHeardFromIsAway(t *testing.T) {
+	t.Parallel()
+	now := time.Unix(1_800_000_000, 0)
+	for name, c := range map[string]struct {
+		peer *ipnstate.PeerStatus
+		want string
+	}{
+		"heard from, by an address": {&ipnstate.PeerStatus{LastHandshake: now.Add(-2 * time.Minute), CurAddr: "192.0.2.1:4"}, Direct},
+		"heard from, by none":       {&ipnstate.PeerStatus{LastHandshake: now.Add(-3 * time.Minute)}, Relay},
+		"not heard from since":      {&ipnstate.PeerStatus{LastHandshake: now.Add(-3*time.Minute - time.Second), CurAddr: "192.0.2.1:4"}, Away},
+		"never heard from":          {&ipnstate.PeerStatus{}, Away},
+		"not in the engine":         {nil, Away},
+	} {
+		if got := pathOf(c.peer, now); got != c.want {
+			t.Errorf("%s: %s, want %s", name, got, c.want)
+		}
+	}
+	r := start(t, realClock{})
+	c := r.client(t, key.NewNode())
+	r.ep.list(c.PublicKey())
+	r.admitted(t, c)
+	r.dial(t, c)
+	r.ep.await(t, "the client connected", func() bool {
+		last := r.ep.lastPeers()
+		at := slices.Index(last.Keys, hexKey(c.PublicKey()))
+		return at >= 0 && last.Paths[at] != Away
+	})
 }
 
 // After the endpoint's drop the peer leaves the service's peers, its open
@@ -775,13 +808,16 @@ func (e *endpoint) askedTotal() int {
 
 // lastPeersHas reports whether the last peers the service sent name k;
 // e.mu is held.
-func (e *endpoint) lastPeersHas(k string) bool {
-	for i := len(e.got) - 1; i >= 0; i-- {
-		if e.got[i].Type == "peers" {
-			return slices.Contains(e.got[i].Keys, k)
+func (e *endpoint) lastPeersHas(k string) bool { return slices.Contains(e.lastPeers().Keys, k) }
+
+// lastPeers is the last peers the service sent, none where it sent none.
+func (e *endpoint) lastPeers() (last peersMessage) {
+	for _, m := range e.got {
+		if m.Type == "peers" {
+			last = peersMessage{Type: m.Type, Keys: m.Keys, Paths: m.Paths}
 		}
 	}
-	return false
+	return last
 }
 
 func (e *endpoint) send(t *testing.T, m endpointMessage) {

@@ -120,11 +120,12 @@ defmodule Sanctum.Link do
   @typedoc """
   The path a peer's connection takes, as the link service reports it:
   `"direct"` while it has a direct address for the peer, `"relay"`
-  otherwise.
+  otherwise, and `"away"` once it was not heard from for three minutes, as
+  one whose app closed: still admitted, and not connected (`path/2`).
   """
   @type path :: String.t()
 
-  @paths ["direct", "relay"]
+  @paths ["direct", "relay", "away"]
 
   @doc false
   @spec child_spec(term()) :: Supervisor.child_spec()
@@ -423,13 +424,13 @@ defmodule Sanctum.Link do
   @doc """
   The path the connection of the peer `peer` takes, as the newest open
   control channel of `instance`'s CYFR last reported it (`t:path/0`), or `nil`: not
-  connected, for a peer that report did not carry, for every peer before
+  connected, for a peer that report did not carry or named away, for every peer before
   that channel's first report, and while no channel is open.
   """
   @spec path(Prima.Instance.t(), ClientIp.peer()) :: path() | nil
   def path(%Prima.Instance{} = instance, peer) do
     case newest_channel(instance) do
-      {_opened, _text, {_number, paths}} -> Map.get(paths, peer)
+      {_opened, _text, {_number, paths}} -> if paths[peer] != "away", do: paths[peer]
       nil -> nil
     end
   end

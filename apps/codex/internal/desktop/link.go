@@ -160,7 +160,9 @@ func linkOf(address string) (l link.Link, isLink bool, refusal string) {
 // check, for a device already in to approve.
 //
 // Offline says this computer could not reach the link's relay at the last
-// ask (link.ErrRelayUnreached): the request is shown all the same.
+// ask (link.ErrRelayUnreached): the request is shown all the same. Before says
+// that CYFR let this computer in once (admitted): its silence is then a CYFR's
+// that is off or gone as much as one's that lets it in no more.
 type joinAnswer struct {
 	Request string `json:"request"`
 	Code    string `json:"code"`
@@ -168,6 +170,7 @@ type joinAnswer struct {
 	Size    int    `json:"size"`
 	Path    string `json:"path"`
 	Offline bool   `json:"offline,omitempty"`
+	Before  bool   `json:"before,omitempty"`
 }
 
 // joinOf is the join answer for the installation key key.
@@ -194,11 +197,17 @@ func (s *Service) joinFirst(home string) (answer, bool) {
 	if who == nil {
 		return answer{}, false
 	}
-	list, err := s.homes().Load()
-	if err != nil || list.Homes[home].ClientID != "" {
+	if before, err := s.admitted(home); err != nil || before {
 		return answer{}, false // a list that cannot be read is said by connect
 	}
 	return answer{Home: home, Joining: who.called()}, true
+}
+
+// admitted is whether the CYFR at home let this computer in once, as its entry
+// in the list says.
+func (s *Service) admitted(home string) (bool, error) {
+	list, err := s.homes().Load()
+	return err == nil && list.Homes[home].ClientID != "", err
 }
 
 // connectLink is a Connect at the CYFR at home, which l reaches: its
@@ -293,6 +302,9 @@ func (t *through) unanswered(err error) answer {
 // route and its role's secret with it, where it is still the tunnel
 // joining (drop).
 func (s *Service) answeredFor(t *through, a answer) answer {
+	if a.Join != nil {
+		a.Join.Before, _ = s.admitted(a.Home)
+	}
 	if t != nil && a.Join == nil && a.Next == "" {
 		s.drop(t)
 	}
