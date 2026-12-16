@@ -1832,7 +1832,7 @@ defmodule PrismWeb.ThreadPaneLive do
 
     {navigates, rest} =
       intents
-      |> Enum.filter(&mode_permits?(&1, mode))
+      |> Enum.filter(&mode_permits?(&1, mode, socket.assigns.context.platform_admin))
       |> Enum.map(fn
         %{kind: "navigate", to: to} = intent -> %{intent | to: PrismWeb.Nav.href(to, route)}
         intent -> intent
@@ -1872,9 +1872,10 @@ defmodule PrismWeb.ThreadPaneLive do
   # A navigate to a page the current mode does not show is dropped —
   # `PrismWeb.Nav` is the one owner of what a mode surfaces, and an
   # the assistant's intent gets no wider view than the person's own chrome.
-  defp mode_permits?(%{kind: "navigate", to: to}, mode), do: PrismWeb.Nav.shown?(to, mode)
+  defp mode_permits?(%{kind: "navigate", to: to}, mode, administrator?),
+    do: PrismWeb.Nav.shown?(to, mode, administrator?)
 
-  defp mode_permits?(_intent, _mode), do: true
+  defp mode_permits?(_intent, _mode, _administrator?), do: true
 
   # ============================================================================
   # Render

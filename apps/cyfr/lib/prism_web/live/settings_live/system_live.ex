@@ -114,7 +114,6 @@ defmodule PrismWeb.SettingsLive.SystemLive do
       |> assign(:mcp, mcp)
 
     ~H"""
-    ~H\"""
     <.page title="System" context={@context} loading={@loading}>
       <.card>
         <h3 class="text-sm font-medium text-gray-400 mb-4">System Status</h3>

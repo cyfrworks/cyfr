@@ -1490,8 +1490,8 @@ async function stepAquaAfloat(page, name, viewport) {
 // at the screen's right edge from under the top bar to the foot: the
 // desktop's area, its dock with it, ends at the panel's left edge, the
 // panel's button stays where the browser's hit test
-// finds it, and Settings opened from the top bar ends there too with its
-// close found; closed, the area
+// finds it, and Settings opened from the top bar covers the panel and all
+// else with its close found; closed, the area
 // reaches the window's right edge again. In
 // the hand the panel is the sheet across the screen and the area keeps its
 // width.
@@ -1543,8 +1543,7 @@ async function stepAquaDocked(page, name, viewport) {
     await page.waitForSelector("#settings-overlay", { state: "detached", timeout: 15_000 });
   }
 
-  // Beside the open panel, the pages and the dock whose controls it once
-  // covered: no control is under it, cut off or out of reach.
+  // In the open panel, no control is cut off or out of reach.
   const beside = hand ? null : await besideDocked(page);
 
   await page.locator("#aqua-panel-close").click();
@@ -1557,7 +1556,8 @@ async function stepAquaDocked(page, name, viewport) {
     ? p !== null && p.left === 0 && p.right === open.width && open.area.right === open.width
     : p !== null && p.right === open.width && p.top === open.topbar.bottom && p.bottom === open.height &&
       open.area.right === p.left && open.icon.right <= p.left && reach.settings && reach.button &&
-      settings !== null && settings.page !== null && settings.page.right <= p.left && settings.close && beside.held;
+      settings !== null && settings.page !== null && settings.page.left === 0 && settings.page.top === 0 &&
+      settings.page.right === open.width && settings.page.bottom === open.height && settings.close && beside.held;
   const held = closed.area.right === closed.width && docked && after.area.right === after.width;
   note("aqua_docked", name, held, {
     viewport: `${viewport.width}x${viewport.height}`,
@@ -1571,8 +1571,7 @@ async function stepAquaDocked(page, name, viewport) {
 
 // Each control under `root` (a selector) that the page draws, scrolled to
 // as a person would scroll to it: its name and whether the browser's hit
-// test at its middle finds it; and whether the page (the closest element
-// that scrolls) scrolls sideways. A control the hit test misses is under
+// test at its middle finds it. A control the hit test misses is under
 // something, the panel or a part of its own page, or cut off.
 const reachedUnder = (page, root, selector) => page.evaluate(([rootSel, sel]) => {
   const scope = document.querySelector(rootSel);
@@ -1585,85 +1584,16 @@ const reachedUnder = (page, root, selector) => page.evaluate(([rootSel, sel]) =>
     const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
     return { control: name(e), hit: !!(at && (at === e || e.contains(at))) };
   });
-  const main = scope.closest("#settings-overlay") && document.querySelector("#settings-overlay main");
-  return { controls, sideways: main ? main.scrollWidth - main.clientWidth : 0 };
+  return { controls };
 }, [root, selector]);
 
-// Two boxes that share any area.
-const meet = (a, b) => !!a && !!b && a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1;
-
-// The Aqua page's program rows: each program, the boxes of its state's
-// words, its button's box and whether the hit test at its middle finds it.
-const programRows = (page) => page.evaluate(() => [...document.querySelectorAll("[id^=aqua-program-]")].map((row) => {
-  const box = (r) => r && { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
-  const state = row.querySelector("[data-test=program-state]");
-  const range = document.createRange();
-  if (state) range.selectNodeContents(state);
-  const button = row.querySelector("button, a");
-  const b = button && button.getBoundingClientRect();
-  const at = b && document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
-  return {
-    program: row.id.replace("aqua-program-", ""),
-    words: state ? [...range.getClientRects()].map(box) : [],
-    button: box(b),
-    hit: !!(at && (at === button || button.contains(at))),
-  };
-}));
-
-// Beside the docked panel, at the desk's viewport: Files with a folder of a
-// long name and a file opened in its preview, every row's actions, the
-// preview's own and the page reached, the page scrolling no way sideways;
-// the Aqua page, each program row's state clear of its button, the button
-// reached, and its prompt editor's Close, Cancel and Save reached; a chat
-// in the panel with its invitation form open, its fields and Make the link
-// reached at 1024 and at the desk's viewport, the form following the
-// panel's width. The file
-// is a playground page of a thread of the step's own (`playground`), which
-// no frame shows. The dock beside the panel while a canvas has fallen back
-// is crash_fallback's (`fallenBesideDocked`).
+// In the docked panel, on the desk: a chat with its invitation form open,
+// its fields and Make the link reached at 1024 and at the desk's viewport,
+// the form following the panel's width. The dock beside the panel while a
+// canvas has fallen back is crash_fallback's (`fallenBesideDocked`).
 async function besideDocked(page) {
   const all = (r) => !!r && r.controls.length > 0 && r.controls.every((c) => c.hit);
-  const files = await makeThread("docked-files", "t:local.canvas");
-  const wrote = await ask({ op: "playground", thread: files.id });
-  if (!wrote || typeof wrote.written !== "string") throw new Error(`the playground page was not written: ${JSON.stringify(wrote)}`);
-  const folder = wrote.written.split("/").slice(0, -1).join("/");
-  const onPage = async (path) => {
-    await page.goto(`${SHELL_URL}${path}`);
-    await page.waitForSelector("#settings-overlay main", { timeout: 30_000 });
-    await page.waitForSelector("#aqua-panel-sheet", { timeout: 30_000 });
-    await page.waitForSelector(".phx-connected", { timeout: 30_000 });
-  };
-
-  await onPage(`/files?${new URLSearchParams({ p: folder.split("/").slice(0, -1).join("/") })}`);
-  await page.waitForSelector("#files-entries");
-  const longName = await reachedUnder(page, "#files-entries", "a, button, input");
-  await onPage(`/files?${new URLSearchParams({ p: folder })}`);
-  await page.click("#files-entries [phx-click=open]");
-  await page.waitForSelector("#files-open");
-  const preview = await reachedUnder(page, "#settings-overlay main", "#files-entries :is(a, button, input), #files-open :is(a, button)");
-
-  await onPage("/aqua");
-  // The program rows at the desk's viewport and at a wider one, where the
-  // page beside the panel once kept two columns too narrow for them.
   const viewport = page.viewportSize();
-  const programs = [];
-  for (const width of [viewport.width, 1440]) {
-    await page.setViewportSize({ width, height: viewport.height });
-    await page.waitForFunction((w) => window.innerWidth === w, width);
-    for (const row of await programRows(page)) {
-      programs.push({ width, program: row.program, hit: row.hit, clear: !row.words.some((w) => meet(w, row.button)) });
-    }
-  }
-  await page.setViewportSize(viewport);
-  await page.waitForFunction((w) => window.innerWidth === w, viewport.width);
-  await page.click("[phx-click=editor_edit_prompt]");
-  await page.waitForSelector("#prompt-editor button[type=submit]", { state: "visible" });
-  await lib.waitFor(() => page.evaluate(() => getComputedStyle(document.getElementById("prompt-editor")).opacity === "1" || null),
-    { timeoutMs: 5_000, what: "the prompt editor drawn" });
-  const editor = await reachedUnder(page, "#prompt-editor", "button");
-  await page.locator("#prompt-editor button", { hasText: "Cancel" }).click();
-  await page.waitForSelector("#prompt-editor", { state: "detached" });
-
   const made = await ask({ op: "shared", action: "create", arguments: { title: "Docked chat" } });
   if (!OK(made)) throw new Error(`the docked chat was not made: ${JSON.stringify(made)}`);
   await pressInList(page, `#shared-thread-${made.ok.id} button`);
@@ -1681,17 +1611,12 @@ async function besideDocked(page) {
   const archived = await ask({ op: "shared", action: "archive", arguments: { thread: made.ok.id } });
   if (!OK(archived)) throw new Error(`the docked chat was not archived: ${JSON.stringify(archived)}`);
 
-  await openShell(page);
-  await page.waitForSelector("#aqua-panel-sheet");
   await showCanvas(page, "start");
-  await archiveThread(page, "docked-files");
 
-  const held = all(longName) && longName.sideways <= 0 && all(preview) && preview.sideways <= 0 &&
-    programs.length > 0 && programs.every((r) => r.hit && r.clear) && all(editor) &&
-    invite.length === 2 && invite.every((r) => all(r) && r.controls.some((c) => c.control === "Make the link"));
+  const held = invite.length === 2 && invite.every((r) => all(r) && r.controls.some((c) => c.control === "Make the link"));
   return {
     held,
-    detail: { files: { long_name: longName, preview }, aqua: { programs, prompt_editor: editor }, chat: { invite } },
+    detail: { chat: { invite } },
   };
 }
 
@@ -4259,7 +4184,8 @@ async function stepDisconnect(page, name, proxy, viewport) {
 
 // page_reload: Settings opened from the top bar over a workspace
 // thread's canvas and the page reloaded: the same thread's canvas is under
-// the page, and the page's close leaves that thread's address.
+// the page, Tab stays in the page, and Escape closes it and nothing under
+// it, leaving that thread's address and the window open over its canvas.
 async function stepPageReload(page, name) {
   const shownName = () => shownThread(page).then((t) => t && t.name).catch(() => null);
   // Addresses compared decoded: the browser shows the athanor's `@` as it
@@ -4286,17 +4212,29 @@ async function stepPageReload(page, name) {
   const underName = await shownName();
   const reloadedAt = path();
 
-  await page.click("#settings-close");
+  const windowUnder = await shownWindow(page);
+  const tabbed = [];
+  for (let i = 0; i < 60; i++) {
+    tabbed.push(await page.evaluate(() => !!document.activeElement?.closest("#settings-overlay")));
+    await page.keyboard.press(i % 3 === 2 ? "Shift+Tab" : "Tab");
+  }
+  const keptFocus = tabbed.every(Boolean);
+
+  await page.keyboard.press("Escape");
   const closedAt = await atPath(thread, "the close leaving the address of markets");
   const after = await lib.waitFor(async () => ((await shownName()) === "markets" ? true : null),
     { timeoutMs: 15_000, stepMs: 100, what: "markets shown after the close" }).then(() => true, () => false);
   const overlay = await page.$("#settings-overlay").then((el) => el !== null).catch(() => null);
 
-  note("page_reload", name, atThread && opened && reloadedAt === settings && under && closedAt && after && overlay === false,
+  const windowAfter = await shownWindow(page);
+  const windowKept = JSON.stringify(windowAfter) === JSON.stringify(windowUnder);
+
+  note("page_reload", name, atThread && opened && reloadedAt === settings && under && keptFocus && closedAt && after && overlay === false && windowKept,
     {
       before: { thread: "markets", at_its_address: atThread, settings_opened: opened },
       reloaded: { at_settings: reloadedAt === settings, canvas_under: underName },
-      closed: { at_markets_address: closedAt, address_is: closedAt ? "markets" : path() === daily ? "the daily thread's" : "another", shows: after ? "markets" : await shownName(), page_gone: overlay === false },
+      keyboard: { tab_stays_in_settings: keptFocus },
+      closed: { by: "Escape", window: { before: windowUnder, after: windowAfter }, at_markets_address: closedAt, address_is: closedAt ? "markets" : path() === daily ? "the daily thread's" : "another", shows: after ? "markets" : await shownName(), page_gone: overlay === false },
     });
 }
 

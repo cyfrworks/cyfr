@@ -10,10 +10,9 @@ defmodule PrismWeb.SettingsLive.AccountLive do
       recorded here types the name their account holds, which is recorded
       once cyfr.run says it is theirs (`session.name`). The account itself,
       its keys and its recovery code, are the account pages'.
-    * **Invitation links** — the links a person who is no administrator
-      made to bring someone into a thread, once they made one
-      (`PrismWeb.SettingsLive.InvitationLinks`); the administrator's are
-      on the People page.
+    * **Invitation links** — the links the person made themselves, once
+      they made one (`PrismWeb.SettingsLive.InvitationLinks`), an
+      administrator's too: everyone's are on the People page alone.
     * **Sign out** — in a browser alone: in the CYFR app and on the box's
       screen signing out is theirs.
   """
@@ -61,20 +60,33 @@ defmodule PrismWeb.SettingsLive.AccountLive do
 
   def handle_event("invitation_revoke", %{"id" => id}, socket) do
     case InvitationLinks.revoke(socket, id) do
-      {:ok, message, socket} -> {:noreply, put_flash(socket, :info, message)}
-      {:error, message, socket} -> {:noreply, put_flash(socket, :error, message)}
+      {:ok, message, socket} ->
+        {:noreply, socket |> own_invitations() |> put_flash(:info, message)}
+
+      {:error, message, socket} ->
+        {:noreply, socket |> own_invitations() |> put_flash(:error, message)}
     end
   end
 
   @impl true
   def handle_info(:load, socket),
     do:
-      {:noreply, socket |> InvitationLinks.load() |> load_identifier() |> assign(:loading, false)}
+      {:noreply,
+       socket
+       |> InvitationLinks.load()
+       |> own_invitations()
+       |> load_identifier()
+       |> assign(:loading, false)}
 
   def handle_info(msg, socket) do
     Prima.LoggerContext.unexpected(__MODULE__, msg, :debug)
     {:noreply, socket}
   end
+
+  # The links the person issued, and none of anyone else's: an administrator
+  # is answered everyone's, which this page keeps no hold of.
+  defp own_invitations(%{assigns: %{context: %{user_id: user_id}}} = socket),
+    do: update(socket, :invitations, &Enum.filter(&1, fn i -> i.issued_by == user_id end))
 
   # The account's identifier, as this CYFR's row for the person names it.
   defp load_identifier(socket) do
@@ -145,12 +157,11 @@ defmodule PrismWeb.SettingsLive.AccountLive do
         </dl>
       </.card>
 
-      <.card :if={!@context.platform_admin and (@invitations != [] or @unread[:invitations])}>
+      <.card :if={@invitations != [] or @unread[:invitations]}>
         <section id="invite-cyfr" data-test="invite-cyfr">
           <h3 class="text-sm font-medium text-gray-400 mb-1">Invitation links</h3>
           <p class="text-xs text-gray-500 mb-4">
-            The links you made to bring someone into a thread. Each works once and expires
-            after seven days.
+            The links you made. Each works once and expires after seven days.
           </p>
           <InvitationLinks.links invitations={@invitations} unread={@unread[:invitations]} />
         </section>

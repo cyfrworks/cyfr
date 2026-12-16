@@ -21,7 +21,8 @@ defmodule PrismWeb.SettingsLive.DevicesLive do
   A removal says which it is. **Remove from this CYFR** (`pairing.remove`)
   keeps a device out of this CYFR alone until **Allow again**
   (`pairing.allow_again`), **Sign out this passkey** ends a passkey's
-  sessions here, a session's **Sign out** ends that one (`session.end`),
+  sessions here, a session's **Sign out** ends that one (`session.end`;
+  the app's own session has none, since signing out there is the app's),
   and **Remove from your account** goes to the account service's own page,
   which alone ends a key everywhere. Each change of a client asks a fresh
   confirmation through the page's system layer.
@@ -518,6 +519,7 @@ defmodule PrismWeb.SettingsLive.DevicesLive do
                     <.ago at={session.last_seen_at} />
                   </span>
                   <.button
+                    :if={not (@shell and session.current)}
                     variant="ghost"
                     size="sm"
                     class="-ml-3 shrink-0 @2xl:-mr-3 @2xl:ml-0"

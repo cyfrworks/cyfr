@@ -82,7 +82,8 @@ defmodule Sanctum.ProviderDispatchContractTest do
       "resolve",
       "list",
       "installs",
-      "waiting"
+      "waiting",
+      "settle"
     ],
     "confirmation" => ["request", "confirm", "pending", "cancel"],
     "share" => ["create", "list", "set_audience", "set_caps", "revoke", "usage", "offered"],

@@ -12,8 +12,10 @@ defmodule PrismWeb.TopbarLive do
   the person, that they administer this CYFR, with the way to its setup
   page, until they close it, the list of tinctures shared with the person
   (`Sanctum.Shares.offered/1`, read again as a share or a seat of theirs
-  changes), whose press opens the visit on the desktop (`open_visit`), how many passkeys wait to be added to their account
-  (`PrismWeb.WaitingPasskeys`), how many files
+  changes), whose press opens the visit on the desktop (`open_visit`), how
+  many passkeys wait to be added to their account
+  (`PrismWeb.WaitingPasskeys`; while Settings covers the bar, said in
+  Settings' own header, `#settings-notices`, instead), how many files
   people have offered the person and wait for their answer (`file.offers`,
   read again whenever their own topic, `Cyfr.Bus.file_offers/1`, says one
   moved), how many of the person's confirmations, reagents' questions and
@@ -123,6 +125,7 @@ defmodule PrismWeb.TopbarLive do
      |> assign(:offers_waiting, 0)
      |> assign(:shared_tinctures, [])
      |> assign(:passkeys_waiting, 0)
+     |> assign(:settings, session["settings"] == true)
      |> assign(:answers_waiting, 0)
      |> assign(:hearing, nil)
      |> assign(:open_popover, nil)
@@ -730,7 +733,7 @@ defmodule PrismWeb.TopbarLive do
       <div class="flex min-w-0 items-center gap-2">
         <!-- Until an administrator closes it, that they are one -->
         <span
-          :if={@administers}
+          :if={@administers and @context.platform_admin}
           id="administers"
           class="inline-flex min-w-0 items-center overflow-hidden rounded-full bg-blue-500/20 text-[11px] text-blue-200"
         >
@@ -754,15 +757,13 @@ defmodule PrismWeb.TopbarLive do
           </button>
         </span>
         <!-- A passkey a browser offered, until a device adds it or it expires -->
-        <.link
-          :if={@passkeys_waiting > 0}
-          navigate={PrismWeb.Focus.path(@athanor_route, "/settings/devices")}
-          id="passkeys-waiting"
-          class="inline-flex shrink-0 items-center gap-1 rounded-full bg-violet-500/20 px-2 py-0.5 text-[11px] text-violet-200 hover:bg-violet-500/30"
-          title="A browser asks to add a passkey to your account"
-        >
-          <span class="h-1.5 w-1.5 rounded-full bg-violet-400" /> Passkey waiting
-        </.link>
+        <.passkey_waiting
+          :if={@passkeys_waiting > 0 and not @settings}
+          athanor_route={@athanor_route}
+        />
+        <.portal :if={@settings} id="passkeys-waiting-portal" target="#settings-notices">
+          <.passkey_waiting :if={@passkeys_waiting > 0} athanor_route={@athanor_route} />
+        </.portal>
         <!-- Door requests: an operator's chip -->
         <.link
           :if={@platform_requests == :unread or @platform_requests > 0}
@@ -1271,6 +1272,21 @@ defmodule PrismWeb.TopbarLive do
         {render_slot(@popover)}
       </div>
     </div>
+    """
+  end
+
+  attr :athanor_route, :string, default: nil
+
+  defp passkey_waiting(assigns) do
+    ~H"""
+    <.link
+      navigate={PrismWeb.Focus.path(@athanor_route, "/settings/devices")}
+      id="passkeys-waiting"
+      class="inline-flex shrink-0 items-center gap-1 rounded-full bg-violet-500/20 px-2 py-0.5 text-[11px] text-violet-200 hover:bg-violet-500/30"
+      title="A browser asks to add a passkey to your account"
+    >
+      <span class="h-1.5 w-1.5 rounded-full bg-violet-400" /> Passkey waiting
+    </.link>
     """
   end
 end

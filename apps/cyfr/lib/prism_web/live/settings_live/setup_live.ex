@@ -158,7 +158,11 @@ defmodule PrismWeb.SettingsLive.SetupLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <.page title="Set up this CYFR" context={@context} refused={not @setup}>
+    <.page
+      title="Set up this CYFR"
+      context={@context}
+      refused={not (@setup and @context.platform_admin)}
+    >
       <.setup_panel
         instance={@context.instance}
         keys={@setup_keys}

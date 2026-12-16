@@ -7,11 +7,11 @@
  * shows while a gesture runs (js/canvas/windows.js); the dock that floats
  * over the page's foot, its edge, and Aqua's icon above it
  * (PrismWeb.ShellLive); the desktop's area and a Dashboard page's
- * overlay over it (PrismWeb.Layouts); and the top bar's ground. Stacking is CanvasLive's:
- * tiles 20, windows from 30 (to 61), the shield 63, a full app 64, a
- * Dashboard page's overlay 65, the dock and Aqua's icon 66, the top bar 66,
- * the dock's edge 67, Aqua's list and panel 70 and the top bar while one of
- * its menus is open 71.
+ * overlay over all of it (PrismWeb.Layouts); and the top bar's ground. Stacking is CanvasLive's:
+ * tiles 20, windows from 30 (to 61), the shield 63, a full app 64, the dock
+ * and Aqua's icon 66, the top bar 66, the dock's edge 67, Aqua's list and
+ * panel 70, the top bar while one of its menus is open 71, and Settings over
+ * them all 72.
  *
  * Written against a desktop's chrome tokens (Prima.Manifest.Chrome), which
  * the canvas hook sets on the page's root while that desktop is the
@@ -300,25 +300,11 @@
   overflow: clip;
 }
 
-/* A Dashboard page over the desktop (PrismWeb.Layouts): the apps' area,
- * the dock and Aqua's icon over its foot. In the hand the whole area; on the desk a window floating in it, between the list's
- * column and Aqua's docked panel as the desktop's area is, centred where
- * the screen is wider than a page reads.
- * Prism's own theme, never a desktop's chrome. */
-.settings-overlay {
-  position: absolute;
-  inset: 3rem 0 0 0;
-}
-@media (width >= 1024px) {
-  .settings-overlay {
-    inset: calc(3rem + 10px) calc(14px + var(--aqua-docked, 0px)) 10px calc(14px + var(--thread-list, 0px));
-    max-width: 72rem;
-    margin-inline: auto;
-    border-radius: 14px;
-    border: 1px solid var(--color-border-default);
-    box-shadow: 0 30px 80px rgb(0 0 0 / 0.6);
-  }
-}
+/* Settings (PrismWeb.Layouts): its window over all of Prism, the top bar,
+ * the list of threads, the dock and Aqua among it, under the command
+ * palette (80) and the prompts. Prism's own theme, never a desktop's
+ * chrome. */
+.settings-overlay { position: fixed; inset: 0; z-index: 72; }
 
 #canvas-dock-apps { display: flex; align-items: center; gap: 6px; width: max-content; }
 .canvas-dock-app {
