@@ -89,17 +89,17 @@ func TestSignIn_OffersWhatThisComputerCanDo(t *testing.T) {
 		not    []string
 	}{
 		{"Linux, with nothing kept", nil,
-			[]string{"Create an account", "Approve on your phone", "Use your recovery code"},
+			[]string{"Get your @name", "Approve on your phone", "Use your recovery code"},
 			[]string{"passkey", `action="/return"`}},
 		{"Linux, with an account kept", func(c *Config) { c.SignIn.Kept = func() bool { return true } },
-			[]string{`action="/return"`, "Create an account"}, []string{"passkey", `type="password"`}},
+			[]string{`action="/return"`, "Get your @name"}, []string{"passkey", `type="password"`}},
 		{"a Mac", func(c *Config) { c.SignIn.Passkeys = true; byStore(func(string) error { return nil })(c) },
-			[]string{"Sign in with your passkey", "Create an account", "Use your recovery code"},
+			[]string{"Sign in with your passkey", "Get your @name", "Use your recovery code"},
 			[]string{"Approve on your phone", `type="password"`, `action="/return"`}},
 		{"a Mac, with an account kept", func(c *Config) {
 			c.SignIn.Passkeys, c.SignIn.Kept = true, func() bool { return true }
 			byStore(func(string) error { return nil })(c)
-		}, []string{`action="/return"`, "Sign in with your passkey", "Create an account", "Use your recovery code"},
+		}, []string{`action="/return"`, "Sign in with your passkey", "Get your @name", "Use your recovery code"},
 			[]string{`type="password"`}},
 	} {
 		t.Run(c.name, func(t *testing.T) {

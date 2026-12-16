@@ -301,8 +301,8 @@ type Shell struct {
 	locks   []map[string]any
 	renewal *time.Timer
 	notice  string
-	// typed is the name the last Set up or Make my account form carried,
-	// drawn into its field again where that form is shown after a refusal.
+	// typed is the name given last to get one, drawn into its field again
+	// where that page is shown after a refusal.
 	typed string
 	// unreached marks a lock CYFR's going away made, or an unlock that met
 	// its silence over the link, while its sentence is the notice: a
@@ -1107,7 +1107,7 @@ func sentence(err error) string {
 	case errors.As(err, &dir) && dir.Code == "gone":
 		return "That account was closed."
 	case errors.As(err, &dir) && dir.Code == "not_found":
-		return "No account is listed by that name."
+		return "No one has that @name yet."
 	case errors.As(err, &intent):
 		return intent.Error() + "."
 	}
@@ -1288,14 +1288,16 @@ func (s *Shell) Setup(ctx context.Context, name, accepted string, secret, again 
 
 // setup is Setup, answering the proof the opened key issues, or "" when
 // the key was not opened, and the passphrase it drew when the chip could
-// not keep the PIN, or "".
-func (s *Shell) setup(ctx context.Context, name, accepted string, secret, again []byte) (proof, drawn string) {
+// not keep the PIN, or "". named is that the PIN or passphrase is asked next:
+// none was given yet, with a name nobody has, or one that did not serve.
+func (s *Shell) setup(ctx context.Context, name, accepted string, secret, again []byte) (proof, drawn string, named bool) {
 	defer erase(secret, again)
 	ctx, give, ok := s.take(ctx)
 	if !ok {
 		return
 	}
 	defer give()
+	name = typedName(name)
 	s.typed = name
 	defer s.drawnSince(s.passphrase(), &drawn)
 	s.refresh()
@@ -1306,10 +1308,14 @@ func (s *Shell) setup(ctx context.Context, name, accepted string, secret, again 
 	if s.keyElsewhere() {
 		return
 	}
+	if len(secret) == 0 && !s.cfg.ByStore {
+		_, named = s.checkNew(ctx, name, accepted)
+		return
+	}
 	// The PIN or passphrase is checked before the account service is
 	// asked anything, so a refused one is said even with it out of reach.
 	if _, err := s.checkSecret(secret, again); err != nil {
-		return
+		return "", "", true
 	}
 	c, ok := s.checkNew(ctx, name, accepted)
 	if !ok {
@@ -1351,32 +1357,37 @@ func (s *Shell) Create(ctx context.Context, name, accepted string) {
 // createOpened is Create for a page, whose form carries the PIN: the PIN
 // opens the key first, which issues the proof the recovery code is shown
 // to, and the key is erased again. It answers that proof, or "" when the
-// key was not opened, and then nothing is made.
-func (s *Shell) createOpened(ctx context.Context, name, accepted string, secret []byte) string {
+// key was not opened, and then nothing is made; named is setup's.
+func (s *Shell) createOpened(ctx context.Context, name, accepted string, secret []byte) (proof string, named bool) {
 	defer erase(secret)
 	ctx, give, ok := s.take(ctx)
 	if !ok {
-		return ""
+		return "", false
 	}
 	defer give()
+	name = typedName(name)
 	s.typed = name
 	s.refresh()
 	if !s.creatable() {
-		return ""
+		return "", false
+	}
+	if len(secret) == 0 {
+		_, named = s.checkNew(ctx, name, accepted)
+		return "", named
 	}
 	key, err := openKey(s.rec, secret)
 	erase(secret) // before any network; the deferred one is every other exit's
 	if err != nil {
 		s.say("%s", s.sentence(err))
-		return ""
+		return "", true
 	}
 	key.Erase()
 	if !s.current() {
-		return ""
+		return "", false
 	}
-	proof := s.issueProof()
+	proof = s.issueProof()
 	s.create(ctx, name, accepted)
-	return proof
+	return proof, false
 }
 
 // creatable is whether a key made before waits for an account of its own.
@@ -1495,13 +1506,19 @@ func (s *Shell) readTerms(parent context.Context) {
 	}
 }
 
+// typedName is an @name as a person typed it, the @ the page shows before the
+// field typed again or not.
+func typedName(name string) string { return strings.TrimPrefix(strings.TrimSpace(name), "@") }
+
+const nameShape = "An @name is 1 to 39 of a-z, 0-9 and single hyphens inside it."
+
 // checkNew reads the directory's configuration and checks a new account's
 // name and acceptance before anything is made.
 func (s *Shell) checkNew(ctx context.Context, name, accepted string) (account.Config, bool) {
 	// Terms the shell knows already are checked before the account service
 	// is asked, so their refusal is said even with it out of reach.
 	if s.configured && s.terms != nil && accepted != s.terms.Version {
-		s.say("To make your account, accept the terms.")
+		s.say("To get your @name, accept the terms.")
 		return account.Config{}, false
 	}
 	c, err := s.config(ctx)
@@ -1515,18 +1532,18 @@ func (s *Shell) checkNew(ctx context.Context, name, accepted string) (account.Co
 		return c, false
 	}
 	if c.Policy != nil && accepted != c.Policy.Version {
-		s.say("To make your account, accept the terms.")
+		s.say("To get your @name, accept the terms.")
 		return c, false
 	}
 	switch err := account.CheckName(ctx, account.Registry{Origin: c.Registry, Client: s.cfg.Client}, name); {
 	case err == nil:
 		return c, true
 	case errors.Is(err, account.ErrNameTaken):
-		s.say("Someone holds the name @%s. Choose another.", name)
+		s.say("Someone has @%s already. Choose another.", name)
 	case !account.IsHandle(name):
-		s.say("A name is 1 to 39 of a-z, 0-9 and single hyphens inside it.")
+		s.say(nameShape)
 	default:
-		s.say("The name could not be checked (%s). Nothing was made; try again.", s.sentence(err))
+		s.say("@%s could not be checked (%s). Nothing was made; try again.", name, s.sentence(err))
 	}
 	return c, false
 }
@@ -1707,9 +1724,9 @@ func (s *Shell) rename(ctx context.Context, name string) {
 	if m == nil || !m.taken || s.listedElsewhere(m) {
 		return
 	}
-	name = strings.TrimPrefix(strings.TrimSpace(name), "@")
+	name = typedName(name)
 	if !account.IsHandle(name) {
-		s.say("A name is 1 to 39 of a-z, 0-9 and single hyphens inside it.")
+		s.say(nameShape)
 		return
 	}
 	m.attempt.Name, m.taken = name, false
@@ -1741,11 +1758,11 @@ func (s *Shell) submit(ctx context.Context) {
 	switch {
 	case errors.Is(err, account.ErrNameTaken):
 		m.taken = true
-		s.say("Someone holds the name @%s. Choose another: your account is made, and takes a name once one is free.", m.attempt.Name)
+		s.say("Someone has @%s already. Choose another: your account is made, and waits for its @name.", m.attempt.Name)
 		return
 	case errors.Is(err, account.ErrNameReserved):
 		m.taken = true
-		s.say("The name @%s is reserved. Choose another: your account is made, and takes a name once one is free.", m.attempt.Name)
+		s.say("@%s is reserved. Choose another: your account is made, and waits for its @name.", m.attempt.Name)
 		return
 	case errors.Is(err, account.ErrPolicyChanged):
 		m.attempt.Accepted = ""
@@ -1759,7 +1776,7 @@ func (s *Shell) submit(ctx context.Context) {
 		s.say("The account service's terms changed: accept them to finish.")
 		return
 	case err != nil:
-		s.say("Your account is not finished: %s", s.sentence(err))
+		s.say("Your @name is not finished yet: %s", s.sentence(err))
 		return
 	}
 	s.rec.Identifier, s.rec.Directory, s.rec.Handle = m.attempt.Identifier, m.attempt.Directory, m.attempt.Name
@@ -1821,9 +1838,9 @@ func (s *Shell) enroll(ctx context.Context, name string, wait time.Duration, use
 	if s.rec == nil || s.rec.Identifier != "" || s.making != nil || s.unfinished != nil {
 		return
 	}
-	name = strings.TrimPrefix(strings.TrimSpace(name), "@")
+	name = typedName(name)
 	if !account.IsHandle(name) {
-		s.say("A name is 1 to 39 of a-z, 0-9 and single hyphens inside it.")
+		s.say(nameShape)
 		return
 	}
 	c, err := s.config(ctx)
@@ -1835,10 +1852,10 @@ func (s *Shell) enroll(ctx context.Context, name string, wait time.Duration, use
 	var ref *account.Refusal
 	switch {
 	case errors.As(err, &ref) && ref.Reason == "handle_not_found":
-		s.say("No account is called @%s.", name)
+		s.say("No one has @%s yet.", name)
 		return
 	case err != nil:
-		s.say("The name could not be looked up (%s).", s.sentence(err))
+		s.say("@%s could not be looked up (%s).", name, s.sentence(err))
 		return
 	case found.Directory != s.cfg.Directory:
 		// The account service this CYFR uses is the one approved for it;

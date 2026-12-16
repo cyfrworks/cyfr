@@ -5,6 +5,7 @@ h1{margin:0 0 12px;font-size:26px;line-height:1.2;font-weight:650;letter-spacing
 .mark{display:block;border-radius:14px;margin-bottom:22px}.mark+h1{margin-top:0}
 p{margin:12px 0}.lead{margin:8px 0 24px;color:var(--color-text-secondary);font-size:15px}.or{margin:20px 0 8px;color:var(--color-text-secondary)}
 label{display:block;margin:16px 0;color:var(--color-text-secondary);font-size:13px;font-weight:500}label input{margin-top:6px}
+.at{display:flex;align-items:baseline;gap:6px;margin-bottom:6px;color:var(--color-text-primary);font-size:15px}.at input{flex:1}
 .box{display:flex;align-items:center;gap:8px}.box input:not([type=radio]){width:auto;margin:0}
 form{margin:16px 0}form button{margin-right:8px}
 .choices{display:flex;flex-direction:column;gap:10px}.choices form{margin:0}.choices button,.choices .button{width:100%;margin:0}

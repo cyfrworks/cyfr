@@ -285,7 +285,7 @@ func TestOnlyThisBoxMakesTheKey(t *testing.T) {
 	b.ready(work)
 	answered(t, done)
 	b.opened(t, work)
-	if page := b.get("/").Body.String(); !strings.Contains(page, "This box makes its key") || strings.Contains(page, `action="/passphrase"`) {
+	if page := b.get("/").Body.String(); !strings.Contains(page, "This box makes its key") || strings.Contains(page, `href="/?way=`) {
 		t.Fatalf("a CYFR elsewhere on a new box offers to make the key:\n%s", page)
 	}
 	pass := "correct horse battery staple again twice"
@@ -305,7 +305,7 @@ func TestOnlyThisBoxMakesTheKey(t *testing.T) {
 	b.next(t)
 	b.next(t)
 	b.openBox(t, localAddress)
-	if page := b.answered(t); strings.Contains(page, "This box makes its key") || !strings.Contains(page, `action="/passphrase"`) {
+	if page := b.answered(t); strings.Contains(page, "This box makes its key") || !strings.Contains(page, `href="/?way=new"`) {
 		t.Fatalf("This box does not offer to make the key:\n%s", page)
 	}
 	drawn := codeShape.FindStringSubmatch(b.press("/passphrase", nil).Body.String())
@@ -716,10 +716,10 @@ func TestThisBoxIsWhatItsFolderNamesNow(t *testing.T) {
 	}
 }
 
-// A lock while the device's page of a CYFR elsewhere waits on that CYFR's
+// A lock while the device's page that asks a name waits on that CYFR's
 // account service (its terms, up to 3 s) is taken at once: the page's read
 // holds nothing the lock needs, and the lock ends it.
-func TestALockDuringAnEnrolmentPageIsTakenAtOnce(t *testing.T) {
+func TestALockDuringThePageThatAsksANameIsTakenAtOnce(t *testing.T) {
 	b := newOnBox(t)
 	b.openBox(t, localAddress)
 	b.answered(t)
@@ -746,7 +746,7 @@ func TestALockDuringAnEnrolmentPageIsTakenAtOnce(t *testing.T) {
 	b.opened(t, work)
 	read := make(chan struct{})
 	go func() {
-		b.get("/")
+		b.get("/?way=" + shell.WayNew)
 		close(read)
 	}()
 	<-asked

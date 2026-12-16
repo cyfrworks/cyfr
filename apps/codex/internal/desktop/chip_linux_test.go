@@ -30,7 +30,7 @@ func TestTheSignInMakesItsKeyOnTheChipWhereThereIsOne(t *testing.T) {
 	}
 	a.signInPages(nil, "")
 
-	if page := a.get("/?way=" + shell.WayNew).Body.String(); !strings.Contains(page, "Choose a six-digit PIN") || strings.Contains(page, "Show the passphrase") {
+	if page := a.press("/setup", url.Values{"way": {shell.WayNew}, "name": {"alice"}}).Body.String(); !strings.Contains(page, "Choose a six-digit PIN") || strings.Contains(page, "Show the passphrase") {
 		t.Fatalf("a computer with a chip was not asked for a PIN:\n%s", page)
 	}
 	setup := a.press("/setup", url.Values{"way": {shell.WayNew}, "name": {"alice"}, "secret": {"135790"}, "again": {"135790"}})

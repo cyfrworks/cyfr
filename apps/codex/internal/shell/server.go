@@ -4,6 +4,7 @@
 package shell
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -272,14 +273,8 @@ func (srv *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 var reads = map[string]func(srv *Server, w http.ResponseWriter, r *http.Request){
 	"/": func(srv *Server, w http.ResponseWriter, r *http.Request) {
 		v := srv.Shell.shownView()
-		signIn, way := srv.Shell.cfg.SignIn, ""
-		if signIn != nil && v.Page == PageSetup {
-			way = wayOf(r.URL.Query().Get("way"))
-			if v.Store && way != WayNew {
-				way = "" // nothing is typed on the way to the account window
-			}
-		}
-		if srv.Reachable == nil && (v.Page == PageSetup && srv.Shell.cfg.KeyElsewhere == "" && (signIn == nil || way == WayNew) || v.Page == PageEnroll && signIn == nil) {
+		way := srv.wayOn(v, r.URL.Query().Get("way"))
+		if srv.Reachable == nil && way == WayNew {
 			// Reading the account service's configuration changes nothing:
 			// it names the terms the page asks to be accepted. A screen's
 			// page leaves it to its reading (read).
@@ -365,13 +360,13 @@ var actions = map[string]action{
 		srv.drawn(ctx, w, r, f, srv.Shell.drawPassphrase(ctx))
 	}},
 	"/window": {signIn: true, run: func(ctx context.Context, srv *Server, w http.ResponseWriter, r *http.Request, f form) {
-		if way := wayOf(string(f.get("way"))); way == WayPasskey || way == WayRecovery {
+		if way := string(f.get("way")); way == WayPasskey || way == WayRecovery {
 			srv.Shell.window(ctx, way, f.get("secret"), f.get("again"))
 		}
 		srv.onward(ctx, w, r, f, "")
 	}},
 	"/return": {signIn: true, run: func(ctx context.Context, srv *Server, w http.ResponseWriter, r *http.Request, f form) {
-		name := strings.TrimPrefix(strings.TrimSpace(string(f.get("name"))), "@")
+		name := typedName(string(f.get("name")))
 		waits := srv.Shell.returning(ctx, name, f.get("secret"))
 		v, ok := srv.Shell.pageView(ctx, nil)
 		if waits == nil || !ok || stale(ctx) {
@@ -392,12 +387,15 @@ var actions = map[string]action{
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 	}},
 	"/setup": {run: func(ctx context.Context, srv *Server, w http.ResponseWriter, r *http.Request, f form) {
-		proof, drawn := srv.Shell.setup(ctx, string(f.get("name")), srv.accepted(f), f.get("secret"), f.get("again"))
-		if drawn != "" {
+		proof, drawn, named := srv.Shell.setup(ctx, string(f.get("name")), srv.accepted(f), f.get("secret"), f.get("again"))
+		switch {
+		case drawn != "":
 			srv.drawn(ctx, w, r, f, drawn)
-			return
+		case named:
+			srv.named(ctx, w, r, f)
+		default:
+			srv.onward(ctx, w, r, f, proof)
 		}
-		srv.onward(ctx, w, r, f, proof)
 	}},
 	"/make": {run: func(ctx context.Context, srv *Server, w http.ResponseWriter, r *http.Request, f form) {
 		proof, drawn := srv.Shell.makeKey(ctx, f.get("secret"), f.get("again"))
@@ -408,7 +406,11 @@ var actions = map[string]action{
 		srv.onward(ctx, w, r, f, proof)
 	}},
 	"/create": {run: func(ctx context.Context, srv *Server, w http.ResponseWriter, r *http.Request, f form) {
-		proof := srv.Shell.createOpened(ctx, string(f.get("name")), srv.accepted(f), f.get("secret"))
+		proof, named := srv.Shell.createOpened(ctx, string(f.get("name")), srv.accepted(f), f.get("secret"))
+		if named {
+			srv.named(ctx, w, r, f)
+			return
+		}
 		srv.onward(ctx, w, r, f, proof)
 	}},
 	"/enroll": {run: func(ctx context.Context, srv *Server, w http.ResponseWriter, r *http.Request, f form) {
@@ -508,8 +510,8 @@ func (srv *Server) accepted(f form) string {
 	return terms.Version
 }
 
-// drawn answers the setup page showing the passphrase this request drew,
-// the one answer that carries it, or the page, when it drew none.
+// drawn answers the page that takes the passphrase this request drew, the one
+// answer that shows it, or the first page, when it drew none.
 func (srv *Server) drawn(ctx context.Context, w http.ResponseWriter, r *http.Request, f form, passphrase string) {
 	v, ok := srv.Shell.pageView(ctx, nil)
 	if !ok || stale(ctx) {
@@ -525,15 +527,48 @@ func (srv *Server) drawn(ctx context.Context, w http.ResponseWriter, r *http.Req
 		return
 	}
 	v.Passphrase = passphrase
-	srv.page(w, pageData{View: v, Way: srv.way(f)})
+	srv.asking(w, v, cmp.Or(srv.wayOn(v, string(f.get("way"))), WayNew), f)
 }
 
-// way is the sign-in page a form of the app's was on (Way).
-func (srv *Server) way(f form) string {
-	if srv.Shell.cfg.SignIn == nil {
+// named answers the page that asks for the PIN or the passphrase of the
+// person who has just given their name, or gave one that did not serve.
+func (srv *Server) named(ctx context.Context, w http.ResponseWriter, r *http.Request, f form) {
+	v, ok := srv.Shell.pageView(ctx, nil)
+	if !ok || stale(ctx) {
+		srv.gaveUp(ctx, w, r)
+		return
+	}
+	srv.asking(w, v, WayNew, f)
+}
+
+// asking is way's page that takes a PIN or a passphrase, which is the second
+// of getting a name: its forms carry the first one's on.
+func (srv *Server) asking(w http.ResponseWriter, v View, way string, f form) {
+	srv.page(w, pageData{View: v, Way: way, Named: way == WayNew, Accepted: srv.accepted(f) != ""})
+}
+
+// wayOn is way where the page v has a page of its own for it, "" where it has
+// none: the app's sign-in for each of its ways, but those nothing is typed
+// on; a device's setup for getting a name and for adding it to an account;
+// and a device waiting to be added, for getting a name in its place.
+func (srv *Server) wayOn(v View, way string) string {
+	app := srv.Shell.cfg.SignIn != nil
+	var has bool
+	switch {
+	case v.Page == PageEnroll:
+		has = !app && way == WayNew
+	case v.Page != PageSetup || srv.Shell.cfg.KeyElsewhere != "":
+	case way == WayNew:
+		has = true
+	case way == WayPhone:
+		has = !v.Store
+	case way == WayPasskey || way == WayRecovery:
+		has = app && !v.Store
+	}
+	if !has {
 		return ""
 	}
-	return wayOf(string(f.get("way")))
+	return way
 }
 
 // onward is where a page goes after its action. Once the box is unlocked
@@ -586,7 +621,7 @@ func (srv *Server) onward(ctx context.Context, w http.ResponseWriter, r *http.Re
 		srv.page(w, pageData{View: v, Proof: fresh, To: to})
 		return
 	}
-	if way := srv.way(f); way != "" && v.Page == PageSetup && v.Notice != "" {
+	if way := srv.wayOn(v, string(f.get("way"))); way != "" && v.Notice != "" {
 		// What it says is shown on the page it was said of.
 		http.Redirect(w, r, "/?way="+way, http.StatusSeeOther)
 		return
@@ -622,11 +657,14 @@ func (srv *Server) pageLocked(w http.ResponseWriter, why string) {
 type pageData struct {
 	View
 	// Style is the pages' style (Config.Style), SignIn the app's sign-in
-	// (Config.SignIn), and Way which of its pages shows, "" its first.
-	Style   template.CSS
-	SignIn  *SignIn
-	Way     string
-	Waiting bool
+	// (Config.SignIn), and Way which of the pages of a way in shows, "" the
+	// first. Named is the page after a name was given, and Accepted whether
+	// the terms were accepted with it.
+	Style           template.CSS
+	SignIn          *SignIn
+	Way             string
+	Named, Accepted bool
+	Waiting         bool
 	// Lasting is why the home cannot answer until the person acts, said
 	// in place of "starting".
 	Lasting string

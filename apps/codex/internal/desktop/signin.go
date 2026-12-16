@@ -297,9 +297,9 @@ func (s *Service) returning(ctx context.Context, handle string) (*holder.Record,
 		return rec, nil
 	}
 	if unnamed {
-		return nil, errors.New("This computer keeps a sign-in whose name it could not read just now. Check its connection and try again, or sign in another way.")
+		return nil, errors.New("This computer keeps a sign-in whose @name it could not read just now. Check its connection and try again, or sign in another way.")
 	}
-	return nil, errors.New("This computer keeps no sign-in of that name. Sign in another way.")
+	return nil, errors.New("This computer keeps no sign-in of that @name. Sign in another way.")
 }
 
 // The account service's pages the app's window opens, by the way of signing

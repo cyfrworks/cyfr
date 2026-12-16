@@ -174,7 +174,7 @@ func TestEnroll_WaitsForTheApprovalThenSaysHello(t *testing.T) {
 	}
 
 	enrollNow(sh, t.Context(), "nobody", time.Second)
-	if v := sh.View(); v.Page != PageEnroll || !strings.Contains(v.Notice, "No account is called @nobody") {
+	if v := sh.View(); v.Page != PageEnroll || !strings.Contains(v.Notice, "No one has @nobody yet.") {
 		t.Fatalf("an unknown name: %+v", v)
 	}
 	go func() {

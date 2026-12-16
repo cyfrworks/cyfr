@@ -328,7 +328,7 @@ func TestScreenShell_TheAppsLockEndsAnUnsavedRecoveryCode(t *testing.T) {
 	programs["docker"] = "case \"$1\" in\ncontext) echo unix:///var/run/docker.sock;;\nps) echo c0ffee;;\ninspect) echo '" + string(container) + "';;\nesac"
 	screenPrograms(t, programs)
 	h.runningScreen = startScreen(t)
-	h.shows(`action="/passphrase"`)
+	h.shows(`href="/?way=new"`)
 
 	drawn := pageCode.FindStringSubmatch(h.posted("/passphrase", url.Values{}))
 	if drawn == nil {
@@ -341,7 +341,7 @@ func TestScreenShell_TheAppsLockEndsAnUnsavedRecoveryCode(t *testing.T) {
 	}
 	h.app.send(mainLocks)
 	h.app.until("locked")
-	if page := h.posted("/", nil); !strings.Contains(page, "No account yet?") {
+	if page := h.posted("/", nil); !strings.Contains(page, "No @name yet?") {
 		t.Fatalf("after the app's lock the account is not to be made again:\n%s", page)
 	}
 	if page := h.posted("/saved", url.Values{"proof": {proof[1]}}); !strings.Contains(page, onlyThatPage) {
@@ -490,7 +490,7 @@ func TestScreenShell_TheNextLockPageNamesTheFolderUpdatedAtItsAddress(t *testing
 	programs["docker"] = "case \"$1\" in\ncontext) echo unix:///var/run/docker.sock;;\nps) echo c0ffee;;\ninspect) echo '" + string(container) + "';;\nesac"
 	screenPrograms(t, programs)
 	h.runningScreen = startScreen(t)
-	h.shows(`action="/passphrase"`)
+	h.shows(`href="/?way=new"`)
 	drawn := pageCode.FindStringSubmatch(h.posted("/passphrase", url.Values{}))
 	if drawn == nil {
 		t.Fatal("no passphrase was drawn")

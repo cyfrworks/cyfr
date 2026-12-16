@@ -742,7 +742,7 @@ func TestASignedOutAccountReturnsByItsNameAndThePrompt(t *testing.T) {
 	}
 	a.press("/return", url.Values{"name": {"bob"}})
 	a.quiet(t)
-	if page := a.page(); !strings.Contains(page, "keeps no sign-in of that name") || strings.Contains(page, "phone") || prompts != 0 {
+	if page := a.page(); !strings.Contains(page, "keeps no sign-in of that @name") || strings.Contains(page, "phone") || prompts != 0 {
 		t.Fatalf("a name not kept here, after %d prompts:\n%s", prompts, page)
 	}
 	// With the account service out of reach the key still opens, as at any

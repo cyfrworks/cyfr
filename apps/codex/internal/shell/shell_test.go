@@ -314,10 +314,10 @@ func TestSetup_WarnsOnceOfEveryUnencryptedDisk(t *testing.T) {
 	}
 }
 
-// The setup page says what the name it asks for is for, and the terms it
-// names are a link the app opens in the person's browser; a box's screen,
-// which has none, shows their address.
-func TestSetup_SaysWhatTheNameIsForAndLinksTheTerms(t *testing.T) {
+// The page that asks the name says what it is, and the terms it names are a
+// link the app opens in the person's browser; a box's screen, which has none,
+// shows their address.
+func TestSetup_SaysWhatTheNameIsAndLinksTheTerms(t *testing.T) {
 	home := newFakeHome(t)
 	home.accounts.Policy = &account.Policy{Version: "2026-10", URL: home.accounts.URL() + "/v1/legal/terms"}
 	b := newBoxAt(t, home, t.TempDir(), home.accounts.URL(), func(c *Config) {
@@ -328,17 +328,16 @@ func TestSetup_SaysWhatTheNameIsForAndLinksTheTerms(t *testing.T) {
 			return http.DefaultTransport.RoundTrip(r)
 		})}
 	})
-	b.shown()
-	page := b.page()
-	if !strings.Contains(page, "It names your account: people add you by it, as @name, to a CYFR or a thread, and what you publish carries it.") {
-		t.Errorf("the name is asked for with no word on what it is for:\n%s", page)
+	page := at(b, "/?way=new")
+	if !strings.Contains(page, "One name for every CYFR. It's yours for life.") {
+		t.Errorf("the name is asked for with no word on what it is:\n%s", page)
 	}
 	terms := home.accounts.Policy.URL
 	if !strings.Contains(page, `The terms are at <span class="code"><a href="`+terms+`" target="_blank" rel="noopener">`+terms+`</a></span>`) {
 		t.Errorf("the terms are no link:\n%s", page)
 	}
 	b.srv.Reachable = func(context.Context) error { return nil }
-	becomesTrue(t, "the screen's setup page", func() bool { page = b.page(); return strings.Contains(page, "The terms are at") })
+	becomesTrue(t, "the screen's setup page", func() bool { page = at(b, "/?way=new"); return strings.Contains(page, "The terms are at") })
 	if !strings.Contains(page, `The terms are at <span class="code">`+terms+`</span>`) {
 		t.Errorf("the box's screen:\n%s", page)
 	}
@@ -425,7 +424,7 @@ func TestSetup_ALostAnswerLandsOnce(t *testing.T) {
 	b.setUp("alice")
 	home.accounts.Lose = 1
 	b.post("/saved", nil)
-	if page := b.page(); !strings.Contains(page, "Your account is not finished") || !strings.Contains(page, "could not be reached") {
+	if page := b.page(); !strings.Contains(page, "Finish getting your @name") || !strings.Contains(page, "could not be reached") {
 		t.Fatalf("the lost answer says nothing:\n%s", page)
 	}
 	ticketOf(t, b.post("/saved", nil), home)
@@ -448,7 +447,7 @@ func TestSetup_ARestartedBoxFinishesWithTheRecoveryCode(t *testing.T) {
 	b.post("/saved", nil)
 
 	again := newBox(t, home, dir)
-	if page := again.page(); !strings.Contains(page, "Finish your account") || !strings.Contains(page, "@alice") {
+	if page := again.page(); !strings.Contains(page, "Finish getting your @name") || !strings.Contains(page, "@alice") {
 		t.Fatalf("the restarted box does not offer to finish:\n%s", page)
 	}
 	home.accounts.Down = false
@@ -484,7 +483,7 @@ func TestSetup_ATakenNameAsksAnother(t *testing.T) {
 	b.setUp("alice")
 	home.accounts.Hold("alice", "per_"+strings.Repeat("0", 64))
 	b.post("/saved", nil)
-	if page := b.page(); !strings.Contains(page, "Someone holds the name @alice") || !strings.Contains(page, `action="/name"`) {
+	if page := b.page(); !strings.Contains(page, "Someone has @alice already.") || !strings.Contains(page, "What should we call you?") || !strings.Contains(page, `action="/name"`) {
 		t.Fatalf("the taken name asks nothing:\n%s", page)
 	}
 	ticketOf(t, b.post("/name", url.Values{"name": {"alice2"}}), home)
@@ -502,7 +501,7 @@ func TestSetup_AReservedNameAsksAnother(t *testing.T) {
 	b := newBox(t, home, t.TempDir())
 	b.setUp(accounttest.Reserved)
 	b.post("/saved", nil)
-	if page := b.page(); !strings.Contains(page, "The name @"+accounttest.Reserved+" is reserved") || !strings.Contains(page, `action="/name"`) {
+	if page := b.page(); !strings.Contains(page, "@"+accounttest.Reserved+" is reserved.") || !strings.Contains(page, `action="/name"`) {
 		t.Fatalf("the reserved name asks nothing:\n%s", page)
 	}
 	ticketOf(t, b.post("/name", url.Values{"name": {"alice2"}}), home)
@@ -685,12 +684,11 @@ func TestSetup_ATermsReadThatFailedIsReadAgain(t *testing.T) {
 		client.Transport = blip
 		c.Client = &client
 	})
-	b.page()
+	at(b, "/?way=new")
 	if !blip.failed.Load() {
 		t.Fatal("the first page read no terms")
 	}
-	b.page()
-	if shown := body(b.post("/passphrase", nil)); !strings.Contains(shown, termsShown) {
+	if shown := at(b, "/?way=new"); !strings.Contains(shown, termsShown) {
 		t.Fatalf("the account service answers the terms now, and the page shows none:\n%s", shown)
 	}
 }
@@ -704,16 +702,16 @@ func TestSetup_TheTermsAreAcceptedFirst(t *testing.T) {
 	terms := home.accounts.URL() + "/v1/legal/terms"
 	home.accounts.Policy = &account.Policy{Version: "2026-10", URL: terms}
 	b := newBox(t, home, t.TempDir())
-	b.page()
-	drawn := b.post("/passphrase", nil)
-	shown := body(drawn)
-	if !strings.Contains(shown, termsShown) || !strings.Contains(drawn.Body.String(), "Be &lt;b&gt;kind&lt;/b&gt;.") {
-		t.Fatalf("the setup page shows no terms, or not as text:\n%s", drawn.Body)
+	asked := b.do(http.MethodGet, "/?way=new", "", nil)
+	if !strings.Contains(body(asked), termsShown) || !strings.Contains(asked.Body.String(), "Be &lt;b&gt;kind&lt;/b&gt;.") {
+		t.Fatalf("the setup page shows no terms, or not as text:\n%s", asked.Body)
 	}
-	p := codeShape.FindStringSubmatch(shown)[1]
-	b.post("/setup", url.Values{"name": {"alice"}, "secret": {p}, "again": {p}})
-	if _, err := os.Stat(b.record); !os.IsNotExist(err) || !strings.Contains(b.page(), "accept the terms") {
-		t.Fatal("setting up without the terms made a key, or said nothing")
+	p := b.shown()
+	for _, fields := range []url.Values{{"name": {"alice"}}, {"name": {"alice"}, "secret": {p}, "again": {p}}} {
+		b.post("/setup", fields)
+		if _, err := os.Stat(b.record); !os.IsNotExist(err) || !strings.Contains(at(b, "/?way=new"), "accept the terms.") {
+			t.Fatal("a name given without the terms made a key, or said nothing")
+		}
 	}
 	b.post("/setup", url.Values{"name": {"alice"}, "secret": {p}, "again": {p}, "accept": {"yes"}})
 	home.accounts.Policy = &account.Policy{Version: "2026-11", URL: terms}
@@ -736,21 +734,74 @@ func TestSetup_ARefusalKeepsTheNameAndSaysItsCause(t *testing.T) {
 	home := newFakeHome(t)
 	home.accounts.Policy = &account.Policy{Version: "2026-10", URL: home.accounts.URL() + "/v1/legal/terms"}
 	b := newBox(t, home, t.TempDir())
-	b.page()
-	p := codeShape.FindStringSubmatch(body(b.post("/passphrase", nil)))[1]
+	at(b, "/?way=new")
+	p := b.shown()
 	home.accounts.Down = true
 	b.post("/setup", url.Values{"name": {"alice"}, "secret": {p}, "again": {p}})
-	if page := b.page(); !strings.Contains(page, "To make your account, accept the terms.") || !strings.Contains(page, `name="name" value="alice"`) {
+	if page := at(b, "/?way=new"); !strings.Contains(page, "To get your @name, accept the terms.") || !strings.Contains(page, `name="name" value="alice"`) {
 		t.Fatalf("an unaccepted setup does not say the terms, or drops the name:\n%s", page)
 	}
 	b.post("/setup", url.Values{"name": {"alice"}, "secret": {p}, "again": {p}, "accept": {"yes"}})
-	page := b.page()
+	page := at(b, "/?way=new")
 	if !strings.Contains(page, "The account service could not be reached at "+home.accounts.URL()+" from this computer. Check its connection, then try again. Nothing was made.") ||
 		strings.Contains(page, "unreachable") || strings.Contains(page, "HTTP 503") || !strings.Contains(page, `name="name" value="alice"`) {
 		t.Fatalf("an account service out of reach is not said in a person's words, or the name is dropped:\n%s", page)
 	}
 	if _, err := os.Stat(b.record); !os.IsNotExist(err) {
 		t.Fatal("a refused setup made a key")
+	}
+}
+
+// The name is asked first, alone, on the box's screen as in the app, and the
+// passphrase on the page after it, once the name is one nobody has: a name
+// someone has, or of another shape, is refused where it was typed, and asks
+// for nothing more. A passphrase that did not serve is said on its own page,
+// the name kept.
+func TestSetup_TheNameIsAskedFirstThenThePassphrase(t *testing.T) {
+	for _, app := range []bool{false, true} {
+		home := newFakeHome(t)
+		var b *box
+		if app {
+			home, b, _ = signingIn(t, nil)
+		} else {
+			b = newBox(t, home, t.TempDir())
+		}
+		home.accounts.Hold("bob", "per_"+strings.Repeat("0", 64))
+		if page := b.page(); !strings.Contains(page, `href="/?way=new"`) || !strings.Contains(page, ">Get your @name</a>") || strings.Contains(page, `name="name"`) {
+			t.Fatalf("app %v: the first page:\n%s", app, page)
+		}
+		for said, name := range map[string]string{"Someone has @bob already.": "bob", "An @name is 1 to 39 of a-z": "Not One"} {
+			w := b.post("/setup", url.Values{"way": {WayNew}, "name": {name}})
+			page := at(b, "/?way=new")
+			if w.Header().Get("Location") != "/?way=new" || !strings.Contains(page, said) || !strings.Contains(page, `value="`+name+`"`) ||
+				!strings.Contains(page, "What should we call you?") || !strings.Contains(page, ">That's me</button>") ||
+				strings.Contains(page, `name="secret"`) || strings.Contains(page, `action="/passphrase"`) {
+				t.Fatalf("app %v: %q went to %q:\n%s", app, name, w.Header().Get("Location"), page)
+			}
+		}
+		asks := func(page string) bool {
+			return strings.Contains(page, "Hello, @alice") && strings.Contains(page, `type="hidden" name="name" value="alice"`) &&
+				!strings.Contains(page, "One name for every CYFR")
+		}
+		if page := body(b.post("/setup", url.Values{"way": {WayNew}, "name": {"@alice"}})); !asks(page) || !strings.Contains(page, "Show the passphrase") {
+			t.Fatalf("app %v: a name nobody has is answered with:\n%s", app, page)
+		}
+		drew := body(b.post("/passphrase", url.Values{"way": {WayNew}, "name": {"alice"}}))
+		m := codeShape.FindStringSubmatch(drew)
+		if m == nil || !asks(drew) || !strings.Contains(drew, `name="again"`) {
+			t.Fatalf("app %v: the passphrase shown:\n%s", app, drew)
+		}
+		if page := body(b.post("/setup", url.Values{"way": {WayNew}, "name": {"alice"}, "secret": {m[1]}, "again": {"another"}})); !asks(page) ||
+			!strings.Contains(page, "The two entries differ.") {
+			t.Fatalf("app %v: two that differ are answered with:\n%s", app, page)
+		}
+		if _, err := os.Stat(b.record); !os.IsNotExist(err) {
+			t.Fatalf("app %v: a key was made before its passphrase served (%v)", app, err)
+		}
+		b.post("/setup", url.Values{"way": {WayNew}, "name": {"alice"}, "secret": {m[1]}, "again": {m[1]}})
+		if code := b.recovery(); !strings.HasPrefix(code, "CYFR-") {
+			t.Fatalf("app %v: the recovery code is %q", app, code)
+		}
 	}
 }
 

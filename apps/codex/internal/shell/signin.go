@@ -43,8 +43,9 @@ type SignIn struct {
 	Leave func()
 }
 
-// The ways of signing in to the app its first page offers, each on a page
-// of its own where it has something to type.
+// The ways in that the first page offers, in the app's sign-in and, WayNew and
+// WayPhone, on a device's setup, each on a page of its own where it has
+// something to type (Server.wayOn).
 const (
 	WayPasskey  = "passkey"
 	WayRecovery = "recovery"
@@ -56,15 +57,6 @@ const (
 // account kept here that was named on the first page, shown only in the answer
 // to that name.
 const wayReturn = "return"
-
-// wayOf is way where it is one of the ways, else "".
-func wayOf(way string) string {
-	switch way {
-	case WayPasskey, WayRecovery, WayNew, WayPhone:
-		return way
-	}
-	return ""
-}
 
 // window makes a key and opens the account service's page for way with it.
 func (s *Shell) window(ctx context.Context, way string, secret, again []byte) {
