@@ -598,6 +598,10 @@ defmodule PrismWeb.CanvasLive do
       >
       </div>
 
+      <%!-- The dock's edge, before what comes and goes: a patch that moved it
+           would end a swipe in progress. --%>
+      <div :if={@dock_edge} id="canvas-dock-edge" class="canvas-dock-edge" aria-hidden="true"></div>
+
       <p
         :if={@layout_unavailable}
         data-canvas-layout="unavailable"
@@ -665,7 +669,6 @@ defmodule PrismWeb.CanvasLive do
           </div>
         </div>
       </nav>
-      <div :if={@dock_edge} id="canvas-dock-edge" class="canvas-dock-edge" aria-hidden="true"></div>
     </div>
     """
   end

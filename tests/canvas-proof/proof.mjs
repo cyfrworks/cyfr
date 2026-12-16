@@ -627,18 +627,16 @@ const CHORD = { next: "Control+Alt+ArrowRight", previous: "Control+Alt+ArrowLeft
 const ACTIVE_APP = '[data-canvas-frame][data-canvas-active="true"]';
 const activeApp = (page) => page.$(ACTIVE_APP).then((el) => el !== null).catch(() => false);
 
-// Where a swipe between threads begins: on the screen's edge, where one is
-// drawn (in the hand, and for a dock that hides by itself), else on the
-// dock's own stretch beside its first item, where no button is. Null with
-// neither: the desk with nothing open.
+// The strip a swipe between threads is made on: the screen's edge, where one
+// is drawn (in the hand, and for a dock that hides by itself), else the
+// dock; its box and, as `x`, a point at its left where no button is. Null
+// with neither: the desk with nothing open.
 const dockStretch = (page) =>
   page.evaluate(() => {
-    const edge = document.getElementById("canvas-dock-edge");
-    const dock = document.getElementById("canvas-dock");
-    const box = (edge || dock)?.getBoundingClientRect();
-    if (!box) return null;
-    const x = edge ? box.x + box.width / 2 : box.x + 4;
-    return { x, y: box.y + box.height / 2 };
+    const strip = document.getElementById("canvas-dock-edge") || document.getElementById("canvas-dock");
+    if (!strip) return null;
+    const box = strip.getBoundingClientRect();
+    return { x: box.x + 4, y: box.y + box.height / 2, right: box.right - 4 };
   }).catch(() => null);
 
 // The shell's page holds the focus, so a key reaches it: a frame's keys
@@ -1004,14 +1002,15 @@ async function stepTwoCanvases(page, name, viewport) {
     });
 }
 
-// A horizontal swipe from the dock or the screen's edge (dockStretch), 160
-// pixels across: a touch swipe (`touch`, Chromium's own touch input) or a
-// pointer drag (`mouse`).
+// A horizontal swipe along the dock or the screen's edge (dockStretch), from
+// end to end and at most 160 pixels, so a pointer stays on it: a touch swipe
+// (`touch`, Chromium's own touch input) or a pointer drag (`mouse`).
 async function swipe(page, pointer, direction) {
   const at = await dockStretch(page);
   if (!at) throw new Error("neither the dock nor the screen's edge could be measured");
-  const { x: from, y } = at;
-  const to = from + (direction === "leftward" ? -160 : 160);
+  const { y } = at;
+  const across = Math.min(160, at.right - at.x);
+  const [from, to] = direction === "leftward" ? [at.right, at.right - across] : [at.x, at.x + across];
   await moving(page, "swipe", direction);
   if (pointer === "touch") {
     const cdp = await page.context().newCDPSession(page);
@@ -1369,7 +1368,7 @@ async function stepDock(page, name, viewport) {
   const hidden = await settled(false);
   const reached = await pressed();
 
-  const before = await shownThread(page);
+  const before = page.url();
   if (hand) {
     const cdp = await page.context().newCDPSession(page);
     const touch = (type, y) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: y === null ? [] : [{ x: viewport.width / 2, y }] });
@@ -1386,7 +1385,7 @@ async function stepDock(page, name, viewport) {
     await page.mouse.move(bar.x + bar.width / 2, bar.y + bar.height / 2, { steps: 4 });
   }
   const again = await settled(false);
-  const stayed = (await shownThread(page)).id === before.id;
+  const stayed = page.url() === before;
   await prefer(false);
   const back = await settled(true);
   await page.click('button[phx-click="close_active_tincture"]:visible');
