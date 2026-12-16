@@ -97,8 +97,8 @@ defmodule PrismWeb.CanvasLive do
   the shell moves replaces the iframe, which loads the page again. Being
   a window, its rectangle reaches every canvas frame in `covered`.
 
-  The dock (`#canvas-dock`) floats over the foot of the page, a Dashboard
-  page's window included, and takes no room of the apps' area. It stands
+  The dock (`#canvas-dock`) floats over the foot of the canvas and takes no
+  room of the apps' area. It stands
   while anything is open and holds nothing else: "Open tinctures", every
   tincture the person has open whoever opened it (`data-canvas-dock-app`,
   the active one marked, a minimised one dimmed, another person's named
