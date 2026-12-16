@@ -3,7 +3,7 @@
 
 defmodule PrismWeb.LoginLiveTest do
   @moduledoc """
-  The sign-in page and the return. "Sign in with your account" mints a
+  The sign-in page and the return. "Sign in with your @name" mints a
   request bound to this browser and sends the browser to the account
   pages' sign page with it; the account pages' answer, handed over from
   the fragment, signs the person in through a one-time ticket bound to
@@ -161,7 +161,7 @@ defmodule PrismWeb.LoginLiveTest do
   } do
     first!(dir)
     {:ok, view, html} = live(conn, ~p"/login")
-    assert html =~ "Sign in with your account"
+    assert html =~ "Sign in with your @name"
     refute_vocabulary(html)
 
     view |> element(~s([data-test="sign-in"])) |> render_click()
@@ -396,7 +396,7 @@ defmodule PrismWeb.LoginLiveTest do
     assert view |> element(~s([data-test="sign-in-error"])) |> render() |> squeezed() =~
              "This browser's passkey is not on your account yet: it waits for approval. " <>
                "Approve its code in the CYFR app or on your CYFR box's screen, in Settings, under " <>
-               "Devices. With neither, press Sign in with your account and then Use your " <>
+               "Devices. With neither, press Sign in with your @name and then Use your " <>
                "passkey: once it is refused there, Use your recovery code shows."
 
     assert has_element?(view, ~s([data-test="sign-in"]))
@@ -1387,11 +1387,11 @@ defmodule PrismWeb.LoginLiveTest do
     refute_vocabulary(html)
   end
 
-  test "Create your account sends the browser to the new-account page with a request bound to it",
+  test "Get your @name sends the browser to the new-account page with a request bound to it",
        %{conn: conn, dir: dir} do
     first!(dir)
     {:ok, view, html} = live(conn, ~p"/login")
-    assert html =~ "Create your account"
+    assert html =~ "Get your @name"
 
     view |> element(~s([data-test="create-account"])) |> render_click()
     assert_push_event(view, "account:hop", %{url: url})

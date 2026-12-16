@@ -6,7 +6,7 @@ defmodule PrismWeb.LoginLive do
   The sign-in page, and the return every request this CYFR mints comes
   back to.
 
-  **Sign in with your account**, or **Create your account**: this CYFR
+  **Sign in with your @name**, or **Get your @name**: this CYFR
   mints a sign-in request bound to this browser, by its session's forgery
   token (`Sanctum.SignIn.request/4`), and the page sends the browser to the
   account pages with it (`account:hop`, the system layer's hop), at the
@@ -545,7 +545,7 @@ defmodule PrismWeb.LoginLive do
     do:
       "This browser's passkey is not on your account yet: it waits for approval. Approve " <>
         "its code in the CYFR app or on your CYFR box's screen, in Settings, under Devices. With " <>
-        "neither, press Sign in with your account and then Use your passkey: once it is " <>
+        "neither, press Sign in with your @name and then Use your passkey: once it is " <>
         "refused there, Use your recovery code shows."
 
   defp sentence(:too_many_waiting),
@@ -800,7 +800,7 @@ defmodule PrismWeb.LoginLive do
               data-test="sign-in"
               class="flex items-center justify-center gap-3 w-full px-4 py-3 bg-indigo-900/60 hover:bg-indigo-900 text-white rounded-lg border border-indigo-700 transition-colors cursor-pointer"
             >
-              Sign in with your account
+              Sign in with your @name
             </button>
             <button
               type="button"
@@ -808,7 +808,7 @@ defmodule PrismWeb.LoginLive do
               data-test="create-account"
               class="w-full px-4 py-3 bg-gray-800 hover:bg-gray-700 text-white rounded-lg border border-gray-700 transition-colors cursor-pointer"
             >
-              Create your account
+              Get your @name
             </button>
           </div>
         </div>

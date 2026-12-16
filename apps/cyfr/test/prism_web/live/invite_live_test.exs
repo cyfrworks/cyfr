@@ -4,8 +4,8 @@
 defmodule PrismWeb.InviteLiveTest do
   @moduledoc """
   `/invite`: the link's code, handed over from the fragment, names who
-  invited and until when, and "Sign in with your account" and "Create
-  your account" each send the browser to the account pages with a sign-in
+  invited and until when, and "Sign in with your @name" and "Get
+  your @name" each send the browser to the account pages with a sign-in
   request holding the code's hash, never the code; the new page is
   offered the name the invitation carries. A code that admits no one is
   one sentence. Each code handed over is read anew, and one that cannot
@@ -51,7 +51,7 @@ defmodule PrismWeb.InviteLiveTest do
            |> String.replace(~r{<time [^>]*data-local.*?</time>}s, "") =~ "UTC"
 
     assert view |> element(~s([data-test="account-host"])) |> render() =~
-             "Your account lives at dir.example. These buttons take you there and bring you back here."
+             "Your @name is kept at dir.example. These buttons take you there and bring you back here."
 
     refute_vocabulary(html)
 
@@ -65,7 +65,7 @@ defmodule PrismWeb.InviteLiveTest do
     assert String.starts_with?(sign, "https://dir.example/account/sign#")
   end
 
-  describe "Create your account" do
+  describe "Get your @name" do
     # The account the newcomer makes at a scripted directory with a
     # passkey, and the answer the new page returns for the request in
     # `url`, as the account pages hand it to the sign-in page.

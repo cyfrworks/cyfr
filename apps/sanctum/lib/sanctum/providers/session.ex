@@ -496,7 +496,7 @@ defmodule Sanctum.Providers.Session do
       refused(
         :not_found,
         :name_unheld,
-        "No account holds @#{name} at cyfr.run: type the name you chose when you made your account"
+        "No one has @#{name} at cyfr.run yet: type the @name you chose"
       )
 
   defp name_refusal(:registry_unavailable, _name),

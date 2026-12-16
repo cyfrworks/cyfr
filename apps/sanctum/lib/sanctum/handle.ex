@@ -106,7 +106,7 @@ defmodule Sanctum.Handle do
       {:error, :invalid_handle} ->
         {:error,
          {:invalid_argument,
-          "That is not a handle: a handle is lowercase letters, digits and single hyphens, " <>
+          "That is not an @name: an @name is lowercase letters, digits and single hyphens, " <>
             "at most 39 characters"}}
 
       {:error, :not_found} ->

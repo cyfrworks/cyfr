@@ -5,8 +5,8 @@ defmodule PrismWeb.SetupLiveTest do
   @moduledoc """
   `/setup`: the setup link's token, handed over from the fragment, opens
   the page while it is the CYFR's current token and unspent, whether
-  people are here or not: "Sign in with your account" and "Create your
-  account" each send the browser to the account pages with a sign-in
+  people are here or not: "Sign in with your @name" and "Get your
+  @name" each send the browser to the account pages with a sign-in
   request holding the token's digest, and a browser signed in here is
   offered "Become an administrator", which signs in the same way. On a
   CYFR that has people it says the CYFR is set up and the link makes one
@@ -35,13 +35,13 @@ defmodule PrismWeb.SetupLiveTest do
     {:ok, view, _html} = live(conn, ~p"/setup")
     html = render_hook(view, "account_token", %{"token" => @token})
 
-    assert html =~ "This link makes your account this CYFR&#39;s administrator."
-    assert html =~ "Sign in with your account"
-    assert html =~ "Create your account"
+    assert html =~ "This link makes you this CYFR&#39;s administrator, with your @name."
+    assert html =~ "Sign in with your @name"
+    assert html =~ "Get your @name"
     refute html =~ "Become an administrator"
 
     assert view |> element(~s([data-test="account-host"])) |> render() =~
-             "Your account lives at dir.example. These buttons take you there and bring you back here."
+             "Your @name is kept at dir.example. These buttons take you there and bring you back here."
 
     refute_vocabulary(html)
 
@@ -54,7 +54,7 @@ defmodule PrismWeb.SetupLiveTest do
     assert String.starts_with?(new, "https://dir.example/account/new#name=&request=")
   end
 
-  test "Create your account offers no name, so the first person's answer asks the registry for the account's name by its identifier and records none while it holds none",
+  test "Get your @name offers no name, so the first person's answer asks the registry for the account's name by its identifier and records none while it holds none",
        %{conn: conn} do
     tls = DirectoryServer.tls()
     DirectoryServer.listen!()
@@ -190,8 +190,8 @@ defmodule PrismWeb.SetupLiveTest do
     {_person, _user} = Sanctum.TestContext.person!(Sanctum.TestContext.local())
     {:ok, view, _html} = live(conn, ~p"/setup")
     html = render_hook(view, "account_token", %{"token" => @token})
-    assert html =~ "Sign in with your account"
-    assert html =~ "Create your account"
+    assert html =~ "Sign in with your @name"
+    assert html =~ "Get your @name"
 
     assert has_element?(view, "h1", "Become an administrator")
     refute has_element?(view, "h1", "Set up CYFR")
@@ -199,10 +199,10 @@ defmodule PrismWeb.SetupLiveTest do
     assert has_element?(
              view,
              ~s([data-test="setup-set-up"]),
-             "This CYFR is already set up. This link makes your account one of its administrators."
+             "This CYFR is already set up. This link makes you one of its administrators, with your @name."
            )
 
-    refute html =~ "This link makes your account this CYFR&#39;s administrator."
+    refute html =~ "This link makes you this CYFR&#39;s administrator, with your @name."
     refute_vocabulary(html)
   end
 
@@ -213,12 +213,12 @@ defmodule PrismWeb.SetupLiveTest do
     html = render_hook(view, "account_token", %{"token" => @token})
 
     assert has_element?(view, ~s([data-test="setup-become"]), "Become an administrator")
-    refute html =~ "Create your account"
+    refute html =~ "Get your @name"
     refute_vocabulary(html)
 
     # One button, and the sentence over it says one.
     assert view |> element(~s([data-test="account-host"])) |> render() =~
-             "Your account lives at dir.example. This button takes you there and brings you back here."
+             "Your @name is kept at dir.example. This button takes you there and brings you back here."
 
     view |> element(~s([data-test="setup-become"])) |> render_click()
     assert_push_event(view, "account:hop", %{url: sign})

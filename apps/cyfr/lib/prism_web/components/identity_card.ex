@@ -27,7 +27,7 @@ defmodule PrismWeb.IdentityCard do
   def card(assigns) do
     ~H"""
     <section data-test="identity" class="space-y-2">
-      <h3 class="text-sm font-medium text-gray-400">Your name</h3>
+      <h3 class="text-sm font-medium text-gray-400">Your @name</h3>
       <p :if={@name} data-test="identity-name" class="text-lg text-white">@{@name}</p>
       <form
         :if={is_nil(@name)}
@@ -36,8 +36,7 @@ defmodule PrismWeb.IdentityCard do
         class="space-y-2"
       >
         <p class="text-sm text-gray-300">
-          Your name is not finished here yet. Type the name you chose for your account, and
-          CYFR checks it with cyfr.run.
+          This CYFR does not know your @name yet. Type it, and CYFR checks it with cyfr.run.
         </p>
         <div class="flex items-center gap-2">
           <span class="text-gray-400">@</span>
@@ -54,7 +53,7 @@ defmodule PrismWeb.IdentityCard do
             phx-disable-with="Checking…"
             class="px-3 py-1.5 text-xs rounded bg-indigo-900 text-indigo-100 border border-indigo-700 hover:bg-indigo-800"
           >
-            Finish your name
+            Finish getting your @name
           </button>
         </div>
         <p :if={@error} role="alert" data-test="identity-name-error" class="text-sm text-red-300">

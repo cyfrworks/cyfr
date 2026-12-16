@@ -668,13 +668,13 @@ defmodule Prima.Refusal do
   defp row(:malformed_answer),
     do: {:unavailable, "The registry's answer could not be read; try again shortly."}
 
-  defp row(:handle_taken), do: {:conflict, "That handle is already taken; pick another."}
+  defp row(:handle_taken), do: {:conflict, "That @name is already taken; pick another."}
 
   defp row(:has_other_handle),
-    do: {:conflict, "Your identity already holds another handle at the registry."}
+    do: {:conflict, "You already have another @name at the registry."}
 
-  defp row(:handle_invalid), do: {:invalid_argument, "The registry does not accept that handle."}
-  defp row(:handle_reserved), do: {:invalid_argument, "That handle is reserved; pick another."}
+  defp row(:handle_invalid), do: {:invalid_argument, "The registry does not accept that @name."}
+  defp row(:handle_reserved), do: {:invalid_argument, "That @name is reserved; pick another."}
 
   defp row(:namespace_reserved),
     do: {:forbidden, "That namespace is reserved at the registry."}
@@ -1612,8 +1612,7 @@ defmodule Prima.Refusal do
 
   # A handle the registry answers no one for, a reserved one included.
   defp row(:handle_not_found),
-    do:
-      {:not_found, "No account with that name yet: check the spelling, or ask them to make one."}
+    do: {:not_found, "No one has that @name yet: check the spelling, or ask them to get one."}
 
   # An account whose head this CYFR could not read fresh within its
   # bound: the person's work here pauses and their session stands, so it

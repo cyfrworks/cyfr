@@ -1006,8 +1006,8 @@ defmodule Compendium.ProviderTest do
 
       # A local publish requires the person's name recorded here; the error must say where.
       refute err_msg(msg) =~ "No push token for namespace 'local'"
-      assert err_msg(msg) =~ "no name recorded here"
-      assert err_msg(msg) =~ "Your name in Settings"
+      assert err_msg(msg) =~ "does not know your @name"
+      assert err_msg(msg) =~ "in Settings, under Your @name"
     end
 
     # The OCI gateway on loopback, answering every request 401: the registry
@@ -1110,7 +1110,7 @@ defmodule Compendium.ProviderTest do
 
       # Resolution succeeded (no claim/credential error); the push then fails only
       # because the local entry itself was never built in this test.
-      refute err_msg(msg) =~ "no name recorded here"
+      refute err_msg(msg) =~ "does not know your @name"
       refute err_msg(msg) =~ "No push token"
       assert err_msg(msg) =~ "Entry not found locally"
     end
@@ -2006,7 +2006,7 @@ defmodule Compendium.ProviderTest do
                })
 
       refute match?(%Prima.Refusal{stage: :admission}, msg)
-      assert err_msg(msg) =~ "no name recorded here"
+      assert err_msg(msg) =~ "does not know your @name"
     end
 
     test "entry.delete denied without :entry_manage", %{restricted_ctx: restricted_ctx} do

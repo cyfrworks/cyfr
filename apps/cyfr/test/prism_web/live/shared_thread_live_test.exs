@@ -314,7 +314,7 @@ defmodule PrismWeb.SharedThreadLiveTest do
     assert has_element?(
              pane,
              "#shared-flash-error",
-             "No account with that name yet: check the spelling, or ask them to make one."
+             "No one has that @name yet: check the spelling, or ask them to get one."
            )
 
     refute_receive {:held, _second}, 500

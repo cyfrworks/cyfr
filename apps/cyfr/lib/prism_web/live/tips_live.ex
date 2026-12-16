@@ -121,7 +121,7 @@ defmodule PrismWeb.TipsLive do
           <strong>Server allowlist</strong> decides who may sign in at all.
         </p>
         <p>
-          Anyone brings people into a thread from the thread itself: <strong>Add someone by name</strong>, or
+          Anyone brings people into a thread from the thread itself: <strong>Add someone by @name</strong>, or
           <strong>Invitation link</strong> for someone who is not here yet.
         </p>
         <p :if={@context.platform_admin}>
