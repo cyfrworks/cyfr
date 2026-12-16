@@ -1637,13 +1637,7 @@ defmodule PrismWeb.ThreadPaneLive do
     end
   end
 
-  defp drop_files(socket) do
-    Enum.reduce(
-      socket.assigns.uploads.attachments.entries,
-      socket,
-      &cancel_upload(&2, :attachments, &1.ref)
-    )
-  end
+  defp drop_files(socket), do: PrismWeb.Uploads.drop(socket, :attachments)
 
   # The files waiting in the box, read and left there: a refused send keeps
   # them, as it keeps the words.

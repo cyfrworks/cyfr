@@ -725,13 +725,7 @@ defmodule PrismWeb.SharedThreadLive do
       {:error, "The files could not be read — nothing was sent."}
   end
 
-  defp drop_files(socket),
-    do:
-      Enum.reduce(
-        socket.assigns.uploads.files.entries,
-        socket,
-        &cancel_upload(&2, :files, &1.ref)
-      )
+  defp drop_files(socket), do: PrismWeb.Uploads.drop(socket, :files)
 
   defp person_name(person) do
     name = person |> String.trim() |> String.trim_leading("@")
