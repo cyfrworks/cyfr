@@ -191,7 +191,7 @@ const Canvas = {
   // frame: a canvas opened after the hook hears its posture and what
   // covers it, and every canvas hears it again when a window settles. The
   // container's own size changes with no window resize when Aqua's panel
-  // docks or closes beside it, and when the list of threads' column goes at
+  // docks or closes beside it, and when the strip of threads goes at
   // connect (a person with no athanor of their own), so the hook watches its
   // size too.
   _watchFrames() {

@@ -342,9 +342,9 @@ async function threadPosition(page, post) {
   });
 }
 
-// The one panel (PrismWeb.AquaPanelLive) and the list of threads beside
-// it: on the desk the list stands at the screen's left edge; in the hand it
-// is the open panel's sheet while the panel's root says `list`.
+// The one panel (PrismWeb.AquaPanelLive) and the list of threads: on the
+// desk the strip's All shows the list over the canvas; in the hand it is
+// the open panel's sheet while the panel's root says `list`.
 const present = (page, selector) => page.locator(selector).count().then((n) => n > 0);
 const chatTab = '#aqua-panel-sheet[data-to="chat"]';
 const aquaTab = '#aqua-panel-sheet[data-to="aqua"]';
@@ -353,27 +353,31 @@ const tab = (page, name) => page.locator('#aqua-panel-sheet [role="tab"]', { has
 // The shared thread picked from the list, its chat tab shown.
 async function openShared(page) {
   const list = page.locator("#aqua-panel-list");
-  if (!(await list.isVisible())) {
+  if (await page.locator("#aqua-strip-all").isVisible()) {
+    await page.locator("#aqua-strip-all").click();
+    await page.waitForSelector('#aqua-panel-root[data-showing="list"]');
+  } else if (!(await list.isVisible())) {
     if (!(await present(page, "#aqua-panel-sheet"))) await page.locator("#aqua-panel-button").click();
     await page.waitForSelector("#aqua-panel-sheet");
     if (!(await list.isVisible())) await page.locator('#aqua-panel-sheet [phx-click="back"]').first().click();
     await list.waitFor({ state: "visible" });
   }
   await list.getByText(setup.thread.title).first().click();
+  await page.waitForSelector('#aqua-panel-root[data-showing="list"]', { state: "detached" });
   await page.waitForSelector("#aqua-panel-sheet[data-to]");
   if (!(await present(page, chatTab))) await tab(page, "Chat").click();
   await page.waitForSelector(`${chatTab} #shared-messages`);
 }
 
-// Where the canvas begins and the list's column ends: one edge on the
-// desk, the screen's own in the hand, where the list takes no column.
+// Where the canvas begins and the strip of threads ends: one edge on the
+// desk, the screen's own in the hand, which has no strip.
 const canvasEdge = (page) => page.evaluate(() => {
-  const list = document.getElementById("aqua-panel-list")?.getBoundingClientRect();
+  const strip = document.getElementById("aqua-strip")?.getBoundingClientRect();
   const canvas = document.querySelector(".canvas-shell")?.getBoundingClientRect();
-  return { hand: window.innerWidth < 1024, list_right: list ? list.right : null, canvas_left: canvas ? canvas.left : null };
+  return { hand: window.innerWidth < 1024, strip_right: strip ? strip.right : null, canvas_left: canvas ? canvas.left : null };
 });
-const afterList = ({ hand, list_right, canvas_left }) =>
-  hand ? canvas_left === 0 : list_right > 0 && Math.abs(canvas_left - list_right) <= 1;
+const afterStrip = ({ hand, strip_right, canvas_left }) =>
+  hand ? canvas_left === 0 : strip_right > 0 && Math.abs(canvas_left - strip_right) <= 1;
 
 async function checkThreadScroll(sender, recipient) {
   const views = [sender, recipient];
@@ -454,9 +458,9 @@ async function checkThreadScroll(sender, recipient) {
   await recipient.page.locator('#shared-add input[name="person"]').focus();
   const addFocused = await threadPosition(recipient.page, next);
 
-  row("thread_scroll", edges.every(afterList) && [...reopened, ...posted, ...reloaded, narrowed, switchFocused, addFocused].every(
+  row("thread_scroll", edges.every(afterStrip) && [...reopened, ...posted, ...reloaded, narrowed, switchFocused, addFocused].every(
     ({ top, end, visible }) => end > 0 && end - top <= 1 && visible,
-  ), "the canvas begins after the list's column; the shared thread opened from the list shows its newest post after reopening the panel, Send from earlier history, reload, narrowing the window, and focusing the state switch and the add field there",
+  ), "the canvas begins after the strip of threads; the shared thread opened from the list shows its newest post after reopening the panel, Send from earlier history, reload, narrowing the window, and focusing the state switch and the add field there",
   { edges, reopened, posted, reloaded, narrowed, switchFocused, addFocused });
 }
 

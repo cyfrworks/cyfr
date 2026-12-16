@@ -4,7 +4,8 @@
 import assert from "node:assert/strict"
 import {afterEach, test} from "node:test"
 
-import SettingsWindow, {settingsOpen} from "../../js/hooks/settings_window.js"
+import SettingsWindow from "../../js/hooks/settings_window.js"
+import {settingsOpen} from "../../js/hooks/cover.js"
 import {desktopKey} from "../../js/hooks/shell_page.js"
 import {AquaPanelKeys} from "../../js/aqua_panel/index.js"
 
@@ -17,6 +18,7 @@ function page({over = false} = {}) {
   const doc = new EventTarget()
   const heard = {closed: 0, focused: 0}
   const el = {
+    id: "settings-overlay",
     querySelector: (selector) =>
       selector === "#settings-close" ? {click: () => (heard.closed += 1)} : {focus: () => (heard.focused += 1)}
   }

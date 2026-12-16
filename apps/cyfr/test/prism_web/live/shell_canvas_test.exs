@@ -5727,6 +5727,26 @@ defmodule PrismWeb.ShellCanvasTest do
       assert said =~ "the layout's playground: the placement must be window"
     end
 
+    # In the hand the playground fills the screen, as a full tincture does.
+    test "in the hand, where it fills the screen, hides the dock by itself while it stands",
+         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
+      playground_canvas!(ctx, user, athanor)
+      tincture!(ctx, "app-dash")
+      page!(ctx, "daily", @page)
+      view = shell!(conn)
+      view |> element("#canvas-hook") |> render_hook("posture", %{"posture" => "hand"})
+      canvas_verb!(view, canvas(view).id, :open, %{"ref" => "t:local.app-dash"})
+      settle!(view, fn -> app_frame(view, "app-dash") end)
+      hides = ~s(#canvas-dock[data-canvas-autohide="true"])
+
+      render_hook(view, "frame_minimise", %{"frame" => app_frame(view, "app-dash").id})
+      assert has_element?(view, hides)
+
+      render_hook(view, "frame_minimise", %{"frame" => "playground"})
+      assert has_element?(view, "#canvas-dock")
+      refute has_element?(view, hides)
+    end
+
     test "is moved, resized, minimised and restored as the person's, written to the layout",
          %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
       playground_canvas!(ctx, user, athanor)

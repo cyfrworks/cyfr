@@ -102,10 +102,11 @@ defmodule Aqua.ThreadList do
   `:title`); nil lists the windows the refresh reads. `tag:` is one tag
   a workspace thread carries, matched whole by the store over every
   thread of theirs before the window, archived ones among them, ASCII
-  letters folded to lower case (`:tag`); nil asks for none. `kind: :workspace`
-  and `archived: false` ask for those threads as such, every one of them,
-  in no window: the list of Aqua's panel, which a press on any of them
-  shows on screen.
+  letters folded to lower case (`:tag`); nil asks for none. `kinds:` asks
+  for those kinds alone, and `archived: false` for those not archived:
+  with both, the workspace threads without the daily ones are read whole,
+  in no window, as the shared threads always are. That is the one read
+  behind Aqua's panel, its strip's order and its counts.
   """
   @spec threads(Context.t(), keyword()) :: {:ok, [entry()]} | {:error, term()}
   def threads(%Context{} = ctx, opts) when is_list(opts) do
@@ -230,15 +231,15 @@ defmodule Aqua.ThreadList do
        when is_binary(athanor_id) and athanor_id != "" and is_binary(user_id) do
     actor = Context.actor(ctx)
     title = opts |> Keyword.get(:title) |> bounded()
-    kind = Keyword.get(opts, :kind)
-    kinds = if kind == :workspace, do: ["workspace"], else: @listed
+    kinds = Keyword.get(opts, :kinds, ThreadListed.kinds() -- [:removed])
+    own = kinds |> Enum.map(&Atom.to_string/1) |> Enum.filter(&(&1 in @listed))
     tag = Keyword.get(opts, :tag)
     windows = if Keyword.get(opts, :archived) == false, do: [false], else: [false, true]
-    query = [kind: kinds, title: title, tag: tag] ++ whole(kind, windows)
+    query = [kind: own, title: title, tag: tag] ++ whole(own, windows)
 
     with {:ok, threads} <- windows(actor, windows, query),
          {:ok, person} <- Listing.person(actor),
-         {:ok, shared} <- shared(ctx.instance, user_id, kind, tag),
+         {:ok, shared} <- shared(ctx.instance, user_id, :shared in kinds, tag),
          {:ok, items} <- items(actor, Users.public_name(ctx.instance, person), threads) do
       shared =
         for %{with: other} = listing <- shared,
@@ -263,13 +264,12 @@ defmodule Aqua.ThreadList do
 
   # The unarchived workspace threads are read whole; every other read is
   # the store's window.
-  defp whole(:workspace, [false]), do: [limit: :none]
-  defp whole(_kind, _windows), do: []
+  defp whole(["workspace"], [false]), do: [limit: :none]
+  defp whole(_own, _windows), do: []
 
   # A shared thread carries no tags, so a search by one reads none.
-  defp shared(_instance, _user_id, :workspace, _tag), do: {:ok, []}
-  defp shared(_instance, _user_id, _kind, tag) when is_binary(tag), do: {:ok, []}
-  defp shared(instance, user_id, _kind, nil), do: Sanctum.SharedThreads.listed(instance, user_id)
+  defp shared(instance, user_id, true, nil), do: Sanctum.SharedThreads.listed(instance, user_id)
+  defp shared(_instance, _user_id, _asked, _tag), do: {:ok, []}
 
   defp bounded(nil), do: nil
   defp bounded(title) when is_binary(title), do: String.slice(title, 0, @title_max)

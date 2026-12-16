@@ -31,14 +31,22 @@
 //
 // `AquaPanelKeys`, on the panel's root, which is drawn open or closed,
 // sends `toggle` on Ctrl+J while no modal prompt is open and Settings does
-// not cover it, and takes the
-// server's `aqua:list`: in the hand it sends `back`, so the sheet shows
-// the list; on the desk, where the list always stands, it puts the focus
-// in the list's search. In the hand, while the open panel shows the list
-// (the root's `data-showing`), the list is the sheet: it takes the focus
-// when it comes in, from the way back, which goes with the sheet's
-// header; and Escape from inside it closes the panel and gives the focus
-// back to the button, as the list's × and the sheet's Escape do.
+// not cover it. While the root says `data-showing="list"` the list is
+// before the person, in the hand the open panel's sheet, on the desk over
+// the canvas, and holds the keyboard (hooks/cover.js). It takes the focus
+// as it comes in: the list itself in the hand, its search on the desk, or
+// its People at the server's `aqua:people`. Escape closes the panel in the
+// hand, the focus back on the button, as the list's × and the sheet's
+// Escape do, and on the desk leaves the list. Left without a pick
+// (`aqua:left`), the focus is the button's that opened it; at a pick, the
+// chosen thread's icon's, which the screen may name a moment later, or
+// All's where the strip does not show it, and in the hand the sheet's.
+//
+// `AquaStrip`, on the desk's strip of threads (`#aqua-strip`), hides the
+// icons that do not fit whole, the latest staying, and marks All with what
+// waits or is new among them. The strip is one list to the keyboard: Tab
+// enters it at today, and the arrows, Home and End walk what is shown,
+// + and All among it. An icon that moves keeps the focus it held.
 //
 // `AquaFloat`, on the closed panel's floating lines (`#aqua-panel-afloat`,
 // inert, so the page under it takes every press), mounts each time the
@@ -60,13 +68,16 @@
 // takes every line away with it: none stays with nothing left to fade it.
 
 import {afloat, area, postureFor, pulled, settled, sheet} from "./geometry.js"
-import {settingsOpen} from "../hooks/settings_window.js"
+import {hold, listOpen, settingsOpen} from "../hooks/cover.js"
 import {localTimes} from "../system_layer/index.js"
 
 const TOP_BAR = "topbar"
 const BUTTON = "aqua-panel-button"
 const PALETTE = "command-palette"
 const LIST = "aqua-panel-list"
+const PEOPLE = "aqua-panel-people"
+const STRIP = "aqua-strip"
+const ALL = "aqua-strip-all"
 const LINE = "[data-afloat-line]"
 const CHAT = "[data-afloat-chat]"
 // The chat's Insert (PrismWeb.SharedThreadLive) while its list is open, and
@@ -381,60 +392,133 @@ export const AquaPanelKeys = {
   mounted() {
     this.showing = this.el.dataset?.showing
     this.onKey = (event) => {
-      if (this.listEscape(event)) {
-        event.preventDefault()
-        focusButton()
-        return this.pushEvent("close", {})
-      }
       if (!isToggle(event) || modalOpen()) return
       event.preventDefault()
       if (settingsOpen()) return
       const sheet = this.el.querySelector("#aqua-panel-sheet")
       // Closing from inside the panel gives focus back to its button, as
       // Escape does; a close from the page leaves focus where it was.
-      const active = typeof document !== "undefined" ? document.activeElement : null
-      if ((sheet && sheet.contains(active)) || this.inListSheet(active)) focusButton()
+      if (sheet && sheet.contains(focused())) focusButton()
       this.pushEvent("toggle", {})
     }
     window.addEventListener("keydown", this.onKey)
-    this.handleEvent("aqua:list", () => {
-      if (postureFor(window.innerWidth) === "hand") return this.pushEvent("back", {})
-      const list = typeof document !== "undefined" && document.getElementById(LIST)
-      if (list) focusIn(list, 'input[type="search"]')
+    const list = byId(LIST)
+    if (list) this.release = hold(list, {open: listOpen, first: "input, button", close: () => this.leave()})
+    this.handleEvent("aqua:people", () => byId(PEOPLE)?.focus())
+    this.handleEvent("aqua:left", ({to}) => {
+      this.landed = null
+      byId(to)?.focus()
     })
   },
 
-  // The way back pressed in the hand hides itself with the sheet's
-  // header; the list it brings in takes the focus.
   updated() {
     const showing = this.el.dataset?.showing
-    if (showing !== this.showing && this.listIsSheet() && typeof document !== "undefined") {
-      document.getElementById(LIST)?.focus()
-    }
+    const turned = showing !== this.showing
     this.showing = showing
+    if (turned && showing === "list") return this.enter()
+    if (turned) this.landed = byId(LIST)
+    this.land()
   },
 
   destroyed() {
     window.removeEventListener("keydown", this.onKey)
+    this.release?.()
   },
 
-  // The open panel shows the list, in the hand, as its sheet.
-  listIsSheet() {
-    return (
-      this.el.dataset?.showing === "list" &&
-      postureFor(window.innerWidth) === "hand" &&
-      this.el.querySelector("#aqua-panel-sheet") !== null
-    )
+  enter() {
+    this.landed = null
+    const list = byId(LIST)
+    if (!list || !listOpen()) return
+    if (inHand()) list.focus()
+    else focusIn(list, 'input[type="search"]')
   },
 
-  inListSheet(target) {
-    return Boolean(target?.closest?.(`#${LIST}`)) && this.listIsSheet()
+  // While the list is open it takes back any focus, so the focus moves
+  // once it has gone (`land`, `aqua:left`).
+  leave() {
+    this.pushEvent(inHand() ? "close" : "leave_list", {})
   },
 
-  // Escape from inside the list while it is the sheet, unless something
-  // inside took it.
-  listEscape(event) {
-    return event.key === "Escape" && !event.defaultPrevented && !event.isComposing && this.inListSheet(event.target)
+  // After a pick the focus goes to the chosen thread and follows it as the
+  // screen turns to it, for as long as it is where this put it, or lost; in
+  // the hand to the sheet, or with the panel closed to its one button.
+  land() {
+    if (!this.landed) return
+    const at = focused()
+    if (at && at !== document.body && at !== this.landed && !(this.landed.id === LIST && this.landed.contains(at))) {
+      this.landed = null
+      return
+    }
+    const icon = byId(STRIP)?.querySelector("[aria-current]")
+    const to = inHand() ? byId("aqua-panel-sheet") || byId(BUTTON) : icon && !icon.closest("[hidden]") ? icon : byId(ALL)
+    if (!to) return
+    this.landed = to
+    to.focus()
+  }
+}
+
+export const AquaStrip = {
+  mounted() {
+    this.onKey = (event) => this.walk(event)
+    this.el.addEventListener("keydown", this.onKey)
+    if (typeof ResizeObserver === "function") {
+      this.sized = new ResizeObserver(() => this.fit())
+      this.sized.observe(this.el)
+    }
+    this.fit()
+  },
+
+  beforeUpdate() {
+    this.held = this.el.contains(focused()) ? focused() : null
+  },
+
+  updated() {
+    // Only a focus the patch lost: one moved elsewhere meanwhile stays.
+    const at = focused()
+    if (this.held && (!at || at === document.body)) this.held.focus()
+    this.held = null
+    this.fit()
+  },
+
+  destroyed() {
+    if (this.sized) this.sized.disconnect()
+  },
+
+  // Today's icon always stands; after it the first that ends past the foot
+  // of the room the strip leaves them goes, with every one after it.
+  fit() {
+    const threads = this.el.querySelector("ul")
+    const all = this.el.querySelector(`#${ALL}`)
+    if (!threads || !all) return
+    const icons = Array.from(threads.children)
+    for (const icon of icons) icon.hidden = false
+    const room = threads.clientHeight
+    const past = icons.findIndex((icon, i) => i > 0 && icon.offsetTop + icon.offsetHeight > room + 1)
+    const hidden = past === -1 ? [] : icons.slice(past)
+    const waits = hidden.some((icon) => icon.dataset.waits)
+    const fresh = hidden.some((icon) => icon.dataset.new)
+    const at = focused()
+    if (hidden.some((icon) => icon.contains(at))) all.focus()
+    for (const icon of hidden) icon.hidden = true
+    all.toggleAttribute("data-waits", waits)
+    all.toggleAttribute("data-new", fresh)
+    all.setAttribute("aria-label", `All your threads${waits ? ", more need you" : fresh ? ", more are new" : ""}`)
+  },
+
+  // What the arrows walk, in order.
+  stops() {
+    return Array.from(this.el.querySelectorAll("button")).filter((button) => !button.closest("[hidden]"))
+  },
+
+  walk(event) {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+    const stops = this.stops()
+    const at = stops.indexOf(event.target)
+    if (at === -1) return
+    const to = {ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: stops.length - 1}[event.key]
+    if (to === undefined) return
+    event.preventDefault()
+    stops[to]?.focus()
   }
 }
 
@@ -496,7 +580,10 @@ function focusIn(root, selector) {
   if (el && typeof el.focus === "function") el.focus()
 }
 
+const byId = (id) => (typeof document !== "undefined" && document.getElementById(id)) || null
+const focused = () => (typeof document !== "undefined" && document.activeElement) || null
+const inHand = () => postureFor(window.innerWidth) === "hand"
+
 function focusButton() {
-  const button = typeof document !== "undefined" && document.getElementById(BUTTON)
-  if (button) button.focus()
+  byId(BUTTON)?.focus()
 }

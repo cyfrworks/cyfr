@@ -50,8 +50,8 @@ defmodule PrismWeb.ShellLive do
   the person's own athanor (`PrismWeb.Focus` with no athanor named).
 
   Above the dock, in the corner (`#aqua-corner`), is Aqua's panel
-  (`PrismWeb.AquaPanelLive`) with its floating icon: CYFR's one panel, which holds the list of the person's threads at the screen's
-  left edge and, for the thread picked, its Aqua tab and, for a shared
+  (`PrismWeb.AquaPanelLive`) with its floating icon: CYFR's one panel, which holds the person's threads, as a strip of icons at the
+  screen's left edge and as a list, and, for the thread picked, its Aqua tab and, for a shared
   thread, its chat tab. The panel is this view's nested LiveView, so it
   too stays while the pages change. It gets no frame's port, and no
   message body enters a frame.
