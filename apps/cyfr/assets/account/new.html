@@ -6,7 +6,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<title>Create your account</title>
+<title>Get your @name</title>
 <link rel="stylesheet" href="account.css">
 <script src="account.js" defer></script>
 </head>
@@ -18,30 +18,30 @@
 <p id="refused-text"></p>
 </section>
 <section id="resume" hidden>
-<h1>Finish creating your account</h1>
-<p>You started creating the account <strong id="resume-name"></strong> in this browser. Type the recovery code you saved to finish.</p>
+<h1>Finish getting your @name</h1>
+<p>You started getting <strong id="resume-name"></strong> in this browser. Type the recovery code you saved to finish.</p>
 <label for="resume-code">Recovery code</label>
 <textarea id="resume-code" rows="3" autocomplete="off" autocapitalize="characters" spellcheck="false"></textarea>
 <div class="actions">
 <button type="button" class="primary" id="resume-continue">Continue</button>
-<button type="button" id="resume-new">Create a different account</button>
+<button type="button" id="resume-new">Get a different @name</button>
 </div>
 <p class="error" id="resume-error" role="alert" hidden></p>
 </section>
 <section id="choose" hidden>
-<h1>Create your account</h1>
-<label for="name">Your name</label>
-<div class="name"><span>@</span><input id="name" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="39"></div>
-<p class="hint">Your name is yours for life. Lowercase letters, digits and hyphens.</p>
+<h1 id="name-title">What should we call you?</h1>
+<div class="name"><span>@</span><input id="name" type="text" aria-labelledby="name-title" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="39"></div>
+<p class="hint">One name for every CYFR. It's yours for life.</p>
+<p class="hint">Lowercase letters, digits and hyphens.</p>
 <div class="terms" id="terms" tabindex="0" role="region" aria-label="The terms" hidden></div>
 <p class="check" id="acceptance"><input type="checkbox" id="accept"> <label for="accept">I accept the <a id="policy-link" target="_blank" rel="noopener noreferrer">terms</a><span id="policy-version"></span></label></p>
-<div class="actions"><button type="button" class="primary" id="create">Create your account</button></div>
+<div class="actions"><button type="button" class="primary" id="create">That's me</button></div>
 <p class="hint">You will be asked where to keep your passkey.</p>
 <p class="error" id="choose-error" role="alert" hidden></p>
 </section>
 <section id="show-code" hidden>
 <h1>Save your recovery code</h1>
-<p>This code is the only way back into your account if you lose your passkeys. Keep it somewhere safe and private. Nobody else holds it.</p>
+<p>If you lose your passkeys, this code is the only way to get your @name back. Keep it somewhere safe and private. Nobody else holds it.</p>
 <p class="code" id="code"></p>
 <div class="actions">
 <button type="button" id="copy">Copy</button>
@@ -51,34 +51,34 @@
 <p class="error" id="code-error" role="alert" hidden></p>
 </section>
 <section id="working" hidden>
-<h1>Creating your account</h1>
+<h1>Getting your @name</h1>
 <p>This takes a moment.</p>
 <p class="error" id="working-error" role="alert" hidden></p>
 <div class="actions"><button type="button" class="primary" id="retry" hidden>Try again</button></div>
 </section>
 <section id="rename" hidden>
 <h1>Choose another name</h1>
-<p>Your account is made, but someone else took that name meanwhile.</p>
-<label for="rename-name">Your name</label>
+<p>Someone else just took that name. The recovery code you saved still works.</p>
+<label for="rename-name">Your @name</label>
 <div class="name"><span>@</span><input id="rename-name" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="39"></div>
 <div class="actions"><button type="button" class="primary" id="rename-submit">Use this name</button></div>
 <p class="error" id="rename-error" role="alert" hidden></p>
 </section>
 <section id="policy-again" hidden>
 <h1>The terms changed</h1>
-<p>Your account is made. Accept the new terms to finish claiming your name.</p>
+<p>Accept the new terms to finish getting your @name.</p>
 <div class="terms" id="terms-again" tabindex="0" role="region" aria-label="The new terms" hidden></div>
 <p class="check"><input type="checkbox" id="accept-again"> <label for="accept-again">I accept the <a id="policy-again-link" target="_blank" rel="noopener noreferrer">terms</a><span id="policy-again-version"></span></label></p>
 <div class="actions"><button type="button" class="primary" id="policy-again-submit">Continue</button></div>
 <p class="error" id="policy-again-error" role="alert" hidden></p>
 </section>
 <section id="done" hidden>
-<h1>Your account is ready</h1>
+<h1>Your @name is ready</h1>
 <p>Your passkey signs you in at any CYFR that admits you.</p>
 <p><a href="devices">See the passkeys and devices on your account</a></p>
 </section>
 <section id="done-return" hidden>
-<h1>Your account is ready</h1>
+<h1>Your @name is ready</h1>
 <p>You will be asked for your passkey once more to sign you in.</p>
 <div class="actions"><button type="button" class="primary" id="continue">Open your CYFR</button></div>
 <p class="error" id="return-error" role="alert" hidden></p>

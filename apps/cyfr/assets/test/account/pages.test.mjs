@@ -1891,7 +1891,7 @@ describe("ways on", () => {
     assert.equal(doc.getElementById("ask").hidden, false)
     doc.getElementById("offer-start").click()
 
-    for (const [typed, said] of [["Not A Name!", "A name is 1 to 39"], ["nobody", "No account has that name."]]) {
+    for (const [typed, said] of [["Not A Name!", "A name is 1 to 39"], ["nobody", "No one has that @name yet."]]) {
       doc.getElementById("offer-name").value = typed
       await doc.getElementById("offer-make").click()
       assert.match(doc.getElementById("offer-error").textContent, new RegExp(said))
@@ -1981,6 +1981,18 @@ describe("ways on", () => {
     assert.match(html("new").match(/<section id="done"[\s\S]*?<\/section>/)[0], /<a href="devices">/)
     for (const page of ["new", "recover"]) assert.doesNotMatch(html(page), /nobody can make you another/i)
     for (const page of ["devices", "add"]) assert.match(html(page), /<div id="ways" hidden>[\s\S]*?href="recover"[\s\S]*?Add a passkey with your recovery code/)
+  })
+
+  test("the new page asks what to call the person, the field read by that question, and asks nobody to make an account", () => {
+    const page = readFileSync(new URL("../../account/new.html", import.meta.url), "utf8")
+    assert.match(page, /<title>Get your @name<\/title>/)
+    const choose = page.match(/<section id="choose" hidden>[\s\S]*?<\/section>/)[0]
+    assert.match(choose, /<h1 id="name-title">What should we call you\?<\/h1>/)
+    assert.match(choose, /<span>@<\/span><input id="name" type="text" aria-labelledby="name-title"/)
+    assert.match(choose, /One name for every CYFR\. It's yours for life\./)
+    assert.match(choose, /id="create">That's me<\/button>/)
+    assert.match(page.match(/<section id="resume" hidden>[\s\S]*?<\/section>/)[0], /<h1>Finish getting your @name<\/h1>/)
+    assert.doesNotMatch(page, /\b(?:creat(?:e|ing)|mak(?:e|ing)) (?:an|your|the) account|\bhandles?\b/i)
   })
 
   test("the sign page's ways on are the recovery code, then a passkey approved elsewhere, each said once and after a refusal alone", () => {

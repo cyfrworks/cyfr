@@ -865,7 +865,7 @@
     name_taken: "That name is taken. Choose another.",
     name_invalid: "A name is 1 to 39 lowercase letters, digits and single hyphens, starting and ending with a letter or digit.",
     policy_changed: "The terms changed. Accept the new terms to finish.",
-    name_unknown: "No account has that name. Check what you typed.",
+    name_unknown: "No one has that @name yet. Check what you typed.",
     not_a_code: "That is not a recovery code. Check what you typed.",
     typo: "That recovery code has a typo. Check each group and try again.",
     code_replaced: "That recovery code no longer works for its account.",
@@ -1690,7 +1690,7 @@
       if (found.error !== "handle_not_found") refuse(found.error);
     }
     /**
-     * "Create your account": draw the recovery secret, sign the genesis with
+     * "That's me": draw the recovery secret, sign the genesis with
      * its key, create the passkey and sign its `add_key` and the two registry
      * requests, all held in memory, and resolve to the code to show. A
      * passkey the browser cannot make, or hands over without its key, rejects
