@@ -21,18 +21,20 @@
 # own prompt, and an account outside the sudo group. Before the second
 # `cyfr up`, the same terminal, older than the docker group the first run
 # joined, runs `cyfr setup` in a labwc of its own on tty1, which opens the
-# installed CYFR app, whose setup screen, pressed on the display, sets up
-# and starts a second CYFR beside it through sg, taken down again. Before
-# the first run, this tree's CYFR app's package is installed, so its
+# installed CYFR app. Signed in there as a new account of the guest's account
+# service, its setup screen, pressed on the display, sets up and starts a
+# second CYFR beside it through sg, which opens signed in, taken down again.
+# Before the first run, this tree's CYFR app's package is installed, so its
 # `cyfr access screen on` finds the app of its release and fetches none. After a reboot labwc and the CYFR app run
-# on tty1 as the screen and show the screen's own setup page (screen-setup.png): with the guest's isolated swtpm it asks
-# for a six-digit PIN and seals the key in the chip; with --no-tpm it
-# shows its six-word passphrase on the screen alone, never to a local
+# on tty1 as the screen and show the screen's own setup page
+# (screen-setup.png), which asks the person's name and then, with the guest's
+# isolated swtpm, a six-digit PIN, and seals the key in the chip; with
+# --no-tpm it shows its six-word passphrase on the screen alone, never to a local
 # read, refuses six digits and takes the passphrase drawn last.
 #
 # The setup page makes the person's account, the box its first device:
-# typed on the guest's keyboard through QMP, a name and the PIN (or
-# passphrase) twice make the box's key and show the account's recovery
+# typed on the guest's keyboard through QMP, a name, then the PIN (or
+# passphrase) twice, make the box's key and show the account's recovery
 # code before anything reaches the box's account service, to the page that
 # typed the PIN alone, never to another local program reading it; "I saved
 # it" makes the account there, lists the box's key in it, claims the name
