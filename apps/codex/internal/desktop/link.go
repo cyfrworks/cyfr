@@ -62,8 +62,7 @@ type Tunnel interface {
 // through is the tunnel to the CYFR at home, opened for its link under
 // key: the one a link was given for and that has not opened (joining), from
 // before its tunnel is made (joinedTo), or the one open (linked). client
-// reaches that CYFR through it. kept is the
-// invitation's code that CYFR's entry keeps (shell.Homes.Join), under mu as
+// reaches that CYFR through it. kept is the invitation's code that CYFR's entry keeps (shell.Homes.Join), under mu as
 // role and secret are.
 type through struct {
 	home, text, key string

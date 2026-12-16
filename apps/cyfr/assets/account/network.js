@@ -8,8 +8,8 @@
 // cookie, a referrer or a secret: every write is self-authenticating.
 //
 // A request with no answer (the network failed, the server answered 5xx, or
-// nothing whole came in ANSWER_MS) is `Unreachable`: it may have landed. So is a directory write's
-// answer that is neither its success nor its refusal (an unreadable 200,
+// nothing whole came in ANSWER_MS) is `Unreachable`: it may have landed. So
+// is a directory write's answer that is neither its success nor its refusal (an unreadable 200,
 // a page a proxy drew). The page that sent a write then sends the same
 // bytes again, and the directory's `exists` is success; a registry claim
 // is reconciled by reading its handle.

@@ -251,8 +251,9 @@ var proxyClient *http.Client
 // proxyFault is what keeps a browser at home, the address the person's
 // proxy serves, from a CYFR: "" when its sign-in page (account.Discover)
 // and the live connection of its pages both come through, by a certificate
-// with a public log's receipt (publicly). It cannot tell which CYFR answers. No connection to home proves nothing, since a
-// machine may not reach its own domain from inside its network.
+// with a public log's receipt (publicly). It cannot tell which CYFR answers.
+// No connection to home proves nothing, since a machine may not reach its own
+// domain from inside its network.
 func proxyFault(ctx context.Context, home string) string {
 	if _, err := account.Discover(ctx, proxyClient, home); err != nil {
 		why := err.Error()
