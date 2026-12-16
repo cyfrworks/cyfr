@@ -10,7 +10,7 @@
 // APPLE_CERTIFICATE (a base64 .p12, opened by APPLE_CERTIFICATE_PASSWORD;
 // APPLE_SIGNING_IDENTITY names it, APPLE_TEAM_ID is its team), embeds
 // APPLE_PROVISIONING_PROFILE (a base64 Developer ID .provisionprofile),
-// which authorises the app's WebAuthn keychain group TEAM.APP_ID.webauthn,
+// which authorises the app's associated domain (PASSKEY_DOMAIN),
 // and notarises with the team's App Store Connect API key: APPLE_API_KEY
 // (the .p8, base64), APPLE_API_KEY_ID and APPLE_API_ISSUER. A
 // rehearsal (--rehearse) takes the same inputs under CYFR_REHEARSAL_*
@@ -22,7 +22,7 @@
 // secure timestamp, the bundled cyfr first: checked again as the verified
 // one, signed, and its signed bytes' SHA-256 kept, which the finished app
 // must hold. CYFR.app gets the main entitlements (V8's JIT, the
-// application and team identifiers, the WebAuthn group, which the
+// application and team identifiers, the associated domain, which the
 // profile must authorise, and the camera, which src/policy.js grants to
 // the Connect page's code reader alone); the four helper apps get
 // the JIT alone; everything else, the bundled cyfr among it, gets none. No
@@ -49,9 +49,16 @@ import {Refused} from "./check-package.mjs"
 import {run, say} from "./run.mjs"
 
 // The app's identifier, the company's (cyfrworks.com) for its product
-// CYFR: the bundle identifier, the profile's app ID and, with the team, the
-// WebAuthn keychain group. Everything else reads it from here.
+// CYFR: the bundle identifier and the profile's app ID. Everything else reads
+// it from here.
 export const APP_ID = "com.cyfrworks.cyfr"
+
+// The account service whose passkeys macOS gives the app, as Safari has
+// them: that host names the app, by its team and APP_ID, in its
+// /.well-known/apple-app-site-association (Apple, Supporting associated
+// domains).
+export const PASSKEY_DOMAIN = "webcredentials:cyfr.run"
+const DOMAINS = "com.apple.developer.associated-domains"
 
 // electron-builder's own copies of the property list reader and of
 // Electron's signing and notarising, the versions package-lock.json pins.
@@ -64,12 +71,9 @@ export const APPLE = ["APPLE_CERTIFICATE", "APPLE_CERTIFICATE_PASSWORD", "APPLE_
 export const REHEARSAL = ["CYFR_REHEARSAL_CERTIFICATE", "CYFR_REHEARSAL_CERTIFICATE_PASSWORD", "CYFR_REHEARSAL_SIGNING_IDENTITY",
   "CYFR_REHEARSAL_TEAM_ID", "CYFR_REHEARSAL_PROVISIONING_PROFILE"]
 
-/** The WebAuthn keychain group the app's passkeys live in, for team. */
-export const webauthnGroup = (team) => `${team}.${APP_ID}.webauthn`
-
 /**
  * The signing inputs in env: {certificate, certificatePassword, identity,
- * team, group, profile (bytes), rehearsed, notary}, notary being the App
+ * team, profile (bytes), rehearsed, notary}, notary being the App
  * Store Connect team key the notary takes, {key (the .p8's text), keyId,
  * issuer}, or null when rehearsed. Throws Refused naming the input, never
  * its value.
@@ -103,17 +107,18 @@ export function signingInputs(env, {rehearse = false} = {}) {
     certificate: env[certificate], certificatePassword: env[certificatePassword],
     // electron-builder takes the identity's name without its kind.
     identity: env[identity].replace(/^Developer ID Application: /, ""),
-    team: env[team], group: webauthnGroup(env[team]), profile: bytes,
+    team: env[team], profile: bytes,
     rehearsed: rehearse, notary
   }
 }
 
 /**
  * Check a decoded provisioning profile (its property list, as plist reads
- * it) against the team and group: a Developer ID profile of that team, for
- * this app, authorising the group, not expired. Throws Refused.
+ * it) against the team: a Developer ID profile of that team, for this app,
+ * authorising PASSKEY_DOMAIN, not expired. Apple writes the capability as
+ * "*", any domain. Throws Refused.
  */
-export function checkProfile(profile, {team, group, now = new Date()}) {
+export function checkProfile(profile, {team, now = new Date()}) {
   const entitlements = profile?.Entitlements ?? {}
   if (profile?.ProvisionsAllDevices !== true) throw new Refused("the provisioning profile is not a Developer ID profile")
   if (!Array.isArray(profile.TeamIdentifier) || !profile.TeamIdentifier.includes(team)) {
@@ -123,23 +128,22 @@ export function checkProfile(profile, {team, group, now = new Date()}) {
   if (entitlements["com.apple.application-identifier"] !== `${team}.${APP_ID}`) {
     throw new Refused(`the provisioning profile is not for ${APP_ID}`)
   }
-  const groups = entitlements["keychain-access-groups"]
-  if (!Array.isArray(groups) || !groups.some((g) => g === group || g === `${team}.*`)) {
-    throw new Refused("the provisioning profile does not authorise the app's WebAuthn group")
+  if (![entitlements[DOMAINS]].flat().some((d) => d === "*" || d === PASSKEY_DOMAIN)) {
+    throw new Refused(`the provisioning profile does not authorise Associated Domains, which the app's passkeys need: in the Apple Developer portal, turn on Associated Domains for ${APP_ID} under Identifiers, then make a new Developer ID profile for it and put that, as base64, in APPLE_PROVISIONING_PROFILE`)
   }
   if (!(profile.ExpirationDate instanceof Date) || profile.ExpirationDate <= now) {
     throw new Refused("the provisioning profile has expired")
   }
 }
 
-/** The entitlements of each kind of signed file, for team and group. */
-export function entitlements(team, group) {
+/** The entitlements of each kind of signed file, for team. */
+export function entitlements(team) {
   return {
     main: {
       "com.apple.security.cs.allow-jit": true,
       "com.apple.application-identifier": `${team}.${APP_ID}`,
       "com.apple.developer.team-identifier": team,
-      "keychain-access-groups": [group],
+      [DOMAINS]: [PASSKEY_DOMAIN],
       "com.apple.security.device.camera": true
     },
     helper: {"com.apple.security.cs.allow-jit": true},
@@ -162,9 +166,9 @@ export function kindOf(app, file) {
 }
 
 /** The three entitlement files, written in dir: {main, helper, none} paths. */
-export function writeEntitlements(dir, team, group) {
+export function writeEntitlements(dir, team) {
   const out = {}
-  for (const [kind, dict] of Object.entries(entitlements(team, group))) {
+  for (const [kind, dict] of Object.entries(entitlements(team))) {
     out[kind] = path.join(dir, `entitlements.${kind}.plist`)
     writeFileSync(out[kind], plist.build(dict))
   }
@@ -299,15 +303,15 @@ const sha256 = (file) => createHash("sha256").update(readFileSync(file)).digest(
 
 /**
  * Check a signed CYFR.app at `app`: every file is of a known kind; it
- * embeds the supplied profile, which checkProfile passes for the team and
- * group and which lists the app's signing certificate; each signature
+ * embeds the supplied profile, which checkProfile passes for the team
+ * and which lists the app's signing certificate; each signature
  * verifies strictly, is by that certificate, hardened and timestamped,
  * with exactly its kind's entitlements as read; the bundled cyfr is the
  * one the build signed, whose SHA-256 is `helper`. Unless `rehearsed`, the
  * app may hold its stapled ticket; a rehearsal staples nothing. Throws
  * Refused naming the first difference.
  */
-export async function checkApp(app, {helper, team, group, profile}, {rehearsed = false} = {}) {
+export async function checkApp(app, {helper, team, profile}, {rehearsed = false} = {}) {
   const code = classify(app, {stapled: !rehearsed}).code
   await run("codesign", ["--verify", "--deep", "--strict", "--verbose=2", app], {what: "CYFR.app's signature does not verify"})
   const embedded = path.join(app, "Contents", "embedded.provisionprofile")
@@ -315,8 +319,8 @@ export async function checkApp(app, {helper, team, group, profile}, {rehearsed =
   try { bytes = readFileSync(embedded) } catch { throw new Refused("CYFR.app embeds no provisioning profile") }
   if (!bytes.equals(profile)) throw new Refused("CYFR.app embeds another provisioning profile")
   const decoded = await decodeProfile(profile)
-  checkProfile(decoded, {team, group})
-  const want = entitlements(team, group)
+  checkProfile(decoded, {team})
+  const want = entitlements(team)
   const dir = mkdtempSync(path.join(tmpdir(), "cyfr-signed-"))
   try {
     // The first certificate of a signature is its signer's.
@@ -463,7 +467,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     const team = process.env[names[3]]
     const profile = Buffer.from(process.env[names[4]] ?? "", "base64")
     if (!team || !profile.length) throw new Refused(`${names[3]} and ${names[4]} are needed`)
-    await checkDmg(positionals[1], {helper: values["cyfr-sha256"], team, group: webauthnGroup(team), profile}, {rehearsed: values.rehearsed})
+    await checkDmg(positionals[1], {helper: values["cyfr-sha256"], team, profile}, {rehearsed: values.rehearsed})
     say(`checked ${path.basename(positionals[1])}${values.rehearsed ? " (rehearsed)" : ""}\n`)
   } catch (e) {
     if (!(e instanceof Refused)) throw e

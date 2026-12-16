@@ -102,7 +102,7 @@ function askerOf(event, contents) {
  * `say`
  * reports what happens, one line a step, for whoever started the app.
  */
-export function startApp({cyfr, keyStore = process.platform === "darwin" || process.platform === "win32", touchIdGroup = "", say = (line) => print(`CYFR: ${line}`), endSelf = () => process.kill(process.pid, "SIGKILL")}) {
+export function startApp({cyfr, keyStore = process.platform === "darwin" || process.platform === "win32", say = (line) => print(`CYFR: ${line}`), endSelf = () => process.kill(process.pid, "SIGKILL")}) {
   ownOutput()
   // Every switch but the few the app takes (policy.js SWITCHES) is
   // refused: the engine would open a debugging port, lift the sandbox or
@@ -1028,7 +1028,11 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
     // The app's pages are dark whatever the system's are, and the account
     // service's, its dialogs and its windows' frames are so beside them.
     else nativeTheme.themeSource = "dark"
-    if (touchIdGroup && process.platform === "darwin") app.configureWebAuthn({touchID: {keychainAccessGroup: touchIdGroup}})
+    // The passkeys Safari uses, through the system's own sheet. macOS gives
+    // them to an app signed for the account service's domain
+    // (scripts/mac-sign.mjs PASSKEY_DOMAIN) and refuses any other at once,
+    // which the page says.
+    if (process.platform === "darwin") app.configureWebAuthn({platformPasskeys: true})
     startCyfr()
   })
 

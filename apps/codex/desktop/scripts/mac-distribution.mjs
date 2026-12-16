@@ -29,7 +29,7 @@
 //     what the recipe parses from it, and a failed call only its exit
 //     status. Everything printed goes through redact() as a second line.
 //     The identity's name and the team ID are in every signed app and are
-//     printed; the profile and the WebAuthn group are shipped inside the app.
+//     printed; the profile is shipped inside the app.
 //   - The packing runs as a worker (build.mjs --worker) handed no secret,
 //     in two phases: the app, packed and signed; then, once this owner has
 //     notarised the app and stapled its ticket, its DMG, made and signed.
@@ -148,7 +148,7 @@ export async function distribute({env, dest, rehearse = false, worker, openssl =
     const phase = async (name, extra = {}) => {
       const config = path.join(work, `${name}.json`)
       writeFileSync(config, JSON.stringify({phase: name, owner, ownerPid: process.pid, identity: inputs.identity, team: inputs.team,
-        group: inputs.group, profile, keychain, rehearsed: inputs.rehearsed, result, ...extra}), {mode: 0o600})
+        profile, keychain, rehearsed: inputs.rehearsed, result, ...extra}), {mode: 0o600})
       await run(worker.command, [...worker.args, "--out", built, "--worker", config],
         {what: `${name === "app" ? "packing and signing the app" : "making and signing its DMG"} failed`, seconds: worker.minutes * 60,
           env: workerEnv, stream: tell})

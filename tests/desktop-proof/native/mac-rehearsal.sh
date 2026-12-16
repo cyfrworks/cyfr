@@ -10,7 +10,8 @@
 #   input      a rehearsal missing an input refuses, naming it
 #   mixed      a rehearsal with an Apple input in its environment refuses
 #   profile    a profile for another app refuses
-#   group      a profile that does not authorise the WebAuthn group refuses
+#   domain     a profile that does not authorise Associated Domains refuses,
+#              saying what to turn on
 #   built      the rehearsed build finishes, its DMG passing the recipe's
 #              own check: every signature the identity's, hardened and
 #              timestamped, with its kind's entitlements, the profile
@@ -23,9 +24,9 @@
 #              acceptance, and passes the rehearsal's
 #
 # What it cannot show, needing Apple: that the real .p12 imports and its
-# password opens it; that the real profile authorises the group when the
+# password opens it; that the real profile authorises the domain when the
 # app launches; Apple's notarisation and its ticket; Gatekeeper's first
-# launch of a downloaded copy; Touch ID.
+# launch of a downloaded copy; a passkey of Safari's signing in.
 #
 # Usage: bash tests/desktop-proof/native/mac-rehearsal.sh CYFR
 # CYFR is the cyfr the Apple silicon package carries. It runs on a
@@ -106,7 +107,7 @@ bounded 60 "trusting the identity" sudo security add-trusted-cert -d -r trustRoo
   { echo "rehearsal: the identity is not trusted" >&2; exit 1; }
 
 # A profile signed by the identity: KIND is good, app (another app's) or
-# group (one that does not authorise the WebAuthn group).
+# domain (one that does not authorise Associated Domains).
 profile() {
   node --input-type=module - "$1" "$RUN/cert.der" "$TEAM" "$RUN/$1.plist" "$DESKTOP" <<'EOF' &&
 import {readFileSync, writeFileSync} from "node:fs"
@@ -125,14 +126,14 @@ writeFileSync(out, plist.build({
   Entitlements: {
     "com.apple.application-identifier": `${team}.${kind === "app" ? `${APP_ID}.other` : APP_ID}`,
     "com.apple.developer.team-identifier": team,
-    "keychain-access-groups": [kind === "group" ? `${team}.${APP_ID}.other` : `${team}.*`]
+    ...(kind === "domain" ? {} : {"com.apple.developer.associated-domains": "*"})
   }
 }))
 EOF
   /usr/bin/openssl smime -sign -binary -nodetach -outform der -signer "$RUN/cert.pem" -inkey "$RUN/key.pem" \
     -in "$RUN/$1.plist" -out "$RUN/$1.provisionprofile" && base64 -i "$RUN/$1.provisionprofile"
 }
-GOOD=$(profile good) && OTHER_APP=$(profile app) && OTHER_GROUP=$(profile group) || { echo "rehearsal: the profiles were not made" >&2; exit 1; }
+GOOD=$(profile good) && OTHER_APP=$(profile app) && NO_DOMAIN=$(profile domain) || { echo "rehearsal: the profiles were not made" >&2; exit 1; }
 
 # Every rehearsal input, as the build reads them; none of Apple's.
 for name in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_TEAM_ID APPLE_PROVISIONING_PROFILE \
@@ -164,7 +165,7 @@ refused mixed "a rehearsal takes no Apple input, and APPLE_API_KEY is set" APPLE
 APP_ID=$(cd "$DESKTOP" && node --input-type=module -e 'import {APP_ID} from "./scripts/mac-sign.mjs"; console.log(APP_ID)') ||
   { echo "rehearsal: the app's identifier was not read" >&2; exit 1; }
 refused profile "the provisioning profile is not for $APP_ID" CYFR_REHEARSAL_PROVISIONING_PROFILE="$OTHER_APP"
-refused group "the provisioning profile does not authorise the app's WebAuthn group" CYFR_REHEARSAL_PROVISIONING_PROFILE="$OTHER_GROUP"
+refused domain "the provisioning profile does not authorise Associated Domains" CYFR_REHEARSAL_PROVISIONING_PROFILE="$NO_DOMAIN"
 
 DMG="$RUN/dist/cyfr-desktop_0.0.0-rehearsal_darwin_arm64.dmg"
 # The build's own lines as they come, for the record of where it is.

@@ -55,6 +55,7 @@ function reset({relaunch = false} = {}) {
     world.keys = {available: true, login: 1}
   }
   world.switches = []
+  world.passkeys = []
   world.nativeTheme.themeSource = "system"
   world.loads = []
   world.agents = []
@@ -317,7 +318,7 @@ world.app = Object.assign(new EventEmitter(), {
     hasSwitch: (name) => ({"screen-project": world.screen, quit: world.quitSwitch,
       updated: world.updatedSwitch})[name] !== undefined,
     appendSwitch: (...a) => world.switches.push(a)},
-  enableSandbox() {}, configureWebAuthn() {},
+  enableSandbox() {}, configureWebAuthn: (options) => world.passkeys.push(options),
   // Taken unless another app of this account holds it (world.lockHeld).
   requestSingleInstanceLock(data) {
     world.lockAsked.push(data)
@@ -1049,12 +1050,12 @@ test("a key that could not be kept is none cyfr is given, and the app says so", 
   assert.ok(said.includes("the system's key store kept no key for this app"), said.join("; "))
 })
 
-test("on macOS and Windows the app keeps its key under the system's key store by itself, and on Linux it asks that store nothing", async () => {
+// The app started on each system as a person starts it, with no switch:
+// this test's path reads as one on Windows.
+async function onEachSystem(check) {
   const platform = Object.getOwnPropertyDescriptor(process, "platform"), argv = process.argv
-  for (const [system, uses] of [["darwin", true], ["win32", true], ["linux", false]]) {
+  for (const system of ["darwin", "win32", "linux"]) {
     Object.defineProperty(process, "platform", {...platform, value: system})
-    // The app as a person starts it, with no switch: this test's path
-    // reads as one on Windows.
     process.argv = argv.slice(0, 1)
     try {
       reset()
@@ -1062,15 +1063,26 @@ test("on macOS and Windows the app keeps its key under the system's key store by
       await settled()
       child.say({type: "ready", url: READY, update: UPDATE})
       await settled()
-      assert.equal(child.heard[0].type, "store", system)
-      assert.equal("key" in child.heard[0], uses, system)
-      assert.equal(existsSync(keyFile()), uses, system)
+      check(system)
     } finally {
       Object.defineProperty(process, "platform", platform)
       process.argv = argv
     }
   }
-})
+}
+
+test("on macOS and Windows the app keeps its key under the system's key store by itself, and on Linux it asks that store nothing", () =>
+  onEachSystem((system) => {
+    const uses = system !== "linux"
+    assert.equal(child.heard[0].type, "store", system)
+    assert.equal("key" in child.heard[0], uses, system)
+    assert.equal(existsSync(keyFile()), uses, system)
+  }))
+
+// The passkeys Safari has, and none kept in the app beside them: with both,
+// the engine asks the app which to use. Only macOS has the setting.
+test("on macOS the app takes the system's own passkeys alone", () =>
+  onEachSystem((system) => assert.deepEqual(world.passkeys, system === "darwin" ? [{platformPasskeys: true}] : [], system)))
 
 // ---- the rail ----
 

@@ -64,7 +64,7 @@ function rig(t, {failAt = "", worker = "ok", ps = "", searchList = "/Users/runne
   writeFileSync(path.join(dir, "profile.plist"), plist.build({
     ProvisionsAllDevices: true, TeamIdentifier: [team], ExpirationDate: new Date(Date.now() + 86400000),
     Entitlements: {"com.apple.application-identifier": `${team}.${APP_ID}`, "com.apple.developer.team-identifier": team,
-      "keychain-access-groups": [`${team}.*`]}
+      "com.apple.developer.associated-domains": "*"}
   }))
   writeFileSync(path.join(dir, "secrets.json"), JSON.stringify(secrets))
   // Every stand-in echoes every secret before it answers, as a tool that

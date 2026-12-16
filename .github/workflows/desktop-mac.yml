@@ -6,7 +6,7 @@ name: Mac distribution
 # The CYFR app's Mac package as a person downloads it, for Apple silicon
 # (CYFR builds nothing for Intel Macs), built on an Apple silicon runner
 # with the repository's Apple inputs: signed with the Developer ID identity, the
-# provisioning profile that authorises its WebAuthn group embedded,
+# provisioning profile that authorises its passkeys' domain embedded,
 # notarised under the team's account and stapled, then checked
 # (apps/codex/desktop/scripts/mac-sign.mjs), installed on the runner and
 # smoked (tests/desktop-proof/native/mac.sh), so a profile that does not

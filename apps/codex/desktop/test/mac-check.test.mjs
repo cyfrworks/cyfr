@@ -15,7 +15,7 @@ import {test as anyTest} from "node:test"
 import {fileURLToPath} from "node:url"
 
 import {Refused} from "../scripts/check-package.mjs"
-import {APP_ID, checkApp, entitlements, notarize, webauthnGroup} from "../scripts/mac-sign.mjs"
+import {APP_ID, checkApp, entitlements, notarize} from "../scripts/mac-sign.mjs"
 
 // The stand-ins are shell scripts, a Mac's or Linux's.
 const test = (name, fn) => anyTest(name, {skip: process.platform === "win32"}, fn)
@@ -23,7 +23,6 @@ const test = (name, fn) => anyTest(name, {skip: process.platform === "win32"}, f
 const desktop = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
 const plist = createRequire(path.join(desktop, "node_modules", "app-builder-lib", "package.json"))("plist")
 const team = "AB12CD34EF"
-const group = webauthnGroup(team)
 const profile = Buffer.from([0x30, 0x82, 0x00, 0x20])
 const leaf = Buffer.from("the app's signing certificate")
 const thin64 = Buffer.from([0xcf, 0xfa, 0xed, 0xfe, 1, 2, 3, 4])
@@ -55,12 +54,12 @@ function rig(t, {ent = {}, bare = ""} = {}) {
   put("Contents/Resources/LICENSES.chromium.html", "<html/>")
   const bin = path.join(dir, "bin")
   mkdirSync(bin)
-  writeFileSync(path.join(dir, "main.xml"), plist.build(entitlements(team, group).main))
+  writeFileSync(path.join(dir, "main.xml"), plist.build(entitlements(team).main))
   writeFileSync(path.join(dir, "leaf"), leaf)
   writeFileSync(path.join(dir, "profile.xml"), plist.build({ProvisionsAllDevices: true, TeamIdentifier: [team],
     ExpirationDate: new Date(Date.now() + 86400000), DeveloperCertificates: [leaf],
     Entitlements: {"com.apple.application-identifier": `${team}.${APP_ID}`, "com.apple.developer.team-identifier": team,
-      "keychain-access-groups": [group]}}))
+      "com.apple.developer.associated-domains": "*"}}))
   const cases = Object.entries(ent).map(([name, how]) => `  */${name}) ${how === "exit73" ? "exit 73" : "echo '<plist><dict><key>'; exit 0"} ;;`).join("\n")
   writeFileSync(path.join(bin, "codesign"), `#!/bin/sh
 eval "file=\\$$#"
@@ -87,7 +86,7 @@ exit 1
     const before = process.env.PATH
     process.env.PATH = `${bin}:${before}`
     try {
-      await checkApp(app, {helper, team, group, profile}, {rehearsed})
+      await checkApp(app, {helper, team, profile}, {rehearsed})
     } finally {
       process.env.PATH = before
     }
