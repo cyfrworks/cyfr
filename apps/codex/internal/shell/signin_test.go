@@ -196,9 +196,9 @@ func TestSignIn_AnAccountKeptHereReturnsByItsNameThenItsPassphrase(t *testing.T)
 	if got.kept, err = holder.NewSoftware([]byte(p)); err != nil {
 		t.Fatal(err)
 	}
-	b.post("/return", url.Values{"name": {"bob"}})
-	if page := b.page(); !strings.Contains(page, "Nobody of that name is kept here.") || strings.Contains(page, `type="password"`) {
-		t.Fatalf("a name nobody has here:\n%s", page)
+	refused := b.post("/return", url.Values{"name": {"bob"}})
+	if page := b.page(); refused.Header().Get("Location") != "/" || !strings.Contains(page, "Nobody of that name is kept here.") || strings.Contains(page, `type="password"`) {
+		t.Fatalf("a name nobody has here is answered %d:\n%s\n%s", refused.Code, body(refused), page)
 	}
 	asks := func(page string) bool {
 		return strings.Contains(page, "Sign in as @ada") && strings.Contains(page, `name="name" value="ada"`) && strings.Contains(page, `name="secret"`)
