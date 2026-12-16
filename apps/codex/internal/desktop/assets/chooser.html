@@ -52,12 +52,13 @@
 <button id="make" hidden>Make this change</button><button id="keep" class="quiet" hidden>Keep it as it is</button>
 <button id="leave" class="quiet">Back</button>
 </section>
+<section id="ask" hidden>
+<h1>Join this CYFR as <span id="me"></span>?</h1>
+<button id="yes">Join</button><button id="no" class="quiet">Not now</button>
+</section>
 <section id="road" hidden>
-<h1>Sign in to the CYFR at <span class="code" id="open"></span></h1>
-<button id="again" hidden>Try again</button>
-<button id="passkey">Sign in with your passkey</button>
-<p id="either">No passkey on this computer, or you would rather not use one? Use this computer's own key, opened with its PIN or six-word passphrase.</p>
-<button id="words" class="quiet">Use this computer's key</button>
+<h1>The CYFR at <span class="code" id="open"></span></h1>
+<button id="words">Use this device's key</button>
 </section>
 <section id="join" hidden>
 <h1>Let this computer into the CYFR at <span class="code" id="joining"></span></h1>
@@ -71,13 +72,6 @@
 <p id="waiting" role="status">Waiting to be let in. This app asks again about every 13 seconds, so once a device there allows this computer, the CYFR opens here within about that.</p>
 <p id="relay" role="alert" hidden>This computer cannot reach the link's relay. Check its connection: the app keeps asking.</p>
 <button id="unjoin" class="quiet">Cancel</button>
-</section>
-<section id="confirm" hidden>
-<h1>Check the account service</h1>
-<p>The CYFR at <b class="code" id="named"></b> signs you in at the account service</p>
-<p class="code" id="service"></p>
-<p>That is not cyfr.run. Go on only if you expected this address.</p>
-<button id="approve">Go on</button><button id="decline" class="quiet">Cancel</button>
 </section>
 <p id="notice" role="status"></p>
 </div>

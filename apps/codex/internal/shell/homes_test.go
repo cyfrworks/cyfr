@@ -48,7 +48,7 @@ func TestTheListKeepsEachCYFRsStandingApart(t *testing.T) {
 	f := Homes(filepath.Join(t.TempDir(), "homes.json"))
 
 	// Selecting writes nothing; nor does a refused first hello's forget.
-	sel, err := f.Select(a, "https://cyfr.run", true, Typed)
+	sel, err := f.Select(a, Typed)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,45 +58,38 @@ func TestTheListKeepsEachCYFRsStandingApart(t *testing.T) {
 	if _, err := os.Stat(string(f)); !os.IsNotExist(err) {
 		t.Fatalf("a selection neither opened nor admitted wrote the list (%v)", err)
 	}
-	if err := sel.Commit(""); err != nil {
+	if err := sel.Commit(); err != nil {
 		t.Fatal(err)
 	}
 	admit(t, sel, "pcl_a", `{"a":1}`)
-	atA := ClientRecord{Directory: "https://cyfr.run", ClientID: "pcl_a", Certificate: json.RawMessage(`{"a": 1}`), Generation: 2}
+	atA := ClientRecord{Name: "CYFR", ClientID: "pcl_a", Certificate: json.RawMessage(`{"a": 1}`), Generation: 2}
 	if l := listOf(t, f); !sameRecord(l.Homes[a], atA) || l.Last != a {
 		t.Fatalf("the CYFR opened and admitted is %+v, last %q", l.Homes[a], l.Last)
 	}
 
 	// Another CYFR, admitted before it was opened: added by its admission,
 	// and selected last once opened; the first keeps its client.
-	other, _ := f.Select(b, "https://accounts.example.com", true, Typed)
+	other, _ := f.Select(b, Typed)
 	admit(t, other, "pcl_b", `{"b":1}`)
-	if err := other.Commit(""); err != nil {
+	if err := other.Commit(); err != nil {
 		t.Fatal(err)
 	}
 	l := listOf(t, f)
-	if !sameRecord(l.Homes[a], atA) || l.Homes[b].ClientID != "pcl_b" || l.Homes[b].Directory != "https://accounts.example.com" ||
+	if !sameRecord(l.Homes[a], atA) || l.Homes[b].ClientID != "pcl_b" || l.Homes[b].Name != "CYFR 2" ||
 		l.Homes[b].Generation != 3 || l.Last != b {
 		t.Fatalf("a second CYFR made the list %+v", l)
 	}
 
-	// The same CYFR again, under a directory approved now: its client
-	// stays and the directory is the new one.
-	again, _ := f.Select(a, "https://accounts.example.com", true, Typed)
-	if c, _ := again.Load(); c.ClientID != "pcl_a" || c.Directory != "https://accounts.example.com" {
-		t.Fatalf("a new directory for the same CYFR dropped its client: %+v", c)
+	// The same CYFR again: its client and its name stay.
+	again, _ := f.Select(a, Typed)
+	if c, _ := again.Load(); c.ClientID != "pcl_a" {
+		t.Fatalf("the same CYFR selected again dropped its client: %+v", c)
 	}
-	if err := again.Commit(""); err != nil {
+	if err := again.Commit(); err != nil {
 		t.Fatal(err)
 	}
-	if l := listOf(t, f); l.Homes[a].ClientID != "pcl_a" || l.Homes[a].Directory != "https://accounts.example.com" || l.Last != a {
+	if l := listOf(t, f); !sameRecord(l.Homes[a], atA) || l.Last != a {
 		t.Fatalf("committed %+v", l)
-	}
-	if err := f.EndApproval(a, ""); err != nil {
-		t.Fatal(err)
-	}
-	if l := listOf(t, f); l.Homes[a].Directory != "" || l.Homes[a].ClientID != "pcl_a" || l.Homes[b].Directory == "" {
-		t.Fatalf("the approval did not end alone: %+v", l)
 	}
 
 	// A folder's CYFR: the address is that folder's, never a CYFR
@@ -105,13 +98,13 @@ func TestTheListKeepsEachCYFRsStandingApart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := here.Commit(""); err != nil {
+	if err := here.Commit(); err != nil {
 		t.Fatal(err)
 	}
 	if l := listOf(t, f); !sameRecord(l.Homes[box], ClientRecord{Project: "/home/ada/cyfr", Generation: 4}) || l.Last != box {
 		t.Fatalf("the folder's CYFR is %+v", l)
 	}
-	if _, err := f.Select(box, "https://cyfr.run", true, Typed); err == nil || !strings.Contains(err.Error(), "/home/ada/cyfr") {
+	if _, err := f.Select(box, Typed); err == nil || !strings.Contains(err.Error(), "/home/ada/cyfr") {
 		t.Fatalf("a folder's entry was taken as a CYFR elsewhere: %v", err)
 	}
 	if _, err := f.SelectLocal(box, "/home/ada/other", Typed); err == nil {
@@ -127,14 +120,14 @@ func TestTheListKeepsEachCYFRsStandingApart(t *testing.T) {
 func TestAWriterOfAnEntryGoneWritesNothing(t *testing.T) {
 	const a = "https://a.example.com"
 	f := Homes(filepath.Join(t.TempDir(), "homes.json"))
-	sel, _ := f.Select(a, "https://cyfr.run", true, Typed)
-	if err := sel.Commit(""); err != nil {
+	sel, _ := f.Select(a, Typed)
+	if err := sel.Commit(); err != nil {
 		t.Fatal(err)
 	}
 	admit(t, sel, "pcl_a", `{"a":1}`)
 	removeAt(t, f, a)
 	admit(t, sel, "pcl_a", `{"a":2}`)
-	if err := sel.Commit(""); err == nil {
+	if err := sel.Commit(); err == nil {
 		t.Fatal("a selection of an entry gone committed")
 	}
 	if l := listOf(t, f); len(l.Homes) != 0 || l.Last != "" {
@@ -155,12 +148,12 @@ func removeAt(t *testing.T, f Homes, home string) {
 func TestALateRenewalLeavesANewerAdmission(t *testing.T) {
 	const a = "https://a.example.com"
 	f := Homes(filepath.Join(t.TempDir(), "homes.json"))
-	first, _ := f.Select(a, "https://cyfr.run", true, Typed)
-	if err := first.Commit(""); err != nil {
+	first, _ := f.Select(a, Typed)
+	if err := first.Commit(); err != nil {
 		t.Fatal(err)
 	}
-	old, _ := f.Select(a, "https://cyfr.run", true, Typed)
-	replacement, _ := f.Select(a, "https://cyfr.run", true, Typed)
+	old, _ := f.Select(a, Typed)
+	replacement, _ := f.Select(a, Typed)
 	admit(t, replacement, "pcl_new", `{"client":"new"}`)
 	if err := old.Update(func(c *ClientRecord) bool { c.Certificate = json.RawMessage(`{"client":"old"}`); return true }); err != nil {
 		t.Fatal(err)
@@ -182,22 +175,22 @@ func TestALateRenewalLeavesANewerAdmission(t *testing.T) {
 func TestASelectionOfAnAddressThatCameAndWentAddsNothing(t *testing.T) {
 	const a = "https://a.example.com"
 	f := Homes(filepath.Join(t.TempDir(), "homes.json"))
-	pending, _ := f.Select(a, "https://cyfr.run", true, Typed)
-	added, _ := f.Select(a, "https://cyfr.run", true, Typed)
-	if err := added.Commit(""); err != nil {
+	pending, _ := f.Select(a, Typed)
+	added, _ := f.Select(a, Typed)
+	if err := added.Commit(); err != nil {
 		t.Fatal(err)
 	}
 	removeAt(t, f, a)
 	admit(t, pending, "pcl_late", `{"client":"late"}`)
-	if err := pending.Commit(""); err == nil {
+	if err := pending.Commit(); err == nil {
 		t.Fatal("a selection of an address that came and went committed")
 	}
 	if l := listOf(t, f); len(l.Homes) != 0 || l.Last != "" {
 		t.Fatalf("a late writer recreated the entry: %+v", l)
 	}
 	// A selection begun after, of the same address, adds it.
-	again, _ := f.Select(a, "https://cyfr.run", true, Typed)
-	if err := again.Commit(""); err != nil {
+	again, _ := f.Select(a, Typed)
+	if err := again.Commit(); err != nil {
 		t.Fatal(err)
 	}
 	if l := listOf(t, f); l.Last != a || len(l.Gone) != 0 {
@@ -217,8 +210,8 @@ func TestASelectionBegunFromARowAddsNoCYFR(t *testing.T) {
 		t.Fatalf("a row the list does not hold was taken: %v", err)
 	}
 	keep := func() Row {
-		sel, _ := f.Select(a, "https://cyfr.run", true, Typed)
-		if err := sel.Commit(""); err != nil {
+		sel, _ := f.Select(a, Typed)
+		if err := sel.Commit(); err != nil {
 			t.Fatal(err)
 		}
 		row, _, err := f.Row(a)
@@ -228,8 +221,7 @@ func TestASelectionBegunFromARowAddsNoCYFR(t *testing.T) {
 		return row
 	}
 	forget := func() {
-		rec, _, _ := f.Forgetting(a)
-		if err := f.Forgotten(a, rec.Generation); err != nil {
+		if err := f.Forget(a); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -242,7 +234,7 @@ func TestASelectionBegunFromARowAddsNoCYFR(t *testing.T) {
 
 	row := keep()
 	forget()
-	if _, err := f.Select(a, "https://cyfr.run", true, row); !IsUnkept(err) {
+	if _, err := f.Select(a, row); !IsUnkept(err) {
 		t.Fatalf("a row forgotten before its selection began was selected: %v", err)
 	}
 	if _, err := f.SelectLocal(a, "/home/ada/cyfr", row); !IsUnkept(err) {
@@ -250,17 +242,17 @@ func TestASelectionBegunFromARowAddsNoCYFR(t *testing.T) {
 	}
 	unheld("a selection of a row forgotten")
 
-	sel, err := f.Select(a, "https://cyfr.run", true, keep())
+	sel, err := f.Select(a, keep())
 	if err != nil {
 		t.Fatal(err)
 	}
 	forget()
-	if err := sel.Commit(""); err == nil {
+	if err := sel.Commit(); err == nil {
 		t.Fatal("a commit of a row forgotten meanwhile was taken")
 	}
 	unheld("a commit")
 
-	sel, _ = f.Select(a, "https://cyfr.run", true, keep())
+	sel, _ = f.Select(a, keep())
 	forget()
 	if err := sel.Update(func(r *ClientRecord) bool {
 		r.ClientID, r.Certificate = "pcl_a", json.RawMessage(`{"a": 1}`)
@@ -270,11 +262,11 @@ func TestASelectionBegunFromARowAddsNoCYFR(t *testing.T) {
 	}
 	unheld("an admission")
 
-	kept, err := f.Select(a, "https://cyfr.run", true, keep())
+	kept, err := f.Select(a, keep())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := kept.Commit(""); err != nil {
+	if err := kept.Commit(); err != nil {
 		t.Fatalf("a CYFR the list holds was refused: %v", err)
 	}
 	if l := listOf(t, f); l.Last != a || len(l.Homes) != 1 {
@@ -291,7 +283,6 @@ func TestAListItCannotReadIsRefusedAndKept(t *testing.T) {
 		"a second list after it": `{"version":1,"homes":{},"generations":0}{"version":1,"homes":{},"generations":0}`,
 		"a gone entry held":      `{"version":1,"homes":{"https://a.example.com":{"generation":1}},"generations":2,"gone":{"https://a.example.com":2}}`,
 		"another version":        `{"version":2,"homes":{},"generations":0}`,
-		"an unknown field":       `{"version":1,"homes":{},"generations":0,"why":1}`,
 		"an address unspelled":   `{"version":1,"homes":{"https://A.example.com/":{"generation":1}},"generations":1}`,
 		"an entry unnumbered":    `{"version":1,"homes":{"https://a.example.com":{}},"generations":1}`,
 		"a number never given":   `{"version":1,"homes":{"https://a.example.com":{"generation":2}},"generations":1}`,
@@ -306,7 +297,7 @@ func TestAListItCannotReadIsRefusedAndKept(t *testing.T) {
 			if _, err := f.Load(); err == nil {
 				t.Fatal("read")
 			}
-			sel, _ := f.Select("https://b.example.com", "https://cyfr.run", true, Typed)
+			sel, _ := f.Select("https://b.example.com", Typed)
 			if sel != nil {
 				t.Fatal("a selection over a list it cannot read")
 			}
@@ -316,14 +307,14 @@ func TestAListItCannotReadIsRefusedAndKept(t *testing.T) {
 			}
 			// Nor does a selection begun before the file went bad write it.
 			sound := Homes(filepath.Join(t.TempDir(), "homes.json"))
-			early, err := sound.Select("https://b.example.com", "https://cyfr.run", true, Typed)
+			early, err := sound.Select("https://b.example.com", Typed)
 			if err != nil {
 				t.Fatal(err)
 			}
 			if err := os.WriteFile(string(sound), []byte(raw), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			if err := early.Commit(""); err == nil {
+			if err := early.Commit(); err == nil {
 				t.Fatal("a commit over a file that is not a list went on")
 			}
 			if after, _ := os.ReadFile(string(sound)); string(after) != raw {
@@ -333,28 +324,92 @@ func TestAListItCannotReadIsRefusedAndKept(t *testing.T) {
 	}
 }
 
-// Two writers of an entry lose neither change: an approval ending while
-// the shell, holding its copy of the record, renews the certificate.
-func TestAnApprovalEndingAndARenewalBothStand(t *testing.T) {
-	const a = "https://cyfr.example.com"
+// A box's list written before its entries lost a field is read as what it
+// still is, every CYFR with its client, and its next write drops the rest.
+func TestAListOfEntriesWithRetiredFieldsIsRead(t *testing.T) {
+	const a, b = "https://a.example.com", "https://b.example.com"
 	f := Homes(filepath.Join(t.TempDir(), "homes.json"))
-	first, _ := f.Select(a, "https://accounts.example.com", true, Typed)
-	if err := first.Commit(""); err != nil {
+	if err := os.WriteFile(string(f), []byte(`{"version":1,"homes":{"`+a+`":{"directory":"https://cyfr.run","client_id":"pcl_a",`+
+		`"generation":1,"ceremonies":["https://cyfr.run"]},"`+b+`":{"directory":"https://cyfr.run","generation":2}},"last":"`+a+`","generations":2}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	admit(t, first, "pcl_1", `{"n":1}`)
-	sel, err := f.Select(a, "https://accounts.example.com", false, Typed)
+	l := listOf(t, f)
+	if l.Last != a || !sameRecord(l.Homes[a], ClientRecord{ClientID: "pcl_a", Generation: 1, Name: "CYFR"}) || l.Homes[b].Name != "CYFR 2" {
+		t.Fatalf("read as %+v", l)
+	}
+	if err := f.Name(b, "Work"); err != nil {
+		t.Fatal(err)
+	}
+	if raw, _ := os.ReadFile(string(f)); strings.Contains(string(raw), "directory") || strings.Contains(string(raw), "ceremonies") {
+		t.Fatalf("written as %s", raw)
+	}
+}
+
+// What this computer calls a CYFR: the first is CYFR and the next CYFR 2,
+// each for as long as it is listed; the person's own name is this list's
+// alone and frees the one it replaces; a folder's takes none.
+func TestEachCYFRHasANameOfItsOwn(t *testing.T) {
+	f := Homes(filepath.Join(t.TempDir(), "homes.json"))
+	add := func(home string) {
+		t.Helper()
+		sel, err := f.Select(home, Typed)
+		if err == nil {
+			err = sel.Commit()
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	name := func(home string) string { return listOf(t, f).Homes[home].Name }
+	// Added in this order, the second before the first by address.
+	const z, a, m, box = "https://z.example.com", "https://a.example.com", "https://m.example.com", "http://localhost:4000"
+	add(z)
+	add(a)
+	if name(z) != "CYFR" || name(a) != "CYFR 2" {
+		t.Fatalf("named %q and %q", name(z), name(a))
+	}
+	if err := f.Name(z, "Work"); err != nil {
+		t.Fatal(err)
+	}
+	add(m)
+	if name(z) != "Work" || name(a) != "CYFR 2" || name(m) != "CYFR" {
+		t.Fatalf("after a rename, named %q, %q and %q", name(z), name(a), name(m))
+	}
+	here, err := f.SelectLocal(box, "/home/ada/cyfr", Typed)
+	if err == nil {
+		err = here.Commit()
+	}
+	if err != nil || name(box) != "" {
+		t.Fatalf("a folder's CYFR is named %q (%v)", name(box), err)
+	}
+}
+
+// A fresh key of the account's keeps every CYFR, its link, its installation
+// key and its name, and is admitted at each anew.
+func TestReadmitKeepsTheCYFRsAndDropsTheirAdmissions(t *testing.T) {
+	f := Homes(filepath.Join(t.TempDir(), "homes.json"))
+	if err := f.Readmit(); err != nil {
+		t.Fatal(err)
+	}
+	reach := linkOf(t, "")
+	home := reach.Public().Address(reach.Port)
+	key, _, _, err := f.Join(reach)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.EndApproval(a, "https://elsewhere.example.com"); err != nil {
+	sel, _ := f.Select(home, Typed)
+	admit(t, sel, "pcl_a", `{"a":1}`)
+	if err := f.Readmit(); err != nil {
 		t.Fatal(err)
 	}
-	if err := sel.Update(func(c *ClientRecord) bool { c.Certificate = json.RawMessage(`{"n":2}`); return true }); err != nil {
-		t.Fatal(err)
+	rec := listOf(t, f).Homes[home]
+	if rec.ClientID != "" || len(rec.Certificate) != 0 || rec.Link != reach.String() || rec.InstallKey != key || rec.Name != "CYFR" {
+		t.Fatalf("readmitted as %+v", rec)
 	}
-	if c := listOf(t, f).Homes[a]; c.Directory != "" || !strings.Contains(string(c.Certificate), `"n": 2`) {
-		t.Fatalf("a change was lost: %+v", c)
+	// What the key before was admitted as is written by nothing late.
+	admit(t, sel, "pcl_a", `{"a":2}`)
+	if rec := listOf(t, f).Homes[home]; rec.ClientID != "" {
+		t.Fatalf("a late renewal of the key before wrote %+v", rec)
 	}
 }
 
@@ -368,11 +423,11 @@ func TestAFailedWriteIsWrittenByItsRetry(t *testing.T) {
 	const home = "https://a.example.com"
 	dir := t.TempDir()
 	f := Homes(filepath.Join(dir, "homes.json"))
-	sel, err := f.Select(home, "https://cyfr.run", true, Typed)
+	sel, err := f.Select(home, Typed)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := sel.Commit(""); err != nil {
+	if err := sel.Commit(); err != nil {
 		t.Fatal(err)
 	}
 	set := func() error {

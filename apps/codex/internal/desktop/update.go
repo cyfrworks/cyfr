@@ -133,7 +133,7 @@ func (s *Service) voidOffer() {
 // project is the folder of this computer's own CYFR at home, as the list
 // names it: "" for none.
 func (s *Service) project(home string) string {
-	list, err := s.Homes.Load()
+	list, err := s.homes().Load()
 	if err != nil {
 		return ""
 	}

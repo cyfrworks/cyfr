@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -54,35 +55,32 @@ var boxRailPage = strings.NewReplacer(`<li><a class="way" id="setup"`, `<li hidd
 // fragment, which no request carries but the rail's own reads.
 func (s *Service) RailURL() string { return shell.Origin + "/rail/#read=" + s.ReadToken }
 
-// RailCYFR is one CYFR of the list as the rail shows it: its address, the
-// folder it is set up in when it is one on this computer, the account the
-// person last confirmed with there (shell.ClientRecord.Name), whether it is
-// the one open, and whether it is being forgotten and whether its last
-// erase failed (Retry forgets again).
+// RailCYFR is one CYFR of the list as the rail shows it: its address, what
+// this computer calls it (shell.ClientRecord.Name, a folder's its own), and
+// whether it is the one open.
 //
 // On a box's screen (Service.Box) the first is This box: the entry its
 // folder's reading made last, its address "" where none was made yet.
 type RailCYFR struct {
-	Home       string `json:"cyfr"`
-	Box        bool   `json:"box,omitempty"`
-	Folder     string `json:"folder,omitempty"`
-	Name       string `json:"name,omitempty"`
-	Open       bool   `json:"open,omitempty"`
-	Forgetting bool   `json:"forgetting,omitempty"`
-	Failed     bool   `json:"failed,omitempty"`
+	Home string `json:"cyfr"`
+	Box  bool   `json:"box,omitempty"`
+	Name string `json:"name,omitempty"`
+	Open bool   `json:"open,omitempty"`
 }
 
 // railList is the rail's answer: the list in its order, and the change it
 // shows, from 1, which the rail's next read names as seen (none, 0, is
-// answered at once).
+// answered at once). Account is the person signed in to the app, at the
+// rail's foot.
 //
 // On a box's screen Locked says no CYFR's device is unlocked, while which
 // the rail offers no Forget (Service.Forget refuses it).
 type railList struct {
-	CYFRs  []RailCYFR `json:"cyfrs"`
-	Locked bool       `json:"locked,omitempty"`
-	Seq    uint64     `json:"seq"`
-	Error  string     `json:"error,omitempty"`
+	CYFRs   []RailCYFR `json:"cyfrs"`
+	Account string     `json:"account,omitempty"`
+	Locked  bool       `json:"locked,omitempty"`
+	Seq     uint64     `json:"seq"`
+	Error   string     `json:"error,omitempty"`
 }
 
 // rail serves the rail's page and its one read. A read carries the read
@@ -167,10 +165,13 @@ func (s *Service) rail(w http.ResponseWriter, r *http.Request) {
 // read.
 func (s *Service) railNow() railList {
 	box, _ := s.boxAt()
-	list, err := s.Homes.Load()
+	list, err := s.homes().Load()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := railList{CYFRs: []RailCYFR{}, Seq: s.listed + 1, Locked: s.Box != "" && s.boxLocked()}
+	if s.who != nil {
+		out.Account = s.who.called()
+	}
 	if err != nil {
 		out.Error = "This computer's list of CYFRs could not be read (" + err.Error() + ")."
 	} else {
@@ -178,13 +179,21 @@ func (s *Service) railNow() railList {
 			if box != "" && home == box {
 				continue
 			}
-			out.CYFRs = append(out.CYFRs, RailCYFR{Home: home, Folder: rec.Project, Name: rec.Name, Open: s.pages != nil && s.committed.Home == home,
-				Forgetting: rec.Forgetting, Failed: s.unerased[home]})
+			name := rec.Name
+			switch {
+			case rec.Project != "" && rec.Project == s.Box:
+				// This box's folder made it at an address it names no more:
+				// the folder's name is This box's.
+				name = home
+			case name == "":
+				name = filepath.Base(rec.Project)
+			}
+			out.CYFRs = append(out.CYFRs, RailCYFR{Home: home, Name: name, Open: s.pages != nil && s.committed.Home == home})
 		}
 		slices.SortFunc(out.CYFRs, func(a, b RailCYFR) int { return strings.Compare(a.Home, b.Home) })
 	}
 	if s.Box != "" {
-		out.CYFRs = append([]RailCYFR{{Home: box, Box: true, Folder: s.Box, Open: box != "" && s.pages != nil && s.committed.Home == box}}, out.CYFRs...)
+		out.CYFRs = append([]RailCYFR{{Home: box, Box: true, Open: box != "" && s.pages != nil && s.committed.Home == box}}, out.CYFRs...)
 	}
 	return out
 }
@@ -203,142 +212,37 @@ func (s *Service) changed() {
 	s.wake()
 }
 
-// erasing is one store an erase asked main to clear, for the entry being
-// forgotten that is numbered generation.
-type erasing struct {
-	home, account string
-	generation    uint64
-}
-
 // Forget forgets the CYFR at home on this computer, main's forget, which
-// main sends once it left that CYFR: the entry is marked being forgotten
-// (shell.Homes.Forgetting), so nothing opens it from here, and main is
-// asked to erase its content storage and each ceremony's storage the
-// entry recorded; once every one is erased the entry is removed. A CYFR
+// main sends once it left that CYFR: its entry is removed, and nothing of it
+// is kept here. A CYFR
 // open, and one the list does not hold, are not forgotten. On a box's
 // screen none is while the box is locked (boxLocked), nor the CYFR open,
 // nor This box, the CYFR its folder names at this reading (boxAt): where
-// the folder cannot be read, no entry of that folder is. One being
-// forgotten already was decided while the box was unlocked, and its
-// Retry, or its resume at the next start, goes on. Forget again (Retry,
-// or the next start's resume) asks for every erase again.
+// the folder cannot be read, no entry of that folder is.
 func (s *Service) Forget(home string) {
+	homes := s.homes()
+	box, read := s.boxAt()
+	list, err := homes.Load()
 	s.mu.Lock()
 	open := s.pages != nil && s.committed.Home == home
+	this := s.Box != "" && (home == box || !read && list.Homes[home].Project == s.Box)
+	refused := err != nil || open || this || s.Box != "" && s.boxLocked()
 	s.mu.Unlock()
-	if open {
-		return
+	if !refused {
+		// A link given for it closes at once: nothing of its installation
+		// key is held here from now on.
+		s.unjoin(home)
+		_ = homes.Forget(home)
 	}
-	if s.Box != "" {
-		box, read := s.boxAt()
-		list, err := s.Homes.Load()
-		s.mu.Lock()
-		rec := list.Homes[home]
-		this := home == box || !read && rec.Project == s.Box
-		refused := err != nil || this || s.boxLocked() && !rec.Forgetting
-		if refused {
-			s.changed()
-		}
-		s.mu.Unlock()
-		if refused {
-			return
-		}
-	}
-	// A link given for it closes at once: nothing of its installation key
-	// is held here from now on.
-	s.unjoin(home)
-	rec, held, err := s.Homes.Forgetting(home)
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err != nil || !held {
-		s.changed()
-		return
-	}
-	delete(s.unerased, home)
-	for id, e := range s.erases {
-		if e.home == home {
-			delete(s.erases, id)
-		}
-	}
-	for _, account := range append([]string{""}, rec.Ceremonies...) {
-		s.eraseID++
-		if s.erases == nil {
-			s.erases = map[uint64]erasing{}
-		}
-		s.erases[s.eraseID] = erasing{home: home, account: account, generation: rec.Generation}
-		s.Tell(Message{Type: TypeErase, ID: s.eraseID, Home: home, Account: account})
-	}
-	s.changed()
-}
-
-// Erased is main's erased for id: an erase not waiting changes nothing.
-// One that failed leaves the entry being forgotten, its failure shown on
-// the rail; the last of an entry's to succeed removes it.
-func (s *Service) Erased(id uint64, ok bool) {
-	s.mu.Lock()
-	e, waiting := s.erases[id]
-	if !waiting {
-		s.mu.Unlock()
-		return
-	}
-	delete(s.erases, id)
-	if !ok {
-		if s.unerased == nil {
-			s.unerased = map[string]bool{}
-		}
-		s.unerased[e.home] = true
-		s.changed()
-		s.mu.Unlock()
-		return
-	}
-	left := false
-	for _, other := range s.erases {
-		left = left || other.home == e.home
-	}
-	failed := s.unerased[e.home]
-	s.mu.Unlock()
-	if left || failed {
-		return
-	}
-	err := s.Homes.Forgotten(e.home, e.generation)
-	s.mu.Lock()
-	if err != nil {
-		if s.unerased == nil {
-			s.unerased = map[string]bool{}
-		}
-		s.unerased[e.home] = true
-	}
 	s.changed()
 	s.mu.Unlock()
 }
 
-// Name keeps name, the account confirmed with at home's passkey prompt
-// (main's name), in home's entry of the list, and tells every rail the
-// list changed.
+// Name calls the CYFR at home name on this computer, main's name.
 func (s *Service) Name(home, name string) {
-	if s.Homes.Name(home, name) != nil {
-		return
-	}
+	_ = s.homes().Name(home, name)
 	s.mu.Lock()
 	s.changed()
 	s.mu.Unlock()
-}
-
-// resumeForgets forgets again, at the service's start, every entry a
-// Forget that did not finish left marked.
-func (s *Service) resumeForgets() {
-	list, err := s.Homes.Load()
-	if err != nil {
-		return
-	}
-	homes := []string{}
-	for home, rec := range list.Homes {
-		if rec.Forgetting {
-			homes = append(homes, home)
-		}
-	}
-	slices.Sort(homes)
-	for _, home := range homes {
-		s.Forget(home)
-	}
 }

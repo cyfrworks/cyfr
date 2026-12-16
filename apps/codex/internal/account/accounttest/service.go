@@ -191,6 +191,16 @@ func (s *Service) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		reply(w, http.StatusOK, map[string]any{"protocol": "cyfr-handle/v1", "registry": s.host(), "handle": name,
 			"identifier": id, "directory": s.origin})
+	case r.Method == http.MethodGet && strings.HasPrefix(path, "/v1/identities/") && strings.HasSuffix(path, "/handle"):
+		id := strings.TrimSuffix(strings.TrimPrefix(path, "/v1/identities/"), "/handle")
+		for name, held := range s.handles {
+			if held == id {
+				reply(w, http.StatusOK, map[string]any{"protocol": "cyfr-handle/v1", "registry": s.host(), "handle": name,
+					"identifier": id, "directory": s.origin})
+				return
+			}
+		}
+		refuse(w, http.StatusNotFound, "HANDLE_NOT_FOUND")
 	case r.Method == http.MethodPost && (path == "/v1/namespaces/personal/claim" || path == "/v1/legal/accept"):
 		s.registry(w, path, body)
 	default:

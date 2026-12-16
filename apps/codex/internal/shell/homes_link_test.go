@@ -12,7 +12,6 @@ import (
 
 	"github.com/tailscale/tailcat"
 
-	"github.com/cyfr/codex/internal/account"
 	"github.com/cyfr/codex/internal/link"
 )
 
@@ -49,30 +48,31 @@ func linkOf(t *testing.T, role string) link.Link {
 // the link that only reaches and a new installation key, moving the
 // list's count; every later Join answers that same key, a setup link's
 // too, whose token is never kept, and a link given anew for the same
-// server replaces the one kept. A folder's entry at that address, and one
-// being forgotten, are refused, and nothing is written for them.
+// server replaces the one kept. A folder's entry at that address is
+// refused, and nothing is written for it. The first answer alone is of a
+// key made for it, which no device can have let in yet.
 func TestJoinKeepsOneInstallationKeyFromTheFirstPaste(t *testing.T) {
 	f := Homes(filepath.Join(t.TempDir(), "homes.json"))
 	reach, setup := linkOf(t, ""), linkOf(t, "setup")
 	home := reach.Public().Address(reach.Port)
 
-	key, code, opened, err := f.Join(setup)
-	if err != nil || opened || code != "" {
-		t.Fatal(opened, code, err)
+	key, code, fresh, err := f.Join(setup)
+	if err != nil || !fresh || code != "" {
+		t.Fatal(fresh, code, err)
 	}
 	if _, err := link.ParseInstallKey(key); err != nil {
 		t.Fatalf("Join answered %q: %v", key, err)
 	}
 	l := listOf(t, f)
-	if want := (ClientRecord{Link: reach.String(), InstallKey: key, Generation: 1}); !sameRecord(l.Homes[home], want) || l.Generations != 1 || l.Last != "" {
+	if want := (ClientRecord{Link: reach.String(), InstallKey: key, Generation: 1, Name: "CYFR"}); !sameRecord(l.Homes[home], want) || l.Generations != 1 || l.Last != "" {
 		t.Fatalf("the list after a first Join is %+v", l)
 	}
 	raw, _ := os.ReadFile(string(f))
 	if strings.Contains(string(raw), setup.Secret) {
 		t.Fatalf("the list keeps the setup token: %s", raw)
 	}
-	if again, _, opened, err := f.Join(reach); err != nil || again != key || opened {
-		t.Fatalf("a second Join answered %q, opened %v, %v", again, opened, err)
+	if again, _, fresh, err := f.Join(reach); err != nil || again != key || fresh {
+		t.Fatalf("a second Join answered %q, fresh %v, %v", again, fresh, err)
 	}
 	if l := listOf(t, f); l.Generations != 1 {
 		t.Fatalf("a second Join moved the count: %+v", l)
@@ -90,51 +90,15 @@ func TestJoinKeepsOneInstallationKeyFromTheFirstPaste(t *testing.T) {
 	if moved.String() == reach.String() || moved.Public() != reach.Public() {
 		t.Fatal("the link given anew is not another link of the same server")
 	}
-	if again, _, opened, err := f.Join(moved); err != nil || again != key || opened {
-		t.Fatalf("a link given anew answered %q, opened %v, %v", again, opened, err)
+	if again, _, fresh, err := f.Join(moved); err != nil || again != key || fresh {
+		t.Fatalf("a link given anew answered %q, fresh %v, %v", again, fresh, err)
 	}
 	if l := listOf(t, f); len(l.Homes) != 1 || l.Homes[home].Link != moved.String() || l.Homes[home].InstallKey != key {
 		t.Fatalf("a link given anew left the list %+v", l)
 	}
-	// Opened once, its entry names the account service it kept a
-	// ceremony's storage for: Join says so.
-	sel, err := f.Select(home, account.DefaultDirectory, true, Typed)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := sel.Commit("https://cyfr.run"); err != nil {
-		t.Fatal(err)
-	}
-	if again, _, opened, err := f.Join(moved); err != nil || again != key || !opened {
-		t.Fatalf("a Join after the CYFR opened answered %q, opened %v, %v", again, opened, err)
-	}
-	// Its CYFR naming another account service ends that approval, and
-	// not what says it opened here.
-	if err := f.EndApproval(home, "https://accounts.example.com/directory"); err != nil {
-		t.Fatal(err)
-	}
-	if l := listOf(t, f); l.Homes[home].Directory != "" {
-		t.Fatalf("the approval stands: %+v", l.Homes[home])
-	}
-	if _, _, opened, err := f.Join(moved); err != nil || !opened {
-		t.Fatalf("a Join after its approval ended answered opened %v, %v", opened, err)
-	}
-
-	if err := f.Update(func(l *HomeList) bool {
-		rec := l.Homes[home]
-		rec.Forgetting = true
-		l.Homes[home] = rec
-		return true
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, _, err := f.Join(reach); err == nil {
-		t.Error("a Join of an entry being forgotten was taken")
-	}
-
 	folder := Homes(filepath.Join(t.TempDir(), "homes.json"))
-	sel, _ = folder.SelectLocal(home, "/srv/cyfr", Typed)
-	if err := sel.Commit(""); err != nil {
+	sel, _ := folder.SelectLocal(home, "/srv/cyfr", Typed)
+	if err := sel.Commit(); err != nil {
 		t.Fatal(err)
 	}
 	before, _ := os.ReadFile(string(folder))
@@ -156,7 +120,7 @@ func invitationOf(reach link.Link, code string) link.Link {
 // with it, while this device is not admitted there: a link pasted again
 // without a code keeps it, a newer invitation's replaces it, and spending
 // it leaves the link alone. An admitted device's entry keeps none, and
-// Forgotten takes it with the entry.
+// Forget takes it with the entry.
 func TestJoinKeepsAnInvitationsCodeUntilItIsSpent(t *testing.T) {
 	f := Homes(filepath.Join(t.TempDir(), "homes.json"))
 	reach, setup, other := linkOf(t, ""), linkOf(t, "setup"), linkOf(t, "invite")
@@ -180,11 +144,11 @@ func TestJoinKeepsAnInvitationsCodeUntilItIsSpent(t *testing.T) {
 		t.Fatalf("a newer invitation answered %q, %v and keeps %+v", code, err, file())
 	}
 
-	sel, err := f.Select(home, account.DefaultDirectory, true, Typed)
+	sel, err := f.Select(home, Typed)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := sel.Commit("https://cyfr.run"); err != nil || file().Link != newer.String() {
+	if err := sel.Commit(); err != nil || file().Link != newer.String() {
 		t.Fatalf("the CYFR opened keeps %+v, %v", file(), err)
 	}
 	if err := sel.Update(func(c *ClientRecord) bool { return c.spend(invite.Secret) }); err != nil || file().Link != newer.String() {
@@ -206,11 +170,7 @@ func TestJoinKeepsAnInvitationsCodeUntilItIsSpent(t *testing.T) {
 	if _, _, _, err := f.Join(invite); err != nil || file().Link != invite.String() {
 		t.Fatalf("the code is not kept again: %+v, %v", file(), err)
 	}
-	rec, held, err := f.Forgetting(home)
-	if err != nil || !held {
-		t.Fatal(held, err)
-	}
-	if err := f.Forgotten(home, rec.Generation); err != nil {
+	if err := f.Forget(home); err != nil {
 		t.Fatal(err)
 	}
 	if raw, _ := os.ReadFile(string(f)); strings.Contains(string(raw), invite.Secret) {

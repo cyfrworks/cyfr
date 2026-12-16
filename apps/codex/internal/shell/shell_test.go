@@ -218,7 +218,7 @@ var codeShape = regexp.MustCompile(`<p class="code">([^<]+)</p>`)
 // answer to Show the passphrase.
 func (b *box) shown() string {
 	b.t.Helper()
-	w := b.post("/passphrase", nil)
+	w := b.post("/passphrase", url.Values{"way": {WayNew}}) // a page of the app's sign-in alone reads its way
 	m := codeShape.FindStringSubmatch(body(w))
 	if m == nil {
 		b.t.Fatalf("Show the passphrase answered %d:\n%s", w.Code, body(w))
@@ -2203,14 +2203,14 @@ func TestSelection_ARefusedFirstHelloLeavesTheWorkingRecord(t *testing.T) {
 	file := Homes(filepath.Join(t.TempDir(), "homes.json"))
 	box, err := file.SelectLocal("http://localhost:4000", "/home/ada/cyfr", Typed)
 	if err == nil {
-		err = box.Commit("")
+		err = box.Commit()
 	}
 	if err != nil {
 		t.Fatal(err)
 	}
 	admit(t, box, "pcl_box", `{"box":1}`)
 	before, _ := os.ReadFile(string(file))
-	sel, err := file.Select(home.address(), home.accounts.URL(), true, Typed)
+	sel, err := file.Select(home.address(), Typed)
 	if err != nil {
 		t.Fatal(err)
 	}

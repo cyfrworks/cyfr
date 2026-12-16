@@ -5,6 +5,7 @@ package desktop
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
@@ -71,34 +72,29 @@ func (l *Local) take() *Local {
 	return &taken
 }
 
-// Service is what the CYFR app's cyfr serves on the shell's listener: the
-// chooser (/bootstrap/) until a CYFR is selected, then the device's pages
-// at that CYFR. It selects one CYFR a run.
+// Service is what the CYFR app's cyfr serves on the shell's listener.
+//
+// In the app the account is the app's (signin.go): with nobody signed in, or
+// the one signed in locked, every page is the sign-in's; signed in, its key
+// is open here for every CYFR in the app, and the chooser (/bootstrap/) shows
+// until a CYFR is selected. Selecting one opens it under that key, with
+// nothing asked, and answers main the address that signs its pages in there.
+// On a box's screen (Box) the key is each CYFR's shell's to unlock: the
+// chooser, then the device's pages at the CYFR selected.
 //
 // The chooser's requests are JSON POSTs from the chooser's own page: the
 // exact Host and Origin, application/json, and the run token main put in
 // the chooser's first address, which no other page and no other program
 // was given. The address of the CYFR in the folder selected last in the
 // list opens that CYFR (openLocal): the folder's own settings name
-// its directory, so nothing is discovered or asked (account.ServiceOf),
+// its directory, so nothing is discovered (account.ServiceOf),
 // and one that does not answer is named, never started. Any other CYFR's
 // address is read as an https origin; its sign-in
-// page names its directory (account.Discover). cyfr.run, or the
-// directory approved for this CYFR before, goes on at once; any other is
-// shown whole beside the CYFR's address and goes on only once the person
-// approves it, and a decline contacts nothing there. Selecting sends main
-// home, numbered, and waits for that number's home-ready; only then are
-// the device's pages, and the ticket they hand over, served. An answer to
-// any other number is none.
-//
-// With a CYFR open, a Connect at that CYFR's own address is the press of
-// the chooser's passkey way on or its Try again (again), and one at any
-// other is refused.
-//
-// The road the app offers is main's alone to know (it says it in the
-// chooser's address, and decides every navigation): cyfr answers every
-// chooser alike. Main opens a CYFR committed at its root, and lets go of
-// one by leave.
+// page names its directory (account.Discover). A CYFR of another account
+// service than this one's (service) is refused, and nothing is sent there.
+// Selecting sends main home, numbered, and waits for that number's
+// home-ready; only then is the CYFR opened. An answer to
+// any other number is none. Main lets go of one by leave.
 type Service struct {
 	// Token is the run token: main alone holds it, and adds it to the
 	// chooser's own requests as their RunHeader.
@@ -106,10 +102,21 @@ type Service struct {
 	// ReadToken is the rail's: it reads the list of CYFRs (rail.go) and
 	// authorizes nothing else.
 	ReadToken string
-	// Homes is this user's list of CYFRs.
-	Homes shell.Homes
-	// Record is this user's device key's record.
+	// Homes is a box's list of CYFRs, and Record its device key's record.
+	Homes  shell.Homes
 	Record string
+	// Accounts is the app's folder of the accounts signed in here, "" on a
+	// box's screen, and Directory the account service it signs in at.
+	Accounts  Accounts
+	Directory string
+	// Passkeys is whether this system uses passkeys in the app. Wrap is the
+	// wrapping key the system's key store keeps (store), nil where it keeps
+	// none, and Prompt whether the system can ask the person to show they
+	// are there: with both, the app's key is made under Wrap, and otherwise
+	// under a PIN or a passphrase.
+	Passkeys bool
+	Wrap     []byte
+	Prompt   bool
 	// Client reaches the CYFRs and their account services.
 	Client *http.Client
 	// DisplayName is the name a CYFR lists this device by.
@@ -173,21 +180,31 @@ type Service struct {
 	UpdateRecord string
 	UpdateRuns   func(project string) bool
 
+	mu sync.Mutex
 	// passphrase is the passphrase a setup on this machine showed, for
 	// every device's shell of this run (shell.Config.Passphrase): a setup
-	// left and come back to, at any CYFR, keeps it.
-	passphrase shell.Passphrase
-
-	mu sync.Mutex
+	// left and come back to, at any CYFR, keeps it, until a key is made
+	// with it.
+	passphrase *shell.Passphrase
+	// who is the app's account signed in, its key open, and signing the
+	// sign-in's pages while there is none; opening is the account window's
+	// one opening not answered yet, the last given openings.
+	who      *signedIn
+	signing  http.Handler
+	signer   *shell.Shell // signing's
+	opening  *opening
+	openings uint64
+	// retiring counts the accounts signed out or locked whose key waits to
+	// be erased (shut).
+	retiring sync.WaitGroup
 	// epoch counts locks. A chooser request belongs to the epoch it
 	// arrived in, taken before a byte of its body is read, and publishes
 	// nothing once a lock has moved it on.
 	epoch uint64
-	// connecting is whether a Connect (connect or approve) is in flight,
-	// and stop ends it: the chooser is one page, so a second is refused.
-	connecting bool
+	// connecting is the Connect in flight, closed as it ends, or nil, and
+	// stop ends it: the chooser is one page, so a second is refused.
+	connecting chan struct{}
 	stop       context.CancelFunc
-	pending    *selection
 	// attempts numbers each proposal of this run. ready receives main's
 	// answer to current, the one attempt that waits for it, whether it is
 	// ready for the CYFR selecting; with none waiting, ready is nil and no
@@ -224,12 +241,6 @@ type Service struct {
 	woken chan struct{}
 	// listed counts the list's changes the rail is shown (changed).
 	listed uint64
-	// erases is each erase asked of main and not yet answered, by its id,
-	// the last given eraseID; unerased names each CYFR whose Forget an
-	// erase failed for.
-	erases   map[uint64]erasing
-	eraseID  uint64
-	unerased map[string]bool
 	// over is whether ending was said (Hide): nothing is said after it.
 	over bool
 	// leaving is the shell a departure detached and is retiring, whose
@@ -243,14 +254,6 @@ type Service struct {
 	// dropShown last moved it on to.
 	waysKept  *waysShown
 	waysShown uint64
-}
-
-type selection struct {
-	home  string
-	found account.Discovered
-	epoch uint64
-	from  shell.Row
-	via   *through
 }
 
 // NewToken is a run token: 32 random bytes, unpadded base64url.
@@ -284,6 +287,13 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "This CYFR app has ended.", http.StatusServiceUnavailable)
 		return
 	}
+	s.mu.Lock()
+	pages, signing := s.pages, s.signing
+	s.mu.Unlock()
+	if signing != nil && !strings.HasPrefix(r.URL.Path, "/rail/") && !strings.HasPrefix(r.URL.Path, "/update/") {
+		signing.ServeHTTP(w, r)
+		return
+	}
 	if strings.HasPrefix(r.URL.Path, "/bootstrap/") {
 		s.bootstrap(w, r)
 		return
@@ -296,10 +306,9 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.updatePage(w, r)
 		return
 	}
-	s.mu.Lock()
-	pages := s.pages
-	s.mu.Unlock()
-	if pages != nil {
+	// The app's CYFR opens by the chooser alone: its shell's own first page
+	// is a box's.
+	if pages != nil && (s.Box != "" || r.URL.Path != "/") {
 		pages.ServeHTTP(w, r)
 		return
 	}
@@ -411,7 +420,6 @@ var chooserRoutes = map[string]struct {
 }{
 	"/bootstrap/state":   {(*Service).state, 0},
 	"/bootstrap/connect": {(*Service).connect, carriesEpoch},
-	"/bootstrap/approve": {(*Service).approve, carriesEpoch},
 	"/bootstrap/cancel":  {(*Service).cancel, carriesEpoch},
 	"/bootstrap/docker":  {(*Service).docker, 0},
 	"/bootstrap/start":   {(*Service).start, carriesEpoch | carriesRun},
@@ -479,19 +487,22 @@ const (
 // CYFR open, only that CYFR's own home is taken.
 // run ends at the next lock, and finish must follow.
 func (s *Service) begin(ctx context.Context, req request, home string) (context.Context, *answer) {
+	s.signedOutElsewhere()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if a := s.stale(req); a != nil {
 		return nil, a
 	}
 	switch {
-	case s.connecting:
+	case s.connecting != nil:
 		return nil, &answer{Error: busySentence}
+	case s.Box == "" && s.who == nil:
+		return nil, &answer{Error: signedOutSentence}
 	case s.pages != nil && home != s.committed.Home:
 		return nil, &answer{Error: "This app is connected to a CYFR already. Quit it and open it again to connect to another."}
 	}
 	run, stop := context.WithCancel(ctx)
-	s.connecting, s.stop, s.began = true, stop, true
+	s.connecting, s.stop, s.began = make(chan struct{}), stop, true
 	return run, nil
 }
 
@@ -501,14 +512,14 @@ func (s *Service) finish() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.stop()
-	s.connecting, s.stop = false, nil
+	close(s.connecting)
+	s.connecting, s.stop = nil, nil
 	if s.pages == nil {
 		s.ready, s.selecting, s.current = nil, "", 0
 	}
 }
 
-// request is a chooser's request: the address typed, or the directory
-// approved. Epoch is the time since a lock the page was shown in, and Run
+// request is a chooser's request, such as the address typed. Epoch is the time since a lock the page was shown in, and Run
 // the setup it shows (none 0): a request that acts says what the page
 // showed, and is refused where that is no longer so.
 type request struct {
@@ -521,10 +532,11 @@ type request struct {
 	// Again is the chooser asking again while it shows this computer's
 	// request to a CYFR reached by its link: through the tunnel kept for
 	// that request alone, opening none (link.go).
-	Again     bool   `json:"again,omitempty"`
-	Home      string `json:"cyfr,omitempty"`
-	Directory string `json:"directory,omitempty"`
-	Seen      uint64 `json:"seen,omitempty"`
+	Again bool `json:"again,omitempty"`
+	// Join is the person's yes to Join this CYFR, asked of a link in the app.
+	Join bool   `json:"join,omitempty"`
+	Home string `json:"cyfr,omitempty"`
+	Seen uint64 `json:"seen,omitempty"`
 	// Way is the browser address a Ways in page previews, and Shown the
 	// number of the preview whose change it makes (answer.Shown).
 	Way   *Way   `json:"way,omitempty"`
@@ -536,10 +548,13 @@ type request struct {
 	carries generation
 }
 
-// answer is what the chooser does next: show a sentence, ask to approve a
-// directory for a CYFR, or go to the device's pages.
+// answer is what the chooser does next: show a sentence, ask whether to join
+// a link's CYFR, or go to the device's pages.
 //
-// Once a CYFR is open, Next is the device's pages. Resume, before any
+// Once a CYFR is open, Next is the device's pages, on a box's screen; in the
+// app main has loaded it. Joining is the person a link's CYFR would be joined
+// as, asked first (request.Join). Retry says the Error is a CYFR's that does
+// not answer now, as while it restarts. Resume, before any
 // Connect of this run, is the CYFR selected last, elsewhere or a folder's,
 // which the chooser presses by itself once.
 // Folder is CYFR's folder on this computer, Found whether a CYFR is set
@@ -551,8 +566,9 @@ type answer struct {
 	Folder  string        `json:"folder,omitempty"`
 	Found   bool          `json:"found,omitempty"`
 	Home    string        `json:"cyfr,omitempty"`
-	Confirm string        `json:"confirm,omitempty"`
+	Joining string        `json:"joining,omitempty"`
 	Next    string        `json:"next,omitempty"`
+	Retry   bool          `json:"retry,omitempty"`
 	Resume  string        `json:"resume,omitempty"`
 	// ResumeBox, on a box's screen with no CYFR selected last, is This
 	// box, which the chooser presses by itself once in its place.
@@ -619,7 +635,7 @@ func (s *Service) state(_ context.Context, epoch uint64, _ request) answer {
 
 // shown is what the chooser shows now.
 func (s *Service) shown() answer {
-	list, err := s.Homes.Load()
+	list, err := s.homes().Load()
 	if err != nil {
 		return answer{Error: "This computer's list of CYFRs could not be read (" + err.Error() + ")."}
 	}
@@ -665,16 +681,22 @@ func (s *Service) connect(ctx context.Context, epoch uint64, req request) (a ans
 	if isLink {
 		home, ok = l.Public().Address(l.Port), false
 	}
+	if isLink && !req.Join && !req.Again {
+		if a, asks := s.joinFirst(home); asks {
+			return a
+		}
+	}
 	run, refused := s.begin(ctx, req, home)
 	if refused != nil {
 		return *refused
 	}
 	defer s.finish()
+	homes := s.homes()
 	// Taken, every answer at an address a link's tunnel is joining for goes
 	// the one way, whatever failed, the list's reading included
 	// (answeredFor).
 	defer func() { a = s.answeredFor(s.joiningAt(home), a) }()
-	if a, open := s.again(run, epoch); open {
+	if a, open := s.again(); open {
 		return a
 	}
 	// On a box's screen a press of the address This box's folder names now
@@ -708,7 +730,7 @@ func (s *Service) connect(ctx context.Context, epoch uint64, req request) (a ans
 		}
 		from, rec = row, kept
 	} else {
-		list, err := s.Homes.Load()
+		list, err := homes.Load()
 		if err != nil {
 			return answer{Error: "This computer's list of CYFRs could not be read (" + err.Error() + ")."}
 		}
@@ -740,8 +762,7 @@ func (s *Service) connect(ctx context.Context, epoch uint64, req request) (a ans
 
 // elsewhere is a Connect at the CYFR elsewhere at home, reached through
 // via when it is reached by its link: its account service read from its
-// sign-in page, and the CYFR selected with it, or that service shown for
-// the person to approve first.
+// sign-in page, and the CYFR selected where that is this one's.
 func (s *Service) elsewhere(run context.Context, epoch uint64, home string, from shell.Row, via *through) answer {
 	client := s.Client
 	if via != nil {
@@ -756,32 +777,44 @@ func (s *Service) elsewhere(run context.Context, epoch uint64, home string, from
 		if !s.live(epoch) {
 			return answer{Error: lockedSentence}
 		}
-		return answer{Error: unanswered(home, err)}
+		return answer{Error: unanswered(home, err), Retry: errors.Is(err, account.ErrUnreachable)}
 	}
-	// An approval stands only while the CYFR names the address approved:
-	// naming anything else, cyfr.run included, ends it now, whatever the
-	// person or a lock does next.
-	if err := s.Homes.EndApproval(home, found.Directory); err != nil {
-		return answer{Error: "This computer could not forget the account service it approved before (" + err.Error() + ")."}
+	if a, other := s.otherService(found.Directory); other {
+		return a
 	}
-	list, err := s.Homes.Load()
+	sel, err := s.homes().Select(home, from)
 	if err != nil {
-		return answer{Error: "This computer's list of CYFRs could not be read (" + err.Error() + ")."}
+		return answer{Error: "This computer cannot open " + home + ": " + err.Error() + "."}
 	}
-	c, held := list.Homes[home]
+	return s.selectHome(run, epoch, sel, shell.Config{Address: home, Client: client, Directory: found.Directory, Detect: remoteDisks,
+		KeyElsewhere: s.keyElsewhere("")}, nil, via)
+}
+
+// service is the account service of every CYFR here: the app's, or on a
+// box's screen the one This box's folder names.
+func (s *Service) service() (string, error) {
+	if s.Box == "" {
+		return cmp.Or(s.Directory, account.DefaultDirectory), nil
+	}
+	if s.Local == nil {
+		return "", errors.New("this app reads no folder")
+	}
+	l, err := s.Local(s.Box)
+	defer l.end()
+	return l.Shell.Directory, err
+}
+
+// otherService refuses a CYFR whose account service is uses where that is
+// not this one's (service): one key is on one account, at one service.
+func (s *Service) otherService(uses string) (answer, bool) {
+	ours, err := s.service()
 	switch {
-	case found.Directory == account.DefaultDirectory:
-		return s.selectRemote(run, epoch, home, found, true, from, via)
-	case held && c.Project == "" && c.Directory == found.Directory:
-		return s.selectRemote(run, epoch, home, found, false, from, via)
+	case err != nil:
+		return answer{Error: fmt.Sprintf("This box cannot read the CYFR in %s (%v).", s.Box, err)}, true
+	case ours != uses:
+		return answer{Error: shell.Elsewhere("This device's account", ours, uses)}, true
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.epoch != epoch {
-		return answer{Error: lockedSentence}
-	}
-	s.pending = &selection{home: home, found: found, epoch: epoch, from: from, via: via}
-	return answer{Home: home, Confirm: found.Directory}
+	return answer{}, false
 }
 
 // unanswered is the sentence for a CYFR at home whose sign-in page a
@@ -808,29 +841,9 @@ func unanswered(home string, err error) string {
 	return fmt.Sprintf("%s did not answer. Check the address and this computer's connection.", home)
 }
 
-func (s *Service) approve(ctx context.Context, epoch uint64, req request) answer {
-	run, refused := s.begin(ctx, req, "")
-	if refused != nil {
-		return *refused
-	}
-	defer s.finish()
-	s.mu.Lock()
-	p := s.pending
-	s.pending = nil
-	s.mu.Unlock()
-	if p == nil || p.epoch != epoch || p.home != req.Home || p.found.Directory != req.Directory {
-		return answer{Error: "That is not the account service this app asked about. Connect again."}
-	}
-	if p.via != nil && !s.stillJoining(p.via) {
-		return answer{Error: "That is not the account service this app asked about. Connect again."}
-	}
-	return s.answeredFor(p.via, s.selectRemote(run, epoch, p.home, p.found, true, p.from, p.via))
-}
-
-// cancel is the person's Cancel on the chooser of the CYFR at req.Home:
-// of this computer's request shown for it, or of the account service
-// asked about. The tunnel a link was given for there closes at once, with
-// what it holds and the approval it waits on (unjoin).
+// cancel is the person's Cancel on the chooser of this computer's request
+// to the CYFR at req.Home. The tunnel a link was given for there closes at
+// once, with what it holds (unjoin).
 func (s *Service) cancel(_ context.Context, _ uint64, req request) answer {
 	s.mu.Lock()
 	stale := s.stale(req)
@@ -842,44 +855,23 @@ func (s *Service) cancel(_ context.Context, _ uint64, req request) answer {
 	return answer{}
 }
 
-// again answers a Connect at the CYFR open, which the chooser's passkey
-// way on and its Try again press before either loads that CYFR's own page,
-// a load that takes the kept sign-in along on no connection of the shell's. A folder's CYFR
-// is asked at the press, so that whatever took a stopped one's port is
-// given none; one reached by its link is asked to let this computer in, as
-// a Connect asks it, and answers with this computer's request where it
-// does not, as after a restore.
-func (s *Service) again(run context.Context, epoch uint64) (answer, bool) {
+// again answers a Connect at the CYFR open on a box's screen: that CYFR's
+// own pages. The app leaves the CYFR open before its chooser connects.
+func (s *Service) again() (answer, bool) {
 	s.mu.Lock()
-	here, linked, home, open := s.here, s.linked, s.committed.Home, s.pages != nil
-	s.mu.Unlock()
-	if !open {
+	defer s.mu.Unlock()
+	if s.pages == nil {
 		return answer{}, false
 	}
-	var err error
-	switch {
-	case here != nil:
-		err = here.Answers(run)
-	case linked != nil:
-		err = linked.tunnel.Ask(run)
-	}
-	switch {
-	case !s.live(epoch):
-		return answer{Error: lockedSentence}, true
-	case err != nil && linked != nil:
-		return linked.unanswered(err), true
-	case err != nil:
-		return answer{Home: home, Error: err.Error()}, true
-	}
-	return s.opened(home), true
+	return s.opened(s.committed.Home), true
 }
 
 // row is the row a press of a CYFR this computer keeps (request.Kept) began
-// from (shell.Row), or its answer when the list holds it no more, or holds
-// it being forgotten: a row the rail showed before its Forget ended,
-// pressed after, adds nothing. Connect is the one way to add a CYFR.
+// from (shell.Row), or its answer when the list holds it no more: a row the
+// rail showed before its Forget, pressed after, adds nothing. Connect is the
+// one way to add a CYFR.
 func (s *Service) row(home string) (shell.Row, shell.ClientRecord, answer, bool) {
-	row, rec, err := s.Homes.Row(home)
+	row, rec, err := s.homes().Row(home)
 	switch {
 	case shell.IsUnkept(err):
 		return row, rec, answer{Error: fmt.Sprintf("This computer no longer keeps %s. Choose a CYFR on the left, or connect to it to add it again.", home)}, true
@@ -931,15 +923,16 @@ func (s *Service) folderRow(run context.Context, epoch uint64, home, project str
 // the account service its own settings name: every open of a folder's
 // CYFR, whichever press or start led to it. The service takes l as it
 // opens it (selectHome), and l's holder ends it otherwise. While no one is
-// set up there, the folder's reading offers its setup token, which main is
-// told with the CYFR: on the passkey road its first person is made at the
-// CYFR's setup page, on the six-word road at the device's pages.
+// set up there, the folder's reading offers its setup token, which the
+// shell's first hello brings (shell.Config.SetupToken).
 func (s *Service) openLocal(run context.Context, epoch uint64, project string, l *Local, from shell.Row) answer {
 	home := l.Shell.Address
-	found, ok := account.ServiceOf(home, l.Shell.Directory)
-	if !ok {
+	if _, ok := account.ServiceOf(home, l.Shell.Directory); !ok {
 		return answer{Error: fmt.Sprintf("The CYFR in %s names %s as its account service. The app takes an https address.",
 			project, l.Shell.Directory)}
+	}
+	if a, other := s.otherService(l.Shell.Directory); other {
+		return a
 	}
 	// This box is not asked at the press: its pages ask, apart, and wait.
 	l.waits = s.Box != "" && project == s.Box
@@ -948,49 +941,26 @@ func (s *Service) openLocal(run context.Context, epoch uint64, project string, l
 			if !s.live(epoch) {
 				return answer{Error: lockedSentence}
 			}
-			return answer{Error: err.Error()}
+			return answer{Error: err.Error(), Retry: true}
 		}
 	}
-	sel, err := s.Homes.SelectLocal(home, project, from)
+	sel, err := s.homes().SelectLocal(home, project, from)
 	if err != nil {
 		return answer{Error: "This computer cannot open the CYFR in " + project + ": " + err.Error() + "."}
 	}
-	// This box's first person is made at the device's pages, which read
-	// the token themselves at their first hello: its proposal carries none,
-	// and its press asks nothing of the CYFR or Docker.
-	setup := ""
-	if l.Shell.SetupToken != nil && !l.waits {
-		setup, _ = l.Shell.SetupToken(run)
-	}
 	cfg := l.Shell
 	cfg.KeyElsewhere = s.keyElsewhere(project)
-	return s.selectHome(run, epoch, sel, cfg, l, nil,
-		Message{Type: TypeHome, Home: home, Account: found.Origin, Setup: setup})
-}
-
-// selectRemote selects the CYFR elsewhere at home, with the account
-// service found for it, approved in this selection or not, reached through
-// via when it is reached by its link.
-func (s *Service) selectRemote(run context.Context, epoch uint64, home string, found account.Discovered, approved bool, from shell.Row, via *through) answer {
-	sel, err := s.Homes.Select(home, found.Directory, approved, from)
-	if err != nil {
-		return answer{Error: "This computer cannot open " + home + ": " + err.Error() + "."}
-	}
-	client := s.Client
-	if via != nil {
-		client = via.client
-	}
-	return s.selectHome(run, epoch, sel, shell.Config{Address: home, Client: client, Directory: found.Directory, Detect: remoteDisks,
-		KeyElsewhere: s.keyElsewhere("")}, nil, via,
-		Message{Type: TypeHome, Home: home, Account: found.Origin})
+	return s.selectHome(run, epoch, sel, cfg, l, nil)
 }
 
 // selectHome makes the device's shell at the CYFR cfg reaches, over the
-// selection (shell.Selection), and tells main proposal, its home; once
-// main answers home-ready for it, the selection is remembered, main is
-// told opened and the device's pages are served, under l's Work where the
-// CYFR is a folder's on this computer (l): the service takes l as it
-// publishes the pages, before main is told opened, and an ended service
+// selection (shell.Selection), and tells main its home; once main answers
+// home-ready for it, the app opens that CYFR under its account's key
+// (shell.Shell.Open), the selection is remembered and main is told opened,
+// with the address that signs the app's pages in there; on a box's screen
+// the device's pages are served in its place, which unlock it. The service
+// takes l, a folder's CYFR on this computer, as it publishes them, before
+// main is told opened, and an ended service
 // takes nothing. Each step that publishes does so under s.mu while the
 // epoch it arrived in still runs, so a lock ends it unopened, and gives
 // main its message there, to the queue (Tell): a lock's locked, given
@@ -1001,8 +971,9 @@ func (s *Service) selectRemote(run context.Context, epoch uint64, home string, f
 // it, served from the proposal until the service lets go of that CYFR
 // (linked); an outcome that opens nothing is an answer that closes via
 // with its route (answeredFor).
-func (s *Service) selectHome(run context.Context, epoch uint64, sel *shell.Selection, cfg shell.Config, l *Local, via *through, proposal Message) answer {
-	home := proposal.Home
+func (s *Service) selectHome(run context.Context, epoch uint64, sel *shell.Selection, cfg shell.Config, l *Local, via *through) answer {
+	home := cfg.Address
+	proposal := Message{Type: TypeHome, Home: home}
 	if err := via.routed(&cfg, &proposal); err != nil {
 		return answer{Error: "This app could not open its way to " + home + " (" + err.Error() + ")."}
 	}
@@ -1010,13 +981,36 @@ func (s *Service) selectHome(run context.Context, epoch uint64, sel *shell.Selec
 	// Lock page, its channel ending), reaches the one lock step.
 	var mine atomic.Pointer[shell.Shell]
 	cfg.DisplayName, cfg.Record, cfg.Clients, cfg.Restart = s.DisplayName, s.Record, sel, func() { s.lockStep(mine.Load()) }
-	cfg.Passphrase = &s.passphrase
+	s.mu.Lock()
+	if s.passphrase == nil {
+		s.passphrase = &shell.Passphrase{}
+	}
+	cfg.Passphrase = s.passphrase
+	who := s.who
+	s.mu.Unlock()
 	if s.Box != "" {
 		// The rail offers Forget only while the box is unlocked (railNow).
 		cfg.Opened = func() {
 			s.mu.Lock()
 			s.changed()
 			s.mu.Unlock()
+		}
+	} else {
+		if who == nil {
+			return answer{Error: signedOutSentence}
+		}
+		cfg.Record, cfg.Held, cfg.Wrap, cfg.Style = s.Accounts.record(who.rec.Identifier), who.key, s.Wrap, deviceStyle
+		// What was begun for a CYFR whose connection ended by itself ends
+		// once its shell has closed it (lockStep let go of it).
+		var work *shell.Work
+		if l != nil {
+			work = l.Work
+		}
+		cfg.Lost = func() {
+			if work != nil {
+				work.End()
+			}
+			via.close()
 		}
 	}
 	if s.Shell != nil {
@@ -1046,6 +1040,44 @@ func (s *Service) selectHome(run context.Context, epoch uint64, sel *shell.Selec
 		}
 		return answer{Error: "The app did not get ready to open " + home + ". Connect again."}
 	}
+	opened := Message{Type: TypeOpened, Home: home, Attempt: proposal.Attempt}
+	if who != nil {
+		// A shell opened and not committed below is locked, which ends its
+		// session at that CYFR.
+		committed := false
+		defer func() {
+			if !committed {
+				sh.Lock("")
+			}
+		}()
+		if opened.URL, err = openAt(sh, run); err != nil {
+			return s.notOpened(run, epoch, home, who, err)
+		}
+		a := s.publish(run, epoch, sel, sh, l, via, proposal, opened)
+		committed = a.Next != ""
+		return a
+	}
+	return s.publish(run, epoch, sel, sh, l, via, proposal, opened)
+}
+
+// notOpened is the answer where the CYFR at home did not open under the
+// app's account's key, for why err. A key its account lists no more, as
+// one removed under Devices, signs that account out.
+func (s *Service) notOpened(run context.Context, epoch uint64, home string, who *signedIn, err error) answer {
+	silent := errors.Is(err, shell.ErrUnavailable)
+	if !silent && s.live(epoch) && s.unlisted(run, who.rec) {
+		s.shut(nil, "Your account no longer lists this computer's key. Sign in again.")
+	}
+	if !s.live(epoch) {
+		return answer{Error: lockedSentence}
+	}
+	return answer{Home: home, Error: shell.Sentence(err), Retry: silent}
+}
+
+// publish commits the selection sel and serves the pages of sh, its shell,
+// and tells main opened (selectHome).
+func (s *Service) publish(run context.Context, epoch uint64, sel *shell.Selection, sh *shell.Shell, l *Local, via *through, proposal, opened Message) answer {
+	home := proposal.Home
 	// Whether the selection is still wanted is read in the hold that
 	// commits it, its request's end beside the lock's and the service's:
 	// a home-ready and an end both pending commit nothing.
@@ -1061,7 +1093,11 @@ func (s *Service) selectHome(run context.Context, epoch uint64, sel *shell.Selec
 		// Its tunnel closed while it was proposed (unjoin).
 		return answer{Error: stoppedAsking(home)}
 	}
-	if err := sel.Commit(proposal.Account); err != nil {
+	if s.who != nil && !unlocked(sh) {
+		// Its connection ended meanwhile, so no end of it is still to come.
+		return answer{Home: home, Error: shell.Sentence(shell.ErrUnavailable), Retry: true}
+	}
+	if err := sel.Commit(); err != nil {
 		return answer{Error: "This computer could not remember the CYFR (" + err.Error() + ")."}
 	}
 	var work *shell.Work
@@ -1080,15 +1116,16 @@ func (s *Service) selectHome(run context.Context, epoch uint64, sel *shell.Selec
 		go stale.close()
 	}
 	s.sh, s.pages = sh, &shell.Server{Shell: sh, Work: work}
+	if s.who != nil {
+		// Prism's Lock locks the app, not that CYFR alone.
+		s.pages.Lock = s.Lock
+	}
 	// Its readings run under the CYFR's Work, which its end ends.
 	if work != nil && s.here.waits {
 		s.pages.Reachable = s.here.Answers
 	}
-	s.Tell(Message{Type: TypeOpened, Home: home, Attempt: proposal.Attempt})
-	// What the device's pages serve keeps no setup token or invitation
-	// code: main has them, with the proposal.
+	s.Tell(opened)
 	s.committed = proposal
-	s.committed.Setup, s.committed.Invite = "", ""
 	s.changed()
 	s.voidOffer()
 	return s.opened(home)
@@ -1484,14 +1521,17 @@ func (s *Service) remember(folder string) error {
 	if s.Local == nil {
 		return nil
 	}
+	if s.Box == "" && s.account() == nil {
+		return nil // signed out meanwhile: no one's list to keep it in
+	}
 	l, err := s.Local(folder)
 	defer l.end()
 	var sel *shell.Selection
 	if err == nil {
-		sel, err = s.Homes.SelectLocal(l.Shell.Address, folder, shell.Typed)
+		sel, err = s.homes().SelectLocal(l.Shell.Address, folder, shell.Typed)
 	}
 	if err == nil {
-		err = sel.Commit("")
+		err = sel.Commit()
 	}
 	if err != nil {
 		return fmt.Errorf("CYFR is set up in %s, but this computer could not remember it (%v)", folder, err)
@@ -1546,11 +1586,19 @@ func (s *Service) HomeReady(home string, attempt uint64) {
 }
 
 // Lock locks the device in whatever state it is and says so to main:
-// the shell erases its key and every proof a page holds, open channel or
-// not, and the time since the last lock ends, so every chooser request
-// begun in it, in discovery, awaiting approval or awaiting main's
+// the app's account, whose key only its PIN, its passphrase or the system's
+// prompt opens again (shut), or on a box's screen its shell, which erases
+// its key and every proof a page holds, open channel or
+// not. The time since the last lock ends, so every chooser request
+// begun in it, in discovery or awaiting main's
 // home-ready, publishes nothing more.
-func (s *Service) Lock(why string) { s.lock(why, false) }
+func (s *Service) Lock(why string) {
+	if who := s.account(); who != nil {
+		s.shut(who.rec, "")
+		return
+	}
+	s.lock(why, false)
+}
 
 // End locks as cyfr ends, whatever ends it, and says nothing to main,
 // which hears the end itself: an end is no lock of the person's, and main
@@ -1561,11 +1609,19 @@ func (s *Service) End() {
 	s.mu.Lock()
 	s.ended = true
 	s.wake()
-	joining := s.joining
-	s.joining = nil
+	joining, opening, who, connecting := s.joining, s.opening, s.who, s.connecting
+	s.joining, s.opening = nil, nil
 	s.mu.Unlock()
 	joining.close()
+	opening.end()
 	s.lock("", false)
+	s.retiring.Wait()
+	if who != nil {
+		if connecting != nil {
+			<-connecting
+		}
+		who.key.Erase()
+	}
 	// A departure in flight is retiring the shell it left (Leave): the end
 	// waits for that retirement, which its own bounds end (the shell's
 	// lock: its sessions told within 5 s, its channel closed), and adds
@@ -1600,8 +1656,7 @@ func (s *Service) lock(why string, leave bool) {
 	sh, here, linked, letGo := s.sh, s.here, s.linked, leave || s.ended
 	var departed chan struct{}
 	if leave {
-		s.sh, s.pages, s.here, s.linked, s.committed = nil, nil, nil, nil, Message{}
-		s.changed()
+		s.letGo()
 		if sh != nil {
 			departed = make(chan struct{})
 			s.leaving, s.departed = sh, departed
@@ -1634,16 +1689,27 @@ func (s *Service) lock(why string, leave bool) {
 	}
 }
 
+// letGo lets go of the CYFR open, under s.mu.
+func (s *Service) letGo() {
+	s.sh, s.pages, s.here, s.linked, s.committed = nil, nil, nil, nil, Message{}
+	s.changed()
+}
+
 // lockStep is every lock's one step in the service, reached by the
 // service's own locks and by its shell's (Config.Restart): in one hold of
 // s.mu the time since the last lock ends, so every chooser request begun
-// in it, in discovery, awaiting approval or awaiting main's home-ready,
+// in it, in discovery or awaiting main's home-ready,
 // publishes nothing more, and main is told locked, naming the CYFR
 // committed, through the screen's hide where there is one (Hide), which
 // marks what it shows first and waits on nothing; at the service's end,
 // ending in its place, once, and nothing after it. Nothing of a later
 // selection can be told before it. A lock of a shell the service holds
 // no more, neither open nor being left, is no lock of the service's.
+//
+// In the app a lock of the open shell's is its connection ended: the app
+// lets go of that CYFR, and the chooser main then shows opens it again, the
+// account's key still open. An account signed out or locked tells main
+// itself (shut).
 func (s *Service) lockStep(from *shell.Shell) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1654,7 +1720,10 @@ func (s *Service) lockStep(from *shell.Shell) {
 	if s.stop != nil {
 		s.stop()
 	}
-	s.pending = nil
+	if s.Box == "" && from != nil && from == s.sh {
+		s.letGo()
+		s.began = false
+	}
 	// The request a link's CYFR was asked with is the chooser's, which the
 	// lock ends: its tunnel closes, nothing of it held (unjoin).
 	if j := s.joining; j != nil {
@@ -1674,6 +1743,7 @@ func (s *Service) lockStep(from *shell.Shell) {
 	m := s.committed
 	m.Type = TypeLocked
 	switch {
+	case s.signing != nil: // signed-out said it
 	case s.ended && (s.Hide == nil || s.over):
 	case s.ended:
 		s.over = true
@@ -1689,7 +1759,6 @@ func (s *Service) lockStep(from *shell.Shell) {
 // which end it (End); a line that is not one of main's messages ends it
 // with its refusal.
 func (s *Service) Run(in io.Reader) error {
-	s.resumeForgets()
 	lines := bufio.NewScanner(in)
 	lines.Buffer(make([]byte, 0, 4096), MaxLine+1)
 	for lines.Scan() {
@@ -1710,8 +1779,12 @@ func (s *Service) Run(in io.Reader) error {
 			return nil
 		case TypeForget:
 			s.Forget(m.Home)
-		case TypeErased:
-			s.Erased(m.ID, m.OK)
+		case TypeSignOut:
+			s.SignOut()
+		case TypeAccountDone:
+			s.AccountDone(m.ID, m.Fragment)
+		case TypeAccountClosed:
+			s.AccountClosed(m.ID)
 		case TypeUpdate:
 			s.StartUpdate(m.Offer)
 		case TypeUpdateClosed:

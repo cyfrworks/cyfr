@@ -4,6 +4,7 @@
 package cmd
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -12,13 +13,17 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
 
+	"github.com/cyfr/codex/internal/account"
 	"github.com/cyfr/codex/internal/desktop"
 	"github.com/cyfr/codex/internal/holder"
 	"github.com/cyfr/codex/internal/link"
+	"github.com/cyfr/codex/internal/presence"
 	"github.com/cyfr/codex/internal/shell"
 )
 
@@ -44,7 +49,9 @@ var desktopServeCmd = &cobra.Command{
 // runDesktopServe takes the shell's listener through listen, for this
 // process alone, its setup and Ways in acting on CYFR's folder
 // (cyfrFolder, newDesktopService), whose refusal ends it before anything
-// is taken; says ready to main with the chooser's address, then serves
+// is taken, as does an account service its environment names that is none
+// (accountService); reads main's first message, the key the system's key
+// store keeps for it; says ready to main, then serves
 // until main sends shutdown, its pipe ends, a message to it cannot be
 // written, or it sends a line that is not its message.
 // Every end locks the device first, saying nothing to main
@@ -54,10 +61,18 @@ func runDesktopServe(ctx context.Context, listen func() (net.Listener, error), i
 	if err != nil {
 		return err
 	}
+	directory, err := accountService()
+	if err != nil {
+		return err
+	}
 	_ = holder.HardenProcess()
 	dir, err := shell.DeviceDir()
 	if err != nil {
 		return fmt.Errorf("this account's device folder cannot be made (%v)", err)
+	}
+	accounts, err := shell.AppDir()
+	if err != nil {
+		return fmt.Errorf("this account's folder for the CYFR app cannot be made (%v)", err)
 	}
 	ln, err := listen()
 	if err != nil {
@@ -67,6 +82,15 @@ func runDesktopServe(ctx context.Context, listen func() (net.Listener, error), i
 	gone := make(chan struct{})
 	to := desktop.NewWriter(out, func() { close(gone) })
 	svc := newDesktopService(ctx, dir, folder, func(m desktop.Message) { _ = to.Queue(m) })
+	svc.Accounts, svc.Directory = desktop.Accounts(accounts), directory
+	svc.Passkeys = runtime.GOOS == "darwin" || runtime.GOOS == "windows"
+	from := bufio.NewReader(in)
+	if svc.Wrap, err = desktop.ReadStore(from); err != nil {
+		ln.Close()
+		return err
+	}
+	svc.Prompt = presence.Available()
+	svc.Start()
 	hs := &http.Server{Handler: svc, ReadHeaderTimeout: 10 * time.Second}
 	served := make(chan error, 1)
 	go func() { served <- hs.Serve(ln) }()
@@ -79,11 +103,11 @@ func runDesktopServe(ctx context.Context, listen func() (net.Listener, error), i
 		// so nothing is served on the port once this returns.
 		_ = ln.Close()
 	}()
-	if err := to.Queue(desktop.Message{Type: desktop.TypeReady, URL: svc.ReadyURL(), Rail: svc.RailURL(), Update: svc.UpdateURL()}); err != nil {
+	if err := to.Queue(svc.Ready()); err != nil {
 		return err
 	}
 	ran := make(chan error, 1)
-	go func() { ran <- svc.Run(in) }()
+	go func() { ran <- svc.Run(from) }()
 	select {
 	case err := <-ran:
 		return err
@@ -102,16 +126,28 @@ func runDesktopServe(ctx context.Context, listen func() (net.Listener, error), i
 	}
 }
 
-// newDesktopService is what desktop-serve serves over this user's device
-// folder until ctx ends, saying to main through tell, which waits on
-// nothing; its setup and Ways in act on folder.
+// accountService is the account service the app signs in at: cyfr.run, or the
+// one its own environment names.
+func accountService() (string, error) {
+	named := os.Getenv(directoryVar)
+	if named == "" {
+		return account.DefaultDirectory, nil
+	}
+	if !account.IsDirectoryURL(named) || !strings.HasPrefix(named, "https://") {
+		return "", fmt.Errorf("%s=%s names no account service: give its https address", directoryVar, named)
+	}
+	return named, nil
+}
+
+// newDesktopService is what desktop-serve and a box's screen serve until ctx
+// ends, saying to main through tell, which waits on
+// nothing; its setup and Ways in act on folder, and its update's record is in
+// this user's device folder.
 func newDesktopService(ctx context.Context, device, folder string, tell func(desktop.Message)) *desktop.Service {
 	host, _ := os.Hostname()
 	return &desktop.Service{
 		Token:       desktop.NewToken(),
 		ReadToken:   desktop.NewToken(),
-		Homes:       shell.Homes(filepath.Join(device, "homes.json")),
-		Record:      filepath.Join(device, "holder.json"),
 		Client:      &http.Client{},
 		DisplayName: host,
 		Tell:        tell,

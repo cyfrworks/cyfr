@@ -558,8 +558,8 @@ func runScreenShell(ctx context.Context, listen func() (net.Listener, error), in
 	// aimed at that shell's pid.
 	_ = exec.Command("pkill", "-x", "wvkbd-mobintl").Run()
 	_ = exec.Command("pkill", "-f", "--", "^swayidle -d -w -C /dev/null before-sleep kill -USR1 ").Run()
-	// The list of CYFRs is shared with the CYFR app: only the process
-	// holding the listener writes it, so it is taken first.
+	// Only the process holding the listener writes the list of CYFRs, so it
+	// is taken first.
 	ln, err := listen()
 	if err != nil {
 		return fmt.Errorf("The screen cannot take %s, which another program holds (%v)", shell.Listen, err)
@@ -579,6 +579,7 @@ func runScreenShell(ctx context.Context, listen func() (net.Listener, error), in
 	svc := newDesktopService(ctx, device, dir, app.say)
 	svc.Docker, svc.Setup, svc.Ways = nil, nil, nil
 	svc.Box, svc.Hide = dir, app.hide
+	svc.Homes, svc.Record = shell.Homes(filepath.Join(device, "homes.json")), filepath.Join(device, "holder.json")
 	svc.Shell = func(c *shell.Config) {
 		c.Unwatched = watches.Unwatched
 		// Read as each page is drawn: a `cyfr update` of the folder at the
@@ -615,7 +616,7 @@ func runScreenShell(ctx context.Context, listen func() (net.Listener, error), in
 	}
 	ran := make(chan error, 1)
 	if ctx.Err() == nil {
-		app.show(desktop.Message{Type: desktop.TypeReady, URL: svc.ReadyURL(), Rail: svc.RailURL(), Update: svc.UpdateURL()})
+		app.show(svc.Ready())
 		go func() { ran <- svc.Run(in) }()
 	}
 

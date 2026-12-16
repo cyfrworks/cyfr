@@ -5,64 +5,53 @@
 // addresses and headers alone, so each is tested without a window.
 //
 // Three kinds of session hold pages. The app's own, in memory, holds the
-// rail and the chooser. A content session holds the device's pages on
-// loopback and, once cyfr opened it, the CYFR selected: on the passkey
-// road one kept across launches for each CYFR (homePartition), as a
-// browser's is, and otherwise memory-only and new at each lock. An
-// account session, kept across launches, one for each CYFR and account
-// service (accountPartition), holds that account service's sign-in page,
-// its page that makes an account and the sign-in's recovery continuation
-// alone, opened when a page of that CYFR hops there with a sign-in or
-// confirmation it issued; the answer comes back only to the session that
-// hopped.
-
-import {createHash} from "node:crypto"
+// rail and Update CYFR. A content session, in memory and new for each content
+// opened, holds the sign-in or the chooser, and once cyfr opened it the CYFR
+// selected, so no account's pages ever meet what another's left. The account
+// session, kept on disk since macOS keeps a passkey's place in it, holds the
+// account service's pages that sign the app in, in the account window alone,
+// and is the one session whose user agent names the app.
 
 import {isHome} from "../../../cyfr/assets/account/encoding.js"
-import {parseFragment, readRequest} from "../../../cyfr/assets/account/sign_in.js"
 
 export const LOOPBACK = "http://127.0.0.1:7340"
 
-// The pages a hop opens, each with the request its fragment carries: the
-// sign-in's, the whole fragment; the account made's, its request beside
-// the name it offers, a sign-in's alone. The recovery continuation is
-// reached from the sign-in inside the account window, never by a hop.
-const HOPS = {
-  "/account/sign": {kinds: ["sign-in", "confirmation"], request: (fragment) => fragment},
-  "/account/new": {kinds: ["sign-in"], request: (fragment) => {
-    const params = new URLSearchParams(fragment)
-    return [...params.keys()].join(",") === "name,request" ? params.get("request") : null
-  }},
-}
-const ACCOUNT_PAGES = [...Object.keys(HOPS), "/account/recover"]
+// The account service's pages the account window may show: the one that
+// takes a passkey and the one that takes a recovery code.
+const ACCOUNT_PAGES = ["/account/add", "/account/recover"]
 
-// An origin's name in a partition: the lowercase hex SHA-256 of its one
-// spelling, so two CYFRs differing in scheme, host or port never share
-// one, and a partition never changes its owner.
-const digest = (origin) => createHash("sha256").update(origin, "ascii").digest("hex")
+/** The account window's store. */
+export const ACCOUNT_STORE = "persist:cyfr-account"
 
-/** The kept content storage of the CYFR at `home`, on the passkey road. */
-export const homePartition = (home) => `persist:cyfr-home-v2-${digest(home)}`
-
-/** The kept storage of account service `account`'s ceremonies for the CYFR at `home`. */
-export const accountPartition = (home, account) => `persist:cyfr-account-v2-${digest(home)}-${digest(account)}`
+/**
+ * What the account window's user agent holds beside the engine's, by which
+ * the account service's page knows the app (tests/fixtures/app_sign_in.json,
+ * user_agents): no other session holds it.
+ */
+export const APP_AGENT = "CYFR-App/1"
 
 /**
  * What a press on the rail asks of main, from the address the rail's page
  * navigates to, which main answers and never loads: select or menu (the
- * row's menu) of a CYFR, named by its origin, or connect, setup, box
- * (This box, the box's own CYFR, whatever its folder names now) or update
- * (Update CYFR). Any other address is none (null).
+ * row's menu) of a CYFR, named by its origin, name, the name a person gave
+ * it, or connect, setup, box
+ * (This box, the box's own CYFR, whatever its folder names now), update
+ * (Update CYFR) or account (the one signed in). Any other address is none
+ * (null).
  */
 export function railPress(address) {
   const u = parse(address)
   if (!u || u.origin !== LOOPBACK || u.hash || u.username || u.password) return null
-  const act = {"/rail/select": "select", "/rail/menu": "menu", "/rail/connect": "connect", "/rail/setup": "setup",
-    "/rail/box": "box", "/rail/update": "update"}[u.pathname]
+  const act = {"/rail/select": "select", "/rail/menu": "menu", "/rail/name": "name", "/rail/connect": "connect", "/rail/setup": "setup",
+    "/rail/box": "box", "/rail/update": "update", "/rail/account": "account"}[u.pathname]
   if (!act) return null
   const keys = [...u.searchParams.keys()]
-  if (["connect", "setup", "box", "update"].includes(act)) return u.search === "" ? {act} : null
+  if (["connect", "setup", "box", "update", "account"].includes(act)) return u.search === "" ? {act} : null
   const home = u.searchParams.get("cyfr")
+  if (act === "name") {
+    const name = u.searchParams.get("name")
+    return keys.join() === "cyfr,name" && isHome(home) && isName(name) ? {act, home, name} : null
+  }
   return keys.length === 1 && keys[0] === "cyfr" && isHome(home) ? {act, home} : null
 }
 
@@ -99,18 +88,12 @@ export function parse(address) {
  * by a frame for itself or a frame inside it, by a frame for any other,
  * or by no frame (`asker`: "top", "frame-inside", "frame-outside",
  * "none", as the engine reports the initiator), while its top frame shows
- * `showing`. "allow", "block" or
- * "hop" (a ceremony: the top frame, showing the selected CYFR's page,
- * sends itself to the account service's sign-in route or the page that
- * makes an account, which open in the account window, also where the CYFR
- * serves that route itself).
+ * `showing`. "allow" or "block".
  * The chooser is main's alone to show (chooserPath): no navigation, no
  * redirect and no frame loads it, in any window.
  * What a frame may ask, once: it may navigate itself or a frame inside it
  * to an address a frame may load, and never the top frame or a frame not
- * inside it; it never hops or returns. A frame loads no ceremony route. The recovery route is reached from the sign-in inside
- * the account window, never from here. `state` names the CYFR main keeps
- * to and its account service.
+ * inside it. `state` names the CYFR main keeps to.
  */
 export function contentNavigation({url, target, asker, showing}, state) {
   const u = parse(url)
@@ -119,26 +102,20 @@ export function contentNavigation({url, target, asker, showing}, state) {
   if (asker === "frame-inside" || asker === "frame-outside") return "block"
   if (chooserPath(u) || railPath(u) || updatePath(u)) return "block"
   if (u.origin === LOOPBACK) return "allow"
-  // The chooser goes on to the device's pages alone: its view's storage is
-  // memory's, so a CYFR's page there, its sign-in above all, would be lost
-  // at the next start. Main opens the CYFR in its own view (states.js
-  // ACTS reopen).
+  // The chooser goes on to the device's pages alone: main loads the CYFR's
+  // page the app's key signs in (states.js opened).
   const from = parse(showing)
   if (!state.home || (from && chooserPath(from))) return "block"
-  if (ceremony(u, state)) {
-    return Object.hasOwn(HOPS, u.pathname) && state.accountRoad && asker === "top" &&
-      parse(showing)?.origin === state.home ? "hop" : "block"
-  }
   return u.origin === state.home ? "allow" : "block"
 }
 
 // A frame of a content page: the device's pages and the selected CYFR's,
-// none of its ceremony routes, and documents of no origin.
+// and documents of no origin.
 function frameLoad(u, state) {
   if (["about:", "blob:", "data:"].includes(u.protocol)) return "allow"
   if (chooserPath(u) || railPath(u) || updatePath(u)) return "block"
   if (u.origin === LOOPBACK) return "allow"
-  if (!state.home || ceremony(u, state)) return "block"
+  if (!state.home) return "block"
   return u.origin === state.home ? "allow" : "block"
 }
 
@@ -159,30 +136,25 @@ function cyfrsOwn(u, prefix) {
   }
 }
 
-// Whether u is one of the account service's ceremony routes.
-const ceremony = (u, state) => u.origin === state.account && ACCOUNT_PAGES.includes(u.pathname)
-
 /**
  * What a content page's window.open of `address` opens, asked while the
  * content's top frame has committed the document at `by`: "child" (the
  * device's own confirmation and passkey pages, in a window of their own),
- * "hop" (a confirmation at the account service), "external" (a web link,
- * which the person's browser opens) or "deny".
+ * "external" (a web link, which the person's browser opens) or "deny".
  * A web link is an http or https address with no user name or password, of
- * an origin none of the selected CYFR's, the device's loopback and the
- * account service's, opened while the top frame shows a document of the
- * selected CYFR's origin: a chat's line, a card or a post links out. The
+ * an origin neither the selected CYFR's nor the device's loopback, opened
+ * while the top frame shows a document of the
+ * selected CYFR's origin: a chat's line, a card or a post links out, and so
+ * does Settings, to the account service's pages. The
  * device's own pages (devicePage) link out too, to the terms a new account
- * accepts, which may be the account service's own page. No other page, the
- * chooser's above all, opens anything outside the app.
+ * accepts. No other page, the chooser's above all, opens anything outside
+ * the app, and none opens the account window.
  */
 export function contentOpen(address, state, by = "") {
   const u = parse(address)
   if (!u) return "deny"
   if (u.origin === LOOPBACK && (u.pathname === "/confirm" || u.pathname === "/passkey")) return "child"
-  if (state.home && state.accountRoad && u.origin === state.account && u.pathname === "/account/sign") return "hop"
-  if (state.home && sameOrigin(by, state.home) && webLink(u, state)) return "external"
-  if (state.home && devicePage(by) && webLink(u, {...state, account: ""})) return "external"
+  if ((state.home && sameOrigin(by, state.home) || devicePage(by)) && webLink(u, state)) return "external"
   return "deny"
 }
 
@@ -195,9 +167,9 @@ const devicePage = (by) => {
 
 // Whether u is an address of the web outside the app, for `state`'s CYFR:
 // never this computer, at any port and in any spelling the parser reads
-// as it (loopbackHost), and none of the three origins the app holds.
+// as it (loopbackHost), and neither origin the app holds.
 const webLink = (u, state) => (u.protocol === "https:" || u.protocol === "http:") && !u.username && !u.password &&
-  !loopbackHost(u.hostname) && ![state.home, LOOPBACK, state.account].some((origin) => sameOrigin(u.href, origin))
+  !loopbackHost(u.hostname) && ![state.home, LOOPBACK].some((origin) => sameOrigin(u.href, origin))
 
 // Whether two addresses are of one origin, each as the parser spells it.
 const sameOrigin = (a, b) => {
@@ -215,49 +187,41 @@ const loopbackHost = (host) => {
     name === "[::1]" || name === "[::]" || /^\[::ffff:(7f[0-9a-f]{2}|[0-9a-f]{1,2}):[0-9a-f]{1,4}\]$/.test(name)
 }
 
-// The request purpose each kind of hop carries: a sign-in hops the top
-// frame, a confirmation opens a window.
-const PURPOSE = {"sign-in": "sign_in", "confirmation": "confirm"}
+/**
+ * Whether `address` is one cyfr may have the account window opened at: one of
+ * the account service's two pages at an https origin, with the app's fragment
+ * for one attempt and no query. cyfr composes it (internal/desktop/signin.go
+ * openFragment), and main is told it by cyfr alone.
+ */
+export function accountOpens(address) {
+  const u = parse(address)
+  return !!u && u.protocol === "https:" && !u.username && !u.password && u.search === "" && ACCOUNT_PAGES.includes(u.pathname) &&
+    u.hash.startsWith("#app=1&attempt=")
+}
+
+// Whether `u` is one of the account pages at the origin the account window
+// was opened at.
+const accountPage = (u, opened) => !!u && u.origin === parse(opened)?.origin && !u.username && !u.password && u.search === "" &&
+  ACCOUNT_PAGES.includes(u.pathname)
 
 /**
- * The sign-in or confirmation a hop of `kind` ("sign-in" or
- * "confirmation") to `address` carries, when it is one the selected CYFR
- * issued for itself and still current: the request read as the account
- * pages read it, of the purpose its kind carries, for that CYFR,
- * returning to its /login, not expired, at a page that takes that kind
- * (the page that makes an account takes a sign-in alone). Anything else
- * is null. This is the one reader of every hop.
+ * Whether the account window, opened at `opened`, may load `address` in its
+ * top frame: one of the two pages at that origin with that very fragment, so
+ * the attempt's own, and no other address, whoever asks.
  */
-export function readHop(address, state, kind, now = Date.now()) {
+export function accountLoad(address, opened) {
   const u = parse(address)
-  const page = u && Object.hasOwn(HOPS, u.pathname) ? HOPS[u.pathname] : null
-  if (!u || !page || !page.kinds.includes(kind) || u.origin !== state.account || u.search !== "") return null
-  try {
-    const request = readRequest(parseFragment(page.request(u.hash.slice(1))))
-    if (!PURPOSE[kind] || request.purpose !== PURPOSE[kind] || request.audience !== state.home || request.return !== state.home + "/login" ||
-        request.expires_at <= now) return null
-    return request
-  } catch {
-    return null
-  }
+  return accountPage(u, opened) && u.hash === parse(opened).hash
 }
 
 /**
- * Where the account window's top-frame load of `address`, in a ceremony
- * of `kind` ("sign-in", "confirmation", or none), goes: "allow" (the
- * account service's sign-in page or its page that makes an account,
- * carrying a request readHop reads for that kind, or the sign-in's
- * recovery continuation), "return" (the selected CYFR's /login, which
- * carries the answer back to the session that hopped) or "block". A page
- * that takes a request is decided by readHop alone, at every load.
+ * The fragment the account window's page, opened at `opened`, ended at, as
+ * its address `address` says it (tests/fixtures/app_sign_in.json, dones), or
+ * null where it did not end.
  */
-export function accountLoad(address, state, kind = null, now = Date.now()) {
+export function accountDone(address, opened) {
   const u = parse(address)
-  if (!u) return "block"
-  if (u.origin === state.account && Object.hasOwn(HOPS, u.pathname)) return readHop(address, state, kind, now) ? "allow" : "block"
-  if (u.origin === state.account && u.pathname === "/account/recover") return "allow"
-  if (u.origin === state.home && u.pathname === "/login" && u.search === "") return "return"
-  return "block"
+  return accountPage(u, opened) && u.hash.startsWith("#done=") ? u.hash.slice(1) : null
 }
 
 /**
@@ -400,15 +364,11 @@ export function unlistedSwitch(args, platform) {
 }
 
 /**
- * Whether `home` and `account` name a CYFR and an account service's origin
- * main takes for it: an https one, and no other. No CYFR serves accounts,
- * so no plain http origin is one, a CYFR's own private address included.
- * A route through the link comes only with a CYFR's private address.
- * cyfr holds the same rule (internal/account ServiceOf;
- * tests/fixtures/desktop-process.json, account_services).
+ * Whether cyfr's `home` names a CYFR main opens. A route through the link
+ * comes only with a CYFR's private address.
  */
 export function homeMessage(m) {
-  return isHome(m.home) && isHome(m.account) && parse(m.account)?.protocol === "https:" && (!m.proxy || privateAddress(m.home))
+  return isHome(m.home) && (!m.proxy || privateAddress(m.home))
 }
 
 /**
@@ -420,7 +380,10 @@ export function homeMessage(m) {
  */
 export const privateAddress = (home) => /^http:\/\/h-[a-z2-7]{16}\.localhost(:[1-9][0-9]{0,4})?$/.test(home) && isHome(home)
 
-/** The relying party of the account service at `account`: its host. */
-export function relyingParty(account) {
-  return parse(account)?.hostname ?? ""
-}
+/**
+ * Whether `name` may be a person's name for a CYFR: 1 to 40 characters on
+ * one line, with no space at either end (internal/desktop isName; tests/
+ * fixtures/desktop-process.json).
+ */
+export const isName = (name) => typeof name === "string" && name.isWellFormed() && name.trim() === name && !/\p{Cc}/u.test(name) &&
+  name.length > 0 && [...name].length <= 40

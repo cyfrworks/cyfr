@@ -242,9 +242,12 @@ func (p *uninstallPlan) readOwn(own string) {
 			p.owns = append(p.owns, "this program's settings")
 		}
 	}
-	if device, err := shell.DeviceFolder(); err == nil {
-		if _, err := os.Lstat(device); err == nil {
-			p.owns = append(p.owns, "this account's device key")
+	for _, keys := range []func() (string, error){shell.DeviceFolder, shell.AppFolder} {
+		if folder, err := keys(); err == nil {
+			if _, err := os.Lstat(folder); err == nil {
+				p.owns = append(p.owns, "this account's device key")
+				break
+			}
 		}
 	}
 }

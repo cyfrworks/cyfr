@@ -312,6 +312,25 @@ func handlerCases() []handlerCase {
 			home, b := aBox(t, e)
 			return scene{b: b, home: home}
 		}},
+		{"POST /window", "", anAction, func(t *testing.T, e func(*Config)) scene {
+			home, b, _ := signingIn(t, e)
+			p := b.shown()
+			return scene{b: b, home: home, fields: url.Values{"way": {WayRecovery}, "secret": {p}, "again": {p}}}
+		}},
+		{"POST /return", "", anAction, func(t *testing.T, e func(*Config)) scene {
+			home, b, _ := signingIn(t, e)
+			return scene{b: b, home: home, fields: url.Values{"name": {"alice"}, "secret": {"a secret"}}}
+		}},
+		{"POST /back", "", anAction, func(t *testing.T, e func(*Config)) scene {
+			home, b, _ := signingIn(t, e)
+			p := b.shown()
+			b.post("/make", url.Values{"secret": {p}, "again": {p}})
+			return scene{b: b, home: home}
+		}},
+		{"POST /signout", "", anAction, func(t *testing.T, e func(*Config)) scene {
+			home, b, _ := signingIn(t, func(c *Config) { e(c); c.SignIn.Leave = func() {} })
+			return scene{b: b, home: home}
+		}},
 		{"POST /make", "", anAction, func(t *testing.T, e func(*Config)) scene {
 			home, b := aBox(t, e)
 			p := b.shown()
@@ -872,6 +891,10 @@ func entries() map[string]func(b *box, ctx context.Context, p string) {
 		"reached":        func(b *box, ctx context.Context, _ string) { b.shell.reached(ctx, 1) },
 		"readTerms":      func(b *box, ctx context.Context, _ string) { b.shell.readTerms(ctx) },
 		"resumeByPage":   func(b *box, ctx context.Context, _ string) { b.shell.resumeByPage(ctx, "CYFR-0000") },
+		"returning":      func(b *box, ctx context.Context, p string) { b.shell.returning(ctx, "bob", secret(p)) },
+		"startOver":      func(b *box, ctx context.Context, _ string) { b.shell.startOver(ctx) },
+		"window":         func(b *box, ctx context.Context, p string) { b.shell.window(ctx, WayRecovery, secret(p), secret(p)) },
+		"Open":           func(b *box, ctx context.Context, _ string) { b.shell.Open(ctx) },
 		"setup":          func(b *box, ctx context.Context, p string) { b.shell.setup(ctx, "bob", "", secret(p), secret(p)) },
 		"tell":           func(b *box, ctx context.Context, _ string) { b.shell.tell(ctx, "told") },
 		"unlock":         func(b *box, ctx context.Context, p string) { b.shell.unlock(ctx, secret(p)) },
@@ -937,7 +960,7 @@ func TestGate_EveryTakingIsOnTheRoster(t *testing.T) {
 	slices.Sort(actions)
 	for how, want := range map[string][]string{
 		"take":    actions,
-		"Lock":    {"Lock", "watch"},
+		"Lock":    {"Lock", "ended"},
 		"lockFor": {"renewed", "scheduleRenewal", "take"},
 		"held":    {"New"},
 	} {

@@ -17,54 +17,13 @@ function hue(address) {
   for (const c of address) h = (h * 31 + c.codePointAt(0)) >>> 0
   return h % 360
 }
-// What each row is called, shortest first: a CYFR on this computer by its
-// folder's name, then more of the folder's path; a CYFR elsewhere by the
-// account the person last confirmed with there, a handle cyfr checked
-// (shell.ClientRecord.Name), or "CYFR" before any, then that name beside
-// its host's first label, more of its host, then its port; the whole
-// address last. labels picks for each row the shortest that no other row
-// reads too, so two rows never differ by colour alone.
-function names(c) {
-  const u = new URL(c.cyfr)
-  if (c.folder) {
-    const parts = c.folder.split(/[\\/]/).filter(Boolean)
-    const out = []
-    for (let n = 1; n <= parts.length; n++) out.push(parts.slice(-n).join("/"))
-    return [...out, c.cyfr]
-  }
-  const name = c.name || "CYFR"
-  const labels = u.hostname.split(".")
-  const out = [name]
-  for (let n = 1; n <= labels.length; n++) out.push(name + " · " + labels.slice(0, n).join("."))
-  if (u.port) out.push(name + " · " + u.host)
-  return [...out, c.cyfr]
-}
-function labels(cyfrs) {
-  const choices = cyfrs.map(names)
-  const at = cyfrs.map(() => 0)
-  for (;;) {
-    const shown = choices.map((c, i) => c[at[i]])
-    let moved = false
-    for (const name of new Set(shown)) {
-      const same = shown.flatMap((other, i) => other === name ? [i] : [])
-      if (same.length < 2) continue
-      // Those with a shorter name still to give go on first, so a row
-      // keeps a short name while another can still be told apart from it.
-      const shorter = same.filter((i) => at[i] + 2 < choices[i].length)
-      const go = (shorter.length ? shorter : same).filter((i) => at[i] + 1 < choices[i].length)
-      for (const i of go) at[i]++
-      moved ||= go.length > 0
-    }
-    if (!moved) return shown
-  }
-}
 // A label may break after a dot, a slash or a colon, never inside a word.
 const breakable = (name) => name.replace(/([./:])/g, "$1\u200b")
-// A tile's initials: the first letters of its first name's first two
+// A tile's initials: the first letters of its name's first two
 // words, or of its one word, each a whole character, never half of a
 // surrogate pair.
-function initials(c) {
-  const words = names(c)[0].split(/[^\p{L}\p{N}]+/u).filter(Boolean)
+function initials(name) {
+  const words = name.split(/[^\p{L}\p{N}]+/u).filter(Boolean)
   const first = (word) => [...word][0]
   return (words.length > 1 ? first(words[0]) + first(words[1]) : first(words[0] ?? "?")).toUpperCase()
 }
@@ -91,23 +50,23 @@ function boxRow(c) {
   li.append(a)
   return li
 }
-function row(c, name, quiet) {
+function row(c, quiet) {
   const li = document.createElement("li")
   const a = document.createElement("a")
-  a.className = "cyfr" + (c.forgetting ? " gone" : "") + (c.failed ? " failed" : "")
+  a.className = "cyfr"
+  a.dataset.cyfr = c.cyfr
   a.href = "/rail/select?cyfr=" + encodeURIComponent(c.cyfr)
   a.title = c.cyfr
-  const state = c.failed ? ", not forgotten: open its menu to try again" : c.forgetting ? ", being forgotten" : ""
-  a.setAttribute("aria-label", name + ", " + c.cyfr + state)
+  a.setAttribute("aria-label", c.name + ", " + c.cyfr)
   if (c.open) a.setAttribute("aria-current", "page")
   a.style.setProperty("--hue", String(hue(c.cyfr)))
   const tile = document.createElement("span")
   tile.className = "tile"
   tile.setAttribute("aria-hidden", "true")
-  tile.textContent = initials(c)
+  tile.textContent = initials(c.name)
   const label = document.createElement("span")
   label.className = "name"
-  label.textContent = breakable(name)
+  label.textContent = breakable(c.name)
   a.append(tile, label)
   // Its menu, which main draws: the context key, Shift+F10 or Delete,
   // a press held on a touch screen, or the pointer's other button.
@@ -124,17 +83,55 @@ function row(c, name, quiet) {
   const release = (e) => { if (held === -1) e.preventDefault(); clearTimeout(held); held = 0 }
   a.addEventListener("touchend", release)
   a.addEventListener("touchmove", () => { clearTimeout(held); held = 0 }, {passive: true})
-  if (c.forgetting && !c.failed) a.addEventListener("click", (e) => e.preventDefault())
   li.append(a)
   return li
 }
+// A row taking the person's own name for its CYFR, which main asked for from
+// its menu (the address's rename): Return gives it to main, and Escape or
+// leaving it changes nothing. The list is drawn again once it ends.
+let naming = false, latest = null
+function rename(address) {
+  const a = [...list.querySelectorAll(".cyfr")].find((r) => r.dataset.cyfr === address)
+  const c = latest?.cyfrs.find((c) => c.cyfr === address)
+  if (!a || !c || naming) return
+  naming = true
+  const field = document.createElement("input")
+  field.value = c.name
+  field.maxLength = 40
+  field.setAttribute("aria-label", "Name for " + address)
+  const end = (name) => {
+    if (!naming) return
+    naming = false
+    if (name && name !== c.name) location.assign("/rail/name?cyfr=" + encodeURIComponent(address) + "&name=" + encodeURIComponent(name))
+    show(latest)
+  }
+  field.addEventListener("keydown", (e) => {
+    e.stopPropagation()
+    if (e.key === "Enter") end(field.value.trim())
+    if (e.key === "Escape") end("")
+  })
+  field.addEventListener("click", (e) => e.preventDefault())
+  field.addEventListener("blur", () => end(""))
+  a.querySelector(".name").replaceWith(field)
+  field.focus()
+  field.select()
+}
+addEventListener("hashchange", () => {
+  const asked = new URLSearchParams(location.hash.slice(1)).get("rename")
+  history.replaceState(null, "", "/rail/")
+  if (asked) rename(asked)
+})
 function show(answer) {
+  latest = answer
+  if (naming) return
   const box = answer.cyfrs.filter((c) => c.box)
-  // An entry This box's folder made at an address it no longer names is
-  // called by that address: the folder's name is This box's.
-  const cyfrs = answer.cyfrs.filter((c) => !c.box).map((c) => box.some((b) => b.folder && b.folder === c.folder) ? {...c, folder: ""} : c)
-  const shown = labels(cyfrs)
-  list.replaceChildren(...box.map(boxRow), ...cyfrs.map((c, i) => row(c, shown[i], box.length > 0 && (!!answer.locked || !!c.open))))
+  const cyfrs = answer.cyfrs.filter((c) => !c.box)
+  list.replaceChildren(...box.map(boxRow), ...cyfrs.map((c) => row(c, box.length > 0 && (!!answer.locked || !!c.open))))
+  const account = document.getElementById("account")
+  account.parentElement.hidden = !answer.account
+  account.querySelector(".name").textContent = answer.account || ""
+  account.title = answer.account ? "Signed in as " + answer.account : ""
+  account.setAttribute("aria-label", account.title + ", menu")
   // A box sets nothing up, its screen showing its own CYFR, and offers
   // Update only while it is unlocked: nothing of it shows on a locked box.
   document.getElementById("setup").parentElement.hidden = box.length > 0
