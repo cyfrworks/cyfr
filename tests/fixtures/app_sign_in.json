@@ -1,5 +1,5 @@
 {
-  "description": "The CYFR app's sign-in on the account pages: the app opens /account/add or /account/recover in its account window with one of opens' fragments, and the page ends at one of dones'. attempt is 32 random bytes the app draws for one opening; key is the Ed25519 public key it made for that attempt, with the kid and short code it has; known names, separated by commas, the kids of the keys this computer keeps and has just opened, and is empty when there is none. The page reads app=1 only where its user agent holds the product CYFR-App/1 (user_agents), and elsewhere is the page a browser shows. It proves who is there first, by a passkey's assertion it verifies or a recovery key the account lists, and then answers (answers) with the kid of the offered or a known key the account's log lists as a device's, which adds nothing, or adds the offered key. done names the account, that kid and the attempt. The app takes one done, from that window, at the account service's origin, for the attempt still open, naming the offered key or a known one, once it has read the account's log and found the kid there.",
+  "description": "The CYFR app's sign-in on the account pages: the app opens /account/add or /account/recover in its account window with one of opens' fragments, and the page ends at one of dones', which it puts in its own address with history.replaceState: no document loads and no hashchange fires, and the page goes on showing that the person is signed in. attempt is 32 random bytes the app draws for one opening; key is the Ed25519 public key it made for that attempt, with the kid and short code it has; known names, separated by commas, the kids of the keys this computer keeps and has just opened, and is empty when there is none. The page reads app=1 only where its user agent holds the product CYFR-App/1 (user_agents), and elsewhere is the page a browser shows. It proves who is there first, by a passkey's assertion it verifies or a recovery key the account lists, and then answers (answers) with the kid of the offered or a known key the account's log lists as a device's, which adds nothing, or adds the offered key. done names the account, that kid and the attempt. The app takes one done, from that window, at the account service's origin, for the attempt still open, naming the offered key or a known one, once it has read the account's log and found the kid there.",
   "user_agents": [
     {
       "name": "the app's account window",
@@ -54,6 +54,17 @@
         "sha256:c0b457972c5e2d262fe3f8a8ea495800ae605955b6710523d210262b47f5b48d"
       ],
       "fragment": "app=1&attempt=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8&key=P3Flvi4pf67G8zPGXth8vUY2FhmOnILBbcr6mtLHD-U&alg=ed25519&kind=device&code=96aad24ea69f89ca&known=sha256:8e6ac8dc3d02066adc11da0e127a3d279c0b08bf0502607c1b7527ef575b96e4,sha256:c0b457972c5e2d262fe3f8a8ea495800ae605955b6710523d210262b47f5b48d"
+    },
+    {
+      "name": "the next opening, with an attempt and a key of its own, on a computer that keeps the first one's key",
+      "attempt": "__79_Pv6-fj39vX08_Lx8O_u7ezr6uno5-bl5OPi4eA",
+      "key": "8MBz5mklPDZUpYsQoWez2DDS4Ro2Nm6xubOYctoU3fk",
+      "kid": "sha256:c0b457972c5e2d262fe3f8a8ea495800ae605955b6710523d210262b47f5b48d",
+      "code": "c0b457972c5e2d26",
+      "known": [
+        "sha256:96aad24ea69f89ca7c75682731165eae5043b7395109b6246f21c3a4a72d1fb4"
+      ],
+      "fragment": "app=1&attempt=__79_Pv6-fj39vX08_Lx8O_u7ezr6uno5-bl5OPi4eA&key=8MBz5mklPDZUpYsQoWez2DDS4Ro2Nm6xubOYctoU3fk&alg=ed25519&kind=device&code=c0b457972c5e2d26&known=sha256:96aad24ea69f89ca7c75682731165eae5043b7395109b6246f21c3a4a72d1fb4"
     }
   ],
   "refused_opens": [
@@ -153,6 +164,13 @@
       "kid": "sha256:8e6ac8dc3d02066adc11da0e127a3d279c0b08bf0502607c1b7527ef575b96e4",
       "attempt": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
       "fragment": "done=per_b1e8c0782eb58d2ccbc1afcad8a9c2caaf0ad79e009cebab1e92083054ec057a&kid=sha256:8e6ac8dc3d02066adc11da0e127a3d279c0b08bf0502607c1b7527ef575b96e4&attempt=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+    },
+    {
+      "name": "the next opening's, its own key added to another account",
+      "identifier": "per_b1e8c0782eb58d2ccbc1afcad8a9c2caaf0ad79e009cebab1e92083054ec057a",
+      "kid": "sha256:c0b457972c5e2d262fe3f8a8ea495800ae605955b6710523d210262b47f5b48d",
+      "attempt": "__79_Pv6-fj39vX08_Lx8O_u7ezr6uno5-bl5OPi4eA",
+      "fragment": "done=per_b1e8c0782eb58d2ccbc1afcad8a9c2caaf0ad79e009cebab1e92083054ec057a&kid=sha256:c0b457972c5e2d262fe3f8a8ea495800ae605955b6710523d210262b47f5b48d&attempt=__79_Pv6-fj39vX08_Lx8O_u7ezr6uno5-bl5OPi4eA"
     }
   ]
 }

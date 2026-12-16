@@ -30,14 +30,16 @@
 </section>
 <section id="make" hidden>
 <h1>Welcome back, <span class="account" id="make-name"></span></h1>
-<p>Make a passkey in this browser. It takes you back to your CYFR, and signs you in from now on.</p>
-<div class="actions"><button type="button" class="primary" id="make-passkey">Make a passkey</button></div>
+<p>Add a passkey in this browser. It signs you in from now on. Use it next to go on with what your CYFR asked:</p>
+<p><strong class="account" id="make-what"></strong></p>
+<div class="actions"><button type="button" class="primary" id="make-passkey">Add a passkey</button></div>
 <p class="error" id="make-error" role="alert" hidden></p>
 </section>
 <section id="added" hidden>
 <h1>Your passkey is added</h1>
-<p>You will be asked for it once more as you go back to your CYFR.</p>
-<div class="actions"><button type="button" class="primary" id="continue">Open your CYFR</button></div>
+<p>Use it to go on with what your CYFR asked:</p>
+<p><strong class="account" id="added-what"></strong></p>
+<div class="actions"><button type="button" class="primary" id="continue">Use your passkey</button></div>
 <p class="error" id="return-error" role="alert" hidden></p>
 </section>
 <section id="account" hidden>
@@ -67,7 +69,7 @@
 </div>
 <p class="error" id="code-error" role="alert" hidden></p>
 </section>
-<p class="actions"><a class="button primary" id="start-again" hidden>Start the sign-in again</a></p>
+<p class="actions"><a class="button primary" id="start-again" hidden>Start again</a></p>
 </main>
 </body>
 </html>

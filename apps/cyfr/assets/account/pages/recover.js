@@ -11,12 +11,16 @@
 //   lists a key this computer holds, and the page ends there. A try that
 //   fails is made again from the code, and finds on the log whatever the
 //   last one landed;
-// - with `request=`, a CYFR's request the sign page sent along: a passkey
-//   is made in this browser, and that one alone, for that account, answers
-//   the request. A request that runs out meanwhile leaves the passkey made;
+// - with `request=`, a CYFR's request the sign page sent along, which the
+//   page names: a passkey is made in this browser, and that one alone, for
+//   that account, answers the request, a sign-in at once, and any other
+//   once the person presses for it, under what it signs. A request that
+//   runs out meanwhile leaves the passkey added;
 // - by itself, the account's own page: add a passkey, remove a key, add
 //   another recovery code, or replace everything.
 //
+// Each change is made on the log as it is when the person asks for it, read
+// again then: another tab or device may have changed the account meanwhile.
 // A new code is shown and saved before the entry naming it is submitted.
 // Every entry is signed by the recovery key and kept until it lands: a lost
 // response sends the same bytes again, and `exists` is success. The keys
@@ -27,21 +31,28 @@ import {refuse} from "../encoding.js"
 import {next, signWith} from "../identity.js"
 import {codeFor, drawRecovery, readCode} from "../recovery.js"
 import {readDevice} from "./add.js"
-import {appendOnce, endAppSignIn, here, keyLabel, listing, newPasskey, shownName} from "./common.js"
-import {goBack, readSigned} from "./sign.js"
+import {appendOnce, endAppSignIn, here, listing, newPasskey, shownName} from "./common.js"
+import {describe, goBack, readSigned, sign} from "./sign.js"
 import {$, attempt, copyCode, drawCode, keyRow, only, say, tell} from "../view.js"
 
 export class Recovery {
   /** The account a typed code recovers; throws `not_a_code`, `typo` or `code_replaced`. */
   static async open(env, place, text) {
     const {identifier, key} = await readCode(text)
-    const read = await place.directory.read(identifier)
-    if (!read.state.recovery.includes(key.pubText)) refuse("code_replaced")
-    return new Recovery(env, place, identifier, key, read)
+    const recovery = new Recovery(env, place, identifier, key)
+    await recovery.reread()
+    return recovery
   }
 
-  constructor(env, place, identifier, key, {state, entries}) {
-    Object.assign(this, {env, place, identifier, key, state, entries, fresh: null, pending: null, landed: null, called: null})
+  constructor(env, place, identifier, key) {
+    Object.assign(this, {env, place, identifier, key, state: null, entries: null, fresh: null, pending: null, landed: null, called: null})
+  }
+
+  /** The log as it is now, which must still list this code's key: throws `code_replaced`. */
+  async reread() {
+    const read = await this.place.directory.read(this.identifier)
+    if (!read.state.recovery.includes(this.key.pubText)) refuse("code_replaced")
+    Object.assign(this, read)
   }
 
   /** What a person calls the account (`shownName`), asked once. */
@@ -51,10 +62,22 @@ export class Recovery {
 
   /**
    * A new passkey for the account, shown as its name. A person here holds
-   * no passkey to keep, so none is excluded from being replaced.
+   * no passkey to keep, so none is excluded from being replaced. The log is
+   * read before the passkey is made and again after its prompt, which a
+   * person may leave waiting. One made and then refused is on no account:
+   * `made_not_added` says so; one whose entry's outcome is unknown stays
+   * pending.
    */
   async addPasskey() {
-    return this.submit(await this.sign("add_key", await newPasskey(this.env, this.identifier, await this.name())))
+    await this.reread()
+    const own = await newPasskey(this.env, this.identifier, await this.name())
+    try {
+      await this.reread()
+      await this.submit(await this.sign("add_key", own))
+    } catch (error) {
+      if (this.pending) throw error
+      refuse("made_not_added")
+    }
   }
 
   /** The device key `device` signed onto the account. */
@@ -62,8 +85,10 @@ export class Recovery {
     return this.submit(await this.sign("add_key", {key: device}))
   }
 
-  removeKey(kid) {
-    return this.sign("remove_key", {kid}).then((entry) => this.submit(entry))
+  /** A key removed, unless something else removed it meanwhile. */
+  async removeKey(kid) {
+    await this.reread()
+    if (this.state.keys.some((key) => key.kid === kid)) await this.submit(await this.sign("remove_key", {kid}))
   }
 
   /** Draw a new code; it is shown and saved before `addCode` or `replace` names it. */
@@ -75,11 +100,13 @@ export class Recovery {
   }
 
   async addCode() {
+    await this.reread()
     return this.submit(await this.sign("add_recovery", {recovery: [...this.state.recovery, this.fresh.key.pubText]}))
   }
 
   /** Every key removed and the new code the only one: the account starts again from that code. */
   async replace() {
+    await this.reread()
     return this.submit(await this.sign("recover", {keys: [], recovery: [this.fresh.key.pubText]}))
   }
 
@@ -136,7 +163,7 @@ export async function run(doc, env) {
   let afterSaved = null
 
   const draw = () => {
-    const rows = listing(recovery).map((key) => keyRow(doc, keyLabel(key), {...key, remove: (button) => act(button, () => recovery.removeKey(key.kid))}))
+    const rows = listing(recovery).map((key) => keyRow(doc, key, (button) => act(button, () => recovery.removeKey(key.kid))))
     $(doc, "keys").replaceChildren(...rows)
     $(doc, "no-keys").hidden = rows.length > 0
     say(doc, "added-note", recovery.landed?.kind === "add_key" ? "Your passkey is added. It signs you in at every CYFR that admits you." : "")
@@ -149,6 +176,7 @@ export async function run(doc, env) {
       try {
         await action()
       } catch (error) {
+        if (error.reason === "stale_head") await recovery.reread().then(draw, () => {})
         $(doc, "retry").hidden = !recovery.pending
         throw error
       }
@@ -174,12 +202,15 @@ export async function run(doc, env) {
     const signer = request.registry_request?.identifier
     if (signer && signer !== recovery.identifier) refuse("other_code")
     $(doc, "make-name").textContent = await recovery.name()
+    for (const id of ["make-what", "added-what"]) $(doc, id).textContent = describe(request)
     only(doc, "make")
   }
 
   const go = $(doc, "continue")
   const goOn = () =>
-    attempt(doc, go, "return-error", () => goBack(request, env, {identifier: recovery.identifier, key: recovery.landed.key}))
+    attempt(doc, go, "return-error", () =>
+      goBack(request, env, () => sign(request, env, {identifier: recovery.identifier, key: recovery.landed.key}))
+    )
   go.addEventListener("click", goOn)
 
   const make = $(doc, "make-passkey")
@@ -187,7 +218,7 @@ export async function run(doc, env) {
     await attempt(doc, make, "make-error", () => (recovery.pending ? recovery.submit() : recovery.addPasskey()))
     if (!recovery.landed) return
     only(doc, "added")
-    await goOn()
+    if (request.purpose === "sign_in") await goOn()
   })
 
   const addPasskey = $(doc, "add-passkey")
