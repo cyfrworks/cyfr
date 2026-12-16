@@ -4353,6 +4353,60 @@ defmodule PrismWeb.AquaPanelLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    test "a group started before the panel was closed and opened again only joins the list",
+         %{conn: conn, user: user} do
+      %{desktop: desktop, panel: panel, held: held} = starting!(conn)
+
+      try do
+        panel |> element("#aqua-panel-button") |> render_click()
+        panel |> element("#aqua-panel-button") |> render_click()
+        assert has_element?(panel, ~s(#aqua-panel-button[aria-expanded="true"]))
+      after
+        send(held, :release)
+      end
+
+      render_async(panel, 5_000)
+      render(desktop)
+      garden = started(user, "Garden")
+      assert has_element?(panel, "#shared-thread-#{garden.id}", "Garden")
+      refute has_element?(panel, ~s(#shared-thread-#{garden.id} button[aria-current="true"]))
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "a refusal that came after the person left stays said, whatever they open, until they dismiss it",
+         %{conn: conn, team: team} do
+      %{desktop: desktop, panel: panel, held: held} = starting!(conn)
+
+      try do
+        panel |> element("#shared-thread-#{team.id} button") |> render_click()
+        external!(panel, team)
+        panel |> element("#aqua-panel-button") |> render_click()
+      after
+        send(held, :release)
+      end
+
+      render_async(panel, 5_000)
+      render(desktop)
+
+      said? = fn ->
+        has_element?(panel, "#aqua-panel-error", "In Garden: Not added: slow-name")
+      end
+
+      assert said?.()
+
+      panel |> element("#aqua-panel-button") |> render_click()
+      external!(panel, team)
+      assert said?.()
+      render_click(panel, "today", %{})
+      assert said?.()
+
+      panel |> element(~s(#aqua-panel-error button[aria-label="Dismiss"])) |> render_click()
+      refute has_element?(panel, "#aqua-panel-error")
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     defp started(user, title) do
       {:ok, threads} = Sanctum.SharedThreads.list(instance(), user.user_id)
       assert [thread] = Enum.filter(threads, &(&1.title == title))

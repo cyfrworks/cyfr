@@ -255,10 +255,14 @@ defmodule PrismWeb.AquaPanelLive do
       # what is typed, so no redraw of the list empties it, and the people
       # ticked, each as `people` held them, so no search unticks one.
       |> assign(:group, nil)
-      # Where the person stood as they pressed Start (`place/1`), until the
-      # group's answer comes; nil while none is being made.
+      # The group being made, until its answer comes: `:followed` from
+      # Start, `:left` for good once the person closes the panel or turns
+      # to a thread (`leave_start/1`); nil while none is being made.
       |> assign(:creating, nil)
       |> assign(:error, nil)
+      # What was refused of the groups the person had left, kept whatever
+      # they open until they dismiss it.
+      |> assign(:late, [])
       # The names a new group could not add, each with why, until each is
       # added there, the person leaves it or turns to another thread, or it
       # is dismissed.
@@ -475,12 +479,13 @@ defmodule PrismWeb.AquaPanelLive do
   defp turn_own(socket, thread),
     do: socket |> drop_external() |> assign(:showing, "thread") |> show(thread)
 
-  # What the list's red line says, ended whole: dismissed, or the person
-  # left the chat or turned to another thread.
+  # What the list's red line says of where the person is, ended: dismissed,
+  # or they left the chat or turned to another thread.
   defp end_refusal(socket), do: socket |> assign(:error, nil) |> assign(:unadded, [])
 
   defp show(socket, thread) do
     socket
+    |> leave_start()
     |> assign(:thread, thread)
     |> assign(:earlier, earlier?(socket, thread))
     |> assign(:tab, "thread")
@@ -923,7 +928,8 @@ defmodule PrismWeb.AquaPanelLive do
   defp pick_external(socket, id, to) do
     case read_shared(socket, id) do
       {:ok, _thread} ->
-        socket = socket |> assign(:pending, {id, to}) |> assign(:unadded, [])
+        socket =
+          socket |> leave_start() |> assign(:pending, {id, to}) |> assign(:unadded, [])
 
         cond do
           socket.assigns.screen != id -> ask_screen(socket, id)
@@ -1063,12 +1069,12 @@ defmodule PrismWeb.AquaPanelLive do
     end
   end
 
-  # Where the person is: the panel open or not, and the thread it, the
-  # screen and a pick still waiting on the shell are at.
-  defp place(assigns) do
-    {assigns.open, assigns.screen, assigns.pending, assigns.external && assigns.external.id,
-     assigns.thread && assigns.thread.id}
-  end
+  # The person left where they pressed Start: the group being made is
+  # followed no more, wherever they are when it is made.
+  defp leave_start(%{assigns: %{creating: :followed}} = socket),
+    do: assign(socket, :creating, :left)
+
+  defp leave_start(socket), do: socket
 
   # The group and its people, off the event and run to its end: a thread
   # made, or a person added, stays made if the person leaves.
@@ -1077,7 +1083,7 @@ defmodule PrismWeb.AquaPanelLive do
     tag = CyfrWeb.ContextGuard.capture(ctx)
 
     socket
-    |> assign(:creating, place(socket.assigns))
+    |> assign(:creating, :followed)
     |> assign(:error, nil)
     |> start_async(
       :create,
@@ -1118,22 +1124,27 @@ defmodule PrismWeb.AquaPanelLive do
   defp unadded_reason({:not_found, "Person", _user_id}), do: "no longer on this CYFR"
   defp unadded_reason(reason), do: error_message(reason)
 
-  # A group made is turned to while the person is where they pressed Start;
-  # one who closed the panel or picked another thread since stays there, and
-  # the group only joins their list. A refusal is said either way.
-  defp created(socket, pressed_at, {:ok, %{id: id, title: title, unadded: unadded}}) do
-    stayed? = place(socket.assigns) == pressed_at
+  # A group made is turned to while it is followed; one the person left
+  # only joins their list. A refusal is said either way.
+  defp created(socket, creating, {:ok, %{id: id, title: title, unadded: unadded}}) do
     socket = socket |> assign(:group, nil) |> read_external()
 
     cond do
-      stayed? -> socket |> pick_external(id, "chat") |> assign(:unadded, unadded)
+      creating == :followed -> socket |> pick_external(id, "chat") |> assign(:unadded, unadded)
       unadded == [] -> socket
-      true -> assign(socket, :error, "In #{title}: #{not_added(unadded)}")
+      true -> said_late(socket, "In #{title}: #{not_added(unadded)}")
     end
   end
 
-  defp created(socket, _pressed_at, {:error, reason}),
-    do: assign(socket, :error, "Could not start the group: #{error_message(reason)}")
+  defp created(socket, creating, {:error, reason}) do
+    sentence = "Could not start the group: #{error_message(reason)}"
+
+    if creating == :followed,
+      do: assign(socket, :error, sentence),
+      else: said_late(socket, sentence)
+  end
+
+  defp said_late(socket, sentence), do: update(socket, :late, &(&1 ++ [sentence]))
 
   # The names a new group could not add, each with why.
   defp not_added([]), do: nil
@@ -1157,6 +1168,7 @@ defmodule PrismWeb.AquaPanelLive do
   def handle_event("close", _params, socket) do
     {:noreply,
      socket
+     |> leave_start()
      |> assign(:open, false)
      |> assign(:pane, nil)
      |> assign(:pending, nil)
@@ -1265,8 +1277,9 @@ defmodule PrismWeb.AquaPanelLive do
 
   # New group, or its Cancel, which lets go of what was ticked and typed; a
   # group being made is cancelled no more.
-  def handle_event("toggle_group", _params, %{assigns: %{creating: {_, _, _, _, _}}} = socket),
-    do: {:noreply, socket}
+  def handle_event("toggle_group", _params, %{assigns: %{creating: creating}} = socket)
+      when creating != nil,
+      do: {:noreply, socket}
 
   def handle_event("toggle_group", _params, socket) do
     group = if is_nil(socket.assigns.group), do: %{title: "", handle: "", picked: []}
@@ -1305,7 +1318,8 @@ defmodule PrismWeb.AquaPanelLive do
   def handle_event("dismiss_notice", _params, socket),
     do: {:noreply, assign(socket, :notice, nil)}
 
-  def handle_event("dismiss_error", _params, socket), do: {:noreply, end_refusal(socket)}
+  def handle_event("dismiss_error", _params, socket),
+    do: {:noreply, socket |> end_refusal() |> assign(:late, [])}
 
   # The foot's control: every thread, unfiltered, or the list's headings
   # again.
@@ -1833,14 +1847,14 @@ defmodule PrismWeb.AquaPanelLive do
         </div>
 
         <div
-          :if={@error || @unadded != []}
+          :if={@error || @unadded != [] || @late != []}
           id="aqua-panel-error"
           role="alert"
           phx-click="dismiss_error"
           class="flex shrink-0 cursor-pointer items-center justify-between border-y border-border-default bg-red-950/40 px-3 py-1.5 text-xs text-red-200"
         >
           <span class="min-w-0 wrap-anywhere">
-            {[@error, not_added(@unadded)] |> Enum.reject(&is_nil/1) |> Enum.join(" ")}
+            {[@error, not_added(@unadded) | @late] |> Enum.reject(&is_nil/1) |> Enum.join(" ")}
           </span>
           <button
             type="button"
