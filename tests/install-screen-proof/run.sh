@@ -400,10 +400,14 @@ setup_in_the_app_before_the_group() {
   screen_shows "Set up and start" 120 || { guest_screenshot setup-app-stuck.png || true; fail "Set up and start was not offered within 120 s: Docker did not answer the app's setup (setup-app-stuck.png)"; }
   guest_screenshot setup-app-ready.png || fail "the setup screen was not captured"
   screen_press "Set up and start" || fail "Set up and start was not on the display ($GUEST_DIR/screen-press.txt)"
-  # Done, the app opens the CYFR it set up, signed in as its first person:
-  # Prism's Lock is in its top bar, and nothing of it is on the setup screen,
-  # where a setup that fails stays.
-  check "the app's setup opens the CYFR it set up, signed in, with nothing more asked" screen_shows "Lock" 960
+  # Done, the app opens the CYFR it set up, which cannot read the person's
+  # account yet: its node trusts the run's authority only once told, after its
+  # start (account_trust). The app says so beside Open CYFR, which then opens
+  # it signed in, that person its first: Prism's Lock is in its top bar.
+  screen_shows "Open CYFR" 960 || { guest_screenshot setup-app-stuck.png || true; fail "the app's setup did not end within 960 s (setup-app-stuck.png)"; }
+  account_trust setup
+  screen_press "Open CYFR" || fail "Open CYFR was not on the display ($GUEST_DIR/screen-press.txt)"
+  check "the CYFR the app set up opens in it, signed in, with nothing more asked" screen_shows "Lock" 120
   guest_screenshot setup-app-done.png || fail "the setup's end was not captured"
   check "CYFR answers on port 4000, from ~/setup-here's stack" guest_root \
     "curl -s -o /dev/null --max-time 5 http://localhost:4000/ && [ \"\$(docker inspect -f '{{index .Config.Labels \"com.docker.compose.project.working_dir\"}}' cyfr)\" = /home/proof/setup-here ]"

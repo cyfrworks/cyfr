@@ -288,7 +288,9 @@ async function returnedPhase() {
     if (!c || c.webContents.isLoading() || !atBootstrap(c.webContents.getURL())) return null
     return await js(c.webContents, `document.querySelector("#notice").textContent`) || null
   }, "the chooser after a cyfr that did not let go")
-  const homeOpened = history.slice(shownBefore).some((url) => url.startsWith(HOME + "/"))
+  // From the fresh cyfr's first page on: A's page, open until the press, may
+  // still change its own address as it goes.
+  const homeOpened = history.slice(history.indexOf(askedSince(shownBefore)[0], shownBefore)).some((url) => url.startsWith(HOME + "/"))
   row("unleft", told === UNLEFT && waited >= 20_000 && fresh !== old && !homeOpened,
     "a cyfr that did not let go in 20 s is ended, and a fresh one opens nothing and says why", {waited, fresh: fresh !== old, told, homeOpened})
   return {system: ["system_quit", "ended by the system at the chooser, the app quits, and never from inside the engine's before-quit"]}
