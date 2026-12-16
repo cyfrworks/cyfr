@@ -94,7 +94,9 @@ func askWayIn(ctx context.Context, out io.Writer, stay string, pull bool) error 
 func sayWayNotAdded(ctx context.Context, e stackEngine, was access.Head, err error, out io.Writer) {
 	fmt.Fprintln(out, forAPerson(err))
 	now, headErr := e.Head()
-	if runs, _ := e.Runs(ctx); headErr == nil && runs && now.Digest() == was.Digest() {
+	st, _ := e.Status(ctx)
+	runs := slices.ContainsFunc(st.Containers, func(c access.Container) bool { return c.Service == "cyfr" && c.Running() })
+	if headErr == nil && runs && now.Digest() == was.Digest() {
 		fmt.Fprintln(out, "CYFR runs as before, and `cyfr access` asks again, any time.")
 		return
 	}

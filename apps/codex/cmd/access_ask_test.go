@@ -106,9 +106,9 @@ func TestNothingAfterTheQuestionFailsCyfrUp(t *testing.T) {
 	}{
 		{"a change that fails", func(s *fakeStack) { s.switchErr = errors.New("the address could not be installed") },
 			[]string{"3", "cyfr.example.com", "yes"}, false, "the address could not be installed\n" + asBefore},
-		{"a change that leaves CYFR stopped", func(s *fakeStack) {
+		{"a change that leaves CYFR stopped and Locus running", func(s *fakeStack) {
 			s.switchErr = errors.New("CYFR did not start again")
-			s.status.Containers = nil
+			s.status.Containers = []access.Container{{Service: "cyfr", Name: "p-cyfr-1", State: "exited"}, {Service: "locus", Name: "p-locus-1", State: "running"}}
 		}, []string{"3", "cyfr.example.com", "yes"}, false, "CYFR did not start again\n" + look},
 		{"a tailnet not ready", func(s *fakeStack) {
 			local := startedLocalReceipt("switch")
