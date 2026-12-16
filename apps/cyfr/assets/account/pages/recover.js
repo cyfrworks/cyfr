@@ -26,13 +26,13 @@
 // response sends the same bytes again, and `exists` is success. The keys
 // stay in page memory and are dropped when the page closes.
 
-import {listedOf, readAppSignIn} from "../app_sign_in.js"
+import {APP_TITLE, listedOf, readAppSignIn} from "../app_sign_in.js"
 import {refuse} from "../encoding.js"
 import {next, signWith} from "../identity.js"
 import {codeFor, drawRecovery, readCode} from "../recovery.js"
 import {readDevice} from "./add.js"
 import {appendOnce, endAppSignIn, here, listing, newPasskey, shownName} from "./common.js"
-import {describe, goBack, readSigned, sign} from "./sign.js"
+import {goBack, readSigned, showAsked, sign} from "./sign.js"
 import {$, attempt, copyCode, drawCode, keyRow, only, say, tell} from "../view.js"
 
 export class Recovery {
@@ -157,6 +157,7 @@ export async function run(doc, env) {
     only(doc, "refused")
     return
   }
+  if (app) $(doc, "enter-title").textContent = doc.title = APP_TITLE
   only(doc, "enter")
   let recovery = null
   // What "I saved it" submits once a new code is shown.
@@ -202,7 +203,7 @@ export async function run(doc, env) {
     const signer = request.registry_request?.identifier
     if (signer && signer !== recovery.identifier) refuse("other_code")
     $(doc, "make-name").textContent = await recovery.name()
-    for (const id of ["make-what", "added-what"]) $(doc, id).textContent = describe(request)
+    for (const id of ["make-what", "added-what"]) showAsked(doc, id, request)
     only(doc, "make")
   }
 

@@ -25,15 +25,17 @@
   });
   async function respond(request) {
     const cache = await caches.open(CACHE);
+    const page = new URL(request.url);
+    page.hash = "";
     try {
       const response = await Promise.race([
         fetch(request),
         new Promise((_resolve, reject) => setTimeout(() => reject(new Error("slow")), NETWORK_MS))
       ]);
-      if (response.ok && !response.redirected) await cache.put(request.url, response.clone());
+      if (response.ok && !response.redirected) await cache.put(page.href, response.clone());
       return response;
     } catch (error) {
-      const cached = await cache.match(request.url);
+      const cached = await cache.match(page.href);
       if (cached) return cached;
       throw error;
     }

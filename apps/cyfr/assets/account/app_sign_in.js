@@ -12,6 +12,9 @@ import {isDigest, refuse, unb64} from "./encoding.js"
 
 const APP = "CYFR-App/1"
 
+/** What each page says it does in the app's account window. */
+export const APP_TITLE = "Sign in to the CYFR app"
+
 /**
  * The app's sign-in the page's parameters ask for, `{attempt, known}`:
  * the app's name for this opening, and the kids of the keys it holds

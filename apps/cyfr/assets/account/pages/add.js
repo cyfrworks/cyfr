@@ -17,7 +17,7 @@
 // page itself. A try that fails is made again from the start, and finds on
 // the log whatever the last one landed.
 
-import {listedOf, readAppSignIn} from "../app_sign_in.js"
+import {APP_TITLE, listedOf, readAppSignIn} from "../app_sign_in.js"
 import {refuse, unb64} from "../encoding.js"
 import {keyOf} from "../identity.js"
 import {deviceAdded, endAppSignIn, here, namedByPasskey, shortCode} from "./common.js"
@@ -62,7 +62,7 @@ export async function signInWithPasskey(env, place, {known}, device) {
 }
 
 function runApp(doc, env, place, app, device) {
-  doc.title = "Sign in to the CYFR app"
+  doc.title = APP_TITLE
   const recover = $(doc, "app-recover")
   recover.setAttribute("href", `recover${env.location.hash}`)
   only(doc, "app")

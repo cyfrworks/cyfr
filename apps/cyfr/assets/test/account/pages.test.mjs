@@ -1353,6 +1353,60 @@ async function recovering(name = "sign_in", {wrap = (env) => env, prepare = () =
   return {...account, net, env, browser, doc, went, request: own, shown, text, press: (id) => doc.getElementById(id).click()}
 }
 
+test("the sign page names who asks and gets the answer, beside what is asked, whatever is asked", () => {
+  const asks = {sign_in: "Sign in to https://evil.example", confirm: "Confirm a change to your CYFR", registry: "Claim the name @alice at cyfr.run"}
+  for (const [name, asked] of Object.entries(asks)) {
+    const audience = "https://evil.example"
+    const request = {...signIn.requests[name].request, audience, return: `${audience}/login`}
+    const draw = (request) => {
+      const doc = documentFor("sign")
+      run_sign(doc, {...environment(null, world()), now: () => 0, location: {hash: `#${fragment(request)}`}})
+      return [doc.getElementById("what").textContent, doc.getElementById("what-by").textContent]
+    }
+    const by = (who) => `Asked by ${who}, where your answer goes. Close this page if you did not expect that.`
+    assert.deepEqual(draw(request), [asked, by(audience)], name)
+    const own = "http://h-abcdefghijklmn23.localhost:4000"
+    assert.equal(draw({...request, audience: own, return: `${own}/login`})[1], by("your CYFR"), name)
+  }
+})
+
+test("the service worker keeps each page under its address alone, whatever its fragment holds, and serves it with no network", async () => {
+  const bare = (url) => url.split("#")[0]
+  const kept = new Map()
+  const cache = {
+    add: async () => {},
+    put: async (url, response) => kept.set(url, response),
+    match: async (url) => [...kept].find(([key]) => bare(key) === bare(url))?.[1]
+  }
+  const heard = {}
+  const scope = `${ORIGIN}/account/`
+  const worker = {location: {origin: ORIGIN}, registration: {scope}, addEventListener: (type, then) => (heard[type] = then)}
+  const {fetch} = globalThis
+  Object.assign(globalThis, {self: worker, caches: {open: async () => cache}})
+  const asked = async (url) => {
+    let answer
+    heard.fetch({request: {method: "GET", url}, respondWith: (response) => (answer = response)})
+    return (await answer)?.body
+  }
+  try {
+    await import("../../account/sw.js")
+    const pages = ["new", "sign", "add", "recover", "devices"]
+    for (const page of pages) {
+      globalThis.fetch = async () => ({ok: true, redirected: false, body: page, clone: () => ({body: page})})
+      assert.equal(await asked(`${scope}${page}#attempt=secret`), page)
+    }
+    assert.deepEqual([...kept.keys()], pages.map((page) => scope + page))
+    globalThis.fetch = async () => {
+      throw new TypeError("network")
+    }
+    for (const page of pages) assert.equal(await asked(`${scope}${page}#another`), page)
+  } finally {
+    delete globalThis.self
+    delete globalThis.caches
+    globalThis.fetch = fetch
+  }
+})
+
 describe("/account/recover on the way to a CYFR", () => {
   const ceremonies = ({calls}) => calls.map((call) => Object.keys(call)[0])
   const answered = (url) => parseFragment(url.split("#")[1])
@@ -1361,6 +1415,8 @@ describe("/account/recover on the way to a CYFR", () => {
     const asks = {sign_in: "Sign in to https://alice.example", confirm: "Confirm a change to your CYFR", registry: "Claim the name @alice at cyfr.run"}
     for (const [name, asked] of Object.entries(asks)) {
       const {browser, went, request, identifier, net, shown, text, press} = await recovering(name)
+      const by = "Asked by https://alice.example, where your answer goes. Close this page if you did not expect that."
+      assert.deepEqual([text("make-what-by"), text("added-what-by")], [by, by], name)
       assert.deepEqual(shown(), ["make"], "never the account's own page")
       assert.equal(text("make-name"), "@alice")
       assert.equal(text("make-what"), asked)
@@ -1696,6 +1752,15 @@ describe("the CYFR app's sign-in, app_sign_in.json", () => {
       assert.deepEqual(ended, [doneFragment(appSignIn.opens[0], {identifier, kid: fresh.offered})], page)
       assert.equal(added().length, 1, page)
     }
+  })
+
+  test("the recovery page says it signs in to the app in the app's window alone", async () => {
+    const said = async (options) => {
+      const {doc} = await opened("recover", fresh, options)
+      return [doc.getElementById("enter-title").textContent, doc.title]
+    }
+    assert.deepEqual(await said(), ["Sign in to the CYFR app", "Sign in to the CYFR app"])
+    assert.deepEqual(await said({userAgent: "Mozilla/5.0"}), ["Use your recovery code", undefined])
   })
 
   test("a recovery code the account no longer lists ends nothing", async () => {

@@ -39,6 +39,17 @@ export function describe(request) {
 }
 
 /**
+ * Draw `request` where a person decides on it: what it asks in the element
+ * `id`, and under it, in `<id>-by`, the CYFR that asks and gets the answer.
+ * A registry request's signature covers no CYFR, so whoever gets it can use
+ * it: the person is the one who stops a stranger's.
+ */
+export function showAsked(doc, id, request) {
+  $(doc, id).textContent = describe(request)
+  $(doc, `${id}-by`).textContent = `Asked by ${cyfrAt(request.audience)}, where your answer goes. Close this page if you did not expect that.`
+}
+
+/**
  * `request` while its time at `now` has not passed, nor that of the
  * registry request it holds: throws `expired`, carrying the request.
  */
@@ -123,7 +134,7 @@ export function run(doc, env) {
     only(doc, "refused")
     return
   }
-  $(doc, "what").textContent = describe(request)
+  showAsked(doc, "what", request)
   $(doc, "recover-link").setAttribute("href", `recover#request=${env.location.hash.slice(1)}`)
   $(doc, "offer-way").hidden = request.purpose !== "sign_in"
   $(doc, "offer-start").addEventListener("click", () => only(doc, "offer"))

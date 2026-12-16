@@ -18,7 +18,7 @@
 <p id="refused-text"></p>
 </section>
 <section id="enter" hidden>
-<h1>Use your recovery code</h1>
+<h1 id="enter-title">Use your recovery code</h1>
 <label for="code-input">Recovery code</label>
 <textarea id="code-input" rows="3" autocomplete="off" autocapitalize="characters" spellcheck="false"></textarea>
 <div class="actions"><button type="button" class="primary" id="enter-code">Continue</button></div>
@@ -30,15 +30,17 @@
 </section>
 <section id="make" hidden>
 <h1>Welcome back, <span class="account" id="make-name"></span></h1>
-<p>Add a passkey in this browser. It signs you in from now on. Use it next to go on with what your CYFR asked:</p>
+<p>Add a passkey in this browser. It signs you in from now on. Use it next to go on with this:</p>
 <p><strong class="account" id="make-what"></strong></p>
+<p id="make-what-by"></p>
 <div class="actions"><button type="button" class="primary" id="make-passkey">Add a passkey</button></div>
 <p class="error" id="make-error" role="alert" hidden></p>
 </section>
 <section id="added" hidden>
 <h1>Your passkey is added</h1>
-<p>Use it to go on with what your CYFR asked:</p>
+<p>Use it to go on with this:</p>
 <p><strong class="account" id="added-what"></strong></p>
+<p id="added-what-by"></p>
 <div class="actions"><button type="button" class="primary" id="continue">Use your passkey</button></div>
 <p class="error" id="return-error" role="alert" hidden></p>
 </section>

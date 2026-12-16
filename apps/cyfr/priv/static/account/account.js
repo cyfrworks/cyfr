@@ -574,6 +574,7 @@
 
   // account/app_sign_in.js
   var APP = "CYFR-App/1";
+  var APP_TITLE = "Sign in to the CYFR app";
   function readAppSignIn(params, userAgent) {
     if (params.get("app") !== "1" || !userAgent.split(" ").includes(APP)) return null;
     const attempt2 = params.get("attempt");
@@ -1116,7 +1117,7 @@
     return { identifier: identifier2, kid: listed2 ?? device.kid };
   }
   function runApp(doc, env2, place, app, device) {
-    doc.title = "Sign in to the CYFR app";
+    doc.title = APP_TITLE;
     const recover = $(doc, "app-recover");
     recover.setAttribute("href", `recover${env2.location.hash}`);
     only(doc, "app");
@@ -1398,6 +1399,7 @@
     offer: () => offer,
     readSigned: () => readSigned,
     run: () => run3,
+    showAsked: () => showAsked,
     sign: () => sign
   });
 
@@ -1479,6 +1481,10 @@
     const { operation, body, registry: registry2 } = request.registry_request;
     return OPERATIONS[operation](body, registry2);
   }
+  function showAsked(doc, id, request) {
+    $(doc, id).textContent = describe(request);
+    $(doc, `${id}-by`).textContent = `Asked by ${cyfrAt(request.audience)}, where your answer goes. Close this page if you did not expect that.`;
+  }
   function current(request, now) {
     if (now >= Math.min(request.expires_at, request.registry_request?.expires_at ?? Infinity)) refuse("expired", { request });
     return request;
@@ -1531,7 +1537,7 @@
       only(doc, "refused");
       return;
     }
-    $(doc, "what").textContent = describe(request);
+    showAsked(doc, "what", request);
     $(doc, "recover-link").setAttribute("href", `recover#request=${env2.location.hash.slice(1)}`);
     $(doc, "offer-way").hidden = request.purpose !== "sign_in";
     $(doc, "offer-start").addEventListener("click", () => only(doc, "offer"));
@@ -2029,6 +2035,7 @@
       only(doc, "refused");
       return;
     }
+    if (app) $(doc, "enter-title").textContent = doc.title = APP_TITLE;
     only(doc, "enter");
     let recovery2 = null;
     let afterSaved = null;
@@ -2070,7 +2077,7 @@
       const signer = request.registry_request?.identifier;
       if (signer && signer !== recovery2.identifier) refuse("other_code");
       $(doc, "make-name").textContent = await recovery2.name();
-      for (const id of ["make-what", "added-what"]) $(doc, id).textContent = describe(request);
+      for (const id of ["make-what", "added-what"]) showAsked(doc, id, request);
       only(doc, "make");
     };
     const go = $(doc, "continue");
