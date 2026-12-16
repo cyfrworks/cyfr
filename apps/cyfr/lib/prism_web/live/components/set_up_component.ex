@@ -875,7 +875,9 @@ defmodule PrismWeb.SetUpComponent do
   # The check is offered to a program installed and signed in where it
   # needs to be, while what this window's check answered is shown, and to
   # one whose row stands and is not known installed: its answer is what
-  # then says.
+  # then says. None is while this window installs it, whatever is known.
+  defp checkable(%{install: :running} = assigns), do: assign(assigns, :checkable?, false)
+
   defp checkable(%{installed?: true} = assigns),
     do:
       assign(

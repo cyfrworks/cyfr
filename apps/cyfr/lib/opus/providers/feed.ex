@@ -425,7 +425,7 @@ defmodule Opus.Providers.Feed do
       started_at: record.started_at,
       ended_at: record.completed_at,
       error: run_error(record),
-      origin: record.admitted.origin,
+      origin: Opus.Record.origin(record),
       retryable: Opus.Record.retryable?(record)
     )
   end

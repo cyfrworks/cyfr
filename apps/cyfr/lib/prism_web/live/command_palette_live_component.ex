@@ -183,12 +183,16 @@ defmodule PrismWeb.CommandPaletteLiveComponent do
     %{
       kind: :thread,
       label: thread.title,
-      hint: if(thread.kind == :shared, do: "shared", else: to_string(thread.kind)),
+      hint: thread_word(thread),
       to: "/?" <> URI.encode_query(shell: "threads", ref: thread.id),
       icon: "document",
       keywords: String.downcase(thread.title)
     }
   end
+
+  defp thread_word(%{kind: :shared, with: %{}}), do: "DM"
+  defp thread_word(%{kind: :shared}), do: "group"
+  defp thread_word(%{kind: kind}), do: to_string(kind)
 
   defp find_entries(%{assigns: %{entries?: false}} = socket),
     do: assign(socket, :entries, [])

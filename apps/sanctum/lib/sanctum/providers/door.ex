@@ -316,7 +316,9 @@ defmodule Sanctum.Providers.Door do
           planes: [:external],
           words: %{
             title: "Give administrator rights to",
-            sentence: "They may change this CYFR's settings for everyone on it."
+            sentence:
+              "They may change this CYFR's settings for everyone on it, and could take " <>
+                "administrator rights from you."
           },
           answers: [admin_answer()]
         ),

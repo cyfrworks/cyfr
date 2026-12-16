@@ -15,7 +15,7 @@ import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import { test } from "node:test";
 
-import { EMPTY, bound, canvas, fold, overview, resynced, snapshotted } from "../../../../../seed/entries/local/t/overview/1.3.0/src/model.ts";
+import { EMPTY, bound, canvas, fold, overview, resynced, snapshotted } from "../../../../../seed/entries/local/t/overview/1.4.0/src/model.ts";
 
 const text = readFileSync(new URL("../../../../../tests/canvas-proof/proof.mjs", import.meta.url), "utf8");
 const slice = (from, until) => {

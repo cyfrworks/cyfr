@@ -497,6 +497,8 @@ defmodule Opus.TinctureTest do
            "and its root names the visitor",
          %{terry: terry, alice: alice, share: share} do
       worker!([%{"answer" => 42}])
+      owner = Sanctum.Context.actor(terry)
+      :ok = Cyfr.Bus.subscribe(owner, Cyfr.Bus.executions(owner))
 
       assert {:ok, %{"answer" => 42}} =
                Opus.Tincture.invoke(
@@ -505,6 +507,18 @@ defmodule Opus.TinctureTest do
                )
 
       assert [%{execution_id: id}] = ScriptedWorker.calls()
+
+      # Told to the owner's canvas, live and read again, as started by no
+      # one of theirs: the visitor started it.
+      for kind <- [:started, :completed],
+          do:
+            assert_receive(
+              %Cyfr.Bus.Execution{kind: ^kind, execution_id: ^id, origin: nil},
+              5_000
+            )
+
+      {:ok, runs} = Opus.Providers.Feed.recent_runs(terry, nil)
+      assert %{origin: nil} = Enum.find(runs, &(&1.execution_id == id))
 
       assert %{
                athanor_id: athanor,

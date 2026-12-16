@@ -32,9 +32,17 @@
 //   nothing, its words left kept under the thread they were typed in.
 //   Either way the server is told as an input event. A person never reads
 //   a draft kept under another.
+// - The files waiting in the box are the draft's too, by the same steps:
+//   kept in the page (storage holds no file, so a reload lets them go)
+//   from when they are attached, let go as LiveView holds them no more
+//   because they were sent or removed, and attached again by the box that
+//   takes the draft.
+// - A send that joins another thread than the box named is told by name
+//   (`aqua:sent`), and that thread's draft goes.
 
 import {capture} from "../capture.js"
 
+const FILE_EVENTS = ["input", "change", "track-uploads"]
 const MAX_HEIGHT = 160 // px — keep in sync with the textarea's max-h-40 class
 
 // The box's writer and thread as one storage key, or null when it names
@@ -61,6 +69,9 @@ function writeDraft(key, words) {
     // Kept nowhere: the box alone holds it.
   }
 }
+
+// The files of each draft by its key, each with whether LiveView has held it.
+const draftFiles = new Map()
 
 function focusHeldByDialog() {
   const active = document.activeElement
@@ -127,10 +138,37 @@ const AquaChat = {
     this._capturing = null
   },
 
+  // The files given to the upload input, by a pick or by `track-uploads`,
+  // seen before LiveView takes them and empties the input.
+  _noteFiles(event) {
+    const files = event.type === "track-uploads" ? event.detail?.files : event.target?.files
+    const key = draftKey(this.el)
+    if (!key || !files?.length) return
+    if (!draftFiles.has(key)) draftFiles.set(key, new Map())
+    for (const file of files) {
+      if (!draftFiles.get(key).has(file)) draftFiles.get(key).set(file, false)
+    }
+  },
+
   // What the box holds is the draft of the writer and thread it names now.
   _keepDraft() {
     const key = draftKey(this.el)
     if (key) writeDraft(key, this.el.value)
+  },
+
+  // The numbers (`_phxRef`) LiveView names on its input are the files it
+  // holds. One it held and holds no more was sent or removed; one it has
+  // not held yet is on its way.
+  _keepFiles(input) {
+    const key = draftKey(this.el)
+    const files = draftFiles.get(key)
+    if (!files) return
+    const refs = (input.getAttribute("data-phx-active-refs") || "").split(",")
+    for (const [file, held] of files) {
+      if (refs.includes(file._phxRef)) files.set(file, true)
+      else if (held) files.delete(file)
+    }
+    if (files.size === 0) draftFiles.delete(key)
   },
 
   // The box takes the draft of the writer and thread it names now, or
@@ -138,9 +176,16 @@ const AquaChat = {
   _takeDraft() {
     const key = draftKey(this.el)
     const draft = key ? readDraft(key) : ""
-    if (this.el.value === draft) return
-    this.el.value = draft
-    this.el.dispatchEvent(new Event("input", {bubbles: true}))
+    const files = [...(draftFiles.get(key)?.keys() || [])]
+    draftFiles.delete(key)
+    if (this.el.value !== draft) {
+      this.el.value = draft
+      this.el.dispatchEvent(new Event("input", {bubbles: true}))
+    }
+    // Each as a new File: LiveView takes one it has numbered before for one
+    // removed.
+    const anew = (file) => new File([file], file.name, {type: file.type, lastModified: file.lastModified})
+    if (files.length > 0) this._attach(files.map(anew))
   },
 
   mounted() {
@@ -149,8 +194,24 @@ const AquaChat = {
     this._draftKey = draftKey(this.el)
     this._onDraft = () => this._keepDraft()
     this.el.addEventListener("input", this._onDraft)
-    if (this.el.value === "") this._takeDraft()
-    else this._keepDraft()
+    this._onFiles = (e) => this._noteFiles(e)
+    this._form = this.el.form || this.el.closest("form")
+    for (const name of FILE_EVENTS) this._form?.addEventListener(name, this._onFiles, true)
+    const input = this._uploadInput()
+    if (input) {
+      this._held = new MutationObserver(() => this._keepFiles(input))
+      this._held.observe(input, {attributeFilter: ["data-phx-active-refs"]})
+    }
+    // Words it holds already are the draft's newest.
+    const key = draftKey(this.el)
+    if (key && this.el.value !== "") writeDraft(key, this.el.value)
+    if (key || this.el.value === "") this._takeDraft()
+    this.handleEvent("aqua:sent", ({thread}) => {
+      const key = draftKey({dataset: {author: this.el.dataset?.author, thread}})
+      if (!key) return
+      writeDraft(key, "")
+      draftFiles.delete(key)
+    })
     this._resize()
     this._focus()
 
@@ -231,6 +292,8 @@ const AquaChat = {
 
   destroyed() {
     this._endCapture()
+    this._held?.disconnect()
+    for (const name of FILE_EVENTS) this._form?.removeEventListener(name, this._onFiles, true)
     if (this._onCapture) this.el.removeEventListener("cyfr:capture", this._onCapture)
     if (this._onLeave) window.removeEventListener("pagehide", this._onLeave)
     if (this._onLoading) window.removeEventListener("phx:page-loading-start", this._onLoading)

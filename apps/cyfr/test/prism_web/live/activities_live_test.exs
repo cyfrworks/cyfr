@@ -169,6 +169,38 @@ defmodule PrismWeb.ActivitiesLiveTest do
     assert length(cells) == 7
   end
 
+  # The fixed columns take the width a narrow page has; what they leave is
+  # Operation's. 320 px of screen are 276 of the table, 390 are 346.
+  test "below the wide width the fixed columns leave Operation a column its name is read in",
+       %{conn: conn} do
+    ctx = athanor_context()
+    :ok = Sanctum.Decisions.open(ctx, decision(ctx, tool: "entry", action: "list"), %{input: %{}})
+    {view, _html} = mount_athanor(conn, "/activities")
+
+    classes =
+      for th <- view |> render() |> LazyHTML.from_fragment() |> LazyHTML.query("table th"),
+          [class] = LazyHTML.attribute(th, "class"),
+          do: String.split(class)
+
+    width = fn
+      "w-[" <> rem -> rem |> Float.parse() |> elem(0) |> Kernel.*(16)
+      "w-" <> step -> String.to_integer(step) * 4
+      _other -> nil
+    end
+
+    taken = fn prefix ->
+      for class <- classes, reduce: 0 do
+        sum ->
+          at = for name <- class, w = width.(String.replace_prefix(name, prefix, "")), do: w
+          sum + (List.last(at) || 0)
+      end
+    end
+
+    # Its heading is 61 px wide, and 8 more are its room.
+    assert 276 - taken.("") >= 70
+    assert 346 - taken.("@xs:") >= 96
+  end
+
   test "a refusal is a row with its class, and a completion shows how the work ended",
        %{conn: conn} do
     ctx = athanor_context()

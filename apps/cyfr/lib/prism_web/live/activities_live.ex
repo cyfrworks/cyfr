@@ -527,19 +527,19 @@ defmodule PrismWeb.ActivitiesLive do
         <table class="w-full table-fixed">
           <thead class="border-b border-gray-800 bg-gray-900/60">
             <tr>
-              <th class="w-[4.5rem] px-4 py-2 text-left text-[10px] font-medium uppercase tracking-wider text-gray-500">
+              <th class="w-10 px-1 py-2 @xs:w-14 @xs:px-2 @3xl:w-[4.5rem] @3xl:px-4 text-left text-[10px] font-medium uppercase tracking-wider text-gray-500">
                 When
               </th>
-              <th class="px-4 py-2 text-left text-[10px] font-medium uppercase tracking-wider text-gray-500">
+              <th class="px-1 py-2 @xs:px-2 @3xl:px-4 text-left text-[10px] font-medium uppercase tracking-wider text-gray-500">
                 Operation
               </th>
               <th class="w-0 overflow-hidden whitespace-nowrap p-0 invisible @3xl:visible @3xl:whitespace-normal @3xl:w-24 @3xl:px-4 @3xl:py-2 text-left text-[10px] font-medium uppercase tracking-wider text-gray-500">
                 Plane
               </th>
-              <th class="w-28 px-4 py-2 text-left text-[10px] font-medium uppercase tracking-wider text-gray-500">
+              <th class="w-[4.75rem] px-1 py-2 @xs:w-[5.5rem] @xs:px-2 @3xl:w-28 @3xl:px-4 text-left text-[10px] font-medium uppercase tracking-wider text-gray-500">
                 Admission
               </th>
-              <th class="w-32 px-4 py-2 text-left text-[10px] font-medium uppercase tracking-wider text-gray-500">
+              <th class="w-[5.5rem] px-1 py-2 @xs:w-24 @xs:px-2 @3xl:w-32 @3xl:px-4 text-left text-[10px] font-medium uppercase tracking-wider text-gray-500">
                 Completion
               </th>
               <th class="w-0 overflow-hidden whitespace-nowrap p-0 invisible @3xl:visible @3xl:whitespace-normal @3xl:w-16 @3xl:px-4 @3xl:py-2 text-left text-[10px] font-medium uppercase tracking-wider text-gray-500">
@@ -564,11 +564,11 @@ defmodule PrismWeb.ActivitiesLive do
                   if(@expanded_id == id, do: "bg-gray-800/80", else: "hover:bg-gray-800/40")
                 ]}
               >
-                <td class="px-4 py-2 text-sm break-words">
+                <td class="px-1 py-2 @xs:px-2 @3xl:px-4 text-sm break-words">
                   <span class="text-xs text-gray-400"><.ago at={at} /></span>
                 </td>
                 <td
-                  class="px-4 py-2 text-sm text-gray-300 font-mono [overflow-wrap:anywhere] @3xl:truncate @3xl:max-w-0"
+                  class="px-1 py-2 text-xs @xs:px-2 @xs:text-sm @3xl:px-4 text-gray-300 font-mono [overflow-wrap:anywhere] @3xl:truncate @3xl:max-w-0"
                   title={operation_label(decision)}
                 >
                   {operation_label(decision)}
@@ -576,7 +576,7 @@ defmodule PrismWeb.ActivitiesLive do
                 <td class="overflow-hidden whitespace-nowrap p-0 invisible @3xl:visible @3xl:whitespace-normal @3xl:px-4 @3xl:py-2 text-xs text-gray-400 break-words">
                   {plane_label(decision.plane)}
                 </td>
-                <td class="px-4 py-2 text-sm max-w-0" title={decision.reason}>
+                <td class="px-1 py-2 @xs:px-2 @3xl:px-4 text-sm max-w-0" title={decision.reason}>
                   <.decision_state status={admission_status(decision)}>
                     {admission_label(decision)}
                   </.decision_state>
@@ -587,7 +587,7 @@ defmodule PrismWeb.ActivitiesLive do
                     {decision.reason}
                   </span>
                 </td>
-                <td class="px-4 py-2 text-sm break-words">
+                <td class="px-1 py-2 @xs:px-2 @3xl:px-4 text-sm break-words">
                   <span :if={decision.admission == :refused} class="text-gray-600">—</span>
                   <.decision_state
                     :if={decision.admission != :refused}

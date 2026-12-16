@@ -378,6 +378,32 @@ defmodule PrismWeb.SystemLayerRestoreTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    test "one already re-enabled on another screen leaves the list, with the refusal said",
+         %{view: view, user: user, ids: ids, authenticator: authenticator} do
+      item = &~s([data-test="restore-checklist-item"][data-id="#{&1}"])
+      reenable!(view, "key.reenable", ids.key)
+      assert [%{ref: ref}] = pending_records(user.user_id)
+
+      # Another screen of theirs does it while this one asks.
+      {1, _} =
+        Arca.Repo.update_all(from(k in Arca.Schemas.ApiKey, where: k.id == ^ids.key),
+          set: [suspended: false]
+        )
+
+      assert has_element?(view, item.(ids.key))
+      prove_here!(view, ref, authenticator)
+
+      wait_until(
+        fn -> not has_element?(view, item.(ids.key)) end,
+        2_000,
+        "the key done elsewhere leaving the list"
+      )
+
+      assert render(view) =~ "That key is not suspended"
+      assert has_element?(view, item.(ids.webhook))
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     test "a dismissed re-enable cancels its record and changes nothing",
          %{view: view, user: user, ids: ids} do
       reenable!(view, "webhook.reenable", ids.webhook)

@@ -7,9 +7,9 @@ defmodule PrismWeb.SettingsLive.PreferencesLive do
   on their own row (`users.prefs`): the Mode, lite or dev, which decides
   which of Prism's pages Settings offers and nothing of what a person may
   do; and whether the dock hides by itself (`dock_autohide`, true or
-  absent). The dock is the desktop's, beside this page, so a change is
-  handed to it as it is kept (the push `dock_autohide`, which the
-  desktop's hook, `js/hooks/shell_page.js`, hands on).
+  absent). The dock is the desktop's, on this screen and each other one of
+  the person's, so a change is announced to them as it is kept
+  (`Cyfr.Bus.LayoutPublished`'s `:dock`).
   """
 
   use PrismWeb, :live_view
@@ -64,9 +64,22 @@ defmodule PrismWeb.SettingsLive.PreferencesLive do
     with {:ok, user} <- Sanctum.Tenancy.Users.get(ctx.instance, ctx.user_id),
          {:ok, _user} <-
            Sanctum.Tenancy.Users.put_prefs(ctx.instance, user, %{"dock_autohide" => on || nil}) do
-      {:noreply, socket |> assign(:dock_autohide, on) |> push_event("dock_autohide", %{on: on})}
+      announce_dock(ctx)
+      {:noreply, assign(socket, :dock_autohide, on)}
     else
       _unwritten -> {:noreply, put_flash(socket, :error, "Couldn't save that just now.")}
+    end
+  end
+
+  # One that does not go out leaves the choice kept; a desktop reads it as
+  # it next opens.
+  defp announce_dock(ctx) do
+    actor = Sanctum.Context.actor(ctx)
+    payload = Cyfr.Bus.LayoutPublished.new(actor, ctx.user_id, :dock)
+
+    with {:error, reason} <-
+           Cyfr.Bus.broadcast(actor, Cyfr.Bus.layouts(actor, ctx.user_id), payload) do
+      Logger.warning("[PreferencesLive] the dock's change was not announced: #{inspect(reason)}")
     end
   end
 

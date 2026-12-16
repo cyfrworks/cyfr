@@ -10,6 +10,7 @@ import assert from "node:assert/strict"
 import {readFileSync, readdirSync} from "node:fs"
 import {describe, mock, test} from "node:test"
 
+import {endsClear} from "./foot.mjs"
 import {createClient} from "../../js/sdk/client.js"
 import {CREDENTIAL, HANDSHAKE, toFrameMessage} from "../../js/sdk/wire.js"
 import {eventually, fixture, stubSockets} from "../sdk/support.mjs"
@@ -90,10 +91,10 @@ import {
   today,
   told,
   week
-} from "../../../../../seed/entries/local/t/canvas/0.13.0/src/model.ts"
-import * as canvasModel from "../../../../../seed/entries/local/t/canvas/0.13.0/src/model.ts"
+} from "../../../../../seed/entries/local/t/canvas/0.14.0/src/model.ts"
+import * as canvasModel from "../../../../../seed/entries/local/t/canvas/0.14.0/src/model.ts"
 
-const VERSION = new URL("../../../../../seed/entries/local/t/canvas/0.13.0/", import.meta.url)
+const VERSION = new URL("../../../../../seed/entries/local/t/canvas/0.14.0/", import.meta.url)
 const SCAFFOLD = new URL("../../../lib/compendium/scaffold.ex", import.meta.url)
 const GLOSSARY = new URL("../../../../prima/lib/prima/glossary.ex", import.meta.url)
 
@@ -2304,6 +2305,12 @@ describe("the desk's layout", () => {
     assert.doesNotMatch(css, /^(main|body|#root)[^{]*\{[^}]*max-width/m)
   })
 
+  test("the page ends clear of the dock and Aqua's icon, which float over the screen's foot", () => {
+    const css = readFileSync(new URL("src/index.css", VERSION), "utf8")
+    endsClear(css, "main", 1)
+    endsClear(css, "main\\.stacked", 1)
+  })
+
   test("Needs attention stays in its own column while no window covers it there", () => {
     assert.equal(attentionColumn(columns, [], 80, 200), 0)
     // A window over the other column, or below it, leaves it.
@@ -2326,10 +2333,10 @@ describe("the desk's layout", () => {
 })
 
 describe("the manifest", () => {
-  test("is a tincture by its block alone: no type key, at 0.13.0, the canvas's name", () => {
+  test("is a tincture by its block alone: no type key, at 0.14.0, the canvas's name", () => {
     const declared = manifest()
     assert.equal("type" in declared, false)
-    assert.equal(declared.version, "0.13.0")
+    assert.equal(declared.version, "0.14.0")
     assert.equal(declared.name, "canvas")
     assert.equal(declared.publisher, "local")
     assert.equal(typeof declared.tincture, "object")

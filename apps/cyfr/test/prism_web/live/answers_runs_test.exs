@@ -427,6 +427,47 @@ defmodule PrismWeb.AnswersRunsTest do
       assert_received {:set_up, :moved, "claude-code"}
     end
 
+    test "Set up offers no check while it installs, and does once the install is refused",
+         %{conn: conn, athanor: athanor} do
+      {:ok, socket} =
+        PrismWeb.SetUpComponent.mount(%Phoenix.LiveView.Socket{
+          assigns: %{__changed__: %{}, myself: %Phoenix.LiveComponent.CID{cid: 1}}
+        })
+
+      {:ok, socket} =
+        PrismWeb.SetUpComponent.update(
+          %{
+            id: "set-up",
+            context: assigns(aqua(conn, athanor)).context,
+            program: Opus.Programs.Definition.brain("opencode"),
+            facts: %{row: :ready},
+            terminal: nil
+          },
+          socket
+        )
+
+      check = fn install, facts ->
+        html =
+          socket.assigns
+          |> Map.merge(%{install: install, facts: facts})
+          |> PrismWeb.SetUpComponent.render()
+          |> rendered_to_string()
+
+        html
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.query(~s{[data-test="set-up-check"]:not([disabled])})
+        |> Enum.count()
+      end
+
+      # The last: a listing under way at Install answers while it runs.
+      ready = %{row: :ready}
+      known = PrismWeb.SetUpComponent.facts(:ready, %{account: nil, version: "1.0.0"}, nil)
+      assert check.(:running, ready) == 0
+      assert check.({:refused, "No room."}, ready) == 1
+      assert check.({:refused, "No room."}, known) == 1
+      assert check.(:running, known) == 0
+    end
+
     test "Set up's install answered its least answer is done, at the version it named",
          %{conn: conn, athanor: athanor} do
       html =

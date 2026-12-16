@@ -13,7 +13,14 @@ import {afterEach, beforeEach, test} from "node:test"
 
 import AquaChat from "../../js/hooks/aqua_chat.js"
 
+const observed = new Map()
+
 beforeEach(() => {
+  globalThis.MutationObserver = class {
+    constructor(heard) { this.heard = heard }
+    observe(el) { observed.set(el, this.heard) }
+    disconnect() {}
+  }
   const kept = new Map()
   Object.defineProperty(globalThis, "sessionStorage", {
     value: {
@@ -28,16 +35,18 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-  for (const name of ["sessionStorage", "window", "document"]) delete globalThis[name]
+  for (const name of ["sessionStorage", "window", "document", "MutationObserver"]) delete globalThis[name]
 })
 
 // The composer as LiveView mounts it, its textarea naming its writer and
 // its thread: what the box says the person typed, as the server hears it,
 // is `told`.
-function mount(thread, author = "alice", initial = "") {
+function mount(thread, author = "alice", initial = "", uploads = null) {
   const told = []
+  // LiveView's upload input, when the composer is given one (`uploads`).
+  const input = uploads
   const form = Object.assign(new EventTarget(), {
-    querySelector: () => null,
+    querySelector: () => input,
     requestSubmit() {
       this.dispatchEvent(new Event("submit"))
     }
@@ -53,7 +62,8 @@ function mount(thread, author = "alice", initial = "") {
   })
   el.addEventListener("input", () => told.push(el.value))
   const hook = Object.create(AquaChat)
-  Object.assign(hook, {el, handleEvent() {}})
+  const heard = {}
+  Object.assign(hook, {el, handleEvent: (name, fn) => (heard[name] = fn)})
   hook.mounted()
   const type = (words) => {
     el.value = words
@@ -64,7 +74,7 @@ function mount(thread, author = "alice", initial = "") {
     el.value = ""
     hook.updated()
   }
-  return {el, hook, told, type, taken}
+  return {el, hook, heard, told, type, taken}
 }
 
 test("words typed come back, and are told to the server, when the box mounts again under its thread", () => {
@@ -193,4 +203,100 @@ test("a focused box whose thread changes in place leaves its words with the thre
     [mount("daily").el.value, mount("workspace").el.value],
     ["Private daily words", "Keep me in Desk A, revised"]
   )
+})
+
+// The upload input as LiveView keeps it: it takes the files it has not
+// numbered before, numbers them, and names those the server holds once it
+// answers, which the hook's observer of it then hears, after the box's own
+// redrawing.
+let numbered = 0
+
+function mountWithFiles(thread, author = "alice") {
+  const held = []
+  let pane
+  let refs = ""
+  const answer = () => {
+    refs = held.map((file) => file._phxRef).join(",")
+    pane.hook.updated()
+    observed.get(input)()
+  }
+  const input = {
+    getAttribute: (name) => (name === "data-phx-active-refs" ? refs : null),
+    dispatchEvent(event) {
+      for (const file of event.detail.files) {
+        if (file._phxRef !== undefined) continue
+        file._phxRef = String(numbered++)
+        held.push(file)
+      }
+      pane?.el.form.dispatchEvent(event)
+    }
+  }
+  pane = mount(thread, author, "", input)
+  const attach = (name) => {
+    input.dispatchEvent(new CustomEvent("track-uploads", {detail: {files: [new File(["words"], name)]}}))
+    answer()
+  }
+  const remove = (name) => {
+    held.splice(held.findIndex((file) => file.name === name), 1)
+    answer()
+  }
+  // The pane turned to another thread: the server lets go of what it held.
+  const turn = (to) => {
+    held.splice(0)
+    pane.el.dataset.thread = to
+    pane.el.value = ""
+    answer()
+  }
+  const sent = () => {
+    held.splice(0)
+    pane.el.value = ""
+    answer()
+  }
+  return {...pane, attach, remove, turn, sent, names: () => held.map((file) => file.name)}
+}
+
+test("files attached and not sent come back with the words when the box mounts again, removed ones not", () => {
+  const first = mountWithFiles("with-files")
+  first.type("see these")
+  first.attach("production.txt")
+  first.attach("wrong.txt")
+  first.remove("wrong.txt")
+  first.hook.destroyed()
+
+  assert.deepEqual(mountWithFiles("other").names(), [])
+  assert.deepEqual(mountWithFiles("with-files", "bob").names(), [])
+  const again = mountWithFiles("with-files")
+  assert.deepEqual([again.el.value, again.names()], ["see these", ["production.txt"]])
+})
+
+test("a file belongs to the thread it was attached in, and goes and comes back with its words in one box", () => {
+  const pane = mountWithFiles("daily")
+  pane.type("for the day")
+  pane.attach("daily-only.txt")
+  pane.turn("workspace")
+  assert.deepEqual([pane.el.value, pane.names()], ["", []])
+  pane.attach("work.txt")
+  pane.turn("daily")
+  assert.deepEqual([pane.el.value, pane.names()], ["for the day", ["daily-only.txt"]])
+  pane.hook.destroyed()
+  assert.deepEqual(mountWithFiles("workspace").names(), ["work.txt"])
+})
+
+test("files sent, or removed, are let go at once, while the box still lives", () => {
+  const pane = mountWithFiles("long")
+  pane.attach("sent.txt")
+  pane.sent()
+  pane.attach("removed.txt")
+  pane.remove("removed.txt")
+  assert.deepEqual(mountWithFiles("long").names(), [])
+})
+
+test("a send that joined another thread takes the words and files of the one it was typed in", () => {
+  const pane = mountWithFiles("yesterday")
+  pane.type("sent from yesterday")
+  pane.attach("sent.txt")
+  pane.turn("today")
+  pane.heard["aqua:sent"]({thread: "yesterday"})
+  const again = mountWithFiles("yesterday")
+  assert.deepEqual([again.el.value, again.names()], ["", []])
 })

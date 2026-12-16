@@ -44,7 +44,7 @@ defmodule Opus.Telemetry do
   - `started_at` - When the row was admitted (UTC)
   - `ended_at` - When the row ended (UTC; stop/exception only)
   - `outcome` - :success or :failure (stop/exception only)
-  - `origin` - Who started a root (`Prima.Origin`); nil for a child
+  - `origin` - Who started a root (`Prima.Origin`); nil for a child and a visit
   - `retryable` - Whether `execution.retry` runs it again
     (`Opus.Record.retriable/1`); true only on a failure
   """
@@ -74,7 +74,7 @@ defmodule Opus.Telemetry do
         user_id: record.user_id,
         athanor_id: record.athanor_id,
         started_at: record.started_at,
-        origin: record.admitted.origin,
+        origin: Record.origin(record),
         visitor_id: record.visitor_id,
         retryable: false
       }
@@ -108,7 +108,7 @@ defmodule Opus.Telemetry do
         started_at: record.started_at,
         ended_at: record.completed_at,
         duration_ms: record.duration_ms,
-        origin: record.admitted.origin,
+        origin: Record.origin(record),
         retryable: false
       }
     )
@@ -147,7 +147,7 @@ defmodule Opus.Telemetry do
         started_at: record.started_at,
         ended_at: record.completed_at,
         duration_ms: record.duration_ms,
-        origin: record.admitted.origin,
+        origin: Record.origin(record),
         retryable: Record.retryable?(record)
       }
     )
@@ -182,7 +182,7 @@ defmodule Opus.Telemetry do
         started_at: record.started_at,
         ended_at: record.completed_at,
         duration_ms: record.duration_ms,
-        origin: record.admitted.origin,
+        origin: Record.origin(record),
         retryable: false
       }
     )

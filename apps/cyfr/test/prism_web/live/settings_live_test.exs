@@ -464,7 +464,7 @@ defmodule PrismWeb.SettingsLiveTest do
     assert Sanctum.Tenancy.platform_admin?(Arca.Test.SuiteBoot.instance(), mira.user_id)
   end
 
-  test "Preferences keeps whether the dock hides by itself, and hands the desktop the change", %{
+  test "Preferences keeps whether the dock hides by itself", %{
     conn: conn
   } do
     user = test_user()
@@ -480,12 +480,10 @@ defmodule PrismWeb.SettingsLiveTest do
     assert has_element?(view, press.(false) <> ~s([aria-pressed="true"]), "Always show")
 
     view |> element(press.(true), "Hide by itself") |> render_click()
-    assert_push_event(view, "dock_autohide", %{on: true})
     assert has_element?(view, press.(true) <> ~s([aria-pressed="true"]))
     assert kept.() == {:ok, true}
 
     view |> element(press.(false)) |> render_click()
-    assert_push_event(view, "dock_autohide", %{on: false})
     assert kept.() == :error
   end
 

@@ -119,7 +119,8 @@ defmodule PrismWeb.AquaPanelLive do
   while it shows a thread. The panel follows the person's day: at each
   announcement of a daily thread it reads again the date now in their
   stored zone, so today moves forwards past midnight and backwards after a
-  change of zone. Following it makes no thread. While the athanor's
+  change of zone; with none announced, it reads the date each 30 seconds, as
+  the canvas does. Following it makes no thread. While the athanor's
   seeding has not finished the panel says so and offers to try it again
   (`athanor.provision`).
 
@@ -199,6 +200,9 @@ defmodule PrismWeb.AquaPanelLive do
 
   # The thread's events after which its steps are read again.
   @step_events [:message, :tool_activity, :turn_started, :turn_paused, :turn_finished]
+
+  # How often the person's day is read again with nothing announced.
+  @day_ms 30_000
 
   # The newest lines of a chat one read floats, at most.
   @chat_tail 20
@@ -323,6 +327,7 @@ defmodule PrismWeb.AquaPanelLive do
       Cyfr.Bus.subscribe(actor, Cyfr.Bus.threads(actor, focused.user_id))
       Cyfr.Bus.subscribe(actor, Cyfr.Bus.cards(actor, "daily"))
       Cyfr.Bus.subscribe_global(focused.instance, Cyfr.Bus.shared_threads(focused.user_id))
+      Process.send_after(self(), :day, @day_ms)
 
       refocused
       |> assign(:phase, :ready)
@@ -499,8 +504,14 @@ defmodule PrismWeb.AquaPanelLive do
   # or they left the chat or turned to another thread.
   defp end_refusal(socket), do: socket |> assign(:error, nil) |> assign(:unadded, [])
 
+  # The news of the thread left, ended as another is shown.
+  defp end_news(%{assigns: %{notice: {:info, _left}}} = socket), do: assign(socket, :notice, nil)
+  defp end_news(socket), do: socket
+
   defp show(socket, thread) do
-    socket
+    held = socket.assigns.thread
+
+    if(held && thread && held.id != thread.id, do: end_news(socket), else: socket)
     |> leave_start()
     |> assign(:thread, thread)
     |> assign(:earlier, earlier?(socket, thread))
@@ -926,7 +937,7 @@ defmodule PrismWeb.AquaPanelLive do
     case read_shared(socket, id) do
       {:ok, _thread} ->
         socket =
-          socket |> leave_start() |> assign(:pending, {id, to}) |> assign(:unadded, [])
+          socket |> leave_start() |> assign(pending: {id, to}, unadded: [])
 
         cond do
           socket.assigns.screen != id -> ask_screen(socket, id)
@@ -953,6 +964,7 @@ defmodule PrismWeb.AquaPanelLive do
           label: thread.name
         })
         |> land(pending_tab(socket.assigns, "chat"))
+        |> end_news()
         |> assign(:error, nil)
         |> show_today()
         |> mark_read()
@@ -1687,6 +1699,15 @@ defmodule PrismWeb.AquaPanelLive do
     do: {:noreply, show_list(socket, %{})}
 
   def handle_info(%Cyfr.Bus.Session{}, socket), do: {:noreply, socket}
+
+  # The day may have turned with nothing announced.
+  def handle_info(:day, socket) do
+    Process.send_after(self(), :day, @day_ms)
+
+    if Aqua.today(socket.assigns.context) == socket.assigns.day,
+      do: {:noreply, socket},
+      else: {:noreply, count_today(socket)}
+  end
 
   # The athanor moved: its seeding ended or it was renamed; read it again.
   def handle_info(
@@ -2496,9 +2517,10 @@ defmodule PrismWeb.AquaPanelLive do
           <% end %>
           <span :if={is_nil(@external)} class="flex-1"></span>
           <%!-- The thread's model, soul or role and usage: the pane's menu,
-                which the panel's hook opens and closes. --%>
+                which the panel's hook opens and closes; none while the
+                steps hide the pane. --%>
           <button
-            :if={is_nil(@external) or @to == "aqua"}
+            :if={if @external, do: @to == "aqua", else: @tab == "thread"}
             id="aqua-panel-more"
             type="button"
             data-aqua-menu-toggle
