@@ -135,11 +135,12 @@ func newUninstallScenario(t *testing.T) *uninstallScenario {
 	s.docker = &uninstallDocker{dir: s.dir, inUse: map[string]bool{}, absent: map[string]bool{}}
 	s.downDocker = &uninstallDocker{dir: s.down}
 
-	savedSelf, savedCask, savedLink, savedScreen := selfExecutable, caskInstalled, usrLocalLink, screenInstalled
+	savedSelf, savedCask, savedLink, savedScreen, savedQuit := selfExecutable, caskInstalled, usrLocalLink, screenInstalled, quitApp
+	quitApp = func() (bool, error) { return false, nil }
 	savedMachine := machine
 	savedOpen, savedTerminal, savedInput := openEngine, askTerminal, askInput
 	t.Cleanup(func() {
-		selfExecutable, caskInstalled, usrLocalLink, screenInstalled = savedSelf, savedCask, savedLink, savedScreen
+		selfExecutable, caskInstalled, usrLocalLink, screenInstalled, quitApp = savedSelf, savedCask, savedLink, savedScreen, savedQuit
 		machine = savedMachine
 		openEngine, askTerminal, askInput = savedOpen, savedTerminal, savedInput
 	})
@@ -867,6 +868,33 @@ func TestUninstallLeavesAndNamesTheDeviceKey(t *testing.T) {
 				t.Errorf("the device key is gone: %v", err)
 			}
 		})
+	}
+}
+
+// An app left open writes its folder again once the person removed it: it is
+// closed before anything of it goes, also where its package is the system's to
+// remove, and one that does not close stops the uninstall there.
+func TestUninstallClosesTheAppBeforeItGoes(t *testing.T) {
+	for _, owned := range []bool{false, true} {
+		s := newUninstallScenario(t)
+		s.app = true
+		standInDpkg(t, map[bool]map[string]string{true: {s.self: appPackage}}[owned], false)
+		var before []string
+		quitApp = func() (bool, error) { before = append(before, strings.Join(s.root, "; ")); return true, nil }
+		out, err := s.run(true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(before) != 1 || strings.Contains(before[0], appRemoval) || !strings.Contains(out, "Closed the CYFR app.\n") ||
+			strings.Index(out, "Closed the CYFR app.") > strings.Index(out, "CYFR is uninstalled.") {
+			t.Errorf("this program the package's %v: the app was asked to close %d times, after %q:\n%s", owned, len(before), before, out)
+		}
+	}
+	s := newUninstallScenario(t)
+	s.app = true
+	quitApp = func() (bool, error) { return true, errors.New("it was still running") }
+	if out, err := s.run(true); err == nil || !strings.Contains(err.Error(), "closing the CYFR app failed (it was still running)") || slices.Contains(s.root, appRemoval) {
+		t.Errorf("an app that does not close: %v, sudo ran %q\n%s", err, s.root, out)
 	}
 }
 

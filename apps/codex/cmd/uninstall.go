@@ -568,9 +568,9 @@ func (r *uninstallRun) failed(step string, err error) error {
 }
 
 // run removes, in order: the stack's containers, stopped as cyfr down
-// stops them, under the lock it keeps; the screen service, the CYFR app's
-// package and the link onto PATH as root; on macOS the app's bundle, once
-// the app is closed; the networks and images; and the program. The plan
+// stops them, under the lock it keeps; the screen service; then, the CYFR app
+// this account runs closed, the app's package and the link onto PATH as root;
+// on macOS the app's bundle; the networks and images; and the program. The plan
 // holds nothing the project folder holds or holds the target of.
 func (r *uninstallRun) run(ctx context.Context) error {
 	p := r.p
@@ -588,6 +588,13 @@ func (r *uninstallRun) run(ctx context.Context) error {
 		}
 		r.done("the screen service")
 	}
+	// An app left open writes its folder again once that is removed, however
+	// the app itself goes.
+	if ran, err := quitApp(); err != nil {
+		return r.failed("closing the CYFR app", err)
+	} else if ran {
+		fmt.Fprintln(r.out, "Closed the CYFR app.")
+	}
 	if p.app {
 		if err := machine.apply([]string{appRemoval}); err != nil {
 			return r.failed("removing the CYFR app ("+appRemoval+")", err)
@@ -601,9 +608,6 @@ func (r *uninstallRun) run(ctx context.Context) error {
 		r.done("the link " + usrLocalLink)
 	}
 	if p.bundle != "" {
-		if _, err := quitApp(); err != nil {
-			return r.failed("closing the CYFR app", err)
-		}
 		if err := os.RemoveAll(p.bundle); err != nil {
 			return r.failed("removing the CYFR app "+p.bundle, err)
 		}
