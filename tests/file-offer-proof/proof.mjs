@@ -363,6 +363,7 @@ async function openShared(page) {
     await list.waitFor({ state: "visible" });
   }
   await list.getByText(setup.thread.title).first().click();
+  await page.waitForSelector('#aqua-panel-root[data-showing="list"]', { state: "detached" });
   await page.waitForSelector("#aqua-panel-sheet[data-to]");
   if (!(await present(page, chatTab))) await tab(page, "Chat").click();
   await page.waitForSelector(`${chatTab} #shared-messages`);
@@ -459,7 +460,7 @@ async function checkThreadScroll(sender, recipient) {
 
   row("thread_scroll", edges.every(afterStrip) && [...reopened, ...posted, ...reloaded, narrowed, switchFocused, addFocused].every(
     ({ top, end, visible }) => end > 0 && end - top <= 1 && visible,
-  ), "the canvas begins after the list's column; the shared thread opened from the list shows its newest post after reopening the panel, Send from earlier history, reload, narrowing the window, and focusing the state switch and the add field there",
+  ), "the canvas begins after the strip of threads; the shared thread opened from the list shows its newest post after reopening the panel, Send from earlier history, reload, narrowing the window, and focusing the state switch and the add field there",
   { edges, reopened, posted, reloaded, narrowed, switchFocused, addFocused });
 }
 

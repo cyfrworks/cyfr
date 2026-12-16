@@ -1201,9 +1201,18 @@ defmodule PrismWeb.AquaPanelLive do
   end
 
   # The list over the canvas left without a pick: All again, Escape, or a
-  # press elsewhere.
-  def handle_event("leave_list", _params, socket),
-    do: {:noreply, socket |> assign(:showing, "thread") |> mark_read()}
+  # press elsewhere. The focus goes back to the button that opened it, and a
+  # group being made is followed no more.
+  def handle_event("leave_list", _params, socket) do
+    opened_by = if socket.assigns.starting, do: "aqua-strip-start", else: "aqua-strip-all"
+
+    {:noreply,
+     socket
+     |> leave_start()
+     |> assign(:showing, "thread")
+     |> mark_read()
+     |> push_event("aqua:left", %{to: opened_by})}
+  end
 
   # An External thread's tab pressed: its chat or the person's Aqua.
   def handle_event("to", %{"to" => to}, %{assigns: %{external: %{}}} = socket)
@@ -1242,6 +1251,7 @@ defmodule PrismWeb.AquaPanelLive do
       {:noreply,
        socket
        |> end_refusal()
+       |> leave_start()
        |> ask_screen("daily")
        |> drop_external()
        |> assign(:showing, "thread")}
@@ -1616,7 +1626,8 @@ defmodule PrismWeb.AquaPanelLive do
 
   # A thread deleted: today's is made again by the next open, and the
   # thread shown, or the room of the crew member's thread shown, leaves
-  # the panel (`leave/2`).
+  # the panel (`leave/2`). It leaves the strip, the list and a search
+  # alike, whether or not it was the one shown.
   def handle_info(%ThreadListed{kind: :removed, id: id}, socket) do
     socket =
       case socket.assigns do
@@ -1624,12 +1635,14 @@ defmodule PrismWeb.AquaPanelLive do
         _assigns -> socket
       end
 
-    case socket.assigns do
-      %{thread: %{id: ^id}} -> {:noreply, leave(socket, id)}
-      %{thread: %{parent_id: ^id}} -> {:noreply, leave(socket, id)}
-      %{phase: :ready} -> {:noreply, read_list(socket)}
-      _assigns -> {:noreply, socket}
-    end
+    socket =
+      case socket.assigns do
+        %{thread: %{id: ^id}} -> leave(socket, id)
+        %{thread: %{parent_id: ^id}} -> leave(socket, id)
+        _assigns -> socket
+      end
+
+    {:noreply, if(socket.assigns.phase == :ready, do: read_list(socket), else: socket)}
   end
 
   def handle_info(%ThreadListed{}, socket), do: {:noreply, socket}
@@ -1826,7 +1839,7 @@ defmodule PrismWeb.AquaPanelLive do
             place. --%>
       <div id="aqua-panel-list-cover" phx-click="leave_list" aria-hidden="true"></div>
 
-      <%!-- The strip's box is drawn from the first paint, so the column it
+      <%!-- The strip's box is drawn from the first paint, so the room it
             takes (aqua_panel.css) stands before the panel connects and
             nothing beside it moves then; its icons come once connected. --%>
       <nav id="aqua-strip" aria-label="Your threads" phx-hook="AquaStrip" class="aqua-strip">
@@ -1891,8 +1904,10 @@ defmodule PrismWeb.AquaPanelLive do
         id="aqua-panel-list"
         aria-label="All your threads"
         tabindex="-1"
+        phx-hook="Phoenix.FocusWrap"
         class="aqua-panel-list flex flex-col text-text-primary focus:outline-none"
       >
+        <div id="aqua-panel-list-start" tabindex="0" aria-hidden="true"></div>
         <div :if={@phase == :ready} class="flex shrink-0 items-center">
           <form
             id="aqua-panel-threads-search"
@@ -2317,6 +2332,7 @@ defmodule PrismWeb.AquaPanelLive do
         >
           All threads
         </button>
+        <div id="aqua-panel-list-end" tabindex="0" aria-hidden="true"></div>
       </nav>
 
       <%!-- Escape from inside the sheet (the hook's: the views inside keep

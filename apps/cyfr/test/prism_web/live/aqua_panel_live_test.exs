@@ -3810,6 +3810,80 @@ defmodule PrismWeb.AquaPanelLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    test "both of a person's desktops follow a thread made, posted to, read, renamed, archived and left, and neither shows another person's",
+         %{conn: conn, me: me, user: user, other: other, team: team} do
+      theirs = Sanctum.Test.People.athanor!(other.user_id)
+      invisible = workspace!(%{me | athanor_id: theirs.id, user_id: other.user_id}, "Invisible")
+      {:ok, group} = Sanctum.SharedThreads.create(instance(), other.user_id, "Team green")
+      a = child!(settled_desktop!(conn), "aqua-panel")
+      {b, _html} = open_panel(settled_desktop!(conn))
+      panels = [a, b]
+      both = fn check -> for p <- panels, do: wait_until(fn -> check.(p) end) end
+      counted? = fn p, id -> has_element?(icon(p, id, ".aqua-count")) end
+
+      work = workspace!(me, "Mine")
+      both.(&(work.id in strip(&1)))
+      for p <- panels, id <- [invisible.id, group.id], do: refute(id in strip(p))
+      render_change(element(a, "#aqua-panel-threads-search"), %{"title" => "Invisible"})
+      assert has_element?(a, "#aqua-panel-threads", "No thread found")
+      render_change(element(a, "#aqua-panel-threads-search"), %{"title" => ""})
+
+      # New on both, and read on one it is read on the other.
+      _post = finished!(me, work)
+      both.(&counted?.(&1, work.id))
+      render_click(icon(b, work.id))
+      both.(&(not counted?.(&1, work.id)))
+
+      {:ok, :added} =
+        Sanctum.SharedThreads.add(instance(), other.user_id, group.id, user_id: user.user_id)
+
+      {:ok, _} = Sanctum.SharedThreads.post(instance(), other.user_id, group.id, "Morning")
+      both.(&(Enum.at(strip(&1), 1) == group.id and counted?.(&1, group.id)))
+      {:ok, _} = Sanctum.SharedThreads.rename(instance(), other.user_id, group.id, "Older team")
+      both.(&(letters(&1, group.id) == "OT"))
+
+      {:ok, _} = Threads.archive(Sanctum.Context.actor(me), work.id)
+      {:ok, _} = Sanctum.SharedThreads.archive(instance(), user.user_id, team.id)
+
+      :ok =
+        Sanctum.SharedThreads.remove(instance(), other.user_id, group.id, user_id: user.user_id)
+
+      both.(&(strip(&1) == ["daily"]))
+      refute has_element?(a, "#shared-thread-#{group.id}")
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # The thread shown when it is deleted elsewhere, with the panel closed
+    # and with it open on a search that found the thread.
+    test "a thread deleted leaves the strip, the list and a search's results, the one picked too",
+         %{conn: conn, me: me} do
+      for open? <- [false, true] do
+        work = workspace!(me, "Gone tomorrow")
+        desktop = settled_desktop!(conn)
+        panel = child!(desktop, "aqua-panel")
+
+        if open? != has_element?(panel, "#aqua-panel-sheet"),
+          do: render_click(panel, "toggle", %{})
+
+        render_click(icon(panel, work.id))
+        wait_until(fn -> screen(desktop) == work.id end)
+        render_click(element(panel, "#aqua-strip-all"))
+
+        if open? do
+          render_change(element(panel, "#aqua-panel-threads-search"), %{"title" => "Gone"})
+          assert has_element?(panel, "#aqua-panel-thread-#{work.id}")
+        end
+
+        assert {:ok, _} = Cyfr.Test.Deletion.delete_thread(me, work.id)
+        wait_until(fn -> screen(desktop) == "daily" end)
+        wait_until(fn -> strip(panel) |> Enum.member?(work.id) |> Kernel.not() end)
+        refute has_element?(panel, "#aqua-panel-work-#{work.id}")
+        refute has_element?(panel, "#aqua-panel-thread-#{work.id}")
+      end
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     test "an icon pressed shows its thread and is the one marked; a waiting daily card marks today's",
          %{conn: conn, me: me, team: team} do
       work = workspace!(me, "Moon report")
@@ -3879,6 +3953,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
         assert listed.()
         panel |> element(way) |> render_click()
         refute listed.()
+        assert_push_event(panel, "aqua:left", %{to: "aqua-strip-all"})
       end
 
       panel |> element("#aqua-strip-all") |> render_click()
@@ -3891,6 +3966,9 @@ defmodule PrismWeb.AquaPanelLiveTest do
       assert has_element?(panel, "#aqua-panel-people #new-group-toggle")
       # People alone, and All brings the threads back.
       refute has_element?(panel, "#aqua-panel-works")
+      panel |> element("#aqua-panel-list-cover") |> render_click()
+      assert_push_event(panel, "aqua:left", %{to: "aqua-strip-start"})
+      panel |> element("#aqua-strip-start") |> render_click()
       panel |> element("#aqua-strip-all") |> render_click()
       assert listed.()
       assert has_element?(panel, "#aqua-panel-works")
@@ -4575,7 +4653,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
     # Start pressed on "Garden" with the handle of an account no person here
     # holds, whose first answer the registry holds (`held`) and every later
     # one refuses.
-    defp starting!(conn) do
+    defp starting!(conn, from \\ :panel) do
       alias Sanctum.Test.RegistryStub
 
       %{dir: dir} = Sanctum.Test.DirectoryServer.member!(test_user().user_id)
@@ -4604,8 +4682,20 @@ defmodule PrismWeb.AquaPanelLiveTest do
         end
       end)
 
-      desktop = desktop!(conn)
-      {panel, _html} = open_panel(desktop)
+      desktop = settled_desktop!(conn)
+      panel = child!(desktop, "aqua-panel")
+
+      case from do
+        :panel ->
+          open_panel(desktop)
+
+        # From the strip's +, on the workspace thread `id`.
+        {:strip, id} ->
+          render_click(icon(panel, id))
+          wait_until(fn -> screen(desktop) == id end)
+          panel |> element("#aqua-strip-start") |> render_click()
+      end
+
       panel |> element("#new-group-toggle") |> render_click()
 
       panel
@@ -4614,6 +4704,36 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
       assert_receive {:held, held}, 5_000
       %{desktop: desktop, panel: panel, held: held}
+    end
+
+    test "a group made after the person dismissed People or chose another thread joins the strip and takes no screen",
+         %{conn: conn, user: user, me: me} do
+      for {leave, shown} <- [
+            {"#aqua-panel-list-cover", :stays},
+            {"#aqua-strip-thread-daily button", "daily"}
+          ] do
+        work = workspace!(me, "Deep space")
+
+        %{desktop: desktop, panel: panel, held: held} = starting!(conn, {:strip, work.id})
+        shown = if shown == :stays, do: work.id, else: shown
+
+        try do
+          panel |> element(leave) |> render_click()
+          wait_until(fn -> screen(desktop) == shown end)
+        after
+          send(held, :release)
+        end
+
+        render_async(panel, 5_000)
+        garden = started(user, "Garden")
+        render(desktop)
+        assert garden.id in strip(panel)
+        assert screen(desktop) == shown
+        refute has_element?(panel, "#aqua-panel-sheet")
+        {:ok, _} = Sanctum.SharedThreads.leave(instance(), user.user_id, garden.id, true)
+      end
+
+      Cyfr.Test.Sandbox.end_views()
     end
 
     test "a person ticked whose admission ended is said by name, never by id, and the group is made",

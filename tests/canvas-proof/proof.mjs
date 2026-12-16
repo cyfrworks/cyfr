@@ -1575,7 +1575,8 @@ async function stepAquaDocked(page, name, viewport) {
       settings !== null && settings.page !== null && settings.page.left === 0 && settings.page.top === 0 &&
       settings.page.right === open.width && settings.page.bottom === open.height && settings.close && beside.held;
   const strip = hand ? { held: !(await page.locator("#aqua-strip").isVisible()) && closed.area.left === 0 } : await stripOfThreads(page);
-  const held = closed.area.right === closed.width && docked && after.area.right === after.width && strip.held;
+  const keys = hand ? null : await listHoldsKeys(page);
+  const held = closed.area.right === closed.width && docked && after.area.right === after.width && strip.held && (hand || keys.held);
   note("aqua_docked", name, held, {
     viewport: `${viewport.width}x${viewport.height}`,
     closed: { area_right: closed.area.right },
@@ -1583,6 +1584,7 @@ async function stepAquaDocked(page, name, viewport) {
     settings,
     beside: beside && beside.detail,
     strip,
+    keys,
     closed_again: { area_right: after.area.right },
   });
 }
@@ -1654,6 +1656,69 @@ async function stripOfThreads(page) {
     near(over.area, closed.area, 1) && near(over.left, closed.right, 1) && over.rows && over.strip && over.focus === "aqua-panel-search" && left &&
     whole(risen);
   return { held, detail: { edge: closed.right, canvas_begins: closed.area, listed: closed.listed, shown: closed.shown.length, whole: whole(closed), name, all: over, left_by_a_press: left, risen: whole(risen) } };
+}
+
+// The list and People over the canvas hold the keyboard, on the desk, with
+// a tincture full under them and then Aqua's panel open beside them: Escape
+// leaves each alone, the focus back on the button that opened it; Tab goes
+// round inside the list; a search's result chosen by its key gives the
+// focus to that thread's icon; and an icon a lower window hides gives it to
+// All.
+async function listHoldsKeys(page) {
+  const at = () => page.evaluate(() => {
+    const a = document.activeElement;
+    const thread = a.closest("[id^=aqua-strip-thread-]");
+    return { id: thread ? thread.id : a.id, in_list: !!a.closest("#aqua-panel-list") };
+  });
+  const becomes = (id) => lib.waitFor(async () => ((await at()).id === id ? true : null), { timeoutMs: 5_000, stepMs: 50, what: `the focus on ${id}` }).then(() => true, () => false);
+  const away = () => page.waitForSelector(LISTED, { state: "detached", timeout: 5_000 });
+  const seen = {};
+
+  const full = await openFull(page);
+  for (const by of ["aqua-strip-start", "aqua-strip-all"]) {
+    await page.click(`#${by}`);
+    await page.waitForSelector(LISTED);
+    await becomes(by === "aqua-strip-start" ? "aqua-panel-people" : "aqua-panel-search");
+    await page.keyboard.press("Escape");
+    await away();
+    seen[by] = { returned: await becomes(by), tincture_stays: (await page.$(`iframe[data-frame-id="${full.id}"]`)) !== null };
+  }
+  await page.click('button[phx-click="close_active_tincture"]:visible');
+  await showCanvas(page, "start");
+
+  await page.click("#aqua-panel-button");
+  await page.waitForSelector("#aqua-panel-sheet");
+  await page.click("#aqua-strip-all");
+  await page.waitForSelector(LISTED);
+  await becomes("aqua-panel-search");
+  const stops = await page.$$eval("#aqua-panel-list :is(input, button)", (els) => els.filter((e) => e.getClientRects().length > 0).length);
+  let inside = true;
+  for (let i = 0; i < stops + 2; i++) {
+    await page.keyboard.press("Tab");
+    inside = inside && (await at()).in_list;
+  }
+  seen.tab = { stops, inside };
+  await page.fill("#aqua-panel-search", "markets");
+  await page.waitForSelector("#aqua-panel-threads [phx-click=choose_thread]");
+  await page.focus("#aqua-panel-threads [phx-click=choose_thread]");
+  await page.click("#aqua-panel-close", { trial: true, timeout: 500 }).then(() => { seen.covered = false; }, () => { seen.covered = true; });
+  await page.keyboard.press("Enter");
+  await away();
+  await showing(page, "markets", "markets shown, chosen from the search");
+  const chosen = `aqua-strip-thread-${threads.get("markets")}`;
+  seen.picked = await lib.waitFor(async () => { const f = await at(); return f.id === chosen || f.id.startsWith("aqua-panel-pane") ? f.id : null; }, { timeoutMs: 5_000, stepMs: 50, what: "the focus on the thread chosen" }).catch(at);
+  await page.click("#aqua-panel-close");
+  await page.waitForSelector("#aqua-panel-sheet", { state: "detached" });
+
+  const size = page.viewportSize();
+  await page.focus(`#${chosen} button`);
+  await page.setViewportSize({ width: size.width, height: 180 });
+  seen.hidden_by_resize = await becomes("aqua-strip-all");
+  await page.setViewportSize(size);
+  await showCanvas(page, "start");
+  const held = ["aqua-strip-start", "aqua-strip-all"].every((by) => seen[by].returned && seen[by].tincture_stays) &&
+    seen.tab.inside && seen.covered && typeof seen.picked === "string" && seen.hidden_by_resize;
+  return { held, detail: seen };
 }
 
 // Each control under `root` (a selector) that the page draws, scrolled to

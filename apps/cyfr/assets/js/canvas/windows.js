@@ -29,7 +29,7 @@
 // which the server renders empty with `phx-update="ignore"`, so no patch
 // touches them. Every event goes from the hook's own element.
 
-import {settingsOpen} from "../hooks/settings_window.js"
+import {covered} from "../hooks/cover.js"
 import {
   DRAG_MIN_PX,
   dividerWidth,
@@ -103,9 +103,9 @@ export const WindowGestures = {
   },
 
   // The keys: what windowChord reads (`_windowChord`), unless Settings
-  // covers the canvas. True when the key was the canvas's.
+  // or the list of threads is over the canvas. True when the key was the canvas's.
   _windowKey(event) {
-    const chord = settingsOpen() ? null : windowChord(event)
+    const chord = covered() ? null : windowChord(event)
     if (chord === null) return false
     event.preventDefault?.()
     this._windowChord(chord)

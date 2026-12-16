@@ -7,7 +7,7 @@
  * the panel is open, its width the one custom property --thread-list, set
  * only where the strip is drawn: its box from the first paint, its icons
  * once the panel connects; none for a person whose panel has no athanor of
- * their own, whose column goes at connect, and none in the hand. The list
+ * their own, whose strip goes at connect, and none in the hand. The list
  * (`#aqua-panel-list`) stands over the canvas beside it while the panel's
  * root says `data-showing="list"`. The
  * desktop's area, a Dashboard page and the dock
