@@ -87,6 +87,20 @@ func askWayIn(ctx context.Context, out io.Writer, stay string, pull bool) error 
 	}
 }
 
+// sayWayNotAdded says why the way chosen at cyfr up's question did not
+// come through, err, in its own words, then that the CYFR e opened, started
+// as was, runs as before, where that is so: the failure of a change that
+// was made, or one that left CYFR stopped, says what stands itself.
+func sayWayNotAdded(ctx context.Context, e stackEngine, was access.Head, err error, out io.Writer) {
+	fmt.Fprintln(out, forAPerson(err))
+	now, headErr := e.Head()
+	if runs, _ := e.Runs(ctx); headErr == nil && runs && now.Digest() == was.Digest() {
+		fmt.Fprintln(out, "CYFR runs as before, and `cyfr access` asks again, any time.")
+		return
+	}
+	fmt.Fprintln(out, "`cyfr access status` shows what runs, and `cyfr access` asks again, any time.")
+}
+
 // askDomain asks for the domain of a browser address until valid takes
 // it, a whole address pasted from a browser read as its domain; "", with
 // nothing changed, for none.

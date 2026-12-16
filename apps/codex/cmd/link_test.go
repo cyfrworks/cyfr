@@ -223,6 +223,21 @@ func TestUpSaysALinkThatIsNotReady(t *testing.T) {
 	}
 }
 
+// On a first start whose link is not ready yet, the app is still the next
+// step: the person gets it meanwhile, and the second step says what prints
+// the link.
+func TestAFirstStartSaysTheAppStepWhileTheLinkWaits(t *testing.T) {
+	s := newFirstRunScenario(t)
+	s.answer("rpc.out", linkMarker+"\n")
+	out, err := firstUp(t, true, "")
+	want := "\nNext: make yourself its first person\n" +
+		"  1. On your own computer, get the CYFR app from https://github.com/cyfrworks/cyfr/releases\n" +
+		"  2. The link for the CYFR app is not ready yet (the link service has not given the server its link); `cyfr access link show` prints it once it is.\n"
+	if err != nil || !strings.Contains(out, want) {
+		t.Errorf("cyfr up answered %v:\n%s\nwant:\n%s", err, out, want)
+	}
+}
+
 // Ctrl-C, which ends the command's context, ends `cyfr up`'s wait for the
 // link at once, whatever is left of its minute: the start is said, then the
 // wait, then that the link is not ready because the wait was stopped, and

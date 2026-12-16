@@ -4,8 +4,10 @@
 package cmd
 
 import (
+	"bufio"
 	"bytes"
 	"context"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -81,6 +83,68 @@ func TestTheFirstRunPutsCYFROnTheScreenChosen(t *testing.T) {
 	}
 	if len(m.applied) != 1 || !slices.Contains(m.applied[0], "systemctl enable cyfr-screen") || len(s.engine.switches) != 0 {
 		t.Errorf("applied %q and switched %+v, want the screen's commands alone\n%s", m.applied, s.engine.switches, out)
+	}
+}
+
+// CYFR runs once the question is asked, so nothing after it changes cyfr
+// up's exit status: a change that fails, one that leaves CYFR on this
+// machine only, and an interrupt at the question are said in their own
+// words, then that CYFR runs as before, only where it does.
+func TestNothingAfterTheQuestionFailsCyfrUp(t *testing.T) {
+	const (
+		asBefore = "CYFR runs as before, and `cyfr access` asks again, any time.\n"
+		look     = "`cyfr access status` shows what runs, and `cyfr access` asks again, any time.\n"
+	)
+	for _, c := range []struct {
+		name    string
+		set     func(s *fakeStack)
+		answers []string
+		// block leaves the question past answers unanswered, where the
+		// person interrupts it.
+		block bool
+		said  string
+	}{
+		{"a change that fails", func(s *fakeStack) { s.switchErr = errors.New("the address could not be installed") },
+			[]string{"3", "cyfr.example.com", "yes"}, false, "the address could not be installed\n" + asBefore},
+		{"a change that leaves CYFR stopped", func(s *fakeStack) {
+			s.switchErr = errors.New("CYFR did not start again")
+			s.status.Containers = nil
+		}, []string{"3", "cyfr.example.com", "yes"}, false, "CYFR did not start again\n" + look},
+		{"a tailnet not ready", func(s *fakeStack) {
+			local := startedLocalReceipt("switch")
+			s.switchReceipt = &local
+		}, []string{"2", "yes", "yes"}, false, access.Refuse("tailnet_node_mismatch", mismatch()).Message() + "\n"},
+		{"an interrupt of their proxy's check, the change made", func(*fakeStack) {
+			// The database the first boot makes, so CYFR has booted.
+			_ = os.Mkdir("data", 0o700)
+			_ = os.WriteFile(filepath.Join("data", "cyfr.db"), nil, 0o600)
+		}, []string{"4", "cyfr.example.com", "yes"}, true,
+			"\nInterrupted. CYFR is set to be reached at https://cyfr.example.com, and whether your proxy serves it was not checked.\n" + look},
+		{"an interrupt", func(*fakeStack) {}, nil, true, "\nInterrupted; how CYFR is reached was not changed.\n" + asBefore},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := newFirstRunScenario(t)
+			s.answer("rpc.out", linkText(serverLink(t)))
+			s.engine.status.Containers = []access.Container{{Service: "cyfr", Name: "p-cyfr-1", State: "running"}}
+			c.set(s.engine)
+			var out string
+			var err error
+			if !c.block {
+				out, err = firstUp(t, true, c.answers...)
+			} else {
+				in, asked := blockAfter(t, c.answers...)
+				askTerminal = func() bool { return true }
+				askInput = bufio.NewReader(in)
+				err = interruptAt(t, asked, func(ctx context.Context) error {
+					var err error
+					out, err = runCommand(t, ctx, "up", "--no-pull")
+					return err
+				})
+			}
+			if err != nil || !strings.Contains(out, "CYFR is running.\n") || !strings.Contains(out, c.said) {
+				t.Errorf("cyfr up exits %v, want 0, and it to say:\n%s\nit printed:\n%s", err, c.said, out)
+			}
+		})
 	}
 }
 

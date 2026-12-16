@@ -719,6 +719,22 @@ func TestTheQuestionOffersTheScreenOnlyWhereOneIsConnected(t *testing.T) {
 	}
 }
 
+// A start that asks nothing, with no terminal on a CYFR someone is set up
+// on, does not ask systemd of the screen either.
+func TestAStartThatAsksNothingLeavesTheScreenServiceUnasked(t *testing.T) {
+	s := newFirstRunScenario(t)
+	s.answer("logs.out", "booting\n")
+	saved := machine.screenService
+	t.Cleanup(func() { machine.screenService = saved })
+	machine.screenService = func() (bool, bool, error) {
+		t.Error("cyfr up asked of the screen service")
+		return false, false, nil
+	}
+	if out, err := firstUp(t, false); err != nil || !strings.Contains(out, "CYFR is running.") {
+		t.Errorf("cyfr up: %v\n%s", err, out)
+	}
+}
+
 // The box's screen reads whether no one is set up from that container's log
 // since its start, under the stack's lock, and brings the setup token on an
 // added box's first hello only then: the boot's not-set-up line with no
