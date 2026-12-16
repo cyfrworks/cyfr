@@ -199,7 +199,7 @@ class BrowserWindow extends EventEmitter {
   show() {}
   maximize() { this.maximized = true }
   restore() {}
-  focus() {}
+  focus() { this.focused = (this.focused ?? 0) + 1 }
 }
 
 // A view, in world.windows beside the windows: the rail's or the
@@ -994,6 +994,37 @@ test("an account window whose page has not loaded in time is closed as failed, a
       mock.timers.reset()
     }
   }
+})
+
+test("the account window's limit begins anew with each page it loads: the recovery page that never comes ends it as failed", async () => {
+  await started({account: false})
+  mock.timers.enable({apis: ["setTimeout"]})
+  try {
+    child.say({type: "account", id: 9, url: OPENED})
+    await turns()
+    const w = accountWindow()
+    const recover = `${ACCOUNT}/account/recover#${FRAGMENT}`
+    world.stalled = true
+    void w.webContents.loadURL(recover)
+    await turns()
+    mock.timers.tick(ACCOUNT_WITHIN_MS + 1)
+    await turns()
+    assert.deepEqual([w.destroyed, told()], [true, failedOf(9)])
+  } finally {
+    mock.timers.reset()
+  }
+})
+
+// The app's window may have taken the keyboard since the window was made.
+test("Update CYFR's window is given the keyboard once its page is there", async () => {
+  await signedIn()
+  press("http://127.0.0.1:7340/rail/update")
+  await turns()
+  const w = updateWindow()
+  assert.equal(w.focused, 1, "once")
+  press("http://127.0.0.1:7340/rail/update")
+  await turns()
+  assert.equal(w.focused, 2, "and at each press that brings it forward")
 })
 
 test("a load of the account window given up, or a frame's that failed, ends nothing", async () => {

@@ -495,13 +495,17 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
   // gone. A confirmation window the engine made for a page gets the same
   // two (confirmationEnds). A window shows as it is made, its ground first:
   // the engine's word that a page is ready to show (ready-to-show) does not
-  // always come on a Wayland desktop.
+  // always come on a Wayland desktop. It is given the keyboard once its page
+  // is there, which the app's window may have taken since.
   function window(ses, options, endsOf) {
     const w = new BrowserWindow({
       width: 1280, height: 860, title: "CYFR", autoHideMenuBar: true, backgroundColor: GROUND, ...(screen ? {frame: false} : {}), ...options,
       webPreferences: {...SECURE, session: ses}
     })
     w.webContents.on("will-attach-webview", (event) => event.preventDefault())
+    w.webContents.once("did-finish-load", () => {
+      if (!w.isDestroyed()) w.focus()
+    })
     ends(w.webContents, endsOf(w))
     return w
   }
@@ -739,8 +743,8 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
 
   // The account window at `address`, in place of one open: the account
   // service's page that signs the app in (states.js opening). Closed by the
-  // person, or its page failed, lost or not loaded in ACCOUNT_WITHIN_MS, the
-  // opening ends; main's own close tells nothing.
+  // person, or a page of its failed, lost or not loaded in ACCOUNT_WITHIN_MS,
+  // the opening ends; main's own close tells nothing.
   function openAccount(address) {
     ensureFrame()
     closeAccount()
@@ -748,9 +752,17 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
       const failed = () => {
         if (accountWindow === w) on({type: "account-failed"})
       }
-      const late = setTimeout(failed, ACCOUNT_WITHIN_MS)
-      w.webContents.once("did-finish-load", () => clearTimeout(late))
-      w.on("closed", () => clearTimeout(late))
+      // From the window's making, and from each load in it.
+      let late = setTimeout(failed, ACCOUNT_WITHIN_MS)
+      const waits = (again) => {
+        clearTimeout(late)
+        if (again) late = setTimeout(failed, ACCOUNT_WITHIN_MS)
+      }
+      w.webContents.on("did-start-navigation", (details) => {
+        if (details.isMainFrame && !details.isSameDocument) waits(true)
+      })
+      w.webContents.on("did-finish-load", () => waits(false))
+      w.on("closed", () => waits(false))
       return {failed: closingLoad(failed), lost: failed}
     })
     accountWindow = w
