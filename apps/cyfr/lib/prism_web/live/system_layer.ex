@@ -299,7 +299,7 @@ defmodule PrismWeb.SystemLayer do
   ## The fallback's notice
 
   When the person's canvas falls back to the shipped one (`Prism.Fallback`),
-  the view places one line in the shelf's area with `send_update(
+  the view places one line in the dock's area with `send_update(
   PrismWeb.SystemLayer, id: id, notice: %{id: id, fallback: fallback,
   standard: standard})`, and takes it away with `notice: nil`. Its sentence
   names the fallback's reason: the canvas did not start (`:not_ready`), its
@@ -2923,11 +2923,11 @@ defmodule PrismWeb.SystemLayer do
   attr :error, :string, default: nil
   attr :myself, :any, required: true
 
-  # The fallback's one line, in the shelf's strip above the shell's buttons
-  # (z-index 67): it starts after the buttons on the shelf's left
-  # end (`--shelf-start`) and stops short of the right end's room (`--canvas-shelf-end`), and
-  # it never reaches above the shelf into the apps' area, so a full app keeps
-  # all of it. The shelf's stylesheet (`canvas_chrome.css`) centres it in the
+  # The fallback's one line, in the dock's strip above the shell's buttons
+  # (z-index 67): it starts after the buttons on the dock's left
+  # end (`--dock-start`) and stops short of the right end's room (`--canvas-dock-end`), and
+  # it never reaches above the dock into the apps' area, so a full app keeps
+  # all of it. The dock's stylesheet (`canvas_chrome.css`) centres it in the
   # strip as it does the chips, sets its width, and widens the chips' room
   # to hold it while it stands. One line: the sentence, or a refusal in its
   # place, gives way first, then the offers, each keeping its whole label
@@ -2947,7 +2947,7 @@ defmodule PrismWeb.SystemLayer do
       role="status"
       data-test="fallback-notice"
       data-notice-id={@notice.id}
-      class="pointer-events-none absolute bottom-2 left-[var(--shelf-start)] z-[67] flex h-[26px] items-center whitespace-nowrap"
+      class="pointer-events-none absolute bottom-2 left-[var(--dock-start)] z-[67] flex h-[26px] items-center whitespace-nowrap"
     >
       <div class="pointer-events-auto flex h-full min-w-0 max-w-full items-center gap-x-1.5 overflow-hidden rounded-md bg-black/70 px-2 text-xs text-white/90">
         <span :if={is_nil(@error)} title={@sentence} class="min-w-0 shrink-[100] truncate">

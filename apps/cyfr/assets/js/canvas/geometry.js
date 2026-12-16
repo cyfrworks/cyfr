@@ -4,9 +4,9 @@
 // The canvas's pure layout: the posture a viewport reports, where a
 // window lands when it is dragged, resized or dropped on a screen edge,
 // where a tile's divider leaves it, what the shown windows cover of a
-// canvas's frame, and which way a swipe on the shelf switches. Every box
+// canvas's frame, and which way a swipe on the dock switches. Every box
 // is `{x, y, width, height}` in CSS pixels of the apps' area (the layer
-// above the shelf), from its top left corner; every geometry the shell is
+// above the dock), from its top left corner; every geometry the shell is
 // sent is `{x, y, w, h}` in hundredths of a percent of that area, as the
 // layout keeps it (`Prima.Layout`). Nothing here reads or writes the DOM,
 // so Node tests it as it is.
@@ -18,7 +18,7 @@ export const HAND_BELOW_PX = 1024
 
 export const POSTURES = Object.freeze(["hand", "desk"])
 
-// How far a pointer travels along the shelf, more across than down, to
+// How far a pointer travels along the dock, more across than down, to
 // move to another thread.
 export const SWIPE_MIN_PX = 48
 
@@ -211,7 +211,7 @@ const isBox = (box) =>
   box.width >= 0 &&
   box.height >= 0
 
-// The switch a pointer's travel on the shelf asks for: `next` for a
+// The switch a pointer's travel on the dock asks for: `next` for a
 // leftward swipe and `previous` for a rightward one, of at least
 // SWIPE_MIN_PX and more across than down; null for anything else.
 export function swipeDirection(start, end) {

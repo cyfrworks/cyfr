@@ -4085,12 +4085,12 @@ defmodule PrismWeb.AquaPanelLiveTest do
       panel |> element("#shared-thread-#{team.id} button") |> render_click()
       external!(panel, team)
 
-      assert has_element?(panel, "#aqua-panel-button .shelf-end-name > span", title)
+      assert has_element?(panel, "#aqua-panel-button .dock-end-name > span", title)
       assert has_element?(panel, "#aqua-panel-button-tells", String.trim(tells))
 
       # On the Aqua tab the button names Aqua, with nothing to tell apart.
       panel |> element("#aqua-panel-to-aqua") |> render_click()
-      assert has_element?(panel, "#aqua-panel-button .shelf-end-name", "Aqua")
+      assert has_element?(panel, "#aqua-panel-button .dock-end-name", "Aqua")
       refute has_element?(panel, "#aqua-panel-button-tells")
 
       Cyfr.Test.Sandbox.end_views()

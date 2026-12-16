@@ -57,7 +57,7 @@
 // the desktop is handed to the shell as `keynav`, Escape naming the window
 // the shell shows (this element's `data-frame`) as a Close press names
 // it, so one typed on a window since gone closes no other; and one typed into a
-// field or on a control (a button, a link: Enter on the shelf's Aqua is
+// field or on a control (a button, a link: Enter on the dock's Aqua is
 // the button's, never also the picker's launch), with a modifier held, or
 // anywhere inside what stands over the
 // desktop (the page's layer: a Dashboard page, the top bar, the palette;

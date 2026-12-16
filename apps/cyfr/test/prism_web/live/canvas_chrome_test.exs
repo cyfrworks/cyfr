@@ -3,9 +3,9 @@
 
 defmodule PrismWeb.CanvasChromeTest do
   @moduledoc """
-  The chrome the shell draws around each window and tile, and the shelf.
+  The chrome the shell draws around each window and tile, and the dock.
   Each control of a title bar reaches the shell (`PrismWeb.ShellLive`) as
-  its arrangement event and changes what the app stands as; the shelf
+  its arrangement event and changes what the app stands as; the dock
   lists the visible canvas's apps, the active one marked and a minimised
   one dimmed, and a click raises or restores one. However an app is
   raised, tiled or made full, its frame is the same frame: the same id and
@@ -252,7 +252,7 @@ defmodule PrismWeb.CanvasChromeTest do
     assert app_frame(view, "slot-dash") == nil
   end
 
-  test "a title bar shows the app's name first and the title it set after it; the shelf shows the name alone",
+  test "a title bar shows the app's name first and the title it set after it; the dock shows the name alone",
        %{conn: conn, ctx: ctx, user: user} do
     view = shell!(conn, ctx, user)
     window = app_frame(view, "slot-dash")
@@ -268,9 +268,9 @@ defmodule PrismWeb.CanvasChromeTest do
     refute has_element?(view, "#{bar} .canvas-app-name", "Your vault")
     assert has_element?(view, ~s(#{bar} .canvas-app-title[title="#{title}"]), title)
 
-    shelf = ~s(#canvas-shelf-apps [data-canvas-shelf-app="t:local.slot-dash"])
-    assert has_element?(view, shelf, "slot-dash")
-    refute has_element?(view, shelf, "Your vault")
+    dock = ~s(#canvas-dock-apps [data-canvas-dock-app="t:local.slot-dash"])
+    assert has_element?(view, dock, "slot-dash")
+    refute has_element?(view, dock, "Your vault")
 
     # A title that only repeats the name is not shown twice.
     render_hook(view, "frame_verb", %{
@@ -281,57 +281,57 @@ defmodule PrismWeb.CanvasChromeTest do
     refute has_element?(view, "#{bar} .canvas-app-title")
   end
 
-  test "the shelf lists the canvas's apps, the active one marked and a minimised one dimmed, and a click raises or restores",
+  test "the dock lists the canvas's apps, the active one marked and a minimised one dimmed, and a click raises or restores",
        %{conn: conn, ctx: ctx, user: user} do
     view = shell!(conn, ctx, user)
     window = app_frame(view, "slot-dash")
-    shelf = "#canvas-shelf #canvas-shelf-apps"
+    dock = "#canvas-dock #canvas-dock-apps"
 
     assert has_element?(
              view,
-             ~s(#{shelf} [data-canvas-shelf-app="t:local.tile-dash"][data-canvas-active="true"][aria-pressed="true"]),
+             ~s(#{dock} [data-canvas-dock-app="t:local.tile-dash"][data-canvas-active="true"][aria-pressed="true"]),
              "tile-dash"
            )
 
     assert has_element?(
              view,
-             ~s(#{shelf} [data-canvas-shelf-app="t:local.slot-dash"][data-canvas-active="false"][data-canvas-minimised="false"])
+             ~s(#{dock} [data-canvas-dock-app="t:local.slot-dash"][data-canvas-active="false"][data-canvas-minimised="false"])
            )
 
-    # Minimised in the layout and never opened: on the shelf, dimmed.
+    # Minimised in the layout and never opened: on the dock, dimmed.
     assert has_element?(
              view,
-             ~s(#{shelf} [data-canvas-shelf-app="t:local.hidden-dash"][data-canvas-minimised="true"])
+             ~s(#{dock} [data-canvas-dock-app="t:local.hidden-dash"][data-canvas-minimised="true"])
            )
 
     assert app_frame(view, "hidden-dash") == nil
 
     # A click on the window raises it: it is the active one now.
     view
-    |> element(~s(#{shelf} [data-canvas-shelf-app="t:local.slot-dash"]))
+    |> element(~s(#{dock} [data-canvas-dock-app="t:local.slot-dash"]))
     |> render_click()
 
     assert has_element?(view, ~s(#canvas-frame-#{window.id}[data-canvas-active="true"]))
 
     assert has_element?(
              view,
-             ~s(#{shelf} [data-canvas-shelf-app="t:local.slot-dash"][data-canvas-active="true"])
+             ~s(#{dock} [data-canvas-dock-app="t:local.slot-dash"][data-canvas-active="true"])
            )
 
     # A click on the minimised one restores it, opened and raised.
     view
-    |> element(~s(#{shelf} [data-canvas-shelf-app="t:local.hidden-dash"]))
+    |> element(~s(#{dock} [data-canvas-dock-app="t:local.hidden-dash"]))
     |> render_click()
 
     assert %{minimised: false, visible: true} = hidden = app_frame(view, "hidden-dash")
     assert has_element?(view, ~s(#canvas-frame-#{hidden.id}[data-canvas-active="true"]))
 
-    # Minimised through its chrome, it stays on the shelf, dimmed.
+    # Minimised through its chrome, it stays on the dock, dimmed.
     control(view, hidden, "minimise") |> render_click()
 
     assert has_element?(
              view,
-             ~s(#{shelf} [data-canvas-shelf-app="t:local.hidden-dash"][data-canvas-minimised="true"])
+             ~s(#{dock} [data-canvas-dock-app="t:local.hidden-dash"][data-canvas-minimised="true"])
            )
   end
 
@@ -418,7 +418,7 @@ defmodule PrismWeb.CanvasChromeTest do
     defp settled!(view, check),
       do: Prima.Test.Wait.wait_until(fn -> render(view) && check.() end, 2_000, "the shell")
 
-    test "at a phone's width, the only open app minimised from it is restored from the shelf",
+    test "at a phone's width, the only open app minimised from it is restored from the dock",
          %{conn: conn, ctx: ctx, user: user} do
       installed!(ctx)
       lay_out!(ctx, user, "t:local.markets", "hand", [full("slot-dash", 0)])
@@ -438,10 +438,10 @@ defmodule PrismWeb.CanvasChromeTest do
       menu(view, app, "minimise") |> render_click()
 
       assert %{minimised: true, visible: false} = app_frame(view, "slot-dash")
-      shelf = ~s(#canvas-shelf-apps [data-canvas-shelf-app="t:local.slot-dash"])
-      assert has_element?(view, shelf <> ~s([data-canvas-minimised="true"]))
+      dock = ~s(#canvas-dock-apps [data-canvas-dock-app="t:local.slot-dash"])
+      assert has_element?(view, dock <> ~s([data-canvas-minimised="true"]))
 
-      view |> element(shelf) |> render_click()
+      view |> element(dock) |> render_click()
 
       assert %{id: id, minimised: false, visible: true} = app_frame(view, "slot-dash")
       assert id == app.id
@@ -516,7 +516,7 @@ defmodule PrismWeb.CanvasChromeTest do
       render_click(view, "select_tincture", %{"tincture" => "t:local.tile-dash"})
       launch = Frames.get(frames(view), {:full, "t:local.tile-dash"})
       assert %{visible: true} = launch
-      item = ~s(#canvas-shelf-apps [data-canvas-shelf-app="#{launch.id}"])
+      item = ~s(#canvas-dock-apps [data-canvas-dock-app="#{launch.id}"])
       assert has_element?(view, item <> ~s([data-canvas-active="true"]), "tile-dash")
 
       :ok = open_menu!(view, launch)
@@ -552,7 +552,7 @@ defmodule PrismWeb.CanvasChromeTest do
     end
 
     test "an app's item pressed while a launch shows switches to that app, the launch kept " <>
-           "on the shelf",
+           "on the dock",
          %{conn: conn, ctx: ctx, user: user} do
       installed!(ctx)
       lay_out!(ctx, user, "t:local.markets", "hand", [full("slot-dash", 0)])
@@ -565,7 +565,7 @@ defmodule PrismWeb.CanvasChromeTest do
       assert %{visible: false} = app_frame(view, "slot-dash")
 
       view
-      |> element(~s(#canvas-shelf-apps [data-canvas-shelf-app="t:local.slot-dash"]))
+      |> element(~s(#canvas-dock-apps [data-canvas-dock-app="t:local.slot-dash"]))
       |> render_click()
 
       assert %{visible: true} = app_frame(view, "slot-dash")
@@ -573,7 +573,7 @@ defmodule PrismWeb.CanvasChromeTest do
 
       assert has_element?(
                view,
-               ~s(#canvas-shelf-apps [data-canvas-shelf-app="#{launch.id}"][data-canvas-minimised="true"])
+               ~s(#canvas-dock-apps [data-canvas-dock-app="#{launch.id}"][data-canvas-minimised="true"])
              )
     end
 

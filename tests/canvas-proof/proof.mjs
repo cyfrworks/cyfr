@@ -626,20 +626,20 @@ const CHORD = { next: "Control+Alt+ArrowRight", previous: "Control+Alt+ArrowLeft
 const ACTIVE_APP = '[data-canvas-frame][data-canvas-active="true"]';
 const activeApp = (page) => page.$(ACTIVE_APP).then((el) => el !== null).catch(() => false);
 
-// A point of the shelf's own stretch, at its midline left of its right end
-// (#shelf-end, Aqua's one button, the shell's own and no part of
-// the shelf), where no button or link is: a press there is the shelf's.
-const shelfStretch = (page) =>
+// A point of the dock's own stretch, at its midline left of its right end
+// (#dock-end, Aqua's one button, the shell's own and no part of
+// the dock), where no button or link is: a press there is the dock's.
+const dockStretch = (page) =>
   page.evaluate(() => {
-    const shelf = document.getElementById("canvas-shelf");
-    if (!shelf) return null;
-    const box = shelf.getBoundingClientRect();
-    const end = document.getElementById("shelf-end");
+    const dock = document.getElementById("canvas-dock");
+    if (!dock) return null;
+    const box = dock.getBoundingClientRect();
+    const end = document.getElementById("dock-end");
     const right = Math.min(box.x + box.width, end ? end.getBoundingClientRect().x : box.x + box.width) - 24;
     const y = box.y + box.height / 2;
     for (let x = right; x > box.x + 160; x -= 4) {
       const at = document.elementFromPoint(x, y);
-      if (at && shelf.contains(at) && !at.closest("button, a, input, [role=button]")) return { x, y, left: box.x };
+      if (at && dock.contains(at) && !at.closest("button, a, input, [role=button]")) return { x, y, left: box.x };
     }
     return { x: right, y, left: box.x };
   }).catch(() => null);
@@ -647,7 +647,7 @@ const shelfStretch = (page) =>
 // The shell's page holds the focus, so a key reaches it: a frame's keys
 // stay in the frame. A frame holding it is blurred from the shell's page;
 // where the browser keeps the focus in the frame, the person clicks the
-// shelf's own stretch.
+// dock's own stretch.
 async function shellFocus(page) {
   const off = await page.evaluate(() => {
     const el = document.activeElement;
@@ -656,7 +656,7 @@ async function shellFocus(page) {
     return !(now && now.tagName === "IFRAME");
   }).catch(() => false);
   if (off) return;
-  const at = await shelfStretch(page);
+  const at = await dockStretch(page);
   if (at) await page.mouse.click(at.x, at.y);
 }
 
@@ -712,7 +712,7 @@ async function chord(page, direction) {
 let swipePointer = "mouse";
 
 // One move to the next or the previous thread, as a person makes it: the
-// chord where no app is active, and a swipe on the shelf where one is,
+// chord where no app is active, and a swipe on the dock where one is,
 // which the chord would tile. Answers which.
 async function move(page, direction) {
   if (await activeApp(page)) {
@@ -931,7 +931,7 @@ async function resetThreads() {
 
 // two_canvases: the daily thread's shipped canvas and a workspace thread's
 // written one, each shown live, the written one ending its validation on
-// `ready`. switch: the chord and a swipe on the shelf each move between the
+// `ready`. switch: the chord and a swipe on the dock each move between the
 // threads, the canvas left is frozen, and nothing wraps.
 async function stepTwoCanvases(page, name, viewport) {
   const start = await showCanvas(page, "start");
@@ -967,7 +967,7 @@ async function stepTwoCanvases(page, name, viewport) {
       start_after_move: startLeft && { state: startLeft.state, inert: startLeft.inert },
     });
 
-  // switch: by a swipe on the shelf, back to start (the frame it held,
+  // switch: by a swipe on the dock, back to start (the frame it held,
   // resumed): on the desk markets carries a window, the active tincture,
   // which the chord would tile. A touch swipe in the hand, a pointer drag
   // on the desk.
@@ -984,7 +984,7 @@ async function stepTwoCanvases(page, name, viewport) {
   await chord(page, "next");
   const noWrap = await shownBy("markets", "the chord to show markets", markets.id);
 
-  // By the shelf again: rightward is the thread before, leftward the next.
+  // By the dock again: rightward is the thread before, leftward the next.
   await swipe(page, pointer, "rightward");
   const bySwipeBack = await shownBy("start", "the swipe to show start again", start.id);
   await swipe(page, pointer, "leftward");
@@ -1004,12 +1004,12 @@ async function stepTwoCanvases(page, name, viewport) {
     });
 }
 
-// A horizontal swipe along the shelf, from the shelf's own stretch at the
-// left of its right end (shelfStretch): a touch swipe (`touch`, Chromium's
+// A horizontal swipe along the dock, from the dock's own stretch at the
+// left of its right end (dockStretch): a touch swipe (`touch`, Chromium's
 // own touch input) or a pointer drag (`mouse`).
 async function swipe(page, pointer, direction) {
-  const at = await shelfStretch(page);
-  if (!at) throw new Error("the shelf could not be measured");
+  const at = await dockStretch(page);
+  if (!at) throw new Error("the dock could not be measured");
   const { y } = at;
   const right = at.x;
   const left = Math.max(at.left + 4, right - 160);
@@ -1086,7 +1086,7 @@ async function stepFeedChart(page, name) {
 
 // app_over_canvas: canvas-full opened full from the shipped canvas's
 // launcher tile over the shipped canvas, its capsule's menu opened, left by
-// Minimise, the app restored from the shelf and the menu opened and shut
+// Minimise, the app restored from the dock and the menu opened and shut
 // again with More saying each time whether it is open (capsuleMenu),
 // frozen with it on a switch, shown
 // again on the way back, and closed. The page opens from its click
@@ -1134,7 +1134,7 @@ async function closePress(page, frameId) {
 
 // The full app `frameId`'s menu, as More says it is (`aria-expanded`) and
 // as it is drawn, at each of: More pressed; Minimise chosen from the menu
-// and the app restored from its shelf chip, which draws its capsule again;
+// and the app restored from its dock chip, which draws its capsule again;
 // More pressed again; and More pressed once more, which shuts it.
 async function capsuleMenu(page, frameId) {
   const wrapper = `[data-canvas-frame="${frameId}"]`;
@@ -1150,9 +1150,9 @@ async function capsuleMenu(page, frameId) {
   const opened = await settled("the capsule's menu shown", (m) => m.shown);
   await page.click(`${wrapper} [data-canvas-menu="minimise"]`);
   await lib.waitFor(async () => ((await attr("data-canvas-minimised")) === "true" ? true : null), { timeoutMs: 15_000, what: "canvas-full minimised from its menu" });
-  await page.click('#canvas-shelf-apps [data-canvas-shelf-app="t:local.canvas-full"]');
+  await page.click('#canvas-dock-apps [data-canvas-dock-app="t:local.canvas-full"]');
   await lib.waitFor(async () => ((await attr("data-canvas-minimised")) === "false" && (await attr("data-canvas-shown")) === "true" ? true : null),
-    { timeoutMs: 15_000, what: "canvas-full restored from the shelf" });
+    { timeoutMs: 15_000, what: "canvas-full restored from the dock" });
   const restored = await read();
   await page.click(more);
   const again = await settled("the capsule's menu shown again", (m) => m.shown);
@@ -1231,16 +1231,16 @@ async function stepAppOverCanvas(page, name) {
   const opened = receiptsOf(await instrument(page), from, start.id, "open").filter((r) => r.dropped === false).length;
   const startUnder = await canvasFrame(page, start.id);
   // The full tincture fills the frames' area: from the top bar's bottom
-  // edge to the shelf's top edge, the area's whole width, its capsule
+  // edge to the dock's top edge, the area's whole width, its capsule
   // inside it.
   const place = '[data-canvas-place="full"][data-canvas-shown="true"]';
   const area = await boxesOn(page, {
-    top_bar: "#chrome-top", frames: "#canvas-frames", shelf: "#canvas-shelf", full: place,
+    top_bar: "#chrome-top", frames: "#canvas-frames", dock: "#canvas-dock", full: place,
     capsule: `${place} [role="toolbar"][aria-label="Tincture controls"]`,
   });
   const b = (area && area.boxes) || {};
-  const fills = !!(b.top_bar && b.frames && b.shelf && b.full) &&
-    near(b.full.y, b.top_bar.y + b.top_bar.height, 1) && near(b.full.y + b.full.height, b.shelf.y, 1) &&
+  const fills = !!(b.top_bar && b.frames && b.dock && b.full) &&
+    near(b.full.y, b.top_bar.y + b.top_bar.height, 1) && near(b.full.y + b.full.height, b.dock.y, 1) &&
     near(b.full.x, b.frames.x, 1) && near(b.full.width, b.frames.width, 1) && within(b.capsule, b.full);
 
   // Its menu, opened, left by a choice and drawn again: More says what the
@@ -1253,7 +1253,7 @@ async function stepAppOverCanvas(page, name) {
 
   // Moved to markets, the next thread, while the full frame covers the
   // daily thread and no canvas frame is shown: the full app is the active
-  // one, so the move is a swipe on the shelf, which stays reachable over it.
+  // one, so the move is a swipe on the dock, which stays reachable over it.
   const movedBy = await move(page, "next");
   await showing(page, "markets", "markets shown, moved to from under the full app");
   const fullFrozen = await lib.waitFor(async () => {
@@ -1315,7 +1315,7 @@ async function stepAppOverCanvas(page, name) {
       reopened === 1 && held.redrawn && held.pushed === 1 && held.closed,
     {
       opened: { by: "the shipped canvas's launcher tile", open_verbs: opened, full_frame: full.state, canvas_under: startUnder && startUnder.state },
-      full_area: { fills_from_top_bar_to_shelf: fills, boxes: b },
+      full_area: { fills_from_top_bar_to_dock: fills, boxes: b },
       menu,
       on_move: { moved_by: movedBy, full_frame: { state: fullFrozen.state, inert: fullFrozen.inert, shown: fullFrozen.shown }, canvas: startFrozen && startFrozen.state },
       switched_back: { full_frame: fullAgain.state },
@@ -1331,7 +1331,7 @@ async function stepAppOverCanvas(page, name) {
 // canvas as text in a layer that takes no press: the browser's hit test at
 // the line finds the canvas's frame, a press there reaches the canvas's
 // page, the panel stays closed, and the line is gone 8 seconds after it
-// came; in the hand the lines stand on the shelf, none over it. The line
+// came; in the hand the lines stand on the dock, none over it. The line
 // leaves Aqua's turn on the thread, which the person stops before the
 // archive. The
 // canvas is `written`'s, working since `written_canvas`, whose page acts
@@ -1361,10 +1361,10 @@ async function stepAquaAfloat(page, name, viewport) {
     const words = el && [...el.querySelectorAll("span")].find((s) => s.textContent.includes(text));
     if (!words) return null;
     const r = words.getBoundingClientRect();
-    const shelf = document.getElementById("canvas-shelf");
+    const dock = document.getElementById("canvas-dock");
     return {
       inert: layer.inert === true, x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2),
-      foot: Math.round(layer.getBoundingClientRect().bottom), shelf_top: shelf ? Math.round(shelf.getBoundingClientRect().top) : null,
+      foot: Math.round(layer.getBoundingClientRect().bottom), dock_top: dock ? Math.round(dock.getBoundingClientRect().top) : null,
     };
   }, said), { timeoutMs: 15_000, stepMs: 50, what: "the said line floating" });
 
@@ -1394,8 +1394,8 @@ async function stepAquaAfloat(page, name, viewport) {
   }, said), { timeoutMs: FLOAT_MS + 10_000, stepMs: 100, what: "the line gone" }).then(() => Date.now(), () => null);
   const goneAfter = goneAt && goneAt - saidAt;
 
-  const onShelf = viewport.posture !== "hand" || (line.shelf_top !== null && line.foot <= line.shelf_top);
-  const held = line.inert && onShelf && !hit.in_layer && hit.frame === shown.id && reached &&
+  const onDock = viewport.posture !== "hand" || (line.dock_top !== null && line.foot <= line.dock_top);
+  const held = line.inert && onDock && !hit.in_layer && hit.frame === shown.id && reached &&
     JSON.stringify(aquaAfter) === JSON.stringify(aquaBefore) && aquaAfter.expanded === "false" &&
     goneAfter !== null && goneAfter >= FLOAT_MS;
   await showCanvas(page, "start");
@@ -1404,7 +1404,7 @@ async function stepAquaAfloat(page, name, viewport) {
   const chat = await chatAfloat(page, viewport);
   note("aqua_afloat", name, held && chat.held,
     {
-      floating: { layer_inert: line.inert, at: { x: line.x, y: line.y }, foot: line.foot, shelf_top: line.shelf_top, on_the_shelf: onShelf },
+      floating: { layer_inert: line.inert, at: { x: line.x, y: line.y }, foot: line.foot, dock_top: line.dock_top, on_the_dock: onDock },
       hit_test: hit,
       press: { by: viewport.posture === "hand" ? "a tap" : "a click", reached_canvas: reached, at_in_canvas: at, heard: presses },
       aqua: { before: aquaBefore, after: aquaAfter },
@@ -1415,7 +1415,7 @@ async function stepAquaAfloat(page, name, viewport) {
 
 // aqua_docked: on the desk Aqua's panel, opened from its button, is docked
 // at the screen's right edge from under the top bar to the foot: the
-// desktop's area, its shelf with it, ends at the panel's left edge, the
+// desktop's area, its dock with it, ends at the panel's left edge, the
 // panel's button stays where the browser's hit test
 // finds it, and Settings opened from the top bar ends there too with its
 // close found; closed, the area
@@ -1432,7 +1432,7 @@ async function stepAquaDocked(page, name, viewport) {
     const byId = (id) => box(document.getElementById(id));
     return {
       width: window.innerWidth, height: window.innerHeight,
-      area: box(document.querySelector(".canvas-shell")), shelf: byId("canvas-shelf"), topbar: byId("topbar"),
+      area: box(document.querySelector(".canvas-shell")), dock: byId("canvas-dock"), topbar: byId("topbar"),
       panel: byId("aqua-panel-sheet"), page: byId("settings-overlay"),
     };
   });
@@ -1470,7 +1470,7 @@ async function stepAquaDocked(page, name, viewport) {
     await page.waitForSelector("#settings-overlay", { state: "detached", timeout: 15_000 });
   }
 
-  // Beside the open panel, the pages and the shelf whose controls it once
+  // Beside the open panel, the pages and the dock whose controls it once
   // covered: no control is under it, cut off or out of reach.
   const beside = hand ? null : await besideDocked(page);
 
@@ -1483,13 +1483,13 @@ async function stepAquaDocked(page, name, viewport) {
   const docked = hand
     ? p !== null && p.left === 0 && p.right === open.width && open.area.right === open.width
     : p !== null && p.right === open.width && p.top === open.topbar.bottom && p.bottom === open.height &&
-      open.area.right === p.left && open.shelf.right <= p.left && reach.settings && reach.button &&
+      open.area.right === p.left && open.dock.right <= p.left && reach.settings && reach.button &&
       settings !== null && settings.page !== null && settings.page.right <= p.left && settings.close && beside.held;
   const held = closed.area.right === closed.width && docked && after.area.right === after.width;
   note("aqua_docked", name, held, {
     viewport: `${viewport.width}x${viewport.height}`,
     closed: { area_right: closed.area.right },
-    open: { panel: p, area_right: open.area.right, shelf_right: open.shelf && open.shelf.right, top_bar_bottom: open.topbar && open.topbar.bottom, reached: reach },
+    open: { panel: p, area_right: open.area.right, dock_right: open.dock && open.dock.right, top_bar_bottom: open.topbar && open.topbar.bottom, reached: reach },
     settings,
     beside: beside && beside.detail,
     closed_again: { area_right: after.area.right },
@@ -1546,7 +1546,7 @@ const programRows = (page) => page.evaluate(() => [...document.querySelectorAll(
 // reached at 1024 and at the desk's viewport, the form following the
 // panel's width. The file
 // is a playground page of a thread of the step's own (`playground`), which
-// no frame shows. The shelf beside the panel while a canvas has fallen back
+// no frame shows. The dock beside the panel while a canvas has fallen back
 // is crash_fallback's (`fallenBesideDocked`).
 async function besideDocked(page) {
   const all = (r) => !!r && r.controls.length > 0 && r.controls.every((c) => c.hit);
@@ -1624,7 +1624,7 @@ async function besideDocked(page) {
 
 // Beside Aqua's docked panel while a canvas has fallen back (crash_fallback,
 // on the desk): the fallback's line standing and `window`, canvas-full's,
-// minimised from its title bar: its chip on the shelf and each of the
+// minimised from its title bar: its chip on the dock and each of the
 // line's offers reached. The window comes back from its chip and the panel
 // closes after.
 async function fallenBesideDocked(page, window) {
@@ -1632,15 +1632,15 @@ async function fallenBesideDocked(page, window) {
   await page.locator("#aqua-panel-button").click();
   await page.waitForSelector("#aqua-panel-sheet");
   await page.click(`[data-canvas-frame="${window.id}"] [data-canvas-action="minimise"]`);
-  const chip = '#canvas-shelf-apps [data-canvas-minimised="true"]';
-  await lib.waitFor(async () => ((await page.$$(chip)).length === 1 ? true : null), { timeoutMs: 15_000, what: "canvas-full minimised on the shelf" });
-  const shelf = await reachedUnder(page, "#canvas-shelf", "[data-canvas-shelf-app]");
+  const chip = '#canvas-dock-apps [data-canvas-minimised="true"]';
+  await lib.waitFor(async () => ((await page.$$(chip)).length === 1 ? true : null), { timeoutMs: 15_000, what: "canvas-full minimised on the dock" });
+  const dock = await reachedUnder(page, "#canvas-dock", "[data-canvas-dock-app]");
   const offers = await reachedUnder(page, "#system-layer-desktop-notice", "button");
   await page.$eval(chip, (b) => b.click());
   await lib.waitFor(async () => ((await page.$$(chip)).length === 0 ? true : null), { timeoutMs: 15_000, what: "canvas-full restored from its chip" });
   await page.locator("#aqua-panel-close").click();
   await page.waitForSelector("#aqua-panel-sheet", { state: "detached" });
-  return { held: all(shelf) && all(offers), shelf, offers };
+  return { held: all(dock) && all(offers), dock, offers };
 }
 
 // A row of the list of threads pressed: on the desk the list stands beside
@@ -1704,11 +1704,11 @@ async function chatAfloat(page, viewport) {
     if (!words) return null;
     const r = words.getBoundingClientRect();
     const time = el.querySelector("time[data-local]");
-    const shelf = document.getElementById("canvas-shelf");
+    const dock = document.getElementById("canvas-dock");
     return {
       inert: layer.inert === true, x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2),
       by: el.textContent.includes("You"), time: time ? time.textContent.trim() : null,
-      foot: Math.round(layer.getBoundingClientRect().bottom), shelf_top: shelf ? Math.round(shelf.getBoundingClientRect().top) : null,
+      foot: Math.round(layer.getBoundingClientRect().bottom), dock_top: dock ? Math.round(dock.getBoundingClientRect().top) : null,
     };
   }, said), { timeoutMs: 15_000, stepMs: 50, what: "the chat's line floating" });
 
@@ -1746,12 +1746,12 @@ async function chatAfloat(page, viewport) {
   // The server writes the time in UTC, `2026-12-11 09:30 UTC`; the page's
   // own form of it (`localTimes`) is another.
   const localTime = line.time !== null && !/^\d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC$/.test(line.time);
-  const onShelf = viewport.posture !== "hand" || (line.shelf_top !== null && line.foot <= line.shelf_top);
+  const onDock = viewport.posture !== "hand" || (line.dock_top !== null && line.foot <= line.dock_top);
   return {
-    held: line.inert && line.by && localTime && onShelf && !hit.in_layer && hit.frame === shown.id && reached &&
+    held: line.inert && line.by && localTime && onDock && !hit.in_layer && hit.frame === shown.id && reached &&
       aqua.expanded === "false" && goneAfter !== null && goneAfter >= FLOAT_MS,
     detail: {
-      floating: { layer_inert: line.inert, by_you: line.by, time: line.time, at: { x: line.x, y: line.y }, foot: line.foot, shelf_top: line.shelf_top, on_the_shelf: onShelf },
+      floating: { layer_inert: line.inert, by_you: line.by, time: line.time, at: { x: line.x, y: line.y }, foot: line.foot, dock_top: line.dock_top, on_the_dock: onDock },
       hit_test: hit,
       press: { by: viewport.posture === "hand" ? "a tap" : "a click", reached_canvas: reached, at_in_canvas: at, heard: presses },
       aqua,
@@ -2889,9 +2889,9 @@ async function stepWindows(page, name, viewport) {
   const frame = await page.$eval(wrapperSel, (e) => e.getAttribute("data-canvas-frame"));
   const wrapper = `[data-canvas-frame="${frame}"]`;
   const before = await layoutRead();
-  // The shelf stays above the window: nothing stands over Aqua's button.
+  // The dock stays above the window: nothing stands over Aqua's button.
   const reach = await boxesOn(page, { aqua: "#aqua-panel-button" }, ["aqua"]);
-  const shelfOnTop = !!reach && reach.hit.aqua === true;
+  const dockOnTop = !!reach && reach.hit.aqua === true;
 
   // Drag the window by its title bar, 200 pixels left and 40 down.
   const title = await boxOn(page, `${wrapper} .canvas-app-name`);
@@ -2916,8 +2916,8 @@ async function stepWindows(page, name, viewport) {
   }, { timeoutMs: 20_000, what: "the dragged window read back through the layout tool" }).catch(() => null);
 
   note("window_drag", name,
-    shelfOnTop && shieldMidDrag && read !== null && read.placement === "window" && read.geometry.x < 5000,
-    { shelf_on_top: shelfOnTop, aqua: reach && reach.boxes.aqua, shield_mid_drag: shieldMidDrag, before: { revision: before.revision, geometry: "5000 0 5000 10000" }, drawn, read_back: read });
+    dockOnTop && shieldMidDrag && read !== null && read.placement === "window" && read.geometry.x < 5000,
+    { dock_on_top: dockOnTop, aqua: reach && reach.boxes.aqua, shield_mid_drag: shieldMidDrag, before: { revision: before.revision, geometry: "5000 0 5000 10000" }, drawn, read_back: read });
 
   // What covers the canvas: the window's rectangle, in the canvas frame's
   // own pixels, and nothing else.
@@ -2969,7 +2969,7 @@ async function stepWindows(page, name, viewport) {
 
 // frame_kept: a tincture's frame is never moved or loaded again as it is
 // raised, tiled, made full and made a window again. markets's window is
-// marked in the page, raised from the shelf, tiled and made full with its
+// marked in the page, raised from the dock, tiled and made full with its
 // controls and made a window again with Ctrl+Alt+ArrowDown; after each, its
 // iframe is the element marked, under the same frame id, and has loaded no
 // more than before. In the hand every tincture is full and markets places none.
@@ -3008,7 +3008,7 @@ async function stepFrameKept(page, name, viewport) {
   };
 
   const seen = [];
-  await page.click(`#canvas-shelf-apps [data-canvas-shelf-app="${ref}"]`);
+  await page.click(`#canvas-dock-apps [data-canvas-dock-app="${ref}"]`);
   seen.push(await kept("raise", "window"));
   await page.click(`${wrapper} [data-canvas-action="tile"]`);
   seen.push(await kept("tile", "tile"));
@@ -3206,22 +3206,22 @@ async function stepCrashFallback(page, name, viewport) {
   const windowBefore = desk ? await lib.waitFor(() => shownWindow(page), { timeoutMs: 30_000, what: "the crash canvas's window" }) : null;
   const aquaBefore = await aquaState(page);
   const line = await fallbackNotice(page, 40_000);
-  // The line stands in the shelf's strip, level with Aqua's button before
-  // which it stands, over none of the shelf's own controls nor the button at
-  // the shelf's right end (#shelf-end), and under nothing.
+  // The line stands in the dock's strip, level with Aqua's button before
+  // which it stands, over none of the dock's own controls nor the button at
+  // the dock's right end (#dock-end), and under nothing.
   const strip = await boxesOn(page, {
-    notice: "#system-layer-desktop-notice", shelf: "#canvas-shelf", aqua: "#aqua-panel-button",
+    notice: "#system-layer-desktop-notice", dock: "#canvas-dock", aqua: "#aqua-panel-button",
   }, ["notice"]);
   const s = (strip && strip.boxes) || {};
-  const controls = await page.$$eval("#canvas-shelf button, #shelf-end .shelf-end-button", (els) =>
+  const controls = await page.$$eval("#canvas-dock button, #dock-end .dock-end-button", (els) =>
     els.filter((e) => e.getClientRects().length > 0).map((e) => {
       const r = e.getBoundingClientRect();
       return { control: e.id || e.getAttribute("aria-label") || e.getAttribute("data-canvas") || e.tagName, x: r.x, y: r.y, width: r.width, height: r.height };
     })).catch(() => null);
   const under = (controls || []).filter((c) => overlap(s.notice, c)).map((c) => c.control);
   const centre = (box) => box.y + box.height / 2;
-  const inStrip = !!(s.notice && s.shelf && s.aqua) && Array.isArray(controls) && controls.length > 0 &&
-    s.notice.y >= s.shelf.y - 1 && s.notice.y + s.notice.height <= s.shelf.y + s.shelf.height + 1 &&
+  const inStrip = !!(s.notice && s.dock && s.aqua) && Array.isArray(controls) && controls.length > 0 &&
+    s.notice.y >= s.dock.y - 1 && s.notice.y + s.notice.height <= s.dock.y + s.dock.height + 1 &&
     near(centre(s.notice), centre(s.aqua), 1) && s.notice.x + s.notice.width <= s.aqua.x + 1 &&
     under.length === 0 && strip.hit.notice === true;
   const marks = await instrument(page);
@@ -3262,7 +3262,7 @@ async function stepCrashFallback(page, name, viewport) {
     {
       activated: { version: written.ok.version, working: activated.working, kept: activated.kept, validation_readies: receiptsOf(marks, from, null, "ready").length },
       crashed: { canvas_frame_loads: loadsOf("canvas"), validation_frame_loads: loadsOf("validation"), canvas_frames_loaded_twice: reloaded, failed_verbs: receiptsOf(marks, from, null, "failed").length },
-      fallback_strip: { in_the_shelf_strip: inStrip, nothing_over_it: strip && strip.hit.notice, controls_under_it: under, boxes: s, controls },
+      fallback_strip: { in_the_dock_strip: inStrip, nothing_over_it: strip && strip.hit.notice, controls_under_it: under, boxes: s, controls },
       fallback: { line: line.text, offers: line.offers.map((o) => o.offer), kept_offer: kept && kept.label, in_place: drawn.headings.slice(0, 3), window: desk ? { before: windowBefore, after: windowAfter, kept: windowKept } : "none in the hand", aqua: { before: aquaBefore, after: aquaAfter } },
       restored: { working: restored.working, kept: restored.kept, opened: text },
       beside_docked: docked,
@@ -4073,7 +4073,7 @@ async function stepPlayground(page, name, proxy, receiver, udp, viewport) {
 
   // On the desk the window dragged by its title bar keeps its size, drawn
   // and stored: its geometry is in hundredths of the apps' area, the box
-  // the drag measures, which stops at the shelf.
+  // the drag measures, which stops at the dock.
   let drag = null;
   if (viewport.posture === "desk") {
     const wrapper = '[data-canvas-frame="playground"]';
@@ -4323,7 +4323,7 @@ async function measurement(page) {
   await publishLayout(layout([]));
   await openShell(page);
   const daily = await showCanvas(page, "start");
-  await lib.waitFor(async () => ((await page.$$("#canvas-shelf-apps [data-canvas-shelf-app]")).length === 0 ? true : null),
+  await lib.waitFor(async () => ((await page.$$("#canvas-dock-apps [data-canvas-dock-app]")).length === 0 ? true : null),
     { timeoutMs: 20_000, what: "the daily thread holding no app" });
   // The daily thread's own ready before any mark, lest it count as a
   // sample's.

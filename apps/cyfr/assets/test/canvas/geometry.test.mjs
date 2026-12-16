@@ -53,7 +53,7 @@ describe("the posture", () => {
   })
 })
 
-// The apps' area: 1600 by 900 above the shelf.
+// The apps' area: 1600 by 900 above the dock.
 const AREA = {width: 1600, height: 900}
 
 describe("geometry in hundredths", () => {
@@ -201,7 +201,7 @@ describe("what covers a canvas", () => {
   })
 })
 
-describe("a swipe on the shelf", () => {
+describe("a swipe on the dock", () => {
   test("leftward is next and rightward previous, from 48 pixels across and more across than down", () => {
     assert.equal(SWIPE_MIN_PX, 48)
     assert.equal(swipeDirection({x: 300, y: 5}, {x: 252, y: 10}), "next")

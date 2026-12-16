@@ -19,7 +19,7 @@ import {wear} from "./chrome.js"
 import {WindowGestures} from "./windows.js"
 import {ANSWER_VERBS, APP_ANSWERS} from "../sdk/wire.js"
 
-const SHELF = "#canvas-shelf"
+const DOCK = "#canvas-dock"
 
 // What a canvas is told covers it: the windows over it. A tile narrows its
 // frame instead, and a full app's cover is the frozen state.
@@ -68,7 +68,7 @@ const COVERING = ["window"]
  * window chords (`windowChord`), Ctrl+Alt with an arrow, M or W acting on
  * the active app, and with no active app the arrows moving to the
  * previous or the next thread as
- * `switch_canvas` (`previous` or `next`). A horizontal swipe on the shelf
+ * `switch_canvas` (`previous` or `next`). A horizontal swipe on the dock
  * moves too, leftward `next` and rightward `previous`. A frame's keys and pointer stay in the frame's
  * document and never reach it: the arrows of the chord pressed in a frame
  * come from its bridge as `cyfr:frame-key`, the frame's `key` verb, and
@@ -83,7 +83,7 @@ const COVERING = ["window"]
  * around the frames would bring back a frame the layer discarded meanwhile;
  * so every push goes from the hook's own element, and the layer, read as
  * that element's parent, is where the pointer is heard, its size measured,
- * its stylesheet scoped and its frames, hosts and shelf found.
+ * its stylesheet scoped and its frames, hosts and dock found.
  */
 const Canvas = {
   mounted() {
@@ -339,10 +339,10 @@ const Canvas = {
   },
 
   _swipeStart(event) {
-    const strip = event.target && typeof event.target.closest === "function" ? event.target.closest(SHELF) : null
+    const strip = event.target && typeof event.target.closest === "function" ? event.target.closest(DOCK) : null
     if (!strip) return
     this._swipe = {pointer: event.pointerId, x: event.clientX, y: event.clientY}
-    // Shelf buttons and links need their clicks. Capturing on the shelf would take them.
+    // Dock buttons and links need their clicks. Capturing on the dock would take them.
     if (event.target.closest("button, a")) return
     if (typeof strip.setPointerCapture === "function") strip.setPointerCapture(event.pointerId)
   },

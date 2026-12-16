@@ -6,7 +6,7 @@ defmodule PrismWeb.OneModeTest do
   One screen: sign-in lands on the desktop, every Dashboard page draws over
   it as an overlay, the desktop is rendered beside the page by the session's
   root layout rather than routed, the gear and Aqua's one button stand at
-  the shelf's right end, and no mode switch remains.
+  the dock's right end, and no mode switch remains.
   """
 
   use PrismWeb.ConnCase, async: false
@@ -91,12 +91,12 @@ defmodule PrismWeb.OneModeTest do
     end
   end
 
-  describe "the shelf's right end" do
+  describe "the dock's right end" do
     test "holds the one nested panel, the desktop's own",
          %{conn: conn} do
       {view, html} = mount_desktop(conn)
 
-      refute has_element?(view, "#shelf-end a")
+      refute has_element?(view, "#dock-end a")
       refute find_live_child(view, "chat-overlay")
       assert find_live_child(view, "aqua-panel")
       assert html =~ ~s(phx-hook="ShellPage")

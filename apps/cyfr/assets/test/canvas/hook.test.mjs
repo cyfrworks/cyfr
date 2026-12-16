@@ -242,7 +242,7 @@ function pointer(type, {x, y, pointerId = 1, onStrip = true, inside, capture = (
   Object.defineProperty(event, "target", {
     value: {
       closest(selector) {
-        if (selector === "#canvas-shelf") return onStrip ? strip : null
+        if (selector === "#canvas-dock") return onStrip ? strip : null
         return selector.split(",").map((tag) => tag.trim()).includes(inside) ? {} : null
       }
     }
@@ -526,7 +526,7 @@ describe("moving between threads", () => {
     assert.equal(pushedToView.length, 2)
   })
 
-  test("a horizontal swipe on the shelf asks for the next thread leftward and the previous rightward", () => {
+  test("a horizontal swipe on the dock asks for the next thread leftward and the previous rightward", () => {
     const el = canvasElement()
     const {hook, pushedToView} = mountCanvas(el)
 
@@ -557,7 +557,7 @@ describe("moving between threads", () => {
   })
 
   for (const [name, inside] of [["button", "button"], ["link", "a"]]) {
-    test(`a press inside a shelf ${name} keeps its click`, () => {
+    test(`a press inside a dock ${name} keeps its click`, () => {
       const el = canvasElement()
       mountCanvas(el)
 
@@ -1539,7 +1539,7 @@ describe("Ctrl+Alt+S", () => {
   })
 })
 
-// Review 1135, 7: a tincture brought back from the shelf takes the keyboard.
+// Review 1135, 7: a tincture brought back from the dock takes the keyboard.
 describe("a frame the shell names to focus", () => {
   test("its window takes the focus, without scrolling; a frame not drawn takes nothing", () => {
     const layer = canvasElement()

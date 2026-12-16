@@ -89,7 +89,7 @@ defmodule PrismWeb.CoreComponents do
 
   `place` says whose group it is, as one document shows both: a page's
   (`:page`, its flashes `flash-<kind>`) stands under the top bar, the
-  desktop's (`:desk`, `desk-flash-<kind>`) above the shelf, so an error of
+  desktop's (`:desk`, `desk-flash-<kind>`) above the dock, so an error of
   each is read one beneath the other and neither covers the bar.
   """
   attr :flash, :map, required: true
@@ -104,7 +104,7 @@ defmodule PrismWeb.CoreComponents do
         "overflow-y-auto overscroll-contain",
         @place == :page && "top-14 max-h-[calc(100dvh-4.5rem)]",
         @place == :desk &&
-          "bottom-[calc(var(--canvas-shelf-height)+1rem)] max-h-[calc(100dvh-var(--canvas-shelf-height)-2rem)]"
+          "bottom-[calc(var(--canvas-dock-height)+1rem)] max-h-[calc(100dvh-var(--canvas-dock-height)-2rem)]"
       ]}
     >
       <div
@@ -682,7 +682,7 @@ defmodule PrismWeb.CoreComponents do
   # top layer it stands over the shell's bars and everything behind it is
   # inert, so nothing there is pressable; Tab is kept inside it
   # (`focus_wrap/1`). It still stands clear of the top bar (3rem) and the
-  # shelf (`--canvas-shelf-height`) with a margin, a wide sheet too, and a
+  # dock (`--canvas-dock-height`) with a margin, a wide sheet too, and a
   # sheet taller than that room scrolls inside itself, so its last control
   # (a Submit) is reached on a phone. The backdrop is a SIBLING of the
   # content, never its ancestor: LiveView resolves a click to the closest
@@ -706,7 +706,7 @@ defmodule PrismWeb.CoreComponents do
       :if={@show}
       id={@id}
       phx-hook="Sheet"
-      class="fixed inset-0 z-50 m-0 h-full max-h-none w-full max-w-none overflow-hidden border-0 bg-transparent px-4 pt-16 pb-[calc(var(--canvas-shelf-height)+1rem)] text-inherit backdrop:bg-transparent"
+      class="fixed inset-0 z-50 m-0 h-full max-h-none w-full max-w-none overflow-hidden border-0 bg-transparent px-4 pt-16 pb-[calc(var(--canvas-dock-height)+1rem)] text-inherit backdrop:bg-transparent"
       phx-mounted={
         JS.ignore_attributes(["open"])
         |> JS.transition({"ease-out duration-200", "opacity-0", "opacity-100"})

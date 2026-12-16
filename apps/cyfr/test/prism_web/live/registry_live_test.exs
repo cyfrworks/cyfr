@@ -1400,11 +1400,11 @@ defmodule PrismWeb.RegistryLiveTest do
 
       assert has_element?(view, "#report-modal [data-sheet] button[type=submit]")
 
-      # Between the shell's top bar and its shelf, which stand over the
+      # Between the shell's top bar and its dock, which stand over the
       # page's layer, never under them.
       assert has_element?(
                view,
-               ~S{#report-modal.pt-16[class~="pb-[calc(var(--canvas-shelf-height)+1rem)]"]}
+               ~S{#report-modal.pt-16[class~="pb-[calc(var(--canvas-dock-height)+1rem)]"]}
              )
     end
 

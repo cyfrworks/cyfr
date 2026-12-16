@@ -3,7 +3,7 @@
 
 defmodule PrismWeb.ShellProgramsTest do
   @moduledoc """
-  The shelf lists the person's own running programs (`Opus.Programs`):
+  The dock lists the person's own running programs (`Opus.Programs`):
   what `running/1` answers when the desktop mounts, then each
   `Cyfr.Bus.Program` on the person's topic. A program whose tab was
   closed still stands there; its chip opens its terminal on the Programs
@@ -17,7 +17,7 @@ defmodule PrismWeb.ShellProgramsTest do
 
   @root :crypto.strong_rand_bytes(32)
   @answered_ms 5_000
-  @shelf "#canvas-shelf #canvas-shelf-programs"
+  @dock "#canvas-dock #canvas-dock-programs"
 
   setup %{conn: conn} do
     user = test_user()
@@ -51,7 +51,7 @@ defmodule PrismWeb.ShellProgramsTest do
     fake
   end
 
-  # A desktop shown with no apps open on it, so the shelf stands.
+  # A desktop shown with no apps open on it, so the dock stands.
   defp canvas!(ctx, user) do
     manifest = %{
       "name" => "markets",
@@ -168,7 +168,7 @@ defmodule PrismWeb.ShellProgramsTest do
     :sys.get_state(pid).lifetime.key
   end
 
-  defp chip(session), do: ~s(#{@shelf} [data-canvas-shelf-program="#{session}"])
+  defp chip(session), do: ~s(#{@dock} [data-canvas-dock-program="#{session}"])
 
   defp flash(view, kind), do: :sys.get_state(view.pid).socket.assigns.flash[kind]
 
@@ -182,7 +182,7 @@ defmodule PrismWeb.ShellProgramsTest do
     end
   end
 
-  test "a program opened, then its tab closed, still shows on the shelf, and Close ends it",
+  test "a program opened, then its tab closed, still shows on the dock, and Close ends it",
        %{conn: conn, user: user, athanor: athanor} do
     # Opened on the Programs page, whose tab then closes.
     {page, _html} = mount_athanor(conn, "/programs", athanor)
@@ -198,17 +198,17 @@ defmodule PrismWeb.ShellProgramsTest do
 
     {desktop, _html} = mount_desktop(conn)
 
-    assert has_element?(desktop, chip(session) <> " .canvas-shelf-app-name", "claude")
+    assert has_element?(desktop, chip(session) <> " .canvas-dock-app-name", "claude")
 
     # No screen shows it now.
     assert has_element?(
              desktop,
-             ~s(#{@shelf} [data-canvas-shelf-program="#{session}"][data-canvas-watched="false"] a[title$=", not open on any screen"])
+             ~s(#{@dock} [data-canvas-dock-program="#{session}"][data-canvas-watched="false"] a[title$=", not open on any screen"])
            )
 
     assert {:ok, [%{session: ^session}]} = Opus.Programs.running(person(user, athanor))
 
-    desktop |> element(chip(session) <> " button.canvas-shelf-program-close") |> render_click()
+    desktop |> element(chip(session) <> " button.canvas-dock-program-close") |> render_click()
     assert_receive {:session, "close", _message, _fields}, 2_000
 
     assert eventually(fn -> not has_element?(desktop, chip(session)) end)
@@ -223,7 +223,7 @@ defmodule PrismWeb.ShellProgramsTest do
 
     link = fn session ->
       desktop
-      |> element(chip(session) <> " a.canvas-shelf-app")
+      |> element(chip(session) <> " a.canvas-dock-app")
       |> render()
       |> LazyHTML.from_fragment()
     end
@@ -233,8 +233,8 @@ defmodule PrismWeb.ShellProgramsTest do
     end
 
     # One alone shows its name and no time, and is described by none.
-    assert shown.(first, ".canvas-shelf-app-name") == "claude"
-    assert shown.(first, ".canvas-shelf-program-time") == ""
+    assert shown.(first, ".canvas-dock-app-name") == "claude"
+    assert shown.(first, ".canvas-dock-program-time") == ""
     assert link.(first) |> LazyHTML.query("a") |> LazyHTML.attribute("aria-describedby") == []
 
     second = start!(user, athanor, row)
@@ -244,21 +244,21 @@ defmodule PrismWeb.ShellProgramsTest do
     assert Enum.sort(Enum.map(running, & &1.session)) == Enum.sort([first, second])
 
     for %{session: session, started_at: at} <- running do
-      started = "canvas-shelf-started-" <> session
+      started = "canvas-dock-started-" <> session
 
-      # The time stands outside the name, which a narrow shelf hides: the
+      # The time stands outside the name, which a narrow dock hides: the
       # second it started, which the person's browser shows in their own
       # zone, by the clock on their today (the server writes it in UTC).
-      assert shown.(session, ".canvas-shelf-app-name") == "claude"
+      assert shown.(session, ".canvas-dock-app-name") == "claude"
 
-      assert shown.(session, ".canvas-shelf-program-time") ==
+      assert shown.(session, ".canvas-dock-program-time") ==
                Calendar.strftime(at, "%Y-%m-%d %H:%M:%S UTC")
 
-      assert shown.(session, ".canvas-shelf-app-name .canvas-shelf-program-time") == ""
+      assert shown.(session, ".canvas-dock-app-name .canvas-dock-program-time") == ""
 
       assert link.(session)
              |> LazyHTML.query(
-               ~s(.canvas-shelf-program-time time##{started}[data-local="clock"][data-seconds][datetime="#{DateTime.to_iso8601(at)}"])
+               ~s(.canvas-dock-program-time time##{started}[data-local="clock"][data-seconds][datetime="#{DateTime.to_iso8601(at)}"])
              )
              |> Enum.count() == 1
 
@@ -277,27 +277,27 @@ defmodule PrismWeb.ShellProgramsTest do
       assert has_element?(
                desktop,
                chip(session) <>
-                 ~s( button.canvas-shelf-program-close[title="Close claude"][aria-label="Close claude"][aria-describedby="#{started}"])
+                 ~s( button.canvas-dock-program-close[title="Close claude"][aria-label="Close claude"][aria-describedby="#{started}"])
              )
     end
 
-    # The narrow shelf hides the name and never the time.
+    # The narrow dock hides the name and never the time.
     css = File.read!(Path.expand("../../../assets/css/canvas_chrome.css", __DIR__))
     [_, narrow] = Regex.run(~r/@media \(width < 1024px\) \{(.*?)\n\}/s, css)
-    assert narrow =~ ".canvas-shelf-app-name { display: none; }"
+    assert narrow =~ ".canvas-dock-app-name { display: none; }"
     # The right end narrows to its icons, the gear and Aqua's orb and
     # count, leaving the open apps a row of their own (at 390 px about
     # 180 px, where the wide right end left 52).
-    assert narrow =~ ":root { --canvas-shelf-end: 7.5rem; }"
+    assert narrow =~ ":root { --canvas-dock-end: 7.5rem; }"
     assert narrow =~ "#aqua-panel-button { font-size: 0; gap: 0; }"
-    refute narrow =~ ~r/\.canvas-shelf-program-time \{[^}]*display/
-    refute css =~ ~r/\.canvas-shelf-program-time \{[^}]*display: none/
+    refute narrow =~ ~r/\.canvas-dock-program-time \{[^}]*display/
+    refute css =~ ~r/\.canvas-dock-program-time \{[^}]*display: none/
   end
 
-  test "the shelf follows the person's topic: a start shows, a change is shown, an end leaves",
+  test "the dock follows the person's topic: a start shows, a change is shown, an end leaves",
        %{conn: conn, user: user, athanor: athanor, row: row} do
     {desktop, _html} = mount_desktop(conn)
-    refute has_element?(desktop, @shelf)
+    refute has_element?(desktop, @dock)
 
     session = start!(user, athanor, row)
     assert eventually(fn -> has_element?(desktop, chip(session)) end)
@@ -308,7 +308,7 @@ defmodule PrismWeb.ShellProgramsTest do
 
     assert {:ok, :closed} = Opus.Programs.close(person(user, athanor), session)
     assert eventually(fn -> not has_element?(desktop, chip(session)) end)
-    refute has_element?(desktop, @shelf)
+    refute has_element?(desktop, @dock)
   end
 
   test "a chip opens its program's terminal on the Programs page",
@@ -318,10 +318,10 @@ defmodule PrismWeb.ShellProgramsTest do
     to = athanor_path("/programs?terminal=" <> URI.encode_www_form(session))
 
     assert {:error, {:live_redirect, %{to: ^to}}} =
-             desktop |> element(chip(session) <> " a.canvas-shelf-app") |> render_click()
+             desktop |> element(chip(session) <> " a.canvas-dock-app") |> render_click()
   end
 
-  test "a program Aqua started stands on the shelf as Aqua's: its chip opens the Programs page, and Close ends it",
+  test "a program Aqua started stands on the dock as Aqua's: its chip opens the Programs page, and Close ends it",
        %{conn: conn, user: user, athanor: athanor, row: row} do
     require Ecto.Query
     me = person(user, athanor)
@@ -361,10 +361,10 @@ defmodule PrismWeb.ShellProgramsTest do
     to = athanor_path("/programs")
 
     assert {:error, {:live_redirect, %{to: ^to}}} =
-             desktop |> element(chip(session) <> " a.canvas-shelf-app") |> render_click()
+             desktop |> element(chip(session) <> " a.canvas-dock-app") |> render_click()
 
     {desktop, _html} = mount_desktop(conn)
-    desktop |> element(chip(session) <> " button.canvas-shelf-program-close") |> render_click()
+    desktop |> element(chip(session) <> " button.canvas-dock-program-close") |> render_click()
     assert_receive {:session, "close", _message, _fields}, 2_000
     assert eventually(fn -> Opus.Programs.running(me) == {:ok, []} end)
   end
@@ -420,7 +420,7 @@ defmodule PrismWeb.ShellProgramsTest do
     refute has_element?(desktop, chip(browser))
   end
 
-  test "Close's answers read in the terminal's own words, and the shelf lists what is running after",
+  test "Close's answers read in the terminal's own words, and the dock lists what is running after",
        %{conn: conn, user: user, athanor: athanor, row: row, fake: fake} do
     {desktop, _html} = mount_desktop(conn)
 
@@ -432,7 +432,7 @@ defmodule PrismWeb.ShellProgramsTest do
     session = start!(user, athanor, row)
     assert eventually(fn -> has_element?(desktop, chip(session)) end)
     Scripted.refuse_once(fake, "close", "internal")
-    desktop |> element(chip(session) <> " button.canvas-shelf-program-close") |> render_click()
+    desktop |> element(chip(session) <> " button.canvas-dock-program-close") |> render_click()
 
     assert eventually(fn ->
              flash(desktop, "error") == "The close was not confirmed yet; CYFR ends the program."
@@ -544,31 +544,31 @@ defmodule PrismWeb.ShellProgramsTest do
     refute has_element?(desktop, chip(session))
   end
 
-  test "the open apps and the programs scroll sideways as one row the shelf bounds, each chip and its Close whole",
+  test "the open apps and the programs scroll sideways as one row the dock bounds, each chip and its Close whole",
        %{conn: conn, user: user, athanor: athanor, row: row} do
     session = start!(user, athanor, row)
     {desktop, _html} = mount_desktop(conn)
 
-    assert has_element?(desktop, "#canvas-shelf .canvas-shelf-scroll > #canvas-shelf-apps")
+    assert has_element?(desktop, "#canvas-dock .canvas-dock-scroll > #canvas-dock-apps")
 
     assert has_element?(
              desktop,
-             ~s(#canvas-shelf .canvas-shelf-scroll > #canvas-shelf-programs [data-canvas-shelf-program="#{session}"])
+             ~s(#canvas-dock .canvas-dock-scroll > #canvas-dock-programs [data-canvas-dock-program="#{session}"])
            )
 
     css = File.read!(Path.expand("../../../assets/css/canvas_chrome.css", __DIR__))
-    [_, row_rule] = Regex.run(~r/\.canvas-shelf-scroll \{([^}]*)\}/, css)
+    [_, row_rule] = Regex.run(~r/\.canvas-dock-scroll \{([^}]*)\}/, css)
     assert row_rule =~ "min-width: 0;"
     assert row_rule =~ "overflow-x: auto;"
 
     assert css =~
-             ".canvas-shelf-scroll > #canvas-shelf-apps,\n.canvas-shelf-scroll > #canvas-shelf-programs { flex-shrink: 0; }"
+             ".canvas-dock-scroll > #canvas-dock-apps,\n.canvas-dock-scroll > #canvas-dock-programs { flex-shrink: 0; }"
 
-    [_, chip] = Regex.run(~r/\.canvas-shelf-program \{([^}]*)\}/, css)
+    [_, chip] = Regex.run(~r/\.canvas-dock-program \{([^}]*)\}/, css)
     assert chip =~ "flex-shrink: 0;"
   end
 
-  test "another person's running programs never reach this person's shelf",
+  test "another person's running programs never reach this person's dock",
        %{conn: conn, user: user, athanor: athanor, row: row} do
     mine = start!(user, athanor, row)
 

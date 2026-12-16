@@ -133,7 +133,7 @@ defmodule PrismWeb.AquaPanelLive do
   Closed, the panel follows the thread its next open shows, the workspace
   thread on screen or today's, and its new lines float over the page
   (`AquaFloat`): on the desk where the docked panel stands, in the hand at the
-  screen's foot above the shelf. Today's thread heard of from the person's
+  screen's foot above the dock. Today's thread heard of from the person's
   list, the day's first line making it or the day turning to it, is read
   once, so the lines that made it float too. Each row is drawn by the pane's own rule
   (`PrismWeb.ThreadPaneLive.line/1`) and the text being written by its
@@ -1756,8 +1756,8 @@ defmodule PrismWeb.AquaPanelLive do
 
     ~H"""
     <div id="aqua-panel-root" phx-hook="AquaPanelKeys" data-showing={@showing}>
-      <%!-- At the shelf's right end, in the shelf's chrome
-            (`.shelf-end-button`): it names whom the box sends to now. --%>
+      <%!-- At the dock's right end, in the dock's chrome
+            (`.dock-end-button`): it names whom the box sends to now. --%>
       <button
         id="aqua-panel-button"
         type="button"
@@ -1766,14 +1766,14 @@ defmodule PrismWeb.AquaPanelLive do
         aria-controls={@open && "aqua-panel-sheet"}
         aria-keyshortcuts="Control+J"
         title="Your threads and your own Aqua, wherever you are (Ctrl+J)"
-        class="shelf-end-button"
+        class="dock-end-button"
       >
         <span class="aqua-panel-orb" aria-hidden="true"></span>
         <.sends_to external={@external} to={@to} />
         <span
           :if={@new.daily > 0}
           id="aqua-panel-unread"
-          class="shelf-end-count"
+          class="aqua-count"
           aria-label={"#{@new.daily} new in your daily thread"}
           title={"#{@new.daily} new in your daily thread"}
         >
@@ -1782,7 +1782,7 @@ defmodule PrismWeb.AquaPanelLive do
         <span
           :if={@new.chats > 0}
           id="aqua-panel-chat-unread"
-          class="shelf-end-count shelf-end-count-chat"
+          class="aqua-count aqua-count-chat"
           aria-label={"#{@new.chats} new in #{@new.where}"}
           title={"#{@new.chats} new in #{@new.where}"}
         >
@@ -1899,7 +1899,7 @@ defmodule PrismWeb.AquaPanelLive do
                   <span :if={listed.archived} class="shrink-0 text-text-muted">Archived</span>
                   <span
                     :if={listed.unread > 0}
-                    class="shelf-end-count shrink-0"
+                    class="aqua-count shrink-0"
                     aria-label={"#{listed.unread} new"}
                   >
                     {listed.unread}
@@ -1983,7 +1983,7 @@ defmodule PrismWeb.AquaPanelLive do
                 <span :if={@daily_waits} class="shrink-0 text-amber-300">Needs you</span>
                 <span
                   :if={@unread > 0}
-                  class="shelf-end-count ml-auto shrink-0"
+                  class="aqua-count ml-auto shrink-0"
                   aria-label={"#{@unread} new"}
                 >
                   {@unread}
@@ -2014,7 +2014,7 @@ defmodule PrismWeb.AquaPanelLive do
                     </span>
                     <span
                       :if={work.unread > 0}
-                      class="shelf-end-count shrink-0"
+                      class="aqua-count shrink-0"
                       aria-label={"#{work.unread} new"}
                     >
                       {work.unread}
@@ -2056,7 +2056,7 @@ defmodule PrismWeb.AquaPanelLive do
                     <span
                       :if={row.unread > 0}
                       data-unread={row.unread}
-                      class="shelf-end-count ml-auto"
+                      class="aqua-count ml-auto"
                       aria-label={"#{row.unread} unread"}
                     >
                       {row.unread}
@@ -2637,7 +2637,7 @@ defmodule PrismWeb.AquaPanelLive do
     assigns = assign(assigns, head: head, tells: tells)
 
     ~H"""
-    <span class="shelf-end-name text-left leading-tight" title={@external.label}>
+    <span class="dock-end-name text-left leading-tight" title={@external.label}>
       <span class="block truncate">{@head}</span>
       <span
         :if={@tells != ""}
@@ -2648,7 +2648,7 @@ defmodule PrismWeb.AquaPanelLive do
     """
   end
 
-  defp sends_to(assigns), do: ~H|<span class="shelf-end-name">Aqua</span>|
+  defp sends_to(assigns), do: ~H|<span class="dock-end-name">Aqua</span>|
 
   defp sheet_label(%{label: label}, "chat"), do: label
   defp sheet_label(_external, _to), do: "Your Aqua"

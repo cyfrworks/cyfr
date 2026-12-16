@@ -693,12 +693,12 @@ describe("the desktop's keys", () => {
     assert.equal(desktopKey({key: "Enter", target: el(["#chat-sheet"])}), true)
   })
 
-  // Sol's probe (#3433): Enter on a shelf control activates that control
+  // Sol's probe (#3433): Enter on a dock control activates that control
   // alone; reaching the picker too, it would launch a tincture behind it.
-  test("Enter on a shelf control is not also the picker keynav", () => {
+  test("Enter on a dock control is not also the picker keynav", () => {
     assert.equal(desktopKey({key: "Enter", target: el([])}), true)
     for (const control of ["button", "a[href]"]) {
-      assert.equal(desktopKey({key: "Enter", target: el([control, "#shelf-end"])}), false, control)
+      assert.equal(desktopKey({key: "Enter", target: el([control, "#dock-end"])}), false, control)
     }
   })
 

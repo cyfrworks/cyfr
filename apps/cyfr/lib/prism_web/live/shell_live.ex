@@ -18,8 +18,8 @@ defmodule PrismWeb.ShellLive do
                      frame_close app_restore)
 
   # What an item of the open tinctures sends (`PrismWeb.CanvasLive`'s
-  # shelf and a full tincture's More), marked `from: "shelf"`.
-  @shelf_presses ~w(frame_raise app_restore select_tincture open_visit)
+  # dock and a full tincture's More), marked `from: "dock"`.
+  @dock_presses ~w(frame_raise app_restore select_tincture open_visit)
 
   # A canvas's verbs that move the person's screen, which it sends only
   # while it is shown to the person: under no Dashboard page.
@@ -49,7 +49,7 @@ defmodule PrismWeb.ShellLive do
   establishes the session itself (`CyfrWeb.ContextGuard`) and focuses on
   the person's own athanor (`PrismWeb.Focus` with no athanor named).
 
-  The shelf's right end is the shell's (`#shelf-end`): Aqua's panel (`PrismWeb.AquaPanelLive`), CYFR's
+  The dock's right end is the shell's (`#dock-end`): Aqua's panel (`PrismWeb.AquaPanelLive`), CYFR's
   one panel, which holds the list of the person's threads at the screen's
   left edge and, for the thread picked, its Aqua tab and, for a shared
   thread, its chat tab. The panel is this view's nested LiveView, so it
@@ -207,7 +207,7 @@ defmodule PrismWeb.ShellLive do
 
   ## Running programs
 
-  The shelf lists the person's own running program sessions (C8,
+  The dock lists the person's own running program sessions (C8,
   `Opus.Programs`) but the one Aqua's browser runs (`by: :browser`), which
   its window and its chip stand for: only ever what `running/1` answers, read when the
   shell mounts and again at each `Cyfr.Bus.Program` on the person's own
@@ -217,7 +217,7 @@ defmodule PrismWeb.ShellLive do
   terminal on the Programs page (`?terminal=<session>`), and its Close
   asks `close/2` off the shell's process, after whose answer the list is
   what `running/1` answers. The
-  shelf shows only while a canvas is shown; without one, the Programs
+  dock shows only while a canvas is shown; without one, the Programs
   page lists them.
 
   ## Keys
@@ -304,7 +304,7 @@ defmodule PrismWeb.ShellLive do
 
   A visit's address, `/visit/<share>` (`PrismWeb.DesktopLive`), reaches
   this view from its hook as `open_visit`, as does a press of a visit's
-  item on the shelf, and is used once: the answer names the address of
+  item on the dock, and is used once: the answer names the address of
   the thread shown, which the hook puts in its place, so a reload reopens
   nothing and the next press of the same link opens it again. The share is read as the person
   may visit it now (`Sanctum.TinctureAccess.get_shared/3` at `:active`):
@@ -424,7 +424,7 @@ defmodule PrismWeb.ShellLive do
   over it, every other thread's canvas and the assistant's panel stay as
   they are, and the person goes on
   arranging. While the glass shows it, the system layer draws one line in
-  the shelf's area offering to try again and, while the canvas keeps one,
+  the dock's area offering to try again and, while the canvas keeps one,
   the last working version. A canvas fallen back stays so: its late
   `ready` changes nothing, and the shipped canvas dying in turn is torn
   down with its credential and not opened again until the person tries
@@ -526,8 +526,8 @@ defmodule PrismWeb.ShellLive do
   resumed under a new deadline when it is shown again, while the person's
   session or key stands.
 
-  A full frame fills the apps' area between the top bar and the shelf, and
-  the canvas makes every layer under it `inert`. The top bar, the shelf,
+  A full frame fills the apps' area between the top bar and the dock, and
+  the canvas makes every layer under it `inert`. The top bar, the dock,
   the full frame and its capsule, the system layer and the assistant's
   panel stay reachable.
 
@@ -552,7 +552,7 @@ defmodule PrismWeb.ShellLive do
   # its frame's open, for one that opens shown, so a page that never
   # loads, and so never handshakes, falls back as one that loads
   # and dies.
-  # What the shelf shows of one of the person's running program sessions,
+  # What the dock shows of one of the person's running program sessions,
   # as `Opus.Programs.running/1` and `Cyfr.Bus.Program` carry it.
   @program_fields [:session, :row_id, :name, :started_at, :kept, :attached, :by]
   # How soon a failed read of the running programs is tried again.
@@ -737,13 +737,13 @@ defmodule PrismWeb.ShellLive do
 
   # A press on an item of the open tinctures is made as the same press
   # anywhere else; once the tincture it names is the one shown
-  # (`shelf_shown/3`), a Dashboard page over the desktop is left, as the
+  # (`dock_shown/3`), a Dashboard page over the desktop is left, as the
   # shell's own navigation leaves it (`show_canvas`), and the keyboard
   # moves into the tincture's window (`frame_focus`), so Escape typed next
   # closes it. A press refused leaves the page and the focus where they
   # are. Leaving the page loses what an unsaved form there held, as any
   # other link of the shell does; nothing is asked.
-  def handle_event(event, %{"from" => "shelf"} = params, socket) when event in @shelf_presses do
+  def handle_event(event, %{"from" => "dock"} = params, socket) when event in @dock_presses do
     params = Map.delete(params, "from")
 
     socket =
@@ -752,7 +752,7 @@ defmodule PrismWeb.ShellLive do
         {:reply, _answer, socket} -> socket
       end
 
-    {:noreply, shelf_shown(socket, event, params)}
+    {:noreply, dock_shown(socket, event, params)}
   end
 
   # Whether a Dashboard page is drawn over the desktop now: the page's
@@ -773,7 +773,7 @@ defmodule PrismWeb.ShellLive do
   end
 
   # A visit's address, `/visit/<share>`, which the hook hands here each
-  # time the page reaches it, or the shelf's item of a visit
+  # time the page reaches it, or the dock's item of a visit
   # (`open_visit/2`). The address is used once, as a named one is: the
   # answer names the address of the thread shown, which the hook puts in
   # its place, so a reload opens nothing and the next press of the same
@@ -1108,7 +1108,7 @@ defmodule PrismWeb.ShellLive do
   def handle_event("close_large_view", _params, socket),
     do: {:noreply, assign(socket, :large_view, nil)}
 
-  # Close on a running program's shelf chip. What the shelf lists next is
+  # Close on a running program's dock chip. What the dock lists next is
   # what `Opus.Programs.running/1` answers, whatever close said.
   def handle_event("close_program", %{"session" => session}, socket) when is_binary(session) do
     ctx = socket.assigns.context
@@ -1146,7 +1146,7 @@ defmodule PrismWeb.ShellLive do
 
   defp launch_minimised(_socket, _event, _params), do: :not_a_launch
 
-  # A press on the shelf's item of an app over the canvas switches to it:
+  # A press on the dock's item of an app over the canvas switches to it:
   # once the app is found to be one the thread shown can raise or restore,
   # a launch shown above the canvas is minimised, its frame kept, so the
   # app is what shows. A press on what is gone moves nothing.
@@ -1762,7 +1762,7 @@ defmodule PrismWeb.ShellLive do
 
   # After a press of an item, the window it names, if that is now shown:
   # the page over the desktop left and the window focused.
-  defp shelf_shown(socket, event, params) do
+  defp dock_shown(socket, event, params) do
     case pressed(socket.assigns.frames, event, params) do
       %{id: id} -> socket |> page_left() |> push_event("frame_focus", %{frame: id})
       nil -> socket
@@ -4185,7 +4185,7 @@ defmodule PrismWeb.ShellLive do
       else: socket
   end
 
-  # The shelf's programs: what `Opus.Programs.running/1` answers of the
+  # The dock's programs: what `Opus.Programs.running/1` answers of the
   # person's own sessions, oldest first, and nothing else, but the
   # browser's, which Aqua's browser's own chip and window stand for. A read that
   # fails keeps what is shown and is tried again shortly, one retry
@@ -4702,7 +4702,7 @@ defmodule PrismWeb.ShellLive do
   def handle_info(%Cyfr.Bus.Notify{}, socket), do: {:noreply, socket}
 
   # The person's own program sessions moved: whatever the message says,
-  # the shelf reads `running/1` again, and only its answer is listed.
+  # the dock reads `running/1` again, and only its answer is listed.
   def handle_info(%Cyfr.Bus.Program{}, socket), do: {:noreply, load_programs(socket)}
 
   def handle_info(%Cyfr.Bus.FileListed{} = listed, socket),
@@ -4846,9 +4846,9 @@ defmodule PrismWeb.ShellLive do
           &times;
         </button>
       </div>
-      <%!-- The shelf's left end: the tinctures shared with the person, a
+      <%!-- The dock's left end: the tinctures shared with the person, a
            button of the shell's own, so it stands over no page. --%>
-      <div id="shelf-start" class="shelf-start">
+      <div id="dock-start" class="dock-start">
         <button
           :if={@shared_tinctures != []}
           id="shell-shared-button"
@@ -4856,14 +4856,14 @@ defmodule PrismWeb.ShellLive do
           popovertarget="shell-shared"
           title="Tinctures shared with you"
           aria-label="Tinctures shared with you"
-          class="shelf-end-button"
+          class="dock-end-button"
         >
           <.icon name="palette" class="h-4 w-4" />
-          <span class="shelf-start-name">Shared</span>
+          <span class="dock-start-name">Shared</span>
         </button>
         <%!-- The browser opens the list over the page at the button's press,
              and closes it at a press away, Escape, the button or an item's
-             press, which opens the visit as its item on the shelf does. A
+             press, which opens the visit as its item on the dock does. A
              press into a frame, which the page never hears, closes it too
              (`canvas/windows.js`). --%>
         <nav
@@ -4871,7 +4871,7 @@ defmodule PrismWeb.ShellLive do
           id="shell-shared"
           popover
           aria-label="Shared with you"
-          class="shelf-start-list"
+          class="dock-start-list"
         >
           <p class="px-3 py-1.5 text-xs text-text-tertiary">Shared with you</p>
           <button
@@ -4880,7 +4880,7 @@ defmodule PrismWeb.ShellLive do
             popovertarget="shell-shared"
             popovertargetaction="hide"
             phx-click={
-              Phoenix.LiveView.JS.push("open_visit", value: %{share: shared.id, from: "shelf"})
+              Phoenix.LiveView.JS.push("open_visit", value: %{share: shared.id, from: "dock"})
             }
             data-shared-visit={shared.id}
             class="block w-full truncate px-3 text-left py-2 hover:bg-white/10 hover:text-text-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-300"
@@ -4890,13 +4890,13 @@ defmodule PrismWeb.ShellLive do
         </nav>
       </div>
 
-      <%!-- The shelf's right end: Aqua's panel, drawn above the shelf and
+      <%!-- The dock's right end: Aqua's panel, drawn above the dock and
            outside it (whose backdrop filter
            would make it the containing block of the panel's fixed boxes).
            The panel is a nested view
            of the desktop, so a move between pages leaves it as it is; its
            container adds no box, so its button stands in this row. --%>
-      <div id="shelf-end" class="shelf-end">
+      <div id="dock-end" class="dock-end">
         {live_render(@socket, PrismWeb.AquaPanelLive,
           id: "aqua-panel",
           container: {:div, class: "contents"},
