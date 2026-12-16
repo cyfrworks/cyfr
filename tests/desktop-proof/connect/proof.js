@@ -270,6 +270,37 @@ async function connectPhase() {
   row("navigation", opened && windowAnswer === "deny" && awayPrevented && topAsked === "asked" && topPrevented && atHome(w.webContents.getURL()),
     "main refuses the top frame elsewhere, a window elsewhere and a frame moving the top frame", nav)
 
+  // chooser_refused: what the chooser says on main's behalf is main's alone
+  // to decide. Prism's page cannot send the window to the chooser with a
+  // notice, by a navigation or by a redirect of a load of the CYFR's (the
+  // engine's answer in the CYFR's place, by the session's request hook,
+  // which the app does not use: the front sends a load to https alone); and
+  // its history holds no entry of the chooser's to go back to.
+  await judged("chooser_refused",
+    "Prism's page cannot send the window to the chooser, by a navigation or a redirect, and its history holds no chooser to go back to: main refuses each and the page stays",
+    async () => {
+      const to = `${LOOPBACK}/bootstrap/#on=app&notice=unleft`, hop = "/proof-chooser"
+      const wc = w.webContents
+      await js(wc, "window.proofStays = true; 1")
+      const at = decisions.length
+      await js(wc, `location.assign(${literal(to)}); 1`)
+      const navigated = await decided(wc, to, false, "main's decision on the page's load of the chooser")
+      let redirected
+      wc.session.webRequest.onBeforeRequest({urls: [HOME + hop]}, (_details, callback) => callback({redirectURL: to}))
+      try {
+        await js(wc, `location.assign(${literal(hop)}); 1`)
+        redirected = await waitFor(() => decisions.slice(at).find((d) => d.window === wc.id && d.name === "will-redirect" && d.main &&
+          atBootstrap(d.url)), "main's decision on the redirect to the chooser", 30_000)
+      } finally {
+        wc.session.webRequest.onBeforeRequest(null)
+      }
+      await waitFor(() => !wc.isLoading(), "the window at rest")
+      const stayed = await js(wc, "window.proofStays === true")
+      const entries = wc.navigationHistory.getAllEntries().map((e) => e.url)
+      return [navigated === true && redirected.prevented === true && stayed === true && entries.length > 0 && entries.every((url) => url.startsWith(HOME + "/")),
+        {navigated, redirected: redirected.prevented, stayed, entries: entries.map(bare)}]
+    })
+
   // confirm: an API key asked for in Prism waits on a confirmation on this
   // device, in a window of the device's own, with the passphrase again.
   const segment = await js(w.webContents, `(() => { const a = [...document.querySelectorAll("a[href^='/a/']")][0];
@@ -411,6 +442,8 @@ async function connectPhase() {
     signOuts.length === 0 && sessionLost.within,
   "cyfr's loss closes the content and tells the person; the device's session ends with its channel, with no sign-out of the app's",
   {told: told.replace(/^.*<p>/, "").replace(/<\/p>$/, ""), before, ended: sessionLost, signOuts})
+  return {system: ["system_quit_lost",
+    "ended by the system after cyfr's loss, the app quits, and never from inside the engine's before-quit"]}
 }
 
 // The engine's forced crash of window `w`'s page, and what followed.

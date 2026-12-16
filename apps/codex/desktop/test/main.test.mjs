@@ -99,6 +99,9 @@ class Contents extends EventEmitter {
     this.url = ""
     this.gone = false
     this.mainFrame = {processId: 1, routingId: owner.id, get url() { return owner.webContents.url }}
+    // The pages a step back or forward shows, the one committed last.
+    this.entries = []
+    this.navigationHistory = {clear: () => { this.entries = this.entries.slice(-1) }}
   }
   getURL() { return this.url }
   // As the engine has it: destroyed once its destroyed event is emitted.
@@ -120,6 +123,7 @@ class Contents extends EventEmitter {
     this.url = url
     const land = () => {
       if (inPage) return this.emit("did-navigate-in-page", {}, url, true)
+      this.entries.push(url)
       this.emit("did-navigate", {}, url)
       this.emit("did-finish-load")
     }
@@ -666,6 +670,13 @@ test("a proposal is answered home-ready at once, and nothing of that CYFR loads 
   assert.equal(content(), chooser, "in the content's view")
   assert.deepEqual(stores(), [], "nothing kept on disk")
   assert.deepEqual(world.cleared, [])
+})
+
+test("the CYFR's page main loads takes the chooser's place in the app: its view holds no chooser a step back would show", async () => {
+  await started()
+  assert.ok(await opens())
+  await turns()
+  assert.deepEqual(content().webContents.entries, [HOME + SIGNED])
 })
 
 test("overlapping proposals are each answered at once for their own CYFR, and the one committed opens alone", async () => {

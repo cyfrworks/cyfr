@@ -694,10 +694,12 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
     // The chooser's document is the one a commit at the chooser's address
     // made, which only main's own load of it can begin (policy.js
     // chooserPath); a change of address within a document makes no
-    // document the chooser's, and another document's commit ends it.
+    // document the chooser's, and another document's commit ends it. In the
+    // app the CYFR's page takes its place, and its history goes with it: a
+    // step back would show a chooser whose CYFR is open already.
     contents.on("did-navigate", (_event, url) => {
       if (atChooser(url)) choosers.add(contents)
-      else choosers.delete(contents)
+      else if (choosers.delete(contents) && !screen) contents.navigationHistory.clear()
     })
     frame.contentView.addChildView(v)
     layout()
