@@ -5,8 +5,8 @@
 # One proof against a real CYFR, as a script's run.sh starts it in the
 # client container as its user (README.md): the installed app, whose
 # entry is that folder's proof.js, under a display and a session bus,
-# with nothing of this environment but those, HOME and where the proof's
-# inputs are. The app is launched once for each PHASE, in order. Each
+# with nothing of this environment but those, HOME, where the proof's
+# inputs are and the account service the app signs in at, the run's own. The app is launched once for each PHASE, in order. Each
 # launch appends one PASS or FAIL line a row to FIXTURE_DIR/out/NAME.txt
 # and its RESULT line, and writes its record to NAME-PHASE.json; one FAIL,
 # or a launch that does not finish its record or does not end (the app's
@@ -36,9 +36,12 @@ echo "PASS docker_absent: no docker program and no socket on the client"
 grep -q "\"home\": \"$HOME_ORIGIN\"" "$FIXTURE/inputs.json" ||
   { echo "FAIL inputs: the proof's inputs name another CYFR than $HOME_ORIGIN"; exit 1; }
 
+DIRECTORY="$(sed -n 's/.*"directory": "\([^"]*\)".*/\1/p' "$FIXTURE/inputs.json")"
+[ -n "$DIRECTORY" ] || { echo "FAIL inputs: the proof's inputs name no account service"; exit 1; }
+
 # The display and the bus are the ones xvfb-run and dbus-run-session give
 # the command they run.
-export APP FIXTURE
+export APP FIXTURE DIRECTORY
 [ -p "$FIXTURE/app-output" ] || { echo "FAIL output: no pipe takes the app's output"; exit 1; }
 exec 9>"$FIXTURE/app-output"
 STATUS="$(mktemp)"
@@ -55,7 +58,7 @@ for phase in "$@"; do
   : >"$STATUS"
   timeout 900 dbus-run-session -- xvfb-run -a -s "-screen 0 1400x1000x24" bash -c \
     'env -i HOME="$HOME" PATH=/usr/bin:/bin LANG=C.UTF-8 DISPLAY="$DISPLAY" XAUTHORITY="${XAUTHORITY:-}" \
-      DBUS_SESSION_BUS_ADDRESS="$DBUS_SESSION_BUS_ADDRESS" CYFR_DESKTOP_PROOF_FIXTURE="$FIXTURE" \
+      DBUS_SESSION_BUS_ADDRESS="$DBUS_SESSION_BUS_ADDRESS" CYFR_DIRECTORY_URL="$DIRECTORY" CYFR_DESKTOP_PROOF_FIXTURE="$FIXTURE" \
       CYFR_DESKTOP_PROOF_PHASE="$PHASE" "$APP"; echo $? >"$STATUS"' >&9 2>&1
   around=$?
   # The launch is judged by the app's own status, recorded as the app ends,

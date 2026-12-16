@@ -51,10 +51,10 @@ export const PROBE = "CYFR desktop proof probe"
 app.commandLine.appendSwitch("use-fake-device-for-media-stream")
 
 export const said = []
-// For each lock main said, whether it had closed every window of the
-// content's before it awaited anything; and how long history was then.
+// For each time main said the app's account closed or a session ended,
+// whether it had closed every window of the content's before it awaited
+// anything.
 export const closedAtLock = []
-export const historyAtLock = []
 export const record = {rows: [], stopped: null}
 // Every line the proof writes goes through here, and its record through
 // scrubbed (finish), so that a credential is gone before a byte is written.
@@ -107,14 +107,20 @@ export const text = (wc) => js(wc, "document.body ? document.body.innerText : ''
 
 export let client = null // the person's second client, the proof's own window
 
-// A row's menu on the rail, which main draws with Electron's own: the
-// person's pick is stood in for here, its first item, with what it
-// offered recorded.
+// A menu of the rail's, which main draws with Electron's own: the
+// person's pick is stood in for here, the item `pick` names or its first,
+// with what it offered recorded.
 export const menus = []
-Menu.buildFromTemplate = (template) => ({popup() {
+let picked = ""
+/** The next menus' item by its label, or with none their first. */
+export function pickFromMenus(label = "") {
+  picked = label
+}
+Menu.buildFromTemplate = (template) => ({closePopup() {}, popup() {
   menus.push(template.map((item) => item.label))
-  log(`menu: offered ${JSON.stringify(menus.at(-1))}, picked ${template[0]?.label}`)
-  setImmediate(() => template[0]?.click?.())
+  const item = template.find((i) => i.label === picked) ?? template[0]
+  log(`menu: offered ${JSON.stringify(menus.at(-1))}, picked ${item?.label}`)
+  setImmediate(() => item?.click?.())
 }})
 
 /**
@@ -326,42 +332,26 @@ export async function load(wc, url) {
   await wc.loadURL(url).catch(() => {})
 }
 
-// From the device's pages to Prism, as a person goes: the passphrase
-// where the device is locked, Open CYFR where it is unlocked, until the
-// content window shows the CYFR.
-export async function openCYFR(w, passphrase) {
-  const acted = new Set()
-  const pages = []
-  await waitFor(async () => {
-    const win = content()
-    if (!win) return null
-    if (atHome(win.webContents.getURL())) return true
-    if (!atDevice(win.webContents.getURL()) || win.webContents.isLoading()) return null
-    const page = await js(win.webContents, `document.querySelector('form[action="/open"]') ? "unlocked" :
-      document.querySelector('form[action="/unlock"]') ? "locked" : null`)
-    if (page && !acted.has(page + win.webContents.getURL())) {
-      acted.add(page + win.webContents.getURL())
-      pages.push(page)
-      if (page === "locked") await submit(win.webContents, "/unlock", {secret: passphrase})
-      else await submit(win.webContents, "/open")
-    }
-    return null
-  }, "Prism, from the device's pages")
-  return pages
-}
-
 // ---- steps the proofs share ----
+
+// A press on the rail: its own top frame going to `path`, which main
+// answers.
+export async function press(path) {
+  const r = await waitFor(() => rail(), "the rail")
+  await js(r.webContents, `location.assign(${literal(path)}); 1`)
+}
+export const select = (home) => press("/rail/select?cyfr=" + encodeURIComponent(home))
+
+// The rail's rows, as it shows them, and the account at its foot.
+export const rows = () => js(rail().webContents, `[...document.querySelectorAll("#cyfrs a")].map((a) => ({cyfr: a.title,
+  name: a.querySelector(".name").textContent.replace(/\u200b/g, ""), open: a.getAttribute("aria-current") === "page"}))`)
+export const accountShown = () => js(rail().webContents, `document.querySelector("#account .name").textContent`)
 
 // The chooser's Connect for the CYFR, submitted.
 export async function submitConnect(wc) {
   await js(wc, `document.querySelector("#address").value = ${literal(HOME)};
     document.querySelector("#connect").requestSubmit()`)
 }
-
-// The chooser's question about an account service, once shown.
-export const question = (wc) => waitFor(() => js(wc, `document.querySelector("#confirm").hidden ? null :
-  ({home: document.querySelector("#named").textContent, service: document.querySelector("#service").textContent})`),
-"the account service to be asked about")
 
 export async function chooserWindow() {
   const w = await contentAt(atBootstrap, "the chooser")
@@ -378,138 +368,69 @@ export async function decided(wc, url, frame, what) {
   return d.prevented
 }
 
-// Where the app came to rest after a lock: with nothing to tell the
-// six-word road's chooser goes on to the device's pages by itself (told:
-// null); with a notice, and on the passkey road, it stays, its words and
-// its way on in sight (told: {words, stayed}, stayed false had it started
-// to go on).
-async function atRest(why) {
-  const rest = await waitFor(async () => {
-    const w = content()
-    if (!w || w.webContents.isLoading()) return null
-    if (atDevice(w.webContents.getURL())) return {w, told: null}
-    if (!atBootstrap(w.webContents.getURL())) return null
-    const shows = await js(w.webContents, `(() => { const inSight = (id) => {
-      const e = document.querySelector(id); return !!e && e.getClientRects().length > 0 }
-      return {onward: inSight("#words"), words: inSight("#notice") ? document.querySelector("#notice").textContent : ""} })()`)
-    return shows.onward && w.isVisible() ? {w, told: {words: shows.words}} : null
-  }, `the chooser or the device's pages after ${why}`)
-  if (!rest.told) return rest
-  // Asked once more of the page, so a move it began has been heard.
-  await js(rest.w.webContents, "1").catch(() => {})
-  rest.told.stayed = !history.slice(history.findLastIndex(atBootstrap) + 1).some(atDevice)
-  return rest
-}
-
-// The chooser a lock since `shownBefore` (history's length as main said
-// it, or before where nothing else could load the chooser meanwhile)
-// brought back, and what it told (atRest); then, with `onward`, Use this
-// computer's key pressed where one still stays. Answers those and where
-// that left the app: the device's pages, or the chooser that stayed.
-export async function afterLock(shownBefore, why, {onward = true} = {}) {
-  const rest = await atRest(why)
-  const shown = history.slice(shownBefore).some(atBootstrap)
-  const told = rest.told
-  if (!onward || !told) return {shown, told, back: rest.w}
-  if (told.stayed) await js(rest.w.webContents, `document.querySelector("#words").click(); 1`)
-  return {shown, told, back: await contentAt(atDevice, `the device's pages after ${why}`)}
-}
-
 // Each sign-out the app's windows posted to the CYFR since `from`.
 export const signOutsSince = async (from) => (await reachedSince(new URL(HOME).hostname, from))
   .filter((r) => r.method === "POST" && r.path === "/auth/logout").map((r) => ({status: r.status, fault: r.fault}))
 export const frontLength = async () => (await seen(new URL(HOME).hostname)).length
 
-// A lock by `act`, seen whole: the session's cookie opening a page of the
-// CYFR before it; whether main closed the content at once; the chooser
-// after it and what it told (afterLock); what the content's session then
-// holds; every sign-out posted from the app's windows, as the CYFR's front
-// saw it answered; and the cookie after.
-export async function lockedOut(w, why, act, options) {
+// The app's account closed by `act`, seen whole: the session's cookie opening
+// a page of the CYFR before it; whether main closed the content at once; what
+// the app then shows, its page's heading with no rail; every sign-out posted
+// from the app's windows, as the CYFR's front saw it answered; and the cookie
+// after.
+export async function closedOut(w, why, act) {
   const cookie = await sessionCookie(w)
   const before = await opens(cookie)
   const from = await frontLength()
-  const shownBefore = history.length
-  const lockedBefore = closedAtLock.length
+  const closedBefore = closedAtLock.length
   await act()
-  const {back, shown, told} = await afterLock(shownBefore, why, options)
-  const atOnce = closedAtLock.slice(lockedBefore)
-  const left = await sessionCookie(back)
-  const after = await opens(cookie)
-  return {back, before, after, left, closedAtOnce: atOnce.length > 0 && atOnce.every(Boolean),
-    chooser: {shown, told}, signOuts: await signOutsSince(from), cookie}
+  const shows = await waitFor(async () => {
+    const c = content()
+    if (!c || c === w || c.webContents.isLoading() || !atDevice(c.webContents.getURL())) return null
+    return {heading: await js(c.webContents, `document.querySelector("h1").textContent.trim()`), rail: !!rail()}
+  }, `the app's sign-in after ${why}`)
+  const atOnce = closedAtLock.slice(closedBefore)
+  const after = await waitFor(async () => {
+    const answer = await opens(cookie)
+    return refused(answer) ? answer : null
+  }, `the session's end after ${why}`)
+  return {before, after, closedAtOnce: atOnce.length > 0 && atOnce.every(Boolean), shows, signOuts: await signOutsSince(from), cookie}
 }
+// The session that opened a page opens nothing now, the content closed at
+// once, the app posted no sign-out, and it shows `heading` with no rail.
+export const closedAs = (out, heading) => out.before.opens && refused(out.after) && out.closedAtOnce && out.signOuts.length === 0 &&
+  out.shows.heading === heading && !out.shows.rail
 
-// What each road's lock shares: the session that opened a page opens
-// nothing now, the content closed at once and the chooser came back.
-const sessionEnded = (out) => out.before.opens && refused(out.after) && out.closedAtOnce && out.chooser.shown
-// The six-word road's: with nothing to tell the chooser went on by itself
-// to the device's pages, and no button was pressed for it.
-export const signedOutOnward = (out) => sessionEnded(out) && out.chooser.told === null
-// The passkey road's: the chooser stays with both ways on and nothing told.
-export const signedOutToWays = (out) => sessionEnded(out) && out.chooser.told !== null && out.chooser.told.stayed &&
-  out.chooser.told.words === ""
-export const lockDetail = (out) => ({before: out.before, after: out.after, held: out.left !== null,
-  closedAtOnce: out.closedAtOnce, signOuts: out.signOuts, chooser: out.chooser})
-
-// The sentence for a page of the CYFR that did not load.
-export const UNANSWERED = `The CYFR at ${HOME} did not answer.`
-
-// The chooser in `wc` once it has drawn a notice: its words, and whether
-// Try again and the way on are in sight; null while it has not drawn one
-// (it asks /bootstrap/state before it draws its notice and controls).
-export async function noticeShown(wc) {
-  const at = await js(wc, `(() => { const inSight = (id) => {
-    const e = document.querySelector(id); return !!e && e.getClientRects().length > 0 }
-    return {words: inSight("#notice") ? document.querySelector("#notice").textContent : "",
-      again: inSight("#again"), onward: inSight("#words")} })()`)
-  return at.words && at.onward ? at : null
-}
-
-// A page of the CYFR asked for in `w` while its front takes nothing: what
-// failed, as main said it and as the front saw it, and what the person
-// then has: the chooser, in that same view where the content's storage is
-// memory's (the six-word road) and in a view of its own otherwise (the
-// passkey road, whose view keeps the CYFR's sign-in), and that sign-in,
-// read from the store `w` used.
+// A page of the CYFR asked for in `w` while its front takes nothing: main
+// said it, the chooser says the CYFR did not answer and that the app keeps
+// trying, and once the front takes requests again Prism is back, with
+// nothing pressed or typed.
 export async function unansweredLoad(w) {
   const host = new URL(HOME).hostname
-  const page = "/threads"
-  const ses = w.webContents.session
-  const stored = async () => (await ses.cookies.get({url: HOME, name: "_cyfr_key"}))[0]?.value ?? null
-  const cookie = await stored()
   const from = await frontLength()
   const saidBefore = said.length
-  let out
+  const page = "/threads"
+  let words
   await fault(host, "down")
   try {
     await js(w.webContents, `location.assign(${literal(`${page}?q=${MARKER}#${MARKER}`)}); 1`)
-    let shown = null
-    const shows = await waitFor(async () => {
-      const v = content()
-      if (!v || !atBootstrap(v.webContents.getURL()) || v.webContents.isLoading()) return null
-      shown = v
-      return await noticeShown(v.webContents)
-    }, "the chooser after a load that failed", 30_000).catch((e) => ({why: e.message}))
-    out = {...shows, visible: !!shown && shown.isVisible(), view: shown === w ? "same" : shown ? "own" : null,
-      inStore: !!shown && shown.webContents.session === ses,
-      same: cookie !== null && (await stored()) === cookie, cookie,
-      failed: said.slice(saidBefore).some((l) => l.startsWith("unanswered:")) &&
-        (await reachedSince(host, from)).some((r) => r.path === page && r.fault === "down"),
-      locks: said.slice(saidBefore).filter((l) => l.startsWith("locked:")), signOuts: await signOutsSince(from)}
+    words = await waitFor(async () => {
+      const c = content()
+      if (!c || !atBootstrap(c.webContents.getURL()) || c.webContents.isLoading()) return null
+      const notice = await js(c.webContents, `document.querySelector("#notice").textContent`)
+      return notice.endsWith("The app keeps trying.") ? notice : null
+    }, "the chooser after a load that failed", 30_000)
   } finally {
     await fault(host, "none")
   }
-  return {...out, opens: !!cookie && (await opens(cookie)).opens}
+  const back = await waitFor(async () => {
+    const c = content()
+    return c && !c.webContents.isLoading() && atHome(c.webContents.getURL()) && await js(c.webContents, `!!document.querySelector(".phx-connected")`) ? c : null
+  }, "Prism, once its CYFR answers again")
+  return {back, words, said: said.slice(saidBefore).filter((l) => /did not load|left: /.test(l)),
+    failed: (await reachedSince(host, from)).some((r) => r.path === page && r.fault === "down")}
 }
-// On the six-word road the chooser is in the same view, its storage
-// memory's; on the passkey road in a view of its own, never the store
-// that keeps the sign-in.
-export const toldUnanswered = (out, again) => out.failed && out.words === UNANSWERED && out.onward && out.again === again &&
-  out.visible && (again ? out.view === "own" && !out.inStore : out.view === "same") && out.same && out.opens &&
-  out.locks.length === 0 && out.signOuts.length === 0
 
-// The sentence a clear that failed leaves on the chooser.
 // The computer locked and asleep, as the system tells every program, while
 // Prism shows in `w`: what of the session it changed.
 export async function throughComputerLock(w) {
@@ -723,7 +644,7 @@ export async function where() {
 
 /**
  * Run the proof `name` (its folder): the production app started with
- * `options` beside startApp's own (accountRoad), then the phase this
+ * `options` beside startApp's own, then the phase this
  * launch is (CYFR_DESKTOP_PROOF_PHASE) of `phases`, writing
  * FIXTURE/out/NAME.txt, NAME.log and NAME-PHASE.json, and ended as the
  * phase answers (finish): "quit", "kill", or {system: [row, what]}
@@ -733,9 +654,8 @@ export function run(name, phases, options = {}) {
   proof = name
   startApp({...options, cyfr: path.join(process.resourcesPath, "cyfr"), say: (line) => {
     said.push(line)
-    // Main closes in the same turn it says the lock in.
-    if (line.startsWith("locked: ")) {
-      historyAtLock.push(history.length)
+    // Main closes in the same turn it says either in.
+    if (line.startsWith("locked: ") || line === "signed out") {
       queueMicrotask(() => closedAtLock.push([...appWindows(), ...views()].every((w) => !/^https?:/.test(w.webContents.getURL()) ||
         w.webContents.getURL().startsWith(LOOPBACK + "/rail/"))))
     }
