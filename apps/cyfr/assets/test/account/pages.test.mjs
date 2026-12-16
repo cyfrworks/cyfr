@@ -1370,6 +1370,14 @@ test("the sign page names who asks and gets the answer, beside what is asked, wh
   }
 })
 
+test("an address a page names wraps, so its end, which tells a stranger's, is never off a narrow screen", () => {
+  const read = (name) => readFileSync(new URL(`../../account/${name}`, import.meta.url), "utf8")
+  assert.match(read("account.css"), /\.account \{\s*overflow-wrap: anywhere;/)
+  for (const [page, ids] of [["sign", ["what", "what-by"]], ["recover", ["make-what", "make-what-by", "added-what", "added-what-by"]]]) {
+    for (const id of ids) assert.match(read(`${page}.html`), new RegExp(`<\\w+ class="account" id="${id}">`), id)
+  }
+})
+
 test("the service worker keeps each page under its address alone, whatever its fragment holds, and serves it with no network", async () => {
   const bare = (url) => url.split("#")[0]
   const kept = new Map()
