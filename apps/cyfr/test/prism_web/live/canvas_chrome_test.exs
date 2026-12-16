@@ -313,6 +313,32 @@ defmodule PrismWeb.CanvasChromeTest do
     refute has_element?(view, "#canvas-dock-edge")
   end
 
+  test "a full tincture shown hides the dock by itself, and the person's own setting stands again once it is not",
+       %{conn: conn, ctx: ctx, user: user} do
+    view = shell!(conn, ctx, user)
+    tile = app_frame(view, "tile-dash")
+    hides = ~s(#canvas-dock[data-canvas-autohide="true"])
+    item = element(view, ~s(#canvas-dock-apps [data-canvas-dock-app="t:local.tile-dash"]))
+    refute has_element?(view, hides)
+
+    control(view, tile, "full") |> render_click()
+    assert has_element?(view, hides)
+    assert has_element?(view, "#canvas-dock-edge")
+
+    # Minimised, it covers nothing; restored, it is full again.
+    render_click(view, "frame_minimise", %{"frame" => tile.id})
+    assert has_element?(view, "#canvas-dock")
+    refute has_element?(view, hides)
+    refute has_element?(view, "#canvas-dock-edge")
+    render_click(item)
+    assert has_element?(view, hides)
+
+    # A person whose dock hides keeps it hidden after the tincture closes.
+    render_hook(view, "dock_autohide", %{"on" => true})
+    render_click(view, "frame_close", %{"frame" => tile.id})
+    assert has_element?(view, hides)
+  end
+
   test "the dock lists the canvas's apps, the active one marked and a minimised one dimmed, and a click raises or restores",
        %{conn: conn, ctx: ctx, user: user} do
     view = shell!(conn, ctx, user)

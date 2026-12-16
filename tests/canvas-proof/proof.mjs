@@ -1226,7 +1226,7 @@ async function stepAppOverCanvas(page, name) {
   const startUnder = await canvasFrame(page, start.id);
   // The full tincture fills the frames' area: from the top bar's bottom
   // edge to the screen's foot, the area's whole width, its capsule
-  // inside it, the dock floating over it.
+  // inside it.
   const place = '[data-canvas-place="full"][data-canvas-shown="true"]';
   const area = await boxesOn(page, {
     top_bar: "#chrome-top", frames: "#canvas-frames", dock: "#canvas-dock", full: place,
@@ -1247,7 +1247,7 @@ async function stepAppOverCanvas(page, name) {
 
   // Moved to markets, the next thread, while the full frame covers the
   // daily thread and no canvas frame is shown: the full app is the active
-  // one, so the move is a swipe on the dock, which stays reachable over it.
+  // one, so the move is a swipe along the screen's edge, over it.
   const movedBy = await move(page, "next");
   await showing(page, "markets", "markets shown, moved to from under the full app");
   const fullFrozen = await lib.waitFor(async () => {
@@ -1319,11 +1319,12 @@ async function stepAppOverCanvas(page, name) {
     });
 }
 
-// dock: with a tincture open full, its dock shown at first over the
-// tincture's foot; then hidden by itself, as Settings' Preferences page has
-// it, the control under where it stood is pressed; at the screen's edge it
-// shows, by the pointer on the desk and by a swipe up in the hand, which
-// moves to no thread, and it hides again; Aqua's icon stands 8 px above
+// dock: with a tincture open full, the dock hidden by itself with no
+// setting; at the screen's edge it shows, by the pointer on the desk and by
+// a swipe up in the hand, which moves to no thread, and it hides again, the
+// control under where it stood pressed; with the tincture minimised it
+// stands, hides as Settings' Preferences page has it and stands again; with
+// the tincture restored from it, it hides. Aqua's icon stands 8 px above
 // where the dock's top is when shown, throughout. With the tincture closed
 // there is no dock.
 async function stepDock(page, name, viewport) {
@@ -1346,16 +1347,13 @@ async function stepDock(page, name, viewport) {
 
   const read = async () => {
     const { boxes } = await boxesOn(page, { dock: "#canvas-dock", icon: "#aqua-panel-button" });
-    return { dock: boxes.dock, icon: boxes.icon, shown: !!boxes.dock && boxes.dock.y + boxes.dock.height <= viewport.height, out: !boxes.dock || boxes.dock.y >= viewport.height };
+    return { dock: boxes.dock, icon: boxes.icon, shown: !!boxes.dock && near(boxes.dock.y + boxes.dock.height, viewport.height - 8, 0.5), out: !!boxes.dock && boxes.dock.y >= viewport.height };
   };
-  const settled = (want) => lib.waitFor(async () => { const r = await read(); return (want ? r.shown && near(r.dock.y, shown.dock.y, 0.5) : r.out) ? r : null; }, { timeoutMs: 10_000, stepMs: 50, what: want ? "the dock shown" : "the dock hidden" });
-  await page.waitForSelector("#canvas-dock");
-  await sleep(300);
-  const shown = await read();
-  const foot = { x: shown.dock.x + shown.dock.width / 2, y: shown.dock.y + shown.dock.height / 2 };
-  const pressed = async () => { await page.mouse.click(foot.x, foot.y); return frame.evaluate(() => window.__foot); };
-  const onDock = await page.evaluate(({ x, y }) => !!document.elementFromPoint(x, y)?.closest("#canvas-dock"), foot);
-
+  const settled = (want, when) => lib.waitFor(async () => { const r = await read(); return (want ? r.shown : r.out) ? r : null; }, { timeoutMs: 10_000, stepMs: 50, what: `the dock ${want ? "shown" : "hidden"} ${when}` });
+  const away = async () => {
+    const bar = await boxOn(page, "#brand");
+    await page.mouse.move(bar.x + bar.width / 2, bar.y + bar.height / 2, { steps: 4 });
+  };
   const prefer = async (hide) => {
     await page.click("#open-settings");
     await page.click("#settings-icon-preferences");
@@ -1364,9 +1362,8 @@ async function stepDock(page, name, viewport) {
     await page.click("#settings-close");
     await page.waitForSelector("#settings-overlay", { state: "detached", timeout: 15_000 });
   };
-  await prefer(true);
-  const hidden = await settled(false);
-  const reached = await pressed();
+  await page.waitForSelector("#canvas-dock");
+  const hidden = await settled(false, "under the full tincture");
 
   const before = page.url();
   if (hand) {
@@ -1379,24 +1376,35 @@ async function stepDock(page, name, viewport) {
   } else {
     await page.mouse.move(viewport.width / 2, viewport.height - 1, { steps: 4 });
   }
-  const raised = await settled(true);
-  if (!hand) {
-    const bar = await boxOn(page, "#brand");
-    await page.mouse.move(bar.x + bar.width / 2, bar.y + bar.height / 2, { steps: 4 });
-  }
-  const again = await settled(false);
+  const raised = await settled(true, "at the screen's edge");
+  const foot = { x: raised.dock.x + raised.dock.width / 2, y: raised.dock.y + raised.dock.height / 2 };
+  if (!hand) await away();
+  const again = await settled(false, "once more under the full tincture");
   const stayed = page.url() === before;
+  await page.mouse.click(foot.x, foot.y);
+  const reached = await frame.evaluate(() => window.__foot);
+
+  const app = '[data-canvas-place="full"][data-canvas-shown="true"]';
+  await page.click(`${app} [data-canvas-action="more"]`);
+  await page.click(`${app} [data-canvas-menu="minimise"]`);
+  const minimised = await settled(true, "with the tincture minimised");
+  await prefer(true);
+  const chosen = await settled(false, "as the person chose");
   await prefer(false);
-  const back = await settled(true);
+  const back = await settled(true, "as the person chose");
+  await page.click('#canvas-dock-apps [data-canvas-dock-app="t:local.canvas-full"]');
+  await page.waitForSelector(app);
+  if (!hand) await away();
+  const restored = await settled(false, "under the tincture restored");
   await page.click('button[phx-click="close_active_tincture"]:visible');
   await page.waitForSelector("#canvas-dock", { state: "detached", timeout: 15_000 });
   await showCanvas(page, "start");
   await archiveThread(page, "dock");
 
-  const all = [shown, hidden, raised, again, back];
-  const icon = all.every((r) => near(shown.dock.y - (r.icon.y + r.icon.height), 8, 0.5));
-  note("dock", name, none && shown.shown && onDock && reached === 1 && stayed && icon,
-    { viewport: `${viewport.width}x${viewport.height}`, none_open: none, shown, hidden, pressed_at_foot: { at: foot, reached }, raised: { by: hand ? "a swipe up" : "the pointer at the edge", ...raised }, hidden_again: again, stayed_on_thread: stayed, icon_8px_above: icon });
+  const all = [hidden, raised, again, minimised, chosen, back, restored];
+  const icon = all.every((r) => near(raised.dock.y - (r.icon.y + r.icon.height), 8, 0.5));
+  note("dock", name, none && reached === 1 && stayed && icon,
+    { viewport: `${viewport.width}x${viewport.height}`, none_open: none, hidden_under_full: hidden, raised: { by: hand ? "a swipe up" : "the pointer at the edge", ...raised }, hidden_again: again, stayed_on_thread: stayed, pressed_at_foot: { at: foot, reached }, shown_minimised: minimised, hidden_by_choice: chosen, shown_by_choice: back, hidden_restored: restored, icon_8px_above: icon });
 }
 
 // aqua_afloat: with Aqua's panel closed, a line the person says from

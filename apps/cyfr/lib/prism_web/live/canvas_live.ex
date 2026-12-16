@@ -115,7 +115,7 @@ defmodule PrismWeb.CanvasLive do
   visit's owner); it keeps nothing of its own and grants no right.
 
   A dock that hides by itself (`autohide`, the person's choice on Settings'
-  Preferences page) stands below the screen's foot until the pointer is at
+  Preferences page, and any dock while a full tincture is shown) stands below the screen's foot until the pointer is at
   that edge or on the dock, the keyboard is in it, or a swipe up from the
   edge raises it for a moment. The edge is a strip of Prism's own
   (`#canvas-dock-edge`), since a tincture's frame would keep the pointer:
@@ -323,10 +323,14 @@ defmodule PrismWeb.CanvasLive do
       assigns.dock_apps != [] or minimised_view?(assigns.browser) or
         minimised_view?(assigns.playground)
 
+    # A full tincture has the whole screen, whatever the person chose.
+    hides = assigns.autohide or assigns.covering != nil
+
     assigns =
       assign(assigns,
         dock: dock,
-        dock_edge: (dock and assigns.autohide) or (assigns.posture == "hand" and visible != nil)
+        dock_hides: hides,
+        dock_edge: (dock and hides) or (assigns.posture == "hand" and visible != nil)
       )
 
     ~H"""
@@ -619,7 +623,7 @@ defmodule PrismWeb.CanvasLive do
         :if={@dock}
         id="canvas-dock"
         aria-label="Open tinctures"
-        data-canvas-autohide={@autohide && "true"}
+        data-canvas-autohide={@dock_hides && "true"}
         phx-mounted={JS.ignore_attributes(["data-canvas-raised"])}
         class="canvas-dock pointer-events-auto"
       >

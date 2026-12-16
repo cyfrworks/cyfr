@@ -121,6 +121,7 @@ defmodule PrismWeb.SettingsLive.PreferencesLive do
         <p class="text-xs text-gray-500 mb-3">
           The dock holds the tinctures you have open, at the foot of the screen. One that hides
           comes back while the pointer is at the bottom edge; on a phone, swipe up from there.
+          It always hides while a tincture fills the screen.
         </p>
         <div class="flex items-center gap-3" role="group" aria-label="Dock">
           <.button

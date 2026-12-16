@@ -219,7 +219,7 @@
   transition: translate 200ms ease-out;
 }
 
-/* One that hides by itself stands below the foot, still reached by Tab, and
+/* One that hides by itself, as every dock does under a full tincture, stands below the foot, still reached by Tab, and
  * comes up while the keyboard is in it, while a swipe up raised it
  * (js/canvas/index.js), and while a pointer that hovers is at the screen's
  * edge, on it, or in the gap under it. */
