@@ -3709,8 +3709,41 @@ defmodule PrismWeb.AquaPanelLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
-    test "the shell opens the panel on the list, on an External thread's chat and on its Aqua tab",
-         %{conn: conn, team: team} do
+    # The hand shows the list or a thread, never both, so a refusal drawn in
+    # the list is seen there only with the list showing.
+    test "a chat gone meanwhile is refused in the list, which then shows, and one that stands opens alone, both from a closed panel",
+         %{conn: conn, team: team, user: user, other: other} do
+      panel = child!(desktop!(conn), "aqua-panel")
+      refute has_element?(panel, "#aqua-panel-sheet")
+      send(panel.pid, {:open, :list, team.id})
+      external!(panel, team)
+
+      assert has_element?(
+               panel,
+               ~s(#aqua-panel-root[data-showing="thread"] #aqua-panel-sheet[data-to="chat"])
+             )
+
+      gone = child!(desktop!(conn), "aqua-panel")
+
+      :ok =
+        Sanctum.SharedThreads.remove(instance(), other.user_id, team.id, user_id: user.user_id)
+
+      send(gone.pid, {:open, :list, team.id})
+      render(gone)
+      assert has_element?(gone, ~s(#aqua-panel-root[data-showing="list"]))
+
+      assert has_element?(
+               gone,
+               "#aqua-panel-list #aqua-panel-error",
+               "That thread cannot be opened"
+             )
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "the shell opens the panel on the list, on one thread alone, on an External thread's chat and on its Aqua tab",
+         %{conn: conn, me: me, team: team} do
+      plans = workspace!(me, "Plans")
       panel = child!(desktop!(conn), "aqua-panel")
 
       send(panel.pid, {:open, :list, nil})
@@ -3718,10 +3751,11 @@ defmodule PrismWeb.AquaPanelLiveTest do
       assert has_element?(panel, "#aqua-panel-sheet")
       assert has_element?(panel, ~s(#aqua-panel-root[data-showing="list"]))
 
-      # With an External thread named, the list stays before it.
+      # With a thread named, as Search names the one picked, that thread
+      # alone: an External one here, one of the person's own at the end.
       send(panel.pid, {:open, :list, team.id})
       external!(panel, team)
-      assert has_element?(panel, ~s(#aqua-panel-root[data-showing="list"]))
+      wait_until(fn -> has_element?(panel, ~s(#aqua-panel-root[data-showing="thread"])) end)
 
       send(panel.pid, {:open, :chat, team.id})
       external!(panel, team)
@@ -3738,6 +3772,16 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
       wait_until(fn ->
         render(panel) && has_element?(panel, ~s(#aqua-panel-sheet[data-to="chat"]))
+      end)
+
+      send(panel.pid, {:open, :list, nil})
+      render(panel)
+      assert has_element?(panel, ~s(#aqua-panel-root[data-showing="list"]))
+      send(panel.pid, {:open, :list, plans.id})
+
+      wait_until(fn ->
+        has_element?(panel, ~s(#aqua-panel-root[data-showing="thread"])) and
+          has_element?(panel, "#aqua-panel-sheet", "Plans")
       end)
 
       Cyfr.Test.Sandbox.end_views()
@@ -4489,7 +4533,13 @@ defmodule PrismWeb.AquaPanelLiveTest do
       |> render_submit()
 
       render_async(panel, 5_000)
-      assert has_element?(panel, "#aqua-panel-error", "No one has that @name yet")
+
+      assert has_element?(
+               panel,
+               "#aqua-panel-error",
+               "No one has that @name yet. Check the spelling, or start without them and send them the group's Invitation link."
+             )
+
       {:ok, threads} = Sanctum.SharedThreads.list(instance(), user.user_id)
       refute Enum.any?(threads, &(&1.title == "Garden"))
 

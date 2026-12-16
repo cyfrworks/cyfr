@@ -6,11 +6,12 @@
 // `return`. The page names no account (the browser's passkey picker does)
 // and sends nothing to its own server for a sign-in or a confirmation; a
 // registry signature reads the account's log first, since the registry
-// request it signs names the passkey's kid. A refused passkey shows two
-// ways on: the recovery code, whose page carries the request
-// (`recover.js`), and for a sign-in a passkey made here (`offer`): the
-// person names the account, and the new passkey goes back to the CYFR,
-// which shows its code for a device of the account to add it.
+// request it signs names the passkey's kid. The recovery code is always
+// offered, its page carrying the request (`recover.js`): a passkey this
+// browser holds may be on no account, which the CYFR alone finds. A sign-in
+// whose passkey was refused also offers one made here (`offer`): the person
+// names the account, and the new passkey goes back to the CYFR, which shows
+// its code for a device of the account to add it.
 
 import {fromB64url} from "../base64url.js"
 import {b64, refuse} from "../encoding.js"
@@ -18,7 +19,7 @@ import {keyOf, userId} from "../identity.js"
 import {isHandle} from "../registry.js"
 import {here} from "./common.js"
 import {answer, digest, fragment, newPasskey, parseFragment, readRequest} from "../sign_in.js"
-import {$, attempt, cyfrAt, only, tell} from "../view.js"
+import {$, attempt, cyfrAt, only, refusedPasskey, tell} from "../view.js"
 
 // Each operation in words, naming every field of the body it signs.
 const OPERATIONS = {
@@ -136,7 +137,6 @@ export function run(doc, env) {
   }
   showAsked(doc, "what", request)
   $(doc, "recover-link").setAttribute("href", `recover#request=${env.location.hash.slice(1)}`)
-  $(doc, "offer-way").hidden = request.purpose !== "sign_in"
   $(doc, "offer-start").addEventListener("click", () => only(doc, "offer"))
   $(doc, "offer-back").addEventListener("click", () => only(doc, "ask"))
   const make = $(doc, "offer-make")
@@ -145,5 +145,14 @@ export function run(doc, env) {
   )
   only(doc, "ask")
   const button = $(doc, "use-passkey")
-  button.addEventListener("click", () => attempt(doc, button, "ask-error", () => goBack(request, env, () => sign(request, env))))
+  button.addEventListener("click", () =>
+    attempt(doc, button, "ask-error", async () => {
+      try {
+        await goBack(request, env, () => sign(request, env))
+      } catch (error) {
+        if (request.purpose === "sign_in" && refusedPasskey(error)) $(doc, "offer-way").hidden = false
+        throw error
+      }
+    })
+  )
 }

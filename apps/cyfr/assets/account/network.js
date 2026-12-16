@@ -7,9 +7,9 @@
 // registry's handle reads and signed operations. Nothing here carries a
 // cookie, a referrer or a secret: every write is self-authenticating.
 //
-// A request with no answer (the network failed, or the server answered
-// 5xx) is `Unreachable`: it may have landed. So is a directory write's
-// answer that is neither its success nor its refusal (an unreadable 200,
+// A request with no answer (the network failed, the server answered 5xx, or
+// nothing whole came in ANSWER_MS) is `Unreachable`: it may have landed. So
+// is a directory write's answer that is neither its success nor its refusal (an unreadable 200,
 // a page a proxy drew). The page that sent a write then sends the same
 // bytes again, and the directory's `exists` is success; a registry claim
 // is reconciled by reading its handle.
@@ -19,6 +19,8 @@ import {walk} from "./identity.js"
 import {ROUTES, handleAnswer, nameAnswer, refusal} from "./registry.js"
 
 const MAX_PAGES = 64
+/** How long an answer may take, whole: a page says nothing before its first one. */
+export const ANSWER_MS = 15 * 1000
 
 export class Unreachable extends Error {
   constructor() {
@@ -29,18 +31,32 @@ export class Unreachable extends Error {
 async function call(fetchFn, url, {method = "GET", body} = {}) {
   let response
   let text
-  try {
+  const controller = new AbortController()
+  let timer
+  const late = new Promise((_resolve, reject) => {
+    timer = setTimeout(() => {
+      controller.abort()
+      reject(new Unreachable())
+    }, ANSWER_MS)
+  })
+  const answer = async () => {
     response = await fetchFn(url, {
       method,
       body,
       headers: body ? {"content-type": "application/json"} : {},
       credentials: "omit",
       cache: "no-store",
-      referrerPolicy: "no-referrer"
+      referrerPolicy: "no-referrer",
+      signal: controller.signal
     })
     text = await response.text()
+  }
+  try {
+    await Promise.race([answer(), late])
   } catch (_error) {
     throw new Unreachable()
+  } finally {
+    clearTimeout(timer)
   }
   if (response.status >= 500) throw new Unreachable()
   let json

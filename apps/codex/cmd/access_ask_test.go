@@ -7,6 +7,10 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/asn1"
 	"errors"
 	"net"
 	"net/http"
@@ -248,10 +252,14 @@ func TestTheReadmesNginxSiteIsTheTemplates(t *testing.T) {
 }
 
 // personsProxy stands a person's proxy in for cyfr.example.com:8443,
-// serving handler over HTTPS, for every request the check makes.
-func personsProxy(t *testing.T, handler http.Handler) {
+// serving handler over HTTPS, for every request the check makes. Its
+// certificate is trusted here alone, as one a person made is; receipt is the
+// public logs' receipt served beside it, as a public authority's has.
+func personsProxy(t *testing.T, handler http.Handler, receipt ...[]byte) {
 	t.Helper()
-	srv := httptest.NewTLSServer(handler)
+	srv := httptest.NewUnstartedServer(handler)
+	srv.StartTLS()
+	srv.TLS.Certificates[0].SignedCertificateTimestamps = receipt
 	t.Cleanup(srv.Close)
 	client := srv.Client()
 	transport := client.Transport.(*http.Transport).Clone()
@@ -296,8 +304,12 @@ func TestOwnProxyGetsItsSiteAndIsChecked(t *testing.T) {
 		said  string
 	}{
 		{"it serves CYFR", func(t *testing.T) {
-			personsProxy(t, httputil.NewSingleHostReverseProxy(cyfrBehind(t)))
+			personsProxy(t, httputil.NewSingleHostReverseProxy(cyfrBehind(t)), []byte("a public log's receipt"))
 		}, "A CYFR answers at " + home + ": its sign-in page and its live connection both come through.\n"},
+		{"a certificate trusted here alone", func(t *testing.T) {
+			personsProxy(t, httputil.NewSingleHostReverseProxy(cyfrBehind(t)))
+		}, home + " brings CYFR, by a certificate this computer trusts and no public authority issued. " +
+			"A browser on another computer warns and stops, until that computer trusts it too."},
 		{"it drops the upgrade", func(t *testing.T) {
 			next := httputil.NewSingleHostReverseProxy(cyfrBehind(t))
 			personsProxy(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -344,9 +356,39 @@ func TestOwnProxyGetsItsSiteAndIsChecked(t *testing.T) {
 			}
 			const question = "Once your proxy serves " + home + ", check it from here? (yes/no) [yes]: "
 			_, checked, _ := strings.Cut(out.String(), question)
+			if strings.Contains(checked, "everywhere") {
+				t.Errorf("the check speaks for other computers:\n%s", checked)
+			}
 			if !strings.HasPrefix(checked, c.said) || strings.Count(out.String(), question) != len(answers)-1 {
 				t.Errorf("the check said:\n%s\nwant:\n%s", checked, c.said)
 			}
 		})
+	}
+}
+
+// A certificate with a public log's receipt in it, or served beside it, is a
+// public authority's; any other is not, however it is trusted here.
+func TestACertificateIsPublicByItsLogsReceipt(t *testing.T) {
+	with := func(ids ...asn1.ObjectIdentifier) *x509.Certificate {
+		cert := &x509.Certificate{}
+		for _, id := range ids {
+			cert.Extensions = append(cert.Extensions, pkix.Extension{Id: id})
+		}
+		return cert
+	}
+	receipt, names := asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 11129, 2, 4, 2}, asn1.ObjectIdentifier{2, 5, 29, 17}
+	for name, c := range map[string]struct {
+		state  *tls.ConnectionState
+		public bool
+	}{
+		"a receipt in it":             {&tls.ConnectionState{PeerCertificates: []*x509.Certificate{with(names, receipt)}}, true},
+		"a receipt beside it":         {&tls.ConnectionState{PeerCertificates: []*x509.Certificate{with(names)}, SignedCertificateTimestamps: [][]byte{{1}}}, true},
+		"none":                        {&tls.ConnectionState{PeerCertificates: []*x509.Certificate{with(names)}}, false},
+		"a receipt in its issuer's":   {&tls.ConnectionState{PeerCertificates: []*x509.Certificate{with(names), with(receipt)}}, false},
+		"no certificate, nor any TLS": {nil, false},
+	} {
+		if got := publicly(c.state); got != c.public {
+			t.Errorf("%s: public %v", name, got)
+		}
 	}
 }

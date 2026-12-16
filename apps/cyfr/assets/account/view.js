@@ -88,13 +88,12 @@ export function tell(doc, id, error) {
  * A passkey the browser refused: the person cancelled, or this browser
  * holds no passkey the page may use, which the page cannot tell apart.
  */
-const refusedPasskey = (error) => error?.name === "NotAllowedError" || error?.name === "AbortError"
+export const refusedPasskey = (error) => error?.name === "NotAllowedError" || error?.name === "AbortError"
 
 /**
  * Run `action` with `button` disabled, showing what went wrong in the
- * element `errorId`; a page with an element `ways` shows it, the ways on,
- * from the first refused passkey. A request past its time takes no answer,
- * so its button goes.
+ * element `errorId`. A request past its time takes no answer, so its button
+ * goes.
  */
 export async function attempt(doc, button, errorId, action) {
   button.disabled = true
@@ -104,8 +103,6 @@ export async function attempt(doc, button, errorId, action) {
   } catch (error) {
     tell(doc, errorId, error)
     button.hidden = Boolean(error.detail?.request)
-    const ways = $(doc, "ways")
-    if (ways && refusedPasskey(error)) ways.hidden = false
   } finally {
     button.disabled = false
   }

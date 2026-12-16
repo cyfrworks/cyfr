@@ -1026,14 +1026,18 @@ func (s *Shell) say(format string, args ...any) {
 	}
 }
 
-// tell is say for what a page's answer found once its action was done.
-func (s *Shell) tell(ctx context.Context, sentence string) {
+// tell is say for what a page's answer found once its action was done, where
+// still, with one given, answers true: it is asked once no page's action runs
+// and before another can.
+func (s *Shell) tell(ctx context.Context, sentence string, still func() bool) {
 	_, give, ok := s.take(ctx)
 	if !ok {
 		return
 	}
 	defer give()
-	s.say("%s", sentence)
+	if still == nil || still() {
+		s.say("%s", sentence)
+	}
 }
 
 // sentence is what the person reads for a failure, naming this device as

@@ -22,6 +22,7 @@ const X_HOST = new URL(HOME).hostname
 const DIR_HOST = new URL(DIRECTORY).hostname
 const AGENT = "CYFR-App/1"
 const UNUSED = "The passkey was not used. Try again."
+const NOT_OPENED = "The sign-in window could not open the account service's page. Check this computer's connection, then try again."
 
 // Window `w` given a fresh virtual authenticator holding `credentials`, and
 // the focus a ceremony needs; an authenticator lives in the page it was
@@ -69,11 +70,16 @@ async function open(passphrase) {
 }
 
 // The account window `a` sent to `url` by its own page: whether main ended
-// the opening, closing the window, with nobody signed in.
+// the opening, closing the window, with nobody signed in and the sign-in,
+// shown anew, saying so.
 async function ends(a, url) {
   await js(a.webContents, `location.href = ${literal(url)}; 1`)
   const closed = await waitFor(() => !accountWindow(), "the account window closed by main", 20_000).catch(() => false)
-  return closed === true && !rail()
+  const told = await waitFor(async () => {
+    const w = await signInPage()
+    return (await js(w.webContents, `document.querySelector(".notice")?.textContent.trim()`)) === NOT_OPENED
+  }, "the sign-in saying the window did not open its page", 20_000).catch(() => false)
+  return closed === true && told === true && !rail()
 }
 
 // A frame of `url` made in the account window `a`'s page: whether the engine
@@ -208,7 +214,7 @@ async function accountPhase() {
   await client.webContents.debugger.sendCommand("WebAuthn.clearCredentials", {authenticatorId: authenticator})
   await section(second, ["ask"])
   await js(second, `document.querySelector("#use-passkey").click(); 1`)
-  await waitFor(() => js(second, `!document.querySelector("#ways").hidden && !document.querySelector("#offer-way").hidden`), "the offer to make a passkey")
+  await waitFor(() => js(second, `!document.querySelector("#offer-way").hidden`), "the offer to make a passkey")
   await js(second, `document.querySelector("#offer-start").click(); 1`)
   await section(second, ["offer"])
   await js(second, `document.querySelector("#offer-name").value = ${literal(NAME)}; document.querySelector("#offer-make").click(); 1`)

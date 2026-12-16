@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -1099,6 +1100,94 @@ func TestAClosedWindowsKeyIsErased(t *testing.T) {
 	a.AccountClosed(m.ID)
 	if !erased(key) {
 		t.Fatal("the key is still open")
+	}
+}
+
+// A window that did not open its page is told on the sign-in's page, once,
+// with its key erased; one the person closed says nothing, and the end of an
+// opening before the live one changes nothing.
+func TestAWindowThatDidNotOpenItsPageIsTold(t *testing.T) {
+	const said = "The sign-in window could not open the account service's page. Check this computer's connection, then try again."
+	accounts := accounttest.New(t)
+	a := signingApp(t, accounts, t.TempDir(), false)
+	m, _ := a.window(t, shell.WayRecovery, nil)
+	a.AccountClosed(m.ID)
+	a.quiet(t)
+	if page := a.page(); strings.Contains(page, said) {
+		t.Fatalf("a window the person closed says:\n%s", page)
+	}
+	m, _ = a.window(t, shell.WayRecovery, nil)
+	a.mu.Lock()
+	key := a.opening.key
+	a.mu.Unlock()
+	a.AccountFailed(m.ID - 1)
+	a.quiet(t)
+	if erased(key) {
+		t.Fatal("an opening before it ended the live one")
+	}
+	a.AccountFailed(m.ID)
+	if page := a.refusedOn(t); !strings.Contains(page, said) {
+		t.Fatalf("a window that did not open its page says:\n%s", page)
+	}
+	if !erased(key) {
+		t.Fatal("the key is still open")
+	}
+	a.AccountFailed(m.ID)
+	a.quiet(t)
+}
+
+// An opening that failed while another was begun on the same pages says nothing
+// and has main show nothing: the sign-in shown again would close the window of
+// the one after it.
+func TestAnOpeningThatFailedEndsNoneBegunSince(t *testing.T) {
+	accounts := accounttest.New(t)
+	a := signingApp(t, accounts, t.TempDir(), false)
+	old, _ := a.window(t, shell.WayPasskey, nil)
+	waiting, resume := make(chan struct{}), make(chan struct{})
+	a.Client = &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+		close(waiting)
+		<-resume
+		return http.DefaultTransport.RoundTrip(r)
+	})}
+	go a.press("/window", url.Values{"way": {shell.WayRecovery}})
+	select {
+	case <-waiting:
+	case <-time.After(5 * time.Second):
+		close(resume)
+		t.Fatal("second opening never requested config")
+	}
+	failed := make(chan struct{})
+	go func() { a.AccountFailed(old.ID); close(failed) }()
+	deadline := time.After(3 * time.Second)
+	for {
+		a.mu.Lock()
+		taken := a.opening == nil
+		a.mu.Unlock()
+		if taken {
+			break
+		}
+		select {
+		case <-deadline:
+			close(resume)
+			t.Fatal("not taken")
+		default:
+			runtime.Gosched()
+		}
+	}
+	close(resume)
+	select {
+	case <-failed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("first opening never returned")
+	}
+	first := a.next(t)
+	if first.Type != TypeAccount || first.ID == old.ID {
+		t.Fatalf("did not open the second: %s", first.Type)
+	}
+	select {
+	case msg := <-a.sent:
+		t.Errorf("after window %d, %s from failed window %d", first.ID, msg.Type, old.ID)
+	default:
 	}
 }
 

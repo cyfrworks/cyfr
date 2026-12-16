@@ -66,6 +66,7 @@ function reset({relaunch = false} = {}) {
   world.log = []
   world.holdPages = false
   world.heldPages = []
+  world.stalled = false
   world.connections = []
   world.closingConnections = () => Promise.resolve()
   world.popups = []
@@ -123,6 +124,8 @@ class Contents extends EventEmitter {
     const inPage = !!this.url && url.includes("#") && this.url.split("#")[0] === url.split("#")[0]
     this.emit("did-start-navigation", {url, isMainFrame: true, isSameDocument: inPage})
     this.url = url
+    // A page whose answer never comes (world.stalled).
+    if (world.stalled) return new Promise(() => {})
     const land = () => {
       if (inPage) return this.emit("did-navigate-in-page", {}, url, true)
       this.entries.push(url)
@@ -196,7 +199,7 @@ class BrowserWindow extends EventEmitter {
   show() {}
   maximize() { this.maximized = true }
   restore() {}
-  focus() {}
+  focus() { this.focused = (this.focused ?? 0) + 1 }
 }
 
 // A view, in world.windows beside the windows: the rail's or the
@@ -420,7 +423,7 @@ mock.module("node:child_process", {exports: {spawn: (_program, args, options) =>
   world.spawnedIn.push(options.cwd ?? null)
   return (child = cyfr())
 }}})
-const {RESTART_WAIT_MS, startApp} = await import("../src/app.js")
+const {ACCOUNT_WITHIN_MS, RESTART_WAIT_MS, startApp} = await import("../src/app.js")
 
 // A turn of the event loop: what main does on a line or an event is done.
 const settled = () => new Promise((resolve) => setImmediate(resolve))
@@ -709,6 +712,7 @@ async function signingIn(id = 1, url = OPENED) {
 // What cyfr heard of the account window.
 const told = () => child.heard.filter((m) => m.type.startsWith("account-"))
 const closedOf = (id) => [{version: VERSION, type: "account-closed", id}]
+const failedOf = (id) => [{version: VERSION, type: "account-failed", id}]
 // The page's own change of its address to `url`, loading nothing, as the
 // engine reports it.
 function landsAt(w, url) {
@@ -835,7 +839,7 @@ test("however the account window reaches another address, it is refused and the 
       await settled()
       assert.ok(asked(raised).every((event) => event.prevented), `${how}, ${why}: nothing of it is requested`)
       assert.ok(w.destroyed, `${how}, ${why}: the window closed`)
-      assert.deepEqual(told(), closedOf(6), `${how}, ${why}`)
+      assert.deepEqual(told(), failedOf(6), `${how}, ${why}`)
       assert.equal(content().webContents.url, SIGN_IN_PAGE, `${how}, ${why}: the sign-in stays`)
     }
     for (const own of [OPENED, `${ACCOUNT}/account/recover#${FRAGMENT}`]) {
@@ -894,7 +898,7 @@ test("an answer is cyfr's only from the window of the opening still live: a load
     const w = await signingIn(2)
     assert.ok(navigate(w, ANSWER, how).prevented, how)
     await settled()
-    assert.deepEqual(told(), closedOf(2), how)
+    assert.deepEqual(told(), failedOf(2), how)
   }
   const old = await signingIn(1)
   child.say({type: "account", id: 2, url: OPENED})
@@ -916,19 +920,19 @@ test("an answer is cyfr's only from the window of the opening still live: a load
   }
 })
 
-test("the account window closed by the person, its page lost or not loaded, tells cyfr account-closed once, and main's own close tells nothing", async () => {
-  for (const [why, ends] of Object.entries({
-    "closed by the person": (w) => w.destroy(),
-    lost: (w) => w.webContents.emit("render-process-gone", {}, {reason: "killed"}),
-    "not loaded": (w) => fails(w, OPENED, -105)
-  })) {
+test("the account window closed by the person tells cyfr account-closed once, its page lost or not loaded account-failed, and main's own close tells nothing", async () => {
+  for (const [why, ends, heard] of [
+    ["closed by the person", (w) => w.destroy(), closedOf(8)],
+    ["lost", (w) => w.webContents.emit("render-process-gone", {}, {reason: "killed"}), failedOf(8)],
+    ["not loaded", (w) => fails(w, OPENED, -105), failedOf(8)]
+  ]) {
     const w = await signingIn(8)
     ends(w)
     await turns()
     assert.ok(w.destroyed, why)
     w.emit("closed")
     await settled()
-    assert.deepEqual(told(), closedOf(8), why)
+    assert.deepEqual(told(), heard, why)
     assert.equal(content().webContents.url, SIGN_IN_PAGE, `${why}: the sign-in stays`)
     assert.deepEqual(world.boxes, [], `${why}: what it means is the sign-in's to say`)
     assert.ok(!child.killed, why)
@@ -947,6 +951,86 @@ test("the account window closed by the person, its page lost or not loaded, tell
     assert.ok(w.destroyed, why)
     assert.deepEqual(told(), [], why)
   }
+})
+
+// The engine's word that a page is ready to show does not always come on a
+// Wayland desktop, so no window waits for it (ready-to-show).
+test("the account window, Update CYFR's and main's last word each show as they are made", async () => {
+  const shows = (w, what) => {
+    assert.ok(w, what)
+    assert.notEqual(w.options.show, false, what)
+    assert.equal(w.listenerCount("ready-to-show"), 0, what)
+  }
+  shows(await signingIn(), "the account window")
+  await signedIn()
+  press("http://127.0.0.1:7340/rail/update")
+  await settled()
+  shows(updateWindow(), "Update CYFR's")
+  child.emit("exit", 1, null)
+  await settled()
+  shows(world.windows.find((w) => !w.destroyed && w.webContents.url.startsWith("data:text/html")), "main's last word")
+})
+
+test("an account window whose page has not loaded in time is closed as failed, and no other", async () => {
+  for (const [why, stalled, closes, heard] of [["never loaded", true, false, failedOf(8)], ["loaded", false, false, []],
+    ["closed by the person first", true, true, closedOf(8)]]) {
+    await started({account: false})
+    mock.timers.enable({apis: ["setTimeout"]})
+    try {
+      world.stalled = stalled
+      child.say({type: "account", id: 8, url: OPENED})
+      await turns()
+      const w = accountWindow()
+      mock.timers.tick(ACCOUNT_WITHIN_MS - 1)
+      await turns()
+      assert.ok(!w.destroyed, why)
+      assert.deepEqual(told(), [], why)
+      if (closes) w.destroy()
+      mock.timers.tick(1)
+      await turns()
+      assert.equal(w.destroyed, stalled, why)
+      assert.deepEqual(told(), heard, why)
+    } finally {
+      mock.timers.reset()
+    }
+  }
+})
+
+test("the account window's limit begins anew with each page it loads: the recovery page that never comes ends it as failed", async () => {
+  await started({account: false})
+  mock.timers.enable({apis: ["setTimeout"]})
+  try {
+    child.say({type: "account", id: 9, url: OPENED})
+    await turns()
+    const w = accountWindow()
+    const recover = `${ACCOUNT}/account/recover#${FRAGMENT}`
+    world.stalled = true
+    void w.webContents.loadURL(recover)
+    await turns()
+    mock.timers.tick(ACCOUNT_WITHIN_MS - 1)
+    // A frame's load in that page, or a move within it, begins nothing anew.
+    w.webContents.emit("did-start-navigation", {url: recover, isMainFrame: false, isSameDocument: false})
+    w.webContents.emit("did-start-navigation", {url: recover, isMainFrame: true, isSameDocument: true})
+    await turns()
+    assert.equal(w.destroyed, false, "it still has the rest of its time")
+    mock.timers.tick(1)
+    await turns()
+    assert.deepEqual([w.destroyed, told()], [true, failedOf(9)])
+  } finally {
+    mock.timers.reset()
+  }
+})
+
+// The app's window may have taken the keyboard since the window was made.
+test("Update CYFR's window is given the keyboard once its page is there", async () => {
+  await signedIn()
+  press("http://127.0.0.1:7340/rail/update")
+  await turns()
+  const w = updateWindow()
+  assert.equal(w.focused, 1, "once")
+  press("http://127.0.0.1:7340/rail/update")
+  await turns()
+  assert.equal(w.focused, 2, "and at each press that brings it forward")
 })
 
 test("a load of the account window given up, or a frame's that failed, ends nothing", async () => {

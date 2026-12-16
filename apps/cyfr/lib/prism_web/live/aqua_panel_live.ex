@@ -129,7 +129,8 @@ defmodule PrismWeb.AquaPanelLive do
 
   The shell opens it, `{:open, tab, ref}`, for a canvas's settings: `ref`
   a pick, or nil for the thread on screen; `tab` `:list`, which shows the
-  list (the hook moves the focus into it), `:aqua`, an External thread's Aqua tab, or `:chat`, its chat
+  thread `ref` names alone, or with none the list (the hook moves the focus
+  into it), `:aqua`, an External thread's Aqua tab, or `:chat`, its chat
   tab, the list when no External thread is picked. A `ref` naming none of
   the person's threads opens on the pick.
 
@@ -980,11 +981,7 @@ defmodule PrismWeb.AquaPanelLive do
   defp drop_other_pick(%{assigns: %{pending: {subject, _to}}} = socket, subject), do: socket
   defp drop_other_pick(socket, _subject), do: assign(socket, :pending, nil)
 
-  # An External thread shown on the tab `to`, or on its chat with the list
-  # before it.
-  defp land(socket, "list"),
-    do: socket |> assign(pending: nil, to: "chat") |> list_threads()
-
+  # An External thread shown on the tab `to`.
   defp land(socket, to), do: assign(socket, pending: nil, to: to, showing: "thread")
 
   # The list before the person, whole.
@@ -1142,12 +1139,20 @@ defmodule PrismWeb.AquaPanelLive do
   end
 
   defp created(socket, creating, {:error, reason}) do
-    sentence = "Could not start the group: #{error_message(reason)}"
+    sentence = "Could not start the group: #{not_started(reason)}"
 
     if creating == :followed,
       do: assign(socket, :error, sentence),
       else: said_late(socket, sentence)
   end
+
+  # Someone with no name yet has one way into the group: its own link.
+  defp not_started(:handle_not_found),
+    do:
+      "No one has that @name yet. Check the spelling, or start without them and send them the " <>
+        "group's Invitation link."
+
+  defp not_started(reason), do: error_message(reason)
 
   defp said_late(socket, sentence), do: update(socket, :late, &(&1 ++ [sentence]))
 
@@ -1718,6 +1723,9 @@ defmodule PrismWeb.AquaPanelLive do
   # open or not, where no `ref` leaves an open panel as it is.
   defp open_at(socket, tab, ref) do
     case own_thread(socket, ref) do
+      %{} when tab == :list ->
+        open_on(socket, ref)
+
       %{} ->
         socket |> open_on(ref) |> on_tab(tab)
 
@@ -1727,15 +1735,23 @@ defmodule PrismWeb.AquaPanelLive do
             do: socket,
             else: open_on(socket, nil)
 
-        if shared?(ref) do
-          socket
-          |> pick_external(ref, to_string(tab))
-          |> then(&if(tab == :list, do: on_tab(&1, :list), else: &1))
-        else
-          on_tab(socket, tab)
+        cond do
+          not shared?(ref) ->
+            on_tab(socket, tab)
+
+          tab == :list ->
+            socket |> assign(:error, nil) |> pick_external(ref, "chat") |> refused_in_sight()
+
+          true ->
+            pick_external(socket, ref, to_string(tab))
         end
     end
   end
+
+  # A thread named and not opened is refused in the list, which the hand
+  # shows alone.
+  defp refused_in_sight(%{assigns: %{error: nil}} = socket), do: socket
+  defp refused_in_sight(socket), do: list_threads(socket)
 
   defp on_tab(socket, :list), do: list_threads(socket)
 
