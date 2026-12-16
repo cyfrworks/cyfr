@@ -955,6 +955,11 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
       ? spawn(cyfr, ["internal", "screen-shell"], {cwd: screen, stdio: ["pipe", "pipe", "pipe"]})
       : spawn(cyfr, ["desktop-serve"], {stdio: ["pipe", "pipe", "pipe"], windowsHide: true})
     child = mine
+    // A cyfr that ended before it read what main wrote it, as one that finds
+    // its port taken does, is no error of main's, which the engine would
+    // show a person in a dialog of its own that stops the app: its exit says
+    // why it ended.
+    mine.stdin.on("error", () => {})
     const heard = (event) => {
       if (child === mine) on(event)
     }

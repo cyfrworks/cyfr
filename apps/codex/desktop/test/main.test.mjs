@@ -1071,6 +1071,21 @@ async function onEachSystem(check) {
   }
 }
 
+// With its port taken cyfr ends before it reads its first message, and the
+// write of it then fails, after main has gone on.
+test("a cyfr that ended before it read what main wrote it is told by its own sentence, and by no error of main's", async () => {
+  reset()
+  const said = []
+  startApp({cyfr: "/opt/cyfr/resources/cyfr", keyStore: true, say: (line) => said.push(line)})
+  await settled()
+  child.stdin.emit("error", Object.assign(new Error("write EPIPE"), {code: "EPIPE"}))
+  child.stderr.write("Error: another program holds 127.0.0.1:7340\n")
+  await settled()
+  child.emit("exit", 1, null)
+  await settled()
+  assert.deepEqual(said, ["cyfr ended: another program holds 127.0.0.1:7340"])
+})
+
 test("on macOS and Windows the app keeps its key under the system's key store by itself, and on Linux it asks that store nothing", () =>
   onEachSystem((system) => {
     const uses = system !== "linux"
