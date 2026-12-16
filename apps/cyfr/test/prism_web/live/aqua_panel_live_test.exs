@@ -4232,7 +4232,8 @@ defmodule PrismWeb.AquaPanelLiveTest do
       assert Enum.sort(for %{status: "active", user_id: id} <- people, do: id) ==
                Enum.sort([user.user_id, other.user_id, wren.user_id])
 
-      assert [^identifier] = for(%{status: "invited", identifier: id} <- people, do: id)
+      assert [{^identifier, "@newcomer"}] =
+               for(%{status: "invited"} = who <- people, do: {who.identifier, who[:name]})
 
       Cyfr.Test.Sandbox.end_views()
     end
@@ -4286,9 +4287,9 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
     # The registry holds the handle's answer until the test releases it, so
     # the person goes on while their group starts.
-    test "while a group starts there is no Cancel, and the account checked is invited by that one answer",
+    test "while a group starts there is no Cancel, and a handle the registry refuses after its check is said, the group made",
          %{conn: conn, user: user} do
-      %{panel: panel, held: held, identifier: identifier} = starting!(conn)
+      %{panel: panel, held: held} = starting!(conn)
 
       try do
         refute has_element?(panel, "#new-group-toggle")
@@ -4302,8 +4303,8 @@ defmodule PrismWeb.AquaPanelLiveTest do
       garden = started(user, "Garden")
       external!(panel, garden)
       {:ok, people} = Sanctum.SharedThreads.people(instance(), user.user_id, garden.id)
-      assert [^identifier] = for(%{status: "invited", identifier: id} <- people, do: id)
-      refute has_element?(panel, "#aqua-panel-error")
+      assert [] = for(%{status: "invited"} = invited <- people, do: invited)
+      assert has_element?(panel, "#aqua-panel-error", "Not added: slow-name (No account with")
       assert has_element?(panel, "#new-group-toggle", "New group")
 
       Cyfr.Test.Sandbox.end_views()
@@ -4399,7 +4400,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
       |> render_submit()
 
       assert_receive {:held, held}, 5_000
-      %{desktop: desktop, panel: panel, held: held, identifier: identifier}
+      %{desktop: desktop, panel: panel, held: held}
     end
 
     test "a person ticked whose admission ended is said by name, never by id, and the group is made",

@@ -1101,15 +1101,16 @@ defmodule PrismWeb.AquaPanelLive do
   end
 
   # The account the handle typed names, none for a box left empty: asked
-  # before anything is made, so a misspelt handle leaves no group, and
-  # once, so the account checked is the one invited.
+  # before anything is made, so a misspelt handle leaves no group. They are
+  # added by the handle itself, which names them in the door's request and
+  # the group's list; an add refused after that is said, the group made.
   defp account(_ctx, ""), do: {:ok, []}
 
   defp account(ctx, typed) do
     handle = String.trim_leading(typed, "@")
 
-    with {:ok, identifier} <- Sanctum.Handle.identifier(ctx.instance, handle),
-         do: {:ok, [{handle, %{"identifier" => identifier}}]}
+    with {:ok, _identifier} <- Sanctum.Handle.identifier(ctx.instance, handle),
+         do: {:ok, [{handle, %{"handle" => handle}}]}
   end
 
   # The refusal of a person no longer admitted names their id, which the
