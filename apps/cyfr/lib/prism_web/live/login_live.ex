@@ -608,36 +608,22 @@ defmodule PrismWeb.LoginLive do
     ~H"""
     <.flash_group flash={@flash} />
     <div
-      class="min-h-screen flex items-center justify-center bg-gray-950"
+      class="min-h-screen flex items-center justify-center bg-gray-950 px-4 py-8"
       data-account-directory={Sanctum.directory_url()}
     >
       <div class="max-w-md w-full space-y-8">
-        <div class="text-center">
+        <div class="text-center space-y-3">
+          <img
+            src={~p"/images/logo.jpg"}
+            alt="Aqua"
+            class="h-14 w-14 rounded-full mx-auto ring-2 ring-indigo-400/30"
+          />
           <p class="text-sm text-indigo-300/70 uppercase tracking-[0.3em] mb-4">
             Dear Alchemist&hellip;
           </p>
           <h1 class="text-3xl md:text-4xl font-extrabold tracking-tight text-indigo-200/80 leading-tight">
             Welcome to <span class="text-indigo-300">CYFR</span>,<br /> your secure personal foundry.
           </h1>
-        </div>
-
-        <div class="flex items-start gap-3">
-          <img
-            src={~p"/images/logo.jpg"}
-            alt="Aqua"
-            class="h-10 w-10 rounded-full shrink-0 mt-1 ring-2 ring-indigo-400/30"
-          />
-          <div class="flex-1 min-w-0">
-            <div class="text-[10px] text-indigo-300/60 tracking-wider mb-1.5">Aqua</div>
-            <div class="relative bg-gray-900 rounded-lg rounded-tl-none px-4 py-3">
-              <div class="absolute -left-2 top-3 w-0 h-0 border-t-[6px] border-t-transparent border-b-[6px] border-b-transparent border-r-[8px] border-r-gray-900">
-              </div>
-              <p class="text-sm text-gray-300 leading-relaxed">
-                <span class="font-semibold text-white">Aqua</span>, your trusted assistant,
-                is at your service&mdash;ready to forge your brilliance into reality.
-              </p>
-            </div>
-          </div>
         </div>
 
         <%!-- The system layer's hop to the account pages, and the return
