@@ -255,8 +255,9 @@ defmodule PrismWeb.AquaPanelLive do
       # what is typed, so no redraw of the list empties it, and the people
       # ticked, each as `people` held them, so no search unticks one.
       |> assign(:group, nil)
-      # A group being made, until its answer comes.
-      |> assign(:creating?, false)
+      # Where the person stood as they pressed Start (`place/1`), until the
+      # group's answer comes; nil while none is being made.
+      |> assign(:creating, nil)
       |> assign(:error, nil)
       # The names a new group could not add, each with why, until each is
       # added there, the person leaves it or turns to another thread, or it
@@ -1062,6 +1063,13 @@ defmodule PrismWeb.AquaPanelLive do
     end
   end
 
+  # Where the person is: the panel open or not, and the thread it, the
+  # screen and a pick still waiting on the shell are at.
+  defp place(assigns) do
+    {assigns.open, assigns.screen, assigns.pending, assigns.external && assigns.external.id,
+     assigns.thread && assigns.thread.id}
+  end
+
   # The group and its people, off the event and run to its end: a thread
   # made, or a person added, stays made if the person leaves.
   defp create(%{assigns: %{group: group}} = socket) do
@@ -1069,7 +1077,7 @@ defmodule PrismWeb.AquaPanelLive do
     tag = CyfrWeb.ContextGuard.capture(ctx)
 
     socket
-    |> assign(:creating?, true)
+    |> assign(:creating, place(socket.assigns))
     |> assign(:error, nil)
     |> start_async(
       :create,
@@ -1079,11 +1087,8 @@ defmodule PrismWeb.AquaPanelLive do
   end
 
   defp made(ctx, %{title: title, handle: typed, picked: picked}) do
-    handle = typed |> String.trim() |> String.trim_leading("@")
-
-    with :ok <- account_holds(ctx, handle),
+    with {:ok, invited} <- account(ctx, String.trim(typed)),
          {:ok, %{id: id}} <- call_tool(ctx, "shared_thread.create", %{"title" => title}) do
-      invited = if handle == "", do: [], else: [{handle, %{"handle" => handle}}]
       people = for person <- picked, do: {person.name, %{"user_id" => person.user_id}}
 
       unadded =
@@ -1091,15 +1096,20 @@ defmodule PrismWeb.AquaPanelLive do
             {:error, reason} <- [call_tool(ctx, "shared_thread.add", Map.put(who, "thread", id))],
             do: {name, unadded_reason(reason)}
 
-      {:ok, id, unadded}
+      {:ok, %{id: id, title: title, unadded: unadded}}
     end
   end
 
-  # Asked before anything is made, so a misspelt handle leaves no group.
-  defp account_holds(_ctx, ""), do: :ok
+  # The account the handle typed names, none for a box left empty: asked
+  # before anything is made, so a misspelt handle leaves no group, and
+  # once, so the account checked is the one invited.
+  defp account(_ctx, ""), do: {:ok, []}
 
-  defp account_holds(ctx, handle) do
-    with {:ok, _identifier} <- Sanctum.Handle.identifier(ctx.instance, handle), do: :ok
+  defp account(ctx, typed) do
+    handle = String.trim_leading(typed, "@")
+
+    with {:ok, identifier} <- Sanctum.Handle.identifier(ctx.instance, handle),
+         do: {:ok, [{handle, %{"identifier" => identifier}}]}
   end
 
   # The refusal of a person no longer admitted names their id, which the
@@ -1107,15 +1117,21 @@ defmodule PrismWeb.AquaPanelLive do
   defp unadded_reason({:not_found, "Person", _user_id}), do: "no longer on this CYFR"
   defp unadded_reason(reason), do: error_message(reason)
 
-  defp created(socket, {:ok, id, unadded}) do
-    socket
-    |> assign(:group, nil)
-    |> read_external()
-    |> pick_external(id, "chat")
-    |> assign(:unadded, unadded)
+  # A group made is turned to while the person is where they pressed Start;
+  # one who closed the panel or picked another thread since stays there, and
+  # the group only joins their list. A refusal is said either way.
+  defp created(socket, pressed_at, {:ok, %{id: id, title: title, unadded: unadded}}) do
+    stayed? = place(socket.assigns) == pressed_at
+    socket = socket |> assign(:group, nil) |> read_external()
+
+    cond do
+      stayed? -> socket |> pick_external(id, "chat") |> assign(:unadded, unadded)
+      unadded == [] -> socket
+      true -> assign(socket, :error, "In #{title}: #{not_added(unadded)}")
+    end
   end
 
-  defp created(socket, {:error, reason}),
+  defp created(socket, _pressed_at, {:error, reason}),
     do: assign(socket, :error, "Could not start the group: #{error_message(reason)}")
 
   # The names a new group could not add, each with why.
@@ -1246,7 +1262,11 @@ defmodule PrismWeb.AquaPanelLive do
     {:noreply, show_list(socket, %{people_name: name})}
   end
 
-  # New group, or its Cancel, which lets go of what was ticked and typed.
+  # New group, or its Cancel, which lets go of what was ticked and typed; a
+  # group being made is cancelled no more.
+  def handle_event("toggle_group", _params, %{assigns: %{creating: {_, _, _, _, _}}} = socket),
+    do: {:noreply, socket}
+
   def handle_event("toggle_group", _params, socket) do
     group = if is_nil(socket.assigns.group), do: %{title: "", handle: "", picked: []}
     {:noreply, assign(socket, :group, group)}
@@ -1276,7 +1296,7 @@ defmodule PrismWeb.AquaPanelLive do
   # Start: the registry is asked for a handle typed, so the group is made
   # off the panel's process (`create/1`): the browser gives up on an event
   # it waits on for 30 seconds.
-  def handle_event("start_group", params, %{assigns: %{group: %{}, creating?: false}} = socket),
+  def handle_event("start_group", params, %{assigns: %{group: %{}, creating: nil}} = socket),
     do: {:noreply, socket |> typed(params) |> create()}
 
   def handle_event("start_group", _params, socket), do: {:noreply, socket}
@@ -1405,9 +1425,9 @@ defmodule PrismWeb.AquaPanelLive do
   def handle_async(:create, {:ok, {tag, made}}, socket),
     do:
       CyfrWeb.ContextGuard.deliver(
-        assign(socket, :creating?, false),
+        assign(socket, :creating, nil),
         tag,
-        &{:noreply, created(&1, made)}
+        &{:noreply, created(&1, socket.assigns.creating, made)}
       )
 
   # Only the server stopping ends it (`run_to_end/2`).
@@ -2035,6 +2055,7 @@ defmodule PrismWeb.AquaPanelLive do
               <div class="flex items-center justify-between pr-2">
                 <p id="aqua-panel-people-heading" class={heading_class()}>People</p>
                 <button
+                  :if={is_nil(@creating)}
                   type="button"
                   id="new-group-toggle"
                   phx-click="toggle_group"
@@ -2153,10 +2174,10 @@ defmodule PrismWeb.AquaPanelLive do
                 </label>
                 <button
                   type="submit"
-                  disabled={@creating?}
+                  disabled={@creating != nil}
                   class="min-h-6 rounded bg-accent-primary px-2 py-1 text-xs text-white hover:bg-accent-hover disabled:opacity-50"
                 >
-                  {if @creating?, do: "Starting…", else: "Start"}
+                  {if @creating, do: "Starting…", else: "Start"}
                 </button>
               </form>
             </section>

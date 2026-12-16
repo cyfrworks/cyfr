@@ -4262,6 +4262,146 @@ defmodule PrismWeb.AquaPanelLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    test "an @ alone, or spaces and one, is no handle and makes no group", %{
+      conn: conn,
+      user: user
+    } do
+      {panel, _html} = open_panel(desktop!(conn))
+      panel |> element("#new-group-toggle") |> render_click()
+
+      for typed <- ["@", "  @ "] do
+        panel
+        |> form("#new-group", %{"title" => "Garden", "handle" => typed})
+        |> render_submit()
+
+        render_async(panel, 5_000)
+        assert has_element?(panel, "#aqua-panel-error", "That is not a handle")
+        {:ok, threads} = Sanctum.SharedThreads.list(instance(), user.user_id)
+        refute Enum.any?(threads, &(&1.title == "Garden"))
+        panel |> element(~s(#aqua-panel-error button[aria-label="Dismiss"])) |> render_click()
+      end
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # The registry holds the handle's answer until the test releases it, so
+    # the person goes on while their group starts.
+    test "while a group starts there is no Cancel, and the account checked is invited by that one answer",
+         %{conn: conn, user: user} do
+      %{panel: panel, held: held, identifier: identifier} = starting!(conn)
+
+      try do
+        refute has_element?(panel, "#new-group-toggle")
+        render_click(panel, "toggle_group", %{})
+        assert has_element?(panel, "#new-group button[disabled]", "Starting…")
+      after
+        send(held, :release)
+      end
+
+      render_async(panel, 5_000)
+      garden = started(user, "Garden")
+      external!(panel, garden)
+      {:ok, people} = Sanctum.SharedThreads.people(instance(), user.user_id, garden.id)
+      assert [^identifier] = for(%{status: "invited", identifier: id} <- people, do: id)
+      refute has_element?(panel, "#aqua-panel-error")
+      assert has_element?(panel, "#new-group-toggle", "New group")
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "a group made after the person picked another thread only joins the list, and who it could not add is said",
+         %{conn: conn, user: user, team: team} do
+      # No one fits beside the maker.
+      Sanctum.Test.Settings.put("max_people_per_thread", 1)
+      %{desktop: desktop, panel: panel, held: held} = starting!(conn)
+
+      try do
+        panel |> element("#shared-thread-#{team.id} button") |> render_click()
+        external!(panel, team)
+      after
+        send(held, :release)
+      end
+
+      render_async(panel, 5_000)
+      render(desktop)
+      garden = started(user, "Garden")
+      assert has_element?(panel, "#shared-thread-#{garden.id}", "Garden")
+      assert has_element?(panel, ~s(#shared-thread-#{team.id} button[aria-current="true"]))
+      assert has_element?(panel, "#aqua-panel-external-name", team.title)
+      assert has_element?(panel, "#aqua-panel-error", "In Garden: Not added: slow-name (")
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "a group made after the person closed the panel only joins the list, and the panel stays closed",
+         %{conn: conn, user: user} do
+      %{desktop: desktop, panel: panel, held: held} = starting!(conn)
+
+      try do
+        panel |> element("#aqua-panel-button") |> render_click()
+      after
+        send(held, :release)
+      end
+
+      render_async(panel, 5_000)
+      render(desktop)
+      garden = started(user, "Garden")
+      assert has_element?(panel, "#shared-thread-#{garden.id}", "Garden")
+      assert has_element?(panel, ~s(#aqua-panel-button[aria-expanded="false"]))
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    defp started(user, title) do
+      {:ok, threads} = Sanctum.SharedThreads.list(instance(), user.user_id)
+      assert [thread] = Enum.filter(threads, &(&1.title == title))
+      thread
+    end
+
+    # Start pressed on "Garden" with the handle of an account no person here
+    # holds, whose first answer the registry holds (`held`) and every later
+    # one refuses.
+    defp starting!(conn) do
+      alias Sanctum.Test.RegistryStub
+
+      %{dir: dir} = Sanctum.Test.DirectoryServer.member!(test_user().user_id)
+      %{identifier: identifier} = Sanctum.Test.DirectoryServer.account!(dir.dir, dir.url)
+      test = self()
+      asked = :atomics.new(1, [])
+
+      RegistryStub.start!(fn %{method: "GET", path: "/v1/handles/slow-name"} ->
+        if :atomics.add_get(asked, 1, 1) == 1 do
+          send(test, {:held, self()})
+
+          receive do
+            :release -> :ok
+          end
+
+          {200,
+           RegistryStub.answer(%{
+             "protocol" => Prima.HandleAnswer.protocol(),
+             "registry" => RegistryStub.host(),
+             "handle" => "slow-name",
+             "identifier" => identifier,
+             "directory" => dir.url
+           })}
+        else
+          RegistryStub.refusal(:handle_not_found)
+        end
+      end)
+
+      desktop = desktop!(conn)
+      {panel, _html} = open_panel(desktop)
+      panel |> element("#new-group-toggle") |> render_click()
+
+      panel
+      |> form("#new-group", %{"title" => "Garden", "handle" => "@slow-name"})
+      |> render_submit()
+
+      assert_receive {:held, held}, 5_000
+      %{desktop: desktop, panel: panel, held: held, identifier: identifier}
+    end
+
     test "a person ticked whose admission ended is said by name, never by id, and the group is made",
          %{conn: conn, user: user} do
       who = test_user(%{name: "Lee #{System.unique_integer([:positive])}"})
