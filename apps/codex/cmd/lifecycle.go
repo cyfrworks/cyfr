@@ -576,7 +576,7 @@ const (
 // anything is written, so a run declined, refused or interrupted there
 // leaves the folder as it was, and makes none where there was none. Then
 // the start: an ordinary CYFR's, reached from this computer with the link
-// on, ends on its ways in (runUp); a hosting machine's on the command that
+// on, ends on its next step (runUp); a hosting machine's on the command that
 // makes a CYFR (startHosting). An interrupt after the first write ends the
 // run there (firstRunInterrupted). A folder with no compose file, which
 // a development build downloads none of, is set up and not started.
@@ -1303,9 +1303,9 @@ On Ubuntu 26.04 with AppArmor on, before it writes anything, it offers the AppAr
 
 .env gets the stack's keys: CYFR_SECRET_KEY_BASE, CYFR_LOCUS_BACKENDS_KEY, CYFR_SETUP_TOKEN, the runtime root CYFR_LOCUS_RUNTIME_ROOT with the LOCUS_RUNTIME_KEY derived from it for LOCUS_RUNTIME_SERVICE_ID (wrk_locus unless .env names another), CYFR_LOCUS_BUILDS_KEY, so builds are on, CYFR_CRYPTO_KEYRING, the keyring CYFR seals its data at rest with, which cyfr does not start without and nothing derives, CYFR_INSTANCE_ID, the id that names this CYFR and that its database records, and the tunnel key: CYFR_LINK_KEY, its private half and pre-shared key, and CYFR_LINK_PUBLIC, its public half, which names CYFR's private address, http://h-<16 letters and digits>.localhost:<CYFR_PORT>, the address this computer reaches it at whatever its browser address. CYFR_SETUP_TOKEN is the key of the setup link, <CYFR address>/setup#<token>: opened once CYFR is up, it sets up CYFR's first person, who administers it, with their account, and once someone is set up it opens nothing. It also assigns CYFR_CORS_ALLOWED_ORIGINS the empty allowlist, since cyfr serves Prism, the API, /mcp and the tinctures from its own origin and no browser client of this stack is cross-origin.
 
-The first run asks nothing of how CYFR is reached: CYFR is reached from this computer only, with the link on, and 'cyfr access browser' adds a browser address afterwards. An interrupt (Ctrl-C) before CYFR begins to start ends the first run: it says so, and that CYFR's setup in its folder is not finished (or, once .env is written, that CYFR is set up there and has not started), starts nothing and exits 130; cyfr up run again goes on from what is there, keeping the files and keys. Once CYFR has begun to start, an interrupt does not stop the start: it runs to its end, and the run ends saying so and exits 1, naming, while no one is set up on CYFR, cyfr up, which prints the setup link again.
+The first run asks nothing of how CYFR is reached: CYFR is reached from this computer only, with the link on, and once it runs, cyfr up asks whether you want another way in. An interrupt (Ctrl-C) before CYFR begins to start ends the first run: it says so, and that CYFR's setup in its folder is not finished (or, once .env is written, that CYFR is set up there and has not started), starts nothing and exits 130; cyfr up run again goes on from what is there, keeping the files and keys. Once CYFR has begun to start, an interrupt does not stop the start: it runs to its end, and the run ends saying so and exits 1, naming, while no one is set up on CYFR, cyfr up, which prints the setup link again.
 
-The first run then starts CYFR as below, ending on its ways in.
+The first run then starts CYFR as below, ending on its next step: the CYFR app and its setup link.
 
 With --enterprise, the first run sets up a hosting machine instead: many CYFRs, each at an address of its own behind your own proxy, run by the enterprise image ghcr.io/cyfrworks/cyfr-enterprise, the open-source core with the hosting application (Fair Source). .env gets CYFR_ENTERPRISE=on, no browser address of the machine's own (CYFR_BROWSER=proxy, CYFR_HOST=localhost), the proxy listener your proxy forwards to at CYFR_PROXY_PUBLISH (127.0.0.1:4001) trusting that one proxy (CYFR_TRUSTED_PROXY_HOPS=1), the link off, and the machine's keys but none of one CYFR's (no keyring, CYFR id, setup token or tunnel key: each CYFR's are made with it); docker-compose.yml's cyfr and link services run the enterprise image by its digest in the release's signed manifest. Each start of a hosting machine ends on the command that makes a CYFR, whose answer is its setup link. A CYFR that exists does not become a hosting machine in place: where the folder holds an ordinary CYFR, --enterprise is refused and nothing is written; the refusal names the way that works: cyfr uninstall (to keep the CYFR's data, cyfr backup first, its snapshot moved out of the folder, which is removed), the folder and the volumes it leaves removed by the commands it prints, then the install line with --enterprise ('| sh -s -- --enterprise').
 
@@ -1313,7 +1313,7 @@ WHERE CYFR IS SET UP. cyfr up first adds to .env the keys it lacks, saying which
 
 The stack is cyfr (the one endpoint: Prism, API, MCP, tinctures), locus (the one Locus: its runtime role runs reagents, its builds role compiles reagents and tinctures, and its backends role runs the stdio/npx MCP servers an athanor adds on Prism's "MCP Servers" page, each backend under a uid and a memory bound of its own; cyfr tells it what to run), locus-guard (Locus's egress guard), and the proxy of its browser address: tailscale for a tailnet address (Tailscale Serve, HTTPS at the machine's tailnet name) and caddy for a domain (TLS on :80/:443); and, while the link is on, the link service (link), which the CYFR app reaches this server through from any network.
 
-cyfr, locus and locus-guard always start; Locus starts its builds role when .env sets CYFR_LOCUS_BUILDS_KEY, which the first run writes. CYFR_BROWSER in .env chooses the proxy: tailscale for tailnet and caddy for domain; none starts with none, where Prism is at the private address alone, nor with proxy, where cyfr's proxy listener is published on this machine's loopback at CYFR_PROXY_PUBLISH for your own proxy. On Linux with AppArmor on, before anything starts, cyfr up on Ubuntu 26.04 with AppArmor on, where the kernel has not loaded the profile built into this cyfr by its name, at a terminal it shows the two commands that install and load it and runs them through one sudo, giving root the profile from cyfr itself, and without one it refuses, naming the one command to run; elsewhere it leaves that to the keeper, which proves at its boot that it runs under its release's profile. cyfr up then takes the stack's lock and finishes a change an interrupted command left, then refuses a .env whose settings contradict how CYFR is reached, with the sentence the server would refuse it with, before anything starts. Then, every start alike, the first run's among them, it pulls the images the stack starts that this machine lacks, each said as the first run's pulls are, with Docker's progress at a terminal (--no-pull skips this); where every one is there it says nothing more and reaches no network. The images are the ones the stack's configuration starts, docker-compose.override.yml's included. A pull that fails, of an image this machine lacks, ends the start there, before the start, naming the image in Docker's words and saying to check the network and run cyfr up again (in the CYFR app, to press Try again); of an image a service builds (build:), it is warned of, and the start builds it. The first run's own pull only warns, since the start pulls what is still lacking. With a tailnet address, CYFR is served on the tailnet only once the machine's tailnet identity is the one .env names. A start that fails says why, with the server's own refusal from its log when it gave one, and exits 1. A start says CYFR is running. With the link on (CYFR_LINK=on, as the first run writes it), cyfr up waits up to a minute for the link service to serve, saying so when it is not ready at once (at a terminal, Ctrl-C ends the wait, the stack left running, and the line is erased once the link is ready), and prints the link the CYFR app reaches this server at, with its QR code at a terminal: while no one is set up on it, as the next step, the setup link, the link with /setup#<token>, which the CYFR app's Connect takes. A link that is not ready by then is said, with 'cyfr access link show' to print it later, and the start still succeeds. Then CYFR's addresses: Prism's on this computer, the private address, except over SSH (SSH_CONNECTION or SSH_TTY set), where it opens nothing, and its browser address when it has one; while no one is set up on it, how else its first person is set up: on this machine's screen when it shows CYFR (the cyfr-screen service, Ctrl+Alt+F1), by a reboot when the screen has not started yet, or by opening the setup link at that address, from a phone or laptop with Tailscale on for a tailnet address. Then the other ways in, one line each: cyfr access browser with no browser address, cyfr access screen on on Ubuntu 26.04 LTS on amd64 or arm64 at a terminal where no display manager has the screen and the screen does not show CYFR, and cyfr access link show with the link on.
+cyfr, locus and locus-guard always start; Locus starts its builds role when .env sets CYFR_LOCUS_BUILDS_KEY, which the first run writes. CYFR_BROWSER in .env chooses the proxy: tailscale for tailnet and caddy for domain; none starts with none, where Prism is at the private address alone, nor with proxy, where cyfr's proxy listener is published on this machine's loopback at CYFR_PROXY_PUBLISH for your own proxy. On Linux with AppArmor on, before anything starts, cyfr up on Ubuntu 26.04 with AppArmor on, where the kernel has not loaded the profile built into this cyfr by its name, at a terminal it shows the two commands that install and load it and runs them through one sudo, giving root the profile from cyfr itself, and without one it refuses, naming the one command to run; elsewhere it leaves that to the keeper, which proves at its boot that it runs under its release's profile. cyfr up then takes the stack's lock and finishes a change an interrupted command left, then refuses a .env whose settings contradict how CYFR is reached, with the sentence the server would refuse it with, before anything starts. Then, every start alike, the first run's among them, it pulls the images the stack starts that this machine lacks, each said as the first run's pulls are, with Docker's progress at a terminal (--no-pull skips this); where every one is there it says nothing more and reaches no network. The images are the ones the stack's configuration starts, docker-compose.override.yml's included. A pull that fails, of an image this machine lacks, ends the start there, before the start, naming the image in Docker's words and saying to check the network and run cyfr up again (in the CYFR app, to press Try again); of an image a service builds (build:), it is warned of, and the start builds it. The first run's own pull only warns, since the start pulls what is still lacking. With a tailnet address, CYFR is served on the tailnet only once the machine's tailnet identity is the one .env names. A start that fails says why, with the server's own refusal from its log when it gave one, and exits 1. A start says CYFR is running. With the link on (CYFR_LINK=on, as the first run writes it), cyfr up waits up to a minute for the link service to serve, saying so when it is not ready at once (at a terminal, Ctrl-C ends the wait, the stack left running, and the line is erased once the link is ready), and prints the link the CYFR app reaches this server at, with its QR code at a terminal: while no one is set up on it, as the next step, the setup link, the link with /setup#<token>, which the CYFR app's Connect takes. A link that is not ready by then is said, with 'cyfr access link show' to print it later, and the start still succeeds. Then CYFR's addresses: Prism's on this computer, the private address, except over SSH (SSH_CONNECTION or SSH_TTY set), where it opens nothing, and its browser address when it has one; while no one is set up on it, how else its first person is set up: on this machine's screen when it shows CYFR (the cyfr-screen service, Ctrl+Alt+F1), by a reboot when the screen has not started yet, or by opening the setup link at that address, from a phone or laptop with Tailscale on for a tailnet address. At a terminal, while no one is set up on it and it has neither a browser address nor its own screen showing it, cyfr up last asks whether you want another way in: Tailscale, a domain, your own proxy or, where a monitor is connected to a machine that can show CYFR, this computer's own screen. It starts the one you choose as 'cyfr access browser' or 'cyfr access screen on' does, asking before it changes anything, and Enter changes nothing; 'cyfr access' asks again, any time.
 
 A .env that names, at CYFR_LOCUS_KVM or CYFR_LOCUS_TUN, a device this machine does not have for a person's computer of their own is refused before anything starts, naming 'cyfr update', which writes what this machine has: Docker would refuse to start Locus with it.
 
@@ -1426,8 +1426,10 @@ func runUp(ctx context.Context, out io.Writer, pull bool) error {
 // start would otherwise pull inside compose without a word; with every one
 // there it reaches no network, and a pull that fails, of an image no
 // service builds, ends it before the start. cyfr up's ending, in a run
-// through the docker group (groupRunning), says last that docker in this
-// terminal needs a new login.
+// through the docker group (groupRunning), says that docker in this
+// terminal needs a new login. At a terminal a first start, no one set up
+// yet, with no browser address and a screen that does not show CYFR, then
+// asks whether the person wants another way in (askWayIn).
 func upWith(ctx context.Context, opened stackEngine, out io.Writer, withLink, pull bool) error {
 	// Registry auth is per-user: the person mints and stores their push
 	// tokens on CYFR's Registry page. There are no static registry
@@ -1553,10 +1555,10 @@ func upWith(ctx context.Context, opened stackEngine, out io.Writer, withLink, pu
 		sayLink(out, l, err, token)
 	}
 	// Then CYFR's addresses, the private one only on this machine's own
-	// terminal, since over SSH it opens nothing where the person sits; the
-	// other ways in, one short line each; last, docker's new login.
+	// terminal, since over SSH it opens nothing where the person sits, and
+	// docker's new login.
 	local := !machine.remote()
-	var where, ways []string
+	var where []string
 	if local {
 		where = append(where, "  Prism on this computer: "+hyperlink(out, words.Private+"/"))
 	}
@@ -1568,29 +1570,23 @@ func upWith(ctx context.Context, opened stackEngine, out io.Writer, withLink, pu
 			where = append(where, next)
 		}
 	}
-	if words.Browser == "" {
-		ways = append(ways, "  cyfr access browser      use a web browser instead of the app")
-	}
-	if screenOffered() {
-		ways = append(ways, "  cyfr access screen on    show CYFR on this computer's own screen")
-	}
-	if withLink && head.Link() {
-		ways = append(ways, "  cyfr access link show    print the link again")
-	}
-	if len(ways) > 0 {
-		ways = append([]string{"Other ways in, any time:"}, ways...)
-	}
-	for _, part := range [][]string{where, ways} {
-		if len(part) > 0 {
-			fmt.Fprintln(out)
-			fmt.Fprintln(out, strings.Join(part, "\n"))
-		}
+	if len(where) > 0 {
+		fmt.Fprintln(out)
+		fmt.Fprintln(out, strings.Join(where, "\n"))
 	}
 	if withLink && groupRunning {
 		fmt.Fprintln(out)
 		fmt.Fprintln(out, "Before you run docker yourself, log in again: "+groupLogin+".")
 	}
-	return nil
+	// Last, on a first start that has no other way in yet, the question of
+	// one, whose command takes the lock itself.
+	enabled, active, _ := machine.screenService()
+	if !withLink || !firstStart || words.Browser != "" || enabled || active || !askTerminal() {
+		return nil
+	}
+	release()
+	fmt.Fprintln(out)
+	return askWayIn(ctx, out, "No, the app is enough (`cyfr access` asks again, any time)", pull)
 }
 
 // setupNext is the line that says how the first person of the CYFR at

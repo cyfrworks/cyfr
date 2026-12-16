@@ -70,10 +70,8 @@ const (
 	waitLine       = "Waiting up to a minute for the link for the CYFR app; Ctrl-C stops the wait, and `cyfr access link show` prints the link later.\n"
 	linkStartedAt  = "2026-10-28T00:01:02.123456789Z"
 	// upRest is what follows the link in the ending of cyfr up in
-	// linkScenario, on this machine's own terminal: CYFR's two addresses,
-	// then the other way in.
-	upRest = "\n  Prism on this computer: " + testPrivate + "/\n  Prism in a browser:     https://cyfr.example.com/\n" +
-		"\nOther ways in, any time:\n  cyfr access link show    print the link again\n"
+	// linkScenario, on this machine's own terminal: CYFR's two addresses.
+	upRest = "\n  Prism on this computer: " + testPrivate + "/\n  Prism in a browser:     https://cyfr.example.com/\n"
 )
 
 // linkScenario is the update scenario's home with its link on and its
@@ -129,8 +127,7 @@ func TestUpPrintsTheLink(t *testing.T) {
 	want := "CYFR is running.\n\nNext: make yourself its first person\n  1. On your own computer, get the CYFR app from https://github.com/cyfrworks/cyfr/releases\n  2. " +
 		linkSaid(t, linkLine, setupText) +
 		"\n  Prism on this computer: " + testPrivate + "/\n  Prism in a browser:     https://cyfr.example.com/\n" +
-		"Open https://cyfr.example.com/setup#" + linkSetupToken + " to set up its first person.\n" +
-		"\nOther ways in, any time:\n  cyfr access link show    print the link again\n"
+		"Open https://cyfr.example.com/setup#" + linkSetupToken + " to set up its first person.\n"
 	if out.String() != want {
 		t.Errorf("cyfr up printed\n%s\nwant\n%s", out.String(), want)
 	}

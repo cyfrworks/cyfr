@@ -121,10 +121,9 @@ func TestUpSurfacesTheBootRefusal(t *testing.T) {
 // phone or laptop with Tailscale on for a tailnet address. With no setup
 // token in .env there is no link to open: off the screen it says nothing
 // of setup. Over SSH the private address, which opens nothing where the
-// person sits, is said nowhere, the setup link at it neither. With no
-// browser address, every start then names cyfr access browser among the
-// other ways in, with a display or none. Any later start, and a log that
-// cannot be read, says the start and Prism's addresses alone besides.
+// person sits, is said nowhere, the setup link at it neither. Any later
+// start, and a log that cannot be read, says the start and Prism's
+// addresses alone. With no terminal it ends there, asking nothing.
 func TestUpSaysHowTheFirstPersonIsSetUp(t *testing.T) {
 	const startedAt = "2026-10-28T00:01:02.123456789Z"
 	const line = "[Cyfr] Not set up: no one is set up on this CYFR yet. Its first person, who administers it, opens the setup link.\n"
@@ -206,9 +205,6 @@ func TestUpSaysHowTheFirstPersonIsSetUp(t *testing.T) {
 			want := "CYFR is running.\n"
 			if where += c.after; where != "" {
 				want += "\n" + where
-			}
-			if head.PublicURL == "" {
-				want += "\nOther ways in, any time:\n  cyfr access browser      use a web browser instead of the app\n"
 			}
 			if out.String() != want {
 				t.Errorf("cyfr up printed\n%s\nwant\n%s", out.String(), want)
