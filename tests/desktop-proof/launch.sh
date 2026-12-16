@@ -6,7 +6,8 @@
 # client container as its user (README.md): the installed app, whose
 # entry is that folder's proof.js, under a display and a session bus,
 # with nothing of this environment but those, HOME, where the proof's
-# inputs are and the account service the app signs in at, the run's own. The app is launched once for each PHASE, in order. Each
+# inputs are and the account service the app signs in at, the run's own.
+# The app is launched once for each PHASE, in order. Each
 # launch appends one PASS or FAIL line a row to FIXTURE_DIR/out/NAME.txt
 # and its RESULT line, and writes its record to NAME-PHASE.json; one FAIL,
 # or a launch that does not finish its record or does not end (the app's
