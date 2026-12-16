@@ -18,8 +18,10 @@
 # keeper's retired home and the worker settings; and the sign-in label
 # a person's session carried before it was `:session`, as the atom and
 # as the words (cosign's keyless OIDC issuer is another thing, and
-# neither pattern reads it). Other retired module
-# and function names are not listed: a call to one fails to compile.
+# neither pattern reads it); and the words that asked a person to
+# create an account, since what a person gets is their @name. Other
+# retired module and function names are not listed: a call to one fails
+# to compile.
 # Each name is matched as a word or inside an identifier, never inside
 # an English word that merely contains its letters; the free words
 # "org" and "project" are not gated (OCI annotations, Mix.Project, Go
@@ -119,6 +121,7 @@ for p in \
   '(^|[^A-Za-z])([Ee]states?([^a-z]|$)|ESTATES?([^A-Z]|$))|[a-z]Estate' \
   ':"oidc"|:oidc([^A-Za-z0-9_?!]|$)' \
   '\b[Oo][Ii][Dd][Cc] [Ss][Ee][Ss][Ss][Ii][Oo][Nn][Ss]?\b' \
+  '\b[Cc]reat(e|ing) (an|your) account\b' \
   ; do
   status=0
   hits="$(git grep -In "$regex" "$p" -- $paths $excl)" || status=$?
