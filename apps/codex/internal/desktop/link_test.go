@@ -258,7 +258,7 @@ func TestALinkJoinsOnceLetInAndReachesItsPrivateAddressAlone(t *testing.T) {
 	home := l.Public().Address(l.Port)
 
 	first := la.post(t, "/bootstrap/connect", paste(" "+text+" "))
-	if first.Join == nil || first.Home != home || first.Next != "" || first.Error != "" {
+	if first.Join == nil || first.Join.Before || first.Home != home || first.Next != "" || first.Error != "" {
 		t.Fatalf("an installation not let in answered %+v", first)
 	}
 	if len(la.tunnels) != 1 || la.tunnels[0].asks != 0 {
@@ -1076,6 +1076,15 @@ func (la *linkedApp) requestOf(t *testing.T, home string) string {
 func TestALinksCYFRLostAnswersTheRequestOnceItNoLongerLetsThisComputerIn(t *testing.T) {
 	la := newLinkedApp(t, t.TempDir())
 	home, _ := la.openLinked(t)
+	// The client its hello names, which the stand-in for opening gives none of.
+	if err := la.homes().Update(func(l *shell.HomeList) bool {
+		rec := l.Homes[home]
+		rec.ClientID = "pcl_1"
+		l.Homes[home] = rec
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
 	request := la.requestOf(t, home)
 	la.in.Store(false)
 	la.sh.Lock("CYFR stopped answering.") // as the shell locks at its channel's end
@@ -1086,7 +1095,7 @@ func TestALinksCYFRLostAnswersTheRequestOnceItNoLongerLetsThisComputerIn(t *test
 		t.Fatalf("the chooser shows %+v", got)
 	}
 	for _, body := range []map[string]string{{"address": home, "kept": "true"}, {"address": home, "kept": "true", "again": "true"}} {
-		if got := la.post(t, "/bootstrap/connect", body); got.Join == nil || got.Join.Request != request || got.Home != home || got.Next != "" {
+		if got := la.post(t, "/bootstrap/connect", body); got.Join == nil || got.Join.Request != request || !got.Join.Before || got.Home != home || got.Next != "" {
 			t.Fatalf("its press answered %+v", got)
 		}
 	}

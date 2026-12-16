@@ -54,7 +54,7 @@ function qr(size,path,label){const n="http://www.w3.org/2000/svg",svg=document.c
 svg.setAttribute("viewBox","0 0 "+size+" "+size);svg.setAttribute("shape-rendering","crispEdges");svg.setAttribute("role","img");svg.setAttribute("aria-label",label);
 bg.setAttribute("width",size);bg.setAttribute("height",size);bg.setAttribute("fill","#fff");dark.setAttribute("d",path);dark.setAttribute("fill","#000");svg.append(bg,dark);return svg}
 function draw(j){$("qr").replaceChildren(qr(j.size,j.path,"This computer's request as a QR code"))}
-function joined(a){joinHome=a.cyfr;$("joining").textContent=a.cyfr;$("request").textContent=a.join.request;$("code").textContent=a.join.code.replace(/(.{4})(?=.)/g,"$1 ");$("check").textContent=a.join.check;$("relay").hidden=!a.join.offline;draw(a.join);
+function joined(a){joinHome=a.cyfr;const b=!!a.join.before;$("letin").textContent=b?"Waiting for the CYFR at":"Let this computer into the CYFR at";$("silent").hidden=!b;$("invited").hidden=$("waiting").hidden=b;$("joining").textContent=a.cyfr;$("request").textContent=a.join.request;$("code").textContent=a.join.code.replace(/(.{4})(?=.)/g,"$1 ");$("check").textContent=a.join.check;$("relay").hidden=!a.join.offline;draw(a.join);
 const at=joinAt,no=++joinNo;setTimeout(()=>{if(at===joinAt&&no===joinNo)post("/bootstrap/connect",Object.assign({again:true},at)).then(a=>{if(at===joinAt&&no===joinNo)connected(a)})},3000)}
 function unjoin(){joinAt=null;joinNo++;$("copied").textContent=""}
 // A link's CYFR is joined only on the person's yes (joining names them). One
