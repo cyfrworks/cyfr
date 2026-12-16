@@ -780,7 +780,7 @@ func TestSetup_TheNameIsAskedFirstThenThePassphrase(t *testing.T) {
 			}
 		}
 		asks := func(page string) bool {
-			return strings.Contains(page, "Hello, @alice") && strings.Contains(page, `type="hidden" name="name" value="alice"`) &&
+			return strings.Contains(page, "Your passphrase") && strings.Contains(page, `type="hidden" name="name" value="alice"`) &&
 				!strings.Contains(page, "One name for every CYFR")
 		}
 		if page := body(b.post("/setup", url.Values{"way": {WayNew}, "name": {"@alice"}})); !asks(page) || !strings.Contains(page, "Show the passphrase") {
@@ -1827,7 +1827,7 @@ func TestPasskey_TheBoxAddsTheWaitingPasskeyToItsAccount(t *testing.T) {
 
 	page := body(b.do(http.MethodGet, "/passkey?ref=pkw_1", "", nil))
 	if !strings.Contains(page, "<h1>Add a passkey to your account</h1>") ||
-		!strings.Contains(page, "A browser asks to add a passkey to your account. Approve it only if that browser shows this same code:") ||
+		!strings.Contains(page, "Approve it only if the browser that asks shows this same code:") ||
 		!strings.Contains(page, `<p class="code">`+account.ShortCode(key.Kid)+`</p>`) || !strings.Contains(page, `name="ref" value="pkw_1"`) {
 		t.Fatalf("the passkey page:\n%s", page)
 	}

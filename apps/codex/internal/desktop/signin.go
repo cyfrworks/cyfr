@@ -81,7 +81,7 @@ const (
 
 // errPagesGone ends a sign-in begun on pages the app shows no more: somebody
 // signed in, signed out or locked the app meanwhile.
-var errPagesGone = errors.New("This sign-in ended before it was done. Nothing was changed.")
+var errPagesGone = errors.New("This sign-in ended before it was done.")
 
 //go:embed assets/device.css
 var deviceCSS string
@@ -297,7 +297,7 @@ func (s *Service) returning(ctx context.Context, handle string) (*holder.Record,
 		return rec, nil
 	}
 	if unnamed {
-		return nil, errors.New("This computer keeps a sign-in whose @name it could not read just now. Check its connection and try again, or sign in another way.")
+		return nil, errors.New("The @names kept on this computer could not be read. Check its connection, then try again.")
 	}
 	return nil, errors.New("This computer keeps no sign-in of that @name. Sign in another way.")
 }

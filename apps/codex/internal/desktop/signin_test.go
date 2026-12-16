@@ -1002,7 +1002,7 @@ func TestANameTheRegistryDidNotAnswerForIsAskedAgain(t *testing.T) {
 	a.SignOut()
 	a.next(t)
 	a.press("/return", url.Values{"name": {"ada"}})
-	if page := a.page(); !strings.Contains(page, "could not read just now") {
+	if page := a.page(); !strings.Contains(page, "could not be read. Check its connection") {
 		t.Fatalf("with the registry still down:\n%s", page)
 	}
 	down.Store(false)

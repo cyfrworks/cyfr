@@ -387,7 +387,7 @@ func TestServer_MakingTheAccountOfAKeyMadeBeforeAsksThePIN(t *testing.T) {
 		w := b.post("/create", c.fields)
 		page := body(w)
 		if w.Code != http.StatusOK || b.proof != "" || b.shell.View().Page != PageEnroll || b.shell.View().RecoveryCode != "" ||
-			!strings.Contains(page, "Hello, @alice") || !strings.Contains(page, `name="secret"`) || strings.Contains(page, "not this device") != c.refused {
+			!strings.Contains(page, "Get @alice") || !strings.Contains(page, `name="secret"`) || strings.Contains(page, "not this device") != c.refused {
 			t.Fatalf("%s answered %d, the box shows %s:\n%s", name, w.Code, b.shell.View().Page, page)
 		}
 	}
@@ -481,7 +481,7 @@ func TestServer_APlainReadShowsNoPassphrase(t *testing.T) {
 	}
 	after := plain() + b.post("/setup", url.Values{"way": {WayNew}, "name": {"alice"}}).Body.String()
 	if strings.Contains(after, p) || passphraseShape.MatchString(after) || !strings.Contains(after, `action="/setup"`) ||
-		!strings.Contains(after, "If you did not write it down, show a new one") || !strings.Contains(after, ">Show a new passphrase</button>") {
+		!strings.Contains(after, "Type the passphrase shown last, or show a new one in its place.") || !strings.Contains(after, ">Show a new passphrase</button>") {
 		t.Fatalf("a plain read after the draw:\n%s", after)
 	}
 	other := b.do(http.MethodPost, "/passphrase", Origin, url.Values{"x": {"y"}})
@@ -514,14 +514,14 @@ func TestServer_ASetupLeftAndComeBackToKeepsItsPassphrase(t *testing.T) {
 	first := newBoxAt(t, home, dir, home.accounts.URL(), shared)
 	drew := first.post("/passphrase", nil)
 	p := codeShape.FindStringSubmatch(body(drew))[1]
-	if !strings.Contains(body(drew), "this device shows it this once, and only the passphrase it showed last works.") {
+	if !strings.Contains(body(drew), "Write it down now. It is not shown again.") {
 		t.Fatalf("the passphrase shown says:\n%s", body(drew))
 	}
 	first.shell.Lock("")
 
 	back := newBoxAt(t, home, dir, home.accounts.URL(), shared)
 	page := body(back.post("/setup", url.Values{"name": {"alice"}}))
-	if strings.Contains(page, p) || passphraseShape.MatchString(page) || !strings.Contains(page, "Type the passphrase this device showed you.") ||
+	if strings.Contains(page, p) || passphraseShape.MatchString(page) || !strings.Contains(page, "Type the passphrase shown last,") ||
 		!strings.Contains(page, ">Show a new passphrase</button>") {
 		t.Fatalf("the setup come back to:\n%s", page)
 	}
@@ -575,7 +575,7 @@ func TestServer_AChipBoxDrawsNoPassphrase(t *testing.T) {
 	w := b.do(http.MethodPost, "/passphrase", Origin, url.Values{"x": {"y"}})
 	page := at(b, "/?way=phone")
 	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/" || w.Body.Len() != 0 || b.shell.passphrase() != "" ||
-		!strings.Contains(page, "Choose a six-digit PIN") || strings.Contains(page, `action="/passphrase"`) {
+		!strings.Contains(page, "choose a PIN") || strings.Contains(page, `action="/passphrase"`) {
 		t.Fatalf("a draw on a chip box answered %d %q:\n%s", w.Code, w.Header().Get("Location"), page)
 	}
 }

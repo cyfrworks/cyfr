@@ -1225,7 +1225,7 @@ test("a link's CYFR is joined only on the person's yes, asked with whom they joi
   await settled()
   assert.equal(no.went.asked.length, 1, "nothing more is sent")
   assert.deepEqual([no.$("ask").hidden, no.$("choose").hidden], [true, false])
-  assert.equal(no.$("notice").textContent, "This computer did not join that CYFR. Nothing was sent to it.")
+  assert.equal(no.$("notice").textContent, "")
   assert.equal(no.$("address").value, LINK, "the link stays in the field, to connect again")
 })
 

@@ -149,7 +149,7 @@ $("start").addEventListener("click",begin);
 $("go").addEventListener("click",opening);
 $("back").addEventListener("click",()=>{checks++;say("");$("setup").hidden=true;$("choose").hidden=false});
 $("yes").addEventListener("click",()=>connect(asked,true));
-$("no").addEventListener("click",()=>{show({});say("This computer did not join that CYFR. Nothing was sent to it.")});
+$("no").addEventListener("click",()=>{show({});say("")});
 // What Copy did is said beside it, in sight wherever it was pressed.
 function copy(from,to,failed){navigator.clipboard.writeText($(from).textContent).then(()=>{$(to).textContent="Copied."},()=>{$(to).textContent=failed})}
 $("copy").addEventListener("click",()=>copy("request","copied","The request could not be copied: select it and copy it."));

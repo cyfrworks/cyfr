@@ -1085,7 +1085,7 @@ func sentence(err error) string {
 	case errors.Is(err, presence.ErrNotProved):
 		return "This computer did not get your confirmation, so nothing was done. Try again."
 	case errors.Is(err, errUnanswered):
-		return "This computer asked for your confirmation and nobody answered, so it stopped asking and nothing was done. Try again and it asks again."
+		return "Nobody answered this computer's prompt, so nothing was done. Try again."
 	case errors.Is(err, presence.ErrUnavailable):
 		return fmt.Sprintf("This computer could not ask for your confirmation (%v). Check that its login password, Touch ID or Windows Hello is set up, then try again.", err)
 	case errors.Is(err, holder.ErrWrongSecret), errors.Is(err, holder.ErrSecretShape):
@@ -1758,11 +1758,11 @@ func (s *Shell) submit(ctx context.Context) {
 	switch {
 	case errors.Is(err, account.ErrNameTaken):
 		m.taken = true
-		s.say("Someone has @%s already. Choose another: your account is made, and waits for its @name.", m.attempt.Name)
+		s.say("Someone has @%s already. Choose another.", m.attempt.Name)
 		return
 	case errors.Is(err, account.ErrNameReserved):
 		m.taken = true
-		s.say("@%s is reserved. Choose another: your account is made, and waits for its @name.", m.attempt.Name)
+		s.say("@%s is reserved. Choose another.", m.attempt.Name)
 		return
 	case errors.Is(err, account.ErrPolicyChanged):
 		m.attempt.Accepted = ""
@@ -1776,7 +1776,7 @@ func (s *Shell) submit(ctx context.Context) {
 		s.say("The account service's terms changed: accept them to finish.")
 		return
 	case err != nil:
-		s.say("Your @name is not finished yet: %s", s.sentence(err))
+		s.say("%s", s.sentence(err))
 		return
 	}
 	s.rec.Identifier, s.rec.Directory, s.rec.Handle = m.attempt.Identifier, m.attempt.Directory, m.attempt.Name
@@ -2737,7 +2737,7 @@ func (s *Shell) Decide(ctx context.Context, ref string, confirm bool, secret []b
 		s.say("CYFR did not take the confirmation: %s", s.sentence(err))
 		return
 	}
-	s.say("Confirmed on this device. The page that asked finishes the change and shows its result.")
+	s.say("Confirmed on this device.")
 }
 
 // errNotWaiting is a passkey request the CYFR does not hold: none by that

@@ -346,8 +346,8 @@ app_gets_a_name() {
   screen_press "Get your" || fail "Get your @name was not on the display ($GUEST_DIR/screen-press.txt)"
   screen_shows "What should we call you" 30 || fail "the app did not ask the name"
   printf '%s\t \n' "$1" | guest_keys || fail "QMP did not type the name"
-  screen_shows "One more thing" 60 || { guest_screenshot setup-app-stuck.png || true; fail "the app asked nothing after the name (setup-app-stuck.png)"; }
-  if screen_read shows "Choose a six-digit PIN"; then
+  screen_shows "each time it starts" 60 || { guest_screenshot setup-app-stuck.png || true; fail "the app asked nothing after the name (setup-app-stuck.png)"; }
+  if screen_read shows "Choose a PIN"; then
     secret=$(printf '%06d' $((RANDOM % 1000000)))
   else
     screen_press "Show the passphrase" || fail "Show the passphrase was not on the display ($GUEST_DIR/screen-press.txt)"
@@ -1153,9 +1153,9 @@ clean_install() {
   check "the screen shows the shell's own setup page" grep -q 'Set up CYFR' "$GUEST_DIR/shell-setup.html"
   shell_posts asked /setup 'way=new&name=alice&accept=yes'
   if [ "$GUEST_TPM" = swtpm ]; then
-    check "with a chip it asks for a six-digit PIN once a name is given" grep -q 'Choose a six-digit PIN' "$GUEST_DIR/shell-asked.html"
+    check "with a chip it asks for a six-digit PIN once a name is given" grep -q 'Choose a PIN' "$GUEST_DIR/shell-asked.html"
   else
-    check "without a chip it asks for the passphrase it shows once a name is given" grep -q 'no chip it can use to keep a short PIN safe' "$GUEST_DIR/shell-asked.html"
+    check "without a chip it asks for the passphrase it shows once a name is given" grep -q '>Show the passphrase</button>' "$GUEST_DIR/shell-asked.html"
   fi
   guest_ssh "sed -n 's/^CYFR_SETUP_TOKEN=//p' ~/cyfr/.env" >"$WORK/token" 2>&1
   guest_ssh 'ps -eo args' >"$GUEST_DIR/processes.txt" 2>&1

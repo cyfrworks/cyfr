@@ -530,7 +530,7 @@ func TestHeld_APromptLeftStandingIsSaidAndAsksAgain(t *testing.T) {
 		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		w := httptest.NewRecorder()
 		app.srv.ServeHTTP(w, r)
-		if page := w.Body.String(); !strings.Contains(page, "nobody answered") || strings.Contains(page, "deadline") ||
+		if page := body(w); !strings.Contains(page, "Nobody answered this computer's prompt, so nothing was done.") || strings.Contains(page, "deadline") ||
 			!strings.Contains(page, c.button) || c.done(home) {
 			t.Errorf("%s, left standing, shows:\n%s", c.page, page)
 		}

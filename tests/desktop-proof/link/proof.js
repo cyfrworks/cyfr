@@ -65,10 +65,10 @@ async function linkPhase() {
   // signed in; Not now lists nothing.
   let {w, asked: question} = await given(SETUP_LINK)
   await answered(w, "no")
-  const declined = await waitFor(() => js(w.webContents, `document.querySelector("#choose").hidden ? null : document.querySelector("#notice").textContent`), "Connect again")
+  const declined = await waitFor(() => js(w.webContents, `document.querySelector("#choose").hidden ? null : {said: document.querySelector("#notice").textContent}`), "Connect again")
   const none = await rows()
   row("asked", question.words === `Join this CYFR as @${NAME}?` && question.buttons.join() === "Join,Not now" && question.notice === "" && question.others.length === 0 &&
-    declined === "This computer did not join that CYFR. Nothing was sent to it." && none.length === 0,
+    declined.said === "" && none.length === 0,
   "a link asks one thing, whether to join its CYFR as the account signed in, and Not now joins and lists nothing", {question, declined, none})
 
   // setup_link: Join, and Prism opens at that CYFR's private address, set

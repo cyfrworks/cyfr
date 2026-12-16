@@ -118,7 +118,7 @@ func TestCause_ADeadlineAfterTheShellWasTakenIsTheActionsOwnFailure(t *testing.T
 				b.setUp("alice")
 				return made{b, nil}
 			},
-			request: anyRequest, code: http.StatusSeeOther, says: []string{"Your @name is not finished yet:"}},
+			request: anyRequest, code: http.StatusSeeOther, says: []string{"Your account could not be reached just now."}},
 		{name: "an enrollment", route: "POST /enroll",
 			made: func(t *testing.T, home *fakeHome, e func(*Config)) made {
 				b := newBoxAt(t, home, t.TempDir(), home.accounts.URL(), e)

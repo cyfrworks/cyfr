@@ -45,9 +45,9 @@ var pages = template.Must(template.New("page").Parse(`<!doctype html>
 <p>{{.Lasting}}</p>
 {{else if .Unreached}}
 <h1>CYFR could not be reached</h1>
-<p>This device is locked and CYFR does not answer. Check that it is running: once it answers, this page asks for the {{if .Digits}}PIN{{else}}passphrase{{end}} again.</p>
+<p>Check that it is running.</p>
 {{if .Silent}}<h1>If it is running, let this computer in again</h1>
-<p>A CYFR restored from a backup answers only the computers it has let in since. On a device already in that CYFR, open <b>Devices</b>, then scan this code or paste the request below. A device that can only type takes the code.</p>
+<p>A CYFR restored from a backup answers only the computers it has let in since. On a device already in that CYFR, open <b>Settings</b>, then <b>Devices</b>, and scan this code, paste the request or type the code.</p>
 <div class="qr">{{.QR}}</div>
 <p class="code" id="request">{{.Request}}</p>
 <button id="copy" type="button" class="quiet">Copy</button><script>{{.Copy}}</script>
@@ -55,9 +55,9 @@ var pages = template.Must(template.New("page").Parse(`<!doctype html>
 <p>Allow it there only if that device shows the same check.</p>{{end}}
 {{else if .Waiting}}
 <h1>CYFR is starting</h1>
-<p>This device opens CYFR once it answers. If it does not, run <code>cyfr up</code>; Ctrl+Alt+F2 opens a terminal.</p>
+<p>If it does not start, run <code>cyfr up</code>. Ctrl+Alt+F2 opens a terminal.</p>
 {{else if eq .Answer "answered"}}
-<h1>Done</h1><p>This window closes by itself.</p><script>{{.Close}}</script>
+<h1>Done</h1><script>{{.Close}}</script>
 {{else if eq .Answer "ended"}}
 <h1>Add a passkey to your account</h1>
 {{else if .Way}}{{template "way in" .}}
@@ -70,7 +70,7 @@ var pages = template.Must(template.New("page").Parse(`<!doctype html>
 {{range .Warn}}<p class="warn">{{.}}</p>{{end}}
 <p><a class="button" href="/?way=new" autofocus>Get your @name</a></p>
 <h1>Already have an @name?</h1>
-<p>Add this device to your account instead, then approve it on another device of yours.</p>
+<p>You approve this device on another one of yours.</p>
 <p><a class="button quiet" href="/?way=phone">Add this device to my account</a></p>
 {{else if eq .Page "enroll"}}
 <h1>Add this device to your account</h1>
@@ -91,7 +91,6 @@ var pages = template.Must(template.New("page").Parse(`<!doctype html>
 <form method="post" action="/saved">{{template "proof"}}<button autofocus>I saved it</button></form>
 {{else if eq .Page "account"}}
 <h1>Finish getting your @name</h1>
-<p>Nothing is lost: try again.</p>
 <form method="post" action="/saved">{{template "proof"}}{{if .Accept}}{{template "terms" .}}{{end}}<button autofocus>Try again</button></form>
 {{else if eq .Page "resume"}}
 <h1>Finish getting your @name</h1>
@@ -102,8 +101,8 @@ var pages = template.Must(template.New("page").Parse(`<!doctype html>
 <form id="unlock" method="post" action="/unlock">{{template "proof"}}
 {{if not .Store}}{{template "typed" .}}{{end}}
 <button{{if .Store}} autofocus{{end}}>Unlock</button></form>
-{{if .Store}}{{else if .SignIn}}<p>Lost the {{if .Digits}}PIN{{else}}passphrase{{end}}? Nobody can bring it back. {{if .SignIn.Leave}}Sign out{{else}}Sign in another way{{end}}, then use your recovery code.</p>
-{{else}}<p>Lost the {{if .Digits}}PIN{{else}}passphrase{{end}}? Nobody can bring it back. Remove this device's key from your account at {{.Service}}/account/devices, or with your recovery code at {{.Service}}/account/recover.</p>
+{{if .Store}}{{else if .SignIn}}<p>Lost the {{if .Digits}}PIN{{else}}passphrase{{end}}? {{if .SignIn.Leave}}Sign out{{else}}Sign in another way{{end}}, then use your recovery code.</p>
+{{else}}<p>Lost the {{if .Digits}}PIN{{else}}passphrase{{end}}? Remove this device's key from your account at {{.Service}}/account/devices, or with your recovery code at {{.Service}}/account/recover.</p>
 {{range .Warn}}<p class="warn">{{.}}</p>{{end}}{{end}}<script>{{.Unlocking}}</script>
 {{else if eq .Page "name"}}
 <h1>What should we call you?</h1>
@@ -127,7 +126,7 @@ var pages = template.Must(template.New("page").Parse(`<!doctype html>
 <p>It is shown in the window that asked for it.</p>
 {{else if eq .Page "passkey"}}
 <h1>Add a passkey to your account</h1>
-<p>A browser asks to add a passkey to your account. Approve it only if that browser shows this same code:</p>
+<p>Approve it only if the browser that asks shows this same code:</p>
 <p class="code">{{.Passkey.Code}}</p>
 <form class="decide" method="post" action="/passkey/decide">{{template "proof"}}
 <input type="hidden" name="ref" value="{{.Passkey.Ref}}">
@@ -145,10 +144,10 @@ var pages = template.Must(template.New("page").Parse(`<!doctype html>
 {{else if or (ne .Page "setup") .Way}}<form method="post" action="/back">{{template "proof"}}<button class="link">Sign in another way</button></form>{{end}}{{else if .Way}}<p><a href="/">Go back</a></p>{{end}}
 </main>{{if .SignIn}}<p class="foot"><a href="/rail/update">Update CYFR</a></p>{{end}}<script>{{.Keep}}</script></html>
 {{define "passphrase"}}{{if .Store}}
-{{else if .Passphrase}}<p>This device has no chip it can use to keep a short PIN safe, so it uses this passphrase. Write it down now: this device shows it this once, and only the passphrase it showed last works.</p>
+{{else if .Passphrase}}<p>Write it down now. It is not shown again.</p>
 <p class="code">{{.Passphrase}}</p>
-{{else if not .Digits}}{{if .Drawn}}<p>Type the passphrase this device showed you. If you did not write it down, show a new one: the one shown before stops working.</p>
-{{else}}<p>This device has no chip it can use to keep a short PIN safe, so it uses a passphrase, which this device shows once. Have something to write it down on.</p>{{end}}
+{{else if not .Digits}}{{if .Drawn}}<p>Type the passphrase shown last, or show a new one in its place.</p>
+{{else}}<p>Have something to write it down on.</p>{{end}}
 <form method="post" action="/passphrase">{{template "proof"}}{{template "way" .}}<button{{if not .Drawn}} autofocus{{else if .SignIn}} class="quiet"{{end}}>Show {{if .Drawn}}a new{{else}}the{{end}} passphrase</button></form>
 {{end}}{{end}}
 {{define "way"}}{{if .Way}}<input type="hidden" name="way" value="{{.Way}}">{{end}}{{if .Named}}<input type="hidden" name="name" value="{{.Name}}">{{if .Accepted}}<input type="hidden" name="accept" value="yes">{{end}}{{end}}{{end}}
@@ -159,11 +158,12 @@ var pages = template.Must(template.New("page").Parse(`<!doctype html>
 {{template "terms" .}}
 <button>That's me</button></form>
 {{else if eq .Way "new"}}
-<h1>Hello, @{{.Name}}</h1>
-{{if eq .Page "enroll"}}<form method="post" action="/create">{{template "proof"}}{{template "way" .}}
+{{if eq .Page "enroll"}}<h1>Get @{{.Name}}</h1>
+<form method="post" action="/create">{{template "proof"}}{{template "way" .}}
 {{template "typed" .}}
 <button>Go on</button></form>
-{{else}}<p>One more thing: {{if .SignIn}}how this computer keeps you signed in. CYFR asks for this each time it starts.{{else}}what unlocks this device. CYFR asks for this each time.{{end}}</p>
+{{else}}<h1>{{if .Digits}}Choose a PIN{{else}}Your passphrase{{end}}</h1>
+<p>{{template "asked when" .}}</p>
 {{template "passphrase" .}}
 {{if or .Digits .Drawn}}<form method="post" action="/setup">{{template "proof"}}{{template "way" .}}
 {{template "secret" .}}
@@ -173,10 +173,10 @@ var pages = template.Must(template.New("page").Parse(`<!doctype html>
 <form method="post" action="/return">{{template "proof"}}<input type="hidden" name="name" value="{{.Name}}">
 {{if not .Store}}{{template "typed" .}}{{end}}
 <button{{if .Store}} autofocus{{end}}>Sign in</button></form>
-{{if not .Store}}<p>Lost the {{if .Digits}}PIN{{else}}passphrase{{end}}? Nobody can bring it back. Sign in another way, with your recovery code.</p>{{end}}
+{{if not .Store}}<p>Lost the {{if .Digits}}PIN{{else}}passphrase{{end}}? Sign in another way, with your recovery code.</p>{{end}}
 {{else}}
 <h1>{{if not .SignIn}}Add this device to your account{{else if eq .Way "phone"}}Approve on your phone{{else if eq .Way "recovery"}}Use your recovery code{{else}}Sign in with your passkey{{end}}</h1>
-<p>First, {{if .SignIn}}how this computer keeps you signed in: CYFR asks for this each time it starts.{{else}}what unlocks this device: CYFR asks for this each time.{{end}}</p>
+<p>First, {{if .Digits}}choose a PIN{{else}}your passphrase{{end}}. {{template "asked when" .}}</p>
 {{template "passphrase" .}}
 {{if or .Digits .Drawn}}<form method="post" action="{{if eq .Way "phone"}}/make{{else}}/window{{end}}">{{template "proof"}}{{template "way" .}}
 {{template "secret" .}}
@@ -186,9 +186,8 @@ var pages = template.Must(template.New("page").Parse(`<!doctype html>
 {{define "signin"}}
 <img class="mark" src="{{.SignIn.Mark}}" alt="" width="56" height="56">
 <h1>Sign in to CYFR</h1>
-<p class="lead">You sign in here once. Every CYFR you join opens with it.</p>
 {{$kept := call .SignIn.Kept}}{{if $kept}}<form method="post" action="/return">{{template "proof"}}
-<label>Signed in on this computer before? Your @name<span class="at">@{{template "name" ""}}</span></label>
+<label>Your @name, if you signed in here before<span class="at">@{{template "name" ""}}</span></label>
 <button>Sign in</button></form>
 <p class="or">Or</p>{{end}}
 <div class="choices">{{if .SignIn.Passkeys}}{{if .Store}}<form method="post" action="/window">{{template "proof"}}<button name="way" value="passkey"{{if $kept}} class="quiet"{{else}} autofocus{{end}}>Sign in with your passkey</button></form>{{else}}<a class="button{{if $kept}} quiet{{end}}" href="/?way=passkey">Sign in with your passkey</a>{{end}}{{end}}
@@ -196,13 +195,14 @@ var pages = template.Must(template.New("page").Parse(`<!doctype html>
 {{if not .SignIn.Passkeys}}<a class="button quiet" href="/?way=phone">Approve on your phone</a>{{end}}
 {{if .Store}}<form method="post" action="/window">{{template "proof"}}<button name="way" value="recovery" class="quiet">Use your recovery code</button></form>{{else}}<a class="button quiet" href="/?way=recovery">Use your recovery code</a>{{end}}</div>
 {{end}}
+{{define "asked when"}}{{if .SignIn}}CYFR asks for it each time it starts.{{else}}It unlocks this device.{{end}}{{end}}
 {{define "secret"}}{{if .Digits}}
-<label>Choose a six-digit PIN<input name="secret" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="off" autofocus required title=""></label>
-<label>The same PIN again<input name="again" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="off" required title=""></label>
-<p>The chip in this device keeps your PIN; it allows eight wrong tries, then one every ten minutes.</p>
+<label>Six digits<input name="secret" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="off" autofocus required title=""></label>
+<label>Again<input name="again" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="off" required title=""></label>
+<p>After eight wrong tries it takes one every ten minutes.</p>
 {{else}}
-<label>The passphrase<input name="secret" type="password" autocomplete="off"{{if or .SignIn (not .Passphrase)}} autofocus{{end}} required title=""></label>
-<label>The passphrase again<input name="again" type="password" autocomplete="off" required title=""></label>
+<label>Passphrase<input name="secret" type="password" autocomplete="off"{{if or .SignIn (not .Passphrase)}} autofocus{{end}} required title=""></label>
+<label>Again<input name="again" type="password" autocomplete="off" required title=""></label>
 {{end}}{{end}}
 {{define "again"}}<label>{{if .Digits}}PIN{{else}}Passphrase{{end}}, again<input name="secret" type="password" {{if .Digits}}inputmode="numeric" maxlength="6"{{end}} autocomplete="off" autofocus></label>{{end}}
 {{define "name"}}<input name="name" value="{{.}}" aria-label="Your @name" autocomplete="off" autocapitalize="none" spellcheck="false" autofocus required title="">{{end}}
