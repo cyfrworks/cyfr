@@ -108,14 +108,15 @@ func (s *Shell) returning(ctx context.Context, handle string, secret []byte) (wa
 		return rec
 	}
 	key, err := s.fresh(ctx, rec, secret, "sign in to your account")
-	if err == nil {
-		if err = s.cfg.SignIn.Opened(rec, key); err == nil {
-			return nil
-		}
-		key.Erase()
+	if err != nil {
+		return rec
 	}
-	s.say("%s", s.sentence(err))
-	return rec
+	if err := s.cfg.SignIn.Opened(rec, key); err != nil {
+		key.Erase()
+		s.say("%s", s.sentence(err))
+		return rec
+	}
+	return nil
 }
 
 // startOver gives up what the pages were making, its key and its record

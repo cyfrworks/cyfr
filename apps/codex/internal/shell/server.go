@@ -560,7 +560,7 @@ func (srv *Server) wayOn(v View, way string) string {
 	var has bool
 	switch {
 	case v.Page == PageEnroll:
-		has = !app && way == WayNew
+		has = way == WayNew
 	case v.Page != PageSetup || srv.Shell.cfg.KeyElsewhere != "":
 	case way == WayNew:
 		has = true

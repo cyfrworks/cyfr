@@ -78,8 +78,8 @@ var pages = template.Must(template.New("page").Parse(`<!doctype html>
 <div class="qr">{{.QR}}</div>
 <p class="code">{{.AddURL}}</p>
 <form method="post" action="/enroll">{{template "proof"}}<label>Your @name<span class="at">@<input name="name" autocomplete="off" autocapitalize="none" spellcheck="false" required title=""></span></label><button>I approved it</button></form>
-{{if not .SignIn}}<h1>No @name yet?</h1>
-<p><a class="button quiet" href="/?way=new">Get your @name</a></p>{{end}}
+<h1>No @name yet?</h1>
+<p><a class="button quiet" href="/?way=new">Get your @name</a></p>
 {{else if eq .Page "recovery"}}
 <h1>Your recovery code</h1>
 <p>If you lose your devices, this is the only way back to @{{.Name}}. Keep it off this {{if .SignIn}}computer{{else}}device{{end}}: scan it, or print it.</p>

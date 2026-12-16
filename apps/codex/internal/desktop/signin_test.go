@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"html"
+	"io"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
@@ -574,7 +575,10 @@ func TestALockAsksAgainAndKeepsTheAccountSignedIn(t *testing.T) {
 	a.quiet(t)
 }
 
-var shownPassphrase = regexp.MustCompile(`<p class="code">([a-z ]+)</p>`)
+var (
+	shownPassphrase   = regexp.MustCompile(`<p class="code">([a-z ]+)</p>`)
+	shownRecoveryCode = regexp.MustCompile(`<p class="code">([^<]+)</p>`)
+)
 
 // Where the key is under a PIN or a passphrase, the window is offered one
 // made under what was typed first, the next start asks for it once, and a
@@ -704,7 +708,7 @@ func TestAKeyTakenOffItsAccountReturnsNobody(t *testing.T) {
 			if strings.Contains(page, `action="/return"`) || !strings.Contains(page, "Use your recovery code") {
 				t.Fatalf("typed %v: the removed key is still offered, or no other way is:\n%s", typed, page)
 			}
-			if i == 0 && !strings.Contains(page, unlistedSentence) {
+			if i == 0 && !strings.Contains(page, errTakenOff.Error()) {
 				t.Fatalf("typed %v: the person is not told:\n%s", typed, page)
 			}
 		}
@@ -715,6 +719,159 @@ func TestAKeyTakenOffItsAccountReturnsNobody(t *testing.T) {
 		}
 		if got := a.listed(); len(got) != 1 {
 			t.Fatalf("typed %v: signed in another way, ada's CYFRs are %v", typed, got)
+		}
+	}
+}
+
+// older has the app's account service answer p's log, once the test calls on,
+// as it stands now.
+func (a *app) older(t *testing.T, accounts *accounttest.Service, p person) (on func(bool)) {
+	t.Helper()
+	log := "/directory/v1/" + p.identifier
+	resp, err := http.Get(accounts.URL() + log + "?after=-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("the log answered %d, %v", resp.StatusCode, err)
+	}
+	return a.logAnswers(log, http.StatusOK, string(body))
+}
+
+// logAnswers has the app's account service answer status and body to a read
+// of the log at path while on is true.
+func (a *app) logAnswers(path string, status int, body string) (on func(bool)) {
+	var is atomic.Bool
+	a.Client = &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+		if is.Load() && r.URL.Path == path {
+			return &http.Response{StatusCode: status, Header: http.Header{"Content-Type": {"application/json"}},
+				Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
+		}
+		return http.DefaultTransport.RoundTrip(r)
+	})}
+	a.signInPages(nil, "")
+	return is.Store
+}
+
+// A log that never held this computer's key, as an older copy of it does not,
+// shows nothing of that key: it is deleted neither by a CYFR's refusal nor by
+// the account's return, which goes on.
+func TestALogThatNeverHeldTheKeyDeletesNothing(t *testing.T) {
+	accounts := accounttest.New(t)
+	ada := newPerson(t, accounts, "ada")
+	a := signingApp(t, accounts, t.TempDir(), false)
+	older := a.older(t, accounts, ada)
+	a.signInBy(t, accounts, ada)
+	pub := a.account().rec.PublicKey
+	older(true)
+	openAt = func(*shell.Shell, context.Context) (string, error) { return "", shell.ErrRevoked }
+	done := a.connect(t, "/bootstrap/connect", map[string]string{"address": "one.example.com"})
+	a.next(t)
+	a.ready("https://one.example.com")
+	if got := answered(t, done); got.Error == "" || a.account() == nil {
+		t.Fatalf("a CYFR refused the key, which the log read never held: %+v", got)
+	}
+	a.SignOut()
+	a.next(t)
+	a.press("/return", url.Values{"name": {"ada"}})
+	if m := a.next(t); m.Type != TypeSignedIn || !bytes.Equal(a.account().rec.PublicKey, pub) {
+		t.Fatalf("main heard %+v: %s", m, a.page())
+	}
+}
+
+// An account its service says is closed returns nobody, before anything is
+// asked, and the person is told. Its key stays on this computer.
+func TestAClosedAccountReturnsNobodyAndKeepsItsKey(t *testing.T) {
+	for _, typed := range []bool{false, true} {
+		accounts := accounttest.New(t)
+		ada := newPerson(t, accounts, "ada")
+		a := signingApp(t, accounts, t.TempDir(), typed)
+		was, prompts := a.Shell, 0
+		a.Shell = func(c *shell.Config) {
+			was(c)
+			c.Prove = func(context.Context, string) error { prompts++; return nil }
+		}
+		closed, secret := a.logAnswers("/directory/v1/"+ada.identifier, http.StatusGone, `{"error":"gone"}`), ""
+		if typed {
+			secret = a.signInTyped(t, accounts, ada)
+		} else {
+			a.signInBy(t, accounts, ada)
+		}
+		a.SignOut()
+		a.next(t)
+		closed(true)
+		a.press("/return", url.Values{"name": {"ada"}, "secret": {secret}})
+		a.quiet(t)
+		if page := a.page(); a.account() != nil || prompts != 0 || !strings.Contains(page, "That account was closed.") {
+			t.Fatalf("typed %v: signed in %v, after %d prompts:\n%s", typed, a.account() != nil, prompts, page)
+		}
+		if _, err := a.Accounts.load(ada.identifier); err != nil {
+			t.Fatalf("typed %v: the key is gone: %v", typed, err)
+		}
+	}
+}
+
+// A key store that does not answer is said with nobody signed in too, where
+// the app would keep its key in one.
+func TestAKeyStoreThatDoesNotAnswerIsSaidWithNobodySignedIn(t *testing.T) {
+	for _, prompt := range []bool{true, false} {
+		a := signingApp(t, accounttest.New(t), t.TempDir(), false)
+		a.Wrap, a.Prompt = nil, prompt
+		a.Start()
+		if page := a.page(); strings.Contains(page, noStoreSentence) != prompt || !strings.Contains(page, "Sign in to CYFR") {
+			t.Errorf("the system asks %v, and the page is:\n%s", prompt, page)
+		}
+	}
+}
+
+// Closed at the recovery code, the app opens on finishing that account, which
+// the code does. Sign in another way gives it up for the first page, where the
+// same name is still to be had.
+func TestTheAppClosedAtTheRecoveryCodeFinishesOrBeginsAgain(t *testing.T) {
+	for _, typed := range []bool{false, true} {
+		for _, saved := range []bool{true, false} {
+			accounts, dir := accounttest.New(t), t.TempDir()
+			a := signingApp(t, accounts, dir, typed)
+			fields := url.Values{"way": {shell.WayNew}, "name": {"ada"}}
+			atTheCode := func() string {
+				t.Helper()
+				if typed {
+					m := shownPassphrase.FindStringSubmatch(a.press("/passphrase", fields).Body.String())
+					fields["secret"], fields["again"] = m[1:], m[1:]
+				}
+				page := a.press("/setup", fields).Body.String()
+				m := shownRecoveryCode.FindStringSubmatch(page)
+				if m == nil {
+					t.Fatalf("typed %v: no recovery code is shown:\n%s", typed, page)
+				}
+				return m[1]
+			}
+			code := atTheCode()
+			a.End()
+			a = signingApp(t, accounts, dir, typed)
+			if page := a.page(); !strings.Contains(page, "Finish getting your @name") || !strings.Contains(page, "@ada") ||
+				accounts.Holder("ada") != "" {
+				t.Fatalf("typed %v: opened again, the name held by %q:\n%s", typed, accounts.Holder("ada"), page)
+			}
+			if saved {
+				a.press("/resume", url.Values{"code": {code}})
+				if typed {
+					a.press("/unlock", url.Values{"secret": fields["secret"]})
+				}
+				if m := a.next(t); m.Type != TypeSignedIn || a.account().rec.Handle != "ada" || accounts.Holder("ada") != currentOf(t, a) {
+					t.Fatalf("typed %v: main heard %+v", typed, m)
+				}
+				continue
+			}
+			a.press("/back", nil)
+			if page := a.page(); !strings.Contains(page, "Sign in to CYFR") || !strings.Contains(page, "Get your @name") {
+				t.Fatalf("typed %v: given up:\n%s", typed, page)
+			}
+			if again := atTheCode(); again == code {
+				t.Fatalf("typed %v: the code of the account given up is shown again", typed)
+			}
 		}
 	}
 }

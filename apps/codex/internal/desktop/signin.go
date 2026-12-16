@@ -76,8 +76,12 @@ const signInWithin = 30 * time.Second
 
 const (
 	signedOutSentence = "Nobody is signed in to this app. Sign in first."
-	unlistedSentence  = "Your account no longer lists this computer's key. Sign in another way."
+	noStoreSentence   = "This computer's key store did not answer, so the app cannot open a key kept there: quit the app and open it again."
 )
+
+// errTakenOff is a key its account's log shows added and later taken off
+// (Service.standing). It is the one reason a key is deleted from this computer.
+var errTakenOff = errors.New("Your account no longer lists this computer's key. Sign in another way.")
 
 // errPagesGone ends a sign-in begun on pages the app shows no more: somebody
 // signed in, signed out or locked the app meanwhile.
@@ -138,7 +142,11 @@ func (s *Service) Start() {
 		s.signInPages(nil, "This computer could not read who was signed in ("+err.Error()+"). Sign in again.")
 		return
 	case rec == nil:
-		s.signInPages(nil, "")
+		why := ""
+		if s.Prompt && s.Wrap == nil {
+			why = noStoreSentence
+		}
+		s.signInPages(nil, why)
 		return
 	case !rec.ByStore():
 		s.signInPages(rec, "")
@@ -277,10 +285,8 @@ func (s *Service) openable() []*holder.Record {
 }
 
 // returning is the key's record of the account kept on this computer by the
-// name handle, for the sign-in's page to open (shell.SignIn.Return). Its
-// account's log is read first: a key it lists no more is gone from here from
-// then on. A log that cannot be read stops nobody, as at any unlock: the CYFR
-// decides.
+// name handle, for the sign-in's page to open (shell.SignIn.Return), once its
+// account lets it (standing). A key taken off is gone from here from then on.
 func (s *Service) returning(ctx context.Context, handle string) (*holder.Record, error) {
 	unnamed := false
 	for _, rec := range s.openable() {
@@ -291,8 +297,12 @@ func (s *Service) returning(ctx context.Context, handle string) (*holder.Record,
 		if rec.Handle != handle {
 			continue
 		}
-		if s.unlisted(ctx, rec) {
-			return nil, errors.Join(errors.New(unlistedSentence), s.Accounts.drop(rec.Identifier))
+		err := s.standing(ctx, rec)
+		if errors.Is(err, errTakenOff) {
+			err = errors.Join(err, s.Accounts.drop(rec.Identifier))
+		}
+		if err != nil {
+			return nil, err
 		}
 		return rec, nil
 	}
@@ -516,13 +526,18 @@ func (s *Service) shut(locked *holder.Record, why string) {
 	})
 }
 
-// unlisted is whether rec's account lists its key no more, as the account's
-// own log says; a log that cannot be read says nothing.
-func (s *Service) unlisted(ctx context.Context, rec *holder.Record) bool {
+// standing is why rec's key opens its account no more, as the account service
+// answers: errTakenOff, or the refusal of an account that was closed. Any other
+// answer is nil and the CYFR decides, as at any unlock: a service out of reach,
+// and a log that never held the key, which an older copy of it does not.
+func (s *Service) standing(ctx context.Context, rec *holder.Record) error {
 	state, err := account.Directory{URL: rec.Directory, Client: s.Client}.Read(ctx, rec.Identifier)
-	if err != nil {
-		return false
+	var refused *account.DirectoryRefusal
+	switch {
+	case errors.As(err, &refused) && refused.Code == "gone":
+		return err
+	case err == nil && state.TakenOff(account.Kid(rec.PublicKey)):
+		return errTakenOff
 	}
-	_, listed := state.Key(account.Kid(rec.PublicKey))
-	return !listed
+	return nil
 }

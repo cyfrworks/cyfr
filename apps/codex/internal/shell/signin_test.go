@@ -286,6 +286,42 @@ func TestSignIn_AnApprovalAsksForThePassphraseNoMore(t *testing.T) {
 	}
 }
 
+// Waiting for an approval, the app offers a name of one's own in its place, as
+// a box does, and the key made takes it: by its passphrase, or by nothing typed
+// under the system's key store.
+func TestSignIn_AWaitForAnApprovalOffersANameInItsPlace(t *testing.T) {
+	for _, stored := range []bool{false, true} {
+		edit := byStore(func(string) error { t.Error("a setup asked the system's prompt"); return nil })
+		if !stored {
+			edit = nil
+		}
+		home, b, got := signingIn(t, edit)
+		fields := url.Values{"way": {"phone"}}
+		if !stored {
+			p := b.shown()
+			fields["secret"], fields["again"] = []string{p}, []string{p}
+		}
+		b.post("/make", fields)
+		if page := b.page(); !strings.Contains(page, "Add this device to your account") || !strings.Contains(page, `href="/?way=new"`) {
+			t.Fatalf("stored %v: waiting for an approval:\n%s", stored, page)
+		}
+		rec, err := holder.Load(b.record)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if page := at(b, "/?way=new"); !strings.Contains(page, `action="/create"`) || !strings.Contains(page, "What should we call you?") {
+			t.Fatalf("stored %v: the page that asks the name:\n%s", stored, page)
+		}
+		fields.Set("way", "new")
+		fields.Set("name", "ada")
+		b.post("/create", fields)
+		b.post("/saved", nil)
+		if len(got.opened) != 1 || !bytes.Equal(got.opened[0].PublicKey, rec.PublicKey) || got.opened[0].Identifier != home.accounts.Holder("ada") {
+			t.Fatalf("stored %v: the app was given %+v:\n%s", stored, got.opened, b.page())
+		}
+	}
+}
+
 // Sign in another way gives up the key being made and its record, so the
 // first page is back and another account never meets that key.
 func TestSignIn_AnotherWayGivesUpTheKeyBeingMade(t *testing.T) {
@@ -537,6 +573,39 @@ func TestHeld_APromptLeftStandingIsSaidAndAsksAgain(t *testing.T) {
 		left = false
 		if page := body(app.post(c.page+"/decide", c.decide)); !c.done(home) {
 			t.Errorf("%s, asked again, shows:\n%s", c.page, page)
+		}
+	}
+}
+
+// A window closed at the system's prompt leaves no words for the next one,
+// which shows what it was asked for and asks again.
+func TestHeld_AWindowClosedAtThePromptLeavesNoWords(t *testing.T) {
+	key := newPasskey(t)
+	for page, decide := range map[string]url.Values{
+		"/confirm": {"ref": {"cnr_1"}, "decision": {"confirm"}},
+		"/passkey": {"ref": {"pkw_1"}, "key": {keyDigest(key)}, "decision": {"approve"}},
+	} {
+		window, closes := context.WithCancel(t.Context())
+		home, app, _ := appAt(t, func(c *Config) {
+			c.Prove = func(ctx context.Context, _ string) error { closes(); <-ctx.Done(); return ctx.Err() }
+		})
+		if _, err := app.shell.Open(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		home.mu.Lock()
+		home.pending["cnr_1"] = map[string]any{"operation": "vault.create", "preview": map[string]any{"resource": "github"}}
+		home.waiting["pkw_1"] = waitingPasskey("pkw_1", key)
+		home.mu.Unlock()
+		at(app, page+"?ref="+decide.Get("ref"))
+		r := httptest.NewRequestWithContext(window, http.MethodPost, "http://"+Listen+page+"/decide", strings.NewReader(decide.Encode()))
+		r.Header.Set("Origin", Origin)
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		app.srv.ServeHTTP(httptest.NewRecorder(), r)
+		if window.Err() == nil {
+			t.Fatalf("%s: the prompt was never asked", page)
+		}
+		if next := at(app, page+"?ref="+decide.Get("ref")); strings.Contains(next, `class="notice"`) || !strings.Contains(next, `action="`+page+`/decide"`) {
+			t.Errorf("%s, opened again, shows:\n%s", page, next)
 		}
 	}
 }

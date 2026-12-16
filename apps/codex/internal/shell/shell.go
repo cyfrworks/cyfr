@@ -1258,19 +1258,26 @@ func (s *Shell) openRecord(rec *holder.Record, secret []byte) (*holder.Key, erro
 // fresh opens rec's key again for one act of the person's, never the key
 // held open: with the PIN or passphrase in secret, or, where the system's key
 // store opens it, once the system's prompt found them there, saying reason.
-func (s *Shell) fresh(ctx context.Context, rec *holder.Record, secret []byte, reason string) (*holder.Key, error) {
+// Why it did not open is said, but to a window closed at the prompt: the next
+// one to open would show it.
+func (s *Shell) fresh(ctx context.Context, rec *holder.Record, secret []byte, reason string) (key *holder.Key, err error) {
 	if rec.ByStore() {
-		switch err := s.cfg.Prove(ctx, reason); {
-		case errors.Is(err, context.DeadlineExceeded):
-			return nil, errUnanswered
-		case err != nil:
-			return nil, err
-		}
-		if !s.current() {
-			return nil, errLocked
-		}
+		err = s.cfg.Prove(ctx, reason)
 	}
-	return s.openRecord(rec, secret)
+	switch {
+	case errors.Is(err, context.Canceled):
+		return nil, err
+	case errors.Is(err, context.DeadlineExceeded):
+		err = errUnanswered
+	case err == nil && !s.current():
+		err = errLocked
+	case err == nil:
+		key, err = s.openRecord(rec, secret)
+	}
+	if err != nil {
+		s.say("%s", s.sentence(err))
+	}
+	return key, err
 }
 
 // errUnanswered is the system's prompt left standing until the time of the
@@ -1371,11 +1378,11 @@ func (s *Shell) createOpened(ctx context.Context, name, accepted string, secret 
 	if !s.creatable() {
 		return "", false
 	}
-	if len(secret) == 0 {
+	if len(secret) == 0 && !s.rec.ByStore() {
 		_, named = s.checkNew(ctx, name, accepted)
 		return "", named
 	}
-	key, err := openKey(s.rec, secret)
+	key, err := s.openRecord(s.rec, secret)
 	erase(secret) // before any network; the deferred one is every other exit's
 	if err != nil {
 		s.say("%s", s.sentence(err))
@@ -1566,6 +1573,13 @@ func (s *Shell) begin(c account.Config, name, accepted string) {
 		return
 	}
 	s.making = &making{attempt: a, key: key, code: code}
+	if s.cfg.SignIn != nil {
+		// Closed at the recovery code, the app opens on PageResume, whose
+		// Sign in another way gives it up (startOver). A box has no such way
+		// out, so it keeps nothing until the code is saved. saved keeps it
+		// again, and says where it could not.
+		_ = s.saveAttempt(a)
+	}
 }
 
 // asPage runs act for a page's request only when it carries the current
@@ -1986,7 +2000,6 @@ func (s *Shell) unlock(ctx context.Context, secret []byte) string {
 	key, err := s.fresh(ctx, s.rec, secret, "unlock your account")
 	erase(secret) // before any network; the deferred one is every other exit's
 	if err != nil {
-		s.say("%s", s.sentence(err))
 		return ""
 	}
 	if !s.current() {
@@ -2712,7 +2725,6 @@ func (s *Shell) Decide(ctx context.Context, ref string, confirm bool, secret []b
 		if errors.Is(err, errUnanswered) {
 			drawn.drawn = s.cfg.Now() // shown once more, for its button to ask again
 		}
-		s.say("%s", s.sentence(err))
 		return
 	}
 	if !s.current() {
@@ -2864,7 +2876,6 @@ func (s *Shell) DecidePasskey(ctx context.Context, ref, digest string, approve b
 		if errors.Is(err, errUnanswered) {
 			drawn.drawn = s.cfg.Now() // shown once more, for its button to ask again
 		}
-		s.say("%s", s.sentence(err))
 		return false
 	}
 	if !s.current() {
