@@ -703,6 +703,65 @@ func TestAnAskWhoseRelayIsOutOfReachShowsTheRequestSayingSo(t *testing.T) {
 	}
 }
 
+// While this computer's request shows, a CYFR that lets it in and does not
+// answer yet, at its sign-in page, as it opens or of its account, ends no
+// wait: the same request stays shown, and the next ask goes through a tunnel
+// of its own, the one before closed, until that CYFR opens. A refusal ends the
+// wait.
+func TestAWaitToBeLetInLastsUntilTheCYFROpensOrRefuses(t *testing.T) {
+	// How the CYFR answers: at its sign-in page, then as it opens.
+	var page, opening error
+	for name, yet := range map[string]func(){
+		"its sign-in page":   func() { page = account.ErrUnreachable },
+		"its opening":        func() { opening = shell.ErrUnavailable },
+		"its account's keys": func() { opening = account.ErrUnreachable },
+	} {
+		for end, want := range map[string]error{"opens": nil, "refuses": shell.ErrRevoked} {
+			t.Run(name+", then "+end, func(t *testing.T) {
+				la := newLinkedApp(t, t.TempDir())
+				openAt = func(*shell.Shell, context.Context) (string, error) { return ticketed, opening }
+				la.Discover = func(ctx context.Context, c *http.Client, home string) (account.Discovered, error) {
+					if page != nil {
+						return account.Discovered{}, page
+					}
+					return account.Discover(ctx, c, home)
+				}
+				text, l := linkVector(t, "")
+				home := l.Public().Address(l.Port)
+				ask := func() answer {
+					t.Helper()
+					done := la.connect(t, "/bootstrap/connect", map[string]string{"address": text, "again": "true"})
+					if page == nil {
+						if m := la.next(t); m.Type != TypeHome {
+							t.Fatalf("main heard %+v", m)
+						}
+						la.ready(home)
+					}
+					return answered(t, done)
+				}
+				first := la.post(t, "/bootstrap/connect", paste(text))
+				la.in.Store(true)
+				page, opening = nil, nil
+				yet()
+				for range 2 {
+					n := len(la.tunnels)
+					if got := ask(); got.Join == nil || got.Join.Request != first.Join.Request || got.Error != "" || got.Home != home {
+						t.Fatalf("not answering yet, the ask was answered %+v", got)
+					}
+					if len(la.tunnels) != n+1 || !la.tunnels[n-1].isClosed() || la.tunnels[n].isClosed() {
+						t.Fatalf("the next ask has no tunnel of its own, of %d", len(la.tunnels))
+					}
+				}
+				page, opening = nil, want
+				got := ask()
+				if want == nil && got.Next != "/" || want != nil && (got.Join != nil || got.Error != shell.Sentence(want)) {
+					t.Fatalf("at the end the ask was answered %+v", got)
+				}
+			})
+		}
+	}
+}
+
 // A link's Connect that ends in an error before any request showed
 // closes its tunnel with the link's secret: a setup link let in, whose
 // CYFR's sign-in page cannot be read.

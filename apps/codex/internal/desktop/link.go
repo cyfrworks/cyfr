@@ -191,7 +191,10 @@ func (s *Service) joinFirst(home string) (answer, bool) {
 // entry keeps an invitation's code does. At any other the tunnel is asked:
 // that CYFR alone knows whom it lets in. The chooser's next ask (again) asks
 // through the tunnel kept for it and opens none, so once that tunnel has
-// closed nothing is asked.
+// closed nothing is asked. A CYFR that lets this computer in and does not
+// answer yet ends no wait: the request stays shown, for the next ask to go
+// through a tunnel made anew, since the one before may be lost and what it
+// carried handed on.
 func (s *Service) connectLink(run context.Context, epoch uint64, home string, l link.Link, from shell.Row, again bool) answer {
 	if s.Tunnel == nil {
 		return answer{Error: "This app reaches no CYFR by its link."}
@@ -201,7 +204,9 @@ func (s *Service) connectLink(run context.Context, epoch uint64, home string, l 
 		if t == nil {
 			return answer{Error: stoppedAsking(home)}
 		}
-		return s.ask(run, epoch, home, from, t)
+		if a := s.ask(run, epoch, home, from, t); !a.Retry || !s.drop(t) {
+			return a
+		}
 	}
 	key, code, fresh, err := s.homes().Join(l)
 	if err != nil {
@@ -217,7 +222,7 @@ func (s *Service) connectLink(run context.Context, epoch uint64, home string, l 
 		return answer{Error: "This app could not open the link to " + home + " (" + err.Error() + ")."}
 	}
 	t.keep(code)
-	if fresh && l.Role == link.Reach && code == "" {
+	if again || fresh && l.Role == link.Reach && code == "" {
 		return joinAt(home, key)
 	}
 	return s.ask(run, epoch, home, from, t)
@@ -317,17 +322,18 @@ func (s *Service) unjoin(home string) {
 	}
 }
 
-// drop closes t where t is still the tunnel joining; one no longer
-// joining was closed by what took its place.
-func (s *Service) drop(t *through) {
+// drop closes t where t is still the tunnel joining, and answers whether it
+// was; one no longer joining was closed by what took its place.
+func (s *Service) drop(t *through) bool {
 	s.mu.Lock()
 	if s.joining != t {
 		s.mu.Unlock()
-		return
+		return false
 	}
 	s.joining = nil
 	s.mu.Unlock()
 	t.close()
+	return true
 }
 
 // joinedTo is the tunnel to the CYFR at home for its link l under key:
