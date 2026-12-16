@@ -15,12 +15,14 @@
 # network's gateway and the client, on this host's network, directly, as
 # tests/desktop-proof/box/box.sh's. Each side trusts the run's authority:
 # the folder's CYFR by its node's store, loaded once it answers, and the
-# client by its system store (the device's pages, in cyfr) and its NSS
-# store (the app's account window). app/proof.js drives
+# client by its system store (the sign-in's pages, in cyfr) and its NSS
+# store (the app's engine). app/proof.js drives
 # the app from inside its main process; this script does what the host
 # does between its steps. Five launches:
 #
-#   first   missing_to_ready  with no Docker socket the setup screen says
+#   first   signed_in         an account made in the app signs it in, with
+#                             no CYFR in it
+#           missing_to_ready  with no Docker socket the setup screen says
 #                             Docker does not answer and shows the commands;
 #                             the socket given, Check again in the same
 #                             window answers again
@@ -55,34 +57,28 @@
 #                             kinds; a tailnet change shown before this
 #                             machine joined is the engine's refusal, word
 #                             for word, and nothing starts or is written
-#           first_person      Open CYFR opens the device's pages, and the
-#                             first person's setup ends in Prism, live
-#   passkey first_passkey     on the passkey road, as on macOS and Windows,
-#                             in a second folder (the first CYFR taken
-#                             down): the CYFR set up opens at its setup
-#                             page, whose Create your account makes the
-#                             account with a passkey in the account window,
-#                             and that account is its first person, in
-#                             Prism, live. The setup token spends itself
-#                             when the first person is made; until then it
-#                             is in no address the app sent and no header,
-#                             the one scrub met it nowhere in all the run
-#                             kept (every line the app, cyfr and the proof
+#           first_person      Open CYFR opens it in Prism, live, with the
+#                             account signed in to the app as its first
+#                             person and nothing more asked
+#   second  second_folder     in a second folder (the first CYFR taken
+#                             down), Set up and start, pressed once, ends in
+#                             Prism there, live, the same account its first
+#                             person. The setup token spends itself when the
+#                             first person is made, and reaches that CYFR
+#                             over cyfr's own connection: it is in no
+#                             address the app sent and no header, the one
+#                             scrub met it nowhere in all the run kept
+#                             (every line the app, cyfr and the proof
 #                             printed among it), and no file of the app's
-#                             holds it after it quit.
-#                             The setup page hands it to its own CYFR over
-#                             that CYFR's socket, which is what it is for:
-#                             a message to another origin is the policy's
-#                             to refuse (its tests), not this row's to read
-#   stopped stopped_reopen    the passkey launch's folder, its CYFR stopped by
+#                             holds it after it quit
+#   stopped stopped_reopen    the second launch's folder, its CYFR stopped by
 #                             cyfr down there, is the one selected last: as
-#                             the app starts its CYFR does not open; the
-#                             chooser says why, naming the folder, and offers
-#                             Try again, the rail lists it, and nothing of
-#                             its stack starts
-#           try_again         after cyfr up in its folder, Try again opens
-#                             it, signed in as the passkey launch left it,
-#                             from its own store kept on disk
+#                             the app starts its CYFR does not open; the app
+#                             says why, naming the folder, and that it keeps
+#                             trying, the rail lists it, and nothing of its
+#                             stack starts
+#           opened_again      after cyfr up in its folder it opens by
+#                             itself, with nothing pressed or asked
 #   pressed stopped_press     stopped by cyfr down again, its row pressed on
 #                             the rail says why, naming the folder, and
 #                             nothing of its stack starts
@@ -122,7 +118,7 @@ mkdir -p "$W/fixture/out" "$KEPT" "$D" "$OUT"
 # compose_in NAME DIR ARGS: the Compose project NAME in DIR, bounded.
 compose_in() { (cd "$2" && timeout 300 docker compose --project-name "$1" --project-directory "$2" -f docker-compose.yml -f docker-compose.override.yml "${@:3}"); }
 compose() { compose_in "$RUN" "$D" "$@"; }
-# The run's Compose projects, NAME:DIR each, the passkey launch's second
+# The run's Compose projects, NAME:DIR each, the second launch's
 # among them once it is made.
 PROJECTS="$RUN:$D"
 CLIENT_ID=
@@ -137,7 +133,7 @@ withhold() {
   done >>"$W/fixture/withheld"
 }
 # What CI uploads, built once by one step on every exit (cleanup) and for
-# first_passkey's verdict: OUT emptied, then every file the run kept (the
+# second_folder's verdict: OUT emptied, then every file the run kept (the
 # app's scrubbed output, the proof's records, the docker calls) through the
 # one scrub (tests/desktop-proof/scrub-kept.mjs), every secret collected
 # known to it before its first line is read. MET is how often it met one.
@@ -235,12 +231,14 @@ node "$ROOT/tests/desktop-proof/pack.mjs" "$ROOT/tests/setup-proof/app/proof.js"
 
 # The socket is mounted beside its place, which is empty until the proof
 # asks for Docker. The docker the app finds holds a pull until released,
-# and a start until the proof releases it (its reshown row).
+# and a start until the proof releases it (its reshown row), or its end
+# while the proof holds it (its second launch).
 cat >"$W/fixture/wrap-docker" <<'WRAP'
 #!/bin/bash
 # Each call is logged; a pull is held until /tmp/pull-go, and says so if it
 # is released rather than ended, or once /tmp/pull-done is there ends at
-# once; a start is held until /tmp/up-go. Each call is also timed in
+# once; a start is held until /tmp/up-go, and does not end while
+# /tmp/up-hold is there. Each call is also timed in
 # /tmp/docker-times, which the run keeps, with its exit status and, for a
 # call that failed, the last 40 lines of its standard error: its arguments
 # are paths and names alone, and its standard error names files,
@@ -253,13 +251,14 @@ echo "$*" >>/tmp/docker-calls
 echo "$(date -u +%H:%M:%S.%3N) $*" >>/tmp/docker-times
 ended() { printf '%s\n' "$(date -u +%H:%M:%S.%3N) exit $1 $2" >>/tmp/docker-times; }
 case " $* " in
-  *" pull "*) [ ! -e /tmp/pull-done ] || { ended 0 "$*"; exit 0; } # the passkey launch's: every image is here, from the first folder's start
+  *" pull "*) [ ! -e /tmp/pull-done ] || { ended 0 "$*"; exit 0; } # the second launch's: every image is here, from the first folder's start
     while [ ! -e /tmp/pull-go ]; do sleep 0.2; done; echo "released $*" >>/tmp/docker-calls; ended 1 "$*"; exit 1;;
   *" up "*) while [ ! -e /tmp/up-go ]; do sleep 0.2; done;;
 esac
 err=$(mktemp /tmp/docker-err.XXXXXX)
 { /usr/bin/docker "$@" 2>&1 1>&3 3>&- | tee "$err" >&2 3>&-; } 3>&1
 rc=${PIPESTATUS[0]}
+case " $* " in *" up "*) while [ -e /tmp/up-hold ]; do sleep 0.2; done;; esac
 if [ "$rc" = 0 ]; then
   ended 0 "$*"
 else
@@ -376,7 +375,7 @@ launch() {
   SCRUBS="${SCRUBS:-} $scrub"
   timeout 600 docker exec -u "$(id -u):$PG" -w /home/proof -e HOME=/home/proof "$CLIENT_ID" bash -c "
     exec 9>$W/fixture/app-output
-    dbus-run-session -- xvfb-run -a -s '-screen 0 1400x1000x24' bash -c 'exec env -i HOME=/home/proof USER=proof LOGNAME=proof PATH=/opt/wrap:/usr/bin:/bin LANG=C.UTF-8 DISPLAY=\$DISPLAY XAUTHORITY=\$XAUTHORITY DBUS_SESSION_BUS_ADDRESS=\$DBUS_SESSION_BUS_ADDRESS CYFR_FOLDER=$folder CYFR_DESKTOP_PROOF_FIXTURE=$W/fixture CYFR_DESKTOP_PROOF_PHASE=$1 /opt/cyfr/CYFR' >&9 2>&1" || status=$?
+    dbus-run-session -- xvfb-run -a -s '-screen 0 1400x1000x24' bash -c 'exec env -i HOME=/home/proof USER=proof LOGNAME=proof PATH=/opt/wrap:/usr/bin:/bin LANG=C.UTF-8 DISPLAY=\$DISPLAY XAUTHORITY=\$XAUTHORITY DBUS_SESSION_BUS_ADDRESS=\$DBUS_SESSION_BUS_ADDRESS CYFR_FOLDER=$folder CYFR_DIRECTORY_URL=https://dir.test CYFR_DESKTOP_PROOF_FIXTURE=$W/fixture CYFR_DESKTOP_PROOF_PHASE=$1 /opt/cyfr/CYFR' >&9 2>&1" || status=$?
   local deadline=$(( $(date +%s%N) + 15000000000 ))
   grep -E "^(PASS|FAIL)" "$W/fixture/out/setup.txt" 2>/dev/null | sed -n "$(( ${2:-0} + 1 )),\$p" || true
   [ "$status" = 0 ] || failed "$1: the app ended with status $status$( [ "$status" != 124 ] || echo ", at its 600 s limit")"
@@ -422,61 +421,59 @@ case "$last" in *" pull "*|"pull "*) ;; *) failed "quit: setup's last docker cal
 [ "$after" = 0 ] && [ "$running" = 0 ] ||
   failed "quit: once the held pull was released, $after docker calls followed and $running containers of the stack were there"
 echo "PASS quit: the person quit during the download: 15 s after the app's end nothing of setup's work runs and nothing of the stack, .env is written, and the held pull, released, is taken by nothing"
-# The again and passkey launches ask for their folder's CYFR's trust.
+# The again and second launches ask for their folder's CYFR's trust.
 answer & ANSWERER=$!
 launch again "$(grep -cE "^(PASS|FAIL)" "$W/fixture/out/setup.txt")"
-# The passkey road, as on macOS and Windows, on a second folder seeded as
-# the first: the first CYFR taken down, its own port and Compose project.
-compose down -v --remove-orphans >/dev/null 2>&1 || failed "first_passkey: the first folder's CYFR could not be taken down"
+# A second folder seeded as the first: the first CYFR taken down, its own
+# port and Compose project.
+compose down -v --remove-orphans >/dev/null 2>&1 || failed "second_folder: the first folder's CYFR could not be taken down"
 PORT2=$(free_port); RUN2="$RUN-2"; D2="$W/$RUN2"
 mkdir -p "$D2"; PROJECTS="$PROJECTS $RUN2:$D2"
 seed "$D2" "$PORT2" "${ACCOUNTS[@]}"
 ADDR2=$SEED_ADDRESS
 inputs "$ADDR2" "$D2"
 docker exec "$CLIENT_ID" touch /tmp/pull-done
-launch passkey "$(grep -cE "^(PASS|FAIL)" "$W/fixture/out/setup.txt")"
+launch second "$(grep -cE "^(PASS|FAIL)" "$W/fixture/out/setup.txt")"
 kill "$ANSWERER" 2>/dev/null || true
-# first_passkey, once the app has quit: what the person saw (the launch's
+# second_folder, once the app has quit: what the person saw (the launch's
 # part), then the setup token nowhere it must not be. It spends itself when
-# the first person is made; until then it is in the folder's .env, the
-# setup page's own address (the engine's own record of a request keeps
-# that address too) and the message that page sends its own CYFR over its
-# socket: in no request line or header the app sent, a referrer among them
-# (the record names the setup page's own request); met by the one scrub
-# nowhere in all the run kept, which every line the app, cyfr and the proof
-# printed passes through (build_upload: MET, of every secret withheld, this
-# token among them); and in no file of the app's account here, its profile
+# the first person is made; until then it is in the folder's .env and in
+# cyfr's own connection to that CYFR: in no request line or header the app
+# sent, a referrer among them (the record names the app's own request of the
+# page that signs it in there); met by the one scrub nowhere in all the run
+# kept, which every line the app, cyfr and the proof printed passes through
+# (build_upload: MET, of every secret withheld, this token among them); and
+# in no file of the app's account here, its profile and its list of CYFRs
 # included, nor of /tmp but this run's own scratch, wherever TMPDIR puts it.
-TOKEN=$(cat "$W/fixture/setup-token" 2>/dev/null) || failed "first_passkey: the passkey launch read no setup token"
-part=$(cat "$W/fixture/first-passkey.json" 2>/dev/null || echo '{"ok": false, "threw": "no part written"}')
+TOKEN=$(cat "$W/fixture/setup-token" 2>/dev/null) || failed "second_folder: the second launch read no setup token"
+part=$(cat "$W/fixture/second.json" 2>/dev/null || echo '{"ok": false, "threw": "no part written"}')
 # What the engine sent: each request line and its headers, as the network
-# service's record has them; the setup page's own request among them.
-read -r requests recorded < <(python3 -I - "$TOKEN" "$W"/fixture/netlog-*.json <<'PY' || echo "unread unread"
+# service's record has them; the app's first request to that CYFR among them.
+read -r requests recorded < <(python3 -I - "$TOKEN" "$W/fixture/netlog.json" <<'PY' || echo "unread unread"
 import json, sys
-token, carrying, setup = sys.argv[1], 0, 0
-for f in sys.argv[2:]:
-    d = json.load(open(f))
-    types = {v: k for k, v in d["constants"]["logEventTypes"].items()}
-    for ev in d["events"]:
-        t = types.get(ev["type"], "")
-        if "SEND" in t and "HEADERS" in t:
-            sent = json.dumps(ev.get("params", {}))
-            carrying += token in sent
-            setup += '"GET /setup HTTP/1.1' in sent
-print(carrying, setup)
+token, carrying, opening = sys.argv[1], 0, 0
+d = json.load(open(sys.argv[2]))
+types = {v: k for k, v in d["constants"]["logEventTypes"].items()}
+for ev in d["events"]:
+    t = types.get(ev["type"], "")
+    if "SEND" in t and "HEADERS" in t:
+        sent = json.dumps(ev.get("params", {}))
+        carrying += token in sent
+        opening += '"GET /auth/device/complete HTTP/1.1' in sent
+print(carrying, opening)
 PY
 )
-build_upload || failed "first_passkey: what the run kept could not be built for upload"
+build_upload || failed "second_folder: what the run kept could not be built for upload"
 files=$(timeout 120 docker exec "$CLIENT_ID" sh -c "find /home/proof /tmp -path '$W' -prune -o -type f -print0 2>/dev/null |
   xargs -0 -r grep -laF -- '$TOKEN' 2>/dev/null; true")
-profile=$(timeout 60 docker exec "$CLIENT_ID" sh -c 'find /home/proof/.config -mindepth 1 2>/dev/null | wc -l')
+listed=$(timeout 60 docker exec "$CLIENT_ID" sh -c 'cat /home/proof/.cyfr/app/accounts/*/homes.json 2>/dev/null' | grep -cF "$ADDR2" || true)
 if python3 -I -c 'import json,sys; sys.exit(0 if json.loads(sys.argv[1]).get("ok") is True else 1)' "$part" &&
-  [ "$requests" = 0 ] && [ "$recorded" -gt 0 ] && [ "$MET" = 0 ] && [ -z "$files" ] && [ "$profile" -gt 0 ]; then
-  echo "PASS first_passkey: on the passkey road the CYFR set up opens at its setup page, whose Create your account makes the account with a passkey in the account window, and that account is its first person, in Prism, live; its setup token is in no address or header sent, met by the one scrub nowhere in all the run kept, and in no file of the app's"
+  [ "$requests" = 0 ] && [ "$recorded" -gt 0 ] && [ "$MET" = 0 ] && [ -z "$files" ] && [ "$listed" -gt 0 ]; then
+  echo "PASS second_folder: Set up and start, pressed once, ends in Prism, live, the account signed in to the app that CYFR's first person; its setup token is in no address or header sent, met by the one scrub nowhere in all the run kept, and in no file of the app's"
 else
-  failed "first_passkey: $part; requests sent carrying the token $requests (of them, $recorded the setup page's own), times the one scrub met a withheld secret in all the run kept $MET, files of the app's account or /tmp: ${files:-none} (its profile holds $profile entries)"
+  failed "second_folder: $part; requests sent carrying the token $requests (of them, $recorded the app's first of that CYFR), times the one scrub met a withheld secret in all the run kept $MET, files of the app's account or /tmp: ${files:-none} (its list names that CYFR on $listed lines)"
 fi
-# The one folder a person has on this computer: the passkey launch's,
+# The one folder a person has on this computer: the second launch's,
 # its CYFR selected last. The person stops it with cyfr down in its folder
 # and starts it with cyfr up there, which the proof asks for mid-launch
 # (stopped); stopped again, its row is pressed (pressed).

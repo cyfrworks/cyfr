@@ -840,27 +840,32 @@ func TestUninstallLeavesAPackagesProgramToThePackage(t *testing.T) {
 	}
 }
 
-// The account's device folder, its key and the CYFR it connects to, is
-// outside the project folder: the uninstall leaves it and names it, with
-// the settings beside it in ~/.cyfr and the one command that removes them.
+// This account's keys, the box's screen's and the CYFR app's, with the CYFRs
+// each connects to, are outside the project folder: the uninstall leaves
+// them and names them, with the settings beside them in ~/.cyfr and the one
+// command that removes them.
 func TestUninstallLeavesAndNamesTheDeviceKey(t *testing.T) {
-	s := newUninstallScenario(t)
-	device := filepath.Join(s.home, ".cyfr", "device")
-	s.write(filepath.Join(device, "holder.json"), "{}")
-	plan, _ := s.plan()
-	out, err := s.run(true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	own := filepath.Join(s.home, ".cyfr")
-	if line := "  this program's settings and this account's device key, in " + own + "\n"; !strings.Contains(plan, "It leaves, as they are:\n") || !strings.Contains(plan, line) {
-		t.Errorf("the plan does not leave %q:\n%s", line, plan)
-	}
-	if line := "  this program's settings and this account's device key, in " + own + ", which this command removes:\n    rm -rf -- '" + own + "'\n"; !strings.Contains(out, line) {
-		t.Errorf("the uninstall did not name the device key with its removal:\n%s", out)
-	}
-	if _, err := os.Stat(filepath.Join(device, "holder.json")); err != nil {
-		t.Errorf("the device key is gone: %v", err)
+	for _, where := range []string{"device", filepath.Join("app", "accounts", "per_0")} {
+		t.Run(where, func(t *testing.T) {
+			s := newUninstallScenario(t)
+			key := filepath.Join(s.home, ".cyfr", where, "holder.json")
+			s.write(key, "{}")
+			plan, _ := s.plan()
+			out, err := s.run(true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			own := filepath.Join(s.home, ".cyfr")
+			if line := "  this program's settings and this account's device key, in " + own + "\n"; !strings.Contains(plan, "It leaves, as they are:\n") || !strings.Contains(plan, line) {
+				t.Errorf("the plan does not leave %q:\n%s", line, plan)
+			}
+			if line := "  this program's settings and this account's device key, in " + own + ", which this command removes:\n    rm -rf -- '" + own + "'\n"; !strings.Contains(out, line) {
+				t.Errorf("the uninstall did not name the device key with its removal:\n%s", out)
+			}
+			if _, err := os.Stat(key); err != nil {
+				t.Errorf("the device key is gone: %v", err)
+			}
+		})
 	}
 }
 
