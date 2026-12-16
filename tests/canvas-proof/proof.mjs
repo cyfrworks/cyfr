@@ -979,14 +979,11 @@ async function stepTwoCanvases(page, name, viewport) {
   await chord(page, "next");
   const noWrap = await shownBy("markets", "the chord to show markets", markets.id);
 
-  // By a swipe again: rightward is the thread before, leftward the next,
-  // which on the desk the chord makes, since the daily thread has nothing
-  // open and so no dock.
+  // By a swipe again: rightward is the thread before, leftward the next.
   await swipe(page, pointer, "rightward");
   const bySwipeBack = await shownBy("start", "the swipe to show start again", start.id);
-  if (viewport.posture === "hand") await swipe(page, pointer, "leftward");
-  else await chord(page, "next");
-  const bySwipeOn = await shownBy("markets", "the move on to show markets", markets.id);
+  await swipe(page, pointer, "leftward");
+  const bySwipeOn = await shownBy("markets", "the swipe to show markets", markets.id);
   const startFrozen = await canvasFrame(page, start.id);
 
   note("switch", name,
@@ -1331,7 +1328,10 @@ async function stepAppOverCanvas(page, name) {
 // there is no dock.
 async function stepDock(page, name, viewport) {
   const hand = viewport.posture === "hand";
-  const start = await showCanvas(page, "start");
+  // A thread of the step's own, with nothing open.
+  await showCanvas(page, "start");
+  await makeThread("dock", "t:local.canvas");
+  const start = await showCanvas(page, "dock");
   await until(start.frame, shippedDrawing, (d) => d.tiles.includes("canvas-full"), "the canvas-full launcher");
   const none = (await page.$("#canvas-dock")) === null;
   const tile = await centerOf(launcher(start.frame));
@@ -1346,9 +1346,9 @@ async function stepDock(page, name, viewport) {
 
   const read = async () => {
     const { boxes } = await boxesOn(page, { dock: "#canvas-dock", icon: "#aqua-panel-button" });
-    return { dock: boxes.dock, icon: boxes.icon, shown: !!boxes.dock && boxes.dock.y + boxes.dock.height <= viewport.height };
+    return { dock: boxes.dock, icon: boxes.icon, shown: !!boxes.dock && boxes.dock.y + boxes.dock.height <= viewport.height, out: !boxes.dock || boxes.dock.y >= viewport.height };
   };
-  const settled = (want) => lib.waitFor(async () => { const r = await read(); return r.shown === want ? r : null; }, { timeoutMs: 10_000, stepMs: 50, what: want ? "the dock shown" : "the dock hidden" });
+  const settled = (want) => lib.waitFor(async () => { const r = await read(); return (want ? r.shown && near(r.dock.y, shown.dock.y, 0.5) : r.out) ? r : null; }, { timeoutMs: 10_000, stepMs: 50, what: want ? "the dock shown" : "the dock hidden" });
   await page.waitForSelector("#canvas-dock");
   await sleep(300);
   const shown = await read();
@@ -1390,6 +1390,8 @@ async function stepDock(page, name, viewport) {
   const back = await settled(true);
   await page.click('button[phx-click="close_active_tincture"]:visible');
   await page.waitForSelector("#canvas-dock", { state: "detached", timeout: 15_000 });
+  await showCanvas(page, "start");
+  await archiveThread(page, "dock");
 
   const all = [shown, hidden, raised, again, back];
   const icon = all.every((r) => near(shown.dock.y - (r.icon.y + r.icon.height), 8, 0.5));

@@ -193,7 +193,8 @@
 }
 
 /* The dock: the open tinctures in the middle of the foot, as wide as they
- * need and never wider than the desktop's area. */
+ * need and never wider than the desktop's area. Its names are never
+ * selected: a drag over selected text is the browser's, which ends a swipe. */
 .canvas-dock {
   position: absolute;
   left: 50%;
@@ -214,6 +215,7 @@
   font-family: var(--chrome-font, inherit);
   backdrop-filter: blur(12px);
   touch-action: none;
+  user-select: none;
   transition: translate 200ms ease-out;
 }
 
