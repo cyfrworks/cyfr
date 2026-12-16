@@ -493,13 +493,14 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
   // endsOf names (ends): `failed`, a load of its top frame that failed,
   // with the engine's code and the address, and `lost`, its page's process
   // gone. A confirmation window the engine made for a page gets the same
-  // two (confirmationEnds).
+  // two (confirmationEnds). A window shows as it is made, its ground first:
+  // the engine's word that a page is ready to show (ready-to-show) does not
+  // always come on a Wayland desktop.
   function window(ses, options, endsOf) {
     const w = new BrowserWindow({
-      width: 1280, height: 860, show: false, title: "CYFR", autoHideMenuBar: true, ...(screen ? {frame: false} : {}), ...options,
+      width: 1280, height: 860, title: "CYFR", autoHideMenuBar: true, backgroundColor: GROUND, ...(screen ? {frame: false} : {}), ...options,
       webPreferences: {...SECURE, session: ses}
     })
-    w.once("ready-to-show", () => w.show())
     w.webContents.on("will-attach-webview", (event) => event.preventDefault())
     ends(w.webContents, endsOf(w))
     return w
@@ -737,15 +738,13 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
   }
 
   // The account window at `address`, in place of one open: the account
-  // service's page that signs the app in (states.js opening). It shows
-  // before its page does, since the sign-in behind it is back on its first
-  // page by then and nothing else says one is on its way. Closed by the
+  // service's page that signs the app in (states.js opening). Closed by the
   // person, or its page failed, lost or not loaded in ACCOUNT_WITHIN_MS, the
   // opening ends; main's own close tells nothing.
   function openAccount(address) {
     ensureFrame()
     closeAccount()
-    const w = window(accountSession(), {...overContent(520, 560), show: true, parent: frame, title: "Sign in to CYFR"}, (w) => {
+    const w = window(accountSession(), {...overContent(520, 560), parent: frame, title: "Sign in to CYFR"}, (w) => {
       const failed = () => {
         if (accountWindow === w) on({type: "account-failed"})
       }

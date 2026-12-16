@@ -953,9 +953,25 @@ test("the account window closed by the person tells cyfr account-closed once, it
   }
 })
 
-// The sign-in is back on its first page by the time the window opens, so a
-// page that is slow, or never comes, would leave nothing to see.
-test("the account window shows before its page does, and one whose page has not loaded in time is closed as failed, and no other", async () => {
+// The engine's word that a page is ready to show does not always come on a
+// Wayland desktop, so no window waits for it (ready-to-show).
+test("the account window, Update CYFR's and main's last word each show as they are made", async () => {
+  const shows = (w, what) => {
+    assert.ok(w, what)
+    assert.notEqual(w.options.show, false, what)
+    assert.equal(w.listenerCount("ready-to-show"), 0, what)
+  }
+  shows(await signingIn(), "the account window")
+  await signedIn()
+  press("http://127.0.0.1:7340/rail/update")
+  await settled()
+  shows(updateWindow(), "Update CYFR's")
+  child.emit("exit", 1, null)
+  await settled()
+  shows(world.windows.find((w) => !w.destroyed && w.webContents.url.startsWith("data:text/html")), "main's last word")
+})
+
+test("an account window whose page has not loaded in time is closed as failed, and no other", async () => {
   for (const [why, stalled, closes, heard] of [["never loaded", true, false, failedOf(8)], ["loaded", false, false, []],
     ["closed by the person first", true, true, closedOf(8)]]) {
     await started({account: false})
@@ -965,7 +981,6 @@ test("the account window shows before its page does, and one whose page has not 
       child.say({type: "account", id: 8, url: OPENED})
       await turns()
       const w = accountWindow()
-      assert.equal(w.options.show, true, `${why}: on the screen at once`)
       mock.timers.tick(ACCOUNT_WITHIN_MS - 1)
       await turns()
       assert.ok(!w.destroyed, why)
