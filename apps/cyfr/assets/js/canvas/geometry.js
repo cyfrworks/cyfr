@@ -4,9 +4,9 @@
 // The canvas's pure layout: the posture a viewport reports, where a
 // window lands when it is dragged, resized or dropped on a screen edge,
 // where a tile's divider leaves it, what the shown windows cover of a
-// canvas's frame, and which way a swipe on the dock switches. Every box
-// is `{x, y, width, height}` in CSS pixels of the apps' area (the layer
-// above the dock), from its top left corner; every geometry the shell is
+// canvas's frame, and what a swipe at the screen's foot asks for. Every box
+// is `{x, y, width, height}` in CSS pixels of the apps' area (the
+// canvas's layer), from its top left corner; every geometry the shell is
 // sent is `{x, y, w, h}` in hundredths of a percent of that area, as the
 // layout keeps it (`Prima.Layout`). Nothing here reads or writes the DOM,
 // so Node tests it as it is.
@@ -18,9 +18,11 @@ export const HAND_BELOW_PX = 1024
 
 export const POSTURES = Object.freeze(["hand", "desk"])
 
-// How far a pointer travels along the dock, more across than down, to
-// move to another thread.
+// How far a pointer travels along the screen's foot, more across than up,
+// to move to another thread, and up from it, more up than across, to raise
+// a hidden dock.
 export const SWIPE_MIN_PX = 48
+export const RAISE_MIN_PX = 24
 
 // The most rectangles a canvas is told it is covered by: the wire's limit.
 export const MAX_COVERED = MAX_RECTS
@@ -211,7 +213,7 @@ const isBox = (box) =>
   box.width >= 0 &&
   box.height >= 0
 
-// The switch a pointer's travel on the dock asks for: `next` for a
+// The switch a pointer's travel on the dock or its edge asks for: `next` for a
 // leftward swipe and `previous` for a rightward one, of at least
 // SWIPE_MIN_PX and more across than down; null for anything else.
 export function swipeDirection(start, end) {
@@ -220,6 +222,14 @@ export function swipeDirection(start, end) {
   const dy = end.y - start.y
   if (Math.abs(dx) < SWIPE_MIN_PX || Math.abs(dx) <= Math.abs(dy)) return null
   return dx < 0 ? "next" : "previous"
+}
+
+// Whether that travel raises a hidden dock: up by RAISE_MIN_PX or more, and
+// more up than across, so no travel asks for both.
+export function raises(start, end) {
+  if (!isPoint(start) || !isPoint(end)) return false
+  const up = start.y - end.y
+  return up >= RAISE_MIN_PX && up > Math.abs(end.x - start.x)
 }
 
 const isPoint = (point) =>

@@ -86,6 +86,7 @@ const STEPS = [
   ["written_canvas", ["chromium"]],
   ["feed_chart", ["chromium"]],
   ["app_over_canvas", ["chromium"]],
+  ["dock", ["chromium"]],
   ["window_drag", ["chromium"]],
   ["tile_narrows", ["chromium"]],
   ["covered_windows", ["chromium"]],
@@ -116,7 +117,7 @@ const STEPS = [
 const ORDER = [
   "two_canvases", "attention_moves", "finished_fold", "kanban_layout", "kanban_move", "overview_layout", "overview_answer",
   "village_layout", "village_act",
-  "switch", "written_canvas", "feed_chart", "app_over_canvas", "window_drag", "tile_narrows", "covered_windows", "frame_kept",
+  "switch", "written_canvas", "feed_chart", "app_over_canvas", "dock", "window_drag", "tile_narrows", "covered_windows", "frame_kept",
   "hidden_canvas", "aqua_afloat", "aqua_docked", "kanban_members", "state_board", "card_link",
   "request", "connection_allowlist", "policy", "playground",
   "card_double_click", "question_double_click",
@@ -626,22 +627,18 @@ const CHORD = { next: "Control+Alt+ArrowRight", previous: "Control+Alt+ArrowLeft
 const ACTIVE_APP = '[data-canvas-frame][data-canvas-active="true"]';
 const activeApp = (page) => page.$(ACTIVE_APP).then((el) => el !== null).catch(() => false);
 
-// A point of the dock's own stretch, at its midline left of its right end
-// (#dock-end, Aqua's one button, the shell's own and no part of
-// the dock), where no button or link is: a press there is the dock's.
+// Where a swipe between threads begins: on the screen's edge, where one is
+// drawn (in the hand, and for a dock that hides by itself), else on the
+// dock's own stretch beside its first item, where no button is. Null with
+// neither: the desk with nothing open.
 const dockStretch = (page) =>
   page.evaluate(() => {
+    const edge = document.getElementById("canvas-dock-edge");
     const dock = document.getElementById("canvas-dock");
-    if (!dock) return null;
-    const box = dock.getBoundingClientRect();
-    const end = document.getElementById("dock-end");
-    const right = Math.min(box.x + box.width, end ? end.getBoundingClientRect().x : box.x + box.width) - 24;
-    const y = box.y + box.height / 2;
-    for (let x = right; x > box.x + 160; x -= 4) {
-      const at = document.elementFromPoint(x, y);
-      if (at && dock.contains(at) && !at.closest("button, a, input, [role=button]")) return { x, y, left: box.x };
-    }
-    return { x: right, y, left: box.x };
+    const box = (edge || dock)?.getBoundingClientRect();
+    if (!box) return null;
+    const x = edge ? box.x + box.width / 2 : box.x + 4;
+    return { x, y: box.y + box.height / 2 };
   }).catch(() => null);
 
 // The shell's page holds the focus, so a key reaches it: a frame's keys
@@ -984,11 +981,14 @@ async function stepTwoCanvases(page, name, viewport) {
   await chord(page, "next");
   const noWrap = await shownBy("markets", "the chord to show markets", markets.id);
 
-  // By the dock again: rightward is the thread before, leftward the next.
+  // By a swipe again: rightward is the thread before, leftward the next,
+  // which on the desk the chord makes, since the daily thread has nothing
+  // open and so no dock.
   await swipe(page, pointer, "rightward");
   const bySwipeBack = await shownBy("start", "the swipe to show start again", start.id);
-  await swipe(page, pointer, "leftward");
-  const bySwipeOn = await shownBy("markets", "the swipe to show markets", markets.id);
+  if (viewport.posture === "hand") await swipe(page, pointer, "leftward");
+  else await chord(page, "next");
+  const bySwipeOn = await shownBy("markets", "the move on to show markets", markets.id);
   const startFrozen = await canvasFrame(page, start.id);
 
   note("switch", name,
@@ -1004,16 +1004,14 @@ async function stepTwoCanvases(page, name, viewport) {
     });
 }
 
-// A horizontal swipe along the dock, from the dock's own stretch at the
-// left of its right end (dockStretch): a touch swipe (`touch`, Chromium's
-// own touch input) or a pointer drag (`mouse`).
+// A horizontal swipe from the dock or the screen's edge (dockStretch), 160
+// pixels across: a touch swipe (`touch`, Chromium's own touch input) or a
+// pointer drag (`mouse`).
 async function swipe(page, pointer, direction) {
   const at = await dockStretch(page);
-  if (!at) throw new Error("the dock could not be measured");
-  const { y } = at;
-  const right = at.x;
-  const left = Math.max(at.left + 4, right - 160);
-  const [from, to] = direction === "leftward" ? [right, left] : [left, right];
+  if (!at) throw new Error("neither the dock nor the screen's edge could be measured");
+  const { x: from, y } = at;
+  const to = from + (direction === "leftward" ? -160 : 160);
   await moving(page, "swipe", direction);
   if (pointer === "touch") {
     const cdp = await page.context().newCDPSession(page);
@@ -1231,8 +1229,8 @@ async function stepAppOverCanvas(page, name) {
   const opened = receiptsOf(await instrument(page), from, start.id, "open").filter((r) => r.dropped === false).length;
   const startUnder = await canvasFrame(page, start.id);
   // The full tincture fills the frames' area: from the top bar's bottom
-  // edge to the dock's top edge, the area's whole width, its capsule
-  // inside it.
+  // edge to the screen's foot, the area's whole width, its capsule
+  // inside it, the dock floating over it.
   const place = '[data-canvas-place="full"][data-canvas-shown="true"]';
   const area = await boxesOn(page, {
     top_bar: "#chrome-top", frames: "#canvas-frames", dock: "#canvas-dock", full: place,
@@ -1240,7 +1238,7 @@ async function stepAppOverCanvas(page, name) {
   });
   const b = (area && area.boxes) || {};
   const fills = !!(b.top_bar && b.frames && b.dock && b.full) &&
-    near(b.full.y, b.top_bar.y + b.top_bar.height, 1) && near(b.full.y + b.full.height, b.dock.y, 1) &&
+    near(b.full.y, b.top_bar.y + b.top_bar.height, 1) && near(b.full.y + b.full.height, page.viewportSize().height, 1) &&
     near(b.full.x, b.frames.x, 1) && near(b.full.width, b.frames.width, 1) && within(b.capsule, b.full);
 
   // Its menu, opened, left by a choice and drawn again: More says what the
@@ -1315,7 +1313,7 @@ async function stepAppOverCanvas(page, name) {
       reopened === 1 && held.redrawn && held.pushed === 1 && held.closed,
     {
       opened: { by: "the shipped canvas's launcher tile", open_verbs: opened, full_frame: full.state, canvas_under: startUnder && startUnder.state },
-      full_area: { fills_from_top_bar_to_dock: fills, boxes: b },
+      full_area: { fills_from_top_bar_to_foot: fills, boxes: b },
       menu,
       on_move: { moved_by: movedBy, full_frame: { state: fullFrozen.state, inert: fullFrozen.inert, shown: fullFrozen.shown }, canvas: startFrozen && startFrozen.state },
       switched_back: { full_frame: fullAgain.state },
@@ -1325,13 +1323,88 @@ async function stepAppOverCanvas(page, name) {
     });
 }
 
+// dock: with a tincture open full, its dock shown at first over the
+// tincture's foot; then hidden by itself, as Settings' Preferences page has
+// it, the control under where it stood is pressed; at the screen's edge it
+// shows, by the pointer on the desk and by a swipe up in the hand, which
+// moves to no thread, and it hides again; Aqua's icon stands 8 px above
+// where the dock's top is when shown, throughout. With the tincture closed
+// there is no dock.
+async function stepDock(page, name, viewport) {
+  const hand = viewport.posture === "hand";
+  const start = await showCanvas(page, "start");
+  await until(start.frame, shippedDrawing, (d) => d.tiles.includes("canvas-full"), "the canvas-full launcher");
+  const none = (await page.$("#canvas-dock")) === null;
+  const tile = await centerOf(launcher(start.frame));
+  await page.mouse.click(tile.x, tile.y);
+  const opened = '[data-canvas-shown="true"]:not([data-canvas-place="canvas"]) iframe[data-frame-id]';
+  await page.waitForSelector(opened, { timeout: 20_000 });
+  const chrome = '[data-canvas-shown="true"] [data-canvas-action="full"]';
+  if (await page.$(chrome)) await page.click(chrome);
+  const full = '[data-canvas-place="full"][data-canvas-shown="true"] iframe';
+  const frame = await (await page.waitForSelector(full, { timeout: 20_000 })).contentFrame();
+  await frame.evaluate(() => { window.__foot = 0; addEventListener("pointerdown", () => { window.__foot += 1; }, true); });
+
+  const read = async () => {
+    const { boxes } = await boxesOn(page, { dock: "#canvas-dock", icon: "#aqua-panel-button" });
+    return { dock: boxes.dock, icon: boxes.icon, shown: !!boxes.dock && boxes.dock.y + boxes.dock.height <= viewport.height };
+  };
+  const settled = (want) => lib.waitFor(async () => { const r = await read(); return r.shown === want ? r : null; }, { timeoutMs: 10_000, stepMs: 50, what: want ? "the dock shown" : "the dock hidden" });
+  await page.waitForSelector("#canvas-dock");
+  await sleep(300);
+  const shown = await read();
+  const foot = { x: shown.dock.x + shown.dock.width / 2, y: shown.dock.y + shown.dock.height / 2 };
+  const pressed = async () => { await page.mouse.click(foot.x, foot.y); return frame.evaluate(() => window.__foot); };
+  const onDock = await page.evaluate(({ x, y }) => !!document.elementFromPoint(x, y)?.closest("#canvas-dock"), foot);
+
+  const prefer = async (hide) => {
+    await page.click("#open-settings");
+    await page.click("#settings-icon-preferences");
+    await page.click(`[phx-click="set_dock"][phx-value-hide="${hide}"]`);
+    await page.waitForSelector(`[phx-value-hide="${hide}"][aria-pressed="true"]`);
+    await page.click("#settings-close");
+    await page.waitForSelector("#settings-overlay", { state: "detached", timeout: 15_000 });
+  };
+  await prefer(true);
+  const hidden = await settled(false);
+  const reached = await pressed();
+
+  const before = await shownThread(page);
+  if (hand) {
+    const cdp = await page.context().newCDPSession(page);
+    const touch = (type, y) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: y === null ? [] : [{ x: viewport.width / 2, y }] });
+    await touch("touchStart", viewport.height - 4);
+    for (let i = 1; i <= 8; i++) await touch("touchMove", viewport.height - 4 - i * 10);
+    await touch("touchEnd", null);
+    await cdp.detach();
+  } else {
+    await page.mouse.move(viewport.width / 2, viewport.height - 1, { steps: 4 });
+  }
+  const raised = await settled(true);
+  if (!hand) {
+    const bar = await boxOn(page, "#brand");
+    await page.mouse.move(bar.x + bar.width / 2, bar.y + bar.height / 2, { steps: 4 });
+  }
+  const again = await settled(false);
+  const stayed = (await shownThread(page)).id === before.id;
+  await prefer(false);
+  const back = await settled(true);
+  await page.click('button[phx-click="close_active_tincture"]:visible');
+  await page.waitForSelector("#canvas-dock", { state: "detached", timeout: 15_000 });
+
+  const all = [shown, hidden, raised, again, back];
+  const icon = all.every((r) => near(shown.dock.y - (r.icon.y + r.icon.height), 8, 0.5));
+  note("dock", name, none && shown.shown && onDock && reached === 1 && stayed && icon,
+    { viewport: `${viewport.width}x${viewport.height}`, none_open: none, shown, hidden, pressed_at_foot: { at: foot, reached }, raised: { by: hand ? "a swipe up" : "the pointer at the edge", ...raised }, hidden_again: again, stayed_on_thread: stayed, icon_8px_above: icon });
+}
+
 // aqua_afloat: with Aqua's panel closed, a line the person says from
 // elsewhere (fixture.exs `say`) in the thread on screen, the thread the
 // panel's next open shows, floats over the shown
 // canvas as text in a layer that takes no press: the browser's hit test at
 // the line finds the canvas's frame, a press there reaches the canvas's
 // page, the panel stays closed, and the line is gone 8 seconds after it
-// came; in the hand the lines stand on the dock, none over it. The line
+// came; in the hand the lines stand above Aqua's icon, none over it. The line
 // leaves Aqua's turn on the thread, which the person stops before the
 // archive. The
 // canvas is `written`'s, working since `written_canvas`, whose page acts
@@ -1361,10 +1434,10 @@ async function stepAquaAfloat(page, name, viewport) {
     const words = el && [...el.querySelectorAll("span")].find((s) => s.textContent.includes(text));
     if (!words) return null;
     const r = words.getBoundingClientRect();
-    const dock = document.getElementById("canvas-dock");
+    const icon = document.getElementById("aqua-panel-button");
     return {
       inert: layer.inert === true, x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2),
-      foot: Math.round(layer.getBoundingClientRect().bottom), dock_top: dock ? Math.round(dock.getBoundingClientRect().top) : null,
+      foot: Math.round(layer.getBoundingClientRect().bottom), icon_top: icon ? Math.round(icon.getBoundingClientRect().top) : null,
     };
   }, said), { timeoutMs: 15_000, stepMs: 50, what: "the said line floating" });
 
@@ -1394,8 +1467,8 @@ async function stepAquaAfloat(page, name, viewport) {
   }, said), { timeoutMs: FLOAT_MS + 10_000, stepMs: 100, what: "the line gone" }).then(() => Date.now(), () => null);
   const goneAfter = goneAt && goneAt - saidAt;
 
-  const onDock = viewport.posture !== "hand" || (line.dock_top !== null && line.foot <= line.dock_top);
-  const held = line.inert && onDock && !hit.in_layer && hit.frame === shown.id && reached &&
+  const aboveIcon = viewport.posture !== "hand" || (line.icon_top !== null && line.foot <= line.icon_top);
+  const held = line.inert && aboveIcon && !hit.in_layer && hit.frame === shown.id && reached &&
     JSON.stringify(aquaAfter) === JSON.stringify(aquaBefore) && aquaAfter.expanded === "false" &&
     goneAfter !== null && goneAfter >= FLOAT_MS;
   await showCanvas(page, "start");
@@ -1404,7 +1477,7 @@ async function stepAquaAfloat(page, name, viewport) {
   const chat = await chatAfloat(page, viewport);
   note("aqua_afloat", name, held && chat.held,
     {
-      floating: { layer_inert: line.inert, at: { x: line.x, y: line.y }, foot: line.foot, dock_top: line.dock_top, on_the_dock: onDock },
+      floating: { layer_inert: line.inert, at: { x: line.x, y: line.y }, foot: line.foot, icon_top: line.icon_top, above_aquas_icon: aboveIcon },
       hit_test: hit,
       press: { by: viewport.posture === "hand" ? "a tap" : "a click", reached_canvas: reached, at_in_canvas: at, heard: presses },
       aqua: { before: aquaBefore, after: aquaAfter },
@@ -1432,7 +1505,7 @@ async function stepAquaDocked(page, name, viewport) {
     const byId = (id) => box(document.getElementById(id));
     return {
       width: window.innerWidth, height: window.innerHeight,
-      area: box(document.querySelector(".canvas-shell")), dock: byId("canvas-dock"), topbar: byId("topbar"),
+      area: box(document.querySelector(".canvas-shell")), icon: byId("aqua-panel-button"), topbar: byId("topbar"),
       panel: byId("aqua-panel-sheet"), page: byId("settings-overlay"),
     };
   });
@@ -1483,13 +1556,13 @@ async function stepAquaDocked(page, name, viewport) {
   const docked = hand
     ? p !== null && p.left === 0 && p.right === open.width && open.area.right === open.width
     : p !== null && p.right === open.width && p.top === open.topbar.bottom && p.bottom === open.height &&
-      open.area.right === p.left && open.dock.right <= p.left && reach.settings && reach.button &&
+      open.area.right === p.left && open.icon.right <= p.left && reach.settings && reach.button &&
       settings !== null && settings.page !== null && settings.page.right <= p.left && settings.close && beside.held;
   const held = closed.area.right === closed.width && docked && after.area.right === after.width;
   note("aqua_docked", name, held, {
     viewport: `${viewport.width}x${viewport.height}`,
     closed: { area_right: closed.area.right },
-    open: { panel: p, area_right: open.area.right, dock_right: open.dock && open.dock.right, top_bar_bottom: open.topbar && open.topbar.bottom, reached: reach },
+    open: { panel: p, area_right: open.area.right, icon_right: open.icon && open.icon.right, top_bar_bottom: open.topbar && open.topbar.bottom, reached: reach },
     settings,
     beside: beside && beside.detail,
     closed_again: { area_right: after.area.right },
@@ -1704,11 +1777,11 @@ async function chatAfloat(page, viewport) {
     if (!words) return null;
     const r = words.getBoundingClientRect();
     const time = el.querySelector("time[data-local]");
-    const dock = document.getElementById("canvas-dock");
+    const icon = document.getElementById("aqua-panel-button");
     return {
       inert: layer.inert === true, x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2),
       by: el.textContent.includes("You"), time: time ? time.textContent.trim() : null,
-      foot: Math.round(layer.getBoundingClientRect().bottom), dock_top: dock ? Math.round(dock.getBoundingClientRect().top) : null,
+      foot: Math.round(layer.getBoundingClientRect().bottom), icon_top: icon ? Math.round(icon.getBoundingClientRect().top) : null,
     };
   }, said), { timeoutMs: 15_000, stepMs: 50, what: "the chat's line floating" });
 
@@ -1746,12 +1819,12 @@ async function chatAfloat(page, viewport) {
   // The server writes the time in UTC, `2026-12-11 09:30 UTC`; the page's
   // own form of it (`localTimes`) is another.
   const localTime = line.time !== null && !/^\d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC$/.test(line.time);
-  const onDock = viewport.posture !== "hand" || (line.dock_top !== null && line.foot <= line.dock_top);
+  const aboveIcon = viewport.posture !== "hand" || (line.icon_top !== null && line.foot <= line.icon_top);
   return {
-    held: line.inert && line.by && localTime && onDock && !hit.in_layer && hit.frame === shown.id && reached &&
+    held: line.inert && line.by && localTime && aboveIcon && !hit.in_layer && hit.frame === shown.id && reached &&
       aqua.expanded === "false" && goneAfter !== null && goneAfter >= FLOAT_MS,
     detail: {
-      floating: { layer_inert: line.inert, by_you: line.by, time: line.time, at: { x: line.x, y: line.y }, foot: line.foot, dock_top: line.dock_top, on_the_dock: onDock },
+      floating: { layer_inert: line.inert, by_you: line.by, time: line.time, at: { x: line.x, y: line.y }, foot: line.foot, icon_top: line.icon_top, above_aquas_icon: aboveIcon },
       hit_test: hit,
       press: { by: viewport.posture === "hand" ? "a tap" : "a click", reached_canvas: reached, at_in_canvas: at, heard: presses },
       aqua,
@@ -3206,24 +3279,20 @@ async function stepCrashFallback(page, name, viewport) {
   const windowBefore = desk ? await lib.waitFor(() => shownWindow(page), { timeoutMs: 30_000, what: "the crash canvas's window" }) : null;
   const aquaBefore = await aquaState(page);
   const line = await fallbackNotice(page, 40_000);
-  // The line stands in the dock's strip, level with Aqua's button before
-  // which it stands, over none of the dock's own controls nor the button at
-  // the dock's right end (#dock-end), and under nothing.
+  // The line stands at the top of the canvas's area, over none of the
+  // dock's items, Aqua's icon nor a full app's capsule, and under nothing.
   const strip = await boxesOn(page, {
-    notice: "#system-layer-desktop-notice", dock: "#canvas-dock", aqua: "#aqua-panel-button",
+    notice: "#system-layer-desktop-notice", area: ".canvas-shell",
   }, ["notice"]);
   const s = (strip && strip.boxes) || {};
-  const controls = await page.$$eval("#canvas-dock button, #dock-end .dock-end-button", (els) =>
+  const controls = await page.$$eval('#canvas-dock button, #aqua-panel-button, [data-canvas-shown="true"] [aria-label="Tincture controls"]', (els) =>
     els.filter((e) => e.getClientRects().length > 0).map((e) => {
       const r = e.getBoundingClientRect();
-      return { control: e.id || e.getAttribute("aria-label") || e.getAttribute("data-canvas") || e.tagName, x: r.x, y: r.y, width: r.width, height: r.height };
+      return { control: e.id || e.getAttribute("aria-label") || e.tagName, x: r.x, y: r.y, width: r.width, height: r.height };
     })).catch(() => null);
   const under = (controls || []).filter((c) => overlap(s.notice, c)).map((c) => c.control);
-  const centre = (box) => box.y + box.height / 2;
-  const inStrip = !!(s.notice && s.dock && s.aqua) && Array.isArray(controls) && controls.length > 0 &&
-    s.notice.y >= s.dock.y - 1 && s.notice.y + s.notice.height <= s.dock.y + s.dock.height + 1 &&
-    near(centre(s.notice), centre(s.aqua), 1) && s.notice.x + s.notice.width <= s.aqua.x + 1 &&
-    under.length === 0 && strip.hit.notice === true;
+  const atTop = within(s.notice, s.area) && s.notice.y - s.area.y <= 16 &&
+    Array.isArray(controls) && controls.length > 0 && under.length === 0 && strip.hit.notice === true;
   const marks = await instrument(page);
   // The loads of each frame since the switch, by place: the validation
   // frame loads once; the live canvas frame, which reloaded itself, twice;
@@ -3254,7 +3323,7 @@ async function stepCrashFallback(page, name, viewport) {
     activated.working === written.ok.version && activated.kept === before.working &&
       receiptsOf(marks, from, null, "ready").length >= 1 && reloaded === 1 &&
       receiptsOf(marks, from, null, "failed").length === 0 &&
-      line.text.startsWith("Your canvas stopped. Showing the standard one.") && inStrip &&
+      line.text.startsWith("Your canvas stopped. Showing the standard one.") && atTop &&
       !!kept && kept.label === "Restore the last working one" && line.offers.map((o) => o.offer).join(",") === "retry,kept" &&
       drawn.headings.includes(LAUNCHERS) && windowKept && JSON.stringify(aquaAfter) === JSON.stringify(aquaBefore) &&
       (!desk || (docked !== null && docked.held)) &&
@@ -3262,7 +3331,7 @@ async function stepCrashFallback(page, name, viewport) {
     {
       activated: { version: written.ok.version, working: activated.working, kept: activated.kept, validation_readies: receiptsOf(marks, from, null, "ready").length },
       crashed: { canvas_frame_loads: loadsOf("canvas"), validation_frame_loads: loadsOf("validation"), canvas_frames_loaded_twice: reloaded, failed_verbs: receiptsOf(marks, from, null, "failed").length },
-      fallback_strip: { in_the_dock_strip: inStrip, nothing_over_it: strip && strip.hit.notice, controls_under_it: under, boxes: s, controls },
+      fallback_line: { at_the_canvas_top: atTop, nothing_over_it: strip && strip.hit.notice, controls_under_it: under, boxes: s, controls },
       fallback: { line: line.text, offers: line.offers.map((o) => o.offer), kept_offer: kept && kept.label, in_place: drawn.headings.slice(0, 3), window: desk ? { before: windowBefore, after: windowAfter, kept: windowKept } : "none in the hand", aqua: { before: aquaBefore, after: aquaAfter } },
       restored: { working: restored.working, kept: restored.kept, opened: text },
       beside_docked: docked,
@@ -4073,7 +4142,7 @@ async function stepPlayground(page, name, proxy, receiver, udp, viewport) {
 
   // On the desk the window dragged by its title bar keeps its size, drawn
   // and stored: its geometry is in hundredths of the apps' area, the box
-  // the drag measures, which stops at the dock.
+  // the drag measures.
   let drag = null;
   if (viewport.posture === "desk") {
     const wrapper = '[data-canvas-frame="playground"]';
@@ -4486,6 +4555,7 @@ const STEP_FNS = {
   written_canvas: (page, name) => stepWrittenCanvas(page, name),
   feed_chart: (page, name) => stepFeedChart(page, name),
   app_over_canvas: (page, name) => stepAppOverCanvas(page, name),
+  dock: (page, name, { viewport }) => stepDock(page, name, viewport),
   window_drag: (page, name, { viewport }) => stepWindows(page, name, viewport),
   tile_narrows: async () => {},
   covered_windows: async () => {},

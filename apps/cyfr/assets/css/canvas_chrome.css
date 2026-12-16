@@ -4,16 +4,14 @@
  * The canvas's chrome and dock (PrismWeb.CanvasLive): the title bar, the
  * controls and the edges the shell draws around each window and tile,
  * outside the app's frame; the shield and snap preview the `Canvas` hook
- * shows while a gesture runs (js/canvas/windows.js); the dock along the
- * bottom with its dots; the dock's left end, the tinctures shared with
- * the person, and its right end, Aqua
+ * shows while a gesture runs (js/canvas/windows.js); the dock that floats
+ * over the page's foot, its edge, and Aqua's icon above it
  * (PrismWeb.ShellLive); the desktop's area and a Dashboard page's
  * overlay over it (PrismWeb.Layouts); and the top bar's ground. Stacking is CanvasLive's:
- * tiles 20, windows from 30 (to 61), the shield 63, a full app 64, the
- * dock and a Dashboard page's overlay 65, the shell's buttons at the
- * dock's ends 66, the top bar 66, Aqua's list and panel 70 and the top bar
- * while one of its menus is open 71. The list of tinctures shared with the
- * person, while it is open, is in the browser's top layer.
+ * tiles 20, windows from 30 (to 61), the shield 63, a full app 64, a
+ * Dashboard page's overlay 65, the dock and Aqua's icon 66, the top bar 66,
+ * the dock's edge 67, Aqua's list and panel 70 and the top bar while one of
+ * its menus is open 71.
  *
  * Written against a desktop's chrome tokens (Prima.Manifest.Chrome), which
  * the canvas hook sets on the page's root while that desktop is the
@@ -24,8 +22,7 @@
  * data-chrome-controls, data-chrome-title-align and data-chrome-glyphs.
  * Each use falls back to the console's own look (app.css's tokens), so a
  * page with no desktop chrome looks as it always has. The system layer's
- * prompts and the overlays' panels read none of them; the buttons that open
- * them on the dock do. */
+ * prompts and the overlays' panels read none of them; Aqua's icon does. */
 
 /* Windows and tiles. */
 .canvas-window {
@@ -183,113 +180,90 @@
 }
 .canvas-snap-preview[hidden] { display: none; }
 
-/* The dock's height, read wherever it is needed: the dock itself, the
- * apps' area that ends at its top edge (PrismWeb.CanvasLive's frames) and
- * the chips centred in it. */
-:root { --canvas-dock-height: 52px; }
+/* What floats over the page's foot: the dock's height and its top, from the
+ * screen's foot; Aqua's icon, 8 px above that top whether or not the dock is
+ * shown; and the room both take with a margin, which the end of a page and
+ * what stands in the same corner keep clear of. */
+:root {
+  --canvas-dock-height: 48px;
+  --canvas-dock-top: calc(8px + var(--canvas-dock-height));
+  --aqua-icon: 44px;
+  --aqua-icon-bottom: calc(var(--canvas-dock-top) + 8px);
+  --canvas-foot: calc(var(--aqua-icon-bottom) + var(--aqua-icon) + 8px);
+}
 
-/* The dock: along the bottom, under the apps' area, which ends at its top
- * edge. Its left end is the shell's buttons' room, its right end the room of
- * Aqua's one button (#dock-end). */
+/* The dock: the open tinctures in the middle of the foot, as wide as they
+ * need and never wider than the desktop's area. */
 .canvas-dock {
   position: absolute;
-  inset: auto 0 0 0;
-  z-index: 65;
+  left: 50%;
+  bottom: 8px;
+  z-index: 66;
+  translate: -50% 0;
   height: var(--canvas-dock-height);
+  max-width: calc(100% - 16px);
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 0 var(--canvas-dock-end) 0 0;
-  border-top: var(--chrome-border, 1px) solid var(--color-border-default);
-  background: color-mix(in srgb, var(--chrome-ground, var(--color-surface-raised)) 92%, transparent);
+  padding: 0 7px;
+  border: var(--chrome-border, 1px) solid var(--color-border-default);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--chrome-ground, var(--color-surface-raised)) 88%, transparent);
   background-image: var(--chrome-texture-shelf, none);
   background-size: cover;
+  box-shadow: 0 12px 32px rgb(0 0 0 / 0.45);
   font-family: var(--chrome-font, inherit);
   backdrop-filter: blur(12px);
-  touch-action: pan-y;
-}
-/* The room of the dock's left end (#dock-start), the shell's own as its
- * right end is: the button of the tinctures shared with the person, which
- * stands only while there are some.
- * The list that button opens stands over the page, above the dock, for as
- * long as it is open. */
-.canvas-shell { --dock-start: 0rem; }
-.canvas-shell:has(#shell-shared-button) { --dock-start: 6.5rem; }
-.canvas-dock-chips { width: var(--dock-start); flex-shrink: 0; }
-.dock-start {
-  position: absolute;
-  left: 8px;
-  bottom: calc((var(--canvas-dock-height) - 34px) / 2);
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.dock-start .dock-end-button { border-color: var(--color-border-default); }
-.dock-start-list {
-  inset: auto auto calc(var(--canvas-dock-height) + 8px) calc(var(--thread-list, 0px) + 8px);
-  width: max-content;
-  max-width: min(20rem, calc(100vw - 1rem));
-  max-height: calc(100dvh - var(--canvas-dock-height) - 5rem);
-  overflow-y: auto;
-  padding: 0.25rem 0;
-  border: 1px solid var(--color-border-default);
-  border-radius: 9px;
-  background: var(--color-surface-raised);
-  color: var(--color-text-secondary);
-  font-size: 0.875rem;
+  touch-action: none;
+  transition: translate 200ms ease-out;
 }
 
-/* The dock's right end, the shell's own and outside the dock, whose
- * backdrop filter would otherwise be the containing block of the panel's
- * fixed boxes: Aqua's one button, which names whom its box
- * sends to and counts what is new, centred in the dock's
- * height. It sets no z-index, so the panel inside it stacks with the page;
- * its buttons stand above the dock. Its room is one number at each width
- * (a phone's below), wide enough for the button with its
- * name at its widest (.dock-end-name) and its count at two digits: the
- * dock ends before it, and so does the fallback's line. */
-:root { --canvas-dock-end: 13rem; }
-.dock-end {
-  position: absolute;
-  right: 8px;
-  bottom: calc((var(--canvas-dock-height) - 34px) / 2);
-  display: flex;
-  align-items: center;
-  gap: 6px;
+/* One that hides by itself stands below the foot, still reached by Tab, and
+ * comes up while the keyboard is in it, while a swipe up raised it
+ * (js/canvas/index.js), and while a pointer that hovers is at the screen's
+ * edge, on it, or in the gap under it. */
+.canvas-dock[data-canvas-autohide] { translate: -50% calc(100% + 40px); transition-delay: 300ms; }
+.canvas-dock[data-canvas-autohide]:has(:focus-visible),
+.canvas-dock[data-canvas-autohide][data-canvas-raised] { translate: -50% 0; transition-delay: 0s; }
+@media (hover: hover) {
+  .canvas-dock[data-canvas-autohide]:hover,
+  .canvas-shell:has(.canvas-dock-edge:hover) .canvas-dock[data-canvas-autohide] { translate: -50% 0; transition-delay: 0s; }
+  .canvas-dock[data-canvas-autohide]::after { content: ""; position: absolute; inset: 100% 0 -10px; }
 }
-.dock-end-button {
+@media (prefers-reduced-motion: reduce) { .canvas-dock { transition: none; } }
+
+/* The dock's edge: 4 px of the screen's foot on the desk, and in the hand,
+ * whose finger is wider than that, 12. */
+.canvas-dock-edge {
+  position: absolute;
+  inset: auto 0 0 0;
+  z-index: 67;
+  height: 4px;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+/* Aqua's icon, in the corner above the dock: it names whom the panel sends
+ * to and counts what is new. The corner sets no z-index, so the panel
+ * inside it stacks with the page. */
+.aqua-corner { position: absolute; right: 8px; bottom: var(--aqua-icon-bottom); }
+.aqua-icon {
   position: relative;
   z-index: 66;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  min-width: 34px;
-  height: 34px;
-  padding: 0 10px;
-  border-radius: 9px;
-  border: 1px solid transparent;
-  color: var(--chrome-ink, var(--color-text-secondary));
-  font-family: var(--chrome-font, inherit);
-  font-size: 0.75rem;
-  font-weight: 500;
+  display: grid;
+  place-items: center;
+  width: var(--aqua-icon);
+  height: var(--aqua-icon);
+  border-radius: 9999px;
+  border: 1px solid var(--color-border-default);
+  background: color-mix(in srgb, var(--chrome-ground, var(--color-surface-raised)) 88%, transparent);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.45);
+  backdrop-filter: blur(12px);
   cursor: pointer;
 }
-/* The one button's name, a thread's title on its chat tab: one line, cut
- * short at the width the right end's room is sized for. */
-.dock-end-name {
-  max-width: 7.5rem;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.dock-end-button:hover { background: var(--color-surface-overlay); color: var(--chrome-ink, var(--color-text-primary)); }
-.dock-end-button[aria-expanded="true"] {
-  border-color: color-mix(in srgb, var(--chrome-accent, var(--color-accent-hover)) 45%, transparent);
-  background: color-mix(in srgb, var(--chrome-accent, var(--color-accent-primary)) 16%, transparent);
-  color: var(--chrome-ink, var(--color-text-primary));
-}
-.dock-end-button:focus-visible { outline: 1px solid var(--color-border-focus); outline-offset: 0; }
+.aqua-icon .aqua-panel-orb { width: 22px; height: 22px; }
+.aqua-icon:hover { background: var(--color-surface-overlay); }
+.aqua-icon[aria-expanded="true"] { border-color: color-mix(in srgb, var(--chrome-accent, var(--color-accent-hover)) 60%, transparent); }
+.aqua-icon:focus-visible { outline: 1px solid var(--color-border-focus); outline-offset: 2px; }
 .aqua-count {
   min-width: 18px;
   height: 18px;
@@ -301,42 +275,43 @@
   line-height: 18px;
   text-align: center;
 }
-/* The chats' new lines beside Aqua's own count: ringed, not filled, so
- * the two read apart (PrismWeb.AquaPanelLive). */
+/* On the icon, Aqua's count at its top right and the chats' at its top left. */
+.aqua-icon .aqua-count { position: absolute; top: -6px; right: -6px; }
+.aqua-icon .aqua-count-chat { right: auto; left: -6px; }
+/* The chats' new lines: ringed, not filled, so the two read apart
+ * (PrismWeb.AquaPanelLive). */
 .aqua-count-chat {
-  background: transparent;
+  background: var(--chrome-ground, var(--color-surface-raised));
   color: var(--chrome-ink, var(--color-text-primary));
   box-shadow: inset 0 0 0 1px var(--chrome-accent, var(--color-accent-primary));
 }
-:root[data-chrome-colours] .dock-end-button:hover { background: color-mix(in srgb, var(--chrome-ink) 10%, transparent); }
-:root[data-chrome-glyphs="round"] .dock-end-button { border-radius: 9999px; }
-:root[data-chrome-glyphs="square"] .dock-end-button,
-:root[data-chrome-glyphs="pixel"] .dock-end-button { border-radius: 0; }
+:root[data-chrome-glyphs="square"] .aqua-icon,
+:root[data-chrome-glyphs="pixel"] .aqua-icon { border-radius: 0; }
 
 /* The desktop's area (PrismWeb.Layouts' root): under the top bar,
  * beginning after the list of threads' column on the desk (--thread-list,
  * aqua_panel.css) and ending before Aqua's panel while it is docked
- * (--aqua-docked, the same file's). The dock and its right end are inside
- * it, so they begin after the list and end before the panel too. */
+ * (--aqua-docked, the same file's). The dock and Aqua's icon are inside it,
+ * so they begin after the list and end before the panel too, and a dock
+ * hidden below the foot is clipped, never scrolled to. */
 .canvas-shell {
   position: absolute;
   inset: 3rem var(--aqua-docked, 0px) 0 var(--thread-list, 0px);
+  overflow: clip;
 }
 
 /* A Dashboard page over the desktop (PrismWeb.Layouts): the apps' area,
- * from the top bar to the dock, which stays in reach. In the hand the
- * whole area; on the desk a window floating in it, between the list's
+ * the dock and Aqua's icon over its foot. In the hand the whole area; on the desk a window floating in it, between the list's
  * column and Aqua's docked panel as the desktop's area is, centred where
  * the screen is wider than a page reads.
  * Prism's own theme, never a desktop's chrome. */
 .settings-overlay {
   position: absolute;
-  inset: 3rem 0 var(--canvas-dock-height) 0;
+  inset: 3rem 0 0 0;
 }
 @media (width >= 1024px) {
   .settings-overlay {
-    inset: calc(3rem + 10px) calc(14px + var(--aqua-docked, 0px)) calc(var(--canvas-dock-height) + 10px)
-      calc(14px + var(--thread-list, 0px));
+    inset: calc(3rem + 10px) calc(14px + var(--aqua-docked, 0px)) 10px calc(14px + var(--thread-list, 0px));
     max-width: 72rem;
     margin-inline: auto;
     border-radius: 14px;
@@ -345,8 +320,7 @@
   }
 }
 
-
-#canvas-dock-apps { display: flex; align-items: center; gap: 6px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+#canvas-dock-apps { display: flex; align-items: center; gap: 6px; width: max-content; }
 .canvas-dock-app {
   display: flex;
   align-items: center;
@@ -369,74 +343,18 @@
 }
 .canvas-dock-app[data-canvas-minimised="true"] { opacity: 0.5; }
 
-/* The open apps and the person's running programs, one row that scrolls
- * sideways between the chips' room and the dock's right end: neither
- * group shrinks into the other, and every app and every Close is reached
- * by scrolling. A program is a chip with its Close beside it, dimmed
- * while no screen shows it. */
-.canvas-dock-scroll { display: flex; align-items: center; gap: 6px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
-.canvas-dock-scroll > #canvas-dock-apps,
-.canvas-dock-scroll > #canvas-dock-programs { flex-shrink: 0; }
-#canvas-dock-programs { display: flex; align-items: center; gap: 6px; }
-.canvas-dock-program { display: flex; align-items: center; flex-shrink: 0; }
-/* The second a program started, on chips of one name: it tells them apart,
- * so it stays at every width, the phone's too. */
-.canvas-dock-program-time { flex-shrink: 0; font-variant-numeric: tabular-nums; }
-.canvas-dock-program[data-canvas-watched="false"] .canvas-dock-app { opacity: 0.6; }
-.canvas-dock-program-close {
-  height: 34px;
-  padding: 0 6px;
-  border-radius: 9px;
-  color: var(--chrome-ink, var(--color-text-secondary));
-  font-size: 0.875rem;
-  cursor: pointer;
-}
-.canvas-dock-program-close:hover { background: var(--color-surface-overlay); color: var(--chrome-ink, var(--color-text-primary)); }
-.canvas-dock-program-close:focus-visible { outline: 1px solid var(--color-border-focus); outline-offset: 0; }
+/* The open apps, one row that scrolls sideways once it is wider than the
+ * screen. */
+.canvas-dock-scroll { min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .canvas-dock-app:focus-visible { outline: 1px solid var(--color-border-focus); outline-offset: 0; }
 
-/* In the hand the dock keeps room for the open apps, a minimised
- * one included, so each comes back with a tap: an open app shows as its icon, its name in its title
- * and label, and the right end narrows to its icons: Aqua shows its orb
- * and count, its word kept as the button's name. */
+/* In the hand an open app shows as its icon, its name in its title and
+ * label. */
 @media (width < 1024px) {
-  :root { --canvas-dock-end: 7.5rem; }
-  #aqua-panel-button { font-size: 0; gap: 0; }
-  #aqua-panel-button .aqua-count { margin-left: 6px; }
-  .canvas-dock { gap: 6px; }
+  .canvas-dock-edge { height: 12px; }
   .canvas-dock-app { gap: 0; padding: 0 8px; }
   .canvas-dock-app-name { display: none; }
-  .canvas-dock-program-time { margin-left: 6px; }
 }
-
-/* The left end shows its icons alone in the hand, and on a desk too narrow
- * to hold its names beside a docked panel and the fallback's line. */
-@media (width < 1280px) {
-  .canvas-shell { --dock-start: 3.25rem; }
-  .canvas-shell:has(#shell-shared-button) { --dock-start: 5.5rem; }
-  .dock-start .dock-end-button { padding: 0; }
-  .dock-start-name { display: none; }
-}
-
-/* The fallback's line (PrismWeb.SystemLayer) stands in the dock after the
- * buttons at its left end, and while it stands their room widens to hold
- * it, so the open apps stand to its right rather than under it. The line
- * is inside the desktop's area: after the list's column and before a docked
- * panel. It takes at most 30rem of the room between the dock's two ends
- * (--dock-room); on the desk it leaves the open
- * apps half that room, or all but 30rem of it when that is more than 14rem,
- * so a minimised app stays in reach beside it and the line's sentence gives
- * way first. */
-.canvas-shell {
-  --dock-room: calc(100vw - var(--thread-list, 0px) - var(--aqua-docked, 0px) - var(--dock-start) - var(--canvas-dock-end));
-  --dock-notice: min(30rem, var(--dock-room));
-}
-@media (width >= 1024px) {
-  .canvas-shell { --dock-notice: min(30rem, max(var(--dock-room) / 2, var(--dock-room) - 14rem)); }
-}
-#shell:has(#canvas-dock) #system-layer-desktop-notice { bottom: calc((var(--canvas-dock-height) - 26px) / 2); }
-#system-layer-desktop-notice { width: var(--dock-notice); }
-#shell:has(#system-layer-desktop-notice) .canvas-dock-chips { width: calc(var(--dock-start) + var(--dock-notice)); }
 
 /* A desktop's own colours: the lines and the quieter surfaces drawn from
  * its four, where the console's tokens draw them otherwise. */

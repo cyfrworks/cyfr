@@ -1463,7 +1463,7 @@ defmodule PrismWeb.AquaLiveTest do
       assert has_element?(
                view,
                pane <> ~s( [data-test="set-up-terminal-close"]),
-               "Close; its terminal keeps running on the dock"
+               "Close; its terminal keeps running, under Programs"
              )
 
       Cyfr.Test.Sandbox.end_views()
@@ -1572,7 +1572,7 @@ defmodule PrismWeb.AquaLiveTest do
                "The program was closed."
              )
 
-      # Nothing runs on the dock now, and Close says nothing of it.
+      # Nothing runs now, and Close says nothing of it.
       close = ~s(#set-up-window [data-test="set-up-terminal-close"])
       assert words(view, close) == ["Close"]
 
@@ -1617,7 +1617,7 @@ defmodule PrismWeb.AquaLiveTest do
       {:ok, decisions} = Arca.DecisionLog.list(Sanctum.Context.actor(ctx), tool: "programs")
       refute Enum.any?(decisions, &(&1.action == "open"))
 
-      # No terminal opened, so Close promises none on the dock.
+      # No terminal opened, so Close promises none.
       assert words(view, ~s(#set-up-window [data-test="set-up-terminal-close"])) == ["Close"]
 
       Cyfr.Test.Sandbox.end_views()

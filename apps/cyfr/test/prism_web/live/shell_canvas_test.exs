@@ -968,15 +968,14 @@ defmodule PrismWeb.ShellCanvasTest do
       # Every canvas layer under the full frame.
       assert has_element?(view, ~s([data-canvas-place="canvas"][inert]))
 
-      # The full frame and its capsule, the
-      # system layer and the dock's right end, the one nested
-      # panel, stay reachable. The top bar is the page's, outside the
+      # The full frame and its capsule, the dock, the system layer and
+      # Aqua's corner, the one nested panel, stay reachable. The top bar is the page's, outside the
       # desktop.
       refute has_element?(view, ~s([data-canvas-place="full"][inert]))
       refute has_element?(view, ~s([inert] button[phx-click="close_active_tincture"]))
 
       for reachable <-
-            ~w(#system-layer-desktop #dock-end #aqua-panel) do
+            ~w(#canvas-dock #system-layer-desktop #aqua-corner #aqua-panel) do
         assert has_element?(view, reachable), reachable
         refute has_element?(view, "[inert] #{reachable}"), reachable
         refute has_element?(view, "#{reachable}[inert]"), reachable
@@ -2513,8 +2512,7 @@ defmodule PrismWeb.ShellCanvasTest do
       assert flash(view) == "This tincture is no longer shared with you."
       assert Frames.active(frames(view)) == nil
 
-      assert {has_element?(view, item, "keeper, Ada's"),
-              has_element?(view, "#shell-shared", "keeper, Ada's")} == {false, false}
+      refute has_element?(view, item, "keeper, Ada's")
     end
 
     # Review 1135, 4: the dock is drawn from the open tinctures alone.
@@ -2692,10 +2690,18 @@ defmodule PrismWeb.ShellCanvasTest do
       refute desktop =~ "/visit/"
     end
 
+    # The page's top bar, whose list of what is shared with the person is read.
+    defp bar!(conn) do
+      {page, _html} = mount_athanor(conn, "/settings")
+      bar = find_live_child(page, "topbar")
+      render(bar)
+      bar
+    end
+
     # R45 and the stale list: Shared with you was read once, at mount.
     test "Shared with you follows a share revoked and made while the shell is open",
          %{conn: conn, ada_person: ada_person, everyone: share} do
-      view = shell!(conn)
+      view = bar!(conn)
       listed = ~s(#shell-shared [data-shared-visit="#{share.id}"])
       assert has_element?(view, listed, "keeper, Ada's")
 
@@ -2722,7 +2728,7 @@ defmodule PrismWeb.ShellCanvasTest do
       third = test_user()
       thread = Cyfr.Test.ShareFixtures.thread!([ada.user_id, user.user_id, third.user_id], "Trio")
       share = tincture_share!(ada_person, "keeper", %{audience: "thread", thread_id: thread.id})
-      view = shell!(conn)
+      view = bar!(conn)
       listed = ~s(#shell-shared [data-shared-visit="#{share.id}"])
       assert has_element?(view, listed)
 
@@ -2964,7 +2970,7 @@ defmodule PrismWeb.ShellCanvasTest do
       settle!(view, fn -> is_nil(Frames.get(frames(view), {:full, one.id})) end)
       assert flash(view) == "The share of #{named(owner)}'s keeper you opened has ended."
 
-      view |> element(~s(#shell-shared [data-shared-visit="#{everyone.id}"])) |> render_click()
+      render_hook(view, "open_visit", %{"share" => everyone.id, "from" => "dock"})
       assert %{visible: true, state: :live} = Frames.get(frames(view), {:full, everyone.id})
     end
 
@@ -3326,6 +3332,7 @@ defmodule PrismWeb.ShellCanvasTest do
            "visit; the picker's own tincture carries no drag's mark",
          %{conn: conn, everyone: share} do
       view = shell!(conn)
+      bar = bar!(conn)
       share_id = share.id
       item = ~s(#shell-shared button[data-shared-visit="#{share_id}"])
 
@@ -3333,19 +3340,15 @@ defmodule PrismWeb.ShellCanvasTest do
       refute has_element?(view, "#shell-picker [draggable], #shell-picker [data-share-tincture]")
 
       # Walk 20, D30: the list stood over the page. It is closed until its
-      # button, in the dock's left end, opens it.
-      assert has_element?(view, ~s(#dock-start > nav#shell-shared[popover]))
+      # button, in the top bar, opens it.
+      assert has_element?(bar, "nav#shell-shared[popover]")
+      assert has_element?(bar, ~s(#shell-shared-button[popovertarget="shell-shared"]), "Shared")
+      assert has_element?(bar, item <> ~s([popovertargetaction="hide"]), "keeper, Ada's")
 
-      assert has_element?(
-               view,
-               ~s(#dock-start > #shell-shared-button[popovertarget="shell-shared"]),
-               "Shared"
-             )
-
-      refute has_element?(view, "#shell-devices, #dock-gear")
-      assert has_element?(view, item <> ~s([popovertargetaction="hide"]), "keeper, Ada's")
-
-      view |> element(item) |> render_click()
+      # Its press is the desktop's, which opens the visit.
+      press = bar |> element(item) |> render()
+      for said <- ["open_visit", "#shell-page", share_id], do: assert(press =~ said, said)
+      render_hook(view, "open_visit", %{"share" => share_id, "from" => "dock"})
       assert %{share: ^share_id, visible: true} = Frames.active(frames(view))
     end
   end

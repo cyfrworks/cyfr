@@ -281,6 +281,38 @@ defmodule PrismWeb.CanvasChromeTest do
     refute has_element?(view, "#{bar} .canvas-app-title")
   end
 
+  # The dock holds what is open and nothing else; whether it hides by itself
+  # is the person's, read as the desktop opens and told as they change it.
+  test "the dock hides by itself only for a person who chose it, its edge drawn then, and goes with the last tincture",
+       %{conn: conn, ctx: ctx, user: user} do
+    instance = Arca.Test.SuiteBoot.instance()
+    {:ok, row} = Sanctum.Tenancy.Users.get(instance, user.user_id)
+    hides = ~s(#canvas-dock[data-canvas-autohide="true"])
+
+    view = shell!(conn, ctx, user)
+    assert has_element?(view, "#canvas-dock")
+    refute has_element?(view, hides)
+    refute has_element?(view, "#canvas-dock-edge")
+
+    render_hook(view, "dock_autohide", %{"on" => true})
+    assert has_element?(view, hides)
+    assert has_element?(view, "#canvas-dock-edge")
+
+    {:ok, _row} = Sanctum.Tenancy.Users.put_prefs(instance, row, %{"dock_autohide" => true})
+    {view, _html} = mount_desktop(conn)
+    assert has_element?(view, hides)
+
+    # Each item brought to the front and closed, until none is left.
+    for name <- ["tile-dash", "slot-dash", "hidden-dash"] do
+      item = element(view, ~s(#canvas-dock-apps [data-canvas-dock-app="t:local.#{name}"]))
+      if has_element?(item), do: render_click(item)
+      render_click(view, "frame_close", %{"frame" => app_frame(view, name).id})
+    end
+
+    refute has_element?(view, "#canvas-dock")
+    refute has_element?(view, "#canvas-dock-edge")
+  end
+
   test "the dock lists the canvas's apps, the active one marked and a minimised one dimmed, and a click raises or restores",
        %{conn: conn, ctx: ctx, user: user} do
     view = shell!(conn, ctx, user)

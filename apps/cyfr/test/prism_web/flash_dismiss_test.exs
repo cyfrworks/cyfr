@@ -124,7 +124,7 @@ defmodule PrismWeb.FlashDismissTest do
     # The page's under the bar (3rem), the desktop's above the dock: one
     # beneath the other, never on each other, neither over the bar's Search.
     assert page =~ "top-14"
-    assert desk =~ "bottom-[calc(var(--canvas-dock-height)+1rem)]"
+    assert desk =~ "bottom-[calc(var(--canvas-dock-top)+1rem)]"
     refute desk =~ "top-"
   end
 

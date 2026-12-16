@@ -11,6 +11,7 @@ import {
   MAX_COVERED,
   MIN_WINDOW,
   POSTURES,
+  RAISE_MIN_PX,
   SNAP_PX,
   SWIPE_MIN_PX,
   TITLE_PX,
@@ -24,6 +25,7 @@ import {
   overrides,
   parseGeometry,
   postureFor,
+  raises,
   resized,
   shareOf,
   snapAt,
@@ -53,7 +55,7 @@ describe("the posture", () => {
   })
 })
 
-// The apps' area: 1600 by 900 above the dock.
+// The apps' area: 1600 by 900.
 const AREA = {width: 1600, height: 900}
 
 describe("geometry in hundredths", () => {
@@ -214,5 +216,14 @@ describe("a swipe on the dock", () => {
     assert.equal(swipeDirection({x: 300, y: 0}, {x: 240, y: 60}), null)
     assert.equal(swipeDirection(null, {x: 0, y: 0}), null)
     assert.equal(swipeDirection({x: NaN, y: 0}, {x: 0, y: 0}), null)
+  })
+
+  test("up by 24 pixels or more, and more up than across, raises a hidden dock and switches nothing", () => {
+    assert.equal(RAISE_MIN_PX, 24)
+    assert.equal(raises({x: 300, y: 790}, {x: 310, y: 766}), true)
+    assert.equal(swipeDirection({x: 300, y: 790}, {x: 250, y: 700}), null)
+    assert.equal(raises({x: 300, y: 790}, {x: 250, y: 700}), true)
+    for (const end of [{x: 300, y: 767}, {x: 300, y: 830}, {x: 240, y: 740}]) assert.equal(raises({x: 300, y: 790}, end), false)
+    assert.equal(raises(null, {x: 0, y: 0}), false)
   })
 })

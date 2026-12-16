@@ -570,7 +570,7 @@ defmodule PrismWeb.CanvasLiveTest do
     assert_push_event(view, "frame_state", %{frame: ^column_id, state: "live"})
   end
 
-  test "with more than one thread, the dock takes the swipe between them and the apps stand above it",
+  test "the apps take the whole height, and in the hand the screen's edge takes the swipe between threads",
        %{conn: conn, ctx: ctx, user: user} do
     installed!(ctx)
     layout!(ctx, user, document())
@@ -580,10 +580,14 @@ defmodule PrismWeb.CanvasLiveTest do
 
     refute has_element?(view, "#canvas-switcher")
 
-    # The edge strip is gone: the dock takes its swipe. The apps stand
-    # above the dock.
-    refute has_element?(view, "#canvas-edge-strip")
-    assert has_element?(view, ~s{#canvas-frames[class*="bottom-[var(--canvas-dock-height)]"]})
+    # Nothing is open: there is no dock, and nothing is kept for one.
+    assert has_element?(view, "#canvas-frames.inset-0")
+    refute has_element?(view, "#canvas-dock")
+    refute has_element?(view, "#canvas-dock-edge")
+
+    view |> element("#canvas-hook") |> render_hook("posture", %{"posture" => "hand"})
+    refute has_element?(view, "#canvas-dock")
+    assert has_element?(view, "#canvas-dock-edge")
   end
 
   test "a canvas placed as an app is refused, and mints nothing", %{

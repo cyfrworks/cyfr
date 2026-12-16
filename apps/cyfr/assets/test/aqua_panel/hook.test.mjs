@@ -798,20 +798,20 @@ describe("the closed panel's floating lines", () => {
     assert.deepEqual(f.placed(), [])
   })
 
-  test("in the hand it stands at the screen's foot, above the dock", () => {
+  test("in the hand it stands at the screen's foot, above Aqua's icon", () => {
     screen(390, 800)
-    const dock = {getBoundingClientRect: () => ({top: 748, bottom: 800})}
-    globalThis.document = {getElementById: (id) => (id === "canvas-dock" ? dock : null)}
+    const icon = {getBoundingClientRect: () => ({top: 748, bottom: 792})}
+    globalThis.document = {getElementById: (id) => (id === "aqua-panel-button" ? icon : null)}
     assert.deepEqual(floating().drawn(), {x: 0, y: 148, w: 390, h: 600})
   })
 
-  test("a line put stands it again: a dock drawn after it mounted is stood on", () => {
+  test("a line put stands it again: an icon drawn after it mounted is stood on", () => {
     screen(390, 800)
-    let dock = null
-    globalThis.document = {getElementById: (id) => (id === "canvas-dock" ? dock : null)}
+    let icon = null
+    globalThis.document = {getElementById: (id) => (id === "aqua-panel-button" ? icon : null)}
     const f = floating()
-    assert.deepEqual(f.drawn(), {x: 0, y: 200, w: 390, h: 600}, "no dock yet: on the screen's foot")
-    dock = {getBoundingClientRect: () => ({top: 748, bottom: 800})}
+    assert.deepEqual(f.drawn(), {x: 0, y: 200, w: 390, h: 600}, "no icon yet: on the screen's foot")
+    icon = {getBoundingClientRect: () => ({top: 748, bottom: 792})}
     f.change(line(), "characterData")
     assert.deepEqual(f.drawn(), {x: 0, y: 200, w: 390, h: 600}, "a line changed does not move it")
     f.put(line())

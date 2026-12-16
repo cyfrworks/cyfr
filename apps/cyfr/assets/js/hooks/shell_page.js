@@ -187,6 +187,9 @@ const ShellPage = {
     // sends the page to is kept until the page's address next changes
     // (`_going`).
     this._seen = 0
+    // Settings' Preferences page kept whether the dock hides by itself: the
+    // desktop, which draws the dock, is told.
+    this.handleEvent("dock_autohide", ({on}) => this.pushEvent("dock_autohide", {on}))
     this.handleEvent("navigate", ({to, replace, move}) => {
       if (Number.isInteger(move)) this._seen = move
       if (typeof to === "string" && to.startsWith("/") && !to.startsWith("//")) {

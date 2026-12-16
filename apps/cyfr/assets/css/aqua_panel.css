@@ -147,14 +147,14 @@
 /* The closed panel's floating lines: the pane's own lines with no box, no
  * border and no chrome, each letter on a soft shadow, the newest at the
  * foot and the oldest cut at the top. They take no press: the layer is
- * inert. On the desk it stands where the docked panel stands, down to the
- * dock; in the hand its rectangle is the hook's (`AquaFloat`). */
+ * inert. On the desk it stands where the docked panel stands, down to Aqua's
+ * icon; in the hand its rectangle is the hook's (`AquaFloat`). */
 .aqua-afloat {
   position: fixed;
   z-index: 70;
   top: 3rem;
   right: 0;
-  bottom: var(--canvas-dock-height);
+  bottom: var(--canvas-foot);
   width: var(--aqua-dock);
   display: flex;
   flex-direction: column;
@@ -220,7 +220,7 @@
     --aqua-w: 100vw;
     --aqua-h: calc((100dvh - 3rem) * 0.75);
     --aqua-x: 0px;
-    --aqua-y: calc(100dvh - var(--canvas-dock-height) - var(--aqua-h));
+    --aqua-y: calc(100dvh - var(--canvas-foot) - var(--aqua-h));
     inset: var(--aqua-y) auto auto var(--aqua-x);
     width: var(--aqua-w);
     height: var(--aqua-h);

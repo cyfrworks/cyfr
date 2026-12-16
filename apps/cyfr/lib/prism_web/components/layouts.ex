@@ -15,13 +15,15 @@ defmodule PrismWeb.Layouts do
   The app layout is the page's layer over the desktop: the top bar (the
   chrome — brand, the Settings button, the person), the command palette,
   the flash, and the page. A Dashboard page stands in Settings' one window
-  over the desktop's apps' area, from the top bar to the dock, which stays
-  in reach: a window floating on the desk, the whole area in the hand.
+  over the desktop's apps' area: a window floating on the desk, the whole
+  area in the hand.
   `/settings` is the window of icons (`PrismWeb.SettingsLive`), an icon
   opens its page in the same window, and so does a link from anywhere
   else; a breadcrumb over the page leads back to all of them, and a close
   returns to the desktop (`PrismWeb.DesktopLive`).
-  The dock, Aqua's panel and the system layer stand above it. A page that
+  The dock, Aqua's icon and panel and the system layer stand above it; the
+  page's end is kept clear of the dock and the icon, so its last control
+  scrolls out from under them. A page that
   draws nothing over the desktop (`overlay: false`, the desktop's own
   addresses, a workspace thread's among them, and the forwards to them)
   has no overlay. The layer

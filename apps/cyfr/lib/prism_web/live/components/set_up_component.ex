@@ -861,7 +861,7 @@ defmodule PrismWeb.SetUpComponent do
                 class="rounded border border-gray-700 hover:bg-gray-800 px-3 py-1.5 font-medium text-gray-100"
               >
                 {if @terminal_running?,
-                  do: "Close; its terminal keeps running on the dock",
+                  do: "Close; its terminal keeps running, under Programs",
                   else: "Close"}
               </button>
             </div>

@@ -1400,12 +1400,8 @@ defmodule PrismWeb.RegistryLiveTest do
 
       assert has_element?(view, "#report-modal [data-sheet] button[type=submit]")
 
-      # Between the shell's top bar and its dock, which stand over the
-      # page's layer, never under them.
-      assert has_element?(
-               view,
-               ~S{#report-modal.pt-16[class~="pb-[calc(var(--canvas-dock-height)+1rem)]"]}
-             )
+      # Clear of the shell's top bar and of the screen's foot.
+      assert has_element?(view, "#report-modal.pt-16.pb-4")
     end
 
     test "the report sheet opens on the namespace and sends it as the report's target",

@@ -552,7 +552,7 @@ defmodule Cyfr.Bus do
       match: {:prefix, "bus:programs:"},
       template: "tenant:<athanor_id>:bus:programs:<user_id>",
       producers: ["Opus.Programs.Terminal", "Opus.Programs.Box"],
-      consumers: ["PrismWeb.ProgramsLive", "PrismWeb.ShellLive"],
+      consumers: ["PrismWeb.ProgramsLive"],
       reason:
         "one person's running program sessions moved, on that person's own topic, so their " <>
           "pages list them and no other person learns what they run; it carries what " <>
@@ -638,6 +638,7 @@ defmodule Cyfr.Bus do
         "PrismWeb.AquaPanelLive",
         "PrismWeb.SharedThreadLive",
         "PrismWeb.ShellLive",
+        "PrismWeb.TopbarLive",
         "PrismWeb.VaultLive"
       ],
       reason:
@@ -824,7 +825,12 @@ defmodule Cyfr.Bus do
       match: {:exact, "sanctum:shares"},
       template: "sanctum:shares",
       producers: ["Cyfr.TelemetryBridge"],
-      consumers: ["PrismWeb.VaultLive", "PrismWeb.SystemLayer.Listener", "PrismWeb.ShellLive"],
+      consumers: [
+        "PrismWeb.VaultLive",
+        "PrismWeb.SystemLayer.Listener",
+        "PrismWeb.ShellLive",
+        "PrismWeb.TopbarLive"
+      ],
       reason:
         "a share's recipients live in other athanors and must read again what they are " <>
           "offered: a change, by share id and kind alone, sends every page that shows a " <>

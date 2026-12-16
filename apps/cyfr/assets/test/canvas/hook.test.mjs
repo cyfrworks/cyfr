@@ -242,7 +242,7 @@ function pointer(type, {x, y, pointerId = 1, onStrip = true, inside, capture = (
   Object.defineProperty(event, "target", {
     value: {
       closest(selector) {
-        if (selector === "#canvas-dock") return onStrip ? strip : null
+        if (selector === "#canvas-dock, #canvas-dock-edge") return onStrip ? strip : null
         return selector.split(",").map((tag) => tag.trim()).includes(inside) ? {} : null
       }
     }
@@ -554,6 +554,31 @@ describe("moving between threads", () => {
     el.dispatch(pointer("pointerdown", {x: 400, y: 760}))
     el.dispatch(pointer("pointerup", {x: 300, y: 760}))
     assert.equal(pushedToView.length, 2)
+  })
+
+  test("a swipe up from the edge raises the dock for a moment and moves to no thread; with no dock it does nothing", (t) => {
+    t.mock.timers.enable({apis: ["setTimeout"]})
+    const el = canvasElement()
+    const {hook, pushedToView} = mountCanvas(el)
+    const up = () => {
+      el.dispatch(pointer("pointerdown", {x: 200, y: 798}))
+      el.dispatch(pointer("pointerup", {x: 210, y: 740}))
+    }
+    up()
+
+    const dock = {dataset: {}}
+    const read = el.querySelector
+    el.querySelector = (selector) => (selector === "#canvas-dock" ? dock : read.call(el, selector))
+    up()
+    assert.equal(dock.dataset.canvasRaised, "true")
+    t.mock.timers.tick(3000)
+    up()
+    t.mock.timers.tick(3000)
+    assert.equal(dock.dataset.canvasRaised, "true", "a second swipe keeps it up from then")
+    t.mock.timers.tick(1000)
+    assert.deepEqual(dock.dataset, {})
+    assert.deepEqual(pushedToView, [])
+    hook.destroyed()
   })
 
   for (const [name, inside] of [["button", "button"], ["link", "a"]]) {
