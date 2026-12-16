@@ -2250,9 +2250,9 @@ defmodule PrismWeb.ShellLive do
     move_page(socket, PrismWeb.Nav.href("/aqua?canvases=1", socket.assigns.athanor_route))
   end
 
-  # The person's threads: the panel on its list, and with a `ref` the
-  # thread it names picked, a shared thread or one of the person's own
-  # alike, each read as any pick is.
+  # The person's threads: the panel on its list, or with a `ref` on the
+  # thread it names alone, a shared thread or one of the person's own
+  # alike, read as any pick is.
   defp settings(%{assigns: %{aqua_panel: pid}} = socket, "threads", ref) when is_pid(pid) do
     send(pid, {:open, :list, ref})
     socket

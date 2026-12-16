@@ -3709,8 +3709,9 @@ defmodule PrismWeb.AquaPanelLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
-    test "the shell opens the panel on the list, on an External thread's chat and on its Aqua tab",
-         %{conn: conn, team: team} do
+    test "the shell opens the panel on the list, on one thread alone, on an External thread's chat and on its Aqua tab",
+         %{conn: conn, me: me, team: team} do
+      plans = workspace!(me, "Plans")
       panel = child!(desktop!(conn), "aqua-panel")
 
       send(panel.pid, {:open, :list, nil})
@@ -3718,10 +3719,11 @@ defmodule PrismWeb.AquaPanelLiveTest do
       assert has_element?(panel, "#aqua-panel-sheet")
       assert has_element?(panel, ~s(#aqua-panel-root[data-showing="list"]))
 
-      # With an External thread named, the list stays before it.
+      # With a thread named, as Search names the one picked, that thread
+      # alone: an External one here, one of the person's own at the end.
       send(panel.pid, {:open, :list, team.id})
       external!(panel, team)
-      assert has_element?(panel, ~s(#aqua-panel-root[data-showing="list"]))
+      wait_until(fn -> has_element?(panel, ~s(#aqua-panel-root[data-showing="thread"])) end)
 
       send(panel.pid, {:open, :chat, team.id})
       external!(panel, team)
@@ -3738,6 +3740,16 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
       wait_until(fn ->
         render(panel) && has_element?(panel, ~s(#aqua-panel-sheet[data-to="chat"]))
+      end)
+
+      send(panel.pid, {:open, :list, nil})
+      render(panel)
+      assert has_element?(panel, ~s(#aqua-panel-root[data-showing="list"]))
+      send(panel.pid, {:open, :list, plans.id})
+
+      wait_until(fn ->
+        has_element?(panel, ~s(#aqua-panel-root[data-showing="thread"])) and
+          has_element?(panel, "#aqua-panel-sheet", "Plans")
       end)
 
       Cyfr.Test.Sandbox.end_views()
