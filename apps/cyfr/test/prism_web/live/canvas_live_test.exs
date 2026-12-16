@@ -573,7 +573,7 @@ defmodule PrismWeb.CanvasLiveTest do
   test "the apps take the whole height, and in the hand the screen's edge takes the swipe between threads",
        %{conn: conn, ctx: ctx, user: user} do
     installed!(ctx)
-    layout!(ctx, user, document())
+    layout!(ctx, user, %{document() | "postures" => %{"desk" => %{"tinctures" => []}}})
     _work = workspace!(ctx, user, "Moon report")
 
     {view, _html} = mount_desktop(conn)

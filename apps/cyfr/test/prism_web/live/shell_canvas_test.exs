@@ -2692,7 +2692,7 @@ defmodule PrismWeb.ShellCanvasTest do
 
     # The page's top bar, whose list of what is shared with the person is read.
     defp bar!(conn) do
-      {page, _html} = mount_athanor(conn, "/settings")
+      {:ok, page, _html} = live(conn, "/")
       bar = find_live_child(page, "topbar")
       render(bar)
       bar
