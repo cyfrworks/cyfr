@@ -8,9 +8,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -86,6 +88,9 @@ type localReading struct {
 
 // readFolder is one reading of dir: its .env, once and alone.
 func readFolder(dir string) (localReading, error) {
+	if _, err := os.Stat(filepath.Join(dir, ".env")); errors.Is(err, fs.ErrNotExist) {
+		return localReading{}, errors.New("no CYFR is there now")
+	}
 	values, head, private, err := access.ReadProjectAlone(dir)
 	if err != nil {
 		return localReading{}, err

@@ -149,6 +149,16 @@ func workInThisProcess(begun *sync.WaitGroup, args []string) *workProcess {
 	}
 }
 
+// A folder gone since, or emptied, is said to hold no CYFR now, and names none
+// of its settings.
+func TestAFolderThatIsGoneSaysNoCYFRIsThere(t *testing.T) {
+	for _, dir := range []string{t.TempDir(), filepath.Join(t.TempDir(), "gone")} {
+		if _, err := readFolder(dir); err == nil || err.Error() != "no CYFR is there now" {
+			t.Errorf("%s is read as %v", dir, err)
+		}
+	}
+}
+
 // An answer of setup's work that names no container lets no connection be
 // made and offers no token, whatever else it says.
 func TestALookNamingNoContainerSendsNothing(t *testing.T) {
