@@ -34,10 +34,12 @@ afterEach(() => {
 // The composer as LiveView mounts it, its textarea naming its writer and
 // its thread: what the box says the person typed, as the server hears it,
 // is `told`.
-function mount(thread, author = "alice", initial = "") {
+function mount(thread, author = "alice", initial = "", uploads = null) {
   const told = []
+  // LiveView's upload input, when the composer is given one (`uploads`).
+  const input = uploads
   const form = Object.assign(new EventTarget(), {
-    querySelector: () => null,
+    querySelector: () => input,
     requestSubmit() {
       this.dispatchEvent(new Event("submit"))
     }
@@ -193,4 +195,57 @@ test("a focused box whose thread changes in place leaves its words with the thre
     [mount("daily").el.value, mount("workspace").el.value],
     ["Private daily words", "Keep me in Desk A, revised"]
   )
+})
+
+// The upload input as LiveView keeps it: it takes the files it has not
+// numbered before, numbers them, and names those it holds until each is
+// removed or sent.
+function uploadInput(form) {
+  const held = []
+  const input = {
+    getAttribute: (name) =>
+      name === "data-phx-active-refs" ? held.map((file) => file._phxRef).join(",") : null,
+    dispatchEvent(event) {
+      form()?.dispatchEvent(event)
+      for (const file of event.detail.files) {
+        if (file._phxRef !== undefined) continue
+        file._phxRef = String(uploadInput.next++)
+        held.push(file)
+      }
+    }
+  }
+  return {input, held}
+}
+uploadInput.next = 0
+
+function mountWithFiles(thread, author = "alice") {
+  let pane
+  const {input, held} = uploadInput(() => pane?.el.form)
+  pane = mount(thread, author, "", input)
+  const attach = (name) =>
+    input.dispatchEvent(new CustomEvent("track-uploads", {detail: {files: [new File(["words"], name)]}}))
+  return {...pane, held, attach, names: () => held.map((file) => file.name)}
+}
+
+test("files attached and not sent come back with the words when the box mounts again, removed ones not", () => {
+  const first = mountWithFiles("with-files")
+  first.type("see these")
+  first.attach("production.txt")
+  first.attach("wrong.txt")
+  first.held.splice(1, 1)
+  first.hook.destroyed()
+
+  assert.deepEqual(mountWithFiles("other").names(), [])
+  assert.deepEqual(mountWithFiles("with-files", "bob").names(), [])
+  const again = mountWithFiles("with-files")
+  assert.deepEqual([again.el.value, again.names()], ["see these", ["production.txt"]])
+})
+
+test("files sent do not come back", () => {
+  const first = mountWithFiles("sent-files")
+  first.attach("production.txt")
+  first.held.length = 0
+  first.taken()
+  first.hook.destroyed()
+  assert.deepEqual(mountWithFiles("sent-files").names(), [])
 })
