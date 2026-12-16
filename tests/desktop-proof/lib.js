@@ -27,7 +27,7 @@ import {createHash} from "node:crypto"
 import {appendFileSync, readFileSync, readdirSync, writeFileSync} from "node:fs"
 import path from "node:path"
 
-import {BaseWindow, BrowserWindow, Menu, app, net, powerMonitor, session} from "electron"
+import {BaseWindow, BrowserWindow, Menu, app, dialog, net, powerMonitor, session} from "electron"
 
 import {startApp} from "../../apps/codex/desktop/src/app.js"
 import {js} from "./act.mjs"
@@ -122,6 +122,24 @@ Menu.buildFromTemplate = (template) => ({closePopup() {}, popup() {
   log(`menu: offered ${JSON.stringify(menus.at(-1))}, picked ${item?.label}`)
   setImmediate(() => item?.click?.())
 }})
+
+
+// The app's own questions, which main asks with Electron's dialog: the
+// person's answer is stood in for here, the button `answerWith` names or
+// each one's first, with what was asked recorded.
+export const questions = []
+let answering = ""
+/** The next questions' answer, by its button, or with none their first. */
+export function answerWith(button = "") {
+  answering = button
+}
+dialog.showMessageBox = async (...args) => {
+  const {message, buttons} = args.at(-1)
+  questions.push({message, buttons})
+  const response = Math.max(0, buttons.indexOf(answering))
+  log(`asked: ${message} ${JSON.stringify(buttons)}, answered ${buttons[response]}`)
+  return {response, checkboxChecked: false}
+}
 
 /**
  * Whether window `w` is a child of the app's window. The engine answers a

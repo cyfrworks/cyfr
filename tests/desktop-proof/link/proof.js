@@ -2,63 +2,40 @@
 // Copyright 2026 CYFR Works Inc.
 
 // The CYFR app joining a CYFR by its link (../README.md, the link shape),
-// on the six-word road, on the proofs' shared entry (../lib.js). x.test
-// keeps its browser address, where the person's account sets it up and
-// this computer's key is first admitted, and has its link on, through the
-// relay stand-in. The app is given the link: it shows this computer's
-// request and is refused until the person allows that request under
-// Devices in Prism at x.test, then opens Prism at the CYFR's private
-// address, every connection of its through the link.
+// on the proofs' shared entry (../lib.js): the app signed in once by an
+// approval on the person's other device, and x.test, which nobody set up,
+// joined by its setup link over the relay stand-in. Then, forgotten here and
+// given the link that only reaches it, the app is an installation that CYFR
+// does not know: it shows this computer's request and is refused until the
+// person allows that request under Devices in Prism, opened at x.test's
+// browser address, and then opens Prism at the private address, every
+// connection of its through the link.
 
 import {net} from "electron"
 
-import {accountAndSetup, connectOnward, enrolDevice} from "../account.js"
-import {LOOPBACK, HOME, appWindows, atBootstrap, atDevice, childOfFrame, chooserWindow, content, contentAt, inputs, js, literal,
-  question, rail, reachedSince, row, run, seen, submit, waitFor} from "../lib.js"
+import {connectTo, makeAccount, prismAt, signInByPhone} from "../account.js"
+import {LOOPBACK, NAME, answerWith, appWindows, atBootstrap, atDevice, childOfFrame, chooserWindow, history, inputs, js, literal, pickFromMenus, press,
+  questions, reachedSince, row, rows, run, secondClient, seen, select, submit, waitFor} from "../lib.js"
 
 const LINK = inputs.link
+const SETUP_LINK = `${LINK}/setup#${inputs.setup_token}`
 const PRIVATE = inputs.private
 const PORT = new URL(PRIVATE).port
+// The device's pages the app went to since `from`: the ones that ask for
+// something. A CYFR opened by the app's key shows none.
+const askedSince = (from) => history.slice(from).filter((url) => atDevice(url) && !/^\/(rail|update)\//.test(new URL(url).pathname))
 
-// A press on the rail: its own top frame going to `path`, which main
-// answers.
-async function press(path) {
-  const r = await waitFor(() => rail(), "the rail")
-  await js(r.webContents, `location.assign(${literal(path)}); 1`)
+// A link given on Connect, and the question it is answered with.
+async function given(link) {
+  const w = await chooserWindow()
+  await js(w.webContents, `document.querySelector("#address").value = ${literal(link)}; document.querySelector("#connect").requestSubmit(); 1`)
+  const asked = await waitFor(() => js(w.webContents, `document.querySelector("#ask").hidden ? null : ({
+    words: document.querySelector("#ask h1").textContent, buttons: [...document.querySelectorAll("#ask button")].map((b) => b.textContent),
+    notice: document.querySelector("#notice").textContent,
+    others: [...document.querySelectorAll("section")].filter((s) => !s.hidden && s.id !== "ask").map((s) => s.id)})`), "Join this CYFR")
+  return {w, asked}
 }
-const select = (home) => press("/rail/select?cyfr=" + encodeURIComponent(home))
-const listed = () => js(rail().webContents, `[...document.querySelectorAll("#cyfrs a")].map((a) => a.title)`)
-
-// Prism at `home`, its page connected, in the content.
-const prismAt = (home) => waitFor(async () => {
-  const w = content()
-  if (!w || w.webContents.isLoading()) return null
-  const url = w.webContents.getURL()
-  if (!url.startsWith(home + "/") || /^\/(login|setup|auth\/)/.test(new URL(url).pathname)) return null
-  return await js(w.webContents, `!!document.querySelector(".phx-connected")`) ? w : null
-}, `Prism at ${home}`)
-
-// From the device's pages at a CYFR to Prism there: the passphrase where
-// the device is locked, Open CYFR where it is unlocked.
-async function unlockTo(home, passphrase) {
-  const acted = new Set()
-  await waitFor(async () => {
-    const w = content()
-    if (!w || w.webContents.isLoading()) return null
-    const url = w.webContents.getURL()
-    if (url.startsWith(home + "/")) return true
-    if (!atDevice(url)) return null
-    const page = await js(w.webContents, `document.querySelector('form[action="/open"]') ? "unlocked" :
-      document.querySelector('form[action="/unlock"]') ? "locked" : null`)
-    if (page && !acted.has(page + url)) {
-      acted.add(page + url)
-      if (page === "locked") await submit(w.webContents, "/unlock", {secret: passphrase})
-      else await submit(w.webContents, "/open")
-    }
-    return null
-  }, `Prism at ${home}, from the device's pages`)
-  return prismAt(home)
-}
+const answered = (w, id) => js(w.webContents, `document.querySelector("#${id}").click(); 1`)
 
 // The request the chooser shows for the link's CYFR, once shown.
 const joinShown = (wc) => waitFor(() => js(wc, `document.querySelector("#join").hidden ? null : ({
@@ -80,27 +57,50 @@ async function asked(ses, url) {
 }
 
 async function linkPhase() {
-  // enrolled: the account made and x.test set up with it on the second
-  // client; this computer's key added to the account and admitted at
-  // x.test through its browser address; Prism open there.
-  const {second} = await accountAndSetup(inputs)
-  let w = await connectOnward()
-  const passphrase = await enrolDevice(w, second)
-  await unlockTo(HOME, passphrase)
-  row("enrolled", true, "this computer's key is admitted at x.test by its browser address, and Prism opens there")
+  const second = await secondClient()
+  await makeAccount(second)
+  const passphrase = await signInByPhone(second)
 
-  // request: given the link, the chooser shows this computer's request to
-  // the CYFR's private address, its code and check and its QR code; the
-  // rail lists that address.
-  await press("/rail/connect")
-  w = await chooserWindow()
-  await js(w.webContents, `document.querySelector("#address").value = ${literal(LINK)};
-    document.querySelector("#connect").requestSubmit(); 1`)
+  // asked: a link asks one thing, whether to join its CYFR as the account
+  // signed in; Not now lists nothing.
+  let {w, asked: question} = await given(SETUP_LINK)
+  await answered(w, "no")
+  const declined = await waitFor(() => js(w.webContents, `document.querySelector("#choose").hidden ? null : document.querySelector("#notice").textContent`), "Connect again")
+  const none = await rows()
+  row("asked", question.words === `Join this CYFR as @${NAME}?` && question.buttons.join() === "Join,Not now" && question.notice === "" && question.others.length === 0 &&
+    declined === "This computer did not join that CYFR. Nothing was sent to it." && none.length === 0,
+  "a link asks one thing, whether to join its CYFR as the account signed in, and Not now joins and lists nothing", {question, declined, none})
+
+  // setup_link: Join, and Prism opens at that CYFR's private address, set
+  // up by the person whose app brought its setup token, nothing else asked.
+  ;({w} = await given(SETUP_LINK))
+  let from = history.length
+  await answered(w, "yes")
+  w = await prismAt(PRIVATE)
+  let listed = await rows()
+  row("setup_link", askedSince(from).length === 0 && listed.length === 1 && listed[0].cyfr === PRIVATE && listed[0].name === "CYFR" && listed[0].open,
+    "Join at a setup link opens Prism at a CYFR nobody had set up, with nothing more asked, and the rail lists it", {asked: askedSince(from), listed})
+
+  // forgotten: Forget, confirmed for the address it names, takes it off the
+  // rail, with this computer's installation key there.
+  pickFromMenus("Forget this CYFR on this computer")
+  answerWith("Forget")
+  await press("/rail/menu?cyfr=" + encodeURIComponent(PRIVATE))
+  await chooserWindow()
+  const left = await waitFor(async () => (await rows()).length === 0, "the rail without it").catch(() => false)
+  row("forgotten", left === true && questions.at(-1).message === `Forget the CYFR at ${PRIVATE} on this computer?`,
+    "Forget names the CYFR, leaves it and takes it off the rail", {question: questions.at(-1)})
+
+  // request: given the link that only reaches it, Join shows this
+  // computer's request to the CYFR's private address, its code and check
+  // and its QR code; the rail lists that address.
+  ;({w} = await given(LINK))
+  await answered(w, "yes")
   const first = await joinShown(w.webContents)
-  const rows = await waitFor(async () => (await listed()).includes(PRIVATE) && listed(), "the rail to list the private address")
+  listed = await waitFor(async () => (await rows()).some((r) => r.cyfr === PRIVATE) && rows(), "the rail to list the private address")
   row("request", first.cyfr === PRIVATE && /^cyfr-join\/1\/[0-9a-f]{64}$/.test(first.request) &&
     /^[0-9a-f]{4}( [0-9a-f]{4}){3}$/.test(first.code) && /^[0-9a-f]{8}$/.test(first.check) && first.qr,
-  "given the link, the app shows this computer's request to the CYFR's private address, with its code, check and QR code", {...first, rows})
+  "given a link that only reaches, the app shows this computer's request to the CYFR's private address, with its code, check and QR code", {...first, listed})
 
   // refused: the link lets nothing of this computer's through while its
   // request is not allowed: asked again, twice and more, the chooser still
@@ -112,14 +112,19 @@ async function linkPhase() {
   row("refused", still.request === first.request && still.cyfr === PRIVATE,
     "until its request is allowed the CYFR does not let this computer in: asked again, the app shows the same request", {asks: await asks() - before})
 
-  // approved: in Prism at x.test, Devices takes the pasted request, and
-  // the allowing is confirmed on this device with its passphrase; Devices
-  // then lists the installation.
-  await select(HOME)
-  await contentAt(atDevice, "the device's pages at x.test")
-  w = await unlockTo(HOME, passphrase)
+  // approved: in Prism at x.test's browser address, which the app's key
+  // opens too, Devices takes the pasted request, and the allowing is
+  // confirmed on this device with its passphrase; Devices then lists the
+  // installation.
+  await press("/rail/connect")
+  w = await connectTo()
   await js(w.webContents, `document.querySelector('[data-test="shell-devices"]').click(); 1`)
   await waitFor(() => js(w.webContents, `!!document.querySelector('[data-test="pairing-install-entry"]')`), "Devices")
+  // The installation's row is named by its code, the one the chooser
+  // showed in groups of four.
+  const named = "CYFR app " + first.code.replaceAll(" ", "")
+  const installs = () => js(w.webContents, `[...document.querySelectorAll('[data-test="pairing-client-name"]')].map((x) => x.textContent.trim()).filter((t) => t.startsWith("CYFR app"))`)
+  const unlisted = await installs()
   await js(w.webContents, `(() => { const i = document.querySelector('[data-test="pairing-install-entry"]'); i.value = ${literal(first.request)};
     i.dispatchEvent(new Event("input", {bubbles: true})); document.querySelector('[data-test="pairing-install"]').requestSubmit(); return 1 })()`)
   // A card's buttons take no press until a moment after it is drawn
@@ -130,32 +135,24 @@ async function linkPhase() {
     "the device's confirmation window")
   await waitFor(() => js(confirm.webContents, `!!document.querySelector('form[action="/confirm/decide"]')`), "the confirmation page")
   await submit(confirm.webContents, "/confirm/decide", {secret: passphrase}, 'button[value="confirm"]')
-  // The installation's row is named by its code, the one the chooser
-  // showed in groups of four.
-  const named = "CYFR app " + first.code.replaceAll(" ", "")
-  const installs = await waitFor(() => js(w.webContents, `(() => { const n = [...document.querySelectorAll('[data-test="pairing-client-name"]')]
-    .map((x) => x.textContent.trim()).filter((t) => t.startsWith("CYFR app")); return n.length ? n : null })()`), "the installation on Devices")
-  row("approved", installs.length === 1 && installs[0] === named,
-    "Devices takes the pasted request, confirmed on this device, and lists the installation by the code it showed", {installs, named})
+  const allowed = await waitFor(async () => (await installs()).includes(named) && installs(), "the installation on Devices")
+  row("approved", !unlisted.includes(named) && allowed.filter((n) => n === named).length === 1,
+    "Devices takes the pasted request, confirmed on this device, and lists the installation by the code it showed", {unlisted, allowed, named})
 
   // prism: the private address pressed on the rail is let in through the
-  // link: its account service asked about as any CYFR's, the device's
-  // pages unlocked there, and Prism opened at the private address. Its
-  // session sends the private address to the app's proxy and nothing else
-  // of the app's reaches x.test meanwhile.
+  // link and Prism opens there, nothing asked. Its session sends the
+  // private address to the app's proxy and nothing else of the app's
+  // reaches x.test meanwhile.
   const fromX = (await seen("x.test")).length
+  from = history.length
   await select(PRIVATE)
-  w = await contentAt(atBootstrap, "the chooser connecting to the private address")
-  const asked_ = await question(w.webContents)
-  await js(w.webContents, `document.querySelector("#approve").click(); 1`)
-  await contentAt(atDevice, "the device's pages at the private address")
-  w = await unlockTo(PRIVATE, passphrase)
+  w = await prismAt(PRIVATE)
   const ses = w.webContents.session
   const routes = {cyfr: await ses.resolveProxy(PRIVATE + "/"), own: await ses.resolveProxy(LOOPBACK + "/")}
   const reachedX = (await reachedSince("x.test", fromX)).map((r) => `${r.method} ${r.path}`)
-  row("prism", asked_.home === PRIVATE && /^SOCKS5 127\.0\.0\.1:\d+$/.test(routes.cyfr) && routes.own === "DIRECT" && reachedX.length === 0,
-    "once allowed, the app opens Prism at the CYFR's private address through the link, its session's route the app's proxy",
-    {asked: asked_, routes, reachedX, at: w.webContents.getURL().split(/[?#]/)[0]})
+  row("prism", askedSince(from).length === 0 && history.slice(from).some(atBootstrap) && /^SOCKS5 127\.0\.0\.1:\d+$/.test(routes.cyfr) && routes.own === "DIRECT" && reachedX.length === 0,
+    "once allowed, the app opens Prism at the CYFR's private address through the link with nothing asked, its session's route the app's proxy",
+    {asked: askedSince(from), routes, reachedX, at: w.webContents.getURL().split(/[?#]/)[0]})
 
   // routed_alone: the session reaches the private address through the
   // link, and neither this host's loopback listener of the same CYFR at
