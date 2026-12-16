@@ -103,7 +103,7 @@ func runScreenOn(ctx context.Context, out io.Writer) error {
 	if err := screenOn(ctx, out); err != nil {
 		return err
 	}
-	fmt.Fprintln(out, "The screen starts at the next boot. Run `cyfr up`, then `sudo reboot`.")
+	fmt.Fprintln(out, "The screen starts at the next boot. Where CYFR does not run, start it with `cyfr up`; then run `sudo reboot`.")
 	return nil
 }
 
@@ -165,8 +165,8 @@ func screenMachine() error {
 
 // screenOffered is a screen `cyfr access screen on` would show CYFR on
 // (screenAllowed) and that does not: its cyfr-screen service neither
-// enabled nor running. cyfr up's ending names `cyfr access screen on`
-// there.
+// enabled nor running. The question of another way in offers it there
+// (askWayIn).
 func screenOffered() bool {
 	if _, _, err := screenAllowed(); err != nil {
 		return false

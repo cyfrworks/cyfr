@@ -18,14 +18,17 @@ defmodule PrismWeb.AquaPanelLive do
   threads they share with people and did not archive
   (`Sanctum.SharedThreads.listed/2`): each by its one name, a pair's its
   other person's, marked DM, pairs first, each with its unread count, or
-  "No active chats" and the whole list's way in; the people admitted to
-  this CYFR (`shared_thread.people_here`), a click on whom finds or makes
-  the pair of the two of them (`shared_thread.pair`) and picks it, and
-  where that list is cut a field that finds any of them by name; and "New thread
-  with people", which makes a thread with a title (`shared_thread.create`)
-  and adds the people named (`shared_thread.add`), off the view's process,
-  saying who could not be added. The list marks the thread the screen
-  shows, and on the daily thread's canvas the day the pane shows.
+  "No active chats" and the whole list's way in. Under them People, the
+  people admitted to this CYFR (`shared_thread.people_here`), a click on
+  whom finds or makes the pair of the two of them (`shared_thread.pair`)
+  and picks it, and where that list is cut a field that finds any of them
+  by name. "New group" turns the same list into one with ticks, which a
+  search keeps, with a title and a line for the handle of someone not here
+  yet: the handle is asked of the registry first, and one no account holds
+  makes nothing; then the thread is made (`shared_thread.create`) and each
+  is added (`shared_thread.add`), off the view's process, saying who could
+  not be. The list marks the thread the screen shows, and on the daily
+  thread's canvas the day the pane shows.
 
   A search box narrows the whole list to the threads whose label holds
   what is typed (`Aqua.threads/2`'s `title:`, matched over every thread of
@@ -248,13 +251,19 @@ defmodule PrismWeb.AquaPanelLive do
       |> assign(:pending, nil)
       # What the hand's sheet shows, the list or the pick.
       |> assign(:showing, "thread")
-      |> assign(:with_people?, false)
-      # What is typed into its form, so no redraw of the list empties it.
-      |> assign(:typed, %{"title" => "", "people" => ""})
-      # A thread with people being made, until its answer comes.
-      |> assign(:creating?, false)
+      # The group being put together, `%{title, handle, picked}`, or nil:
+      # what is typed, so no redraw of the list empties it, and the people
+      # ticked, each as `people` held them, so no search unticks one.
+      |> assign(:group, nil)
+      # The group being made, until its answer comes: `:followed` from
+      # Start, `:left` for good once the person closes the panel or turns
+      # to a thread (`leave_start/1`); nil while none is being made.
+      |> assign(:creating, nil)
       |> assign(:error, nil)
-      # The names a new thread could not add, each with why, until each is
+      # What was refused of the groups the person had left, kept whatever
+      # they open until they dismiss it.
+      |> assign(:late, [])
+      # The names a new group could not add, each with why, until each is
       # added there, the person leaves it or turns to another thread, or it
       # is dismissed.
       |> assign(:unadded, [])
@@ -470,12 +479,13 @@ defmodule PrismWeb.AquaPanelLive do
   defp turn_own(socket, thread),
     do: socket |> drop_external() |> assign(:showing, "thread") |> show(thread)
 
-  # What the list's red line says, ended whole: dismissed, or the person
-  # left the chat or turned to another thread.
+  # What the list's red line says of where the person is, ended: dismissed,
+  # or they left the chat or turned to another thread.
   defp end_refusal(socket), do: socket |> assign(:error, nil) |> assign(:unadded, [])
 
   defp show(socket, thread) do
     socket
+    |> leave_start()
     |> assign(:thread, thread)
     |> assign(:earlier, earlier?(socket, thread))
     |> assign(:tab, "thread")
@@ -866,7 +876,7 @@ defmodule PrismWeb.AquaPanelLive do
     case Sanctum.SharedThreads.people_here(ctx.instance, ctx.user_id, socket.assigns.people_name) do
       {:ok, %{people: people, more: more}} ->
         socket
-        |> assign(:people, with_refs(people, socket.assigns.people))
+        |> assign(:people, with_refs(people, socket.assigns.people ++ picked(socket.assigns)))
         |> assign(:people_more, more)
         |> assign(:people_unread, false)
 
@@ -876,14 +886,31 @@ defmodule PrismWeb.AquaPanelLive do
   end
 
   # A person's ref in the page: random, drawn when they come into the list
-  # and theirs while they stay, since the list is read again under a press
-  # on its way; it names no one outside this process and carries no time.
+  # and theirs while they stay or are ticked, since the list is read again
+  # under a press on its way; it names no one outside this process and carries no time.
   defp with_refs(people, shown) do
     refs = Map.new(shown, &{&1.user_id, &1.ref})
     Enum.map(people, &Map.put(&1, :ref, refs[&1.user_id] || person_ref()))
   end
 
   defp person_ref, do: Base.url_encode64(:crypto.strong_rand_bytes(12), padding: false)
+
+  defp typed(%{assigns: %{group: %{} = group}} = socket, %{"title" => title, "handle" => handle}),
+    do: assign(socket, :group, %{group | title: title, handle: handle})
+
+  defp typed(socket, _params), do: socket
+
+  defp picked(%{group: %{picked: picked}}), do: picked
+  defp picked(_assigns), do: []
+
+  # People as drawn: while a group is put together, whoever is ticked and
+  # not in the list as searched stands above it.
+  defp people_drawn(people, nil), do: people
+
+  defp people_drawn(people, %{picked: picked}),
+    do: Enum.reject(picked, &held?(people, &1)) ++ people
+
+  defp held?(people, %{user_id: user_id}), do: Enum.any?(people, &(&1.user_id == user_id))
 
   # A shared thread read under the person's own seat, when it is asked:
   # one they do not sit in answers as a missing one.
@@ -901,7 +928,8 @@ defmodule PrismWeb.AquaPanelLive do
   defp pick_external(socket, id, to) do
     case read_shared(socket, id) do
       {:ok, _thread} ->
-        socket = socket |> assign(:pending, {id, to}) |> assign(:unadded, [])
+        socket =
+          socket |> leave_start() |> assign(:pending, {id, to}) |> assign(:unadded, [])
 
         cond do
           socket.assigns.screen != id -> ask_screen(socket, id)
@@ -1041,73 +1069,90 @@ defmodule PrismWeb.AquaPanelLive do
     end
   end
 
-  # The thread and its people, off the event and run to its end: a thread
+  # The person left where they pressed Start: the group being made is
+  # followed no more, wherever they are when it is made.
+  defp leave_start(%{assigns: %{creating: :followed}} = socket),
+    do: assign(socket, :creating, :left)
+
+  defp leave_start(socket), do: socket
+
+  # The group and its people, off the event and run to its end: a thread
   # made, or a person added, stays made if the person leaves.
-  defp create(socket, title, names) do
+  defp create(%{assigns: %{group: group}} = socket) do
     ctx = socket.assigns.context
     tag = CyfrWeb.ContextGuard.capture(ctx)
 
     socket
-    |> assign(:creating?, true)
+    |> assign(:creating, :followed)
     |> assign(:error, nil)
     |> start_async(
       :create,
-      fn -> {tag, run_to_end(ctx.instance, fn -> made(ctx, title, names) end)} end,
+      fn -> {tag, run_to_end(ctx.instance, fn -> made(ctx, group) end)} end,
       supervisor: Prism.TaskSupervisor
     )
   end
 
-  defp made(ctx, title, names) do
-    with {:ok, %{id: id}} <- call_tool(ctx, "shared_thread.create", %{"title" => title}) do
-      unadded =
-        for name <- names,
-            {:error, reason} <-
-              [call_tool(ctx, "shared_thread.add", %{"thread" => id, "handle" => name})],
-            do: {name, error_message(reason)}
+  defp made(ctx, %{title: title, handle: typed, picked: picked}) do
+    with {:ok, invited} <- account(ctx, String.trim(typed)),
+         {:ok, %{id: id}} <- call_tool(ctx, "shared_thread.create", %{"title" => title}) do
+      people = for person <- picked, do: {person.name, %{"user_id" => person.user_id}}
 
-      {:ok, id, unadded}
+      unadded =
+        for {name, who} <- people ++ invited,
+            {:error, reason} <- [call_tool(ctx, "shared_thread.add", Map.put(who, "thread", id))],
+            do: {name, unadded_reason(reason)}
+
+      {:ok, %{id: id, title: title, unadded: unadded}}
     end
   end
 
-  defp created(socket, {:ok, id, unadded}) do
-    socket
-    |> assign(:with_people?, false)
-    |> assign(:typed, %{"title" => "", "people" => ""})
-    |> read_external()
-    |> pick_external(id, "chat")
-    |> assign(:unadded, unadded)
+  # The account the handle typed names, none for a box left empty: asked
+  # before anything is made, so a misspelt handle leaves no group. They are
+  # added by the handle itself, which names them in the door's request and
+  # the group's list; an add refused after that is said, the group made.
+  defp account(_ctx, ""), do: {:ok, []}
+
+  defp account(ctx, typed) do
+    handle = String.trim_leading(typed, "@")
+
+    with {:ok, _identifier} <- Sanctum.Handle.identifier(ctx.instance, handle),
+         do: {:ok, [{handle, %{"handle" => handle}}]}
   end
 
-  defp created(socket, {:error, reason}),
-    do: assign(socket, :error, "Could not make the thread: #{error_message(reason)}")
+  # The refusal of a person no longer admitted names their id, which the
+  # page never shows.
+  defp unadded_reason({:not_found, "Person", _user_id}), do: "no longer on this CYFR"
+  defp unadded_reason(reason), do: error_message(reason)
 
-  # The names a new thread could not add, each with why.
+  # A group made is turned to while it is followed; one the person left
+  # only joins their list. A refusal is said either way.
+  defp created(socket, creating, {:ok, %{id: id, title: title, unadded: unadded}}) do
+    socket = socket |> assign(:group, nil) |> read_external()
+
+    cond do
+      creating == :followed -> socket |> pick_external(id, "chat") |> assign(:unadded, unadded)
+      unadded == [] -> socket
+      true -> said_late(socket, "In #{title}: #{not_added(unadded)}")
+    end
+  end
+
+  defp created(socket, creating, {:error, reason}) do
+    sentence = "Could not start the group: #{error_message(reason)}"
+
+    if creating == :followed,
+      do: assign(socket, :error, sentence),
+      else: said_late(socket, sentence)
+  end
+
+  defp said_late(socket, sentence), do: update(socket, :late, &(&1 ++ [sentence]))
+
+  # The names a new group could not add, each with why.
   defp not_added([]), do: nil
 
   defp not_added(unadded),
     do:
       "Not added: " <>
         Enum.map_join(unadded, "; ", fn {name, reason} -> "#{name} (#{reason})" end)
-
-  # The names a person typed, by handle, split on commas and spaces. A name
-  # is lowercase letters and digits joined by single hyphens.
-  defp people_names(text) do
-    names =
-      text
-      |> String.split([",", " ", "\n"], trim: true)
-      |> Enum.map(&String.trim_leading(&1, "@"))
-      |> Enum.reject(&(&1 == ""))
-      |> Enum.uniq()
-
-    case Enum.reject(names, &Prima.EntryRef.valid_personal_slug?/1) do
-      [] ->
-        {:ok, names}
-
-      [bad | _] ->
-        {:error,
-         "\"#{bad}\" is not a name: lowercase letters and digits joined by single hyphens, at most 39 characters."}
-    end
-  end
 
   # ============================================================================
   # Events
@@ -1123,6 +1168,7 @@ defmodule PrismWeb.AquaPanelLive do
   def handle_event("close", _params, socket) do
     {:noreply,
      socket
+     |> leave_start()
      |> assign(:open, false)
      |> assign(:pane, nil)
      |> assign(:pending, nil)
@@ -1229,33 +1275,51 @@ defmodule PrismWeb.AquaPanelLive do
     {:noreply, show_list(socket, %{people_name: name})}
   end
 
-  def handle_event("toggle_with_people", _params, socket) do
-    {:noreply, update(socket, :with_people?, &(not &1))}
+  # New group, or its Cancel, which lets go of what was ticked and typed; a
+  # group being made is cancelled no more.
+  def handle_event("toggle_group", _params, %{assigns: %{creating: creating}} = socket)
+      when creating != nil,
+      do: {:noreply, socket}
+
+  def handle_event("toggle_group", _params, socket) do
+    group = if is_nil(socket.assigns.group), do: %{title: "", handle: "", picked: []}
+    {:noreply, assign(socket, :group, group)}
   end
 
-  def handle_event("with_people_typed", params, socket),
-    do: {:noreply, assign(socket, :typed, Map.take(params, ["title", "people"]))}
+  # A person ticked into the group, or unticked, by their ref as a press
+  # on them is (`open_dm`).
+  def handle_event("pick_person", %{"ref" => ref}, %{assigns: %{group: %{} = group}} = socket) do
+    case Enum.find(group.picked ++ socket.assigns.people, &(&1.ref == ref)) do
+      nil ->
+        {:noreply, assign(socket, :error, "That person is no longer listed here.")}
 
-  # A thread with people: its title, then each person named by their
-  # handle. The thread is made first; a name that cannot be added is said,
-  # and the thread is picked with whoever could be. Each name is asked of
-  # the registry, so the thread is made off the panel's process
-  # (`create/3`): the browser gives up on an event it waits on for 30
-  # seconds.
-  def handle_event("create_shared", _params, %{assigns: %{creating?: true}} = socket),
-    do: {:noreply, socket}
+      person ->
+        picked =
+          if held?(group.picked, person),
+            do: Enum.reject(group.picked, &(&1.user_id == person.user_id)),
+            else: group.picked ++ [person]
 
-  def handle_event("create_shared", %{"title" => title} = params, socket) do
-    case people_names(params["people"] || "") do
-      {:ok, names} -> {:noreply, create(socket, title, names)}
-      {:error, sentence} -> {:noreply, assign(socket, :error, sentence)}
+        {:noreply, assign(socket, :group, %{group | picked: picked})}
     end
   end
+
+  def handle_event("pick_person", _params, socket), do: {:noreply, socket}
+
+  def handle_event("group_typed", params, socket), do: {:noreply, typed(socket, params)}
+
+  # Start: the registry is asked for a handle typed, so the group is made
+  # off the panel's process (`create/1`): the browser gives up on an event
+  # it waits on for 30 seconds.
+  def handle_event("start_group", params, %{assigns: %{group: %{}, creating: nil}} = socket),
+    do: {:noreply, socket |> typed(params) |> create()}
+
+  def handle_event("start_group", _params, socket), do: {:noreply, socket}
 
   def handle_event("dismiss_notice", _params, socket),
     do: {:noreply, assign(socket, :notice, nil)}
 
-  def handle_event("dismiss_error", _params, socket), do: {:noreply, end_refusal(socket)}
+  def handle_event("dismiss_error", _params, socket),
+    do: {:noreply, socket |> end_refusal() |> assign(:late, [])}
 
   # The foot's control: every thread, unfiltered, or the list's headings
   # again.
@@ -1376,9 +1440,9 @@ defmodule PrismWeb.AquaPanelLive do
   def handle_async(:create, {:ok, {tag, made}}, socket),
     do:
       CyfrWeb.ContextGuard.deliver(
-        assign(socket, :creating?, false),
+        assign(socket, :creating, nil),
         tag,
-        &{:noreply, created(&1, made)}
+        &{:noreply, created(&1, socket.assigns.creating, made)}
       )
 
   # Only the server stopping ends it (`run_to_end/2`).
@@ -1783,14 +1847,14 @@ defmodule PrismWeb.AquaPanelLive do
         </div>
 
         <div
-          :if={@error || @unadded != []}
+          :if={@error || @unadded != [] || @late != []}
           id="aqua-panel-error"
           role="alert"
           phx-click="dismiss_error"
           class="flex shrink-0 cursor-pointer items-center justify-between border-y border-border-default bg-red-950/40 px-3 py-1.5 text-xs text-red-200"
         >
           <span class="min-w-0 wrap-anywhere">
-            {[@error, not_added(@unadded)] |> Enum.reject(&is_nil/1) |> Enum.join(" ")}
+            {[@error, not_added(@unadded) | @late] |> Enum.reject(&is_nil/1) |> Enum.join(" ")}
           </span>
           <button
             type="button"
@@ -1961,51 +2025,7 @@ defmodule PrismWeb.AquaPanelLive do
             </section>
 
             <section id="aqua-panel-external" aria-labelledby="aqua-panel-external-heading">
-              <div class="flex items-center justify-between pr-2">
-                <p id="aqua-panel-external-heading" class={heading_class()}>Chats</p>
-                <button
-                  type="button"
-                  id="new-with-people"
-                  phx-click="toggle_with_people"
-                  aria-expanded={to_string(@with_people?)}
-                  class="min-h-6 rounded px-2 py-1 text-xs text-text-secondary hover:bg-surface-overlay hover:text-text-primary"
-                >
-                  + New thread with people
-                </button>
-              </div>
-              <form
-                :if={@with_people?}
-                id="new-shared-thread"
-                phx-change="with_people_typed"
-                phx-submit="create_shared"
-                class="space-y-2 px-3 pb-2"
-              >
-                <input
-                  type="text"
-                  name="title"
-                  value={@typed["title"]}
-                  required
-                  maxlength="200"
-                  placeholder="Title"
-                  aria-label="Title"
-                  class="w-full rounded border border-border-default bg-surface-base px-2 py-1 text-xs text-text-primary placeholder-text-muted"
-                />
-                <input
-                  type="text"
-                  name="people"
-                  value={@typed["people"]}
-                  placeholder="Names, separated by commas"
-                  aria-label="People, by name"
-                  class="w-full rounded border border-border-default bg-surface-base px-2 py-1 text-xs text-text-primary placeholder-text-muted"
-                />
-                <button
-                  type="submit"
-                  disabled={@creating?}
-                  class="min-h-6 rounded bg-accent-primary px-2 py-1 text-xs text-white hover:bg-accent-hover disabled:opacity-50"
-                >
-                  {if @creating?, do: "Starting the thread…", else: "Start the thread"}
-                </button>
-              </form>
+              <p id="aqua-panel-external-heading" class={heading_class()}>Chats</p>
               <p
                 :if={@externals == []}
                 class="flex items-center gap-2 px-3 py-1 text-xs text-text-muted"
@@ -2046,12 +2066,19 @@ defmodule PrismWeb.AquaPanelLive do
               </ul>
             </section>
 
-            <section
-              :if={@people != [] or @people_unread or @people_name}
-              id="aqua-panel-people"
-              aria-labelledby="aqua-panel-people-heading"
-            >
-              <p id="aqua-panel-people-heading" class={heading_class()}>People</p>
+            <section id="aqua-panel-people" aria-labelledby="aqua-panel-people-heading">
+              <div class="flex items-center justify-between pr-2">
+                <p id="aqua-panel-people-heading" class={heading_class()}>People</p>
+                <button
+                  :if={is_nil(@creating)}
+                  type="button"
+                  id="new-group-toggle"
+                  phx-click="toggle_group"
+                  class="min-h-6 rounded px-2 py-1 text-xs text-text-secondary hover:bg-surface-overlay hover:text-text-primary"
+                >
+                  {if @group, do: "Cancel", else: "+ New group"}
+                </button>
+              </div>
               <%!-- Where the list is cut, and while a name is typed: everyone
                     past the cut is found by name. --%>
               <form
@@ -2075,8 +2102,9 @@ defmodule PrismWeb.AquaPanelLive do
                 />
               </form>
               <ul>
-                <li :for={person <- @people}>
+                <li :for={person <- people_drawn(@people, @group)}>
                   <button
+                    :if={is_nil(@group)}
                     type="button"
                     phx-click="open_dm"
                     phx-value-ref={person.ref}
@@ -2085,10 +2113,34 @@ defmodule PrismWeb.AquaPanelLive do
                   >
                     <span class="truncate">{person.name}</span>
                   </button>
+                  <button
+                    :if={@group}
+                    type="button"
+                    role="checkbox"
+                    aria-checked={to_string(held?(@group.picked, person))}
+                    phx-click="pick_person"
+                    phx-value-ref={person.ref}
+                    class={row_class(held?(@group.picked, person))}
+                  >
+                    <span
+                      aria-hidden="true"
+                      class="flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border border-text-muted text-[10px] leading-none"
+                    >
+                      {if held?(@group.picked, person), do: "✓"}
+                    </span>
+                    <span class="truncate">{person.name}</span>
+                  </button>
                 </li>
               </ul>
               <p :if={@people_unread} id="aqua-panel-people-unread" class="px-3 py-1 text-xs">
                 Who is on this CYFR could not be read just now.
+              </p>
+              <p
+                :if={@people == [] and not @people_unread and is_nil(@people_name)}
+                id="aqua-panel-people-alone"
+                class="px-3 py-1 text-xs text-text-muted"
+              >
+                People who join this CYFR appear here.
               </p>
               <p
                 :if={@people_name && @people == [] && !@people_unread}
@@ -2102,6 +2154,47 @@ defmodule PrismWeb.AquaPanelLive do
                   do: "And #{@people_more} more by that name: type more of it.",
                   else: "And #{@people_more} more on this CYFR: type a name to find one."}
               </p>
+              <%!-- The group's own fields stay in sight under a long list. --%>
+              <form
+                :if={@group}
+                id="new-group"
+                phx-change="group_typed"
+                phx-submit="start_group"
+                class="sticky bottom-0 space-y-2 border-t border-border-default bg-surface-raised px-3 py-2"
+              >
+                <label class="block text-xs text-text-secondary">
+                  Invite someone new
+                  <input
+                    type="text"
+                    name="handle"
+                    value={@group.handle}
+                    placeholder="Their handle"
+                    autocomplete="off"
+                    autocapitalize="none"
+                    spellcheck="false"
+                    class="mt-1 w-full rounded border border-border-default bg-surface-base px-2 py-1 text-xs text-text-primary placeholder-text-muted"
+                  />
+                </label>
+                <label class="block text-xs text-text-secondary">
+                  Title
+                  <input
+                    type="text"
+                    name="title"
+                    value={@group.title}
+                    required
+                    maxlength="200"
+                    autocomplete="off"
+                    class="mt-1 w-full rounded border border-border-default bg-surface-base px-2 py-1 text-xs text-text-primary"
+                  />
+                </label>
+                <button
+                  type="submit"
+                  disabled={@creating != nil}
+                  class="min-h-6 rounded bg-accent-primary px-2 py-1 text-xs text-white hover:bg-accent-hover disabled:opacity-50"
+                >
+                  {if @creating, do: "Starting…", else: "Start"}
+                </button>
+              </form>
             </section>
           <% end %>
         </div>

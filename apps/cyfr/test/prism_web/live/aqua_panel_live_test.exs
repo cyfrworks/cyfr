@@ -2186,8 +2186,8 @@ defmodule PrismWeb.AquaPanelLiveTest do
     refute has_element?(panel, "#aqua-panel-sheet select")
     refute has_element?(panel, "#aqua-panel-delete")
     refute has_element?(panel, ~s(#aqua-panel-sheet [phx-click="delete_thread"]))
-    # Its one making is a thread with people.
-    refute html =~ ~r/New thread(?! with people)/
+    # Its one making is a group of people.
+    refute html =~ "New thread"
     # Today is where the panel is: no step forward, no Today to return to.
     assert has_element?(panel, "#aqua-panel-day-after[disabled]")
     refute has_element?(panel, "#aqua-panel-today")
@@ -3924,6 +3924,26 @@ defmodule PrismWeb.AquaPanelLiveTest do
       assert has_element?(panel, "#aqua-panel-people-none", "No one here by that name.")
       assert has_element?(panel, "#aqua-panel-people-find")
 
+      # A tick survives a search: whoever it names stands above what is
+      # found, and can be unticked there.
+      tick = &element(panel, ~s(#aqua-panel-people button[role="checkbox"]), &1)
+
+      ticked? =
+        &has_element?(panel, ~s(#aqua-panel-people [role="checkbox"][aria-checked="true"]), &1)
+
+      panel |> element("#new-group-toggle") |> render_click()
+      find.("faraway #{n}")
+      tick.("Faraway #{n}") |> render_click()
+      find.("Cut #{n} 12")
+      tick.(~r/Cut #{n} 12\s*$/) |> render_click()
+      find.("")
+      assert ticked?.("Faraway #{n}")
+      assert ticked?.(~r/Cut #{n} 12\s*$/)
+      tick.("Faraway #{n}") |> render_click()
+      refute ticked?.("Faraway #{n}")
+      refute render(panel) =~ far.user_id
+      panel |> element("#new-group-toggle") |> render_click()
+
       find.("faraway #{n}")
       panel |> element(button) |> render_click()
       {:ok, threads} = Sanctum.SharedThreads.list(instance(), user.user_id)
@@ -4155,64 +4175,345 @@ defmodule PrismWeb.AquaPanelLiveTest do
       render_click(panel, "today", %{})
       refute has_element?(panel, "#aqua-panel-error")
 
-      panel |> element("#new-with-people") |> render_click()
+      panel |> element("#new-group-toggle") |> render_click()
 
-      html =
-        panel
-        |> form("#new-shared-thread", %{"title" => "Nope", "people" => "Not A Name"})
-        |> render_submit()
+      panel
+      |> form("#new-group", %{"title" => "Nope", "handle" => "Not A Name"})
+      |> render_submit()
 
-      assert html =~ "is not a name"
+      render_async(panel, 5_000)
+      assert has_element?(panel, "#aqua-panel-error", "That is not a handle")
       {:ok, threads} = Sanctum.SharedThreads.list(instance(), user.user_id)
       refute Enum.any?(threads, &(&1.title == "Nope"))
 
       Cyfr.Test.Sandbox.end_views()
     end
 
-    test "New thread with people makes the thread with the people named, picks it, and says who could not be added",
-         %{conn: conn, user: user} do
-      carol = test_user()
-
-      %{account: %{identifier: identifier}, dir: dir} =
-        Sanctum.Test.DirectoryServer.member!(carol.user_id)
-
-      record_namespace!(carol)
-      Sanctum.Test.RegistryStub.handles!(%{carol.namespace => identifier}, dir.url)
+    test "New group starts a thread with the people ticked, by id, and the handle invited, and picks it",
+         %{conn: conn, user: user, other: other} do
+      n = System.unique_integer([:positive])
+      wren = test_user(%{name: "Wren #{n}"})
+      # Wren's account and, at the same directory, one no person here holds.
+      %{dir: dir} = Sanctum.Test.DirectoryServer.member!(wren.user_id)
+      Sanctum.Test.People.admit!(wren.user_id)
+      %{identifier: identifier} = Sanctum.Test.DirectoryServer.account!(dir.dir, dir.url)
+      Sanctum.Test.RegistryStub.handles!(%{"newcomer" => identifier}, dir.url)
 
       {panel, _html} = open_panel(desktop!(conn))
       # The list's heading names what it holds: chats with people.
       assert has_element?(panel, "#aqua-panel-external-heading", "Chats")
-      panel |> element("#new-with-people") |> render_click()
+      panel |> element("#new-group-toggle") |> render_click()
+
+      for person <- [other, wren] do
+        name = Sanctum.Tenancy.Users.public_name(instance(), person.user_id)
+        box = element(panel, ~s(#aqua-panel-people button[role="checkbox"]), name)
+        assert render(box) =~ ~s(aria-checked="false")
+        render_click(box)
+        assert render(box) =~ ~s(aria-checked="true")
+      end
+
+      # A tick opens no chat of two, and shows no one's id.
+      {:ok, threads} = Sanctum.SharedThreads.list(instance(), user.user_id)
+      refute Enum.any?(threads, &(&1.kind == "pair"))
+      for person <- [other, wren], do: refute(render(panel) =~ person.user_id)
 
       panel
-      |> form("#new-shared-thread", %{
-        "title" => "Garden",
-        "people" => "@#{carol.namespace}, nobody-here"
-      })
+      |> form("#new-group", %{"title" => "Garden", "handle" => "@newcomer"})
       |> render_submit()
 
       render_async(panel, 5_000)
       {:ok, threads} = Sanctum.SharedThreads.list(instance(), user.user_id)
       garden = Enum.find(threads, &(&1.title == "Garden"))
       external!(panel, garden)
-      assert has_element?(panel, "#aqua-panel-error", "Not added: nobody-here")
+      refute has_element?(panel, "#aqua-panel-error")
 
       {:ok, people} = Sanctum.SharedThreads.people(instance(), user.user_id, garden.id)
 
       assert Enum.sort(for %{status: "active", user_id: id} <- people, do: id) ==
-               Enum.sort([user.user_id, carol.user_id])
+               Enum.sort([user.user_id, other.user_id, wren.user_id])
+
+      assert [{^identifier, "@newcomer"}] =
+               for(%{status: "invited"} = who <- people, do: {who.identifier, who[:name]})
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "a well-spelled handle no account holds makes no group, says so and keeps what was put together",
+         %{conn: conn, user: user, other: other} do
+      Sanctum.Test.RegistryStub.handles!(%{}, "http://127.0.0.1:1")
+      name = Sanctum.Tenancy.Users.public_name(instance(), other.user_id)
+
+      {panel, _html} = open_panel(desktop!(conn))
+      panel |> element("#new-group-toggle") |> render_click()
+      panel |> element(~s(#aqua-panel-people [role="checkbox"]), name) |> render_click()
+
+      panel
+      |> form("#new-group", %{"title" => "Garden", "handle" => "nobody-here"})
+      |> render_submit()
+
+      render_async(panel, 5_000)
+      assert has_element?(panel, "#aqua-panel-error", "No account with that name yet")
+      {:ok, threads} = Sanctum.SharedThreads.list(instance(), user.user_id)
+      refute Enum.any?(threads, &(&1.title == "Garden"))
+
+      assert has_element?(panel, ~s(#new-group input[name="title"][value="Garden"]))
+      assert has_element?(panel, ~s(#new-group input[name="handle"][value="nobody-here"]))
+      assert has_element?(panel, ~s(#aqua-panel-people [aria-checked="true"]), name)
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "an @ alone, or spaces and one, is no handle and makes no group", %{
+      conn: conn,
+      user: user
+    } do
+      {panel, _html} = open_panel(desktop!(conn))
+      panel |> element("#new-group-toggle") |> render_click()
+
+      for typed <- ["@", "  @ "] do
+        panel
+        |> form("#new-group", %{"title" => "Garden", "handle" => typed})
+        |> render_submit()
+
+        render_async(panel, 5_000)
+        assert has_element?(panel, "#aqua-panel-error", "That is not a handle")
+        {:ok, threads} = Sanctum.SharedThreads.list(instance(), user.user_id)
+        refute Enum.any?(threads, &(&1.title == "Garden"))
+        panel |> element(~s(#aqua-panel-error button[aria-label="Dismiss"])) |> render_click()
+      end
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # The registry holds the handle's answer until the test releases it, so
+    # the person goes on while their group starts.
+    test "while a group starts there is no Cancel, and a handle the registry refuses after its check is said, the group made",
+         %{conn: conn, user: user} do
+      %{panel: panel, held: held} = starting!(conn)
+
+      try do
+        refute has_element?(panel, "#new-group-toggle")
+        render_click(panel, "toggle_group", %{})
+        assert has_element?(panel, "#new-group button[disabled]", "Starting…")
+      after
+        send(held, :release)
+      end
+
+      render_async(panel, 5_000)
+      garden = started(user, "Garden")
+      external!(panel, garden)
+      {:ok, people} = Sanctum.SharedThreads.people(instance(), user.user_id, garden.id)
+      assert [] = for(%{status: "invited"} = invited <- people, do: invited)
+      assert has_element?(panel, "#aqua-panel-error", "Not added: slow-name (No account with")
+      assert has_element?(panel, "#new-group-toggle", "New group")
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "a group made after the person picked another thread only joins the list, and who it could not add is said",
+         %{conn: conn, user: user, team: team} do
+      # No one fits beside the maker.
+      Sanctum.Test.Settings.put("max_people_per_thread", 1)
+      %{desktop: desktop, panel: panel, held: held} = starting!(conn)
+
+      try do
+        panel |> element("#shared-thread-#{team.id} button") |> render_click()
+        external!(panel, team)
+      after
+        send(held, :release)
+      end
+
+      render_async(panel, 5_000)
+      render(desktop)
+      garden = started(user, "Garden")
+      assert has_element?(panel, "#shared-thread-#{garden.id}", "Garden")
+      assert has_element?(panel, ~s(#shared-thread-#{team.id} button[aria-current="true"]))
+      assert has_element?(panel, "#aqua-panel-external-name", team.title)
+      assert has_element?(panel, "#aqua-panel-error", "In Garden: Not added: slow-name (")
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "a group made after the person closed the panel only joins the list, and the panel stays closed",
+         %{conn: conn, user: user} do
+      %{desktop: desktop, panel: panel, held: held} = starting!(conn)
+
+      try do
+        panel |> element("#aqua-panel-button") |> render_click()
+      after
+        send(held, :release)
+      end
+
+      render_async(panel, 5_000)
+      render(desktop)
+      garden = started(user, "Garden")
+      assert has_element?(panel, "#shared-thread-#{garden.id}", "Garden")
+      assert has_element?(panel, ~s(#aqua-panel-button[aria-expanded="false"]))
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "a group started before the panel was closed and opened again only joins the list",
+         %{conn: conn, user: user} do
+      %{desktop: desktop, panel: panel, held: held} = starting!(conn)
+
+      try do
+        panel |> element("#aqua-panel-button") |> render_click()
+        panel |> element("#aqua-panel-button") |> render_click()
+        assert has_element?(panel, ~s(#aqua-panel-button[aria-expanded="true"]))
+      after
+        send(held, :release)
+      end
+
+      render_async(panel, 5_000)
+      render(desktop)
+      garden = started(user, "Garden")
+      assert has_element?(panel, "#shared-thread-#{garden.id}", "Garden")
+      refute has_element?(panel, ~s(#shared-thread-#{garden.id} button[aria-current="true"]))
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "a refusal that came after the person left stays said, whatever they open, until they dismiss it",
+         %{conn: conn, team: team} do
+      %{desktop: desktop, panel: panel, held: held} = starting!(conn)
+
+      try do
+        panel |> element("#shared-thread-#{team.id} button") |> render_click()
+        external!(panel, team)
+        panel |> element("#aqua-panel-button") |> render_click()
+      after
+        send(held, :release)
+      end
+
+      render_async(panel, 5_000)
+      render(desktop)
+
+      said? = fn ->
+        has_element?(panel, "#aqua-panel-error", "In Garden: Not added: slow-name")
+      end
+
+      assert said?.()
+
+      panel |> element("#aqua-panel-button") |> render_click()
+      external!(panel, team)
+      assert said?.()
+      render_click(panel, "today", %{})
+      assert said?.()
+
+      panel |> element(~s(#aqua-panel-error button[aria-label="Dismiss"])) |> render_click()
+      refute has_element?(panel, "#aqua-panel-error")
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    defp started(user, title) do
+      {:ok, threads} = Sanctum.SharedThreads.list(instance(), user.user_id)
+      assert [thread] = Enum.filter(threads, &(&1.title == title))
+      thread
+    end
+
+    # Start pressed on "Garden" with the handle of an account no person here
+    # holds, whose first answer the registry holds (`held`) and every later
+    # one refuses.
+    defp starting!(conn) do
+      alias Sanctum.Test.RegistryStub
+
+      %{dir: dir} = Sanctum.Test.DirectoryServer.member!(test_user().user_id)
+      %{identifier: identifier} = Sanctum.Test.DirectoryServer.account!(dir.dir, dir.url)
+      test = self()
+      asked = :atomics.new(1, [])
+
+      RegistryStub.start!(fn %{method: "GET", path: "/v1/handles/slow-name"} ->
+        if :atomics.add_get(asked, 1, 1) == 1 do
+          send(test, {:held, self()})
+
+          receive do
+            :release -> :ok
+          end
+
+          {200,
+           RegistryStub.answer(%{
+             "protocol" => Prima.HandleAnswer.protocol(),
+             "registry" => RegistryStub.host(),
+             "handle" => "slow-name",
+             "identifier" => identifier,
+             "directory" => dir.url
+           })}
+        else
+          RegistryStub.refusal(:handle_not_found)
+        end
+      end)
+
+      desktop = desktop!(conn)
+      {panel, _html} = open_panel(desktop)
+      panel |> element("#new-group-toggle") |> render_click()
+
+      panel
+      |> form("#new-group", %{"title" => "Garden", "handle" => "@slow-name"})
+      |> render_submit()
+
+      assert_receive {:held, held}, 5_000
+      %{desktop: desktop, panel: panel, held: held}
+    end
+
+    test "a person ticked whose admission ended is said by name, never by id, and the group is made",
+         %{conn: conn, user: user} do
+      who = test_user(%{name: "Lee #{System.unique_integer([:positive])}"})
+      Sanctum.Test.People.admit!(who.user_id)
+      name = Sanctum.Tenancy.Users.public_name(instance(), who.user_id)
+
+      {panel, _html} = open_panel(desktop!(conn))
+      panel |> element("#new-group-toggle") |> render_click()
+      panel |> element(~s(#aqua-panel-people [role="checkbox"]), name) |> render_click()
+      {:ok, row} = Sanctum.Tenancy.Users.get(instance(), who.user_id)
+      {:ok, _denied} = Sanctum.Tenancy.Users.deny(instance(), row)
+
+      panel |> form("#new-group", %{"title" => "Garden"}) |> render_submit()
+      render_async(panel, 5_000)
+      {:ok, threads} = Sanctum.SharedThreads.list(instance(), user.user_id)
+      external!(panel, Enum.find(threads, &(&1.title == "Garden")))
+
+      assert has_element?(
+               panel,
+               "#aqua-panel-error",
+               "Not added: #{name} (no longer on this CYFR)"
+             )
+
+      refute render(panel) =~ who.user_id
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "People stands for a person alone here and says who will appear", %{
+      conn: conn,
+      other: other
+    } do
+      {:ok, row} = Sanctum.Tenancy.Users.get(instance(), other.user_id)
+      {:ok, _denied} = Sanctum.Tenancy.Users.deny(instance(), row)
+
+      {panel, _html} = open_panel(desktop!(conn))
+      assert has_element?(panel, "#aqua-panel-people-heading", "People")
+
+      assert has_element?(
+               panel,
+               "#aqua-panel-people-alone",
+               "People who join this CYFR appear here."
+             )
+
+      assert has_element?(panel, "#new-group-toggle", "New group")
 
       Cyfr.Test.Sandbox.end_views()
     end
 
     # Anything the list hears draws it again; the boxes keep what the
     # person typed, and are empty again once the thread is made.
-    test "what is typed into New thread with people stays in its boxes as the list is drawn again",
+    test "what is typed into New group stays in its boxes as the list is drawn again",
          %{conn: conn, other: other, team: team} do
       {panel, _html} = open_panel(desktop!(conn))
-      panel |> element("#new-with-people") |> render_click()
-      typed = %{"title" => "Garden", "people" => "wren, tobin"}
-      panel |> form("#new-shared-thread", typed) |> render_change()
+      panel |> element("#new-group-toggle") |> render_click()
+      typed = %{"title" => "Garden", "handle" => "wren"}
+      panel |> form("#new-group", typed) |> render_change()
 
       {:ok, _} = Sanctum.SharedThreads.post(instance(), other.user_id, team.id, "a line")
 
@@ -4222,17 +4523,17 @@ defmodule PrismWeb.AquaPanelLiveTest do
         "the line counted"
       )
 
-      assert has_element?(panel, ~s(#new-shared-thread input[name="title"][value="Garden"]))
-      assert has_element?(panel, ~s(#new-shared-thread input[name="people"][value="wren, tobin"]))
+      assert has_element?(panel, ~s(#new-group input[name="title"][value="Garden"]))
+      assert has_element?(panel, ~s(#new-group input[name="handle"][value="wren"]))
 
       panel
-      |> form("#new-shared-thread", %{"title" => "Garden", "people" => ""})
+      |> form("#new-group", %{"title" => "Garden", "handle" => ""})
       |> render_submit()
 
       render_async(panel, 5_000)
-      refute has_element?(panel, "#new-shared-thread")
-      panel |> element("#new-with-people") |> render_click()
-      refute has_element?(panel, ~s(#new-shared-thread input[value="Garden"]))
+      refute has_element?(panel, "#new-group")
+      panel |> element("#new-group-toggle") |> render_click()
+      refute has_element?(panel, ~s(#new-group input[value="Garden"]))
 
       Cyfr.Test.Sandbox.end_views()
     end
@@ -4240,7 +4541,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
     # A name is asked of the registry, which holds it here until the test
     # releases it, past the browser's 30 s wait on the event (stood in for
     # by one second), then answers that no one holds it.
-    test "New thread with people, a name held at the registry, answers at once, says so, starts no second thread, and shows who could not be added",
+    test "New group, a handle held at the registry, answers at once, says so and starts no second one",
          %{conn: conn, user: user} do
       test = self()
 
@@ -4255,11 +4556,11 @@ defmodule PrismWeb.AquaPanelLiveTest do
       end)
 
       {panel, _html} = open_panel(desktop!(conn))
-      panel |> element("#new-with-people") |> render_click()
-      form = %{"title" => "Slow", "people" => "slow-name"}
+      panel |> element("#new-group-toggle") |> render_click()
+      form = %{"title" => "Slow", "handle" => "slow-name"}
 
       start = fn ->
-        pushed(fn -> panel |> form("#new-shared-thread", form) |> render_submit() end)
+        pushed(fn -> panel |> form("#new-group", form) |> render_submit() end)
       end
 
       html = start.()
@@ -4267,12 +4568,12 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
       try do
         assert is_binary(html), "the panel did not answer while the registry held the name"
-        assert html =~ "Starting the thread…"
+        assert html =~ "Starting…"
         assert is_binary(start.())
         # sleep-ok: two seconds held, past the browser's wait twice, in which the panel must not
-        # leave "Starting the thread…"
+        # leave "Starting…"
         Process.sleep(2_000)
-        assert render(panel) =~ "Starting the thread…"
+        assert render(panel) =~ "Starting…"
       after
         send(held, :release)
       end
@@ -4281,44 +4582,43 @@ defmodule PrismWeb.AquaPanelLiveTest do
       refute_receive {:held, _second}, 500
 
       {:ok, threads} = Sanctum.SharedThreads.list(instance(), user.user_id)
-      assert [slow] = Enum.filter(threads, &(&1.title == "Slow"))
-      external!(panel, slow)
-      assert render(panel) =~ "Not added: slow-name"
-      refute render(panel) =~ "Starting the thread…"
+      refute Enum.any?(threads, &(&1.title == "Slow"))
+      assert has_element?(panel, "#aqua-panel-error", "No account with that name yet")
+      refute render(panel) =~ "Starting…"
 
       Cyfr.Test.Sandbox.end_views()
     end
 
-    test "a person added in the new thread's chat takes back the refusal of their name, and the others stay said until the person leaves it",
-         %{conn: conn, user: user} do
+    test "a person added in the new group's chat takes back the refusal of their handle, and the others stay said until the person leaves it",
+         %{conn: conn, user: user, other: other} do
       dave = test_user()
 
       %{account: %{identifier: identifier}, dir: dir} =
         Sanctum.Test.DirectoryServer.member!(dave.user_id)
 
       record_namespace!(dave)
-      # No account holds the name yet.
-      Sanctum.Test.RegistryStub.handles!(%{}, dir.url)
+      Sanctum.Test.RegistryStub.handles!(%{dave.namespace => identifier}, dir.url)
+      name = Sanctum.Tenancy.Users.public_name(instance(), other.user_id)
+      # No one fits beside the maker.
+      Sanctum.Test.Settings.put("max_people_per_thread", 1)
 
       {panel, _html} = open_panel(desktop!(conn))
-      panel |> element("#new-with-people") |> render_click()
+      panel |> element("#new-group-toggle") |> render_click()
+      panel |> element(~s(#aqua-panel-people [role="checkbox"]), name) |> render_click()
 
       panel
-      |> form("#new-shared-thread", %{
-        "title" => "Garden",
-        "people" => "#{dave.namespace}, nobody-here"
-      })
+      |> form("#new-group", %{"title" => "Garden", "handle" => dave.namespace})
       |> render_submit()
 
       render_async(panel, 5_000)
       {:ok, threads} = Sanctum.SharedThreads.list(instance(), user.user_id)
       garden = Enum.find(threads, &(&1.title == "Garden"))
       external!(panel, garden)
-      assert has_element?(panel, "#aqua-panel-error", "Not added: #{dave.namespace} (")
-      assert has_element?(panel, "#aqua-panel-error", "nobody-here (")
+      assert has_element?(panel, "#aqua-panel-error", "Not added: #{name} (")
+      assert has_element?(panel, "#aqua-panel-error", "#{dave.namespace} (")
 
-      # The name's account appears, and the person is added from the chat.
-      Sanctum.Test.RegistryStub.handles!(%{dave.namespace => identifier}, dir.url)
+      # Room is made, and the person is added from the chat.
+      Sanctum.Test.Settings.put("max_people_per_thread", 2)
       chat = child!(panel, "chat-thread-" <> garden.id)
       # The add is its ask's, answered on the panel's layer.
       chat |> form("#shared-add", %{"person" => "@#{dave.namespace}"}) |> render_submit()
@@ -4330,10 +4630,10 @@ defmodule PrismWeb.AquaPanelLiveTest do
       wait_until(
         fn -> not has_element?(panel, "#aqua-panel-error", dave.namespace) end,
         5_000,
-        "the refusal of the name added taken back"
+        "the refusal of the handle added taken back"
       )
 
-      assert has_element?(panel, "#aqua-panel-error", "Not added: nobody-here (")
+      assert has_element?(panel, "#aqua-panel-error", "Not added: #{name} (")
 
       chat |> element(~s([phx-click="ask_leave"])) |> render_click()
       render(panel)

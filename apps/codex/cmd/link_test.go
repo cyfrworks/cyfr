@@ -70,10 +70,8 @@ const (
 	waitLine       = "Waiting up to a minute for the link for the CYFR app; Ctrl-C stops the wait, and `cyfr access link show` prints the link later.\n"
 	linkStartedAt  = "2026-10-28T00:01:02.123456789Z"
 	// upRest is what follows the link in the ending of cyfr up in
-	// linkScenario, on this machine's own terminal: CYFR's two addresses,
-	// then the other way in.
-	upRest = "\n  Prism on this computer: " + testPrivate + "/\n  Prism in a browser:     https://cyfr.example.com/\n" +
-		"\nOther ways in, any time:\n  cyfr access link show    print the link again\n"
+	// linkScenario, on this machine's own terminal: CYFR's two addresses.
+	upRest = "\n  Prism on this computer: " + testPrivate + "/\n  Prism in a browser:     https://cyfr.example.com/\n"
 )
 
 // linkScenario is the update scenario's home with its link on and its
@@ -129,8 +127,7 @@ func TestUpPrintsTheLink(t *testing.T) {
 	want := "CYFR is running.\n\nNext: make yourself its first person\n  1. On your own computer, get the CYFR app from https://github.com/cyfrworks/cyfr/releases\n  2. " +
 		linkSaid(t, linkLine, setupText) +
 		"\n  Prism on this computer: " + testPrivate + "/\n  Prism in a browser:     https://cyfr.example.com/\n" +
-		"Open https://cyfr.example.com/setup#" + linkSetupToken + " to set up its first person.\n" +
-		"\nOther ways in, any time:\n  cyfr access link show    print the link again\n"
+		"Open https://cyfr.example.com/setup#" + linkSetupToken + " to set up its first person.\n"
 	if out.String() != want {
 		t.Errorf("cyfr up printed\n%s\nwant\n%s", out.String(), want)
 	}
@@ -223,6 +220,21 @@ func TestUpSaysALinkThatIsNotReady(t *testing.T) {
 				t.Errorf("the lock is still held, by %s", holder)
 			}
 		})
+	}
+}
+
+// On a first start whose link is not ready yet, the app is still the next
+// step: the person gets it meanwhile, and the second step says what prints
+// the link.
+func TestAFirstStartSaysTheAppStepWhileTheLinkWaits(t *testing.T) {
+	s := newFirstRunScenario(t)
+	s.answer("rpc.out", linkMarker+"\n")
+	out, err := firstUp(t, true, "")
+	want := "\nNext: make yourself its first person\n" +
+		"  1. On your own computer, get the CYFR app from https://github.com/cyfrworks/cyfr/releases\n" +
+		"  2. The link for the CYFR app is not ready yet (the link service has not given the server its link); `cyfr access link show` prints it once it is.\n"
+	if err != nil || !strings.Contains(out, want) {
+		t.Errorf("cyfr up answered %v:\n%s\nwant:\n%s", err, out, want)
 	}
 }
 
