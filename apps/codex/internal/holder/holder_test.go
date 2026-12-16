@@ -394,3 +394,57 @@ func TestCreateAndSaveKeepTheFirstKey(t *testing.T) {
 		t.Fatal("a Save replaced a file that is no record")
 	}
 }
+
+// A key the system's key store opens: its wrapping key alone opens it, it is
+// a software holder's, and its record holds nothing that opens it.
+func TestAWrappedKeyOpensUnderItsWrappingKeyAlone(t *testing.T) {
+	wrap := bytes.Repeat([]byte{7}, WrapSize)
+	r, err := NewWrapped(wrap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Kind != KindSoftware || !r.ByStore() {
+		t.Fatalf("a wrapped key is kind %q, by the store %v", r.Kind, r.ByStore())
+	}
+	path := filepath.Join(t.TempDir(), "holder.json")
+	if err := r.Create(path); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := os.ReadFile(path)
+	if bytes.Contains(raw, []byte(base64.StdEncoding.EncodeToString(wrap))) {
+		t.Fatal("the record holds its wrapping key")
+	}
+	if r, err = Load(path); err != nil {
+		t.Fatal(err)
+	}
+	k, err := r.Open(wrap)
+	if err != nil || !bytes.Equal(k.Public(), r.PublicKey) {
+		t.Fatalf("the wrapping key opened %v (%v)", k, err)
+	}
+	if _, err := r.Open(bytes.Repeat([]byte{8}, WrapSize)); !errors.Is(err, ErrWrongSecret) {
+		t.Fatalf("another wrapping key: %v", err)
+	}
+	if _, err := r.Open([]byte("123456")); !errors.Is(err, ErrSecretShape) {
+		t.Fatalf("a PIN: %v", err)
+	}
+}
+
+// Replace puts a fresh key in another's place, which Save refuses.
+func TestReplaceTakesAnotherKeysPlace(t *testing.T) {
+	wrap := bytes.Repeat([]byte{7}, WrapSize)
+	first, _ := NewWrapped(wrap)
+	second, _ := NewWrapped(wrap)
+	path := filepath.Join(t.TempDir(), "holder.json")
+	if err := first.Create(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := second.Save(path); !errors.Is(err, ErrOtherKey) {
+		t.Fatalf("Save over another key: %v", err)
+	}
+	if err := second.Replace(path); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := Load(path); err != nil || !bytes.Equal(r.PublicKey, second.PublicKey) {
+		t.Fatalf("the record holds %v (%v)", r, err)
+	}
+}
