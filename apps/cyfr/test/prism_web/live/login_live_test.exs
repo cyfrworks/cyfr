@@ -390,10 +390,9 @@ defmodule PrismWeb.LoginLiveTest do
     html = render_async(view, @answered_ms)
 
     assert view |> element(~s([data-test="sign-in-error"])) |> render() |> squeezed() =~
-             "This browser's passkey is not on your account yet: it waits for approval. " <>
-               "Approve its code in the CYFR app or on your CYFR box's screen, in Settings, under " <>
-               "Devices. With neither, press Sign in with your @name and then Use your " <>
-               "passkey: once it is refused there, Use your recovery code shows."
+             "This browser's passkey waits for approval. Approve its code in the CYFR app or " <>
+               "on your CYFR box's screen, in Settings, under Devices. With neither, press Sign in " <>
+               "with your @name and use your recovery code there."
 
     assert has_element?(view, ~s([data-test="sign-in"]))
     refute_vocabulary(html)

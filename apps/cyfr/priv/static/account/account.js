@@ -915,8 +915,6 @@
     } catch (error) {
       tell(doc, errorId, error);
       button.hidden = Boolean(error.detail?.request);
-      const ways = $(doc, "ways");
-      if (ways && refusedPasskey(error)) ways.hidden = false;
     } finally {
       button.disabled = false;
     }
@@ -1539,7 +1537,6 @@
     }
     showAsked(doc, "what", request);
     $(doc, "recover-link").setAttribute("href", `recover#request=${env2.location.hash.slice(1)}`);
-    $(doc, "offer-way").hidden = request.purpose !== "sign_in";
     $(doc, "offer-start").addEventListener("click", () => only(doc, "offer"));
     $(doc, "offer-back").addEventListener("click", () => only(doc, "ask"));
     const make = $(doc, "offer-make");
@@ -1549,7 +1546,17 @@
     );
     only(doc, "ask");
     const button = $(doc, "use-passkey");
-    button.addEventListener("click", () => attempt(doc, button, "ask-error", () => goBack(request, env2, () => sign(request, env2))));
+    button.addEventListener(
+      "click",
+      () => attempt(doc, button, "ask-error", async () => {
+        try {
+          await goBack(request, env2, () => sign(request, env2));
+        } catch (error) {
+          if (request.purpose === "sign_in" && refusedPasskey(error)) $(doc, "offer-way").hidden = false;
+          throw error;
+        }
+      })
+    );
   }
 
   // account/markdown.js

@@ -542,10 +542,9 @@ defmodule PrismWeb.LoginLive do
   # Said only to the browser holding that passkey (`Sanctum.SignIn`).
   defp sentence(:passkey_waiting),
     do:
-      "This browser's passkey is not on your account yet: it waits for approval. Approve " <>
-        "its code in the CYFR app or on your CYFR box's screen, in Settings, under Devices. With " <>
-        "neither, press Sign in with your @name and then Use your passkey: once it is " <>
-        "refused there, Use your recovery code shows."
+      "This browser's passkey waits for approval. Approve its code in the CYFR app or on your " <>
+        "CYFR box's screen, in Settings, under Devices. With neither, press Sign in with your " <>
+        "@name and use your recovery code there."
 
   defp sentence(:too_many_waiting),
     do: "Too many passkeys already wait for this account. Try again in five minutes."

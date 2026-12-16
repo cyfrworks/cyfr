@@ -208,7 +208,7 @@ async function accountPhase() {
   await client.webContents.debugger.sendCommand("WebAuthn.clearCredentials", {authenticatorId: authenticator})
   await section(second, ["ask"])
   await js(second, `document.querySelector("#use-passkey").click(); 1`)
-  await waitFor(() => js(second, `!document.querySelector("#ways").hidden && !document.querySelector("#offer-way").hidden`), "the offer to make a passkey")
+  await waitFor(() => js(second, `!document.querySelector("#offer-way").hidden`), "the offer to make a passkey")
   await js(second, `document.querySelector("#offer-start").click(); 1`)
   await section(second, ["offer"])
   await js(second, `document.querySelector("#offer-name").value = ${literal(NAME)}; document.querySelector("#offer-make").click(); 1`)
