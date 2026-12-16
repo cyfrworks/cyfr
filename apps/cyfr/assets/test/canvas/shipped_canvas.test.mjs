@@ -90,10 +90,10 @@ import {
   today,
   told,
   week
-} from "../../../../../seed/entries/local/t/canvas/0.13.0/src/model.ts"
-import * as canvasModel from "../../../../../seed/entries/local/t/canvas/0.13.0/src/model.ts"
+} from "../../../../../seed/entries/local/t/canvas/0.14.0/src/model.ts"
+import * as canvasModel from "../../../../../seed/entries/local/t/canvas/0.14.0/src/model.ts"
 
-const VERSION = new URL("../../../../../seed/entries/local/t/canvas/0.13.0/", import.meta.url)
+const VERSION = new URL("../../../../../seed/entries/local/t/canvas/0.14.0/", import.meta.url)
 const SCAFFOLD = new URL("../../../lib/compendium/scaffold.ex", import.meta.url)
 const GLOSSARY = new URL("../../../../prima/lib/prima/glossary.ex", import.meta.url)
 
@@ -2304,6 +2304,23 @@ describe("the desk's layout", () => {
     assert.doesNotMatch(css, /^(main|body|#root)[^{]*\{[^}]*max-width/m)
   })
 
+  test("the page ends clear of the dock and Aqua's icon, which float over the screen's foot", () => {
+    const css = readFileSync(new URL("src/index.css", VERSION), "utf8")
+    const chrome = readFileSync(new URL("../../css/canvas_chrome.css", import.meta.url), "utf8")
+    const value = (name) => chrome.match(new RegExp(`^  --${name}: (.*);$`, "m"))[1]
+    // The chrome's own sum: each name replaced by its value, the px added.
+    const px = (text) => {
+      const whole = text.replace(/var\(--([\w-]+)\)/g, (_, name) => `${px(value(name))}px`)
+      return [...whole.matchAll(/(\d+)px/g)].reduce((sum, [, n]) => sum + Number(n), 0)
+    }
+    const foot = px(value("canvas-foot"))
+    assert.ok(foot > 0)
+    for (const main of ["main", "main\\.stacked"]) {
+      const [, bottom] = css.match(new RegExp(`^${main} \\{\\n  padding: \\S+ \\S+ (\\d+)px;`, "m"))
+      assert.ok(Number(bottom) >= foot, `${main} leaves ${bottom}px of ${foot}px`)
+    }
+  })
+
   test("Needs attention stays in its own column while no window covers it there", () => {
     assert.equal(attentionColumn(columns, [], 80, 200), 0)
     // A window over the other column, or below it, leaves it.
@@ -2326,10 +2343,10 @@ describe("the desk's layout", () => {
 })
 
 describe("the manifest", () => {
-  test("is a tincture by its block alone: no type key, at 0.13.0, the canvas's name", () => {
+  test("is a tincture by its block alone: no type key, at 0.14.0, the canvas's name", () => {
     const declared = manifest()
     assert.equal("type" in declared, false)
-    assert.equal(declared.version, "0.13.0")
+    assert.equal(declared.version, "0.14.0")
     assert.equal(declared.name, "canvas")
     assert.equal(declared.publisher, "local")
     assert.equal(typeof declared.tincture, "object")

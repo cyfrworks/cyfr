@@ -35,15 +35,16 @@ body {
   min-height: 100vh;
 }
 
-/* The page takes the whole width the canvas has. */
+/* The page takes the whole width the canvas has, and ends clear of the
+ * dock and Aqua's icon, which float over the last 116px of the screen. */
 main {
-  padding: 28px 32px 40px;
+  padding: 28px 32px 116px;
   display: grid;
   gap: 22px;
 }
 
 main.stacked {
-  padding: 18px 14px 28px;
+  padding: 18px 14px 116px;
 }
 
 .today {
