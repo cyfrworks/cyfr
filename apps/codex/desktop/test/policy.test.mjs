@@ -64,13 +64,13 @@ test("a press on the rail's foot opens Update CYFR or the account's menu; Update
   assert.equal(updatePress("http://user@127.0.0.1:7340/update/start?offer=4"), null, "with a user")
 })
 
-// A long address is what a row with no name of its own is called: the menu
-// opens all the same, for the address alone.
-test("a row's menu is one CYFR, with what its row calls it where that may be a name", () => {
+// What a row shows is no name a person gave only: a folder's own name is
+// longer than one of those may be.
+test("a row's menu is one CYFR, with what its row calls it, however long, and is none without", () => {
   const at = (more) => `${LOOPBACK}/rail/menu?cyfr=${encodeURIComponent(home)}${more}`
   assert.deepEqual(railPress(at("&name=" + encodeURIComponent("Una's"))), {act: "menu", home, name: "Una's"})
-  assert.deepEqual(railPress(at("&name=" + "x".repeat(41))), {act: "menu", home, name: ""})
-  for (const no of [at("&x=1"), at("&name=Una&name=Bob"), at("&name=Una&x=1"), at("&name=Una").replace(encodeURIComponent(home), "nonsense")]) {
+  assert.deepEqual(railPress(at("&name=" + "x".repeat(41))), {act: "menu", home, name: "x".repeat(41)})
+  for (const no of [at(""), at("&name="), at("&x=1"), at("&name=Una&name=Bob"), at("&name=Una&x=1"), at("&name=Una").replace(encodeURIComponent(home), "nonsense")]) {
     assert.equal(railPress(no), null, no)
   }
 })

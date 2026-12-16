@@ -872,29 +872,36 @@ func TestUninstallLeavesAndNamesTheDeviceKey(t *testing.T) {
 }
 
 // An app left open writes its folder again once the person removed it: it is
-// closed before anything of it goes, also where its package is the system's to
-// remove, and one that does not close stops the uninstall there.
-func TestUninstallClosesTheAppBeforeItGoes(t *testing.T) {
+// closed before anything stops or goes, also where its package is the system's
+// to remove, and one that does not close leaves everything as it was.
+func TestUninstallClosesTheAppBeforeAnythingElse(t *testing.T) {
 	for _, owned := range []bool{false, true} {
 		s := newUninstallScenario(t)
 		s.app = true
 		standInDpkg(t, map[bool]map[string]string{true: {s.self: appPackage}}[owned], false)
-		var before []string
-		quitApp = func() (bool, error) { before = append(before, strings.Join(s.root, "; ")); return true, nil }
+		asked := 0
+		quitApp = func() (bool, error) { asked++; return true, nil }
 		out, err := s.run(true)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(before) != 1 || strings.Contains(before[0], appRemoval) || !strings.Contains(out, "Closed the CYFR app.\n") ||
-			strings.Index(out, "Closed the CYFR app.") > strings.Index(out, "CYFR is uninstalled.") {
-			t.Errorf("this program the package's %v: the app was asked to close %d times, after %q:\n%s", owned, len(before), before, out)
+		closed, stopped := strings.Index(out, "Closed the CYFR app.\n"), strings.Index(out, "Removed the stack's containers.\n")
+		if asked != 1 || closed < 0 || stopped < closed {
+			t.Errorf("this program the package's %v: the app was asked to close %d times:\n%s", owned, asked, out)
 		}
 	}
 	s := newUninstallScenario(t)
 	s.app = true
+	before := listing(t, s.dir)
 	quitApp = func() (bool, error) { return true, errors.New("it was still running") }
-	if out, err := s.run(true); err == nil || !strings.Contains(err.Error(), "closing the CYFR app failed (it was still running)") || slices.Contains(s.root, appRemoval) {
-		t.Errorf("an app that does not close: %v, sudo ran %q\n%s", err, s.root, out)
+	out, err := s.run(true)
+	want := "cyfr uninstall stopped: the CYFR app did not close (it was still running). Nothing was stopped or removed. Close the app, then run 'cyfr uninstall' again."
+	if err == nil || err.Error() != want {
+		t.Errorf("an app that does not close: %v", err)
+	}
+	// Docker was asked for the plan's volumes, and for nothing since.
+	if strings.Contains(out, "Removed ") || len(s.root) > 0 || len(s.docker.calls) != 1 || !strings.HasPrefix(s.docker.calls[0], "volume ls ") || !maps.Equal(before, listing(t, s.dir)) {
+		t.Errorf("an app that does not close left sudo running %q and docker %q\n%s", s.root, s.docker.calls, out)
 	}
 }
 

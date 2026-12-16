@@ -800,7 +800,7 @@ const PRESSES = {
     {name: "Connect on the rail", event: railed("/rail/connect"), acted: (r) => r.do.some((e) => e.send?.type === "leave")},
     {name: "Set up on the rail", event: railed("/rail/setup"), acted: (r) => r.do.some((e) => e.send?.type === "leave")}],
   menu: [
-    {name: "a row's menu on the rail", event: railed("/rail/menu?cyfr=" + encodeURIComponent(BOB)), acted: (r) => r.do.some((e) => e.menu)}],
+    {name: "a row's menu on the rail", event: railed("/rail/menu?cyfr=" + encodeURIComponent(BOB) + "&name=Bob"), acted: (r) => r.do.some((e) => e.menu)}],
   name: [
     {name: "a row's new name on the rail", event: named(BOB, "Bob"), acted: (r) => r.do.some((e) => e.send?.type === "name")}],
   account: [

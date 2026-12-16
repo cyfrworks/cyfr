@@ -49,7 +49,7 @@ export function railPress(address) {
   if (["connect", "setup", "box", "update", "account"].includes(act)) return u.search === "" ? {act} : null
   const home = u.searchParams.get("cyfr")
   const name = u.searchParams.get("name")
-  if (act === "menu" && keys.join() === "cyfr,name" && isHome(home)) return {act, home, name: isName(name) ? name : ""}
+  if (act === "menu") return keys.join() === "cyfr,name" && isHome(home) && name !== "" ? {act, home, name} : null
   if (act === "name") {
     return keys.join() === "cyfr,name" && isHome(home) && isName(name) ? {act, home, name} : null
   }

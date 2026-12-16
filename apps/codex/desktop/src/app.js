@@ -280,7 +280,7 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
   function rowMenu({home, name}) {
     const confirm = (shown) => {
       dialog.showMessageBox(frame, {
-        type: "warning", title: "CYFR", message: `Forget ${name || `the CYFR at ${home}`} on this computer?`,
+        type: "warning", title: "CYFR", message: `Forget ${name} on this computer?`,
         detail: `The CYFR at ${home} leaves this app's list, with its link, its name and this computer's admission there. Your account, the CYFR itself ` +
           "and this computer's key stay as they are.",
         buttons: ["Forget", "Cancel"], cancelId: 1, defaultId: 1, noLink: true, signal: shown.asked.signal

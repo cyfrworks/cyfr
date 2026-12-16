@@ -81,14 +81,15 @@ async function linkPhase() {
   row("setup_link", askedSince(from).length === 0 && listed.length === 1 && listed[0].cyfr === PRIVATE && listed[0].name === "CYFR" && listed[0].open,
     "Join at a setup link opens Prism at a CYFR nobody had set up, with nothing more asked, and the rail lists it", {asked: askedSince(from), listed})
 
-  // forgotten: Forget, confirmed for the address it names, takes it off the
-  // rail, with this computer's installation key there.
+  // forgotten: Forget, confirmed for the name its row shows and its address,
+  // takes it off the rail, with this computer's installation key there.
   pickFromMenus("Forget this CYFR on this computer")
   answerWith("Forget")
-  await press("/rail/menu?cyfr=" + encodeURIComponent(PRIVATE))
+  await press("/rail/menu?cyfr=" + encodeURIComponent(PRIVATE) + "&name=CYFR")
   await chooserWindow()
   const left = await waitFor(async () => (await rows()).length === 0, "the rail without it").catch(() => false)
-  row("forgotten", left === true && questions.at(-1).message === `Forget the CYFR at ${PRIVATE} on this computer?`,
+  row("forgotten", left === true && questions.at(-1).message === "Forget CYFR on this computer?" &&
+    questions.at(-1).detail.startsWith(`The CYFR at ${PRIVATE} leaves`),
     "Forget names the CYFR, leaves it and takes it off the rail", {question: questions.at(-1)})
 
   // request: given the link that only reaches it, Join shows this

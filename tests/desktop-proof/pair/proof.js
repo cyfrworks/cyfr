@@ -260,13 +260,15 @@ async function returnedPhase() {
   row("same_returns", back.map((r) => `${r.cyfr} ${r.name}`).join() === `${HOME} CYFR,${SECOND} ${CALLED}` && asked.length === 0,
     "the first account back by its name and six words brings both its CYFRs, each open with nothing more asked", {back, asked})
 
-  // forgotten: Forget, confirmed for the address it names, of the CYFR open.
+  // forgotten: Forget, confirmed for the name its row shows and its address,
+  // of the CYFR open.
   pickFromMenus("Forget this CYFR on this computer")
   answerWith("Forget")
-  await press("/rail/menu?cyfr=" + encodeURIComponent(SECOND))
+  await press("/rail/menu?cyfr=" + encodeURIComponent(SECOND) + "&name=" + encodeURIComponent(CALLED))
   await chooserWindow()
   const gone = await waitFor(async () => (await rows()).some((r) => r.cyfr === SECOND) ? null : rows(), "the rail without B")
-  row("forgotten", gone.length === 1 && gone[0].cyfr === HOME && questions.at(-1).message === `Forget the CYFR at ${SECOND} on this computer?`,
+  row("forgotten", gone.length === 1 && gone[0].cyfr === HOME && questions.at(-1).message === `Forget ${CALLED} on this computer?` &&
+    questions.at(-1).detail.startsWith(`The CYFR at ${SECOND} leaves`),
     "Forget names the CYFR, leaves it and takes it off the rail, and A stays", {gone, question: questions.at(-1)})
 
   // unleft: a cyfr that does not let go of A in time is ended and a fresh

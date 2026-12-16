@@ -134,8 +134,8 @@ export function answerWith(button = "") {
   answering = button
 }
 dialog.showMessageBox = async (...args) => {
-  const {message, buttons} = args.at(-1)
-  questions.push({message, buttons})
+  const {message, detail, buttons} = args.at(-1)
+  questions.push({message, detail, buttons})
   const response = Math.max(0, buttons.indexOf(answering))
   log(`asked: ${message} ${JSON.stringify(buttons)}, answered ${buttons[response]}`)
   return {response, checkboxChecked: false}

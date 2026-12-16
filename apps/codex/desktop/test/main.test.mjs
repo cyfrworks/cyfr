@@ -1537,7 +1537,7 @@ test("a departure that ended in time leaves its deadline doing nothing", async (
 
 // ---- Forget, in a row's menu on the rail ----
 
-const menuOf = (home, name = "") => `http://127.0.0.1:7340/rail/menu?cyfr=${encodeURIComponent(home)}${name && `&name=${encodeURIComponent(name)}`}`
+const menuOf = (home) => `http://127.0.0.1:7340/rail/menu?cyfr=${encodeURIComponent(home)}&name=${encodeURIComponent("Una's")}`
 const forgets = () => child.heard.filter((m) => m.type === "forget")
 const FORGET = "Forget this CYFR on this computer"
 const choose = (menu, label) => menu.items.find((i) => i.label === label).click()
@@ -1555,7 +1555,8 @@ test("Forget in a row's menu has cyfr forget that CYFR only once the person conf
     choose(menu, FORGET)
     const {parent, options} = world.boxes.at(-1)
     assert.equal(parent, frame(), name)
-    assert.equal(options.message, `Forget the CYFR at ${PORT_B} on this computer?`, `${name}: the dialog names the CYFR`)
+    assert.equal(options.message, "Forget Una's on this computer?", `${name}: the dialog names the CYFR as its row does`)
+    assert.ok(options.detail.startsWith(`The CYFR at ${PORT_B} leaves this app's list, with its link, its name`), options.detail)
     assert.deepEqual([options.buttons, options.cancelId, options.defaultId], [["Forget", "Cancel"], 1, 1], name)
     await turns()
     assert.deepEqual(forgets(), [], `${name}: not before the dialog answers`)
@@ -1565,12 +1566,6 @@ test("Forget in a row's menu has cyfr forget that CYFR only once the person conf
   }
   assert.deepEqual(leaves(), [], "nothing open, nothing left")
   assert.deepEqual(world.cleared, [], "main has nothing of it to clear")
-  // One the person gave a name is asked for by it, its address beside it.
-  press(menuOf(PORT_B, "Una's"))
-  choose(world.popups.at(-1), FORGET)
-  const {options} = world.boxes.at(-1)
-  assert.equal(options.message, "Forget Una's on this computer?")
-  assert.ok(options.detail.startsWith(`The CYFR at ${PORT_B} leaves this app's list, with its link, its name`), options.detail)
 })
 
 test("Rename in a row's menu has the rail's own row take the name, in the page as it stands, and the name given goes to cyfr", async () => {
