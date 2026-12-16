@@ -212,10 +212,10 @@ export async function usePasskey(page, keys, { timeoutMs = STEP_MS } = {}) {
 
 // A sign-in at `home` from a browser whose passkey the browser refuses, as
 // one holding none for the account does: the sentence the sign page says,
-// whether it shows its ways on, whether it offers "No passkey in this
-// browser?" and that opens the page asking the account's name, whether
-// "Add a passkey with your recovery code" carries the sign page's request,
-// and the recovery page it opens.
+// whether it shows its ways on, whether it offers "Make a passkey to
+// approve" and that opens the page asking the account's name, whether
+// "Use your recovery code" carries the sign page's request, and the
+// recovery page it opens.
 export async function refusedPasskey(page, keys, home, { timeoutMs = STEP_MS } = {}) {
   await page.goto(`${home.origin}/login`);
   await page.waitForSelector(".phx-connected", { timeout: timeoutMs });
@@ -264,9 +264,9 @@ export async function addDevice(page, keys, { directory, device, code = shortCod
 // The rows a key list (`#keys`) shows, as their text.
 const listed = (page) => page.$$eval("#keys li > span", (els) => els.map((e) => e.textContent.trim()));
 
-// Click the Remove of the row naming `kid`'s short code.
+// Click the Remove of `kid`'s row.
 async function removeRow(page, kid) {
-  const row = page.locator("#keys li", { hasText: shortCode(kid) });
+  const row = page.locator(`#keys li[data-kid="${kid}"]`);
   if ((await row.count()) !== 1) throw new Error(`the page lists ${await row.count()} rows for the key ${shortCode(kid)}`);
   // Remove asks first: the row then holds the question, its own Remove
   // (the one that acts) and Keep.
@@ -282,7 +282,7 @@ async function removeRow(page, kid) {
 //   addCode(secrets)  another code drawn, shown, read and saved, then submitted
 //   replace(secrets)  every key replaced: a new code, the account's only one
 //   removeKey(kid)    a key removed
-//   addPasskey(name)  a new passkey for the account named `name`
+//   addPasskey()      a new passkey for the account
 export async function recoveryPage(page, keys, { directory, code, identifier, timeoutMs = STEP_MS }) {
   await keys.attach(page);
   await openAfresh(page, `${directory.origin}/account/recover#`);
@@ -315,10 +315,7 @@ export async function recoveryPage(page, keys, { directory, code, identifier, ti
     addCode: (secrets) => drawn("#add-code", secrets),
     replace: (secrets) => drawn("#replace", secrets),
     removeKey: (kid) => submitted(() => removeRow(page, kid)),
-    addPasskey: (name) => submitted(async () => {
-      await page.locator("#passkey-name").fill(name);
-      await page.locator("#add-passkey").click();
-    }),
+    addPasskey: () => submitted(() => page.locator("#add-passkey").click()),
   };
 }
 

@@ -199,6 +199,12 @@ button:disabled {
   border-bottom: 1px solid var(--line);
 }
 
+/* An account or a CYFR's address: shown whole at any width, since its end
+   is what tells one from another. */
+.account {
+  overflow-wrap: anywhere;
+}
+
 [hidden] {
   display: none !important;
 }

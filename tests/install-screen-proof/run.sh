@@ -14,8 +14,9 @@
 # `cyfr up`, the first run, which asks nothing, says it installs Docker and
 # loads the AppArmor profile and does both at one prompt of sudo's, writes CYFR's folder and is refused at its start, before anything starts, for images no registry holds; then `cyfr
 # up` again starts CYFR on this computer, which answers on its port, and
-# ends on the ways in and on `cyfr access screen on`, which shows CYFR on the
-# screen at the next boot. Before the first run, two of its
+# asks whether the person wants another way in, the guest's own screen
+# among them, and its first answer adds none; then `cyfr access screen on`
+# shows CYFR on the screen at the next boot. Before the first run, two of its
 # refusals change nothing and make no folder: a wrong password at sudo's
 # own prompt, and an account outside the sudo group. Before the second
 # `cyfr up`, the same terminal, older than the docker group the first run
@@ -573,20 +574,20 @@ box_install() {
 
   setup_in_the_app_before_the_group
 
-  step "cyfr up in the terminal that started before the group: CYFR starts on this computer, ending on the ways in and cyfr access screen on"
-  pane_step up 'cyfr up' 900
+  step "cyfr up in the terminal that started before the group: CYFR starts on this computer, then asks for another way in, and its first answer adds none"
+  pane_step up 'cyfr up' 900 '^Choose \[1\]:' 1
   check "cyfr up exits 0 (it exited $PANE_STATUS)" test "$PANE_STATUS" = 0
-  check "it asks nothing" sh -c '! grep -qE "\(yes/no\)|^Choose " "$1"' sh "$GUEST_DIR/transcript-up.txt"
+  check "it asks its one question once (asked ${PANE_ANSWERED[0]})" test "${PANE_ANSWERED[0]}" = 1
+  check "it asks no other question" sh -c '! grep -q "(yes/no)" "$1"' sh "$GUEST_DIR/transcript-up.txt"
   check "it says CYFR is running" transcript_has up '^CYFR is running\.$'
   # On the machine's own terminal, not over SSH, its private address and
   # the setup link there are said.
   check "it starts CYFR at its private address" transcript_has up '^  Prism on this computer: http://h-[a-z2-7]{16}\.localhost:4000/$'
   check "it gives the setup link on this computer" transcript_has up '^Open http://h-[a-z2-7]{16}\.localhost:4000/setup#[0-9a-f]{64} to set up its first person\.$'
-  check "it names cyfr access browser among the other ways in, in one short line" grep -qxF -- "  cyfr access browser      use a web browser instead of the app" "$GUEST_DIR/transcript-up.txt"
+  check "it offers this computer's own screen, whose monitor is connected" grep -qxF -- "  5. This computer's own screen" "$GUEST_DIR/transcript-up.txt"
   # This terminal's login lacks the docker group, so cyfr up reached Docker
-  # through it and says so last, apart, after the screen's line, the last
-  # of the other ways in with the link off.
-  check "it ends on cyfr access screen on, then on docker's new login" sh -c 'grep -B3 "^up exit status" "$1" | head -n 3 | tr "\n" "|" | grep -qxF "  cyfr access screen on    show CYFR on this computer'"'"'s own screen||Before you run docker yourself, log in again: the docker group applies from your next login.|"' sh "$GUEST_DIR/transcript-up.txt"
+  # through it and says so, apart, before the question.
+  check "it says docker's new login, then asks" sh -c 'grep -A2 "^Before you run docker" "$1" | tr "\n" "|" | grep -qxF "Before you run docker yourself, log in again: the docker group applies from your next login.||Do you want another way in?|"' sh "$GUEST_DIR/transcript-up.txt"
   check "it names no optional next steps" sh -c '! grep -q "Optional next steps" "$1"' sh "$GUEST_DIR/transcript-up.txt"
   pane_step_end up
   running=$(guest_root_out "docker inspect -f '{{.Image}}' cyfr")
@@ -600,7 +601,7 @@ box_install() {
   check "it says what it does and shows the screen's commands" sh -c 'grep -qxF "These commands show CYFR on this machine'"'"'s own screen from its next power-on, as root:" "$1" && grep -qx "  systemctl enable cyfr-screen" "$1"' sh "$GUEST_DIR/transcript-screen-on.txt"
   check "cyfr says whose password, then that Ctrl-C stops, on the lines before sudo's prompt" says_stop_before_sudo screen-on
   check "it downloads no CYFR app: this release's is installed already" sh -c '! grep -q "^Downloading" "$1"' sh "$GUEST_DIR/transcript-screen-on.txt"
-  check "it says the screen starts at the next boot" transcript_has screen-on '^The screen starts at the next boot\. Run `cyfr up`, then `sudo reboot`\.$'
+  check "it says the screen starts at the next boot" transcript_has screen-on '^The screen starts at the next boot\. Where CYFR does not run, start it with `cyfr up`; then run `sudo reboot`\.$'
   check "nothing took the terminal: tty1's getty runs and the screen does not" guest_ssh 'systemctl is-active --quiet getty@tty1 && ! systemctl is-active --quiet cyfr-screen'
   check "no package is left behind, in the account's home or anywhere under /tmp, where root stages ($GUEST_DIR/left-packages.txt)" packages_left_none
   pane_step_end screen-on

@@ -853,7 +853,7 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
           <h3 class="text-sm font-medium text-white mb-1">Installations of the CYFR app</h3>
           <p class="text-xs text-gray-400 mb-2">
             Every installation on this CYFR's device list, whoever's, and how it is connected
-            through the link now. Each person allows and removes their own in Your devices.
+            through the link now. Each person allows and removes their own in Settings, under Devices.
           </p>
           <%= case @installs do %>
             <% {:ok, []} -> %>

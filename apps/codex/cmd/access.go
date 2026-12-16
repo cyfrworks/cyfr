@@ -26,7 +26,6 @@ import (
 	"github.com/cyfr/codex/internal/prompt"
 	"github.com/cyfr/codex/internal/setup"
 	"github.com/spf13/cobra"
-	"github.com/spf13/pflag"
 )
 
 // stackEngine is the access engine (access.Engine) as the commands that
@@ -724,8 +723,11 @@ var accessCmd = &cobra.Command{
 	GroupID:     "server",
 	Long: `See and change how CYFR is reached.
 
+Typed alone at a terminal, it says how CYFR is reached and asks whether you want another way in: Tailscale, a domain, your own proxy or, where a monitor is connected to a machine that can show CYFR, this computer's own screen. It starts the one you choose, and Enter changes nothing.
+
 'cyfr access browser <none|tailnet|domain|proxy>' chooses its browser address. 'cyfr access link <on|off|show|rotate>' turns on or off the link the CYFR app reaches it through, prints the link, or gives it a new one. 'cyfr access screen <on|off>' shows CYFR on this machine's own screen from its next power-on, or gives the screen back to its login prompt. 'cyfr access status' shows how CYFR is reached and what runs, changing nothing. 'cyfr access --resume' finishes a change an interrupted command left, under the lock, and reports what happened; it is what to run after an interruption. A hosting machine (CYFR_ENTERPRISE=on) has no CYFR of its own: there browser, link and screen are refused before they ask or change anything, each CYFR being reached at the address its proxy serves, and status and --resume run.`,
-	Example: `  cyfr access browser tailnet
+	Example: `  cyfr access
+  cyfr access browser tailnet
   cyfr access link show
   cyfr access screen on
   cyfr access status
@@ -736,7 +738,7 @@ var accessCmd = &cobra.Command{
 		if err := cobra.NoArgs(cmd, args); err != nil {
 			return err
 		}
-		if resume, _ := cmd.Flags().GetBool("resume"); !resume {
+		if resume, _ := cmd.Flags().GetBool("resume"); !resume && !askTerminal() {
 			return errors.New("name what to do: cyfr access browser none, tailnet, domain or proxy chooses the browser address, cyfr access link on, off, show or rotate sets or prints the link, cyfr access screen on or off shows CYFR on this machine's own screen or gives it back, and cyfr access status shows how CYFR is reached")
 		}
 		return nil
@@ -746,7 +748,15 @@ var accessCmd = &cobra.Command{
 		if ctx == nil {
 			ctx = context.Background()
 		}
-		return runAccessResume(ctx, cmd.OutOrStdout())
+		if resume, _ := cmd.Flags().GetBool("resume"); resume {
+			return runAccessResume(ctx, cmd.OutOrStdout())
+		}
+		// A hosting machine has no CYFR of its own to ask about: the
+		// question is the browser address's, refused there as that is.
+		if err := refuseOnHosting(accessBrowserCmd); err != nil {
+			return err
+		}
+		return runAccessAsk(ctx, cmd.OutOrStdout())
 	},
 }
 
@@ -759,9 +769,9 @@ var accessBrowserCmd = &cobra.Command{
   none     no browser address: this computer only, at its private address, http://h-<16 letters and digits>.localhost:<CYFR_PORT>, which every CYFR keeps whatever its browser address
   tailnet  your devices on Tailscale, at https://<machine>.<tailnet>.ts.net; the machine joins your tailnet first (the link it prints approves it, and on a machine with a display it opens in the default browser unless --no-open is given; --tailscale-auth-key-file joins it without one)
   domain   anyone on the internet, who still has to sign in, at https://<--domain>, through Caddy on ports 80 and 443
-  proxy    a domain your own proxy serves (nginx, a tunnel, a NAS's proxy), at https://<--domain>, which names the port too when your proxy serves another than 443, as the browser's address shows it (--domain cyfr.example.com:8443): CYFR starts no Caddy and publishes its proxy listener on this machine's loopback at --publish (default ` + access.DefaultPublish + `), for your proxy to forward to. Your proxy's forwarded headers are trusted only as you state: --proxy-hops (1 for your proxy alone) or --proxy-cidrs, which the change writes to .env, or the trust .env states already; with neither the change is refused
+  proxy    a domain your own proxy serves (nginx, a tunnel, a NAS's proxy), at https://<--domain>, which names the port too when your proxy serves another than 443, as the browser's address shows it (--domain cyfr.example.com:8443): CYFR starts no Caddy and publishes its proxy listener on this machine's loopback at --publish (default ` + access.DefaultPublish + `), for your proxy to forward to. Your proxy's forwarded headers are trusted only as you state: --proxy-hops (1 for your proxy alone) or --proxy-cidrs, which the change writes to .env, or the trust .env states already; with neither the change is refused. Once the change is made it prints nginx's site for CYFR, filled in, and writes it to ` + nginxSiteFile + ` in CYFR's folder, changing nothing of nginx; confirmed at a terminal, it then offers to check from this machine that the address brings a CYFR's sign-in page and its pages' live connection, saying what does not come through
 
-It shows the change first: who will reach CYFR and at what address, with the ports a domain opens, then each other setting that changes, as before → after (the certificate email, the ports opened on this machine, the port on this computer, the builds service), and with proxy the trust in its forwarded headers, the one .env states when none is given. When the address changes it also lists what changes with it for browsers, command lines, OAuth apps, webhook senders and saved addresses, unless no one is set up on CYFR yet; accounts and their passkeys do not change. Confirm it (or pass --yes), and the access containers are stopped, removed and checked stopped, keeping the networks, .env is rewritten, and what was running is started again with the new address; a start that fails puts CYFR back as it was. Once made, it prints CYFR's address on this computer and, with a browser address, that address and its QR code. A domain change then resolves the domain from this machine: it ends on Done only when the domain resolves, and otherwise says that no one reaches CYFR there, and no certificate is issued, until the domain's DNS names this machine. With no terminal to confirm on and no --yes, it shows the change and makes none, and a tailnet change that needs this machine joined first is refused before the join.
+It shows the change first: who will reach CYFR and at what address, with the ports a domain opens, then each other setting that changes, as before → after (the certificate email, the ports opened on this machine, the port on this computer, the builds service), and with proxy the trust in its forwarded headers, the one .env states when none is given. When the address changes it also lists what changes with it for browsers, command lines, OAuth apps, webhook senders and saved addresses, unless no one is set up on CYFR yet; accounts and their passkeys do not change. Confirm it (or pass --yes), and the access containers are stopped, removed and checked stopped, keeping the networks, .env is rewritten, and what was running is started again with the new address; a start that fails puts CYFR back as it was. Once made, it prints CYFR's address on this computer and, with a browser address, that address and its QR code. A domain change then resolves the domain from this machine: it ends on Done only when the domain resolves, and otherwise says that no one reaches CYFR there, and no certificate is issued, until the domain's DNS names this machine. Where another program holds port 80 or 443, a domain change says so and, at a terminal without --yes, offers your own proxy instead. With no terminal to confirm on and no --yes, it shows the change and makes none, and a tailnet change that needs this machine joined first is refused before the join.
 
 When CYFR has a tailnet address and its Tailscale Serve is closed, because the machine was not ready when it started (HTTPS certificates off, say), 'cyfr access browser tailnet' serves it on the tailnet again: it shows that, and once confirmed checks the machine again and opens Serve without stopping anything or rewriting .env.
 
@@ -771,12 +781,8 @@ Exit status 3: the change was made and CYFR started, but on this machine only, b
   cyfr access browser proxy --domain cyfr.example.com --proxy-hops 1 --publish 127.0.0.1:4001
   cyfr access browser none --yes`,
 	// The word and the tailnet options are refused before CYFR's folder is
-	// looked for (enterFolder): cobra checks Args first. Typed bare, as
-	// cyfr up's ending names it, it answers with its help, as --help does.
+	// looked for (enterFolder): cobra checks Args first.
 	Args: func(cmd *cobra.Command, args []string) error {
-		if len(args) == 0 {
-			return pflag.ErrHelp
-		}
 		if err := oneWord("cyfr access browser", access.Browsers, args); err != nil {
 			return err
 		}
@@ -829,13 +835,26 @@ var accessStatusCmd = &cobra.Command{
 // runAccess is `cyfr access browser <kind>`: the preview, the
 // confirmation, then the switch under the lock, for tailnet with the join
 // first, ending on CYFR's addresses (browserClose); on a CYFR that never
-// started, the switch writes .env and starts nothing.
+// started, the switch writes .env and starts nothing. A domain whose
+// ports another program holds (takenPorts) says so and, at a terminal,
+// offers the person's own proxy instead. With proxy it prints nginx's site
+// (sayNginxSite) and, at a terminal, offers to check the address
+// (askProxyCheck) once the lock is released.
 // The word and the tailnet options are its command line's (Args).
 func runAccess(ctx context.Context, browser string, o accessOptions, yes bool, out io.Writer) error {
 	// As setup's run and the app's change: this computer's own Docker,
 	// before anything is joined, recovered or written.
 	if err := dockerAnswersHere(ctx); err != nil {
 		return err
+	}
+	in := bufio.NewReader(askInput)
+	if browser == access.BrowserDomain {
+		if taken := takenPorts(ctx); taken != "" {
+			fmt.Fprintln(out, taken+" taken by another program on this machine, and CYFR serves a domain itself on ports 80 and 443.")
+			if !yes && askTerminal() && access.PublicDomain(o.domain) {
+				return offerProxy(ctx, in, out, o)
+			}
+		}
 	}
 	target := access.Target{Browser: browser, Domain: o.domain, ACMEEmail: o.acmeEmail, Publish: o.publish, Hops: o.proxyHops, CIDRs: o.proxyCIDRs}
 	key, err := readAuthKey(o.keyFile)
@@ -849,11 +868,11 @@ func runAccess(ctx context.Context, browser string, o accessOptions, yes bool, o
 	if !yes && !askTerminal() {
 		return showUnconfirmed(ctx, target, o, out)
 	}
-	in := bufio.NewReader(askInput)
 	choice := joinChoice{optionsGiven: o.hostname != "" || o.keyFile != "", onAuthURL: openJoinLink(o.noOpen, out)}
 	if !yes {
 		choice.confirm = askJoin(ctx, in, out, o)
 	}
+	var made accessChange
 	err = confirmedChange(ctx, "access browser "+browser, o.again, id, out, false, func(e stackEngine) (accessChange, error) {
 		p, join, err := previewTarget(ctx, e, target, id, o, key, out, choice)
 		if err != nil {
@@ -898,11 +917,22 @@ func runAccess(ctx context.Context, browser string, o accessOptions, yes bool, o
 			return accessChange{}, errDeclined
 		}
 		return pulled()
-	}, browserClose(ctx, out, true))
+	}, func(e stackEngine, c accessChange, done bool) {
+		browserClose(ctx, out, true)(e, c, done)
+		made = c
+	})
 	if errors.Is(err, errDeclined) {
 		return nil
 	}
-	return err
+	if err != nil || browser != access.BrowserProxy {
+		return err
+	}
+	sayNginxSite(out, made.p.New)
+	// A CYFR that never started answers nothing to check yet.
+	if yes || made.fresh {
+		return nil
+	}
+	return askProxyCheck(ctx, in, out, made.p.New.PublicURL)
 }
 
 // errChangeStopped is an app's change stopped before it took the lock.
@@ -1199,15 +1229,7 @@ func runAccessStatus(ctx context.Context, out io.Writer) error {
 	if err != nil {
 		return engineFailure(err)
 	}
-	if st.HeadErr != nil {
-		fmt.Fprintln(out, ".env says no coherent way CYFR is reached: "+engineFailure(st.HeadErr).Error())
-	} else {
-		fmt.Fprintln(out, "CYFR is reached as .env says:")
-		printWords(out, st.Words)
-	}
-	if line := screenStatus(); line != "" {
-		fmt.Fprintln(out, "  "+line)
-	}
+	printReached(out, st.Words, st.HeadErr)
 	switch {
 	case st.Unobserved != nil:
 		fmt.Fprintln(out, "Docker did not answer: "+st.Unobserved.Error())
@@ -1229,6 +1251,33 @@ func runAccessStatus(ctx context.Context, out io.Writer) error {
 		fmt.Fprintf(out, "Last change, %s: %s\n", st.Last.At.UTC().Format(time.RFC3339), describeReceipt(*st.Last))
 	}
 	return nil
+}
+
+// printReached prints how CYFR is reached: words, .env's, or why .env
+// says no coherent way, err, and this machine's own screen.
+func printReached(out io.Writer, words access.Words, err error) {
+	if err != nil {
+		fmt.Fprintln(out, ".env says no coherent way CYFR is reached: "+engineFailure(err).Error())
+	} else {
+		fmt.Fprintln(out, "CYFR is reached as .env says:")
+		printWords(out, words)
+	}
+	if line := screenStatus(); line != "" {
+		fmt.Fprintln(out, "  "+line)
+	}
+}
+
+// runAccessAsk is `cyfr access` alone, at a terminal: how CYFR is reached,
+// then the question of another way in (askWayIn).
+func runAccessAsk(ctx context.Context, out io.Writer) error {
+	e, err := openEngine(".")
+	if err != nil {
+		return engineFailure(err)
+	}
+	words, err := e.Words()
+	printReached(out, words, err)
+	fmt.Fprintln(out)
+	return askWayIn(ctx, out, "No, leave it as it is", true)
 }
 
 // accessInFolder is cyfr access browser's steps for the CYFR app, in

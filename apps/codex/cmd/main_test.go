@@ -84,7 +84,8 @@ var realMachine = machine
 
 // testMachine is the machine the package's tests stand on: system, not
 // Ubuntu 26.04, its Docker answering, nothing installed or running, no
-// display manager, screen service or terminal for sudo, and every root
+// display manager, monitor, screen service or terminal for sudo, no port
+// of a domain's taken, and every root
 // step refused. No test depends on the host's system, its Docker or its
 // sudo.
 func testMachine(system string) machineSeams {
@@ -101,6 +102,8 @@ func testMachine(system string) machineSeams {
 		running:        func() bool { return false },
 		groups:         func(context.Context, string) []string { return nil },
 		displayManager: func() bool { return false },
+		monitor:        func() bool { return false },
+		portTaken:      func(int) bool { return false },
 		screenService:  func() (bool, bool, error) { return false, false, nil },
 		system:         func() string { return system },
 		passwordless:   func() bool { return false },

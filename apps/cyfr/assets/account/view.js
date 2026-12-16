@@ -19,11 +19,11 @@ const WORDS = {
   not_found: "This account is not known here.",
   no_account: "That passkey does not belong to an account here.",
   unknown_passkey: "That passkey is no longer on its account. Use another passkey, or your recovery code.",
+  not_proven: "That passkey could not be checked. Try again.",
   no_passkey: "This account has no passkey. Add one with your recovery code first.",
   name_taken: "That name is taken. Choose another.",
   name_invalid: "A name is 1 to 39 lowercase letters, digits and single hyphens, starting and ending with a letter or digit.",
   policy_changed: "The terms changed. Accept the new terms to finish.",
-  name_elsewhere: "That name is not this account's. Type your account's own name.",
   name_unknown: "No account has that name. Check what you typed.",
   not_a_code: "That is not a recovery code. Check what you typed.",
   typo: "That recovery code has a typo. Check each group and try again.",
@@ -44,7 +44,7 @@ const WORDS = {
 export function words(error) {
   if (error instanceof Unreachable) return WORDS.unreachable
   if (error instanceof Refusal) return WORDS[error.reason] ?? "Something went wrong. Try again."
-  if (error?.name === "NotAllowedError" || error?.name === "AbortError") return WORDS.cancelled
+  if (refusedPasskey(error)) return WORDS.cancelled
   if (error?.name === "InvalidStateError") return WORDS.already_held
   return "Something went wrong. Try again."
 }
@@ -62,38 +62,63 @@ export function say(doc, id, text) {
   element.hidden = text === ""
 }
 
+// A CYFR's private address (Prima's link names it), which its own computer
+// alone reaches it at and no person ever typed.
+const PRIVATE = /^http:\/\/h-[a-z2-7]{16}\.localhost(?::[0-9]+)?$/
+
+/** What a person calls the CYFR at `audience`: its address, or "your CYFR" at a private one. */
+export const cyfrAt = (audience) => (PRIVATE.test(audience) ? "your CYFR" : audience)
+
+/**
+ * Say what went wrong in the element `id`. A CYFR's sign-in request past
+ * its time, which the error then carries, also shows `start-again`, the
+ * way to start the sign-in again at the CYFR that sent it, which it names.
+ */
+export function tell(doc, id, error) {
+  say(doc, id, words(error))
+  const request = error.detail?.request
+  if (request?.purpose !== "sign_in") return
+  const again = $(doc, "start-again")
+  again.textContent = `Start again at ${cyfrAt(request.audience)}`
+  again.setAttribute("href", request.return)
+  again.hidden = false
+}
+
 /**
  * A passkey the browser refused: the person cancelled, or this browser
  * holds no passkey the page may use, which the page cannot tell apart.
  */
-export const refusedPasskey = (error) => error?.name === "NotAllowedError"
+const refusedPasskey = (error) => error?.name === "NotAllowedError" || error?.name === "AbortError"
 
 /**
  * Run `action` with `button` disabled, showing what went wrong in the
  * element `errorId`; a page with an element `ways` shows it, the ways on,
- * after a refused passkey, and hides it otherwise.
+ * from the first refused passkey. A request past its time takes no answer,
+ * so its button goes.
  */
 export async function attempt(doc, button, errorId, action) {
   button.disabled = true
   say(doc, errorId, "")
-  const ways = $(doc, "ways")
-  if (ways) ways.hidden = true
   try {
     await action()
   } catch (error) {
-    say(doc, errorId, words(error))
-    if (ways) ways.hidden = !refusedPasskey(error)
+    tell(doc, errorId, error)
+    button.hidden = Boolean(error.detail?.request)
+    const ways = $(doc, "ways")
+    if (ways && refusedPasskey(error)) ways.hidden = false
   } finally {
     button.disabled = false
   }
 }
 
 /**
- * A key's row: its label and a Remove button that asks first, then calls
- * `remove(button)` from its own Remove; the passkey in use gets no button.
+ * A key's row (`listing`), named by its kid: its label and a Remove button
+ * that asks first, then calls `remove(button)` from its own Remove; the
+ * passkey in use gets no button.
  */
-export function keyRow(doc, label, {current, remove}) {
+export function keyRow(doc, {kid, label, current}, remove) {
   const row = doc.createElement("li")
+  row.setAttribute("data-kid", kid)
   const text = doc.createElement("span")
   text.textContent = label
   row.append(text)

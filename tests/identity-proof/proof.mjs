@@ -162,9 +162,9 @@ async function main(browser, proxy) {
   if (!row("refused_passkey",
     record.refused_passkey.error === "The passkey was not used. Try again when you are ready." && record.refused_passkey.ways &&
       record.refused_passkey.offered && record.refused_passkey.carries && record.refused_passkey.recover === "enter",
-    "a browser holding no passkey for the account signs in at A: the sign page says the passkey was not used, offers making one " +
-      "in this browser (No passkey in this browser?, which asks the account's name) and adding one with the recovery code, whose " +
-      "link carries A's request to the recovery page",
+    "a browser holding no passkey for the account signs in at A: the sign page says the passkey was not used, offers the recovery " +
+      "code, whose link carries A's request to the recovery page, and making a passkey in this browser (Make a passkey to approve, " +
+      "which asks the account's name)",
     record.refused_passkey)) return;
 
   // second_code
@@ -185,7 +185,7 @@ async function main(browser, proxy) {
   // remove_key: a passkey added on the phone with the second code signs
   // in at A; removed from the laptop's devices page, A retires what was
   // bound to it at its next refresh, within the bound.
-  const addedPasskey = await second.addPasskey(NAME);
+  const addedPasskey = await second.addPasskey();
   const withPhone = await readLog(DIR, identifier);
   const p2 = passkeyKids(withPhone).find((kid) => kid !== p1);
   const phoneIn = await signIn(phone, phoneKeys, A);
@@ -216,7 +216,7 @@ async function main(browser, proxy) {
   const laptopOut = replaced.done ? await signedOutWithin(laptop, bound + SLACK_S + 30) : null;
   const firstAgain = await recoveryPage(fresh, newKeys, { directory: DIR, code: made.code.code, identifier });
   const third = await recoveryPage(fresh, newKeys, { directory: DIR, code: replaced.code?.code ?? "", identifier });
-  const p3Added = await third.addPasskey(NAME);
+  const p3Added = await third.addPasskey();
   const withP3 = await readLog(DIR, identifier);
   const p3 = passkeyKids(withP3)[0];
   const oldPasskey = await signIn(laptop, laptopKeys, A);
