@@ -143,7 +143,7 @@ func TestScreenOnRunsTheCommandsThroughOneSudo(t *testing.T) {
 	if s.forgotten != 1 {
 		t.Errorf("sudo's login was forgotten %d times", s.forgotten)
 	}
-	if !strings.HasSuffix(out.String(), "The screen starts at the next boot. Run `cyfr up`, then `sudo reboot`.\n") {
+	if !strings.HasSuffix(out.String(), "The screen starts at the next boot. Where CYFR does not run, start it with `cyfr up`; then run `sudo reboot`.\n") {
 		t.Errorf("the output does not end on the next step:\n%s", out.String())
 	}
 	for _, c := range want {
@@ -671,59 +671,67 @@ func TestScreenOffInterruptedChangesNothing(t *testing.T) {
 	}
 }
 
-// screenOnLine is the line of cyfr up's ending, among the other ways in
-// after the browser's, that says how this machine's screen shows CYFR.
-const screenOnLine = "\nOther ways in, any time:\n  cyfr access browser      use a web browser instead of the app\n" +
-	"  cyfr access screen on    show CYFR on this computer's own screen\n"
-
-// The first run asks nothing about this machine's screen: on a machine
-// that can show CYFR, at a terminal, whose screen no display manager has
-// and does not show CYFR, its ending names cyfr access screen on among the
-// other ways in, after the browser's, as a later cyfr up's does; it runs nothing as
-// root. A desktop, a screen that shows CYFR or is set to at the next boot,
-// a run without a terminal, and an account cyfr access screen on refuses,
-// outside the sudo and admin groups, get no such line.
-func TestTheFirstRunNamesScreenOnAndAsksNothingOfTheScreen(t *testing.T) {
+// The question of another way in offers this machine's own screen only
+// where a monitor is connected and cyfr access screen on would show CYFR
+// on it: never on a desktop, nor to an account outside the sudo and admin
+// groups. Enter runs nothing as root. Where the screen shows CYFR, or is
+// set to at the next boot, the first run has its other way in and asks
+// nothing.
+func TestTheQuestionOffersTheScreenOnlyWhereOneIsConnected(t *testing.T) {
+	const offer = "\n  5. This computer's own screen\n"
 	for _, c := range []struct {
-		name string
-		set  func(s *standIn)
-		line bool
+		name           string
+		set            func(s *standIn)
+		asked, offered bool
 	}{
-		{"a machine that can show CYFR", func(*standIn) {}, true},
-		{"a desktop", func(s *standIn) { s.displayManager = true }, false},
+		{"a monitor on a machine that can show CYFR", func(*standIn) {}, true, true},
+		{"no monitor", func(*standIn) { machine.monitor = func() bool { return false } }, true, false},
+		{"a desktop", func(s *standIn) { s.displayManager = true }, true, false},
+		{"an account outside the sudo and admin groups", func(s *standIn) { s.administrator, s.member = nil, []string{"users"} }, true, false},
 		{"the screen set to show CYFR", func(*standIn) {
 			machine.screenService = func() (bool, bool, error) { return true, false, nil }
-		}, false},
+		}, false, false},
 		{"the screen showing CYFR", func(*standIn) {
 			machine.screenService = func() (bool, bool, error) { return true, true, nil }
-		}, false},
-		{"no terminal", func(*standIn) { askTerminal = func() bool { return false } }, false},
-		{"an account outside the sudo and admin groups", func(s *standIn) { s.administrator, s.member = nil, []string{"users"} }, false},
+		}, false, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			s, _ := initProjectOnScreen(t)
-			stubLauncher(t, true, nil)
+			s := standInMachine(t)
+			s.reachable = true
+			machine.monitor = func() bool { return true }
+			newFirstRunScenario(t)
 			c.set(s)
-			askInput = noInput{t}
-			var out bytes.Buffer
-			if err := firstRunHere(context.Background(), initOptions{noPull: true}, &out, &out); err != nil {
-				t.Fatalf("the first run: %v\n%s", err, out.String())
+			var answers []string
+			if c.asked {
+				answers = []string{""}
 			}
-			if strings.Contains(out.String(), "Show CYFR on") || s.applied != nil || s.authenticated != 0 {
-				t.Errorf("the first run asked about the screen, applied %q or asked sudo %d times:\n%s", s.applied, s.authenticated, out.String())
+			out, err := firstUp(t, true, answers...)
+			if err != nil {
+				t.Fatalf("cyfr up: %v\n%s", err, out)
 			}
-			named := strings.Count(out.String(), "cyfr access screen on")
-			if got := strings.Contains(out.String(), "  Prism on this computer: "+projectPrivate(t)+"/\n") && strings.Contains(out.String(), screenOnLine); got != c.line || named > 1 || named == 1 != c.line {
-				t.Errorf("the ending names cyfr access screen on: %v, want %v:\n%s", got, c.line, out.String())
+			if asked, offered := strings.Contains(out, "Do you want another way in?"), strings.Contains(out, offer); asked != c.asked || offered != c.offered {
+				t.Errorf("asked %v and offered the screen %v, want %v and %v:\n%s", asked, offered, c.asked, c.offered, out)
 			}
-			out.Reset()
-			if err := runUp(context.Background(), &out, false); err != nil {
-				t.Fatalf("a later cyfr up: %v\n%s", err, out.String())
-			}
-			if got := strings.Contains(out.String(), screenOnLine); got != c.line {
-				t.Errorf("a later cyfr up's ending names cyfr access screen on: %v, want %v:\n%s", got, c.line, out.String())
+			if s.applied != nil || s.authenticated != 0 {
+				t.Errorf("applied %q, asked sudo %d times:\n%s", s.applied, s.authenticated, out)
 			}
 		})
+	}
+}
+
+// A start that asks nothing, with no terminal on a CYFR someone is set up
+// on, does not ask systemd of the screen either.
+func TestAStartThatAsksNothingLeavesTheScreenServiceUnasked(t *testing.T) {
+	s := newFirstRunScenario(t)
+	s.answer("logs.out", "booting\n")
+	saved := machine.screenService
+	t.Cleanup(func() { machine.screenService = saved })
+	machine.screenService = func() (bool, bool, error) {
+		t.Error("cyfr up asked of the screen service")
+		return false, false, nil
+	}
+	if out, err := firstUp(t, false); err != nil || !strings.Contains(out, "CYFR is running.") {
+		t.Errorf("cyfr up: %v\n%s", err, out)
 	}
 }
 
