@@ -612,9 +612,9 @@ func (srv *Server) onward(ctx context.Context, w http.ResponseWriter, r *http.Re
 			srv.gaveUp(ctx, w, r)
 			return
 		case errors.Is(err, errNoProof):
-			srv.Shell.tell(ctx, "Only the page this device was unlocked on opens CYFR: lock it, then unlock it here.")
+			srv.Shell.tell(ctx, "Only the page this device was unlocked on opens CYFR: lock it, then unlock it here.", nil)
 		default:
-			srv.Shell.tell(ctx, srv.Shell.sentence(err))
+			srv.Shell.tell(ctx, srv.Shell.sentence(err), nil)
 		}
 	}
 	if fresh != "" {

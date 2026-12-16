@@ -60,15 +60,17 @@ type Tunnel interface {
 }
 
 // through is the tunnel to the CYFR at home, opened for its link under
-// key: the one a link was given for and that has not opened (joining), or
-// the one open (linked). client reaches that CYFR through it. kept is the
+// key: the one a link was given for and that has not opened (joining), from
+// before its tunnel is made (joinedTo), or the one open (linked). client
+// reaches that CYFR through it. kept is the
 // invitation's code that CYFR's entry keeps (shell.Homes.Join), under mu as
 // role and secret are.
 type through struct {
 	home, text, key string
 	host            string
-	tunnel          Tunnel
-	client          *http.Client
+	// tunnel and client are set once, by opened, before any use of them.
+	tunnel Tunnel
+	client *http.Client
 
 	// mu holds what follows. role and secret are what the link given
 	// last for it adds (a setup token or an invitation's code), in memory
@@ -107,11 +109,30 @@ func (t *through) close() {
 	t.mu.Lock()
 	route := t.route
 	t.route, t.role, t.secret, t.kept, t.closed = nil, link.Reach, "", "", true
+	tunnel := t.tunnel
 	t.mu.Unlock()
 	if route != nil {
 		route.Close()
 	}
-	t.tunnel.Close()
+	if tunnel != nil {
+		tunnel.Close()
+	}
+}
+
+// opened gives t its tunnel, and client, which reaches its CYFR through it,
+// and answers whether t is still to be joined: one closed while its tunnel was
+// made closes it.
+func (t *through) opened(tunnel Tunnel, client *http.Client) bool {
+	t.mu.Lock()
+	closed := t.closed
+	if !closed {
+		t.tunnel, t.client = tunnel, client
+	}
+	t.mu.Unlock()
+	if closed {
+		tunnel.Close()
+	}
+	return !closed
 }
 
 // linkOf reads a link typed or pasted in the chooser's address field: a
@@ -199,12 +220,14 @@ func (s *Service) connectLink(run context.Context, epoch uint64, home string, l 
 	if s.Tunnel == nil {
 		return answer{Error: "This app reaches no CYFR by its link."}
 	}
+	var before *through
 	if again {
-		t := s.joiningFor(home, l)
-		if t == nil {
+		if before = s.joiningFor(home, l); before == nil {
 			return answer{Error: stoppedAsking(home)}
 		}
-		if a := s.ask(run, epoch, home, from, t); !a.Retry || !s.drop(t) {
+		a := s.ask(run, epoch, home, from, before)
+		// The chooser's own deadline, which ends run, is no answer of the CYFR's.
+		if a.Error == "" || !a.Retry && !errors.Is(run.Err(), context.DeadlineExceeded) {
 			return a
 		}
 	}
@@ -217,8 +240,13 @@ func (s *Service) connectLink(run context.Context, epoch uint64, home string, l 
 	s.mu.Lock()
 	s.changed()
 	s.mu.Unlock()
-	t, err := s.joinedTo(home, l, key)
-	if err != nil {
+	t, err := s.joinedTo(home, l, key, before)
+	switch {
+	case !s.live(epoch):
+		return answer{Error: lockedSentence}
+	case errors.Is(err, errJoinEnded):
+		return answer{Error: stoppedAsking(home)}
+	case err != nil:
 		return answer{Error: "This app could not open the link to " + home + " (" + err.Error() + ")."}
 	}
 	t.keep(code)
@@ -322,51 +350,54 @@ func (s *Service) unjoin(home string) {
 	}
 }
 
-// drop closes t where t is still the tunnel joining, and answers whether it
-// was; one no longer joining was closed by what took its place.
-func (s *Service) drop(t *through) bool {
+// drop closes t where t is still the tunnel joining; one no longer
+// joining was closed by what took its place.
+func (s *Service) drop(t *through) {
 	s.mu.Lock()
 	if s.joining != t {
 		s.mu.Unlock()
-		return false
+		return
 	}
 	s.joining = nil
 	s.mu.Unlock()
 	t.close()
-	return true
 }
 
-// joinedTo is the tunnel to the CYFR at home for its link l under key:
-// the one joining kept, when it is that same one, or a new one in its
-// place, the one before closed. The link's role and secret are this
-// Connect's.
-func (s *Service) joinedTo(home string, l link.Link, key string) (*through, error) {
+// errJoinEnded is a join ended, however it was, while its tunnel was made.
+var errJoinEnded = errors.New("the app stopped asking")
+
+// joinedTo is the tunnel to the CYFR at home for its link l under key: the one
+// joining, when it is that same one, or a new one in its place, the one before
+// closed. With before, the tunnel of a wait that goes on, it is a new one in
+// that one's place, where that one is still joining. The new one is the one
+// joining from before its tunnel is made, so whatever ends a join ends it then
+// too (through.opened). The link's role and secret are this Connect's.
+func (s *Service) joinedTo(home string, l link.Link, key string, before *through) (*through, error) {
 	reach := l
 	reach.Role, reach.Secret = link.Reach, ""
 	s.mu.Lock()
-	t := s.joining
-	if t != nil && t.home == home && t.key == key && t.text == reach.String() {
-		t.give(l)
+	was := s.joining
+	if s.ended || before != nil && was != before {
 		s.mu.Unlock()
-		return t, nil
+		return nil, errJoinEnded
 	}
-	s.joining = nil
-	s.mu.Unlock()
-	t.close()
-	tun, err := s.Tunnel(reach, key)
-	if err != nil {
-		return nil, err
-	}
-	t = &through{home: home, text: reach.String(), key: key, host: link.Host(l), tunnel: tun, role: l.Role, secret: l.Secret}
-	t.client = &http.Client{Transport: s.split(t.host, tun.DialContext)}
-	s.mu.Lock()
-	if s.ended {
+	if before == nil && was != nil && was.home == home && was.key == key && was.text == reach.String() {
+		was.give(l)
 		s.mu.Unlock()
-		t.close()
-		return nil, errors.New("this app is ending")
+		return was, nil
 	}
+	t := &through{home: home, text: reach.String(), key: key, host: link.Host(l), role: l.Role, secret: l.Secret}
 	s.joining = t
 	s.mu.Unlock()
+	was.close()
+	tun, err := s.Tunnel(reach, key)
+	if err != nil {
+		s.drop(t)
+		return nil, err
+	}
+	if !t.opened(tun, &http.Client{Transport: s.split(t.host, tun.DialContext)}) {
+		return nil, errJoinEnded
+	}
 	return t, nil
 }
 
