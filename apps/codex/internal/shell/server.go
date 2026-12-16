@@ -368,8 +368,12 @@ var actions = map[string]action{
 	"/return": {signIn: true, run: func(ctx context.Context, srv *Server, w http.ResponseWriter, r *http.Request, f form) {
 		name := typedName(string(f.get("name")))
 		waits := srv.Shell.returning(ctx, name, f.get("secret"))
+		if waits == nil {
+			srv.onward(ctx, w, r, f, "")
+			return
+		}
 		v, ok := srv.Shell.pageView(ctx, nil)
-		if waits == nil || !ok || stale(ctx) {
+		if !ok || stale(ctx) {
 			srv.gaveUp(ctx, w, r)
 			return
 		}

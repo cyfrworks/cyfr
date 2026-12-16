@@ -2544,16 +2544,6 @@ const (
 // wait for the PIN.
 const confirmWindow = 60 * time.Second
 
-// again is since when a request drawn at drawn waits, shown once more after
-// err: from now where the system's prompt was left standing, whose time is the
-// window's own, so that its button asks again.
-func (s *Shell) again(drawn time.Time, err error) time.Time {
-	if errors.Is(err, errUnanswered) {
-		return s.cfg.Now()
-	}
-	return drawn
-}
-
 // Draw fetches the confirmation ref names from the CYFR over the channel
 // (confirmation.pending), its preview, and shows it on this device's own
 // page. Nothing a browser sent is drawn but the ref. It answers whether
@@ -2719,7 +2709,9 @@ func (s *Shell) Decide(ctx context.Context, ref string, confirm bool, secret []b
 	fresh, err := s.fresh(ctx, s.rec, secret, "confirm “"+strings.TrimSuffix(drawn.Question(), "?")+"”")
 	erase(secret) // before any network; the deferred one is every other exit's
 	if err != nil {
-		drawn.drawn = s.again(drawn.drawn, err)
+		if errors.Is(err, errUnanswered) {
+			drawn.drawn = s.cfg.Now() // shown once more, for its button to ask again
+		}
 		s.say("%s", s.sentence(err))
 		return
 	}
@@ -2869,7 +2861,9 @@ func (s *Shell) DecidePasskey(ctx context.Context, ref, digest string, approve b
 	fresh, err := s.fresh(ctx, s.rec, secret, "add the passkey "+drawn.Code+" to your account")
 	erase(secret) // before any network; the deferred one is every other exit's
 	if err != nil {
-		drawn.drawn = s.again(drawn.drawn, err)
+		if errors.Is(err, errUnanswered) {
+			drawn.drawn = s.cfg.Now() // shown once more, for its button to ask again
+		}
 		s.say("%s", s.sentence(err))
 		return false
 	}

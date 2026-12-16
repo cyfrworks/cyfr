@@ -388,7 +388,7 @@ func (s *Service) AccountDone(id uint64, fragment string) {
 }
 
 // arrive ends the opening o at fragment. What came to nothing is said on the
-// pages it was begun on, where the app still shows them.
+// pages it was begun on, and main shows them again where the app still does.
 func (s *Service) arrive(o *opening, fragment string) {
 	ctx, cancel := context.WithTimeout(context.Background(), signInWithin)
 	defer cancel()
@@ -397,11 +397,11 @@ func (s *Service) arrive(o *opening, fragment string) {
 		return
 	}
 	o.end()
+	// Before s.mu: an action of those pages holds them as it signs in.
+	o.from.Tell(shell.Sentence(err))
 	s.mu.Lock()
-	shown := s.signer == o.from && !s.ended
-	s.mu.Unlock()
-	if shown {
-		o.from.Tell(shell.Sentence(err))
+	defer s.mu.Unlock()
+	if s.signer == o.from && !s.ended {
 		s.Tell(Message{Type: TypeSignedOut})
 	}
 }
