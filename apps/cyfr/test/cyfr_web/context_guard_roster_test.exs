@@ -105,8 +105,8 @@ defmodule CyfrWeb.ContextGuardRosterTest do
     # A thread with people, made in the panel; a person added in a thread.
     "live/aqua_panel_live.ex" => {1, [{"live/aqua_panel_live.ex", :create}]},
     "live/shared_thread_live.ex" => {1, [{"live/shared_thread_live.ex", :add}]},
-    # A refresh of the tinctures, and a shelf program's Close.
-    "live/shell_live.ex" => {2, [{"live/shell_live.ex", :deliver}]},
+    # A refresh of the tinctures.
+    "live/shell_live.ex" => {1, [{"live/shell_live.ex", :deliver}]},
     # A brain's install, answered to the page; each open
     # editor's options; the person's MCP servers asked, each answer sent
     # to the section as it lands and the batch's end; the judgement of

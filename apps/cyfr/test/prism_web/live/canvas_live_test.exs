@@ -9,7 +9,7 @@ defmodule PrismWeb.CanvasLiveTest do
   geometry and each tile at its edge and share, stacked by their order;
   nothing for a minimised app or a tincture nobody installed. In the hand
   every app is full. A posture report that is neither `hand` nor `desk`
-  is ignored. The shelf carries a dot per thread, named by its title,
+  is ignored. The dock carries a dot per thread, named by its title,
   for more than one thread. Opening a full frame over the canvas
   freezes the frames beneath it, and closing it lets them run again. The
   frames' wrappers are a stream, after only the layer's always-present
@@ -430,7 +430,7 @@ defmodule PrismWeb.CanvasLiveTest do
 
     assert earlier == ["canvas-geometry", "canvas-status"]
     assert "layout-note" in later
-    assert "canvas-shelf" in later
+    assert "canvas-dock" in later
     assert wrappers(view) == [wrapper(first), wrapper(last)]
   end
 
@@ -570,20 +570,24 @@ defmodule PrismWeb.CanvasLiveTest do
     assert_push_event(view, "frame_state", %{frame: ^column_id, state: "live"})
   end
 
-  test "with more than one thread, the shelf takes the swipe between them and the apps stand above it",
+  test "the apps take the whole height, and in the hand the screen's edge takes the swipe between threads",
        %{conn: conn, ctx: ctx, user: user} do
     installed!(ctx)
-    layout!(ctx, user, document())
+    layout!(ctx, user, %{document() | "postures" => %{"desk" => %{"tinctures" => []}}})
     _work = workspace!(ctx, user, "Moon report")
 
     {view, _html} = mount_desktop(conn)
 
     refute has_element?(view, "#canvas-switcher")
 
-    # The edge strip is gone: the shelf takes its swipe. The apps stand
-    # above the shelf.
-    refute has_element?(view, "#canvas-edge-strip")
-    assert has_element?(view, ~s{#canvas-frames[class*="bottom-[var(--canvas-shelf-height)]"]})
+    # Nothing is open: there is no dock, and nothing is kept for one.
+    assert has_element?(view, "#canvas-frames.inset-0")
+    refute has_element?(view, "#canvas-dock")
+    refute has_element?(view, "#canvas-dock-edge")
+
+    view |> element("#canvas-hook") |> render_hook("posture", %{"posture" => "hand"})
+    refute has_element?(view, "#canvas-dock")
+    assert has_element?(view, "#canvas-dock-edge")
   end
 
   test "a canvas placed as an app is refused, and mints nothing", %{

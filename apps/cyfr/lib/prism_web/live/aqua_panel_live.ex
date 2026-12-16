@@ -133,7 +133,7 @@ defmodule PrismWeb.AquaPanelLive do
   Closed, the panel follows the thread its next open shows, the workspace
   thread on screen or today's, and its new lines float over the page
   (`AquaFloat`): on the desk where the docked panel stands, in the hand at the
-  screen's foot above the shelf. Today's thread heard of from the person's
+  screen's foot above Aqua's icon. Today's thread heard of from the person's
   list, the day's first line making it or the day turning to it, is read
   once, so the lines that made it float too. Each row is drawn by the pane's own rule
   (`PrismWeb.ThreadPaneLive.line/1`) and the text being written by its
@@ -1756,8 +1756,8 @@ defmodule PrismWeb.AquaPanelLive do
 
     ~H"""
     <div id="aqua-panel-root" phx-hook="AquaPanelKeys" data-showing={@showing}>
-      <%!-- At the shelf's right end, in the shelf's chrome
-            (`.shelf-end-button`): it names whom the box sends to now. --%>
+      <%!-- Aqua's icon, floating in the screen's corner above the dock
+            (`.aqua-icon`): its name says whom the box sends to now. --%>
       <button
         id="aqua-panel-button"
         type="button"
@@ -1766,14 +1766,14 @@ defmodule PrismWeb.AquaPanelLive do
         aria-controls={@open && "aqua-panel-sheet"}
         aria-keyshortcuts="Control+J"
         title="Your threads and your own Aqua, wherever you are (Ctrl+J)"
-        class="shelf-end-button"
+        class="aqua-icon"
       >
         <span class="aqua-panel-orb" aria-hidden="true"></span>
         <.sends_to external={@external} to={@to} />
         <span
           :if={@new.daily > 0}
           id="aqua-panel-unread"
-          class="shelf-end-count"
+          class="aqua-count"
           aria-label={"#{@new.daily} new in your daily thread"}
           title={"#{@new.daily} new in your daily thread"}
         >
@@ -1782,7 +1782,7 @@ defmodule PrismWeb.AquaPanelLive do
         <span
           :if={@new.chats > 0}
           id="aqua-panel-chat-unread"
-          class="shelf-end-count shelf-end-count-chat"
+          class="aqua-count aqua-count-chat"
           aria-label={"#{@new.chats} new in #{@new.where}"}
           title={"#{@new.chats} new in #{@new.where}"}
         >
@@ -1899,7 +1899,7 @@ defmodule PrismWeb.AquaPanelLive do
                   <span :if={listed.archived} class="shrink-0 text-text-muted">Archived</span>
                   <span
                     :if={listed.unread > 0}
-                    class="shelf-end-count shrink-0"
+                    class="aqua-count shrink-0"
                     aria-label={"#{listed.unread} new"}
                   >
                     {listed.unread}
@@ -1983,7 +1983,7 @@ defmodule PrismWeb.AquaPanelLive do
                 <span :if={@daily_waits} class="shrink-0 text-amber-300">Needs you</span>
                 <span
                   :if={@unread > 0}
-                  class="shelf-end-count ml-auto shrink-0"
+                  class="aqua-count ml-auto shrink-0"
                   aria-label={"#{@unread} new"}
                 >
                   {@unread}
@@ -2014,7 +2014,7 @@ defmodule PrismWeb.AquaPanelLive do
                     </span>
                     <span
                       :if={work.unread > 0}
-                      class="shelf-end-count shrink-0"
+                      class="aqua-count shrink-0"
                       aria-label={"#{work.unread} new"}
                     >
                       {work.unread}
@@ -2056,7 +2056,7 @@ defmodule PrismWeb.AquaPanelLive do
                     <span
                       :if={row.unread > 0}
                       data-unread={row.unread}
-                      class="shelf-end-count ml-auto"
+                      class="aqua-count ml-auto"
                       aria-label={"#{row.unread} unread"}
                     >
                       {row.unread}
@@ -2624,31 +2624,18 @@ defmodule PrismWeb.AquaPanelLive do
     """
   end
 
-  # Whom the box sends to now, on the one button: Aqua, or the chat. A chat
-  # that shares its title gives what tells it apart a line of its own, cut
-  # at its start, so its day is always read (`canvas_chrome.css` sizes the
-  # name). In the hand, where the button is its orb alone, neither line
-  # takes room.
+  # Whom the box sends to now, the icon's name for a screen reader: Aqua,
+  # or the chat, with what tells it apart from another of its title. The
+  # panel's own header draws it.
   attr :external, :any, required: true
   attr :to, :string, required: true
 
-  defp sends_to(%{external: %{title: title, label: label}, to: "chat"} = assigns) do
-    {head, tells} = Sanctum.SharedThreads.name_parts(title, label)
-    assigns = assign(assigns, head: head, tells: tells)
-
-    ~H"""
-    <span class="shelf-end-name text-left leading-tight" title={@external.label}>
-      <span class="block truncate">{@head}</span>
-      <span
-        :if={@tells != ""}
-        id="aqua-panel-button-tells"
-        class="block truncate text-left [direction:rtl] lg:text-[10px]"
-      ><bdi dir="ltr">{String.trim(@tells)}</bdi></span>
-    </span>
-    """
+  defp sends_to(%{external: %{label: label}, to: "chat"} = assigns) do
+    assigns = assign(assigns, :label, label)
+    ~H|<span class="sr-only">{@label}</span>|
   end
 
-  defp sends_to(assigns), do: ~H|<span class="shelf-end-name">Aqua</span>|
+  defp sends_to(assigns), do: ~H|<span class="sr-only">Aqua</span>|
 
   defp sheet_label(%{label: label}, "chat"), do: label
   defp sheet_label(_external, _to), do: "Your Aqua"
