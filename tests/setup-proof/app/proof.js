@@ -255,7 +255,7 @@ lib.run("setup", {
     })
   },
   // The passkey road, as on macOS and Windows, on a second folder: its
-  // CYFR opens at its own setup page, whose Create your account makes the
+  // CYFR opens at its own setup page, whose Get your @name makes the
   // account with a passkey in the app's account window (a virtual
   // authenticator stands in for the computer's), and that account is its
   // first person.
@@ -279,7 +279,7 @@ lib.run("setup", {
       }, "the CYFR's setup page", 300_000)
       const opened = setup.webContents.getURL() === `${lib.HOME}/setup#${token}`
       await waitFor(() => js(setup.webContents, `!!document.querySelector('[data-test="setup-create"]') && !!document.querySelector(".phx-connected")`),
-        "Create your account")
+        "Get your @name")
       // The CYFR answers: it trusts the run's authority before it reads
       // the account made at dir.test.
       const trusted = await ask("trust-passkey", 200_000)

@@ -130,7 +130,7 @@ async function connect(home, before) {
 }
 
 // Sign in with your passkey on the chooser of `home`: the CYFR's own view
-// at its sign-in page, in its own store; its Sign in with your account in
+// at its sign-in page, in its own store; its Sign in with your @name in
 // the app's account window, found by the page it shows and given the
 // account's passkey; Prism signed in. Answers the content and the store
 // the ceremony used.
@@ -140,7 +140,7 @@ async function signIn(home) {
   const page = await contentAt((u) => u.startsWith(home + "/login"), `the sign-in page at ${home}`)
   const own = page !== chooser && page.webContents.session === contentStore(home)
   await waitFor(() => js(page.webContents, `!!document.querySelector(".phx-connected") && !!document.querySelector('[data-test="sign-in"]')`),
-    `Sign in with your account at ${home}`)
+    `Sign in with your @name at ${home}`)
   await js(page.webContents, `document.querySelector('[data-test="sign-in"]').click(); 1`)
   const account = await waitFor(() => BrowserWindow.getAllWindows().find((x) => !x.isDestroyed() && x !== client &&
     x.webContents.getURL().startsWith(ACCOUNT_OF[home] + "/account/")), `the account window for ${home}`)

@@ -303,7 +303,7 @@ export const ACTS = {
   onward: {window: "content", by: (_, url) => atChooser(url),
     to: (s, e) => contentNavigation(e, kept(s)) === "allow",
     then: (s) => ({state: {...s, notices: []}, allow: true, do: []})},
-  // Sign in with your account, on a page of the CYFR: the account hop.
+  // Sign in with your @name, on a page of the CYFR: the account hop.
   hop: {window: "content", by: (s, url) => s.name === "open" && parse(url)?.origin === s.home,
     to: (s, e) => contentNavigation(e, kept(s)) === "hop",
     then: (s, e) => ({state: s, allow: false, do: [{hop: {url: e.url, kind: "sign-in"}}]})},
