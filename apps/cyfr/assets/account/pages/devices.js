@@ -20,7 +20,7 @@
 
 import {refuse, unb64} from "../encoding.js"
 import {next} from "../identity.js"
-import {appendOnce, here, keyLabel, listing, namedByPasskey, newPasskey, shownName, signedByPasskey} from "./common.js"
+import {appendOnce, here, listing, namedByPasskey, newPasskey, shownName, signedByPasskey} from "./common.js"
 import {$, attempt, keyRow, only, say, words} from "../view.js"
 
 /** The `remove_key` entry for `kid`, signed by the session's passkey. */
@@ -93,7 +93,7 @@ export async function run(doc, env) {
     }).then(note)
 
   const draw = () => {
-    const rows = listing(session, session.passkey.kid).map((key) => keyRow(doc, keyLabel(key), {...key, remove: (button) => remove(button, key.kid)}))
+    const rows = listing(session, session.passkey.kid).map((key) => keyRow(doc, key, (button) => remove(button, key.kid)))
     $(doc, "keys").replaceChildren(...rows)
     only(doc, "list")
   }

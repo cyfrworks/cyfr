@@ -8,11 +8,11 @@
 import {doneFragment} from "../app_sign_in.js"
 import {Refusal, b64, directoryOrigin, jcs, refuse, unb64} from "../encoding.js"
 import {attach, challenge, next, passkeyAdded, userId} from "../identity.js"
-import {MAKERS} from "../makers.js"
 import {directory, readConfig, registry} from "../network.js"
 import {only} from "../view.js"
 import {verifyAssertion} from "../webauthn.js"
 import {shownTime} from "../../js/local_time.js"
+import MAKERS from "../../../../sanctum/priv/passkey_makers.json" with {type: "json"}
 
 /**
  * This page's configuration, directory and registry. A configuration
@@ -115,10 +115,19 @@ function addedAt(entries) {
   return added
 }
 
-/** The keys an account's log lists, as the pages list them; `current` is the kid of the passkey in use, where one is. */
+/**
+ * The keys an account's log lists, each with the `label` the pages list it
+ * by (`keyLabel`); `current` is the kid of the passkey in use, where one
+ * is. Keys whose labels read alike end them with their short codes.
+ */
 export function listing({state, entries}, current = null) {
   const added = addedAt(entries)
-  return state.keys.map(({kid, kind}) => ({kid, kind, ...added.get(kid), current: kid === current}))
+  const keys = state.keys.map(({kid, kind}) => {
+    const key = {kid, kind, ...added.get(kid), current: kid === current}
+    return {...key, label: keyLabel(key)}
+  })
+  const alike = ({label}) => keys.filter((key) => key.label === label).length > 1
+  return keys.map((key) => (alike(key) ? {...key, label: `${key.label} (${shortCode(key.kid)})`} : key))
 }
 
 /**

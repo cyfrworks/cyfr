@@ -1,11 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 CYFR Works Inc.
-
-// The makers a passkey's AAGUID names: Sanctum.AccountKeys' table, which
-// Settings lists an account's passkeys by, for the account pages' lists.
-// apps/cyfr/test/cyfr/cross_language_drift_test.exs holds the two equal.
-
-export const MAKERS = {
+{
   "fbfc3007-154e-4ecc-8c0b-6e020557d7bd": "Apple Passwords",
   "dd4ec289-e01d-41c9-bb89-70fa845d4bf2": "Apple Passwords",
   "ea9b8d66-4d01-1d21-3ce4-b6b48cb575d4": "Google Password Manager",

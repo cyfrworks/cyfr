@@ -32,7 +32,7 @@ import {attempts} from "../attempts.js"
 import {codeFor, drawRecovery, readCode} from "../recovery.js"
 import {compose, isHandle, signWith as signRequest} from "../registry.js"
 import {here} from "./common.js"
-import {goBack, readSigned} from "./sign.js"
+import {goBack, readSigned, sign} from "./sign.js"
 import {markdown} from "../markdown.js"
 import {readTerms} from "../network.js"
 import {$, attempt, copyCode, drawCode, only, say, tell, words} from "../view.js"
@@ -335,5 +335,5 @@ export async function run(doc, env) {
   )
 
   const go = $(doc, "continue")
-  go.addEventListener("click", () => attempt(doc, go, "return-error", () => goBack(request, env)))
+  go.addEventListener("click", () => attempt(doc, go, "return-error", () => goBack(request, env, () => sign(request, env))))
 }

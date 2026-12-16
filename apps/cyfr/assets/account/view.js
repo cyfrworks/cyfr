@@ -44,7 +44,7 @@ const WORDS = {
 export function words(error) {
   if (error instanceof Unreachable) return WORDS.unreachable
   if (error instanceof Refusal) return WORDS[error.reason] ?? "Something went wrong. Try again."
-  if (error?.name === "NotAllowedError" || error?.name === "AbortError") return WORDS.cancelled
+  if (refusedPasskey(error)) return WORDS.cancelled
   if (error?.name === "InvalidStateError") return WORDS.already_held
   return "Something went wrong. Try again."
 }
@@ -62,53 +62,61 @@ export function say(doc, id, text) {
   element.hidden = text === ""
 }
 
+// A CYFR's private address (Prima's link names it), which its own computer
+// alone reaches it at and no person ever typed.
+const PRIVATE = /^http:\/\/h-[a-z2-7]{16}\.localhost(?::[0-9]+)?$/
+
+/** What a person calls the CYFR at `audience`: its address, or "your CYFR" at a private one. */
+export const cyfrAt = (audience) => (PRIVATE.test(audience) ? "your CYFR" : audience)
+
 /**
  * Say what went wrong in the element `id`. A CYFR's sign-in request past
  * its time, which the error then carries, also shows `start-again`, the
- * way to start the sign-in again at the CYFR that sent it.
+ * way to start the sign-in again at the CYFR that sent it, which it names.
  */
 export function tell(doc, id, error) {
   say(doc, id, words(error))
   const request = error.detail?.request
   if (request?.purpose !== "sign_in") return
-  $(doc, "start-again").setAttribute("href", request.return)
-  $(doc, "start-again").hidden = false
+  const again = $(doc, "start-again")
+  again.textContent = `Start again at ${cyfrAt(request.audience)}`
+  again.setAttribute("href", request.return)
+  again.hidden = false
 }
 
 /**
  * A passkey the browser refused: the person cancelled, or this browser
  * holds no passkey the page may use, which the page cannot tell apart.
  */
-export const refusedPasskey = (error) => error?.name === "NotAllowedError"
+const refusedPasskey = (error) => error?.name === "NotAllowedError" || error?.name === "AbortError"
 
 /**
  * Run `action` with `button` disabled, showing what went wrong in the
  * element `errorId`; a page with an element `ways` shows it, the ways on,
- * after a refused passkey, and hides it otherwise. A request past its time
- * takes no answer, so its button goes.
+ * from the first refused passkey. A request past its time takes no answer,
+ * so its button goes.
  */
 export async function attempt(doc, button, errorId, action) {
   button.disabled = true
   say(doc, errorId, "")
-  const ways = $(doc, "ways")
-  if (ways) ways.hidden = true
   try {
     await action()
   } catch (error) {
     tell(doc, errorId, error)
     button.hidden = Boolean(error.detail?.request)
-    if (ways) ways.hidden = !refusedPasskey(error)
+    const ways = $(doc, "ways")
+    if (ways && refusedPasskey(error)) ways.hidden = false
   } finally {
     button.disabled = false
   }
 }
 
 /**
- * A key's row, named by its kid: its label and a Remove button that asks
- * first, then calls `remove(button)` from its own Remove; the passkey in
- * use gets no button.
+ * A key's row (`listing`), named by its kid: its label and a Remove button
+ * that asks first, then calls `remove(button)` from its own Remove; the
+ * passkey in use gets no button.
  */
-export function keyRow(doc, label, {kid, current, remove}) {
+export function keyRow(doc, {kid, label, current}, remove) {
   const row = doc.createElement("li")
   row.setAttribute("data-kid", kid)
   const text = doc.createElement("span")

@@ -18,11 +18,7 @@ import {keyOf, userId} from "../identity.js"
 import {isHandle} from "../registry.js"
 import {here} from "./common.js"
 import {answer, digest, fragment, newPasskey, parseFragment, readRequest} from "../sign_in.js"
-import {$, attempt, only, tell} from "../view.js"
-
-// A CYFR's private address (Prima's link names it), which its own computer
-// alone reaches it at and no person ever typed.
-const PRIVATE = /^http:\/\/h-[a-z2-7]{16}\.localhost(?::[0-9]+)?$/
+import {$, attempt, cyfrAt, only, tell} from "../view.js"
 
 // Each operation in words, naming every field of the body it signs.
 const OPERATIONS = {
@@ -36,15 +32,29 @@ const OPERATIONS = {
 
 /** What the person is asked to sign, in words. */
 export function describe(request) {
-  if (request.purpose === "sign_in") return `Sign in to ${PRIVATE.test(request.audience) ? "your CYFR" : request.audience}`
+  if (request.purpose === "sign_in") return `Sign in to ${cyfrAt(request.audience)}`
   if (request.purpose === "confirm") return "Confirm a change to your CYFR"
   const {operation, body, registry} = request.registry_request
   return OPERATIONS[operation](body, registry)
 }
 
-/** `request` while its time at `now` has not passed: throws `expired`, carrying the request. */
+/**
+ * Draw `request` where a person decides on it: what it asks in the element
+ * `id`, and under it, in `<id>-by`, the CYFR that asks and gets the answer.
+ * A registry request's signature covers no CYFR, so whoever gets it can use
+ * it: the person is the one who stops a stranger's.
+ */
+export function showAsked(doc, id, request) {
+  $(doc, id).textContent = describe(request)
+  $(doc, `${id}-by`).textContent = `Asked by ${cyfrAt(request.audience)}, where your answer goes. Close this page if you did not expect that.`
+}
+
+/**
+ * `request` while its time at `now` has not passed, nor that of the
+ * registry request it holds: throws `expired`, carrying the request.
+ */
 function current(request, now) {
-  if (now >= request.expires_at) refuse("expired", {request})
+  if (now >= Math.min(request.expires_at, request.registry_request?.expires_at ?? Infinity)) refuse("expired", {request})
   return request
 }
 
@@ -53,9 +63,16 @@ export function readSigned(text, now) {
   return current(readRequest(parseFragment(text)), now)
 }
 
-/** Sign `request` while its time lasts and go to its `return` with the answer. */
-export async function goBack(request, env, made = null) {
-  env.navigate(await sign(current(request, env.now()), env, made))
+/**
+ * Go to `request`'s return with the answer `answered()` resolves to, its
+ * URL, if the request's time lasts until then: a prompt left waiting past
+ * it sends nothing.
+ */
+export async function goBack(request, env, answered) {
+  current(request, env.now())
+  const url = await answered()
+  current(request, env.now())
+  env.navigate(url)
 }
 
 /**
@@ -117,18 +134,16 @@ export function run(doc, env) {
     only(doc, "refused")
     return
   }
-  $(doc, "what").textContent = describe(request)
+  showAsked(doc, "what", request)
   $(doc, "recover-link").setAttribute("href", `recover#request=${env.location.hash.slice(1)}`)
   $(doc, "offer-way").hidden = request.purpose !== "sign_in"
   $(doc, "offer-start").addEventListener("click", () => only(doc, "offer"))
   $(doc, "offer-back").addEventListener("click", () => only(doc, "ask"))
   const make = $(doc, "offer-make")
   make.addEventListener("click", () =>
-    attempt(doc, make, "offer-error", async () => {
-      env.navigate(await offer(current(request, env.now()), $(doc, "offer-name").value.trim().toLowerCase(), env))
-    })
+    attempt(doc, make, "offer-error", () => goBack(request, env, () => offer(request, $(doc, "offer-name").value.trim().toLowerCase(), env)))
   )
   only(doc, "ask")
   const button = $(doc, "use-passkey")
-  button.addEventListener("click", () => attempt(doc, button, "ask-error", () => goBack(request, env)))
+  button.addEventListener("click", () => attempt(doc, button, "ask-error", () => goBack(request, env, () => sign(request, env))))
 }

@@ -44,16 +44,17 @@
 # entries below accept that reach for an archive whose code does not
 # run, until the image's npm bundles a tar that carries the fixes.
 #
-# Two live in the cosign binary the server image carries to verify a
+# Several live in the cosign binary the server image carries to verify a
 # component's signature (scripts/cosign.sh installs the release binary by
-# its published checksum). cosign v3.1.6, the newest release on 2026-12-05,
-# is built with Go 1.27.3, whose net/http carries a denial of service in an
-# HTTP/1 server, and no release is built with Go 1.27.4 yet. Building
+# its published checksum). cosign v3.1.6, the newest v3 release on 2026-12-16,
+# is built with Go 1.27.3 and golang.org/x/net 0.62.0, and no v3 release is
+# built with Go 1.27.5 and 0.64.0 yet, which carry the fixes. Building
 # cosign in the image would ship a binary that is no longer the one
 # sigstore published and signed. The server runs cosign only to verify,
 # each run a process of its own under a deadline that serves nothing, and
-# a verification that does not answer refuses the component. The other,
-# in its zstd decoder, the server is exposed to: its entry says how far.
+# a verification that does not answer refuses the component. The server is
+# exposed to two, in its zstd decoder and its reading of a host name: their
+# entries say how far.
 #
 # misconfigurations: read by the repository's misconfiguration scan in
 # .github/workflows/security.yml, which fails on every other HIGH or
@@ -254,6 +255,56 @@ vulnerabilities:
     paths:
       - "usr/local/bin/cosign"
     statement: the release cosign binary's Go standard library; no cosign release is built with the fix.
+
+  # Go 1.27.3's standard library and golang.org/x/net 0.62.0 inside cosign
+  # v3.1.6: a host name of any length converted to ASCII costs processor
+  # time. The server is exposed: cosign verify follows the redirects of the
+  # registry a pull names, which can name such a host. Each verification is
+  # a process of its own that Compendium.Cosign ends at 30 seconds. Lift by
+  # moving scripts/cosign.sh to the first v3 cosign release built with Go
+  # 1.27.5 and golang.org/x/net 0.64.0 or later, as the four after it. The
+  # user accepted the five on 2026-12-16, a new cosign release looked for
+  # every week.
+  - id: CVE-2026-97044
+    # owner: @moonmoon69
+    expired_at: 2027-01-15
+    paths:
+      - "usr/local/bin/cosign"
+    statement: the release cosign binary's Go standard library and x/net; no cosign v3 release is built with the fix; the exposure is accepted.
+
+  # The same binary: an HTTP server or a reverse proxy given very many
+  # trailers (97047), and a server's reading of a form or a multipart body
+  # (97048, 97049). cosign verify serves no HTTP, forwards nothing and reads
+  # no form.
+  - id: CVE-2026-97047
+    # owner: @moonmoon69
+    expired_at: 2027-01-15
+    paths:
+      - "usr/local/bin/cosign"
+    statement: the release cosign binary's Go standard library and x/net; no cosign v3 release is built with the fix.
+  - id: CVE-2026-97048
+    # owner: @moonmoon69
+    expired_at: 2027-01-15
+    paths:
+      - "usr/local/bin/cosign"
+    statement: the release cosign binary's Go standard library; no cosign v3 release is built with the fix.
+  - id: CVE-2026-97049
+    # owner: @moonmoon69
+    expired_at: 2027-01-15
+    paths:
+      - "usr/local/bin/cosign"
+    statement: the release cosign binary's Go standard library; no cosign v3 release is built with the fix.
+
+  # The same binary: a client behind an https:// proxy that asks a host
+  # first without and then with TLS sends the second request to that proxy
+  # readable. It takes an operator who sets such a proxy for the server, and
+  # what that proxy could read is a pull's public manifest and signature.
+  - id: CVE-2026-97053
+    # owner: @moonmoon69
+    expired_at: 2027-01-15
+    paths:
+      - "usr/local/bin/cosign"
+    statement: the release cosign binary's Go standard library; no cosign v3 release is built with the fix.
 
   # klauspost/compress v1.20.1 inside cosign v3.1.6: crafted zstd input
   # makes its decoder deny service, fixed at 1.20.2, and no stable v3

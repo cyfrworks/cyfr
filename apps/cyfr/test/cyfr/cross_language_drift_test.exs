@@ -298,20 +298,6 @@ defmodule Cyfr.CrossLanguageDriftTest do
     assert confirmation_go =~ "Prism", "root.go does not send the person to Prism to confirm"
   end
 
-  test "the account pages name a passkey's maker as Sanctum.AccountKeys does" do
-    makers = fn source, pair ->
-      pair |> Regex.scan(read!(source), capture: :all_but_first) |> Map.new(&List.to_tuple/1)
-    end
-
-    aaguid = "[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
-
-    named =
-      makers.("apps/sanctum/lib/sanctum/account_keys.ex", ~r/"(#{aaguid})" => "([^"]+)"/)
-
-    assert named["fbfc3007-154e-4ecc-8c0b-6e020557d7bd"] == "Apple Passwords"
-    assert makers.("apps/cyfr/assets/account/makers.js", ~r/"(#{aaguid})": "([^"]+)"/) == named
-  end
-
   # ==========================================================================
   # The readers of the shared vector files
   # ==========================================================================
