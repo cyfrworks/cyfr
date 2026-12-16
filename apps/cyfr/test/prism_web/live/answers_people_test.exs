@@ -242,10 +242,10 @@ defmodule PrismWeb.AnswersPeopleTest do
       %{id: id} = least("shared_thread", "create", "thread")
 
       LeastAnswers.serve(Sanctum.Provider, fn ->
-        panel |> element("#new-with-people") |> render_click()
+        panel |> element("#new-group-toggle") |> render_click()
 
         panel
-        |> form("#new-shared-thread", %{"title" => "Garden", "people" => ""})
+        |> form("#new-group", %{"title" => "Garden", "handle" => ""})
         |> render_submit()
 
         render_async(panel, 5_000)
