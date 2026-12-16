@@ -575,7 +575,7 @@ func TestServer_AChipBoxDrawsNoPassphrase(t *testing.T) {
 	w := b.do(http.MethodPost, "/passphrase", Origin, url.Values{"x": {"y"}})
 	page := at(b, "/?way=phone")
 	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/" || w.Body.Len() != 0 || b.shell.passphrase() != "" ||
-		!strings.Contains(page, "choose a PIN") || strings.Contains(page, `action="/passphrase"`) {
+		!strings.Contains(page, "First, a new PIN for this device.") || strings.Contains(page, `action="/passphrase"`) {
 		t.Fatalf("a draw on a chip box answered %d %q:\n%s", w.Code, w.Header().Get("Location"), page)
 	}
 }

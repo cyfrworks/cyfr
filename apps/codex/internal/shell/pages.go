@@ -175,7 +175,7 @@ var pages = template.Must(template.New("page").Parse(`<!doctype html>
 <button{{if .Store}} autofocus{{end}}>Sign in</button></form>
 {{else}}
 <h1>{{if not .SignIn}}Add this device to your account{{else if eq .Way "phone"}}Approve on your phone{{else if eq .Way "recovery"}}Use your recovery code{{else}}Sign in with your passkey{{end}}</h1>
-<p>First, {{if .Digits}}choose a PIN{{else}}your passphrase{{end}}. {{template "asked when" .}}</p>
+<p>First, a new {{if .Digits}}PIN{{else}}passphrase{{end}} for this {{if .SignIn}}computer{{else}}device{{end}}. {{template "asked when" .}}</p>
 {{template "passphrase" .}}
 {{if or .Digits .Drawn}}<form method="post" action="{{if eq .Way "phone"}}/make{{else}}/window{{end}}">{{template "proof"}}{{template "way" .}}
 {{template "secret" .}}

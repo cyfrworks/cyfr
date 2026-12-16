@@ -156,6 +156,10 @@ func TestSignIn_AnAccountMadeUnderTheKeyStoreAsksForNoPIN(t *testing.T) {
 // file holds, under the passphrase shown where this computer keeps keys so.
 func TestSignIn_TheAccountWindowIsOfferedAFreshKeyEachTime(t *testing.T) {
 	_, b, got := signingIn(t, nil)
+	// Someone who lost their passphrase is here: the one asked is a new one.
+	if page := at(b, "/?way=recovery"); !strings.Contains(page, "First, a new passphrase for this computer.") {
+		t.Fatalf("the page before the passphrase is drawn:\n%s", page)
+	}
 	page := body(b.post("/passphrase", url.Values{"way": {"recovery"}}))
 	m := codeShape.FindStringSubmatch(page)
 	if m == nil || !strings.Contains(page, `action="/window"`) || !strings.Contains(page, `value="recovery"`) {
