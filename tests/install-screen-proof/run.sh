@@ -1309,12 +1309,13 @@ active" ]' sh "$GUEST_DIR/vt-after.txt"
   }
   # The commands uninstall prints are its removal of the stack's volumes
   # and of the AppArmor profile .env names, and no other (removals.sh).
-  # ~/.cyfr's removal is printed where it is still there, as it is in the
-  # guest, which holds its settings and device key.
+  # ~/.cyfr's removal and the CYFR app's own folder's are each printed where
+  # it is still there, as both are in the guest, whose screen's app ran.
   printed_removals_are_the_product_s() {
-    local own=
+    local own='' data=''
     guest_ssh 'test -e /home/proof/.cyfr' && own=/home/proof/.cyfr
-    printed_removals "$GUEST_DIR/transcript-uninstall.txt" "$(guest_ssh "sed -n 's/^CYFR_LOCUS_APPARMOR=//p' ~/cyfr/.env | tail -n 1")" /home/proof/cyfr "$own"
+    guest_ssh 'test -e /home/proof/.config/CYFR' && data=/home/proof/.config/CYFR
+    printed_removals "$GUEST_DIR/transcript-uninstall.txt" "$(guest_ssh "sed -n 's/^CYFR_LOCUS_APPARMOR=//p' ~/cyfr/.env | tail -n 1")" /home/proof/cyfr "$own" "$data"
   }
   check "cyfr down stops the stack first" guest_ssh 'cyfr down'
   # The screen's browser writes its profile in the folder until the screen
@@ -1344,7 +1345,7 @@ active" ]' sh "$GUEST_DIR/vt-after.txt"
   check "it names the folder by its path" transcript_has uninstall "^  every file in /home/proof/cyfr, CYFR's data among them, which this command removes:\$"
   check "the volumes' command it prints removes exactly the stack's volumes" volume_command_names_the_volumes
   check "it names no volume of another project" volume_command_names_no_other_project
-  check "no printed command removes anything else of the person's: it prints the folder's removal as root, ~/.cyfr's where it is still there, the stack's volumes' and that of the AppArmor profile .env names, of the product's shape, each once" \
+  check "no printed command removes anything else of the person's: it prints the folder's removal as root, ~/.cyfr's and the CYFR app's own folder's where each is still there, the stack's volumes' and that of the AppArmor profile .env names, of the product's shape, each once" \
     printed_removals_are_the_product_s
   check "it names the CYFR app among what it removes, and says it removed it" \
     sh -c 'grep -qx "  the CYFR app, the package cyfr-desktop" "$1" && grep -qx "Removed the CYFR app." "$1"' sh "$GUEST_DIR/transcript-uninstall.txt"
