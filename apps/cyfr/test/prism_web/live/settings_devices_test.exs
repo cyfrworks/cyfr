@@ -341,7 +341,7 @@ defmodule PrismWeb.SettingsDevicesTest do
     # A passkey a browser offered for the account asks to be added with its
     # code. The box's own screen approves it on its shell's page, which it
     # opens with the request's public ref alone; any other surface says to
-    # approve it in Your devices, in the CYFR app or on the box, in the
+    # approve it in Settings, under Devices, in the CYFR app or on the box, in the
     # sign-in page's words.
     test "a passkey a browser offered asks to be added, approved on the box's shell by its ref" do
       waiting = %{
@@ -389,7 +389,7 @@ defmodule PrismWeb.SettingsDevicesTest do
                      "only if a browser in front of you shows this same code. If you did not ask " <>
                      "for it, leave it: it is forgotten five minutes after it was asked, and " <>
                      "nothing is added. Asked " <>
-                     "2026-11-14 09:00 UTC Approve it in Your devices, in the CYFR app or on " <>
+                     "2026-11-14 09:00 UTC Approve it in Settings, under Devices, in the CYFR app or on " <>
                      "your CYFR box's screen."
         end
 

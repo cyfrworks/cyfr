@@ -26,7 +26,7 @@ defmodule PrismWeb.LoginLive do
   which sets the session's cookie (`PrismWeb.PasskeyController`). A new
   passkey, which the account pages answer for a browser holding none of
   the account's, is held for a device of the account to add, and the page
-  shows its short code with the way on: approve it in Your devices, in
+  shows its short code with the way on: approve it in Settings, under Devices, in
   the CYFR app or on the box, then sign in with it. The page says the same
   for any account, so it tells nobody who has one here. A sign-in with
   that passkey before a device adds it is refused saying so, with both

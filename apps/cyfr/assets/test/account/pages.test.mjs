@@ -1991,6 +1991,6 @@ describe("ways on", () => {
     assert.equal(sign.match(/recovery code/g).length, 1)
     assert.equal(sign.match(/id="offer-start"/g).length, 1)
     const offer = sign.match(/<section id="offer" hidden>[\s\S]*?<\/section>/)[0]
-    assert.match(offer, /approve that code in Your devices, in the CYFR app or on your CYFR box's screen/)
+    assert.match(offer, /approve that code in Settings, under Devices, in the CYFR app or on your CYFR box's screen/)
   })
 })

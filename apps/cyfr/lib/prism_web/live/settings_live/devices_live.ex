@@ -445,7 +445,7 @@ defmodule PrismWeb.SettingsLive.DevicesLive do
           class="text-xs text-gray-300"
           data-test="pairing-approve-on-box"
         >
-          Approve it in Your devices, in the CYFR app or on your CYFR box's screen.
+          Approve it in Settings, under Devices, in the CYFR app or on your CYFR box's screen.
         </p>
       </div>
     </.card>
