@@ -395,7 +395,7 @@ async function main(chromium) {
     bRead = String(error.message);
   }
   if (!row("allow", atB.landed && typeof bSlug === "string", "B's administrator lands at B with an athanor of their own", { setup: atB, slug: bSlug ?? null, read_error: bRead })) return;
-  await admin.goto(`${B}/a/${encodeURIComponent(`@${bSlug}`)}/settings`);
+  await admin.goto(`${B}/a/${encodeURIComponent(`@${bSlug}`)}/settings/people`);
   await connected(admin);
   await desktopJoined(admin);
   const entry = admin.locator('#door-entry-form input[name="value"]');

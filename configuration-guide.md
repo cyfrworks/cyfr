@@ -10,7 +10,7 @@ with a restart. A **machine setting** is a policy that acts on the whole
 machine: the operator sets it in the environment, read at boot, and no
 administrator changes it. A **platform setting** is a CYFR's own policy,
 stored in its database, and a platform admin changes it on Prism's
-Settings page or through the `settings` tool.
+Settings (**Platform**) or through the `settings` tool.
 
 Several names below concern the reagents and tinctures the server runs and
 opens. A reagent is a small program CYFR runs for you in a sealed sandbox; it reaches only what its manifest declares, and CYFR asks you at each guarded call.
@@ -128,7 +128,7 @@ The log level unset is `info` in a release and `debug` in development.
 
 A setting's value is its variable's, when this server's environment sets
 it; else the stored value; else its default. A variable set in the
-environment **pins** the setting: the Settings page shows the pin and
+environment **pins** the setting: **Settings → Platform** shows the pin and
 refuses to change it, and a pinned value changes with the environment
 at the server's next start.
 
@@ -254,7 +254,7 @@ A stored value that keeps an administrator out, or keeps the server
 from serving, is overruled by the environment: set the setting's
 variable in `.env` and restart the server. On a hosting machine the
 pin holds for every CYFR it serves. The pin is read over the
-stored value, which the Settings page then shows as set in this
+stored value, which that page then shows as set in this
 server's environment, for as long as the variable stays in `.env`:
 keeping it is a complete recovery. Removing it brings the stored value
 back. To be rid of the stored value, remove the variable, restart, and

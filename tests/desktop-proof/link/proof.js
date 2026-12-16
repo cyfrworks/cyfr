@@ -13,7 +13,7 @@
 
 import {net} from "electron"
 
-import {connectTo, makeAccount, prismAt, signInByPhone} from "../account.js"
+import {connectTo, makeAccount, prismAt, signInByPhone, toDevices} from "../account.js"
 import {LOOPBACK, NAME, answerWith, appWindows, atBootstrap, atDevice, childOfFrame, chooserWindow, history, inputs, js, literal, pickFromMenus, press,
   questions, reachedSince, row, rows, run, secondClient, seen, select, submit, waitFor} from "../lib.js"
 
@@ -118,12 +118,12 @@ async function linkPhase() {
   // installation.
   await press("/rail/connect")
   w = await connectTo()
-  await js(w.webContents, `document.querySelector('[data-test="shell-devices"]').click(); 1`)
+  await toDevices(w)
   await waitFor(() => js(w.webContents, `!!document.querySelector('[data-test="pairing-install-entry"]')`), "Devices")
   // The installation's row is named by its code, the one the chooser
   // showed in groups of four.
   const named = "CYFR app " + first.code.replaceAll(" ", "")
-  const installs = () => js(w.webContents, `[...document.querySelectorAll('[data-test="pairing-client-name"]')].map((x) => x.textContent.trim()).filter((t) => t.startsWith("CYFR app"))`)
+  const installs = () => js(w.webContents, `[...document.querySelectorAll('[data-test="device-name"]')].map((x) => x.textContent.trim()).filter((t) => t.startsWith("CYFR app"))`)
   const unlisted = await installs()
   await js(w.webContents, `(() => { const i = document.querySelector('[data-test="pairing-install-entry"]'); i.value = ${literal(first.request)};
     i.dispatchEvent(new Event("input", {bubbles: true})); document.querySelector('[data-test="pairing-install"]').requestSubmit(); return 1 })()`)

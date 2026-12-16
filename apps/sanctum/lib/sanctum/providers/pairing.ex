@@ -61,6 +61,9 @@ defmodule Sanctum.Providers.Pairing do
       when a browser offered it (`asked_at`). A device of the account
       reads one by its `ref`, draws its code, and adds the key with its
       own; nothing here adds it.
+    * `settle` is that device's word that the person decided the one `ref`
+      names, added or refused, after which `waiting` leaves it out; it
+      answers the `ref`.
   """
 
   alias Prima.{Arg, DeviceCert, Operation}
@@ -113,8 +116,9 @@ defmodule Sanctum.Providers.Pairing do
             standing_answer(["removed", "revoked"], "removed for a device, revoked for a passkey")
           ],
           words: %{
-            title: "Remove the device",
-            sentence: "It no longer reaches this CYFR until you allow it again."
+            title: "End its access here",
+            sentence:
+              "It is signed out of this CYFR now. A device stays out unless you allow it again; a passkey can sign in again at once."
           }
         ),
         Operation.new(
@@ -128,7 +132,8 @@ defmodule Sanctum.Providers.Pairing do
           answers: [standing_answer(["revoked"], "revoked: its next hello pairs it anew")],
           words: %{
             title: "Allow the removed device",
-            sentence: "It reaches this CYFR again."
+            sentence:
+              "A device reaches this CYFR again when it next connects. An installation of the CYFR app still has its request to be allowed."
           }
         ),
         Operation.new(
@@ -207,6 +212,30 @@ defmodule Sanctum.Providers.Pairing do
           planes: [:external],
           consent: :interactive,
           answers: [waiting_answer()]
+        ),
+        Operation.new(
+          "pairing",
+          "settle",
+          "Say that a waiting passkey was decided on your device",
+          [
+            Arg.new("ref", :string,
+              required: true,
+              description: "settle: the waiting passkey's ref"
+            )
+          ],
+          kind: :write,
+          planes: [:external],
+          consent: :interactive,
+          answers: [
+            Arg.new("settled", {:record, [text("ref")]},
+              description: "The passkey that waits no more"
+            )
+          ],
+          words: %{
+            title: "Stop showing a waiting passkey",
+            sentence:
+              "Your pages show it no longer. It is added to your account only if a device of yours added it."
+          }
         )
       ],
       description:
@@ -257,6 +286,10 @@ defmodule Sanctum.Providers.Pairing do
       {:record,
        [
          text("client_id"),
+         text("kid",
+           nullable: true,
+           description: "The key of the person's account it stands on, null for an installation"
+         ),
          text("standing"),
          text("source",
            description: "The credential it stands on"
@@ -415,6 +448,14 @@ defmodule Sanctum.Providers.Pairing do
     end
   end
 
+  def handle(%Context{} = ctx, %{"action" => "settle", "ref" => ref})
+      when is_binary(ref) and ref != "" do
+    with :ok <- Sanctum.SignIn.settle(ctx, ref), do: {:ok, %{ref: ref}}
+  end
+
+  def handle(_ctx, %{"action" => "settle"}),
+    do: {:error, {:invalid_argument, "Missing required argument: ref"}}
+
   def handle(_ctx, %{"action" => action}) when action in ["remove", "allow_again"],
     do: {:error, {:invalid_argument, "Missing required argument: client_id"}}
 
@@ -457,6 +498,7 @@ defmodule Sanctum.Providers.Pairing do
   defp listed(client) do
     %{
       client_id: client.client_id,
+      kid: client.kid,
       standing: client.standing,
       source: client.source,
       paired_at: Prima.Time.iso8601(client.paired_at),

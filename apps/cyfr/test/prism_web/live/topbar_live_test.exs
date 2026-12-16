@@ -442,7 +442,7 @@ defmodule PrismWeb.TopbarLiveTest do
     {view, _html} = conn |> log_in_user(test_user()) |> mount_athanor("")
     bar = topbar(view)
 
-    menu = bar |> element("#open-drawer svg path") |> render()
+    menu = bar |> element("#open-settings svg path") |> render()
     search = bar |> element("#open-palette svg path") |> render()
     assert menu != search
 
@@ -490,42 +490,7 @@ defmodule PrismWeb.TopbarLiveTest do
     refute has_element?(bar, "[data-topbar-menu]")
   end
 
-  # Walk 20, D3: the menu opened with the focus left behind it.
-  test "the menu is a sheet the browser shows modal, closed until its button opens it",
-       %{conn: conn} do
-    {view, _html} = conn |> log_in_user(test_user()) |> mount_athanor("/settings")
-
-    assert has_element?(
-             view,
-             ~s|dialog#drawer[phx-hook="Sheet"][data-closed][data-cancel]:not([open])|
-           )
-
-    assert has_element?(view, ~s(#drawer [phx-hook="Phoenix.FocusWrap"] [data-sheet] a))
-
-    js = fn view, selector, name ->
-      [js] =
-        view
-        |> render()
-        |> LazyHTML.from_fragment()
-        |> LazyHTML.query(selector)
-        |> LazyHTML.attribute(name)
-
-      Jason.decode!(js)
-    end
-
-    assert [["dispatch", %{"event" => "cyfr:open-sheet", "to" => "#drawer"}]] =
-             js.(topbar(view), "#open-drawer", "phx-click")
-
-    for {selector, name} <- [
-          {"#drawer", "data-cancel"},
-          {~s(#drawer [aria-label="Close menu"]), "phx-click"}
-        ] do
-      assert [["dispatch", %{"event" => "cyfr:close-sheet", "to" => "#drawer"}]] =
-               js.(view, selector, name)
-    end
-  end
-
-  test "the dev desktop keeps its Open menu at every width", %{conn: conn} do
+  test "the dev desktop keeps its Settings button at every width", %{conn: conn} do
     user = test_user()
     conn = log_in_user(conn, user)
     {:ok, row} = Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), user.user_id)
@@ -541,35 +506,45 @@ defmodule PrismWeb.TopbarLiveTest do
       bar
       |> render()
       |> LazyHTML.from_fragment()
-      |> LazyHTML.query("#open-drawer")
+      |> LazyHTML.query("#open-settings")
       |> LazyHTML.attribute("class")
 
     refute class =~ "hidden"
   end
 
-  test "the drawer's Search row names the shortcut for each keyboard, and a row opens the person's threads",
-       %{conn: conn} do
+  test "Settings' Search row names the shortcut for each keyboard", %{conn: conn} do
     {view, _html} = conn |> log_in_user(test_user()) |> mount_athanor("/settings")
-    doc = view |> render() |> LazyHTML.from_fragment()
-
-    search = doc |> LazyHTML.query("#drawer-search")
+    search = view |> render() |> LazyHTML.from_fragment() |> LazyHTML.query("#settings-search")
 
     assert search |> LazyHTML.query("[class*=\"html[data-mac]_&]:hidden\"]") |> LazyHTML.text() ==
              "Ctrl+Shift+K"
 
     assert search |> LazyHTML.query("[class*=\"html[data-mac]_&]:inline\"]") |> LazyHTML.text() ==
              "⌘⇧K"
+  end
 
-    [threads] = doc |> LazyHTML.query("#drawer-threads") |> Enum.to_list()
-    assert LazyHTML.text(threads) =~ "Your threads"
+  test "each administrator is told they administer this CYFR until they close it, and nobody else is",
+       %{conn: conn} do
+    notice = ~s(#administers a[href$="/settings/setup"])
 
-    assert [_hide | pushes] =
-             threads |> LazyHTML.attribute("phx-click") |> hd() |> Jason.decode!()
+    for _administrator <- 1..2 do
+      ops = test_user()
+      {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
+      conn = log_in_user(conn, ops)
+      {view, _html} = mount_athanor(conn, "/vault")
+      assert view |> topbar() |> has_element?(notice, "You administer this CYFR")
 
-    assert [
-             ["push", %{"event" => "open", "target" => "#aqua-panel-root"}],
-             ["push", %{"event" => "back", "target" => "#aqua-panel-root"}]
-           ] = Enum.filter(pushes, &match?(["push", _], &1))
+      # A look at the setup page leaves it: only its × takes it away.
+      {setup, _html} = mount_athanor(conn, "/settings/setup")
+      assert setup |> topbar() |> has_element?(notice)
+      setup |> topbar() |> element("#administers-close") |> render_click()
+      refute setup |> topbar() |> has_element?("#administers")
+      {view, _html} = mount_athanor(conn, "/vault")
+      refute view |> topbar() |> has_element?("#administers")
+    end
+
+    {view, _html} = conn |> log_in_user(test_user()) |> mount_athanor("/vault")
+    refute view |> topbar() |> has_element?("#administers")
   end
 
   test "a tincture's request in flight is badged as a tincture's", %{conn: conn} do

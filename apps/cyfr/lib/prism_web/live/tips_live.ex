@@ -22,8 +22,8 @@ defmodule PrismWeb.TipsLive do
     {"aqua", "/aqua#aqua-programs"},
     {"canvases", "/aqua?canvases=1"},
     {"cards", "/"},
-    {"modes", "/settings"},
-    {"people", "/settings"},
+    {"modes", "/settings/preferences"},
+    {"people", "/settings/people"},
     {"keys", "/api-keys"},
     {"failures", "/executions"}
   ]
@@ -97,7 +97,7 @@ defmodule PrismWeb.TipsLive do
         <p>
           <strong>lite</strong>
           shows the pages for everyday work. <strong>dev</strong>
-          adds a side menu with the pages for building and looking closer: Executions, the
+          adds icons to Settings, the pages for building and looking closer: Executions, the
           Compendium, Builds and more. What you may do is the same in both, and a page's link
           opens it in either.
         </p>
@@ -108,9 +108,14 @@ defmodule PrismWeb.TipsLive do
         </p>
       </.tip>
 
-      <.tip id="people" title="Letting people in" athanor_route={@athanor_route}>
-        <p>
-          An administrator lets people into this CYFR from Settings:
+      <.tip
+        id="people"
+        title="Letting people in"
+        athanor_route={@athanor_route}
+        show={@context.platform_admin}
+      >
+        <p :if={@context.platform_admin}>
+          An administrator lets people into this CYFR from People, in Settings:
           <strong>Create an invitation link</strong>
           makes a link that lets one new person in, once, within seven days, and the
           <strong>Server allowlist</strong> decides who may sign in at all.
@@ -119,9 +124,9 @@ defmodule PrismWeb.TipsLive do
           Anyone brings people into a thread from the thread itself: <strong>Add someone by name</strong>, or
           <strong>Invitation link</strong> for someone who is not here yet.
         </p>
-        <p>
+        <p :if={@context.platform_admin}>
           While CYFR has no browser address, an invitation link for a browser opens only on this
-          computer: <code>cyfr access browser</code>
+          computer: <code>cyfr access</code>
           gives it one. Someone who uses the CYFR app comes in by this CYFR's link, with the
           request their app shows.
         </p>
@@ -159,7 +164,7 @@ defmodule PrismWeb.TipsLive do
           such as a fetch that finds no page, completes its run: open the run and its
           <strong>Output</strong> says what the reagent answered.
         </p>
-        <p>Executions is in dev's side menu, and "Show me" opens it in lite too.</p>
+        <p>Executions is in Settings in dev, and "Show me" opens it in lite too.</p>
       </.tip>
 
       <.live_component
@@ -174,6 +179,11 @@ defmodule PrismWeb.TipsLive do
   attr :id, :string, required: true
   attr :title, :string, required: true
   attr :athanor_route, :string, default: nil
+
+  attr :show, :boolean,
+    default: true,
+    doc: "whether the place it describes is one this person may open"
+
   slot :inner_block, required: true
 
   defp tip(assigns) do
@@ -187,6 +197,7 @@ defmodule PrismWeb.TipsLive do
           {render_slot(@inner_block)}
         </div>
         <.link
+          :if={@show}
           navigate={PrismWeb.Nav.href(@to, @athanor_route)}
           id={"tip-" <> @id <> "-show"}
           class="inline-block text-sm text-blue-400 hover:underline"

@@ -30,7 +30,8 @@
 // panel closing removes it.
 //
 // `AquaPanelKeys`, on the panel's root, which is drawn open or closed,
-// sends `toggle` on Ctrl+J while no modal prompt is open, and takes the
+// sends `toggle` on Ctrl+J while no modal prompt is open and Settings does
+// not cover it, and takes the
 // server's `aqua:list`: in the hand it sends `back`, so the sheet shows
 // the list; on the desk, where the list always stands, it puts the focus
 // in the list's search. In the hand, while the open panel shows the list
@@ -59,6 +60,7 @@
 // takes every line away with it: none stays with nothing left to fade it.
 
 import {afloat, area, postureFor, pulled, settled, sheet} from "./geometry.js"
+import {settingsOpen} from "../hooks/settings_window.js"
 import {localTimes} from "../system_layer/index.js"
 
 const TOP_BAR = "topbar"
@@ -387,6 +389,7 @@ export const AquaPanelKeys = {
       }
       if (!isToggle(event) || modalOpen()) return
       event.preventDefault()
+      if (settingsOpen()) return
       const sheet = this.el.querySelector("#aqua-panel-sheet")
       // Closing from inside the panel gives focus back to its button, as
       // Escape does; a close from the page leaves focus where it was.

@@ -627,7 +627,7 @@ const ACTIVE_APP = '[data-canvas-frame][data-canvas-active="true"]';
 const activeApp = (page) => page.$(ACTIVE_APP).then((el) => el !== null).catch(() => false);
 
 // A point of the shelf's own stretch, at its midline left of its right end
-// (#shelf-end, the gear and Aqua's one button, the shell's own and no part of
+// (#shelf-end, Aqua's one button, the shell's own and no part of
 // the shelf), where no button or link is: a press there is the shelf's.
 const shelfStretch = (page) =>
   page.evaluate(() => {
@@ -1416,10 +1416,9 @@ async function stepAquaAfloat(page, name, viewport) {
 // aqua_docked: on the desk Aqua's panel, opened from its button, is docked
 // at the screen's right edge from under the top bar to the foot: the
 // desktop's area, its shelf with it, ends at the panel's left edge, the
-// shelf's gear and the panel's button stay where the browser's hit test
-// finds them, and Settings opened from the gear ends there too with its
-// close found and its side menu folded (the page, a size container, is too
-// narrow for it; the top bar's menu holds the same pages); closed, the area
+// panel's button stays where the browser's hit test
+// finds it, and Settings opened from the top bar covers the panel and all
+// else with its close found; closed, the area
 // reaches the window's right edge again. In
 // the hand the panel is the sheet across the screen and the area keeps its
 // width.
@@ -1458,25 +1457,20 @@ async function stepAquaDocked(page, name, viewport) {
   await page.waitForSelector("#aqua-panel-sheet");
   await painted();
   const open = await edges();
-  const reach = hand ? null : { gear: await found("#shelf-gear"), button: await found("#aqua-panel-button") };
+  const reach = hand ? null : { settings: await found("#open-settings"), button: await found("#aqua-panel-button") };
 
-  // Settings, from the gear, only when the gear is there to press.
+  // Settings, from the top bar, only when its button is there to press.
   let settings = null;
-  if (!hand && reach.gear) {
-    await page.click("#shelf-gear");
+  if (!hand && reach.settings) {
+    await page.click("#open-settings");
     await page.waitForSelector("#settings-overlay", { timeout: 15_000 });
     await painted();
-    const menu = await page.evaluate(() => {
-      const nav = document.querySelector("#settings-overlay > nav");
-      return nav ? getComputedStyle(nav).display : null;
-    });
-    settings = { page: (await edges()).page, close: await found("#settings-close"), side_menu: menu };
+    settings = { page: (await edges()).page, close: await found("#settings-close") };
     await page.click("#settings-close");
     await page.waitForSelector("#settings-overlay", { state: "detached", timeout: 15_000 });
   }
 
-  // Beside the open panel, the pages and the shelf whose controls it once
-  // covered: no control is under it, cut off or out of reach.
+  // In the open panel, no control is cut off or out of reach.
   const beside = hand ? null : await besideDocked(page);
 
   await page.locator("#aqua-panel-close").click();
@@ -1488,9 +1482,9 @@ async function stepAquaDocked(page, name, viewport) {
   const docked = hand
     ? p !== null && p.left === 0 && p.right === open.width && open.area.right === open.width
     : p !== null && p.right === open.width && p.top === open.topbar.bottom && p.bottom === open.height &&
-      open.area.right === p.left && open.shelf.right <= p.left && reach.gear && reach.button &&
-      settings !== null && settings.page !== null && settings.page.right <= p.left && settings.close &&
-      settings.side_menu !== "flex" && beside.held;
+      open.area.right === p.left && open.shelf.right <= p.left && reach.settings && reach.button &&
+      settings !== null && settings.page !== null && settings.page.left === 0 && settings.page.top === 0 &&
+      settings.page.right === open.width && settings.page.bottom === open.height && settings.close && beside.held;
   const held = closed.area.right === closed.width && docked && after.area.right === after.width;
   note("aqua_docked", name, held, {
     viewport: `${viewport.width}x${viewport.height}`,
@@ -1504,8 +1498,7 @@ async function stepAquaDocked(page, name, viewport) {
 
 // Each control under `root` (a selector) that the page draws, scrolled to
 // as a person would scroll to it: its name and whether the browser's hit
-// test at its middle finds it; and whether the page (the closest element
-// that scrolls) scrolls sideways. A control the hit test misses is under
+// test at its middle finds it. A control the hit test misses is under
 // something, the panel or a part of its own page, or cut off.
 const reachedUnder = (page, root, selector) => page.evaluate(([rootSel, sel]) => {
   const scope = document.querySelector(rootSel);
@@ -1518,85 +1511,16 @@ const reachedUnder = (page, root, selector) => page.evaluate(([rootSel, sel]) =>
     const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
     return { control: name(e), hit: !!(at && (at === e || e.contains(at))) };
   });
-  const main = scope.closest("#settings-overlay") && document.querySelector("#settings-overlay main");
-  return { controls, sideways: main ? main.scrollWidth - main.clientWidth : 0 };
+  return { controls };
 }, [root, selector]);
 
-// Two boxes that share any area.
-const meet = (a, b) => !!a && !!b && a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1;
-
-// The Aqua page's program rows: each program, the boxes of its state's
-// words, its button's box and whether the hit test at its middle finds it.
-const programRows = (page) => page.evaluate(() => [...document.querySelectorAll("[id^=aqua-program-]")].map((row) => {
-  const box = (r) => r && { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
-  const state = row.querySelector("[data-test=program-state]");
-  const range = document.createRange();
-  if (state) range.selectNodeContents(state);
-  const button = row.querySelector("button, a");
-  const b = button && button.getBoundingClientRect();
-  const at = b && document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
-  return {
-    program: row.id.replace("aqua-program-", ""),
-    words: state ? [...range.getClientRects()].map(box) : [],
-    button: box(b),
-    hit: !!(at && (at === button || button.contains(at))),
-  };
-}));
-
-// Beside the docked panel, at the desk's viewport: Files with a folder of a
-// long name and a file opened in its preview, every row's actions, the
-// preview's own and the page reached, the page scrolling no way sideways;
-// the Aqua page, each program row's state clear of its button, the button
-// reached, and its prompt editor's Close, Cancel and Save reached; a chat
-// in the panel with its invitation form open, its fields and Make the link
-// reached at 1024 and at the desk's viewport, the form following the
-// panel's width. The file
-// is a playground page of a thread of the step's own (`playground`), which
-// no frame shows. The shelf beside the panel while a canvas has fallen back
-// is crash_fallback's (`fallenBesideDocked`).
+// In the docked panel, on the desk: a chat with its invitation form open,
+// its fields and Make the link reached at 1024 and at the desk's viewport,
+// the form following the panel's width. The shelf beside the panel while a
+// canvas has fallen back is crash_fallback's (`fallenBesideDocked`).
 async function besideDocked(page) {
   const all = (r) => !!r && r.controls.length > 0 && r.controls.every((c) => c.hit);
-  const files = await makeThread("docked-files", "t:local.canvas");
-  const wrote = await ask({ op: "playground", thread: files.id });
-  if (!wrote || typeof wrote.written !== "string") throw new Error(`the playground page was not written: ${JSON.stringify(wrote)}`);
-  const folder = wrote.written.split("/").slice(0, -1).join("/");
-  const onPage = async (path) => {
-    await page.goto(`${SHELL_URL}${path}`);
-    await page.waitForSelector("#settings-overlay main", { timeout: 30_000 });
-    await page.waitForSelector("#aqua-panel-sheet", { timeout: 30_000 });
-    await page.waitForSelector(".phx-connected", { timeout: 30_000 });
-  };
-
-  await onPage(`/files?${new URLSearchParams({ p: folder.split("/").slice(0, -1).join("/") })}`);
-  await page.waitForSelector("#files-entries");
-  const longName = await reachedUnder(page, "#files-entries", "a, button, input");
-  await onPage(`/files?${new URLSearchParams({ p: folder })}`);
-  await page.click("#files-entries [phx-click=open]");
-  await page.waitForSelector("#files-open");
-  const preview = await reachedUnder(page, "#settings-overlay main", "#files-entries :is(a, button, input), #files-open :is(a, button)");
-
-  await onPage("/aqua");
-  // The program rows at the desk's viewport and at a wider one, where the
-  // page beside the panel once kept two columns too narrow for them.
   const viewport = page.viewportSize();
-  const programs = [];
-  for (const width of [viewport.width, 1440]) {
-    await page.setViewportSize({ width, height: viewport.height });
-    await page.waitForFunction((w) => window.innerWidth === w, width);
-    for (const row of await programRows(page)) {
-      programs.push({ width, program: row.program, hit: row.hit, clear: !row.words.some((w) => meet(w, row.button)) });
-    }
-  }
-  await page.setViewportSize(viewport);
-  await page.waitForFunction((w) => window.innerWidth === w, viewport.width);
-  await page.click("[phx-click=editor_edit_prompt]");
-  await page.waitForSelector("#prompt-editor button[type=submit]", { state: "visible" });
-  await lib.waitFor(() => page.evaluate(() => getComputedStyle(document.getElementById("prompt-editor")).opacity === "1" || null),
-    { timeoutMs: 5_000, what: "the prompt editor drawn" });
-  const editor = await reachedUnder(page, "#prompt-editor", "button");
-  await page.locator("#prompt-editor button", { hasText: "Cancel" }).click();
-  await page.waitForSelector("#prompt-editor", { state: "detached" });
-
   const made = await ask({ op: "shared", action: "create", arguments: { title: "Docked chat" } });
   if (!OK(made)) throw new Error(`the docked chat was not made: ${JSON.stringify(made)}`);
   await pressInList(page, `#shared-thread-${made.ok.id} button`);
@@ -1616,15 +1540,11 @@ async function besideDocked(page) {
 
   await openShell(page);
   await page.waitForSelector("#aqua-panel-sheet");
-  await showCanvas(page, "start");
-  await archiveThread(page, "docked-files");
 
-  const held = all(longName) && longName.sideways <= 0 && all(preview) && preview.sideways <= 0 &&
-    programs.length > 0 && programs.every((r) => r.hit && r.clear) && all(editor) &&
-    invite.length === 2 && invite.every((r) => all(r) && r.controls.some((c) => c.control === "Make the link"));
+  const held = invite.length === 2 && invite.every((r) => all(r) && r.controls.some((c) => c.control === "Make the link"));
   return {
     held,
-    detail: { files: { long_name: longName, preview }, aqua: { programs, prompt_editor: editor }, chat: { invite } },
+    detail: { chat: { invite } },
   };
 }
 
@@ -2895,9 +2815,9 @@ async function stepWindows(page, name, viewport) {
   const frame = await page.$eval(wrapperSel, (e) => e.getAttribute("data-canvas-frame"));
   const wrapper = `[data-canvas-frame="${frame}"]`;
   const before = await layoutRead();
-  // The shelf stays above the window: nothing stands over its gear.
-  const reach = await boxesOn(page, { gear: "#shelf-gear" }, ["gear"]);
-  const shelfOnTop = !!reach && reach.hit.gear === true;
+  // The shelf stays above the window: nothing stands over Aqua's button.
+  const reach = await boxesOn(page, { aqua: "#aqua-panel-button" }, ["aqua"]);
+  const shelfOnTop = !!reach && reach.hit.aqua === true;
 
   // Drag the window by its title bar, 200 pixels left and 40 down.
   const title = await boxOn(page, `${wrapper} .canvas-app-name`);
@@ -2923,7 +2843,7 @@ async function stepWindows(page, name, viewport) {
 
   note("window_drag", name,
     shelfOnTop && shieldMidDrag && read !== null && read.placement === "window" && read.geometry.x < 5000,
-    { shelf_on_top: shelfOnTop, gear: reach && reach.boxes.gear, shield_mid_drag: shieldMidDrag, before: { revision: before.revision, geometry: "5000 0 5000 10000" }, drawn, read_back: read });
+    { shelf_on_top: shelfOnTop, aqua: reach && reach.boxes.aqua, shield_mid_drag: shieldMidDrag, before: { revision: before.revision, geometry: "5000 0 5000 10000" }, drawn, read_back: read });
 
   // What covers the canvas: the window's rectangle, in the canvas frame's
   // own pixels, and nothing else.
@@ -3212,24 +3132,23 @@ async function stepCrashFallback(page, name, viewport) {
   const windowBefore = desk ? await lib.waitFor(() => shownWindow(page), { timeoutMs: 30_000, what: "the crash canvas's window" }) : null;
   const aquaBefore = await aquaState(page);
   const line = await fallbackNotice(page, 40_000);
-  // The line stands in the shelf's strip, level with the Devices chip after
-  // which it stands, over none of the shelf's own controls, the Devices
-  // chip nor the buttons at the shelf's right end (#shelf-end), and under
-  // nothing.
+  // The line stands in the shelf's strip, level with Aqua's button before
+  // which it stands, over none of the shelf's own controls nor the button at
+  // the shelf's right end (#shelf-end), and under nothing.
   const strip = await boxesOn(page, {
-    notice: "#system-layer-desktop-notice", shelf: "#canvas-shelf", devices: "#shell-devices",
+    notice: "#system-layer-desktop-notice", shelf: "#canvas-shelf", aqua: "#aqua-panel-button",
   }, ["notice"]);
   const s = (strip && strip.boxes) || {};
-  const controls = await page.$$eval("#canvas-shelf button, #shell-devices, #shelf-end .shelf-end-button", (els) =>
+  const controls = await page.$$eval("#canvas-shelf button, #shelf-end .shelf-end-button", (els) =>
     els.filter((e) => e.getClientRects().length > 0).map((e) => {
       const r = e.getBoundingClientRect();
       return { control: e.id || e.getAttribute("aria-label") || e.getAttribute("data-canvas") || e.tagName, x: r.x, y: r.y, width: r.width, height: r.height };
     })).catch(() => null);
   const under = (controls || []).filter((c) => overlap(s.notice, c)).map((c) => c.control);
   const centre = (box) => box.y + box.height / 2;
-  const inStrip = !!(s.notice && s.shelf && s.devices) && Array.isArray(controls) && controls.length > 1 &&
+  const inStrip = !!(s.notice && s.shelf && s.aqua) && Array.isArray(controls) && controls.length > 0 &&
     s.notice.y >= s.shelf.y - 1 && s.notice.y + s.notice.height <= s.shelf.y + s.shelf.height + 1 &&
-    near(centre(s.notice), centre(s.devices), 1) && s.notice.x >= s.devices.x + s.devices.width - 1 &&
+    near(centre(s.notice), centre(s.aqua), 1) && s.notice.x + s.notice.width <= s.aqua.x + 1 &&
     under.length === 0 && strip.hit.notice === true;
   const marks = await instrument(page);
   // The loads of each frame since the switch, by place: the validation
@@ -4195,9 +4114,10 @@ async function stepDisconnect(page, name, proxy, viewport) {
   await showCanvas(page, "start");
 }
 
-// page_reload: Settings opened from the shelf's gear over a workspace
+// page_reload: Settings opened from the top bar over a workspace
 // thread's canvas and the page reloaded: the same thread's canvas is under
-// the page, and the page's close leaves that thread's address.
+// the page, Tab stays in the page, and Escape closes it and nothing under
+// it, leaving that thread's address and the window open over its canvas.
 async function stepPageReload(page, name) {
   const shownName = () => shownThread(page).then((t) => t && t.name).catch(() => null);
   // Addresses compared decoded: the browser shows the athanor's `@` as it
@@ -4212,7 +4132,7 @@ async function stepPageReload(page, name) {
 
   await showCanvas(page, "markets");
   const atThread = await atPath(thread, "the address of markets");
-  await page.click("#shelf-gear");
+  await page.click("#open-settings");
   const opened = await atPath(settings, "the Settings page's address");
   await page.waitForSelector("#settings-overlay", { timeout: 15_000 });
 
@@ -4224,17 +4144,29 @@ async function stepPageReload(page, name) {
   const underName = await shownName();
   const reloadedAt = path();
 
-  await page.click("#settings-close");
+  const windowUnder = await shownWindow(page);
+  const tabbed = [];
+  for (let i = 0; i < 60; i++) {
+    tabbed.push(await page.evaluate(() => !!document.activeElement?.closest("#settings-overlay")));
+    await page.keyboard.press(i % 3 === 2 ? "Shift+Tab" : "Tab");
+  }
+  const keptFocus = tabbed.every(Boolean);
+
+  await page.keyboard.press("Escape");
   const closedAt = await atPath(thread, "the close leaving the address of markets");
   const after = await lib.waitFor(async () => ((await shownName()) === "markets" ? true : null),
     { timeoutMs: 15_000, stepMs: 100, what: "markets shown after the close" }).then(() => true, () => false);
   const overlay = await page.$("#settings-overlay").then((el) => el !== null).catch(() => null);
 
-  note("page_reload", name, atThread && opened && reloadedAt === settings && under && closedAt && after && overlay === false,
+  const windowAfter = await shownWindow(page);
+  const windowKept = JSON.stringify(windowAfter) === JSON.stringify(windowUnder);
+
+  note("page_reload", name, atThread && opened && reloadedAt === settings && under && keptFocus && closedAt && after && overlay === false && windowKept,
     {
       before: { thread: "markets", at_its_address: atThread, settings_opened: opened },
       reloaded: { at_settings: reloadedAt === settings, canvas_under: underName },
-      closed: { at_markets_address: closedAt, address_is: closedAt ? "markets" : path() === daily ? "the daily thread's" : "another", shows: after ? "markets" : await shownName(), page_gone: overlay === false },
+      keyboard: { tab_stays_in_settings: keptFocus },
+      closed: { by: "Escape", window: { before: windowUnder, after: windowAfter }, at_markets_address: closedAt, address_is: closedAt ? "markets" : path() === daily ? "the daily thread's" : "another", shows: after ? "markets" : await shownName(), page_gone: overlay === false },
     });
 }
 

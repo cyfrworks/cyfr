@@ -701,12 +701,12 @@ defmodule PrismWeb.SystemLayerTest do
     test "is not drawn and is refused as :invalid_prompt", %{view: view} do
       malformed = [
         {"m2", %{id: "m2", kind: :teleport, action: nil, subject: %{}}},
-        {"m3", %{id: "m3", kind: :pairing, action: :grant, subject: %{}}},
+        {"m3", %{id: "m3", kind: :share, action: :grant, subject: %{}}},
         {"m4", %{plain("m4") | action: :everything}},
         {"m5", %{id: "m5", kind: :credential_entry, action: :credential_entry, subject: %{}}},
         {"m6", %{id: "m6", kind: :safe_mode, action: nil, subject: %{reason: :crashed}}},
         {"m7", Map.put(plain("m7"), :operation, "vault.delete")},
-        {nil, %{kind: :pairing}},
+        {nil, %{kind: :share}},
         {nil, "sign in please"}
       ]
 
@@ -2817,9 +2817,6 @@ defmodule PrismWeb.SystemLayerTest do
            },
            "Offer this key to everyone on this CYFR or to one of your threads. They allow it " <>
              "to what they run, and confirming it here is a fresh confirmation."},
-        pairing:
-          {%{id: "k-pairing", kind: :pairing, action: :pairing_revocation, subject: %{}},
-           "Remove a device from this CYFR"},
         request: {request_prompt("k-request"), "Nothing runs until you approve."},
         # A confirmation's sentence is its operation's declared one.
         confirmation: {confirmation, "Whoever holds it acts as you, within its scope"},
@@ -3104,204 +3101,5 @@ defmodule PrismWeb.SystemLayerTest do
       )
 
     prompt
-  end
-
-  describe "the Devices list" do
-    # This CYFR owns only its own bindings: each row removes its client
-    # here, a removed device is allowed again beside it, and the list names
-    # the two removals apart: from this CYFR, and its key from the account.
-    test "names this CYFR's removal by each row's kind apart from removing the key everywhere" do
-      device = %{
-        client_id: "pcl_device",
-        standing: "active",
-        source: "device_cert",
-        display_name: "cyfr on mira-laptop",
-        paired_at: "2026-11-07T09:00:00Z"
-      }
-
-      removed = %{
-        client_id: "pcl_removed",
-        standing: "removed",
-        source: "device_cert",
-        display_name: "old box",
-        paired_at: "2026-11-06T09:00:00Z"
-      }
-
-      passkey = %{
-        client_id: "pcl_passkey",
-        standing: "active",
-        source: "passkey",
-        paired_at: "2026-11-07T09:00:00Z"
-      }
-
-      html =
-        render_component(&PrismWeb.SystemLayer.Pairing.devices/1,
-          prompt_id: "pairing-1",
-          pairing: %{clients: {:ok, [device, removed, passkey]}},
-          myself: nil,
-          button_class: ""
-        )
-
-      doc = LazyHTML.from_fragment(html)
-
-      controls =
-        for row <- Enum.to_list(LazyHTML.query(doc, ~s([data-test="pairing-client"]))) do
-          [id] = LazyHTML.attribute(row, "data-client")
-
-          buttons =
-            for button <- Enum.to_list(LazyHTML.query(row, "button")),
-                do:
-                  {hd(LazyHTML.attribute(button, "phx-click")),
-                   String.trim(LazyHTML.text(button))}
-
-          {id, buttons}
-        end
-
-      assert controls == [
-               {"pcl_device", [{"pairing_remove", "Remove from this CYFR"}]},
-               {"pcl_removed", [{"pairing_allow_again", "Allow again"}]},
-               {"pcl_passkey", [{"pairing_remove", "Sign out this passkey"}]}
-             ]
-
-      [scope] =
-        doc
-        |> LazyHTML.query(~s([data-client="pcl_removed"] [data-test="pairing-scope"]))
-        |> Enum.to_list()
-
-      assert String.trim(LazyHTML.text(scope)) ==
-               "Removed from this CYFR: its key cannot connect here until you allow it again. " <>
-                 "Your passkey still signs you in here on that device."
-
-      assert doc
-             |> LazyHTML.query(~s([data-test="pairing-account"]))
-             |> LazyHTML.text()
-             |> String.replace(~r/\s+/, " ")
-             |> String.trim() ==
-               "Removing a device from this CYFR keeps that device's key out of this CYFR " <>
-                 "alone, until you allow it again. It signs no one out of your account: the " <>
-                 "key stays on it, and on that device your passkey still signs you in here. A " <>
-                 "device that was offline is first told this CYFR no longer takes it, and at " <>
-                 "its next unlock that it was removed here. Removing its key from your account " <>
-                 "ends it everywhere: Keys on your account, in Settings, links to your account " <>
-                 "page, where you do that."
-
-      refute html =~ "Revoke"
-      PrismWeb.Vocabulary.refute_vocabulary(html)
-    end
-
-    # A passkey a browser offered for the account asks to be added with its
-    # code. The box's own screen approves it on its shell's page, which it
-    # opens with the request's public ref alone; any other surface says to
-    # approve it in Your devices, in the CYFR app or on the box, in the
-    # sign-in page's words.
-    test "a passkey a browser offered asks to be added, approved on the box's shell by its ref" do
-      waiting = %{
-        ref: "ref-1",
-        code: "90536cacfa867215",
-        key: %{"kid" => "sha256:90536cacfa8672157599f6dd36c2c3dce193843adce2d895e6ae0a6b59dde141"},
-        asked_at: "2026-11-14T09:00:00Z"
-      }
-
-      for shell <- [true, false] do
-        html =
-          render_component(&PrismWeb.SystemLayer.Pairing.devices/1,
-            prompt_id: "pairing-1",
-            pairing: %{clients: {:ok, []}, waiting: {:ok, [waiting]}},
-            shell: shell,
-            myself: nil,
-            button_class: ""
-          )
-
-        doc = LazyHTML.from_fragment(html)
-        [offer] = Enum.to_list(LazyHTML.query(doc, ~s([data-test="pairing-waiting"])))
-        text = offer |> LazyHTML.text() |> String.replace(~r/\s+/, " ") |> String.trim()
-
-        assert LazyHTML.attribute(offer, "data-ref") == ["ref-1"]
-
-        approve = LazyHTML.query(offer, ~s([data-test="pairing-approve"]))
-
-        if shell do
-          assert LazyHTML.attribute(approve, "href") == [
-                   "http://127.0.0.1:7340/passkey?ref=ref-1"
-                 ]
-
-          assert LazyHTML.attribute(approve, "target") == ["_blank"]
-
-          assert text ==
-                   "A browser asks to add a passkey Its code is 90536cacfa867215. Approve it " <>
-                     "only if a browser in front of you shows this same code. If you did not ask " <>
-                     "for it, leave it: it is forgotten five minutes after it was asked, and " <>
-                     "nothing is added. Asked " <>
-                     "2026-11-14 09:00 UTC Approve"
-        else
-          assert Enum.empty?(approve)
-
-          assert text ==
-                   "A browser asks to add a passkey Its code is 90536cacfa867215. Approve it " <>
-                     "only if a browser in front of you shows this same code. If you did not ask " <>
-                     "for it, leave it: it is forgotten five minutes after it was asked, and " <>
-                     "nothing is added. Asked " <>
-                     "2026-11-14 09:00 UTC Approve it in Your devices, in the CYFR app or on " <>
-                     "your CYFR box's screen."
-        end
-
-        PrismWeb.Vocabulary.refute_vocabulary(html)
-      end
-    end
-
-    test "the times are the browser's to show in its own time zone, a passkey's says it is its first " <>
-           "sign-in, and an unencrypted device is told what to do" do
-      device = %{
-        client_id: "pcl_box",
-        standing: "active",
-        source: "device_cert",
-        display_name: "CYFR box",
-        holder_kind: "chip",
-        paired_at: "2026-11-07T09:00:00Z",
-        certificate_expires_at: "2026-11-08T09:00:00Z",
-        storage: %{root: "unencrypted", data: "encrypted"}
-      }
-
-      # A passkey's row is written at its first sign-in here and never
-      # again, so its time is that sign-in's, and the row says so.
-      passkey = %{
-        client_id: "pcl_passkey",
-        standing: "active",
-        source: "passkey",
-        paired_at: "2026-11-06T22:15:00Z"
-      }
-
-      html =
-        render_component(&PrismWeb.SystemLayer.Pairing.devices/1,
-          prompt_id: "pairing-1",
-          pairing: %{clients: {:ok, [device, passkey]}, waiting: {:ok, []}},
-          myself: nil,
-          button_class: ""
-        )
-
-      doc = LazyHTML.from_fragment(html)
-      times = LazyHTML.query(doc, "time[data-local]")
-
-      assert LazyHTML.attribute(times, "datetime") == [
-               "2026-11-07T09:00:00Z",
-               "2026-11-08T09:00:00Z",
-               "2026-11-06T22:15:00Z"
-             ]
-
-      [_device, passkey_row] =
-        Enum.to_list(LazyHTML.query(doc, ~s([data-test="pairing-client"])))
-
-      assert passkey_row |> LazyHTML.text() |> String.replace(~r/\s+/, " ") =~
-               "First signed in here 2026-11-06 22:15 UTC"
-
-      [storage] = Enum.to_list(LazyHTML.query(doc, ~s([data-test="pairing-storage"])))
-
-      assert storage |> LazyHTML.text() |> String.replace(~r/\s+/, " ") |> String.trim() ==
-               "This device keeps data unencrypted: whoever takes it reads what is on its " <>
-                 "system disk, which is not encrypted. Keep the device where only people you " <>
-                 "trust can reach it, or install its system again with disk encryption turned on."
-
-      assert Enum.empty?(LazyHTML.query(doc, ~s([data-test="pairing-waiting"])))
-    end
   end
 end

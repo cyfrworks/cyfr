@@ -8,7 +8,6 @@ import IframeBridge from "./hooks/iframe_bridge"
 import CommandPalette from "./hooks/command_palette"
 import ShellPage from "./hooks/shell_page"
 import PageLoadingIndicator from "./hooks/page_loading_indicator"
-import OptimisticNav from "./hooks/optimistic_nav"
 import Thread from "./hooks/thread"
 import AquaChat from "./hooks/aqua_chat"
 import {AquaFloat, AquaPanel, AquaPanelKeys} from "./aqua_panel"
@@ -17,6 +16,7 @@ import FlashAutoHide from "./hooks/flash_auto_hide"
 import Terminal from "./hooks/terminal"
 import WorkspaceStream from "./hooks/workspace_stream"
 import Sheet from "./hooks/sheet"
+import SettingsWindow from "./hooks/settings_window"
 import Canvas from "./canvas/index"
 import SystemLayer, {LocalTimes} from "./system_layer/index"
 import {completeUnlock} from "./device_unlock"
@@ -37,11 +37,11 @@ Hooks.IframeBridge = IframeBridge
 Hooks.CommandPalette = CommandPalette
 Hooks.ShellPage = ShellPage
 Hooks.PageLoadingIndicator = PageLoadingIndicator
-Hooks.OptimisticNav = OptimisticNav
 Hooks.Thread = Thread
 Hooks.AquaChat = AquaChat
 Hooks.AquaPanel = AquaPanel
 Hooks.Sheet = Sheet
+Hooks.SettingsWindow = SettingsWindow
 Hooks.AquaPanelKeys = AquaPanelKeys
 Hooks.AquaFloat = AquaFloat
 Hooks.MarkdownContent = MarkdownContent
@@ -166,4 +166,13 @@ window.addEventListener("phx:clipboard", (e) => {
 // shows it: a pull's receipt added above receipts scrolled to the oldest.
 window.addEventListener("phx:reveal", (e) => {
   e.target.scrollIntoView({block: "nearest", inline: "nearest"})
+})
+
+// A page whose content comes after it opened (Settings' pages) is brought
+// to the section its address names as that content is drawn: the browser
+// looked for it before it was there.
+window.addEventListener("phx:to-section", (e) => {
+  const id = location.hash.slice(1)
+  const section = id && document.getElementById(id)
+  if (section && e.target.contains(section)) section.scrollIntoView()
 })

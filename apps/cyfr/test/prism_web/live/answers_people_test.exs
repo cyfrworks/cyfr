@@ -45,7 +45,7 @@ defmodule PrismWeb.AnswersPeopleTest do
     setup %{conn: conn} do
       ops = test_user()
       {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
-      {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings")
+      {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings/people")
       {:ok, view: view, ops: ops}
     end
 

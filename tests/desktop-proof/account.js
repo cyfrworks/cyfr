@@ -146,10 +146,12 @@ export async function unlock(passphrase) {
   return signedIn()
 }
 
-/** An account this computer keeps signed in again by its name and passphrase. */
+/** An account this computer keeps signed in again by its name, then its passphrase. */
 export async function returnAs(name, passphrase) {
   const w = await signInPage()
-  await submit(w.webContents, "/return", {name, secret: passphrase})
+  await submit(w.webContents, "/return", {name})
+  await waitFor(() => js(w.webContents, `!!document.querySelector('form[action="/return"] input[name="secret"]')`), `the page that asks @${name}'s passphrase`)
+  await submit(w.webContents, "/return", {secret: passphrase})
   return signedIn()
 }
 
@@ -176,6 +178,13 @@ export async function prismAt(home = HOME) {
     if (!url.startsWith(home + "/") || /^\/(login|setup|auth\/)/.test(new URL(url).pathname)) return null
     return await js(w.webContents, `!!document.querySelector(".phx-connected")`) ? w : null
   }, `Prism at ${home}`)
+}
+
+/** Settings, Devices, in Prism shown in `w`. */
+export async function toDevices(w) {
+  await js(w.webContents, `document.querySelector("#open-settings").click(); 1`)
+  await waitFor(() => js(w.webContents, `!!document.querySelector("#settings-icon-devices")`), "Settings' icons")
+  await js(w.webContents, `document.querySelector("#settings-icon-devices").click(); 1`)
 }
 
 /**

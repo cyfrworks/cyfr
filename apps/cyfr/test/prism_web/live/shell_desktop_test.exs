@@ -1673,11 +1673,6 @@ defmodule PrismWeb.ShellDesktopTest do
       assert dropped(view) == 0
     end
 
-    test "the Devices control says what it opens", %{conn: conn} do
-      view = shell!(conn)
-      assert has_element?(view, ~s(#shell-devices[title="Your devices"]))
-    end
-
     test "settings of aqua, an approval's destination, opens Aqua's panel in place",
          %{conn: conn} do
       view = shell!(conn)

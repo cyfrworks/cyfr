@@ -14,10 +14,11 @@ defmodule PrismWeb.AuthenticatedMountTest do
     user = test_user()
     conn = log_in_user(conn, user)
 
-    {view, html} = mount_athanor(conn, "/settings")
+    {view, _html} = mount_athanor(conn, "/settings")
+    assert has_element?(view, "#settings-person", "@" <> user.namespace)
 
-    assert html =~ user.email
-    assert render(view) =~ "Settings"
+    {account, _html} = mount_athanor(conn, "/settings/account")
+    assert render(account) =~ user.email
   end
 
   test "a mounted view lets go when the person's sessions are revoked", %{conn: conn} do
@@ -84,78 +85,36 @@ defmodule PrismWeb.AuthenticatedMountTest do
     assert :sys.get_state(view.pid).socket.assigns.athanor.id == seated_athanor().id
   end
 
-  test "lite mode hides the developer views and their words", %{conn: conn} do
+  test "lite shows no Developer icon and no live indicators; dev shows both", %{conn: conn} do
     user = test_user()
     conn = log_in_user(conn, user)
 
     # Lite is the default for a person who is not the administrator.
-    {_view, html} = mount_athanor(conn, "/settings")
-    refute html =~ "nav-executions"
-    assert html =~ "drawer-nav-aqua"
+    {view, html} = mount_athanor(conn, "/settings")
+    bar = find_live_child(view, "topbar")
 
-    # Dev: the full sidebar in the runtime's vocabulary.
+    for key <- ~w(vault schedules webhooks api-keys programs),
+        do: assert(has_element?(view, "#settings-icon-" <> key), key)
+
+    for key <- ~w(executions enforcements builds registry),
+        do: refute(has_element?(view, "#settings-icon-" <> key), key)
+
+    refute html =~ ">Tinctures<"
+    refute render(bar) =~ ~s(id="live-indicators")
+    assert has_element?(bar, "#open-settings")
+    assert has_element?(bar, "#open-palette")
+
     {:ok, row} = Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), user.user_id)
 
-    {:ok, row} =
+    {:ok, _} =
       Sanctum.Tenancy.Users.put_prefs(Arca.Test.SuiteBoot.instance(), row, %{"mode" => "dev"})
 
     {view, _html} = mount_athanor(conn, "/settings")
-    assert has_element?(view, "#nav-executions", "Executions")
 
-    {:ok, _} =
-      Sanctum.Tenancy.Users.put_prefs(Arca.Test.SuiteBoot.instance(), row, %{"mode" => "lite"})
+    for key <- ~w(vault webhooks executions enforcements builds registry),
+        do: assert(has_element?(view, "#settings-icon-" <> key), key)
 
-    {view, html} = mount_athanor(conn, "/settings")
-    refute html =~ "nav-executions"
-    assert html =~ "drawer-nav-api-keys"
-    assert html =~ "drawer-nav-aqua"
-    refute html =~ "nav-chat"
-    refute has_element?(view, "#drawer", "Executions")
-    refute html =~ ">Tinctures<"
-  end
-
-  test "lite is the drawer: no sidebar, no live indicators; dev keeps both",
-       %{conn: conn} do
-    user = test_user()
-    conn = log_in_user(conn, user)
-    {:ok, row} = Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), user.user_id)
-
-    {:ok, _} =
-      Sanctum.Tenancy.Users.put_prefs(Arca.Test.SuiteBoot.instance(), row, %{"mode" => "dev"})
-
-    # Dev: the sidebar with every page (webhooks and enforcements included),
-    # the live indicators, and the drawer for narrow screens.
-    {view, html} = mount_athanor(conn, "/settings")
-    assert html =~ ~s(id="nav-webhooks")
-    assert html =~ ~s(id="nav-enforcements")
-    assert has_element?(view, "#drawer #drawer-nav-executions")
     assert render(find_live_child(view, "topbar")) =~ ~s(id="live-indicators")
-
-    {:ok, row} = Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), user.user_id)
-
-    {:ok, _} =
-      Sanctum.Tenancy.Users.put_prefs(Arca.Test.SuiteBoot.instance(), row, %{"mode" => "lite"})
-
-    # Lite: no sidebar link at all, the drawer holds the lite pages, and the
-    # topbar carries no indicators — the drawer button is always shown.
-    {view, html} = mount_athanor(conn, "/settings")
-    refute html =~ ~s(id="nav-aqua")
-    refute html =~ ~s(id="nav-webhooks")
-
-    for key <-
-          ~w(aqua vault schedules webhooks api-keys programs settings) do
-      assert has_element?(view, "#drawer #drawer-nav-#{key}"), "lite drawer lacks #{key}"
-    end
-
-    for key <- ~w(executions enforcements builds registry) do
-      refute has_element?(view, "#drawer #drawer-nav-#{key}"), "lite drawer shows #{key}"
-    end
-
-    bar = find_live_child(view, "topbar")
-    refute render(bar) =~ ~s(id="live-indicators")
-    assert has_element?(bar, "#open-drawer")
-    assert has_element?(bar, "#open-palette")
-    assert has_element?(view, "#drawer-search")
   end
 
   test "a signed-in page keeps the camera and microphone to itself and refuses screen capture",

@@ -181,58 +181,6 @@ defmodule PrismWeb.CoreComponents do
   defp dismiss(_event, _params, socket), do: {:cont, socket}
 
   # ============================================================================
-  # Navigation
-  # ============================================================================
-
-  # Sidebar nav-link styling. Factored into module attributes so the
-  # OptimisticNav JS hook can read the exact same class strings via
-  # data-active-class / data-inactive-class — when the hook swaps classes
-  # on click, LiveView's next render produces an identical attribute and
-  # the diff is a no-op.
-  @nav_link_base "group flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors"
-  @nav_link_active "bg-blue-600/20 text-blue-300"
-  @nav_link_inactive "text-gray-300 hover:bg-gray-800 hover:text-white"
-  @nav_icon_active "text-blue-400"
-  @nav_icon_inactive "text-gray-500 group-hover:text-gray-300"
-
-  attr :id, :string, required: true
-  attr :href, :string, required: true
-  attr :icon, :string, required: true
-  attr :label, :string, required: true
-  attr :active, :boolean, default: false
-
-  def nav_link(assigns) do
-    assigns =
-      assigns
-      |> assign(
-        :link_class,
-        @nav_link_base <>
-          " " <> if(assigns.active, do: @nav_link_active, else: @nav_link_inactive)
-      )
-      |> assign(
-        :icon_class,
-        "h-5 w-5 " <> if(assigns.active, do: @nav_icon_active, else: @nav_icon_inactive)
-      )
-      |> assign(:active_class, @nav_link_active)
-      |> assign(:inactive_class, @nav_link_inactive)
-
-    ~H"""
-    <.link
-      id={@id}
-      navigate={@href}
-      class={@link_class}
-      phx-hook="OptimisticNav"
-      data-nav-group="sidebar"
-      data-active-class={@active_class}
-      data-inactive-class={@inactive_class}
-    >
-      <.icon name={@icon} class={@icon_class} />
-      {@label}
-    </.link>
-    """
-  end
-
-  # ============================================================================
   # Icons (simple SVG-based)
   # ============================================================================
 
@@ -487,6 +435,78 @@ defmodule PrismWeb.CoreComponents do
         stroke-linecap="round"
         stroke-linejoin="round"
         d="M3 3v1.5M3 21v-6m0 0 2.77-.693a9 9 0 0 1 6.208.682l.108.054a9 9 0 0 0 6.086.71l3.114-.732a48.524 48.524 0 0 1-.005-10.499l-3.11.732a9 9 0 0 1-6.085-.711l-.108-.054a9 9 0 0 0-6.208-.682L3 4.5M3 15V4.5"
+      />
+    </svg>
+    """
+  end
+
+  def icon(%{name: "users"} = assigns) do
+    ~H"""
+    <svg class={@class} fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor">
+      <path
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        d="M15 19.128a9.38 9.38 0 0 0 2.625.372 9.337 9.337 0 0 0 4.121-.952 4.125 4.125 0 0 0-7.533-2.493M15 19.128v-.003c0-1.113-.285-2.16-.786-3.07M15 19.128v.106A12.318 12.318 0 0 1 8.624 21c-2.331 0-4.512-.645-6.374-1.766l-.001-.109a6.375 6.375 0 0 1 11.964-3.07M12 6.375a3.375 3.375 0 1 1-6.75 0 3.375 3.375 0 0 1 6.75 0Zm8.25 2.25a2.625 2.625 0 1 1-5.25 0 2.625 2.625 0 0 1 5.25 0Z"
+      />
+    </svg>
+    """
+  end
+
+  def icon(%{name: "chip"} = assigns) do
+    ~H"""
+    <svg class={@class} fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor">
+      <path
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        d="M8.25 3v1.5M4.5 8.25H3m18 0h-1.5M4.5 12H3m18 0h-1.5m-15 3.75H3m18 0h-1.5M8.25 19.5V21M12 3v1.5m0 15V21m3.75-18v1.5m0 15V21m-9-1.5h10.5a2.25 2.25 0 0 0 2.25-2.25V6.75a2.25 2.25 0 0 0-2.25-2.25H6.75A2.25 2.25 0 0 0 4.5 6.75v10.5a2.25 2.25 0 0 0 2.25 2.25Zm.75-12h9v9h-9v-9Z"
+      />
+    </svg>
+    """
+  end
+
+  def icon(%{name: "bulb"} = assigns) do
+    ~H"""
+    <svg class={@class} fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor">
+      <path
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        d="M12 18v-5.25m0 0a6.01 6.01 0 0 0 1.5-.189m-1.5.189a6.01 6.01 0 0 1-1.5-.189m3.75 7.478a12.06 12.06 0 0 1-4.5 0m3.75 2.383a14.406 14.406 0 0 1-3 0M14.25 18v-.192c0-.983.658-1.823 1.508-2.316a7.5 7.5 0 1 0-7.517 0c.85.493 1.509 1.333 1.509 2.316V18"
+      />
+    </svg>
+    """
+  end
+
+  def icon(%{name: "terminal"} = assigns) do
+    ~H"""
+    <svg class={@class} fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor">
+      <path
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        d="m6.75 7.5 3 2.25-3 2.25m4.5 0h3m-9 8.25h13.5A2.25 2.25 0 0 0 21 18V6a2.25 2.25 0 0 0-2.25-2.25H5.25A2.25 2.25 0 0 0 3 6v12a2.25 2.25 0 0 0 2.25 2.25Z"
+      />
+    </svg>
+    """
+  end
+
+  def icon(%{name: "sliders"} = assigns) do
+    ~H"""
+    <svg class={@class} fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor">
+      <path
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        d="M10.5 6h9.75M10.5 6a1.5 1.5 0 1 1-3 0m3 0a1.5 1.5 0 1 0-3 0M3.75 6H7.5m3 12h9.75m-9.75 0a1.5 1.5 0 0 1-3 0m3 0a1.5 1.5 0 0 0-3 0m-3.75 0H7.5m9-6h3.75m-3.75 0a1.5 1.5 0 0 1-3 0m3 0a1.5 1.5 0 0 0-3 0m-9.75 0h9.75"
+      />
+    </svg>
+    """
+  end
+
+  def icon(%{name: "box"} = assigns) do
+    ~H"""
+    <svg class={@class} fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor">
+      <path
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        d="m20.25 7.5-.625 10.632a2.25 2.25 0 0 1-2.247 2.118H6.622a2.25 2.25 0 0 1-2.247-2.118L3.75 7.5M10 11.25h4M3.375 7.5h17.25c.621 0 1.125-.504 1.125-1.125v-1.5c0-.621-.504-1.125-1.125-1.125H3.375c-.621 0-1.125.504-1.125 1.125v1.5c0 .621.504 1.125 1.125 1.125Z"
       />
     </svg>
     """

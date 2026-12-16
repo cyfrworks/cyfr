@@ -1850,6 +1850,9 @@ func TestPasskey_TheBoxAddsTheWaitingPasskeyToItsAccount(t *testing.T) {
 	if home.heard(p) || home.heard(strings.ReplaceAll(p, " ", "+")) {
 		t.Fatal("CYFR heard the passphrase")
 	}
+	if got := home.decided(); !slices.Equal(got, []string{"pkw_1"}) {
+		t.Fatalf("CYFR heard %v decided, want pkw_1 once", got)
+	}
 }
 
 // A request the person did not approve adds nothing: a decision with no
@@ -1887,6 +1890,9 @@ func TestPasskey_AnUnapprovedRequestAddsNothing(t *testing.T) {
 	draw()
 	if page := decide("cancel", p); !strings.Contains(page, "Nothing was added.") || !strings.Contains(page, "<h1>Done</h1>") {
 		t.Fatalf("a cancel:\n%s", page)
+	}
+	if got := home.decided(); !slices.Equal(got, []string{"pkw_1"}) {
+		t.Fatalf("CYFR heard %v decided by the cancel, want pkw_1", got)
 	}
 
 	draw()

@@ -10,11 +10,6 @@
 // back, so a sheet that takes no close while it sends stays open and modal. Shown,
 // the focus goes to the sheet's first control: the browser's own choice
 // would be the focus wrap's first guard, which hands it to the last.
-//
-// The drawer (`PrismWeb.Layouts.drawer/1`) is a sheet every page keeps
-// closed (`data-closed`): `cyfr:open-sheet` on it shows it as above, and
-// `cyfr:close-sheet` closes it, the browser giving the focus back to what
-// had it.
 export const CONTROLS =
   "a[href], button:not([disabled]), input:not([disabled]):not([type=hidden]), " +
   "select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])"
@@ -32,9 +27,7 @@ const Sheet = {
       const cancel = this.el.getAttribute("data-cancel")
       if (cancel) this.js().exec(cancel)
     })
-    this.el.addEventListener("cyfr:open-sheet", () => show(this.el))
-    this.el.addEventListener("cyfr:close-sheet", () => this.el.close())
-    if (!this.el.hasAttribute("data-closed")) show(this.el)
+    show(this.el)
   }
 }
 

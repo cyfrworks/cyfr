@@ -12,7 +12,7 @@
 
 import {net} from "electron"
 
-import {accountAndSetup, accountAt, accountWindow, connectTo, makeAccount, prismAt, signInByCode, signInPage, signOut, signedIn, wayTo} from "../account.js"
+import {accountAndSetup, accountAt, accountWindow, connectTo, makeAccount, prismAt, signInByCode, signInPage, signOut, signedIn, toDevices, wayTo} from "../account.js"
 import {DIRECTORY, HOME, LOOPBACK, NAME, accountShown, answerWith, appWindows, arm, atDevice, authenticator, childOfFrame, client, content,
   decisions, fault, fromApp, history, inputs, js, judged, literal, load, passkeys, questions, rail, row, rows, run, section, seen, submit,
   waitFor} from "../lib.js"
@@ -215,7 +215,7 @@ async function accountPhase() {
   const waiting = await waitFor(() => second.getURL().startsWith(HOME + "/login") &&
     js(second, `document.querySelector('[data-test="passkey-code"]')?.textContent.trim() || null`), "the code to approve")
   const listedBefore = await addedKeys()
-  await js(prism.webContents, `document.querySelector('[data-test="shell-devices"]').click(); 1`)
+  await toDevices(prism)
   const listed = await waitFor(() => js(prism.webContents, `document.querySelector('[data-test="pairing-waiting-code"]')?.textContent.trim() || null`),
     "the passkey waiting in Devices")
   // A card's buttons take no press until a moment after it is drawn

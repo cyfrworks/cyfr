@@ -95,7 +95,7 @@ defmodule CyfrWeb.ContextGuardTest do
       {:ok, captured} = Caller.establish(instance(), token, entry: :loopback, via: :screen)
       assert captured.platform_admin
 
-      {view, html} = mount_athanor(conn, "/settings")
+      {view, html} = mount_athanor(conn, "/settings/people")
       assert html =~ "Server allowlist"
 
       # The mark and the session go with no announcement, and the memo's
@@ -118,7 +118,7 @@ defmodule CyfrWeb.ContextGuardTest do
     test "the mark alone withdrawn: the refreshed context carries no capability to act on",
          %{conn: conn} do
       {_ops, conn, _token, _hash} = operator!(conn)
-      {view, _html} = mount_athanor(conn, "/settings")
+      {view, _html} = mount_athanor(conn, "/settings/people")
       ctx = :sys.get_state(view.pid).socket.assigns.context
 
       clear_admin_mark!(ctx.user_id)
@@ -323,7 +323,7 @@ defmodule CyfrWeb.ContextGuardTest do
          %{conn: conn} do
       user = test_user()
       {conn, _token, hash} = signed_in(conn, user)
-      {view, _html} = mount_athanor(conn, "/settings")
+      {view, _html} = mount_athanor(conn, "/settings/memory")
 
       delete_session!(hash)
       bound!(0)
@@ -379,7 +379,7 @@ defmodule CyfrWeb.ContextGuardTest do
          %{conn: conn} do
       user = test_user()
       {conn, _token, _hash} = signed_in(conn, user)
-      {view, _html} = mount_athanor(conn, "/settings")
+      {view, _html} = mount_athanor(conn, "/settings/preferences")
       bound!(0)
 
       Arca.Repo.query!("ALTER TABLE sessions RENAME TO sessions_unavailable")
@@ -470,7 +470,7 @@ defmodule CyfrWeb.ContextGuardTest do
          %{conn: conn} do
       user = test_user()
       {conn, identifier, hash} = remote!(conn, user)
-      {view, html} = mount_athanor(conn, "/settings")
+      {view, html} = mount_athanor(conn, "/settings/preferences")
       assert html =~ "Settings"
 
       stale!(identifier)

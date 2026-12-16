@@ -94,10 +94,8 @@ defmodule PrismWeb.LoginLiveTest do
     # Over SSH that link is held back, so the page says what gets a person in.
     over_ssh = view |> element(~s([data-test="setup-over-ssh"])) |> render()
     assert over_ssh =~ "prints a link for the CYFR app alone"
-    # `cyfr access browser` alone lists the ways; with one of them it prints
-    # the link.
-    assert over_ssh =~ ~r/<code[^>]*>cyfr access browser<\/code>\s+lists the ways; run it again/
-    assert over_ssh =~ ~r/<code[^>]*>cyfr access browser tailnet<\/code>/
+    # `cyfr access` asks which way, starts it and prints the link.
+    assert over_ssh =~ ~r/<code[^>]*>cyfr access<\/code>\s+asks which way you want, starts it/
 
     refute has_element?(view, ~s([data-test="sign-in"]))
     refute_vocabulary(html)
@@ -288,7 +286,7 @@ defmodule PrismWeb.LoginLiveTest do
       assert view |> element(~s([data-test="passkey-code"])) |> render() =~
                binary_part(key.kid, 7, 16)
 
-      assert html =~ "open Your devices"
+      assert html =~ "open Settings, then Devices"
 
       assert String.replace(html, ~r/\s+/, " ") =~
                "If nobody approves it within five minutes it is forgotten, and nothing is added."
@@ -379,7 +377,7 @@ defmodule PrismWeb.LoginLiveTest do
     html = render_async(view, @answered_ms)
 
     assert view |> element(~s([data-test="passkey-waiting"])) |> render() |> squeezed() =~
-             "In the CYFR app or on your CYFR box's screen, open Your devices"
+             "In the CYFR app or on your CYFR box's screen, open Settings, then Devices"
 
     refute_vocabulary(html)
 
@@ -397,9 +395,9 @@ defmodule PrismWeb.LoginLiveTest do
 
     assert view |> element(~s([data-test="sign-in-error"])) |> render() |> squeezed() =~
              "This browser's passkey is not on your account yet: it waits for approval. " <>
-               "Approve its code in Your devices, in the CYFR app or on your CYFR box's screen. " <>
-               "With neither, press Sign in with your account and add a passkey with your " <>
-               "recovery code."
+               "Approve its code in the CYFR app or on your CYFR box's screen, in Settings, under " <>
+               "Devices. With neither, press Sign in with your account and then Use your " <>
+               "passkey: once it is refused there, Use your recovery code shows."
 
     assert has_element?(view, ~s([data-test="sign-in"]))
     refute_vocabulary(html)

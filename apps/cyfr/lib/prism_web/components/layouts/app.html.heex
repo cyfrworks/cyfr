@@ -4,7 +4,7 @@
 <div id="page-layer" class="pointer-events-none absolute inset-0 flex flex-col">
   <% mode = Prism.Mode.mode(assigns[:ui_mode]) %>
   <% overlay? = assigns[:overlay] != false %>
-  <!-- The chrome: brand, the drawer, the person — and in dev the live indicators. -->
+  <!-- The chrome: brand, Settings, the person — and in dev the live indicators. -->
   <%!-- The bar draws under Aqua's list and panel, so a sheet that fills a
         phone's screen covers it whole; while one of its menus is open the
         bar draws above them (`PrismWeb.CanvasLive`'s order). The mode it
@@ -13,6 +13,7 @@
   <div
     id="chrome-top"
     data-mode={mode}
+    inert={overlay?}
     class="pointer-events-auto relative z-[66] has-[[data-topbar-menu]]:z-[71] shrink-0"
   >
     {live_render(@socket, PrismWeb.TopbarLive,
@@ -22,6 +23,7 @@
           %{
             "athanor_id" => assigns[:athanor] && @athanor.id,
             "ui_mode" => mode,
+            "settings" => overlay?,
             "entry" => assigns[:request_entry],
             "peer" => assigns[:request_peer]
           },
@@ -33,8 +35,8 @@
   <div class="pointer-events-auto">
     <.flash_group flash={@flash} />
   </div>
-  <!-- The command palette (⌘⇧K, the topbar's search icon, the drawer's
-       Search… row). The companion JS hook listens for the shortcut and
+  <!-- The command palette (⌘⇧K, the topbar's search icon, Settings'
+       Search row). The companion JS hook listens for the shortcut and
        pushes toggle/close into this component. -->
   <div class="pointer-events-auto">
     <.live_component
@@ -48,45 +50,62 @@
     />
   </div>
 
-  <div class="pointer-events-auto">
-    <.drawer mode={mode} athanor_route={@athanor_route} active_nav={assigns[:active_nav]} />
-  </div>
-
-  <%!-- A Dashboard page: an overlay over the desktop's apps' area, from the
-        top bar to the shelf, which stays in reach. A panel inset on the
-        desk, the whole area in the hand. Opening one is a move within the
-        session, never a page load, so the desktop's frames keep running
-        under it; its close goes back to the desktop. --%>
+  <%!-- A Dashboard page: Settings' one window, over all of Prism. Opening
+        a page is a move within the session, never a page load, so the
+        desktop's frames keep running under it; its close goes back to the
+        desktop. --%>
   <section
     :if={overlay?}
     id="settings-overlay"
+    phx-hook="SettingsWindow"
+    role="dialog"
+    aria-modal="true"
     aria-label={assigns[:page_title] || "Settings"}
-    class="settings-overlay @container pointer-events-auto z-[65] flex overflow-hidden bg-gray-950 text-gray-200"
+    class="settings-overlay @container pointer-events-auto overflow-hidden bg-gray-950 text-gray-200"
   >
-    <.sidebar
-      :if={Prism.Mode.dev?(mode)}
-      mode={mode}
-      athanor_route={@athanor_route}
-      active_nav={assigns[:active_nav]}
-    />
-    <div class="relative flex min-w-0 flex-1 flex-col">
-      <%!-- The close stands in a row of its own, so it covers none of the
-            page's controls. It asks the desktop for the canvas it shows,
-            whose thread's address the page moves to (`PrismWeb.ShellLive`,
-            `show_canvas`). --%>
-      <div class="flex h-8 shrink-0 items-center justify-end border-b border-gray-800/60 px-2">
+    <.focus_wrap id="settings-window" class="flex h-full min-w-0 flex-col">
+      <%!-- The one bar while Settings is open. The close asks the desktop
+            for the canvas it shows, whose thread's address the page moves to
+            (`PrismWeb.ShellLive`, `show_canvas`). What the top bar tells of
+            a waiting passkey it draws here (`PrismWeb.TopbarLive`). --%>
+      <header class="flex h-14 shrink-0 items-center gap-3 border-b border-gray-800 px-4 @2xl:px-7">
+        <% here = Nav.item(assigns[:active_nav]) %>
+        <nav id="settings-crumbs" aria-label="Breadcrumb" class="min-w-0 text-base font-medium">
+          <ol class="flex min-w-0 items-center gap-2">
+            <li :if={here && here.key != "settings"} class="shrink-0">
+              <.link
+                id="settings-all"
+                navigate={Nav.href("/settings", @athanor_route)}
+                class="rounded px-1 py-1 text-gray-400 hover:bg-gray-800 hover:text-gray-200"
+              >
+                Settings
+              </.link>
+            </li>
+            <li
+              :if={here && here.key != "settings"}
+              aria-hidden="true"
+              class="shrink-0 text-gray-600"
+            >
+              ›
+            </li>
+            <li aria-current="page" class="truncate px-1 text-gray-200">
+              {(here && here.label) || assigns[:page_title] || "Settings"}
+            </li>
+          </ol>
+        </nav>
+        <div id="settings-notices" phx-update="ignore" class="ml-auto shrink-0"></div>
         <button
           id="settings-close"
           type="button"
           phx-click={JS.push("show_canvas", target: "#shell-page")}
-          class="rounded-md px-2 py-0.5 text-sm text-gray-400 hover:bg-gray-800 hover:text-gray-200"
+          class="shrink-0 rounded-md px-2.5 py-1 text-lg leading-none text-gray-400 hover:bg-gray-800 hover:text-gray-200"
           aria-label="Back to the canvas"
-          title="Back to the canvas"
+          title="Back to the canvas (Esc)"
         >
           ×
         </button>
-      </div>
-      <main class="@container relative flex min-h-0 flex-1 flex-col overflow-y-auto p-4 lg:@2xl:p-8">
+      </header>
+      <main class="@container relative flex min-h-0 flex-1 flex-col overflow-y-auto p-4 @2xl:p-8">
         <div
           id="page-loading"
           phx-hook="PageLoadingIndicator"
@@ -113,11 +132,11 @@
             <span>Loading…</span>
           </div>
         </div>
-        <div id="page-content" class="flex-1 min-h-0">
+        <div id="page-content" class="mx-auto w-full max-w-5xl flex-1 min-h-0">
           {@inner_content}
         </div>
       </main>
-    </div>
+    </.focus_wrap>
   </section>
   <%!-- The desktop's own address draws no overlay: only what its page
         holds, its system layer, whose prompts the browser draws in its top

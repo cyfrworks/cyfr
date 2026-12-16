@@ -2983,7 +2983,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
 
       on_page = fn name ->
         "Take it back in the Compendium: #{name}, then Run #{name}, under Permissions. If " <>
-          "your menu has no Compendium, set Mode to dev in Settings."
+          "Settings has no Compendium, set Mode to dev there, under Preferences."
       end
 
       you = "Always: when you start it yourself, "
@@ -3028,11 +3028,12 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       assert_receive {:answered, ^ref}
       assert [_standing] = Q.standing(setup.ctx)
 
-      # No administrator: this person starts in lite, whose menu has none.
+      # No administrator: this person starts in lite, whose Settings has none.
       menu = ~s(a[href$="/compendium"])
       {settings, _html} = mount_athanor(setup.conn, "/settings")
       refute has_element?(settings, menu)
-      settings |> element("button[phx-click=set_mode][phx-value-mode=dev]") |> render_click()
+      {preferences, _html} = mount_athanor(setup.conn, "/settings/preferences")
+      preferences |> element("button[phx-click=set_mode][phx-value-mode=dev]") |> render_click()
 
       {in_dev, _html} = mount_athanor(setup.conn, "/settings")
       assert has_element?(in_dev, menu, "Compendium")
