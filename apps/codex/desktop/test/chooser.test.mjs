@@ -189,7 +189,7 @@ const reload = (went, state = OPEN) => chooser("", state, OPEN, new URL(went.add
   {type: "reload", saved: went.entry})
 
 test("on a box's screen, with a notice to show, the chooser stays, says it, and offers its way on to the device's pages", async () => {
-  for (const [notice, words] of [["unanswered", UNANSWERED], ["unleft", UNLEFT], ["unanswered,unleft", `${UNANSWERED} ${UNLEFT}`],
+  for (const [notice, words] of [[`unanswered ${HOME}`, UNANSWERED], ["unleft", UNLEFT], [`unanswered ${HOME},unleft`, `${UNANSWERED} ${UNLEFT}`],
     ["nothing-it-knows,unleft", UNLEFT]]) {
     const {$, went} = await chooser("", OPEN, OPEN, `${BOX}&notice=${notice}`)
     assert.deepEqual(went.byItself, [], notice)
@@ -203,7 +203,7 @@ test("on a box's screen, with a notice to show, the chooser stays, says it, and 
 })
 
 test("a reload of a chooser that stays keeps its notice, and its address never keeps the token", async () => {
-  const first = await chooser("", OPEN, OPEN, `${BOX}&notice=unanswered,unleft`)
+  const first = await chooser("", OPEN, OPEN, `${BOX}&notice=unanswered ${HOME},unleft`)
   assert.doesNotMatch(first.went.address, /token/)
   const again = await reload(first.went)
   assert.deepEqual(again.went.byItself, [], "the reload did not move on")
@@ -500,12 +500,13 @@ const linkedOpen = opens(LINKED, {proxy: "socks5://127.0.0.1:41234"})
 
 // Every notice, by name: its words, and what main observed that makes it
 // load the chooser with it, after a CYFR opened (preface), in the app or on
-// the box's screen (screen).
+// the box's screen (screen). A CYFR its words name is the one main observed
+// it of (of), whichever the list selected last.
 const NOTICES = {
   unleft: {words: UNLEFT, preface: open, observed: [{type: "navigate", window: "rail", url: LOOPBACK + "/rail/select?cyfr=https%3A%2F%2Fbob.example",
     target: "top", asker: "top", showing: LOOPBACK + "/rail/", by: LOOPBACK + "/rail/"}, {type: "late", id: 1}, ready]},
-  unanswered: {words: UNANSWERED, screen: BOX_PROJECT, preface: boxOpen, observed: [{type: "load-failed", code: -106, url: HOME + "/threads"}]},
-  unrouted: {words: `The app could not open its way to the CYFR at ${HOME}, so it loaded nothing from it. Connect again.`, preface: linkedOpen,
+  unanswered: {of: HOME, words: UNANSWERED, screen: BOX_PROJECT, preface: boxOpen, observed: [{type: "load-failed", code: -106, url: HOME + "/threads"}]},
+  unrouted: {of: LINKED, words: `The app could not open its way to the CYFR at ${LINKED}, so it loaded nothing from it. Connect again.`, preface: linkedOpen,
     observed: [{type: "unrouted"}, {type: "parted", id: 1}, {type: "left", message: {type: "left", id: 1}}]}
 }
 
@@ -541,7 +542,7 @@ test("every notice the chooser has is in this table", () => {
 })
 
 test("every notice against every way a load of the chooser can begin: main's alone shows it", async () => {
-  for (const [notice, {words, observed, preface, screen = ""}] of Object.entries(NOTICES)) {
+  for (const [notice, {words, of = "", observed, preface, screen = ""}] of Object.entries(NOTICES)) {
     let s = initial(screen)
     const effects = []
     for (const e of [...preface, ...observed]) {
@@ -551,9 +552,10 @@ test("every notice against every way a load of the chooser can begin: main's alo
     }
     const load = effects.filter((e) => e.chooser || e.back).at(-1)
     const told = load.chooser ?? load.back
-    assert.deepEqual([...told], [notice], "main loads the chooser with it for what it observed")
-    const mains = await chooser("", OPEN, OPEN, `${screen ? BOX : APP}&notice=${told.join(",")}`)
+    assert.deepEqual([...told], [of ? `${notice} ${of}` : notice], "main loads the chooser with it for what it observed")
+    const mains = await chooser("", OPEN, OPEN, `${screen ? BOX : APP}&notice=${encodeURIComponent(told.join(","))}`)
     assert.equal(mains.$("notice").textContent, words, `${notice}: main's load`)
+    assert.equal(mains.$("address").value, of || HOME, `${notice}: Connect again is at the CYFR it names`)
 
     for (const [where, opened] of [["", open], [BOX_PROJECT, boxOpen]]) {
       let o = initial(where)

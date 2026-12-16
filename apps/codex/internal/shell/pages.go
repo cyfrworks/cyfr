@@ -152,7 +152,7 @@ var pages = template.Must(template.New("page").Parse(`<!doctype html>
 {{end}}
 {{if .SignIn}}{{if .SignIn.Leave}}<form method="post" action="/signout">{{template "proof"}}<button class="quiet">Sign out</button></form>
 {{else if or (ne .Page "setup") .Way}}<form method="post" action="/back">{{template "proof"}}<button class="quiet">Sign in another way</button></form>{{end}}{{end}}
-</main><script>{{.Keep}}</script></html>
+</main>{{if .SignIn}}<p class="foot"><a href="/rail/update">Update CYFR</a></p>{{end}}<script>{{.Keep}}</script></html>
 {{define "passphrase"}}{{if .Store}}
 {{else if .Passphrase}}<p>This device has no chip it can use to keep a short PIN safe, so it uses this passphrase. Write it down now: this device shows it this once, and only the passphrase it showed last works.</p>
 <p class="code">{{.Passphrase}}</p>

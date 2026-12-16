@@ -70,7 +70,8 @@ func at(b *box, path string) string { return body(b.do(http.MethodGet, path, "",
 
 // The app's first page offers what this system and this computer can do: a
 // passkey where the app uses them, an approval on a phone where it does not,
-// and the PIN only where an account kept here opens by one.
+// and the PIN only where an account kept here opens by one. Update CYFR is at
+// the foot of every page, since an app too old to sign in has no other.
 func TestSignIn_OffersWhatThisComputerCanDo(t *testing.T) {
 	for _, c := range []struct {
 		name   string
@@ -98,6 +99,11 @@ func TestSignIn_OffersWhatThisComputerCanDo(t *testing.T) {
 			for _, words := range c.not {
 				if strings.Contains(page, words) {
 					t.Errorf("the page offers %q", words)
+				}
+			}
+			for _, way := range []string{"", "?way=new", "?way=recovery"} {
+				if page := at(b, "/"+way); !strings.Contains(page, `<a href="/rail/update">Update CYFR</a>`) {
+					t.Errorf("no Update CYFR at the foot of %q:\n%s", way, page)
 				}
 			}
 		})

@@ -61,7 +61,7 @@
 //
 // Update CYFR is main's too: cyfr serves its page and its read alone, and
 // main shows it in a window of its own over the content, in the app's own
-// store, from the rail's foot, or by itself as cyfr is ready when the
+// store, from the rail's foot, or the sign-in's where nobody is signed in, or by itself as cyfr is ready when the
 // update the page started opened the app again (--updated, `updated`),
 // on that update's record. Its yes is a navigation main answers (ACTS,
 // window "update"), naming the offer shown by its number, which main
@@ -96,8 +96,9 @@
 // nowhere else.
 //
 // `notices` is what main has to tell and the person has not yet gone on
-// from: every lock carries it, and the chooser shows it and
-// stays. Only a way on taken from the chooser, its top frame leaving it,
+// from, each a notice of the chooser's by its name, with the CYFR it is of
+// after it where its words name one: every lock carries it, and the chooser
+// shows it and stays. Only a way on taken from the chooser, its top frame leaving it,
 // clears it.
 //
 // The effects (app.js carries each out at once, in order):
@@ -243,6 +244,9 @@ export const ACTS = {
   update: {window: "rail", by: (_, url) => atRail(url),
     to: (s, e) => railFree(s) && (!s.screen || s.name === "open") && railPress(e.url)?.act === "update" && !!s.updateURL,
     then: (s) => ({state: s, allow: false, do: [{update: {url: s.updateURL}}]})},
+  // Update CYFR, at the foot of the sign-in, which has no rail beside it.
+  updateSignedOut: {window: "content", by: (s, url) => !s.screen && !s.signedIn && parse(url)?.origin === LOOPBACK,
+    to: (s, e) => ACTS.update.to(s, e), then: (s) => ACTS.update.then(s)},
   // Update CYFR's yes, from its own page alone: cyfr is told the offer's
   // number, and starts only the offer it holds under it.
   start: {window: "update", by: (_, url) => atUpdate(url),
@@ -496,17 +500,19 @@ function advance(s, e) {
         return lock(s, `the device's own page did not load (${e.code})`)
       }
       if (e.code === ABORTED || s.name !== "open" || parse(e.url)?.origin !== s.home) return same(s)
-      return s.screen ? same(s, [{say: `unanswered: the CYFR's page did not load (${e.code})`}, {back: adding(s.notices, "unanswered")}])
+      return s.screen ? same(s, [{say: `unanswered: the CYFR's page did not load (${e.code})`}, {back: adding(s.notices, `unanswered ${s.home}`)}])
         : away(s, {connect: s.home}, `the CYFR's page did not load (${e.code})`)
     // A content session could not be given the route of the CYFR main
     // keeps to by its link (app.js): nothing of that CYFR's loaded there,
     // and loading it without the route would send its requests to this
     // computer's own loopback. It is closed, and the chooser says
     // why (unrouted).
-    case "unrouted":
+    case "unrouted": {
       if (!routeOf(s) || ["starting", "locking"].includes(s.name)) return same(s)
-      return s.screen ? lock({...s, notices: adding(s.notices, "unrouted")}, "the way to the CYFR could not be set")
-        : away(s, {notice: "unrouted"}, "the way to the CYFR could not be set")
+      const notice = `unrouted ${s.home}`
+      return s.screen ? lock({...s, notices: adding(s.notices, notice)}, "the way to the CYFR could not be set")
+        : away(s, {notice}, "the way to the CYFR could not be set")
+    }
 
     // A load in a window of the content's own (the content window or a
     // confirmation window). Nothing loads before ready or while locking.

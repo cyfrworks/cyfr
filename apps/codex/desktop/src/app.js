@@ -336,7 +336,7 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
   // address is main's to keep (runToken), and none of the chooser's.
   const chooserAddress = (notices, {connect = "", way = ""} = {}) =>
     `${LOOPBACK}/bootstrap/#on=${screen ? "box" : "app"}` +
-      (notices.length ? `&notice=${notices.join(",")}` : "") +
+      (notices.length ? `&notice=${encodeURIComponent(notices.join(","))}` : "") +
       (connect ? `&connect=${encodeURIComponent(connect)}` : "") + (way ? `&way=${way}` : "")
   const runToken = () => new URLSearchParams(state.readyURL.split("#")[1] ?? "").get("token") ?? ""
 

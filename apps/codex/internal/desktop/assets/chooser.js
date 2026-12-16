@@ -78,7 +78,7 @@ function connect(address,join){trying++;asked=address;$("reopen").hidden=true;sa
 // A setup done before this load is the run its presses carry, never drawn:
 // whether its CYFR still runs is not known here, so the page shows the ways
 // on, Set up and start (which sets up again) and Connect among them.
-state(125).then(a=>{epoch=a.epoch||0;if(a.cyfr)$("address").value=a.cyfr;folder(a);const told=main.told.map(n=>notices[n]).filter(Boolean).join(" ").replace("{CYFR}",a.cyfr||"");show(a,told);if(a.setup)run=a.setup.run;if(a.setup&&!a.setup.done)progress(a.setup);else if(main.connect)reopen(main.connect);else if(main.way==="setup"&&!main.box)here();else if(main.way==="box"&&main.box)box();else if(a.resume&&!told)reopen(a.resume);else if(a.resume_box&&main.box&&!told)box()});
+state(125).then(a=>{epoch=a.epoch||0;const of=main.told.map(n=>n.split(" ")[1]).find(Boolean);if(of||a.cyfr)$("address").value=of||a.cyfr;folder(a);const told=main.told.map(n=>n.split(" ")).filter(([n])=>notices[n]).map(([n,of])=>notices[n].replace("{CYFR}",of||"")).join(" ");show(a,told);if(a.setup)run=a.setup.run;if(a.setup&&!a.setup.done)progress(a.setup);else if(main.connect)reopen(main.connect);else if(main.way==="setup"&&!main.box)here();else if(main.way==="box"&&main.box)box();else if(a.resume&&!told)reopen(a.resume);else if(a.resume_box&&main.box&&!told)box()});
 $("connect").addEventListener("submit",e=>{e.preventDefault();connect($("address").value)});
 // The address field holds one address, and the app fills in the CYFR shown:
 // a paste into it selects the whole field first, so the browser's own paste

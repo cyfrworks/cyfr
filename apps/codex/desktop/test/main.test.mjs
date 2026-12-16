@@ -2428,7 +2428,7 @@ test("on the screen a CYFR's page that did not load gives way to the chooser in 
   assert.equal(page.webContents.url, HOME + "/threads", "not from inside the engine's report")
   assert.equal(world.windows.length, windows, "nothing opened from inside it either")
   await settled()
-  assert.equal(content().webContents.url, SCREEN_CHOOSER + "&notice=unanswered")
+  assert.equal(content().webContents.url, SCREEN_CHOOSER + "&notice=" + encodeURIComponent("unanswered " + HOME))
   assert.ok(content() === page && !page.destroyed && world.windows.length === windows, "the same window")
   assert.equal(page.webContents.session, ses, "the same session")
   assert.ok(!child.heard.some((m) => m.type === "lock"))
@@ -2881,6 +2881,6 @@ test("a linked CYFR whose route cannot be given loads nothing of it and is left,
     if (screen) await saysLocked({})
     else child.say({type: "left", id: 1})
     await turns()
-    assert.equal(content().webContents.url, (screen ? SCREEN_CHOOSER : CHOOSER_AT + "on=app") + "&notice=unrouted", `screen ${screen}: connecting to none by itself`)
+    assert.equal(content().webContents.url, (screen ? SCREEN_CHOOSER : CHOOSER_AT + "on=app") + "&notice=" + encodeURIComponent("unrouted " + LINKED), `screen ${screen}: connecting to none by itself`)
   }
 })

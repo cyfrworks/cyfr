@@ -17,6 +17,8 @@ import (
 // computer's key to one by an approval on another device, or opens the one
 // signed in and locked (Leave), by the same steps a box's screen takes; what
 // follows is the app's (desktop.Service), which takes the key as it opens.
+// Each page's foot holds Update CYFR, a press main answers
+// (desktop/src/states.js updateSignedOut).
 // Config.Record is the key being made, or the locked account's.
 type SignIn struct {
 	// Passkeys is whether this system uses passkeys in the app: it then

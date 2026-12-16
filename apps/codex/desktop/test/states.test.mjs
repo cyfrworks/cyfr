@@ -264,6 +264,8 @@ test("main alone loads the page cyfr names of a CYFR committed, in the app, and 
 })
 
 const atWays = "http://127.0.0.1:7340/bootstrap/#on=app"
+// The sign-in's first page, at cyfr's own address.
+const SIGN_IN_PAGE = "http://127.0.0.1:7340/"
 const BOB = "https://bob.example:8443"
 const RAIL_DOC = "http://127.0.0.1:7340/rail/"
 // A press on the rail: a navigation of its page to `path`, which main
@@ -452,6 +454,18 @@ test("the box's screen, ready with its rail and Update CYFR, opens none by itsel
   assert.equal(step(initial(BOX), noUpdate).state.name, "ended", "a ready naming no Update CYFR ends it there")
 })
 
+test("with nobody signed in Update CYFR opens from the sign-in's foot, the sign-in staying; signed in, no page of the content opens it", () => {
+  const press = navigate({url: "http://127.0.0.1:7340/rail/update", showing: SIGN_IN_PAGE})
+  for (const events of [[signInReady], [ready, signedOut], [signInReady, opening()]]) {
+    const before = run(events).s
+    assert.deepEqual(step(before, press), {state: before, allow: false, do: [{update: {url: UPDATE}}]})
+  }
+  for (const [where, screen, events] of [["at the chooser", "", [ready]], ["with a CYFR open", "", open], ["on the box's screen", BOX, [ready]]]) {
+    const before = run(events, screen).s
+    assert.deepEqual(step(before, press), {state: before, allow: false, do: []}, where)
+  }
+})
+
 test("Update CYFR's page loads nothing; its yes sends the offer it names, from its own top frame alone; its close is told to cyfr", () => {
   const s = run(open).s
   for (const [what, e] of Object.entries({
@@ -534,7 +548,7 @@ test("on the box's screen a CYFR's page whose load failed shows the chooser sayi
   for (const code of [-21, -106, -202, -324, -379]) {
     const before = {...run(boxOpen, BOX).s, notices: ["unleft"]}
     const r = step(before, failed({code}))
-    assert.deepEqual(r.do, [{say: `unanswered: the CYFR's page did not load (${code})`}, {back: ["unleft", "unanswered"]}])
+    assert.deepEqual(r.do, [{say: `unanswered: the CYFR's page did not load (${code})`}, {back: ["unleft", `unanswered ${HOME}`]}])
     assert.deepEqual(r.state, before, "nothing of main's changes")
   }
 })
@@ -769,7 +783,8 @@ test("a second launch with --quit ends the app as a quit does, from every state;
 })
 
 // One row or more for each act of ACTS: where it is pressed, and what
-// follows only a press. An act with no row fails.
+// follows only a press, in the state `from`, else with a CYFR open. An act
+// with no row fails.
 const CHOOSER_DOC = "http://127.0.0.1:7340/bootstrap/"
 const DOCKER_PAGE = "https://docs.docker.com/engine/install/"
 const PRESSES = {
@@ -789,6 +804,9 @@ const PRESSES = {
     {name: "the account on the rail", event: railed("/rail/account"), acted: (r) => r.do.some((e) => e["account-menu"])}],
   update: [
     {name: "Update CYFR on the rail", event: railed("/rail/update"), acted: (r) => r.do.some((e) => e.update?.url === UPDATE)}],
+  updateSignedOut: [
+    {name: "Update CYFR at the sign-in's foot", from: run([signInReady]).s, event: navigate({url: "http://127.0.0.1:7340/rail/update", showing: SIGN_IN_PAGE}),
+      acted: (r) => r.do.some((e) => e.update?.url === UPDATE)}],
   start: [
     {name: "Update CYFR's yes", event: updated("/update/start?offer=4"),
       acted: (r) => r.do.some((e) => e.send?.type === "update" && e.send.fields.offer === 4)}],
@@ -814,15 +832,17 @@ test("an act is no redirect, and is begun by the top frame's own document that o
     "Update CYFR's path on another port": "http://127.0.0.1:7341/update/", none: ""}
   const offers = {external: ["chooser", "the chooser as main loads it"], select: ["the rail"], connect: ["the rail"], menu: ["the rail"],
     name: ["the rail"], account: ["the rail"], onward: ["chooser", "the chooser as main loads it"], update: ["the rail"],
+    // With nobody signed in, main loads no page of cyfr's there but the sign-in's.
+    updateSignedOut: ["chooser", "the chooser as main loads it", "the device's pages", "the rail", "Update CYFR"],
     start: ["Update CYFR"], close: ["Update CYFR"]}
   for (const [act, rows] of Object.entries(PRESSES)) {
-    for (const {name, event, acted} of rows) {
+    for (const {name, event, acted, from = s} of rows) {
       for (const redirect of [false, true]) {
         for (const asker of askers) {
           for (const [whose, by] of Object.entries(documents)) {
             // The engine's shape of a redirect: the first document's frame is
             // still the initiator, and the window still shows it.
-            const r = step(s, {...event, redirect, asker, by})
+            const r = step(from, {...event, redirect, asker, by})
             const press = !redirect && asker === "top" && offers[act].includes(whose)
             assert.equal(acted(r), press, `${name}: redirect ${redirect}, by ${asker} of ${whose}`)
             if (!press && act !== "onward") assert.equal(r.allow, false, `${name}, refused: ${redirect} ${asker} ${whose}`)

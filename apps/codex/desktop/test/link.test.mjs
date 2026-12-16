@@ -86,7 +86,7 @@ test("a route that cannot be given closes the content, the chooser then saying w
       const end = screen ? [locked()] : [{type: "parted", id: 1}, {type: "left", message: {type: "left", id: 1}}]
       const told = run([...events, unrouted, ...end], screen)
       assert.equal(told.s.name, "chooser", where)
-      assert.deepEqual(told.effects.at(-1), {chooser: ["unrouted"]}, `${where}: connecting to none by itself`)
+      assert.deepEqual(told.effects.at(-1), {chooser: [`unrouted ${LINKED}`]}, `${where}: connecting to none by itself`)
       assert.deepEqual(run([...events, unrouted, unrouted], screen).effects, effects, `${where}: once`)
     }
     const none = run([ready, home({home: "https://cyfr.example.com", proxy: undefined}), unrouted], screen)
