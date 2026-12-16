@@ -644,12 +644,13 @@ func TestACYFROfAnotherAccountServiceIsRefused(t *testing.T) {
 }
 
 // What the person calls a CYFR is this computer's alone and stays until they
-// forget that CYFR.
+// forget that CYFR. The list is in the order of those names, whatever
+// that of the addresses is.
 func TestTheRailCallsACYFRWhatThePersonDoes(t *testing.T) {
 	accounts := accounttest.New(t)
 	a := signingApp(t, accounts, t.TempDir(), false)
 	a.signInBy(t, accounts, newPerson(t, accounts, "ada"))
-	const one, two = "https://one.example.com", "https://two.example.com"
+	const one, two = "https://one.example.com", "https://also.example.com"
 	for _, home := range []string{one, two} {
 		a.open(t, home)
 		a.Leave(1)
@@ -667,7 +668,7 @@ func TestTheRailCallsACYFRWhatThePersonDoes(t *testing.T) {
 		t.Fatalf("the CYFRs are called %q", got)
 	}
 	a.Name(one, "Work")
-	if got := names(); !slices.Equal(got, []string{"Work", "CYFR 2"}) {
+	if got := names(); !slices.Equal(got, []string{"CYFR 2", "Work"}) {
 		t.Fatalf("renamed, they are called %q", got)
 	}
 	a.Forget(one)

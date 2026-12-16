@@ -215,7 +215,8 @@ func TestTheNameMainGivesIsKeptInTheCYFRsEntry(t *testing.T) {
 }
 
 // The rail's list carries the person signed in and, beside each CYFR's
-// address, what this computer calls it (shell.ClientRecord.Name): the
+// address, what this computer calls it (shell.ClientRecord.Name), in those
+// names' order: the
 // person's own name, the one it was given as it was added, or a folder's
 // CYFR its folder's name where the person gave it none.
 func TestTheRailsListCarriesWhatEachCYFRIsCalled(t *testing.T) {
@@ -235,8 +236,8 @@ func TestTheRailsListCarriesWhatEachCYFRIsCalled(t *testing.T) {
 	}
 	want := []map[string]any{
 		{"cyfr": localAddress, "name": "cyfr"},
-		{"cyfr": second, "name": "The lab"},
 		{"cyfr": "https://other.example.com", "name": "CYFR"},
+		{"cyfr": second, "name": "The lab"},
 		{"cyfr": "https://work.example.com", "name": "Work"},
 	}
 	if got.Account != "@ada" || !reflect.DeepEqual(got.CYFRs, want) {

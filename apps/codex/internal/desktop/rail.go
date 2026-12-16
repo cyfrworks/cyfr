@@ -4,6 +4,7 @@
 package desktop
 
 import (
+	"cmp"
 	"context"
 	"crypto/subtle"
 	_ "embed"
@@ -158,7 +159,7 @@ func (s *Service) rail(w http.ResponseWriter, r *http.Request) {
 }
 
 // railNow is the list as the rail shows it now: its folders' CYFRs and
-// those elsewhere, each by its address, in that address's order. Reading
+// those elsewhere, in the order of what they are called. Reading
 // it asks nothing of any CYFR or of Docker. On a box's screen This box is
 // first, whatever the list holds, an unreadable list too: the CYFR its
 // folder names at this reading (boxAt), no address where that cannot be
@@ -190,7 +191,9 @@ func (s *Service) railNow() railList {
 			}
 			out.CYFRs = append(out.CYFRs, RailCYFR{Home: home, Name: name, Open: s.pages != nil && s.committed.Home == home})
 		}
-		slices.SortFunc(out.CYFRs, func(a, b RailCYFR) int { return strings.Compare(a.Home, b.Home) })
+		slices.SortFunc(out.CYFRs, func(a, b RailCYFR) int {
+			return cmp.Or(strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)), strings.Compare(a.Home, b.Home))
+		})
 	}
 	if s.Box != "" {
 		out.CYFRs = append([]RailCYFR{{Home: box, Box: true, Open: box != "" && s.pages != nil && s.committed.Home == box}}, out.CYFRs...)

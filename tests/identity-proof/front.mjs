@@ -16,7 +16,9 @@
 //
 //   POST /fault {"mode": …}   none | down | hold | directory | redirect
 //     down                       every connection is closed before it is
-//                                answered: the directory is unreachable
+//                                answered: the directory is unreachable;
+//                                with "cut": true every upgrade open is
+//                                closed too, as by a server restarting
 //     hold                       every request but an upgrade waits,
 //                                unanswered, until the mode changes; one
 //                                its client gives up on first is recorded
@@ -55,6 +57,8 @@ let redirect = null;
 const seen = [];
 // The requests hold keeps waiting, each released when the mode changes.
 let held = [];
+// The client's side of every upgrade open.
+const upgrades = new Set();
 
 // The names of the cookies a request carried, never their values.
 const cookieNames = (req) => (req.headers.cookie ?? "").split(";").map((c) => c.split("=")[0].trim()).filter(Boolean);
@@ -141,7 +145,8 @@ front.on("upgrade", (req, socket, head) => {
   const account = { at: Date.now(), method: req.method, path: req.url.split("?")[0], host: req.headers.host, agent: req.headers["user-agent"] ?? null, cookies: cookieNames(req), status: null, fault: null, aborted: false };
   account.upgrade = true;
   seen.push(account);
-  socket.on("close", () => { account.closedAt = Date.now(); });
+  upgrades.add(socket);
+  socket.on("close", () => { account.closedAt = Date.now(); upgrades.delete(socket); });
   if (mode === "down") {
     account.fault = "down";
     socket.destroy();
@@ -189,6 +194,7 @@ const control = createHttp((req, res) => {
         mode = next;
         directory = next === "directory" ? asked.directory : "";
         redirect = next === "redirect" ? { from: asked.from, to: asked.to } : null;
+        if (next === "down" && asked.cut === true) for (const socket of upgrades) socket.destroy();
         const release = held;
         held = [];
         for (const go of release) go();

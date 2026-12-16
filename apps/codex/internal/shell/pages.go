@@ -151,7 +151,7 @@ var pages = template.Must(template.New("page").Parse(`<!doctype html>
 <form method="post" action="/lock">{{template "proof"}}<button class="quiet">Lock</button></form>
 {{end}}
 {{if .SignIn}}{{if .SignIn.Leave}}<form method="post" action="/signout">{{template "proof"}}<button class="quiet">Sign out</button></form>
-{{else if or (ne .Page "setup") .Way}}<form method="post" action="/back">{{template "proof"}}<button class="quiet">Sign in another way</button></form>{{end}}{{end}}
+{{else if or (ne .Page "setup") .Way}}<form method="post" action="/back">{{template "proof"}}<button class="link">Sign in another way</button></form>{{end}}{{end}}
 </main>{{if .SignIn}}<p class="foot"><a href="/rail/update">Update CYFR</a></p>{{end}}<script>{{.Keep}}</script></html>
 {{define "passphrase"}}{{if .Store}}
 {{else if .Passphrase}}<p>This device has no chip it can use to keep a short PIN safe, so it uses this passphrase. Write it down now: this device shows it this once, and only the passphrase it showed last works.</p>
@@ -180,6 +180,7 @@ var pages = template.Must(template.New("page").Parse(`<!doctype html>
 <button>Go on</button>
 </form>{{end}}
 {{else}}
+<img class="mark" src="{{.SignIn.Mark}}" alt="" width="56" height="56">
 <h1>Sign in to CYFR</h1>
 <p class="lead">You sign in here once. Every CYFR you join opens with it.</p>
 {{if .SignIn.Kept}}<form method="post" action="/return">{{template "proof"}}
@@ -188,7 +189,7 @@ var pages = template.Must(template.New("page").Parse(`<!doctype html>
 <button>Sign in</button></form>
 <p class="or">Or</p>{{end}}
 <div class="choices">{{if .SignIn.Passkeys}}{{if .Store}}<form method="post" action="/window">{{template "proof"}}<button name="way" value="passkey" autofocus>Sign in with your passkey</button></form>{{else}}<a class="button" href="/?way=passkey">Sign in with your passkey</a>{{end}}{{end}}
-<a class="button{{if .SignIn.Passkeys}} quiet{{end}}" href="/?way=new">Create an account</a>
+<a class="button{{if or .SignIn.Passkeys .SignIn.Kept}} quiet{{end}}" href="/?way=new">Create an account</a>
 {{if not .SignIn.Passkeys}}<a class="button quiet" href="/?way=phone">Approve on your phone</a>{{end}}
 {{if .Store}}<form method="post" action="/window">{{template "proof"}}<button name="way" value="recovery" class="quiet">Use your recovery code</button></form>{{else}}<a class="button quiet" href="/?way=recovery">Use your recovery code</a>{{end}}</div>
 {{end}}{{end}}

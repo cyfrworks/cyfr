@@ -6,6 +6,7 @@ package shell
 import (
 	"context"
 	"errors"
+	"html/template"
 	"io/fs"
 	"os"
 
@@ -21,6 +22,8 @@ import (
 // (desktop/src/states.js updateSignedOut).
 // Config.Record is the key being made, or the locked account's.
 type SignIn struct {
+	// Mark is the app's mark, an image's data address, over the first page.
+	Mark template.URL
 	// Passkeys is whether this system uses passkeys in the app: it then
 	// offers them, and otherwise an approval on another device.
 	Passkeys bool

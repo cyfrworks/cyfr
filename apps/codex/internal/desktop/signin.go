@@ -9,6 +9,7 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"html/template"
 	"net/http"
 	"net/url"
 	"os"
@@ -165,7 +166,7 @@ func (s *Service) Ready() Message {
 // whose key is not open, or with nil for anyone, saying why first.
 func (s *Service) signInPages(locked *holder.Record, why string) {
 	cfg := shell.Config{Client: s.Client, Directory: s.Directory, DisplayName: s.DisplayName, Style: deviceStyle,
-		Wrap: s.Wrap, ByStore: s.byStore(), SignIn: &shell.SignIn{Passkeys: s.Passkeys, Window: s.window, Return: s.returning, Opened: s.signIn}}
+		Wrap: s.Wrap, ByStore: s.byStore(), SignIn: &shell.SignIn{Mark: template.URL(logo), Passkeys: s.Passkeys, Window: s.window, Return: s.returning, Opened: s.signIn}}
 	for _, kept := range s.Accounts.kept() {
 		cfg.SignIn.Kept = cfg.SignIn.Kept || !kept.ByStore()
 	}
