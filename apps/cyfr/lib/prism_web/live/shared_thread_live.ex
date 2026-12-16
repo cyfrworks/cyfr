@@ -317,7 +317,7 @@ defmodule PrismWeb.SharedThreadLive do
   # Said as the switch is turned on, for everyone to read: in the header it
   # would take its line from the messages, few on a phone. Changes close
   # together wake Aqua once.
-  @tells_aqua "Changes here now wake your Aqua. Each time is a turn on your model."
+  @tells_aqua "Changes here now wake your Aqua; moving a card does not. Each time is a turn on your model."
 
   # The person's own switch, turned to the other side of what this view
   # last read of it.

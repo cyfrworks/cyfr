@@ -3715,7 +3715,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
     ~H"""
     <div id="aqua-browser" data-test="aqua-browser" class="space-y-2 px-3">
       <p class="text-[11px] text-gray-400">
-        Aqua has a Chrome of its own that is yours alone, with a window for each thread. While this is on, Aqua opens, reads and acts on sites in it without asking. Off, Aqua cannot use it and its windows close; your sign-ins in it stay.
+        Aqua has a Chrome of its own that is yours alone, with a window for each thread. While this is on, Aqua opens, reads and acts on sites in it. Off, Aqua cannot use it and its windows close; your sign-ins in it stay.
       </p>
       <p class="text-[11px] text-gray-500">
         Aqua is told never to send, submit, buy or publish on a site without your word; that is its instruction, not a lock. A site you sign in to in this Chrome is open to Aqua too.

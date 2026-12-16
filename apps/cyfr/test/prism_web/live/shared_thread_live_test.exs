@@ -800,7 +800,9 @@ defmodule PrismWeb.SharedThreadLiveTest do
     assert has_element?(pane, ~s(#shared-tell-aqua[aria-checked="true"]))
 
     # Turning it on says what it costs, for everyone to read.
-    cost = "Changes here now wake your Aqua. Each time is a turn on your model."
+    cost =
+      "Changes here now wake your Aqua; moving a card does not. Each time is a turn on your model."
+
     assert has_element?(pane, "#shared-flash-info", cost)
 
     {:ok, people} = SharedThreads.people(instance, bob_id, thread.id)

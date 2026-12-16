@@ -639,6 +639,13 @@ defmodule PrismWeb.CommandPaletteTest do
     assert has_element?(view, row.(pair.id) <> ~s( span.break-words[title="#{name}"]), name)
     refute render(view) =~ "A shared thread"
 
+    # A talk of two is told from a group of the same people.
+    assert has_element?(view, row.(pair.id), "DM")
+    {:ok, group} = Sanctum.SharedThreads.create(instance, user.user_id, "Quill club")
+    view |> element("#command-palette input") |> render_keyup(%{"value" => "quill c"})
+    assert has_element?(view, row.(group.id), "group")
+    view |> element("#command-palette input") |> render_keyup(%{"value" => "quill"})
+
     for typed <- [Calendar.strftime(day, "%a"), words] do
       view |> element("#command-palette input") |> render_keyup(%{"value" => typed})
       assert has_element?(view, row.(today.id), words)
