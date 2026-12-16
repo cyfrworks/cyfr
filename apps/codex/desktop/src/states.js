@@ -261,7 +261,7 @@ export const ACTS = {
   // forget-confirmed).
   menu: {window: "rail", by: (_, url) => atRail(url),
     to: (s, e) => railFree(s) && railPress(e.url)?.act === "menu",
-    then: (s, e) => ({state: s, allow: false, do: [{menu: {home: railPress(e.url).home}}]})},
+    then: (s, e) => ({state: s, allow: false, do: [{menu: {home: railPress(e.url).home, name: railPress(e.url).name ?? ""}}]})},
   // The name a person gave a CYFR in its row (rename).
   name: {window: "rail", by: (_, url) => atRail(url),
     to: (_, e) => railPress(e.url)?.act === "name",

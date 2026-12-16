@@ -9,7 +9,7 @@ const list = document.getElementById("cyfrs")
 const said = document.getElementById("said")
 // A press is a navigation to an address main alone answers: the rail
 // changes nothing itself.
-const go = (path, address) => location.assign(path + "?cyfr=" + encodeURIComponent(address))
+const menuOf = (c) => location.assign("/rail/menu?cyfr=" + encodeURIComponent(c.cyfr) + "&name=" + encodeURIComponent(c.name))
 // The hue a CYFR's tile takes, from its whole address: two CYFRs whose
 // names begin alike are still told apart.
 function hue(address) {
@@ -73,13 +73,13 @@ function row(c, quiet) {
   // On a box it offers none while the box is locked, nor for the CYFR open
   // (quiet): cyfr forgets neither then. The CYFR open is forgotten from
   // This box.
-  const menu = (e) => { e.preventDefault(); if (!quiet) go("/rail/menu", c.cyfr) }
+  const menu = (e) => { e.preventDefault(); if (!quiet) menuOf(c) }
   a.addEventListener("contextmenu", menu)
   a.addEventListener("keydown", (e) => {
     if (e.key === "ContextMenu" || e.key === "Delete" || (e.key === "F10" && e.shiftKey)) menu(e)
   })
   let held = 0
-  a.addEventListener("touchstart", () => { held = setTimeout(() => { held = -1; if (!quiet) go("/rail/menu", c.cyfr) }, 550) }, {passive: true})
+  a.addEventListener("touchstart", () => { held = setTimeout(() => { held = -1; if (!quiet) menuOf(c) }, 550) }, {passive: true})
   const release = (e) => { if (held === -1) e.preventDefault(); clearTimeout(held); held = 0 }
   a.addEventListener("touchend", release)
   a.addEventListener("touchmove", () => { clearTimeout(held); held = 0 }, {passive: true})
