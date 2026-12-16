@@ -24,7 +24,9 @@ import (
 // the attempt of an account the app is making or adding itself to
 // (shell.SignIn). current is written last as an account signs in and removed
 // first as it signs out, so a crash in between leaves nobody signed in, and
-// signing out leaves the account's folder for its return.
+// signing out leaves the account's folder for its return. A folder with no
+// holder.json is of an account whose last key here its log lists no more
+// (drop).
 type Accounts string
 
 func (a Accounts) folder(identifier string) string {
@@ -116,6 +118,11 @@ func (a Accounts) signIn(rec *holder.Record) error {
 	_ = os.RemoveAll(filepath.Join(string(a), "new"))
 	return nil
 }
+
+// drop gives up the key kept here for identifier, which its account lists no
+// more. Its list of CYFRs stays for that account's return under another key
+// (signIn).
+func (a Accounts) drop(identifier string) error { return os.Remove(a.record(identifier)) }
 
 // signOut signs the account in out.
 func (a Accounts) signOut() error {

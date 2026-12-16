@@ -164,7 +164,7 @@ func (a *app) signedInAgain(t *testing.T) {
 	}
 	key, err := rec.Open(testStore)
 	if err == nil {
-		err = a.signIn(rec, key)
+		err = a.signIn(a.signer, rec, key)
 	}
 	if err != nil {
 		t.Fatal(err)

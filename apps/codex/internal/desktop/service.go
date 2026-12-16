@@ -1084,7 +1084,8 @@ func (s *Service) selectHome(run context.Context, epoch uint64, sel *shell.Selec
 func (s *Service) notOpened(run context.Context, epoch uint64, home string, who *signedIn, err error) answer {
 	silent := errors.Is(err, shell.ErrUnavailable)
 	if !silent && s.live(epoch) && s.unlisted(run, who.rec) {
-		s.shut(nil, "Your account no longer lists this computer's key. Sign in again.")
+		s.shut(nil, unlistedSentence)
+		_ = s.Accounts.drop(who.rec.Identifier) // its return reads the log again
 	}
 	if !s.live(epoch) {
 		return answer{Error: lockedSentence}
@@ -1713,48 +1714,53 @@ func (s *Service) letGo() {
 	s.changed()
 }
 
+// past ends the time since the last lock, under s.mu: every chooser request
+// begun in it, in discovery or awaiting main's home-ready, publishes nothing
+// more, and what the chooser held for one is dropped.
+func (s *Service) past() {
+	s.epoch++
+	if s.stop != nil {
+		s.stop()
+	}
+	// The request a link's CYFR was asked with is the chooser's: its tunnel
+	// closes, nothing of it held (unjoin).
+	if j := s.joining; j != nil {
+		s.joining = nil
+		go j.close()
+	}
+	s.dropShown()
+	// An offer is the CYFR's selected at a time, which ends here.
+	s.voidOffer()
+	if s.pages == nil {
+		s.ready, s.selecting, s.current = nil, "", 0
+	}
+	s.wake()
+}
+
 // lockStep is every lock's one step in the service, reached by the
 // service's own locks and by its shell's (Config.Restart): in one hold of
-// s.mu the time since the last lock ends, so every chooser request begun
-// in it, in discovery or awaiting main's home-ready,
-// publishes nothing more, and main is told locked, naming the CYFR
-// committed, through the screen's hide where there is one (Hide), which
-// marks what it shows first and waits on nothing; at the service's end,
-// ending in its place, once, and nothing after it. Nothing of a later
-// selection can be told before it. A lock of a shell the service holds
-// no more, neither open nor being left, is no lock of the service's.
+// s.mu the time since the last lock ends (past), and main is told locked,
+// naming the CYFR committed, through the screen's hide where there is one
+// (Hide), which marks what it shows first and waits on nothing; at the
+// service's end, ending in its place, once, and nothing after it. Nothing of
+// a later selection can be told before it. A lock of a shell the service
+// holds no more, neither open nor being left, is no lock of the service's.
 //
 // In the app a lock of the open shell's is its connection ended: the app
 // lets go of that CYFR, and the chooser main then shows opens it again, the
-// account's key still open. An account signed out or locked tells main
-// itself (shut).
+// account's key still open. An account signed out or locked is shut's, which
+// tells main itself.
 func (s *Service) lockStep(from *shell.Shell) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if from != nil && from != s.sh && from != s.leaving {
 		return
 	}
-	s.epoch++
-	if s.stop != nil {
-		s.stop()
-	}
 	if s.Box == "" && from != nil && from == s.sh {
 		s.letGo()
 		s.began = false
 	}
-	// The request a link's CYFR was asked with is the chooser's, which the
-	// lock ends: its tunnel closes, nothing of it held (unjoin).
-	if j := s.joining; j != nil {
-		s.joining = nil
-		go j.close()
-	}
-	s.dropShown()
-	// An offer is the CYFR's selected at a time, which a lock ends.
-	s.voidOffer()
-	if s.pages == nil {
-		s.ready, s.selecting, s.current = nil, "", 0
-	}
-	s.wake()
+	s.past()
 	if s.Box != "" {
 		s.changed()
 	}

@@ -1840,7 +1840,7 @@ func TestPasskey_AnUnapprovedRequestAddsNothing(t *testing.T) {
 
 	draw()
 	b.now.Add(int64(61 * time.Second))
-	if page := decide("approve", p); !strings.Contains(page, "That request waited too long, so nothing was added. Approve it again from Your devices.") {
+	if page := decide("approve", p); !strings.Contains(page, "That request waited too long, so nothing was added. Approve it again in Settings, under Devices.") {
 		t.Fatalf("a request past its minute:\n%s", page)
 	}
 
@@ -1879,7 +1879,7 @@ func TestPasskey_ALockedBoxAddsNothing(t *testing.T) {
 	b.do(http.MethodGet, "/passkey?ref=pkw_1", "", nil)
 	b.post("/lock", nil)
 	entries, ops := len(home.accounts.Log(rec.Identifier)), len(home.opsSeen())
-	says := "Unlock this device first, then approve the passkey again from Your devices."
+	says := "Unlock this device first, then approve the passkey again in Settings, under Devices."
 	drawn := body(b.do(http.MethodGet, "/passkey?ref=pkw_1", "", nil))
 	decided := body(b.post("/passkey/decide", url.Values{"ref": {"pkw_1"}, "decision": {"approve"}, "secret": {p}}))
 	if !strings.Contains(drawn, says) || !strings.Contains(decided, says) || len(home.opsSeen()) != ops ||
@@ -1889,7 +1889,7 @@ func TestPasskey_ALockedBoxAddsNothing(t *testing.T) {
 }
 
 // A page approves only the key it showed. Drawn again under the same ref
-// with another key, as a second window opened from Your devices does, the
+// with another key, as a second window opened from Settings, Devices does, the
 // first window's approval adds nothing, says the request changed, and
 // opens no key: even a wrong passphrase there is not tried. The window
 // showing the new key then adds that one.
@@ -1908,7 +1908,7 @@ func TestPasskey_AnEarlierPageApprovesOnlyTheKeyItShowed(t *testing.T) {
 		t.Fatalf("the second key is not drawn:\n%s", again)
 	}
 
-	changed := "That request changed since this window showed its code, so nothing was added. Approve it again from Your devices."
+	changed := "That request changed since this window showed its code, so nothing was added. Approve it again in Settings, under Devices."
 	for _, secret := range []string{otherPassphrase(t, p), p} {
 		page := body(b.post("/passkey/decide", url.Values{"ref": {"pkw_1"}, "key": {keyDigest(first)}, "decision": {"approve"}, "secret": {secret}}))
 		if !strings.Contains(page, changed) || strings.Contains(page, "That is not this device's PIN or passphrase.") ||
@@ -1992,7 +1992,7 @@ func TestPasskey_ALostAnswerIsNotSaidToAddNothing(t *testing.T) {
 	home.accounts.Down = true
 	page = body(b.post("/passkey/decide", url.Values{"ref": {"pkw_2"}, "key": {keyDigest(second)}, "decision": {"approve"}, "secret": {p}}))
 	home.accounts.Down = false
-	if !strings.Contains(page, "Your account could not be reached just now. Nothing was added; approve it again from Your devices.") ||
+	if !strings.Contains(page, "Your account could not be reached just now. Nothing was added; approve it again in Settings, under Devices.") ||
 		len(home.accounts.Log(rec.Identifier)) != entries {
 		t.Fatalf("an account that could not be read:\n%s", page)
 	}
@@ -2005,7 +2005,7 @@ func TestPasskey_ALostAnswerIsNotSaidToAddNothing(t *testing.T) {
 // changed kid, alg or kind is no passkey at all, and the redraw drops the
 // request.
 func TestPasskey_AnApprovalIsBoundToEveryFieldOfTheKeyShown(t *testing.T) {
-	changed := "That request changed since this window showed its code, so nothing was added. Approve it again from Your devices."
+	changed := "That request changed since this window showed its code, so nothing was added. Approve it again in Settings, under Devices."
 	for _, c := range []struct {
 		field  string
 		change func(k account.Key) map[string]any

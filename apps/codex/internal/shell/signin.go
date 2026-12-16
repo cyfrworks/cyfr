@@ -27,15 +27,16 @@ type SignIn struct {
 	// Passkeys is whether this system uses passkeys in the app: it then
 	// offers them, and otherwise an approval on another device.
 	Passkeys bool
-	// Kept is whether an account kept on this computer is opened by its
-	// name and a PIN or a passphrase.
-	Kept bool
+	// Kept is whether an account kept on this computer can be opened here,
+	// by its name (Return).
+	Kept func() bool
 	// Window opens the account service's page for way, WayPasskey or
 	// WayRecovery, in the account window, offering rec's key, which no file
 	// holds until that page put it on an account. It takes key.
 	Window func(ctx context.Context, way string, rec *holder.Record, key *holder.Key) error
-	// Return opens the account kept here by the name handle with secret.
-	Return func(handle string, secret []byte) error
+	// Return is the key's record of the account kept here by the name
+	// handle, which its page then opens.
+	Return func(ctx context.Context, handle string) (*holder.Record, error)
 	// Opened takes key, open, and rec, whose account lists it.
 	Opened func(rec *holder.Record, key *holder.Key) error
 	// Leave signs the locked account out; nil where none is signed in.
@@ -50,6 +51,11 @@ const (
 	WayNew      = "new"
 	WayPhone    = "phone"
 )
+
+// wayReturn is the page that asks for the PIN or the passphrase of the
+// account kept here that was named on the first page, shown only in the answer
+// to that name.
+const wayReturn = "return"
 
 // wayOf is way where it is one of the ways, else "".
 func wayOf(way string) string {
@@ -90,17 +96,34 @@ func (s *Shell) window(ctx context.Context, way string, secret, again []byte) {
 	}
 }
 
-// returning opens the account kept on this computer by the name handle.
-func (s *Shell) returning(ctx context.Context, handle string, secret []byte) {
+// returning opens the account kept on this computer by the name handle, by
+// the PIN or passphrase in secret or by the system's prompt, whichever its
+// key is kept under. waits is its record while it is still to be opened: none
+// typed yet, or what was asked came to nothing.
+func (s *Shell) returning(ctx context.Context, handle string, secret []byte) (waits *holder.Record) {
 	defer erase(secret)
-	_, give, ok := s.take(ctx)
+	ctx, give, ok := s.take(ctx)
 	if !ok {
-		return
+		return nil
 	}
 	defer give()
-	if err := s.cfg.SignIn.Return(handle, secret); err != nil {
+	rec, err := s.cfg.SignIn.Return(ctx, handle)
+	if err != nil {
 		s.say("%s", s.sentence(err))
+		return nil
 	}
+	if !rec.ByStore() && len(secret) == 0 {
+		return rec
+	}
+	key, err := s.fresh(ctx, rec, secret, "sign in to your account")
+	if err == nil {
+		if err = s.cfg.SignIn.Opened(rec, key); err == nil {
+			return nil
+		}
+		key.Erase()
+	}
+	s.say("%s", s.sentence(err))
+	return rec
 }
 
 // startOver gives up what the pages were making, its key and its record

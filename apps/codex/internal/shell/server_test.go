@@ -204,7 +204,7 @@ func TestServer_EntriesAreTheFixtures(t *testing.T) {
 	}
 	b := newBox(t, newFakeHome(t), t.TempDir())
 	w := b.do(sh.Passkey.Method, sh.Passkey.Path+"?"+sh.Passkey.Query[0]+"=pkw_x", "", nil)
-	if w.Code != http.StatusOK || !strings.Contains(body(w), "Unlock this device first, then approve the passkey again from Your devices.") {
+	if w.Code != http.StatusOK || !strings.Contains(body(w), "Unlock this device first, then approve the passkey again in Settings, under Devices.") {
 		t.Fatalf("the fixture's passkey entry answered %d:\n%s", w.Code, body(w))
 	}
 }

@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -52,9 +53,11 @@ func (w *signedIn) called() string {
 // key drawn for it alone, which no file holds, and the records kept here
 // whose keys the page may answer with in its place, by kid. It ends at the
 // one answer main gives, and then nothing of its key is left unless the page
-// put it on an account.
+// put it on an account. It is of the sign-in's pages it was pressed on, from,
+// and signs nobody in once those are gone (signIn).
 type opening struct {
 	id      uint64
+	from    *shell.Shell
 	attempt string
 	rec     *holder.Record
 	key     *holder.Key
@@ -71,7 +74,14 @@ func (o *opening) end() {
 // account window's page has ended.
 const signInWithin = 30 * time.Second
 
-const signedOutSentence = "Nobody is signed in to this app. Sign in first."
+const (
+	signedOutSentence = "Nobody is signed in to this app. Sign in first."
+	unlistedSentence  = "Your account no longer lists this computer's key. Sign in another way."
+)
+
+// errPagesGone ends a sign-in begun on pages the app shows no more: somebody
+// signed in, signed out or locked the app meanwhile.
+var errPagesGone = errors.New("This sign-in ended before it was done. Nothing was changed.")
 
 //go:embed assets/device.css
 var deviceCSS string
@@ -145,8 +155,14 @@ func (s *Service) Start() {
 		return
 	}
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.setWho(rec, key)
+}
+
+// setWho gives the app rec's account and its open key, under s.mu, and asks
+// again for the name of one the registry did not answer for.
+func (s *Service) setWho(rec *holder.Record, key *holder.Key) {
 	s.who = &signedIn{rec: rec, key: key}
-	s.mu.Unlock()
 	if rec.Handle == "" {
 		go s.nameAccount(rec)
 	}
@@ -162,21 +178,30 @@ func (s *Service) Ready() Message {
 	return m
 }
 
-// signInPages serves the sign-in's pages, for locked, the account signed in
-// whose key is not open, or with nil for anyone, saying why first.
+// signInPages serves the sign-in's pages from now on (makePages).
 func (s *Service) signInPages(locked *holder.Record, why string) {
-	cfg := shell.Config{Client: s.Client, Directory: s.Directory, DisplayName: s.DisplayName, Style: deviceStyle,
-		Wrap: s.Wrap, ByStore: s.byStore(), SignIn: &shell.SignIn{Mark: template.URL(logo), Passkeys: s.Passkeys, Window: s.window, Return: s.returning, Opened: s.signIn}}
-	for _, kept := range s.Accounts.kept() {
-		cfg.SignIn.Kept = cfg.SignIn.Kept || !kept.ByStore()
-	}
+	serve := s.makePages(locked, why)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	serve()
+}
+
+// makePages makes the sign-in's pages, for locked, the account signed in
+// whose key is not open, or with nil for anyone, saying why first. serve,
+// under s.mu, puts them in the place of what the app shows.
+func (s *Service) makePages(locked *holder.Record, why string) (serve func()) {
+	var sh *shell.Shell
+	passphrase := &shell.Passphrase{}
+	cfg := shell.Config{Client: s.Client, Directory: s.Directory, DisplayName: s.DisplayName, Style: deviceStyle, Passphrase: passphrase,
+		Wrap: s.Wrap, ByStore: s.byStore(), SignIn: &shell.SignIn{Mark: template.URL(logo), Passkeys: s.Passkeys, Return: s.returning,
+			Kept: func() bool { return len(s.openable()) > 0 },
+			Window: func(ctx context.Context, way string, rec *holder.Record, key *holder.Key) error {
+				return s.window(ctx, sh, way, rec, key)
+			},
+			Opened: func(rec *holder.Record, key *holder.Key) error { return s.signIn(sh, rec, key) }}}
 	if locked != nil {
 		cfg.Record, cfg.SignIn.Leave = s.Accounts.record(locked.Identifier), s.SignOut
 	}
-	s.mu.Lock()
-	s.passphrase = &shell.Passphrase{}
-	cfg.Passphrase = s.passphrase
-	s.mu.Unlock()
 	if s.Shell != nil {
 		s.Shell(&cfg)
 	}
@@ -190,8 +215,8 @@ func (s *Service) signInPages(locked *holder.Record, why string) {
 		}
 		return shell.New(cfg)
 	}
-	sh, err := open()
-	if err != nil && locked == nil && os.RemoveAll(filepath.Dir(cfg.Record)) == nil {
+	var err error
+	if sh, err = open(); err != nil && locked == nil && os.RemoveAll(filepath.Dir(cfg.Record)) == nil {
 		// What was being made here cannot be read: it is given up, as
 		// Sign in another way gives it up.
 		sh, err = open()
@@ -204,55 +229,77 @@ func (s *Service) signInPages(locked *holder.Record, why string) {
 	} else if why != "" {
 		sh.Tell(why)
 	}
-	s.mu.Lock()
-	s.signing, s.signer = pages, sh
-	s.mu.Unlock()
+	return func() { s.signing, s.signer, s.passphrase = pages, sh, passphrase }
 }
 
-// signIn signs rec's account in, key open: from a page of the sign-in's
-// (shell.SignIn.Opened) or the account window's end (arrived).
-func (s *Service) signIn(rec *holder.Record, key *holder.Key) error {
+// signIn signs rec's account in, key open, from the sign-in's pages from: by a
+// page of theirs (shell.SignIn.Opened) or the account window's end (arrived).
+// Pages the app shows no more sign nobody in, so nothing begun before a
+// sign-out, a lock or another's sign-in does. The folder names the account in
+// the hold that gives the app its key, so neither ever holds another's.
+func (s *Service) signIn(from *shell.Shell, rec *holder.Record, key *holder.Key) error {
 	s.mu.Lock()
-	gone := s.ended || s.who != nil
-	s.mu.Unlock()
-	if gone {
-		return errors.New("This app is signed in already or is ending. Nothing was changed")
+	defer s.mu.Unlock()
+	if s.ended || s.signer != from {
+		return errPagesGone
 	}
 	if err := s.Accounts.signIn(rec); err != nil {
 		return errors.New("This computer could not keep your sign-in (" + err.Error() + "). Try again.")
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	last := s.opening
 	s.opening = nil
 	if last != nil && last.key != key {
 		last.end()
 	}
-	s.who, s.signing, s.signer, s.began = &signedIn{rec: rec, key: key}, nil, nil, false
+	s.signing, s.signer, s.began = nil, nil, false
 	s.passphrase = &shell.Passphrase{}
+	s.setWho(rec, key)
 	s.changed()
 	s.Tell(Message{Type: TypeSignedIn, Rail: s.RailURL()})
 	return nil
 }
 
-// returning signs in an account kept on this computer by its name and the
-// PIN or passphrase its key is under (shell.SignIn.Return).
-func (s *Service) returning(handle string, secret []byte) error {
-	for _, rec := range s.Accounts.kept() {
-		if rec.Handle != handle || rec.ByStore() {
+// openable is the key's record of every account kept here whose key can be
+// opened: by a PIN or a passphrase, or by the system's key store as it
+// answers now.
+func (s *Service) openable() []*holder.Record {
+	return slices.DeleteFunc(s.Accounts.kept(), func(rec *holder.Record) bool {
+		if !rec.ByStore() {
+			return false
+		}
+		key, err := rec.Open(s.Wrap)
+		if err != nil {
+			return true
+		}
+		key.Erase()
+		return false
+	})
+}
+
+// returning is the key's record of the account kept on this computer by the
+// name handle, for the sign-in's page to open (shell.SignIn.Return). Its
+// account's log is read first: a key it lists no more is gone from here from
+// then on. A log that cannot be read stops nobody, as at any unlock: the CYFR
+// decides.
+func (s *Service) returning(ctx context.Context, handle string) (*holder.Record, error) {
+	unnamed := false
+	for _, rec := range s.openable() {
+		if rec.Handle == "" {
+			rec.Handle = s.handleOf(ctx, rec.Identifier)
+			unnamed = unnamed || rec.Handle == ""
+		}
+		if rec.Handle != handle {
 			continue
 		}
-		key, err := rec.Open(secret)
-		if err != nil {
-			return err
+		if s.unlisted(ctx, rec) {
+			return nil, errors.Join(errors.New(unlistedSentence), s.Accounts.drop(rec.Identifier))
 		}
-		if err := s.signIn(rec, key); err != nil {
-			key.Erase()
-			return err
-		}
-		return nil
+		return rec, nil
 	}
-	return errors.New("This computer keeps no sign-in of that name. Use your recovery code, or approve this computer on your phone.")
+	if unnamed {
+		return nil, errors.New("This computer keeps a sign-in whose name it could not read just now. Check its connection and try again, or sign in another way.")
+	}
+	return nil, errors.New("This computer keeps no sign-in of that name. Sign in another way.")
 }
 
 // The account service's pages the app's window opens, by the way of signing
@@ -263,22 +310,19 @@ var accountPages = map[string]string{shell.WayPasskey: "/account/add", shell.Way
 // offering rec's key, drawn for this opening alone, and naming the keys kept
 // here that the system's key store opens now, which the page answers with
 // where the account lists one. An account service that cannot be reached is
-// said here, with no window opened. An opening before it ends.
-func (s *Service) window(ctx context.Context, way string, rec *holder.Record, key *holder.Key) error {
+// said here, with no window opened, and pages the app shows no more, from,
+// open none. An opening before it ends.
+func (s *Service) window(ctx context.Context, from *shell.Shell, way string, rec *holder.Record, key *holder.Key) error {
 	service := account.Directory{URL: cmp.Or(s.Directory, account.DefaultDirectory), Client: s.Client}
 	if _, err := service.Config(ctx); err != nil {
 		key.Erase()
 		return fmt.Errorf("The account service could not be reached at %s from this computer. Check its connection, then try again.", service.Origin())
 	}
-	o := &opening{attempt: NewToken(), rec: rec, key: key, known: map[string]*holder.Record{}}
+	o := &opening{from: from, attempt: NewToken(), rec: rec, key: key, known: map[string]*holder.Record{}}
 	kids := []string{}
 	if rec.ByStore() {
-		for _, kept := range s.Accounts.kept() {
-			if !kept.ByStore() {
-				continue
-			}
-			if k, err := kept.Open(s.Wrap); err == nil {
-				k.Erase()
+		for _, kept := range s.openable() {
+			if kept.ByStore() {
 				kid := account.Kid(kept.PublicKey)
 				o.known[kid] = kept
 				kids = append(kids, kid)
@@ -289,6 +333,10 @@ func (s *Service) window(ctx context.Context, way string, rec *holder.Record, ke
 		openFragment(o.attempt, rec.PublicKey, kids)
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.ended || s.signer != from {
+		key.Erase()
+		return errPagesGone
+	}
 	s.opening.end()
 	s.openings++
 	o.id, s.opening = s.openings, o
@@ -334,24 +382,28 @@ func (s *Service) AccountClosed(id uint64) { s.answered(id).end() }
 // AccountDone is main's account-done: the account the page named is signed
 // in once its log is read and lists the key named.
 func (s *Service) AccountDone(id uint64, fragment string) {
-	o := s.answered(id)
-	if o == nil {
+	if o := s.answered(id); o != nil {
+		go s.arrive(o, fragment)
+	}
+}
+
+// arrive ends the opening o at fragment. What came to nothing is said on the
+// pages it was begun on, where the app still shows them.
+func (s *Service) arrive(o *opening, fragment string) {
+	ctx, cancel := context.WithTimeout(context.Background(), signInWithin)
+	defer cancel()
+	err := s.arrived(ctx, o, fragment)
+	if err == nil {
 		return
 	}
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), signInWithin)
-		defer cancel()
-		if err := s.arrived(ctx, o, fragment); err != nil {
-			o.end()
-			s.mu.Lock()
-			sh, ended := s.signer, s.ended
-			s.mu.Unlock()
-			if sh != nil && !ended {
-				sh.Tell(shell.Sentence(err))
-				s.Tell(Message{Type: TypeSignedOut})
-			}
-		}
-	}()
+	o.end()
+	s.mu.Lock()
+	shown := s.signer == o.from && !s.ended
+	s.mu.Unlock()
+	if shown {
+		o.from.Tell(shell.Sentence(err))
+		s.Tell(Message{Type: TypeSignedOut})
+	}
 }
 
 // arrived signs in the account o's page ended at.
@@ -379,7 +431,7 @@ func (s *Service) arrived(ctx context.Context, o *opening, fragment string) erro
 		return err
 	}
 	rec.Handle = cmp.Or(s.handleOf(ctx, identifier), rec.Handle)
-	if err := s.signIn(rec, key); err != nil {
+	if err := s.signIn(o.from, rec, key); err != nil {
 		key.Erase()
 		return err
 	}
@@ -424,34 +476,32 @@ func (s *Service) SignOut() { s.shut(nil, "") }
 
 // shut closes the app's account: to locked, that account, which stays signed
 // in and whose key is opened again on the sign-in's pages, or with nil signed
-// out, its name forgotten first; why is said there. main is told at once. The
-// CYFR open is told, and the key erased, behind it, once nothing signs with
-// it.
+// out, its name forgotten first; why is said there. One hold clears the
+// account and ends all that was begun under it or to sign in: a Connect, a
+// CYFR opening, an account window and the answer of one, a key being opened.
+// main is told at once. The CYFR open is told, and the key erased, behind it,
+// once nothing signs with it. An account closed already is not locked.
 func (s *Service) shut(locked *holder.Record, why string) {
-	if locked == nil {
-		if err := s.Accounts.signOut(); err != nil {
-			why = "This computer could not forget who was signed in (" + err.Error() + "): the app opens signed in at its next start."
-		}
-	}
+	serve := s.makePages(locked, why)
 	s.mu.Lock()
-	who, sh, here, linked, connecting := s.who, s.sh, s.here, s.linked, s.connecting
-	if s.ended {
-		s.mu.Unlock()
+	defer s.mu.Unlock()
+	if s.ended || locked != nil && (s.who == nil || s.who.rec.Identifier != locked.Identifier) {
 		return // End erases what is open
 	}
+	serve()
+	if locked == nil {
+		if err := s.Accounts.signOut(); err != nil && s.signer != nil {
+			s.signer.Tell("This computer could not forget who was signed in (" + err.Error() + "): the app opens signed in at its next start.")
+		}
+	}
+	who, sh, here, linked, connecting := s.who, s.sh, s.here, s.linked, s.connecting
 	s.who = nil
 	s.letGo()
-	s.retiring.Add(1)
-	s.mu.Unlock()
-	s.signInPages(locked, why)
-	s.lockStep(nil)
-	s.mu.Lock()
+	s.past()
 	s.opening.end()
 	s.opening = nil
 	s.Tell(Message{Type: TypeSignedOut})
-	s.mu.Unlock()
-	go func() {
-		defer s.retiring.Done()
+	s.retiring.Go(func() {
 		if sh != nil {
 			sh.Lock("")
 		}
@@ -463,7 +513,7 @@ func (s *Service) shut(locked *holder.Record, why string) {
 		if who != nil {
 			who.key.Erase()
 		}
-	}()
+	})
 }
 
 // unlisted is whether rec's account lists its key no more, as the account's

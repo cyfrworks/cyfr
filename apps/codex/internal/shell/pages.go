@@ -171,6 +171,12 @@ var pages = template.Must(template.New("page").Parse(`<!doctype html>
 {{template "terms" .}}
 <button>Create account</button>
 </form>{{end}}
+{{else if eq .Way "return"}}
+<h1>Sign in as @{{.Name}}</h1>
+<form method="post" action="/return">{{template "proof"}}<input type="hidden" name="name" value="{{.Name}}">
+{{if not .Store}}{{template "typed" .}}{{end}}
+<button{{if .Store}} autofocus{{end}}>Sign in</button></form>
+{{if not .Store}}<p>Lost the {{if .Digits}}PIN{{else}}passphrase{{end}}? Nobody can bring it back. Sign in another way, with your recovery code.</p>{{end}}
 {{else if .Way}}
 <h1>{{if eq .Way "phone"}}Approve on your phone{{else if eq .Way "recovery"}}Use your recovery code{{else}}Sign in with your passkey{{end}}</h1>
 <p>First, how this computer keeps you signed in: CYFR asks for this each time it starts.</p>
@@ -183,13 +189,12 @@ var pages = template.Must(template.New("page").Parse(`<!doctype html>
 <img class="mark" src="{{.SignIn.Mark}}" alt="" width="56" height="56">
 <h1>Sign in to CYFR</h1>
 <p class="lead">You sign in here once. Every CYFR you join opens with it.</p>
-{{if .SignIn.Kept}}<form method="post" action="/return">{{template "proof"}}
-<label>Your name<input name="name" autocomplete="off" autofocus required title=""></label>
-<label>PIN or passphrase on this computer<input name="secret" type="password" autocomplete="off" required title=""></label>
+{{$kept := call .SignIn.Kept}}{{if $kept}}<form method="post" action="/return">{{template "proof"}}
+<label>Signed in on this computer before? Your name<input name="name" autocomplete="off" autofocus required title=""></label>
 <button>Sign in</button></form>
 <p class="or">Or</p>{{end}}
-<div class="choices">{{if .SignIn.Passkeys}}{{if .Store}}<form method="post" action="/window">{{template "proof"}}<button name="way" value="passkey" autofocus>Sign in with your passkey</button></form>{{else}}<a class="button" href="/?way=passkey">Sign in with your passkey</a>{{end}}{{end}}
-<a class="button{{if or .SignIn.Passkeys .SignIn.Kept}} quiet{{end}}" href="/?way=new">Create an account</a>
+<div class="choices">{{if .SignIn.Passkeys}}{{if .Store}}<form method="post" action="/window">{{template "proof"}}<button name="way" value="passkey"{{if $kept}} class="quiet"{{else}} autofocus{{end}}>Sign in with your passkey</button></form>{{else}}<a class="button{{if $kept}} quiet{{end}}" href="/?way=passkey">Sign in with your passkey</a>{{end}}{{end}}
+<a class="button{{if or .SignIn.Passkeys $kept}} quiet{{end}}" href="/?way=new">Create an account</a>
 {{if not .SignIn.Passkeys}}<a class="button quiet" href="/?way=phone">Approve on your phone</a>{{end}}
 {{if .Store}}<form method="post" action="/window">{{template "proof"}}<button name="way" value="recovery" class="quiet">Use your recovery code</button></form>{{else}}<a class="button quiet" href="/?way=recovery">Use your recovery code</a>{{end}}</div>
 {{end}}{{end}}

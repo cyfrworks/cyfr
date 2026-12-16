@@ -20,6 +20,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -97,6 +98,51 @@ func (p person) add(t *testing.T, accounts *accounttest.Service, pub []byte) {
 	if err := account.Approve(t.Context(), account.Directory{URL: accounts.URL()}, p.identifier, p.key.Public().(ed25519.PublicKey),
 		func(m []byte) []byte { return ed25519.Sign(p.key, m) }, account.DeviceKey(pub), time.Now().UnixMilli()); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// remove takes the key pub off p's account, as Remove on another device does.
+func (p person) remove(t *testing.T, accounts *accounttest.Service, pub []byte) {
+	t.Helper()
+	entry, err := account.SignedBy(account.Next(accounts.State(t, p.identifier), "remove_key", map[string]any{"kid": account.Kid(pub)},
+		time.Now().UnixMilli(), account.Kid(p.key.Public().(ed25519.PublicKey))), func(m []byte) []byte { return ed25519.Sign(p.key, m) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	accounts.Append(t, p.identifier, entry)
+}
+
+// signInTyped signs p in by their recovery code where this computer's key is
+// under a passphrase, and answers the passphrase.
+func (a *app) signInTyped(t *testing.T, accounts *accounttest.Service, p person) string {
+	t.Helper()
+	m := shownPassphrase.FindStringSubmatch(a.press("/passphrase", url.Values{"way": {shell.WayRecovery}}).Body.String())
+	if m == nil {
+		t.Fatal("no passphrase was shown")
+	}
+	msg, asked := a.window(t, shell.WayRecovery, url.Values{"secret": {m[1]}, "again": {m[1]}})
+	a.AccountDone(msg.ID, p.answerAs(t, accounts, asked))
+	if m := a.next(t); m.Type != TypeSignedIn {
+		t.Fatalf("main heard %+v", m)
+	}
+	return m[1]
+}
+
+// slowly has the app's every request whose path holds part wait, once the
+// test calls hold, until it calls what hold answers.
+func (a *app) slowly(part string) (hold func() (release func())) {
+	var until atomic.Pointer[chan struct{}]
+	a.Client = &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+		if wait := until.Load(); wait != nil && strings.Contains(r.URL.Path, part) {
+			<-*wait
+		}
+		return http.DefaultTransport.RoundTrip(r)
+	})}
+	a.signInPages(nil, "")
+	return func() func() {
+		wait := make(chan struct{})
+		until.Store(&wait)
+		return func() { close(wait) }
 	}
 }
 
@@ -608,12 +654,6 @@ func TestAKeyTakenOffItsAccountSignsTheAppOut(t *testing.T) {
 		a.ready("https://one.example.com")
 		return answered(t, done)
 	}
-	state := accounts.State(t, ada.identifier)
-	entry, err := account.SignedBy(account.Next(state, "remove_key", map[string]any{"kid": account.Kid(a.account().rec.PublicKey)},
-		time.Now().UnixMilli(), account.Kid(ada.key.Public().(ed25519.PublicKey))), func(m []byte) []byte { return ed25519.Sign(ada.key, m) })
-	if err != nil {
-		t.Fatal(err)
-	}
 	if got := try(); !got.Retry || a.account() == nil {
 		t.Fatalf("a CYFR that does not answer: %+v", got)
 	}
@@ -621,10 +661,383 @@ func TestAKeyTakenOffItsAccountSignsTheAppOut(t *testing.T) {
 	if got := try(); got.Retry || got.Error == "" || a.account() == nil {
 		t.Fatalf("a CYFR that refuses a listed key: %+v", got)
 	}
-	accounts.Append(t, ada.identifier, entry)
+	ada.remove(t, accounts, a.account().rec.PublicKey)
 	try()
-	if page := a.refusedOn(t); !strings.Contains(page, "no longer lists this computer") || currentOf(t, a) != "" {
+	if page := a.refusedOn(t); !strings.Contains(page, "no longer lists this computer") || strings.Contains(page, `action="/return"`) ||
+		!strings.Contains(page, "Sign in with your passkey") || currentOf(t, a) != "" {
 		t.Fatalf("a key its account lists no more:\n%s", page)
+	}
+}
+
+// A key taken off its account while nobody was signed in returns nobody: the
+// account's log is read first, before anything is asked, the person is told
+// and shown the other ways, and the key is offered no more. Their CYFRs are
+// back once they sign in another way.
+func TestAKeyTakenOffItsAccountReturnsNobody(t *testing.T) {
+	for _, typed := range []bool{false, true} {
+		accounts := accounttest.New(t)
+		ada := newPerson(t, accounts, "ada")
+		a := signingApp(t, accounts, t.TempDir(), typed)
+		prompts, secret := 0, ""
+		was := a.Shell
+		a.Shell = func(c *shell.Config) {
+			was(c)
+			c.Prove = func(context.Context, string) error { prompts++; return nil }
+		}
+		if typed {
+			secret = a.signInTyped(t, accounts, ada)
+		} else {
+			a.signInBy(t, accounts, ada)
+		}
+		a.open(t, "https://one.example.com")
+		pub := a.account().rec.PublicKey
+		a.SignOut()
+		a.next(t)
+		ada.remove(t, accounts, pub)
+		for i, fields := range []url.Values{{"name": {"ada"}}, {"name": {"ada"}, "secret": {secret}}} {
+			a.press("/return", fields)
+			a.quiet(t)
+			if a.account() != nil || prompts != 0 {
+				t.Fatalf("typed %v: the removed key signed ada in, or was asked for %d times", typed, prompts)
+			}
+			page := a.page()
+			if strings.Contains(page, `action="/return"`) || !strings.Contains(page, "Use your recovery code") {
+				t.Fatalf("typed %v: the removed key is still offered, or no other way is:\n%s", typed, page)
+			}
+			if i == 0 && !strings.Contains(page, unlistedSentence) {
+				t.Fatalf("typed %v: the person is not told:\n%s", typed, page)
+			}
+		}
+		if typed {
+			a.signInTyped(t, accounts, ada)
+		} else {
+			a.signInBy(t, accounts, ada)
+		}
+		if got := a.listed(); len(got) != 1 {
+			t.Fatalf("typed %v: signed in another way, ada's CYFRs are %v", typed, got)
+		}
+	}
+}
+
+// An account whose key the system's key store opens returns by its name and
+// the system's prompt, so an account made in the app, which has no passkey,
+// needs no recovery code. The signed-out page names nobody, and a name this
+// computer does not keep is told so, with no way offered that the page has not.
+func TestASignedOutAccountReturnsByItsNameAndThePrompt(t *testing.T) {
+	accounts := accounttest.New(t)
+	ada := newPerson(t, accounts, "ada")
+	a := signingApp(t, accounts, t.TempDir(), false)
+	prompts := 0
+	was := a.Shell
+	a.Shell = func(c *shell.Config) {
+		was(c)
+		c.Prove = func(context.Context, string) error { prompts++; return nil }
+	}
+	a.signInBy(t, accounts, ada)
+	a.open(t, "https://one.example.com")
+	a.SignOut()
+	a.next(t)
+	if page := a.page(); !strings.Contains(page, `action="/return"`) || strings.Contains(page, "ada") {
+		t.Fatalf("signed out, the page names who was here, or offers no return:\n%s", page)
+	}
+	a.press("/return", url.Values{"name": {"bob"}})
+	a.quiet(t)
+	if page := a.page(); !strings.Contains(page, "keeps no sign-in of that name") || strings.Contains(page, "phone") || prompts != 0 {
+		t.Fatalf("a name not kept here, after %d prompts:\n%s", prompts, page)
+	}
+	// With the account service out of reach the key still opens, as at any
+	// unlock.
+	accounts.Down = true
+	a.press("/return", url.Values{"name": {"ada"}})
+	if m := a.next(t); m.Type != TypeSignedIn || prompts != 1 || len(a.listed()) != 1 || currentOf(t, a) != ada.identifier {
+		t.Fatalf("main heard %+v after %d prompts, listed %v", m, prompts, a.listed())
+	}
+}
+
+// A sign-out and a lock end the CYFR that is opening, whenever it finishes:
+// nothing of it is left to the account signed in next.
+func TestASignOutAndALockEndACYFRThatIsOpening(t *testing.T) {
+	for _, locks := range []bool{false, true} {
+		for _, meanwhile := range []bool{false, true} {
+			accounts := accounttest.New(t)
+			a := signingApp(t, accounts, t.TempDir(), false)
+			a.signInBy(t, accounts, newPerson(t, accounts, "ada"))
+			opening, release := make(chan struct{}), make(chan struct{})
+			openAt = func(*shell.Shell, context.Context) (string, error) {
+				close(opening)
+				<-release
+				return ticketed, nil
+			}
+			const one, two = "https://one.example.com", "https://two.example.com"
+			done := a.connect(t, "/bootstrap/connect", map[string]string{"address": one})
+			a.next(t)
+			a.ready(one)
+			<-opening
+			was := a.Shell
+			a.Shell = func(c *shell.Config) {
+				was(c)
+				if c.SignIn != nil && meanwhile {
+					meanwhile = false
+					close(release)
+					answered(t, done)
+				}
+			}
+			after := !meanwhile
+			if locks {
+				a.Lock("Locked.")
+			} else {
+				a.SignOut()
+			}
+			if after {
+				close(release)
+				answered(t, done)
+			}
+			for a.next(t).Type != TypeSignedOut {
+			}
+			a.retiring.Wait()
+			if a.isOpen() {
+				t.Fatalf("locked %v, finished after it %v: the CYFR is still open", locks, after)
+			}
+			openAt = func(*shell.Shell, context.Context) (string, error) { return ticketed, nil }
+			if locks {
+				a.unlocks(t)
+			} else {
+				a.signInBy(t, accounts, newPerson(t, accounts, "bob"))
+			}
+			a.open(t, two)
+		}
+	}
+}
+
+// What was begun to sign in before a sign-out, or before somebody else signed
+// in, signs nobody in, however late it ends: an account page's answer whose
+// log is slow, a key being opened, a window not yet opened.
+func TestNothingBegunBeforeASignOutSignsAnybodyIn(t *testing.T) {
+	nobody := func(t *testing.T, a *app) {
+		t.Helper()
+		a.quiet(t)
+		if a.account() != nil || currentOf(t, a) != "" || strings.Contains(a.page(), `role="status"`) {
+			t.Fatalf("%v is signed in, current %q:\n%s", a.account(), currentOf(t, a), a.page())
+		}
+	}
+	t.Run("an answer", func(t *testing.T) {
+		accounts := accounttest.New(t)
+		ada, bob := newPerson(t, accounts, "ada"), newPerson(t, accounts, "bob")
+		a := signingApp(t, accounts, t.TempDir(), false)
+		hold := a.slowly(ada.identifier)
+		m, asked := a.window(t, shell.WayPasskey, nil)
+		answer := ada.answerAs(t, accounts, asked)
+		o, release, arrived := a.answered(m.ID), hold(), make(chan struct{})
+		go func() {
+			defer close(arrived)
+			a.arrive(o, answer)
+		}()
+		a.signInBy(t, accounts, bob)
+		a.SignOut()
+		a.next(t)
+		release()
+		<-arrived
+		nobody(t, a)
+		if !erased(o.key) {
+			t.Fatal("the key it offered is still open")
+		}
+	})
+	t.Run("a key being opened", func(t *testing.T) {
+		accounts := accounttest.New(t)
+		a := signingApp(t, accounts, t.TempDir(), false)
+		a.signInBy(t, accounts, newPerson(t, accounts, "ada"))
+		was := a.Shell
+		a.Shell = func(c *shell.Config) {
+			was(c)
+			c.Prove = func(context.Context, string) error { a.SignOut(); return nil }
+		}
+		a.locks(t)
+		a.press("/unlock", nil)
+		if m := a.next(t); m.Type != TypeSignedOut {
+			t.Fatalf("main heard %+v", m)
+		}
+		nobody(t, a)
+	})
+	t.Run("a window", func(t *testing.T) {
+		accounts := accounttest.New(t)
+		a := signingApp(t, accounts, t.TempDir(), false)
+		asking := make(chan struct{})
+		release := make(chan struct{})
+		a.Client = &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+			close(asking)
+			<-release
+			return http.DefaultTransport.RoundTrip(r)
+		})}
+		a.signInPages(nil, "")
+		pressed := make(chan struct{})
+		go func() {
+			defer close(pressed)
+			a.press("/window", url.Values{"way": {shell.WayPasskey}})
+		}()
+		<-asking
+		a.SignOut()
+		a.next(t)
+		close(release)
+		<-pressed
+		nobody(t, a)
+	})
+}
+
+// A kept key's answer to the attempt before, word for word, signs nobody in
+// at the next, though the account lists that key.
+func TestAKeptKeysAnswerToTheAttemptBeforeSignsNobodyIn(t *testing.T) {
+	accounts := accounttest.New(t)
+	ada := newPerson(t, accounts, "ada")
+	a := signingApp(t, accounts, t.TempDir(), false)
+	a.signInBy(t, accounts, ada)
+	a.SignOut()
+	a.next(t)
+	m, asked := a.window(t, shell.WayPasskey, nil)
+	before := ada.answerAs(t, accounts, asked)
+	a.AccountClosed(m.ID)
+	m, _ = a.window(t, shell.WayPasskey, nil)
+	a.AccountDone(m.ID, before)
+	if page := a.refusedOn(t); !strings.Contains(page, "did not ask for") || currentOf(t, a) != "" {
+		t.Fatalf("an answer to the attempt before:\n%s", page)
+	}
+}
+
+// Two sign-ins that end at once sign one in, the one the folder names.
+func TestOfTwoSignInsEndingAtOnceOneSignsIn(t *testing.T) {
+	a := newService(t, nil)
+	standInForOpening(t)
+	a.Accounts, a.Wrap, a.Prompt = Accounts(t.TempDir()), testStore, true
+	a.Start()
+	t.Cleanup(a.End)
+	from := a.signer
+	ended := make(chan error)
+	for _, name := range []string{"ada", "bob"} {
+		rec, err := holder.NewWrapped(testStore)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec.Identifier, rec.Directory, rec.Handle = identifierOf(name), account.DefaultDirectory, name
+		key, err := rec.Open(testStore)
+		if err != nil {
+			t.Fatal(err)
+		}
+		go func() { ended <- a.signIn(from, rec, key) }()
+	}
+	if one, two := <-ended, <-ended; (one == nil) == (two == nil) || currentOf(t, a) != a.account().rec.Identifier {
+		t.Fatalf("they ended %v and %v; the folder names %s, the app holds %s", one, two, currentOf(t, a), a.account().rec.Identifier)
+	}
+}
+
+// The key drawn for a window the person closed is erased.
+func TestAClosedWindowsKeyIsErased(t *testing.T) {
+	accounts := accounttest.New(t)
+	a := signingApp(t, accounts, t.TempDir(), false)
+	m, _ := a.window(t, shell.WayPasskey, nil)
+	a.mu.Lock()
+	key := a.opening.key
+	a.mu.Unlock()
+	if erased(key) {
+		t.Fatal("the key is gone with its window open")
+	}
+	a.AccountClosed(m.ID)
+	if !erased(key) {
+		t.Fatal("the key is still open")
+	}
+}
+
+// Who is signed in is written last: a sign-in whose key this computer could
+// not keep leaves nobody signed in.
+func TestASignInThatCouldNotBeKeptNamesNobody(t *testing.T) {
+	accounts := accounttest.New(t)
+	ada := newPerson(t, accounts, "ada")
+	a := signingApp(t, accounts, t.TempDir(), false)
+	if err := os.MkdirAll(a.Accounts.record(ada.identifier), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	m, asked := a.window(t, shell.WayPasskey, nil)
+	a.AccountDone(m.ID, ada.answerAs(t, accounts, asked))
+	if page := a.refusedOn(t); !strings.Contains(page, "could not keep your sign-in") || currentOf(t, a) != "" {
+		t.Fatalf("current is %q:\n%s", currentOf(t, a), page)
+	}
+}
+
+// Lock in Prism's top bar locks the app: its account's key is erased, not that
+// CYFR's session alone ended.
+func TestPrismsLockLocksTheApp(t *testing.T) {
+	accounts := accounttest.New(t)
+	ada := newPerson(t, accounts, "ada")
+	a := signingApp(t, accounts, t.TempDir(), false)
+	a.signInBy(t, accounts, ada)
+	a.open(t, "https://one.example.com")
+	key := a.account().key
+	a.get("/lock")
+	if m := a.next(t); m.Type != TypeSignedOut || a.account() != nil || currentOf(t, a) != ada.identifier {
+		t.Fatalf("main heard %+v", m)
+	}
+	a.retiring.Wait()
+	if !erased(key) {
+		t.Fatal("the key is still open")
+	}
+}
+
+// A name the registry did not answer for at the sign-in is asked for again
+// once the account is open, and as its person types it to return.
+func TestANameTheRegistryDidNotAnswerForIsAskedAgain(t *testing.T) {
+	accounts, dir := accounttest.New(t), t.TempDir()
+	ada := newPerson(t, accounts, "ada")
+	a := signingApp(t, accounts, dir, true)
+	var down atomic.Bool
+	a.Client = &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+		if down.Load() && strings.HasSuffix(r.URL.Path, "/handle") {
+			return nil, errors.New("down")
+		}
+		return http.DefaultTransport.RoundTrip(r)
+	})}
+	a.signInPages(nil, "")
+	down.Store(true)
+	secret := a.signInTyped(t, accounts, ada)
+	if got := a.railNow().Account; got != ada.identifier[:12] {
+		t.Fatalf("with no name known the rail shows %q", got)
+	}
+	a.SignOut()
+	a.next(t)
+	a.press("/return", url.Values{"name": {"ada"}})
+	if page := a.page(); !strings.Contains(page, "could not read just now") {
+		t.Fatalf("with the registry still down:\n%s", page)
+	}
+	down.Store(false)
+	a.press("/return", url.Values{"name": {"ada"}, "secret": {secret}})
+	if m := a.next(t); m.Type != TypeSignedIn || a.railNow().Account != "@ada" {
+		t.Fatalf("main heard %+v, the rail shows %q:\n%s", m, a.railNow().Account, a.page())
+	}
+
+	// Kept with no name, as a sign-in that met a registry down leaves it.
+	rec := *a.account().rec
+	rec.Handle = ""
+	if err := rec.Save(a.Accounts.record(ada.identifier)); err != nil {
+		t.Fatal(err)
+	}
+	a.End()
+	a = signingApp(t, accounts, dir, true)
+	a.press("/unlock", url.Values{"secret": {secret}})
+	if m := a.next(t); m.Type != TypeSignedIn {
+		t.Fatalf("main heard %+v", m)
+	}
+	for end := time.After(5 * time.Second); ; {
+		a.mu.Lock()
+		name, changed := a.who.called(), a.waitWoken()
+		a.mu.Unlock()
+		if name == "@ada" {
+			break
+		}
+		select {
+		case <-changed:
+		case <-end:
+			t.Fatalf("unlocked with the registry answering, the account is still called %s", name)
+		}
+	}
+	if kept, err := a.Accounts.load(ada.identifier); err != nil || kept.Handle != "ada" {
+		t.Fatalf("the name was not kept: %+v, %v", kept, err)
 	}
 }
 

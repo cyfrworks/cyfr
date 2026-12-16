@@ -1084,6 +1084,8 @@ func sentence(err error) string {
 		return refused.Message
 	case errors.Is(err, presence.ErrNotProved):
 		return "This computer did not get your confirmation, so nothing was done. Try again."
+	case errors.Is(err, errUnanswered):
+		return "This computer asked for your confirmation and nobody answered, so it stopped asking and nothing was done. Try again and it asks again."
 	case errors.Is(err, presence.ErrUnavailable):
 		return fmt.Sprintf("This computer could not ask for your confirmation (%v). Check that its login password, Touch ID or Windows Hello is set up, then try again.", err)
 	case errors.Is(err, holder.ErrWrongSecret), errors.Is(err, holder.ErrSecretShape):
@@ -1253,21 +1255,27 @@ func (s *Shell) openRecord(rec *holder.Record, secret []byte) (*holder.Key, erro
 	return openKey(rec, secret)
 }
 
-// fresh opens this device's key again for one act of the person's, never
-// the key held open: with the PIN or passphrase in secret, or, where the
-// system's key store opens it, once the system's prompt found them there,
-// saying reason.
-func (s *Shell) fresh(ctx context.Context, secret []byte, reason string) (*holder.Key, error) {
-	if s.rec.ByStore() {
-		if err := s.cfg.Prove(ctx, reason); err != nil {
+// fresh opens rec's key again for one act of the person's, never the key
+// held open: with the PIN or passphrase in secret, or, where the system's key
+// store opens it, once the system's prompt found them there, saying reason.
+func (s *Shell) fresh(ctx context.Context, rec *holder.Record, secret []byte, reason string) (*holder.Key, error) {
+	if rec.ByStore() {
+		switch err := s.cfg.Prove(ctx, reason); {
+		case errors.Is(err, context.DeadlineExceeded):
+			return nil, errUnanswered
+		case err != nil:
 			return nil, err
 		}
 		if !s.current() {
 			return nil, errLocked
 		}
 	}
-	return s.openRecord(s.rec, secret)
+	return s.openRecord(rec, secret)
 }
+
+// errUnanswered is the system's prompt left standing until the time of the
+// action that asked it was over.
+var errUnanswered = errors.New("nobody answered the system's prompt")
 
 // Setup makes this device's key and an account whose first key it is,
 // named name, its policy accepted when the directory names one: the key is
@@ -1958,7 +1966,7 @@ func (s *Shell) unlock(ctx context.Context, secret []byte) string {
 		s.key.Erase()
 		s.key = nil
 	}
-	key, err := s.fresh(ctx, secret, "unlock your account")
+	key, err := s.fresh(ctx, s.rec, secret, "unlock your account")
 	erase(secret) // before any network; the deferred one is every other exit's
 	if err != nil {
 		s.say("%s", s.sentence(err))
@@ -2512,12 +2520,22 @@ func (s *Shell) watched() error {
 // What a locked device says where it is asked to confirm or approve.
 const (
 	unlockToConfirm = "Unlock this device first, then confirm the change again from the page that asked."
-	unlockToApprove = "Unlock this device first, then approve the passkey again from Your devices."
+	unlockToApprove = "Unlock this device first, then approve the passkey again in Settings, under Devices."
 )
 
 // confirmWindow is how long a drawn confirmation or passkey request may
 // wait for the PIN.
 const confirmWindow = 60 * time.Second
+
+// again is since when a request drawn at drawn waits, shown once more after
+// err: from now where the system's prompt was left standing, whose time is the
+// window's own, so that its button asks again.
+func (s *Shell) again(drawn time.Time, err error) time.Time {
+	if errors.Is(err, errUnanswered) {
+		return s.cfg.Now()
+	}
+	return drawn
+}
 
 // Draw fetches the confirmation ref names from the CYFR over the channel
 // (confirmation.pending), its preview, and shows it on this device's own
@@ -2681,9 +2699,10 @@ func (s *Shell) Decide(ctx context.Context, ref string, confirm bool, secret []b
 		s.say("The change CYFR holds is not the one shown, so nothing was signed.")
 		return
 	}
-	fresh, err := s.fresh(ctx, secret, "confirm “"+strings.TrimSuffix(drawn.Question(), "?")+"”")
+	fresh, err := s.fresh(ctx, s.rec, secret, "confirm “"+strings.TrimSuffix(drawn.Question(), "?")+"”")
 	erase(secret) // before any network; the deferred one is every other exit's
 	if err != nil {
+		drawn.drawn = s.again(drawn.drawn, err)
 		s.say("%s", s.sentence(err))
 		return
 	}
@@ -2806,7 +2825,7 @@ func (s *Shell) DecidePasskey(ctx context.Context, ref, digest string, approve b
 	switch {
 	case drawn == nil || drawn.Ref != ref || digest == "" ||
 		subtle.ConstantTimeCompare([]byte(drawn.Digest), []byte(digest)) != 1:
-		s.say("That request changed since this window showed its code, so nothing was added. Approve it again from Your devices.")
+		s.say("That request changed since this window showed its code, so nothing was added. Approve it again in Settings, under Devices.")
 		return false
 	case !approve:
 		s.passkey = nil
@@ -2814,7 +2833,7 @@ func (s *Shell) DecidePasskey(ctx context.Context, ref, digest string, approve b
 		return true
 	case s.cfg.Now().Sub(drawn.drawn) >= confirmWindow:
 		s.passkey = nil
-		s.say("That request waited too long, so nothing was added. Approve it again from Your devices.")
+		s.say("That request waited too long, so nothing was added. Approve it again in Settings, under Devices.")
 		return false
 	}
 	now, err := s.waiting(ctx, ref)
@@ -2829,9 +2848,10 @@ func (s *Shell) DecidePasskey(ctx context.Context, ref, digest string, approve b
 		s.say("%s", s.waitingSentence(err))
 		return false
 	}
-	fresh, err := s.fresh(ctx, secret, "add the passkey "+drawn.Code+" to your account")
+	fresh, err := s.fresh(ctx, s.rec, secret, "add the passkey "+drawn.Code+" to your account")
 	erase(secret) // before any network; the deferred one is every other exit's
 	if err != nil {
+		drawn.drawn = s.again(drawn.drawn, err)
 		s.say("%s", s.sentence(err))
 		return false
 	}
@@ -2863,7 +2883,7 @@ func (s *Shell) DecidePasskey(ctx context.Context, ref, digest string, approve b
 		s.say("Your account's answer did not arrive, so this device does not know whether the passkey was added. " +
 			"Sign in with it in the browser that asked, or look at your account's devices page, which lists every key.")
 	case errors.Is(err, account.ErrUnreachable):
-		s.say("Your account could not be reached just now. Nothing was added; approve it again from Your devices.")
+		s.say("Your account could not be reached just now. Nothing was added; approve it again in Settings, under Devices.")
 	default:
 		s.say("The passkey was not added: %s", s.sentence(err))
 	}

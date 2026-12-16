@@ -371,8 +371,15 @@ var actions = map[string]action{
 		srv.onward(ctx, w, r, f, "")
 	}},
 	"/return": {signIn: true, run: func(ctx context.Context, srv *Server, w http.ResponseWriter, r *http.Request, f form) {
-		srv.Shell.returning(ctx, strings.TrimPrefix(strings.TrimSpace(string(f.get("name"))), "@"), f.get("secret"))
-		srv.onward(ctx, w, r, f, "")
+		name := strings.TrimPrefix(strings.TrimSpace(string(f.get("name"))), "@")
+		waits := srv.Shell.returning(ctx, name, f.get("secret"))
+		v, ok := srv.Shell.pageView(ctx, nil)
+		if waits == nil || !ok || stale(ctx) {
+			srv.gaveUp(ctx, w, r)
+			return
+		}
+		v.Name, v.Kind, v.Store = name, waits.Kind, waits.ByStore()
+		srv.page(w, pageData{View: v, Way: wayReturn})
 	}},
 	"/back": {signIn: true, run: func(ctx context.Context, srv *Server, w http.ResponseWriter, r *http.Request, f form) {
 		srv.Shell.startOver(ctx)
