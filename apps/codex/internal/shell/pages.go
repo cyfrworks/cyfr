@@ -19,6 +19,10 @@ a.button{display:inline-block;text-decoration:none}button.quiet,a.quiet{backgrou
 a{color:#7fd6d0}.decide{position:sticky;bottom:0;background:#0b1418;padding:.3rem 0}
 @media print{body{background:#fff;color:#000}button,form,.notice,.warn{display:none}}`
 
+// The field for a passphrase takes the keyboard by itself but on a box's
+// screen that shows one to write down, which its on-screen keyboard would
+// cover.
+//
 // Every required field carries an empty title: a browser shows a required
 // field's own refusal, "Please fill out this field.", as the tooltip of
 // one without a title wherever the pointer rests on it empty, as it does
@@ -193,11 +197,11 @@ var pages = template.Must(template.New("page").Parse(`<!doctype html>
 {{if .Store}}<form method="post" action="/window">{{template "proof"}}<button name="way" value="recovery" class="quiet">Use your recovery code</button></form>{{else}}<a class="button quiet" href="/?way=recovery">Use your recovery code</a>{{end}}</div>
 {{end}}
 {{define "secret"}}{{if .Digits}}
-<label>Choose a six-digit PIN<input name="secret" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="off" required title=""></label>
+<label>Choose a six-digit PIN<input name="secret" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="off" autofocus required title=""></label>
 <label>The same PIN again<input name="again" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="off" required title=""></label>
 <p>The chip in this device keeps your PIN; it allows eight wrong tries, then one every ten minutes.</p>
 {{else}}
-<label>The passphrase<input name="secret" type="password" autocomplete="off" required title=""></label>
+<label>The passphrase<input name="secret" type="password" autocomplete="off"{{if or .SignIn (not .Passphrase)}} autofocus{{end}} required title=""></label>
 <label>The passphrase again<input name="again" type="password" autocomplete="off" required title=""></label>
 {{end}}{{end}}
 {{define "again"}}<label>{{if .Digits}}PIN{{else}}Passphrase{{end}}, again<input name="secret" type="password" {{if .Digits}}inputmode="numeric" maxlength="6"{{end}} autocomplete="off" autofocus></label>{{end}}

@@ -118,7 +118,7 @@ async function connectPhase() {
   const first = await signInPage()
   const ways = await js(first.webContents, `[...document.querySelectorAll("main button, main a.button")].map((b) => b.textContent.trim())`)
   const bounds = first.getBounds()
-  row("signed_out", !rail() && ways.join() === "Create an account,Approve on your phone,Use your recovery code" && bounds.x === 0 && bounds.width >= 1000,
+  row("signed_out", !rail() && ways.join() === "Get your @name,Approve on your phone,Use your recovery code" && bounds.x === 0 && bounds.width >= 1000,
     "the app opens at its sign-in, which fills the window, with no rail, and offers what this computer can do", {ways, bounds})
 
   // enrolment_page: the passphrase drawn and given, the enrolment page

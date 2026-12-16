@@ -20,7 +20,7 @@ CYFR is a home for a person's work with AI and a place to talk with other people
 
 ### 1.3 What CYFR trusts
 
-- **Trusted:** the home's own code, with the system layer and the command line that runs its machine; the machine's operator; the platform administrator; the home's store; a person's passkey and what guards their device's key (§9.3); and the directory, for consistently ordered logs alone, with its account pages, trusted browser code.
+- **Trusted:** the home's own code, with the system layer and the command line that runs its machine; the machine's operator; the platform administrator; the home's store; a person's passkey or guarded device key (§9.3); and the directory, for consistently ordered logs alone, with its account pages, trusted browser code.
 - **Not trusted:** models and their output, reagents and tinctures, untrusted processes, another person's session, another home's word, and anything a guest hands back.
 - **Stated limits.** Fresh confirmation protects against a stolen session, not a compromised administrator. A recovery code, a backup or a session is authority to whoever holds it, and malware on an unlocked device can use its key until it is removed from the account. A private server that cannot reach the directory admits its people on the keys it last read, so a removed key works until it reconnects. The gate decides CYFR's operations: a program harness's own tools run inside its box, bounded by its isolation (§5.7), not by the gate.
 - **The trusted computing base** is the control plane, which holds the decrypted credentials; Locus is the process boundary for untrusted code.
@@ -48,6 +48,8 @@ L0  Prima           types, wire shapes, behaviours, pure primitives, the actor
 ```
 
 The order describes dependencies, not a request's path. Codex shares no code with the control plane. Only Host's composition modules (`Cyfr.Application`, `CyfrWeb.Endpoint`, `CyfrWeb.Router`) name the layers above them, beside the boundary catalog (`Cyfr.Boundaries`), which names every module it judges. A new concern goes in the lowest layer whose neighbours do not need it.
+
+**Why.** Each layer can be understood knowing only what is below it, and builds and scans, not review, keep it so.
 
 ## 3. Modules
 
@@ -114,8 +116,8 @@ The order describes dependencies, not a request's path. Codex shares no code wit
 
 - The `cyfr` binary, speaking MCP to Emissary with an API key alone, its operation catalog, arguments and answers, generated from the gate's table. It signs no one in and confirms nothing.
 - The machine: its access engine alone owns the deployment file's access settings and the stack's access services (§6.8, §6.9).
-- The device's shell: the one place a device's key is opened (§9.3).
-- The CYFR app: signed in to one account, one home shown beside that account's list, each view kept to its home; on Linux a root service installs only a newer release it verified.
+- The device's shell, which alone opens a device's key (§9.3).
+- The CYFR app: one home shown beside its account's list, each view kept to its home; on Linux a root service installs only a newer release it verified.
 
 ### Locus: where untrusted things run
 
@@ -278,6 +280,8 @@ Prism is one screen: tinctures in frames, over them CYFR's own system layer.
 - Every wire between homes names its version; the link uses Tailscale's relays.
 - *Not built yet:* replicas and their journal, home transfer, the hub as a model provider and as a standby, push delivery to a glass, notices and their read state across homes, and the governance floor over an export of a shared thread.
 
+**Why.** A decision about an athanor is made in one place, so no node acts for a home because a lease looks expired or a clock says it is lost.
+
 ## 9. People
 
 ### 9.1 Identity
@@ -286,17 +290,17 @@ A person has one account: an identifier and a log of public keys that only the a
 
 ### 9.2 Joining a home that is not your own
 
-The account page returns only to the address that asked and tells its server nothing, so the directory never learns where a person signs in. A link asks only whether to join; the home decides who administers it.
+The account page returns only to the address that asked and tells its server nothing, so the directory never learns where a person signs in.
 
 ### 9.3 Devices and fresh confirmation
 
-Who a person is, which devices they connected and whether a change needs a fresh confirmation are separate facts; no client holds a rank. Which changes need a fresh confirmation is one table of Sanctum's (`Sanctum.Pairing`), and the deciding home decides each (§5.4). One device key, bound to one account at one directory, is admitted at each home separately and, once removed there, stays out until readmitted; its shell refuses a home whose account directory is another.
-
-The CYFR app holds one account's key open for every home in it, until a lock or a sign-out. On macOS and Windows the computer's login guards that key and the system's prompt confirms; elsewhere its PIN or passphrase does both. The account page's answer signs the app in, for its one attempt, in a window that loads nothing else; so does another device's approval, for the account the person named.
+Who a person is, which devices they connected and whether a change needs a fresh confirmation are separate facts; no client holds a rank. Which changes need a fresh confirmation is one table of Sanctum's (`Sanctum.Pairing`), and the deciding home decides each (§5.4). One device key, bound to one account at one directory, is admitted at each home separately and, once removed there, stays out until readmitted; its shell refuses a home whose account directory is another. The CYFR app opens every home under one account's key, which a PIN or the computer's login guards, until a lock or sign-out.
 
 ### 9.4 Communication
 
 People talk in a hub's shared threads (§8), each from their own athanor there; there is no messaging protocol beside it and no directory of strangers: each sees, by name, only their own CYFR's people, and may pair with any.
+
+**Why.** Identity is a log the person's own keys extend, checked at each home that relies on it.
 
 ## 10. Answers
 

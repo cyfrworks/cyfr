@@ -148,12 +148,15 @@ lib.run("setup", {
     // account service's shown: its recovery code, then the app with no CYFR.
     const s = (await signInPage()).webContents
     await js(s, `document.querySelector('a[href="/?way=new"]').click(); 1`)
-    await waitFor(() => js(s, `!!document.querySelector('form[action="/passphrase"]') && location.search === "?way=new"`), "Create your account")
+    // The name alone, with the terms the account service names ticked; then
+    // the passphrase.
+    await waitFor(() => js(s, `!!document.querySelector('form[action="/setup"] input[name="accept"]') && location.search === "?way=new"`), "What should we call you?")
+    await submit(s, "/setup", {name: NAME, accept: "yes"})
+    await waitFor(() => js(s, `!!document.querySelector('form[action="/passphrase"]')`), "the page after the name")
     await submit(s, "/passphrase")
     const words = await waitFor(() => js(s, `document.querySelector("p.code")?.textContent.trim() || null`), "the passphrase")
     writeFileSync(WORDS, words, {mode: 0o600})
-    // The account service names a policy: its terms box ticked.
-    await submit(s, "/setup", {name: NAME, secret: words, again: words, accept: "yes"})
+    await submit(s, "/setup", {secret: words, again: words})
     await waitFor(() => js(s, `[...document.querySelectorAll("h1")].some((h) => h.textContent === "Your recovery code") || null`), "the recovery code")
     await submit(s, "/saved")
     const w = await signedIn()

@@ -60,7 +60,7 @@ Your recovery code never passes through an address, a server or the browser's st
 
 ### On a box or in the CYFR app
 
-A CYFR box with its own screen makes your account at setup: **Set up CYFR** takes your name, a PIN (or the passphrase it shows) and the terms, and shows your recovery code as a QR code to scan or print; **I saved it** makes the account with the box as its first device, and **Open CYFR** opens it. The CYFR app makes one the same way with **Create an account**, before it connects to any CYFR, with the computer as its first device; on a Mac, and on Windows with Windows Hello, it asks for no PIN ([devices-guide.md](devices-guide.md#the-cyfr-app)). It makes no passkey: a browser that wants one asks, and the app approves it ([below](#signing-in-at-a-cyfr)).
+A CYFR box with its own screen makes your account at setup: **Get your @name** takes the name you want and the terms, then a PIN (or the passphrase it shows), and shows your recovery code as a QR code to scan or print; **I saved it** makes the account with the box as its first device, and **Open CYFR** opens it. The CYFR app makes one the same way, before it connects to any CYFR, with the computer as its first device; on a Mac, and on Windows with Windows Hello, it asks for no PIN ([devices-guide.md](devices-guide.md#the-cyfr-app)). It makes no passkey: a browser that wants one asks, and the app approves it ([below](#signing-in-at-a-cyfr)).
 
 ---
 

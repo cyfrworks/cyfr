@@ -222,20 +222,24 @@ if [ "${1:-}" = --session ]; then
 
   # ---- before the rows: the box's account, This box's first person ----
   within 90 started 1 && within 30 window || broke "the app never showed the box's screen"
-  within 90 sees "Show the passphrase" || broke "This box's setup page did not offer its passphrase"
+  within 90 sees "Get your" || broke "This box's setup page did not offer an @name"
+  push "Get your" || broke "Get your @name could not be pressed"
+  within 30 sees "What should we call you" || broke "Get your @name did not ask the name"
+  push "yours for life" || broke "the name's field could not be pressed"
+  # The terms box follows the name: the account service names a policy, so no
+  # name is taken until it is ticked. Its line is drawn below the field, where
+  # the screen's keyboard may cover it, so the screen is not read for it; a
+  # refusal is drawn at the page's top, and an account not made says which.
+  typed boxperson && key Tab && key space && key Return || broke "wtype did not type"
+  within 60 sees "Show the passphrase" || broke "the page after the name did not offer this box's passphrase"
   push "Show the passphrase" || broke "Show the passphrase could not be pressed"
   within 30 sh -c "python3 -I '$FIX/screen.py' words '$FIX/bip39.txt' >'$OUT/six' 2>>'$OUT/screen.err'" ||
     broke "no six words of the passphrase list were shown"
   WORDS=$(cat "$OUT/six")
   rm -f "$OUT/six"
-  push "Your name, yours for life" || broke "the setup page's name could not be pressed"
-  # The terms box follows the second passphrase: the account service names
-  # a policy, so no account is made until it is ticked. Its line is drawn
-  # below the fields, where the screen's keyboard may cover it, so the
-  # screen is not read for it; a refusal is drawn at the page's top, and an
-  # account not made says which.
-  typed boxperson && key Tab && typed "$WORDS" && key Tab && typed "$WORDS" && key Tab && key space && key Return ||
-    broke "wtype did not type"
+  # Nothing on that page takes the keyboard by itself, which would cover the
+  # words; its first field is one Tab away.
+  key Tab && typed "$WORDS" && key Tab && typed "$WORDS" && key Return || broke "wtype did not type"
   # The box's key names the account the setup page made.
   named() { python3 -I -c 'import json, sys; sys.exit(0 if json.load(open(sys.argv[1])).get("identifier") else 1)' ~/.cyfr/device/holder.json 2>/dev/null; }
   if ! within 60 sees "saved it"; then
@@ -246,7 +250,7 @@ if [ "${1:-}" = --session ]; then
     # the setup was made and only its page not read; and how many windows
     # labwc shows. Read before any reason is given, so each carries it.
     mapfile -t headings <"$FIX/headings.txt"
-    showed="of its own words it showed: $(screen seen "Show the passphrase" "Your name, yours for life" "saved it" "accept the terms" "could not be reached" "${headings[@]}" |
+    showed="of its own words it showed: $(screen seen "Show the passphrase" "Get your" "saved it" "accept the terms" "could not be reached" "${headings[@]}" |
       paste -sd / -); the box's key names an account: $(named && echo yes || echo no); windows shown: $(shown | wc -l)"
     ! sees "accept the terms" || broke "the setup page made no account: the account service's terms were not accepted; $showed"
     ! sees "could not be reached" || broke "the setup page made no account: the account service could not be reached; $showed"

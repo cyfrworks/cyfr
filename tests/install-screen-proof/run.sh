@@ -214,9 +214,23 @@ packages_left_none() {
 
 transcript_has() { grep -qE -- "$2" "$GUEST_DIR/transcript-$1.txt"; }
 
-# shell_page NAME: the screen's own page as the guest's loopback serves it,
+# shell_page NAME [?QUERY]: the screen's own page as the guest's loopback serves it,
 # in GUEST_DIR/shell-NAME.html. A GET opens a page and changes nothing.
-shell_page() { guest_ssh 'curl -s http://127.0.0.1:7340/' >"$GUEST_DIR/shell-$1.html" 2>&1; }
+shell_page() { guest_ssh "curl -s 'http://127.0.0.1:7340/${2:-}'" >"$GUEST_DIR/shell-$1.html" 2>&1; }
+
+# shell_posts NAME PATH DATA: what the box's loopback answers DATA posted to
+# PATH by a local program that names the shell's Host and Origin.
+shell_posts() {
+  guest_ssh "curl -s --max-time 30 -H 'Origin: http://127.0.0.1:7340' -d '$3' 'http://127.0.0.1:7340$2'" >"$GUEST_DIR/shell-$1.html" 2>&1
+}
+
+# drawn_passphrase NAME: the six words a local program's own draw answers,
+# which replace the ones the display shows: no local reader, this proof
+# included, is ever shown those.
+drawn_passphrase() {
+  shell_posts "$1" /passphrase x=y
+  sed -n 's/.*<p class="code">\([a-z ]*\)<\/p>.*/\1/p' "$GUEST_DIR/shell-$1.html" | head -n 1
+}
 
 # shell_page_until NAME REGEX SECONDS: shell_page NAME, read each 3 s until
 # it matches REGEX, within SECONDS; answers whether it did.
@@ -323,32 +337,37 @@ SETUP_APP="^/opt/cyfr/CYFR\$"
 STALE_GROUP="gid=\$(getent group docker | cut -d: -f3) && pid=\$(pgrep -o -u proof -f -- '$SETUP_APP') &&
   id -nG proof | tr ' ' '\\n' | grep -qx docker && python3 -I /root/box.py lacks /proc/\$pid/status \"\$gid\""
 
-# The device's first person's page, as only the end of the app's setup
-# shows it (it opens the CYFR it set up there): its setup with the chip's
-# PIN, or, where the app's account may not use the chip, its passphrase.
-DEVICE_SETUP=("Your name, yours for life" "This device has no chip it can use")
-
-# device_setup_shown SECONDS: whether the display shows the device's first
-# person's page within SECONDS.
-device_setup_shown() {
-  local closes text
-  budget "$1" || return 1
-  closes=$((SECONDS + BUDGET))
-  while :; do
-    for text in "${DEVICE_SETUP[@]}"; do screen_read shows "$text" && return 0; done
-    [ "$SECONDS" -lt "$closes" ] || return 1
-    sleep 2
-  done
+# app_gets_a_name NAME: on the display, the CYFR app's sign-in given a new
+# account called @NAME at the account service, as a person gets one: the name
+# and the terms, then the PIN its chip keeps or, where the app's account may
+# not use the chip, six words, then the recovery code said saved.
+app_gets_a_name() {
+  local secret
+  screen_press "Get your" || fail "Get your @name was not on the display ($GUEST_DIR/screen-press.txt)"
+  screen_shows "What should we call you" 30 || fail "the app did not ask the name"
+  printf '%s\t \n' "$1" | guest_keys || fail "QMP did not type the name"
+  screen_shows "One more thing" 60 || { guest_screenshot setup-app-stuck.png || true; fail "the app asked nothing after the name (setup-app-stuck.png)"; }
+  if screen_read shows "Choose a six-digit PIN"; then
+    secret=$(printf '%06d' $((RANDOM % 1000000)))
+  else
+    screen_press "Show the passphrase" || fail "Show the passphrase was not on the display ($GUEST_DIR/screen-press.txt)"
+    sleep 5
+    secret=$(drawn_passphrase app-drawn)
+  fi
+  printf '%s\t%s\n' "$secret" "$secret" | guest_keys || fail "QMP did not type"
+  screen_shows "I saved it" 60 || { guest_screenshot setup-app-stuck.png || true; fail "the app showed no recovery code (setup-app-stuck.png)"; }
+  printf '\n' | guest_keys || fail "QMP did not press I saved it"
 }
 
 # setup_in_the_app_before_the_group: from tty1's terminal, which predates
 # the account's docker group, cyfr setup with CYFR_FOLDER naming
 # ~/setup-here opens the
 # installed CYFR app, in a labwc that terminal starts on tty1 with a
-# session bus of its own, and the app's setup screen, pressed on the
+# session bus of its own. Signed in there with a new account at the guest's
+# account service (app_gets_a_name), the app's setup screen, pressed on the
 # guest's display as a person presses it, sets up and starts a second
-# CYFR there through the real sg and opens it at its first person's page. Its docker-compose.yml and .env.example
-# are ~/cyfr's, this tree's server reading accounts at the guest's
+# CYFR there through the real sg and opens it, that person its first. Its
+# docker-compose.yml and .env.example are ~/cyfr's, this tree's server reading accounts at the guest's
 # account service, with its inetrc and authority in its own data folder,
 # which the scaffold download keeps, so nothing reaches cyfr.run. The app
 # keeps what it keeps under a home of its own, removed with labwc, so the
@@ -367,20 +386,22 @@ setup_in_the_app_before_the_group() {
   guest_root 'apt-get -o Acquire::Retries=3 install -y -qq --no-install-recommends labwc' ||
     fail "labwc was not installed for the setup ($GUEST_DIR/root.txt)"
   # The guest's virtio display has no 3D, as for the screen's service.
-  pane_type 'HOME=/home/proof/setup-home CYFR_FOLDER=/home/proof/setup-here WLR_RENDERER=pixman WLR_NO_HARDWARE_CURSORS=1 dbus-run-session -- labwc -s "cyfr setup"; echo "setup exit status $?"' ||
+  pane_type 'HOME=/home/proof/setup-home CYFR_FOLDER=/home/proof/setup-here CYFR_DIRECTORY_URL='"$ACCOUNT_SERVICE"' WLR_RENDERER=pixman WLR_NO_HARDWARE_CURSORS=1 dbus-run-session -- labwc -s "cyfr setup"; echo "setup exit status $?"' ||
     fail "setup: the line was not typed"
-  screen_shows "Connect to a CYFR" 180 || { guest_screenshot setup-app-stuck.png || true; fail "the CYFR app did not show its first screen on tty1 within 180 s (setup-app-stuck.png)"; }
+  screen_shows "Sign in to CYFR" 180 || { guest_screenshot setup-app-stuck.png || true; fail "the CYFR app did not show its first screen on tty1 within 180 s (setup-app-stuck.png)"; }
   check "cyfr setup says it is opening the CYFR app" pane_wait '^Opening the CYFR app\.$' 10
   check "the app's process lacks the docker group the account has" guest_root "$STALE_GROUP"
+  app_gets_a_name mira
+  screen_shows "Connect to a CYFR" 60 || { guest_screenshot setup-app-stuck.png || true; fail "the account made did not sign the app in (setup-app-stuck.png)"; }
   screen_press "Set one up on this computer" || fail "Set one up on this computer was not on the display ($GUEST_DIR/screen-press.txt)"
   check "the setup screen names the folder CYFR_FOLDER names" screen_shows "/home/proof/setup-here" 30
   screen_shows "Set up and start" 120 || { guest_screenshot setup-app-stuck.png || true; fail "Set up and start was not offered within 120 s: Docker did not answer the app's setup (setup-app-stuck.png)"; }
   guest_screenshot setup-app-ready.png || fail "the setup screen was not captured"
   screen_press "Set up and start" || fail "Set up and start was not on the display ($GUEST_DIR/screen-press.txt)"
-  # Done, the app opens the CYFR it set up at its first person's page, the
-  # device's pages on Linux, which this journey leaves unanswered; nothing
-  # of it is on the setup screen, and a setup that fails stays there.
-  check "the app's setup opens the CYFR it set up at its first person's page" device_setup_shown 960
+  # Done, the app opens the CYFR it set up, signed in as its first person:
+  # Prism's Lock is in its top bar, and nothing of it is on the setup screen,
+  # where a setup that fails stays.
+  check "the app's setup opens the CYFR it set up, signed in, with nothing more asked" screen_shows "Lock" 960
   guest_screenshot setup-app-done.png || fail "the setup's end was not captured"
   check "CYFR answers on port 4000, from ~/setup-here's stack" guest_root \
     "curl -s -o /dev/null --max-time 5 http://localhost:4000/ && [ \"\$(docker inspect -f '{{index .Config.Labels \"com.docker.compose.project.working_dir\"}}' cyfr)\" = /home/proof/setup-here ]"
@@ -1130,34 +1151,47 @@ clean_install() {
   check "screenshot screen-setup.png" guest_screenshot screen-setup.png
   shell_page setup
   check "the screen shows the shell's own setup page" grep -q 'Set up CYFR' "$GUEST_DIR/shell-setup.html"
+  shell_posts asked /setup 'way=new&name=alice&accept=yes'
   if [ "$GUEST_TPM" = swtpm ]; then
-    check "with a chip it asks for a six-digit PIN" grep -q 'Choose a six-digit PIN' "$GUEST_DIR/shell-setup.html"
+    check "with a chip it asks for a six-digit PIN once a name is given" grep -q 'Choose a six-digit PIN' "$GUEST_DIR/shell-asked.html"
   else
-    check "without a chip it asks for the passphrase it shows" grep -q 'no chip it can use to keep a short PIN safe' "$GUEST_DIR/shell-setup.html"
+    check "without a chip it asks for the passphrase it shows once a name is given" grep -q 'no chip it can use to keep a short PIN safe' "$GUEST_DIR/shell-asked.html"
   fi
   guest_ssh "sed -n 's/^CYFR_SETUP_TOKEN=//p' ~/cyfr/.env" >"$WORK/token" 2>&1
   guest_ssh 'ps -eo args' >"$GUEST_DIR/processes.txt" 2>&1
   check "the setup token is in no process's arguments" sh -c '[ -s "$1" ] && ! grep -qF "$(cat "$1")" "$2"' sh "$WORK/token" "$GUEST_DIR/processes.txt"
   check "no screen file holds the setup token" guest_ssh "! grep -rqF \"\$(sed -n 's/^CYFR_SETUP_TOKEN=//p' ~/cyfr/.env)\" ~/cyfr/.cyfr/screen ~/.cyfr/device ~/.config/CYFR"
 
-  step "setup on the screen, typed: a name and the PIN (or passphrase) twice"
+  # The account service names a policy: the page that asks the name offers its
+  # terms after the field, read here from the page as the guest's loopback
+  # serves it, never off the display, where the screen's keyboard may cover
+  # that line. The line typed ticks it (Tab, Space) before Enter.
+  shell_page terms '?way=new'
+  check "the page that asks the name offers the account service's terms, $ACCOUNT_SERVICE/v1/legal/version" \
+    sh -c 'grep -qF "I accept the terms</label>" "$2" && grep -qF "<p>The terms are at <span class=\"code\">$1</span></p>" "$2"' \
+    sh "$ACCOUNT_SERVICE/v1/legal/version" "$GUEST_DIR/shell-terms.html"
+
+  step "setup on the screen, typed: a name, then the PIN (or passphrase) twice"
+  printf '\n' | guest_keys || fail "QMP did not press Get your @name"
+  sleep 3
+  check "screenshot screen-name.png" guest_screenshot screen-name.png
+  printf 'alice\t \n' | guest_keys || fail "QMP did not type"
+  sleep 5
   if [ "$GUEST_TPM" = none ]; then
-    shell_page no-chip
-    check "a local program reading the setup page is shown no passphrase, only Show the passphrase" \
-      sh -c '! grep -q "<p class=\"code\">" "$1" && grep -qF ">Show the passphrase</button>" "$1"' sh "$GUEST_DIR/shell-no-chip.html"
+    check "a local program asking the page after the name is shown no passphrase, only Show the passphrase" \
+      sh -c '! grep -q "<p class=\"code\">" "$1" && grep -qF ">Show the passphrase</button>" "$1"' sh "$GUEST_DIR/shell-asked.html"
     printf '\n' | guest_keys || fail "QMP did not press Show the passphrase"
     sleep 5
     check "screenshot screen-passphrase.png" guest_screenshot screen-passphrase.png
     shell_page shown
-    check "once the screen shows it, a local read still shows no passphrase" \
-      sh -c '! grep -q "<p class=\"code\">" "$1" && grep -qF ">Show a new passphrase</button>" "$1"' sh "$GUEST_DIR/shell-shown.html"
-    # The screen's passphrase reaches no local reader, this proof
-    # included: the proof draws one of its own as a local program, which
-    # replaces the screen's, and types that one.
-    guest_ssh "curl -s --max-time 10 -H 'Origin: http://127.0.0.1:7340' -d x=y http://127.0.0.1:7340/passphrase" >"$GUEST_DIR/shell-drawn.html" 2>&1
-    SECRET=$(sed -n 's/.*<p class="code">\([a-z ]*\)<\/p>.*/\1/p' "$GUEST_DIR/shell-drawn.html" | head -n 1)
+    shell_posts shown-asked /setup 'way=new&name=alice&accept=yes'
+    check "once the screen shows it, a local program still is shown no passphrase" \
+      sh -c '! grep -q "<p class=\"code\">" "$1" "$2" && grep -qF ">Show a new passphrase</button>" "$2"' sh "$GUEST_DIR/shell-shown.html" "$GUEST_DIR/shell-shown-asked.html"
+    SECRET=$(drawn_passphrase drawn)
     check "a draw answers its own request a six-word passphrase" sh -c '[ "$(printf %s "$1" | wc -w)" = 6 ]' sh "$SECRET"
-    printf 'alice\t123456\t123456\t \n' | guest_keys || fail "QMP did not type"
+    # The page that shows the passphrase keeps the screen's keyboard off it:
+    # its first field is one Tab away.
+    printf '\t123456\t123456\n' | guest_keys || fail "QMP did not type"
     sleep 5
     shell_page six-digits
     check "without a chip six digits are refused" grep -q 'needs the six-word passphrase' "$GUEST_DIR/shell-six-digits.html"
@@ -1167,17 +1201,7 @@ clean_install() {
     SECRET=$(printf '%06d' $((RANDOM % 1000000)))
     KIND=chip SECRET_NAME=PIN
   fi
-  # The account service names a policy: the setup page's form offers its
-  # terms after the second field, read here from the page as the guest's
-  # loopback serves it, never off the display, where the screen's keyboard
-  # may cover that line. Each line typed ticks it (Tab, Space) before
-  # Enter; the six digits above meet the PIN's refusal all the same, which
-  # the shell says before it reads the terms.
-  shell_page terms
-  check "the setup page offers the account service's terms, $ACCOUNT_SERVICE/v1/legal/version" \
-    sh -c 'grep -qF "I accept the terms</label>" "$2" && grep -qF "<p>The terms are at <span class=\"code\">$1</span></p>" "$2"' \
-    sh "$ACCOUNT_SERVICE/v1/legal/version" "$GUEST_DIR/shell-terms.html"
-  printf 'alice\t%s\t%s\t \n' "$SECRET" "$SECRET" | guest_keys || fail "QMP did not type"
+  printf '%s\t%s\n' "$SECRET" "$SECRET" | guest_keys || fail "QMP did not type"
   sleep 15
   guest_ssh 'stat -c %a ~/.cyfr/device/holder.json && cat ~/.cyfr/device/holder.json' >"$GUEST_DIR/holder.txt" 2>&1
   check "the key record is the box's alone, mode 600" sh -c '[ "$(head -n 1 "$1")" = 600 ]' sh "$GUEST_DIR/holder.txt"
