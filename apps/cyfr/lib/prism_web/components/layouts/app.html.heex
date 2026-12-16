@@ -13,6 +13,7 @@
   <div
     id="chrome-top"
     data-mode={mode}
+    inert={overlay?}
     class="pointer-events-auto relative z-[66] has-[[data-topbar-menu]]:z-[71] shrink-0"
   >
     {live_render(@socket, PrismWeb.TopbarLive,
@@ -22,6 +23,7 @@
           %{
             "athanor_id" => assigns[:athanor] && @athanor.id,
             "ui_mode" => mode,
+            "settings" => overlay?,
             "entry" => assigns[:request_entry],
             "peer" => assigns[:request_peer]
           },
@@ -48,25 +50,27 @@
     />
   </div>
 
-  <%!-- A Dashboard page: Settings' one window over the desktop's apps'
-        area, from the top bar to the shelf, which stays in reach. A window
-        on the desk, the whole area in the hand. Opening a page is a move
-        within the session, never a page load, so the desktop's frames keep
-        running under it; its close goes back to the desktop. --%>
+  <%!-- A Dashboard page: Settings' one window, over all of Prism. Opening
+        a page is a move within the session, never a page load, so the
+        desktop's frames keep running under it; its close goes back to the
+        desktop. --%>
   <section
     :if={overlay?}
     id="settings-overlay"
+    phx-hook="SettingsWindow"
+    role="dialog"
+    aria-modal="true"
     aria-label={assigns[:page_title] || "Settings"}
-    class="settings-overlay @container pointer-events-auto z-[65] flex overflow-hidden bg-gray-950 text-gray-200"
+    class="settings-overlay @container pointer-events-auto overflow-hidden bg-gray-950 text-gray-200"
   >
-    <div class="relative flex min-w-0 flex-1 flex-col">
-      <%!-- The close stands in a row of its own, so it covers none of the
-            page's controls. It asks the desktop for the canvas it shows,
-            whose thread's address the page moves to (`PrismWeb.ShellLive`,
-            `show_canvas`). --%>
-      <div class="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-gray-800/60 px-3">
+    <.focus_wrap id="settings-window" class="flex h-full min-w-0 flex-col">
+      <%!-- The one bar while Settings is open. The close asks the desktop
+            for the canvas it shows, whose thread's address the page moves to
+            (`PrismWeb.ShellLive`, `show_canvas`). What the top bar tells of
+            a waiting passkey it draws here (`PrismWeb.TopbarLive`). --%>
+      <header class="flex h-14 shrink-0 items-center gap-3 border-b border-gray-800 px-4 @2xl:px-7">
         <% here = Nav.item(assigns[:active_nav]) %>
-        <nav id="settings-crumbs" aria-label="Breadcrumb" class="min-w-0 text-sm">
+        <nav id="settings-crumbs" aria-label="Breadcrumb" class="min-w-0 text-base font-medium">
           <ol class="flex min-w-0 items-center gap-2">
             <li :if={here && here.key != "settings"} class="shrink-0">
               <.link
@@ -89,17 +93,18 @@
             </li>
           </ol>
         </nav>
+        <div id="settings-notices" phx-update="ignore" class="ml-auto shrink-0"></div>
         <button
           id="settings-close"
           type="button"
           phx-click={JS.push("show_canvas", target: "#shell-page")}
-          class="rounded-md px-2 py-0.5 text-sm text-gray-400 hover:bg-gray-800 hover:text-gray-200"
+          class="shrink-0 rounded-md px-2.5 py-1 text-lg leading-none text-gray-400 hover:bg-gray-800 hover:text-gray-200"
           aria-label="Back to the canvas"
-          title="Back to the canvas"
+          title="Back to the canvas (Esc)"
         >
           ×
         </button>
-      </div>
+      </header>
       <main class="@container relative flex min-h-0 flex-1 flex-col overflow-y-auto p-4 @2xl:p-8">
         <div
           id="page-loading"
@@ -127,11 +132,11 @@
             <span>Loading…</span>
           </div>
         </div>
-        <div id="page-content" class="flex-1 min-h-0">
+        <div id="page-content" class="mx-auto w-full max-w-5xl flex-1 min-h-0">
           {@inner_content}
         </div>
       </main>
-    </div>
+    </.focus_wrap>
   </section>
   <%!-- The desktop's own address draws no overlay: only what its page
         holds, its system layer, whose prompts the browser draws in its top

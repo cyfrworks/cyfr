@@ -116,8 +116,9 @@ defmodule Sanctum.Providers.Pairing do
             standing_answer(["removed", "revoked"], "removed for a device, revoked for a passkey")
           ],
           words: %{
-            title: "Remove the device",
-            sentence: "It no longer reaches this CYFR until you allow it again."
+            title: "End its access here",
+            sentence:
+              "It is signed out of this CYFR now. A device stays out unless you allow it again; a passkey can sign in again at once."
           }
         ),
         Operation.new(
@@ -131,7 +132,8 @@ defmodule Sanctum.Providers.Pairing do
           answers: [standing_answer(["revoked"], "revoked: its next hello pairs it anew")],
           words: %{
             title: "Allow the removed device",
-            sentence: "It reaches this CYFR again."
+            sentence:
+              "A device reaches this CYFR again when it next connects. An installation of the CYFR app still has its request to be allowed."
           }
         ),
         Operation.new(

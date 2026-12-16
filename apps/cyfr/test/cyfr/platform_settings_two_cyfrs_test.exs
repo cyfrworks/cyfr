@@ -155,6 +155,7 @@ defmodule Cyfr.PlatformSettingsTwoCyfrsTest do
     refute has_element?(view_a, ~s([data-test="invitation-no-link"]))
     assert has_element?(view_a, "#invite-cyfr")
     refute has_element?(view_a, "#invite-cyfr", no_link)
+    assert :a |> settings_page!(a, "setup") |> has_element?(~s([data-test="setup-reach-how"]))
   end
 
   test "Settings' invitation form at B, which can have no link, asks for no CYFR app's request; A's does",

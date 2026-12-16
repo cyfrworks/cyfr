@@ -29,11 +29,11 @@ defmodule PrismWeb.CanvasLive do
   window (63); a full app (64); the
   canvas's own controls, 65 to 69 (the shelf
   65, the shell's own buttons at its ends 66 and the fallback's line 67,
-  the layout note 68, the connection notice 69); a Dashboard page's overlay
-  over the desktop (65, `PrismWeb.Layouts`) and the top bar (66); the
+  the layout note 68, the connection notice 69); the top bar (66); the
   panel (70, `PrismWeb.AquaPanelLive`), so a sheet that fills a phone's
   screen covers the bar; the top bar while one
-  of its menus is open (71), over the panels; the command palette (80); and
+  of its menus is open (71), over the panels; Settings, over all of these
+  (72, `PrismWeb.Layouts`); the command palette (80); and
   the system layer's prompts, which the
   browser draws in its top layer above every z-index. Raising an app
   restyles its wrapper and never moves it. A window or tile raised above a

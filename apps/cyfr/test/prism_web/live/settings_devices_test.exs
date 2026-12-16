@@ -493,13 +493,18 @@ defmodule PrismWeb.SettingsDevicesTest do
       person = test_user()
       identifier = Sanctum.TestContext.account!(person.user_id).identifier
       conn = log_in_user(conn, person)
-      {vault, _html} = mount_athanor(conn, "/vault")
+      {desktop, _html} = mount_athanor(conn, "")
       {devices, _html} = mount_athanor(conn, "/settings/devices")
-      bar = find_live_child(vault, "topbar")
+      bar = find_live_child(desktop, "topbar")
       refute has_element?(bar, "#passkeys-waiting")
 
       key = offered!(identifier)
       notice = ~s(#passkeys-waiting[href$="/settings/devices"])
+
+      # Settings covers the top bar, which says it in Settings' own header.
+      header = devices |> find_live_child("topbar") |> element("#passkeys-waiting-portal")
+      wait_until(fn -> render(header) =~ "Passkey waiting" end, 5_000, "the notice in the header")
+      refute has_element?(find_live_child(devices, "topbar"), "#passkeys-waiting")
       wait_until(fn -> has_element?(bar, notice) end, 5_000, "the notice in the top bar")
       code = Prima.SignIn.NewPasskey.code(key)
 
@@ -528,9 +533,9 @@ defmodule PrismWeb.SettingsDevicesTest do
       person = test_user()
       identifier = Sanctum.TestContext.account!(person.user_id).identifier
       conn = log_in_user(conn, person)
-      {vault, _html} = mount_athanor(conn, "/vault")
+      {desktop, _html} = mount_athanor(conn, "")
       {devices, _html} = mount_athanor(conn, "/settings/devices")
-      bar = find_live_child(vault, "topbar")
+      bar = find_live_child(desktop, "topbar")
       waiting = ~s([data-test="pairing-waiting"])
 
       offered!(identifier)

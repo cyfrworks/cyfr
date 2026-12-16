@@ -8,11 +8,11 @@
  * bottom with its dots; the shelf's left end, the tinctures shared with
  * the person, and its right end, Aqua
  * (PrismWeb.ShellLive); the desktop's area and a Dashboard page's
- * overlay over it (PrismWeb.Layouts); and the top bar's ground. Stacking is CanvasLive's:
+ * overlay over all of it (PrismWeb.Layouts); and the top bar's ground. Stacking is CanvasLive's:
  * tiles 20, windows from 30 (to 61), the shield 63, a full app 64, the
- * shelf and a Dashboard page's overlay 65, the shell's buttons at the
+ * shelf 65, the shell's buttons at the
  * shelf's ends 66, the top bar 66, Aqua's list and panel 70 and the top bar
- * while one of its menus is open 71. The list of tinctures shared with the
+ * while one of its menus is open 71, and Settings over them all 72. The list of tinctures shared with the
  * person, while it is open, is in the browser's top layer.
  *
  * Written against a desktop's chrome tokens (Prima.Manifest.Chrome), which
@@ -323,27 +323,11 @@
   inset: 3rem var(--aqua-docked, 0px) 0 var(--thread-list, 0px);
 }
 
-/* A Dashboard page over the desktop (PrismWeb.Layouts): the apps' area,
- * from the top bar to the shelf, which stays in reach. In the hand the
- * whole area; on the desk a window floating in it, between the list's
- * column and Aqua's docked panel as the desktop's area is, centred where
- * the screen is wider than a page reads.
- * Prism's own theme, never a desktop's chrome. */
-.settings-overlay {
-  position: absolute;
-  inset: 3rem 0 var(--canvas-shelf-height) 0;
-}
-@media (width >= 1024px) {
-  .settings-overlay {
-    inset: calc(3rem + 10px) calc(14px + var(--aqua-docked, 0px)) calc(var(--canvas-shelf-height) + 10px)
-      calc(14px + var(--thread-list, 0px));
-    max-width: 72rem;
-    margin-inline: auto;
-    border-radius: 14px;
-    border: 1px solid var(--color-border-default);
-    box-shadow: 0 30px 80px rgb(0 0 0 / 0.6);
-  }
-}
+/* Settings (PrismWeb.Layouts): its window over all of Prism, the top bar,
+ * the list of threads, the shelf and Aqua among it, under the command
+ * palette (80) and the prompts. Prism's own theme, never a desktop's
+ * chrome. */
+.settings-overlay { position: fixed; inset: 0; z-index: 72; }
 
 
 #canvas-shelf-apps { display: flex; align-items: center; gap: 6px; min-width: 0; overflow-x: auto; scrollbar-width: none; }

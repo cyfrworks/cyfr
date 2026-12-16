@@ -228,11 +228,11 @@ defmodule Cyfr.Instances.TwoCyfrsTest do
          %{a: a, b: b, token: token} do
       # A's page first, so A's memo of the session is warm.
       view_a = settings_page!(:a, cookie(a, token))
-      assert has_element?(view_a, "#allowlist")
+      assert has_element?(view_a, "#host-decisions")
       before = snapshot(b)
 
       view_b = settings_page!(:b, cookie(b, token))
-      refute has_element?(view_b, "#allowlist")
+      refute has_element?(view_b, "#host-decisions")
 
       render_hook(view_b, "setting_save", %{
         "key" => @setting,
@@ -700,11 +700,11 @@ defmodule Cyfr.Instances.TwoCyfrsTest do
     PrismWeb.Focus.path(Sanctum.Tenancy.Athanors.route_slug(athanor), path)
   end
 
-  defp settings_path, do: athanor_path("/settings")
+  defp settings_path, do: athanor_path("/settings/platform")
 
   defp page_conn(side, session), do: build_conn() |> at(side) |> init_test_session(session)
 
-  # The test athanor's Settings page at `side`, for the browser session
+  # The test athanor's Platform page at `side`, for the browser session
   # `session`, painted and loaded.
   defp settings_page!(side, session) do
     {:ok, view, _html} = live(page_conn(side, session), settings_path())

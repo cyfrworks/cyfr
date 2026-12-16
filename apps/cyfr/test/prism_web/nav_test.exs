@@ -35,6 +35,9 @@ defmodule PrismWeb.NavTest do
 
   test "a mode shows its pages, a record under one and the desktop, and nothing else" do
     assert Nav.shown?("/vault", "lite")
+    refute Nav.shown?("/settings/people", "lite")
+    refute Nav.shown?("/settings/people#allowlist", "dev")
+    assert Nav.shown?("/settings/people", "lite", true)
     assert Nav.shown?("/schedules/sched_abc?tab=runs", "lite")
     refute Nav.shown?("/executions", "lite")
     assert Nav.shown?("/api-keys", "lite")

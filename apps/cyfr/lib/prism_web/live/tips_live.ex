@@ -108,8 +108,13 @@ defmodule PrismWeb.TipsLive do
         </p>
       </.tip>
 
-      <.tip id="people" title="Letting people in" athanor_route={@athanor_route}>
-        <p>
+      <.tip
+        id="people"
+        title="Letting people in"
+        athanor_route={@athanor_route}
+        show={@context.platform_admin}
+      >
+        <p :if={@context.platform_admin}>
           An administrator lets people into this CYFR from People, in Settings:
           <strong>Create an invitation link</strong>
           makes a link that lets one new person in, once, within seven days, and the
@@ -119,7 +124,7 @@ defmodule PrismWeb.TipsLive do
           Anyone brings people into a thread from the thread itself: <strong>Add someone by name</strong>, or
           <strong>Invitation link</strong> for someone who is not here yet.
         </p>
-        <p>
+        <p :if={@context.platform_admin}>
           While CYFR has no browser address, an invitation link for a browser opens only on this
           computer: <code>cyfr access</code>
           gives it one. Someone who uses the CYFR app comes in by this CYFR's link, with the
@@ -174,6 +179,11 @@ defmodule PrismWeb.TipsLive do
   attr :id, :string, required: true
   attr :title, :string, required: true
   attr :athanor_route, :string, default: nil
+
+  attr :show, :boolean,
+    default: true,
+    doc: "whether the place it describes is one this person may open"
+
   slot :inner_block, required: true
 
   defp tip(assigns) do
@@ -187,6 +197,7 @@ defmodule PrismWeb.TipsLive do
           {render_slot(@inner_block)}
         </div>
         <.link
+          :if={@show}
           navigate={PrismWeb.Nav.href(@to, @athanor_route)}
           id={"tip-" <> @id <> "-show"}
           class="inline-block text-sm text-blue-400 hover:underline"

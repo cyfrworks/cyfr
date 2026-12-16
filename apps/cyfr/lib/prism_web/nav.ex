@@ -8,7 +8,7 @@ defmodule PrismWeb.Nav do
   command palette and a canvas's `settings` offer, in which UI mode and to
   whom. Each opens in that window over the person's desktop; the desktop
   itself (`desktop_path/0`, the athanor's own address) is no page of the
-  list and is shown in every UI mode (`shown?/2`).
+  list and is shown in every UI mode (`shown?/3`).
 
   `lite` is the pages for everyday work; `dev` adds the Developer ones. The
   section `:administrators` is this CYFR's, offered to its administrators
@@ -295,18 +295,23 @@ defmodule PrismWeb.Nav do
   def href(path, athanor_route) when is_binary(path), do: PrismWeb.Focus.path(athanor_route, path)
 
   @doc """
-  Whether `mode` shows the page at `path` (query string allowed): one of
-  its items, an administrators' one included, which refuses anyone else
-  itself, or a record under one, or the desktop, shown in every UI mode.
+  Whether `mode` shows the page at `path` (a query or a fragment allowed) to the
+  person: one of its items, an administrators' one for an administrator
+  alone, or a record under one, or the desktop, shown in every UI mode.
   """
-  @spec shown?(String.t(), String.t()) :: boolean()
-  def shown?(path, mode) when is_binary(path) do
-    base = path |> String.split("?", parts: 2) |> hd()
+  @spec shown?(String.t(), String.t(), boolean()) :: boolean()
+  def shown?(path, mode, administrator? \\ false) when is_binary(path) do
+    base = path |> String.split(["?", "#"], parts: 2) |> hd()
 
-    base == @desktop_path or
-      Enum.any?(items(mode, true), fn %{path: page} ->
-        base == page or String.starts_with?(base, page <> "/")
-      end)
+    base == @desktop_path or page_of(base) in items(mode, administrator?)
+  end
+
+  # The item a path is, or is a record under: the longest of those that
+  # hold it, so a page of Settings' own is that page and never Settings.
+  defp page_of(path) do
+    @items
+    |> Enum.filter(&(path == &1.path or String.starts_with?(path, &1.path <> "/")))
+    |> Enum.max_by(&byte_size(&1.path), fn -> nil end)
   end
 
   @doc """

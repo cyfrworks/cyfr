@@ -16,8 +16,15 @@ defmodule PrismWeb.TipsLiveTest do
     end
   end
 
+  # An administrator, whom every tip's place is open to.
+  defp administrator! do
+    user = test_user()
+    {:ok, _} = Sanctum.TestContext.ensure_platform(user.user_id)
+    user
+  end
+
   test "the page shows every tip with a Show me, in words a person reads", %{conn: conn} do
-    {view, html} = conn |> log_in_user(test_user()) |> mount_athanor("/tips")
+    {view, html} = conn |> log_in_user(administrator!()) |> mount_athanor("/tips")
 
     assert Enum.map(TipsLive.show_me(), &elem(&1, 0)) ==
              ~w(aqua canvases cards modes people keys failures)
@@ -59,7 +66,7 @@ defmodule PrismWeb.TipsLiveTest do
 
   test "the people tip says a browser's link opens only here while CYFR has no browser address and the CYFR app comes in by the link, and the keys tip says each key needs a confirmation and the terminal waits for Enter",
        %{conn: conn} do
-    {view, _html} = conn |> log_in_user(test_user()) |> mount_athanor("/tips")
+    {view, _html} = conn |> log_in_user(administrator!()) |> mount_athanor("/tips")
 
     assert has_element?(
              view,
@@ -152,7 +159,8 @@ defmodule PrismWeb.TipsLiveTest do
 
       conn = log_in_user(conn, user)
 
-      for {id, path} <- TipsLive.show_me() do
+      # People is the administrators'.
+      for {id, path} <- TipsLive.show_me(), unquote(admin?) or id != "people" do
         {view, _html} = mount_athanor(conn, "/tips")
         to = athanor_path(path)
 
