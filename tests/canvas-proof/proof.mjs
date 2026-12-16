@@ -1538,7 +1538,8 @@ async function besideDocked(page) {
   const archived = await ask({ op: "shared", action: "archive", arguments: { thread: made.ok.id } });
   if (!OK(archived)) throw new Error(`the docked chat was not archived: ${JSON.stringify(archived)}`);
 
-  await showCanvas(page, "start");
+  await openShell(page);
+  await page.waitForSelector("#aqua-panel-sheet");
 
   const held = invite.length === 2 && invite.every((r) => all(r) && r.controls.some((c) => c.control === "Make the link"));
   return {
