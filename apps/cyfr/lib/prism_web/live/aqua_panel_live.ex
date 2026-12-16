@@ -1142,12 +1142,20 @@ defmodule PrismWeb.AquaPanelLive do
   end
 
   defp created(socket, creating, {:error, reason}) do
-    sentence = "Could not start the group: #{error_message(reason)}"
+    sentence = "Could not start the group: #{not_started(reason)}"
 
     if creating == :followed,
       do: assign(socket, :error, sentence),
       else: said_late(socket, sentence)
   end
+
+  # Someone with no name yet has one way into the group: its own link.
+  defp not_started(:handle_not_found),
+    do:
+      "No one has that @name yet. Check the spelling, or start without them and send them the " <>
+        "group's Invitation link."
+
+  defp not_started(reason), do: error_message(reason)
 
   defp said_late(socket, sentence), do: update(socket, :late, &(&1 ++ [sentence]))
 

@@ -4489,7 +4489,13 @@ defmodule PrismWeb.AquaPanelLiveTest do
       |> render_submit()
 
       render_async(panel, 5_000)
-      assert has_element?(panel, "#aqua-panel-error", "No one has that @name yet")
+
+      assert has_element?(
+               panel,
+               "#aqua-panel-error",
+               "No one has that @name yet. Check the spelling, or start without them and send them the group's Invitation link."
+             )
+
       {:ok, threads} = Sanctum.SharedThreads.list(instance(), user.user_id)
       refute Enum.any?(threads, &(&1.title == "Garden"))
 
