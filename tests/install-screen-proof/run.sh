@@ -810,12 +810,10 @@ screen_video() {
   check "that key writes the canvas and names it the canvas of the person's daily thread" \
     guest_root "python3 -I /root/box.py canvas /root/proof-key /root/proof-video >/root/proof-video/reference"
   # The daily thread is the one shown, under the API Keys page the key was
-  # made on, which holds back the canvas's prompts while it stands over
-  # it. Prism's way back to the canvas from a page: the name CYFR on its
-  # top bar, which leads home. The CYFR app's rail above Prism shows the
-  # same word a few pixels higher, at the display's top left, and goes
-  # nowhere: the top bar's is the last place the display shows it.
-  screen_press CYFR last || fail "the screen did not press CYFR on the top bar ($GUEST_DIR/screen-press.txt)"
+  # made on, which holds back the canvas's prompts while it stands over it.
+  # That page is in Settings' window, which covers Prism's top bar too:
+  # Escape closes it, as its own close does.
+  guest_chord esc || fail "QMP did not send the key"
   sleep 8
   check "screenshot screen-video.png" guest_screenshot screen-video.png
   check "Prism shows the canvas, its Play to tap" screen_shows Play 30
@@ -1157,12 +1155,6 @@ clean_install() {
   check "screenshot screen-setup.png" guest_screenshot screen-setup.png
   shell_page setup
   check "the screen shows the shell's own setup page" grep -q 'Set up CYFR' "$GUEST_DIR/shell-setup.html"
-  shell_posts asked /setup 'way=new&name=alice&accept=yes'
-  if [ "$GUEST_TPM" = swtpm ]; then
-    check "with a chip it asks for a six-digit PIN once a name is given" grep -q 'Choose a PIN' "$GUEST_DIR/shell-asked.html"
-  else
-    check "without a chip it asks for the passphrase it shows once a name is given" grep -q '>Show the passphrase</button>' "$GUEST_DIR/shell-asked.html"
-  fi
   guest_ssh "sed -n 's/^CYFR_SETUP_TOKEN=//p' ~/cyfr/.env" >"$WORK/token" 2>&1
   guest_ssh 'ps -eo args' >"$GUEST_DIR/processes.txt" 2>&1
   check "the setup token is in no process's arguments" sh -c '[ -s "$1" ] && ! grep -qF "$(cat "$1")" "$2"' sh "$WORK/token" "$GUEST_DIR/processes.txt"
@@ -1183,6 +1175,14 @@ clean_install() {
   check "screenshot screen-name.png" guest_screenshot screen-name.png
   printf 'alice\t \n' | guest_keys || fail "QMP did not type"
   sleep 5
+  # What follows the name, as the shell answers a local program the same
+  # name: asked before the person typed it, it would stand in their field.
+  shell_posts asked /setup 'way=new&name=alice&accept=yes'
+  if [ "$GUEST_TPM" = swtpm ]; then
+    check "with a chip it asks for a six-digit PIN once a name is given" grep -q 'Choose a PIN' "$GUEST_DIR/shell-asked.html"
+  else
+    check "without a chip it asks for the passphrase it shows once a name is given" grep -q '>Show the passphrase</button>' "$GUEST_DIR/shell-asked.html"
+  fi
   if [ "$GUEST_TPM" = none ]; then
     check "a local program asking the page after the name is shown no passphrase, only Show the passphrase" \
       sh -c '! grep -q "<p class=\"code\">" "$1" && grep -qF ">Show the passphrase</button>" "$1"' sh "$GUEST_DIR/shell-asked.html"
