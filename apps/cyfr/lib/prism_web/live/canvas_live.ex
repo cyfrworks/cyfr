@@ -29,9 +29,10 @@ defmodule PrismWeb.CanvasLive do
   canvas's own controls, 66 to 69 (the dock and Aqua's icon
   66, the dock's edge 67,
   the layout note 68, the connection notice 69); the top bar (66); the
-  panel (70, `PrismWeb.AquaPanelLive`), so a sheet that fills a phone's
-  screen covers the bar; the top bar while one
-  of its menus is open (71), over the panels; Settings, over all of these
+  strip of threads and the panel (70, `PrismWeb.AquaPanelLive`), so a sheet
+  that fills a phone's screen covers the bar; the list of threads over the
+  canvas, and the top bar while one of its menus is open (71), over the
+  panels; Settings, over all of these
   (72, `PrismWeb.Layouts`); the command palette (80); and
   the system layer's prompts, which the
   browser draws in its top layer above every z-index. Raising an app
@@ -115,7 +116,8 @@ defmodule PrismWeb.CanvasLive do
   visit's owner); it keeps nothing of its own and grants no right.
 
   A dock that hides by itself (`autohide`, the person's choice on Settings'
-  Preferences page, and any dock while a full tincture is shown) stands below the screen's foot until the pointer is at
+  Preferences page, and any dock while a tincture, or in the hand the browser view
+  or the playground, fills the screen) stands below the screen's foot until the pointer is at
   that edge or on the dock, the keyboard is in it, or a swipe up from the
   edge raises it for a moment. The edge is a strip of Prism's own
   (`#canvas-dock-edge`), since a tincture's frame would keep the pointer:
@@ -323,8 +325,14 @@ defmodule PrismWeb.CanvasLive do
       assigns.dock_apps != [] or minimised_view?(assigns.browser) or
         minimised_view?(assigns.playground)
 
-    # A full tincture has the whole screen, whatever the person chose.
-    hides = assigns.autohide or assigns.covering != nil
+    # What fills the screen has the whole of it, whatever the person chose:
+    # a full tincture, and in the hand a browser view or a playground.
+    filled =
+      assigns.covering != nil or
+        (assigns.posture == "hand" and
+           Enum.any?([assigns.browser, assigns.playground], &standing_view?/1))
+
+    hides = assigns.autohide or filled
 
     assigns =
       assign(assigns,
@@ -967,6 +975,10 @@ defmodule PrismWeb.CanvasLive do
 
   # Whether the browser view or the playground window waits in the dock: it
   # has something to show and is minimised.
+  # One of the two drawn where it stands.
+  defp standing_view?(nil), do: false
+  defp standing_view?(view), do: Map.get(view, :shown, true) and not view.placement.minimised
+
   defp minimised_view?(nil), do: false
   defp minimised_view?(view), do: Map.get(view, :shown, true) and view.placement.minimised
 

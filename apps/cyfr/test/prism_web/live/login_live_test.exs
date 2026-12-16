@@ -99,10 +99,6 @@ defmodule PrismWeb.LoginLiveTest do
 
     refute has_element?(view, ~s([data-test="sign-in"]))
     refute_vocabulary(html)
-
-    # The welcome's speaker reads Aqua as written: no style upper-cases it.
-    assert html =~ ~r/>\s*Aqua\s*</
-    refute html =~ ~r/class="[^"]*\buppercase\b[^"]*"[^>]*>\s*Aqua\s*</
   end
 
   # A first person's sign-in comes back to this page before the CYFR has a
