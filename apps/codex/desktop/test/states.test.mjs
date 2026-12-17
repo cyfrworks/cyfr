@@ -83,7 +83,7 @@ test("a ready with no rail says nobody is signed in: the sign-in alone shows, wi
   assert.equal(run([signInReady], BOX).s.name, "ended")
 })
 
-test("signed-in shows the rail and the chooser, the account window closed; before ready, with another address, or on the box's screen it ends cyfr", () => {
+test("signed-in shows the rail and the chooser, the passkey's page closed; before ready, with another address, or on the box's screen it ends cyfr", () => {
   const {s, effects} = run([signInReady, signedIn])
   assert.deepEqual([s.name, s.signedIn], ["chooser", true])
   assert.deepEqual(effects.slice(-5), [{say: "signed in"}, {unaccount: true}, {close: true}, {rail: {url: RAIL}}, {chooser: []}])
@@ -96,13 +96,13 @@ test("signed-in shows the rail and the chooser, the account window closed; befor
 
 test("signed-out closes everything of the account's, from any state, and the sign-in alone shows; what was on the way then does nothing", () => {
   const from = {"the chooser": [ready], "a proposal": proposed, "a CYFR open": open, "a departure": [...open, selects(BOB)],
-    "a lock": [...open, locked()], "the account window": [signInReady, opening()]}
+    "a lock": [...open, locked()], "the passkey's page": [signInReady, opening()]}
   for (const [name, events] of Object.entries(from)) {
     const {s, effects, kinds} = run([...events, signedOut])
     assert.deepEqual(effects.slice(kinds.lastIndexOf("say")), [{say: "signed out"}, {unaccount: true}, {unupdate: true}, {close: true}, {unrail: true},
       {signin: true}], name)
     assert.deepEqual([s.name, s.signedIn, s.home, s.opening, s.railURL], ["chooser", false, "", null, ""], name)
-    for (const late of [leftOf(1), parted(1), {type: "late", id: 1}, forgot, home(BOB, 9), openedAt(HOME), accountGone,
+    for (const late of [leftOf(1), parted(1), {type: "late", id: 1}, forgot, home(BOB, 9), openedAt(HOME), accountFailed,
       {type: "rename-chosen", home: BOB}, {type: "sign-out-chosen"}]) {
       const r = step(s, late)
       assert.deepEqual([r.state.name, r.state.home, r.do], ["chooser", "", []], `${name}: ${late.type}`)
@@ -286,7 +286,7 @@ const late = {type: "late", id: 1}
 const unleft = [...open, selects(BOB), late, ready]
 const boxUnleft = [...boxOpen, selects(BOB), late, ready]
 
-// The account window, as cyfr has it opened and as its page ends
+// The passkey's page, as cyfr has it opened and as its page ends
 // (tests/fixtures/app_sign_in.json).
 const SIGN_IN = JSON.parse(readFileSync(new URL("../../../../tests/fixtures/app_sign_in.json", import.meta.url)))
 const FRAGMENT = SIGN_IN.opens[1].fragment
@@ -295,10 +295,8 @@ const opening = (url = OPENED, id = 1) => ({type: "account", message: {type: "ac
 const accountNavigate = (url, target = "top") => ({type: "account-navigate", url, target})
 const accountStarted = (url) => ({type: "account-started", url})
 const accountLanded = (url) => ({type: "account-landed", url})
-const accountGone = {type: "account-gone"}
 const accountFailed = {type: "account-failed"}
-const closedOf = (id) => [{unaccount: true}, {send: {type: "account-closed", fields: {id}}}]
-const failedOf = (id) => [{unaccount: true}, {send: {type: "account-failed", fields: {id}}}]
+const failedOf = (id) => [{unaccount: true}, {send: {type: "account-failed", fields: {id}}}, {signin: true}]
 
 test("a press on the rail for another CYFR leaves the one open, and the chooser connects to it once both left and parted", () => {
   for (const [where, screen, opened] of PLACES) {
@@ -604,18 +602,17 @@ test("the chooser loads no page of the CYFR open: in the app main alone does, an
   }
 })
 
-test("the account window opens at the address cyfr named, one of the account service's two pages with the app's fragment, and any other ends cyfr", () => {
+test("the passkey's page opens at the address cyfr named, the account service's page that takes a passkey with the app's fragment, and any other ends cyfr", () => {
   const s = run([signInReady]).s
   for (const {name, fragment} of SIGN_IN.opens) {
-    for (const page of ["/account/add", "/account/recover"]) {
-      const url = `${ACCOUNT}${page}#${fragment}`
-      const r = step(s, opening(url, 7))
-      assert.deepEqual(r, {state: {...s, opening: {id: 7, url}}, do: [{account: {url}}]}, `${page}: ${name}`)
-    }
+    const url = `${ACCOUNT}/account/add#${fragment}`
+    const r = step(s, opening(url, 7))
+    assert.deepEqual(r, {state: {...s, opening: {id: 7, url}}, do: [{account: {url}}]}, name)
   }
   const again = run([signInReady, opening(), opening(OPENED, 2)])
   assert.deepEqual([again.s.opening.id, again.effects.slice(-2)], [2, [{account: {url: OPENED}}, {account: {url: OPENED}}]], "another in place of the one open")
   for (const [why, url] of Object.entries({
+    "the recovery page": `${ACCOUNT}/account/recover#${FRAGMENT}`,
     "plain http": OPENED.replace("https:", "http:"), "another of its pages": `${ACCOUNT}/account/sign#${FRAGMENT}`,
     "a query": `${ACCOUNT}/account/add?x=1#${FRAGMENT}`, "a user name": OPENED.replace("https://", "https://ada@"),
     "no fragment": ACCOUNT + "/account/add", "a fragment that names no attempt": `${ACCOUNT}/account/add#${SIGN_IN.refused_opens[0].fragment}`,
@@ -635,33 +632,31 @@ test("an account message opens nothing while somebody is signed in, whatever it 
   }
 })
 
-// Every address that is not the live opening's own, for the account window.
+// Every address that is not the live opening's own, for the passkey's page.
 const elsewhere = {
-  "another attempt's fragment at the recovery page": `${ACCOUNT}/account/recover#${SIGN_IN.opens[2].fragment}`,
+  "its fragment at the recovery page": `${ACCOUNT}/account/recover#${FRAGMENT}`,
   "another attempt's fragment at its own page": `${ACCOUNT}/account/add#${SIGN_IN.opens[0].fragment}`,
   "its fragment with more": OPENED + "&more=1",
   "the recovery page with no fragment": ACCOUNT + "/account/recover",
-  "another origin": `https://evil.example/account/recover#${FRAGMENT}`,
+  "another origin": `https://evil.example/account/add#${FRAGMENT}`,
   "another port": `${ACCOUNT}:8443/account/add#${FRAGMENT}`,
   "plain http": OPENED.replace("https:", "http:"),
   "another path": `${ACCOUNT}/account/sign#${FRAGMENT}`,
   "a path under its own": `${ACCOUNT}/account/add/x#${FRAGMENT}`,
-  "a query": `${ACCOUNT}/account/recover?next=x#${FRAGMENT}`,
+  "a query": `${ACCOUNT}/account/add?next=x#${FRAGMENT}`,
   "a user name": OPENED.replace("https://", "https://ada@"),
   "a CYFR's page": HOME + "/",
   "the app's own page": "http://127.0.0.1:7340/",
   "no address": "nonsense"
 }
 
-test("the account window loads the live opening's fragment at its two pages alone, and any other load is refused and ends the opening, told once", () => {
+test("the passkey's page loads the live opening's fragment at its page alone, and any other load is refused and ends the opening, told once, the sign-in shown in its place", () => {
   const s = run([signInReady, opening(OPENED, 4)]).s
-  for (const page of ["/account/add", "/account/recover"]) {
-    const own = `${ACCOUNT}${page}#${FRAGMENT}`
-    assert.deepEqual(step(s, accountStarted(own)), {state: s, do: []}, page)
-    assert.deepEqual(step(s, accountNavigate(own)), {state: s, allow: true, do: []}, page)
+  assert.deepEqual(step(s, accountStarted(OPENED)), {state: s, do: []})
+  assert.deepEqual(step(s, accountNavigate(OPENED)), {state: s, allow: true, do: []})
+  for (const end of [SIGN_IN.dones[0], SIGN_IN.nones[0]]) {
+    assert.equal(step(s, accountNavigate(`${ACCOUNT}/account/add#${end.fragment}`)).allow, false, `${end.name} is no page it loads`)
   }
-  const done = `${ACCOUNT}/account/add#${SIGN_IN.dones[0].fragment}`
-  assert.equal(step(s, accountNavigate(done)).allow, false, "an answer is no page it loads")
   for (const [why, url] of Object.entries(elsewhere)) {
     const over = {...s, opening: null}
     assert.deepEqual(step(s, accountNavigate(url)), {state: over, allow: false, do: failedOf(4)}, why)
@@ -673,8 +668,8 @@ test("the account window loads the live opening's fragment at its two pages alon
   }
 })
 
-test("with no opening live the account window loads nothing, before ready, at the sign-in, signed in and while locking", () => {
-  for (const [name, events] of Object.entries({"starting": [], "the sign-in": [signInReady], "an opening ended": [signInReady, opening(), accountGone],
+test("with no opening live the passkey's page loads nothing, before ready, at the sign-in, signed in and while locking", () => {
+  for (const [name, events] of Object.entries({"starting": [], "the sign-in": [signInReady], "an opening ended": [signInReady, opening(), accountFailed],
     "the chooser": [ready], "a CYFR open": open, "locking": [...open, locked()]})) {
     const s = run(events).s
     for (const url of [OPENED, HOME + "/"]) {
@@ -684,9 +679,9 @@ test("with no opening live the account window loads nothing, before ready, at th
   }
 })
 
-test("no page opens the account window: a navigation or a new window of a CYFR's page, or of the sign-in's, to the opening's own address opens none", () => {
+test("no page opens the passkey's page: a navigation or a new window of a CYFR's page, or of the sign-in's, to the opening's own address opens none", () => {
   const states = {"a CYFR open": run(open).s, "the chooser": run([ready]).s, "the sign-in": run([signInReady]).s,
-    "the sign-in, its window open": run([signInReady, opening()]).s}
+    "the sign-in, its passkey's page open": run([signInReady, opening()]).s}
   const pages = [HOME + "/settings", "http://127.0.0.1:7340/", "http://127.0.0.1:7340/bootstrap/", ACCOUNT + "/account/add"]
   for (const [name, s] of Object.entries(states)) {
     for (const url of [OPENED, OPENED.replace("/add", "/recover")]) {
@@ -702,39 +697,38 @@ test("no page opens the account window: a navigation or a new window of a CYFR's
   }
 })
 
-test("the account window's page ends it at its answer, which cyfr is told whole and once, under the opening's number", () => {
+test("the passkey's page ends at done or none, which cyfr is told whole and once, under the opening's number, and the sign-in shows in its place", () => {
   const s = run([signInReady, opening(OPENED, 5)]).s
-  assert.ok(SIGN_IN.dones.length > 0)
-  for (const {name, fragment} of SIGN_IN.dones) {
-    for (const page of ["/account/add", "/account/recover"]) {
-      const answer = `${ACCOUNT}${page}#${fragment}`
-      assert.deepEqual(step(s, accountStarted(answer)), {state: s, do: []}, `${name}: its start says nothing`)
-      const r = step(s, accountLanded(answer))
-      assert.deepEqual(r, {state: {...s, opening: null}, do: [{unaccount: true}, {send: {type: "account-done", fields: {id: 5, fragment}}}]}, `${page}: ${name}`)
-      for (const after of [accountLanded(answer), accountStarted(answer), accountGone]) {
-        assert.deepEqual(step(r.state, after).do, [], `${name}: nothing more at ${after.type}`)
-      }
+  assert.ok(SIGN_IN.dones.length > 0 && SIGN_IN.nones.length > 0)
+  for (const {name, fragment} of [...SIGN_IN.dones, ...SIGN_IN.nones]) {
+    const answer = `${ACCOUNT}/account/add#${fragment}`
+    assert.deepEqual(step(s, accountStarted(answer)), {state: s, do: []}, `${name}: its start says nothing`)
+    const r = step(s, accountLanded(answer))
+    assert.deepEqual(r, {state: {...s, opening: null}, do: [{unaccount: true}, {send: {type: "account-done", fields: {id: 5, fragment}}}, {signin: true}]}, name)
+    for (const after of [accountLanded(answer), accountStarted(answer), accountFailed]) {
+      assert.deepEqual(step(r.state, after).do, [], `${name}: nothing more at ${after.type}`)
     }
   }
   const {fragment} = SIGN_IN.dones[0]
   for (const [why, url] of Object.entries({"its own address": OPENED, "another origin's": `https://evil.example/account/add#${fragment}`,
-    "another page's": `${ACCOUNT}/account/sign#${fragment}`, "one with a query": `${ACCOUNT}/account/add?x#${fragment}`, "no answer": `${ACCOUNT}/account/add#undone=1`})) {
+    "the recovery page's": `${ACCOUNT}/account/recover#${fragment}`, "another page's": `${ACCOUNT}/account/sign#${fragment}`,
+    "one with a query": `${ACCOUNT}/account/add?x#${fragment}`, "no answer": `${ACCOUNT}/account/add#undone=1`, "none alone": `${ACCOUNT}/account/add#none`})) {
     assert.deepEqual(step(s, accountLanded(url)), {state: s, do: []}, why)
   }
 })
 
-test("an account window the person closed is told once, as closed, one that lost its page or did not load it as failed, and main's own close tells nothing", () => {
+test("a passkey's page that lost its page or did not load it is told once, as failed, the sign-in shown in its place, and main's own close tells nothing", () => {
   const told = (effects) => effects.filter((e) => e.send?.type.startsWith("account-"))
   const shown = [signInReady, opening(OPENED, 3)]
-  const closed = run([...shown, accountGone, accountGone])
-  assert.deepEqual(closed.effects.slice(-2), closedOf(3))
-  assert.deepEqual(run([...shown, accountFailed, accountFailed, accountGone]).effects.slice(-2), failedOf(3))
-  assert.equal(told(closed.effects).length, 1)
-  assert.equal(closed.s.name, "chooser", "the sign-in stays")
+  const failed = run([...shown, accountFailed, accountFailed])
+  assert.deepEqual(failed.effects.slice(-3), failedOf(3))
+  assert.equal(told(failed.effects).length, 1)
+  assert.equal(failed.s.name, "chooser", "the sign-in stays")
   for (const [why, event] of Object.entries({"signed in": signedIn, "signed out": signedOut, "another opening": opening(OPENED, 4), "cyfr gone": {type: "gone", why: "x"},
     "quitting": {type: "quit"}})) {
     assert.deepEqual(told(run([...shown, event]).effects), [], why)
   }
+  assert.equal(step(run(shown).s, {type: "account-gone"}).do.length, 0, "no window of its own to close")
 })
 
 const CHOOSER = "http://127.0.0.1:7340/bootstrap/#on=app&notice=unleft"

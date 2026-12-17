@@ -390,7 +390,7 @@ setup_in_the_app_before_the_group() {
   # The guest's virtio display has no 3D, as for the screen's service.
   pane_type 'HOME=/home/proof/setup-home CYFR_FOLDER=/home/proof/setup-here CYFR_DIRECTORY_URL='"$ACCOUNT_SERVICE"' WLR_RENDERER=pixman WLR_NO_HARDWARE_CURSORS=1 dbus-run-session -- labwc -s "cyfr setup"; echo "setup exit status $?"' ||
     fail "setup: the line was not typed"
-  screen_shows "Sign in to CYFR" 180 || { guest_screenshot setup-app-stuck.png || true; fail "the CYFR app did not show its first screen on tty1 within 180 s (setup-app-stuck.png)"; }
+  screen_shows "Welcome to CYFR" 180 || { guest_screenshot setup-app-stuck.png || true; fail "the CYFR app did not show its first screen on tty1 within 180 s (setup-app-stuck.png)"; }
   check "cyfr setup says it is opening the CYFR app" pane_wait '^Opening the CYFR app\.$' 10
   check "the app's process lacks the docker group the account has" guest_root "$STALE_GROUP"
   app_gets_a_name mira

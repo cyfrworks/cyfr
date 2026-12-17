@@ -188,12 +188,14 @@ type Service struct {
 	// with it.
 	passphrase *shell.Passphrase
 	// who is the app's account signed in, its key open, and signing the
-	// sign-in's pages while there is none; opening is the account window's
-	// one opening not answered yet, the last given openings.
+	// sign-in's pages while there is none; opening is the passkey page's one
+	// opening not answered yet, the last given openings, and arriving the
+	// one whose answer is being read.
 	who      *signedIn
 	signing  http.Handler
 	signer   *shell.Shell // signing's
 	opening  *opening
+	arriving *opening
 	openings uint64
 	// retiring counts the accounts signed out or locked whose key waits to
 	// be erased (shut).
@@ -1629,7 +1631,7 @@ func (s *Service) End() {
 	s.ended = true
 	s.wake()
 	joining, opening, who, connecting := s.joining, s.opening, s.who, s.connecting
-	s.joining, s.opening = nil, nil
+	s.joining, s.opening, s.arriving = nil, nil, nil
 	s.mu.Unlock()
 	joining.close()
 	opening.end()
@@ -1807,8 +1809,6 @@ func (s *Service) Run(in io.Reader) error {
 			s.SignOut()
 		case TypeAccountDone:
 			s.AccountDone(m.ID, m.Fragment)
-		case TypeAccountClosed:
-			s.AccountClosed(m.ID)
 		case TypeAccountFailed:
 			s.AccountFailed(m.ID)
 		case TypeUpdate:

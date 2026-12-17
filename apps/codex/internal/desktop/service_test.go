@@ -155,7 +155,7 @@ func (a *app) unlocks(t *testing.T) {
 }
 
 // signedInAgain signs @ada in again, locked or signed out, under the key kept
-// here, as the account window's answer does.
+// here, as the passkey page's answer does.
 func (a *app) signedInAgain(t *testing.T) {
 	t.Helper()
 	rec, err := a.Accounts.load(identifierOf("ada"))

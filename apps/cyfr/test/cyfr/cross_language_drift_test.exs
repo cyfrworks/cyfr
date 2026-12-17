@@ -341,12 +341,14 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"apps/prima/test/prima/identity_test.exs", ~w(addresses)}
     ],
     "app_sign_in.json" => [
-      {"apps/codex/desktop/test/main.test.mjs", ~w(user_agents opens dones)},
-      {"apps/codex/desktop/test/policy.test.mjs", ~w(user_agents opens refused_opens dones)},
-      {"apps/codex/desktop/test/states.test.mjs", ~w(opens refused_opens dones)},
-      {"apps/codex/internal/desktop/signin_test.go", ~w(opens dones)},
+      {"apps/codex/desktop/test/main.test.mjs", ~w(user_agents opens dones nones)},
+      {"apps/codex/desktop/test/policy.test.mjs",
+       ~w(user_agents opens refused_opens dones nones)},
+      {"apps/codex/desktop/test/states.test.mjs", ~w(opens refused_opens dones nones)},
+      {"apps/codex/internal/account/bycode_test.go", ~w(answers)},
+      {"apps/codex/internal/desktop/signin_test.go", ~w(opens dones nones)},
       {"apps/cyfr/assets/test/account/pages.test.mjs",
-       ~w(user_agents opens refused_opens answers dones)}
+       ~w(user_agents opens refused_opens answers dones nones)}
     ],
     "authority_wire.json" => [
       {"apps/locus/keeper/internal/wire/authority/authority_test.go",
@@ -534,6 +536,7 @@ defmodule Cyfr.CrossLanguageDriftTest do
     # SHA-256), outside this roster's reach.
     "identity.json" => [
       {"apps/codex/internal/account/approve_test.go", ~w(chains entries keys)},
+      {"apps/codex/internal/account/bycode_test.go", ~w(keys)},
       {"apps/codex/internal/account/identity_test.go",
        ~w(chains entries identifiers keys kits user_ids webauthn)},
       {"apps/cyfr/assets/test/account/identity.test.mjs",

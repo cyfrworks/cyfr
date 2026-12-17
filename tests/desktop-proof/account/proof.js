@@ -1,44 +1,72 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// The app's account window (../README.md), on the proofs' shared entry
-// (../lib.js): the account service's own page, which signs the app in once,
-// by a recovery code or by a passkey. cyfr on Linux opens it for a recovery
-// code alone; its page for a passkey, which cyfr opens on macOS and Windows,
-// is the other address that window may load, so the proof goes on to it
-// there, and gives the window a virtual authenticator (CDP through its own
-// `webContents.debugger`) in place of this computer's own. A passkey a
-// browser makes is approved here too, in the device's own window.
+// The app's sign-in by a passkey and by a recovery code (../README.md), on
+// the proofs' shared entry (../lib.js). The passkey's page is the account
+// service's own, shown in the app's window in place of the sign-in; the
+// recovery code is typed on the app's own page. cyfr on Linux offers no
+// passkey, so the proof sends the form the sign-in shows where the app
+// uses them, and gives the passkey's page a virtual authenticator (CDP
+// through its own `webContents.debugger`) in place of this computer's own,
+// armed before the page loads, since the page asks for the passkey as it
+// opens. A passkey a browser makes is approved here too, in the device's
+// own window.
 
-import {net} from "electron"
+import {app, dialog, net, session} from "electron"
 
-import {accountAndSetup, accountAt, accountWindow, connectTo, makeAccount, prismAt, signInByCode, signInPage, signOut, signedIn, toDevices, wayTo} from "../account.js"
+import {accountAndSetup, connectTo, makeAccount, passkeyAt, passkeyPage, prismAt, signInByCode, signInWays, signOut, signedIn, toDevices} from "../account.js"
 import {DIRECTORY, HOME, LOOPBACK, NAME, accountShown, answerWith, appWindows, arm, atDevice, authenticator, childOfFrame, client, content,
-  decisions, fault, fromApp, history, inputs, js, judged, literal, load, passkeys, questions, rail, row, rows, run, section, seen, submit,
+  decisions, fault, frame, fromApp, history, inputs, js, judged, literal, load, passkeys, questions, rail, row, rows, run, section, seen, submit,
   waitFor} from "../lib.js"
 
 const OTHER = "desk-b"
 const X_HOST = new URL(HOME).hostname
 const DIR_HOST = new URL(DIRECTORY).hostname
 const AGENT = "CYFR-App/1"
-const UNUSED = "The passkey was not used. Try again."
-const NOT_OPENED = "The sign-in window could not open the account service's page. Check this computer's connection, then try again."
+const UNUSED = "No passkey was used. If this computer has none saved for CYFR, sign in with your recovery code."
+const NOT_OPENED = "The account service's page did not open. Check this computer's connection, then try again."
 
-// Window `w` given a fresh virtual authenticator holding `credentials`, and
-// the focus a ceremony needs; an authenticator lives in the page it was
-// added to.
-let armed = null
-async function armWindow(w, credentials) {
-  w.show()
-  w.focus()
-  w.webContents.focus()
-  const cdp = w.webContents.debugger
-  if (!cdp.isAttached()) cdp.attach("1.3")
-  if (armed) await cdp.sendCommand("WebAuthn.removeVirtualAuthenticator", {authenticatorId: armed}).catch(() => {})
+// The passkey page's store (src/policy.js ACCOUNT_STORE). Each page made in
+// it is given a fresh virtual authenticator holding `arming`'s credentials,
+// and its document is requested only once that is done.
+const store = session.fromPartition("cyfr-account")
+let arming = []
+let armed = Promise.resolve()
+async function armPage(wc, credentials) {
+  const cdp = wc.debugger
+  cdp.attach("1.3")
   await cdp.sendCommand("WebAuthn.enable", {enableUI: false})
-  armed = (await cdp.sendCommand("WebAuthn.addVirtualAuthenticator", {options: {protocol: "ctap2", transport: "internal",
+  const id = (await cdp.sendCommand("WebAuthn.addVirtualAuthenticator", {options: {protocol: "ctap2", transport: "internal",
     hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true}})).authenticatorId
-  for (const credential of credentials) await cdp.sendCommand("WebAuthn.addCredential", {authenticatorId: armed, credential})
+  for (const credential of credentials) await cdp.sendCommand("WebAuthn.addCredential", {authenticatorId: id, credential})
+}
+app.on("web-contents-created", (_event, wc) => {
+  if (wc.session === store) armed = armPage(wc, arming)
+})
+store.webRequest.onBeforeRequest((details, callback) => {
+  if (details.resourceType !== "mainFrame") return callback({})
+  armed.then(() => callback({}), () => callback({}))
+})
+
+// The passkey picker main asks with: each question asked is noted as it is
+// asked, and its answer, the proofs' (../lib.js answerWith), waits while
+// the proof holds it, so a passkey's page stays while the proof reads it.
+const pickerAsked = []
+let held = null
+const answers = dialog.showMessageBox
+dialog.showMessageBox = async (...args) => {
+  pickerAsked.push(args.at(-1).message)
+  if (held) await held.until
+  return answers(...args)
+}
+function hold() {
+  let release
+  held = {until: new Promise((resolve) => { release = resolve })}
+  const mine = held
+  return () => {
+    if (held === mine) held = null
+    release()
+  }
 }
 
 // The codes of the keys @NAME's account's log adds: a key's code is the
@@ -59,30 +87,41 @@ async function addedKeys() {
   }
 }
 
-// The account window for the recovery code, opened again with the
-// passphrase this computer showed.
-async function open(passphrase) {
-  const w = await signInPage()
-  await js(w.webContents, `document.querySelector('a[href="/?way=recovery"]').click(); 1`)
-  await waitFor(() => js(w.webContents, `!!document.querySelector('form[action="/window"]')`), "the recovery code's page")
-  await submit(w.webContents, "/window", {secret: passphrase, again: passphrase})
-  return accountAt(["enter"])
+// Use your passkey on the sign-in page `w`, as a computer that uses
+// passkeys shows it: its form, with the proof the page holds.
+const pressPasskey = (w) => js(w.webContents, `(() => {
+  const f = document.createElement("form"); f.method = "post"; f.action = "/window"
+  for (const [name, value] of [["proof", sessionStorage.getItem("proof") || ""], ["way", "signin"]]) {
+    const i = document.createElement("input"); i.type = "hidden"; i.name = name; i.value = value; f.append(i)
+  }
+  document.body.append(f); f.requestSubmit(); return 1 })()`)
+
+// The passkey's page pressed for from the sign-in, past a new passphrase,
+// its authenticator holding `credentials`: answers the passphrase.
+async function open(credentials) {
+  arming = credentials
+  const {w, passphrase} = await signInWays()
+  await pressPasskey(w)
+  return passphrase
 }
 
-// The account window `a` sent to `url` by its own page: whether main ended
-// the opening, closing the window, with nobody signed in and the sign-in,
-// shown anew, saying so.
+// What the sign-in says once the passkey's page is gone and it shows in its
+// place, or null.
+const said = () => waitFor(async () => {
+  const w = content()
+  if (passkeyPage() || !w || w.webContents.isLoading() || !atDevice(w.webContents.getURL())) return null
+  return js(w.webContents, `document.querySelector(".notice")?.textContent.trim() || null`)
+}, "what the sign-in says", 20_000).catch(() => null)
+
+// The passkey's page `a` sent to `url` by its own page: whether main ended
+// the opening, closing the page, with nobody signed in and the sign-in,
+// shown in its place, saying so.
 async function ends(a, url) {
   await js(a.webContents, `location.href = ${literal(url)}; 1`)
-  const closed = await waitFor(() => !accountWindow(), "the account window closed by main", 20_000).catch(() => false)
-  const told = await waitFor(async () => {
-    const w = await signInPage()
-    return (await js(w.webContents, `document.querySelector(".notice")?.textContent.trim()`)) === NOT_OPENED
-  }, "the sign-in saying the window did not open its page", 20_000).catch(() => false)
-  return closed === true && told === true && !rail()
+  return await said() === NOT_OPENED && !rail()
 }
 
-// A frame of `url` made in the account window `a`'s page: whether the engine
+// A frame of `url` made in the passkey's page `a`: whether the engine
 // reports main's own policy (frame-src 'none') refusing it, beside and apart
 // from the account service's.
 async function frameRefused(a, url) {
@@ -94,108 +133,136 @@ async function frameRefused(a, url) {
     r.directive === "frame-src" && r.disposition === "enforce" && r.blocked === url), "main's refusal of the frame's load", 20_000).catch(() => false)
 }
 
-// The account page's passkey button in `a`, pressed, and the error it shows.
-const press = (a) => js(a.webContents, `document.querySelector("#app-passkey").click(); 1`)
-const refusal = (a) => waitFor(() => js(a.webContents, `(() => { const e = document.querySelector("#app-error"); return e.hidden ? null : e.textContent.trim() || null })()`),
-  "the page's refusal")
-
 async function accountPhase() {
   // @desk-a made, with the CYFR set up, and @desk-b, on the second client,
-  // whose passkeys the app's window is given as a person's own computer
+  // whose passkeys the passkey's page is given as a person's own computer
   // keeps them.
   const {second, recovery} = await accountAndSetup(inputs)
   const ours = [...passkeys.values()]
   await makeAccount(second, OTHER)
   const theirs = [...passkeys.values()].filter((c) => !ours.some((o) => o.credentialId === c.credentialId))
 
-  // unavailable: with the account service unreachable no window opens, and
-  // the sign-in says so; asked again once it answers, the window opens.
-  const {w, passphrase} = await wayTo("recovery")
+  // unavailable: with the account service unreachable the passkey's page
+  // does not open, and the sign-in says so; once it answers, the same press
+  // opens it.
+  arming = []
+  const {w} = await signInWays()
   let told, none
   await fault(DIR_HOST, "down")
   try {
-    await submit(w.webContents, "/window", {secret: passphrase, again: passphrase})
+    await pressPasskey(w)
     told = await waitFor(() => js(w.webContents, `document.querySelector(".notice")?.textContent.trim() || null`), "what the sign-in says")
-    none = !accountWindow()
+    none = !passkeyPage()
   } finally {
     await fault(DIR_HOST, "none")
   }
-  await submit(w.webContents, "/window", {secret: passphrase, again: passphrase})
-  let a = await accountAt(["enter"])
+  arming = [...ours, ...theirs]
+  answerWith("Cancel")
+  let release = hold()
+  await pressPasskey(w)
+  let a = await passkeyAt(["app"])
   row("unavailable", told === `The account service could not be reached at ${DIRECTORY} from this computer. Check its connection, then try again.` && none,
-    "with the account service unreachable no window opens and the sign-in says so; once it answers, the same press opens it", {told, none})
+    "with the account service unreachable the passkey's page does not open and the sign-in says so; once it answers, the same press opens it", {told, none})
 
-  // window: the window shows the account service's own page for a recovery
-  // code, opened with the app's fragment, as the app and no other window is.
+  // in_window: the passkey's page is the account service's own, opened with
+  // the app's fragment, shown in the app's window in place of the sign-in,
+  // the whole window, in a view that alone names the app; it asks for the
+  // passkey as it opens, nothing pressed: with two accounts' passkeys the
+  // app asks which.
   const at = new URL(a.webContents.getURL())
-  const heading = await js(a.webContents, `[...document.querySelectorAll("section")].find((s) => !s.hidden).querySelector("h1").textContent.trim()`)
-  const agents = {window: a.webContents.getUserAgent().includes(AGENT), content: content().webContents.getUserAgent().includes(AGENT)}
-  row("window", at.origin + at.pathname === DIRECTORY + "/account/recover" && at.hash.startsWith("#app=1&attempt=") && childOfFrame(a) &&
-    agents.window && !agents.content, "the recovery code is typed at the account service's own page, in a window over the app's that alone names the app",
-  {at: at.origin + at.pathname, heading, agents})
+  const bounds = a.getBounds()
+  const asks = await waitFor(() => pickerAsked.includes("Sign in as") || null, "the passkey asked for", 20_000).catch(() => false)
+  const window = {view: frame().contentView.children.includes(a.view), others: frame().contentView.children.length, child: childOfFrame(a),
+    windows: appWindows().length}
+  const agents = {page: a.webContents.getUserAgent().includes(AGENT), rail: !!rail()}
+  row("in_window", at.origin + at.pathname === DIRECTORY + "/account/add" && at.hash.startsWith("#app=1&attempt=") && window.view && window.others === 1 &&
+    !window.child && window.windows === 0 && bounds.x === 0 && bounds.width >= 1000 && agents.page && !agents.rail && asks === true,
+  "the passkey's page shows in the app's window in place of the sign-in, alone and whole, names the app, and asks for the passkey as it opens",
+  {at: at.origin + at.pathname, window, bounds, agents, asks})
 
-  // held: that window shows this opening's page alone. A frame there loads
-  // nothing and ends nothing; the CYFR's page, by a navigation or a
-  // redirect, the account service's own page outside its account pages, and
-  // the same page for another attempt each end the opening, closing it.
+  // choose_account: of the two accounts' passkeys the app asks which; Cancel
+  // signs no one in, and the sign-in shows in the page's place, saying no
+  // passkey was used.
+  release()
+  const cancelled = await said()
+  const asked = questions.findLast((q) => q.message === "Sign in as")
+  row("choose_account", asked?.buttons.slice().sort().join() === `@${NAME},@${OTHER},Cancel` && cancelled === UNUSED && !rail(),
+    "with two accounts' passkeys the app asks which, and Cancel signs no one in: the sign-in says no passkey was used", {asked: asked?.buttons, cancelled})
+
+  // held: the passkey's page shows this opening's page alone. A frame there
+  // loads nothing and ends nothing; the CYFR's page, by a navigation or a
+  // redirect, the account service's own page elsewhere, its recovery page,
+  // and the same page for another attempt each end the opening, closing it.
+  // Each page waits on its question meanwhile, which is answered once it is
+  // gone.
   const frameURL = DIRECTORY + "/account/devices"
   const [xFrom, dirFrom] = [(await seen(X_HOST)).length, (await seen(DIR_HOST)).length]
-  const held = {frame: await frameRefused(a, frameURL), stays: !!accountWindow()}
-  held.home = await ends(a, HOME + "/")
-  a = await open(passphrase)
+  const both = [...ours, ...theirs]
+  const shown = async () => {
+    release = hold()
+    await open(both)
+    return passkeyAt(["app"])
+  }
+  a = await shown()
+  const kept = {frame: await frameRefused(a, frameURL), stays: !!passkeyPage()}
+  kept.home = await ends(a, HOME + "/")
+  release()
+  a = await shown()
   await fault(DIR_HOST, "redirect", {from: "/account/add", to: HOME + "/"})
   const id = a.webContents.id
   try {
-    held.redirect = await ends(a, DIRECTORY + "/account/add" + new URL(a.webContents.getURL()).hash) &&
+    kept.redirect = await ends(a, DIRECTORY + "/account/add" + new URL(a.webContents.getURL()).hash) &&
       decisions.some((d) => d.window === id && d.name === "will-redirect" && d.url.split("#")[0] === HOME + "/" && d.prevented)
   } finally {
     await fault(DIR_HOST, "none")
   }
-  a = await open(passphrase)
-  held.service = await ends(a, DIRECTORY + "/")
-  a = await open(passphrase)
-  const fragment = new URL(a.webContents.getURL()).hash
-  held.attempt = await ends(a, DIRECTORY + "/account/recover" + fragment.replace(/attempt=[^&]+/, "attempt=" + "A".repeat(43)))
+  release()
+  a = await shown()
+  kept.service = await ends(a, DIRECTORY + "/")
+  release()
+  a = await shown()
+  kept.recover = await ends(a, DIRECTORY + "/account/recover" + new URL(a.webContents.getURL()).hash)
+  release()
+  a = await shown()
+  kept.attempt = await ends(a, DIRECTORY + "/account/add" + new URL(a.webContents.getURL()).hash.replace(/attempt=[^&]+/, "attempt=" + "A".repeat(43)))
+  release()
   const reached = [...(await seen(X_HOST)).slice(xFrom).filter(fromApp), ...(await seen(DIR_HOST)).slice(dirFrom).filter((r) =>
-    ["/account/devices", "/"].includes(r.path) && fromApp(r))].map((r) => `${r.host}${r.path}`)
-  row("held", Object.values(held).every((v) => v === true) && reached.length === 0,
-    "the account window loads this opening's own page and nothing else: the CYFR's page, the account service's other pages and another attempt each close it",
-    {held, reached})
+    ["/account/devices", "/", "/account/recover"].includes(r.path) && fromApp(r))].map((r) => `${r.host}${r.path}`)
+  row("held", Object.values(kept).every((v) => v === true) && reached.length === 0,
+    "the passkey's page loads this opening's own page and nothing else: the CYFR's page, the account service's other pages and another attempt each close it",
+    {held: kept, reached})
 
-  // no_passkey: at the page for a passkey, with none on this computer, the
-  // page says so and offers to try again or the recovery code, nothing else.
-  a = await open(passphrase)
-  await js(a.webContents, `location.href = ${literal(DIRECTORY + "/account/add" + new URL(a.webContents.getURL()).hash)}; 1`)
-  await section(a.webContents, ["app"])
-  await armWindow(a, [])
-  await press(a)
-  const said = await refusal(a)
-  const offers = await js(a.webContents, `[...document.querySelectorAll("#app button, #app a")].filter((b) => !b.hidden).map((b) => b.textContent.trim())`)
-  row("no_passkey", said === UNUSED && offers.join() === "Try again,Use your recovery code" && !!accountWindow(),
-    "with no passkey on this computer the page says so, and offers to try again or the recovery code", {said, offers})
+  // back: Back on the passkey's page ends it, with no passkey used, and the
+  // sign-in shows in its place.
+  a = await shown()
+  await js(a.webContents, `document.querySelector("#app-back").click(); 1`)
+  const backSaid = await said()
+  release()
+  row("back", backSaid === UNUSED && !passkeyPage() && !rail(), "Back on the passkey's page ends it, and the sign-in shows in its place saying no passkey was used",
+    {said: backSaid})
 
-  // choose_account: with two accounts' passkeys the app asks which; Cancel
-  // signs no one in.
-  await armWindow(a, [...ours, ...theirs])
-  answerWith("Cancel")
-  await js(a.webContents, `document.querySelector("#app-error").hidden = true; 1`)
-  await press(a)
-  const cancelled = await refusal(a)
-  const asked = questions.at(-1)
-  row("choose_account", asked.message === "Sign in as" && asked.buttons.slice().sort().join() === `@${NAME},@${OTHER},Cancel` && cancelled === UNUSED && !rail(),
-    "with two accounts' passkeys the app asks which, and Cancel signs no one in", {asked, cancelled})
+  // no_passkey: with none on this computer the page ends with no passkey
+  // used, and the sign-in shows in its place saying so; nothing is added to
+  // the account.
+  const keys = await addedKeys()
+  const pagesFrom = history.length
+  await open([])
+  const noneSaid = await said()
+  row("no_passkey", noneSaid === UNUSED && history.slice(pagesFrom).some((url) => url.startsWith(DIRECTORY + "/account/add#")) &&
+    (await addedKeys()).length === keys.length && !rail(),
+  "with no passkey on this computer the page ends, the sign-in says no passkey was used, and nothing is added to the account", {said: noneSaid})
 
   // passkey: @desk-a chosen, its passkey adds this computer's key to the
-  // account and signs the app in as @desk-a; the CYFR then opens by that
-  // key, nothing asked.
+  // account and signs the app in as @desk-a, nothing pressed on the page;
+  // the CYFR then opens by that key, nothing asked.
   const before = await addedKeys()
   answerWith(`@${NAME}`)
-  await press(a)
+  const passphrase = await open(both)
   await signedIn()
   const after = await addedKeys()
   const from = history.length
   let prism = await connectTo()
-  row("passkey", await accountShown() === `@${NAME}` && after.length === before.length + 1 && !accountWindow() &&
+  row("passkey", await accountShown() === `@${NAME}` && after.length === before.length + 1 && !passkeyPage() &&
     !history.slice(from).some((url) => atDevice(url) && !url.startsWith(LOOPBACK + "/rail/")),
   "a passkey adds this computer's key to its account and signs the app in as it, and the CYFR opens with nothing more asked",
   {account: await accountShown(), added: after.length - before.length})
@@ -238,27 +305,31 @@ async function accountPhase() {
     "a browser's passkey is approved here: the app and the device's own window show the browser's code, and with the passphrase it is on the account",
     {waiting, listed, shownThere, before: listedBefore.includes(waiting), added})
 
-  // recovery: signed out, the recovery code typed in the window signs in
-  // the same account with a key made fresh under new words. Its CYFR is
-  // listed as before and opens by itself, nothing more asked.
+  // recovery: signed out, the recovery code typed on the app's own page
+  // signs in the same account with a key made fresh under new words, and no
+  // page of the account service's is opened for it. Its CYFR is listed as
+  // before and opens by itself, nothing more asked.
   await signOut()
   const keysBefore = await addedKeys()
-  await judged("recovery", "the recovery code signs the app in with a key made fresh, and the account's CYFR is there and opens by itself with nothing more asked", async () => {
-    const words = await signInByCode(recovery)
+  const dirBefore = (await seen(DIR_HOST)).length
+  await judged("recovery", "the recovery code typed on the app's own page signs the app in with a key made fresh, no page of the account service's opened, and the account's CYFR is there and opens by itself with nothing more asked", async () => {
+    await signInByCode(recovery)
+    const pages = (await seen(DIR_HOST)).slice(dirBefore).filter((r) => fromApp(r) && r.path.startsWith("/account/")).map((r) => r.path)
     const start = history.length
     prism = await prismAt()
     const kept = await rows()
     const now = await addedKeys()
-    return [words !== passphrase && now.length === keysBefore.length + 1 && kept.length === 1 && kept[0].cyfr === HOME && kept[0].open &&
-      !history.slice(start).some((url) => atDevice(url) && !url.startsWith(LOOPBACK + "/rail/")), {kept, added: now.length - keysBefore.length}]
+    return [now.length === keysBefore.length + 1 && pages.length === 0 && kept.length === 1 && kept[0].cyfr === HOME && kept[0].open &&
+      !history.slice(start).some((url) => atDevice(url) && !url.startsWith(LOOPBACK + "/rail/")), {kept, pages, added: now.length - keysBefore.length}]
   })
 
   // named_alone: in the whole launch the app's name in a user agent reached
-  // the account service alone, and its pages and their own reads there.
+  // the account service alone, its passkey's page and that page's own reads
+  // there.
   const [atX, atDir] = [(await seen(X_HOST)).filter((r) => r.agent?.includes(AGENT)), (await seen(DIR_HOST)).filter((r) => r.agent?.includes(AGENT))]
   const places = [...new Set(atDir.map((r) => r.path.split("/")[1]))].sort()
-  row("named_alone", atX.length === 0 && atDir.some((r) => r.path === "/account/recover") && places.every((p) => [".well-known", "account", "directory", "v1", "favicon.ico"].includes(p)),
-    "only the account window names the app, and only to the account service", {atX: atX.length, places})
+  row("named_alone", atX.length === 0 && atDir.some((r) => r.path === "/account/add") && places.every((p) => [".well-known", "account", "directory", "v1", "favicon.ico"].includes(p)),
+    "only the passkey's page names the app, and only to the account service", {atX: atX.length, places})
 }
 
 run("account", {account: accountPhase})

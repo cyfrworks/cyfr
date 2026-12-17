@@ -164,62 +164,63 @@ test("a web link the selected CYFR's own page opens goes to the person's browser
   assert.equal(top("https://example.org/", ready, page), "block", "the top frame's own navigation to it")
 })
 
-// The account window's addresses, as the app composes them and as its page
+// The passkey page's addresses, as the app composes them and as its page
 // ends (tests/fixtures/app_sign_in.json).
-const PAGES = ["/account/add", "/account/recover"]
+const PAGE = "/account/add"
 const at = (page, fragment) => `${account}${page}#${fragment}`
 
-test("cyfr has the account window opened at the account service's two pages alone, with the app's fragment for one attempt", () => {
+test("cyfr has the passkey's page opened at the account service's page that takes a passkey alone, with the app's fragment for one attempt", () => {
   assert.ok(signIn.opens.length > 0)
   for (const {name, fragment} of signIn.opens) {
-    for (const page of PAGES) assert.equal(accountOpens(at(page, fragment)), true, `${page}: ${name}`)
+    assert.equal(accountOpens(at(PAGE, fragment)), true, name)
     for (const [why, url] of Object.entries({
-      "plain http": at(PAGES[0], fragment).replace("https:", "http:"), "another page": at("/account/sign", fragment), "a page under it": at("/account/add/x", fragment),
-      "a query": `${account}/account/add?x=1#${fragment}`, "a user name": at(PAGES[0], fragment).replace("https://", "https://ada@"),
-      "no fragment": account + PAGES[0], "a fragment with something before the app's": at(PAGES[0], "x=1&" + fragment), "no address": fragment
+      "the recovery page": at("/account/recover", fragment),
+      "plain http": at(PAGE, fragment).replace("https:", "http:"), "another page": at("/account/sign", fragment), "a page under it": at("/account/add/x", fragment),
+      "a query": `${account}/account/add?x=1#${fragment}`, "a user name": at(PAGE, fragment).replace("https://", "https://ada@"),
+      "no fragment": account + PAGE, "a fragment with something before the app's": at(PAGE, "x=1&" + fragment), "no address": fragment
     })) {
       assert.equal(accountOpens(url), false, `${why}: ${name}`)
     }
   }
   const [none] = signIn.refused_opens
-  assert.equal(accountOpens(at(PAGES[0], none.fragment)), false, none.name)
-  assert.equal(accountOpens(at(PAGES[0], signIn.dones[0].fragment)), false, "a page's answer")
+  assert.equal(accountOpens(at(PAGE, none.fragment)), false, none.name)
+  assert.equal(accountOpens(at(PAGE, signIn.dones[0].fragment)), false, "a page's answer")
+  assert.equal(accountOpens(at(PAGE, signIn.nones[0].fragment)), false, "a page's ending with no passkey")
 })
 
-test("the account window loads the fragment it was opened with at the account service's two pages, and no other address", () => {
+test("the passkey's page loads the fragment it was opened with at that page, and no other address", () => {
   for (const {name, fragment} of signIn.opens) {
     const others = signIn.opens.filter((o) => o.fragment !== fragment).map((o) => o.fragment)
-    for (const page of PAGES) {
-      const opened = at(page, fragment)
-      for (const own of PAGES) assert.equal(accountLoad(at(own, fragment), opened), true, `${own}, opened at ${page}: ${name}`)
-      for (const other of [...others, fragment + "&x=1", "app=1", ...signIn.dones.map((d) => d.fragment)]) {
-        for (const own of PAGES) assert.equal(accountLoad(at(own, other), opened), false, `another fragment at ${own}: ${other}`)
-      }
-      for (const url of [account + page, at("/account/sign", fragment), at("/account/devices", fragment), at("/", fragment), at(page + "/x", fragment),
-        `${account}${page}?x=1#${fragment}`, opened.replace(account, "https://evil.example"), opened.replace(account, account + ":8443"),
-        opened.replace("https:", "http:"), opened.replace("https://", "https://ada@"), opened.replace("https://", "https://:secret@"), home + "/", LOOPBACK + "/", "about:blank",
-        "data:text/html,x", "not an address"]) {
-        assert.equal(accountLoad(url, opened), false, url)
-      }
+    const opened = at(PAGE, fragment)
+    assert.equal(accountLoad(opened, opened), true, name)
+    for (const other of [...others, fragment + "&x=1", "app=1", ...signIn.dones.map((d) => d.fragment), ...signIn.nones.map((d) => d.fragment)]) {
+      assert.equal(accountLoad(at(PAGE, other), opened), false, `another fragment: ${other}`)
+    }
+    for (const url of [account + PAGE, at("/account/recover", fragment), at("/account/sign", fragment), at("/account/devices", fragment), at("/", fragment),
+      at(PAGE + "/x", fragment), `${account}${PAGE}?x=1#${fragment}`, opened.replace(account, "https://evil.example"), opened.replace(account, account + ":8443"),
+      opened.replace("https:", "http:"), opened.replace("https://", "https://ada@"), opened.replace("https://", "https://:secret@"), home + "/", LOOPBACK + "/", "about:blank",
+      "data:text/html,x", "not an address"]) {
+      assert.equal(accountLoad(url, opened), false, url)
     }
   }
 })
 
-test("the account window's page ends at its answer, the whole fragment, at the service it was opened at and no other address", () => {
-  assert.ok(signIn.dones.length > 0)
-  const opened = at(PAGES[0], signIn.opens[0].fragment)
-  for (const {name, fragment} of signIn.dones) {
-    for (const page of PAGES) assert.equal(accountDone(at(page, fragment), opened), fragment, `${page}: ${name}`)
-    for (const url of [at(PAGES[0], fragment).replace(account, "https://evil.example"), at("/account/sign", fragment), `${account}/account/add?x=1#${fragment}`,
-      at(PAGES[0], fragment).replace("https:", "http:"), at(PAGES[0], fragment).replace("https://", "https://ada@"), at(PAGES[0], "x=1&" + fragment),
-      account + PAGES[0], "not an address"]) {
+test("the passkey's page ends at done or none, the whole fragment, at the service it was opened at and no other address", () => {
+  assert.ok(signIn.dones.length > 0 && signIn.nones.length > 0)
+  const opened = at(PAGE, signIn.opens[0].fragment)
+  for (const {name, fragment} of [...signIn.dones, ...signIn.nones]) {
+    assert.equal(accountDone(at(PAGE, fragment), opened), fragment, name)
+    for (const url of [at(PAGE, fragment).replace(account, "https://evil.example"), at("/account/recover", fragment), at("/account/sign", fragment),
+      `${account}/account/add?x=1#${fragment}`, at(PAGE, fragment).replace("https:", "http:"), at(PAGE, fragment).replace("https://", "https://ada@"),
+      at(PAGE, "x=1&" + fragment), account + PAGE, "not an address"]) {
       assert.equal(accountDone(url, opened), null, url)
     }
   }
+  for (const not of ["none", "nonesuch&attempt=x", "noneattempt=x"]) assert.equal(accountDone(at(PAGE, not), opened), null, not)
   assert.equal(accountDone(opened, opened), null, "its own address")
 })
 
-test("the app's name in the account window's user agent is the one product the account pages know it by", () => {
+test("the app's name in the passkey page's user agent is the one product the account pages know it by", () => {
   const agent = signIn.user_agents.find((u) => u.app).user_agent
   assert.deepEqual(agent.split(" ").filter((product) => product.startsWith("CYFR-App")), [APP_AGENT])
   for (const u of signIn.user_agents) assert.equal(u.user_agent.split(" ").includes(APP_AGENT), u.app, u.name)
@@ -298,7 +299,7 @@ test("a response to a content page that is gone sets no cookie, and a page's own
     "the account service's storage is not the content's")
 })
 
-test("the account window's document frames nothing, keeping its own policies, whichever response it is made of", () => {
+test("the passkey page's document frames nothing, keeping its own policies, whichever response it is made of", () => {
   // The account pages' service worker fetches a page as an xhr and answers
   // the next visit's document with that response, or with its kept copy.
   for (const resourceType of ["mainFrame", "subFrame", "xhr", "other"]) {
@@ -377,7 +378,7 @@ test("a local CYFR's own pages load at its private address, and nothing else of 
   assert.equal(top(origin + "/account/new#x", local, origin + "/login"), "allow", "the CYFR's own page")
   for (const elsewhere of ["http://h-xeypbemm44chehc5.localhost:4100/", "http://localhost:4000/", "http://127.0.0.1:4000/", "http://h-xeypbemm44chehc5.localhost:4100/account/sign"]) {
     assert.equal(top(elsewhere, local, origin + "/login"), "block", elsewhere)
-    assert.equal(accountLoad(elsewhere, at(PAGES[0], signIn.opens[0].fragment)), false, elsewhere)
+    assert.equal(accountLoad(elsewhere, at(PAGE, signIn.opens[0].fragment)), false, elsewhere)
   }
 })
 

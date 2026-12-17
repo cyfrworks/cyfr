@@ -19,7 +19,7 @@ import {after, mock, test} from "node:test"
 import {VERSION} from "../src/process.js"
 import {DEPARTURE_MS} from "../src/states.js"
 
-// The account window's addresses, as cyfr composes them and as its page ends.
+// The passkey page's addresses, as cyfr composes them and as its page ends.
 const SIGN_IN = JSON.parse(readFileSync(new URL("../../../../tests/fixtures/app_sign_in.json", import.meta.url)))
 const HOME = "https://cyfr.example.com"
 const ACCOUNT = "https://accounts.example.com"
@@ -36,7 +36,7 @@ const UPDATE = "http://127.0.0.1:7340/update/#read=cmFpbHRva2Vu"
 // The rail's width, at the window's left.
 const RAIL_WIDTH = 72
 
-// The account window's store, and the app's own pages'.
+// The passkey page's store, and the app's own pages'.
 const ACCOUNT_STORE = "cyfr-account"
 const RAIL_SESSION = `cyfr-app-${process.pid}`
 // The sign-in, the page of an app nobody is signed in to.
@@ -446,7 +446,8 @@ const rail = () => world.windows.find((w) => isRail(w) && !w.destroyed)
 const live = () => world.windows.filter((w) => !w.destroyed && !isRail(w))
 const isAccount = (w) => w.webContents.session.partition === ACCOUNT_STORE
 const content = () => live().find((w) => !isAccount(w) && w.webContents.url.startsWith("http"))
-const accountWindow = () => live().find(isAccount)
+// The passkey's page: a live view in the account store.
+const passkeyPage = () => live().find(isAccount)
 // Every store kept on disk main has made.
 const stores = () => [...world.sessions.keys()].filter((p) => p.startsWith("persist:"))
 // What main sent cyfr since its first message (store).
@@ -700,18 +701,17 @@ test("overlapping proposals are each answered at once for their own CYFR, and th
 
 // ---- the account: the app's one sign-in ----
 
-// The account window, opened by cyfr as opening `id` over the sign-in.
+// The passkey's page, opened by cyfr as opening `id` in place of the sign-in.
 async function signingIn(id = 1, url = OPENED) {
   await started({account: false})
   child.say({type: "account", id, url})
   await settled()
-  const w = accountWindow()
-  assert.equal(w?.webContents.url, url)
-  return w
+  const v = passkeyPage()
+  assert.equal(v?.webContents.url, url)
+  return v
 }
-// What cyfr heard of the account window.
+// What cyfr heard of the passkey's page.
 const told = () => child.heard.filter((m) => m.type.startsWith("account-"))
-const closedOf = (id) => [{version: VERSION, type: "account-closed", id}]
 const failedOf = (id) => [{version: VERSION, type: "account-failed", id}]
 // The page's own change of its address to `url`, loading nothing, as the
 // engine reports it.
@@ -721,6 +721,14 @@ function landsAt(w, url) {
   w.webContents.emit("did-navigate-in-page", {}, url, true)
 }
 const ANSWER = `${ACCOUNT}/account/add#${SIGN_IN.dones[0].fragment}`
+// The sign-in shown anew where the passkey's page was: a view of its own,
+// alone in the app's window, over the whole content.
+function signInShown(why) {
+  const shown = content()
+  assert.equal(shown?.webContents.url, SIGN_IN_PAGE, why)
+  assert.deepEqual(frame().contentView.children, [shown], `${why}: in the passkey page's place`)
+  assert.deepEqual(shown.bounds.at(-1), {x: 0, y: 0, width: 1280, height: 860}, why)
+}
 
 test("with nobody signed in the sign-in alone fills the window, with no rail; signed in, the rail and the chooser show; signed out, the sign-in alone again, everything else closed", async () => {
   await started({account: false})
@@ -753,25 +761,52 @@ test("with nobody signed in the sign-in alone fills the window, with no rail; si
   assert.ok(!child.killed)
 })
 
-test("the account window opens at the address cyfr names, over the app's window, in a store of its own in memory; a second in its place, and another address ends cyfr", async () => {
-  const first = await signingIn()
-  assert.equal(first.options.parent, frame())
+test("the passkey's page opens at the address cyfr names in the app's window, in place of the sign-in, in a store of its own in memory; a second in its place, and another address ends cyfr", async () => {
+  await started({account: false})
+  const signIn = content()
+  child.say({type: "account", id: 1, url: OPENED})
+  await settled()
+  const first = passkeyPage()
+  assert.equal(first?.webContents.url, OPENED)
+  assert.ok(signIn.destroyed, "the sign-in closed")
+  assert.deepEqual(frame().contentView.children, [first], "in its place, alone")
+  assert.deepEqual(first.bounds.at(-1), {x: 0, y: 0, width: 1280, height: 860}, "over the whole content, with no rail")
+  assert.equal(world.frames.length, 1, "in the one window")
+  assert.ok(!world.windows.some((w) => w instanceof BrowserWindow), "no window of its own")
   assert.equal(first.webContents.session.partition, ACCOUNT_STORE)
   assert.equal(typeof first.webContents.session.received, "function", "its session has the account's rules")
   assert.deepEqual(stores(), [], "nothing kept on disk")
-  const again = `${ACCOUNT}/account/recover#${SIGN_IN.opens[0].fragment}`
+  const again = `${ACCOUNT}/account/add#${SIGN_IN.opens[0].fragment}`
   child.say({type: "account", id: 2, url: again})
   await settled()
   assert.ok(first.destroyed, "one at a time")
-  assert.equal(accountWindow().webContents.url, again)
+  assert.equal(passkeyPage().webContents.url, again)
+  assert.deepEqual(frame().contentView.children, [passkeyPage()])
   assert.deepEqual(told(), [], "main's own close tells nothing")
-  for (const url of [`https://evil.example/elsewhere#${FRAGMENT}`, `${ACCOUNT}/account/sign#${FRAGMENT}`, HOME + "/"]) {
+  for (const url of [`https://evil.example/elsewhere#${FRAGMENT}`, `${ACCOUNT}/account/sign#${FRAGMENT}`, `${ACCOUNT}/account/recover#${FRAGMENT}`,
+    HOME + "/"]) {
     await started({account: false})
     child.say({type: "account", id: 1, url})
     await settled()
-    assert.equal(accountWindow(), undefined, url)
+    assert.equal(passkeyPage(), undefined, url)
     assert.ok(child.killed, url)
   }
+})
+
+// The page asks for the passkey as it opens, and the engine asks only for a
+// page that holds the keyboard.
+test("the passkey's page holds the keyboard as it shows, again once its page has loaded, and whenever the app's window gains focus", async () => {
+  await started({account: false})
+  world.keyboard = []
+  world.stalled = true
+  child.say({type: "account", id: 1, url: OPENED})
+  await settled()
+  const v = passkeyPage()
+  assert.deepEqual(world.keyboard, [v.id], "as it shows, before its page has come")
+  v.webContents.emit("did-finish-load")
+  assert.deepEqual(world.keyboard, [v.id, v.id], "once its page has loaded")
+  frame().activate()
+  assert.deepEqual(world.keyboard, [v.id, v.id, v.id], "the app's window focused")
 })
 
 test("an account message while somebody is signed in opens nothing, at the chooser and with a CYFR open", async () => {
@@ -780,13 +815,13 @@ test("an account message while somebody is signed in opens nothing, at the choos
     const page = content()
     child.say({type: "account", id: 1, url: OPENED})
     await settled()
-    assert.equal(accountWindow(), undefined)
+    assert.equal(passkeyPage(), undefined)
     assert.ok(!world.sessions.has(ACCOUNT_STORE))
     assert.ok(!page.destroyed && !child.killed, "nothing else changes")
   }
 })
 
-test("no page opens the account window: a link of a CYFR's page to the account page's address, in its window or a new one, opens none", async () => {
+test("no page opens the passkey's page: a link of a CYFR's page to its address, in its window or a new one, opens none", async () => {
   await signedIn()
   const page = content()
   assert.ok(navigate(page, OPENED).prevented)
@@ -796,16 +831,15 @@ test("no page opens the account window: a link of a CYFR's page to the account p
   assert.ok(framed.prevented, "a frame asking the top frame")
   assert.equal(page.webContents.opens({url: OPENED}).action, "deny")
   await settled()
-  assert.equal(accountWindow(), undefined)
+  assert.equal(passkeyPage(), undefined)
   assert.equal(live().length, 1, "no window at all")
   assert.ok(!world.sessions.has(ACCOUNT_STORE))
   assert.equal(page.webContents.url, HOME + "/")
   assert.deepEqual(world.opened, [OPENED], "a new window is the person's browser's, which is no app's")
 })
 
-// Each way the account window's top frame reaches a page, as the pinned
-// engine reports it: the events it raises, in order, for a navigation to
-// `url`.
+// Each way the passkey page's top frame reaches a page, as the pinned engine
+// reports it: the events it raises, in order, for a navigation to `url`.
 const ENGINE = {
   "a history move": (_w, url) => [["did-start-navigation", {url, isMainFrame: true, isSameDocument: false}]],
   "a move within the page's history": (_w, url) => [["did-start-navigation", {url, isMainFrame: true, isSameDocument: true}],
@@ -822,81 +856,83 @@ function pageNavigation(w, url) {
   return {url, isMainFrame: true, initiator: w.webContents.mainFrame, prevented: false, preventDefault() { this.prevented = true }}
 }
 
-test("however the account window reaches another address, it is refused and the window closes, which cyfr is told once; its own two addresses stay", async () => {
+test("however the passkey's page reaches another address, it is refused and the view closes, which cyfr is told once, and the sign-in shows anew; its own address stays", async () => {
   const refused = {
-    "another attempt's fragment at the recovery page": `${ACCOUNT}/account/recover#${SIGN_IN.opens[2].fragment}`,
-    "no fragment": `${ACCOUNT}/account/recover`,
-    "another origin": `https://evil.example/account/recover#${FRAGMENT}`,
+    "another attempt's fragment": `${ACCOUNT}/account/add#${SIGN_IN.opens[2].fragment}`,
+    "the recovery page, with its fragment": `${ACCOUNT}/account/recover#${FRAGMENT}`,
+    "no fragment": `${ACCOUNT}/account/add`,
+    "another origin": `https://evil.example/account/add#${FRAGMENT}`,
     "another path": `${ACCOUNT}/account/sign#${FRAGMENT}`,
-    "a query": `${ACCOUNT}/account/recover?next=x#${FRAGMENT}`,
+    "a query": `${ACCOUNT}/account/add?next=x#${FRAGMENT}`,
     "a CYFR's page": HOME + "/login",
   }
   for (const [how, events] of Object.entries(ENGINE)) {
     for (const [why, url] of Object.entries(refused)) {
-      const w = await signingIn(6)
-      const raised = events(w, url)
-      for (const [name, ...args] of raised) w.webContents.emit(name, ...args)
+      const v = await signingIn(6)
+      const raised = events(v, url)
+      for (const [name, ...args] of raised) v.webContents.emit(name, ...args)
       await settled()
       assert.ok(asked(raised).every((event) => event.prevented), `${how}, ${why}: nothing of it is requested`)
-      assert.ok(w.destroyed, `${how}, ${why}: the window closed`)
+      assert.ok(v.destroyed, `${how}, ${why}: the view closed`)
       assert.deepEqual(told(), failedOf(6), `${how}, ${why}`)
-      assert.equal(content().webContents.url, SIGN_IN_PAGE, `${how}, ${why}: the sign-in stays`)
+      signInShown(`${how}, ${why}`)
     }
-    for (const own of [OPENED, `${ACCOUNT}/account/recover#${FRAGMENT}`]) {
-      const w = await signingIn()
-      const raised = events(w, own)
-      for (const [name, ...args] of raised) w.webContents.emit(name, ...args)
-      await settled()
-      assert.ok(asked(raised).every((event) => !event.prevented), `${how}: ${own}`)
-      assert.ok(!w.destroyed, `${how} of its own address: the window stays`)
-      assert.deepEqual(told(), [], how)
-    }
+    const v = await signingIn()
+    const raised = events(v, OPENED)
+    for (const [name, ...args] of raised) v.webContents.emit(name, ...args)
+    await settled()
+    assert.ok(asked(raised).every((event) => !event.prevented), how)
+    assert.ok(!v.destroyed, `${how} of its own address: the view stays`)
+    assert.deepEqual(frame().contentView.children, [v], how)
+    assert.deepEqual(told(), [], how)
+    // Its load finishes, as the engine's does, so no limit it began runs on
+    // into the tests after.
+    v.webContents.emit("did-finish-load")
   }
 })
 
-test("a frame of the account window loads nothing and ends nothing, and its page opens no window", async () => {
-  const w = await signingIn()
+test("a frame of the passkey's page loads nothing and ends nothing, and its page opens no window", async () => {
+  const v = await signingIn()
   for (const url of [OPENED, "https://evil.example/"]) {
-    const event = {...pageNavigation(w, url), isMainFrame: false}
-    w.webContents.emit("did-start-navigation", {url, isMainFrame: false, isSameDocument: false})
-    w.webContents.emit("will-frame-navigate", event)
+    const event = {...pageNavigation(v, url), isMainFrame: false}
+    v.webContents.emit("did-start-navigation", {url, isMainFrame: false, isSameDocument: false})
+    v.webContents.emit("will-frame-navigate", event)
     assert.ok(event.prevented, url)
-    assert.equal(w.webContents.opens({url}).action, "deny", url)
+    assert.equal(v.webContents.opens({url}).action, "deny", url)
   }
   await settled()
-  assert.ok(!w.destroyed)
+  assert.ok(!v.destroyed)
   assert.deepEqual([told(), world.opened], [[], []])
 })
 
-test("the account page's answer reaches cyfr whole and once, from its change of its own address alone, and closes the window", async () => {
-  for (const {name, fragment} of SIGN_IN.dones) {
-    for (const page of ["/account/add", "/account/recover"]) {
-      const w = await signingIn(3)
-      const answer = `${ACCOUNT}${page}#${fragment}`
-      w.webContents.emit("did-start-navigation", {url: answer, isMainFrame: true, isSameDocument: true})
-      w.webContents.emit("did-navigate", {}, answer)
-      w.webContents.emit("did-navigate-in-page", {}, answer, false)
-      for (const other of [content(), w]) other.webContents.emit("did-finish-load")
-      content().webContents.emit("did-navigate-in-page", {}, answer, true)
-      await settled()
-      assert.deepEqual(told(), [], `${name}: not its start, a document's, a frame's or another window's`)
-      assert.ok(!w.destroyed, name)
-      landsAt(w, answer)
-      landsAt(w, answer)
-      w.emit("closed")
-      await settled()
-      assert.deepEqual(told(), [{version: VERSION, type: "account-done", id: 3, fragment}], `${page}: ${name}`)
-      assert.ok(w.destroyed, name)
-      assert.equal(content().webContents.url, SIGN_IN_PAGE, `${name}: the sign-in stays, for cyfr to say what follows`)
-    }
+test("the passkey page's ending, done or none, reaches cyfr whole and once, from its change of its own address alone, and the sign-in shows in its place", async () => {
+  for (const {name, fragment} of [...SIGN_IN.dones, ...SIGN_IN.nones]) {
+    const v = await signingIn(3)
+    // The sign-in's view it took the place of.
+    const signIn = world.windows.find((w) => w.destroyed && w.webContents.url === SIGN_IN_PAGE)
+    const ending = `${ACCOUNT}/account/add#${fragment}`
+    v.webContents.emit("did-start-navigation", {url: ending, isMainFrame: true, isSameDocument: true})
+    v.webContents.emit("did-navigate", {}, ending)
+    v.webContents.emit("did-navigate-in-page", {}, ending, false)
+    v.webContents.emit("did-finish-load")
+    signIn.webContents.emit("did-navigate-in-page", {}, ending, true)
+    await settled()
+    assert.deepEqual(told(), [], `${name}: not its start, a document's, a frame's or another view's`)
+    assert.ok(!v.destroyed, name)
+    landsAt(v, ending)
+    landsAt(v, ending)
+    await settled()
+    assert.deepEqual(told(), [{version: VERSION, type: "account-done", id: 3, fragment}], name)
+    assert.ok(v.destroyed, name)
+    signInShown(`${name}: for cyfr to say what follows`)
   }
 })
 
-test("an answer is cyfr's only from the window of the opening still live: a load of it, a window replaced and one closed tell none", async () => {
-  // A load of an answer's address is no answer: the window closes.
+test("an ending is cyfr's only from the view of the opening still live: a load of it, a view replaced and one closed tell none", async () => {
+  // A load of an ending's address is no ending: the view closes.
   for (const how of ["will-navigate", "will-redirect"]) {
-    const w = await signingIn(2)
-    assert.ok(navigate(w, ANSWER, how).prevented, how)
+    const v = await signingIn(2)
+    assert.ok(navigate(v, ANSWER, how).prevented, how)
     await settled()
     assert.deepEqual(told(), failedOf(2), how)
   }
@@ -905,35 +941,34 @@ test("an answer is cyfr's only from the window of the opening still live: a load
   await settled()
   landsAt(old, ANSWER)
   await settled()
-  assert.deepEqual(told(), [], "the window replaced")
-  landsAt(accountWindow(), ANSWER)
+  assert.deepEqual(told(), [], "the view replaced")
+  landsAt(passkeyPage(), ANSWER)
   await settled()
   assert.deepEqual(told(), [{version: VERSION, type: "account-done", id: 2, fragment: SIGN_IN.dones[0].fragment}], "the live one, under its own number")
-  for (const [why, ends, heard] of [["closed by the person", (w) => w.destroy(), closedOf(1)], ["signed in since", () => child.say({type: "signed-in", rail: RAIL}), []],
-    ["signed out since", () => child.say({type: "signed-out"}), []]]) {
-    const w = await signingIn(1)
-    ends(w)
+  for (const [why, ends] of [["signed in since", () => child.say({type: "signed-in", rail: RAIL})],
+    ["signed out since", () => child.say({type: "signed-out"})]]) {
+    const v = await signingIn(1)
+    ends()
     await settled()
-    landsAt(w, ANSWER)
+    landsAt(v, ANSWER)
     await settled()
-    assert.deepEqual(told(), heard, why)
+    assert.deepEqual(told(), [], why)
   }
 })
 
-test("the account window closed by the person tells cyfr account-closed once, its page lost or not loaded account-failed, and main's own close tells nothing", async () => {
-  for (const [why, ends, heard] of [
-    ["closed by the person", (w) => w.destroy(), closedOf(8)],
-    ["lost", (w) => w.webContents.emit("render-process-gone", {}, {reason: "killed"}), failedOf(8)],
-    ["not loaded", (w) => fails(w, OPENED, -105), failedOf(8)]
+test("the passkey's page lost or not loaded tells cyfr account-failed once and shows the sign-in in its place, and main's own close tells nothing", async () => {
+  for (const [why, ends] of [
+    ["lost", (v) => v.webContents.emit("render-process-gone", {}, {reason: "killed"})],
+    ["not loaded", (v) => fails(v, OPENED, -105)]
   ]) {
-    const w = await signingIn(8)
-    ends(w)
+    const v = await signingIn(8)
+    ends(v)
     await turns()
-    assert.ok(w.destroyed, why)
-    w.emit("closed")
-    await settled()
-    assert.deepEqual(told(), heard, why)
-    assert.equal(content().webContents.url, SIGN_IN_PAGE, `${why}: the sign-in stays`)
+    assert.ok(v.destroyed, why)
+    ends(v)
+    await turns()
+    assert.deepEqual(told(), failedOf(8), why)
+    signInShown(why)
     assert.deepEqual(world.boxes, [], `${why}: what it means is the sign-in's to say`)
     assert.ok(!child.killed, why)
   }
@@ -945,23 +980,22 @@ test("the account window closed by the person tells cyfr account-closed once, it
     "the app quit": () => world.app.quit(),
     "cyfr gone": () => child.emit("exit", 1, null)
   })) {
-    const w = await signingIn(8)
+    const v = await signingIn(8)
     ends()
     await turns()
-    assert.ok(w.destroyed, why)
+    assert.ok(v.destroyed, why)
     assert.deepEqual(told(), [], why)
   }
 })
 
 // The engine's word that a page is ready to show does not always come on a
 // Wayland desktop, so no window waits for it (ready-to-show).
-test("the account window, Update CYFR's and main's last word each show as they are made", async () => {
+test("Update CYFR's window and main's last word each show as they are made", async () => {
   const shows = (w, what) => {
     assert.ok(w, what)
     assert.notEqual(w.options.show, false, what)
     assert.equal(w.listenerCount("ready-to-show"), 0, what)
   }
-  shows(await signingIn(), "the account window")
   await signedIn()
   press("http://127.0.0.1:7340/rail/update")
   await settled()
@@ -971,51 +1005,52 @@ test("the account window, Update CYFR's and main's last word each show as they a
   shows(world.windows.find((w) => !w.destroyed && w.webContents.url.startsWith("data:text/html")), "main's last word")
 })
 
-test("an account window whose page has not loaded in time is closed as failed, and no other", async () => {
+test("a passkey's page that has not loaded in time is closed as failed and the sign-in shown, and no other", async () => {
   for (const [why, stalled, closes, heard] of [["never loaded", true, false, failedOf(8)], ["loaded", false, false, []],
-    ["closed by the person first", true, true, closedOf(8)]]) {
+    ["closed first by a sign-out", true, true, []]]) {
     await started({account: false})
     mock.timers.enable({apis: ["setTimeout"]})
     try {
       world.stalled = stalled
       child.say({type: "account", id: 8, url: OPENED})
       await turns()
-      const w = accountWindow()
+      const v = passkeyPage()
       mock.timers.tick(ACCOUNT_WITHIN_MS - 1)
       await turns()
-      assert.ok(!w.destroyed, why)
+      assert.ok(!v.destroyed, why)
       assert.deepEqual(told(), [], why)
-      if (closes) w.destroy()
+      if (closes) child.say({type: "signed-out"})
+      await turns()
       mock.timers.tick(1)
       await turns()
-      assert.equal(w.destroyed, stalled, why)
+      assert.equal(v.destroyed, stalled, why)
       assert.deepEqual(told(), heard, why)
+      if (stalled) signInShown(why)
     } finally {
       mock.timers.reset()
     }
   }
 })
 
-test("the account window's limit begins anew with each page it loads: the recovery page that never comes ends it as failed", async () => {
+test("the passkey page's limit begins anew with each page it loads: its own page loaded again that never comes ends it as failed", async () => {
   await started({account: false})
   mock.timers.enable({apis: ["setTimeout"]})
   try {
     child.say({type: "account", id: 9, url: OPENED})
     await turns()
-    const w = accountWindow()
-    const recover = `${ACCOUNT}/account/recover#${FRAGMENT}`
-    world.stalled = true
-    void w.webContents.loadURL(recover)
+    const v = passkeyPage()
+    for (const [name, ...args] of ENGINE["a reload by main"](v, OPENED)) v.webContents.emit(name, ...args)
     await turns()
     mock.timers.tick(ACCOUNT_WITHIN_MS - 1)
     // A frame's load in that page, or a move within it, begins nothing anew.
-    w.webContents.emit("did-start-navigation", {url: recover, isMainFrame: false, isSameDocument: false})
-    w.webContents.emit("did-start-navigation", {url: recover, isMainFrame: true, isSameDocument: true})
+    v.webContents.emit("did-start-navigation", {url: OPENED, isMainFrame: false, isSameDocument: false})
+    v.webContents.emit("did-start-navigation", {url: OPENED, isMainFrame: true, isSameDocument: true})
     await turns()
-    assert.equal(w.destroyed, false, "it still has the rest of its time")
+    assert.equal(v.destroyed, false, "it still has the rest of its time")
     mock.timers.tick(1)
     await turns()
-    assert.deepEqual([w.destroyed, told()], [true, failedOf(9)])
+    assert.deepEqual([v.destroyed, told()], [true, failedOf(9)])
+    signInShown("in its place")
   } finally {
     mock.timers.reset()
   }
@@ -1033,20 +1068,20 @@ test("Update CYFR's window is given the keyboard once its page is there", async 
   assert.equal(w.focused, 2, "and at each press that brings it forward")
 })
 
-test("a load of the account window given up, or a frame's that failed, ends nothing", async () => {
-  const w = await signingIn()
-  fails(w, OPENED, -3)
-  fails(w, ACCOUNT + "/frame", -106, false)
+test("a load of the passkey's page given up, or a frame's that failed, ends nothing", async () => {
+  const v = await signingIn()
+  fails(v, OPENED, -3)
+  fails(v, ACCOUNT + "/frame", -106, false)
   await turns()
-  assert.ok(!w.destroyed)
+  assert.ok(!v.destroyed)
   assert.deepEqual(told(), [])
 })
 
-// By its user agent the account page knows the app: the product is the
-// account window's alone, so no CYFR's page, which a CYFR writes, and no
-// other page of the app ever loads as the app's account window.
-test("the account window alone names the app in its user agent, once: no content, rail, Update, confirmation or message page does", async () => {
-  const w = await signingIn()
+// By its user agent the account service's page knows the app: the product is
+// the passkey page's store's alone, so no CYFR's page, which a CYFR writes,
+// and no other page of the app ever loads as the app's.
+test("the passkey's page alone names the app in its user agent, once: no content, rail, Update, confirmation or message page does", async () => {
+  const v = await signingIn()
   child.say({type: "account", id: 2, url: OPENED})
   await settled()
   child.say({type: "signed-in", rail: RAIL})
@@ -1061,8 +1096,8 @@ test("the account window alone names the app in its user agent, once: no content
   await settled()
   const agentOf = (url) => world.agents.filter((l) => l.url.startsWith(url)).map((l) => l.agent)
   const named = SIGN_IN.user_agents.find((u) => u.app).user_agent
-  assert.deepEqual(agentOf(OPENED), [named, named], "the account window, opened twice")
-  assert.equal(w.webContents.session.getUserAgent(), named)
+  assert.deepEqual(agentOf(OPENED), [named, named], "the passkey's page, opened twice")
+  assert.equal(v.webContents.session.getUserAgent(), named)
   for (const url of [SIGN_IN_PAGE, CHOOSER_AT, HOME + SIGNED, HOME + "/", RAIL, UPDATE, "http://127.0.0.1:7340/confirm", "data:text/html"]) {
     const agents = agentOf(url)
     assert.ok(agents.length > 0, `${url} loaded`)
@@ -2159,15 +2194,10 @@ test("the app is dark whatever the system is, the account service's page with it
   assert.equal(world.nativeTheme.themeSource, "system")
 })
 
-test("the account window and a confirmation window are the app's window's own, centred over the content", async () => {
+test("a confirmation window is the app's window's own, centred over the content beside the rail", async () => {
   // The content's rectangle on the screen: the window's content area at
-  // AT, less the rail where it shows.
+  // AT, less the rail.
   const over = (width, height, left) => ({width, height, x: AT.x + left + (1280 - left - width) / 2, y: AT.y + (860 - height) / 2})
-  const account = await signingIn()
-  const {parent, x, y, width, height, title} = account.options
-  assert.equal(parent, frame())
-  assert.equal(title, "Sign in to CYFR")
-  assert.deepEqual({x, y, width, height}, over(520, 560, 0), "with no rail")
   await signedIn()
   const page = content()
   const opened = page.webContents.opens({url: "http://127.0.0.1:7340/confirm?ref=cfm_1"})
@@ -2178,8 +2208,8 @@ test("the account window and a confirmation window are the app's window's own, c
   assert.equal(o.webPreferences.session, page.webContents.session, "in the content's own session")
 })
 
-// The account window's passkey picker, as the engine raises it for frame
-// with the accounts a request offers: what it answered.
+// The passkey page's picker, as the engine raises it for frame with the
+// accounts a request offers: what it answered.
 function picks(account, frame, accounts, relyingPartyId = new URL(ACCOUNT).hostname) {
   const chosen = []
   account.webContents.session.emit("select-webauthn-account", {preventDefault() {}}, {frame, relyingPartyId, accounts}, (id) => chosen.push(id))
@@ -2201,7 +2231,7 @@ test("the account store's passkey picker answers the page of the opening live, a
   await turns()
   assert.deepEqual(chosen, ["cred-2"], "the person's choice among several")
   const {parent, options} = world.boxes.at(-1)
-  assert.equal(parent, account, "asked over the account window")
+  assert.equal(parent, frame(), "asked over the app's window")
   assert.equal(options.message, "Sign in as")
   assert.deepEqual(options.buttons, ["@ada", "@bo", "Cancel"])
   world.messageBox = async (_parent, options) => ({response: options.buttons.length - 1})
@@ -2219,18 +2249,25 @@ test("the account store's passkey picker answers the page of the opening live, a
   await turns()
   for (const [why, answer] of Object.entries(refused)) assert.deepEqual(answer, [null], why)
   assert.equal(world.boxes.length, asked, "and asks nothing")
-  // A choice made as the window closed is none.
+  // A choice made as its view closed is none, and so is one its page asks
+  // after: another opening's view is not its, and a sign-out leaves none.
   let answered
   world.messageBox = () => new Promise((resolve) => { answered = resolve })
-  const late = picks(account, top, [ADA, BO])
-  account.destroy()
-  answered({response: 0})
-  const after = picks(account, top, [ADA])
-  await turns()
-  assert.deepEqual([late, after], [[null], [null]], "once the window closed")
-  child.say({type: "account", id: 2, url: OPENED})
+  for (const [why, closes] of [["replaced by another opening", () => child.say({type: "account", id: 2, url: OPENED})],
+    ["closed by a sign-out", () => child.say({type: "signed-out"})]]) {
+    const v = passkeyPage()
+    const late = picks(v, v.webContents.mainFrame, [ADA, BO])
+    closes()
+    await settled()
+    assert.ok(v.destroyed, why)
+    answered({response: 0})
+    const after = picks(v, v.webContents.mainFrame, [ADA])
+    await turns()
+    assert.deepEqual([late, after], [[null], [null]], why)
+  }
+  child.say({type: "account", id: 3, url: OPENED})
   await settled()
-  assert.equal(accountWindow().webContents.session.listenerCount("select-webauthn-account"), 1, "the store is given its rules once")
+  assert.equal(passkeyPage().webContents.session.listenerCount("select-webauthn-account"), 1, "the store is given its rules once")
   for (const [partition, ses] of world.sessions) {
     if (partition !== ACCOUNT_STORE) assert.equal(ses.listenerCount("select-webauthn-account"), 0, partition)
   }

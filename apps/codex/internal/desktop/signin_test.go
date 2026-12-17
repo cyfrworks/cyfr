@@ -33,10 +33,11 @@ import (
 )
 
 // person is an account at a test's account service, with a key of theirs
-// that changes it, as their passkey does.
+// that changes it, as their passkey does, and its recovery code.
 type person struct {
 	identifier string
 	key        ed25519.PrivateKey
+	code       string
 }
 
 // signingApp is the app over the account service accounts, nobody signed in
@@ -84,14 +85,18 @@ func newPerson(t *testing.T, accounts *accounttest.Service, name string) person 
 		t.Fatal(err)
 	}
 	now := func() int64 { return time.Now().UnixMilli() }
-	a, _, recovery, err := account.Begin(c, name, "", key.Public().(ed25519.PublicKey), now())
+	a, secret, recovery, err := account.Begin(c, name, "", key.Public().(ed25519.PublicKey), now())
 	if err == nil {
 		err = account.Submit(t.Context(), &a, recovery, now, nil, func(account.Attempt) error { return nil })
 	}
 	if err != nil {
 		t.Fatal(err)
 	}
-	return person{identifier: a.Identifier, key: key}
+	code, err := account.EncodeRecoveryCode(a.Identifier, secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return person{identifier: a.Identifier, key: key, code: code}
 }
 
 // add puts pub on p's account.
@@ -118,16 +123,29 @@ func (p person) remove(t *testing.T, accounts *accounttest.Service, pub []byte) 
 // under a passphrase, and answers the passphrase.
 func (a *app) signInTyped(t *testing.T, accounts *accounttest.Service, p person) string {
 	t.Helper()
-	m := shownPassphrase.FindStringSubmatch(a.press("/passphrase", url.Values{"way": {shell.WayRecovery}}).Body.String())
+	passphrase, proof := a.typedFirst(t)
+	a.press("/code", url.Values{"way": {shell.WaySignIn}, "code": {p.code}, "proof": {proof}})
+	if m := a.next(t); m.Type != TypeSignedIn {
+		t.Fatalf("main heard %+v: %s", m, a.page())
+	}
+	return passphrase
+}
+
+// typedFirst types the new passphrase the sign-in asks first where this
+// computer's key is under one, as the page shows it: answers it, and the
+// proof the page holds from then on.
+func (a *app) typedFirst(t *testing.T) (passphrase, proof string) {
+	t.Helper()
+	m := shownPassphrase.FindStringSubmatch(a.press("/passphrase", url.Values{"way": {shell.WaySignIn}}).Body.String())
 	if m == nil {
 		t.Fatal("no passphrase was shown")
 	}
-	msg, asked := a.window(t, shell.WayRecovery, url.Values{"secret": {m[1]}, "again": {m[1]}})
-	a.AccountDone(msg.ID, p.answerAs(t, accounts, asked))
-	if m := a.next(t); m.Type != TypeSignedIn {
-		t.Fatalf("main heard %+v", m)
+	made := a.press("/make", url.Values{"way": {shell.WaySignIn}, "secret": {m[1]}, "again": {m[1]}}).Body.String()
+	p := proofShape.FindStringSubmatch(made)
+	if p == nil {
+		t.Fatalf("the key made hands the page no proof:\n%s", made)
 	}
-	return m[1]
+	return m[1], p[1]
 }
 
 // slowly has the app's every request whose path holds part wait, once the
@@ -159,17 +177,18 @@ func (a *app) press(path string, fields url.Values) *httptest.ResponseRecorder {
 	return w
 }
 
-// window presses way and answers what the account window was opened with.
-func (a *app) window(t *testing.T, way string, fields url.Values) (Message, url.Values) {
+// window presses Use your passkey and answers what the passkey's page was
+// opened with.
+func (a *app) window(t *testing.T, fields url.Values) (Message, url.Values) {
 	t.Helper()
 	if fields == nil {
 		fields = url.Values{}
 	}
-	fields.Set("way", way)
+	fields.Set("way", shell.WaySignIn)
 	a.press("/window", fields)
 	m := a.next(t)
-	if m.Type != TypeAccount || m.ID == 0 {
-		t.Fatalf("main heard %+v, not an account window to open: %s", m, a.get("/").Body)
+	if m.Type != TypeAccount || m.ID == 0 || !strings.HasPrefix(m.URL, a.Directory+"/account/add#") {
+		t.Fatalf("main heard %+v, not a passkey's page to open: %s", m, a.get("/").Body)
 	}
 	_, fragment, _ := strings.Cut(m.URL, "#")
 	asked, err := url.ParseQuery(fragment)
@@ -196,16 +215,20 @@ func (p person) answerAs(t *testing.T, accounts *accounttest.Service, asked url.
 	return "done=" + p.identifier + "&kid=" + kid + "&attempt=" + asked.Get("attempt")
 }
 
-// signInBy signs p in through the account window.
+// signInBy signs p in through the passkey's page.
 func (a *app) signInBy(t *testing.T, accounts *accounttest.Service, p person) url.Values {
 	t.Helper()
-	m, asked := a.window(t, shell.WayPasskey, nil)
+	m, asked := a.window(t, nil)
 	a.AccountDone(m.ID, p.answerAs(t, accounts, asked))
 	if m := a.next(t); m.Type != TypeSignedIn || m.Rail != a.RailURL() {
 		t.Fatalf("main heard %+v, not that %s signed in: %s", m, p.identifier, a.get("/").Body)
 	}
 	return asked
 }
+
+// none is the passkey's page's ending with no passkey used, for the attempt
+// asked.
+func none(asked url.Values) string { return "none&attempt=" + asked.Get("attempt") }
 
 // page is what the app's content shows with no CYFR open, as a person reads
 // its words.
@@ -264,7 +287,7 @@ func currentOf(t *testing.T, a *app) string {
 
 // What the account service's page is opened with and what it ends at are the
 // contract's, which its own tests read too.
-func TestTheAccountWindowsContract(t *testing.T) {
+func TestThePasskeysPageContract(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "tests", "fixtures", "app_sign_in.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -275,9 +298,18 @@ func TestTheAccountWindowsContract(t *testing.T) {
 			Known                        []string
 		} `json:"opens"`
 		Dones []struct{ Name, Identifier, Kid, Attempt, Fragment string } `json:"dones"`
+		Nones []struct{ Name, Attempt, Fragment string }                  `json:"nones"`
 	}
-	if err := json.Unmarshal(raw, &v); err != nil || len(v.Opens) == 0 || len(v.Dones) == 0 {
-		t.Fatalf("the contract reads as %d opens and %d dones (%v)", len(v.Opens), len(v.Dones), err)
+	if err := json.Unmarshal(raw, &v); err != nil || len(v.Opens) == 0 || len(v.Dones) == 0 || len(v.Nones) == 0 {
+		t.Fatalf("the contract reads as %d opens, %d dones and %d nones (%v)", len(v.Opens), len(v.Dones), len(v.Nones), err)
+	}
+	for _, c := range v.Nones {
+		if attempt, ok := noneFragment(c.Fragment); !ok || attempt != c.Attempt {
+			t.Errorf("%s: read as %q %v", c.Name, attempt, ok)
+		}
+		if _, _, _, ok := doneFragment(c.Fragment); ok {
+			t.Errorf("%s: read as a done", c.Name)
+		}
 	}
 	for _, c := range v.Opens {
 		pub, _ := account.UnB64(c.Key, 32, 32)
@@ -295,17 +327,61 @@ func TestTheAccountWindowsContract(t *testing.T) {
 		if _, _, _, ok := doneFragment(not); ok {
 			t.Errorf("%q was read as a page's end", not)
 		}
+		if _, ok := noneFragment(not); ok {
+			t.Errorf("%q was read as no passkey used", not)
+		}
+	}
+	for _, not := range []string{"none", "none=x&attempt=" + v.Nones[0].Attempt, v.Nones[0].Fragment + "&more=1", "attempt=" + v.Nones[0].Attempt} {
+		if _, ok := noneFragment(not); ok {
+			t.Errorf("%q was read as no passkey used", not)
+		}
 	}
 }
 
-// Signed in once, by the account window, the app holds one key: every CYFR
+// The recovery code typed on the app's own page signs its account in under a
+// key of this computer's: the key offered is added, or, signed in before,
+// the key kept here answers and nothing is added. A code that signs nobody
+// in is said on that page, and main hears nothing.
+func TestTheRecoveryCodeSignsInOnTheAppsOwnPage(t *testing.T) {
+	accounts := accounttest.New(t)
+	ada := newPerson(t, accounts, "ada")
+	a := signingApp(t, accounts, t.TempDir(), false)
+	last := ada.code[len(ada.code)-1:]
+	typo := ada.code[:len(ada.code)-1] + map[bool]string{true: "Y", false: "X"}[last == "X"]
+	if at := a.press("/code", url.Values{"way": {shell.WaySignIn}, "code": {typo}}).Header().Get("Location"); at != "/?way=signin" {
+		t.Fatalf("a code with a typo went to %q", at)
+	}
+	a.quiet(t)
+	if page := html.UnescapeString(a.get("/?way=signin").Body.String()); !strings.Contains(page, "That recovery code has a typo.") || a.account() != nil {
+		t.Fatalf("a code with a typo:\n%s", page)
+	}
+	keys := len(accounts.State(t, ada.identifier).Keys)
+	a.press("/code", url.Values{"way": {shell.WaySignIn}, "code": {ada.code}})
+	if m := a.next(t); m.Type != TypeSignedIn || a.account().rec.Handle != "ada" || currentOf(t, a) != ada.identifier {
+		t.Fatalf("main heard %+v", m)
+	}
+	kept := a.account().rec.PublicKey
+	if listed, ok := accounts.State(t, ada.identifier).Key(account.Kid(kept)); !ok || listed.Kind != "device" ||
+		len(accounts.State(t, ada.identifier).Keys) != keys+1 {
+		t.Fatal("the account does not list this computer's key alone more")
+	}
+	a.SignOut()
+	a.next(t)
+	a.press("/code", url.Values{"way": {shell.WaySignIn}, "code": {ada.code}})
+	if m := a.next(t); m.Type != TypeSignedIn || !bytes.Equal(a.account().rec.PublicKey, kept) ||
+		len(accounts.State(t, ada.identifier).Keys) != keys+1 {
+		t.Fatalf("signed in again, main heard %+v, under the key kept %v", m, bytes.Equal(a.account().rec.PublicKey, kept))
+	}
+}
+
+// Signed in once, by the passkey's page, the app holds one key: every CYFR
 // in it opens under that same open key, the next one, one whose connection
 // was lost and one come back to, with nothing asked and nothing opened again.
 func TestOneSignInOpensEveryCYFR(t *testing.T) {
 	accounts := accounttest.New(t)
 	ada := newPerson(t, accounts, "ada")
 	a := signingApp(t, accounts, t.TempDir(), false)
-	if a.Ready().Rail != "" || !strings.Contains(a.page(), "Sign in to CYFR") {
+	if a.Ready().Rail != "" || !strings.Contains(a.page(), "Do you have an @name?") {
 		t.Fatalf("with nobody signed in, ready is %+v", a.Ready())
 	}
 	var mu sync.Mutex
@@ -411,20 +487,21 @@ func TestSigningOutHidesEverythingUntilTheSameAccountReturns(t *testing.T) {
 	}
 }
 
-// A window closed after its key landed on A's account: A's next sign-in and
-// B's after it are each offered a key of their own, and no key is ever on
-// two accounts.
+// A passkey's page that ended with no passkey used after its key landed on
+// A's account: A's next sign-in and B's after it are each offered a key of
+// their own, and no key is ever on two accounts.
 func TestAnAttemptsKeyNeverReachesASecondAccount(t *testing.T) {
 	accounts := accounttest.New(t)
 	ada, bob := newPerson(t, accounts, "ada"), newPerson(t, accounts, "bob")
 	a := signingApp(t, accounts, t.TempDir(), false)
-	m, asked := a.window(t, shell.WayPasskey, nil)
+	m, asked := a.window(t, nil)
 	late := ada.answerAs(t, accounts, asked)
-	a.AccountClosed(m.ID)
-	a.AccountDone(m.ID, late) // its page's end, arriving after the close
+	a.AccountDone(m.ID, none(asked))
+	a.refusedOn(t)
+	a.AccountDone(m.ID, late) // its done, arriving after the page ended
 	a.quiet(t)
 	if a.account() != nil || currentOf(t, a) != "" {
-		t.Fatal("a closed window signed somebody in")
+		t.Fatal("a page that ended with no passkey signed somebody in")
 	}
 	second := a.signInBy(t, accounts, ada)
 	a.SignOut()
@@ -450,12 +527,9 @@ func TestOnlyTheLiveAttemptsAnswerSignsIn(t *testing.T) {
 	a := signingApp(t, accounts, dir, false)
 
 	// An answer to the attempt before, word for word.
-	_, before := a.window(t, shell.WayPasskey, nil)
+	_, before := a.window(t, nil)
 	old := ada.answerAs(t, accounts, before)
-	m, asked := a.window(t, shell.WayRecovery, nil)
-	if !strings.HasPrefix(m.URL, accounts.URL()+"/account/recover#") {
-		t.Fatalf("the recovery code's page is %s", m.URL)
-	}
+	m, asked := a.window(t, nil)
 	a.AccountDone(m.ID-1, old)
 	a.quiet(t)
 	a.AccountDone(m.ID, old)
@@ -464,7 +538,7 @@ func TestOnlyTheLiveAttemptsAnswerSignsIn(t *testing.T) {
 	}
 
 	// An answer no account's log bears out.
-	m, asked = a.window(t, shell.WayPasskey, nil)
+	m, asked = a.window(t, nil)
 	pub, _ := account.UnB64(asked.Get("key"), 32, 32)
 	a.AccountDone(m.ID, "done="+ada.identifier+"&kid="+account.Kid(pub)+"&attempt="+asked.Get("attempt"))
 	if page := a.refusedOn(t); !strings.Contains(page, "does not list this computer's key") {
@@ -473,13 +547,20 @@ func TestOnlyTheLiveAttemptsAnswerSignsIn(t *testing.T) {
 
 	// The log alone, with no answer: a stranger puts this computer's offered
 	// key on their own account, and nobody is signed in.
-	m, asked = a.window(t, shell.WayPasskey, nil)
+	m, asked = a.window(t, nil)
 	pub, _ = account.UnB64(asked.Get("key"), 32, 32)
 	mallory.add(t, accounts, pub)
-	a.AccountClosed(m.ID)
-	a.quiet(t)
+	a.AccountDone(m.ID, none(asked))
+	a.refusedOn(t)
 	if a.account() != nil {
 		t.Fatal("a log alone signed somebody in")
+	}
+
+	// No passkey used, for another attempt.
+	m, asked = a.window(t, nil)
+	a.AccountDone(m.ID, none(before))
+	if page := a.refusedOn(t); !strings.Contains(page, "did not ask for") {
+		t.Fatalf("another attempt's no passkey:\n%s", page)
 	}
 
 	// A known key answers only for the account whose folder holds it: ada's,
@@ -489,7 +570,7 @@ func TestOnlyTheLiveAttemptsAnswerSignsIn(t *testing.T) {
 	a.SignOut()
 	a.next(t)
 	mallory.add(t, accounts, kept)
-	m, asked = a.window(t, shell.WayPasskey, nil)
+	m, asked = a.window(t, nil)
 	a.AccountDone(m.ID, mallory.answerAs(t, accounts, asked))
 	if page := a.refusedOn(t); !strings.Contains(page, "did not ask for") || currentOf(t, a) != "" {
 		t.Fatalf("ada's key on mallory's account:\n%s", page)
@@ -505,7 +586,7 @@ func TestAnAccountServiceOutOfReachOpensNoWindow(t *testing.T) {
 	accounts := accounttest.New(t)
 	a := signingApp(t, accounts, t.TempDir(), false)
 	accounts.Down = true
-	a.press("/window", url.Values{"way": {shell.WayPasskey}})
+	a.press("/window", url.Values{"way": {shell.WaySignIn}})
 	a.quiet(t)
 	if page := a.page(); !strings.Contains(page, "could not be reached at "+accounts.URL()) {
 		t.Fatalf("the page says nothing of it:\n%s", page)
@@ -581,19 +662,17 @@ var (
 	shownRecoveryCode = regexp.MustCompile(`<p class="code">([^<]+)</p>`)
 )
 
-// Where the key is under a PIN or a passphrase, the window is offered one
-// made under what was typed first, the next start asks for it once, and a
-// signed-out account returns by its name and it.
+// Where the key is under a PIN or a passphrase, the passkey's page is offered
+// the one made under what was typed first, the next start asks for it once,
+// and a signed-out account returns by its name and it.
 func TestAKeyUnderAPassphraseIsAskedForOnceAtEachStart(t *testing.T) {
 	accounts, dir := accounttest.New(t), t.TempDir()
 	ada := newPerson(t, accounts, "ada")
 	a := signingApp(t, accounts, dir, true)
-	m := shownPassphrase.FindStringSubmatch(a.press("/passphrase", url.Values{"way": {shell.WayRecovery}}).Body.String())
-	if m == nil {
-		t.Fatal("no passphrase was shown")
-	}
-	secret := url.Values{"secret": {m[1]}, "again": {m[1]}}
-	msg, asked := a.window(t, shell.WayRecovery, secret)
+	a.Passkeys = true
+	a.signInPages(nil, "")
+	passphrase, proof := a.typedFirst(t)
+	msg, asked := a.window(t, url.Values{"proof": {proof}})
 	if asked.Get("known") != "" {
 		t.Fatalf("a key nothing opened was named: %s", asked.Get("known"))
 	}
@@ -608,7 +687,7 @@ func TestAKeyUnderAPassphraseIsAskedForOnceAtEachStart(t *testing.T) {
 	if a.Ready().Rail != "" || len(a.listed()) != 0 || !strings.Contains(a.page(), "Unlock CYFR as @ada") {
 		t.Fatalf("before its passphrase the next start shows %v", a.listed())
 	}
-	a.press("/unlock", url.Values{"secret": {m[1]}})
+	a.press("/unlock", url.Values{"secret": {passphrase}})
 	if m := a.next(t); m.Type != TypeSignedIn || len(a.listed()) != 1 {
 		t.Fatalf("main heard %+v, listed %v", m, a.listed())
 	}
@@ -617,9 +696,9 @@ func TestAKeyUnderAPassphraseIsAskedForOnceAtEachStart(t *testing.T) {
 	if page := a.page(); !strings.Contains(page, `action="/return"`) || strings.Contains(page, "ada") {
 		t.Fatalf("signed out, the page names who was here, or offers no return:\n%s", page)
 	}
-	a.press("/return", url.Values{"name": {"bob"}, "secret": {m[1]}})
+	a.press("/return", url.Values{"name": {"bob"}, "secret": {passphrase}})
 	a.quiet(t)
-	a.press("/return", url.Values{"name": {"ada"}, "secret": {m[1]}})
+	a.press("/return", url.Values{"name": {"ada"}, "secret": {passphrase}})
 	if m := a.next(t); m.Type != TypeSignedIn || len(a.listed()) != 1 {
 		t.Fatalf("main heard %+v, listed %v: %s", m, a.listed(), a.get("/").Body)
 	}
@@ -669,7 +748,7 @@ func TestAKeyTakenOffItsAccountSignsTheAppOut(t *testing.T) {
 	ada.remove(t, accounts, a.account().rec.PublicKey)
 	try()
 	if page := a.refusedOn(t); !strings.Contains(page, "no longer lists this computer") || strings.Contains(page, `action="/return"`) ||
-		!strings.Contains(page, "Sign in with your passkey") || currentOf(t, a) != "" {
+		!strings.Contains(page, "Yes, sign in") || currentOf(t, a) != "" {
 		t.Fatalf("a key its account lists no more:\n%s", page)
 	}
 }
@@ -706,7 +785,7 @@ func TestAKeyTakenOffItsAccountReturnsNobody(t *testing.T) {
 				t.Fatalf("typed %v: the removed key signed ada in, or was asked for %d times", typed, prompts)
 			}
 			page := a.page()
-			if strings.Contains(page, `action="/return"`) || !strings.Contains(page, "Use your recovery code") {
+			if strings.Contains(page, `action="/return"`) || !strings.Contains(page, "Yes, sign in") {
 				t.Fatalf("typed %v: the removed key is still offered, or no other way is:\n%s", typed, page)
 			}
 			if i == 0 && !strings.Contains(page, errTakenOff.Error()) {
@@ -821,15 +900,15 @@ func TestAKeyStoreThatDoesNotAnswerIsSaidWithNobodySignedIn(t *testing.T) {
 		a := signingApp(t, accounttest.New(t), t.TempDir(), false)
 		a.Wrap, a.Prompt = nil, prompt
 		a.Start()
-		if page := a.page(); strings.Contains(page, noStoreSentence) != prompt || !strings.Contains(page, "Sign in to CYFR") {
+		if page := a.page(); strings.Contains(page, noStoreSentence) != prompt || !strings.Contains(page, "Do you have an @name?") {
 			t.Errorf("the system asks %v, and the page is:\n%s", prompt, page)
 		}
 	}
 }
 
 // Closed at the recovery code, the app opens on finishing that account, which
-// the code does. Sign in another way gives it up for the first page, where the
-// same name is still to be had.
+// the code does. Back gives it up for the first page, where the same name is
+// still to be had.
 func TestTheAppClosedAtTheRecoveryCodeFinishesOrBeginsAgain(t *testing.T) {
 	for _, typed := range []bool{false, true} {
 		for _, saved := range []bool{true, false} {
@@ -867,7 +946,7 @@ func TestTheAppClosedAtTheRecoveryCodeFinishesOrBeginsAgain(t *testing.T) {
 				continue
 			}
 			a.press("/back", nil)
-			if page := a.page(); !strings.Contains(page, "Sign in to CYFR") || !strings.Contains(page, "Get your @name") {
+			if page := a.page(); !strings.Contains(page, "Do you have an @name?") || !strings.Contains(page, "No, get your @name") {
 				t.Fatalf("typed %v: given up:\n%s", typed, page)
 			}
 			if again := atTheCode(); again == code {
@@ -983,7 +1062,7 @@ func TestNothingBegunBeforeASignOutSignsAnybodyIn(t *testing.T) {
 		ada, bob := newPerson(t, accounts, "ada"), newPerson(t, accounts, "bob")
 		a := signingApp(t, accounts, t.TempDir(), false)
 		hold := a.slowly(ada.identifier)
-		m, asked := a.window(t, shell.WayPasskey, nil)
+		m, asked := a.window(t, nil)
 		answer := ada.answerAs(t, accounts, asked)
 		o, release, arrived := a.answered(m.ID), hold(), make(chan struct{})
 		go func() {
@@ -1030,7 +1109,7 @@ func TestNothingBegunBeforeASignOutSignsAnybodyIn(t *testing.T) {
 		pressed := make(chan struct{})
 		go func() {
 			defer close(pressed)
-			a.press("/window", url.Values{"way": {shell.WayPasskey}})
+			a.press("/window", url.Values{"way": {shell.WaySignIn}})
 		}()
 		<-asking
 		a.SignOut()
@@ -1050,10 +1129,11 @@ func TestAKeptKeysAnswerToTheAttemptBeforeSignsNobodyIn(t *testing.T) {
 	a.signInBy(t, accounts, ada)
 	a.SignOut()
 	a.next(t)
-	m, asked := a.window(t, shell.WayPasskey, nil)
+	m, asked := a.window(t, nil)
 	before := ada.answerAs(t, accounts, asked)
-	a.AccountClosed(m.ID)
-	m, _ = a.window(t, shell.WayPasskey, nil)
+	a.AccountDone(m.ID, none(asked))
+	a.refusedOn(t)
+	m, _ = a.window(t, nil)
 	a.AccountDone(m.ID, before)
 	if page := a.refusedOn(t); !strings.Contains(page, "did not ask for") || currentOf(t, a) != "" {
 		t.Fatalf("an answer to the attempt before:\n%s", page)
@@ -1086,37 +1166,43 @@ func TestOfTwoSignInsEndingAtOnceOneSignsIn(t *testing.T) {
 	}
 }
 
-// The key drawn for a window the person closed is erased.
-func TestAClosedWindowsKeyIsErased(t *testing.T) {
+// The key drawn for a passkey's page that ended with no passkey used is
+// erased, and the sign-in page shows again saying so, the recovery code
+// first; while the page is open, the app's own page says it signs the person
+// in.
+func TestAPageThatEndedWithNoPasskeyErasesItsKey(t *testing.T) {
 	accounts := accounttest.New(t)
 	a := signingApp(t, accounts, t.TempDir(), false)
-	m, _ := a.window(t, shell.WayPasskey, nil)
+	m, asked := a.window(t, nil)
 	a.mu.Lock()
 	key := a.opening.key
 	a.mu.Unlock()
 	if erased(key) {
-		t.Fatal("the key is gone with its window open")
+		t.Fatal("the key is gone with its page open")
 	}
-	a.AccountClosed(m.ID)
+	if page := a.page(); !strings.Contains(page, "Signing you in…") {
+		t.Fatalf("with the passkey's page open:\n%s", page)
+	}
+	a.AccountDone(m.ID, none(asked))
+	page := a.refusedOn(t)
 	if !erased(key) {
 		t.Fatal("the key is still open")
 	}
+	if !strings.Contains(page, "No passkey was used. If this computer has none saved for CYFR, sign in with your recovery code.") ||
+		strings.Index(page, `action="/code"`) > strings.Index(page, "Try the passkey again") {
+		t.Fatalf("no passkey used:\n%s", page)
+	}
 }
 
-// A window that did not open its page is told on the sign-in's page, once,
-// with its key erased; one the person closed says nothing, and the end of an
-// opening before the live one changes nothing.
-func TestAWindowThatDidNotOpenItsPageIsTold(t *testing.T) {
-	const said = "The sign-in window could not open the account service's page. Check this computer's connection, then try again."
+// A passkey's page that did not open is told on the sign-in page it was
+// begun on, once, with its key erased, and the end of an opening before the
+// live one changes nothing.
+func TestAPageThatDidNotOpenIsTold(t *testing.T) {
+	const said = "The account service's page did not open. Check this computer's connection, then try again."
 	accounts := accounttest.New(t)
 	a := signingApp(t, accounts, t.TempDir(), false)
-	m, _ := a.window(t, shell.WayRecovery, nil)
-	a.AccountClosed(m.ID)
-	a.quiet(t)
-	if page := a.page(); strings.Contains(page, said) {
-		t.Fatalf("a window the person closed says:\n%s", page)
-	}
-	m, _ = a.window(t, shell.WayRecovery, nil)
+	a.window(t, nil)
+	m, _ := a.window(t, nil)
 	a.mu.Lock()
 	key := a.opening.key
 	a.mu.Unlock()
@@ -1126,8 +1212,8 @@ func TestAWindowThatDidNotOpenItsPageIsTold(t *testing.T) {
 		t.Fatal("an opening before it ended the live one")
 	}
 	a.AccountFailed(m.ID)
-	if page := a.refusedOn(t); !strings.Contains(page, said) {
-		t.Fatalf("a window that did not open its page says:\n%s", page)
+	if page := a.refusedOn(t); !strings.Contains(page, said) || !strings.Contains(page, "Use your passkey") {
+		t.Fatalf("a page that did not open says:\n%s", page)
 	}
 	if !erased(key) {
 		t.Fatal("the key is still open")
@@ -1142,14 +1228,14 @@ func TestAWindowThatDidNotOpenItsPageIsTold(t *testing.T) {
 func TestAnOpeningThatFailedEndsNoneBegunSince(t *testing.T) {
 	accounts := accounttest.New(t)
 	a := signingApp(t, accounts, t.TempDir(), false)
-	old, _ := a.window(t, shell.WayPasskey, nil)
+	old, _ := a.window(t, nil)
 	waiting, resume := make(chan struct{}), make(chan struct{})
 	a.Client = &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
 		close(waiting)
 		<-resume
 		return http.DefaultTransport.RoundTrip(r)
 	})}
-	go a.press("/window", url.Values{"way": {shell.WayRecovery}})
+	go a.press("/window", url.Values{"way": {shell.WaySignIn}})
 	select {
 	case <-waiting:
 	case <-time.After(5 * time.Second):
@@ -1200,7 +1286,7 @@ func TestASignInThatCouldNotBeKeptNamesNobody(t *testing.T) {
 	if err := os.MkdirAll(a.Accounts.record(ada.identifier), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	m, asked := a.window(t, shell.WayPasskey, nil)
+	m, asked := a.window(t, nil)
 	a.AccountDone(m.ID, ada.answerAs(t, accounts, asked))
 	if page := a.refusedOn(t); !strings.Contains(page, "could not keep your sign-in") || currentOf(t, a) != "" {
 		t.Fatalf("current is %q:\n%s", currentOf(t, a), page)

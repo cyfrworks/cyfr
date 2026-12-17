@@ -499,7 +499,7 @@ const PAGES_WAYS = {
   "a confirmation window's navigation": (url) => at(url, LOOPBACK + "/confirm?ref=c", {window: "child"}),
   "a confirmation window's redirect": (url) => at(url, LOOPBACK + "/confirm?ref=c", {window: "child", redirect: true}),
   "a confirmation window's frame": (url) => at(url, LOOPBACK + "/confirm?ref=c", {window: "child", target: "frame"}),
-  "the account window's navigation": (url) => ({type: "account-navigate", url, target: "top"})
+  "the passkey page's navigation": (url) => ({type: "account-navigate", url, target: "top"})
 }
 
 // The chooser's address as a page could write it, in each spelling cyfr

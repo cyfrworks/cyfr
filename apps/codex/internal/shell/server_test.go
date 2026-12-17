@@ -163,7 +163,7 @@ func TestPages_RunOnlyTheHashedScripts(t *testing.T) {
 			t.Errorf("%s: the style is not the hashed one", name)
 		}
 		csp := c.page.Header().Get("Content-Security-Policy")
-		if !strings.Contains(csp, "script-src "+hash(printScript)+" "+hash(copyScript)+" "+hash(closeScript)+" "+hash(keepScript)+" "+hash(unlockScript)+";") {
+		if !strings.Contains(csp, "script-src "+hash(printScript)+" "+hash(copyScript)+" "+hash(closeScript)+" "+hash(keepScript)+" "+hash(unlockScript)+" "+hash(signingScript)+";") {
 			t.Errorf("%s: the policy %s", name, csp)
 		}
 	}

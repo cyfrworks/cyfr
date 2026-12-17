@@ -48,9 +48,9 @@ const (
 	// signed in locked: main closes all it shows, the rail and the account
 	// window too, and shows the sign-in.
 	TypeSignedOut = "signed-out"
-	// Account asks main to open the account service's page at url in the
-	// account window, numbered id: one opening, which main answers once, by
-	// account-done, account-closed or account-failed of that id.
+	// Account asks main to show the account service's passkey page at url in
+	// the app's window, numbered id: one opening, which main answers once, by
+	// account-done or account-failed of that id.
 	TypeAccount = "account"
 	// Home names the CYFR selected and how to reach it, as a numbered
 	// attempt; main answers the attempt it holds current, home-ready, with
@@ -98,12 +98,10 @@ const (
 	TypeName = "name"
 	// SignOut is the person's Sign out.
 	TypeSignOut = "sign-out"
-	// AccountDone is the fragment the account window's page ended at
-	// (tests/fixtures/app_sign_in.json, dones), AccountClosed that the person
-	// closed that window without one, and AccountFailed that it did not open
-	// its page or lost it, each of the opening id.
+	// AccountDone is the fragment the passkey page ended at (tests/
+	// fixtures/app_sign_in.json, dones and nones), and AccountFailed that
+	// main did not show its page or lost it, each of the opening id.
 	TypeAccountDone   = "account-done"
-	TypeAccountClosed = "account-closed"
 	TypeAccountFailed = "account-failed"
 	// Update is the person's yes on Update CYFR to the offer it showed,
 	// by its number: main sends it from that window's own page alone, and
@@ -135,18 +133,17 @@ var fields = map[string]struct{ required, optional []string }{
 	TypeName:          {required: []string{"home", "name"}},
 	TypeSignOut:       {},
 	TypeAccountDone:   {required: []string{"id", "fragment"}},
-	TypeAccountClosed: {required: []string{"id"}},
 	TypeAccountFailed: {required: []string{"id"}},
 	TypeUpdate:        {required: []string{"offer"}},
 	TypeUpdateClosed:  {},
 }
 
 var fromMain = []string{TypeStore, TypeHomeReady, TypeLock, TypeLeave, TypeShutdown, TypeForget, TypeName, TypeSignOut,
-	TypeAccountDone, TypeAccountClosed, TypeAccountFailed, TypeUpdate, TypeUpdateClosed}
+	TypeAccountDone, TypeAccountFailed, TypeUpdate, TypeUpdateClosed}
 
 // Message is one message in either direction. Attempt is a proposal's
 // number, from 1, and ID a departure's (leave and left) or an opening's of
-// the account window (account and its answers), from 1.
+// the passkey page (account and its answers), from 1.
 type Message struct {
 	Type    string
 	URL     string
