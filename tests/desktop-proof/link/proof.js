@@ -182,7 +182,8 @@ async function linkPhase() {
   answerWith("Forget")
   await press("/rail/menu?cyfr=" + encodeURIComponent(PRIVATE) + "&name=CYFR")
   await chooserWindow()
-  await waitFor(async () => (await rows()).length === 0, "the rail without it")
+  // x.test's browser address, which Devices was opened at, stays listed.
+  await waitFor(async () => !(await rows()).some((r) => r.cyfr === PRIVATE), "the rail without it")
   from = history.length
   ;({w} = await given(made.link))
   // Without the invitation the key is refused until its request is
