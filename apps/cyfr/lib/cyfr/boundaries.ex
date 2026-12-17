@@ -2066,7 +2066,7 @@ defmodule Cyfr.Boundaries do
     "Sanctum.DeviceUnlock" => [
       admit: 5,
       closed: 4,
-      hello: 5,
+      hello: 6,
       redeem: 4,
       report_storage: 2,
       slide: 2

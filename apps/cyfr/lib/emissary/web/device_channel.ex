@@ -20,7 +20,7 @@ defmodule Emissary.Web.DeviceChannel do
   what holds the key, the name it shows and, when it brings one, the
   setup token: only a connection that has sent
   nothing may. The channel reserves a paired-client id for it and asks
-  `Sanctum.DeviceUnlock.hello/5`, which answers a `sign_in` request bound
+  `Sanctum.DeviceUnlock.hello/6`, which answers a `sign_in` request bound
   to this channel by that id, held for the key the hello named; the
   channel answers `sign_in_request`. While the request is out the channel
   takes `sign_in_answer` and nothing else, and waits until the request
@@ -183,7 +183,7 @@ defmodule Emissary.Web.DeviceChannel do
   with what was refused: the message's type and its field names, and an
   intent's argument names, never a value, so a hello's setup token and an
   answer's signature reach no row. A refusal of a
-  hello or of its answer, by `Sanctum.DeviceUnlock.hello/5` or `admit/5`,
+  hello or of its answer, by `Sanctum.DeviceUnlock.hello/6` or `admit/5`,
   is told first: `refused`, carrying the refusal's class and its sentence
   (`Prima.Refusal`'s), as an answer's `error` carries them; nothing else
   sends it. Then the socket closes with a WebSocket close code whose
@@ -608,7 +608,7 @@ defmodule Emissary.Web.DeviceChannel do
   defp admitted(_state), do: :ok
 
   # A hello: a paired-client id reserved for the device, made as every
-  # client id is, and the request `Sanctum.DeviceUnlock.hello/5` holds for
+  # client id is, and the request `Sanctum.DeviceUnlock.hello/6` holds for
   # it, which the channel waits on until it expires.
   defp hello(hello, state) do
     client_id = Prima.UUID7.generate_id("pcl")
@@ -618,7 +618,8 @@ defmodule Emissary.Web.DeviceChannel do
            client_id,
            hello,
            state.ctx.entry,
-           state.ctx.peer
+           state.ctx.peer,
+           state.ctx.client_ip
          ) do
       {:ok, request} ->
         state = arm(%{state | hello: {:asked, client_id, request}}, request.expires_at - now())
@@ -1243,10 +1244,10 @@ defmodule Emissary.Web.DeviceChannel do
 
   defp class({:door, :unavailable}), do: :unavailable
   defp class({:door, _reason}), do: :forbidden
-  # The invitation's and the door's refusals are the refusal table's, one
-  # class for one refusal (`Prima.Refusal`).
+  # The invitation's, the door's and the bound on sign-in starts' refusals
+  # are the refusal table's, one class for one refusal (`Prima.Refusal`).
   defp class(reason)
-       when reason == :chat_full or
+       when reason in [:chat_full, :sign_ins_from_here] or
               (is_tuple(reason) and
                  elem(reason, 0) in [:not_invited, :invitation_for, :limit_reached]),
        do: Sanctum.Refusals.classify(reason).class

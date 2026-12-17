@@ -192,8 +192,9 @@ func joinOf(key string) (*joinAnswer, error) {
 // admitted is whether the CYFR at home let this computer in once, as its entry
 // in the list says.
 func (s *Service) admitted(home string) (bool, error) {
-	list, err := s.homes().Load()
-	return err == nil && list.Homes[home].ClientID != "", err
+	list, err := s.pressed().Load()
+	rec := list.Homes[home]
+	return err == nil && (rec.ClientID != "" || rec.Admitted), err
 }
 
 // connectLink is a Connect at the CYFR at home, which l reaches: its
@@ -219,22 +220,29 @@ func (s *Service) connectLink(run context.Context, epoch uint64, home string, l 
 		if before = s.joiningFor(home, l); before == nil {
 			return answer{Error: stoppedAsking(home)}
 		}
-		invited := before.invited()
-		a := s.unlisted(home, invited, s.ask(run, epoch, home, from, before))
+		a := s.ask(run, epoch, home, from, before)
 		// The chooser's own deadline, which ends run, is no answer of the CYFR's.
 		if a.Error == "" || !a.Retry && !errors.Is(run.Err(), context.DeadlineExceeded) {
 			return a
 		}
 	}
-	key, code, fresh, err := s.homes().Join(l)
+	// The entry Join keeps lists that CYFR on the rail from the link's
+	// paste on, before it lets this computer in: in the list of the account
+	// the press was made under, while no lock, departure or sign-out ended
+	// the press.
+	s.mu.Lock()
+	if s.epoch != epoch {
+		s.mu.Unlock()
+		return answer{Error: lockedSentence}
+	}
+	key, code, fresh, err := s.list.Join(l)
+	if err == nil {
+		s.changed()
+	}
+	s.mu.Unlock()
 	if err != nil {
 		return answer{Error: "This computer cannot keep the CYFR at " + home + ": " + err.Error() + "."}
 	}
-	// The entry Join keeps lists that CYFR on the rail from the link's
-	// paste on, before it lets this computer in.
-	s.mu.Lock()
-	s.changed()
-	s.mu.Unlock()
 	t, err := s.joinedTo(home, l, key, before)
 	switch {
 	case !s.live(epoch):
@@ -248,35 +256,16 @@ func (s *Service) connectLink(run context.Context, epoch uint64, home string, l 
 	if again || fresh && l.Role == link.Reach && code == "" {
 		return joinAt(home, key)
 	}
-	invited := t.invited()
-	return s.unlisted(home, invited, s.ask(run, epoch, home, from, t))
-}
-
-// unlisted is a, the answer to an ask at the CYFR at home, which invited
-// says brought an invitation (read before the ask hands its code on). Where
-// that CYFR refused the invitation for good, its hello answered so and the
-// code dropped (shell's admission), and it never let this computer in, its
-// entry goes from the list the press put it on, with the request it never
-// showed. One that let this computer in once stays, as does a code kept for
-// a later press: after a pause, or the link's silence (InvitationRefused),
-// which a CYFR that is off gives too.
-func (s *Service) unlisted(home string, invited bool, a answer) answer {
-	if !invited || a.Error == "" || a.Retry || a.Next != "" || a.Join != nil {
-		return a
+	brought := t.invited()
+	a := s.ask(run, epoch, home, from, t)
+	// A CYFR that does not answer, its link letting this computer through,
+	// is silent as a link that lets nobody in is, and said so: its request,
+	// under the one sentence where it let this computer in before
+	// (answeredFor). A press that brought an invitation is told what it was
+	// told.
+	if a.Retry && a.Error != "" && !brought {
+		return joinAt(home, key)
 	}
-	homes := s.homes()
-	list, err := homes.Load()
-	rec, held := list.Homes[home]
-	if err != nil || !held || rec.ClientID != "" || rec.Project != "" {
-		return a
-	}
-	if kept, _ := link.ParseLink(rec.Link); kept.Role == link.Invite {
-		return a
-	}
-	_ = homes.Forget(home)
-	s.mu.Lock()
-	s.changed()
-	s.mu.Unlock()
 	return a
 }
 

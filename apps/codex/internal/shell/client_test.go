@@ -48,6 +48,8 @@ func savedNow(s *Shell, ctx context.Context, accepted string) {
 type memoryClients struct {
 	mu sync.Mutex
 	c  ClientRecord
+	// unlisted is that the record went from its list (Unlist).
+	unlisted bool
 }
 
 func (m *memoryClients) Load() (ClientRecord, error) {
@@ -59,6 +61,14 @@ func (m *memoryClients) Update(change func(*ClientRecord) bool) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	change(&m.c)
+	return nil
+}
+func (m *memoryClients) Unlist(still func() bool) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.c.Admitted && m.c.ClientID == "" && still() {
+		m.unlisted = true
+	}
 	return nil
 }
 
@@ -317,14 +327,16 @@ func TestAnInvitationsCodeGoesInTheFirstHelloAndIsDroppedOnceAdmitted(t *testing
 // The invitation's code the CYFR's entry keeps (Homes.Join) goes from
 // the list's file once the device's first hello brought it and was
 // admitted, or refused for good; after a pause it stays, as the shell's
-// copy does.
+// copy does. A code refused, for good or for a pause, keeps nobody outside
+// who is in: a hello without it follows on this device, known to that CYFR
+// or not, and the door lets this account's person in.
 func TestAnInvitationsCodeTheEntryKeepsIsSpentByTheFirstHello(t *testing.T) {
 	for _, c := range []struct {
-		name          string
-		used, pause   bool
-		in, keptAfter bool
+		name        string
+		used, pause bool
+		keptAfter   bool
 	}{
-		{name: "admitted", in: true},
+		{name: "admitted"},
 		{name: "refused for good", used: true},
 		{name: "after a pause", pause: true, keptAfter: true},
 	} {
@@ -350,9 +362,13 @@ func TestAnInvitationsCodeTheEntryKeepsIsSpentByTheFirstHello(t *testing.T) {
 			sh := invitedDevice(t, home, dir, sel, "", home.invitation)
 			p := keyed(t, home, sh)
 			sh.Unlock(t.Context(), []byte(string(p)))
-			hellos := home.hellosSeen()
-			if sh.Unlocked() != c.in || len(hellos) != 1 ||
-				!reflect.DeepEqual(hellos[0]["admission"], map[string]any{"invitation": home.invitation}) {
+			hellos, without := home.hellosSeen(), 0
+			if c.used || c.pause {
+				without = 1
+			}
+			if !sh.Unlocked() || len(hellos) != 1+without ||
+				!reflect.DeepEqual(hellos[0]["admission"], map[string]any{"invitation": home.invitation}) ||
+				without == 1 && hellos[1]["admission"] != nil {
 				t.Fatalf("unlocked %v, hellos %v: %s", sh.Unlocked(), hellos, sh.View().Notice)
 			}
 			list, err := f.Load()
@@ -365,6 +381,67 @@ func TestAnInvitationsCodeTheEntryKeepsIsSpentByTheFirstHello(t *testing.T) {
 			}
 			if got := list.Homes[at].Link; got != want {
 				t.Fatalf("the file keeps the link %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// A CYFR that refuses for good the code its entry keeps, and never let this
+// device in, goes from the list, whichever press brought the code: its row
+// would refuse every press. One whose door then lets the person in stays,
+// as do one that paused and one that let this device in before, its client
+// gone since.
+func TestACodeRefusedForGoodTakesOffTheListACYFRThatNeverLetThisDeviceIn(t *testing.T) {
+	for _, c := range []struct {
+		name                  string
+		pause, member, before bool
+		listed                bool
+	}{
+		{name: "never let in, refused for good"},
+		{name: "paused", pause: true, listed: true},
+		{name: "the door lets the person in", member: true, listed: true},
+		{name: "let in before", before: true, listed: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			home := newFakeHome(t)
+			home.invitation = randomB64(32)
+			home.invitationUsed, home.invitationPause = !c.pause, c.pause
+			dir := t.TempDir()
+			f := Homes(filepath.Join(dir, "homes.json"))
+			reach := linkOf(t, "")
+			at := reach.Public().Address(reach.Port)
+			if _, _, _, err := f.Join(invitationOf(reach, home.invitation)); err != nil {
+				t.Fatal(err)
+			}
+			if c.before {
+				if err := f.Update(func(l *HomeList) bool {
+					rec := l.Homes[at]
+					rec.Admitted = true
+					l.Homes[at] = rec
+					return true
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			row, _, err := f.Row(at)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sel, err := f.Select(at, row)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sh := invitedDevice(t, home, dir, sel, "", home.invitation)
+			p := keyed(t, home, sh)
+			if !c.member {
+				home.mu.Lock()
+				home.members = map[string]bool{}
+				home.mu.Unlock()
+			}
+			sh.Unlock(t.Context(), []byte(string(p)))
+			list, err := f.Load()
+			if _, held := list.Homes[at]; err != nil || held != c.listed || sh.Unlocked() != c.member {
+				t.Fatalf("listed %v, unlocked %v (%v)", held, sh.Unlocked(), err)
 			}
 		})
 	}
@@ -404,6 +481,9 @@ func TestAFirstHelloTheDoorRefusesSaysToPasteTheInvitation(t *testing.T) {
 	home.invitation, home.invitationUsed = randomB64(32), true
 	sh := invitedDevice(t, home, t.TempDir(), byLink, "", home.invitation)
 	p := keyed(t, home, sh)
+	home.mu.Lock()
+	home.members = map[string]bool{}
+	home.mu.Unlock()
 	sh.Unlock(t.Context(), []byte(string(p)))
 	if notice := sh.View().Notice; sh.Unlocked() || strings.Contains(notice, Uninvited) || notice == "" {
 		t.Fatalf("unlocked %v, the page says %q", sh.Unlocked(), notice)
@@ -411,36 +491,51 @@ func TestAFirstHelloTheDoorRefusesSaysToPasteTheInvitation(t *testing.T) {
 }
 
 // A hello under an invitation's code refused for good (the invitation
-// used) drops the code: the next unlock's hello brings none, and the door
-// decides (this account's person is a member here). One refused for a
-// pause keeps it, and the next unlock's hello brings it again.
+// used) drops the code; one refused for a pause keeps it. Either way the
+// hello is said again without it, the door deciding: refused there too,
+// what came of the code is the answer, and a CYFR that refused the code for
+// good is taken off the list, never having let this device in. Once the
+// door admits this account's person, the next unlock is let in: by a hello
+// with no code, or after a pause by the code's again and then the door.
 func TestAnInvitationsCodeRefusedForGoodIsDroppedAndAfterAPauseKept(t *testing.T) {
 	for _, pause := range []bool{false, true} {
 		home := newFakeHome(t)
 		home.invitation = randomB64(32)
 		home.invitationUsed, home.invitationPause = !pause, pause
-		sh := invitedDevice(t, home, t.TempDir(), &memoryClients{}, "", home.invitation)
+		clients := &memoryClients{}
+		sh := invitedDevice(t, home, t.TempDir(), clients, "", home.invitation)
 		p := keyed(t, home, sh)
+		home.mu.Lock()
+		members := home.members
+		home.members = map[string]bool{}
+		home.mu.Unlock()
 		sh.Unlock(t.Context(), []byte(string(p)))
-		if sh.Unlocked() {
-			t.Fatalf("pause %v: a refused hello unlocked", pause)
-		}
-		sh.Unlock(t.Context(), []byte(string(p)))
-		if sh.Unlocked() == pause {
-			t.Fatalf("pause %v: the second hello unlocked %v", pause, sh.Unlocked())
-		}
-		hellos := home.hellosSeen()
 		code := map[string]any{"invitation": home.invitation}
-		var again any
+		hellos := home.hellosSeen()
+		if sh.Unlocked() || len(hellos) != 2 || !reflect.DeepEqual(hellos[0]["admission"], code) || hellos[1]["admission"] != nil {
+			t.Fatalf("pause %v: unlocked %v after hellos %v", pause, sh.Unlocked(), hellos)
+		}
+		if notice := sh.View().Notice; notice == "" || notice == doorRefusal {
+			t.Fatalf("pause %v: the page says %q, not what came of the code", pause, notice)
+		}
+		if (sh.cfg.Invitation != "") != pause || clients.unlisted == pause {
+			t.Fatalf("pause %v: the shell holds %q, unlisted %v", pause, sh.cfg.Invitation, clients.unlisted)
+		}
+		home.mu.Lock()
+		home.members = members
+		home.mu.Unlock()
+		sh.Unlock(t.Context(), []byte(string(p)))
+		hellos = home.hellosSeen()[2:]
+		want := []any{nil}
 		if pause {
-			again = code
+			want = []any{code, nil}
 		}
-		if len(hellos) != 2 || !reflect.DeepEqual(hellos[0]["admission"], code) ||
-			!reflect.DeepEqual(hellos[1]["admission"], again) {
-			t.Fatalf("pause %v: hellos %v", pause, hellos)
+		var got []any
+		for _, h := range hellos {
+			got = append(got, h["admission"])
 		}
-		if (sh.cfg.Invitation != "") != pause {
-			t.Fatalf("pause %v: the shell holds %q", pause, sh.cfg.Invitation)
+		if !sh.Unlocked() || !reflect.DeepEqual(got, want) {
+			t.Fatalf("pause %v: unlocked %v after the admissions %v", pause, sh.Unlocked(), got)
 		}
 	}
 }
@@ -660,5 +755,33 @@ func TestACertificateEndedBehindARefusedCodeSaysHelloAfresh(t *testing.T) {
 	if !sh.Unlocked() || !strings.Contains(sh.View().Notice, "only for @ada") || len(hellos) != 3 ||
 		hellos[2]["admission"] != nil {
 		t.Fatalf("unlocked %v, said %q, hellos %v", sh.Unlocked(), sh.View().Notice, hellos)
+	}
+}
+
+// What a lock or a sign-out ended writes nothing to the CYFR's entry: a
+// code's end that comes after it stays off the list of the account it was
+// pressed under, as the code's admission does.
+func TestAShellsEndedGenerationWritesNothingToItsEntry(t *testing.T) {
+	for _, ended := range []bool{false, true} {
+		code := randomB64(32)
+		invited := invitationOf(linkOf(t, ""), code).String()
+		clients := &memoryClients{c: ClientRecord{Link: invited}}
+		sh := invitedDevice(t, newFakeHome(t), t.TempDir(), clients, "", code)
+		_, give, ok := sh.take(t.Context())
+		if !ok {
+			t.Fatal("the shell was not taken")
+		}
+		var locked func()
+		if ended {
+			locked, _ = sh.end(nil)
+		}
+		sh.dropInvitation()
+		give()
+		if locked != nil {
+			locked()
+		}
+		if kept, _ := clients.Load(); (kept.Link == invited) != ended {
+			t.Fatalf("ended %v: the entry keeps %q", ended, kept.Link)
+		}
 	}
 }

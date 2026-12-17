@@ -1171,3 +1171,64 @@ func TestTheFoldersOwnLinkOrAddressOpensTheFoldersCYFR(t *testing.T) {
 		}
 	}
 }
+
+// A press on the rail while a CYFR connects is carried out: the Connect its
+// page's end cut short is waited for to its end, and the next one, the
+// press's, goes on then, never told the app is connecting already. A
+// Connect still wanted keeps the next one out.
+func TestAConnectCutShortIsWaitedForAndThePressAfterItGoesOn(t *testing.T) {
+	const alpha, beta = "https://alpha.example", "https://beta.example"
+	a := newApp(t, t.TempDir(), offline())
+	discovering, unwind := make(chan string, 4), make(chan struct{})
+	discover := a.Discover
+	a.Discover = func(ctx context.Context, c *http.Client, home string) (account.Discovered, error) {
+		discovering <- home
+		if home == alpha {
+			select {
+			case <-ctx.Done():
+				<-unwind
+				return account.Discovered{}, ctx.Err()
+			case <-unwind:
+				return account.Discovered{}, account.ErrUnreachable
+			}
+		}
+		return discover(ctx, c, home)
+	}
+	still := a.connect(t, "/bootstrap/connect", map[string]string{"address": alpha})
+	if home := <-discovering; home != alpha {
+		t.Fatalf("discovered %s", home)
+	}
+	if got := a.post(t, "/bootstrap/connect", map[string]string{"address": beta}); got.Error != busySentence {
+		t.Fatalf("a Connect while one still wanted runs answered %+v", got)
+	}
+	close(unwind)
+	answered(t, still)
+	unwind = make(chan struct{})
+
+	cut, cancel := context.WithCancel(context.Background())
+	first := make(chan *httptest.ResponseRecorder, 1)
+	go func() { first <- a.request(cut, "/bootstrap/connect", map[string]string{"address": alpha}, nil) }()
+	if home := <-discovering; home != alpha {
+		t.Fatalf("discovered %s", home)
+	}
+	// The rail's press: the chooser that asked is gone, and the next asks.
+	cancel()
+	next := a.connect(t, "/bootstrap/connect", map[string]string{"address": beta})
+	select {
+	case got := <-next:
+		t.Fatalf("the press's Connect answered %+v before the one it cut short ended", got)
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(unwind)
+	<-first
+	if home := <-discovering; home != beta {
+		t.Fatalf("the press's Connect discovered %s", home)
+	}
+	if m := a.next(t); m.Type != TypeHome || m.Home != beta {
+		t.Fatalf("main heard %+v", m)
+	}
+	a.ready(beta)
+	if got := answered(t, next); got.Error == busySentence || got.Next != "/" {
+		t.Fatalf("the press's Connect answered %+v", got)
+	}
+}

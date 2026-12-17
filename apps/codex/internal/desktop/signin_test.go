@@ -1377,7 +1377,7 @@ func TestOfTwoSignInsEndingAtOnceOneSignsIn(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		go func() { ended <- a.signIn(from, rec, key) }()
+		go func() { ended <- a.signIn(context.Background(), from, rec, key) }()
 	}
 	if one, two := <-ended, <-ended; (one == nil) == (two == nil) || currentOf(t, a) != a.account().rec.Identifier {
 		t.Fatalf("they ended %v and %v; the folder names %s, the app holds %s", one, two, currentOf(t, a), a.account().rec.Identifier)
@@ -1639,4 +1639,47 @@ func TestTheRailCallsACYFRWhatThePersonDoes(t *testing.T) {
 	if got := a.listed(); !slices.Equal(got, []string{two}) {
 		t.Fatalf("forgotten, %q are listed", got)
 	}
+}
+
+// A Back is an end, as a lock is: a recovery code's sign-in it cut short
+// signs nobody in, though its last answer, the account's name looked up,
+// comes after the Back ended it.
+func TestABackEndsTheSignInItCutShort(t *testing.T) {
+	accounts := accounttest.New(t)
+	ada := newPerson(t, accounts, "ada")
+	a := signingApp(t, accounts, t.TempDir(), false)
+	base := a.Client.Transport
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	looking := make(chan struct{}, 1)
+	a.Client.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
+		if !strings.HasSuffix(r.URL.Path, "/handle") {
+			return base.RoundTrip(r)
+		}
+		looking <- struct{}{}
+		// The lookup answers once what it was asked for ended, or late.
+		select {
+		case <-r.Context().Done():
+		case <-time.After(2 * time.Second):
+		}
+		return nil, context.Canceled
+	})
+	proof := a.ways(t)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		a.press("/code", url.Values{"way": {shell.WaySignIn}, "code": {ada.code}, "proof": {proof}})
+	}()
+	select {
+	case <-looking:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the sign-in never looked up the account's name")
+	}
+	a.press("/back", url.Values{"way": {shell.WaySignIn}})
+	<-done
+	if a.account() != nil {
+		t.Fatalf("Back's cut sign-in signed %+v in", a.account().rec)
+	}
+	a.quiet(t)
 }

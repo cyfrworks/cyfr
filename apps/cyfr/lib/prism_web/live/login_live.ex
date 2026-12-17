@@ -10,10 +10,11 @@ defmodule PrismWeb.LoginLive do
   mints a sign-in request bound to this browser, by its session's forgery
   token (`Sanctum.SignIn.request/4`), and the page sends the browser to the
   account pages with it (`account:hop`, the system layer's hop), at the
-  sign page or the new-account page. Minting
-  is bounded per address, one bound for the whole server whichever CYFR
-  the page is at, before anything else is read; an
-  opening that does not hold the lease mints nothing.
+  sign page or the new-account page. Minting is bounded per address by
+  the one bound on sign-ins begun from an address, for the whole server
+  whichever CYFR the page is at (`Sanctum.SignIn.request/4`'s `:source`),
+  in which a device's hello at the browser address counts too; an opening
+  that does not hold the lease mints nothing.
 
   **The return.** The account pages send the browser back to `/login`
   with the answer in the fragment, which never reaches a server. The
@@ -102,17 +103,10 @@ defmodule PrismWeb.LoginLive do
 
   alias PrismWeb.Ops
 
-  # Requests per address: the page is reached over the LiveView socket,
-  # which passes no rate-limit plug, so this is its per-address bound, one
-  # for the whole server whichever CYFR the page is at, before any
-  # directory is read.
-  @starts 30
-  @window_ms 60_000
   @ticket_ttl_ms 60_000
   @not_owner "This server is not accepting sign-ins right now. Try again in a moment."
   @lost "This browser holds no such sign-in, so nobody was signed in. Start again below."
   @unavailable "The server could not sign you in just now. Try again."
-  @rate_limited "Too many sign-ins from here. Try again in a minute."
   @signed_in_already "This browser is signed in already, from another tab."
   # A terms version the account service names: the module doc's rule.
   # How long the act's success waits for the terms' read before it shows
@@ -229,16 +223,14 @@ defmodule PrismWeb.LoginLive do
       not is_binary(socket.assigns.browser_binding) ->
         {:error, @lost}
 
-      Prima.RateLimiter.check({:sign_in, socket.assigns.client_ip}, @starts, @window_ms) != :ok ->
-        {:error, @rate_limited}
-
       true ->
         case Sanctum.SignIn.request(
                socket.assigns.instance,
                :sign_in,
                {:browser, socket.assigns.browser_binding},
                page: page,
-               entry: socket.assigns.entry
+               entry: socket.assigns.entry,
+               source: socket.assigns.client_ip
              ) do
           {:ok, %{url: url}} -> {:ok, url}
           {:error, reason} -> {:error, sentence(reason)}

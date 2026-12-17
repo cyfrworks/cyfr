@@ -1664,6 +1664,12 @@ defmodule Prima.Refusal do
       {:not_found,
        "This invitation can no longer be used. Ask whoever invited you for a new one."}
 
+  # More sign-ins begun from one address than its one bound takes
+  # (`Sanctum.SignIn.request/4`): a page's or a device's at the browser
+  # address alike.
+  defp row(:sign_ins_from_here),
+    do: {:rate_limited, "Too many sign-ins from here. Try again in a minute."}
+
   # A handle the registry answers no one for, a reserved one included.
   defp row(:handle_not_found),
     do: {:not_found, "No one has that @name yet: check the spelling, or ask them to get one."}

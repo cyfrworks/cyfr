@@ -2094,7 +2094,7 @@ func (s *Shell) connect(ctx context.Context, key *holder.Key) error {
 		return err
 	}
 	if s.cfg.SignIn != nil {
-		if err := s.cfg.SignIn.Opened(s.rec, key); err != nil {
+		if err := s.cfg.SignIn.Opened(ctx, s.rec, key); err != nil {
 			return err
 		}
 		s.key = nil
@@ -2152,12 +2152,13 @@ func (s *Shell) connect(ctx context.Context, key *holder.Key) error {
 		var refused *refusal.Error
 		switch {
 		case !errors.As(err, &refused):
-		case admission["invitation"] != nil && s.here.ClientID != "":
-			// A client of this CYFR's whose certificate is gone: whatever
-			// comes of the code, it says hello once more without it, the
-			// door deciding, and the person is told what came of the code.
-			// One refused for good is dropped, one paused kept for later:
-			// set aside, so the admission spends nothing.
+		case admission["invitation"] != nil:
+			// A code that cannot be used keeps nobody outside who is in:
+			// whatever comes of it, the hello is said once more without it,
+			// the door deciding, and the person is told what came of the
+			// code. One refused for good is dropped, never sent again; one
+			// paused is kept for later, as the setup token is: set aside,
+			// so the admission spends nothing.
 			told = refused
 			if !refused.Pause() {
 				s.dropInvitation()
@@ -2168,15 +2169,14 @@ func (s *Shell) connect(ctx context.Context, key *holder.Key) error {
 			s.cfg.Invitation = kept
 			if err != nil {
 				// Nothing opened: what came of the code is the answer. The
-				// door's own stands only for a hello that brought none.
+				// door's own stands only for a hello that brought none. A
+				// CYFR that refused the code for good and never let this
+				// device in is taken off the list the code put it on.
 				err = refused
+				if !refused.Pause() {
+					_ = s.cfg.Clients.Unlist(s.current)
+				}
 			}
-		case admission["invitation"] != nil && !refused.Pause():
-			// The CYFR answered the hello its invitation came in with a
-			// refusal that does not pass (the invitation no longer good,
-			// among them): the code is dropped now, never sent again. After
-			// a pause it is kept, as the setup token is.
-			s.dropInvitation()
 		case admission["setup"] != nil && !refused.Pause() && s.here.Link != "":
 			// A setup link's token, pasted at a CYFR that may be set up
 			// already. Its refusal carries no class of its own to drop the
@@ -2227,7 +2227,14 @@ func (s *Shell) hello(admission map[string]any) Hello {
 func (s *Shell) dropInvitation() {
 	code := s.cfg.Invitation
 	s.cfg.Invitation = ""
-	_ = s.cfg.Clients.Update(func(c *ClientRecord) bool { return c.spend(code) })
+	_ = s.keep(func(c *ClientRecord) bool { return c.spend(code) })
+}
+
+// keep writes change to this CYFR's entry while this shell's generation
+// runs, decided in the write's hold: what a lock or a sign-out ended
+// writes nothing.
+func (s *Shell) keep(change func(*ClientRecord) bool) error {
+	return s.cfg.Clients.Update(func(c *ClientRecord) bool { return s.current() && change(c) })
 }
 
 // RevokedSentence is what a device is told when the CYFR ends its standing
@@ -2286,7 +2293,7 @@ func (s *Shell) admitted(a Admitted) error {
 	s.cfg.SetupToken = func(context.Context) (string, http.RoundTripper) { return "", nil }
 	code := s.cfg.Invitation
 	s.cfg.Invitation = ""
-	return s.cfg.Clients.Update(func(c *ClientRecord) bool {
+	return s.keep(func(c *ClientRecord) bool {
 		c.ClientID, c.Certificate = a.ClientID, a.Certificate
 		c.spend(code)
 		return true

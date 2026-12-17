@@ -387,6 +387,22 @@ test("Forget is a row's menu, which main draws; confirmed, the CYFR open is left
   assert.deepEqual(step(onBox, {type: "forget-confirmed", home: BOB}).do, [{send: {type: "forget", fields: {home: BOB}}}], "another, on the box")
 })
 
+// A press on the rail that goes somewhere, while a departure runs, is
+// where that departure goes once it ends, and sends no second leave: the
+// last press wins. A lock that is no departure takes none.
+test("presses on the rail while a departure runs: the last is where it goes, with one leave", () => {
+  const CAROL = "https://carol.example"
+  const leaving = run([...open, selects(BOB)]).s
+  const plus = step(leaving, railed("/rail/connect"))
+  assert.deepEqual([plus.state.name, plus.allow, plus.do, plus.state.then], ["locking", false, [], {way: "add"}])
+  const done = run([...open, selects(BOB), railed("/rail/connect"), selects(CAROL), parted(1), leftOf(1)])
+  assert.equal(done.effects.filter((e) => e.send?.type === "leave").length, 1, "one leave")
+  assert.deepEqual([done.s.name, done.effects.at(-1)], ["chooser", {chooser: [], connect: CAROL}])
+  const locking = run([...open, locked()]).s
+  assert.deepEqual([step(locking, selects(BOB)).do, step(locking, selects(BOB)).state], [[], locking], "a lock takes none")
+  assert.deepEqual(step(leaving, railed("/rail/update")).do, [], "Update CYFR waits for the departure's end")
+})
+
 // A Connect cyfr never commits, refused, leaves main at its proposal: the
 // rail takes every press there, each leaving the proposal as one leaves a
 // CYFR open, so a CYFR that refuses can be pressed, added to or forgotten.
@@ -482,7 +498,7 @@ test("the rail's page loads nothing, and only its own top frame's presses act", 
     assert.ok(!r.do.some((x) => x.send || x.close || x.menu || x.chooser), `${what}: ${JSON.stringify(r.do)}`)
   }
   for (const before of [[], [...open, selects(BOB)]]) {
-    assert.deepEqual(step(run(before).s, selects(BOB)).do, [], "not while cyfr starts or a departure waits")
+    assert.deepEqual(step(run(before).s, selects(BOB)).do, [], "nothing done while cyfr starts, or a departure waits")
   }
 })
 

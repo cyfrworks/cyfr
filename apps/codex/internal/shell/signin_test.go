@@ -82,7 +82,7 @@ func signingInAt(t *testing.T, home *fakeHome, dir string, edit func(*Config)) (
 				}
 				return got.kept, nil
 			},
-			Opened: func(rec *holder.Record, key *holder.Key) error {
+			Opened: func(_ context.Context, rec *holder.Record, key *holder.Key) error {
 				got.opened, got.key = append(got.opened, rec), key
 				return nil
 			},
@@ -716,7 +716,7 @@ func TestSignIn_TheLockedAccountsPageOpensItOrSignsOut(t *testing.T) {
 	left := 0
 	locked := newBoxAt(t, home, b.dir, home.accounts.URL(), func(c *Config) {
 		c.Address, c.SetupToken = "", nil
-		c.SignIn = &SignIn{Leave: func() { left++ }, Opened: func(rec *holder.Record, key *holder.Key) error { got.key = key; return nil }}
+		c.SignIn = &SignIn{Leave: func() { left++ }, Opened: func(_ context.Context, rec *holder.Record, key *holder.Key) error { got.key = key; return nil }}
 	})
 	if page := locked.page(); !strings.Contains(page, "Unlock CYFR as @ada") || !strings.Contains(page, `action="/signout"`) ||
 		strings.Contains(page, `action="/back"`) {

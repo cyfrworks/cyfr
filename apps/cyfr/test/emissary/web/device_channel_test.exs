@@ -2411,6 +2411,29 @@ defmodule Emissary.Web.DeviceChannelTest do
       assert installs() == []
     end
 
+    # The browser address has one bound on sign-ins begun from an address
+    # (`Sanctum.SignIn.request/4`): a device's hello there counts in it as
+    # a page's start does, and once it is spent is refused as the page is.
+    test "at the browser address a device's hello is refused once that address's sign-in " <>
+           "starts are spent, as the page's start is",
+         %{account: account, key: key} do
+      Cyfr.Test.SanctumValues.browser!({:domain, "https://cyfr.example"})
+      Prima.Test.RateLimiter.reset!()
+      on_exit(fn -> Prima.Test.RateLimiter.reset!() end)
+      info = transport_info(%{}, :proxy)
+      source = Sanctum.ClientIp.from_connect_info(info.connect_info)
+      for _ <- 1..30, do: Prima.RateLimiter.check({:sign_in, source}, 30, 60_000)
+
+      assert {:stop, :normal, {_code, _close}, [{:text, json}], _state} =
+               send_frame(channel(info), hello_message(account, key, nil))
+
+      assert {:refused, %{error: %{"class" => "rate_limited", "message" => sentence}}} =
+               decoded(json)
+
+      assert sentence == "Too many sign-ins from here. Try again in a minute."
+      assert device_clients() == []
+    end
+
     # Decided (#4406): the device road admits no one the page's road at the
     # same entry refuses. A browser invitation's code through the tunnel
     # with the peer of an installation standing on its install row is

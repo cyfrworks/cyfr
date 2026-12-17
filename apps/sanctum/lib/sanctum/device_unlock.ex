@@ -32,7 +32,7 @@ defmodule Sanctum.DeviceUnlock do
   entry, or on the tunnel with no peer, a hello under an invitation's
   code is refused `:invitation_invalid` before anything is held, whatever
   the code is.
-  `hello/5` answers a `sign_in` request (`Prima.SignIn`) bound to the
+  `hello/6` answers a `sign_in` request (`Prima.SignIn`) bound to the
   channel that asked, by the client id it reserved for the device, and
   held for the key, holder and name the hello named, at the channel's
   entry (`Sanctum.SignIn.request/4`); a setup token that does not open
@@ -149,29 +149,34 @@ defmodule Sanctum.DeviceUnlock do
 
   @doc """
   Answer a device's hello on the channel that reserved `client_id` for it,
-  at the channel's `entry`, through its tunnel `peer` there or none, with
-  a `sign_in` request held for that channel and the hello's key (the
-  module doc). Refusals: `:setup_closed` (a setup token that does not open
-  setup now), `:invitation_invalid` (an invitation's code on the loopback
-  entry, or on the tunnel with no peer), `{:invalid_argument, sentence}`,
-  `:unavailable`.
+  at the channel's `entry`, through its tunnel `peer` there or none, from
+  `source`, the address it connects from, with a `sign_in` request held
+  for that channel and the hello's key (the module doc). At the browser
+  address a hello is a sign-in begun from `source` as a page's is, in the
+  one bound on starts (`Sanctum.SignIn.request/4`). Refusals:
+  `:setup_closed` (a setup token that does not open setup now),
+  `:invitation_invalid` (an invitation's code on the loopback entry, or on
+  the tunnel with no peer), `:sign_ins_from_here`,
+  `{:invalid_argument, sentence}`, `:unavailable`.
   """
   @spec hello(
           Prima.Instance.t(),
           String.t(),
           hello(),
           Sanctum.entry() | nil,
-          Sanctum.ClientIp.peer() | nil
+          Sanctum.ClientIp.peer() | nil,
+          term()
         ) ::
           {:ok, Prima.SignIn.t()} | {:error, term()}
-  def hello(instance, client_id, hello, entry, peer \\ nil)
+  def hello(instance, client_id, hello, entry, peer \\ nil, source \\ nil)
 
   def hello(
         %Prima.Instance{} = instance,
         "pcl_" <> _ = client_id,
         %{kid: kid, identifier: identifier, holder_kind: holder_kind, display_name: name} = hello,
         entry,
-        peer
+        peer,
+        source
       ) do
     with :ok <- named(kid, identifier, holder_kind, name),
          {:ok, admission} <- admission(instance, Map.get(hello, :admission), entry, peer),
@@ -182,13 +187,14 @@ defmodule Sanctum.DeviceUnlock do
              holder_kind: holder_kind,
              display_name: name,
              admission: admission,
-             entry: entry
+             entry: entry,
+             source: if(entry == :proxy, do: source)
            ) do
       {:ok, request}
     end
   end
 
-  def hello(%Prima.Instance{}, _client_id, _hello, _entry, _peer), do: unnamed()
+  def hello(%Prima.Instance{}, _client_id, _hello, _entry, _peer, _source), do: unnamed()
 
   defp named(kid, identifier, holder_kind, name) do
     if Encoding.digest?(kid) and Encoding.identifier?(identifier) and

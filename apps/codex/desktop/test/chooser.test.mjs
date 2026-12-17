@@ -1227,10 +1227,10 @@ test("a link's CYFR not letting this computer in shows its request and asks agai
   assert.deepEqual([$("join").hidden, $("choose").hidden], [true, false])
 })
 
-// A link's CYFR is joined at its Connect, the person's own press, with
-// nothing asked after it: while it works the page says, as text, the account
-// it joins as, which cyfr's first read names; an address typed says only that
-// it connects.
+// A link's CYFR, or the one an invitation at its browser address names, is
+// joined at its Connect, the person's own press, with nothing asked after
+// it: while it works the page says, as text, the account it joins as, which
+// cyfr's first read names; an address typed says only that it connects.
 test("a link's Connect joins at once, saying whom it joins as while it works", async () => {
   const LINK = "cyfr://link/1/4000/tcabc"
   const PRIVATE = "http://h-xeypbemm44chehc5.localhost:4000"
@@ -1246,6 +1246,13 @@ test("a link's Connect joins at once, saying whom it joins as while it works", a
   answer(join)
   await settled()
   assert.deepEqual([$("join").hidden, $("choose").hidden], [false, true], "its request, until it lets this computer in")
+
+  // An invitation at a CYFR's browser address joins as the account too.
+  const invited = await chooser("", {account: "@ada"}, OPEN, APP, {setup: {"/bootstrap/connect": [new Promise(() => {})]}})
+  invited.$("address").value = invitationAt
+  invited.$("connect").fire("submit")
+  await settled()
+  assert.equal(invited.$("notice").textContent, "Connecting as @ada\u2026", "an invitation for a browser or a phone")
 
   const typed = await chooser("", {account: "@ada"}, OPEN, APP, {setup: {"/bootstrap/connect": [new Promise(() => {})]}})
   typed.$("address").value = "cyfr.example.com"
@@ -1465,9 +1472,11 @@ const given = {
 const READ = "The link from the code is in the field above. Press Connect."
 const said = ($) => [$("read").textContent, $("read").className ?? ""]
 
-// What the page said of the field's text goes as the field changes: the
-// line under it from a code read, and the notice of a Connect refused.
-test("the line under Connect's field and the notice go once the field is changed, typed into or pasted over", async () => {
+// What the page said of the field's text goes as the field changes, by a
+// key, a paste or a picture's link: the line under it from a code read,
+// the notice of a Connect refused, and Try again, which would ask for the
+// text before. The box's screen, which has no reader, throws nothing.
+test("a field changed takes away all that spoke of the text before: the line under it, the notice and Try again, on the box too", async () => {
   for (const [how, change] of Object.entries({typed: ($) => $("address").type("x"), pasted: ($) => $("address").paste("cyfr.example.com")})) {
     const {$, went} = await chooser("", {})
     given.dropped($, went, file(codePicture(vector.codes[0].rows)))
@@ -1477,13 +1486,35 @@ test("the line under Connect's field and the notice go once the field is changed
     assert.deepEqual(said($), ["", ""], how)
   }
   const REFUSED = "This invitation can no longer be used. Ask whoever invited you for a new one."
-  const {$} = await chooser("", {}, {error: REFUSED})
-  $("address").value = "cyfr://link/1/4000/tcabc"
-  $("connect").fire("submit")
+  const refused = await chooser("", {}, {error: REFUSED})
+  refused.$("address").value = "cyfr://link/1/4000/tcabc"
+  refused.$("connect").fire("submit")
   await settled()
-  assert.equal($("notice").textContent, REFUSED)
-  $("address").type("d")
-  assert.equal($("notice").textContent, "", "the refusal said of the text before")
+  assert.equal(refused.$("notice").textContent, REFUSED)
+  refused.$("address").type("d")
+  assert.equal(refused.$("notice").textContent, "", "the refusal said of the text before")
+
+  const resumed = await chooser("", {cyfr: HOME, resume: HOME}, {error: "It refused."})
+  await settled()
+  assert.deepEqual([resumed.$("reopen").hidden, resumed.$("notice").textContent], [false, "It refused."])
+  resumed.$("address").type("x")
+  assert.deepEqual([resumed.$("reopen").hidden, resumed.$("notice").textContent], [true, ""], "Try again of the CYFR before")
+
+  const pictured = await chooser("", {}, {error: REFUSED})
+  pictured.$("address").value = "https://old.example"
+  pictured.$("connect").fire("submit")
+  await settled()
+  given.dropped(pictured.$, pictured.went, file(codePicture(vector.codes[0].rows)))
+  await settled()
+  assert.deepEqual([pictured.$("address").value, pictured.$("notice").textContent, said(pictured.$)], [vector.link, "", [READ, ""]],
+    "a picture's link in place of the text refused")
+
+  const onBox = await chooser("", {}, {error: REFUSED}, BOX)
+  onBox.$("address").value = "https://old.example"
+  onBox.$("connect").fire("submit")
+  await settled()
+  onBox.$("address").type("x")
+  assert.equal(onBox.$("notice").textContent, "", "on the box")
 })
 
 // The link the terminal and Ways in show as a code reaches the field as a

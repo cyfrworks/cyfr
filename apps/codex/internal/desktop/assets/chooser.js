@@ -84,13 +84,14 @@ let called="";
 function opens(name){if(main.box)return;$("choose").hidden=true;$("wait").hidden=false;$("which").textContent=name}
 function reopen(at,again){$("address").value=at;$("reopen").hidden=true;opens(called||at);if(!again)say(main.box?"Connecting\u2026":"");joinAt={address:at,kept:true};held(post("/bootstrap/connect",joinAt)).then(a=>{if(a.error&&a.retry&&!main.box){say(a.error+" The app keeps trying.",true);setTimeout(()=>reopen(at,true),3000);return}if(a.error){$("reopen").hidden=false;$("reopen").onclick=()=>reopen(at)}connected(a)})}
 function box(){$("reopen").hidden=true;say("Opening This box\u2026");held(post("/bootstrap/box",{})).then(a=>{if(a.error){$("reopen").hidden=false;$("reopen").onclick=box}connected(a)})}
-// A link's CYFR is joined at its Connect, the person's own press, as the
-// account signed in (me), which the page says while it works, on one line
-// however long the name: until the answer, also where the press came before
+// A link's CYFR, or one an invitation at its address names (JOINS), is
+// joined at its Connect, the person's own press, as the account signed in
+// (me), which the page says while it works, on one line however long the
+// name: until the answer, also where the press came before
 // cyfr's first read named the account (pressed). Where a link was not whole,
 // and only there, the page says where to find it again (again).
-let pressed=null;
-function saying(){say(me&&/^\s*cyfr:/i.test(pressed)?"Connecting as "+me+"\u2026":"Connecting\u2026");$("notice").className="one"}
+const JOINS=/^\s*(cyfr:|https?:\/\/[^\s\/?#]+\/invite#)/i;let pressed=null;
+function saying(){say(me&&JOINS.test(pressed)?"Connecting as "+me+"\u2026":"Connecting\u2026");$("notice").className="one"}
 function connect(address){$("reopen").hidden=true;pressed=address;saying();joinAt={address};held(post("/bootstrap/connect",joinAt)).then(a=>{pressed=null;connected(a.unread?{...a,again:again(address)}:a)})}
 // Where to find a link again, by what its text says it is: a CYFR's own
 // link, which a command prints again on the computer that runs it; an
@@ -113,9 +114,11 @@ $("connect").addEventListener("submit",e=>{e.preventDefault();connect($("address
 // Connect is in flight takes none. A filled field shown selected would not
 // hold, since a click in it drops the selection.
 $("address").addEventListener("paste",()=>$("address").select());
-// What the page said of what the field held, the line under it and the
-// notice, goes as the field changes: it would speak of another text.
-$("address").addEventListener("input",()=>{told("");say("")});
+// What the page said of what the field held goes as the field changes, by a
+// key or a picture's link: the notice, the line under it and Try again,
+// which would act on the text before.
+function cleared(){say("");told("");$("reopen").hidden=true}
+$("address").addEventListener("input",cleared);
 // The code reader: a picture of a CYFR's code dropped on the page, pasted
 // or chosen, or the camera's frames, read here by jsQR, which this script
 // carries (jsqr.js), so nothing is fetched to read one. What a code holds
@@ -137,11 +140,11 @@ $("address").addEventListener("input",()=>{told("");say("")});
 // page moved on says nothing.
 const NOLINK="That code is no CYFR link. A CYFR you are in opens by its address too: type it above.";
 const LARGEST=20e6,SIDE=1600;let stream=null,watch=0;
-function told(t,bad){$("read").textContent=t||"";$("read").className=bad?"bad":""}
+function told(t,bad){const r=$("read");if(r){r.textContent=t||"";r.className=bad?"bad":""}}
 function decoded(source,w,h){try{const s=Math.min(1,SIDE/Math.max(w,h)),c=document.createElement("canvas");c.width=Math.max(1,Math.round(w*s));c.height=Math.max(1,Math.round(h*s));
 const g=c.getContext("2d",{willReadFrequently:true});g.drawImage(source,0,0,c.width,c.height);const r=jsQR(g.getImageData(0,0,c.width,c.height).data,c.width,c.height);return r?r.data:null}catch{return null}}
-function took(text){if($("connecting").disabled)return false;if(!/^\s*(cyfr:|https?:\/\/[^\s\/?#]+\/invite#)/i.test(text)){told(NOLINK,true);return false}
-shut();$("address").value=text.trim();told("The link from the code is in the field above. Press Connect.");return true}
+function took(text){if($("connecting").disabled)return false;if(!JOINS.test(text)){told(NOLINK,true);return false}
+shut();$("address").value=text.trim();cleared();told("The link from the code is in the field above. Press Connect.");return true}
 function picture(file){if(!file||$("connecting").disabled)return;if(file.size>LARGEST){told("That picture is over 20 MB. Use a smaller one.",true);return}told("Reading the picture\u2026");
 createImageBitmap(file).then(b=>{const t=decoded(b,b.width,b.height);b.close();return t},()=>undefined).then(t=>{if($("connecting").disabled||!connectShown())told("");
 else if(t===undefined)told("That file is not a picture the app can open.",true);else if(t==null)told("No code could be read in that picture. Use one with the whole code in it, in focus.",true);else took(t)})}

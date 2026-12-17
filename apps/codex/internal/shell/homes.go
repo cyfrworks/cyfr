@@ -73,10 +73,12 @@ func ownFolder(name string) (string, error) {
 // once that hello is admitted or refused for good (spend), with the entry,
 // for a newer invitation's, or once it is older than any invitation lives
 // (InvitationLife), when the CYFR never answered for it. It is never shown
-// or logged: the list's file is this user's alone (Homes). Name is what
-// this computer calls that CYFR, the
-// person's own name for it or the one it was given as it was added
-// (HomeList.name), "" for a folder's, which its folder names.
+// or logged: the list's file is this user's alone (Homes). Admitted is that
+// the CYFR let this device in under the entry once, kept when its client
+// goes (forget, Homes.Readmit): an entry never let in goes with the
+// invitation it came with (Selection.Unlist). Name is what this computer
+// calls that CYFR, the person's own name for it or the one it was given as
+// it was added (HomeList.name), "" for a folder's, which its folder names.
 type ClientRecord struct {
 	Project     string          `json:"project,omitempty"`
 	Link        string          `json:"link,omitempty"`
@@ -86,6 +88,7 @@ type ClientRecord struct {
 	Generation  uint64          `json:"generation"`
 	Name        string          `json:"name,omitempty"`
 	Invited     time.Time       `json:"invited,omitzero"`
+	Admitted    bool            `json:"admitted,omitempty"`
 }
 
 // InvitationLife is how long an invitation lives from the moment it is
@@ -96,9 +99,12 @@ const InvitationLife = 7 * 24 * time.Hour
 // ClientStore keeps this device's ClientRecord at one CYFR. Update reads
 // the record, lets change edit it and writes it in one step, when change
 // answers true, so no writer saves a copy read before another's write.
+// Unlist takes the entry off the list where that CYFR never let this device
+// in under it, while still answers true in the write's hold.
 type ClientStore interface {
 	Load() (ClientRecord, error)
 	Update(change func(*ClientRecord) bool) error
+	Unlist(still func() bool) error
 }
 
 // HomesVersion is the one version of the list's file; a file of another
@@ -340,7 +346,7 @@ func (f Homes) Update(change func(*HomeList) bool) error {
 // add puts rec in the list at home as a new entry, moving the count.
 func (l *HomeList) add(home string, rec ClientRecord) ClientRecord {
 	l.Generations++
-	rec.Generation = l.Generations
+	rec.Generation, rec.Admitted = l.Generations, rec.Admitted || rec.ClientID != ""
 	l.Homes[home] = rec
 	delete(l.Gone, home)
 	return rec
@@ -491,7 +497,7 @@ func (s *Selection) Update(change func(*ClientRecord) bool) error {
 			if !change(&cur) {
 				return false
 			}
-			cur.Generation = before.Generation
+			cur.Generation, cur.Admitted = before.Generation, before.Admitted || cur.ClientID != ""
 			if admitted(before, cur) {
 				l.Generations++
 				cur.Generation = l.Generations
@@ -510,6 +516,23 @@ func (s *Selection) Update(change func(*ClientRecord) bool) error {
 		s.bind(*written)
 	}
 	return err
+}
+
+// Unlist takes the selected CYFR's entry off the list, decided in the
+// write's hold: only while still answers true there, the list holds the
+// entry the selection is bound to, and that CYFR never let this device in
+// under it (Admitted). A folder's entry stays.
+func (s *Selection) Unlist(still func() bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.file.Update(func(l *HomeList) bool {
+		cur, held := l.Homes[s.home]
+		if !held || l.at(s.home) != s.bound || cur.Admitted || cur.ClientID != "" || cur.Project != "" || !still() {
+			return false
+		}
+		l.remove(s.home)
+		return true
+	})
 }
 
 // bind binds the selection to its entry as its own write left it on disk.

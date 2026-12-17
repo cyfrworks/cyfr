@@ -6,6 +6,7 @@ package shell
 import (
 	"context"
 	"errors"
+	"fmt"
 	"html/template"
 	"io/fs"
 	"os"
@@ -48,8 +49,9 @@ type SignIn struct {
 	// Return is the key's record of the account kept here by the name
 	// handle, which its page then opens.
 	Return func(ctx context.Context, handle string) (*holder.Record, error)
-	// Opened takes key, open, and rec, whose account lists it.
-	Opened func(rec *holder.Record, key *holder.Key) error
+	// Opened takes key, open, and rec, whose account lists it, for the
+	// action ctx belongs to (Ended).
+	Opened func(ctx context.Context, rec *holder.Record, key *holder.Key) error
 	// Leave signs the locked account out; nil where none is signed in.
 	Leave func()
 }
@@ -293,7 +295,7 @@ func (s *Shell) returning(ctx context.Context, handle string, secret []byte) (wa
 	if err != nil {
 		return rec
 	}
-	if err := s.cfg.SignIn.Opened(rec, key); err != nil {
+	if err := s.cfg.SignIn.Opened(ctx, rec, key); err != nil {
 		key.Erase()
 		s.say("%s", s.sentence(err))
 		return rec
@@ -301,17 +303,20 @@ func (s *Shell) returning(ctx context.Context, handle string, secret []byte) (wa
 	return nil
 }
 
-// startOver gives up what the pages were making, its key and its record
-// with it, so that the first page is shown again. An account its recovery
-// code was saved for stays at the account service, and that code signs in
-// to it.
-func (s *Shell) startOver(ctx context.Context) {
-	_, give, ok := s.take(ctx)
-	if !ok {
-		return
-	}
-	defer give()
-	if s.cfg.SignIn.Leave != nil || !s.current() {
+// back is the person's Back on the sign-in's pages, an end of all begun on
+// them as a lock is (Lock): it ends the generation before it takes the
+// shell, so it waits for no action, and nothing begun before it signs
+// anybody in (Ended). What the pages were making is then given up, its key
+// and its record with it, so that the first page is shown again. An account
+// its recovery code was saved for stays at the account service, and that
+// code signs in to it.
+func (s *Shell) back() {
+	ended, _ := s.end(nil)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	defer ended()
+	s.notice, s.unreached = "", 0
+	if s.cfg.SignIn.Leave != nil {
 		return
 	}
 	if s.key != nil {
@@ -324,13 +329,17 @@ func (s *Shell) startOver(ctx context.Context) {
 	}
 	for _, path := range []string{s.attemptPath(), s.cfg.Record} {
 		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			s.say("This computer could not give up what it was making (%v).", err)
+			s.notice = fmt.Sprintf("This computer could not give up what it was making (%v).", err)
 			return
 		}
 	}
 	s.rec, s.unfinished = nil, nil
 	s.again, s.unused = false, false
 }
+
+// Ended is whether the action ctx belongs to began before a lock or a Back
+// ended its generation: what it began signs nobody in and opens nothing.
+func Ended(ctx context.Context) bool { return stale(ctx) }
 
 // Open opens this CYFR for the app, which holds its account's key open
 // (Config.Held): the channel connected under it, and the address that signs

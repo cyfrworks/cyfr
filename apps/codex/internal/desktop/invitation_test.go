@@ -236,64 +236,161 @@ func TestACodeKeptPastAnInvitationsLifeGoes(t *testing.T) {
 	}
 }
 
-// A CYFR whose hello refuses the invitation a press brought, for good, the
-// code dropped, is taken off the list that press put it on where it never
-// let this computer in: its row would refuse every press. One that let this
-// computer in once stays, with its menu, and so does one whose code waits
-// for a later press.
-func TestARefusedInvitationListsNoCYFRItNeverLetIn(t *testing.T) {
+// A CYFR its shell took off the list while it opened nothing, as a code
+// refused for good takes one that never let this device in
+// (shell.ClientStore.Unlist), is gone from every rail at once: a read that
+// waits for the list's next change is answered without it.
+func TestACYFRItsShellTookOffTheListGoesFromEveryRail(t *testing.T) {
 	refused := &refusal.Error{Class: "forbidden", Message: "This invitation can no longer be used. Ask whoever invited you for a new one."}
-	for name, c := range map[string]struct{ before, drops, listed bool }{
-		"never let in, refused for good": {before: false, drops: true, listed: false},
-		"let in once, refused for good":  {before: true, drops: true, listed: true},
-		"never let in, kept for later":   {before: false, drops: false, listed: true},
+	la := newLinkedApp(t, t.TempDir())
+	text, l := linkVector(t, "invite")
+	home := l.Public().Address(l.Port)
+	la.in.Store(true)
+	// The shell's hello refused for good: its entry goes from the list as
+	// the shell's Unlist takes it.
+	openAt = func(*shell.Shell, context.Context) (string, error) {
+		_ = la.homes().Forget(home)
+		return "", refused
+	}
+	waiting := make(chan railList, 1)
+	done := la.connect(t, "/bootstrap/connect", paste(text))
+	if m := la.next(t); m.Type != TypeHome {
+		t.Fatalf("main heard %+v", m)
+	}
+	shown := la.rail(t, 0)
+	if len(shown.CYFRs) != 1 {
+		t.Fatalf("the rail shows %+v while it opens", shown)
+	}
+	go func() { waiting <- la.rail(t, shown.Seq) }()
+	la.ready(home)
+	if got := answered(t, done); got.Error != refused.Message || got.Join != nil || got.Next != "" {
+		t.Fatalf("the invitation answered %+v", got)
+	}
+	select {
+	case next := <-waiting:
+		if len(next.CYFRs) != 0 {
+			t.Fatalf("the rail shows %+v", next)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no rail heard that the CYFR went")
+	}
+}
+
+// askHeld is a tunnel whose asks wait until release, then answer the
+// press's cancellation, as an ask a sign-out ended answers it.
+type askHeld struct {
+	*tunnelTo
+	asking  chan struct{}
+	release chan struct{}
+}
+
+func (f *askHeld) Ask(ctx context.Context) error {
+	f.asking <- struct{}{}
+	<-f.release
+	return context.Canceled
+}
+
+// What a Connect does to the list it does for the account it was pressed
+// under, and only where the CYFR answered: an invitation's press that a
+// sign-out cancelled while it asked leaves the list of the account signed in
+// since as it was, its own entry at the same CYFR included.
+func TestAConnectCancelledBySignOutChangesNoOtherAccountsList(t *testing.T) {
+	la := newLinkedApp(t, t.TempDir())
+	plain, l := linkVector(t, "")
+	home := l.Public().Address(l.Port)
+	_, il := linkVector(t, "invite")
+	invite := l
+	invite.Role, invite.Secret = link.Invite, il.Secret
+
+	la.SignOut()
+	la.next(t)
+	la.signsInAs(t, "bob")
+	if got := la.post(t, "/bootstrap/connect", paste(plain)); got.Join == nil {
+		t.Fatalf("bob's link answered %+v", got)
+	}
+	bobs := la.homes()
+	la.SignOut()
+	la.next(t)
+	la.signsInAs(t, "ada")
+
+	held := &askHeld{asking: make(chan struct{}), release: make(chan struct{})}
+	tunnelOf := la.Tunnel
+	la.Tunnel = func(l link.Link, key string) (Tunnel, error) {
+		f, err := tunnelOf(l, key)
+		held.tunnelTo = f.(*tunnelTo)
+		return held, err
+	}
+	done := la.connect(t, "/bootstrap/connect", paste(invite.String()))
+	<-held.asking
+	la.SignOut()
+	la.next(t)
+	la.signsInAs(t, "bob")
+	close(held.release)
+	if got := answered(t, done); got.Next != "" || got.Join != nil {
+		t.Fatalf("the cancelled press answered %+v", got)
+	}
+	list, err := bobs.Load()
+	if _, held := list.Homes[home]; err != nil || !held || la.homes() != bobs {
+		t.Fatalf("bob's list holds %v at %s (%v)", held, home, err)
+	}
+}
+
+// A CYFR reached by its link that let this computer in before says the one
+// sentence, its request under it, whatever keeps it shut: its pages not
+// answering though its link lets this computer through, or its hello
+// refused, a code kept from an earlier paste refused with it. Only a press
+// that brought an invitation is told what came of that invitation.
+func TestACYFRThatLetThisComputerInBeforeSaysTheOneSentenceWhateverKeepsItShut(t *testing.T) {
+	refused := &refusal.Error{Class: "not_found", Message: "This invitation can no longer be used. Ask whoever invited you for a new one."}
+	for name, shut := range map[string]func(la *linkedApp){
+		"its pages do not answer": func(la *linkedApp) {
+			la.Discover = func(context.Context, *http.Client, string) (account.Discovered, error) {
+				return account.Discovered{}, account.ErrUnreachable
+			}
+		},
+		"its hello is refused": func(la *linkedApp) {
+			openAt = func(*shell.Shell, context.Context) (string, error) { return "", refused }
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			la := newLinkedApp(t, t.TempDir())
-			text, l := linkVector(t, "invite")
-			home := l.Public().Address(l.Port)
-			if c.before {
-				reach := l
-				reach.Role, reach.Secret = link.Reach, ""
-				if _, _, _, err := la.homes().Join(reach); err != nil {
-					t.Fatal(err)
-				}
-				if err := la.homes().Update(func(hl *shell.HomeList) bool {
-					rec := hl.Homes[home]
-					rec.ClientID = "pcl_1"
-					hl.Homes[home] = rec
-					return true
-				}); err != nil {
-					t.Fatal(err)
-				}
+			home, _ := la.openLinked(t)
+			// Let in, as the shell's admission writes it.
+			if err := la.homes().Update(func(l *shell.HomeList) bool {
+				rec := l.Homes[home]
+				rec.ClientID = "pcl_1"
+				l.Homes[home] = rec
+				return true
+			}); err != nil {
+				t.Fatal(err)
 			}
-			la.in.Store(true)
-			// The shell's hello refused: a refusal for good drops the code
-			// from the entry, as the shell's admission does.
-			openAt = func(*shell.Shell, context.Context) (string, error) {
-				if c.drops {
-					_ = la.homes().Update(func(hl *shell.HomeList) bool {
-						rec := hl.Homes[home]
-						kept, _ := link.ParseLink(rec.Link)
-						kept.Role, kept.Secret = link.Reach, ""
-						rec.Link = kept.String()
-						hl.Homes[home] = rec
-						return true
-					})
+			la.sh.Lock("CYFR stopped answering.")
+			la.next(t)
+			shut(la)
+			pressed := la.connect(t, "/bootstrap/connect", map[string]string{"address": home, "kept": "true"})
+			if name == "its hello is refused" {
+				if m := la.next(t); m.Type != TypeHome {
+					t.Fatalf("main heard %+v", m)
 				}
-				return "", refused
+				la.ready(home)
 			}
-			done := la.connect(t, "/bootstrap/connect", paste(text))
+			if got := answered(t, pressed); got.Error != "" || got.Join == nil || !got.Join.Before {
+				t.Fatalf("the row answered %+v", got)
+			}
+			if name != "its hello is refused" {
+				return
+			}
+			list, _ := la.homes().Load()
+			l, _ := link.ParseLink(list.Homes[home].Link)
+			_, il := linkVector(t, "invite")
+			l.Role, l.Secret = link.Invite, il.Secret
+			brought := la.connect(t, "/bootstrap/connect", paste(l.String()))
 			if m := la.next(t); m.Type != TypeHome {
 				t.Fatalf("main heard %+v", m)
 			}
 			la.ready(home)
-			if got := answered(t, done); got.Error != refused.Message || got.Join != nil || got.Next != "" {
+			if got := answered(t, brought); got.Error != refused.Message || got.Join != nil {
 				t.Fatalf("the invitation answered %+v", got)
-			}
-			list, err := la.homes().Load()
-			if _, held := list.Homes[home]; err != nil || held != c.listed {
-				t.Fatalf("listed %v, want %v (%v)", held, c.listed, err)
 			}
 		})
 	}

@@ -103,13 +103,16 @@ defmodule Sanctum.LinkTest do
 
   describe "joining's bounds" do
     # The test is the link service's open channel, and no key is joining
-    # from another test.
+    # from another test, nor, once it ends, from this one: the places it
+    # fills stay two minutes, which a test after it would find taken.
     setup do
       {user_id, _athanor_id} = person()
       {:ok, _allow} = Sanctum.Door.Store.allow(instance(), "wildcard", "*", user_id)
       :ok = Link.channel_open(instance(), "cyfr://link/1/4000/link-test")
       id = instance().id
-      :sys.replace_state(Link, fn state -> %{state | joining: Map.delete(state.joining, id)} end)
+      none = fn -> :sys.replace_state(Link, &%{&1 | joining: Map.delete(&1.joining, id)}) end
+      on_exit(none)
+      none.()
       unseated!(id)
       %{user_id: user_id}
     end
