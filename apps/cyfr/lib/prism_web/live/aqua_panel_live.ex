@@ -40,7 +40,12 @@ defmodule PrismWeb.AquaPanelLive do
   yet: the handle is asked of the registry first, and one no account holds
   makes nothing; then the thread is made (`shared_thread.create`) and each
   is added (`shared_thread.add`), off the view's process, saying who could
-  not be. The list marks the thread the screen shows, and on the daily
+  not be. A name not on this CYFR gets the group's invitation by that add:
+  its link and QR code are the chat's own box
+  (`PrismWeb.SettingsLive.InvitationLinks.made_link/1`), shown as the
+  group's chat opens, and again whenever it is opened while the panel
+  lasts; a group made after the person left for another thread says so.
+  The list marks the thread the screen shows, and on the daily
   thread's canvas the day the pane shows.
 
   A search box narrows the whole list to the threads whose label holds
@@ -193,6 +198,7 @@ defmodule PrismWeb.AquaPanelLive do
   alias Cyfr.Bus.{ThreadEvent, ThreadListed}
   alias Phoenix.LiveView.JS
   alias PrismWeb.{SharedThreadLive, SystemLayer, ThreadPaneLive}
+  alias PrismWeb.SettingsLive.InvitationLinks
   alias Sanctum.Tenancy.Athanors
 
   @kept_ttl_ms :timer.hours(24)
@@ -287,6 +293,9 @@ defmodule PrismWeb.AquaPanelLive do
       # added there, the person leaves it or turns to another thread, or it
       # is dismissed.
       |> assign(:unadded, [])
+      # The invitation each group made for a name not on this CYFR, by the
+      # group's id, which its chat shows each time it opens.
+      |> assign(:group_links, %{})
       # What the pane was last told, `{room, paste_to}` and in sight.
       |> assign(:told_room, nil)
       |> assign(:told_sight, nil)
@@ -1111,12 +1120,21 @@ defmodule PrismWeb.AquaPanelLive do
          {:ok, %{id: id}} <- call_tool(ctx, "shared_thread.create", %{"title" => title}) do
       people = for person <- picked, do: {person.name, %{"user_id" => person.user_id}}
 
-      unadded =
+      answers =
         for {name, who} <- people ++ invited,
-            {:error, reason} <- [call_tool(ctx, "shared_thread.add", Map.put(who, "thread", id))],
-            do: {name, unadded_reason(reason)}
+            do: {name, call_tool(ctx, "shared_thread.add", Map.put(who, "thread", id))}
 
-      {:ok, %{id: id, title: title, unadded: unadded}}
+      unadded = for {name, {:error, reason}} <- answers, do: {name, unadded_reason(reason)}
+
+      # A name not on this CYFR is not added but invited: the add made the
+      # group's invitation for it, whose link is to send them.
+      link =
+        Enum.find_value(answers, fn
+          {_name, {:ok, %{state: "invited", issued: issued}}} -> InvitationLinks.made(issued)
+          _added_or_refused -> nil
+        end)
+
+      {:ok, %{id: id, title: title, unadded: unadded, link: link}}
     end
   end
 
@@ -1140,13 +1158,17 @@ defmodule PrismWeb.AquaPanelLive do
 
   # A group made is turned to while it is followed; one the person left
   # only joins their list. A refusal is said either way.
-  defp created(socket, creating, {:ok, %{id: id, title: title, unadded: unadded}}) do
-    socket = socket |> assign(:group, nil) |> read_threads()
+  defp created(socket, creating, {:ok, %{id: id, title: title, unadded: unadded, link: link}}) do
+    socket =
+      socket
+      |> assign(:group, nil)
+      |> update(:group_links, &if(link, do: Map.put(&1, id, link), else: &1))
+      |> read_threads()
 
     cond do
       creating == :followed -> socket |> pick_external(id, "chat") |> assign(:unadded, unadded)
-      unadded == [] -> socket
-      true -> said_late(socket, "In #{title}: #{not_added(unadded)}")
+      unadded == [] and link == nil -> socket
+      true -> said_late(socket, "In #{title}: " <> left_behind(unadded, link))
     end
   end
 
@@ -1167,6 +1189,18 @@ defmodule PrismWeb.AquaPanelLive do
   defp not_started(reason), do: error_message(reason)
 
   defp said_late(socket, sentence), do: update(socket, :late, &(&1 ++ [sentence]))
+
+  # What a group made after the person left says: who it could not add,
+  # and the name it invited, whose link its chat shows when opened.
+  defp left_behind(unadded, link) do
+    [
+      not_added(unadded),
+      link &&
+        "@#{link.name} is not on this CYFR yet: open the group to send them its link."
+    ]
+    |> Enum.reject(&is_nil/1)
+    |> Enum.join(" ")
+  end
 
   # The names a new group could not add, each with why.
   defp not_added([]), do: nil
@@ -2654,7 +2688,8 @@ defmodule PrismWeb.AquaPanelLive do
                 %{
                   "thread_id" => @external.id,
                   "entry" => @request_entry,
-                  "peer" => @request_peer
+                  "peer" => @request_peer,
+                  "invited" => @group_links[@external.id]
                 },
                 CyfrWeb.ContextGuard.view_session(@instance)
               )

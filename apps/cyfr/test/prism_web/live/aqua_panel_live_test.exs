@@ -4130,23 +4130,48 @@ defmodule PrismWeb.AquaPanelLiveTest do
     # The list is read when it is shown: a person admitted after the
     # panel mounted shows at its next opening, without a reload, and a
     # read that fails says so and keeps no earlier list as if it were true.
-    test "People is read at each opening: a person admitted since shows, and a failed read says so and shows no list",
+    test "People is read at each opening and at a sign-in: a person admitted since shows, and " <>
+           "a failed read says so and shows no list",
          %{conn: conn} do
+      # The page's session read the door within its bound and is trusted
+      # for it, so the outage below fails the list's own read, not the
+      # session's, which asks the same door.
+      Prima.Test.Env.put_app_env(:sanctum, :caller_memo_ttl_ms, 600_000)
       panel = child!(desktop!(conn), "aqua-panel")
       who = test_user(%{name: "Rory #{System.unique_integer([:positive])}"})
       Sanctum.Test.People.admit!(who.user_id)
       name = Sanctum.Tenancy.Users.public_name(instance(), who.user_id)
+      row = ~s(#aqua-panel-people button[title="Message #{name}"])
 
       render_click(panel, "open", %{})
-      assert has_element?(panel, ~s(#aqua-panel-people button[title="Message #{name}"]), name)
+      assert has_element?(panel, row, name)
       render_click(panel, "close", %{})
+      render_click(panel, "open", %{})
+      assert has_element?(panel, row, name)
 
       Arca.Repo.query!("ALTER TABLE server_allowlist RENAME TO server_allowlist_gone")
 
       try do
-        render_click(panel, "open", %{})
-        assert has_element?(panel, "#aqua-panel-people-unread", "could not be read")
-        refute has_element?(panel, ~s(#aqua-panel-people button[title="Message #{name}"]))
+        # Someone signs in elsewhere: the open list is read again.
+        {:ok, _session} =
+          Sanctum.TestContext.create_session(
+            Sanctum.Context.build(
+              instance: instance(),
+              user_id: who.user_id,
+              provider: "local",
+              permissions: Sanctum.Context.person_permissions(),
+              auth_method: :session,
+              via: :screen
+            )
+          )
+
+        wait_until(
+          fn -> has_element?(panel, "#aqua-panel-people-unread", "could not be read") end,
+          5_000,
+          "the list's failed read said"
+        )
+
+        refute has_element?(panel, row)
       after
         Arca.Repo.query!("ALTER TABLE server_allowlist_gone RENAME TO server_allowlist")
       end
@@ -4510,7 +4535,8 @@ defmodule PrismWeb.AquaPanelLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
-    test "New group starts a thread with the people ticked, by id, and the handle invited, and picks it",
+    test "New group starts a thread with the people ticked, by id, picks it and shows the " <>
+           "link it made for the handle of someone not here",
          %{conn: conn, user: user, other: other} do
       n = System.unique_integer([:positive])
       wren = test_user(%{name: "Wren #{n}"})
@@ -4553,8 +4579,11 @@ defmodule PrismWeb.AquaPanelLiveTest do
       assert Enum.sort(for %{status: "active", user_id: id} <- people, do: id) ==
                Enum.sort([user.user_id, other.user_id, wren.user_id])
 
-      assert [{^identifier, "@newcomer"}] =
-               for(%{status: "invited"} = who <- people, do: {who.identifier, who[:name]})
+      # @newcomer is not on this CYFR: the add made the group's invitation,
+      # its link shown in the group's chat as the chat's own add shows it.
+      chat = child!(panel, "chat-thread-" <> garden.id)
+      linked!(chat, "newcomer")
+      invited!(user, garden, "newcomer")
 
       Cyfr.Test.Sandbox.end_views()
     end
@@ -4630,17 +4659,20 @@ defmodule PrismWeb.AquaPanelLiveTest do
       garden = started(user, "Garden")
       external!(panel, garden)
       {:ok, people} = Sanctum.SharedThreads.people(instance(), user.user_id, garden.id)
-      assert [] = for(%{status: "invited"} = invited <- people, do: invited)
-      assert has_element?(panel, "#aqua-panel-error", "Not added: slow-name (No one has")
+      assert [_maker] = people
+      # A handle no account holds by the add's own read is invited all the
+      # same: nobody named is dropped without a word.
+      linked!(child!(panel, "chat-thread-" <> garden.id), "slow-name")
+      invited!(user, garden, "slow-name")
+      refute has_element?(panel, "#aqua-panel-error")
       assert has_element?(panel, "#new-group-toggle", "New group")
 
       Cyfr.Test.Sandbox.end_views()
     end
 
-    test "a group made after the person picked another thread only joins the list, and who it could not add is said",
+    test "a group made after the person picked another thread only joins the list, and the " <>
+           "link it made is said and shown when the group is opened",
          %{conn: conn, user: user, team: team} do
-      # No one fits beside the maker.
-      Sanctum.Test.Settings.put("max_people_per_thread", 1)
       %{desktop: desktop, panel: panel, held: held} = starting!(conn)
 
       try do
@@ -4656,7 +4688,17 @@ defmodule PrismWeb.AquaPanelLiveTest do
       assert has_element?(panel, "#shared-thread-#{garden.id}", "Garden")
       assert has_element?(panel, ~s(#shared-thread-#{team.id} button[aria-current="true"]))
       assert has_element?(panel, "#aqua-panel-external-name", team.title)
-      assert has_element?(panel, "#aqua-panel-error", "In Garden: Not added: slow-name (")
+
+      assert has_element?(
+               panel,
+               "#aqua-panel-error",
+               "In Garden: @slow-name is not on this CYFR yet: open the group to send them its link."
+             )
+
+      # The group opened later shows the link it made.
+      panel |> element("#shared-thread-#{garden.id} button") |> render_click()
+      external!(panel, garden)
+      linked!(child!(panel, "chat-thread-" <> garden.id), "slow-name")
 
       Cyfr.Test.Sandbox.end_views()
     end
@@ -4717,7 +4759,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
       render(desktop)
 
       said? = fn ->
-        has_element?(panel, "#aqua-panel-error", "In Garden: Not added: slow-name")
+        has_element?(panel, "#aqua-panel-error", "In Garden: @slow-name is not on this CYFR yet")
       end
 
       assert said?.()
@@ -4732,6 +4774,45 @@ defmodule PrismWeb.AquaPanelLiveTest do
       refute has_element?(panel, "#aqua-panel-error")
 
       Cyfr.Test.Sandbox.end_views()
+    end
+
+    # The chat's own box with the link made for `name`, and its words.
+    defp linked!(chat, name) do
+      wait_until(
+        fn -> has_element?(chat, ~s(#shared-invite-link [data-test="invitation-for"])) end,
+        5_000,
+        "the link for @#{name}"
+      )
+
+      assert has_element?(
+               chat,
+               ~s(#shared-invite-link [data-test="invitation-for"]),
+               "Send this to @#{name}"
+             )
+
+      assert has_element?(chat, ~s(#shared-invite-link [data-test="invitation-qr"] svg))
+      assert has_element?(chat, "#shared-flash-info", "@#{name} is not on this CYFR yet")
+    end
+
+    # The group's one invitation, for `name`, still to use.
+    defp invited!(user, group, name) do
+      ctx =
+        Sanctum.Context.build(
+          instance: instance(),
+          user_id: user.user_id,
+          athanor_id: Sanctum.Test.People.athanor!(user.user_id).id,
+          permissions: [:*],
+          scope: :athanor,
+          auth_method: :session,
+          authenticated: true,
+          via: :screen
+        )
+
+      {:ok, %{invitations: invitations}} =
+        PrismWeb.Ops.call_tool(ctx, "invitation.list", %{})
+
+      assert [%{state: "pending"}] =
+               Enum.filter(invitations, &(&1[:thread_id] == group.id and &1[:name] == name))
     end
 
     defp started(user, title) do

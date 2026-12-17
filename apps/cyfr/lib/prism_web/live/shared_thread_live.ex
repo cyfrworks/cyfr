@@ -135,7 +135,21 @@ defmodule PrismWeb.SharedThreadLive do
 
     socket = if connected?(socket), do: socket |> load_thread() |> load_messages(), else: socket
 
-    {:ok, socket, layout: false}
+    {:ok, invited(socket, session["invited"]), layout: false}
+  end
+
+  # The invitation a new group made for a name not on this CYFR, handed by
+  # the panel that made the group (`PrismWeb.AquaPanelLive`): shown as
+  # this chat's own add shows its.
+  defp invited(socket, %{name: name} = made) when is_binary(name),
+    do: invite_shown(socket, name, made)
+
+  defp invited(socket, _none), do: socket
+
+  defp invite_shown(socket, name, made) do
+    socket
+    |> assign(:invite_made, made)
+    |> put_flash(:info, "@#{name} is not on this CYFR yet: send them this link.")
   end
 
   # ============================================================================
@@ -584,11 +598,8 @@ defmodule PrismWeb.SharedThreadLive do
 
   # Someone not on this CYFR gets this chat's invitation: its link is
   # shown, to send them, and their seat is taken as they use it.
-  defp added(socket, {name, {:ok, %{state: "invited", issued: issued}}}) do
-    socket
-    |> assign(:invite_made, InvitationLinks.made(issued))
-    |> put_flash(:info, "@#{name} is not on this CYFR yet: send them this link.")
-  end
+  defp added(socket, {name, {:ok, %{state: "invited", issued: issued}}}),
+    do: invite_shown(socket, name, InvitationLinks.made(issued))
 
   # The panel that holds the chat hears who was added (`{:person_added,
   # thread, name}`), and drops its refusal of them.
