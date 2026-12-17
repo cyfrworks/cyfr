@@ -1248,16 +1248,19 @@ account service this CYFR names. Every admission, setup's too, writes an allow o
 account's identifier (`per_…`), by which it signs in later, so the switch turned off
 keeps everyone here; a person removed (`door.remove` of that allow) comes back only by
 an invitation, or while the switch is on. A deny (block) always wins, and a deny given a
-name keeps the identifier the registry answers for it, with the name beside it. Nobody
+name keeps the identifier the registry answers for it, with the name beside it. A change asked about
+what a person was shown carries it (`resolved`: the identifier a name stood for, whether an allow's person had
+come in, the switch as it stood; `open` beside a removal) and is refused, changing nothing, where that is
+another thing by then. Nobody
 asks to be let in. Adding an @name that is not here to a shared thread makes that
 thread's invitation for the name, whose link the add answers.
 
 | Action | Key args | What it does |
 |--------|----------|--------------|
 | `list` | — | The people let in (each with their name, the administrator's mark and their own allow's id), the allows waiting for someone who has not come, the denies, and whether the switch is on |
-| `switch` | `open` | `true`: anyone with this CYFR's link can join; `false`: only people with an invitation, everyone `*` alone let in given an allow of their own first, in the same transaction |
+| `switch` | `open`, optional `resolved` | `true`: anyone with this CYFR's link can join; `false`: only people with an invitation, everyone `*` alone let in given an allow of their own first, in the same transaction |
 | `deny` | `value` | Block a person (`usr_…`), an identifier or an @name, someone never here too: ends their sessions, keys and apps here, archives their athanor, takes their seats in group chats and closes their private chats, which open again if they come back; a block by @name takes back the invitations open for that @name |
-| `remove` | `id`, `effect` | Remove a person's own allow, an allow waiting, or a deny (unblock); never the switch |
+| `remove` | `id`, `effect`, optional `resolved`, `open` | Remove a person's own allow, an allow waiting, or a deny (unblock); never the switch |
 | `mark_admin`, `clear_admin` | `person` | Give or take the platform administrator's mark, never the last one |
 
 ### Invitations (`invitation` tool)
@@ -1269,7 +1272,7 @@ after seven days, and its code is shown only when it is made.
 | Action | Key args | What it does |
 |--------|----------|--------------|
 | `create` | optional `thread_id`, `name` | Make an invitation. With `thread_id`, a shared thread you sit in while it is active (never a pair), it seats its newcomer there; without, it names no thread, and only the platform administrator makes one (**Settings → People**, under **Invite someone**, **Create link**). `name` is the @name of the one person who can use it; without one, the first to open it gets in. Answers the invitation and its code once, with `invitation_url`, this CYFR's link with `/invite#<code>` that the CYFR app opens, else its browser address's; `browser_url`, the browser address's beside the app's link; `unheld: true` where the registry answers that nobody has the @name yet; and `local_only: true` while CYFR's address is this computer's alone, so the link opens nowhere else |
-| `list` | — | The invitations you made, or every one for the platform administrator, newest first: each with its `state` (`pending`, `redeemed`, `revoked`, `expired`), when it was made (`made_at`), its expiry, the `name` it is for, once used who came in by it and when (`used_by`, `used_at`), and the `thread_id` and, to a viewer seated there, `thread_title` it names |
+| `list` | optional `pending` | The invitations you made, or every one for the platform administrator, newest first (with `pending: true`, only those still to be used): each with its `state` (`pending`, `redeemed`, `revoked`, `expired`), when it was made (`made_at`), its expiry, the `name` it is for, once used who came in by it and when (`used_by`, `used_at`), and the `thread_id` and, to a viewer seated there, `thread_title` it names |
 | `revoke` | `invitation_id` | Close a pending invitation, as its issuer or the platform administrator |
 
 An operator keeps their keys in their own vault, as everyone does, and offers one to the people here by sharing it with everyone: the people it is offered to find it on a card beside their own entries when a run's credential line asks ([Shares](#shares-share-tool)); no share bypasses the manifest, the card or the caps, discloses the key, or lets an MCP definition name it.
