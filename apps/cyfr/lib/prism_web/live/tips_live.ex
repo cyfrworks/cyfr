@@ -118,12 +118,12 @@ defmodule PrismWeb.TipsLive do
           An administrator lets people into this CYFR from People, in Settings:
           <strong>Create link</strong>
           makes a link, with its QR code, that lets one person in, once, within seven days,
-          the one whose @name it names or the first to open it, and the
-          <strong>Server allowlist</strong> decides who may sign in at all.
+          the one whose @name it names or the first to open it. Or turn on <strong>Anyone with this CYFR's link can join</strong>.
         </p>
         <p>
-          Anyone brings people into a thread from the thread itself: <strong>Add someone by @name</strong>, or
-          <strong>Invitation link</strong> for someone who is not here yet.
+          Anyone brings people into a thread from the thread itself:
+          <strong>Add someone by @name</strong>
+          seats someone here, and makes the link to send someone who is not here yet.
         </p>
         <p :if={@context.platform_admin}>
           While CYFR has no browser address, an invitation link for a browser opens only on this

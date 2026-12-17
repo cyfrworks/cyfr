@@ -4,7 +4,7 @@
 defmodule Sanctum.Notify do
   @moduledoc """
   What a person's tray shows: members joining or leaving, invites,
-  allowlist requests, executions finishing, schedules failing, a passkey
+  the door's changes, executions finishing, schedules failing, a passkey
   registered under the first-method rule or the administrator's
   authorization, a passkey the platform administrator recovered, and a
   passkey a browser offered that came to wait for a device to add it, or
@@ -20,7 +20,6 @@ defmodule Sanctum.Notify do
 
   @kinds [
     :athanor_changed,
-    :allowlist_request,
     :allowlist_changed,
     :execution_finished,
     :execution_failed,
@@ -32,7 +31,6 @@ defmodule Sanctum.Notify do
 
   @type kind ::
           :athanor_changed
-          | :allowlist_request
           | :allowlist_changed
           | :execution_finished
           | :execution_failed
@@ -57,10 +55,6 @@ defmodule Sanctum.Notify do
       when is_atom(kind) and is_map(payload),
       do: Sanctum.Telemetry.notify(instance, nil, kind, payload)
 
-  @doc false
-  def allowlist_request(instance, email),
-    do: broadcast_platform(instance, :allowlist_request, %{email: email})
-
-  @doc "The door's list changed (an allow, deny, remove or resolve): operators re-read it."
+  @doc "The door changed (the switch, a deny, a removal or a mark): operators re-read it."
   def allowlist_changed(instance), do: broadcast_platform(instance, :allowlist_changed)
 end

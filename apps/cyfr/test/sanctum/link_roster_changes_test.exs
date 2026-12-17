@@ -167,7 +167,12 @@ defmodule Sanctum.LinkRosterChangesTest do
     person
   end
 
+  # An installation of the person `user_id`, whom the door admits, as every
+  # person an admission makes is: an installation stands only while the
+  # door admits its person.
   defp installed!(user_id, key) do
+    Sanctum.Test.People.admit!(user_id)
+
     {:ok, row} =
       Arca.PairedClients.record_install(Arca.Test.Actor.in_athanor(athanor_of(user_id)), %{
         user_id: user_id,
@@ -308,12 +313,7 @@ defmodule Sanctum.LinkRosterChangesTest do
       install_key = key()
       invited_key = key()
 
-      {:ok, row} =
-        Arca.PairedClients.record_install(Arca.Test.Actor.in_athanor(athanor_of(first.id)), %{
-          user_id: first.id,
-          tunnel_key: install_key
-        })
-
+      row = installed!(first.id, install_key)
       %{invitation: invitation} = invite!(admin(first.id))
 
       assert Link.reach(instance(), hex(install_key)) == {:standing, row.id}
@@ -386,9 +386,9 @@ defmodule Sanctum.LinkRosterChangesTest do
       assert Link.reach(instance(), hex(key())) == :joining
       {:ok, _revoked} = Sanctum.Invitations.revoke(ctx, invitation.id)
       assert Link.reach(instance(), hex(key())) == :refused
-      {:ok, switch} = Sanctum.Door.Store.allow(instance(), "wildcard", "*", first.id)
+      {:ok, _switch} = Sanctum.Door.Store.allow(instance(), "wildcard", "*", first.id)
       assert Link.reach(instance(), hex(key())) == :joining
-      {:ok, _off} = Sanctum.Door.Store.remove(instance(), switch.id, "allow")
+      {:ok, _allowed} = Sanctum.Door.Store.switch_off(instance(), first.id)
       assert Link.reach(instance(), hex(key())) == :refused
     end
 
@@ -425,7 +425,8 @@ defmodule Sanctum.LinkRosterChangesTest do
       Sanctum.Test.Settings.put("max_people_per_thread", 1)
       result = answered_as(dir, account, {:invitation, hash}, :loopback, [])
       assert {:ok, _} = Sanctum.Invitations.lookup(instance(), code)
-      assert result == {:error, {:limit_reached, :max_people_per_thread, 1}}
+      assert result == {:error, :chat_full}
+      assert Prima.Refusal.message(:chat_full) == "This chat is full. Ask whoever invited you."
     end
 
     test "one invitation is answered as this CYFR's link and its browser address, one code",
@@ -818,10 +819,10 @@ defmodule Sanctum.LinkRosterChangesTest do
     end
 
     test "the switch turned off", %{first: first} do
-      {:ok, wildcard} = Sanctum.Door.Store.allow(instance(), "wildcard", "*", first.id)
+      {:ok, _wildcard} = Sanctum.Door.Store.allow(instance(), "wildcard", "*", first.id)
       %{joining: joining, socket: socket, standing: standing} = joining_beside_standing!(first)
 
-      assert {:ok, _removed} = Sanctum.Door.Store.remove(instance(), wildcard.id, "allow")
+      assert {:ok, _allowed} = Sanctum.Door.Store.switch_off(instance(), first.id)
 
       ended!(joining, socket)
       nobody_else!(standing)
@@ -866,16 +867,34 @@ defmodule Sanctum.LinkRosterChangesTest do
       ended!(hex(key), socket)
     end
 
-    test "allowing a person again ends an installation they still held" do
+    test "an installation stands only while the door admits its person: a denied person's " <>
+           "does not, nor does it once they are allowed again" do
       person = person!()
+      key = key()
+      _row = installed!(person.id, key)
       assert {:ok, _denied} = Sanctum.Tenancy.Users.deny(instance(), user!(person.id))
+      assert Link.reach(instance(), hex(key)) == :refused
+
+      assert {:ok, _allowed} = Sanctum.Tenancy.Users.allow(instance(), user!(person.id))
+      assert Link.reach(instance(), hex(key)) == :refused
+    end
+
+    test "removing a person's allow ends what their installation holds open, and refuses it " <>
+           "at once, though the row stays",
+         %{first: first} do
+      person = person!()
       key = key()
       row = installed!(person.id, key)
       socket = connected!(hex(key), {:standing, row.id})
+      {:ok, identifier} = Sanctum.Tenancy.Users.identifier(instance(), person.id)
 
-      assert {:ok, _allowed} = Sanctum.Tenancy.Users.allow(instance(), user!(person.id))
+      {:ok, %{id: allow}} =
+        Sanctum.Door.Store.allow(instance(), "identifier", identifier, first.id)
+
+      assert {:ok, _removed} = Sanctum.Door.Store.remove(instance(), allow, "allow")
 
       ended!(hex(key), socket)
+      assert %{standing: "active"} = Arca.Repo.get!(PairedClient, row.id)
     end
   end
 end

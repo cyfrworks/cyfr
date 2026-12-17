@@ -1244,8 +1244,9 @@ defmodule Emissary.Web.DeviceChannel do
   # The invitation's and the door's refusals are the refusal table's, one
   # class for one refusal (`Prima.Refusal`).
   defp class(reason)
-       when is_tuple(reason) and
-              elem(reason, 0) in [:not_invited, :invitation_for, :limit_reached],
+       when reason == :chat_full or
+              (is_tuple(reason) and
+                 elem(reason, 0) in [:not_invited, :invitation_for, :limit_reached]),
        do: Sanctum.Refusals.classify(reason).class
 
   # An account that could not be read fresh is a pause, as a store that

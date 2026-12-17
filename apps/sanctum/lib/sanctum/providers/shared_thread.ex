@@ -186,11 +186,11 @@ defmodule Sanctum.Providers.SharedThread do
               description: "The person's user id, when already on this CYFR (add)"
             ),
             Arg.new("identifier", :string,
-              description: "The person's identifier (per_…), in place of a user id (add)"
+              description: "The identifier (per_…) of a person here, in place of a user id (add)"
             ),
             Arg.new("handle", :string,
               description:
-                "The person's handle at the registry (@name or name), in place of a user id or identifier (add)"
+                "The person's handle at the registry (@name or name), in place of a user id or identifier: someone not on this CYFR is invited to this chat by a link to send them (add)"
             )
           ],
           :write,
@@ -214,9 +214,18 @@ defmodule Sanctum.Providers.SharedThread do
                    example: %{user_id: "x"},
                    description: "The person as named: one of user_id, identifier or handle"
                  ),
-                 state("added")
+                 Arg.new("state", :string,
+                   required: true,
+                   enum: ["added", "invited"],
+                   description:
+                     "added: a person here is seated; invited: someone not here gets this chat's invitation, issued"
+                 ),
+                 Arg.new("issued", {:record, Sanctum.Providers.Invitation.issued_fields()},
+                   description:
+                     "Present when invited: the invitation for their @name to this chat, with its link to send"
+                 )
                ]},
-              description: "The person seated or invited"
+              description: "The person seated, or invited by a link to send them"
             )
           ]
         ),
@@ -592,10 +601,30 @@ defmodule Sanctum.Providers.SharedThread do
          do: {:ok, %{people: Enum.map(people, & &1.name), more: more}}
   end
 
+  # Someone not on this CYFR is invited by their @name to this chat: the
+  # invitation is made as `invitation.create` makes one, and its link
+  # handed over; their seat is taken as the link is used.
   defp act(ctx, %{"action" => "add", "thread" => id} = args) do
-    with {:ok, target} <- add_target(args),
-         {:ok, :added} <- SharedThreads.add(ctx.instance, ctx.user_id, id, target),
-         do: {:ok, %{thread: id, person: Map.new(target), state: "added"}}
+    with {:ok, target} <- add_target(args) do
+      case SharedThreads.add(ctx.instance, ctx.user_id, id, target) do
+        {:ok, :added} ->
+          {:ok, %{thread: id, person: Map.new(target), state: "added"}}
+
+        {:ok, {:invite, handle}} ->
+          with {:ok, issued} <- Sanctum.Invitations.create(ctx, id, handle),
+               do:
+                 {:ok,
+                  %{
+                    thread: id,
+                    person: Map.new(target),
+                    state: "invited",
+                    issued: Sanctum.Providers.Invitation.issued(issued)
+                  }}
+
+        {:error, reason} ->
+          {:error, reason}
+      end
+    end
   end
 
   # The person removed, answered by their one name, the name every page

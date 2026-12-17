@@ -115,14 +115,22 @@ defmodule Arca.Doors do
 
   def list(%Prima.Actor{}), do: {:error, :not_platform}
 
-  @doc "The entries still waiting on an operator, oldest first."
-  @spec requests(Prima.Actor.t()) :: {:ok, [entry()]} | refusal()
-  def requests(%Prima.Actor{scope: :platform} = actor) do
-    Arca.Repo.Errors.on_file(actor, "Arca.Doors.requests", fn ->
+  @doc """
+  The identifier allows in force whose account no person here holds yet,
+  newest first: an allow written ahead of time for someone who has not
+  come (`Sanctum.Door`), which the People page shows under Invited.
+  """
+  @spec waiting(Prima.Actor.t()) :: {:ok, [entry()]} | refusal()
+  def waiting(%Prima.Actor{scope: :platform} = actor) do
+    Arca.Repo.Errors.on_file(actor, "Arca.Doors.waiting", fn ->
+      held = from(i in PersonIdentity, select: i.identifier)
+
       query =
         from(e in ServerAllowlistEntry,
-          where: e.status == "requested",
-          order_by: [asc: e.created_at]
+          where:
+            e.kind == "identifier" and e.effect == "allow" and e.status == "allowed" and
+              e.value not in subquery(held),
+          order_by: [desc: e.created_at]
         )
 
       {:ok, Arca.Repo.all(query) |> Enum.map(&row/1)}
@@ -130,7 +138,7 @@ defmodule Arca.Doors do
     |> Arca.Data.project()
   end
 
-  def requests(%Prima.Actor{}), do: {:error, :not_platform}
+  def waiting(%Prima.Actor{}), do: {:error, :not_platform}
 
   @doc "One entry by id."
   @spec get(Prima.Actor.t(), String.t()) :: {:ok, entry()} | {:error, :not_found} | refusal()
@@ -196,6 +204,49 @@ defmodule Arca.Doors do
     do: {:error, :not_platform}
 
   @doc """
+  The people the door admits now (`admitted_people/0`), oldest first, each
+  with their name here, whether they carry the platform administrator's
+  mark, when they came, and the id of the allow of their own account
+  (`allow`, nil for one `*` alone admits): the People page's list.
+  """
+  @spec here(Prima.Actor.t()) ::
+          {:ok,
+           [
+             %{
+               user_id: String.t(),
+               name: String.t() | nil,
+               admin: boolean(),
+               since: DateTime.t(),
+               allow: String.t() | nil
+             }
+           ]}
+          | refusal()
+  def here(%Prima.Actor{scope: :platform} = actor) do
+    Arca.Repo.Errors.on_file(actor, "Arca.Doors.here", fn ->
+      query =
+        from([person: u, identity: i] in admitted_people(),
+          left_join: a in ServerAllowlistEntry,
+          on:
+            a.kind == "identifier" and a.value == i.identifier and a.effect == "allow" and
+              a.status == "allowed",
+          order_by: [asc: u.created_at, asc: u.id],
+          select: %{
+            user_id: u.id,
+            name: u.namespace,
+            admin: not is_nil(u.platform_admin_at),
+            since: u.created_at,
+            allow: a.id
+          }
+        )
+
+      {:ok, Arca.Repo.all(query)}
+    end)
+    |> Arca.Data.project()
+  end
+
+  def here(%Prima.Actor{}), do: {:error, :not_platform}
+
+  @doc """
   Whether the door admits the person `user_id` now (`admitted_people/0`):
   `{:ok, false}` for a person it refuses and for an id no person holds,
   and `{:error, :database_error}` when the store could not answer, which
@@ -218,6 +269,23 @@ defmodule Arca.Doors do
   # names no account and stands on nothing.
   @spec admitted_people() :: Ecto.Query.t()
   def admitted_people do
+    from(q in standing_people(),
+      where:
+        exists(
+          from(a in ServerAllowlistEntry,
+            where:
+              a.effect == "allow" and a.status == "allowed" and
+                ((a.kind == "wildcard" and a.value == "*") or
+                   (a.kind == "identifier" and a.value == parent_as(:identity).identifier))
+          )
+        )
+    )
+  end
+
+  # The people whose standing no denial changed, whose identity names an
+  # identifier and whom no deny names: the rule's first half, beside
+  # which an allow in force admits them (`admitted_people/0`).
+  defp standing_people do
     from(u in User,
       as: :person,
       join: i in PersonIdentity,
@@ -231,14 +299,6 @@ defmodule Arca.Doors do
                 d.effect == "deny" and
                   ((d.kind == "person" and d.value == parent_as(:person).id) or
                      (d.kind == "identifier" and d.value == parent_as(:identity).identifier))
-            )
-          ) and
-          exists(
-            from(a in ServerAllowlistEntry,
-              where:
-                a.effect == "allow" and a.status == "allowed" and
-                  ((a.kind == "wildcard" and a.value == "*") or
-                     (a.kind == "identifier" and a.value == parent_as(:identity).identifier))
             )
           )
     )
@@ -373,32 +433,58 @@ defmodule Arca.Doors do
     do: {:error, :not_platform}
 
   @doc """
-  Write `label` on the entry `id` names only while it is a pending request
-  with none, in one conditional statement: an entry an administrator
-  answered or labelled since it was read is left as they wrote it.
-  Answers the row as it stands after the write, or `{:error,
-  :not_found}` when it is gone.
+  Turn the switch off (`Sanctum.Door`): in one transaction, an allow of
+  their own for every person `*` alone admits (`admitted_people/0`), added
+  by `added_by` and labelled with the name each holds here, then `*`
+  removed. Nobody who is in is put out by it. Answers how many allows it
+  wrote, or `{:error, :not_found}` when the switch is off already.
   """
-  @spec label_request(Prima.Actor.t(), String.t(), String.t()) ::
-          {:ok, entry()} | {:error, :not_found} | refusal()
-  def label_request(%Prima.Actor{scope: :platform} = actor, id, label)
-      when is_binary(id) and is_binary(label) do
-    Arca.Repo.Errors.on_file(actor, "Arca.Doors.label_request", fn ->
-      from(e in ServerAllowlistEntry,
-        where: e.id == ^id and e.status == "requested" and is_nil(e.label)
-      )
-      |> Arca.Repo.update_all(set: [label: label, updated_at: DateTime.utc_now()])
-
-      case Arca.Repo.get(ServerAllowlistEntry, id) do
-        nil -> {:error, :not_found}
-        entry -> {:ok, row(entry)}
+  @spec switch_off(Prima.Actor.t(), String.t() | nil) ::
+          {:ok, non_neg_integer()} | {:error, :not_found | :not_owner} | refusal()
+  def switch_off(%Prima.Actor{scope: :platform} = actor, added_by) do
+    Arca.Repo.owned(actor.instance, "Arca.Doors.switch_off", fn ->
+      case Arca.Repo.delete_all(
+             from(e in ServerAllowlistEntry,
+               where: e.kind == "wildcard" and e.value == "*" and e.effect == "allow"
+             )
+           ) do
+        {0, _none} -> {:error, :not_found}
+        _removed -> {:ok, own_allows(actor, added_by)}
       end
     end)
-    |> Arca.Data.project()
   end
 
-  def label_request(%Prima.Actor{}, id, label) when is_binary(id) and is_binary(label),
-    do: {:error, :not_platform}
+  def switch_off(%Prima.Actor{}, _added_by), do: {:error, :not_platform}
+
+  # Inside the switch-off's transaction: every person whom no denial or
+  # deny keeps out and no allow of their own admits stood on `*` alone,
+  # and gets that allow.
+  defp own_allows(actor, added_by) do
+    people =
+      from([person: u, identity: i] in standing_people(),
+        where:
+          not exists(
+            from(a in ServerAllowlistEntry,
+              where:
+                a.kind == "identifier" and a.effect == "allow" and a.status == "allowed" and
+                  a.value == parent_as(:identity).identifier
+            )
+          ),
+        select: {i.identifier, u.namespace}
+      )
+      |> Arca.Repo.all()
+
+    for {identifier, name} <- people do
+      {:ok, _entry} =
+        allow_unless_denied(actor, {"identifier", identifier}, %{
+          added_by: added_by,
+          note: "here when the switch went off",
+          label: if(name in [nil, ""], do: nil, else: name)
+        })
+    end
+
+    length(people)
+  end
 
   @doc "Delete the entry `id` names."
   @spec delete(Prima.Actor.t(), String.t()) :: :ok | {:error, :not_found} | refusal()

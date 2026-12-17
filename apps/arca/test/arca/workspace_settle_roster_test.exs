@@ -98,7 +98,6 @@ defmodule Arca.WorkspaceSettleRosterTest do
       "a person's seats in shared threads: " <> @shared,
     {"Arca.SharedMessages", "append/3"} => @shared,
     {"Arca.SharedMessages", "insert!/3"} => @shared,
-    {"Arca.SharedThreadMembers", "activate/3"} => @shared,
     {"Arca.SharedThreadMembers", "leave/4"} =>
       "a person's leave, which closes the thread when it was the last seat: " <> @shared,
     {"Arca.SharedThreadMembers", "seat!/4"} => @shared,

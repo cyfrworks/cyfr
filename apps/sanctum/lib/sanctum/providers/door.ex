@@ -3,48 +3,43 @@
 
 defmodule Sanctum.Providers.Door do
   @moduledoc """
-  The `door` tool: the server allowlist — who may sign in here. Platform
-  admins only (`scope: :platform` on every action).
+  The `door` tool: who is let in to this CYFR. Platform admins only
+  (`scope: :platform` on every action).
 
-  The entry's kind is read from its value (`Sanctum.Door.entry/3`): `*` is the
-  wildcard, a person identifier (`per_…`) an identifier, a person's own
-  id (`usr_…`) a person, and a handle (`@name`) the identifier the
-  registry answers for it (`Sanctum.Handle.identifier/2`), resolved
-  before anything is written and written as an identifier entry labelled
-  with the handle. The entry keeps the identifier, so a handle the
-  registry later gives someone else moves no access; `list` shows the
-  label beside the identifier. Each entry `list` and `requests` answer
-  carries the `name` of whom it names, when one is known: its label, else
-  the name the person it names holds here; a deny naming a person this
-  CYFR holds carries `person`, their id, which an administrator's removal
-  of their disk names (`programs.remove_disk`); and a request a member
-  asked for carries `asked_by_name`, theirs.
+  Someone comes in because they were invited (`Sanctum.Invitations`) or
+  because the switch is on: anyone with this CYFR's link can join. Every
+  admission writes the allow of the account it admits, so `switch` off
+  first writes one for everyone `*` alone let in, in the same transaction,
+  and nobody who is in is put out (`Sanctum.Door.Store.switch_off/2`).
+  Nobody asks at the door: there are no requests.
 
-  `allow` writes an allow of an identifier or `*`, by which the door
-  admits an account at sign-in. Every person here is an account's, and the
-  door admits a person only by their account's identifier: one with no
-  identity row names no account and is refused (`Sanctum.Door`), so an
-  allow never names a person's own id.
-  `deny` writes a sticky exclusion of a person or an identifier, ejects
-  the person when they are already known
+  `list` is the People page's one read: the people the door admits, each
+  with their name, the administrator's mark and their own allow's id;
+  the allows waiting for someone who has not come; the denies, each with
+  the person it keeps out, which an administrator's removal of their disk
+  names (`programs.remove_disk`); and whether the switch is on.
+
+  `deny` (block) writes a sticky exclusion of a person or an identifier,
+  read from its value (`Sanctum.Door.entry/3`): a person's id, an
+  identifier, or a handle (`@name`) resolved at the registry before
+  anything is written and written as an identifier entry labelled with
+  the handle. It ejects the person when they are already known
   (`Sanctum.Tenancy.Users.deny/2`) and withdraws the invitations the
   identifier holds in shared threads either way
-  (`Sanctum.SharedThreads.withdraw_identifier/2`); `remove` deletes an entry — and,
-  when it was an allow, ejects everyone the door would now refuse
-  (`Sanctum.Door.reconcile/1`), which is the only way `*` is covered,
-  since it names nobody; `list` shows the door; `requests` what is
-  waiting on the operator — an identifier someone invited into a thread, or one whose
-  sign-in the door refused; `resolve` approves or drops one. `list` also
-  answers the people carrying the administrator's mark, as `admins`, each
-  `shown` as the confirmation of a change to them shows them.
+  (`Sanctum.SharedThreads.withdraw_identifier/2`). `remove` deletes an
+  entry: a person's own allow (Remove), an allow waiting (Cancel) or a
+  deny (Unblock); removing an allow ejects everyone the door now refuses
+  (`Sanctum.Door.reconcile/1`) and ends their apps' reach, since an
+  installation stands only while the door admits its person. The switch
+  is never removed: it is turned off.
 
   `mark_admin` makes another person of this CYFR a platform administrator
   and writes their identifier's allow; `clear_admin` takes the mark away,
   never the last one (`Sanctum.Tenancy.Users.mark_platform_admin/3`,
   `clear_platform_admin/2`). Each is a sensitive change
   (`platform_admin_marking`): the administrator's fresh confirmation names
-  the person as the allowlist does, by their name here or else by their
-  account's identifier, never by their id (`Sanctum.Consent.Authz.confirm/3`).
+  the person by their name here or else by their account's identifier,
+  never by their id (`Sanctum.Consent.Authz.confirm/3`).
 
   Each change declares the `words` a person is asked with before it, and
   answers `message`, its one sentence of what it did and took (who was
@@ -71,102 +66,74 @@ defmodule Sanctum.Providers.Door do
   def definition do
     Operation.tool(
       [
-        Operation.new("door", "list", "List sign-in allowlist entries", [],
+        Operation.new("door", "list", "List who is here and who is let in", [],
           scope: :platform,
           kind: :read,
           planes: [:external],
           answers: [
             Arg.new(
-              "allowlist",
+              "door",
               {:record,
                [
-                 Arg.new("entries", {:array, Arg.new(nil, {:record, entry_fields(:listed)})},
+                 Arg.new("people", {:array, Arg.new(nil, {:record, person_fields()})},
                    required: true,
-                   description: "Newest first, asked-for ones among them"
+                   description: "The people the door admits now, oldest first"
                  ),
-                 Arg.new("count", :integer, required: true),
-                 Arg.new(
-                   "admins",
-                   {:array,
-                    Arg.new(
-                      nil,
-                      {:record,
-                       [
-                         Arg.new("user_id", :string, required: true),
-                         Arg.new("shown", :string,
-                           required: true,
-                           description: "@name, or the account's identifier"
-                         )
-                       ]}
-                    )},
+                 Arg.new("waiting", {:array, Arg.new(nil, {:record, entry_fields(:waiting)})},
                    required: true,
-                   description: "The platform administrators, oldest mark first"
+                   description:
+                     "Allows whose account nobody here holds yet, newest first: allowed, not joined yet"
+                 ),
+                 Arg.new("blocked", {:array, Arg.new(nil, {:record, entry_fields(:denied)})},
+                   required: true,
+                   description: "The denies, newest first"
+                 ),
+                 Arg.new("open", :boolean,
+                   required: true,
+                   description: "Whether anyone with this CYFR's link can join"
                  )
                ]},
-              description: "Every entry of the allowlist, and the administrators"
-            )
-          ]
-        ),
-        Operation.new("door", "requests", "List sign-in requests", [],
-          scope: :platform,
-          kind: :read,
-          planes: [:external],
-          answers: [
-            Arg.new(
-              "asked",
-              {:record,
-               [
-                 Arg.new("requests", {:array, Arg.new(nil, {:record, entry_fields(:requested)})},
-                   required: true,
-                   description: "Oldest first"
-                 ),
-                 Arg.new("count", :integer, required: true)
-               ]},
-              description: "The identifiers waiting to be let in"
+              description:
+                "The people here, the allows waiting, the blocks, and whether anyone may join"
             )
           ]
         ),
         Operation.new(
           "door",
-          "allow",
-          "Allow sign-in",
+          "switch",
+          "Turn joining by this CYFR's link on or off",
           [
-            Arg.new("value", :string,
+            Arg.new("open", :boolean,
               required: true,
               description:
-                "A person identifier (per_…), a handle (@name) or * to allow; a person's id (usr_…), a person identifier or a handle to deny. A handle is resolved at the registry and its identifier written, labelled with the handle (allow, deny)"
-            ),
-            Arg.new("note", :string, nullable: true, description: "Why (allow, deny)"),
-            Arg.new("resolved", :string,
-              description:
-                "What value named when the change was asked about: the identifier a handle named, else value itself. A value that names something else now is refused and nothing is written (allow, deny)"
+                "true: anyone with this CYFR's link can join; false: only people you invite (switch)"
             )
           ],
           scope: :platform,
           kind: :write,
           planes: [:external],
           words: %{
-            title: "Allow sign-in for",
+            title: "Anyone with this CYFR's link can join",
             sentence:
-              "They may sign in here. A person denied before gets their own athanor back; " <>
-                "the thread seats the deny removed are not restored."
+              "On, anyone with this CYFR's link, in the app or at its browser address, can join, " <>
+                "and someone removed can come back. Off, only people you invite can join; " <>
+                "everyone here stays."
           },
           answers: [
             Arg.new(
-              "entry",
+              "switch",
               {:record,
-               entry_fields(:allowed) ++
-                 [
-                   said(),
-                   Arg.new("restored", :integer,
-                     min: 1,
-                     max: 1,
-                     description:
-                       "Present when a person kept out before got their own athanor back; " <>
-                         "note then says so"
-                   )
-                 ]},
-              description: "The entry written, and what it did"
+               [
+                 Arg.new("open", :boolean, required: true),
+                 Arg.new("allowed", :integer,
+                   required: true,
+                   min: 0,
+                   description:
+                     "How many people here were given an allow of their own as it went off"
+                 ),
+                 said()
+               ]},
+              description: "The switch as it now stands"
             )
           ]
         ),
@@ -178,12 +145,12 @@ defmodule Sanctum.Providers.Door do
             Arg.new("value", :string,
               required: true,
               description:
-                "A person identifier (per_…), a handle (@name) or * to allow; a person's id (usr_…), a person identifier or a handle to deny. A handle is resolved at the registry and its identifier written, labelled with the handle (allow, deny)"
+                "A person's id (usr_…), a person identifier (per_…) or a handle (@name) to deny. A handle is resolved at the registry and its identifier written, labelled with the handle (deny)"
             ),
-            Arg.new("note", :string, nullable: true, description: "Why (allow, deny)"),
+            Arg.new("note", :string, nullable: true, description: "Why (deny)"),
             Arg.new("resolved", :string,
               description:
-                "What value named when the change was asked about: the identifier a handle named, else value itself. A value that names something else now is refused and nothing is written (allow, deny)"
+                "What value named when the change was asked about: the identifier a handle named, else value itself. A value that names something else now is refused and nothing is written (deny)"
             )
           ],
           scope: :platform,
@@ -191,7 +158,7 @@ defmodule Sanctum.Providers.Door do
           kind: :destructive,
           planes: [:external],
           words: %{
-            title: "Deny sign-in for",
+            title: "Block",
             sentence:
               "Their sessions and API keys here end and their athanor is archived; their seats " <>
                 "in shared threads are removed for good and the invitations they hold are withdrawn. " <>
@@ -226,7 +193,11 @@ defmodule Sanctum.Providers.Door do
           "remove",
           "Remove a sign-in allowlist entry",
           [
-            Arg.new("id", :string, required: true, description: "Entry id (remove, resolve)"),
+            Arg.new("id", :string,
+              required: true,
+              description:
+                "Entry id: a person's own allow, an allow waiting or a deny, as door.list shows it (remove)"
+            ),
             Arg.new("effect", :string,
               required: true,
               description:
@@ -238,11 +209,12 @@ defmodule Sanctum.Providers.Door do
           kind: :write,
           planes: [:external],
           words: %{
-            title: "Remove the allowlist entry for",
+            title: "Remove",
             sentence:
-              "Removing an allow signs out everyone the door no longer admits, ending their " <>
-                "sessions and API keys here. Removing a deny lets the person sign in again " <>
-                "wherever * or an allow admits them; the thread seats it removed are not restored."
+              "Removing someone's allow signs them out, ending their sessions, API keys and " <>
+                "apps here; they come back only if you invite them, or while anyone may join. " <>
+                "Unblocking someone lets them in again where an allow or the switch admits " <>
+                "them; the chat seats the block removed are not restored."
           },
           answers: [
             Arg.new(
@@ -267,36 +239,6 @@ defmodule Sanctum.Providers.Door do
                  Arg.new("note", :string, description: "Present beside restored")
                ]},
               description: "The entry taken away, and what it did"
-            )
-          ]
-        ),
-        Operation.new(
-          "door",
-          "resolve",
-          "Resolve a sign-in request",
-          [
-            Arg.new("id", :string, required: true, description: "Entry id (remove, resolve)"),
-            Arg.new("decision", :string,
-              required: true,
-              description: "For resolve",
-              enum: ["allow", "reject"]
-            )
-          ],
-          scope: :platform,
-          kind: :write,
-          planes: [:external],
-          answers: [
-            Arg.new("entry", {:record, entry_fields(:resolved)},
-              description: "The identifier let in, by that decision: its entry"
-            ),
-            Arg.new(
-              "rejected",
-              {:record,
-               [
-                 Arg.new("id", :string, required: true),
-                 Arg.new("rejected", :boolean, required: true)
-               ]},
-              description: "The ask dropped, by that decision"
             )
           ]
         ),
@@ -348,98 +290,35 @@ defmodule Sanctum.Providers.Door do
         )
       ],
       description:
-        "Who may sign in to this server — platform admins only. An account signs in when `*` or an allow names its identifier, and a deny wins over both; setup and a redeemed invitation write the allow of the account they admit. A deny names a person or an identifier, stays until it is removed and ejects the person; an allow or a deny by handle (@name) writes the identifier the handle names. Requests are identifiers members invited or whose sign-in the allowlist refused.",
-      title: "Server Allowlist"
+        "Who is let in to this CYFR — platform admins only. Someone comes in because they were invited or because the switch is on (anyone with this CYFR's link can join); every admission writes the allow of the account it admits, so turning the switch off keeps everyone here. A deny (block) names a person or an identifier, stays until it is removed and ejects the person; a deny by handle (@name) writes the identifier the handle names.",
+      title: "People and the door"
     )
   end
 
   # What door's actions answer: an entry as `render/2` shows it (times
-  # ISO 8601; a key it has no value for is absent, not null, but for the
-  # three always written), the sentence a change says, and an
-  # administrator's mark. No word of an entry names an action: a view of
-  # the tool shows these to a caller shown only some of its actions.
-  # Each operation declares the entry its handler guarantees
-  # (`render/2` below): a request is an identifier asked for; an allow
-  # names an identifier or *, a deny a person or an identifier
-  # (`Arca.Doors.kinds/1`); only a deny names the person it keeps out,
-  # and an allow written by resolving a request names who asked and who
-  # let them in. The full list's effect and status are plain strings:
-  # their values are `Arca.Schemas.ServerAllowlistEntry`'s, which Arca's
-  # boundary does not export.
-  defp entry_fields(:listed),
-    do:
-      entry_fields(
-        kind: Arca.Doors.kinds(),
-        effect: nil,
-        status: nil,
-        person: true,
-        asked_by: true
-      )
-
-  defp entry_fields(:requested),
-    do:
-      entry_fields(
-        kind: ["identifier"],
-        effect: ["allow"],
-        status: ["requested"],
-        requested_by: :present,
-        asked_by: true
-      )
-
-  defp entry_fields(:allowed),
-    do:
-      entry_fields(
-        kind: Arca.Doors.kinds("allow"),
-        effect: ["allow"],
-        status: ["allowed"],
-        asked_by: true
-      )
+  # ISO 8601; a key it has no value for is absent, not null), a person as
+  # `list` shows them, the sentence a change says, and an administrator's
+  # mark. No word of an entry names an action: a view of the tool shows
+  # these to a caller shown only some of its actions. A waiting allow names
+  # an identifier; a deny a person or an identifier
+  # (`Arca.Doors.kinds/1`), and the person it keeps out when one is here.
+  defp entry_fields(:waiting), do: entry_fields(kind: ["identifier"], effect: ["allow"])
 
   defp entry_fields(:denied),
-    do:
-      entry_fields(
-        kind: Arca.Doors.kinds("deny"),
-        effect: ["deny"],
-        status: ["allowed"],
-        person: true
-      )
-
-  defp entry_fields(:resolved),
-    do:
-      entry_fields(
-        kind: ["identifier"],
-        effect: ["allow"],
-        status: ["allowed"],
-        requested_by: :present,
-        added_by: :present,
-        asked_by: true
-      )
+    do: entry_fields(kind: Arca.Doors.kinds("deny"), effect: ["deny"], person: true)
 
   defp entry_fields(opts) do
     text = fn name, more -> Arg.new(name, :string, more) end
 
-    vocabulary = fn name, values, description ->
-      if values,
-        do: text.(name, required: true, enum: values),
-        else: text.(name, required: true, description: description)
-    end
-
-    present = fn key -> if opts[key] == :present, do: [], else: [nullable: true] end
-
     [
       text.("id", required: true),
-      vocabulary.("kind", opts[:kind], nil),
+      text.("kind", required: true, enum: opts[:kind]),
       text.("value",
         required: true,
-        description: "*, an identifier (per_…) or a user id (usr_…)"
+        description: "An identifier (per_…) or a user id (usr_…)"
       ),
-      vocabulary.("effect", opts[:effect], nil),
-      vocabulary.("status", opts[:status], "allowed or requested"),
-      text.(
-        "requested_by",
-        [required: true, description: "Who asked to be let in"] ++ present.(:requested_by)
-      ),
-      text.("added_by", [required: true] ++ present.(:added_by)),
+      text.("effect", required: true, enum: opts[:effect]),
+      text.("added_by", required: true, nullable: true),
       text.("note", required: true, nullable: true),
       text.("created_at", required: true, description: "ISO 8601"),
       text.("label", description: "The handle it was written by, without its @"),
@@ -450,14 +329,23 @@ defmodule Sanctum.Providers.Door do
           text.("person", description: "The user id of the person it keeps out, when one is here")
         ],
         else: []
-      ) ++
-      if(opts[:asked_by],
-        do: [
-          text.("asked_by_name", description: "The name of the person who asked, when one did")
-        ],
-        else: []
       )
   end
+
+  defp person_fields,
+    do: [
+      Arg.new("user_id", :string, required: true),
+      Arg.new("name", :string, description: "Their name here, without its @"),
+      Arg.new("admin", :boolean,
+        required: true,
+        description: "Whether they carry the platform administrator's mark"
+      ),
+      Arg.new("since", :string, required: true, description: "When they came, ISO 8601"),
+      Arg.new("allow", :string,
+        description:
+          "The id of their own account's allow, absent while only anyone joining admits them"
+      )
+    ]
 
   defp said,
     do: Arg.new("message", :string, required: true, description: "The sentence of what it did")
@@ -476,70 +364,51 @@ defmodule Sanctum.Providers.Door do
       )
 
   def handle(%Context{instance: instance}, %{"action" => "list"}) do
-    with {:ok, entries} <- stored(Store.list(instance)),
-         {:ok, admins} <- admins(instance) do
+    with {:ok, people} <- stored(Store.here(instance)),
+         {:ok, waiting} <- stored(Store.waiting(instance)),
+         {:ok, entries} <- stored(Store.list(instance)),
+         {:ok, open} <- stored(Store.wildcard(instance)) do
       {:ok,
        %{
-         entries: Enum.map(entries, &render(instance, &1)),
-         count: length(entries),
-         admins: admins
+         people: Enum.map(people, &person/1),
+         waiting: Enum.map(waiting, &render(instance, &1)),
+         blocked: for(%{effect: "deny"} = entry <- entries, do: render(instance, entry)),
+         open: open
        }}
     end
   end
 
-  def handle(%Context{instance: instance}, %{"action" => "requests"}) do
-    with {:ok, requests} <- stored(Store.requests(instance)) do
-      {:ok, %{requests: Enum.map(requests, &render(instance, &1)), count: length(requests)}}
+  def handle(%Context{} = ctx, %{"action" => "switch", "open" => true}) do
+    case Store.allow(ctx.instance, "wildcard", "*", ctx.user_id) do
+      {:ok, _entry} ->
+        Sanctum.Notify.allowlist_changed(ctx.instance)
+
+        {:ok, %{open: true, allowed: 0, message: "Anyone with this CYFR's link can join now."}}
+
+      {:error, reason} ->
+        refusal("switch", nil, reason)
     end
   end
 
-  def handle(%Context{} = ctx, %{"action" => "allow", "value" => value} = args)
-      when is_binary(value) do
-    with {:ok, kind, value, label} <- Door.entry(ctx.instance, value, "allow"),
-         :ok <- as_asked(args, value, label, "allow") do
-      case Store.allow(ctx.instance, kind, value, ctx.user_id,
-             note: Map.get(args, "note"),
-             label: label
-           ) do
-        {:ok, entry} ->
-          Sanctum.Notify.allowlist_changed(ctx.instance)
+  # Off, everyone `*` alone let in gets an allow of their own first, in
+  # the same transaction, so nobody who is in is put out.
+  def handle(%Context{} = ctx, %{"action" => "switch", "open" => false}) do
+    case Store.switch_off(ctx.instance, ctx.user_id) do
+      {:ok, allowed} ->
+        Sanctum.Notify.allowlist_changed(ctx.instance)
 
-          # A person denied earlier may sign in again and their own athanor
-          # reopens; the thread seats the deny removed stay removed — a
-          # thread's people add them again. Said in the result, not left to guess.
-          case denied_users(ctx.instance, kind, value) do
-            {:ok, restored} ->
-              failed = refused(restored, &Users.allow(ctx.instance, &1))
+        {:ok,
+         %{
+           open: false,
+           allowed: allowed,
+           message: "Only people you invite can join now; everyone here stays."
+         }}
 
-              with {:ok, done} <-
-                     admitted(
-                       ctx.instance,
-                       kind,
-                       value,
-                       "Sign-in is allowed",
-                       "The allow is written"
-                     ) do
-                partial(
-                  failed,
-                  restored,
-                  done,
-                  @not_restored,
-                  render(ctx.instance, entry)
-                  |> with_restore_note(restored)
-                  |> said(done <> ".")
-                )
-              end
+      {:error, :not_found} ->
+        {:ok, %{open: false, allowed: 0, message: "Only people you invite can join."}}
 
-            {:error, :unavailable} ->
-              unread(
-                "Sign-in is allowed",
-                "a denied one was not restored; allow again once it answers"
-              )
-          end
-
-        {:error, reason} ->
-          refusal("allow", value, reason)
-      end
+      {:error, reason} ->
+        refusal("switch", nil, reason)
     end
   end
 
@@ -646,28 +515,11 @@ defmodule Sanctum.Providers.Door do
         {:error, :unavailable} ->
           unread(
             "The entry is removed",
-            "a denied one stays denied; allow them to let them back in"
+            "a blocked one stays out; block and unblock them again once it answers"
           )
       end
     else
       {:error, reason} -> refusal("remove", id, reason)
-    end
-  end
-
-  def handle(%Context{} = ctx, %{"action" => "resolve", "id" => id, "decision" => decision})
-      when is_binary(id) and decision in ["allow", "reject"] do
-    result = Store.resolve(ctx.instance, id, String.to_existing_atom(decision), ctx.user_id)
-    Sanctum.Notify.allowlist_changed(ctx.instance)
-
-    case result do
-      {:ok, entry} ->
-        {:ok, render(ctx.instance, entry)}
-
-      :ok ->
-        {:ok, %{id: id, rejected: true}}
-
-      {:error, reason} ->
-        refusal("resolve", id, reason)
     end
   end
 
@@ -707,14 +559,14 @@ defmodule Sanctum.Providers.Door do
   def handle(_ctx, %{"action" => action}) when action in ["mark_admin", "clear_admin"],
     do: {:error, {:invalid_argument, "Missing required argument: person"}}
 
-  def handle(_ctx, %{"action" => action}) when action in ["allow", "deny"],
+  def handle(_ctx, %{"action" => "switch"}),
+    do: {:error, {:invalid_argument, "Missing required argument: open (true | false)"}}
+
+  def handle(_ctx, %{"action" => "deny"}),
     do: {:error, {:invalid_argument, "Missing required argument: value"}}
 
   def handle(_ctx, %{"action" => "remove"}),
     do: {:error, {:invalid_argument, "Missing required arguments: id, effect (allow | deny)"}}
-
-  def handle(_ctx, %{"action" => "resolve"}),
-    do: {:error, {:invalid_argument, "Missing required arguments: id, decision (allow | reject)"}}
 
   def handle(_ctx, %{"action" => action}), do: {:error, {:unknown_action, "door.#{action}"}}
   def handle(_ctx, _args), do: {:error, :action_missing}
@@ -1014,13 +866,16 @@ defmodule Sanctum.Providers.Door do
   defp refusal("deny", _subject, :platform_admin),
     do: invalid("That is this server's platform administrator, who is never denied here")
 
-  defp refusal(action, _subject, :platform_admin) when action in ["remove", "resolve"],
+  defp refusal("remove", _subject, :platform_admin),
     do:
       invalid(
         "That allow lets this server's platform administrator sign in, so it is never removed"
       )
 
   defp refusal("remove", id, :not_found), do: {:error, {:not_found, "Allowlist entry", id}}
+
+  defp refusal("remove", _id, :switch),
+    do: invalid("That is the switch: turn it off with door.switch, which keeps everyone here")
 
   defp refusal("remove", _id, :changed),
     do:
@@ -1029,13 +884,8 @@ defmodule Sanctum.Providers.Door do
         "The allowlist entry you were shown has changed since (another administrator wrote " <>
           "over it): nothing was removed"}}
 
-  defp refusal("resolve", id, :not_found), do: {:error, {:not_found, "Request", id}}
-
   defp refusal(action, _subject, :not_found) when action in @marking,
     do: {:error, {:not_found, "Person", nil}}
-
-  defp refusal("resolve", _id, :not_a_request),
-    do: invalid("That entry is not a pending request")
 
   defp refusal(_action, _subject, :last_admin),
     do:
@@ -1080,8 +930,6 @@ defmodule Sanctum.Providers.Door do
       kind: entry.kind,
       value: entry.value,
       effect: entry.effect,
-      status: entry.status,
-      requested_by: entry.requested_by,
       added_by: entry.added_by,
       note: entry.note,
       created_at: entry.created_at
@@ -1089,37 +937,18 @@ defmodule Sanctum.Providers.Door do
     |> then(&if(is_binary(entry.label), do: Map.put(&1, :label, entry.label), else: &1))
     |> known(:name, entry.label || namespace(holder))
     |> known(:person, denied_person(entry, holder))
-    |> known(:asked_by_name, asker_name(instance, entry))
+  end
+
+  # A person here as `list` shows them.
+  defp person(%{user_id: user_id, admin: admin, since: since} = here) do
+    %{user_id: user_id, admin: admin, since: since}
+    |> known(:name, if(here.name in [nil, ""], do: nil, else: here.name))
+    |> known(:allow, here.allow)
   end
 
   # The person a deny names, by their id, when this CYFR holds them.
   defp denied_person(%{effect: "deny"}, {:ok, %{id: id}}), do: id
   defp denied_person(_entry, _holder), do: nil
-
-  # The administrators as `list` answers them: each one's id and how they
-  # are shown (`shown_name/2`). A roster that could not be read, or one
-  # administrator whose identity could not be, fails the list rather than
-  # showing nobody or someone by their id.
-  defp admins(instance) do
-    case Users.platform_admins(instance) do
-      {:ok, users} -> shown_admins(instance, users)
-      {:error, reason} -> refusal("list", nil, reason)
-    end
-  end
-
-  defp shown_admins(instance, users) do
-    users
-    |> Enum.reduce_while({:ok, []}, fn user, {:ok, admins} ->
-      case shown_name(instance, user) do
-        {:ok, shown} -> {:cont, {:ok, [%{user_id: user.id, shown: shown} | admins]}}
-        {:error, reason} -> {:halt, refusal("list", user.id, reason)}
-      end
-    end)
-    |> then(fn
-      {:ok, admins} -> {:ok, Enum.reverse(admins)}
-      refused -> refused
-    end)
-  end
 
   defp known(rendered, _key, nil), do: rendered
   defp known(rendered, key, name), do: Map.put(rendered, key, name)
@@ -1129,13 +958,6 @@ defmodule Sanctum.Providers.Door do
   defp held(instance, "person", user_id), do: Users.get(instance, user_id)
   defp held(instance, "identifier", identifier), do: Users.get_by_identifier(instance, identifier)
   defp held(_instance, _kind, _value), do: nil
-
-  # A request is asked by a member, by their id, or by the refused account
-  # itself, whose name the entry already carries.
-  defp asker_name(instance, %{requested_by: "usr_" <> _ = user_id}),
-    do: namespace(Users.get(instance, user_id))
-
-  defp asker_name(_instance, _entry), do: nil
 
   defp namespace({:ok, %{namespace: name}}) when is_binary(name) and name != "", do: name
   defp namespace(_unnamed), do: nil

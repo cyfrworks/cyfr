@@ -139,7 +139,12 @@ defmodule PrismWeb.SettingsLive.SetupLive do
   # read is not said to be done.
   defp load_done(%{assigns: %{setup: true, context: ctx}} = socket) do
     invited? = match?({:ok, %{invitations: [_ | _]}}, call_tool(socket, "invitation.list", %{}))
-    second? = match?({:ok, %{admins: [_, _ | _]}}, call_tool(socket, "door.list", %{}))
+
+    second? =
+      case call_tool(socket, "door.list", %{}) do
+        {:ok, %{people: people}} -> Enum.count(people, & &1.admin) > 1
+        _unread -> false
+      end
 
     done =
       for {step, true} <- [
@@ -261,13 +266,11 @@ defmodule PrismWeb.SettingsLive.SetupLive do
                 navigate={PrismWeb.Focus.path(@athanor_route, "/settings/people#invite-cyfr")}
                 class="text-blue-400 hover:underline"
               >invitation link</.link>
-              and send it: it lets one new person in, once. The
-              <.link
-                navigate={PrismWeb.Focus.path(@athanor_route, "/settings/people#allowlist")}
+              and send it: it lets one new person in, once. Or turn on <.link
+                navigate={PrismWeb.Focus.path(@athanor_route, "/settings/people#door-switch")}
                 class="text-blue-400 hover:underline"
-              >allowlist</.link>
-              decides who may sign in at all: allow an @name, or * for anyone who has one;
-              a deny keeps one out.
+              >Anyone with this CYFR's link can join</.link>.
+              Blocking someone keeps them out.
             </p>
           </li>
 
@@ -326,10 +329,10 @@ defmodule PrismWeb.SettingsLive.SetupLive do
             <span class="font-medium">What only administrators can do.</span>
             <.done done={MapSet.member?(@done, :administrators)} />
             <p class="text-xs text-gray-400 mt-1">
-              Administrators change the allowlist, invite people and change this CYFR's
+              Administrators decide who is here, invite people and change this CYFR's
               settings.
               <.link
-                navigate={PrismWeb.Focus.path(@athanor_route, "/settings/people#admins")}
+                navigate={PrismWeb.Focus.path(@athanor_route, "/settings/people#people-here")}
                 class="text-blue-400 hover:underline"
               >Make a second
               administrator</.link>

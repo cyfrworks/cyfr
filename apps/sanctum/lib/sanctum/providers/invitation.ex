@@ -57,33 +57,7 @@ defmodule Sanctum.Providers.Invitation do
           kind: :write,
           planes: [:external],
           answers: [
-            Arg.new(
-              "issued",
-              {:record,
-               [
-                 Arg.new("invitation", {:record, invitation_fields(["pending"])}, required: true),
-                 Arg.new("code", :string,
-                   required: true,
-                   description: "The invitation's code, given once"
-                 ),
-                 Arg.new("invitation_url", :string,
-                   required: true,
-                   description:
-                     "The link to send, the code in its fragment: this CYFR's link, which the CYFR app opens, or else its browser address"
-                 ),
-                 Arg.new("browser_url", :string,
-                   description:
-                     "Beside the CYFR app's link, the same invitation at this CYFR's browser address"
-                 ),
-                 Arg.new("unheld", :boolean,
-                   description:
-                     "Present, and true, when the registry answers that nobody has the @name yet: they get it first"
-                 ),
-                 Arg.new("local_only", :boolean,
-                   description:
-                     "Present, and true, when the link names this computer alone and opens nowhere else"
-                 )
-               ]},
+            Arg.new("issued", {:record, issued_fields()},
               description: "The invitation issued, with its code and link"
             )
           ]
@@ -178,13 +152,8 @@ defmodule Sanctum.Providers.Invitation do
 
   def handle(%Context{} = ctx, %{"action" => "create"} = args) do
     with {:ok, issued} <-
-           Invitations.create(ctx, Map.get(args, "thread_id"), Map.get(args, "name")) do
-      {:ok,
-       %{invitation: render(issued.invitation), code: issued.code, invitation_url: issued.link}
-       |> put_some(:browser_url, issued[:browser_link])
-       |> put_some(:local_only, issued[:local_only])
-       |> put_some(:unheld, issued[:unheld])}
-    end
+           Invitations.create(ctx, Map.get(args, "thread_id"), Map.get(args, "name")),
+         do: {:ok, issued(issued)}
   end
 
   def handle(%Context{} = ctx, %{"action" => "revoke", "invitation_id" => id})
@@ -208,6 +177,46 @@ defmodule Sanctum.Providers.Invitation do
     do: {:error, {:unknown_action, "invitation.#{action}"}}
 
   def handle(_ctx, _args), do: {:error, :action_missing}
+
+  @doc """
+  The fields of an invitation issued as `create` answers it, which a
+  chat's add of someone not here answers too (`Sanctum.Providers.SharedThread`).
+  """
+  @spec issued_fields() :: [Arg.t()]
+  def issued_fields,
+    do: [
+      Arg.new("invitation", {:record, invitation_fields(["pending"])}, required: true),
+      Arg.new("code", :string,
+        required: true,
+        description: "The invitation's code, given once"
+      ),
+      Arg.new("invitation_url", :string,
+        required: true,
+        description:
+          "The link to send, the code in its fragment: this CYFR's link, which the CYFR app opens, or else its browser address"
+      ),
+      Arg.new("browser_url", :string,
+        description:
+          "Beside the CYFR app's link, the same invitation at this CYFR's browser address"
+      ),
+      Arg.new("unheld", :boolean,
+        description:
+          "Present, and true, when the registry answers that nobody has the @name yet: they get it first"
+      ),
+      Arg.new("local_only", :boolean,
+        description:
+          "Present, and true, when the link names this computer alone and opens nowhere else"
+      )
+    ]
+
+  @doc "An invitation issued (`Sanctum.Invitations.create/3`) as `issued_fields/0` read."
+  @spec issued(Invitations.issued()) :: map()
+  def issued(issued) do
+    %{invitation: render(issued.invitation), code: issued.code, invitation_url: issued.link}
+    |> put_some(:browser_url, issued[:browser_link])
+    |> put_some(:local_only, issued[:local_only])
+    |> put_some(:unheld, issued[:unheld])
+  end
 
   defp put_some(answer, _key, nil), do: answer
   defp put_some(answer, key, value), do: Map.put(answer, key, value)

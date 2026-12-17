@@ -15,7 +15,7 @@ defmodule Sanctum.Newcomer do
   |---|---|---|
   | `{:setup, digest}` | in the mint's transaction, the token's digest is the CYFR's current one and not spent (`Arca.InstallationClaims`) | the person, their athanor, the platform administrator's mark, the token spent, and their identifier's allow |
   | `{:invitation, hash}` | the invitation the code hash names (`Sanctum.Invitations.code_hash/1`) is redeemable, before the transaction and again inside it, no deny names the identifier, then the mint rate and the athanor cap | the person, their athanor, the invitation redeemed, the seat it names, the installation it came through and their identifier's allow (`Sanctum.Invitations.redeem_hash/4`) |
-  | `:open` | the door admits the identifier (`Sanctum.Door.sign_in_identifier/1`: `*` or an allow naming it, and no deny), then the mint rate and the athanor cap in the mint's transaction | the person, their athanor and the installation it came through |
+  | `:open` | the door admits the identifier (`Sanctum.Door.sign_in_identifier/2`: `*` or an allow naming it, and no deny), then the mint rate and the athanor cap in the mint's transaction | the person, their athanor, the installation it came through and their identifier's allow |
 
   A person setup admits is the CYFR's platform administrator: the mint
   that writes them writes the mark on their row (`users.platform_admin_at`),
@@ -31,8 +31,7 @@ defmodule Sanctum.Newcomer do
 
   Once the account reads, the admission asks the registry which name the
   account holds (`Sanctum.Handle.name_of/1`). The name labels the
-  identifier allow that setup or an invitation writes and the request a
-  refusal at the open door leaves. It is also the person's namespace from
+  identifier allow every admission writes. It is also the person's namespace from
   their first row, so their athanor's slug and name, when no person here
   holds it, which the mint decides under the order every mint serializes
   on (`Arca.Users.mint/3`'s `namespace:`): a person whose name another
@@ -74,8 +73,8 @@ defmodule Sanctum.Newcomer do
   same transaction before the person's row
   (`Sanctum.Provisioning.personal_admissible/1`), so one refused at a cap
   writes none. An identifier another admission made a person of first is
-  `:conflict`. The athanor's fill, the identifier's pending shared-thread
-  invitations and the invitation's announcement follow the commit.
+  `:conflict`. The athanor's fill and the invitation's announcement follow
+  the commit.
 
   Refusals: `:setup_closed`, `:not_set_up`, `:invitation_invalid`,
   `{:door, reason}`, `:conflict`, a cap's `{:limit_reached, key, cap}` or
@@ -84,8 +83,6 @@ defmodule Sanctum.Newcomer do
   and `{:invalid_argument, sentence}` for an admission or account that
   does not read.
   """
-
-  require Logger
 
   alias Prima.Identity.Encoding
   alias Sanctum.Tenancy.Users
@@ -323,8 +320,8 @@ defmodule Sanctum.Newcomer do
     do: {:error, {:invalid_argument, "An account is its identifier, directory and head"}}
 
   # The name the account holds at the registry, asked by its identifier
-  # once its signature is verified: the label of the person's allow and of
-  # the request a refusal leaves, and their namespace where it is free (the
+  # once its signature is verified: the label of the person's allow, and
+  # their namespace where it is free (the
   # mint decides). A lookup that fails admits them unnamed, and the sign-in
   # asks again later (`Sanctum.SignIn`).
   defp account_name(%{identifier: identifier}) do
@@ -347,8 +344,8 @@ defmodule Sanctum.Newcomer do
     end
   end
 
-  defp admissible(instance, :open, %{identifier: identifier}, name, _peer) do
-    with {:ok, :allowed} <- Sanctum.Door.sign_in_identifier(instance, identifier, name), do: :ok
+  defp admissible(instance, :open, %{identifier: identifier}, _name, _peer) do
+    with {:ok, :allowed} <- Sanctum.Door.sign_in_identifier(instance, identifier), do: :ok
   end
 
   # ---- the transaction ------------------------------------------------------
@@ -427,19 +424,15 @@ defmodule Sanctum.Newcomer do
   defp last(nil, _person), do: :ok
   defp last(also, person) when is_function(also, 1), do: also.(person)
 
-  # Setup's account and an invitation's are allowed by identifier from
-  # here on, where no deny stands, labelled with the account's name; the
-  # open door admits by the entry that already admitted them.
-  defp admitted(instance, {:setup, _token}, %{identifier: identifier}, name, {user_id, _peer}) do
-    case Sanctum.Door.Store.allow_unless_denied(instance, "identifier", identifier, user_id,
-           note: "setup",
-           label: name
-         ) do
-      {:ok, _entry} -> :ok
-      {:error, :denied} -> {:error, {:door, :denied}}
-      {:error, reason} -> {:error, reason}
-    end
-  end
+  # Every account a person comes in by is allowed by its identifier from
+  # here on, where no deny stands, labelled with the account's name: setup's,
+  # an invitation's (`Sanctum.Invitations.redeem_hash/4`) and the switch's,
+  # so the switch turned off later puts out nobody who is in.
+  defp admitted(instance, {:setup, _token}, account, name, {user_id, _peer}),
+    do: allowed(instance, account, name, user_id, "setup")
+
+  defp admitted(instance, :open, account, name, {user_id, _peer}),
+    do: allowed(instance, account, name, user_id, "came in while anyone could join")
 
   defp admitted(instance, {:invitation, hash}, %{identifier: identifier}, name, {user_id, peer}),
     do:
@@ -450,7 +443,16 @@ defmodule Sanctum.Newcomer do
         peer
       )
 
-  defp admitted(_instance, :open, _account, _name, _person), do: :ok
+  defp allowed(instance, %{identifier: identifier}, name, user_id, note) do
+    case Sanctum.Door.Store.allow_unless_denied(instance, "identifier", identifier, user_id,
+           note: note,
+           label: name
+         ) do
+      {:ok, _entry} -> :ok
+      {:error, :denied} -> {:error, {:door, :denied}}
+      {:error, reason} -> {:error, reason}
+    end
+  end
 
   defp athanor(instance, person) do
     case Sanctum.Provisioning.mint_personal(instance, person) do
@@ -515,22 +517,8 @@ defmodule Sanctum.Newcomer do
   defp granted(_instance, _admission, _person), do: :ok
 
   # The thread an invitation seated the person in is told of its new
-  # member, and the shared-thread seats their identifier was invited to
-  # activate.
-  defp announced(instance, admission, person) do
-    seated(instance, admission, person)
-
-    case Sanctum.SharedThreads.activate_invited(instance, person) do
-      {:ok, _n} ->
-        :ok
-
-      {:error, reason} ->
-        Logger.error(
-          "[Sanctum.Newcomer] an invitation's activation failed for #{person.id}: " <>
-            Prima.LoggerContext.shape(reason)
-        )
-    end
-  end
+  # member.
+  defp announced(instance, admission, person), do: seated(instance, admission, person)
 
   defp seated(instance, {:invitation, hash}, person),
     do: Sanctum.Invitations.announce(instance, hash, person.id)

@@ -16,8 +16,7 @@ defmodule PrismWeb.TopbarLive do
   people have offered the person and wait for their answer (`file.offers`,
   read again whenever their own topic, `Cyfr.Bus.file_offers/1`, says one
   moved), how many of the person's confirmations, reagents' questions and
-  frames' requests wait for their answer, and — for a platform admin — how
-  many door requests wait.
+  frames' requests wait for their answer.
 
   Two buttons open what the desktop draws, each shown while it is there
   (`assets/css/canvas_chrome.css`), so the bar reads and holds nothing of
@@ -92,9 +91,6 @@ defmodule PrismWeb.TopbarLive do
     ui_mode = Prism.Mode.mode(session["ui_mode"], ctx)
 
     if connected?(socket) do
-      if ctx.platform_admin,
-        do: Bus.subscribe_global(ctx.instance, Bus.platform_notify())
-
       if is_binary(ctx.user_id),
         do: Bus.subscribe_global(ctx.instance, Bus.file_offers(ctx.user_id))
 
@@ -118,7 +114,6 @@ defmodule PrismWeb.TopbarLive do
      |> assign(:authenticated, true)
      |> assign(:ui_mode, ui_mode)
      |> assign(:athanor_route, PrismWeb.Focus.route_of(ctx))
-     |> assign(:platform_requests, 0)
      |> assign(:administers, false)
      |> assign(:offers_waiting, 0)
      |> assign(:passkeys_waiting, 0)
@@ -153,18 +148,6 @@ defmodule PrismWeb.TopbarLive do
       Bus.subscribe(actor, topic)
     end
   end
-
-  # How many people wait at the door — an operator's number, nobody else's.
-  # The chip is a cue to Settings' People; a read that fails keeps it, saying the
-  # requests could not be read, so a pending request never vanishes.
-  defp platform_requests(%{platform_admin: true, instance: instance}) do
-    case Sanctum.Door.Store.requests(instance) do
-      {:ok, requests} -> length(requests)
-      {:error, :unavailable} -> :unread
-    end
-  end
-
-  defp platform_requests(_ctx), do: 0
 
   # Whether the bar tells an administrator that they are one: until they
   # close it here (`users.prefs`' `admin_setup_closed`). It is told to each
@@ -225,7 +208,6 @@ defmodule PrismWeb.TopbarLive do
 
     socket =
       socket
-      |> assign(:platform_requests, platform_requests(ctx))
       |> assign(:administers, administers?(ctx))
       |> load_passkeys_waiting()
       |> load_offers_waiting()
@@ -291,11 +273,6 @@ defmodule PrismWeb.TopbarLive do
 
   def handle_info(%Bus.Build{kind: :stopped} = build, socket) do
     {:noreply, track_build_stopped(socket, build)}
-  end
-
-  # The door's queue changed: an operator's chip re-counts.
-  def handle_info(%Notify{athanor_id: :platform}, socket) do
-    {:noreply, assign(socket, :platform_requests, platform_requests(socket.assigns.context))}
   end
 
   # A passkey was offered or decided, one's time ended, or a session of the
@@ -760,24 +737,6 @@ defmodule PrismWeb.TopbarLive do
         <.portal :if={@settings} id="passkeys-waiting-portal" target="#settings-notices">
           <.passkey_waiting :if={@passkeys_waiting > 0} athanor_route={@athanor_route} />
         </.portal>
-        <!-- Door requests: an operator's chip -->
-        <.link
-          :if={@platform_requests == :unread or @platform_requests > 0}
-          navigate={PrismWeb.Focus.path(@athanor_route, "/settings/people")}
-          id="door-requests"
-          class="inline-flex items-center gap-1 rounded-full bg-amber-500/20 px-2 py-0.5 text-[11px] text-amber-200 hover:bg-amber-500/30"
-          title="People waiting for sign-in approval"
-        >
-          <span class="h-1.5 w-1.5 rounded-full bg-amber-400" />
-          <%= case @platform_requests do %>
-            <% :unread -> %>
-              Requests could not be read
-            <% 1 -> %>
-              1 request
-            <% count -> %>
-              {count} requests
-          <% end %>
-        </.link>
         <!-- Files offered to the person and waiting for their answer -->
         <.link
           :if={@offers_waiting > 0}

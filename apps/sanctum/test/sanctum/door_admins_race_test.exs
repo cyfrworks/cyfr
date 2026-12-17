@@ -178,24 +178,4 @@ defmodule Sanctum.DoorAdminsRaceTest do
     assert entries(person.identifier) == [{"allow", "allowed"}]
     assert marked?(person)
   end
-
-  test "a rejection that started on a request, while the request was approved, removes nothing",
-       %{admin: admin, person: person} do
-    {:ok, :created, request} =
-      unboxed(fn -> Store.request(instance(), "identifier", person.identifier, admin.user_id) end)
-
-    test = self()
-
-    {approval, holder} =
-      holding(test, fn ->
-        Doors.update(server(), request.id, %{status: "allowed", added_by: admin.user_id})
-      end)
-
-    rejection = waiting(fn -> Store.resolve(instance(), request.id, :reject, admin.user_id) end)
-
-    send(holder, :commit)
-    assert {:ok, {:ok, %{status: "allowed"}}} = Task.await(approval, 25_000)
-    assert Task.await(rejection, 25_000) == {:error, :not_a_request}
-    assert entries(person.identifier) == [{"allow", "allowed"}]
-  end
 end

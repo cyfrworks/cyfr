@@ -710,7 +710,9 @@ defmodule Sanctum.Invitations do
   when it names a thread, in the caller's transaction: a row of the
   thread's people, under the thread's lock, its issuer read there once
   more (`issuer_seated/2`). A person seated there already keeps the seat
-  they hold. An invitation naming no thread seats no one.
+  they hold. An invitation naming no thread seats no one. A chat full
+  already refuses the whole redemption, the invitation unspent
+  (`:chat_full`).
   """
   @spec invited_seat(Prima.Instance.t(), map(), String.t()) :: :ok | {:error, term()}
   def invited_seat(_instance, %{thread_id: nil}, _user_id), do: :ok
@@ -721,6 +723,7 @@ defmodule Sanctum.Invitations do
          end) do
       :ok -> :ok
       {:error, reason} when reason in [:not_found, :archived, :not_member, :pair] -> invalid()
+      {:error, {:limit_reached, :max_people_per_thread, _cap}} -> {:error, :chat_full}
       {:error, reason} -> {:error, reason}
     end
   end

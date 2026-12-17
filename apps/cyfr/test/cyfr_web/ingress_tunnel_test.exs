@@ -122,6 +122,8 @@ defmodule CyfrWeb.IngressTunnelTest do
   defp key, do: :crypto.strong_rand_bytes(32)
   defp hex(key), do: Base.encode16(key, case: :lower)
 
+  # A person the door admits, as every person an admission makes is: an
+  # installation stands only while the door admits its person.
   defp person do
     {:ok, %{id: user_id}} =
       Sanctum.Test.People.linked(%{
@@ -129,6 +131,7 @@ defmodule CyfrWeb.IngressTunnelTest do
         provider: "github"
       })
 
+    Sanctum.Test.People.admit!(user_id)
     {user_id, Sanctum.Test.People.athanor!(user_id).id}
   end
 

@@ -109,14 +109,12 @@ const (
 	DecisionGetGlobal       = "get_global"
 	DecisionList            = "list"
 	DecisionListGlobal      = "list_global"
-	DoorAllow               = "allow"
 	DoorClearAdmin          = "clear_admin"
 	DoorDeny                = "deny"
 	DoorList                = "list"
 	DoorMarkAdmin           = "mark_admin"
 	DoorRemove              = "remove"
-	DoorRequests            = "requests"
-	DoorResolve             = "resolve"
+	DoorSwitch              = "switch"
 	EntryCategories         = "categories"
 	EntryCreate             = "create"
 	EntryDelete             = "delete"
@@ -329,7 +327,7 @@ var Actions = map[string][]string{
 	"confirmation":  {"cancel", "confirm", "pending", "request"},
 	"connections":   {"create", "delete", "disable", "enable", "get", "list", "refresh", "test", "update"},
 	"decision":      {"correlate", "get", "get_global", "list", "list_global"},
-	"door":          {"allow", "clear_admin", "deny", "list", "mark_admin", "remove", "requests", "resolve"},
+	"door":          {"clear_admin", "deny", "list", "mark_admin", "remove", "switch"},
 	"entry":         {"categories", "create", "delete", "deprecate", "discover", "fork", "get_blob", "inspect", "list", "pull", "push", "read_resource", "removal", "reset", "search", "status", "yank"},
 	"execution":     {"cancel", "list", "logs", "read_resource", "retry", "run", "run_stream", "status"},
 	"feed":          {"bind", "list", "press", "remove"},
@@ -540,8 +538,6 @@ func ArgsFor(tool, action string) any {
 		return &DecisionListArgs{}
 	case "decision.list_global":
 		return &DecisionListGlobalArgs{}
-	case "door.allow":
-		return &DoorAllowArgs{}
 	case "door.clear_admin":
 		return &DoorClearAdminArgs{}
 	case "door.deny":
@@ -552,10 +548,8 @@ func ArgsFor(tool, action string) any {
 		return &DoorMarkAdminArgs{}
 	case "door.remove":
 		return &DoorRemoveArgs{}
-	case "door.requests":
-		return &DoorRequestsArgs{}
-	case "door.resolve":
-		return &DoorResolveArgs{}
+	case "door.switch":
+		return &DoorSwitchArgs{}
 	case "entry.categories":
 		return &EntryCategoriesArgs{}
 	case "entry.create":
@@ -1064,8 +1058,6 @@ func AnswerFor(tool, action string) any {
 		return &DecisionListAnswer{}
 	case "decision.list_global":
 		return &DecisionListGlobalAnswer{}
-	case "door.allow":
-		return &DoorAllowAnswer{}
 	case "door.clear_admin":
 		return &DoorClearAdminAnswer{}
 	case "door.deny":
@@ -1076,10 +1068,8 @@ func AnswerFor(tool, action string) any {
 		return &DoorMarkAdminAnswer{}
 	case "door.remove":
 		return &DoorRemoveAnswer{}
-	case "door.requests":
-		return &DoorRequestsAnswer{}
-	case "door.resolve":
-		return &DoorResolveAnswer{}
+	case "door.switch":
+		return &DoorSwitchAnswer{}
 	case "entry.categories":
 		return &EntryCategoriesAnswer{}
 	case "entry.create":
@@ -3060,36 +3050,6 @@ func (args *DecisionListGlobalArgs) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// DoorAllowArgs carries arguments for door.allow.
-type DoorAllowArgs struct {
-	// A person identifier (per_…), a handle (@name) or * to allow; a person's id (usr_…), a person identifier or a handle to deny. A handle is resolved at the registry and its identifier written, labelled with the handle (allow, deny)
-	Value string `json:"value"`
-	// Why (allow, deny)
-	Note Field[*string] `json:"note,omitzero"`
-	// What value named when the change was asked about: the identifier a handle named, else value itself. A value that names something else now is refused and nothing is written (allow, deny)
-	Resolved Field[string] `json:"resolved,omitzero"`
-}
-
-// MarshalJSON supplies the operation's fixed action discriminator.
-func (args DoorAllowArgs) MarshalJSON() ([]byte, error) {
-	type fields DoorAllowArgs
-	return json.Marshal(struct {
-		Action string `json:"action"`
-		fields
-	}{Action: DoorAllow, fields: fields(args)})
-}
-
-// UnmarshalJSON refuses unknown fields and preserves required presence.
-func (args *DoorAllowArgs) UnmarshalJSON(data []byte) error {
-	type fields DoorAllowArgs
-	var value fields
-	if err := decodeRecord(data, &value); err != nil {
-		return err
-	}
-	*args = DoorAllowArgs(value)
-	return nil
-}
-
 // DoorClearAdminArgs carries arguments for door.clear_admin.
 type DoorClearAdminArgs struct {
 	// A person of this CYFR: their id (usr_…), their account's identifier (per_…) or the name they hold here (@name) (mark_admin, clear_admin)
@@ -3118,11 +3078,11 @@ func (args *DoorClearAdminArgs) UnmarshalJSON(data []byte) error {
 
 // DoorDenyArgs carries arguments for door.deny.
 type DoorDenyArgs struct {
-	// A person identifier (per_…), a handle (@name) or * to allow; a person's id (usr_…), a person identifier or a handle to deny. A handle is resolved at the registry and its identifier written, labelled with the handle (allow, deny)
+	// A person's id (usr_…), a person identifier (per_…) or a handle (@name) to deny. A handle is resolved at the registry and its identifier written, labelled with the handle (deny)
 	Value string `json:"value"`
-	// Why (allow, deny)
+	// Why (deny)
 	Note Field[*string] `json:"note,omitzero"`
-	// What value named when the change was asked about: the identifier a handle named, else value itself. A value that names something else now is refused and nothing is written (allow, deny)
+	// What value named when the change was asked about: the identifier a handle named, else value itself. A value that names something else now is refused and nothing is written (deny)
 	Resolved Field[string] `json:"resolved,omitzero"`
 }
 
@@ -3198,7 +3158,7 @@ func (args *DoorMarkAdminArgs) UnmarshalJSON(data []byte) error {
 
 // DoorRemoveArgs carries arguments for door.remove.
 type DoorRemoveArgs struct {
-	// Entry id (remove, resolve)
+	// Entry id: a person's own allow, an allow waiting or a deny, as door.list shows it (remove)
 	Id string `json:"id"`
 	// The entry's effect as door.list shows it: only an entry still of that effect is removed (remove)
 	Effect string `json:"effect"`
@@ -3224,55 +3184,29 @@ func (args *DoorRemoveArgs) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// DoorRequestsArgs carries arguments for door.requests.
-type DoorRequestsArgs struct {
+// DoorSwitchArgs carries arguments for door.switch.
+type DoorSwitchArgs struct {
+	// true: anyone with this CYFR's link can join; false: only people you invite (switch)
+	Open bool `json:"open"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.
-func (args DoorRequestsArgs) MarshalJSON() ([]byte, error) {
-	type fields DoorRequestsArgs
+func (args DoorSwitchArgs) MarshalJSON() ([]byte, error) {
+	type fields DoorSwitchArgs
 	return json.Marshal(struct {
 		Action string `json:"action"`
 		fields
-	}{Action: DoorRequests, fields: fields(args)})
+	}{Action: DoorSwitch, fields: fields(args)})
 }
 
 // UnmarshalJSON refuses unknown fields and preserves required presence.
-func (args *DoorRequestsArgs) UnmarshalJSON(data []byte) error {
-	type fields DoorRequestsArgs
+func (args *DoorSwitchArgs) UnmarshalJSON(data []byte) error {
+	type fields DoorSwitchArgs
 	var value fields
 	if err := decodeRecord(data, &value); err != nil {
 		return err
 	}
-	*args = DoorRequestsArgs(value)
-	return nil
-}
-
-// DoorResolveArgs carries arguments for door.resolve.
-type DoorResolveArgs struct {
-	// Entry id (remove, resolve)
-	Id string `json:"id"`
-	// For resolve
-	Decision string `json:"decision"`
-}
-
-// MarshalJSON supplies the operation's fixed action discriminator.
-func (args DoorResolveArgs) MarshalJSON() ([]byte, error) {
-	type fields DoorResolveArgs
-	return json.Marshal(struct {
-		Action string `json:"action"`
-		fields
-	}{Action: DoorResolve, fields: fields(args)})
-}
-
-// UnmarshalJSON refuses unknown fields and preserves required presence.
-func (args *DoorResolveArgs) UnmarshalJSON(data []byte) error {
-	type fields DoorResolveArgs
-	var value fields
-	if err := decodeRecord(data, &value); err != nil {
-		return err
-	}
-	*args = DoorResolveArgs(value)
+	*args = DoorSwitchArgs(value)
 	return nil
 }
 
@@ -7507,9 +7441,9 @@ type SharedThreadAddArgs struct {
 	Thread string `json:"thread"`
 	// The person's user id, when already on this CYFR (add)
 	UserId Field[string] `json:"user_id,omitzero"`
-	// The person's identifier (per_…), in place of a user id (add)
+	// The identifier (per_…) of a person here, in place of a user id (add)
 	Identifier Field[string] `json:"identifier,omitzero"`
-	// The person's handle at the registry (@name or name), in place of a user id or identifier (add)
+	// The person's handle at the registry (@name or name), in place of a user id or identifier: someone not on this CYFR is invited to this chat by a link to send them (add)
 	Handle Field[string] `json:"handle,omitzero"`
 }
 
@@ -11758,67 +11692,6 @@ func (value *DecisionListGlobalAnswerDecisionsItemCompletionClass) UnmarshalJSON
 	return decodeEnum(data, (*string)(value), "unauthenticated", "forbidden", "confirmation_required", "setup_required", "invalid_argument", "not_found", "conflict", "stale", "rate_limited", "not_owner", "unavailable", "corrupt", "timeout", "cancelled", "uncertain", "internal")
 }
 
-// DoorAllowAnswer is what door.allow answers.
-type DoorAllowAnswer struct {
-	Id   string              `json:"id"`
-	Kind DoorAllowAnswerKind `json:"kind"`
-	// *, an identifier (per_…) or a user id (usr_…)
-	Value  string                `json:"value"`
-	Effect DoorAllowAnswerEffect `json:"effect"`
-	Status DoorAllowAnswerStatus `json:"status"`
-	// Who asked to be let in
-	RequestedBy *string `json:"requested_by"`
-	AddedBy     *string `json:"added_by"`
-	Note        *string `json:"note"`
-	// ISO 8601
-	CreatedAt string `json:"created_at"`
-	// The handle it was written by, without its @
-	Label Field[string] `json:"label,omitzero"`
-	// The name it is shown by, without its @
-	Name Field[string] `json:"name,omitzero"`
-	// The name of the person who asked, when one did
-	AskedByName Field[string] `json:"asked_by_name,omitzero"`
-	// The sentence of what it did
-	Message string `json:"message"`
-	// Present when a person kept out before got their own athanor back; note then says so
-	Restored Field[Int] `json:"restored,omitzero"`
-}
-
-// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
-func (answer *DoorAllowAnswer) UnmarshalJSON(data []byte) error {
-	type fields DoorAllowAnswer
-	var value fields
-	if err := decodeAnswer(data, &value); err != nil {
-		return err
-	}
-	*answer = DoorAllowAnswer(value)
-	return nil
-}
-
-// DoorAllowAnswerKind is one of "identifier", "wildcard".
-type DoorAllowAnswerKind string
-
-// UnmarshalJSON reads only the values the declaration lists.
-func (value *DoorAllowAnswerKind) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "identifier", "wildcard")
-}
-
-// DoorAllowAnswerEffect is one of "allow".
-type DoorAllowAnswerEffect string
-
-// UnmarshalJSON reads only the values the declaration lists.
-func (value *DoorAllowAnswerEffect) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "allow")
-}
-
-// DoorAllowAnswerStatus is one of "allowed".
-type DoorAllowAnswerStatus string
-
-// UnmarshalJSON reads only the values the declaration lists.
-func (value *DoorAllowAnswerStatus) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "allowed")
-}
-
 // DoorClearAdminAnswer is what door.clear_admin answers.
 type DoorClearAdminAnswer struct {
 	UserId        string `json:"user_id"`
@@ -11842,14 +11715,11 @@ func (answer *DoorClearAdminAnswer) UnmarshalJSON(data []byte) error {
 type DoorDenyAnswer struct {
 	Id   string             `json:"id"`
 	Kind DoorDenyAnswerKind `json:"kind"`
-	// *, an identifier (per_…) or a user id (usr_…)
-	Value  string               `json:"value"`
-	Effect DoorDenyAnswerEffect `json:"effect"`
-	Status DoorDenyAnswerStatus `json:"status"`
-	// Who asked to be let in
-	RequestedBy *string `json:"requested_by"`
-	AddedBy     *string `json:"added_by"`
-	Note        *string `json:"note"`
+	// An identifier (per_…) or a user id (usr_…)
+	Value   string               `json:"value"`
+	Effect  DoorDenyAnswerEffect `json:"effect"`
+	AddedBy *string              `json:"added_by"`
+	Note    *string              `json:"note"`
 	// ISO 8601
 	CreatedAt string `json:"created_at"`
 	// The handle it was written by, without its @
@@ -11893,21 +11763,16 @@ func (value *DoorDenyAnswerEffect) UnmarshalJSON(data []byte) error {
 	return decodeEnum(data, (*string)(value), "deny")
 }
 
-// DoorDenyAnswerStatus is one of "allowed".
-type DoorDenyAnswerStatus string
-
-// UnmarshalJSON reads only the values the declaration lists.
-func (value *DoorDenyAnswerStatus) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "allowed")
-}
-
 // DoorListAnswer is what door.list answers.
 type DoorListAnswer struct {
-	// Newest first, asked-for ones among them
-	Entries []DoorListAnswerEntriesItem `json:"entries"`
-	Count   Int                         `json:"count"`
-	// The platform administrators, oldest mark first
-	Admins []DoorListAnswerAdminsItem `json:"admins"`
+	// The people the door admits now, oldest first
+	People []DoorListAnswerPeopleItem `json:"people"`
+	// Allows whose account nobody here holds yet, newest first: allowed, not joined yet
+	Waiting []DoorListAnswerWaitingItem `json:"waiting"`
+	// The denies, newest first
+	Blocked []DoorListAnswerBlockedItem `json:"blocked"`
+	// Whether anyone with this CYFR's link can join: the switch
+	Open bool `json:"open"`
 }
 
 // UnmarshalJSON reads a required field's presence and ignores a field it does not name.
@@ -11921,18 +11786,80 @@ func (answer *DoorListAnswer) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-type DoorListAnswerEntriesItem struct {
+type DoorListAnswerPeopleItem struct {
+	UserId string `json:"user_id"`
+	// Their name here, without its @
+	Name Field[string] `json:"name,omitzero"`
+	// Whether they carry the platform administrator's mark
+	Admin bool `json:"admin"`
+	// When they came, ISO 8601
+	Since string `json:"since"`
+	// The id of their own account's allow, absent while the switch alone admits them
+	Allow Field[string] `json:"allow,omitzero"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *DoorListAnswerPeopleItem) UnmarshalJSON(data []byte) error {
+	type fields DoorListAnswerPeopleItem
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = DoorListAnswerPeopleItem(value)
+	return nil
+}
+
+type DoorListAnswerWaitingItem struct {
 	Id   string                        `json:"id"`
-	Kind DoorListAnswerEntriesItemKind `json:"kind"`
-	// *, an identifier (per_…) or a user id (usr_…)
-	Value  string `json:"value"`
-	Effect string `json:"effect"`
-	// allowed or requested
-	Status string `json:"status"`
-	// Who asked to be let in
-	RequestedBy *string `json:"requested_by"`
-	AddedBy     *string `json:"added_by"`
-	Note        *string `json:"note"`
+	Kind DoorListAnswerWaitingItemKind `json:"kind"`
+	// An identifier (per_…) or a user id (usr_…)
+	Value   string                          `json:"value"`
+	Effect  DoorListAnswerWaitingItemEffect `json:"effect"`
+	AddedBy *string                         `json:"added_by"`
+	Note    *string                         `json:"note"`
+	// ISO 8601
+	CreatedAt string `json:"created_at"`
+	// The handle it was written by, without its @
+	Label Field[string] `json:"label,omitzero"`
+	// The name it is shown by, without its @
+	Name Field[string] `json:"name,omitzero"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *DoorListAnswerWaitingItem) UnmarshalJSON(data []byte) error {
+	type fields DoorListAnswerWaitingItem
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = DoorListAnswerWaitingItem(value)
+	return nil
+}
+
+// DoorListAnswerWaitingItemKind is one of "identifier".
+type DoorListAnswerWaitingItemKind string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *DoorListAnswerWaitingItemKind) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "identifier")
+}
+
+// DoorListAnswerWaitingItemEffect is one of "allow".
+type DoorListAnswerWaitingItemEffect string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *DoorListAnswerWaitingItemEffect) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "allow")
+}
+
+type DoorListAnswerBlockedItem struct {
+	Id   string                        `json:"id"`
+	Kind DoorListAnswerBlockedItemKind `json:"kind"`
+	// An identifier (per_…) or a user id (usr_…)
+	Value   string                          `json:"value"`
+	Effect  DoorListAnswerBlockedItemEffect `json:"effect"`
+	AddedBy *string                         `json:"added_by"`
+	Note    *string                         `json:"note"`
 	// ISO 8601
 	CreatedAt string `json:"created_at"`
 	// The handle it was written by, without its @
@@ -11941,44 +11868,33 @@ type DoorListAnswerEntriesItem struct {
 	Name Field[string] `json:"name,omitzero"`
 	// The user id of the person it keeps out, when one is here
 	Person Field[string] `json:"person,omitzero"`
-	// The name of the person who asked, when one did
-	AskedByName Field[string] `json:"asked_by_name,omitzero"`
 }
 
 // UnmarshalJSON reads a required field's presence and ignores a field it does not name.
-func (answer *DoorListAnswerEntriesItem) UnmarshalJSON(data []byte) error {
-	type fields DoorListAnswerEntriesItem
+func (answer *DoorListAnswerBlockedItem) UnmarshalJSON(data []byte) error {
+	type fields DoorListAnswerBlockedItem
 	var value fields
 	if err := decodeAnswer(data, &value); err != nil {
 		return err
 	}
-	*answer = DoorListAnswerEntriesItem(value)
+	*answer = DoorListAnswerBlockedItem(value)
 	return nil
 }
 
-// DoorListAnswerEntriesItemKind is one of "identifier", "wildcard", "person".
-type DoorListAnswerEntriesItemKind string
+// DoorListAnswerBlockedItemKind is one of "person", "identifier".
+type DoorListAnswerBlockedItemKind string
 
 // UnmarshalJSON reads only the values the declaration lists.
-func (value *DoorListAnswerEntriesItemKind) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "identifier", "wildcard", "person")
+func (value *DoorListAnswerBlockedItemKind) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "person", "identifier")
 }
 
-type DoorListAnswerAdminsItem struct {
-	UserId string `json:"user_id"`
-	// @name, or the account's identifier
-	Shown string `json:"shown"`
-}
+// DoorListAnswerBlockedItemEffect is one of "deny".
+type DoorListAnswerBlockedItemEffect string
 
-// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
-func (answer *DoorListAnswerAdminsItem) UnmarshalJSON(data []byte) error {
-	type fields DoorListAnswerAdminsItem
-	var value fields
-	if err := decodeAnswer(data, &value); err != nil {
-		return err
-	}
-	*answer = DoorListAnswerAdminsItem(value)
-	return nil
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *DoorListAnswerBlockedItemEffect) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "deny")
 }
 
 // DoorMarkAdminAnswer is what door.mark_admin answers.
@@ -12025,136 +11941,24 @@ func (answer *DoorRemoveAnswer) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// DoorRequestsAnswer is what door.requests answers.
-type DoorRequestsAnswer struct {
-	// Oldest first
-	Requests []DoorRequestsAnswerRequestsItem `json:"requests"`
-	Count    Int                              `json:"count"`
+// DoorSwitchAnswer is what door.switch answers.
+type DoorSwitchAnswer struct {
+	Open bool `json:"open"`
+	// How many people here were given an allow of their own as it went off
+	Allowed Int `json:"allowed"`
+	// The sentence of what it did
+	Message string `json:"message"`
 }
 
 // UnmarshalJSON reads a required field's presence and ignores a field it does not name.
-func (answer *DoorRequestsAnswer) UnmarshalJSON(data []byte) error {
-	type fields DoorRequestsAnswer
+func (answer *DoorSwitchAnswer) UnmarshalJSON(data []byte) error {
+	type fields DoorSwitchAnswer
 	var value fields
 	if err := decodeAnswer(data, &value); err != nil {
 		return err
 	}
-	*answer = DoorRequestsAnswer(value)
+	*answer = DoorSwitchAnswer(value)
 	return nil
-}
-
-type DoorRequestsAnswerRequestsItem struct {
-	Id   string                             `json:"id"`
-	Kind DoorRequestsAnswerRequestsItemKind `json:"kind"`
-	// *, an identifier (per_…) or a user id (usr_…)
-	Value  string                               `json:"value"`
-	Effect DoorRequestsAnswerRequestsItemEffect `json:"effect"`
-	Status DoorRequestsAnswerRequestsItemStatus `json:"status"`
-	// Who asked to be let in
-	RequestedBy string  `json:"requested_by"`
-	AddedBy     *string `json:"added_by"`
-	Note        *string `json:"note"`
-	// ISO 8601
-	CreatedAt string `json:"created_at"`
-	// The handle it was written by, without its @
-	Label Field[string] `json:"label,omitzero"`
-	// The name it is shown by, without its @
-	Name Field[string] `json:"name,omitzero"`
-	// The name of the person who asked, when one did
-	AskedByName Field[string] `json:"asked_by_name,omitzero"`
-}
-
-// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
-func (answer *DoorRequestsAnswerRequestsItem) UnmarshalJSON(data []byte) error {
-	type fields DoorRequestsAnswerRequestsItem
-	var value fields
-	if err := decodeAnswer(data, &value); err != nil {
-		return err
-	}
-	*answer = DoorRequestsAnswerRequestsItem(value)
-	return nil
-}
-
-// DoorRequestsAnswerRequestsItemKind is one of "identifier".
-type DoorRequestsAnswerRequestsItemKind string
-
-// UnmarshalJSON reads only the values the declaration lists.
-func (value *DoorRequestsAnswerRequestsItemKind) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "identifier")
-}
-
-// DoorRequestsAnswerRequestsItemEffect is one of "allow".
-type DoorRequestsAnswerRequestsItemEffect string
-
-// UnmarshalJSON reads only the values the declaration lists.
-func (value *DoorRequestsAnswerRequestsItemEffect) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "allow")
-}
-
-// DoorRequestsAnswerRequestsItemStatus is one of "requested".
-type DoorRequestsAnswerRequestsItemStatus string
-
-// UnmarshalJSON reads only the values the declaration lists.
-func (value *DoorRequestsAnswerRequestsItemStatus) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "requested")
-}
-
-// DoorResolveAnswer is what door.resolve answers.
-type DoorResolveAnswer struct {
-	Id   string                       `json:"id"`
-	Kind Field[DoorResolveAnswerKind] `json:"kind,omitzero"`
-	// *, an identifier (per_…) or a user id (usr_…)
-	Value  Field[string]                  `json:"value,omitzero"`
-	Effect Field[DoorResolveAnswerEffect] `json:"effect,omitzero"`
-	Status Field[DoorResolveAnswerStatus] `json:"status,omitzero"`
-	// Who asked to be let in
-	RequestedBy Field[string]  `json:"requested_by,omitzero"`
-	AddedBy     Field[string]  `json:"added_by,omitzero"`
-	Note        Field[*string] `json:"note,omitzero"`
-	// ISO 8601
-	CreatedAt Field[string] `json:"created_at,omitzero"`
-	// The handle it was written by, without its @
-	Label Field[string] `json:"label,omitzero"`
-	// The name it is shown by, without its @
-	Name Field[string] `json:"name,omitzero"`
-	// The name of the person who asked, when one did
-	AskedByName Field[string] `json:"asked_by_name,omitzero"`
-	Rejected    Field[bool]   `json:"rejected,omitzero"`
-}
-
-// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
-func (answer *DoorResolveAnswer) UnmarshalJSON(data []byte) error {
-	type fields DoorResolveAnswer
-	var value fields
-	if err := decodeAnswer(data, &value); err != nil {
-		return err
-	}
-	*answer = DoorResolveAnswer(value)
-	return nil
-}
-
-// DoorResolveAnswerKind is one of "identifier".
-type DoorResolveAnswerKind string
-
-// UnmarshalJSON reads only the values the declaration lists.
-func (value *DoorResolveAnswerKind) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "identifier")
-}
-
-// DoorResolveAnswerEffect is one of "allow".
-type DoorResolveAnswerEffect string
-
-// UnmarshalJSON reads only the values the declaration lists.
-func (value *DoorResolveAnswerEffect) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "allow")
-}
-
-// DoorResolveAnswerStatus is one of "allowed".
-type DoorResolveAnswerStatus string
-
-// UnmarshalJSON reads only the values the declaration lists.
-func (value *DoorResolveAnswerStatus) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "allowed")
 }
 
 // EntryCategoriesAnswer is what entry.categories answers.
@@ -17681,7 +17485,10 @@ type SharedThreadAddAnswer struct {
 	Thread string `json:"thread"`
 	// The person as named: one of user_id, identifier or handle
 	Person SharedThreadAddAnswerPerson `json:"person"`
-	State  SharedThreadAddAnswerState  `json:"state"`
+	// added: a person here is seated; invited: someone not here gets this chat's invitation, issued
+	State SharedThreadAddAnswerState `json:"state"`
+	// Present when invited: the invitation for their @name to this chat, with its link to send
+	Issued Field[SharedThreadAddAnswerIssued] `json:"issued,omitzero"`
 }
 
 // UnmarshalJSON reads a required field's presence and ignores a field it does not name.
@@ -17713,12 +17520,71 @@ func (answer *SharedThreadAddAnswerPerson) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// SharedThreadAddAnswerState is one of "added".
+// SharedThreadAddAnswerState is one of "added", "invited".
 type SharedThreadAddAnswerState string
 
 // UnmarshalJSON reads only the values the declaration lists.
 func (value *SharedThreadAddAnswerState) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "added")
+	return decodeEnum(data, (*string)(value), "added", "invited")
+}
+
+type SharedThreadAddAnswerIssued struct {
+	Invitation SharedThreadAddAnswerIssuedInvitation `json:"invitation"`
+	// The invitation's code, given once
+	Code string `json:"code"`
+	// The link to send, the code in its fragment: this CYFR's link, which the CYFR app opens, or else its browser address
+	InvitationUrl string `json:"invitation_url"`
+	// Beside the CYFR app's link, the same invitation at this CYFR's browser address
+	BrowserUrl Field[string] `json:"browser_url,omitzero"`
+	// Present, and true, when the registry answers that nobody has the @name yet: they get it first
+	Unheld Field[bool] `json:"unheld,omitzero"`
+	// Present, and true, when the link names this computer alone and opens nowhere else
+	LocalOnly Field[bool] `json:"local_only,omitzero"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *SharedThreadAddAnswerIssued) UnmarshalJSON(data []byte) error {
+	type fields SharedThreadAddAnswerIssued
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = SharedThreadAddAnswerIssued(value)
+	return nil
+}
+
+type SharedThreadAddAnswerIssuedInvitation struct {
+	Id    string                                     `json:"id"`
+	State SharedThreadAddAnswerIssuedInvitationState `json:"state"`
+	// The issuer's user id
+	IssuedBy string `json:"issued_by"`
+	// ISO 8601
+	ExpiresAt string `json:"expires_at"`
+	// The shared thread it seats the newcomer in
+	ThreadId Field[string] `json:"thread_id,omitzero"`
+	// That thread's title, when the caller sits in it
+	ThreadTitle Field[string] `json:"thread_title,omitzero"`
+	// The @name of the one person it is for
+	Name Field[string] `json:"name,omitzero"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *SharedThreadAddAnswerIssuedInvitation) UnmarshalJSON(data []byte) error {
+	type fields SharedThreadAddAnswerIssuedInvitation
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = SharedThreadAddAnswerIssuedInvitation(value)
+	return nil
+}
+
+// SharedThreadAddAnswerIssuedInvitationState is one of "pending".
+type SharedThreadAddAnswerIssuedInvitationState string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *SharedThreadAddAnswerIssuedInvitationState) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "pending")
 }
 
 // SharedThreadArchiveAnswer is what shared_thread.archive answers.

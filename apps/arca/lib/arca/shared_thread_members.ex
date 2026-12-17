@@ -5,9 +5,12 @@ defmodule Arca.SharedThreadMembers do
   @moduledoc """
   The people of a shared thread or a pair, rows of `thread_members`
   (`Arca.Schemas.SharedThreadMember`): a person's seat (`active`, naming
-  `user_id`), or an invitation held for a person identifier (`invited`,
-  naming `person_identifier`) until that person signs in here and
-  `activate/3` turns it into their seat. Only a shared thread or a pair
+  `user_id`), or an invited row held for a person identifier (`invited`,
+  naming `person_identifier`), which an older add wrote and seats nobody:
+  its adder is shown it, to make that chat's invitation link in its place
+  or withdraw it (`Sanctum.SharedThreads`). Nothing in the product writes
+  one now; `invite/4` is the row's one writer, which their tests use.
+  Only a shared thread or a pair
   has them: an athanor's own thread is its athanor's, and no seat or
   invitation is written into one. A thread holds one seat per person and
   one invitation per identifier, which the baseline's partial unique
@@ -76,9 +79,8 @@ defmodule Arca.SharedThreadMembers do
     * The announcements' reads, after a change already committed under
       its caller's seat: `list/2` (who is seated, to tell them) and
       `unread/2` by `thread_id:`. Nothing they read reaches a caller.
-    * A person's invitations at sign-in, by their own identifier:
-      activated (`activate/3`) or withdrawn from every thread
-      (`withdraw_identifier/2`).
+    * A person's invited rows, by their identifier, withdrawn from every
+      thread as they are denied (`withdraw_identifier/2`).
     * The crew's read of marked seats (`marked_athanors/1`): the
       athanors whose owner holds a marked active seat, bound to those
       seats; and an athanor's own owner's seats (`marked/1`,
@@ -144,8 +146,9 @@ defmodule Arca.SharedThreadMembers do
   def seat(%Prima.Actor{}, _thread_id, _user_id, _added_by, _opts), do: {:error, :cross_tenant}
 
   @doc """
-  Invite the person `identifier` names (`per_…`) into the thread, added by
-  `added_by`: an invitation no person holds until they sign in here.
+  Write an invited row for the person `identifier` names (`per_…`) into
+  the thread, added by `added_by`: the row an older add wrote, which seats
+  nobody (the module doc).
   """
   @spec invite(Prima.Actor.t(), String.t(), String.t(), String.t()) ::
           {:ok, row()}
@@ -259,61 +262,6 @@ defmodule Arca.SharedThreadMembers do
          from(m in SharedThreadMember, where: m.thread_id == ^thread_id, select: count(m.id))
        )}
     end)
-  end
-
-  @doc """
-  Turn every invitation held for `identifier` in an open thread into the
-  person `user_id`'s seat, and answer those threads' ids, sorted. An
-  invitation to a thread the person already sits in is dropped; one to a
-  closed thread stays an invitation. The person is locked first and the
-  invitations' threads after, in id order.
-  """
-  @spec activate(Prima.Actor.t(), String.t(), String.t()) ::
-          {:ok, [String.t()]} | {:error, {:invalid, map()}} | refusal()
-  # arca:unscoped-ok invitations are keyed by identifier, activated in every thread that holds one.
-  def activate(%Prima.Actor{scope: :platform} = actor, user_id, identifier) do
-    with :ok <- valid(user_id: person?(user_id), person_identifier: present?(identifier)) do
-      invited =
-        from(m in SharedThreadMember,
-          where: m.person_identifier == ^identifier and m.status == "invited"
-        )
-
-      Arca.Repo.owned(actor.instance, "Arca.SharedThreadMembers.activate", fn ->
-        hold_people!([user_id])
-        open = lock_open_threads(invited)
-
-        seated =
-          from(m in SharedThreadMember,
-            where: m.user_id == ^user_id and m.status == "active",
-            select: m.thread_id
-          )
-
-        Arca.Repo.delete_all(where(invited, [m], m.thread_id in subquery(seated)))
-
-        {_count, ids} =
-          Arca.Repo.update_all(
-            from(m in invited, where: m.thread_id in ^open, select: m.thread_id),
-            set: [user_id: user_id, person_identifier: nil, status: "active"]
-          )
-
-        {:ok, Enum.sort(ids || [])}
-      end)
-    end
-  end
-
-  def activate(%Prima.Actor{}, _user_id, _identifier), do: {:error, :cross_tenant}
-
-  # The open threads the invitations name, locked in id order.
-  # arca:unscoped-ok a sign-in's invitations: these are locked by the invitations naming them.
-  defp lock_open_threads(invited) do
-    from(t in Thread,
-      where:
-        t.id in subquery(select(invited, [m], m.thread_id)) and is_nil(t.archived_at) and
-          is_nil(t.athanor_id),
-      order_by: [asc: t.id],
-      select: t.id
-    )
-    |> Arca.Repo.all()
   end
 
   @doc """

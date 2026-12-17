@@ -772,17 +772,27 @@ async function shareKey(page, vault, entryId, spec) {
 
 // The door's form on Settings' People page, its value typed, then `action`
 // (allow or deny) clicked once the button carries it.
-async function door(page, settings, value, action) {
+// The switch "Anyone with this CYFR's link can join" turned on, asked
+// first on the system layer's card and done only on its own press; the
+// door's own answer, which the page shows as it is given.
+async function switchOn(page, settings) {
   await open(page, settings);
-  await page.locator('form[phx-change="door_form_changed"] input[name="value"]').fill(value);
-  const button = page.locator(`button[phx-click="door_${action}"][phx-value-door="${value}"]`);
-  await button.waitFor({ timeout: 30_000 });
-  await button.click();
-  // An allow and a deny are each asked on the system layer's card, naming
-  // whom, once the name is found; each is done only on the card's own press.
+  const toggle = page.locator('[data-test="door-switch-toggle"]');
+  await toggle.waitFor({ timeout: 30_000 });
+  await toggle.click();
   await answerAsk(page);
-  // The door's own answer, which the page shows as it is given.
-  return told(page, action === "allow" ? "Sign-in is allowed." : "Sign-in is denied:");
+  return told(page, "Anyone with this CYFR's link can join now.");
+}
+
+// The person `userId` blocked from their menu among the people here,
+// asked first naming them, and the door's answer.
+async function block(page, settings, userId) {
+  await open(page, settings);
+  const row = page.locator(`[data-test="person"][data-id="${userId}"]`);
+  await row.locator('[data-test="person-menu"]').click({ timeout: 30_000 });
+  await row.locator('[data-test="person-block"]').click({ timeout: 30_000 });
+  await answerAsk(page);
+  return told(page, "Sign-in is denied:");
 }
 
 // The line card of the question `ref` on `page`, once it is drawn open,
@@ -1051,7 +1061,7 @@ async function main() {
     // -----------------------------------------------------------------------
     // The administrator opens the door to newcomers, which admits Ana and
     // Bea when they are made; Ana's first sign-in offers her both shares.
-    const allowed = [await door(admin, settings, "*", "allow")];
+    const allowed = [await switchOn(admin, settings)];
     ana = await ask({ op: "sign_in", name: "ana" });
     // Her root of the openai reagent, built once her athanor is filled,
     // names no connection, and its authority carries the need the
@@ -1311,7 +1321,7 @@ async function main() {
     ];
     const offeredState = await stateHolds();
     // A deny names the person, by her user id.
-    const denied = await door(admin, settings, bea.user_id, "deny");
+    const denied = await block(admin, settings, bea.user_id);
     // The same claim under the same held context is refused as hers, a
     // person who does not stand, and counts nothing.
     const beaAfter = await heldClaimOf(ai.share, AI, 1);

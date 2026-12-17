@@ -3,54 +3,57 @@
 
 defmodule PrismWeb.SettingsLive.PeopleLive do
   @moduledoc """
-  Settings' People page, the platform administrator's: who may come in,
-  who administers, and how newcomers are let in. Every change is an
-  operation through the gate.
+  Settings' People page, the platform administrator's: who is here, who
+  is invited, and whether anyone with this CYFR's link may join. Someone
+  comes in because they were invited or because the switch is on; nobody
+  asks at the door. Every change is an operation through the gate, asked
+  first on the system layer where it changes who is let in.
 
-    * **Server allowlist** — for the platform administrator: each entry,
-      with **Remove** on all but an administrator's own allow, which the
-      door never removes; an allow or a deny by name, a deny asked to be
-      confirmed only once the door reads its value as an entry
-      (`Sanctum.Door.entry/3`) and its name names an account, else refused
-      at once in the door's words. A deny and a removal are asked in the
-      door's own words (`PrismWeb.Ops.asked/2`), and each change shows the
-      door's answer as it gives it: what it did, or its refusal, which
-      says what was written when some of it was.
-    * **Installations of the CYFR app** — for the platform administrator,
-      every installation on this CYFR's device list, whoever's
-      (`pairing.installs`), each by its person, its code and the path its
-      connection takes now, in the words the person's own Devices use
-      (`PrismWeb.SettingsLive.DevicesLive.path_words/1`). A read that fails
-      says so, never that there is none.
-    * **Remove disk** — in the allowlist, for a platform administrator, on
-      each deny that names a person of this CYFR (`door.list`'s `person`):
-      the removal of that person's disk, their files in /work, every
-      program's folder and those programs' sign-ins, while their athanor
-      is archived (`programs.remove_disk`). It asks a fresh
+  In order:
+
+    * **Invite someone** — a link for the person whose @name is typed, or
+      for anyone with an empty name (`invitation.create` with no thread),
+      shown once with its QR code and Copy link, Copy QR code and Save QR
+      code, naming whom it is for and until when it works, and with a
+      sentence when it opens only on this computer (`local_only`)
+      (`PrismWeb.SettingsLive.InvitationLinks.made_link/1`).
+    * **Invited** — every invitation not used yet (`invitation.list`), a
+      chat's among them, by whom it is for, whose it is and until when,
+      with **Cancel** (`invitation.revoke`); and every allow whose person
+      never came (`door.list`'s `waiting`), "Allowed, not joined yet",
+      with **Cancel** (`door.remove`).
+    * **People here** (`door.list`'s `people`) — each by their name, an
+      administrator said so, and the person reading told "you"; each
+      other one's menu makes or unmakes an administrator
+      (`door.mark_admin`, `door.clear_admin`, each confirmed afresh
+      through the system layer in the door's words), removes them
+      (`door.remove` of their own allow, only while the switch is off:
+      while it is on, a person removed could come straight back) and
+      blocks them (`door.deny`). The last administrator keeps the mark,
+      and an administrator is never removed or blocked.
+    * **Blocked**, where there are any (`door.list`'s `blocked`) — each
+      with **Unblock** (`door.remove` of the deny) and, for a person of
+      this CYFR, **Remove disk** (`programs.remove_disk`): their disk,
+      their files in /work, every program's folder and those programs'
+      sign-ins, while their athanor is archived. It asks a fresh
       confirmation through the system layer, whose sheet says what goes,
       that it cannot be undone and what a snapshot brings back; it runs
-      off the event, since its answer can take minutes, one at a time, and
-      once confirmed the row says the removal is under way. Its answer is the operation's
-      own sentence: done and still finishing as notices, a refusal as an
-      error, and an answer that did not come as a warning, never as done
-      and never as failed.
-    * **Administrators** — in the allowlist, for a platform administrator:
-      the people carrying the mark, another person made an administrator
-      (`door.mark_admin`) and a mark taken away (`door.clear_admin`), never
-      the last one, each asking a fresh confirmation through the system
-      layer in the door's words, and the page asks nothing of its own.
-    * **Invite someone** — every invitation `invitation.list` answers
-      the person (every one to the platform administrator, a person's own
-      to anyone else), a thread's among them, each by whom it is for, the
-      thread it names, its state and expiry, and, while pending, revoked
-      (`invitation.revoke`). The administrator also makes one naming no
-      thread (`invitation.create` with no `thread_id`), for the person
-      whose @name is typed, or for anyone with an empty name: the link is
-      shown once, with its QR code and Copy link, Copy QR code and Save
-      QR code, naming whom it is for and until when it works, and with a
-      sentence when it opens only on this computer (`local_only`), until
-      that invitation is revoked
-      (`PrismWeb.SettingsLive.InvitationLinks.made_link/1`).
+      off the event, since its answer can take minutes, one at a time,
+      and once confirmed the row says the removal is under way. Its
+      answer is the operation's own sentence: done and still finishing as
+      notices, a refusal as an error, and an answer that did not come as a
+      warning, never as done and never as failed.
+    * **The switch**, "Anyone with this CYFR's link can join"
+      (`door.switch`), off by default: on, the app's link and the browser
+      address alike let anyone join; off, only people invited, and
+      everyone here stays.
+    * **Installations of the CYFR app** — every installation on this
+      CYFR's device list, whoever's (`pairing.installs`), each by its
+      person, its code and the path its connection takes now, in the words
+      the person's own Devices use
+      (`PrismWeb.SettingsLive.DevicesLive.path_words/1`).
+
+  A list that could not be read says so, never that there is none.
   """
 
   use PrismWeb, :live_view
@@ -75,11 +78,12 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
      |> assign(:page_title, "People")
      |> assign(:active_nav, "people")
      |> assign(:loading, true)
-     |> assign(:door_requests, [])
-     |> assign(:admins, [])
-     |> assign(:admin_identifiers, MapSet.new())
-     |> assign(:door_value, "")
-     |> assign(:door_note, "")
+     |> assign(:people, [])
+     |> assign(:waiting, [])
+     |> assign(:blocked, [])
+     |> assign(:open, false)
+     # The person whose menu is open, by their id.
+     |> assign(:menu, nil)
      |> assign(:removing_disk, nil)
      |> assign(:invitations, [])
      # Each link made gives the invitation form new inputs, so the browser
@@ -99,106 +103,9 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
      |> assign(:unread, %{})}
   end
 
+  # An invitation to this CYFR, naming no chat: for the @name typed, or
+  # for anyone.
   @impl true
-  def handle_event("door_form_changed", params, socket) do
-    {:noreply,
-     socket
-     |> assign(:door_value, Map.get(params, "value", socket.assigns.door_value))
-     |> assign(:door_note, Map.get(params, "note", socket.assigns.door_note))}
-  end
-
-  # The entry rides in `door`, never `value`: for a click LiveView sends
-  # the element's own `value` under that key, a button's being empty, so
-  # an entry carried there would reach CYFR as nothing.
-  #
-  # An allow and a deny are each asked only once the door reads the value
-  # as an entry, as the change itself reads it (`Sanctum.Door.entry/3`): a
-  # value of no kind the change takes, or a name that names no account, is
-  # refused at once in the door's words, before anything is asked. The
-  # name is resolved once, here, and the press carries what it resolved,
-  # so the change acts on the account it asked about.
-  def handle_event(event, %{"door" => value} = params, socket)
-      when event in ["door_allow", "door_deny"] do
-    effect = String.replace_prefix(event, "door_", "")
-
-    case Sanctum.Door.entry(socket.assigns.context.instance, value, effect) do
-      {:ok, _kind, resolved, _label} ->
-        {:noreply,
-         SystemLayer.ask(
-           socket,
-           Map.merge(PrismWeb.Ops.asked(Prima.OperationName.name("door", effect), value), %{
-             label: String.capitalize(effect),
-             event: "door_change",
-             params: %{
-               "effect" => effect,
-               "door" => value,
-               "note" => params["note"],
-               "resolved" => resolved
-             }
-           })
-         )}
-
-      {:error, reason} ->
-        {:noreply,
-         put_flash(socket, :error, "Could not change the allowlist: #{error_message(reason)}")}
-    end
-  end
-
-  def handle_event(
-        "door_change",
-        %{"effect" => effect, "door" => value, "note" => note, "resolved" => resolved},
-        socket
-      )
-      when effect in ["allow", "deny"],
-      do:
-        door_call(socket, Prima.OperationName.name("door", effect), %{
-          "value" => value,
-          "note" => note,
-          "resolved" => resolved
-        })
-
-  def handle_event("ask_door_remove", %{"id" => id}, socket) do
-    case Enum.find(socket.assigns.door_entries, &(to_string(&1.id) == id)) do
-      nil ->
-        {:noreply, socket}
-
-      entry ->
-        {:noreply,
-         SystemLayer.ask(
-           socket,
-           Map.merge(PrismWeb.Ops.asked("door.remove", entry_name(entry)), %{
-             label: "Remove",
-             event: "door_remove",
-             params: %{"id" => id, "effect" => entry.effect}
-           })
-         )}
-    end
-  end
-
-  # The press removes the entry its sheet was drawn for: that id while it
-  # is still the effect the sheet showed (`Sanctum.Door.Store.remove/3`).
-  def handle_event("door_remove", %{"id" => id, "effect" => effect}, socket) do
-    door_call(socket, "door.remove", %{"id" => id, "effect" => effect})
-  end
-
-  def handle_event("door_remove_disk", _params, %{assigns: %{removing_disk: {_, _, _}}} = socket),
-    do: {:noreply, socket}
-
-  def handle_event("door_remove_disk", %{"person" => person}, socket),
-    do: {:noreply, remove_disk(socket, person)}
-
-  def handle_event("admin_mark", %{"person" => person}, socket),
-    do: marking(socket, "mark_admin", String.trim(person))
-
-  def handle_event("admin_clear", %{"id" => user_id}, socket),
-    do: marking(socket, "clear_admin", user_id)
-
-  def handle_event("door_resolve", %{"id" => id, "decision" => decision}, socket) do
-    door_call(socket, "door.resolve", %{"id" => id, "decision" => decision})
-  end
-
-  # An invitation to this CYFR, naming no thread: the administrator's, for
-  # the @name typed, or for anyone.
   def handle_event("invitation_create", params, socket) do
     args =
       params
@@ -230,7 +137,7 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
   def handle_event("ask_invitation_revoke", %{"id" => id}, socket),
     do: {:noreply, InvitationLinks.ask_revoke(socket, id)}
 
-  # A revoked invitation's link, shown since it was made, goes with it.
+  # A cancelled invitation's link, shown since it was made, goes with it.
   def handle_event("invitation_revoke", %{"id" => id}, socket) do
     case InvitationLinks.revoke(socket, id) do
       {:ok, message, socket} ->
@@ -244,6 +151,137 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
     end
   end
 
+  # An allow whose person never came, cancelled: its entry removed while it
+  # is still an allow.
+  def handle_event("ask_cancel_waiting", %{"id" => id}, socket) do
+    case Enum.find(socket.assigns.waiting, &(&1.id == id)) do
+      nil ->
+        {:noreply, socket}
+
+      entry ->
+        {:noreply,
+         SystemLayer.ask(socket, %{
+           title: "Cancel the allow for #{entry_name(entry)}?",
+           sentence: "They have not joined yet. They come in only if you invite them.",
+           label: "Cancel the allow",
+           event: "door_remove",
+           params: %{"id" => id, "effect" => "allow"}
+         })}
+    end
+  end
+
+  def handle_event("menu", %{"id" => user_id}, socket),
+    do: {:noreply, update(socket, :menu, &if(&1 == user_id, do: nil, else: user_id))}
+
+  # Removing someone takes their own allow away, in the door's words.
+  def handle_event("ask_remove_person", %{"id" => user_id}, socket) do
+    case person(socket, user_id) do
+      %{allow: allow} = person when is_binary(allow) ->
+        {:noreply,
+         socket
+         |> assign(:menu, nil)
+         |> SystemLayer.ask(
+           Map.merge(PrismWeb.Ops.asked("door.remove", shown(person)), %{
+             label: "Remove",
+             event: "door_remove",
+             params: %{"id" => allow, "effect" => "allow"}
+           })
+         )}
+
+      _none ->
+        {:noreply, assign(socket, :menu, nil)}
+    end
+  end
+
+  # Blocking someone here denies them by their id, which names nobody
+  # else.
+  def handle_event("ask_block", %{"id" => user_id}, socket) do
+    case person(socket, user_id) do
+      nil ->
+        {:noreply, assign(socket, :menu, nil)}
+
+      person ->
+        {:noreply,
+         socket
+         |> assign(:menu, nil)
+         |> SystemLayer.ask(
+           Map.merge(PrismWeb.Ops.asked("door.deny", shown(person)), %{
+             label: "Block",
+             event: "door_block",
+             params: %{"person" => user_id}
+           })
+         )}
+    end
+  end
+
+  def handle_event("door_block", %{"person" => user_id}, socket),
+    do: door_call(socket, "door.deny", %{"value" => user_id, "resolved" => user_id})
+
+  def handle_event("ask_unblock", %{"id" => id}, socket) do
+    case Enum.find(socket.assigns.blocked, &(&1.id == id)) do
+      nil ->
+        {:noreply, socket}
+
+      entry ->
+        {:noreply,
+         SystemLayer.ask(
+           socket,
+           Map.merge(PrismWeb.Ops.asked("door.remove", entry_name(entry)), %{
+             label: "Unblock",
+             event: "door_remove",
+             params: %{"id" => id, "effect" => "deny"}
+           })
+         )}
+    end
+  end
+
+  # The press removes the entry its sheet was drawn for: that id while it
+  # is still the effect the sheet showed (`Sanctum.Door.Store.remove/3`).
+  def handle_event("door_remove", %{"id" => id, "effect" => effect}, socket),
+    do: door_call(socket, "door.remove", %{"id" => id, "effect" => effect})
+
+  def handle_event("door_remove_disk", _params, %{assigns: %{removing_disk: {_, _, _}}} = socket),
+    do: {:noreply, socket}
+
+  def handle_event("door_remove_disk", %{"person" => person}, socket),
+    do: {:noreply, remove_disk(socket, person)}
+
+  def handle_event("admin_mark", %{"id" => user_id}, socket),
+    do: marking(assign(socket, :menu, nil), "mark_admin", user_id)
+
+  def handle_event("admin_clear", %{"id" => user_id}, socket),
+    do: marking(assign(socket, :menu, nil), "clear_admin", user_id)
+
+  # The switch asks first, saying what each way does.
+  def handle_event("ask_switch", _params, socket) do
+    ask =
+      if socket.assigns.open,
+        do: %{
+          title: "Only people you invite?",
+          sentence:
+            "From now on only people you invite can join. Everyone here stays, and " <>
+              "anyone still joining by the link is stopped.",
+          label: "Turn off"
+        },
+        else: %{
+          title: "Let anyone with this CYFR's link join?",
+          sentence: Sanctum.Catalog.words("door.switch").sentence,
+          label: "Turn on"
+        }
+
+    {:noreply,
+     SystemLayer.ask(
+       socket,
+       Map.merge(ask, %{
+         event: "switch",
+         params: %{"open" => to_string(not socket.assigns.open)}
+       })
+     )}
+  end
+
+  def handle_event("switch", %{"open" => open}, socket),
+    do: door_call(socket, "door.switch", %{"open" => open == "true"})
+
   @impl PrismWeb.SystemLayer.Hook
   def system_layer_repeat({:marking, action, person}, _tool, _args, socket),
     do: marking(socket, action, person)
@@ -251,8 +289,8 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
   def system_layer_repeat({:remove_disk, person}, _tool, _args, socket),
     do: {:noreply, remove_disk(socket, person)}
 
-  defp denied_name(socket, person) do
-    Enum.find_value(socket.assigns.door_entries, fn
+  defp blocked_name(socket, person) do
+    Enum.find_value(socket.assigns.blocked, fn
       %{person: ^person, name: name} -> "@" <> name
       _entry -> nil
     end)
@@ -276,7 +314,7 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
         {:DOWN, monitor, :process, _pid, _reason},
         %{assigns: %{removing_disk: {person, _confirmed?, monitor}}} = socket
       ) do
-    unknown = Opus.Programs.unknown_removal(denied_name(socket, person))
+    unknown = Opus.Programs.unknown_removal(blocked_name(socket, person))
 
     {:noreply, socket |> assign(:removing_disk, nil) |> disk_removed(person, {:error, unknown})}
   end
@@ -290,10 +328,8 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
        |> load_installs()
        |> assign(:loading, false)}
 
-  def handle_info(%Cyfr.Bus.Notify{athanor_id: :platform, kind: kind}, socket)
-      when kind in [:allowlist_request, :allowlist_changed] do
-    {:noreply, load_door(socket)}
-  end
+  def handle_info(%Cyfr.Bus.Notify{athanor_id: :platform, kind: :allowlist_changed}, socket),
+    do: {:noreply, load_door(socket)}
 
   def handle_info(msg, socket) do
     Prima.LoggerContext.unexpected(__MODULE__, msg, :debug)
@@ -304,24 +340,13 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
   # its refusal, which says what was written when some of it was.
   defp door_call(socket, tool, args) do
     case call_tool(socket, tool, args) do
-      {:ok, answer} ->
-        {:noreply,
-         socket
-         |> assign(:door_value, "")
-         |> assign(:door_note, "")
-         |> load_door()
-         |> put_flash(:info, door_said(answer, args))}
+      {:ok, %{message: message}} ->
+        {:noreply, socket |> load_door() |> put_flash(:info, message)}
 
       {:error, reason} ->
         {:noreply, socket |> load_door() |> put_flash(:error, error_message(reason))}
     end
   end
-
-  # A resolved request answers its entry or that it was dropped, and no
-  # sentence of its own: the page says which of the two was pressed.
-  defp door_said(%{message: message}, _args), do: message
-  defp door_said(_resolved, %{"decision" => "allow"}), do: "Request allowed."
-  defp door_said(_resolved, _rejected), do: "Request rejected."
 
   # The removal of a person's disk, off the event: its answer can take
   # minutes, and one runs at a time. It carries the ask the page holds for
@@ -390,9 +415,7 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
            socket,
            {:marking, action, person},
            Prima.OperationName.name("door", action),
-           %{
-             "person" => person
-           }
+           %{"person" => person}
          ) do
       {:ok, %{message: message}, socket} ->
         {:noreply, socket |> load_door() |> put_flash(:info, message)}
@@ -408,55 +431,23 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
 
   # The door is the platform admin's; everyone else sees no section.
   defp load_door(%{assigns: %{context: %{platform_admin: true}}} = socket) do
-    {entries, admins, socket} =
-      case call_tool(socket, "door.list", %{}) do
-        {:ok, %{entries: entries, admins: admins}} ->
-          {Enum.reject(entries, &(&1.status == "requested")), admins, read(socket, :door)}
+    case call_tool(socket, "door.list", %{}) do
+      {:ok, door} ->
+        socket
+        |> read(:door)
+        |> assign(people: door.people, waiting: door.waiting, blocked: door.blocked)
+        |> assign(:open, door.open)
 
-        unread ->
-          {[], [], unread(socket, :door, "The allowlist", unread)}
-      end
-
-    {requests, socket} =
-      case call_tool(socket, "door.requests", %{}) do
-        {:ok, %{requests: requests}} -> {requests, read(socket, :door_requests)}
-        unread -> {[], unread(socket, :door_requests, "The sign-in requests", unread)}
-      end
-
-    socket
-    |> assign(:door_entries, entries)
-    |> assign(:door_requests, requests)
-    |> assign(:admins, admins)
-    |> assign(:admin_identifiers, administrators(socket.assigns.context.instance, admins))
+      unread ->
+        socket
+        |> unread(:door, "The people here", unread)
+        |> assign(people: [], waiting: [], blocked: [])
+    end
   end
 
   # A socket whose capability went since it read the door drops what it read.
   defp load_door(socket),
-    do:
-      socket
-      |> read(:door)
-      |> read(:door_requests)
-      |> assign(
-        door_entries: [],
-        door_requests: [],
-        admins: [],
-        admin_identifiers: MapSet.new()
-      )
-
-  # The account identifiers the administrators sign in with. The door never
-  # removes the allow of one (`Sanctum.Door.Store.remove/3`), so the page
-  # offers no Remove on it.
-  defp administrators(instance, admins) do
-    for %{user_id: user_id} <- admins,
-        {:ok, identifier} <- [Sanctum.Tenancy.Users.identifier(instance, user_id)],
-        into: MapSet.new(),
-        do: identifier
-  end
-
-  defp removable?(%{effect: "allow", kind: "identifier", value: value}, administrators),
-    do: not MapSet.member?(administrators, value)
-
-  defp removable?(_entry, _administrators), do: true
+    do: socket |> read(:door) |> assign(people: [], waiting: [], blocked: [], open: false)
 
   # Every installation on the device list with its path: the platform
   # administrator's; a read that fails is told, never shown as none.
@@ -472,22 +463,57 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
 
   defp load_installs(socket), do: assign(socket, :installs, {:ok, []})
 
+  defp person(socket, user_id), do: Enum.find(socket.assigns.people, &(&1.user_id == user_id))
+
+  # A person here by their name, or their id while they have none.
+  defp shown(%{name: name}) when is_binary(name), do: "@" <> name
+  defp shown(%{user_id: user_id}), do: user_id
+
   # An installation's person, by the name they hold here or their id.
   defp install_person(%{name: name}) when is_binary(name), do: "@" <> name
   defp install_person(%{user_id: user_id}), do: user_id
 
-  # An entry's name, as the door answers it, everyone for `*`, or, while
-  # no name is known, the identifier itself.
-  defp entry_name(%{kind: "wildcard"}), do: "everyone"
+  # An entry's name, as the door answers it, or, while no name is known,
+  # the identifier itself.
   defp entry_name(%{name: name}), do: "@" <> name
   defp entry_name(%{value: value}), do: value
 
-  # Who asked for a request: the person refused at sign-in themselves, or
-  # the member who invited them.
-  defp asked_by(%{requested_by: by, value: by}), do: "themselves, at sign-in"
-  defp asked_by(%{requested_by: nil}), do: "-"
-  defp asked_by(%{asked_by_name: name}), do: "@" <> name
-  defp asked_by(%{requested_by: by}), do: by
+  # Whose an invitation is, as the reader reads it.
+  defp issuer(%{issued_by: me}, me, _people), do: "By you"
+
+  defp issuer(%{issued_by: by}, _me, people) do
+    case Enum.find(people, &(&1.user_id == by)) do
+      %{name: name} when is_binary(name) -> "By @" <> name
+      _unnamed -> "By someone here"
+    end
+  end
+
+  defp pending(invitations), do: Enum.filter(invitations, &(&1[:state] == "pending"))
+
+  # The first letter of a name, drawn in its circle.
+  defp initial(nil), do: "?"
+  defp initial(name), do: name |> String.first() |> String.upcase()
+
+  # One of a few colours, the same for a name each time.
+  @tints ~w(bg-violet-700 bg-amber-700 bg-rose-700 bg-teal-700 bg-sky-700 bg-lime-700)
+  defp tint(nil), do: "bg-gray-700"
+  defp tint(name), do: Enum.at(@tints, :erlang.phash2(name, length(@tints)))
+
+  attr :name, :string, default: nil
+
+  defp avatar(assigns) do
+    ~H"""
+    <span
+      aria-hidden="true"
+      class={[
+        "flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-sm font-semibold text-white",
+        tint(@name)
+      ]}
+    >
+      {initial(@name)}
+    </span>
+    """
+  end
 
   @impl true
   def render(assigns) do
@@ -500,32 +526,32 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
     >
       <.card>
         <section id="invite-cyfr" data-test="invite-cyfr">
-          <h3 class="text-sm font-medium text-gray-400 mb-1">Invite someone</h3>
-          <p class="text-xs text-gray-500 mb-4">
-            A link makes someone a person here, with their own athanor. It works once and
-            expires after seven days. To bring someone into a thread, invite them from the
-            thread; every link, a thread's too, is listed here.
-          </p>
+          <h3 class="text-sm font-medium text-gray-200 mb-3">Invite someone</h3>
           <form
             id="invitation-form"
             phx-change="invitation_form_changed"
             phx-submit="invitation_create"
-            class="flex flex-wrap gap-2 items-end"
+            class="flex flex-wrap gap-2 items-stretch"
           >
-            <label class="min-w-48 flex-1 text-xs text-gray-500">
-              Their @name
-              <.input
+            <label class="flex min-w-0 flex-[1_1_12rem] items-center gap-2 rounded-lg border border-gray-700 bg-gray-800 px-3">
+              <span class="text-gray-400" aria-hidden="true">@</span>
+              <input
+                type="text"
                 name="name"
                 value={@invitation_typed["name"]}
                 id={"invitation-name-#{@invitation_form}"}
                 placeholder="ada"
+                aria-label="Their @name"
+                autocomplete="off"
+                spellcheck="false"
+                class="min-w-0 flex-1 border-0 bg-transparent py-2 text-sm text-white focus:ring-0"
               />
             </label>
             <.button type="submit" data-test="invitation-create">
               Create link
             </.button>
           </form>
-          <p class="mt-2 text-xs text-gray-500" data-test="invitation-name-words">
+          <p class="mt-2 text-xs text-gray-400" data-test="invitation-name-words">
             With an @name, only that person can use the link. Leave it empty and the first
             person to open it gets in.
           </p>
@@ -538,195 +564,237 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
             made={@new_invitation}
             class="mt-4"
           />
-
-          <div class="mt-6">
-            <InvitationLinks.links invitations={@invitations} unread={@unread[:invitations]} />
-          </div>
         </section>
-      </.card>
 
-      <.card>
-        <section id="allowlist">
-          <h3 class="text-sm font-medium text-gray-400 mb-1">Server allowlist</h3>
-          <p class="text-xs text-gray-500 mb-4">
-            Who may sign in here. An account signs in when <code>*</code>
-            or an allow names it, and a deny wins over both. Setting CYFR up and redeeming
-            an invitation allow the account they admit. Allow or deny someone by their name
-            (<code>@name</code>): the entry keeps the identifier that name stands for now.
-            A deny stays until it is removed and ejects the person: their sessions and API
-            keys here end, and their athanor is archived.
-          </p>
-
+        <section id="invited" data-test="invited" class="mt-6" phx-hook="LocalTimes">
+          <h3 class="text-sm font-medium text-gray-200 mb-1">Invited</h3>
           <p
-            :if={@unread[:door_requests]}
-            class="text-sm mb-4"
+            :if={@unread[:invitations]}
+            class="text-sm py-2"
             role="alert"
-            data-test="door-requests-unread"
+            data-test="invitations-unread"
           >
-            {@unread[:door_requests]}
+            {@unread[:invitations]}
           </p>
-          <div :if={@door_requests != []} class="mb-4">
-            <h4 class="text-xs text-gray-500 uppercase mb-2">Requests</h4>
-            <%!-- The name and the actions first, the long identifier last and left out on a phone. --%>
-            <.table id="door-requests" rows={@door_requests}>
-              <:col :let={r} label="Name">
-                <span data-test="door-request-name">{entry_name(r)}</span>
-              </:col>
-              <:col :let={r} label="Actions">
-                <div class="flex gap-2">
-                  <.button
-                    variant="ghost"
-                    phx-click="door_resolve"
-                    phx-value-id={r.id}
-                    phx-value-decision="allow"
-                  >
-                    Allow
-                  </.button>
-                  <.button
-                    variant="ghost"
-                    phx-click="door_resolve"
-                    phx-value-id={r.id}
-                    phx-value-decision="reject"
-                  >
-                    Reject
-                  </.button>
-                </div>
-              </:col>
-              <:col :let={r} label="Asked by">{asked_by(r)}</:col>
-              <:col :let={r} label="Identifier">{r.value}</:col>
-            </.table>
-          </div>
+          <p
+            :if={pending(@invitations) == [] and @waiting == [] and is_nil(@unread[:invitations])}
+            class="text-sm text-gray-400 py-2"
+            data-test="invited-none"
+          >
+            Nobody is invited now.
+          </p>
+          <ul class="divide-y divide-gray-800">
+            <li
+              :for={i <- pending(@invitations)}
+              class="flex items-center gap-3 py-3"
+              data-test="invited-row"
+            >
+              <.avatar name={i[:name]} />
+              <div class="min-w-0 flex-1">
+                <p class="truncate text-sm font-medium text-gray-100" data-test="invitation-name">
+                  {if i[:name], do: "@" <> i.name, else: "Anyone with the link"}
+                </p>
+                <p class="truncate text-xs text-gray-400">
+                  {issuer(i, @context.user_id, @people)}{if i[:thread_title],
+                    do: " · into " <> i.thread_title} · until <.local_time at={i.expires_at} />
+                </p>
+              </div>
+              <.button
+                variant="ghost"
+                phx-click="ask_invitation_revoke"
+                phx-value-id={i.id}
+                data-test="invitation-revoke"
+              >
+                Cancel
+              </.button>
+            </li>
+            <li :for={w <- @waiting} class="flex items-center gap-3 py-3" data-test="waiting-row">
+              <.avatar name={w[:name]} />
+              <div class="min-w-0 flex-1">
+                <p class="truncate text-sm font-medium text-gray-100">{entry_name(w)}</p>
+                <p class="text-xs text-gray-400">Allowed, not joined yet</p>
+              </div>
+              <.button
+                variant="ghost"
+                phx-click="ask_cancel_waiting"
+                phx-value-id={w.id}
+                data-test="waiting-cancel"
+              >
+                Cancel
+              </.button>
+            </li>
+          </ul>
+        </section>
 
-          <p :if={@unread[:door]} class="text-sm py-4" role="alert" data-test="door-unread">
+        <section id="people-here" data-test="people-here" class="mt-6" phx-hook="LocalTimes">
+          <h3 class="text-sm font-medium text-gray-200 mb-1">People here</h3>
+          <p :if={@unread[:door]} class="text-sm py-2" role="alert" data-test="door-unread">
             {@unread[:door]}
           </p>
-          <div :if={@door_entries == [] and is_nil(@unread[:door])} class="py-4">
-            <.empty_state message="No entries: no account signs in here but by an invitation" />
-          </div>
-          <%!-- The name, its effect and the actions first, the long entry last and left out on a phone. --%>
-          <.table :if={@door_entries != []} id="door-entries" rows={@door_entries}>
-            <:col :let={e} label="Name">
-              <span class="inline-block min-w-32" data-test="door-entry-name">{entry_name(e)}</span>
-            </:col>
-            <:col :let={e} label="Effect">
-              <.badge color={if e.effect == "allow", do: "green", else: "red"}>{e.effect}</.badge>
-            </:col>
-            <:col :let={e} label="Actions">
+          <ul class="divide-y divide-gray-800">
+            <li
+              :for={p <- @people}
+              class="flex items-center gap-3 py-3"
+              data-test="person"
+              data-id={p.user_id}
+            >
+              <.avatar name={p[:name]} />
+              <div class="min-w-0 flex-1">
+                <p class="truncate text-sm font-medium text-gray-100">{shown(p)}</p>
+                <p class="text-xs text-gray-400" data-test="person-standing">
+                  <%= cond do %>
+                    <% p.admin and p.user_id == @context.user_id -> %>
+                      Administrator · you
+                    <% p.admin -> %>
+                      Administrator
+                    <% p.user_id == @context.user_id -> %>
+                      You
+                    <% true -> %>
+                      Joined <.local_time at={p.since} />
+                  <% end %>
+                </p>
+              </div>
+              <div :if={p.user_id != @context.user_id} class="relative">
+                <button
+                  type="button"
+                  phx-click="menu"
+                  phx-value-id={p.user_id}
+                  aria-label={"What to do about " <> shown(p)}
+                  aria-expanded={to_string(@menu == p.user_id)}
+                  data-test="person-menu"
+                  class="rounded px-2 py-1 text-gray-400 hover:bg-gray-800 hover:text-white"
+                >
+                  ⋯
+                </button>
+                <div
+                  :if={@menu == p.user_id}
+                  class="absolute right-0 z-10 mt-1 flex w-56 flex-col rounded-lg border border-gray-700 bg-gray-900 py-1 shadow-lg"
+                  data-test="person-actions"
+                >
+                  <button
+                    :if={not p.admin}
+                    type="button"
+                    phx-click="admin_mark"
+                    phx-value-id={p.user_id}
+                    data-test="person-make-admin"
+                    class="px-3 py-2 text-left text-sm text-gray-200 hover:bg-gray-800"
+                  >
+                    Make an administrator
+                  </button>
+                  <button
+                    :if={p.admin}
+                    type="button"
+                    phx-click="admin_clear"
+                    phx-value-id={p.user_id}
+                    data-test="person-clear-admin"
+                    class="px-3 py-2 text-left text-sm text-gray-200 hover:bg-gray-800"
+                  >
+                    No longer an administrator
+                  </button>
+                  <button
+                    :if={not p.admin and not @open and is_binary(p[:allow])}
+                    type="button"
+                    phx-click="ask_remove_person"
+                    phx-value-id={p.user_id}
+                    data-test="person-remove"
+                    class="px-3 py-2 text-left text-sm text-gray-200 hover:bg-gray-800"
+                  >
+                    Remove
+                  </button>
+                  <button
+                    :if={not p.admin}
+                    type="button"
+                    phx-click="ask_block"
+                    phx-value-id={p.user_id}
+                    data-test="person-block"
+                    class="px-3 py-2 text-left text-sm text-red-300 hover:bg-gray-800"
+                  >
+                    Block
+                  </button>
+                  <p
+                    :if={not p.admin and @open}
+                    class="px-3 py-2 text-xs text-gray-400"
+                    data-test="person-open-words"
+                  >
+                    While anyone with the link can join, someone removed could come straight
+                    back: block them instead.
+                  </p>
+                </div>
+              </div>
+            </li>
+          </ul>
+        </section>
+
+        <section :if={@blocked != []} id="blocked" data-test="blocked" class="mt-6">
+          <h3 class="text-sm font-medium text-gray-200 mb-1">Blocked</h3>
+          <ul class="divide-y divide-gray-800">
+            <li
+              :for={b <- @blocked}
+              class="flex flex-wrap items-center gap-3 py-3"
+              data-test="blocked-row"
+            >
+              <.avatar name={b[:name]} />
+              <p class="min-w-0 flex-1 truncate text-sm font-medium text-gray-100">
+                {entry_name(b)}
+              </p>
               <.button
-                :if={removable?(e, @admin_identifiers)}
-                variant="ghost"
-                phx-click="ask_door_remove"
-                phx-value-id={e.id}
-                data-test="door-remove"
-              >
-                Remove
-              </.button>
-              <.button
-                :if={e[:person] && is_nil(@removing_disk)}
+                :if={b[:person] && is_nil(@removing_disk)}
                 variant="ghost"
                 phx-click="door_remove_disk"
-                phx-value-person={e.person}
+                phx-value-person={b.person}
                 data-test="door-remove-disk"
               >
                 Remove disk
               </.button>
               <span
-                :if={e[:person] && removing?(@removing_disk, e.person)}
+                :if={b[:person] && removing?(@removing_disk, b.person)}
                 class="text-sm text-gray-400"
                 data-test="door-removing-disk"
               >
-                Removing {entry_name(e)}'s disk…
+                Removing {entry_name(b)}'s disk…
               </span>
-            </:col>
-            <:col :let={e} label="Kind"><span class="whitespace-nowrap">{e.kind}</span></:col>
-            <:col :let={e} label="Note">
-              <span class="inline-block min-w-16">{e.note || "-"}</span>
-            </:col>
-            <:col :let={e} label="Entry">{e.value}</:col>
-          </.table>
-
-          <div id="admins" class="mt-6">
-            <h4 class="text-xs text-gray-500 uppercase mb-2">Administrators</h4>
-            <p class="text-xs text-gray-500 mb-2">
-              The people who can change this allowlist, invite people and change the settings here.
-              Making someone an administrator allows their account too. The last
-              administrator always keeps the mark. Each change asks you to confirm.
-            </p>
-            <%!-- The administrators come with the allowlist's read: one
-                   that failed is said here too, never an empty roster. --%>
-            <p
-              :if={@unread[:door]}
-              class="text-sm text-amber-300"
-              role="alert"
-              data-test="admins-unread"
-            >
-              The administrators could not be read with it; this list shows again once the
-              allowlist answers.
-            </p>
-            <ul class="divide-y divide-gray-800 text-sm">
-              <li
-                :for={admin <- @admins}
-                class="flex items-center justify-between py-1"
-                data-test="admin"
-                data-id={admin.user_id}
-              >
-                <span>{admin.shown}</span>
-                <.button
-                  :if={length(@admins) > 1}
-                  variant="ghost"
-                  phx-click="admin_clear"
-                  phx-value-id={admin.user_id}
-                >
-                  Take the mark away
-                </.button>
-              </li>
-            </ul>
-            <form id="admin-form" phx-submit="admin_mark" class="flex gap-2 items-end mt-2">
-              <div class="flex-1">
-                <.input
-                  name="person"
-                  value=""
-                  required
-                  id="admin-person"
-                  placeholder="@name of a person here"
-                />
-              </div>
-              <.button type="submit" variant="ghost">Make an administrator</.button>
-            </form>
-          </div>
-
-          <form id="door-entry-form" phx-change="door_form_changed" class="mt-4 space-y-2">
-            <div class="flex gap-2 items-end">
-              <div class="flex-1">
-                <.input
-                  name="value"
-                  value={@door_value}
-                  required
-                  placeholder="@name, or * for everyone"
-                />
-              </div>
-              <div class="flex-1">
-                <.input name="note" value={@door_note} placeholder="note (optional)" />
-              </div>
               <.button
-                type="button"
-                phx-click="door_allow"
-                phx-value-door={@door_value}
-                phx-value-note={@door_note}
-              >
-                Allow
-              </.button>
-              <.button
-                type="button"
                 variant="ghost"
-                phx-click="door_deny"
-                phx-value-door={@door_value}
-                phx-value-note={@door_note}
+                phx-click="ask_unblock"
+                phx-value-id={b.id}
+                data-test="unblock"
               >
-                Deny
+                Unblock
               </.button>
-            </div>
-          </form>
+            </li>
+          </ul>
+        </section>
+
+        <section
+          id="door-switch"
+          data-test="door-switch"
+          class="mt-6 flex items-center gap-4 border-t border-gray-800 pt-4"
+        >
+          <div class="min-w-0 flex-1">
+            <p class="text-sm font-medium text-gray-100">Anyone with this CYFR's link can join</p>
+            <p class="text-xs text-gray-400" data-test="door-switch-words">
+              {if @open,
+                do: "On: anyone with the link, in the app or a browser, can join.",
+                else: "Off: only people you invite."}
+            </p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={to_string(@open)}
+            aria-label="Anyone with this CYFR's link can join"
+            phx-click="ask_switch"
+            data-test="door-switch-toggle"
+            class={[
+              "relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors",
+              if(@open, do: "bg-blue-600", else: "bg-gray-700")
+            ]}
+          >
+            <span class={[
+              "inline-block h-5 w-5 rounded-full bg-white transition-transform",
+              if(@open, do: "translate-x-5", else: "translate-x-0.5")
+            ]} />
+          </button>
         </section>
       </.card>
 

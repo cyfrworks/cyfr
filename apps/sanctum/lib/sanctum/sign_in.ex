@@ -1374,7 +1374,11 @@ defmodule Sanctum.SignIn do
       {:error, reason} when reason in [:install_removed, :install_listed, :not_standing] ->
         {:error, reason}
 
-      # A full chat is said as one, the invitation left for later.
+      # A full chat is said as one, the invitation left for later, as a
+      # cap reached is.
+      {:error, :chat_full} ->
+        {:error, :chat_full}
+
       {:error, {:limit_reached, _key, _cap} = full} ->
         {:error, full}
 
@@ -1447,21 +1451,9 @@ defmodule Sanctum.SignIn do
     end
   end
 
-  # Invitations by identifier activate and fills are asked for without
-  # refusing the sign-in: a pending invitation activates on the next one,
-  # and a fill's failure lands on its athanor's row.
+  # Fills are asked for without refusing the sign-in: a fill's failure
+  # lands on its athanor's row.
   defp unlocked(instance, user_id) do
-    case Sanctum.SharedThreads.activate_invited(instance, %{id: user_id}) do
-      {:ok, _n} ->
-        :ok
-
-      {:error, reason} ->
-        Logger.error(
-          "[Sanctum.SignIn] an invitation's activation failed for #{user_id}: " <>
-            Prima.LoggerContext.shape(reason)
-        )
-    end
-
     :ok = Sanctum.Provisioning.after_sign_in(instance, user_id)
 
     case Users.get(instance, user_id) do

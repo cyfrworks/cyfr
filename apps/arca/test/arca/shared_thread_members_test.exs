@@ -247,64 +247,6 @@ defmodule Arca.SharedThreadMembersTest do
     end
   end
 
-  describe "activate/3" do
-    test "turns an identifier's invitations into the person's seats and names their threads",
-         %{by: by, thread: thread} do
-      {:ok, other} = SharedThreads.create(server(), %{title: "Trip", created_by: by})
-      id = identifier()
-      who = person()
-      {:ok, _} = SharedThreadMembers.invite(server(), thread.id, id, by)
-      {:ok, _} = SharedThreadMembers.invite(server(), other.id, id, by)
-
-      assert {:ok, threads} = SharedThreadMembers.activate(server(), who, id)
-      assert threads == Enum.sort([thread.id, other.id])
-
-      for t <- [thread, other] do
-        {:ok, people} = SharedThreadMembers.people(server(), t.id, who)
-
-        assert [%{status: "active", person_identifier: nil, added_by: ^by}] =
-                 for(%{user_id: ^who} = seat <- people, do: seat)
-      end
-
-      assert {:ok, []} = SharedThreadMembers.activate(server(), who, id)
-
-      assert {:error, :not_found} =
-               SharedThreadMembers.withdraw(server(), thread.id, id, thread.created_by)
-
-      assert {:ok, %{id: thread_id}} = SharedThreads.get(server(), thread.id, who)
-      assert thread_id == thread.id
-    end
-
-    test "drops an invitation where the person sits already, and keeps one in an archived thread",
-         %{by: by, thread: thread} do
-      {:ok, ended} = SharedThreads.create(server(), %{title: "Ended", created_by: by})
-      id = identifier()
-      who = person()
-      {:ok, seat} = SharedThreadMembers.seat(server(), thread.id, who, by)
-      {:ok, _} = SharedThreadMembers.invite(server(), thread.id, id, by)
-      {:ok, _} = SharedThreadMembers.invite(server(), ended.id, id, by)
-      :ok = archived!(ended)
-
-      assert {:ok, []} = SharedThreadMembers.activate(server(), who, id)
-
-      {:ok, people} = SharedThreadMembers.list(server(), thread.id)
-      assert Enum.filter(people, &(&1.user_id == who or &1.person_identifier == id)) == [seat]
-
-      {:ok, ended_people} = SharedThreadMembers.list(server(), ended.id)
-
-      assert [%{status: "invited", person_identifier: ^id}] =
-               Enum.reject(ended_people, &(&1.user_id == by))
-    end
-
-    test "refuses someone who is not a person or an empty identifier" do
-      assert {:error, {:invalid, %{user_id: [_]}}} =
-               SharedThreadMembers.activate(server(), "system", identifier())
-
-      assert {:error, {:invalid, %{person_identifier: [_]}}} =
-               SharedThreadMembers.activate(server(), person(), "")
-    end
-  end
-
   describe "withdraw/3 and remove/3" do
     test "withdraw an invitation and remove a seat once each, in an archived thread too",
          %{by: by, thread: thread} do
@@ -599,7 +541,6 @@ defmodule Arca.SharedThreadMembersTest do
     for call <- [
           fn -> SharedThreadMembers.seat(actor, thread.id, person(), by) end,
           fn -> SharedThreadMembers.invite(actor, thread.id, id, by) end,
-          fn -> SharedThreadMembers.activate(actor, person(), id) end,
           fn -> SharedThreadMembers.withdraw(actor, thread.id, id, thread.created_by) end,
           fn -> SharedThreadMembers.remove(actor, thread.id, by, thread.created_by) end,
           fn -> SharedThreadMembers.leave(actor, thread.id, by, false) end,

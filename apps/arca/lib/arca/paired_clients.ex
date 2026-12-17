@@ -364,20 +364,25 @@ defmodule Arca.PairedClients do
 
   @doc """
   The active install row that holds the tunnel key `key` on this server,
-  whoever's and in whichever athanor: `{:ok, row}`, `{:ok, nil}` for none,
-  or `{:error, :database_error}`. Only the platform system actor reads it:
-  a tunnel peer's reach is decided before any person is known
-  (`Sanctum.Link`).
+  whoever's and in whichever athanor, while the door admits its person
+  (`Arca.Doors.admitted_people/0`): `{:ok, row}`, `{:ok, nil}` for none,
+  or `{:error, :database_error}`. An installation stands only while its
+  person is let in, so a person removed or blocked takes their apps' reach
+  with them. Only the platform system actor reads it: a tunnel peer's
+  reach is decided before any person is known (`Sanctum.Link`).
   """
   @spec standing_install(Prima.Actor.t(), binary()) ::
           {:ok, row() | nil} | {:error, :not_platform | :database_error | :instance_closed}
   # arca:unscoped-ok the device list's roster is server-wide: a tunnel peer's reach is decided before any person or athanor is known.
   def standing_install(%Prima.Actor{scope: :platform, system: true} = actor, <<_::256>> = key) do
     Arca.Repo.Errors.on_file(actor, "Arca.PairedClients.standing_install", fn ->
+      admitted = from(u in Arca.Doors.admitted_people(), select: u.id)
+
       PairedClient
       |> where(
         [p],
-        p.source_kind == "install" and p.tunnel_key == ^key and p.standing == "active"
+        p.source_kind == "install" and p.tunnel_key == ^key and p.standing == "active" and
+          p.user_id in subquery(admitted)
       )
       |> limit(1)
       |> Arca.Repo.one()

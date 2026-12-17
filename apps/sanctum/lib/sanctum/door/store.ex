@@ -8,14 +8,15 @@ defmodule Sanctum.Door.Store do
   An allow names a person identifier (`identifier`, `per_…`, how the
   CYFR sign-in's people are named) or the wildcard `*` (`wildcard`); a
   deny names a person of this server (`person`, their `usr_…` id) or a
-  person identifier (`Arca.Doors.kinds/1`). An `allow` entry with
-  `status: "requested"` is one a member asked for by inviting an
-  identifier the door does not admit, or a CYFR sign-in the door refused;
-  it admits nobody until a platform admin resolves it. A `deny` entry
+  person identifier (`Arca.Doors.kinds/1`). `*` is the switch: anyone with
+  this CYFR's link may join while it is written (`switch_off/2` takes it
+  away, never `remove/3`). Entries of `status: "requested"`, which an
+  older door wrote for a refused sign-in or a chat's invitation, admit
+  nobody and are read by nothing here. A `deny` entry
   cannot be written for a platform administrator, named by their person
   id or their identifier, nor their identifier's allow removed: an
-  administrator is never shut out. A deny, a removal and the rejection of
-  a request each read their entry and the mark and write in one
+  administrator is never shut out. A deny and a removal each read their
+  entry and the mark and write in one
   transaction under the administrators' lock, the one a marking takes
   (`Arca.Users.with_admins_locked/2`), so a person made an administrator
   meanwhile is either seen or waits for the write, and nothing read before
@@ -30,8 +31,7 @@ defmodule Sanctum.Door.Store do
   Reads that decide admission — `find/2` and everything built on it —
   refuse when the store cannot answer, because "no such entry" and "we
   could not look" are different answers and the door is where that
-  difference decides who gets in. The two display reads default to empty
-  instead, each saying so at its own call site.
+  difference decides who gets in.
   """
 
   alias Arca.Doors
@@ -43,18 +43,26 @@ defmodule Sanctum.Door.Store do
   @type entry :: Doors.entry()
 
   @doc """
-  Every entry, allowed and requested, newest first; `{:error, :unavailable}`
-  when the store did not answer, never none.
+  Every entry, newest first; `{:error, :unavailable}` when the store did
+  not answer, never none.
   """
   @spec list(Prima.Instance.t()) :: {:ok, [entry()]} | {:error, :unavailable}
   def list(instance), do: read(Doors.list(actor(instance)))
 
   @doc """
-  The pending requests, oldest first; `{:error, :unavailable}` when the
-  store did not answer, never none.
+  The people the door admits now, oldest first (`Arca.Doors.here/1`);
+  `{:error, :unavailable}` when the store did not answer, never none.
   """
-  @spec requests(Prima.Instance.t()) :: {:ok, [entry()]} | {:error, :unavailable}
-  def requests(instance), do: read(Doors.requests(actor(instance)))
+  @spec here(Prima.Instance.t()) :: {:ok, [map()]} | {:error, :unavailable}
+  def here(instance), do: read(Doors.here(actor(instance)))
+
+  @doc """
+  The identifier allows whose account no person here holds yet, newest
+  first (`Arca.Doors.waiting/1`); `{:error, :unavailable}` when the store
+  did not answer, never none.
+  """
+  @spec waiting(Prima.Instance.t()) :: {:ok, [entry()]} | {:error, :unavailable}
+  def waiting(instance), do: read(Doors.waiting(actor(instance)))
 
   defp read({:ok, entries}), do: {:ok, entries}
   defp read({:error, _unanswered}), do: {:error, :unavailable}
@@ -105,14 +113,29 @@ defmodule Sanctum.Door.Store do
 
   defp switched_on(result, _instance), do: result
 
-  # The switch's entry removed, once it committed: the peers joining by it
-  # alone are ended (`Sanctum.Link`).
-  defp switched({:ok, %{kind: "wildcard"}} = written, instance) do
-    :ok = Sanctum.Link.changed_all(instance)
-    written
-  end
+  @doc """
+  Turn the switch off, as `by`: every person `*` alone admits gets an
+  allow of their own, then `*` goes, in one transaction
+  (`Arca.Doors.switch_off/2`), so nobody who is in is put out. Once it
+  committed the link reads every peer again, ending those still joining
+  by the switch alone (`Sanctum.Link.changed_all/1`). Answers how many
+  allows it wrote; `{:error, :not_found}` when the switch is off already.
+  """
+  @spec switch_off(Prima.Instance.t(), String.t() | nil) ::
+          {:ok, non_neg_integer()} | {:error, :not_found | :not_owner | :unavailable}
+  def switch_off(instance, by) do
+    case Doors.switch_off(actor(instance), by) do
+      {:ok, allowed} ->
+        :ok = Sanctum.Link.changed_all(instance)
+        {:ok, allowed}
 
-  defp switched(result, _instance), do: result
+      {:error, reason} when reason in [:not_found, :not_owner] ->
+        {:error, reason}
+
+      {:error, _unanswered} ->
+        {:error, :unavailable}
+    end
+  end
 
   @doc """
   Write an identifier allow, or turn a request or an allow of it into
@@ -189,20 +212,27 @@ defmodule Sanctum.Door.Store do
   exception for the administrator, so removing it would shut them out of
   their own CYFR. The entry and the mark are read inside the transaction
   that removes it. When the store cannot answer it removes nothing
-  (`:unavailable`). The switch's `*` removed, the link reads its peers
-  again, ending those joining by it alone (`Sanctum.Link.changed_all/1`).
+  (`:unavailable`). The switch's `*` is refused (`:switch`): it is turned
+  off by `switch_off/2`. Once a removal commits the link reads every peer
+  again: an installation stands only while the door admits its person
+  (`Arca.PairedClients.standing_install/2`), so the app of someone whose
+  allow went is ended (`Sanctum.Link.changed_all/1`).
   """
   @spec remove(Prima.Instance.t(), String.t(), String.t()) ::
           {:ok, entry()}
-          | {:error, :not_found | :changed | :platform_admin | :unavailable | :not_owner}
-  def remove(instance, id, effect) when is_binary(id) and effect in ["allow", "deny"],
-    do: instance |> deleted(id, {:effect, effect}) |> switched(instance)
+          | {:error,
+             :not_found | :changed | :platform_admin | :switch | :unavailable | :not_owner}
+  def remove(instance, id, effect) when is_binary(id) and effect in ["allow", "deny"] do
+    with {:ok, entry} <- deleted(instance, id, {:effect, effect}) do
+      :ok = Sanctum.Link.changed_all(instance)
+      {:ok, entry}
+    end
+  end
 
   # Reads the entry `id` and whether the person it names carries the mark,
   # decides, and deletes it, all in one transaction, whose write lock keeps
-  # a concurrent allow or approval out:
-  # `:request` deletes only a pending request (`:not_a_request`), and
-  # `{:effect, effect}` only an entry still of that effect (`:changed`).
+  # a concurrent allow out: only an entry still of the effect shown
+  # (`:changed`), and never the switch (`:switch`).
   defp deleted(instance, id, which) do
     admins_locked(instance, fn marked? ->
       with {:ok, entry} <- Doors.lock(actor(instance), id),
@@ -213,7 +243,10 @@ defmodule Sanctum.Door.Store do
   end
 
   # An administrator's allow is refused first, whatever the remover was
-  # shown: that refusal stands however the entry changes.
+  # shown: that refusal stands however the entry changes. The switch is
+  # turned off by `switch_off/2`, which keeps everyone who is in.
+  defp deletable(%{kind: "wildcard"}, _which, _marked?), do: {:error, :switch}
+
   defp deletable(entry, which, marked?) do
     with :ok <- unmarked(entry, marked?), do: as_shown(entry, which)
   end
@@ -222,9 +255,6 @@ defmodule Sanctum.Door.Store do
     do: if(marked?.({"identifier", value}), do: {:error, :platform_admin}, else: :ok)
 
   defp unmarked(_entry, _marked?), do: :ok
-
-  defp as_shown(%{status: status}, :request) when status != "requested",
-    do: {:error, :not_a_request}
 
   defp as_shown(%{effect: effect}, {:effect, shown}) when effect != shown, do: {:error, :changed}
   defp as_shown(_entry, _which), do: :ok
@@ -240,54 +270,6 @@ defmodule Sanctum.Door.Store do
   end
 
   @doc """
-  Record that someone wants the person identifier `value` let in — one a
-  member invited, or one whose CYFR sign-in the door refused.
-
-  Idempotent, and it says which it was: a real entry for that value (allow or
-  deny) is left untouched and answers `:existing`, so the caller does not tell
-  the operator someone is waiting at a door that already has its answer. That
-  also bounds it — one row per identifier, ever, however many times it is
-  asked. A request still pending that carries no label takes the one a later
-  ask knows, so a name the first refusal could not learn reaches the
-  operator once it is known.
-
-  A request is not an allow: `allowed/3` needs `status: "allowed"`, which
-  only `resolve/4` writes. `opts` as `allow/5` takes them: `label:` is the
-  name the identifier holds, so the operator sees who is asking.
-  """
-  @spec request(Prima.Instance.t(), String.t(), String.t(), String.t() | nil, write_opts()) ::
-          {:ok, :created | :existing, entry()} | {:error, term()}
-  def request(%Prima.Instance{} = instance, "identifier" = kind, value, requested_by, opts \\ [])
-      when is_binary(value) do
-    opts = Keyword.validate!(opts, [:note, :label])
-
-    label = opts[:label]
-
-    case find(instance, kind, value) do
-      {:ok, %{status: "requested", label: nil} = entry} when is_binary(label) ->
-        with {:ok, labelled} <- Doors.label_request(actor(instance), entry.id, label),
-             do: {:ok, :existing, labelled}
-
-      {:ok, entry} ->
-        {:ok, :existing, entry}
-
-      {:error, :not_found} ->
-        insert_new(instance, %{
-          kind: kind,
-          value: value,
-          effect: "allow",
-          status: "requested",
-          requested_by: requested_by,
-          note: opts[:note],
-          label: label
-        })
-
-      {:error, _} = err ->
-        err
-    end
-  end
-
-  @doc """
   The handle the entry of the person identifier `identifier` carries
   (`label:`), or nil: no entry, none on it, or no answer.
   """
@@ -297,30 +279,6 @@ defmodule Sanctum.Door.Store do
       {:ok, %{label: label}} -> label
       {:error, _none} -> nil
     end
-  end
-
-  @doc """
-  Approve (`:allow`) or drop (`:reject`) a request. A rejection is a
-  removal (`remove/3`), whose transaction reads the entry and finds it
-  still a request.
-  """
-  @spec resolve(Prima.Instance.t(), String.t(), :allow | :reject, String.t() | nil) ::
-          {:ok, entry()} | :ok | {:error, term()}
-  def resolve(instance, id, :allow, admin_user_id) do
-    case get(instance, id) do
-      {:ok, %{status: "requested"} = entry} ->
-        update(instance, entry, %{status: "allowed", added_by: admin_user_id})
-
-      {:ok, _entry} ->
-        {:error, :not_a_request}
-
-      {:error, _} = err ->
-        err
-    end
-  end
-
-  def resolve(instance, id, :reject, _admin_user_id) do
-    with {:ok, _entry} <- deleted(instance, id, :request), do: :ok
   end
 
   # ---- what the door reads ---------------------------------------------------

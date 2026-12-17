@@ -31,6 +31,9 @@ defmodule Sanctum.LinkSessionsTest do
         provider: "github"
       })
 
+    # Admitted by the door, as every person an admission makes is: an
+    # installation stands only while the door admits its person.
+    Sanctum.Test.People.admit!(user_id)
     actor = Arca.Test.Actor.in_athanor(Sanctum.Test.People.athanor!(user_id).id)
 
     # Two installations of the one person, both on the device list.

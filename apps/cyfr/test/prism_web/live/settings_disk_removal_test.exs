@@ -280,7 +280,7 @@ defmodule PrismWeb.SettingsDiskRemovalTest do
         __changed__: %{},
         flash: %{},
         removing_disk: {mira.user_id, true, monitor},
-        door_entries: [
+        blocked: [
           %{kind: "person", value: mira.user_id, person: mira.user_id, name: mira.namespace}
         ]
       }

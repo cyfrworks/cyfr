@@ -18,7 +18,7 @@ defmodule Sanctum.Door do
     * A person with no identity row names no account, and every person
       an admission makes is an account's: such a person stands on nothing
       and is refused, `:denied` when a deny names them, else
-      `:not_allowed`, which records no request.
+      `:not_allowed`.
 
   The server allowlist (`Sanctum.Door.Store`) holds allows of an
   identifier or `*`, and denies of a person (their `usr_…` id) or an
@@ -28,13 +28,11 @@ defmodule Sanctum.Door do
   naming a platform administrator is refused where it is written
   (`Sanctum.Door.Store.deny/5`).
 
-  A refusal the operator can undo leaves a trace: a remote person, or a
-  remote newcomer, the door does not admit is recorded as a pending
-  request naming their identifier, labelled with their name when it is
-  known (the person's namespace, or the name the admission learned from
-  the registry), which `door.requests` lists and `door.resolve` turns into
-  an allow. A deny already has its answer, so
-  it leaves none. Refusals carry no detail a stranger could use to
+  Nobody asks at the door: someone comes in because they were invited
+  (`Sanctum.Invitations`) or because the switch is on, and a refusal
+  leaves nothing behind. The rows of status `requested` an older door
+  wrote admit nobody and are read by nothing; they go with the next
+  change of the schema. Refusals carry no detail a stranger could use to
   enumerate the list.
 
   `{:error, :unavailable}` is the store failing to answer, which is
@@ -95,9 +93,8 @@ defmodule Sanctum.Door do
   end
 
   @doc """
-  `admit_person/2` at a sign-in: a refusal is audited, a remote person
-  the door does not admit leaves a request naming their identifier, and
-  the refusal travels as `{:error, {:door, reason}}`.
+  `admit_person/2` at a sign-in: a refusal is audited and travels as
+  `{:error, {:door, reason}}`.
   """
   @spec sign_in(Prima.Instance.t(), %{required(:id) => String.t(), optional(atom()) => term()}) ::
           {:ok, :allowed} | {:error, {:door, atom()}}
@@ -113,21 +110,20 @@ defmodule Sanctum.Door do
             _unread -> nil
           end
 
-        refused(instance, reason, user_id, identifier, user[:namespace])
+        refused(instance, reason, user_id, identifier)
     end
   end
 
   @doc """
   `admit_identifier/2` at a remote newcomer's sign-in, refusing as
-  `sign_in/2` does; `name`, the name the account holds or `nil`, labels
-  the request a refusal leaves.
+  `sign_in/2` does.
   """
-  @spec sign_in_identifier(Prima.Instance.t(), String.t(), String.t() | nil) ::
+  @spec sign_in_identifier(Prima.Instance.t(), String.t()) ::
           {:ok, :allowed} | {:error, {:door, atom()}}
-  def sign_in_identifier(instance, identifier, name) when is_binary(identifier) do
+  def sign_in_identifier(instance, identifier) when is_binary(identifier) do
     case admit_identifier(instance, identifier) do
       {:ok, :allowed} -> {:ok, :allowed}
-      {:error, reason} -> refused(instance, reason, nil, identifier, name)
+      {:error, reason} -> refused(instance, reason, nil, identifier)
     end
   end
 
@@ -349,7 +345,7 @@ defmodule Sanctum.Door do
   defp admits({:ok, false}), do: :no
   defp admits({:error, :unavailable}), do: {:error, :unavailable}
 
-  defp refused(instance, reason, user_id, identifier, name) do
+  defp refused(instance, reason, user_id, identifier) do
     :telemetry.execute([:cyfr, :sanctum, :door, :refused], %{count: 1}, %{
       instance: instance,
       user_id: user_id,
@@ -357,24 +353,8 @@ defmodule Sanctum.Door do
       reason: reason
     })
 
-    record_request(instance, reason, identifier, name)
     {:error, {:door, reason}}
   end
-
-  # A refusal the operator can act on: only `:not_allowed` of an identifier.
-  # A `:denied` refusal already has its answer, and writing a request for
-  # it would offer to undo a deny by approving it.
-  defp record_request(instance, :not_allowed, identifier, name) when is_binary(identifier) do
-    case Store.request(instance, "identifier", identifier, identifier,
-           note: "asked to sign in",
-           label: name
-         ) do
-      {:ok, :created, _} -> Sanctum.Notify.allowlist_request(instance, identifier)
-      _ -> :ok
-    end
-  end
-
-  defp record_request(_instance, _reason, _identifier, _name), do: :ok
 
   # The kind a value is by its shape alone; nil for one to read as a name.
   defp kind_for("*"), do: "wildcard"

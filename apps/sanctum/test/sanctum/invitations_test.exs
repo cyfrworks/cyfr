@@ -761,8 +761,7 @@ defmodule Sanctum.InvitationsTest do
       {:ok, %{invitation: invitation, code: code}} = Invitations.create(ctx(alice), thread.id)
       Sanctum.Test.Settings.put("max_people_per_thread", 1)
 
-      assert {:error, {:limit_reached, :max_people_per_thread, 1}} =
-               Invitations.redeem_for(instance(), hash(code), carol.id)
+      assert {:error, :chat_full} = Invitations.redeem_for(instance(), hash(code), carol.id)
 
       assert %{redeemed_at: nil, redeemed_by: nil} = row(invitation.id)
       refute seated?(carol, thread)

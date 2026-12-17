@@ -169,15 +169,6 @@ defmodule Arca.SeatSeamTest do
       {:announcement,
        "what each seat of the thread has unread, to tell them; bound: the one thread the " <>
          "change named", [thread_members: [:thread_id, :status]]},
-    "Arca.SharedThreadMembers.activate/3" =>
-      {:sign_in,
-       "the person's invitations in the open threads made their seats; bound: their own " <>
-         "identifier", [thread_members: [:person_identifier, :status]]},
-    "Arca.SharedThreadMembers.lock_open_threads/1" =>
-      {:sign_in,
-       "the open threads the person's invitations name, locked in id order; bound: their " <>
-         "own identifier",
-       [threads: [:id, :archived_at, :athanor_id], thread_members: [:person_identifier, :status]]},
     "Arca.SharedThreadMembers.withdraw_identifier/2" =>
       {:sign_in,
        "the threads the identifier's invitations name, locked, and those invitations " <>

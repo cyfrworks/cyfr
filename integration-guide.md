@@ -1235,22 +1235,30 @@ S3 storage / a custom registry.
 The installation's first person, made by its setup, is its platform
 administrator, a mark on their person that an administrator gives, takes
 away or gives up (**Settings → People**), never the last one: minted
-their own athanor past the server caps, never denied by the allowlist, and able
+their own athanor past the server caps, never blocked, and able
 to run the operator verbs (`door.*`).
 The capability is over the instance: an operator works inside their
 own athanor like everyone else and enters no other — opening another person's is
 refused like anyone's — and there is no cross-athanor reach. They hold no seat in
-a shared thread by the capability, and read one only where they sit. The **server allowlist** (**Settings → People**,
-whose Allow and Deny take a name or `*`) judges accounts: one its setup or an invitation
-admitted signs in by the allow of its identifier (`per_…`) that admission wrote, and
-any other when `*` or an allow naming its identifier admits it, unless a deny names it.
-An entry given a name keeps the identifier the registry answers for it, with the name
-beside it. `*` also admits, as a new person here, any account of the account service
-this CYFR names. An invitation's redemption writes an allow of the account's
-identifier, unless a deny names it, and a deny always outranks an allow. Threads never
-widen the allowlist otherwise: adding an unknown identifier to a shared thread leaves
-an invitation that activates at that account's first admitted sign-in and, when the
-allowlist would refuse it, a request for the operator.
+a shared thread by the capability, and read one only where they sit. The door
+(**Settings → People**, the `door` tool) judges accounts: someone comes in by an
+invitation, or by the switch **Anyone with this CYFR's link can join** (`door.switch`,
+the allowlist's `*`), which also admits, as a new person here, any account of the
+account service this CYFR names. Every admission, setup's too, writes an allow of the
+account's identifier (`per_…`), by which it signs in later, so the switch turned off
+keeps everyone here; a person removed (`door.remove` of that allow) comes back only by
+an invitation, or while the switch is on. A deny (block) always wins, and a deny given a
+name keeps the identifier the registry answers for it, with the name beside it. Nobody
+asks at the door. Adding an @name that is not here to a shared thread makes that
+thread's invitation for the name, whose link the add answers.
+
+| Action | Key args | What it does |
+|--------|----------|--------------|
+| `list` | — | The people the door admits (each with their name, the administrator's mark and their own allow's id), the allows waiting for someone who has not come, the denies, and whether the switch is on |
+| `switch` | `open` | `true`: anyone with this CYFR's link can join; `false`: only people invited, everyone `*` alone let in given an allow of their own first, in the same transaction |
+| `deny` | `value` | Block a person (`usr_…`), an identifier or an @name: ends their sessions, keys and apps here and archives their athanor |
+| `remove` | `id`, `effect` | Remove a person's own allow, an allow waiting, or a deny (unblock); never the switch |
+| `mark_admin`, `clear_admin` | `person` | Give or take the platform administrator's mark, never the last one |
 
 ### Invitations (`invitation` tool)
 
@@ -1270,8 +1278,7 @@ An operator keeps their keys in their own vault, as everyone does, and offers on
 
 A deny archives the person's own athanor: its keys are revoked and its
 running work is cancelled, and its storage tree (`data/athanors/<id>/`) and
-rows stay in place, so allowing the person on the allowlist again reopens it
-intact.
+rows stay in place, so unblocking the person reopens it intact.
 
 ### One server per database
 

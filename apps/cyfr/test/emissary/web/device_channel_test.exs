@@ -2275,6 +2275,8 @@ defmodule Emissary.Web.DeviceChannelTest do
            "admits the device through that installation, spends it and lists no installation",
          %{account: account, key: key, ctx: ctx, first: first} do
       install_key = :crypto.strong_rand_bytes(32)
+      # The installation's person, whom the door admits.
+      Sanctum.Test.People.admit!(first.id)
 
       {:ok, install} =
         Arca.PairedClients.record_install(

@@ -23,7 +23,7 @@
 #
 #   admit SESSION_TOKEN
 #       The door opened to newcomers by the session's person, an
-#       administrator, as the console opens it (`door.allow` of `*` through
+#       administrator, as the console opens it (`door.switch` on, through
 #       the gate).
 #
 #   thread SESSION_TOKEN USER_ID TITLE
@@ -201,8 +201,8 @@ fn args ->
         })
 
       ["admit", token] ->
-        entry = console.(token, "door.allow", %{"value" => "*"})
-        answer.(%{allowed: "*", entry: Map.get(entry, :id)})
+        switch = console.(token, "door.switch", %{"open" => true})
+        answer.(%{open: switch.open})
 
       ["thread", token, user_id, title] ->
         thread = console.(token, "shared_thread.create", %{"title" => title})

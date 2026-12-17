@@ -8,7 +8,7 @@ move as the offer's lifecycle states (`Arca.FileOffers` holds both). The home is
 front (`browser_home`). `fixture.exs` signs three people in through the
 release fixture (`tests/release-boot/fixture.exs` `person`): the sender,
 the installation's first person and so its administrator, made by setup,
-who opens the door to newcomers (`door.allow` of `*`), which admits the
+who opens the door to newcomers (`door.switch` on), which admits the
 other two; the recipient, seated with the sender in a
 shared thread the sender makes (`shared_thread.create`, `shared_thread.add`);
 and the outsider, who sits in no thread with them. It writes the sender's

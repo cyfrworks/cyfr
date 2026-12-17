@@ -53,7 +53,9 @@ defmodule Arca.DoorsTest do
       on_exit(fn -> :telemetry.detach(handler) end)
 
       assert {:error, :not_platform} = Doors.list(tenant)
-      assert {:error, :not_platform} = Doors.requests(tenant)
+      assert {:error, :not_platform} = Doors.waiting(tenant)
+      assert {:error, :not_platform} = Doors.here(tenant)
+      assert {:error, :not_platform} = Doors.switch_off(tenant, nil)
       assert {:error, :not_platform} = Doors.get(tenant, "door_x")
       assert {:error, :not_platform} = Doors.find(tenant, "identifier", ident("a"))
 
@@ -325,24 +327,26 @@ defmodule Arca.DoorsTest do
   end
 
   describe "reads" do
-    test "list is newest first and requests is oldest first, requested only", %{actor: actor} do
-      old = entry(actor, "identifier", ident("old"), %{status: "requested"})
-      new = entry(actor, "identifier", ident("new"), %{status: "requested"})
+    test "list is newest first, and waiting is the identifier allows in force, newest first",
+         %{actor: actor} do
+      requested = entry(actor, "identifier", ident("asked"), %{status: "requested"})
+      old = entry(actor, "identifier", ident("old"))
+      new = entry(actor, "identifier", ident("new"))
       settled = entry(actor, "wildcard", "*")
 
       {:ok, listed} = Doors.list(actor)
 
       assert Enum.sort(Enum.map(listed, & &1.id)) ==
-               Enum.sort([old.id, new.id, settled.id])
+               Enum.sort([requested.id, old.id, new.id, settled.id])
 
       stamps = Enum.map(listed, & &1.created_at)
       assert stamps == Enum.sort(stamps, {:desc, DateTime})
 
-      {:ok, waiting} = Doors.requests(actor)
+      {:ok, waiting} = Doors.waiting(actor)
       assert Enum.sort(Enum.map(waiting, & &1.id)) == Enum.sort([old.id, new.id])
 
       waiting_stamps = Enum.map(waiting, & &1.created_at)
-      assert waiting_stamps == Enum.sort(waiting_stamps, {:asc, DateTime})
+      assert waiting_stamps == Enum.sort(waiting_stamps, {:desc, DateTime})
     end
   end
 end
