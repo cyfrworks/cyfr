@@ -44,8 +44,10 @@ const alive = (v) => !!v?.webContents && !v.webContents.isDestroyed()
 export const RESTART_WAIT_MS = 5_000
 // How long the app's end waits for a clear or a flush under way.
 const END_WAITS_MS = 5000
-// The rail's width, at the window's left.
+// The rail's width, as the list at the window's left, and its height, as the
+// foot under the page.
 const RAIL = 72
+const FOOT = 48
 // What the window shows where no page has painted yet: the app's pages'
 // ground, the console's surface-base (internal/desktop/assets/tokens.css,
 // which tokens.test.mjs holds this to).
@@ -162,6 +164,7 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
   let frame = null // the app's one window, holding the rail and the content
   let keyboardHeld = null // the part of frame that last held the keyboard, "rail" or "content" (keyboardBack)
   let rail = null // the rail's view
+  let listed = false // whether the rail is the list (or the foot, in the app)
   let railURL = "" // its address, as the last ready gave it
   let menuOpen = null // the rail's menu shown, or its Forget's dialog: {menu, asked}
   let content = null // the content's view
@@ -206,13 +209,19 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
       done.then(() => on({type: "forgot"}))
     }
     if (effect.rail) openRail(effect.rail.url)
-    if (effect.unrail) closeRail()
     if (effect.account) openAccount(effect.account.url)
     if (effect.unaccount) closeAccount()
     if (effect.update) openUpdate(effect.update.url)
     if (effect.unupdate) closeUpdate()
     if (effect.menu) rowMenu(effect.menu)
-    if (effect["account-menu"]) railMenu([{label: "Sign out", click: () => on({type: "sign-out-chosen"})}])
+    if (effect["account-menu"]) {
+      railMenu([{label: effect["account-menu"].name, enabled: false}, {type: "separator"},
+        {label: "Update CYFR", click: () => on({type: "update-chosen"})}, {label: "Sign out", click: () => on({type: "sign-out-chosen"})}])
+    }
+    if (effect.listed !== undefined) {
+      listed = effect.listed
+      layout()
+    }
     if (effect.rename && rail) {
       // A change of its fragment alone, which the rail's page hears.
       rail.webContents.focus()
@@ -313,8 +322,8 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
     unmenu()
     const shown = {asked: new AbortController(), menu: null, frame}
     menuOpen = shown
-    shown.menu = Menu.buildFromTemplate(items.map(({label, click}) => ({label, click: () => {
-      if (menuOpen === shown) click(shown)
+    shown.menu = Menu.buildFromTemplate(items.map(({label, click, type, enabled = true}) => type ? {type} : ({label, enabled, click: () => {
+      if (menuOpen === shown && click) click(shown)
     }})))
     shown.menu.popup({window: frame})
   }
@@ -480,16 +489,21 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
     if (content && !content.webContents.isDestroyed()) content.webContents.focus()
   }
 
-  // Where the content is: the window's content area beside the rail.
+  // Where the rail is: the list at the window's left, on the box's screen
+  // and in the app while it holds a CYFR, or else the foot under the page.
+  const asList = () => !!screen || listed
+  // Where the content is: the window's content area beside the list, or
+  // above the foot.
   function contentRect() {
     const {width, height} = frame.getContentBounds()
+    if (rail && !asList()) return {x: 0, y: 0, width, height: Math.max(0, height - FOOT)}
     const left = rail ? RAIL : 0
     return {x: left, y: 0, width: Math.max(0, width - left), height}
   }
   function layout() {
     if (!frame || frame.isDestroyed()) return
-    const {height} = frame.getContentBounds()
-    if (rail) rail.setBounds({x: 0, y: 0, width: RAIL, height})
+    const {width, height} = frame.getContentBounds()
+    if (rail) rail.setBounds(asList() ? {x: 0, y: 0, width: RAIL, height} : {x: 0, y: Math.max(0, height - FOOT), width, height: FOOT})
     if (content) content.setBounds(contentRect())
     if (accountView) accountView.setBounds(contentRect())
   }
@@ -585,15 +599,16 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
     return appStore
   }
 
-  function closeRail() {
-    railURL = ""
-    const r = rail
-    rail = null
-    if (!r) return
-    keyboardHeld = null
-    frame?.contentView.removeChildView(r)
-    if (!r.webContents.isDestroyed()) r.webContents.close()
-    layout()
+  // F6 moves the keyboard from `contents` to the other part of the window,
+  // the rail or the page (`to`), as a browser's F6 moves it between its parts:
+  // what the rail offers, Update CYFR and Sign out among it, is reached by
+  // keys as by the pointer.
+  function partKey(contents, to) {
+    contents.on("before-input-event", (event, input) => {
+      if (input.type !== "keyDown" || input.key !== "F6" || input.control || input.alt || input.meta) return
+      event.preventDefault()
+      to()
+    })
   }
 
   // The rail's view, in the app's own session: loaded again at each
@@ -616,6 +631,10 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
       r.webContents.on("focus", () => setTimeout(() => {
         if (rail === r && keyboardHeld !== "rail") keyboardToContent()
       }, 0))
+      partKey(r.webContents, () => {
+        keyboardHeld = "content"
+        keyboardToContent()
+      })
       // A lost rail is shown again; one that failed to load is tried again
       // at the next ready.
       ends(rail.webContents, {failed: () => {}, lost: () => rail?.webContents.reload()})
@@ -671,6 +690,11 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
     const contents = v.webContents
     contents.on("focus", () => {
       if (content === v) keyboardHeld = "content"
+    })
+    partKey(contents, () => {
+      if (content !== v || !rail || rail.webContents.isDestroyed()) return
+      keyboardHeld = "rail"
+      rail.webContents.focus()
     })
     ends(contents, {failed: (code, url) => heard({type: "load-failed", code, url}), lost: () => heard({type: "lost"})})
     confine(contents, "content")

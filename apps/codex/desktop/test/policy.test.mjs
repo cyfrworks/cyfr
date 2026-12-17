@@ -48,10 +48,15 @@ test("no content window and no frame loads the rail's or Update CYFR's pages or 
   }
 })
 
-test("a press on the rail's foot opens Update CYFR or the account's menu; Update CYFR's presses name an offer by its number, or close it", () => {
-  for (const act of ["update", "account"]) {
+test("a press on the rail opens Update CYFR, signs out, or opens the person's menu under their name; Update CYFR's presses name an offer by its number, or close it", () => {
+  for (const act of ["update", "signout", "connect"]) {
     assert.deepEqual(railPress(LOOPBACK + "/rail/" + act), {act})
     for (const no of [`/rail/${act}?x=1`, `/rail/${act}#x`, `/rail/${act}s`]) assert.equal(railPress(LOOPBACK + no), null, no)
+  }
+  assert.equal(railPress(LOOPBACK + "/rail/setup"), null, "Set up is the Connect page's own")
+  assert.deepEqual(railPress(LOOPBACK + "/rail/account?name=%40ada"), {act: "account", name: "@ada"})
+  for (const no of ["/rail/account", "/rail/account?name=", "/rail/account?name=%40ada&x=1", "/rail/account?name=%20%40ada", "/rail/account?name=%40ada#x"]) {
+    assert.equal(railPress(LOOPBACK + no), null, no)
   }
   assert.deepEqual(updatePress(LOOPBACK + "/update/start?offer=4"), {act: "start", offer: 4})
   assert.deepEqual(updatePress(LOOPBACK + "/update/close"), {act: "close"})

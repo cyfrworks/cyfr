@@ -20,8 +20,8 @@ import (
 // account's recovery code or by an approval on another device, or opens the
 // one signed in and locked (Leave), by the same steps a box's screen takes;
 // what follows is the app's (desktop.Service), which takes the key as it
-// opens. Each page's foot holds Update CYFR, a press main answers
-// (desktop/src/states.js updateSignedOut).
+// opens. Update CYFR is the app's foot under these pages, as under every
+// page of the app's with no CYFR in its list (desktop/assets/rail.js).
 // Config.Record is the key being made, or the locked account's.
 type SignIn struct {
 	// Mark is the app's mark, an image's data address, over the pages.

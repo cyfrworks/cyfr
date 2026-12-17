@@ -19,11 +19,14 @@ import (
 
 // The rail's one page, style and script, each allowed by its hash alone,
 // files of their own (assets/) that the vocabulary check reads. The page
-// is the app's list of CYFRs beside the open one: main loads it, with the
-// read token in its fragment, in a view of its own beside the content.
+// is the app's list of CYFRs beside the open one, or the foot under the
+// page where the list holds none: main loads it, with the read token in its
+// fragment, in a view of its own, and lays it out as either (states.js).
 // What it does is read the list (/rail/list) and show it; every press is
 // a navigation to an address main alone answers (states.js ACTS), never
-// loaded, so the rail holds no credential that changes anything.
+// loaded, so the rail holds no credential that changes anything. With
+// nobody signed in main loads it with no token: it reads nothing, and its
+// foot offers Update CYFR alone.
 var (
 	//go:embed assets/rail.css
 	railStyle string
@@ -43,13 +46,6 @@ var railPage = `<!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 <title>CYFR</title><style>` + railStyleText + `</style>
 ` + strings.TrimSuffix(railMarkup, "\n") + `<script>` + railScriptText + `</script></html>`
-
-// boxRailPage is the rail on a box's screen (Service.Box), whose first
-// paint, before its list answers, offers no Set up and no Update: a box
-// sets nothing up, and offers Update only once its list says the box is
-// unlocked (rail.js).
-var boxRailPage = strings.NewReplacer(`<li><a class="way" id="setup"`, `<li hidden><a class="way" id="setup"`,
-	`<li><a class="way" id="update"`, `<li hidden><a class="way" id="update"`).Replace(railPage)
 
 // RailURL is the rail's address main loads, the read token in its
 // fragment, which no request carries but the rail's own reads.
@@ -101,11 +97,7 @@ func (s *Service) rail(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method == http.MethodGet && r.URL.Path == "/rail/" {
 		h.Set("Content-Type", "text/html; charset=utf-8")
-		page := railPage
-		if s.Box != "" {
-			page = boxRailPage
-		}
-		_, _ = io.WriteString(w, page)
+		_, _ = io.WriteString(w, railPage)
 		return
 	}
 	if r.URL.Path != "/rail/list" || r.Method != http.MethodPost {
@@ -195,6 +187,34 @@ func (s *Service) railNow() railList {
 		out.CYFRs = append([]RailCYFR{{Home: box, Box: true, Open: box != "" && s.pages != nil && s.committed.Home == box}}, out.CYFRs...)
 	}
 	return out
+}
+
+// tellListed tells main whether the list of CYFRs of the account signed in
+// holds any, at its first reading and then as that comes and goes, until the
+// service ends (TypeListed, TypeUnlisted): main shows the rail as the list or
+// as the foot under the page. With nobody signed in it holds none, and a list
+// that cannot be read is told as listed: the rail then says why.
+func (s *Service) tellListed() {
+	told := ""
+	for {
+		s.mu.Lock()
+		ended, woken := s.ended, s.waitWoken()
+		s.mu.Unlock()
+		if ended {
+			return
+		}
+		typ := TypeUnlisted
+		if s.account() != nil {
+			if now := s.railNow(); len(now.CYFRs) > 0 || now.Error != "" {
+				typ = TypeListed
+			}
+		}
+		if typ != told {
+			s.Tell(Message{Type: typ})
+			told = typ
+		}
+		<-woken
+	}
 }
 
 // boxLocked is whether no CYFR's device is unlocked on a box's screen,

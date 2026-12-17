@@ -1785,8 +1785,12 @@ func (s *Service) lockStep(from *shell.Shell) {
 
 // Run reads main's messages from in until shutdown or the end of in,
 // which end it (End); a line that is not one of main's messages ends it
-// with its refusal.
+// with its refusal. In the app it tells main meanwhile whether the list of
+// CYFRs holds any (tellListed).
 func (s *Service) Run(in io.Reader) error {
+	if s.Box == "" {
+		go s.tellListed()
+	}
 	lines := bufio.NewScanner(in)
 	lines.Buffer(make([]byte, 0, 4096), MaxLine+1)
 	for lines.Scan() {

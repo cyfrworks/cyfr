@@ -415,8 +415,13 @@ test("a paste into Connect while a Connect is in flight leaves the address it is
   assert.deepEqual(went.asked, [["/bootstrap/connect", {address: HOME}]])
 })
 
-test("set up, as main's address names it, opens at setting up on this computer", async () => {
-  const {$, went} = await chooser("", {}, OPEN, APP + "&way=setup", {docker: [{docker: {ready: true}}]})
+// Set up is the Connect page's own: no address of main's opens it.
+test("set up opens from the Connect page's own button, and no address of main's opens it", async () => {
+  const named = await chooser("", {}, OPEN, APP + "&way=setup", {docker: [{docker: {ready: true}}]})
+  assert.deepEqual([named.$("choose").hidden, named.$("setup").hidden, named.went.asked], [false, true, []], "way=setup is none of main's")
+  const {$, went} = await chooser("", {}, OPEN, APP, {docker: [{docker: {ready: true}}]})
+  $("here").fire("click")
+  await settled()
   assert.deepEqual([$("choose").hidden, $("setup").hidden], [true, false])
   assert.deepEqual(went.asked, [["/bootstrap/docker", {}]])
 })
@@ -847,8 +852,10 @@ test("a folder set up already offers Open CYFR on the setup screen, and none is 
 test("a chooser loaded after a setup done shows the ways on, Set up and start among them, and claims nothing started", async () => {
   const done = {setup: {run: 1, folder: "/home/ada/cyfr", steps: ["files", "settings", "images", "start"], done: true, seq: 6}}
   const state = {folder: "/home/ada/cyfr", found: true, ...done}
-  const {$, went} = await chooser("", state, {}, APP + "&way=setup", {docker: [{docker: {ready: true}}],
+  const {$, went} = await chooser("", state, {}, APP, {docker: [{docker: {ready: true}}],
     setup: {"/bootstrap/start": [running([], 7)], "/bootstrap/setup": [new Promise(() => {})]}})
+  $("here").fire("click")
+  await settled()
   assert.equal($("notice").textContent, "", "nothing said of the setup done")
   assert.deepEqual([$("setup").hidden, $("progress").hidden, $("start").hidden, $("go").hidden, $("back").hidden],
     [false, true, false, false, false], "the setup screen with Set up and start, Open CYFR and Connect instead")
@@ -1283,27 +1290,30 @@ test("a link's request whose relay this computer cannot reach says so beside it"
   assert.deepEqual([$("join").hidden, $("relay").hidden], [false, false])
 })
 
-// The Connect screen says where the link comes from, in the words the
-// terminal told the person (cmd/link.go linkShown: "In the CYFR app, press
-// Connect, then …"): the button it names is the form's and the rail's, and
-// the link is cyfr up's, which cyfr access link show prints again.
-test("the Connect screen says where the link comes from, as the terminal does", () => {
+// The Connect page is one column, the same with no CYFR and with some (the
+// sketch's): its title, the user's own, is the one the rail's + is named by;
+// where the link comes from, the field and Connect, a QR code read instead,
+// and, under a line, a setup on this computer. Connect is the button the
+// terminal names (cmd/link.go linkShown: "In the CYFR app, press Connect,
+// then …"). That cyfr access link show prints the link again is said where a
+// link did not work, and only there.
+test("the Connect page is one column: its title, where the link comes from, the field, a QR code, and a setup on this computer", () => {
   const pressed = [...readFileSync(new URL("../../cmd/link.go", import.meta.url), "utf8")
     .matchAll(/"In the CYFR app, press (\w+), then /g)].map(([, button]) => button)
   assert.ok(pressed.length > 0, "the terminal's sentence names a button")
   const form = page.match(/<form id="connect">[\s\S]*?<\/form>/)?.[0] ?? ""
-  const rail = asset("rail.html").match(/<a class="way" id="connect"[\s\S]*?<\/a>/)?.[0] ?? ""
-  for (const button of new Set(pressed)) {
-    assert.match(form, new RegExp(`<button>${button}</button>`), "the form's button is the one the terminal names")
-    assert.match(rail, new RegExp(`<span class="name">${button}</span>`), "the rail's way is the one the terminal names")
-  }
-  const from = words(page.match(/<aside id="from"[\s\S]*?<\/aside>/)?.[0] ?? "")
-  assert.equal(from, "Where the link comes from " +
-    "A CYFR you started cyfr up ends with a code and the link. Copy the link and paste it here, or drop a photograph of the code. " +
-    "cyfr access link show prints both again. " +
-    "Someone else's CYFR They send you an invitation link or its code. Paste or drop it here. " +
-    "On this computer Choose Set up on the left: the app sets CYFR up and starts it, or shows what this computer still needs.")
+  for (const button of new Set(pressed)) assert.match(form, new RegExp(`<button>${button}</button>`), "the form's button is the one the terminal names")
+  const choose = page.match(/<section id="choose">[\s\S]*?<\/section>/)?.[0] ?? ""
+  assert.equal(words(choose), "Connect to CYFR Server Paste the link cyfr up gave you, or an invitation. Connect " +
+    "Have a QR code instead? Use the camera or choose a picture . Try again Don't have one? Set one up on this computer")
+  assert.match(asset("rail.html"), /<a class="way" id="connect" href="\/rail\/connect" aria-label="Connect to CYFR Server" title="Connect to CYFR Server">/,
+    "the rail's + is named by the page's title")
+  assert.doesNotMatch(page, /<aside|access link show/, "no column beside it, and no word of the link shown again until a link did not work")
+  assert.doesNotMatch(asset("chooser.css"), /aside|grid-template-columns:minmax\(0,1fr\) minmax\(0,1fr\)/, "nothing left of the column beside it")
 })
+
+// What the page says where a link did not work, and only there.
+const LINK_AGAIN = "On the computer that runs that CYFR, cyfr access link show prints its link again."
 
 test("a refused link's sentence draws in the warning colour, and one that says nothing failed does not", async () => {
   const refused = {error: "That link is not a CYFR's."}
@@ -1312,7 +1322,12 @@ test("a refused link's sentence draws in the warning colour, and one that says n
   $("connect").fire("submit")
   assert.deepEqual([$("notice").textContent, $("notice").className], ["Connecting…", ""])
   await settled()
-  assert.deepEqual([$("notice").textContent, $("notice").className], [refused.error, "bad"])
+  assert.deepEqual([$("notice").textContent, $("notice").className], [refused.error + " " + LINK_AGAIN, "bad"], "a link that did not work")
+  const address = await chooser("", {}, refused)
+  address.$("address").value = "https://cyfr.example.com"
+  address.$("connect").fire("submit")
+  await settled()
+  assert.equal(address.$("notice").textContent, refused.error, "an address typed is no link: nothing of a link said")
 })
 
 // ---- the code reader ----
@@ -1396,7 +1411,7 @@ test("a code that holds no CYFR link connects nothing and says so; a broken one 
   $("connect").fire("submit")
   await settled()
   assert.deepEqual(went.asked, [["/bootstrap/connect", {address: broken}]])
-  assert.deepEqual([$("notice").textContent, $("notice").className], [refusal.error, "bad"])
+  assert.deepEqual([$("notice").textContent, $("notice").className], [refusal.error + " " + LINK_AGAIN, "bad"])
 })
 
 // Bounds: a file over 20 MB is not opened; one the engine cannot decode,
@@ -1559,8 +1574,9 @@ test("a refused camera, or none, is said beside its button, and an engine with n
     assert.deepEqual(said($), [sentence, "bad"], name)
     assert.deepEqual([$("seen").hidden, $("camera").disabled, went.tracks], [true, false, []], name)
   }
-  assert.equal((await chooser("", {})).$("camera").hidden, true, "no way to a camera")
-  assert.equal((await chooser("", {})).$("browse").hidden, false, "a picture is read there all the same")
+  const none = (await chooser("", {})).$
+  assert.equal(none("withcamera").hidden, true, "no way to a camera")
+  assert.deepEqual([none("browse").hidden, none("browse").textContent], [false, "Choose a picture"], "a picture is read there all the same")
 })
 
 // A box's screen shows Connect before anyone has given a PIN: it offers no
@@ -1574,11 +1590,9 @@ test("a box's screen offers no reader: no file chooser, nothing read, and Connec
     "nothing given the page is read")
   const shown = went.removed.toSorted((a, b) => b[0] - a[0]).reduce((html, [from, to]) => html.slice(0, from) + html.slice(to), page)
   assert.doesNotMatch(shown, /data-reader|type="file"|<video/, "every element of the reader is gone")
-  assert.equal(words(shown.match(/<p class="lead">[\s\S]*?<\/p>/)[0]), "Paste its link or address.")
-  assert.equal(words(shown.match(/<aside id="from"[\s\S]*?<\/aside>/)[0]), "Where the link comes from " +
-    "A CYFR you started cyfr up ends with a code and the link. Copy the link and paste it here. cyfr access link show prints both again. " +
-    "Someone else's CYFR They send you an invitation link. Paste it here. " +
-    "On this computer Choose Set up on the left: the app sets CYFR up and starts it, or shows what this computer still needs.")
+  assert.equal(words(shown.match(/<section id="choose">[\s\S]*?<\/section>/)[0]),
+    "Connect to CYFR Server Paste the link cyfr up gave you, or an invitation. Connect Try again Don't have one? Set one up on this computer",
+    "no word of a code")
   $("address").value = vector.link
   $("connect").fire("submit")
   await settled()

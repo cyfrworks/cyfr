@@ -40,7 +40,9 @@ import (
 // proposed last, how many sign-in pages it read and the directory each names.
 type app struct {
 	*Service
+	// sent is every message but listed and unlisted, which go to toldList.
 	sent       chan Message
+	toldList   chan Message
 	proposed   atomic.Uint64
 	discovered atomic.Int32
 	directory  atomic.Value
@@ -64,7 +66,7 @@ func newApp(t *testing.T, dir string, client *http.Client) *app {
 // (newOnBox), whose list, key and shells are its own.
 func newService(t *testing.T, client *http.Client) *app {
 	t.Helper()
-	a := &app{sent: make(chan Message, 16)}
+	a := &app{sent: make(chan Message, 16), toldList: make(chan Message, 64)}
 	a.directory.Store(account.DefaultDirectory)
 	a.Service = &Service{
 		Token:       "the-run-token",
@@ -74,6 +76,10 @@ func newService(t *testing.T, client *http.Client) *app {
 		Tell: func(m Message) {
 			if m.Type == TypeHome {
 				a.proposed.Store(m.Attempt)
+			}
+			if m.Type == TypeListed || m.Type == TypeUnlisted {
+				a.toldList <- m
+				return
 			}
 			a.sent <- m
 		},

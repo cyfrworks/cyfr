@@ -139,7 +139,7 @@ var pages = template.Must(template.New("page").Parse(`<!doctype html>
 {{if .SignIn}}{{if .SignIn.Leave}}<form method="post" action="/signout">{{template "proof"}}<button class="quiet">Sign out</button></form>
 {{else if .Back}}<form method="post" action="/back">{{template "proof"}}{{if ne .Back "post"}}<input type="hidden" name="way" value="{{.Back}}">{{end}}<button class="link">Back</button></form>{{end}}
 <template id="signing">{{template "signing" .}}</template>{{else if .Way}}<p><a href="/">Go back</a></p>{{end}}
-</main>{{if .SignIn}}<p class="foot"><a href="/rail/update">Update CYFR</a></p>{{end}}<script>{{.Keep}}</script>{{if .SignIn}}<script>{{.SigningScript}}</script>{{end}}</html>
+</main><script>{{.Keep}}</script>{{if .SignIn}}<script>{{.SigningScript}}</script>{{end}}</html>
 {{define "passphrase"}}{{if .Store}}
 {{else if .Passphrase}}<p>Write it down now. It is not shown again.</p>
 <p class="code">{{.Passphrase}}</p>

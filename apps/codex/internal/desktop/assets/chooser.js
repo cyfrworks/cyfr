@@ -75,13 +75,15 @@ function opens(name){if(main.box)return;$("choose").hidden=true;$("wait").hidden
 function reopen(at,again){$("address").value=at;$("reopen").hidden=true;opens(called||at);if(!again)say(main.box?"Connecting\u2026":"");joinAt={address:at,kept:true};held(post("/bootstrap/connect",joinAt)).then(a=>{if(a.error&&a.retry&&!main.box){say(a.error+" The app keeps trying.",true);setTimeout(()=>reopen(at,true),3000);return}if(a.error){$("reopen").hidden=false;$("reopen").onclick=()=>reopen(at)}connected(a)})}
 function box(){$("reopen").hidden=true;say("Opening This box\u2026");held(post("/bootstrap/box",{})).then(a=>{if(a.error){$("reopen").hidden=false;$("reopen").onclick=box}connected(a)})}
 // A link's CYFR is joined at its Connect, the person's own press, as the
-// account signed in (me), which the page says while it works.
-function connect(address){$("reopen").hidden=true;say(me&&/^\s*cyfr:/i.test(address)?"Connecting as "+me+"\u2026":"Connecting\u2026");joinAt={address};held(post("/bootstrap/connect",joinAt)).then(connected)}
+// account signed in (me), which the page says while it works. Where a link
+// did not work, and only there, the page says where to find it again.
+function connect(address){const link=/^\s*cyfr:/i.test(address);$("reopen").hidden=true;say(me&&link?"Connecting as "+me+"\u2026":"Connecting\u2026");joinAt={address};held(post("/bootstrap/connect",joinAt)).then(a=>connected(link&&a.error?{...a,error:a.error+" "+AGAIN}:a))}
+const AGAIN="On the computer that runs that CYFR, cyfr access link show prints its link again.";
 // A setup done before this load is the run its presses carry, never drawn:
 // whether its CYFR still runs is not known here, so the page shows the ways
 // on, Set up and start (which sets up again) and Connect among them.
 if(main.connect)opens("");
-state(125).then(a=>{epoch=a.epoch||0;called=a.name||"";me=a.account||"";const of=main.told.map(n=>n.split(" ")[1]).find(Boolean);if(of||a.cyfr)$("address").value=of||a.cyfr;folder(a);const told=main.told.map(n=>n.split(" ")).filter(([n])=>notices[n]).map(([n,of])=>notices[n].replace("{CYFR}",of||"")).join(" ");show(a,told);if(a.setup)run=a.setup.run;if(a.setup&&!a.setup.done)progress(a.setup);else if(main.connect)reopen(main.connect);else if(main.way==="setup"&&!main.box)here();else if(main.way==="box"&&main.box)box();else if(a.resume&&!told)reopen(a.resume);else if(a.resume_box&&main.box&&!told)box()});
+state(125).then(a=>{epoch=a.epoch||0;called=a.name||"";me=a.account||"";const of=main.told.map(n=>n.split(" ")[1]).find(Boolean);if(of||a.cyfr)$("address").value=of||a.cyfr;folder(a);const told=main.told.map(n=>n.split(" ")).filter(([n])=>notices[n]).map(([n,of])=>notices[n].replace("{CYFR}",of||"")).join(" ");show(a,told);if(a.setup)run=a.setup.run;if(a.setup&&!a.setup.done)progress(a.setup);else if(main.connect)reopen(main.connect);else if(main.way==="box"&&main.box)box();else if(a.resume&&!told)reopen(a.resume);else if(a.resume_box&&main.box&&!told)box()});
 $("connect").addEventListener("submit",e=>{e.preventDefault();connect($("address").value)});
 // The address field holds one address, and the app fills in the CYFR shown:
 // a paste into it selects the whole field first, so the browser's own paste
@@ -129,7 +131,7 @@ function shut(){watch++;if(stream)stream.getTracks().forEach(t=>t.stop());stream
 // its listeners is set: Connect there reads as the pasted link's alone. The
 // camera is not offered where the engine has no way to one.
 if(main.box)document.querySelectorAll("[data-reader]").forEach(e=>e.remove());else{
-if(!navigator.mediaDevices)$("camera").hidden=true;
+if(!navigator.mediaDevices){$("withcamera").hidden=true;$("browse").textContent="Choose a picture"}
 $("camera").addEventListener("click",camera);
 $("browse").addEventListener("click",()=>$("picture").click());
 $("picture").addEventListener("change",()=>{picture($("picture").files[0]);$("picture").value=""});

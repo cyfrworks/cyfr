@@ -35,6 +35,10 @@ const RAIL = "http://127.0.0.1:7340/rail/#read=cmFpbHRva2Vu"
 const UPDATE = "http://127.0.0.1:7340/update/#read=cmFpbHRva2Vu"
 // The rail's width, at the window's left.
 const RAIL_WIDTH = 72
+// The rail as the foot under the page, its height, and its address with
+// nobody signed in: no token, so it reads nothing.
+const FOOT_HEIGHT = 48
+const SIGNED_OUT_RAIL = "http://127.0.0.1:7340/rail/#read="
 
 // The passkey page's store, and the app's own pages'.
 const ACCOUNT_STORE = "cyfr-account"
@@ -430,12 +434,15 @@ const settled = () => new Promise((resolve) => setImmediate(resolve))
 
 // The app started, its cyfr ready with the account signed in, or with nobody
 // (`account` false), and the system's key store used or not (`keyStore`).
-async function started({account = true, keyStore = false, ...launch} = {}) {
+// The app started, ready signed in to an account whose list holds a CYFR,
+// so the rail is the list (listed), unless the test says otherwise.
+async function started({account = true, listed = account, keyStore = false, ...launch} = {}) {
   reset(launch)
   const said = []
   startApp({cyfr: "/opt/cyfr/resources/cyfr", keyStore, say: (line) => said.push(line)})
   await settled()
   child.say({type: "ready", url: READY, ...(account ? {rail: RAIL} : {}), update: UPDATE})
+  if (listed) child.say({type: "listed"})
   await settled()
   return said
 }
@@ -722,42 +729,61 @@ function landsAt(w, url) {
 }
 const ANSWER = `${ACCOUNT}/account/add#${SIGN_IN.dones[0].fragment}`
 // The sign-in shown anew where the passkey's page was: a view of its own,
-// alone in the app's window, over the whole content.
+// alone over the rail's foot in the app's window, the whole width.
 function signInShown(why) {
   const shown = content()
   assert.equal(shown?.webContents.url, SIGN_IN_PAGE, why)
-  assert.deepEqual(frame().contentView.children, [shown], `${why}: in the passkey page's place`)
-  assert.deepEqual(shown.bounds.at(-1), {x: 0, y: 0, width: 1280, height: 860}, why)
+  assert.deepEqual(frame().contentView.children.filter((v) => v !== rail()), [shown], `${why}: in the passkey page's place`)
+  assert.deepEqual(shown.bounds.at(-1), {x: 0, y: 0, width: 1280, height: 860 - FOOT_HEIGHT}, why)
 }
+// The rail as the foot under the page, across the window.
+const footBounds = {x: 0, y: 860 - FOOT_HEIGHT, width: 1280, height: FOOT_HEIGHT}
 
-test("with nobody signed in the sign-in alone fills the window, with no rail; signed in, the rail and the chooser show; signed out, the sign-in alone again, everything else closed", async () => {
+// One foot, the rail's, is under the sign-in and under the Connect page while
+// the account's list holds no CYFR; once it holds one the rail is the list at
+// the window's left. The rail stays one view throughout.
+test("with nobody signed in the sign-in shows over the rail's foot; signed in, the chooser over that foot until the list holds a CYFR, then beside the list; signed out, the sign-in over the foot again, everything else closed", async () => {
   await started({account: false})
-  const signIn = content()
+  const signIn = content(), foot = rail()
   assert.equal(signIn.webContents.url, SIGN_IN_PAGE)
-  assert.equal(rail(), undefined)
-  assert.deepEqual(frame().contentView.children, [signIn])
-  assert.deepEqual(signIn.bounds.at(-1), {x: 0, y: 0, width: 1280, height: 860})
+  assert.equal(foot?.webContents.url, SIGNED_OUT_RAIL, "the foot, which reads nothing")
+  assert.deepEqual(new Set(frame().contentView.children), new Set([signIn, foot]))
+  assert.deepEqual([signIn.bounds.at(-1), foot.bounds.at(-1)], [{x: 0, y: 0, width: 1280, height: 860 - FOOT_HEIGHT}, footBounds])
   child.say({type: "signed-in", rail: RAIL})
   await settled()
   assert.ok(signIn.destroyed)
-  assert.equal(rail()?.webContents.url, RAIL)
+  assert.equal(rail(), foot, "the same view")
+  assert.equal(foot.webContents.url, RAIL)
   const chooser = content()
   assert.equal(chooser.webContents.url, CHOOSER_AT + "on=app")
-  assert.deepEqual(chooser.bounds.at(-1), {x: RAIL_WIDTH, y: 0, width: 1280 - RAIL_WIDTH, height: 860}, "beside the rail")
+  assert.deepEqual([chooser.bounds.at(-1), foot.bounds.at(-1)], [{x: 0, y: 0, width: 1280, height: 860 - FOOT_HEIGHT}, footBounds],
+    "over the foot, the list holding none")
+  child.say({type: "listed"})
+  await settled()
+  assert.deepEqual([chooser.bounds.at(-1), foot.bounds.at(-1)], [{x: RAIL_WIDTH, y: 0, width: 1280 - RAIL_WIDTH, height: 860},
+    {x: 0, y: 0, width: RAIL_WIDTH, height: 860}], "beside the list, the page kept")
+  assert.equal(content(), chooser)
+  child.say({type: "unlisted"})
+  await settled()
+  assert.deepEqual([chooser.bounds.at(-1), foot.bounds.at(-1)], [{x: 0, y: 0, width: 1280, height: 860 - FOOT_HEIGHT}, footBounds],
+    "the last CYFR forgotten, over the foot again, the page kept")
+  child.say({type: "listed"})
+  await settled()
   assert.ok(await opens())
   press("http://127.0.0.1:7340/rail/update")
   await settled()
-  const page = content(), shown = rail(), update = updateWindow()
+  const page = content(), update = updateWindow()
   const confirmation = confirmationOpened(page)
   assert.ok(update)
   child.say({type: "signed-out"})
   await settled()
-  assert.ok([page, shown, update, confirmation].every((w) => w.destroyed), "the CYFR, its confirmation, the rail and Update CYFR closed")
-  assert.equal(rail(), undefined)
+  assert.ok([page, update, confirmation].every((w) => w.destroyed), "the CYFR, its confirmation and Update CYFR closed")
+  assert.equal(rail(), foot, "the rail's view stays, as the foot")
+  assert.deepEqual([foot.webContents.url, foot.bounds.at(-1)], [SIGNED_OUT_RAIL, footBounds])
   assert.equal(world.frames.length, 1, "in the one window")
   assert.equal(content().webContents.url, SIGN_IN_PAGE)
   assert.notEqual(content().webContents.session, page.webContents.session)
-  assert.deepEqual(content().bounds.at(-1), {x: 0, y: 0, width: 1280, height: 860})
+  assert.deepEqual(content().bounds.at(-1), {x: 0, y: 0, width: 1280, height: 860 - FOOT_HEIGHT})
   assert.ok(!child.killed)
 })
 
@@ -769,8 +795,8 @@ test("the passkey's page opens at the address cyfr names in the app's window, in
   const first = passkeyPage()
   assert.equal(first?.webContents.url, OPENED)
   assert.ok(!signIn.destroyed && !frame().contentView.children.includes(signIn), "the sign-in kept under it, out of the window")
-  assert.deepEqual(frame().contentView.children, [first], "in its place, alone")
-  assert.deepEqual(first.bounds.at(-1), {x: 0, y: 0, width: 1280, height: 860}, "over the whole content, with no rail")
+  assert.deepEqual(frame().contentView.children.filter((v) => v !== rail()), [first], "in its place, alone")
+  assert.deepEqual(first.bounds.at(-1), {x: 0, y: 0, width: 1280, height: 860 - FOOT_HEIGHT}, "over the content, the rail's foot under it")
   assert.equal(world.frames.length, 1, "in the one window")
   assert.ok(!world.windows.some((w) => w instanceof BrowserWindow), "no window of its own")
   assert.equal(first.webContents.session.partition, ACCOUNT_STORE)
@@ -781,7 +807,7 @@ test("the passkey's page opens at the address cyfr names in the app's window, in
   await settled()
   assert.ok(first.destroyed, "one at a time")
   assert.equal(passkeyPage().webContents.url, again)
-  assert.deepEqual(frame().contentView.children, [passkeyPage()])
+  assert.deepEqual(frame().contentView.children.filter((v) => v !== rail()), [passkeyPage()])
   assert.deepEqual(told(), [], "main's own close tells nothing")
   for (const url of [`https://evil.example/elsewhere#${FRAGMENT}`, `${ACCOUNT}/account/sign#${FRAGMENT}`, `${ACCOUNT}/account/recover#${FRAGMENT}`,
     HOME + "/"]) {
@@ -883,7 +909,7 @@ test("however the passkey's page reaches another address, it is refused and the 
     await settled()
     assert.ok(asked(raised).every((event) => !event.prevented), how)
     assert.ok(!v.destroyed, `${how} of its own address: the view stays`)
-    assert.deepEqual(frame().contentView.children, [v], how)
+    assert.deepEqual(frame().contentView.children.filter((x) => x !== rail()), [v], how)
     assert.deepEqual(told(), [], how)
     // Its load finishes, as the engine's does, so no limit it began runs on
     // into the tests after.
@@ -1442,7 +1468,7 @@ test("a navigation of the rail that is no press, a redirect or a frame's among t
   assert.deepEqual(world.loads, [], "nothing loaded")
 })
 
-test("a press on the rail at the chooser shows the chooser at once: connecting to the CYFR selected, at Connect, at Set up", async () => {
+test("a press on the rail at the chooser shows the chooser at once: connecting to the CYFR selected, or at Connect", async () => {
   await started()
   const at = (url, then) => {
     const before = content()
@@ -1453,7 +1479,9 @@ test("a press on the rail at the chooser shows the chooser at once: connecting t
   }
   at("http://127.0.0.1:7340/rail/select?cyfr=" + encodeURIComponent(PORT_B), "&connect=" + encodeURIComponent(PORT_B))
   at("http://127.0.0.1:7340/rail/connect", "")
-  at("http://127.0.0.1:7340/rail/setup", "&way=setup")
+  const before = content()
+  assert.ok(press("http://127.0.0.1:7340/rail/setup").prevented, "Set up is the Connect page's own: no press of the rail's")
+  assert.equal(content(), before)
   await settled()
   assert.deepEqual(leaves(), [], "nothing open, nothing left")
   assert.deepEqual(world.cleared, [])
@@ -1650,6 +1678,29 @@ test("Forget in a row's menu has cyfr forget that CYFR only once the person conf
   assert.deepEqual(world.cleared, [], "main has nothing of it to clear")
 })
 
+// What the rail offers, Update CYFR and Sign out among it, is reached by keys
+// as by the pointer: F6 moves the keyboard from the page to the rail, the
+// list or the foot, and back, as a browser's F6 moves it between its parts.
+// F6 with a modifier is the page's.
+test("F6 moves the keyboard from the page to the rail, as the list or as the foot, and back", async () => {
+  for (const [why, launch] of [["the foot, signed out", {account: false}], ["the foot, no CYFR in the list", {listed: false}], ["the list", {}]]) {
+    await started(launch)
+    const page = content(), r = rail()
+    const f6 = (w, over = {}) => {
+      const event = {prevented: false, preventDefault() { this.prevented = true }}
+      w.webContents.emit("before-input-event", event, {type: "keyDown", key: "F6", ...over})
+      return event.prevented
+    }
+    world.keyboard = []
+    assert.ok(!f6(page, {control: true}) && !f6(page, {type: "keyUp"}), `${why}: another key's`)
+    assert.ok(f6(page), why)
+    await turns()
+    assert.deepEqual(world.keyboard, [r.id], `${why}: the rail, which keeps it`)
+    assert.ok(f6(r), why)
+    assert.deepEqual(world.keyboard, [r.id, page.id], `${why}: the page again`)
+  }
+})
+
 test("Rename in a row's menu has the rail's own row take the name, in the page as it stands, and the name given goes to cyfr", async () => {
   await signedIn()
   const page = content()
@@ -1668,12 +1719,20 @@ test("Rename in a row's menu has the rail's own row take the name, in the page a
   assert.deepEqual(world.boxes, [], "and nothing is asked")
 })
 
-test("the account at the rail's foot opens a menu with Sign out alone, which cyfr is told only once it is chosen", async () => {
+// The person at the list's foot: a menu main draws under their name, with
+// Update CYFR and Sign out.
+test("the person at the list's foot opens a menu under their name with Update CYFR and Sign out, which cyfr is told only once it is chosen", async () => {
   await signedIn()
   const page = content()
-  assert.ok(press("http://127.0.0.1:7340/rail/account").prevented)
-  const menu = world.popups.at(-1)
-  assert.deepEqual([menu.popped, menu.items.map((i) => i.label)], [[{window: frame()}], ["Sign out"]])
+  assert.ok(press("http://127.0.0.1:7340/rail/account?name=" + encodeURIComponent("@ada")).prevented)
+  let menu = world.popups.at(-1)
+  assert.deepEqual([menu.popped, menu.items.map((i) => i.type ?? i.label), menu.items[0].enabled],
+    [[{window: frame()}], ["@ada", "separator", "Update CYFR", "Sign out"], false])
+  choose(menu, "Update CYFR")
+  await settled()
+  assert.ok(updateWindow(), "Update CYFR's window")
+  assert.ok(press("http://127.0.0.1:7340/rail/account?name=" + encodeURIComponent("@ada")).prevented)
+  menu = world.popups.at(-1)
   await settled()
   assert.ok(!child.heard.some((m) => m.type === "sign-out"))
   choose(menu, "Sign out")

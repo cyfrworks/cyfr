@@ -132,8 +132,8 @@ func aCode(t *testing.T) (code, identifier string) {
 // never says whose; its sign-in page offers a passkey where the app uses them
 // and an approval on a phone where it does not, and the recovery code
 // beside either. Where keys are kept under a PIN or a passphrase, that page
-// asks the new one first. Update CYFR is at the foot of every page, since an
-// app too old to sign in has no other.
+// asks the new one first. Update CYFR is no page's: the app's foot under
+// them holds it (desktop/assets/rail.js).
 func TestSignIn_OffersWhatThisComputerCanDo(t *testing.T) {
 	kept := func(c *Config) { c.SignIn.Kept = func() bool { return true } }
 	for _, c := range []struct {
@@ -185,8 +185,8 @@ func TestSignIn_OffersWhatThisComputerCanDo(t *testing.T) {
 				t.Errorf("the first page goes back:\n%s", first)
 			}
 			for _, way := range []string{"", "?way=new", "?way=signin"} {
-				if page := at(b, "/"+way); !strings.Contains(page, `<a href="/rail/update">Update CYFR</a>`) {
-					t.Errorf("no Update CYFR at the foot of %q:\n%s", way, page)
+				if page := at(b, "/"+way); strings.Contains(page, "/rail/update") {
+					t.Errorf("%q draws an Update CYFR of its own:\n%s", way, page)
 				}
 			}
 		})

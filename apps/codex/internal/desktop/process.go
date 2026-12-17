@@ -45,9 +45,15 @@ const (
 	// shows the rail, at its address, and the chooser.
 	TypeSignedIn = "signed-in"
 	// SignedOut says no account's key is open, nobody signed in or the one
-	// signed in locked: main closes all it shows, the rail and the account
-	// window too, and shows the sign-in.
+	// signed in locked: main closes all it shows, the rail and the passkey's
+	// page too, and shows the sign-in.
 	TypeSignedOut = "signed-out"
+	// Listed and Unlisted say the list of CYFRs of the account signed in
+	// holds one or more, or none, as it comes and goes: main shows the rail
+	// as the list at the window's left beside one, and as a foot under the
+	// page beside none.
+	TypeListed   = "listed"
+	TypeUnlisted = "unlisted"
 	// Account asks main to show the account service's passkey page at url in
 	// the app's window, numbered id: one opening, which main answers once, by
 	// account-done or account-failed of that id.
@@ -118,6 +124,8 @@ var fields = map[string]struct{ required, optional []string }{
 	TypeReady:         {required: []string{"url"}, optional: []string{"rail", "update"}},
 	TypeSignedIn:      {required: []string{"rail"}},
 	TypeSignedOut:     {},
+	TypeListed:        {},
+	TypeUnlisted:      {},
 	TypeAccount:       {required: []string{"id", "url"}},
 	TypeHome:          {required: []string{"home", "attempt"}, optional: []string{"proxy"}},
 	TypeOpened:        {required: []string{"home", "attempt"}, optional: []string{"url"}},
