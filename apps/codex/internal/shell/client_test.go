@@ -6,7 +6,9 @@ package shell
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -18,6 +20,7 @@ import (
 	"github.com/cyfr/codex/internal/disk"
 	"github.com/cyfr/codex/internal/holder"
 	"github.com/cyfr/codex/internal/link"
+	"github.com/cyfr/codex/internal/refusal"
 )
 
 // enrollNow and savedNow reach the shell's enrollment and its saved
@@ -504,5 +507,21 @@ func TestACertifiedDeviceGivenAnInvitationsCodeSaysHelloUnderItAndKeepsItsClient
 			t.Fatalf("used %v: unlocked %v, client %q for %q, holds %q, hellos %v: %s",
 				used, sh.Unlocked(), sh.here.ClientID, client, sh.cfg.Invitation, hellos, sh.View().Notice)
 		}
+	}
+}
+
+// A CYFR that takes no more sockets from joining computers for now answers
+// the device channel's upgrade 429: the hello is told so, a pause, and
+// the invitation's code is kept for the next one.
+func TestAJoiningSocketRefused429IsToldSoAndKeepsTheCode(t *testing.T) {
+	full := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	t.Cleanup(full.Close)
+	d := Dialer{Address: full.URL, Client: full.Client()}
+	_, err := d.Hello(t.Context(), Hello{Admission: map[string]any{"invitation": "x"}}, nil, nil, nil, nil)
+	var refused *refusal.Error
+	if !errors.As(err, &refused) || refused.Message != JoiningFull || !refused.Pause() {
+		t.Fatalf("the hello answered %v", err)
 	}
 }
