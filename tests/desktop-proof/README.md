@@ -117,10 +117,11 @@ unanswered, and one its client gives up is recorded so), `directory` (the
 sign-in page names another account directory) and `redirect` (a path is
 answered with a redirect elsewhere).
 
-The app signs in as Linux does, its key under a passphrase of six words:
-by an approval on the person's second client, or by a recovery code in the
-app's account window. The system's key store and its prompt, which take the
-passphrase's place on macOS and Windows, are a person's to show there.
+The app signs in as Linux does, its key under a passphrase of six words
+asked first: by an approval on the person's second client, or by a recovery
+code typed on the app's own page. The system's key store and its prompt,
+which take the passphrase's place on macOS and Windows, are a person's to
+show there.
 
 ## `connect/`: the one sign-in and a CYFR
 
@@ -227,27 +228,30 @@ An unanswered browser prompt can outlast the composer: its end doesn't
 withdraw the prompt, and whatever the prompt then gives is stopped at
 once and makes no file.
 
-## `account/`: the account window (shape `separate`)
+## `account/`: the passkey's page and the recovery code (shape `separate`)
 
-The account service's own page signs the app in, in a window of the app's
-that shows nothing else. `cyfr` on Linux opens it for a recovery code alone;
-its page for a passkey, which `cyfr` opens on macOS and Windows, is the other
-address that window may load, so the proof goes on to it there. The window is
-given a virtual authenticator (CDP through its own `webContents.debugger`)
-standing in for the computer's platform authenticator; the person's answer in
-the app's "Sign in as" dialog is stood in for, with what it offered recorded.
-One launch.
+The account service's own page signs the app in by a passkey, shown in the
+app's window in place of the sign-in and showing nothing else. `cyfr` on
+Linux offers no passkey, so the proof sends the form the sign-in shows where
+the app uses them. Each page is given, before its document is requested, a
+virtual authenticator (CDP through its own `webContents.debugger`) standing
+in for the computer's platform authenticator, since the page asks as it
+opens; the person's answer in the app's "Sign in as" dialog is stood in for,
+with what it offered recorded, and held while the proof reads the page. One
+launch.
 
 | Row | What holds | What the row observes |
 |---|---|---|
-| `unavailable` | with the account service unreachable no window opens and the sign-in says so; once it answers, the same press opens it | the service's front taking `down`; the sentence; the window |
-| `window` | the recovery code is typed at the account service's own page, opened with the app's fragment, in a window over the app's that alone names the app | the window's address and parent; each window's user agent |
-| `held` | that window shows this opening's page alone: a frame there loads nothing and ends nothing; the CYFR's page by a navigation or a redirect, the account service's page outside its account pages, and the same page for another attempt each close it, with nobody signed in | the engine's report of the policy main adds refusing the frame's address, apart from the account service's own; main's decision on the redirect; the window gone; nothing at either front |
-| `no_passkey` | with no passkey on this computer the page says so and offers to try again or the recovery code, nothing else | the page's error and its ways |
-| `choose_account` | with two accounts' passkeys the app asks which, and Cancel signs no one in | what the dialog offered; the page's refusal; no rail |
-| `passkey` | a passkey adds this computer's key to its account and signs the app in as it, and the CYFR opens with nothing more asked | the account's log at the directory, one key longer; the rail's account; every address the app's pages went to |
+| `unavailable` | with the account service unreachable the passkey's page does not open and the sign-in says so; once it answers, the same press opens it | the service's front taking `down`; the sentence; the page |
+| `in_window` | the passkey's page is the account service's own, opened with the app's fragment, in the app's window over the sign-in, which stays as it stands under it, whole, alone naming the app, and asks as it opens | the page's address, its view the top of the window's two and its bounds; no window of its own; each page's user agent; the question asked with nothing pressed |
+| `choose_account` | with two accounts' passkeys the app asks which, and Cancel signs no one in: the sign-in says no passkey was used | what the dialog offered; the sign-in's words; no rail |
+| `held` | the page shows this opening's page alone: a frame there loads nothing and ends nothing; the CYFR's page by a navigation or a redirect, the account service's other pages, its recovery page among them, and the same page for another attempt each close it, with nobody signed in | the engine's report of the policy main adds refusing the frame's address, apart from the account service's own; main's decision on the redirect; the page gone and the sign-in's words; nothing at either front |
+| `back` | Back on the page ends it, and the sign-in says no passkey was used | the sign-in's words; the page gone |
+| `escape` | Escape pressed on the page, which waits on its question, ends it as main's own, the sign-in says no passkey was used, and its next press opens the page again | the sign-in's words; the page gone, then shown again |
+| `no_passkey` | with no passkey on this computer the page ends, the sign-in says no passkey was used, and nothing is added | the sign-in's words; the account's log |
+| `passkey` | a passkey adds this computer's key to its account and signs the app in as it, nothing pressed on the page, and the CYFR opens with nothing more asked | the account's log at the directory, one key longer; the rail's account; every address the app's pages went to |
 | `matched_code` | a browser's passkey is approved here: the app and the device's own window show the browser's code, and with the passphrase the passkey is added | the code in each; the account's log, without that key before and with it after |
-| `recovery` | signed out, the recovery code signs the same account in with a key made fresh under new words, and its CYFR is listed as before and opens by itself | the log, one key longer; the rail; every address the app's pages went to |
+| `recovery` | signed out, the recovery code typed on the app's own page signs the same account in with a key made fresh, the page saying "Signing you in…" and its field emptied in the turn it is sent, no page of the account service's opened, and its CYFR is listed as before and opens by itself | the log, one key longer; the page as the code is sent; the account service's front, by the requests that name the app; the rail; every address the app's pages went to |
 | `named_alone` | in the whole launch the app's name in a user agent reached the account service alone | each front's requests, by agent |
 
 ## `link/`: joining a CYFR by its link (shape `link`)

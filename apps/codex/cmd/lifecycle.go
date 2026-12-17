@@ -1425,11 +1425,9 @@ func runUp(ctx context.Context, out io.Writer, pull bool) error {
 // the head starts and this machine lacks (warmPull), each said, which the
 // start would otherwise pull inside compose without a word; with every one
 // there it reaches no network, and a pull that fails, of an image no
-// service builds, ends it before the start. cyfr up's ending, in a run
-// through the docker group (groupRunning), says that docker in this
-// terminal needs a new login. At a terminal a first start, no one set up
-// yet, with no browser address and a screen that does not show CYFR, then
-// asks whether the person wants another way in (askWayIn).
+// service builds, ends it before the start. At a terminal a first start, no
+// one set up yet, with no browser address and a screen that does not show
+// CYFR, last asks whether the person wants another way in (askWayIn).
 func upWith(ctx context.Context, opened stackEngine, out io.Writer, withLink, pull bool) error {
 	// Registry auth is per-user: the person mints and stores their push
 	// tokens on CYFR's Registry page. There are no static registry
@@ -1556,8 +1554,7 @@ func upWith(ctx context.Context, opened stackEngine, out io.Writer, withLink, pu
 		sayLink(out, l, err, token)
 	}
 	// Then CYFR's addresses, the private one only on this machine's own
-	// terminal, since over SSH it opens nothing where the person sits, and
-	// docker's new login.
+	// terminal, since over SSH it opens nothing where the person sits.
 	local := !machine.remote()
 	var where []string
 	if local {
@@ -1575,10 +1572,6 @@ func upWith(ctx context.Context, opened stackEngine, out io.Writer, withLink, pu
 		fmt.Fprintln(out)
 		fmt.Fprintln(out, strings.Join(where, "\n"))
 	}
-	if withLink && groupRunning {
-		fmt.Fprintln(out)
-		fmt.Fprintln(out, "Before you run docker yourself, log in again: "+groupLogin+".")
-	}
 	// Last, on a first start that has no other way in yet, the question of
 	// one, whose command takes the lock itself.
 	if !withLink || !firstStart || words.Browser != "" || !askTerminal() {
@@ -1591,7 +1584,7 @@ func upWith(ctx context.Context, opened stackEngine, out io.Writer, withLink, pu
 	fmt.Fprintln(out)
 	// The start is done, so its exit status is cyfr up's, whatever comes of
 	// the answer: a way that was not added is said, and no failure.
-	if err := askWayIn(ctx, out, "No, the app is enough (`cyfr access` asks again, any time)", pull); err != nil {
+	if err := askWayIn(ctx, out, "No, the app is enough (`cyfr access` asks again, any time)", "\nYour journey awaits in the CYFR app.", pull); err != nil {
 		sayWayNotAdded(context.WithoutCancel(ctx), e, head, err, out)
 	}
 	return nil

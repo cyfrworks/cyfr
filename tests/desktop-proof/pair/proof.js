@@ -220,7 +220,7 @@ async function selectedPhase() {
   // signed_out: Sign out at the rail's foot ends the session at the CYFR
   // open, posts it no sign-out, and leaves the sign-in alone in the window.
   const out = await closedOut(w, "Sign out", () => signOut())
-  row("signed_out", out.before.opens && refused(out.after) && out.closedAtOnce && out.signOuts.length === 0 && out.shows.heading === "Sign in to CYFR" && !out.shows.rail,
+  row("signed_out", out.before.opens && refused(out.after) && out.closedAtOnce && out.signOuts.length === 0 && out.shows.heading === "Welcome to CYFR" && !out.shows.rail,
     "Sign out closes everything at once, ends the session, and leaves the sign-in alone in the window", out)
   return "quit"
 }

@@ -26,6 +26,7 @@ import (
 
 	"github.com/cyfr/codex/internal/account"
 	"github.com/cyfr/codex/internal/disk"
+	"github.com/cyfr/codex/internal/holder"
 	"github.com/cyfr/codex/internal/link"
 	"github.com/cyfr/codex/internal/shell"
 )
@@ -188,13 +189,17 @@ type Service struct {
 	// with it.
 	passphrase *shell.Passphrase
 	// who is the app's account signed in, its key open, and signing the
-	// sign-in's pages while there is none; opening is the account window's
-	// one opening not answered yet, the last given openings.
-	who      *signedIn
-	signing  http.Handler
-	signer   *shell.Shell // signing's
-	opening  *opening
-	openings uint64
+	// sign-in's pages while there is none, for the account signed in and
+	// locked or nil for anyone (signingFor); opening is the passkey page's
+	// one opening not answered yet, the last given openings, and arriving
+	// the one whose answer is being read.
+	who        *signedIn
+	signing    http.Handler
+	signer     *shell.Shell // signing's
+	signingFor *holder.Record
+	opening    *opening
+	arriving   *opening
+	openings   uint64
 	// retiring counts the accounts signed out or locked whose key waits to
 	// be erased (shut).
 	retiring sync.WaitGroup
@@ -1084,7 +1089,7 @@ func (s *Service) selectHome(run context.Context, epoch uint64, sel *shell.Selec
 func (s *Service) notOpened(run context.Context, epoch uint64, home string, who *signedIn, err error) answer {
 	silent := errors.Is(err, shell.ErrUnavailable) || errors.Is(err, account.ErrUnreachable)
 	if !silent && s.live(epoch) && errors.Is(s.standing(run, who.rec), errTakenOff) {
-		s.shut(nil, errTakenOff.Error())
+		s.shut(true, errTakenOff.Error())
 		_ = s.Accounts.drop(who.rec.Identifier) // its return reads the log again
 	}
 	if !s.live(epoch) {
@@ -1604,16 +1609,16 @@ func (s *Service) HomeReady(home string, attempt uint64) {
 	}
 }
 
-// Lock locks the device in whatever state it is and says so to main:
-// the app's account, whose key only its PIN, its passphrase or the system's
-// prompt opens again (shut), or on a box's screen its shell, which erases
-// its key and every proof a page holds, open channel or
-// not. The time since the last lock ends, so every chooser request
-// begun in it, in discovery or awaiting main's
-// home-ready, publishes nothing more.
+// Lock locks the device in whatever state it is and says so to main: in the
+// app its account, whose key only its PIN, its passphrase or the system's
+// prompt opens again, or with nobody's key open the sign-in under way (shut);
+// on a box's screen its shell, which erases its key and every proof a page
+// holds, open channel or not. The time since the last lock ends, so every
+// chooser request begun in it, in discovery or awaiting main's home-ready,
+// publishes nothing more.
 func (s *Service) Lock(why string) {
-	if who := s.account(); who != nil {
-		s.shut(who.rec, "")
+	if s.Box == "" {
+		s.shut(false, "")
 		return
 	}
 	s.lock(why, false)
@@ -1629,7 +1634,7 @@ func (s *Service) End() {
 	s.ended = true
 	s.wake()
 	joining, opening, who, connecting := s.joining, s.opening, s.who, s.connecting
-	s.joining, s.opening = nil, nil
+	s.joining, s.opening, s.arriving = nil, nil, nil
 	s.mu.Unlock()
 	joining.close()
 	opening.end()
@@ -1807,8 +1812,6 @@ func (s *Service) Run(in io.Reader) error {
 			s.SignOut()
 		case TypeAccountDone:
 			s.AccountDone(m.ID, m.Fragment)
-		case TypeAccountClosed:
-			s.AccountClosed(m.ID)
 		case TypeAccountFailed:
 			s.AccountFailed(m.ID)
 		case TypeUpdate:

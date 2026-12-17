@@ -34,14 +34,20 @@
 // the sign-in alone, with no rail. On the box's screen it is always so: what
 // is locked there is each CYFR's own page.
 //
-// `opening` is the account window's one opening, cyfr's account, by its
-// number and its address: the account service's page, which puts this
-// computer's key on the person's account. That window loads that address, the
-// recovery page with the same fragment after it, and nothing else, whoever
-// asks; no page opens it. It ends once: at the fragment its page ends at,
-// which cyfr is told whole (account-done) and judges, as the person closes the
-// window (account-closed), or as the window does not open its page or keep it
-// (account-failed), which cyfr tells the person.
+// `opening` is the passkey page's one opening, cyfr's account, by its number
+// and its address: the account service's page that takes a passkey and puts
+// this computer's key on the person's account, shown in the app's window in
+// place of the sign-in, in a view and a store of its own. That view loads that
+// address and nothing else, whoever asks; no page opens it. It ends once: at
+// the fragment its page ends at, done or none, which cyfr is told whole
+// (account-done) and judges, at the none main draws as the person leaves it,
+// by Escape or as main's bound runs out, whatever the page does (account-left),
+// or as the view does not show its page or keep it (account-failed), which
+// cyfr tells the person; each way the sign-in it stood over shows again, as
+// it stands, saying "Signing you in" until cyfr has judged: signed in, or
+// not, the sign-in's page then saying why (not-signed-in), which it shows
+// again where it stands, keeping what its page holds. That is no sign-out:
+// the sign-in's pages are the same.
 //
 // A lock is the device's, never the computer's: the app does not lock
 // when the computer locks or sleeps, when a page is lost (it is shown
@@ -113,8 +119,8 @@
 //                            a forgot event
 //   rail {url}, unrail       show the rail's page beside the content, or
 //                            nothing there
-//   account {url}, unaccount  the account window at url, in place of one
-//                            open, or closed
+//   account {url}, unaccount  the passkey's page at url in the app's window,
+//                            in place of what the content shows, or closed
 //   update {url}             show Update CYFR in its window over the
 //                            content, or bring that window forward
 //   unupdate                 close Update CYFR's window
@@ -129,7 +135,10 @@
 //                            a content session made while main keeps to
 //                            that CYFR is given it too (routeOf)
 //   send {type, fields}      a message to cyfr
-//   signin                   open the content at the sign-in
+//   signin                   open the content at the sign-in; with
+//                            "again", the sign-in's page shown again where
+//                            it stands, keeping what it holds, where it
+//                            still is
 //   chooser {notices}        open the content at the chooser; with
 //                            connect, connecting to that CYFR; with way
 //                            "setup", at setting up on this computer
@@ -146,7 +155,7 @@
 //   external {url}           open url in the person's browser
 //   say {line}
 
-import {LOOPBACK, accountDone, accountLoad, accountOpens, contentNavigation, contentOpen, homeMessage, parse, railPress, updatePress} from "./policy.js"
+import {LOOPBACK, accountDone, accountLoad, accountNone, accountOpens, contentNavigation, contentOpen, homeMessage, parse, railPress, updatePress} from "./policy.js"
 
 /** How long a departure waits for cyfr's left and the old pages' end. */
 export const DEPARTURE_MS = 20_000
@@ -360,11 +369,15 @@ function settle(s) {
 const chooserOf = (s) => ({name: "chooser", screen: s.screen, readyURL: s.readyURL, railURL: s.railURL,
   updateURL: s.updateURL, signedIn: s.signedIn, opening: s.opening, home: "", proxy: "", notices: s.notices, leaves: s.leaves, seen: s.seen})
 
-// The account window's opening ended without its page's answer, as `type`
-// tells cyfr: by the person, or otherwise.
-const ended = (s, type) => s.opening
-  ? {state: {...s, opening: null}, do: [{unaccount: true}, {send: {type, fields: {id: s.opening.id}}}]} : same(s)
-const failed = (s) => ended(s, "account-failed")
+// The passkey page's opening ended without its page's answer: cyfr is told,
+// and the sign-in shows again, which says why once cyfr has.
+const failed = (s) => s.opening
+  ? {state: {...s, opening: null}, do: [{unaccount: true}, {send: {type: "account-failed", fields: {id: s.opening.id}}}]} : same(s)
+
+// The passkey page's opening ended at fragment, its page's or main's own: cyfr
+// judges it, and the sign-in it stood over shows again.
+const ended = (s, fragment) =>
+  ({state: {...s, opening: null}, do: [{unaccount: true}, {send: {type: "account-done", fields: {id: s.opening.id, fragment}}}]})
 
 /**
  * The state after event `e` in state `s`, and the effects that carry it
@@ -416,8 +429,13 @@ function advance(s, e) {
       const next = {...chooserOf(s), signedIn: false, opening: null, railURL: "", notices: []}
       return {state: next, do: [{say: "signed out"}, {unaccount: true}, {unupdate: true}, {close: true}, {unrail: true}, {signin: true}]}
     }
-    // The account window, opened for the person's press on the sign-in, in
-    // place of one open.
+    // An opening came to nothing, which the sign-in's page now says: shown
+    // again where it stands, its pages the same. One while another opening
+    // is under way, or once somebody signed in, changes nothing.
+    case "not-signed-in":
+      return !s.signedIn && !s.screen && s.name === "chooser" && !s.opening ? same(s, [{signin: "again"}]) : same(s)
+    // The passkey's page, opened for the person's press on the sign-in, in
+    // its place.
     case "account":
       if (s.name !== "chooser" || s.signedIn) return same(s) // from before a sign-in
       if (!accountOpens(e.message.url)) return stopped(s, "it named an account page this app does not open")
@@ -542,7 +560,7 @@ function advance(s, e) {
         do: what === "external" && !s.screen ? [{external: {url: e.url}}] : []}
     }
 
-    // ---- the account window ----
+    // ---- the passkey's page ----
 
     // A navigation its top frame started, however it began (the page's own,
     // a reload, a history move, a change of fragment): its opening's own
@@ -556,16 +574,17 @@ function advance(s, e) {
       return s.opening && accountLoad(e.url, s.opening.url) ? {state: s, allow: true, do: []} : {...failed(s), allow: false}
     }
     // Its page changed its own address without loading another, which is how
-    // it ends (tests/fixtures/app_sign_in.json, dones): cyfr judges what it
-    // says, against the attempt it drew.
+    // it ends (tests/fixtures/app_sign_in.json, dones and nones): cyfr judges
+    // what it says, against the attempt it drew, and the sign-in shows in its
+    // place.
     case "account-landed": {
       const fragment = s.opening ? accountDone(e.url, s.opening.url) : null
-      if (fragment === null) return same(s)
-      return {state: {...s, opening: null}, do: [{unaccount: true}, {send: {type: "account-done", fields: {id: s.opening.id, fragment}}}]}
+      return fragment === null ? same(s) : ended(s, fragment)
     }
-    // Closed by the person.
-    case "account-gone":
-      return ended(s, "account-closed")
+    // The person left it, by Escape or as main's bound ran out: the none
+    // its page would end at.
+    case "account-left":
+      return s.opening ? ended(s, accountNone(s.opening.url)) : same(s)
     // Its page lost, a load of it failed, or not loaded in time.
     case "account-failed":
       return failed(s)

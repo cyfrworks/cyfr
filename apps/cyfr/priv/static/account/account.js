@@ -574,7 +574,7 @@
 
   // account/app_sign_in.js
   var APP = "CYFR-App/1";
-  var APP_TITLE = "Sign in to the CYFR app";
+  var APP_TITLE = "Sign in to CYFR";
   function readAppSignIn(params, userAgent) {
     if (params.get("app") !== "1" || !userAgent.split(" ").includes(APP)) return null;
     const attempt2 = params.get("attempt");
@@ -585,6 +585,7 @@
   }
   var listedOf = (state, kids) => kids.find((kid2) => state.keys.some((key) => key.kind === "device" && key.kid === kid2));
   var doneFragment = ({ attempt: attempt2 }, { identifier: identifier2, kid: kid2 }) => `done=${identifier2}&kid=${kid2}&attempt=${attempt2}`;
+  var noneFragment = ({ attempt: attempt2 }) => `none&attempt=${attempt2}`;
 
   // account/registry.js
   var PROTOCOL2 = "cyfr-registry-request/v2";
@@ -1122,24 +1123,39 @@
       send: () => place.directory.append(session.identifier, signed3)
     };
   }
-  async function signInWithPasskey(env2, place, { known }, device) {
+  async function signInWithPasskey(env2, place, { known }, device, going) {
     const session = await namedByPasskey(env2, place.directory);
     const { identifier: identifier2, state } = session;
     const listed2 = listedOf(state, [device.kid, ...known]);
-    if (!listed2) await place.directory.append(identifier2, await deviceAdded(env2, session, device));
-    return { identifier: identifier2, kid: listed2 ?? device.kid };
+    if (listed2) return { identifier: identifier2, kid: listed2 };
+    if (!going()) return null;
+    const entry = await deviceAdded(env2, session, device);
+    if (!going()) return null;
+    await place.directory.append(identifier2, entry);
+    return { identifier: identifier2, kid: device.kid };
   }
-  function runApp(doc, env2, place, app, device) {
+  var NOT_TAKEN = /* @__PURE__ */ new Set(["no_account", "unknown_passkey", "not_proven"]);
+  async function runApp(doc, env2, app, ask) {
     doc.title = APP_TITLE;
-    const recover = $(doc, "app-recover");
-    recover.setAttribute("href", `recover${env2.location.hash}`);
     only(doc, "app");
-    const button = $(doc, "app-passkey");
-    button.addEventListener("click", async () => {
-      await attempt(doc, button, "app-error", async () => endAppSignIn(doc, env2, app, await signInWithPasskey(env2, place, app, device)));
-      button.textContent = "Try again";
-      recover.hidden = false;
+    let ended = false;
+    const end = (then) => {
+      if (ended) return;
+      ended = true;
+      then();
+    };
+    const none = () => end(() => env2.end(noneFragment(app)));
+    $(doc, "app-back").addEventListener("click", (event) => {
+      event.preventDefault();
+      none();
     });
+    try {
+      const answer2 = await ask(() => !ended);
+      end(() => endAppSignIn(doc, env2, app, answer2));
+    } catch (error) {
+      if (refusedPasskey(error) || NOT_TAKEN.has(error?.reason)) none();
+      else if (!ended) say(doc, "app-error", words(error));
+    }
   }
   async function run(doc, env2) {
     let device;
@@ -1151,11 +1167,12 @@
       app = readAppSignIn(params, env2.userAgent);
       place = await here(env2);
     } catch (error) {
+      if (app) return runApp(doc, env2, app, () => Promise.reject(error));
       say(doc, "refused-text", words(error));
       only(doc, "refused");
       return;
     }
-    if (app) return runApp(doc, env2, place, app, device);
+    if (app) return runApp(doc, env2, app, (going) => signInWithPasskey(env2, place, app, device, going));
     $(doc, "device-code").textContent = shortCode(device.kid);
     only(doc, "ask");
     const flow = adding(env2, place, device);
@@ -1946,8 +1963,7 @@
   var recover_exports = {};
   __export(recover_exports, {
     Recovery: () => Recovery,
-    run: () => run5,
-    signInWithCode: () => signInWithCode
+    run: () => run5
   });
   var Recovery = class _Recovery {
     /** The account a typed code recovers; throws `not_a_code`, `typo` or `code_replaced`. */
@@ -1988,10 +2004,6 @@
         if (this.pending) throw error;
         refuse("made_not_added");
       }
-    }
-    /** The device key `device` signed onto the account. */
-    async addDevice(device) {
-      return this.submit(await this.sign("add_key", { key: device }));
     }
     /** A key removed, unless something else removed it meanwhile. */
     async removeKey(kid2) {
@@ -2035,29 +2047,18 @@
       Object.assign(this, read2);
     }
   };
-  async function signInWithCode(env2, place, { known }, device, text2) {
-    const recovery2 = await Recovery.open(env2, place, text2);
-    const listed2 = listedOf(recovery2.state, [device.kid, ...known]);
-    if (!listed2) await recovery2.addDevice(device);
-    return { identifier: recovery2.identifier, kid: listed2 ?? device.kid };
-  }
   async function run5(doc, env2) {
     let place;
-    let app;
-    let device;
     let request = null;
     try {
       const params = new URLSearchParams(env2.location.hash.slice(1));
-      app = readAppSignIn(params, env2.userAgent);
-      if (app) device = await readDevice(params);
-      else if (params.has("request")) request = readSigned(params.get("request"), env2.now());
+      if (params.has("request")) request = readSigned(params.get("request"), env2.now());
       place = await here(env2);
     } catch (error) {
       tell(doc, "refused-text", error);
       only(doc, "refused");
       return;
     }
-    if (app) $(doc, "enter-title").textContent = doc.title = APP_TITLE;
     only(doc, "enter");
     let recovery2 = null;
     let afterSaved = null;
@@ -2084,14 +2085,9 @@
     enter.addEventListener(
       "click",
       () => attempt(doc, enter, "enter-error", async () => {
-        const text2 = $(doc, "code-input").value;
-        if (app) {
-          endAppSignIn(doc, env2, app, await signInWithCode(env2, place, app, device, text2));
-        } else {
-          recovery2 = await Recovery.open(env2, place, text2);
-          if (request) await welcome();
-          else draw();
-        }
+        recovery2 = await Recovery.open(env2, place, $(doc, "code-input").value);
+        if (request) await welcome();
+        else draw();
         $(doc, "code-input").value = "";
       })
     );

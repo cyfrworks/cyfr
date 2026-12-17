@@ -4,6 +4,7 @@
 package shell
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"crypto/sha256"
@@ -18,7 +19,6 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -168,19 +168,23 @@ func (srv *Server) read(page Page) (answered, silent bool, lasting string) {
 // termsWithin bounds one reading of the account service's terms.
 const termsWithin = 3 * time.Second
 
-// The five scripts the pages run, each allowed by its hash alone:
+// The six scripts the pages run, each allowed by its hash alone:
 // printing the recovery code, copying this computer's request, closing a
 // confirmation's window once answered, keeping the proof: kept from the
 // answer that hands it over, put in every form, then on to the ticket that
 // answer carries, or the recovery page's code fetched by a POST with it;
-// and showing an unlock under way, its press taking no other and the last
-// refusal gone.
+// showing an unlock under way, its press taking no other and the last
+// refusal gone; and, on the app's sign-in, "Signing you in" in place of
+// the page as a form that waits is sent, the form kept in the page, hidden,
+// since a form taken out of its page sends nothing, and what was typed in
+// its secret fields emptied once the form has read it.
 const (
-	printScript  = `document.getElementById("print").addEventListener("click",()=>print())`
-	copyScript   = `const c=document.getElementById("copy");c.addEventListener("click",()=>navigator.clipboard.writeText(document.getElementById("request").textContent).then(()=>{c.textContent="Copied"},()=>{c.textContent="Select the request and copy it"}))`
-	closeScript  = `setTimeout(()=>window.close(),4000)`
-	unlockScript = `const u=document.getElementById("unlock");u.addEventListener("submit",()=>{for(const n of document.querySelectorAll(".notice"))n.remove();const b=u.querySelector("button");b.disabled=true;b.textContent="Unlocking\u2026"})`
-	keepScript   = `const m=document.querySelector("main").dataset,s=sessionStorage;if(m.proof)s.setItem("proof",m.proof);const p=s.getItem("proof")||"";for(const e of document.getElementsByName("proof"))e.value=p;const r=document.getElementById("reveal");if(m.to)location.replace(m.to);else if(p&&r)r.submit()`
+	printScript   = `document.getElementById("print").addEventListener("click",()=>print())`
+	copyScript    = `const c=document.getElementById("copy");c.addEventListener("click",()=>navigator.clipboard.writeText(document.getElementById("request").textContent).then(()=>{c.textContent="Copied"},()=>{c.textContent="Select the request and copy it"}))`
+	closeScript   = `setTimeout(()=>window.close(),4000)`
+	unlockScript  = `const u=document.getElementById("unlock");u.addEventListener("submit",()=>{for(const n of document.querySelectorAll(".notice"))n.remove();const b=u.querySelector("button");b.disabled=true;b.textContent="Unlocking\u2026"})`
+	signingScript = `const t=document.getElementById("signing");if(t)for(const f of document.querySelectorAll("form[data-signing]")){f.addEventListener("submit",()=>{const m=document.querySelector("main");for(const e of m.children)e.hidden=true;m.append(t.content.cloneNode(true))});f.addEventListener("formdata",()=>{for(const i of f.querySelectorAll("input[type=password]"))i.value=""})}`
+	keepScript    = `const m=document.querySelector("main").dataset,s=sessionStorage;if(m.proof)s.setItem("proof",m.proof);const p=s.getItem("proof")||"";for(const e of document.getElementsByName("proof"))e.value=p;const r=document.getElementById("reveal");if(m.to)location.replace(m.to);else if(p&&r)r.submit()`
 )
 
 func hash(s string) string {
@@ -189,7 +193,7 @@ func hash(s string) string {
 }
 
 func (srv *Server) policy() string {
-	return "default-src 'none'; script-src " + hash(printScript) + " " + hash(copyScript) + " " + hash(closeScript) + " " + hash(keepScript) + " " + hash(unlockScript) +
+	return "default-src 'none'; script-src " + hash(printScript) + " " + hash(copyScript) + " " + hash(closeScript) + " " + hash(keepScript) + " " + hash(unlockScript) + " " + hash(signingScript) +
 		"; style-src " + hash(srv.Shell.cfg.Style) + "; img-src data:; form-action 'self' " + srv.homeOrigin() +
 		"; frame-ancestors 'none'; base-uri 'none'"
 }
@@ -255,7 +259,7 @@ func (srv *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		ctx, done = srv.Shell.act(ctx)
 		defer done()
 	}
-	form, err := readForm(http.MaxBytesReader(w, r.Body, 16<<10))
+	form, err := readForm(http.MaxBytesReader(w, r.Body, formLimit))
 	if err != nil {
 		http.Error(w, "a form is expected", http.StatusBadRequest)
 		return
@@ -273,7 +277,16 @@ func (srv *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 var reads = map[string]func(srv *Server, w http.ResponseWriter, r *http.Request){
 	"/": func(srv *Server, w http.ResponseWriter, r *http.Request) {
 		v := srv.Shell.shownView()
+		if in := srv.Shell.cfg.SignIn; in != nil && in.Underway != nil && in.Underway() && (v.Page == PageSetup || v.Page == PageEnroll) {
+			srv.page(w, pageData{View: v, Signing: true})
+			return
+		}
 		way := srv.wayOn(v, r.URL.Query().Get("way"))
+		if way == "" && v.Again && v.Page == PageSetup {
+			// The passkey's page ended without signing in: the page it was
+			// begun on shows again.
+			way = srv.wayOn(v, WaySignIn)
+		}
 		if srv.Reachable == nil && way == WayNew {
 			// Reading the account service's configuration changes nothing:
 			// it names the terms the page asks to be accepted. A screen's
@@ -359,10 +372,51 @@ var actions = map[string]action{
 	"/passphrase": {run: func(ctx context.Context, srv *Server, w http.ResponseWriter, r *http.Request, f form) {
 		srv.drawn(ctx, w, r, f, srv.Shell.drawPassphrase(ctx))
 	}},
-	"/window": {signIn: true, run: func(ctx context.Context, srv *Server, w http.ResponseWriter, r *http.Request, f form) {
-		if way := string(f.get("way")); way == WayPasskey || way == WayRecovery {
-			srv.Shell.window(ctx, way, f.get("secret"), f.get("again"))
+	// The ways in, for a person who has an @name: where the system's key
+	// store keeps keys, answered with the proof their forms carry; anywhere
+	// else the page that asks for a new PIN or passphrase first, whose key's
+	// making issues it.
+	"/ways": {signIn: true, run: func(ctx context.Context, srv *Server, w http.ResponseWriter, r *http.Request, f form) {
+		proof := srv.Shell.waysProof(ctx)
+		if stale(ctx) {
+			srv.gaveUp(ctx, w, r)
+			return
 		}
+		if proof == "" {
+			http.Redirect(w, r, "/?way="+WaySignIn, http.StatusSeeOther)
+			return
+		}
+		v, ok := srv.Shell.pageView(ctx, []byte(proof))
+		if !ok || stale(ctx) {
+			srv.gaveUp(ctx, w, r)
+			return
+		}
+		srv.page(w, pageData{View: v, Way: srv.wayOn(v, WaySignIn), Proof: proof})
+	}},
+	"/window": {signIn: true, run: func(ctx context.Context, srv *Server, w http.ResponseWriter, r *http.Request, f form) {
+		srv.Shell.window(ctx, f.get("proof"))
+		srv.onward(ctx, w, r, f, "")
+	}},
+	// The approval's page, its QR code shown once the key is the phone's to
+	// put on an account (Shell.phone).
+	"/phone": {signIn: true, run: func(ctx context.Context, srv *Server, w http.ResponseWriter, r *http.Request, f form) {
+		srv.Shell.phone(ctx, f.get("proof"))
+		v, ok := srv.Shell.pageView(ctx, nil)
+		if !ok || stale(ctx) {
+			srv.gaveUp(ctx, w, r)
+			return
+		}
+		if srv.wayOn(v, WayPhone) == "" {
+			http.Redirect(w, r, "/", http.StatusSeeOther)
+			return
+		}
+		http.Redirect(w, r, "/?way="+WayPhone, http.StatusSeeOther)
+	}},
+	// The recovery code typed on the sign-in page, which this request alone
+	// carries: no page shows it again and no address holds it. It is erased
+	// as it is read, before the account service is asked anything (Shell.code).
+	"/code": {signIn: true, run: func(ctx context.Context, srv *Server, w http.ResponseWriter, r *http.Request, f form) {
+		srv.Shell.code(ctx, f.get("code"), f.get("proof"))
 		srv.onward(ctx, w, r, f, "")
 	}},
 	"/return": {signIn: true, run: func(ctx context.Context, srv *Server, w http.ResponseWriter, r *http.Request, f form) {
@@ -380,8 +434,15 @@ var actions = map[string]action{
 		v.Name, v.Kind, v.Store = name, waits.Kind, waits.ByStore()
 		srv.page(w, pageData{View: v, Way: wayReturn})
 	}},
+	// Back gives up what the pages were making, and goes to the first page,
+	// or to the sign-in's where the page named it: from the approval's page,
+	// whose key a phone may have put on an account, a new key is made there.
 	"/back": {signIn: true, run: func(ctx context.Context, srv *Server, w http.ResponseWriter, r *http.Request, f form) {
 		srv.Shell.startOver(ctx)
+		if string(f.get("way")) == WaySignIn {
+			http.Redirect(w, r, "/?way="+WaySignIn, http.StatusSeeOther)
+			return
+		}
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 	}},
 	"/signout": {signIn: true, run: func(ctx context.Context, srv *Server, w http.ResponseWriter, r *http.Request, f form) {
@@ -552,22 +613,25 @@ func (srv *Server) asking(w http.ResponseWriter, v View, way string, f form) {
 }
 
 // wayOn is way where the page v has a page of its own for it, "" where it has
-// none: the app's sign-in for each of its ways, but those nothing is typed
-// on; a device's setup for getting a name and for adding it to an account;
-// and a device waiting to be added, for getting a name in its place.
+// none: the app's sign-in for getting a name and for signing in, whose page
+// asks the new PIN or passphrase first where nothing is kept under the
+// system's key store, and, once that made the key, shows the ways in at the
+// first page, the approval of another device at a page of its own; a
+// device's setup for getting a name and for adding it to an account; and a
+// device waiting to be added, for getting a name in its place.
 func (srv *Server) wayOn(v View, way string) string {
 	app := srv.Shell.cfg.SignIn != nil
 	var has bool
 	switch {
 	case v.Page == PageEnroll:
-		has = way == WayNew
+		has = way == WayNew && !app || way == WayPhone && app && v.Phone
 	case v.Page != PageSetup || srv.Shell.cfg.KeyElsewhere != "":
 	case way == WayNew:
 		has = true
 	case way == WayPhone:
-		has = !v.Store
-	case way == WayPasskey || way == WayRecovery:
-		has = app && !v.Store
+		has = !app && !v.Store
+	case way == WaySignIn:
+		has = app
 	}
 	if !has {
 		return ""
@@ -703,12 +767,40 @@ type pageData struct {
 	Proof  string
 	To     string
 	Reveal bool
+	// Signing is the app's sign-in saying it signs the person in, as the
+	// passkey's page answered (SignIn.Underway).
+	Signing       bool
+	SigningScript template.JS
+}
+
+// Marked is whether the page is one of the ways into the app (SignIn): it
+// shows the app's mark and says its notice under its heading. Every page of
+// the app's sign-in can show "Signing you in" (signingScript).
+func (d pageData) Marked() bool {
+	return d.SignIn != nil && d.SignIn.Leave == nil && (d.Page == PageSetup || d.Page == PageEnroll)
+}
+
+// Back is where the app's sign-in page goes back to, giving up whatever the
+// pages were making: the sign-in's first page from the approval's page
+// (WaySignIn), "post" the first page from any other, and "" from the first
+// page and while signing in.
+func (d pageData) Back() string {
+	switch {
+	case d.SignIn == nil || d.SignIn.Leave != nil || d.Signing:
+		return ""
+	case d.Page == PageSetup && d.Way == "":
+		return ""
+	case d.Page == PageEnroll && d.Way == WayPhone:
+		return WaySignIn
+	}
+	return "post"
 }
 
 func (srv *Server) page(w http.ResponseWriter, d pageData) {
 	v := d.View
 	d.Style, d.SignIn = template.CSS(srv.Shell.cfg.Style), srv.Shell.cfg.SignIn
 	d.Print, d.Copy, d.Close, d.Keep, d.Unlocking = template.JS(printScript), template.JS(copyScript), template.JS(closeScript), template.JS(keepScript), template.JS(unlockScript)
+	d.SigningScript = template.JS(signingScript)
 	d.Digits = v.Kind == holder.KindChip || (v.Kind == "" && v.Chip && !v.Drawn)
 	d.Unwatched, d.Links = srv.Shell.cfg.Unwatched(), srv.Reachable == nil
 	if v.Page == PageSetup {
@@ -844,36 +936,62 @@ func (f form) erase() {
 	}
 }
 
-// readForm parses an urlencoded body into bytes, never strings, so no copy
-// of a PIN outlives the request.
+// formLimit bounds a form's body.
+const formLimit = 16 << 10
+
+// readForm parses an urlencoded body into bytes, never strings, so that no
+// copy of a secret this code makes outlives the request: the body is read
+// into one buffer of the bound's size, which never grows, each field is
+// unescaped into a buffer of its own, and the body's buffer, and every field
+// read where the form is refused, is erased before it answers. What net/http
+// read the body through, the connection's own buffer, it reads its next bytes
+// over, and is not this code's to erase.
 func readForm(r io.Reader) (form, error) {
-	body, err := io.ReadAll(r)
-	if err != nil {
-		return nil, err
-	}
+	body := make([]byte, formLimit+1)
 	defer clear(body)
+	// The body ends at the reader's EOF alone: any other error, one that
+	// cut it off among them (io.ErrUnexpectedEOF), refuses the form.
+	n := 0
+	for {
+		m, err := r.Read(body[n:])
+		n += m
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		if n == len(body) {
+			return nil, errors.New("a form too long")
+		}
+	}
 	f := form{}
-	for pair := range strings.SplitSeq(string(body), "&") {
-		if pair == "" {
+	for pair := range bytes.SplitSeq(body[:n], []byte("&")) {
+		if len(pair) == 0 {
 			continue
 		}
-		k, v, _ := strings.Cut(pair, "=")
-		key, err := unescape([]byte(k))
+		k, v, _ := bytes.Cut(pair, []byte("="))
+		key, err := unescape(k)
 		if err != nil {
+			f.erase()
 			return nil, err
 		}
-		val, err := unescape([]byte(v))
-		if err != nil {
-			return nil, err
+		val, err := unescape(v)
+		if _, dup := f[string(key)]; err == nil && dup {
+			clear(val)
+			err = errors.New("a field given twice")
 		}
-		if _, dup := f[string(key)]; dup {
-			return nil, errors.New("a field given twice")
+		if err != nil {
+			f.erase()
+			return nil, err
 		}
 		f[string(key)] = val
 	}
 	return f, nil
 }
 
+// unescape is s unescaped into a buffer of its own, which never grows and is
+// erased where s is not escaped as a form's field is.
 func unescape(s []byte) ([]byte, error) {
 	out := make([]byte, 0, len(s))
 	for i := 0; i < len(s); i++ {
@@ -881,20 +999,34 @@ func unescape(s []byte) ([]byte, error) {
 		case '+':
 			out = append(out, ' ')
 		case '%':
-			if i+2 >= len(s) {
+			hi, lo := -1, -1
+			if i+2 < len(s) {
+				hi, lo = unhex(s[i+1]), unhex(s[i+2])
+			}
+			if hi < 0 || lo < 0 {
+				clear(out)
 				return nil, errors.New("a bad escape")
 			}
-			n, err := strconv.ParseUint(string(s[i+1:i+3]), 16, 8)
-			if err != nil {
-				return nil, errors.New("a bad escape")
-			}
-			out = append(out, byte(n))
+			out = append(out, byte(hi<<4|lo))
 			i += 2
 		default:
 			out = append(out, c)
 		}
 	}
 	return out, nil
+}
+
+// unhex is the value of the hexadecimal digit c, or -1.
+func unhex(c byte) int {
+	switch {
+	case '0' <= c && c <= '9':
+		return int(c - '0')
+	case 'a' <= c && c <= 'f':
+		return int(c - 'a' + 10)
+	case 'A' <= c && c <= 'F':
+		return int(c - 'A' + 10)
+	}
+	return -1
 }
 
 // Serve serves the pages on Listen until ctx ends.

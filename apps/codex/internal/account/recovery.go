@@ -81,31 +81,43 @@ func EncodeRecoveryCode(identifier string, secret []byte) (string, error) {
 // DecodeRecoveryCode reads text as a person copied it: spaces, tabs, line
 // breaks and hyphens dropped, ASCII letters uppercased, O read as 0 and I
 // and L as 1. It answers the identifier and the 32-byte secret.
-func DecodeRecoveryCode(text string) (string, []byte, error) {
-	stripped := strings.Map(func(r rune) rune {
-		switch r {
-		case ' ', '\t', '\n', '\r', '-':
-			return -1
-		}
-		return r
-	}, text)
-	for _, r := range stripped {
-		if r > 0x7f {
+func DecodeRecoveryCode(text string) (string, []byte, error) { return decodeRecoveryCode([]byte(text)) }
+
+// decodeRecoveryCode is DecodeRecoveryCode of the bytes text, which it
+// copies nowhere but into buffers it erases before it answers.
+func decodeRecoveryCode(text []byte) (string, []byte, error) {
+	var buf [len("CYFR") + recoverySymbols]byte
+	var raw [70]byte
+	defer clear(buf[:])
+	defer clear(raw[:])
+	body := buf[:0]
+	for _, c := range text {
+		switch {
+		case c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '-':
+			continue
+		case c > 0x7f:
 			return "", nil, ErrNotACode
+		case len(body) == len(buf):
+			return "", nil, ErrNotACode
+		case 'a' <= c && c <= 'z':
+			c -= 'a' - 'A'
 		}
+		switch c {
+		case 'O':
+			c = '0'
+		case 'I', 'L':
+			c = '1'
+		}
+		body = append(body, c)
 	}
-	body, ok := strings.CutPrefix(strings.ToUpper(stripped), "CYFR")
-	if !ok {
+	// The prefix is read before O, I and L are, and holds none of them.
+	if len(body) != len(buf) || string(body[:4]) != "CYFR" {
 		return "", nil, ErrNotACode
 	}
-	body = strings.NewReplacer("O", "0", "I", "1", "L", "1").Replace(body)
-	if len(body) != recoverySymbols {
-		return "", nil, ErrNotACode
-	}
-	raw := make([]byte, 0, 70)
 	var held, bits uint
-	for _, c := range body {
-		v := strings.IndexRune(crockford, c)
+	n := 0
+	for _, c := range body[4:] {
+		v := strings.IndexByte(crockford, c)
 		if v < 0 {
 			return "", nil, ErrNotACode
 		}
@@ -113,7 +125,8 @@ func DecodeRecoveryCode(text string) (string, []byte, error) {
 		bits += 5
 		if bits >= 8 {
 			bits -= 8
-			raw = append(raw, byte(held>>bits))
+			raw[n] = byte(held >> bits)
+			n++
 			held &= 1<<bits - 1
 		}
 	}

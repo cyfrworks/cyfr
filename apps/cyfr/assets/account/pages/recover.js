@@ -6,11 +6,6 @@
 // log, which must list that key, is read. What follows is what the page was
 // opened for:
 //
-// - in the CYFR app's account window, with `app=1`, the app's sign-in
-//   (app_sign_in.js): the code signs the app's key on, unless the account
-//   lists a key this computer holds, and the page ends there. A try that
-//   fails is made again from the code, and finds on the log whatever the
-//   last one landed;
 // - with `request=`, a CYFR's request the sign page sent along, which the
 //   page names: a passkey is made in this browser, and that one alone, for
 //   that account, answers the request, a sign-in at once, and any other
@@ -26,12 +21,10 @@
 // response sends the same bytes again, and `exists` is success. The keys
 // stay in page memory and are dropped when the page closes.
 
-import {APP_TITLE, listedOf, readAppSignIn} from "../app_sign_in.js"
 import {refuse} from "../encoding.js"
 import {next, signWith} from "../identity.js"
 import {codeFor, drawRecovery, readCode} from "../recovery.js"
-import {readDevice} from "./add.js"
-import {appendOnce, endAppSignIn, here, listing, newPasskey, shownName} from "./common.js"
+import {appendOnce, here, listing, newPasskey, shownName} from "./common.js"
 import {goBack, readSigned, showAsked, sign} from "./sign.js"
 import {$, attempt, copyCode, drawCode, keyRow, only, say, tell} from "../view.js"
 
@@ -78,11 +71,6 @@ export class Recovery {
       if (this.pending) throw error
       refuse("made_not_added")
     }
-  }
-
-  /** The device key `device` signed onto the account. */
-  async addDevice(device) {
-    return this.submit(await this.sign("add_key", {key: device}))
   }
 
   /** A key removed, unless something else removed it meanwhile. */
@@ -133,31 +121,18 @@ export class Recovery {
   }
 }
 
-/** The app's sign-in with a recovery code: the account it recovers, and the kid of the key this computer then holds on it. */
-export async function signInWithCode(env, place, {known}, device, text) {
-  const recovery = await Recovery.open(env, place, text)
-  const listed = listedOf(recovery.state, [device.kid, ...known])
-  if (!listed) await recovery.addDevice(device)
-  return {identifier: recovery.identifier, kid: listed ?? device.kid}
-}
-
 export async function run(doc, env) {
   let place
-  let app
-  let device
   let request = null
   try {
     const params = new URLSearchParams(env.location.hash.slice(1))
-    app = readAppSignIn(params, env.userAgent)
-    if (app) device = await readDevice(params)
-    else if (params.has("request")) request = readSigned(params.get("request"), env.now())
+    if (params.has("request")) request = readSigned(params.get("request"), env.now())
     place = await here(env)
   } catch (error) {
     tell(doc, "refused-text", error)
     only(doc, "refused")
     return
   }
-  if (app) $(doc, "enter-title").textContent = doc.title = APP_TITLE
   only(doc, "enter")
   let recovery = null
   // What "I saved it" submits once a new code is shown.
@@ -187,14 +162,9 @@ export async function run(doc, env) {
   const enter = $(doc, "enter-code")
   enter.addEventListener("click", () =>
     attempt(doc, enter, "enter-error", async () => {
-      const text = $(doc, "code-input").value
-      if (app) {
-        endAppSignIn(doc, env, app, await signInWithCode(env, place, app, device, text))
-      } else {
-        recovery = await Recovery.open(env, place, text)
-        if (request) await welcome()
-        else draw()
-      }
+      recovery = await Recovery.open(env, place, $(doc, "code-input").value)
+      if (request) await welcome()
+      else draw()
       $(doc, "code-input").value = ""
     })
   )

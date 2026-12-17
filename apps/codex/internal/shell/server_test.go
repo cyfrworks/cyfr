@@ -4,9 +4,11 @@
 package shell
 
 import (
+	"bytes"
 	"encoding/base64"
 	"fmt"
 	"html"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -163,7 +165,7 @@ func TestPages_RunOnlyTheHashedScripts(t *testing.T) {
 			t.Errorf("%s: the style is not the hashed one", name)
 		}
 		csp := c.page.Header().Get("Content-Security-Policy")
-		if !strings.Contains(csp, "script-src "+hash(printScript)+" "+hash(copyScript)+" "+hash(closeScript)+" "+hash(keepScript)+" "+hash(unlockScript)+";") {
+		if !strings.Contains(csp, "script-src "+hash(printScript)+" "+hash(copyScript)+" "+hash(closeScript)+" "+hash(keepScript)+" "+hash(unlockScript)+" "+hash(signingScript)+";") {
 			t.Errorf("%s: the policy %s", name, csp)
 		}
 	}
@@ -763,6 +765,55 @@ func TestTheDevicesPagesServeNoneOfTheChoosersRoutes(t *testing.T) {
 	for path := range actions {
 		if strings.HasPrefix(path, "/bootstrap") {
 			t.Errorf("the device's pages act on %s", path)
+		}
+	}
+}
+
+// keeping is a body that keeps every buffer it was read into.
+type keeping struct {
+	r    io.Reader
+	bufs [][]byte
+}
+
+func (k *keeping) Read(p []byte) (int, error) {
+	k.bufs = append(k.bufs, p)
+	return k.r.Read(p)
+}
+
+// cutOff is a body the connection cut off.
+type cutOff struct{}
+
+func (cutOff) Read([]byte) (int, error) { return 0, io.ErrUnexpectedEOF }
+
+// A form's body is read into one buffer, erased before the form is answered,
+// its fields kept or the form refused: no buffer it was read into holds a
+// secret it carried, a long form's among them. A body that ends otherwise
+// than at its end, cut off, is refused as any read that failed is.
+func TestReadForm_ErasesWhatItRead(t *testing.T) {
+	pad := strings.Repeat("a", 2000)
+	for name, c := range map[string]struct {
+		body string
+		ok   bool
+	}{
+		"kept":                {"code=CYFR-SECRET&pad=" + pad, true},
+		"a bad escape after":  {"code=CYFR-SECRET&pad=" + pad + "%zz", false},
+		"a field given twice": {"code=CYFR-SECRET&pad=" + pad + "&code=x", false},
+		"too long":            {"code=CYFR-SECRET&pad=" + strings.Repeat("a", formLimit), false},
+		"cut off":             {"code=CYFR-SECRET&pad=" + pad, false},
+	} {
+		var r io.Reader = strings.NewReader(c.body)
+		if name == "cut off" {
+			r = io.MultiReader(r, cutOff{})
+		}
+		k := &keeping{r: r}
+		f, err := readForm(k)
+		if (err == nil) != c.ok || c.ok && string(f.get("code")) != "CYFR-SECRET" {
+			t.Errorf("%s: read %q, %v", name, f.get("code"), err)
+		}
+		for _, buf := range k.bufs {
+			if bytes.Contains(buf[:cap(buf)], []byte("SECRET")) {
+				t.Errorf("%s: a buffer the body was read into holds the code", name)
+			}
 		}
 	}
 }

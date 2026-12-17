@@ -3,26 +3,26 @@
 
 // The steps every proof shares of signing the app in (README.md): the
 // person's account and their CYFR, made on the second client; and the app's
-// one sign-in on Linux, by an approval on the second client, as on a phone,
-// by a recovery code in the app's account window, or by the name and the
-// passphrase of an account this computer keeps. Each ends with the app
-// signed in: its rail, and its chooser.
+// one sign-in on Linux, past the new passphrase it asks first, by an
+// approval on the second client, as on a phone, by a recovery code typed on
+// the app's own page, or by the name and the passphrase of an account this
+// computer keeps. Each ends with the app signed in: its rail, and its
+// chooser.
 
-import {BrowserWindow, session} from "electron"
+import {session} from "electron"
 
 import {DIRECTORY, HOME, NAME, arm, atBootstrap, atDevice, atHome, content, contentAt, harvest, js, literal,
-  load, rail, section, secondClient, submit, waitFor} from "./lib.js"
+  load, rail, section, secondClient, submit, views, waitFor} from "./lib.js"
 
-// The account window's store (src/policy.js ACCOUNT_STORE).
+// The passkey page's store (src/policy.js ACCOUNT_STORE).
 const ACCOUNT_STORE = "cyfr-account"
 
-/** The app's account window, or undefined. */
-export const accountWindow = () => BrowserWindow.getAllWindows().find((w) => !w.isDestroyed() &&
-  w.webContents.session === session.fromPartition(ACCOUNT_STORE))
+/** The passkey's page, a view of the app's window in the content's place, or undefined. */
+export const passkeyPage = () => views().find((w) => w.webContents.session === session.fromPartition(ACCOUNT_STORE))
 
-/** The account window once it shows the account page's section `ids`. */
-export async function accountAt(ids) {
-  const w = await waitFor(() => accountWindow(), "the app's account window")
+/** The passkey's page once it shows the account page's section `ids`. */
+export async function passkeyAt(ids) {
+  const w = await waitFor(() => passkeyPage(), "the passkey's page in the app's window")
   await section(w.webContents, ids)
   return w
 }
@@ -81,17 +81,28 @@ const heading = (w, words) => js(w.webContents, `[...document.querySelectorAll("
 export function signInPage() {
   return waitFor(async () => {
     const w = content()
-    return w && !w.webContents.isLoading() && atDevice(w.webContents.getURL()) && await heading(w, "Sign in to CYFR") ? w : null
+    return w && !w.webContents.isLoading() && atDevice(w.webContents.getURL()) && await heading(w, "Welcome to CYFR") ? w : null
   }, "the app's sign-in")
 }
 
-/** The page of `way` on the sign-in, and the passphrase it shows for this computer's key. */
-export async function wayTo(way) {
-  const w = await signInPage()
-  await js(w.webContents, `document.querySelector('a[href="/?way=${way}"]').click(); 1`)
-  await waitFor(() => js(w.webContents, `!!document.querySelector('form[action="/passphrase"]') && location.search === "?way=${way}"`), `the sign-in's ${way} page`)
+/**
+ * The sign-in's ways in, past the new passphrase it asks first on Linux,
+ * from its first page (Yes, sign in) or from the page that asks it, where a
+ * passkey's page that came to nothing left the app: answers the page and
+ * the passphrase this computer's key is made under.
+ */
+export async function signInWays() {
+  const w = await waitFor(async () => {
+    const c = content()
+    return c && !c.webContents.isLoading() && atDevice(c.webContents.getURL()) &&
+      await js(c.webContents, `!!document.querySelector('form[action="/ways"], form[action="/passphrase"]')`) ? c : null
+  }, "the sign-in")
+  await js(w.webContents, `document.querySelector('form[action="/ways"]')?.requestSubmit(); 1`)
+  await waitFor(() => js(w.webContents, `!!document.querySelector('form[action="/passphrase"]')`), "the sign-in's new passphrase")
   await submit(w.webContents, "/passphrase")
   const passphrase = await waitFor(() => js(w.webContents, `document.querySelector("p.code")?.textContent.trim() || null`), "the passphrase")
+  await submit(w.webContents, "/make", {secret: passphrase, again: passphrase})
+  await waitFor(() => js(w.webContents, `!!document.querySelector('form[action="/code"]')`), "the ways in")
   return {w, passphrase}
 }
 
@@ -106,9 +117,9 @@ export async function signedIn() {
  * same code: answers the passphrase this computer's key is under.
  */
 export async function signInByPhone(second, name = NAME) {
-  const {w, passphrase} = await wayTo("phone")
-  await submit(w.webContents, "/make", {secret: passphrase, again: passphrase})
-  const add = await waitFor(() => js(w.webContents, `[...document.querySelectorAll("h1")].some((h) => h.textContent === "Add this device to your account") &&
+  const {w, passphrase} = await signInWays()
+  await submit(w.webContents, "/phone")
+  const add = await waitFor(() => js(w.webContents, `[...document.querySelectorAll("h1")].some((h) => h.textContent === "Approve on your phone") &&
     document.querySelector("p.code")?.textContent.trim()`), "the code to approve")
   await load(second, add)
   await arm()
@@ -121,18 +132,23 @@ export async function signInByPhone(second, name = NAME) {
 }
 
 /**
- * The app signed in with the recovery code `recovery`, typed in its account
- * window: answers the passphrase this computer's key is under. `meanwhile`
- * is given the account window before the code is typed.
+ * The app signed in with the recovery code `recovery`, typed in its own
+ * sign-in page's field and sent by that page's own button: answers the
+ * passphrase this computer's key is under, and what the page showed in the
+ * turn it sent the code: "Signing you in…" in its place, and the field
+ * emptied.
  */
-export async function signInByCode(recovery, meanwhile = async () => {}) {
-  const {w, passphrase} = await wayTo("recovery")
-  await submit(w.webContents, "/window", {secret: passphrase, again: passphrase})
-  const a = await accountAt(["enter"])
-  await meanwhile(a)
-  await js(a.webContents, `document.querySelector("#code-input").value = ${literal(recovery)}; document.querySelector("#enter-code").click(); 1`)
+export async function signInByCode(recovery) {
+  const {w, passphrase} = await signInWays()
+  const sent = await js(w.webContents, `(() => {
+    const f = document.querySelector('form[action="/code"]'), field = f.querySelector('[name="code"]')
+    field.value = ${literal(recovery)}
+    f.requestSubmit(f.querySelector("button"))
+    return {emptied: field.value === "", signing: [...document.querySelectorAll("main h1")].some((h) => !h.closest("[hidden]") &&
+      h.textContent.trim() === "Signing you in\u2026")}
+  })()`)
   await signedIn()
-  return passphrase
+  return {passphrase, sent}
 }
 
 /** The locked app opened with its passphrase. */

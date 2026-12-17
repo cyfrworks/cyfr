@@ -4,7 +4,7 @@
 // The private messages between this main process and the cyfr it starts
 // (tests/fixtures/desktop-process.json): one JSON object a line, each with
 // version 2, its type and exactly its type's fields: text, but for attempt,
-// the proposal's number, id, a departure's or the account window's opening's,
+// the proposal's number, id, a departure's or the passkey page's opening's,
 // and offer, an update's, whole ones from 1; forget's and name's home an
 // origin in its one spelling, and name's name a person's name for a CYFR.
 
@@ -23,6 +23,7 @@ const FIELDS = {
   ready: {required: ["url"], optional: ["rail", "update"]},
   "signed-in": {required: ["rail"]},
   "signed-out": {required: []},
+  "not-signed-in": {required: []},
   account: {required: ["id", "url"]},
   home: {required: ["home", "attempt"], optional: ["proxy"]},
   opened: {required: ["home", "attempt"], optional: ["url"]},
@@ -38,14 +39,13 @@ const FIELDS = {
   name: {required: ["home", "name"]},
   "sign-out": {required: []},
   "account-done": {required: ["id", "fragment"]},
-  "account-closed": {required: ["id"]},
   "account-failed": {required: ["id"]},
   update: {required: ["offer"]},
   "update-closed": {required: []}
 }
 
-const FROM_CYFR = ["ready", "signed-in", "signed-out", "account", "home", "opened", "locked", "ending", "left"]
-const FROM_MAIN = ["store", "home-ready", "lock", "leave", "shutdown", "forget", "name", "sign-out", "account-done", "account-closed",
+const FROM_CYFR = ["ready", "signed-in", "signed-out", "not-signed-in", "account", "home", "opened", "locked", "ending", "left"]
+const FROM_MAIN = ["store", "home-ready", "lock", "leave", "shutdown", "forget", "name", "sign-out", "account-done",
   "account-failed", "update", "update-closed"]
 
 export class Refused extends Error {

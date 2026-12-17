@@ -629,7 +629,7 @@ func TestTheFirstRunEndsOnTheAppThenAsksForAnotherWayIn(t *testing.T) {
 					"  3. A domain, for anyone who signs in, on this machine's ports 80 and 443\n" +
 					"  4. My own proxy, such as nginx, which serves a domain\n" +
 					"Tailscale, a domain or a proxy restarts CYFR; the CYFR app's link stays good.\n" +
-					"Choose [1]: "
+					"Choose [1]: \nYour journey awaits in the CYFR app.\n"
 				if !strings.HasSuffix(out, want) || remote && strings.Contains(out, ".localhost:") {
 					t.Errorf("the first run ended:\n%s\nwant it to end:\n%s", out, want)
 				}

@@ -15,7 +15,7 @@ import {app, nativeImage} from "electron"
 
 import {atChooser} from "../../../apps/codex/desktop/src/states.js"
 import vector from "../../fixtures/link_code.json"
-import {accountWindow, connectTo, makeAccount, prismAt, setUp, signInPage, unlock, wayTo} from "../account.js"
+import {connectTo, makeAccount, passkeyPage, prismAt, setUp, signInPage, signInWays, unlock} from "../account.js"
 import {fromCause, processLoss} from "../bound.mjs"
 import {DIRECTORY, HOME, LOOPBACK, NAME, PHASE, accountShown, appWindows, arm, rail, childOfFrame, atBootstrap, atHome, bare, childOfThis, chooserWindow,
   closedAs, closedOut, content, decided, decisions, fault, frontLength, history, inputs, js, judged, literal, load, log, machine, opens,
@@ -114,26 +114,30 @@ async function connectPhase() {
     "the run's camera and microphone are granted to a page by a browser that allows them", {control})
 
   // signed_out: with nobody signed in the app is its sign-in alone, in the
-  // whole window.
+  // whole window, asking whether the person has an @name.
   const first = await signInPage()
   const ways = await js(first.webContents, `[...document.querySelectorAll("main button, main a.button")].map((b) => b.textContent.trim())`)
   const bounds = first.getBounds()
-  row("signed_out", !rail() && ways.join() === "Get your @name,Approve on your phone,Use your recovery code" && bounds.x === 0 && bounds.width >= 1000,
-    "the app opens at its sign-in, which fills the window, with no rail, and offers what this computer can do", {ways, bounds})
+  row("signed_out", !rail() && ways.join() === "Yes, sign in,No, get your @name" && bounds.x === 0 && bounds.width >= 1000,
+    "the app opens at its sign-in, which fills the window, with no rail, and asks whether the person has an @name", {ways, bounds})
 
-  // enrolment_page: the passphrase drawn and given, the enrolment page
-  // with the key's code beside the account service's address. That the
-  // key is made under the passphrase is the holder's tests' to show.
-  const {w: page, passphrase} = await wayTo("phone")
-  await submit(page.webContents, "/make", {secret: passphrase, again: passphrase})
+  // enrolment_page: the passphrase drawn and given, the ways in, and the
+  // approval's page with the key's code beside the account service's
+  // address. That the key is made under the passphrase is the holder's
+  // tests' to show.
+  const {w: page, passphrase} = await signInWays()
+  const offered = await js(page.webContents, `[...document.querySelectorAll("main button, main a.button")].filter((b) => !b.closest("template")).map((b) => b.textContent.trim())`)
+  await submit(page.webContents, "/phone")
   const enroll = await waitFor(() => js(page.webContents, `(() => {
     const h = [...document.querySelectorAll("h1")].map((x) => x.textContent)
-    if (!h.includes("Add this device to your account")) return null
+    if (!h.includes("Approve on your phone")) return null
     const b = [...document.querySelectorAll("p b")].map((x) => x.textContent)
     return {code: b[0], service: b[1], add: document.querySelector("p.code")?.textContent.trim()}
   })()`), "the enrolment page")
-  row("enrolment_page", enroll.service === DIRECTORY && /^[0-9a-z]{16}$/i.test(enroll.code) && enroll.add.startsWith(DIRECTORY + "/account/add#"),
-    "with a passphrase given, the enrolment page shows the key's code beside the account service's address", {...enroll, add: bare(enroll.add)})
+  row("enrolment_page", offered.join() === "Approve on your phone,Sign in with the code,Back" && enroll.service === DIRECTORY &&
+    /^[0-9a-z]{16}$/i.test(enroll.code) && enroll.add.startsWith(DIRECTORY + "/account/add#"),
+  "with a passphrase given, the sign-in offers an approval on a phone and the recovery code, and the approval's page shows the key's code beside the account service's address",
+  {offered, ...enroll, add: bare(enroll.add)})
 
   // admission_refused: "I approved it" before any approval is refused.
   await submit(page.webContents, "/enroll", {name: NAME})
@@ -162,7 +166,7 @@ async function connectPhase() {
     return c.choose && (c.notice || stateReads.includes(200)) ? c : null
   }, "the chooser's answer")
   const reachedX = (await reachedSince(new URL(HOME).hostname, fromX)).length
-  row("signed_in", chooser.notice === "" && stateReads[0] === 403 && await accountShown() === `@${NAME}` && (await rows()).length === 0 && reachedX === 0 && !accountWindow(),
+  row("signed_in", chooser.notice === "" && stateReads[0] === 403 && await accountShown() === `@${NAME}` && (await rows()).length === 0 && reachedX === 0 && !passkeyPage(),
     "approved, the app is signed in at once: it shows the account and no CYFR, at Connect, with nothing to tell, though the page's first request went before main heard of it, and nothing has reached the CYFR",
     {...chooser, reads: [...stateReads], account: await accountShown(), reachedX})
 
