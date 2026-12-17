@@ -6,8 +6,9 @@ history.replaceState(main,"",location.pathname);
 const notices={unanswered:"The CYFR at {CYFR} did not answer.",unleft:"The CYFR you left did not let go in time, so the app started again and opened nothing. Choose a CYFR on the left to open it.",unrouted:"The app could not open its way to the CYFR at {CYFR}, so it loaded nothing from it. Connect again."};
 let me="",started=false,epoch=0,run=0,found=false,busy=false,checks=0;
 const steps={terminal:"Linking cyfr as /usr/local/bin/cyfr, so cyfr up, cyfr down and the rest work in Terminal: macOS asks for your password",noterminal:"cyfr is not in Terminal. To link it, run there: sudo mkdir -p /usr/local/bin && sudo ln -s /Applications/CYFR.app/Contents/Resources/cyfr /usr/local/bin/cyfr",files:"Getting CYFR's files",settings:"Writing its settings",images:"Downloading CYFR",start:"Starting CYFR"};
-// bad: the sentence says something failed or was refused.
-function say(t,bad){$("notice").textContent=t||"";$("notice").className=bad?"bad":""}
+// bad: the sentence says something failed or was refused; more, what
+// follows it, each piece text or {code}, a command set as code.
+function say(t,bad,more){const n=$("notice");n.textContent=t||"";for(const m of more||[]){if(typeof m==="string")n.append(m);else{const c=document.createElement("code");c.textContent=m.code;n.append(c)}}n.className=bad?"bad":""}
 function folder(a){if(a.folder){$("folder").textContent=a.folder;found=!!a.found;offer()}}
 function offer(){$("go").hidden=$("wayin").hidden=busy||started||!found}
 // What this computer lacks: Docker's answer, the AppArmor profile where it
@@ -59,7 +60,7 @@ const at=joinAt,no=++joinNo;setTimeout(()=>{if(at===joinAt&&no===joinNo)post("/b
 function unjoin(){joinAt=null;joinNo++;$("copied").textContent=""}
 // A CYFR open is main's to show, in the app; on a box's screen the page goes
 // on to the device's pages, or, with something to tell, offers them.
-function show(a,told){say(a.error||told,true);const stay=!!(a.next&&told),join=!!(a.join&&joinAt);if(!join)unjoin();$("wait").hidden=true;$("join").hidden=!join;if(join)joined(a);$("choose").hidden=stay||join;$("road").hidden=!stay;
+function show(a,told){say(a.error||told,true,a.error&&a.again);const stay=!!(a.next&&told),join=!!(a.join&&joinAt);if(!join)unjoin();$("wait").hidden=true;$("join").hidden=!join;if(join)joined(a);$("choose").hidden=stay||join;$("road").hidden=!stay;
 if(stay){$("open").textContent=a.cyfr;$("words").onclick=()=>location.assign(a.next)}
 else if(a.next&&main.box)location.replace(a.next)}
 function connected(a){if(main.box||!a.next)show(a)}
@@ -76,9 +77,15 @@ function reopen(at,again){$("address").value=at;$("reopen").hidden=true;opens(ca
 function box(){$("reopen").hidden=true;say("Opening This box\u2026");held(post("/bootstrap/box",{})).then(a=>{if(a.error){$("reopen").hidden=false;$("reopen").onclick=box}connected(a)})}
 // A link's CYFR is joined at its Connect, the person's own press, as the
 // account signed in (me), which the page says while it works. Where a link
-// did not work, and only there, the page says where to find it again.
-function connect(address){const link=/^\s*cyfr:/i.test(address);$("reopen").hidden=true;say(me&&link?"Connecting as "+me+"\u2026":"Connecting\u2026");joinAt={address};held(post("/bootstrap/connect",joinAt)).then(a=>connected(link&&a.error?{...a,error:a.error+" "+AGAIN}:a))}
-const AGAIN="On the computer that runs that CYFR, cyfr access link show prints its link again.";
+// was not whole, and only there, the page says where to find it again
+// (again).
+function connect(address){const link=/^\s*cyfr:/i.test(address);$("reopen").hidden=true;say(me&&link?"Connecting as "+me+"\u2026":"Connecting\u2026");joinAt={address};held(post("/bootstrap/connect",joinAt)).then(a=>connected(a.unread?{...a,again:again(address)}:a))}
+// Where to find a link again, by what its text says it is: a CYFR's own
+// link, which a command prints again on the computer that runs it; an
+// invitation, which only whoever sent it can send again; or, where the text
+// names neither, both.
+function again(address){const role=(address.trim().match(/^cyfr:\/\/link\/[^/#]+\/[^/#]+\/[^/#]+\/([a-z]+)/i)||[])[1],run=[" To see it again, run ",{code:"cyfr access link show"}," on the computer that runs that CYFR"];
+return role==="invite"?[" To get a new one, ask whoever invited you."]:role==="setup"?[...run,"."]:[...run,"; for an invitation, ask whoever invited you."]}
 // A setup done before this load is the run its presses carry, never drawn:
 // whether its CYFR still runs is not known here, so the page shows the ways
 // on, Set up and start (which sets up again) and Connect among them.

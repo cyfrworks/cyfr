@@ -189,31 +189,39 @@ func (s *Service) railNow() railList {
 	return out
 }
 
-// tellListed tells main whether the list of CYFRs of the account signed in
-// holds any, at its first reading and then as that comes and goes, until the
-// service ends (TypeListed, TypeUnlisted): main shows the rail as the list or
-// as the foot under the page. With nobody signed in it holds none, and a list
-// that cannot be read is told as listed: the rail then says why.
-func (s *Service) tellListed() {
-	told := ""
-	for {
-		s.mu.Lock()
-		ended, woken := s.ended, s.waitWoken()
-		s.mu.Unlock()
-		if ended {
-			return
+// Readied is main's ready queued, in the app: from now on main is told, in
+// the hold that changes it, whether the list of CYFRs of the account signed
+// in holds any (tellList), and now where it does, main's own first state
+// being that it holds none.
+func (s *Service) Readied() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.Box != "" {
+		return
+	}
+	s.listing = TypeUnlisted
+	s.tellList()
+}
+
+// tellList tells main, under s.mu, whether the list of CYFRs of the account
+// signed in holds any, where that changed since it was told last
+// (TypeListed, TypeUnlisted): in the hold that changed it, so in its place
+// among the other messages, after ready (Readied) and never once cyfr ends.
+// With nobody signed in it holds none, and a list that cannot be read is
+// told as one that does: the rail then says why.
+func (s *Service) tellList() {
+	if s.listing == "" || s.ended {
+		return
+	}
+	typ := TypeUnlisted
+	if s.who != nil {
+		if list, err := s.Accounts.homes(s.who.rec.Identifier).Load(); err != nil || len(list.Homes) > 0 {
+			typ = TypeListed
 		}
-		typ := TypeUnlisted
-		if s.account() != nil {
-			if now := s.railNow(); len(now.CYFRs) > 0 || now.Error != "" {
-				typ = TypeListed
-			}
-		}
-		if typ != told {
-			s.Tell(Message{Type: typ})
-			told = typ
-		}
-		<-woken
+	}
+	if typ != s.listing {
+		s.listing = typ
+		s.Tell(Message{Type: typ})
 	}
 }
 
@@ -225,10 +233,12 @@ func (s *Service) boxLocked() bool { return s.sh == nil || !unlocked(s.sh) }
 // a test stands in for: none of them reaches a CYFR that opens a channel.
 var unlocked = (*shell.Shell).Unlocked
 
-// changed says the list changed to every rail reading it, under s.mu.
+// changed says the list changed to every rail reading it, and to main
+// where whether it holds any did (tellList), under s.mu.
 func (s *Service) changed() {
 	s.listed++
 	s.wake()
+	s.tellList()
 }
 
 // Forget forgets the CYFR at home on this computer, main's forget, which

@@ -245,8 +245,11 @@ type Service struct {
 	// woken is closed and replaced at each step of a setup and each lock,
 	// which a chooser waiting for one wakes on.
 	woken chan struct{}
-	// listed counts the list's changes the rail is shown (changed).
-	listed uint64
+	// listed counts the list's changes the rail is shown (changed), and
+	// listing is what main was told last of whether that list holds any:
+	// "" until main's ready is queued (Readied), and on a box's screen.
+	listed  uint64
+	listing string
 	// over is whether ending was said (Hide): nothing is said after it.
 	over bool
 	// leaving is the shell a departure detached and is retiring, whose
@@ -588,6 +591,9 @@ type answer struct {
 	// shown until that CYFR lets it in (link.go).
 	Join  *joinAnswer `json:"join,omitempty"`
 	Error string      `json:"error,omitempty"`
+	// Unread says Error is a link's own, refused as not a whole link: the
+	// chooser then says where to find the link again.
+	Unread bool `json:"unread,omitempty"`
 	// ended is the service's end, met by a wait: answered 503.
 	ended bool
 }
@@ -696,7 +702,9 @@ func homeOf(address string) (string, bool) {
 func (s *Service) connect(ctx context.Context, epoch uint64, req request) (a answer) {
 	l, isLink, refusal := linkOf(req.Address)
 	if refusal != "" {
-		return answer{Error: refusal}
+		// A link of a newer app is whole: this app is what to change.
+		_, err := link.ParseLink(strings.TrimSpace(req.Address))
+		return answer{Error: refusal, Unread: !errors.Is(err, link.ErrNewer)}
 	}
 	home, ok := homeOf(req.Address)
 	if isLink {
@@ -1782,12 +1790,8 @@ func (s *Service) lockStep(from *shell.Shell) {
 
 // Run reads main's messages from in until shutdown or the end of in,
 // which end it (End); a line that is not one of main's messages ends it
-// with its refusal. In the app it tells main meanwhile whether the list of
-// CYFRs holds any (tellListed).
+// with its refusal.
 func (s *Service) Run(in io.Reader) error {
-	if s.Box == "" {
-		go s.tellListed()
-	}
 	lines := bufio.NewScanner(in)
 	lines.Buffer(make([]byte, 0, 4096), MaxLine+1)
 	for lines.Scan() {

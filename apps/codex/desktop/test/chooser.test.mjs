@@ -61,7 +61,7 @@ const BOX = "#on=box"
 // for a file that is no picture.
 async function chooser(notice, state, connected = OPEN, hash = APP + (notice ? `&notice=${notice}` : ""),
   {type = "navigate", saved = null, docker = [], setup = {}, refused = {}, copy = true, camera = null, decoder = null} = {}) {
-  const elements = new Map()
+  const elements = new Map(), text = new Map()
   for (const [tag, id] of page.matchAll(/<[a-z0-9]+\b[^>]*\bid="([a-z]+)"[^>]*>/g)) {
     // getElementById answers the first element with an id, as here.
     if (elements.has(id)) continue
@@ -84,7 +84,18 @@ async function chooser(notice, state, connected = OPEN, hash = APP + (notice ? `
         listeners.paste?.({clipboardData: {getData: (kind) => kind === "text/plain" ? text : ""}, preventDefault() { prevented = true }})
         if (!prevented && !disabled) this.value = this.selected ? text : this.value + text
       },
-      children: [], replaceChildren(...c) { this.children = c }})
+      children: [], replaceChildren(...c) { this.children = c },
+      // Text and elements put after what it holds, as the engine appends them.
+      append(...c) {
+        for (const x of c) {
+          if (typeof x !== "string") this.children.push(x)
+          text.set(this, text.get(this) + (typeof x === "string" ? x : x.textContent))
+        }
+      }})
+    // Its words: setting them, as the engine does, takes its children away.
+    const e = elements.get(id)
+    text.set(e, "")
+    Object.defineProperty(e, "textContent", {get: () => text.get(e), set: (v) => { text.set(e, String(v)); e.children = [] }})
   }
   // What the page makes of an answer (Ways in's kinds): an element with its
   // children, made by no list of the page's own.
@@ -1312,9 +1323,6 @@ test("the Connect page is one column: its title, where the link comes from, the 
   assert.doesNotMatch(asset("chooser.css"), /aside|grid-template-columns:minmax\(0,1fr\) minmax\(0,1fr\)/, "nothing left of the column beside it")
 })
 
-// What the page says where a link did not work, and only there.
-const LINK_AGAIN = "On the computer that runs that CYFR, cyfr access link show prints its link again."
-
 test("a refused link's sentence draws in the warning colour, and one that says nothing failed does not", async () => {
   const refused = {error: "That link is not a CYFR's."}
   const {$} = await chooser("", {}, refused)
@@ -1322,12 +1330,48 @@ test("a refused link's sentence draws in the warning colour, and one that says n
   $("connect").fire("submit")
   assert.deepEqual([$("notice").textContent, $("notice").className], ["Connecting…", ""])
   await settled()
-  assert.deepEqual([$("notice").textContent, $("notice").className], [refused.error + " " + LINK_AGAIN, "bad"], "a link that did not work")
+  assert.deepEqual([$("notice").textContent, $("notice").className, $("notice").children], [refused.error, "bad", []],
+    "a refusal of no link's text says nothing of where to find it")
   const address = await chooser("", {}, refused)
   address.$("address").value = "https://cyfr.example.com"
   address.$("connect").fire("submit")
   await settled()
   assert.equal(address.$("notice").textContent, refused.error, "an address typed is no link: nothing of a link said")
+})
+
+// Where a link was not whole (unread), the page says where to find it again,
+// by what its text says it is: a CYFR's own link, from the command on the
+// computer that runs it, the command set as code; an invitation, from
+// whoever invited the person, and no command on someone else's computer;
+// and where its text says neither, both, in one sentence.
+test("a link that was not whole says where to find it again: the command for a CYFR's own, whoever invited you for an invitation, both where it cannot tell", async () => {
+  const cut = {error: "That is not a whole CYFR link. Copy it again, whole.", unread: true}
+  const own = vector.link.slice(0, -5)
+  const invitation = vector.link.replace("/setup#", "/invite#").slice(0, -5)
+  for (const [kind, typed, words, codes] of [
+    ["a CYFR's own", own, " To see it again, run cyfr access link show on the computer that runs that CYFR.", ["cyfr access link show"]],
+    ["an invitation", invitation, " To get a new one, ask whoever invited you.", []],
+    ["neither", "cyfr://link/1/4000/tc-cut-short", " To see it again, run cyfr access link show on the computer that runs that CYFR; for an invitation, ask whoever invited you.",
+      ["cyfr access link show"]]
+  ]) {
+    const {$} = await chooser("", {}, cut)
+    $("address").value = typed
+    $("connect").fire("submit")
+    await settled()
+    assert.deepEqual([$("notice").textContent, $("notice").children.map((c) => [c.tag, c.textContent]), $("notice").className],
+      [cut.error + words, codes.map((c) => ["code", c]), "bad"], kind)
+  }
+})
+
+// What Connect answers is said in one place, right under its field and above
+// what follows the form; every other screen says its sentence under it.
+test("what Connect answers is said right under its field, the one place for it, and every other screen's sentence under that screen", () => {
+  const css = asset("chooser.css")
+  assert.equal(page.match(/id="notice"/g).length, 1, "one place")
+  assert.match(css, /#choose\{display:contents\}/)
+  assert.match(css, /#connect~\*\{order:3\}/)
+  assert.match(css, /#notice\{order:2\}/)
+  assert.ok(page.indexOf('id="notice"') > page.lastIndexOf("</section>"), "after every screen, the one Connect is among them")
 })
 
 // ---- the code reader ----
@@ -1411,7 +1455,7 @@ test("a code that holds no CYFR link connects nothing and says so; a broken one 
   $("connect").fire("submit")
   await settled()
   assert.deepEqual(went.asked, [["/bootstrap/connect", {address: broken}]])
-  assert.deepEqual([$("notice").textContent, $("notice").className], [refusal.error + " " + LINK_AGAIN, "bad"])
+  assert.deepEqual([$("notice").textContent, $("notice").className], [refusal.error, "bad"])
 })
 
 // Bounds: a file over 20 MB is not opened; one the engine cannot decode,

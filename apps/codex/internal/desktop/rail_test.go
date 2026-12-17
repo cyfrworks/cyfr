@@ -358,14 +358,15 @@ func TestAForgottenFolderPressAsksNoServer(t *testing.T) {
 	b.quiet(t)
 }
 
-// Main is told whether the list of CYFRs of the account signed in holds any:
-// at its first reading, then as the first CYFR comes and the last goes, a
-// sign-out and the next sign-in among them, and nothing in between. With
-// nobody signed in it holds none.
+// Main is told whether the list of CYFRs of the account signed in holds any,
+// in the hold that changed it: never before its ready (Readied), at that
+// ready where it holds one, then as the first CYFR comes and the last goes,
+// a sign-out and the next sign-in among them, nothing in between, and
+// nothing once cyfr ends. With nobody signed in it holds none, main's own
+// first state.
 func TestMainIsToldWhetherTheListHoldsAny(t *testing.T) {
 	accounts := accounttest.New(t)
 	a := signingApp(t, accounts, t.TempDir(), false)
-	go a.tellListed()
 	ada := newPerson(t, accounts, "ada")
 	heard := func(want string) {
 		t.Helper()
@@ -374,7 +375,7 @@ func TestMainIsToldWhetherTheListHoldsAny(t *testing.T) {
 			if m.Type != want {
 				t.Fatalf("main heard %s, want %s", m.Type, want)
 			}
-		case <-time.After(5 * time.Second):
+		default:
 			t.Fatalf("main heard nothing, want %s", want)
 		}
 	}
@@ -383,14 +384,14 @@ func TestMainIsToldWhetherTheListHoldsAny(t *testing.T) {
 		select {
 		case m := <-a.toldList:
 			t.Fatalf("main heard %s", m.Type)
-		case <-time.After(200 * time.Millisecond): // sleep-ok: nothing more is told
+		default:
 		}
 	}
-	heard(TypeUnlisted) // nobody signed in
-	a.signInBy(t, accounts, ada)
-	none()
 	const one, two = "https://one.example.com", "https://two.example.com"
+	a.signInBy(t, accounts, ada)
 	a.open(t, one)
+	none() // before its ready
+	a.Readied()
 	heard(TypeListed)
 	a.Leave(1)
 	a.next(t)
@@ -407,4 +408,8 @@ func TestMainIsToldWhetherTheListHoldsAny(t *testing.T) {
 	}
 	heard(TypeUnlisted)
 	a.End()
+	a.mu.Lock()
+	a.changed()
+	a.mu.Unlock()
+	none()
 }

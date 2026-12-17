@@ -1,5 +1,8 @@
 main{display:grid;min-height:100vh}.or:has(#here[hidden]){display:none}
-.stage{align-self:center;justify-self:center;box-sizing:border-box;width:100%;max-width:34rem;padding:48px 24px}
+.stage{align-self:center;justify-self:center;box-sizing:border-box;width:100%;max-width:34rem;padding:48px 24px;display:flex;flex-direction:column}
+/* What Connect answers is said right under its field, above what follows the
+   form; every other screen says its sentence under it. */
+#choose{display:contents}#connect~*{order:3}#notice{order:2}#choose:not([hidden])~#notice:not(:empty){margin-top:12px}
 h1{margin:0 0 12px;font-size:26px;line-height:1.2;font-weight:650;letter-spacing:-.02em;overflow-wrap:anywhere}#choose h1{font-size:30px}
 p{margin:12px 0}.mark{display:block;width:56px;height:56px;border-radius:14px;margin-bottom:22px}.lead{margin:8px 0 24px;color:var(--color-text-secondary);font-size:15px}
 label{display:block;margin:16px 0;color:var(--color-text-secondary);font-size:13px;font-weight:500}label input{margin-top:6px}
@@ -15,5 +18,5 @@ dl{display:grid;grid-template-columns:auto 1fr;gap:8px 16px;margin:16px 0}dt{fon
 fieldset{margin:16px 0;padding:8px 16px 16px;border:1px solid var(--color-border-default);border-radius:8px}fieldset.bare{border:0;margin:0;padding:0}legend{padding:0 4px;color:var(--color-text-secondary)}
 #kinds label{display:grid;grid-template-columns:auto 1fr;column-gap:8px;margin:12px 0;color:var(--color-text-primary);font-size:14px}#kinds label span{grid-column:2;color:var(--color-text-secondary);font-size:13px;font-weight:400}
 #qr svg,#linkqr svg{display:block;width:14rem;height:14rem;margin:16px 0;border-radius:8px}
-#notice{margin:0}#notice:not(:empty){margin-top:20px;padding:10px 14px;border-radius:8px;background:var(--color-surface-raised);border:1px solid var(--color-border-default)}#notice.bad{color:var(--color-status-warning);border-color:var(--color-status-warning)}
+#notice{margin:0}#notice code{background:var(--color-surface-overlay)}#notice:not(:empty){margin-top:20px;padding:10px 14px;border-radius:8px;background:var(--color-surface-raised);border:1px solid var(--color-border-default)}#notice.bad{color:var(--color-status-warning);border-color:var(--color-status-warning)}
 @media (max-width:30rem){dl{grid-template-columns:1fr;gap:0}dd{margin-bottom:8px}}

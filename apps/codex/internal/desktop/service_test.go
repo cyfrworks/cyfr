@@ -2672,3 +2672,18 @@ func TestACancelledSelectionCommitsNothing(t *testing.T) {
 		})
 	}
 }
+
+// Where Connect refused a link's own text as not a whole link, the answer
+// says so (Unread), for the chooser to say where to find the link again; a
+// newer app's link is whole, and says to update the app alone.
+func TestALinkNotWholeIsAnsweredUnread(t *testing.T) {
+	la := newLinkedApp(t, t.TempDir())
+	text, _ := linkVector(t, "setup")
+	if got := la.post(t, "/bootstrap/connect", map[string]string{"address": text[:len(text)-3]}); got.Error == "" || !got.Unread {
+		t.Fatalf("a cut link answered %+v", got)
+	}
+	newer := strings.Replace(text, "cyfr://link/1/", "cyfr://link/2/", 1)
+	if got := la.post(t, "/bootstrap/connect", map[string]string{"address": newer}); got.Error == "" || got.Unread {
+		t.Fatalf("a newer link answered %+v", got)
+	}
+}
