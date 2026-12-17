@@ -41,14 +41,22 @@ defmodule Arca.SecurityTransitions do
   A removal (`remove_user/3`) is the ending of a person who stands but
   whom the door no longer admits (`Arca.Doors.admitted_people/0`): their
   allow removed, or the switch that alone let them in turned off. It
-  raises their generation and takes what lets them reach this CYFR now —
+  raises their generation and their own athanor's, without archiving it,
+  so whatever they set going stands on nothing from then on: a run under
+  way, whose grant names the athanor's generation
+  (`Sanctum.ExecutionStanding`), ends as after a block. It takes what lets
+  them reach this CYFR now —
   their sessions, the keys they created and the keys of their athanor,
   their frame credentials, their device certificates and their seats in
   shared threads, closing a pair and a thread left empty as a denial
   does — and leaves the person, their athanor, their paired clients and
   their shares as they stand: an invitation brings them back, their
   installations through a fresh hello. A person the door admits again by
-  the time it holds their lock is left as they are.
+  the time it holds their lock is left as they are. A removal never meets
+  a platform administrator: their allow is never removed
+  (`Sanctum.Door.Store.remove/3` refuses it), the switch going off writes
+  one for everyone it alone let in, and a deny of one is refused where it
+  is written, so the door never stops admitting one.
 
   A declared restore (`restore/2`) consumes the marker `cyfr restore`
   writes (`mark_restore/2`): it raises every person's and athanor's
@@ -613,7 +621,8 @@ defmodule Arca.SecurityTransitions do
            :ok <- not_admitted(user_id) do
         now = Arca.ServerMetaStorage.now!()
 
-        with {:ok, generation} <- raise_generation(user, now) do
+        with {:ok, generation} <- raise_generation(user, now),
+             {:ok, raised} <- raise_athanors(active_ids(own, athanors), now) do
           {hashes, live_sessions} = delete_sessions(user_id)
           key_ids = revoke_keys(user_id, own, now)
           frame_ids = revoke_frames(user_id, own)
@@ -630,6 +639,7 @@ defmodule Arca.SecurityTransitions do
               | transitioned: true,
                 user: %{Projection.user(user) | security_generation: generation},
                 user_generation: generation,
+                athanor_generations: raised,
                 revoked_session_hashes: Enum.uniq(hashes ++ cert_hashes),
                 live_sessions_ended: live_sessions,
                 revoked_api_key_ids: key_ids,
@@ -667,6 +677,19 @@ defmodule Arca.SecurityTransitions do
       {1, [generation]} -> {:ok, generation}
       _ -> {:error, :conflict}
     end
+  end
+
+  # The person's own active athanors, their generation raised and nothing
+  # else: what stood on the old generation stands on nothing.
+  defp raise_athanors([], _now), do: {:ok, %{}}
+
+  defp raise_athanors(ids, now) do
+    from(a in Athanor,
+      where: a.id in ^ids and a.status == "active",
+      select: {a.id, a.security_generation}
+    )
+    |> Arca.Repo.update_all(set: [updated_at: now], inc: [security_generation: 1])
+    |> exactly(length(ids))
   end
 
   # arca:unscoped-ok the postconditions of one person's removal, read across every athanor.

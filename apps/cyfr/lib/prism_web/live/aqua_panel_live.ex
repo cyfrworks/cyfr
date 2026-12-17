@@ -37,7 +37,7 @@ defmodule PrismWeb.AquaPanelLive do
   and picks it, and where that list is cut a field that finds any of them
   by name. "New group" turns the same list into one with ticks, which a
   search keeps, with a title and a line for the @name of someone not here
-  yet: the handle is asked of the registry first, and one no account holds
+  yet: the handle is asked of the registry first, and one that is no @name
   makes nothing; then the thread is made (`shared_thread.create`) and each
   is added (`shared_thread.add`), off the view's process, saying who could
   not be. A name not on this CYFR gets the group's invitation by that add:
@@ -1139,16 +1139,20 @@ defmodule PrismWeb.AquaPanelLive do
   end
 
   # The account the handle typed names, none for a box left empty: asked
-  # before anything is made, so a misspelt handle leaves no group. They are
-  # added by the handle itself, which names them in the door's request and
-  # the group's list; an add refused after that is said, the group made.
+  # before anything is made, so what is no @name leaves no group. They are
+  # added by the handle itself, as a chat's add takes it: a name nobody
+  # holds yet gets the group's invitation, which says so beside its link;
+  # an add refused after that is said, the group made.
   defp account(_ctx, ""), do: {:ok, []}
 
   defp account(ctx, typed) do
     handle = String.trim_leading(typed, "@")
 
-    with {:ok, _identifier} <- Sanctum.Handle.identifier(ctx.instance, handle),
-         do: {:ok, [{handle, %{"handle" => handle}}]}
+    case Sanctum.Handle.identifier(ctx.instance, handle) do
+      {:ok, _identifier} -> {:ok, [{handle, %{"handle" => handle}}]}
+      {:error, :handle_not_found} -> {:ok, [{handle, %{"handle" => handle}}]}
+      {:error, reason} -> {:error, reason}
+    end
   end
 
   # The refusal of a person no longer admitted names their id, which the
@@ -1173,20 +1177,12 @@ defmodule PrismWeb.AquaPanelLive do
   end
 
   defp created(socket, creating, {:error, reason}) do
-    sentence = "Could not start the group: #{not_started(reason)}"
+    sentence = "Could not start the group: #{error_message(reason)}"
 
     if creating == :followed,
       do: assign(socket, :error, sentence),
       else: said_late(socket, sentence)
   end
-
-  # Someone with no name yet has one way into the group: its own link.
-  defp not_started(:handle_not_found),
-    do:
-      "No one has that @name yet. Check the spelling, or start without them and send them the " <>
-        "group's Invitation link."
-
-  defp not_started(reason), do: error_message(reason)
 
   defp said_late(socket, sentence), do: update(socket, :late, &(&1 ++ [sentence]))
 

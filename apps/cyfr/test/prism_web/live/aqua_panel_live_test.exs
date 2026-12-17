@@ -4588,9 +4588,10 @@ defmodule PrismWeb.AquaPanelLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
-    test "a well-spelled handle no account holds makes no group, says so and keeps what was put together",
+    test "a well-spelled handle nobody holds yet is invited as a chat's add invites it: the " <>
+           "group is made, and its link says nobody has the @name yet",
          %{conn: conn, user: user, other: other} do
-      Sanctum.Test.RegistryStub.handles!(%{}, "http://127.0.0.1:1")
+      Sanctum.Test.RegistryStub.handles!(%{})
       name = Sanctum.Tenancy.Users.public_name(instance(), other.user_id)
 
       {panel, _html} = open_panel(desktop!(conn))
@@ -4602,19 +4603,19 @@ defmodule PrismWeb.AquaPanelLiveTest do
       |> render_submit()
 
       render_async(panel, 5_000)
+      garden = started(user, "Garden")
+      external!(panel, garden)
+      chat = child!(panel, "chat-thread-" <> garden.id)
+      linked!(chat, "nobody-here")
 
       assert has_element?(
-               panel,
-               "#aqua-panel-error",
-               "No one has that @name yet. Check the spelling, or start without them and send them the group's Invitation link."
+               chat,
+               ~s(#shared-invite-link [data-test="invitation-unheld"]),
+               "Nobody has @nobody-here yet."
              )
 
-      {:ok, threads} = Sanctum.SharedThreads.list(instance(), user.user_id)
-      refute Enum.any?(threads, &(&1.title == "Garden"))
-
-      assert has_element?(panel, ~s(#new-group input[name="title"][value="Garden"]))
-      assert has_element?(panel, ~s(#new-group input[name="handle"][value="nobody-here"]))
-      assert has_element?(panel, ~s(#aqua-panel-people [aria-checked="true"]), name)
+      invited!(user, garden, "nobody-here")
+      refute has_element?(panel, "#aqua-panel-error")
 
       Cyfr.Test.Sandbox.end_views()
     end
@@ -4994,12 +4995,17 @@ defmodule PrismWeb.AquaPanelLiveTest do
     test "New group, a handle held at the registry, answers at once, says so and starts no second one",
          %{conn: conn, user: user} do
       test = self()
+      asked = :atomics.new(1, [])
 
+      # The first answer is held until the test releases it; nobody holds
+      # the name, so the group is made and invites it.
       Sanctum.Test.RegistryStub.start!(fn %{method: "GET", path: "/v1/handles/" <> _} ->
-        send(test, {:held, self()})
+        if :atomics.add_get(asked, 1, 1) == 1 do
+          send(test, {:held, self()})
 
-        receive do
-          :release -> :ok
+          receive do
+            :release -> :ok
+          end
         end
 
         Sanctum.Test.RegistryStub.refusal(:handle_not_found)
@@ -5032,8 +5038,9 @@ defmodule PrismWeb.AquaPanelLiveTest do
       refute_receive {:held, _second}, 500
 
       {:ok, threads} = Sanctum.SharedThreads.list(instance(), user.user_id)
-      refute Enum.any?(threads, &(&1.title == "Slow"))
-      assert has_element?(panel, "#aqua-panel-error", "No one has that @name yet")
+      assert [slow] = Enum.filter(threads, &(&1.title == "Slow"))
+      external!(panel, slow)
+      linked!(child!(panel, "chat-thread-" <> slow.id), "slow-name")
       refute render(panel) =~ "Starting…"
 
       Cyfr.Test.Sandbox.end_views()

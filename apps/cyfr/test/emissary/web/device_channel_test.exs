@@ -2509,6 +2509,27 @@ defmodule Emissary.Web.DeviceChannelTest do
       assert sentence =~ "is not invited to this CYFR. Ask whoever runs it for an invitation."
     end
 
+    # Back by an invitation: the installation Remove left is theirs again,
+    # through a fresh hello under the new code.
+    test "a person removed comes back by an invitation through the installation they had",
+         %{account: account, key: key, code: code, tunnel_key: tunnel_key, ctx: ctx} do
+      instance = Arca.Test.SuiteBoot.instance()
+      peer = hex(tunnel_key)
+      {state, request} = asked(hello_message(account, key, {:invitation, code}), tunneled(peer))
+      {_state, _device} = admitted(state, request, key)
+
+      {:ok, own} = Arca.Doors.find(Prima.Actor.system(instance), "identifier", account.identifier)
+      {:ok, _gone} = Sanctum.Door.Store.remove(instance, own.id, "allow")
+      {:ok, _walked} = Sanctum.Door.reconcile(instance)
+      {:ok, %{code: again}} = Sanctum.Invitations.create(ctx, nil)
+      assert Sanctum.Link.reach(instance, peer) == :joining
+
+      {state, request} = asked(hello_message(account, key, {:invitation, again}), tunneled(peer))
+      {state, device} = admitted(state, request, key)
+      assert {:standing, _install} = Sanctum.Link.reach(instance, peer)
+      assert {:reply, :ok, {:text, _json}, _state} = send_frame(state, connect_message(device))
+    end
+
     test "a connection lost before its answer leaves the code unspent, and the same key's " <>
            "hello again admits",
          %{account: account, key: key, invitation: invitation, code: code, tunnel_key: tunnel_key} do

@@ -963,6 +963,28 @@ defmodule Sanctum.LinkRosterChangesTest do
       assert Link.reach(instance(), hex(key)) == :refused
     end
 
+    test "a change the store does not answer for throws nobody out: the peer stays until a " <>
+           "report reads it" do
+      person = person!()
+      key = key()
+      row = installed!(person.id, key)
+      {socket, ref} = connected!(hex(key), {:standing, row.id})
+
+      Arca.Repo.query!("ALTER TABLE paired_clients RENAME TO paired_clients_unread")
+
+      try do
+        :ok = Link.changed(instance(), [hex(key)])
+        :ok = Link.changed_all(instance())
+      after
+        Arca.Repo.query!("ALTER TABLE paired_clients_unread RENAME TO paired_clients")
+      end
+
+      refute_received {:link_drop, _peer}
+      refute_received {:DOWN, ^ref, :process, ^socket, _reason}
+      assert Process.alive?(socket)
+      assert Link.reach(instance(), hex(key)) == {:standing, row.id}
+    end
+
     test "removing a person's allow ends what their installation holds open, and refuses it " <>
            "at once, though the row stays" do
       person = person!()
