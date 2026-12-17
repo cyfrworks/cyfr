@@ -3440,7 +3440,7 @@ defmodule PrismWeb.SystemLayer do
         phx-target={@myself}
         phx-value-id={@prompt.id}
         data-test="ask-act"
-        class={button_class(:danger)}
+        class={button_class(if @prompt.subject[:safe], do: true, else: :danger)}
       >
         {@prompt.subject.label}
       </button>

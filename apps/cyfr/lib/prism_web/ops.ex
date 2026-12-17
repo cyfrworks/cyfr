@@ -268,7 +268,7 @@ defmodule PrismWeb.Ops do
   question of its own for an action whose owner declares its words, save
   where one action is several acts the page offers apart, each asked in
   words that say what that act alone does: `door.remove` is Remove,
-  Unblock and Cancel the allow on the People page.
+  Unblock and Cancel their place on the People page.
   """
   @spec asked(String.t(), String.t()) :: %{title: String.t(), sentence: String.t()}
   def asked(operation, named) when is_binary(operation) and is_binary(named) do

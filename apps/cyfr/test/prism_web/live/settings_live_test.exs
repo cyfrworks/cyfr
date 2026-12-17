@@ -826,7 +826,7 @@ defmodule PrismWeb.SettingsLiveTest do
       assert has_element?(
                view,
                ~s([data-test="waiting-row"]),
-               ~r/#{Regex.escape(name)}\s*Allowed, not joined yet/
+               ~r/#{Regex.escape(name)}\s*Can join, not joined yet/
              ),
              name
     end
@@ -899,8 +899,13 @@ defmodule PrismWeb.SettingsLiveTest do
     view |> element(blocked <> ~s( [data-test="unblock"])) |> render_click()
     assert %{title: title, label: "Unblock", sentence: sentence} = ask_card(view)
     assert title == "Unblock #{name}?"
-    assert sentence =~ "Their private chats open again"
-    refute sentence =~ "emov"
+
+    assert sentence ==
+             "They can come in again with an invitation, or while anyone may join. Their " <>
+               "private chats open again; somebody in a group gives them back its seat."
+
+    # Unblocking lets somebody in: its button is no danger.
+    refute view |> element("#system-layer [data-test=ask-act]") |> render() =~ "bg-red"
     answer_ask(view)
 
     assert flash_text(view) ==
@@ -1055,11 +1060,11 @@ defmodule PrismWeb.SettingsLiveTest do
     |> element(~s([data-test="waiting-cancel"][phx-value-id="#{allow.id}"]))
     |> render_click()
 
-    assert ask_card(view).title == "Cancel the allow for @gil?"
+    assert %{title: "Cancel @gil's place here?", label: "Cancel their place"} = ask_card(view)
     assert {:ok, :allowed} = Sanctum.Door.admit_identifier(instance, id)
 
     answer_ask(view)
-    assert flash_text(view) == "The allow for @gil is cancelled."
+    assert flash_text(view) == "@gil's place here is cancelled."
     assert {:error, :not_found} = Sanctum.Door.Store.get(instance, allow.id)
     assert {:error, :not_allowed} = Sanctum.Door.admit_identifier(instance, id)
     refute has_element?(view, ~s([data-test="waiting-row"]))

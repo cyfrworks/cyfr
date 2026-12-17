@@ -181,9 +181,9 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
       entry ->
         {:noreply,
          SystemLayer.ask(socket, %{
-           title: "Cancel the allow for #{entry_name(entry)}?",
-           sentence: "They have not joined yet. They come in only with an invitation.",
-           label: "Cancel the allow",
+           title: "Cancel #{entry_name(entry)}'s place here?",
+           sentence: "They have not joined yet. Without it they come in only with an invitation.",
+           label: "Cancel their place",
            event: "door_remove",
            params: %{
              "id" => id,
@@ -203,7 +203,7 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
   def handle_event("menu_shut", _params, socket), do: {:noreply, assign(socket, :menu, nil)}
 
   # Removing someone takes their own allow away. `door.remove` is three
-  # acts here, Remove, Unblock and Cancel the allow, each asked in its own
+  # acts here, Remove, Unblock and Cancel their place, each asked in its own
   # words, which say what that act does and no other's.
   def handle_event("ask_remove_person", %{"id" => user_id}, socket) do
     case person(socket, user_id) do
@@ -316,10 +316,11 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
          SystemLayer.ask(assign(socket, :menu, nil), %{
            title: "Unblock #{entry_name(entry)}?",
            sentence:
-             "They can come in again where an invitation, their own allow or the switch lets " <>
-               "them. Their private chats open again; somebody in a group gives them back " <>
-               "its seat.",
+             "They can come in again with an invitation, or while anyone may join. Their " <>
+               "private chats open again; somebody in a group gives them back its seat.",
            label: "Unblock",
+           # Unblocking lets somebody in: no danger.
+           safe: true,
            event: "door_remove",
            params: %{
              "id" => id,
@@ -607,7 +608,7 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
   # asked as: a deny's says whether its person may come in now, and an
   # answer it cannot say plainly is said in the owner's words.
   defp removed("remove", name, _result), do: "#{name} is removed and signed out everywhere."
-  defp removed("cancel", name, _result), do: "The allow for #{name} is cancelled."
+  defp removed("cancel", name, _result), do: "#{name}'s place here is cancelled."
 
   defp removed("unblock", name, %{standing: "admitted"} = result),
     do:
@@ -787,7 +788,7 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
               <.avatar name={w[:name]} />
               <div class="min-w-0 flex-1">
                 <p class="truncate text-sm font-medium text-gray-100">{entry_name(w)}</p>
-                <p class="text-xs text-gray-400">Allowed, not joined yet</p>
+                <p class="text-xs text-gray-400">Can join, not joined yet</p>
               </div>
               <.button
                 variant="ghost"
