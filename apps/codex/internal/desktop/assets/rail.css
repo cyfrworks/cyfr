@@ -25,7 +25,7 @@ a[aria-current]:focus-visible .tile{box-shadow:0 0 0 2px var(--color-surface-bas
 #said:empty{display:none}
 #foot{display:none}
 @media (min-aspect-ratio:2/1){
-body{border-right:0;border-top:1px solid var(--color-border-default)}nav{display:none}
+body{border-right:0}nav{display:none}
 #foot{display:flex;align-items:center;justify-content:center;gap:8px;height:100%;padding:0 16px;box-sizing:border-box;color:var(--color-text-secondary);font-size:13px;white-space:nowrap}
 #foot>:not([hidden])~:not([hidden])::before{content:"\b7";margin-right:8px;color:var(--color-text-secondary);text-decoration:none;display:inline-block}
 #foot a{display:inline;width:auto;padding:0;color:var(--color-text-secondary);text-decoration:underline;border-radius:4px}
