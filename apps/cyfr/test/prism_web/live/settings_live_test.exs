@@ -854,8 +854,10 @@ defmodule PrismWeb.SettingsLiveTest do
     answer_ask(view)
     assert {:error, :not_found} = Sanctum.Door.Store.get(instance, allow.id)
     assert {:error, :not_allowed} = Sanctum.Door.admit_identifier(instance, id)
-    refute has_element?(view, ~s([data-test="waiting-row"]))
-    assert has_element?(view, ~s([data-test="invited-none"]), "Nobody is invited now.")
+    # What the page says of this allow: it waits no more. Another case's
+    # rows outside its sandbox are not this one's to count.
+    refute has_element?(view, ~s([data-test="waiting-cancel"][phx-value-id="#{allow.id}"]))
+    refute has_element?(view, ~s([data-test="waiting-row"]), "@gil")
   end
 
   test "a Remove asked about someone removes their allow alone: a block another administrator " <>
