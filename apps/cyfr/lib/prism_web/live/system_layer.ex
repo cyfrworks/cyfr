@@ -195,8 +195,12 @@ defmodule PrismWeb.SystemLayer do
   that record's confirmation prompt, marked as this client's, which
   reports nothing to the page. Once the record reads confirmed the layer
   makes the change again with the secret it holds, closes the prompt and
-  reads the checklist again. A refusal is shown as its sentence, in the
-  prompt or, for the first dispatch, in the checklist.
+  reads the checklist again. A re-enable that finds its item running
+  already, done on another screen meanwhile, says so and its row goes; any
+  other refusal is shown as its sentence, in the prompt or, for the first
+  dispatch, in the checklist. The listener hears the athanor's API keys
+  and webhooks change, and the checklist is read again then, so it
+  follows a re-enable made on another screen.
 
   ## Fresh confirmation
 
@@ -749,6 +753,18 @@ defmodule PrismWeb.SystemLayer do
     {:noreply, socket} =
       CyfrWeb.ContextGuard.deliver(socket, tag, fn socket ->
         CyfrWeb.ContextGuard.guard(socket, &{:noreply, receipt_stale(&1)})
+      end)
+
+    {:ok, socket}
+  end
+
+  # An API key or a webhook of the athanor changed (`Listener`), a
+  # re-enable on another screen among them: a checklist drawn here is read
+  # again, so it lists what is still to do.
+  def update(%{stale: :checklist, tag: tag}, socket) do
+    {:noreply, socket} =
+      CyfrWeb.ContextGuard.deliver(socket, tag, fn socket ->
+        CyfrWeb.ContextGuard.guard(socket, &{:noreply, checklist_stale(&1)})
       end)
 
     {:ok, socket}
@@ -2573,6 +2589,9 @@ defmodule PrismWeb.SystemLayer do
 
   defp load_checklist(socket), do: socket
 
+  defp checklist_stale(%{assigns: %{restore_checklist: %{}}} = socket), do: load_checklist(socket)
+  defp checklist_stale(socket), do: socket
+
   # Each athanor the checklist's items sit in, and the page's own, by its
   # route and the name the person knows it by: where an item is
   # re-enabled or rotated.
@@ -2614,6 +2633,11 @@ defmodule PrismWeb.SystemLayer do
 
           {:ok, _reenabled} ->
             reenabled(socket, operation)
+
+          {:error, %Prima.Refusal{reason: :not_suspended}} ->
+            socket
+            |> load_checklist()
+            |> assign(:restore_notice, RestoreChecklist.done_already(operation))
 
           {:error, reason} ->
             socket |> load_checklist() |> assign(:restore_error, Ops.error_message(reason))
@@ -2690,6 +2714,13 @@ defmodule PrismWeb.SystemLayer do
 
           {:done, {:ok, _reenabled}, socket} ->
             socket |> forget_reenable(prompt.id) |> advance() |> reenabled(operation)
+
+          {:done, {:error, %Prima.Refusal{reason: :not_suspended}}, socket} ->
+            socket
+            |> forget_reenable(prompt.id)
+            |> advance()
+            |> load_checklist()
+            |> assign(:restore_notice, RestoreChecklist.done_already(operation))
 
           {:done, {:error, reason}, socket} ->
             socket |> load_checklist() |> assign(:error, Ops.error_message(reason))
@@ -3745,7 +3776,11 @@ defmodule PrismWeb.SystemLayer.Listener do
   # question's card offers may have changed (`stale: :questions`): the
   # layer reads the store again under its own session. It hears the
   # person's file offers move (`Cyfr.Bus.file_offers/1`) and tells the
-  # layer only that a request's receipt may have (`stale: :receipts`).
+  # layer only that a request's receipt may have (`stale: :receipts`). It
+  # hears its athanor's API keys and webhooks change
+  # (`Cyfr.Bus.api_keys/1`, `Cyfr.Bus.webhooks/1`), a re-enable on another
+  # screen among them, and tells the layer that its restore checklist may
+  # have (`stale: :checklist`).
   #
   # A listener whose mailbox holds more than 1,000 messages has fallen too
   # far behind to hand its facts on faithfully: it ends as at its deadline,
@@ -3805,6 +3840,8 @@ defmodule PrismWeb.SystemLayer.Listener do
     with :ok <- Cyfr.Bus.subscribe(actor, Cyfr.Bus.granted_topic(actor, grant)),
          :ok <- Cyfr.Bus.subscribe(actor, Cyfr.Bus.vault_changed(actor)),
          :ok <- Cyfr.Bus.subscribe_global(actor.instance, Cyfr.Bus.shares()),
+         :ok <- Cyfr.Bus.subscribe(actor, Cyfr.Bus.api_keys(actor)),
+         :ok <- Cyfr.Bus.subscribe(actor, Cyfr.Bus.webhooks(actor)),
          :ok <- file_offers(actor) do
       send(starter, {ready, :subscribed})
       remaining = max(DateTime.diff(grant.deadline, DateTime.utc_now(), :millisecond), 0)
@@ -3859,6 +3896,12 @@ defmodule PrismWeb.SystemLayer.Listener do
 
       %Cyfr.Bus.FileOffer{} ->
         stale(to, monitor, grant, tag, payload, :receipts)
+
+      %Cyfr.Bus.ApiKeys{} ->
+        stale(to, monitor, grant, tag, payload, :checklist)
+
+      %Cyfr.Bus.Webhooks{} ->
+        stale(to, monitor, grant, tag, payload, :checklist)
 
       _other ->
         loop(to, monitor, grant, tag, payload)

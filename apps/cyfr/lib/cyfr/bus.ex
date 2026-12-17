@@ -243,7 +243,7 @@ defmodule Cyfr.Bus do
       match: {:exact, "bus:webhooks"},
       template: "tenant:<athanor_id>:bus:webhooks",
       producers: ["Cyfr.TelemetryBridge"],
-      consumers: ["PrismWeb.WebhooksLive"],
+      consumers: ["PrismWeb.WebhooksLive", "PrismWeb.SystemLayer.Listener"],
       reason: "the athanor's webhook rows changed"
     },
     %{
@@ -253,7 +253,7 @@ defmodule Cyfr.Bus do
       match: {:exact, "bus:api_keys"},
       template: "tenant:<athanor_id>:bus:api_keys",
       producers: ["Cyfr.TelemetryBridge"],
-      consumers: ["PrismWeb.ApiKeysLive"],
+      consumers: ["PrismWeb.ApiKeysLive", "PrismWeb.SystemLayer.Listener"],
       reason: "the athanor's API key rows changed"
     },
     %{

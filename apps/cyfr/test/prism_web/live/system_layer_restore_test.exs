@@ -378,7 +378,33 @@ defmodule PrismWeb.SystemLayerRestoreTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
-    test "one already re-enabled on another screen leaves the list, with the refusal said",
+    # P2: the list follows a re-enable made on another screen of theirs, as
+    # that screen makes it, with no press here.
+    test "a re-enable on another screen takes its row off this one's list",
+         %{view: view, user: user, athanor: athanor, ids: ids} do
+      item = &~s([data-test="restore-checklist-item"][data-id="#{&1}"])
+      assert has_element?(view, item.(ids.key))
+
+      elsewhere = %{
+        Sanctum.TestContext.local()
+        | athanor_id: athanor.id,
+          user_id: user.user_id
+      }
+
+      args = %{"action" => "reenable", "key_id" => ids.key}
+
+      assert {:ok, %{reenabled: %{suspended: false}}} =
+               Sanctum.TestContext.confirming(
+                 elsewhere,
+                 &Sanctum.Provider.handle("key", &1, args)
+               )
+
+      wait_until(fn -> not has_element?(view, item.(ids.key)) end, 2_000, "the row leaving")
+      assert has_element?(view, item.(ids.webhook))
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "one already re-enabled on another screen leaves the list, and the press says it is done",
          %{view: view, user: user, ids: ids, authenticator: authenticator} do
       item = &~s([data-test="restore-checklist-item"][data-id="#{&1}"])
       reenable!(view, "key.reenable", ids.key)
@@ -399,7 +425,14 @@ defmodule PrismWeb.SystemLayerRestoreTest do
         "the key done elsewhere leaving the list"
       )
 
-      assert render(view) =~ "That key is not suspended"
+      assert has_element?(
+               view,
+               ~s([data-test="restore-checklist-notice"]),
+               "That API key was re-enabled already."
+             )
+
+      refute render(view) =~ "not suspended"
+      assert open_prompt(view) == nil
       assert has_element?(view, item.(ids.webhook))
       Cyfr.Test.Sandbox.end_views()
     end

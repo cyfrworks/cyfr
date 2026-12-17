@@ -65,6 +65,14 @@ defmodule PrismWeb.SystemLayer.RestoreChecklist do
   def reenabled("webhook.reenable"), do: "The webhook is re-enabled."
 
   @doc """
+  What the layer says once `operation` found its item running already: it
+  was re-enabled on another screen meanwhile, and its row goes.
+  """
+  @spec done_already(String.t()) :: String.t()
+  def done_already("key.reenable"), do: "That API key was re-enabled already."
+  def done_already("webhook.reenable"), do: "That webhook was re-enabled already."
+
+  @doc """
   The athanors the checklist's items sit in, each once, which the layer
   reads to link to where an item is re-enabled or rotated.
   """
