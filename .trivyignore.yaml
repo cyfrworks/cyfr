@@ -306,6 +306,20 @@ vulnerabilities:
       - "usr/local/bin/cosign"
     statement: the release cosign binary's Go standard library; no cosign v3 release is built with the fix.
 
+  # The same binary's encoding/json: crafted JSON makes its decoder build very
+  # many error values, so it takes memory and processor time out of proportion
+  # to what was sent (GO-2026-7038). The server is exposed: cosign verify
+  # decodes JSON from the registry a pull names. Each verification is a process
+  # of its own that Compendium.Cosign ends at 30 seconds, which bounds the time
+  # and not the memory. It goes with the five before it, under the user's word
+  # on cosign of 2026-12-16.
+  - id: CVE-2026-97050
+    # owner: @moonmoon69
+    expired_at: 2027-01-15
+    paths:
+      - "usr/local/bin/cosign"
+    statement: the release cosign binary's Go standard library; no cosign v3 release is built with the fix; the exposure is accepted.
+
   # klauspost/compress v1.20.1 inside cosign v3.1.6: crafted zstd input
   # makes its decoder deny service, fixed at 1.20.2, and no stable v3
   # cosign release is built with 1.20.2 or later. The server is exposed:
