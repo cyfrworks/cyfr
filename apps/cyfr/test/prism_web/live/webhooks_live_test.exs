@@ -234,6 +234,25 @@ defmodule PrismWeb.WebhooksLiveTest do
       refute has_element?(view, ~s([data-test="webhook-local"]))
     end
 
+    # Review 3079, note 2: a tailnet browser address is reached by the
+    # tailnet's devices alone, which the page says beside the URL.
+    test "a URL at a tailnet address says only that tailnet's devices reach it",
+         %{conn: conn} do
+      Cyfr.Test.SanctumValues.browser!({:tailnet, "https://box.tail0000.ts.net"})
+      {view, _html} = mount_athanor(conn, "/webhooks")
+
+      wait_until(
+        fn -> render(view) =~ "https://box.tail0000.ts.net/hooks/" end,
+        2_000,
+        "the list"
+      )
+
+      assert view |> element(~s([data-test="webhook-tailnet"])) |> render() =~
+               "Only devices on this CYFR&#39;s tailnet reach this address"
+
+      refute has_element?(view, ~s([data-test="webhook-local"]))
+    end
+
     test "names every header a delivery is checked by, beside the signature header",
          %{view: view} do
       headers =

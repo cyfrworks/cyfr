@@ -291,4 +291,168 @@ defmodule Sanctum.RestoreReturnTest do
     assert active.standing == "active"
     assert Link.reach(instance(), member.peer) == {:standing, active.id}
   end
+
+  # The person's allow taken away and the door walked, as the People
+  # page's Remove does.
+  defp remove!(app) do
+    {:ok, own} =
+      Arca.Doors.find(Prima.Actor.system(instance()), "identifier", app.account.identifier)
+
+    {:ok, _gone} = Sanctum.Door.Store.remove(instance(), own.id, "allow")
+    {:ok, _walked} = Sanctum.Door.reconcile(instance())
+    :ok
+  end
+
+  defp standings(peer), do: Enum.map(installs(peer), & &1.standing)
+
+  # The cases review 3079 tried (R1 to R9), each held to what it saw.
+  describe "around the way back" do
+    test "a person removed before the restore is not let back by the key, and comes in by an " <>
+           "invitation on a new row",
+         %{admin: admin, member: member} do
+      :ok = remove!(member)
+      :ok = restored!()
+      assert Link.reach(instance(), member.peer) == :refused
+
+      code = invite!(admin)
+      assert {:error, {:not_invited, _name}} = admit(member, nil)
+      assert {:ok, _admitted} = admit(member, {:invitation, code})
+      assert Enum.sort(standings(member.peer)) == ["active", "suspended"]
+    end
+
+    test "a person removed after the restore and invited again comes in by the invitation",
+         %{admin: admin, member: member} do
+      :ok = restored!()
+      :ok = remove!(member)
+      code = invite!(admin)
+      assert {:error, {:not_invited, _name}} = admit(member, nil)
+      assert {:ok, _admitted} = admit(member, {:invitation, code})
+      assert {:standing, _row} = Link.reach(instance(), member.peer)
+    end
+
+    test "a person blocked before the restore is refused, and once unblocked is sent to " <>
+           "Devices, or comes in by an invitation",
+         %{admin: admin, member: member} do
+      {:ok, _denied} = Sanctum.Tenancy.Users.deny(instance(), member.user)
+      :ok = restored!()
+      assert Link.reach(instance(), member.peer) == :refused
+      assert {:error, {:not_invited, _name}} = admit(member, nil)
+
+      {:ok, _allowed} = Sanctum.Tenancy.Users.allow(instance(), user!(member))
+      :ok = Link.changed_all(instance())
+      assert Link.reach(instance(), member.peer) == :refused
+      code = invite!(admin)
+      assert {:error, :link_refused} = admit(member, nil)
+      assert {:ok, _admitted} = admit(member, {:invitation, code})
+    end
+
+    test "a person blocked and unblocked after the restore is sent to Devices",
+         %{admin: admin, member: member} do
+      :ok = restored!()
+      {:ok, _denied} = Sanctum.Tenancy.Users.deny(instance(), member.user)
+      {:ok, _allowed} = Sanctum.Tenancy.Users.allow(instance(), user!(member))
+      :ok = Link.changed_all(instance())
+
+      assert standings(member.peer) == ["revoked"]
+      assert Link.reach(instance(), member.peer) == :refused
+      _code = invite!(admin)
+      assert {:error, :link_refused} = admit(member, nil)
+    end
+
+    test "a hello begun before the restore and answered after it comes back on the same row",
+         %{member: member} do
+      row = install!(member.peer)
+      client_id = Prima.UUID7.generate_id("pcl")
+
+      {:ok, request} =
+        Sanctum.DeviceUnlock.hello(
+          instance(),
+          client_id,
+          Devices.hello(member.account, member.device, nil),
+          :tunnel,
+          member.peer
+        )
+
+      :ok = restored!()
+
+      assert {:ok, _admitted} =
+               Sanctum.DeviceUnlock.admit(
+                 instance(),
+                 client_id,
+                 Devices.answer(request, member.device),
+                 :tunnel,
+                 member.peer
+               )
+
+      assert %{id: id, standing: "active"} = install!(member.peer)
+      assert id == row.id
+    end
+
+    test "a removal between the hello and its answer refuses it, and the row goes",
+         %{member: member} do
+      :ok = restored!()
+      client_id = Prima.UUID7.generate_id("pcl")
+
+      {:ok, request} =
+        Sanctum.DeviceUnlock.hello(
+          instance(),
+          client_id,
+          Devices.hello(member.account, member.device, nil),
+          :tunnel,
+          member.peer
+        )
+
+      :ok = remove!(member)
+
+      assert {:error, {:not_invited, _name}} =
+               Sanctum.DeviceUnlock.admit(
+                 instance(),
+                 client_id,
+                 Devices.answer(request, member.device),
+                 :tunnel,
+                 member.peer
+               )
+
+      assert standings(member.peer) == ["revoked"]
+    end
+
+    test "a chat's invitation in the returning hello lists the installation anew",
+         %{admin: admin, member: member} do
+      {:ok, thread} = Sanctum.SharedThreads.create(instance(), admin.user.id, "Restore chat")
+      :ok = restored!()
+      {:ok, %{code: code}} = Sanctum.Invitations.create(context(admin), thread.id, nil)
+
+      assert {:ok, _admitted} = admit(member, {:invitation, code})
+      assert Enum.sort(standings(member.peer)) == ["active", "suspended"]
+      assert {:standing, _row} = Link.reach(instance(), member.peer)
+    end
+
+    test "of two rows of one key, a newer one removed on Devices keeps the older one out",
+         %{admin: admin, member: member} do
+      :ok = restored!()
+      assert {:ok, _admitted} = admit(member, {:invitation, invite!(admin)})
+      new = Enum.find(installs(member.peer), &(&1.standing == "active"))
+      actor = Prima.Actor.in_athanor(instance(), People.athanor!(member.user.id).id)
+      {:ok, _removed} = Arca.PairedClients.remove(actor, new.id)
+      :ok = Link.changed_all(instance())
+
+      assert Link.reach(instance(), member.peer) == :refused
+      assert {:error, :link_refused} = admit(member, nil)
+      assert Enum.sort(standings(member.peer)) == ["removed", "suspended"]
+    end
+
+    test "after a second restore that found two rows of one key, the newest comes back",
+         %{admin: admin, member: member} do
+      :ok = restored!()
+      assert {:ok, _admitted} = admit(member, {:invitation, invite!(admin)})
+      newest = Enum.find(installs(member.peer), &(&1.standing == "active"))
+      :ok = restored!()
+      assert standings(member.peer) == ["suspended", "suspended"]
+
+      assert {:ok, _admitted} = admit(member, nil)
+      assert %{standing: "active"} = Enum.find(installs(member.peer), &(&1.id == newest.id))
+      assert {:standing, id} = Link.reach(instance(), member.peer)
+      assert id == newest.id
+    end
+  end
 end

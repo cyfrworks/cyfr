@@ -437,6 +437,40 @@ defmodule PrismWeb.SystemLayerRestoreTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    # F1 (review 3079): a prompt open here while another screen re-enables
+    # its key closes with its row, its record withdrawn, and the checklist
+    # says it was done already, never that its approval was withdrawn.
+    test "a prompt asking here closes with its row as another screen re-enables the key",
+         %{view: view, user: user, athanor: athanor, ids: ids} do
+      item = &~s([data-test="restore-checklist-item"][data-id="#{&1}"])
+      reenable!(view, "key.reenable", ids.key)
+      assert [%{ref: ref}] = pending_records(user.user_id)
+      assert open_prompt(view) != nil
+
+      elsewhere = %{Sanctum.TestContext.local() | athanor_id: athanor.id, user_id: user.user_id}
+      args = %{"action" => "reenable", "key_id" => ids.key}
+
+      assert {:ok, %{reenabled: %{suspended: false}}} =
+               Sanctum.TestContext.confirming(
+                 elsewhere,
+                 &Sanctum.Provider.handle("key", &1, args)
+               )
+
+      wait_until(fn -> not has_element?(view, item.(ids.key)) end, 2_000, "the row leaving")
+      wait_until(fn -> open_prompt(view) == nil end, 2_000, "the prompt closing with its row")
+
+      assert has_element?(
+               view,
+               ~s([data-test="restore-checklist-notice"]),
+               "That API key was re-enabled already."
+             )
+
+      refute render(view) =~ "approval was withdrawn"
+      assert %{state: "cancelled"} = Enum.find(pending_records(user.user_id), &(&1.ref == ref))
+      assert has_element?(view, item.(ids.webhook))
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     test "a dismissed re-enable cancels its record and changes nothing",
          %{view: view, user: user, ids: ids} do
       reenable!(view, "webhook.reenable", ids.webhook)
@@ -446,6 +480,47 @@ defmodule PrismWeb.SystemLayerRestoreTest do
       assert [%{state: "cancelled"}] = pending_records(user.user_id)
       assert row!(Arca.Schemas.Webhook, ids.webhook).suspended
       refute_received {:host, {:system_layer, _id, _outcome}}
+      Cyfr.Test.Sandbox.end_views()
+    end
+  end
+
+  # Review 3079, note 1: the backup's door admits everyone it admitted, so
+  # people blocked or removed after the backup are in again; the
+  # administrator's checklist says so once, with the way to People, until
+  # they put it away, and nobody else's says it.
+  describe "the people a restore lets in again" do
+    test "the administrator is told once, above the rows, until they put it away",
+         %{conn: conn} do
+      admin = test_user()
+      {:ok, _} = Sanctum.TestContext.ensure_platform(admin.user_id)
+      member = test_user()
+      _before = log_in_user(conn, admin)
+      athanor = seated_athanor()
+
+      {:ok, _marked} =
+        Arca.SecurityTransitions.mark_restore(
+          Prima.Actor.system(Arca.Test.SuiteBoot.instance()),
+          :none
+        )
+
+      {:ok, _restored} =
+        Arca.SecurityTransitions.restore(Arca.Test.SuiteBoot.instance(), slot: :none)
+
+      said = ~s([data-test="restore-checklist-people"])
+      view = host!(log_in_user(build_conn(), admin), athanor)
+
+      assert view |> element(said <> " p") |> render() =~
+               "People blocked or removed after this backup are in again. Look through People."
+
+      assert has_element?(view, said <> ~s( a[href$="/settings/people"]), "Open People")
+
+      theirs = host!(log_in_user(build_conn(), member), seated_athanor())
+      refute has_element?(theirs, said)
+
+      view |> element(~s([data-test="restore-people-put-away"])) |> render_click()
+      refute has_element?(view, said)
+      again = host!(log_in_user(build_conn(), admin), athanor)
+      refute has_element?(again, said)
       Cyfr.Test.Sandbox.end_views()
     end
   end

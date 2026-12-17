@@ -207,8 +207,10 @@ defmodule Arca.SecurityTransitions do
   # (the moduledoc's "The deadline").
   @deadline_ms 60_000
   @open_confirmation ~w(pending confirmed)
-  # The declared restore's marker (`mark_restore/2`, `restore/2`).
+  # The declared restore's marker (`mark_restore/2`, `restore/2`), and the
+  # id of the last one consumed (`last_restore/1`).
   @restore_marker "restore_pending"
+  @restore_last "restore_last"
 
   @typedoc "The caller's policy over the locked rows."
   @type verify :: (map() -> :ok | {:error, term()})
@@ -946,6 +948,24 @@ defmodule Arca.SecurityTransitions do
 
   def restore_checklist(%Prima.Actor{}, _user_id), do: {:error, :cross_tenant}
 
+  @doc """
+  The id of the last declared restore this file consumed, `{:ok, nil}`
+  for none: what an administrator is told of once
+  (`Sanctum.Pairing.restore_checklist/1`). Read by the platform system
+  actor alone.
+  """
+  @spec last_restore(Prima.Actor.t()) ::
+          {:ok, String.t() | nil} | {:error, :cross_tenant | :database_error | :instance_closed}
+  def last_restore(%Prima.Actor{scope: :platform, system: true} = actor) do
+    case Arca.ServerMetaStorage.get(actor.instance, @restore_last) do
+      {:ok, restore_id} -> {:ok, restore_id}
+      {:error, :not_found} -> {:ok, nil}
+      {:error, _unanswered} = refusal -> refusal
+    end
+  end
+
+  def last_restore(%Prima.Actor{}), do: {:error, :cross_tenant}
+
   defp declared_restore(instance, slot) do
     with :ok <- slot_holds(slot) do
       case lock_marker() do
@@ -1049,6 +1069,11 @@ defmodule Arca.SecurityTransitions do
       Arca.Repo.delete_all(
         from(m in ServerMeta, where: m.key == ^@restore_marker and m.value == ^restore_id)
       )
+
+    # The last restore is remembered by its id alone, for what the
+    # administrator is told of it once (`last_restore/1`).
+    _replaced = Arca.Repo.delete_all(from(m in ServerMeta, where: m.key == ^@restore_last))
+    {:ok, :recorded} = Arca.ServerMetaStorage.put_new(@restore_last, restore_id)
 
     Map.merge(runs, %{
       restore_id: restore_id,

@@ -139,6 +139,10 @@ defmodule Sanctum.Pairing do
   alias Sanctum.{Context, DeviceCerts}
   alias Sanctum.Consent.Authz
 
+  # The administrator's preference naming the last restore whose people
+  # they were told of and put away (`put_away_people/2`).
+  @people_seen "restore_people_seen"
+
   @table %{
     grant: :session,
     approval: :session,
@@ -728,19 +732,63 @@ defmodule Sanctum.Pairing do
   key or webhook of theirs is suspended and no vault entry of theirs
   waits to be rotated: only a declared restore suspends one or marks one
   so (`Arca.StatusTransitions`).
+
+  A platform administrator's names besides, once, the last restore
+  (`people`, its id): the backup's door admits everyone it admitted, so
+  people blocked or removed after the backup are in again, which the
+  administrator is told until they put it away (`put_away_people/2`).
   """
   @spec restore_checklist(Context.t()) ::
           {:ok, map() | nil} | {:error, :unauthenticated | :unavailable}
-  def restore_checklist(%Context{instance: instance, user_id: user_id})
+  def restore_checklist(%Context{instance: instance, user_id: user_id} = ctx)
       when is_binary(user_id) and user_id != "" do
-    case Arca.SecurityTransitions.restore_checklist(Prima.Actor.system(instance), user_id) do
-      {:ok, %{api_keys: [], webhooks: [], vault_entries: []}} -> {:ok, nil}
-      {:ok, list} -> {:ok, list}
+    with {:ok, list} <-
+           Arca.SecurityTransitions.restore_checklist(Prima.Actor.system(instance), user_id),
+         {:ok, people} <- people_notice(ctx) do
+      case Map.put(list, :people, people) do
+        %{api_keys: [], webhooks: [], vault_entries: [], people: nil} -> {:ok, nil}
+        list -> {:ok, list}
+      end
+    else
       {:error, _unanswered} -> {:error, :unavailable}
     end
   end
 
   def restore_checklist(%Context{}), do: {:error, :unauthenticated}
+
+  @doc """
+  The platform administrator puts away what their checklist says of the
+  restore `restore_id` (`restore_checklist/1`'s `people`): it is said no
+  more to them.
+  """
+  @spec put_away_people(Context.t(), String.t()) :: :ok | {:error, :unavailable}
+  def put_away_people(%Context{instance: instance, user_id: user_id, platform_admin: true}, id)
+      when is_binary(user_id) and is_binary(id) do
+    with {:ok, user} <- Sanctum.Tenancy.Users.get(instance, user_id),
+         {:ok, _user} <- Sanctum.Tenancy.Users.put_prefs(instance, user, %{@people_seen => id}) do
+      :ok
+    else
+      _unanswered -> {:error, :unavailable}
+    end
+  end
+
+  def put_away_people(%Context{}, _id), do: {:error, :unavailable}
+
+  # The last restore, for a platform administrator who has not put it away.
+  defp people_notice(%Context{instance: instance, user_id: user_id, platform_admin: true}) do
+    with {:ok, restore_id} when is_binary(restore_id) <-
+           Arca.SecurityTransitions.last_restore(Prima.Actor.system(instance)),
+         {:ok, user} <- Sanctum.Tenancy.Users.get(instance, user_id) do
+      if Sanctum.Tenancy.Users.prefs(user)[@people_seen] == restore_id,
+        do: {:ok, nil},
+        else: {:ok, restore_id}
+    else
+      {:ok, nil} -> {:ok, nil}
+      {:error, _unanswered} = refusal -> refusal
+    end
+  end
+
+  defp people_notice(%Context{}), do: {:ok, nil}
 
   # ---------------------------------------------------------------------------
   # The action table

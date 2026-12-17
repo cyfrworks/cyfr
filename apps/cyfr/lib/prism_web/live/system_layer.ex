@@ -196,7 +196,9 @@ defmodule PrismWeb.SystemLayer do
   reports nothing to the page. Once the record reads confirmed the layer
   makes the change again with the secret it holds, closes the prompt and
   reads the checklist again. A re-enable that finds its item running
-  already, done on another screen meanwhile, says so and its row goes; any
+  already, done on another screen meanwhile, says so and its row goes,
+  and a prompt still asking for it closes with the row, its record
+  withdrawn; any
   other refusal is shown as its sentence, in the prompt or, for the first
   dispatch, in the checklist. The listener hears the athanor's API keys
   and webhooks change, and the checklist is read again then, so it
@@ -1788,6 +1790,15 @@ defmodule PrismWeb.SystemLayer do
     end)
   end
 
+  # The administrator puts away what the checklist says of the people a
+  # restore let in again; it is said no more to them.
+  def handle_event("restore_people_put_away", %{"id" => id}, socket) when is_binary(id) do
+    CyfrWeb.ContextGuard.guard(socket, fn socket ->
+      _put = Sanctum.Pairing.put_away_people(socket.assigns.context, id)
+      {:noreply, load_checklist(socket)}
+    end)
+  end
+
   # A re-enable from the restore checklist: the operation is one of the
   # two and the item one the checklist lists here (`RestoreChecklist`).
   def handle_event("restore_reenable", %{"operation" => operation, "id" => id}, socket)
@@ -2589,8 +2600,53 @@ defmodule PrismWeb.SystemLayer do
 
   defp load_checklist(socket), do: socket
 
-  defp checklist_stale(%{assigns: %{restore_checklist: %{}}} = socket), do: load_checklist(socket)
+  defp checklist_stale(%{assigns: %{restore_checklist: %{}}} = socket),
+    do: socket |> load_checklist() |> done_elsewhere()
+
   defp checklist_stale(socket), do: socket
+
+  # A re-enable still asked here whose item another screen re-enabled
+  # meanwhile: its record is withdrawn and its prompt closes with its row,
+  # and the checklist says it was done already.
+  defp done_elsewhere(socket) do
+    Enum.reduce(socket.assigns.reenabling, socket, fn
+      {prompt_id, {:restore_reenable, operation, id}}, socket ->
+        if left?(socket, operation, id) and running?(socket, operation, id) do
+          socket
+          |> drop_prompt_asks(prompt_id, cancel: true)
+          |> forget_reenable(prompt_id)
+          |> close_prompt(prompt_id)
+          |> assign(:restore_notice, RestoreChecklist.done_already(operation))
+        else
+          socket
+        end
+
+      _other, socket ->
+        socket
+    end)
+  end
+
+  defp left?(socket, operation, id),
+    do:
+      RestoreChecklist.request(
+        socket.assigns.restore_checklist,
+        operation,
+        id,
+        context_athanor(socket)
+      ) == :error
+
+  # Whether the item `id` runs now, read as its owner lists it: not revoked
+  # and not suspended, re-enabled on another screen.
+  defp running?(socket, "key.reenable", id),
+    do: listed_running?(Ops.call_tool(socket, "key.list", %{}), :keys, id)
+
+  defp running?(socket, "webhook.reenable", id),
+    do: listed_running?(Ops.call_tool(socket, "webhook.list", %{}), :webhooks, id)
+
+  defp listed_running?({:ok, %{} = answer}, list, id),
+    do: Enum.any?(Map.get(answer, list, []), &(&1[:id] == id and &1[:suspended] == false))
+
+  defp listed_running?(_unread, _list, _id), do: false
 
   # Each athanor the checklist's items sit in, and the page's own, by its
   # route and the name the person knows it by: where an item is
@@ -2731,12 +2787,23 @@ defmodule PrismWeb.SystemLayer do
           Ops.call_tool(socket, "confirmation.cancel", %{"ref" => ref})
         end
 
-        socket
-        |> drop_prompt_asks(prompt.id)
-        |> assign(
-          :error,
-          "This page no longer lists it, so its approval was withdrawn. Nothing was changed."
-        )
+        # Done on another screen before this yes: said so, the prompt
+        # closed; anything else that took the row withdraws the approval.
+        if running?(socket, operation, id) do
+          socket
+          |> drop_prompt_asks(prompt.id)
+          |> forget_reenable(prompt.id)
+          |> advance()
+          |> load_checklist()
+          |> assign(:restore_notice, RestoreChecklist.done_already(operation))
+        else
+          socket
+          |> drop_prompt_asks(prompt.id)
+          |> assign(
+            :error,
+            "This page no longer lists it, so its approval was withdrawn. Nothing was changed."
+          )
+        end
     end
   end
 
