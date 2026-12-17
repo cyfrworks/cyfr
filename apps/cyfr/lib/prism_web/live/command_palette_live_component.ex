@@ -277,17 +277,19 @@ defmodule PrismWeb.CommandPaletteLiveComponent do
 
   defp nav_items(mode, administrator?) do
     for item <- PrismWeb.Nav.items(mode, administrator?),
-        do: nav_item(item.label, item.path, item.icon)
+        do: nav_item(item.label, item.path, item.icon, Map.get(item, :words, []))
   end
 
-  defp nav_item(label, path, icon) do
+  # A page is found by its name, its path and what it does (`PrismWeb.Nav`'s
+  # `words`).
+  defp nav_item(label, path, icon, words) do
     %{
       kind: :nav,
       label: label,
       hint: path,
       to: path,
       icon: icon,
-      keywords: [label, path] |> Enum.join(" ") |> String.downcase()
+      keywords: [label, path | words] |> Enum.join(" ") |> String.downcase()
     }
   end
 

@@ -2827,10 +2827,14 @@ defmodule PrismWeb.SystemLayer do
                   else: "min-w-0 text-lg font-semibold [overflow-wrap:anywhere] focus:outline-none"
               }
             >
-              <%= if @shown.kind == :question do %>
-                <Question.headline subject={@shown.subject} />
-              <% else %>
-                {title(@shown)}
+              <%= cond do %>
+                <% @shown.kind == :question -> %>
+                  <Question.headline subject={@shown.subject} />
+                <% @shown.kind == :ask and @shown.subject[:made_at] != nil -> %>
+                  {String.trim_trailing(title(@shown), "?")} made
+                  <.local_time at={@shown.subject.made_at} clock />?
+                <% true -> %>
+                  {title(@shown)}
               <% end %>
             </h2>
             <%!-- Every card's ×, for a finger as for Escape: what still
@@ -3436,7 +3440,7 @@ defmodule PrismWeb.SystemLayer do
         phx-target={@myself}
         phx-value-id={@prompt.id}
         data-test="ask-act"
-        class={button_class(:danger)}
+        class={button_class(if @prompt.subject[:safe], do: true, else: :danger)}
       >
         {@prompt.subject.label}
       </button>
@@ -3478,6 +3482,8 @@ defmodule PrismWeb.SystemLayer do
   defp no(%{kind: :request, subject: subject}, nil)
        when not is_map_key(subject, :refused) and not is_map_key(subject, :done),
        do: no_button("request_refuse", "Refuse")
+
+  defp no(%{kind: :ask, subject: %{keep: true}}, _panel), do: no_button("dismiss", "Keep it")
 
   defp no(%{kind: kind}, _panel) when kind in [:credential_entry, :share, :ask],
     do: no_button("dismiss", "Cancel")

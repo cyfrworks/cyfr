@@ -257,6 +257,7 @@ defmodule Sanctum.Newcomer do
            |> promoted() do
       Sanctum.Link.changed_all(instance)
       granted(instance, {:setup, digest}, user)
+      :ok = Sanctum.Notify.people_changed(instance)
       {:ok, user}
     end
   end
@@ -504,6 +505,7 @@ defmodule Sanctum.Newcomer do
     granted(instance, admission, person)
     announced(instance, admission, person)
     filled(instance, person)
+    :ok = Sanctum.Notify.people_changed(instance)
 
     case Users.get(instance, person.id) do
       {:ok, user} -> {:ok, %{person: user}}

@@ -433,6 +433,39 @@ defmodule PrismWeb.LinkScreensTest do
       refute render(other) =~ Link.code(peer).code
       Cyfr.Test.Sandbox.end_views()
     end
+
+    # The list is of the people who are in: someone removed leaves it at
+    # once, on the page that removed them and on every administrator's.
+    test "a person removed leaves the administrator's list of installations at once",
+         %{conn: conn} do
+      ops = test_user()
+      {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
+      Sanctum.Test.People.admit!(ops.user_id)
+      ada = test_user()
+      :ok = record_namespace!(ada)
+      Sanctum.Test.People.admit!(ada.user_id)
+      ada_athanor = Sanctum.Test.People.athanor!(ada.user_id)
+      {_row, peer} = install!(ada.user_id, ada_athanor.id)
+      link!(@link)
+      :ok = Link.reconcile(Arca.Test.SuiteBoot.instance(), %{peer => "relay"})
+
+      {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings/people")
+
+      wait_until(
+        fn -> has_element?(view, ~s([data-test="install-person"]), "@" <> ada.namespace) end,
+        2_000,
+        "ada's installation"
+      )
+
+      row = ~s([data-test="person"][data-id="#{ada.user_id}"])
+      view |> element(row <> ~s( [data-test="person-menu"])) |> render_click()
+      view |> element(row <> ~s( [data-test="person-remove"])) |> render_click()
+      answer_ask(view)
+
+      refute has_element?(view, ~s([data-test="install-person"]), "@" <> ada.namespace)
+      refute render(view) =~ Link.code(peer).code
+      Cyfr.Test.Sandbox.end_views()
+    end
   end
 
   describe "the Devices panel" do

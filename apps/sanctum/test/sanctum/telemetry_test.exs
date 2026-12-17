@@ -156,16 +156,16 @@ defmodule Sanctum.TelemetryTest do
       assert_receive {:announced, [:cyfr, :sanctum, :notify], %{count: 1},
                       %{athanor_id: "ath_1", kind: :athanor_changed, payload: %{name: "x"}}}
 
-      :ok = Sanctum.Notify.allowlist_changed(instance)
+      :ok = Sanctum.Notify.people_changed(instance)
 
       assert_receive {:announced, [:cyfr, :sanctum, :notify], _,
-                      %{athanor_id: nil, kind: :allowlist_changed, payload: %{}}}
+                      %{athanor_id: nil, kind: :people_changed, payload: %{}}}
     end
 
     test "the tray's vocabulary is closed and is the kind type's" do
       assert Sanctum.Notify.kinds() == [
                :athanor_changed,
-               :allowlist_changed,
+               :people_changed,
                :execution_finished,
                :execution_failed,
                :schedule_failed,

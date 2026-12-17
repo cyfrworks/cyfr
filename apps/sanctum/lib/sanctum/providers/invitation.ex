@@ -77,7 +77,7 @@ defmodule Sanctum.Providers.Invitation do
           planes: [:external],
           destroys: "invitation_id",
           words: %{
-            title: "Revoke the invitation",
+            title: "Cancel the invitation",
             sentence: "Its link admits no one from now on."
           },
           answers: [
@@ -95,7 +95,13 @@ defmodule Sanctum.Providers.Invitation do
             )
           ]
         ),
-        Operation.new("invitation", "list", "List invitations", [],
+        Operation.new(
+          "invitation",
+          "list",
+          "List invitations",
+          [
+            Arg.new("pending", :boolean, description: "true: only those still to be used (list)")
+          ],
           kind: :read,
           planes: [:external],
           answers: [
@@ -137,6 +143,11 @@ defmodule Sanctum.Providers.Invitation do
       text.("state", required: true, enum: states),
       text.("issued_by", required: true, description: "The issuer's user id"),
       text.("expires_at", required: true, description: "ISO 8601"),
+      text.("made_at", required: true, description: "When it was made, ISO 8601"),
+      text.("used_by",
+        description: "Who came in by it, by the name they are shown by, once it was used"
+      ),
+      text.("used_at", description: "When it was used, ISO 8601"),
       text.("thread_id", description: "The shared thread it seats the newcomer in"),
       text.("thread_title", description: "That thread's title, when the caller sits in it"),
       text.("name", description: "The @name of the one person it is for")
@@ -162,13 +173,13 @@ defmodule Sanctum.Providers.Invitation do
       {:ok,
        %{
          invitation: render(invitation),
-         message: "#{invitation_named(invitation)} is revoked: its link admits no one."
+         message: "#{invitation_named(invitation)} is cancelled: its link admits no one."
        }}
     end
   end
 
-  def handle(%Context{} = ctx, %{"action" => "list"}) do
-    with {:ok, invitations} <- Invitations.list(ctx) do
+  def handle(%Context{} = ctx, %{"action" => "list"} = args) do
+    with {:ok, invitations} <- Invitations.list(ctx, pending: args["pending"] == true) do
       {:ok, %{invitations: Enum.map(invitations, &render/1), count: length(invitations)}}
     end
   end
@@ -224,5 +235,9 @@ defmodule Sanctum.Providers.Invitation do
   defp invitation_named(%{name: name}) when is_binary(name), do: "The invitation for #{name}"
   defp invitation_named(_unnamed), do: "The invitation"
 
-  defp render(invitation), do: Map.update!(invitation, :expires_at, &DateTime.to_iso8601/1)
+  defp render(invitation) do
+    for {key, %DateTime{} = at} <- invitation,
+        into: invitation,
+        do: {key, DateTime.to_iso8601(at)}
+  end
 end

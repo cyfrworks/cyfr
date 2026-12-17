@@ -37,7 +37,7 @@ defmodule PrismWeb.LoginLive do
   goes on by itself. A confirmation's answer that changed nothing, its
   request no longer waiting (a tab left over after the request was
   answered, cancelled or ended), sends a browser whose session still
-  stands, as `session_caller/4` reads it, to CYFR with that sentence as
+  stands, as `PrismWeb.AuthHelpers.session_caller/4` reads it, to CYFR with that sentence as
   its notice; a browser whose session ended is told it here, on the
   sign-in page.
   A registry signature is completed here first, under the session it was
@@ -75,11 +75,15 @@ defmodule PrismWeb.LoginLive do
   at 3 seconds; one that fails in any way or answers late says and records
   nothing, and the act's success shows. Continue records only for the
   person whose session still stands, checked again as an answer is
-  (`session_caller/1`); a session ended meanwhile records nothing and
+  (`PrismWeb.AuthHelpers.session_caller/4`); a session ended meanwhile records nothing and
   goes to the sign-in.
 
+  Where only an invitation lets a newcomer in (the switch is off), the
+  page says so beside **Get your @name**, before anyone makes an @name
+  for a CYFR that would refuse it.
+
   A CYFR with no person yet offers nothing but the way to set up. A
-  browser whose session stands (`session_caller/4`, read at mount) is told
+  browser whose session stands (`PrismWeb.AuthHelpers.session_caller/4`, read at mount) is told
   it is signed in, with the way on to CYFR, and offered no sign-in.
 
   **The directory it names.** The page's root carries this CYFR's
@@ -100,7 +104,7 @@ defmodule PrismWeb.LoginLive do
 
   require Logger
 
-  alias PrismWeb.Ops
+  alias PrismWeb.{AuthHelpers, Ops}
 
   # Requests per address: the page is reached over the LiveView socket,
   # which passes no rate-limit plug, so this is its per-address bound, one
@@ -125,7 +129,7 @@ defmodule PrismWeb.LoginLive do
     # The CYFR the route admitted: read here, where `connect_info` is
     # readable, and carried for the page's events and tasks.
     instance = CyfrWeb.Ingress.instance!(socket)
-    bindings = bindings(session, instance)
+    bindings = AuthHelpers.bindings(session, instance)
     entry = CyfrWeb.ContextGuard.entry(socket)
     peer = CyfrWeb.ContextGuard.peer(socket)
 
@@ -144,14 +148,20 @@ defmodule PrismWeb.LoginLive do
      |> assign(:peer, peer)
      # A browser whose session stands is told so in place of the sign-in,
      # with the way on; an answer handed here is still taken under it.
-     |> assign(:signed_in, match?({:ok, _}, session_caller(instance, bindings, entry, peer)))
+     |> assign(
+       :signed_in,
+       match?({:ok, _}, AuthHelpers.session_caller(instance, bindings, entry, peer))
+     )
      # `connect_info` is readable only here, so the address a request is
      # charged to is captured at mount and carried.
-     |> assign(:client_ip, PrismWeb.AuthHelpers.socket_client_ip(socket))
+     |> assign(:client_ip, AuthHelpers.socket_client_ip(socket))
      # The browser and system the session it signs in records.
      |> assign(:user_agent, if(connected?(socket), do: get_connect_info(socket, :user_agent)))
      |> assign(:page_title, "Sign in")
      |> assign(:set_up, set_up?(instance))
+     # Whether only an invitation lets a newcomer in, said before anyone
+     # gets an @name for a CYFR that would refuse them.
+     |> assign(:invitation_only, Sanctum.Door.invitation_only?(instance))
      # True while an answer handed here is checked, and a registry
      # signature it carries sent.
      |> assign(:checking, false)
@@ -167,20 +177,6 @@ defmodule PrismWeb.LoginLive do
      |> assign(:error, error_from_params(params)), layout: false}
   end
 
-  # Every binding this browser's session cookie holds. The session is
-  # held by its row key (`Sanctum.Session.token_hash/1`), never its token,
-  # since a socket's assigns print in its crash reports; a cookie another
-  # CYFR issued holds none here (`CyfrWeb.SessionCookie.token/2`).
-  defp bindings(session, instance) do
-    token = CyfrWeb.SessionCookie.token(session, instance)
-
-    [{:browser, session["_csrf_token"]}] ++
-      if(is_binary(token) and token != "",
-        do: [{:session, Sanctum.Session.token_hash(token)}],
-        else: []
-      )
-  end
-
   @impl true
   def handle_event("sign_in", _params, socket), do: {:noreply, hop(socket, :sign)}
   def handle_event("create", _params, socket), do: {:noreply, hop(socket, {:new, nil})}
@@ -191,7 +187,7 @@ defmodule PrismWeb.LoginLive do
   def handle_event("registered_seen", _params, %{assigns: %{registered: %{} = done}} = socket) do
     %{instance: instance, bindings: bindings, entry: entry, peer: peer} = socket.assigns
 
-    case session_caller(instance, bindings, entry, peer) do
+    case AuthHelpers.session_caller(instance, bindings, entry, peer) do
       {:ok, ctx} ->
         with %{user_id: user_id, version: version} when user_id == ctx.user_id <- done.terms,
              do: record_seen(instance, user_id, version)
@@ -246,13 +242,14 @@ defmodule PrismWeb.LoginLive do
     end
   end
 
-  defp answered(socket, {:ok, %{purpose: :sign_in, session_token: token}}) do
+  defp answered(socket, {:ok, %{purpose: :sign_in, session_token: token} = done}) do
     ticket =
       mint_ticket(
         socket.assigns.instance,
         token,
         socket.assigns.browser_binding,
-        socket.assigns.entry
+        socket.assigns.entry,
+        landing(socket.assigns.instance, done)
       )
 
     redirect(socket, to: ~p"/auth/passkey/complete/#{ticket}")
@@ -341,7 +338,7 @@ defmodule PrismWeb.LoginLive do
       # A sign-in begun in a tab whose binding another tab's sign-in
       # replaced: this browser holds a session now, which is said.
       {:error, :answer_refused} = refused ->
-        if match?({:ok, _}, session_caller(instance, bindings, entry, peer)),
+        if match?({:ok, _}, AuthHelpers.session_caller(instance, bindings, entry, peer)),
           do: {:error, :signed_in_already},
           else: refused
 
@@ -350,7 +347,7 @@ defmodule PrismWeb.LoginLive do
       # a browser whose session still stands: the person is signed in and
       # was not signing in, so they go to CYFR with the sentence.
       {:error, :not_pending} = refused ->
-        if match?({:ok, _}, session_caller(instance, bindings, entry, peer)),
+        if match?({:ok, _}, AuthHelpers.session_caller(instance, bindings, entry, peer)),
           do: {:changed_nothing, :not_pending},
           else: refused
 
@@ -363,7 +360,7 @@ defmodule PrismWeb.LoginLive do
   # did, the DNS `record` a claim answered, and the `terms` notice, which
   # comes only with a completed act.
   defp registered(instance, bindings, entry, peer, outcome) do
-    with {:ok, ctx} <- session_caller(instance, bindings, entry, peer),
+    with {:ok, ctx} <- AuthHelpers.session_caller(instance, bindings, entry, peer),
          {:ok, result} <- Compendium.complete_registry(ctx, outcome) do
       record = record(outcome.registry_request, result)
 
@@ -472,28 +469,6 @@ defmodule PrismWeb.LoginLive do
     end
   end
 
-  # The caller a registry signature completes under: the session its
-  # request was bound to, read from the store when the answer arrives, as
-  # a holder of a session's row key reads it (`Sanctum.Session.load_by_hash/3`),
-  # then established at this page's entry, through the console's door
-  # (`Prima.Via`), and held to the person's standing as a session is.
-  defp session_caller(instance, bindings, entry, peer) do
-    with {:session, hash} <- List.keyfind(bindings, :session, 0, {:error, :unauthenticated}),
-         {:ok, stored} <- stored_session(instance, hash),
-         {:ok, ctx} <-
-           Sanctum.Caller.establish_context(stored, entry: entry, peer: peer, via: :screen) do
-      Sanctum.Caller.revalidate_session(ctx)
-    end
-  end
-
-  defp stored_session(instance, hash) do
-    case Sanctum.Session.load_by_hash(instance, hash, :screen) do
-      {:ok, ctx} -> {:ok, ctx}
-      {:error, :invalid_session} -> {:error, :unauthenticated}
-      {:error, _unanswered} -> {:error, :unavailable}
-    end
-  end
-
   defp field(result, key) when is_map(result),
     do: Map.get(result, key, Map.get(result, Atom.to_string(key)))
 
@@ -566,17 +541,30 @@ defmodule PrismWeb.LoginLive do
   # Without the binding the ticket would be a bearer credential for a
   # whole session. Its key names this CYFR, so the ticket is found at no
   # other's address.
-  defp mint_ticket(instance, token, browser_binding, entry) do
+  defp mint_ticket(instance, token, browser_binding, entry, to) do
     ticket = Base.url_encode64(:crypto.strong_rand_bytes(32), padding: false)
 
     Arca.Cache.put(
       PrismWeb.PasskeyController.ticket_key(instance, ticket),
-      %{session_token: token, browser_binding: browser_binding, entry: entry},
+      %{session_token: token, browser_binding: browser_binding, entry: entry, to: to},
       @ticket_ttl_ms
     )
 
     ticket
   end
+
+  # Where a sign-in lands: the chat its invitation named, open before the
+  # person, where they sit in it; else CYFR (`nil`).
+  defp landing(instance, %{invited_to: thread_id, user: %{id: user_id}}) do
+    with {:ok, _seated} <- Sanctum.SharedThreads.get(instance, user_id, thread_id),
+         {:ok, athanor} <- Sanctum.Tenancy.Athanors.get_by_owner(instance, user_id) do
+      PrismWeb.DesktopLive.chat_path(Sanctum.Tenancy.Athanors.route_slug(athanor), thread_id)
+    else
+      _elsewhere -> nil
+    end
+  end
+
+  defp landing(_instance, _done), do: nil
 
   # Whether anyone is here yet: a CYFR with no person is set up by its
   # first person, through the setup link. A store that cannot answer shows
@@ -781,6 +769,13 @@ defmodule PrismWeb.LoginLive do
             >
               Sign in with your @name
             </button>
+            <p
+              :if={@invitation_only}
+              data-test="invitation-only"
+              class="text-sm text-gray-400 text-center"
+            >
+              Only people with an invitation can join this CYFR.
+            </p>
             <button
               type="button"
               phx-click="create"

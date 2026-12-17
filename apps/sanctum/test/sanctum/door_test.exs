@@ -504,6 +504,52 @@ defmodule Sanctum.DoorTest do
     end
   end
 
+  describe "a removal asked about what it showed" do
+    defp remove(args) do
+      operator =
+        Sanctum.Context.build(
+          instance: instance(),
+          user_id: "usr_operator",
+          authenticated: true,
+          via: :screen
+        )
+
+      Sanctum.Provider.handle("door", operator, Map.put(args, "action", "remove"))
+    end
+
+    # Each refusal says what is so now, true for every caller that sent
+    # what it was shown: a Remove, a Cancel, an Unblock.
+    test "is refused, removing nothing, saying what is so now" do
+      waiting = identifier(60)
+      {:ok, allow} = Store.allow(instance(), "identifier", waiting, "ops")
+      {:ok, deny} = Store.deny(instance(), "identifier", identifier(61), "ops")
+
+      for {args, sentence} <- [
+            {%{"id" => allow.id, "effect" => "allow", "resolved" => "here"},
+             "Whom this entry names has left since you were asked, so nothing was removed"},
+            {%{"id" => deny.id, "effect" => "deny", "resolved" => "here"},
+             "Whom this entry names has left since you were asked, so nothing was removed"},
+            {%{"id" => allow.id, "effect" => "allow", "open" => true},
+             "Only people with an invitation can join now, which was not so when you were " <>
+               "asked, so nothing was removed"}
+          ] do
+        assert {:error, {:conflict, ^sentence}} = remove(args)
+      end
+
+      {:ok, _} = Store.allow(instance(), "wildcard", "*", "ops")
+
+      assert {:error, {:conflict, sentence}} =
+               remove(%{"id" => allow.id, "effect" => "allow", "open" => false})
+
+      assert sentence ==
+               "Anyone with this CYFR's link can join now, which they could not when you were " <>
+                 "asked, so nothing was removed"
+
+      assert {:ok, %{effect: "allow"}} = Store.get(instance(), allow.id)
+      assert {:ok, %{effect: "deny"}} = Store.get(instance(), deny.id)
+    end
+  end
+
   describe "an entry made from a handle" do
     # A handle's answer is read at the directory it names: a scripted one.
     setup do
@@ -606,6 +652,36 @@ defmodule Sanctum.DoorTest do
       assert {:ok, %{label: "alice"}} = door("deny", "@alice")
       assert {:ok, shown} = door("deny", x)
       refute Map.has_key?(shown, :label)
+    end
+
+    test "a deny by handle of someone never here takes back the invitations open for that " <>
+           "@name, and says so; another name's stays",
+         %{directory: directory} do
+      {operator, _o} = held_at!(directory, 46)
+      {:ok, _} = Sanctum.TestContext.ensure_platform(operator.id)
+      admin = Sanctum.TestContext.session!(operator.id) |> Map.put(:platform_admin, true)
+      x = account_at!(directory)
+      RegistryStub.handles!(%{"alice" => x}, directory.url)
+
+      invite = fn name ->
+        {:ok, %{invitation: invitation}} = Sanctum.Invitations.create(admin, nil, name)
+        invitation.id
+      end
+
+      [first, second, other] = [invite.("alice"), invite.("alice"), invite.("bob")]
+      revoked = fn id -> Arca.Repo.get!(Arca.Schemas.Invitation, id).revoked_at end
+
+      assert {:ok, %{message: message}} = door("deny", "@alice")
+
+      assert message ==
+               "Sign-in is denied: 0 people signed out, and the 2 invitations for @alice taken back."
+
+      assert %DateTime{} = revoked.(first)
+      assert %DateTime{} = revoked.(second)
+      assert revoked.(other) == nil
+
+      # A deny with none open says nothing more.
+      assert {:ok, %{message: "Sign-in is denied: 0 people signed out."}} = door("deny", "@alice")
     end
 
     test "with the registry down, or a handle no one holds, nothing is written" do

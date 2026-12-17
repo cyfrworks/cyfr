@@ -90,6 +90,11 @@ defmodule Arca.Users do
 
   def list(%Prima.Actor{}, _opts), do: {:error, :cross_tenant}
 
+  defp page_query(:ids, opts, _limit) do
+    ids = Keyword.fetch!(opts, :ids)
+    from(u in User, where: u.id in ^ids, order_by: [asc: u.id])
+  end
+
   defp page_query(nil, opts, limit) do
     offset = opts |> Keyword.get(:offset, 0) |> max(0)
 

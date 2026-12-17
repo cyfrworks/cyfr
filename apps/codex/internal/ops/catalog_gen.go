@@ -3157,6 +3157,10 @@ type DoorRemoveArgs struct {
 	Id string `json:"id"`
 	// The entry's effect as door.list shows it: only an entry still of that effect is removed (remove)
 	Effect string `json:"effect"`
+	// What an allow stood for when its removal was asked about: someone who has not come in (waiting) or a person here (here). One that is the other now is refused and nothing is removed (remove)
+	Resolved Field[string] `json:"resolved,omitzero"`
+	// Whether anyone with this CYFR's link could join when the removal was asked about. Refused, removing nothing, when that changed since (remove)
+	Open Field[bool] `json:"open,omitzero"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.
@@ -3181,8 +3185,10 @@ func (args *DoorRemoveArgs) UnmarshalJSON(data []byte) error {
 
 // DoorSwitchArgs carries arguments for door.switch.
 type DoorSwitchArgs struct {
-	// true: anyone with this CYFR's link can join; false: only people you invite (switch)
+	// true: anyone with this CYFR's link can join; false: only people with an invitation (switch)
 	Open bool `json:"open"`
+	// The switch as it stood when the change was asked about. Where another change made it what was asked meanwhile, it is refused and nothing is written (switch)
+	Resolved Field[string] `json:"resolved,omitzero"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.
@@ -4385,6 +4391,8 @@ func (args *InvitationCreateArgs) UnmarshalJSON(data []byte) error {
 
 // InvitationListArgs carries arguments for invitation.list.
 type InvitationListArgs struct {
+	// true: only those still to be used (list)
+	Pending Field[bool] `json:"pending,omitzero"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.
@@ -11697,6 +11705,8 @@ type DoorDenyAnswer struct {
 	Person Field[string] `json:"person,omitzero"`
 	// How many people were signed out
 	Ejected Int `json:"ejected"`
+	// How many invitations open for the @name the entry is labelled with were cancelled; absent when they could not be read
+	InvitationsCancelled Field[Int] `json:"invitations_cancelled,omitzero"`
 	// The sentence of what it did
 	Message string `json:"message"`
 }
@@ -11893,6 +11903,8 @@ type DoorRemoveAnswer struct {
 	Restored Field[Int] `json:"restored,omitzero"`
 	// Present beside restored
 	Note Field[string] `json:"note,omitzero"`
+	// After the removal, whether whom the entry named may come in now: admitted, still kept out by another entry, or let in by nothing; absent when that could not be read
+	Standing Field[DoorRemoveAnswerStanding] `json:"standing,omitzero"`
 }
 
 // UnmarshalJSON reads a required field's presence and ignores a field it does not name.
@@ -11904,6 +11916,14 @@ func (answer *DoorRemoveAnswer) UnmarshalJSON(data []byte) error {
 	}
 	*answer = DoorRemoveAnswer(value)
 	return nil
+}
+
+// DoorRemoveAnswerStanding is one of "admitted", "denied", "not_allowed".
+type DoorRemoveAnswerStanding string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *DoorRemoveAnswerStanding) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "admitted", "denied", "not_allowed")
 }
 
 // DoorSwitchAnswer is what door.switch answers.
@@ -13609,6 +13629,12 @@ type InvitationCreateAnswerInvitation struct {
 	IssuedBy string `json:"issued_by"`
 	// ISO 8601
 	ExpiresAt string `json:"expires_at"`
+	// When it was made, ISO 8601
+	MadeAt string `json:"made_at"`
+	// Who came in by it, by the name they are shown by, once it was used
+	UsedBy Field[string] `json:"used_by,omitzero"`
+	// When it was used, ISO 8601
+	UsedAt Field[string] `json:"used_at,omitzero"`
 	// The shared thread it seats the newcomer in
 	ThreadId Field[string] `json:"thread_id,omitzero"`
 	// That thread's title, when the caller sits in it
@@ -13660,6 +13686,12 @@ type InvitationListAnswerInvitationsItem struct {
 	IssuedBy string `json:"issued_by"`
 	// ISO 8601
 	ExpiresAt string `json:"expires_at"`
+	// When it was made, ISO 8601
+	MadeAt string `json:"made_at"`
+	// Who came in by it, by the name they are shown by, once it was used
+	UsedBy Field[string] `json:"used_by,omitzero"`
+	// When it was used, ISO 8601
+	UsedAt Field[string] `json:"used_at,omitzero"`
 	// The shared thread it seats the newcomer in
 	ThreadId Field[string] `json:"thread_id,omitzero"`
 	// That thread's title, when the caller sits in it
@@ -13712,6 +13744,12 @@ type InvitationRevokeAnswerInvitation struct {
 	IssuedBy string `json:"issued_by"`
 	// ISO 8601
 	ExpiresAt string `json:"expires_at"`
+	// When it was made, ISO 8601
+	MadeAt string `json:"made_at"`
+	// Who came in by it, by the name they are shown by, once it was used
+	UsedBy Field[string] `json:"used_by,omitzero"`
+	// When it was used, ISO 8601
+	UsedAt Field[string] `json:"used_at,omitzero"`
 	// The shared thread it seats the newcomer in
 	ThreadId Field[string] `json:"thread_id,omitzero"`
 	// That thread's title, when the caller sits in it
@@ -17525,6 +17563,12 @@ type SharedThreadAddAnswerIssuedInvitation struct {
 	IssuedBy string `json:"issued_by"`
 	// ISO 8601
 	ExpiresAt string `json:"expires_at"`
+	// When it was made, ISO 8601
+	MadeAt string `json:"made_at"`
+	// Who came in by it, by the name they are shown by, once it was used
+	UsedBy Field[string] `json:"used_by,omitzero"`
+	// When it was used, ISO 8601
+	UsedAt Field[string] `json:"used_at,omitzero"`
 	// The shared thread it seats the newcomer in
 	ThreadId Field[string] `json:"thread_id,omitzero"`
 	// That thread's title, when the caller sits in it

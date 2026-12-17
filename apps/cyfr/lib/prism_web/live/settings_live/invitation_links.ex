@@ -58,9 +58,15 @@ defmodule PrismWeb.SettingsLive.InvitationLinks do
           else: "Anyone with the link"}</span>
       </:col>
       <:col :let={i} label="Into">{invitation_place(i)}</:col>
+      <:col :let={i} label="Made">
+        <.local_time at={i[:made_at]} clock data-test="invitation-made" />
+      </:col>
       <:col :let={i} label="State">
-        <.badge color={if i[:state] == "pending", do: "green", else: "yellow"}>
-          {i[:state]}
+        <span :if={i[:used_by]} data-test="invitation-used">
+          Used by {i.used_by}, <.local_time at={i.used_at} day />
+        </span>
+        <.badge :if={!i[:used_by]} color={if i[:state] == "pending", do: "green", else: "yellow"}>
+          {state_word(i[:state])}
         </.badge>
       </:col>
       <:col :let={i} label="Expires"><.local_time at={i[:expires_at]} /></:col>
@@ -72,7 +78,7 @@ defmodule PrismWeb.SettingsLive.InvitationLinks do
           phx-value-id={i[:id]}
           data-test="invitation-revoke"
         >
-          Revoke
+          Cancel
         </.button>
       </:col>
     </.table>
@@ -99,6 +105,8 @@ defmodule PrismWeb.SettingsLive.InvitationLinks do
   attr :made, :map, required: true, doc: "what `made/1` answers"
   attr :id, :string, required: true
   attr :class, :string, default: nil
+  attr :close, :string, default: nil, doc: "the event of its Close, where it may be put away"
+  attr :reads, :string, default: nil, doc: "what its newcomer reads, where it seats them"
 
   @doc "The invitation just made (the module doc), shown this once."
   def made_link(assigns) do
@@ -114,11 +122,22 @@ defmodule PrismWeb.SettingsLive.InvitationLinks do
       class={["space-y-3 rounded-lg border border-blue-800 bg-blue-950/30 p-3", @class]}
     >
       <div class="space-y-1">
-        <p class="text-sm font-medium text-gray-100" data-test="invitation-for">
-          {if @made.name,
-            do: "Send this to @" <> @made.name,
-            else: "Send this to the person you invite"}
-        </p>
+        <div class="flex items-start gap-2">
+          <p class="min-w-0 flex-1 text-sm font-medium text-gray-100" data-test="invitation-for">
+            {if @made.name,
+              do: "Send this to @" <> @made.name,
+              else: "Send this to the person you invite"}
+          </p>
+          <.button
+            :if={@close}
+            variant="ghost"
+            phx-click={@close}
+            data-test="invitation-close"
+          >
+            Close
+          </.button>
+        </div>
+        <p :if={@reads} class="text-xs text-gray-300" data-test="invitation-reads">{@reads}</p>
         <p
           id={@id <> "-terms"}
           phx-hook="LocalTimes"
@@ -255,8 +274,8 @@ defmodule PrismWeb.SettingsLive.InvitationLinks do
 
   @doc "The invitations read into the socket, newest first."
   @spec load(Socket.t()) :: Socket.t()
-  def load(socket) do
-    case call_tool(socket, "invitation.list", %{}) do
+  def load(socket, args \\ %{}) do
+    case call_tool(socket, "invitation.list", args) do
       {:ok, %{invitations: invitations}} ->
         socket |> read(:invitations) |> assign(:invitations, invitations)
 
@@ -270,21 +289,37 @@ defmodule PrismWeb.SettingsLive.InvitationLinks do
   @doc "The page's question before a link is revoked, answered as `invitation_revoke`."
   @spec ask_revoke(Socket.t(), String.t()) :: Socket.t()
   def ask_revoke(socket, id) do
+    invitation = Enum.find(socket.assigns.invitations, &(&1.id == id))
+
     named =
-      case Enum.find(socket.assigns.invitations, &(&1.id == id)) do
+      case invitation do
         %{name: name} when is_binary(name) -> "for " <> name
         invitation -> "into " <> invitation_place(invitation)
       end
 
+    # The question names the row it was asked from, by when it was made,
+    # which the layer shows in the person's own time (`SystemLayer.ask/3`).
     SystemLayer.ask(
       socket,
       Map.merge(PrismWeb.Ops.asked("invitation.revoke", named), %{
-        label: "Revoke link",
+        label: "Cancel the invitation",
+        keep: true,
         event: "invitation_revoke",
-        params: %{"id" => id}
+        params: %{"id" => id},
+        made_at: made_at(invitation)
       })
     )
   end
+
+  # When a listed invitation was made, as `invitation.list` writes it.
+  defp made_at(%{made_at: made_at}) when is_binary(made_at) do
+    case DateTime.from_iso8601(made_at) do
+      {:ok, at, _offset} -> at
+      _unread -> nil
+    end
+  end
+
+  defp made_at(_invitation), do: nil
 
   @doc """
   The link `id` revoked and the list read again. A refusal is the owner's
@@ -299,6 +334,11 @@ defmodule PrismWeb.SettingsLive.InvitationLinks do
       {:error, reason} -> {:error, error_message(reason), load(socket)}
     end
   end
+
+  # A state as the page says it: one word, Cancel, for what the row's
+  # press does and what it did.
+  defp state_word("revoked"), do: "cancelled"
+  defp state_word(state), do: state
 
   # Where an invitation seats its newcomer: the thread's title to a viewer
   # seated there, a thread for anyone else, or this CYFR alone.

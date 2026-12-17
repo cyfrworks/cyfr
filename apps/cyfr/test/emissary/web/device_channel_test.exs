@@ -2454,7 +2454,7 @@ defmodule Emissary.Web.DeviceChannelTest do
     end
 
     # Remove: "Removing someone's allow signs them out, ending their
-    # sessions, API keys, apps and chat seats here" (door.remove's words).
+    # sessions, API keys and apps here" (door.remove's words).
     test "a device of a person whose allow was removed connects no more, off the link too",
          %{account: account, key: key, first: first} do
       instance = Arca.Test.SuiteBoot.instance()

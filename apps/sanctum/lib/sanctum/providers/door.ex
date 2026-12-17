@@ -24,7 +24,9 @@ defmodule Sanctum.Providers.Door do
   identifier, or a handle (`@name`) resolved at the registry before
   anything is written and written as an identifier entry labelled with
   the handle. It ejects the person when they are already known
-  (`Sanctum.Tenancy.Users.deny/2`). `remove` deletes an
+  (`Sanctum.Tenancy.Users.deny/2`), whether or not they were ever here, and
+  takes back every invitation open for the @name its entry is labelled
+  with (`Sanctum.Invitations.revoke_named/2`). `remove` deletes an
   entry: a person's own allow (Remove), an allow waiting (Cancel) or a
   deny (Unblock); removing an allow ejects everyone the door now refuses
   (`Sanctum.Door.reconcile/1`) and ends their apps' reach, since an
@@ -104,7 +106,12 @@ defmodule Sanctum.Providers.Door do
             Arg.new("open", :boolean,
               required: true,
               description:
-                "true: anyone with this CYFR's link can join; false: only people you invite (switch)"
+                "true: anyone with this CYFR's link can join; false: only people with an invitation (switch)"
+            ),
+            Arg.new("resolved", :string,
+              enum: ["on", "off"],
+              description:
+                "The switch as it stood when the change was asked about. Where another change made it what was asked meanwhile, it is refused and nothing is written (switch)"
             )
           ],
           scope: :platform,
@@ -114,7 +121,7 @@ defmodule Sanctum.Providers.Door do
             title: "Anyone with this CYFR's link can join",
             sentence:
               "On, anyone with this CYFR's link, in the app or at its browser address, can join, " <>
-                "and someone removed can come back. Off, only people you invite can join; " <>
+                "and someone removed can come back. Off, only people with an invitation can join; " <>
                 "everyone here stays."
           },
           answers: [
@@ -158,10 +165,11 @@ defmodule Sanctum.Providers.Door do
           words: %{
             title: "Block",
             sentence:
-              "Their sessions and API keys here end and their athanor is archived; their seats " <>
-                "in shared threads are removed for good and the invitations they hold are withdrawn. " <>
-                "One-to-one talks with them, yours too, leave everyone's lists for good, and the " <>
-                "files they offered that nobody has accepted yet are taken back."
+              "Their sessions and API keys here end and their athanor is archived. They leave " <>
+                "their group chats, where somebody in the group can seat them again, and their " <>
+                "private chats close, to open again if they come back. The invitations they " <>
+                "hold, or open for their @name, are withdrawn, and the files they offered that " <>
+                "nobody has accepted yet are taken back."
           },
           answers: [
             Arg.new(
@@ -174,6 +182,12 @@ defmodule Sanctum.Providers.Door do
                      min: 0,
                      max: 1,
                      description: "How many people were signed out"
+                   ),
+                   Arg.new("invitations_cancelled", :integer,
+                     min: 0,
+                     description:
+                       "How many invitations open for the @name the entry is labelled with " <>
+                         "were cancelled; absent when they could not be read"
                    ),
                    said()
                  ]},
@@ -196,6 +210,15 @@ defmodule Sanctum.Providers.Door do
               description:
                 "The entry's effect as door.list shows it: only an entry still of that effect is removed (remove)",
               enum: ["allow", "deny"]
+            ),
+            Arg.new("resolved", :string,
+              enum: ["waiting", "here"],
+              description:
+                "What an allow stood for when its removal was asked about: someone who has not come in (waiting) or a person here (here). One that is the other now is refused and nothing is removed (remove)"
+            ),
+            Arg.new("open", :boolean,
+              description:
+                "Whether anyone with this CYFR's link could join when the removal was asked about. Refused, removing nothing, when that changed since (remove)"
             )
           ],
           scope: :platform,
@@ -204,10 +227,12 @@ defmodule Sanctum.Providers.Door do
           words: %{
             title: "Remove",
             sentence:
-              "Removing someone's allow signs them out, ending their sessions, API keys, " <>
-                "apps and chat seats here; they come back only if you invite them, or while anyone may join. " <>
-                "Unblocking someone lets them in again where an allow or the switch admits " <>
-                "them; the chat seats the block removed are not restored."
+              "Removing someone's allow signs them out, ending their sessions, API keys and " <>
+                "apps here; they leave their group chats and their private chats close. They " <>
+                "come back only with an invitation, or while anyone may join, and their " <>
+                "private chats open again then. Unblocking someone lets them in again where an " <>
+                "allow or the switch admits them; their private chats open again, and somebody " <>
+                "in a group gives them back its seat."
           },
           answers: [
             Arg.new(
@@ -229,7 +254,14 @@ defmodule Sanctum.Providers.Door do
                      "Present when a person kept out before got their own athanor back; " <>
                        "note then says so"
                  ),
-                 Arg.new("note", :string, description: "Present beside restored")
+                 Arg.new("note", :string, description: "Present beside restored"),
+                 Arg.new("standing", :string,
+                   enum: ["admitted", "denied", "not_allowed"],
+                   description:
+                     "After the removal, whether whom the entry named may come in now: " <>
+                       "admitted, still kept out by another entry, or let in by nothing; " <>
+                       "absent when that could not be read"
+                 )
                ]},
               description: "The entry taken away, and what it did"
             )
@@ -283,7 +315,7 @@ defmodule Sanctum.Providers.Door do
         )
       ],
       description:
-        "Who is let in to this CYFR — platform admins only. Someone comes in because they were invited or because the switch is on (anyone with this CYFR's link can join); every admission writes the allow of the account it admits, so turning the switch off keeps everyone here. A deny (block) names a person or an identifier, stays until it is removed and ejects the person; a deny by handle (@name) writes the identifier the handle names.",
+        "Who is let in to this CYFR — platform admins only. Someone comes in because they were invited or because the switch is on (anyone with this CYFR's link can join); every admission writes the allow of the account it admits, so turning the switch off keeps everyone here. A deny (block) names a person or an identifier, stays until it is removed and ejects the person; a deny by handle (@name) writes the identifier the handle names, even of someone never here, and takes back the invitations open for that @name.",
       title: "People and the door"
     )
   end
@@ -371,10 +403,34 @@ defmodule Sanctum.Providers.Door do
     end
   end
 
+  # A switch asked about as it stood (`resolved`) is refused where it is
+  # already what was asked: another administrator turned it meanwhile.
+  def handle(%Context{} = ctx, %{"action" => "switch", "open" => open, "resolved" => resolved})
+      when is_boolean(open) and resolved in ["on", "off"] and open != (resolved == "on") do
+    shown = resolved == "on"
+
+    case Store.wildcard(ctx.instance) do
+      {:ok, ^shown} ->
+        handle(ctx, %{"action" => "switch", "open" => open})
+
+      {:ok, _turned} ->
+        {:error,
+         {:conflict,
+          if(open,
+            do: "Anyone with this CYFR's link could already join: someone turned it on meanwhile",
+            else:
+              "Only people with an invitation could already join: someone turned it off meanwhile"
+          )}}
+
+      {:error, reason} ->
+        refusal("switch", nil, reason)
+    end
+  end
+
   def handle(%Context{} = ctx, %{"action" => "switch", "open" => true}) do
     case Store.allow(ctx.instance, "wildcard", "*", ctx.user_id) do
       {:ok, _entry} ->
-        Sanctum.Notify.allowlist_changed(ctx.instance)
+        Sanctum.Notify.people_changed(ctx.instance)
 
         {:ok, %{open: true, allowed: 0, message: "Anyone with this CYFR's link can join now."}}
 
@@ -388,17 +444,17 @@ defmodule Sanctum.Providers.Door do
   def handle(%Context{} = ctx, %{"action" => "switch", "open" => false}) do
     case Store.switch_off(ctx.instance, ctx.user_id) do
       {:ok, allowed} ->
-        Sanctum.Notify.allowlist_changed(ctx.instance)
+        Sanctum.Notify.people_changed(ctx.instance)
 
         {:ok,
          %{
            open: false,
            allowed: allowed,
-           message: "Only people you invite can join now; everyone here stays."
+           message: "Only people with an invitation can join now; everyone here stays."
          }}
 
       {:error, :not_found} ->
-        {:ok, %{open: false, allowed: 0, message: "Only people you invite can join."}}
+        {:ok, %{open: false, allowed: 0, message: "Only people with an invitation can join."}}
 
       {:error, reason} ->
         refusal("switch", nil, reason)
@@ -414,7 +470,9 @@ defmodule Sanctum.Providers.Door do
              label: label
            ) do
         {:ok, entry} ->
-          Sanctum.Notify.allowlist_changed(ctx.instance)
+          # A block of an @name takes the invitations open for it.
+          {cancelled, withdrawn} = withdrawn(ctx.instance, label)
+          Sanctum.Notify.people_changed(ctx.instance)
 
           with {:ok, denied} <- known_users(ctx.instance, kind, value) do
             results = Enum.map(denied, &{&1, Users.deny(ctx.instance, &1)})
@@ -427,11 +485,12 @@ defmodule Sanctum.Providers.Door do
             # never one an earlier deny already took them from.
             signed_out = Enum.count(results, &match?({_user, {:ok, %{ended: n}}} when n > 0, &1))
 
-            done = "Sign-in is denied: #{counted(signed_out)} signed out"
+            done = "Sign-in is denied: #{counted(signed_out)} signed out" <> withdrawn
 
             rendered =
               render(ctx.instance, entry)
               |> Map.put(:ejected, signed_out)
+              |> Prima.MapUtil.put_present(:invitations_cancelled, cancelled)
               |> Map.put(:message, done <> ".")
 
             # The entry is written (the door is shut) but a person's sessions,
@@ -452,12 +511,16 @@ defmodule Sanctum.Providers.Door do
     end
   end
 
-  def handle(%Context{instance: instance}, %{"action" => "remove", "id" => id, "effect" => effect})
+  def handle(
+        %Context{instance: instance},
+        %{"action" => "remove", "id" => id, "effect" => effect} = args
+      )
       when is_binary(id) and effect in ["allow", "deny"] do
     # What follows the removal is decided by the entry as it stood when it
     # was removed, read in the removal's own transaction, which removes it
-    # only while it is the effect its remover was shown.
-    with {:ok, entry} <- Store.remove(instance, id, effect) do
+    # only while it is what its remover was shown: its effect, whether its
+    # person had come in, and the switch.
+    with {:ok, entry} <- Store.remove(instance, id, effect, asked(args)) |> as_it_is(args) do
       # Removing a deny is letting the person back through: undo what the
       # deny did to their account, exactly as `allow` does — otherwise they
       # stay `denied` with no entry left to explain why.
@@ -476,20 +539,21 @@ defmodule Sanctum.Providers.Door do
           do: Door.reconcile(instance),
           else: {:ok, %{signed_out: 0, failed: [], unchecked: 0, unread: false}}
 
-      Sanctum.Notify.allowlist_changed(instance)
+      Sanctum.Notify.people_changed(instance)
 
       case restored do
         {:ok, restored} ->
           failed = refused(restored, &Users.allow(instance, &1))
 
           with :ok <- signed_out(walked),
-               {:ok, done} <- removal_said(instance, entry, walked.signed_out) do
+               {:ok, done, standing} <- removal_said(instance, entry, walked.signed_out) do
             partial(
               failed,
               restored,
               String.trim_trailing(done, "."),
               @not_restored,
               %{id: id, removed: true, ejected: walked.signed_out}
+              |> Prima.MapUtil.put_present(:standing, standing)
               |> with_restore_note(restored)
               |> said(done)
             )
@@ -524,7 +588,7 @@ defmodule Sanctum.Providers.Door do
 
       case result do
         {:ok, row} ->
-          Sanctum.Notify.allowlist_changed(ctx.instance)
+          Sanctum.Notify.people_changed(ctx.instance)
 
           {:ok,
            %{
@@ -567,10 +631,32 @@ defmodule Sanctum.Providers.Door do
 
     {:error,
      {:conflict,
-      "#{named} names another account now than the one you were asked about: nothing was denied"}}
+      "#{named} belongs to another account now than when you were asked, so nobody was blocked"}}
   end
 
   defp as_asked(_args, _value, _label), do: :ok
+
+  # A removal refused for what changed answers what is so now: the
+  # opposite of what its asker was shown.
+  defp as_it_is({:error, {:changed, :here}}, args),
+    do: {:error, {:changed, :here, args["resolved"] != "here"}}
+
+  defp as_it_is({:error, {:changed, :open}}, args),
+    do: {:error, {:changed, :open, args["open"] != true}}
+
+  defp as_it_is(answer, _args), do: answer
+
+  # What a removal's asker was shown beside the entry (`Store.remove/4`).
+  defp asked(args) do
+    %{}
+    |> then(
+      &if(args["resolved"] in ["waiting", "here"],
+        do: Map.put(&1, :here, args["resolved"] == "here"),
+        else: &1
+      )
+    )
+    |> then(&if(is_boolean(args["open"]), do: Map.put(&1, :open, args["open"]), else: &1))
+  end
 
   # The people an entry names, when they are already known here.
   # Allowing a denied person back reopens their own athanor only; the
@@ -581,7 +667,9 @@ defmodule Sanctum.Providers.Door do
   defp with_restore_note(result, restored) do
     Map.merge(result, %{
       restored: length(restored),
-      note: "Their own athanor is reopened; thread seats removed by the deny are not restored"
+      note:
+        "Their own athanor is reopened and their private chats open again; somebody in a " <>
+          "group gives them back its seat"
     })
   end
 
@@ -596,11 +684,17 @@ defmodule Sanctum.Providers.Door do
   # What a removal says it did: an allow's, who it signed out; a deny's,
   # whether the person it named may sign in now, read from the door after
   # the removal and its restore, naming the deny that still holds.
-  defp removal_said(_instance, %{effect: "allow"}, ejected),
-    do: {:ok, "The entry is removed: #{counted(ejected)} the door no longer admits signed out."}
+  defp removal_said(instance, %{effect: "allow"} = entry, ejected) do
+    done = "The entry is removed: #{counted(ejected)} the door no longer admits signed out."
+
+    case admitted(instance, entry.kind, entry.value, done, done) do
+      {:ok, _said, standing} -> {:ok, done, standing}
+      _unread -> {:ok, done, nil}
+    end
+  end
 
   defp removal_said(instance, entry, _ejected) do
-    with {:ok, done} <-
+    with {:ok, done, standing} <-
            admitted(
              instance,
              entry.kind,
@@ -608,13 +702,36 @@ defmodule Sanctum.Providers.Door do
              "The entry is removed",
              "The entry is removed"
            ),
-         do: {:ok, done <> "."}
+         do: {:ok, done <> ".", standing}
   end
 
   defp marked("mark_admin", shown), do: "#{shown} is an administrator here."
 
   defp marked("clear_admin", shown),
     do: "#{shown} is no longer an administrator here and keeps their account."
+
+  # The invitations open for the @name a deny is labelled with, taken
+  # back: how many, and what the deny's answer says of them. None says
+  # nothing more, and a store that did not answer is said, and counts
+  # none (`nil`), since the block stands without it.
+  defp withdrawn(instance, name) when is_binary(name) do
+    case Sanctum.Invitations.revoke_named(instance, name) do
+      {:ok, 0} ->
+        {0, ""}
+
+      {:ok, 1} ->
+        {1, ", and the invitation for @#{name} taken back"}
+
+      {:ok, n} ->
+        {n, ", and the #{n} invitations for @#{name} taken back"}
+
+      {:error, :unavailable} ->
+        {nil, ", but the invitations for @#{name} could not be read to take back"}
+    end
+  end
+
+  # A deny of no @name cancels nothing for one.
+  defp withdrawn(_instance, _name), do: {0, ""}
 
   defp counted(1), do: "1 person"
   defp counted(count), do: "#{count} people"
@@ -678,14 +795,14 @@ defmodule Sanctum.Providers.Door do
 
     case admission do
       {{:ok, :allowed}, _user_id, _identifier} ->
-        {:ok, allowed}
+        {:ok, allowed, "admitted"}
 
       {{:error, :denied}, user_id, identifier} ->
         with {:ok, deny} <- deny_naming(instance, user_id, identifier),
-             do: {:ok, stay_denied(lead, deny)}
+             do: {:ok, stay_denied(lead, deny), "denied"}
 
       {{:error, :not_allowed}, _user_id, _identifier} ->
-        {:ok, "#{lead}; they still may not sign in here"}
+        {:ok, "#{lead}; they still may not sign in here", "not_allowed"}
 
       {{:error, :unavailable}, _user_id, _identifier} ->
         unread(lead, "whether they may sign in now is not known")
@@ -826,6 +943,32 @@ defmodule Sanctum.Providers.Door do
 
   defp refusal("remove", _id, :switch),
     do: invalid("That is the switch: turn it off with door.switch, which keeps everyone here")
+
+  # What changed since the removal was asked about, said as it is now.
+  defp refusal("remove", _id, {:changed, :here, true}),
+    do:
+      {:error,
+       {:conflict,
+        "Whom this entry names has come in since you were asked, so nothing was removed"}}
+
+  defp refusal("remove", _id, {:changed, :here, false}),
+    do:
+      {:error,
+       {:conflict, "Whom this entry names has left since you were asked, so nothing was removed"}}
+
+  defp refusal("remove", _id, {:changed, :open, true}),
+    do:
+      {:error,
+       {:conflict,
+        "Anyone with this CYFR's link can join now, which they could not when you were " <>
+          "asked, so nothing was removed"}}
+
+  defp refusal("remove", _id, {:changed, :open, false}),
+    do:
+      {:error,
+       {:conflict,
+        "Only people with an invitation can join now, which was not so when you were " <>
+          "asked, so nothing was removed"}}
 
   defp refusal("remove", _id, :changed),
     do:

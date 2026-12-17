@@ -488,6 +488,63 @@ defmodule PrismWeb.SharedThreadLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
+  # A link made into the chat: it says what its newcomer reads, in the
+  # add's own sentence; it is put away at a press; the chat's header holds
+  # it within half the chat, so the lines and the box to write in stay in
+  # reach; and it goes once its invitation is cancelled or used.
+  test "a link made into the chat says what its newcomer reads, is put away by Close, keeps " <>
+         "the box to write in, and goes as its invitation does",
+       %{conn: conn, alice: alice, thread: thread} do
+    instance = Arca.Test.SuiteBoot.instance()
+    pane = open!(conn, alice, thread.id)
+
+    make = fn ->
+      render_click(pane, "toggle_invite", %{})
+      pane |> form("#shared-invite-form", %{"name" => ""}) |> render_submit()
+      assert has_element?(pane, "#shared-invite-link")
+
+      {:ok, %{invitations: [%{id: id} | _]}} =
+        PrismWeb.Ops.call_tool(alice_ctx(alice), "invitation.list", %{})
+
+      id
+    end
+
+    _first = make.()
+
+    assert pane |> element(~s(#shared-invite-link [data-test="invitation-reads"])) |> render() =~
+             "Someone you add reads the whole chat, its earlier messages too"
+
+    header = pane |> element("#shared-header") |> render()
+    assert header =~ "max-h-[50%]" and header =~ "overflow-y-auto"
+    assert has_element?(pane, "#shared-composer")
+
+    pane |> element(~s(#shared-invite-link [data-test="invitation-close"])) |> render_click()
+    refute has_element?(pane, "#shared-invite-link")
+
+    # Cancelled elsewhere: the box goes.
+    cancelled = make.()
+    {:ok, _} = Sanctum.Invitations.revoke(alice_ctx(alice), cancelled)
+
+    wait_until(
+      fn -> not has_element?(pane, "#shared-invite-link") end,
+      2_000,
+      "the box of the link cancelled"
+    )
+
+    # Used by somebody here: the box goes.
+    used = make.()
+    carol = test_user()
+    Sanctum.Test.People.admit!(carol.user_id)
+    %{code_hash: hash} = Arca.Repo.get!(Arca.Schemas.Invitation, used)
+    {:ok, _} = Sanctum.Invitations.redeem_for(instance, hash, carol.user_id)
+
+    wait_until(
+      fn -> not has_element?(pane, "#shared-invite-link") end,
+      2_000,
+      "the box of the link used"
+    )
+  end
+
   # A name typed for someone the registry knows and this CYFR does not:
   # the chat makes its invitation for that name and shows the link to send,
   # and seats nobody until the link is used.

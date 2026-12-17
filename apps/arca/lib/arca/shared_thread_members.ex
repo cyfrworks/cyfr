@@ -40,8 +40,10 @@ defmodule Arca.SharedThreadMembers do
   predicate that names its row, whose row count is its answer: a
   withdrawal finds no invitation an activation already made a seat, and of
   two removals of one seat one answers it and the other `:not_found`. A
-  pair gains and loses no one: its two seats are written at its birth, it
-  has no leave (`:pair`), and only a denial of one of its two ends it.
+  pair gains no one but its two: their seats are written at its birth, it
+  has no leave (`:pair`), a denial or a removal of one of them closes it
+  and takes that one's seat, and the pair opened again seats them anew
+  (`reseat!/4`).
 
   A seat carries its person's read mark (`read_seq`), which `mark_read/4`
   only raises, and `unread/2` counts the lines past it.
@@ -72,6 +74,10 @@ defmodule Arca.SharedThreadMembers do
       only into a thread its making inserted in the same transaction: the
       thread, read under its lock, must be a shared thread or a pair, open
       and holding no row here. Only that transaction sees such a thread.
+    * A pair opened again: `reseat!/4`, called by `Arca.SharedThreads.pair/3`
+      alone, under the two people's locks and the pair's, reads which of
+      the two holds an active seat and the pair's last line, and seats the
+      others. Bound: the one pair that transaction opened.
     * A leave's cleanup: the one thread the leave locked, read for any
       seat left, and closed when none is.
     * The announcements' reads, after a change already committed under
@@ -663,6 +669,49 @@ defmodule Arca.SharedThreadMembers do
       nil ->
         {:error, :not_found}
     end
+  end
+
+  @doc false
+  # A closed pair opened again (`Arca.SharedThreads.pair/3`), inside the
+  # caller's transaction, which locked the two people and the pair and
+  # opened it: whichever of `user_ids` holds no active seat in it, the one
+  # a denial or a removal took, is seated again, read up to the pair's
+  # last line, which was written before they left; a seat that stayed is
+  # left as its person keeps it.
+  @spec reseat!(String.t(), [String.t(), ...], String.t(), DateTime.t()) :: :ok
+  # arca:unscoped-ok the making: a pair's seats, written by its id into the pair the caller opened.
+  # arca:db-raise-ok a step inside the caller's transaction.
+  def reseat!(thread_id, [_ | _] = user_ids, added_by, %DateTime{} = now)
+      when is_binary(thread_id) do
+    Arca.Repo.Errors.bound!()
+
+    seated =
+      from(m in SharedThreadMember,
+        where: m.thread_id == ^thread_id and m.user_id in ^user_ids and m.status == "active",
+        select: m.user_id
+      )
+      |> Arca.Repo.all()
+
+    read =
+      from(s in Message, where: s.thread_id == ^thread_id, select: max(s.seq))
+      |> Arca.Repo.one()
+
+    rows =
+      for user_id <- user_ids, user_id not in seated do
+        %{
+          id: Prima.UUID7.generate_id("stm"),
+          thread_id: thread_id,
+          user_id: user_id,
+          status: "active",
+          added_by: added_by,
+          created_at: now,
+          read_seq: read || 0
+        }
+      end
+
+    {count, _} = Arca.Repo.insert_all(SharedThreadMember, rows)
+    ^count = length(rows)
+    :ok
   end
 
   defp first_seats(thread_id, user_ids, added_by, now) do

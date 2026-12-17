@@ -280,6 +280,31 @@ defmodule Sanctum.SharedThreadsTest do
                SharedThreads.pair(instance(), dave, alice)
     end
 
+    # Two people have one pair for good: a block closes theirs, and once
+    # the person is let back either of them opens it again as it was.
+    test "a pair a block closed opens again once the person is let back, its lines as they were",
+         %{alice: alice, carol: carol} do
+      {:ok, %{id: id}} = SharedThreads.pair(instance(), alice, carol)
+
+      {:ok, _} =
+        Arca.SharedMessages.append(Prima.Actor.system(instance()), id, %{
+          author: alice,
+          content: "before the block"
+        })
+
+      {:ok, row} = Sanctum.Tenancy.Users.get(instance(), carol)
+      {:ok, denied} = Sanctum.Tenancy.Users.deny(instance(), row)
+      assert %{archived_at: %DateTime{}} = Arca.Repo.get!(Arca.Schemas.Thread, id)
+      {:ok, _} = Sanctum.Tenancy.Users.allow(instance(), denied)
+
+      assert {:ok, %{id: ^id, status: "active"}} = SharedThreads.pair(instance(), carol, alice)
+
+      assert {:ok, [%{content: "before the block"}]} =
+               SharedThreads.messages(instance(), carol, id)
+
+      assert {:ok, %{id: ^id}} = SharedThreads.pair(instance(), alice, carol)
+    end
+
     test "max_pairs_per_person refuses a new pair when either person is at the cap",
          %{alice: alice, bob: bob, carol: carol} do
       Settings.put("max_pairs_per_person", 1)

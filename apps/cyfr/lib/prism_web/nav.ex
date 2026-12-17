@@ -18,10 +18,12 @@ defmodule PrismWeb.Nav do
   renders is `<prefix>-<key>` with underscores as hyphens. Every page lives
   under `/a/<athanor>`, and `href/2` is the one place a path becomes a
   link. `page?/1` is where a link the assistant proposes is checked against
-  what the router serves.
+  what the router serves. An item's `words`, where it has them, are what
+  else a search finds it by: what the page does, beside its name.
   """
 
   @type item :: %{
+          optional(:words) => [String.t()],
           key: String.t(),
           label: String.t(),
           path: String.t(),
@@ -140,7 +142,8 @@ defmodule PrismWeb.Nav do
       path: "/settings/people",
       icon: "users",
       section: :administrators,
-      modes: @both
+      modes: @both,
+      words: ~w(block)
     },
     %{
       key: "platform",

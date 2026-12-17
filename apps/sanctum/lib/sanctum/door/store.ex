@@ -217,13 +217,27 @@ defmodule Sanctum.Door.Store do
   again: an installation stands only while the door admits its person
   (`Arca.PairedClients.standing_install/2`), so the app of someone whose
   allow went is ended (`Sanctum.Link.changed_all/1`).
+
+  `asked` holds what else the remover was shown, each read again in the
+  same transaction and answered `{:changed, what}` with nothing removed
+  when it is another thing now: `here:` whether a person holds the
+  identifier an allow names (`:here`: someone waiting came in, or the
+  other way), and `open:` whether anyone with the link may join
+  (`:open`).
   """
-  @spec remove(Prima.Instance.t(), String.t(), String.t()) ::
+  @spec remove(Prima.Instance.t(), String.t(), String.t(), map()) ::
           {:ok, entry()}
           | {:error,
-             :not_found | :changed | :platform_admin | :switch | :unavailable | :not_owner}
-  def remove(instance, id, effect) when is_binary(id) and effect in ["allow", "deny"] do
-    with {:ok, entry} <- deleted(instance, id, {:effect, effect}) do
+             :not_found
+             | :changed
+             | {:changed, :here | :open}
+             | :platform_admin
+             | :switch
+             | :unavailable
+             | :not_owner}
+  def remove(instance, id, effect, asked \\ %{})
+      when is_binary(id) and effect in ["allow", "deny"] and is_map(asked) do
+    with {:ok, entry} <- deleted(instance, id, Map.put(asked, :effect, effect)) do
       :ok = Sanctum.Link.changed_all(instance)
       {:ok, entry}
     end
@@ -236,7 +250,7 @@ defmodule Sanctum.Door.Store do
   defp deleted(instance, id, which) do
     admins_locked(instance, fn marked? ->
       with {:ok, entry} <- Doors.lock(actor(instance), id),
-           :ok <- deletable(entry, which, marked?),
+           :ok <- deletable(entry, Map.put(which, :instance, instance), marked?),
            :ok <- Doors.delete(actor(instance), id),
            do: {:ok, entry}
     end)
@@ -248,7 +262,30 @@ defmodule Sanctum.Door.Store do
   defp deletable(%{kind: "wildcard"}, _which, _marked?), do: {:error, :switch}
 
   defp deletable(entry, which, marked?) do
-    with :ok <- unmarked(entry, marked?), do: as_shown(entry, which)
+    with :ok <- unmarked(entry, marked?),
+         :ok <- as_shown(entry, which),
+         :ok <- still(:here, which, fn -> here?(which.instance, entry) end),
+         do: still(:open, which, fn -> open?(which.instance) end)
+  end
+
+  # What the remover was shown, read again here: the same, or what changed.
+  defp still(what, which, read) do
+    case Map.fetch(which, what) do
+      :error -> :ok
+      {:ok, shown} -> if read.() == shown, do: :ok, else: {:error, {:changed, what}}
+    end
+  end
+
+  # Whether a person holds the identifier an allow names: one waiting has
+  # not come in.
+  defp here?(instance, %{kind: "identifier", value: identifier}) do
+    match?({:ok, _person}, Arca.PersonIdentities.lookup_identifier(actor(instance), identifier))
+  end
+
+  defp here?(_instance, _entry), do: false
+
+  defp open?(instance) do
+    match?({:ok, %{effect: "allow", status: "allowed"}}, find(instance, "wildcard", "*"))
   end
 
   defp unmarked(%{effect: "allow", kind: "identifier", value: value}, marked?),
@@ -256,7 +293,7 @@ defmodule Sanctum.Door.Store do
 
   defp unmarked(_entry, _marked?), do: :ok
 
-  defp as_shown(%{effect: effect}, {:effect, shown}) when effect != shown, do: {:error, :changed}
+  defp as_shown(%{effect: effect}, %{effect: shown}) when effect != shown, do: {:error, :changed}
   defp as_shown(_entry, _which), do: :ok
 
   # `write` in one transaction under the administrators' lock, given

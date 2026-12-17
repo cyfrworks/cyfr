@@ -202,10 +202,7 @@ defmodule PrismWeb.SharedThreadLive do
         {:noreply,
          ask(socket, %{
            title: "Add #{name} to this chat?",
-           sentence:
-             "Someone you add reads the whole chat, its earlier messages too, and can open " <>
-               "the tinctures shared with it. Everyone in a chat is equal: each may add and " <>
-               "remove people, the one who made it too.",
+           sentence: seat_gives(),
            label: "Add to chat",
            event: "add_confirmed",
            params: %{"person" => name}
@@ -252,6 +249,10 @@ defmodule PrismWeb.SharedThreadLive do
       socket |> load_people() |> put_flash(:info, "#{answered(removed, :person)} was removed.")
     end)
   end
+
+  # The link just made, put away; the invitation stands.
+  def handle_event("invite_close", _params, socket),
+    do: {:noreply, assign(socket, :invite_made, nil)}
 
   # The form opens and closes empty.
   def handle_event("toggle_invite", _params, socket) do
@@ -409,6 +410,31 @@ defmodule PrismWeb.SharedThreadLive do
   # The person's shared threads changed
   # ============================================================================
 
+  # What a seat in a chat gives: the add asks it, and a link into the chat
+  # says it, so its newcomer is invited knowing it.
+  defp seat_gives,
+    do:
+      "Someone you add reads the whole chat, its earlier messages too, and can open " <>
+        "the tinctures shared with it. Everyone in a chat is equal: each may add and " <>
+        "remove people, the one who made it too."
+
+  # The link shown goes as its invitation does: once it is used or taken
+  # back (`Sanctum.SharedThreads.invitation_changed/2`), it is no longer
+  # one to send. A list that could not be read leaves it as it is.
+  defp invite_standing(%{assigns: %{invite_made: %{id: id}}} = socket) do
+    case call_tool(socket, "invitation.list", %{}) do
+      {:ok, %{invitations: invitations}} ->
+        if Enum.any?(invitations, &(&1.id == id and &1.state == "pending")),
+          do: socket,
+          else: assign(socket, :invite_made, nil)
+
+      {:error, _unread} ->
+        socket
+    end
+  end
+
+  defp invite_standing(socket), do: socket
+
   @impl true
   def handle_info(
         %Cyfr.Bus.SharedThreadChanged{kind: :posted, thread_id: id},
@@ -420,7 +446,7 @@ defmodule PrismWeb.SharedThreadLive do
         %Cyfr.Bus.SharedThreadChanged{kind: :changed, thread_id: id},
         %{assigns: %{thread_id: id}} = socket
       ),
-      do: {:noreply, load_thread(socket)}
+      do: {:noreply, socket |> load_thread() |> invite_standing()}
 
   # Another thread changed: this one's name may depend on it (two of one
   # title are told apart by their people and day), so it is read again.
@@ -833,9 +859,12 @@ defmodule PrismWeb.SharedThreadLive do
   def render(assigns) do
     ~H"""
     <div id="shared-thread" phx-hook="LocalTimes" class="flex h-full min-h-0 flex-1 flex-col">
+      <%!-- The header scrolls within half the chat at most, so a link
+            just made, with its code, never pushes the lines and the box
+            to write in out of reach. --%>
       <header
         id="shared-header"
-        class="space-y-2 border-b border-gray-800 px-4 py-2"
+        class="max-h-[50%] shrink-0 space-y-2 overflow-y-auto border-b border-gray-800 px-4 py-2"
         aria-label="Thread"
       >
         <%!-- The title keeps at least 8rem: beside the docked panel the
@@ -987,7 +1016,13 @@ defmodule PrismWeb.SharedThreadLive do
           to open it gets in.
         </p>
 
-        <InvitationLinks.made_link :if={@invite_made} id="shared-invite-link" made={@invite_made} />
+        <InvitationLinks.made_link
+          :if={@invite_made}
+          id="shared-invite-link"
+          made={@invite_made}
+          close="invite_close"
+          reads={seat_gives()}
+        />
 
         <ul :if={@people != []} id="shared-people" class="flex flex-wrap gap-1" aria-label="People">
           <li

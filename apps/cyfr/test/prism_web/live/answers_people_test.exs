@@ -71,7 +71,7 @@ defmodule PrismWeb.AnswersPeopleTest do
 
     test "a change of the door answered its least says what it did", %{view: view} do
       for {event, params, entry, action} <- [
-            {"switch", %{"open" => "true"}, "switch", "switch"},
+            {"switch", %{"open" => "true", "resolved" => "off"}, "switch", "switch"},
             {"door_block", %{"person" => "usr_least"}, "entry", "deny"},
             {"door_remove", %{"id" => "door_least", "effect" => "allow"}, "gone", "remove"}
           ] do
@@ -79,7 +79,10 @@ defmodule PrismWeb.AnswersPeopleTest do
 
         LeastAnswers.serve(Sanctum.Provider, fn -> render_click(view, event, params) end)
 
-        assert flash(view, "#flash-info") == message, action
+        # A block is said for a person: who is blocked, of what the least
+        # answer holds; the others in the owner's words.
+        said = if action == "deny", do: "usr_least is blocked.", else: message
+        assert flash(view, "#flash-info") == said, action
       end
     end
 
