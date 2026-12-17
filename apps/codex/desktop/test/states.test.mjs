@@ -414,10 +414,11 @@ test("the person at the list's foot opens their menu, whose Update CYFR and Sign
   }
   for (const [where, s] of [["nobody signed in", run([signInReady]).s], ["the box's screen", run(boxOpen, BOX).s]]) {
     for (const e of [account, railed("/rail/signout"), {type: "sign-out-chosen"}]) {
-      assert.deepEqual(step(s, e).do, [], `${where}: ${e.type} ${e.url ?? ""}`)
+      assert.deepEqual(step(s, e), {state: s, ...(e.url ? {allow: false} : {}), do: []}, `${where}: ${e.type} ${e.url ?? ""}`)
     }
   }
-  assert.deepEqual(step(run(boxOpen, BOX).s, {type: "update-chosen"}).do, [], "no person's menu on the box's screen")
+  const box = run(boxOpen, BOX).s
+  assert.deepEqual(step(box, {type: "update-chosen"}), {state: box, do: []}, "no person's menu on the box's screen")
 })
 
 // The rail is the list at the window's left while the account's list holds a
