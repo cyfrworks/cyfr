@@ -58,8 +58,8 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
       address alike let anyone join; off, only people with an invitation,
       whoever here made it, and everyone here stays.
     * **Installations of the CYFR app**, while there is one — every
-      installation on this CYFR's device list, whoever's
-      (`pairing.installs`), each by its
+      installation of a person who is in this CYFR now, whoever's
+      (`pairing.installs`), read again as who is here changes, each by its
       person, its code and the path its connection takes now, in the words
       the person's own Devices use
       (`PrismWeb.SettingsLive.DevicesLive.path_words/1`).
@@ -431,9 +431,10 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
        |> assign(:loading, false)}
 
   # Someone came in, an invitation was made, used or taken back, or the
-  # door changed: every administrator's open page reads both again.
+  # door changed: every administrator's open page reads the people, the
+  # invitations and the installations again.
   def handle_info(%Cyfr.Bus.Notify{athanor_id: :platform, kind: :people_changed}, socket),
-    do: {:noreply, socket |> load_door() |> InvitationLinks.load()}
+    do: {:noreply, socket |> load_door() |> InvitationLinks.load() |> load_installs()}
 
   def handle_info(msg, socket) do
     Prima.LoggerContext.unexpected(__MODULE__, msg, :debug)
@@ -452,6 +453,7 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
          socket
          |> load_door()
          |> InvitationLinks.load()
+         |> load_installs()
          |> done.()
          |> put_flash(:info, said.(result))}
 

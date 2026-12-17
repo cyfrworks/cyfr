@@ -11895,7 +11895,7 @@ type DoorRemoveAnswer struct {
 	Restored Field[Int] `json:"restored,omitzero"`
 	// Present beside restored
 	Note Field[string] `json:"note,omitzero"`
-	// After a deny's removal, whether whom it named may come in now: admitted, still denied by another entry, or let in by nothing; absent when that could not be read
+	// After a block's removal, whether the person it named may come in now: admitted, still kept out by another entry, or let in by nothing; absent when that could not be read
 	Standing Field[DoorRemoveAnswerStanding] `json:"standing,omitzero"`
 }
 

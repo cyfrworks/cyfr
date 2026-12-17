@@ -615,38 +615,59 @@ defmodule Sanctum.Pairing do
   end
 
   @doc """
-  Every installation of the CYFR app on this server's device list, whoever's
+  Every installation of the CYFR app on this server's device list of a
+  person who is in this CYFR now (`Sanctum.Caller.stands?/2`), whoever's
   and in whichever athanor, oldest first, for the platform administrator
   alone (`:platform_admin_required` to anyone else, before anything is
   read): each with its id, its person's id and the name they hold here
   (nil for none), its code, when it was allowed, and the path its
-  connection takes now (`Sanctum.Link.path/2`).
+  connection takes now (`Sanctum.Link.path/2`). A removed or blocked
+  person's installation, which stays on the list for a fresh hello, is
+  not among them; a standing that cannot be read answers `:unavailable`.
   """
   @spec installs(Context.t()) :: {:ok, [map()]} | {:error, refusal()}
   def installs(%Context{platform_admin: true, instance: instance}) do
-    case Arca.PairedClients.installs(Prima.Actor.system(instance)) do
-      {:ok, rows} ->
-        names =
-          rows |> Enum.map(& &1.user_id) |> Enum.uniq() |> Map.new(&{&1, held_name(instance, &1)})
+    with {:ok, rows} <- Arca.PairedClients.installs(Prima.Actor.system(instance)),
+         {:ok, rows} <- of_people_in(instance, rows) do
+      names =
+        rows |> Enum.map(& &1.user_id) |> Enum.uniq() |> Map.new(&{&1, held_name(instance, &1)})
 
-        {:ok,
-         Enum.map(rows, fn row ->
-           %{
-             client_id: row.id,
-             user_id: row.user_id,
-             name: names[row.user_id],
-             code: install_code(row),
-             paired_at: row.inserted_at,
-             path: install_path(instance, row)
-           }
-         end)}
-
-      {:error, _unanswered} ->
-        {:error, :unavailable}
+      {:ok,
+       Enum.map(rows, fn row ->
+         %{
+           client_id: row.id,
+           user_id: row.user_id,
+           name: names[row.user_id],
+           code: install_code(row),
+           paired_at: row.inserted_at,
+           path: install_path(instance, row)
+         }
+       end)}
+    else
+      {:error, _unanswered} -> {:error, :unavailable}
     end
   end
 
   def installs(%Context{}), do: {:error, :platform_admin_required}
+
+  # The installations whose person is in this CYFR now, each person's
+  # standing read once.
+  defp of_people_in(instance, rows) do
+    rows
+    |> Enum.map(& &1.user_id)
+    |> Enum.uniq()
+    |> Enum.reduce_while({:ok, MapSet.new()}, fn user_id, {:ok, in_now} ->
+      case Sanctum.Caller.stands?(instance, user_id) do
+        {:ok, true} -> {:cont, {:ok, MapSet.put(in_now, user_id)}}
+        {:ok, false} -> {:cont, {:ok, in_now}}
+        {:error, :unavailable} -> {:halt, {:error, :unavailable}}
+      end
+    end)
+    |> case do
+      {:ok, in_now} -> {:ok, Enum.filter(rows, &MapSet.member?(in_now, &1.user_id))}
+      {:error, :unavailable} -> {:error, :unavailable}
+    end
+  end
 
   defp held_name(instance, user_id) do
     case Sanctum.Tenancy.Users.get(instance, user_id) do

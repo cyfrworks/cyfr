@@ -77,7 +77,7 @@ defmodule Sanctum.Providers.Invitation do
           planes: [:external],
           destroys: "invitation_id",
           words: %{
-            title: "Revoke the invitation",
+            title: "Cancel the invitation",
             sentence: "Its link admits no one from now on."
           },
           answers: [
@@ -167,7 +167,7 @@ defmodule Sanctum.Providers.Invitation do
       {:ok,
        %{
          invitation: render(invitation),
-         message: "#{invitation_named(invitation)} is revoked: its link admits no one."
+         message: "#{invitation_named(invitation)} is cancelled: its link admits no one."
        }}
     end
   end

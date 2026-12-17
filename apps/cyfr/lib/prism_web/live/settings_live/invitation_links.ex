@@ -66,7 +66,7 @@ defmodule PrismWeb.SettingsLive.InvitationLinks do
           Used by {i.used_by}, <.local_time at={i.used_at} day />
         </span>
         <.badge :if={!i[:used_by]} color={if i[:state] == "pending", do: "green", else: "yellow"}>
-          {i[:state]}
+          {state_word(i[:state])}
         </.badge>
       </:col>
       <:col :let={i} label="Expires"><.local_time at={i[:expires_at]} /></:col>
@@ -78,7 +78,7 @@ defmodule PrismWeb.SettingsLive.InvitationLinks do
           phx-value-id={i[:id]}
           data-test="invitation-revoke"
         >
-          Revoke
+          Cancel
         </.button>
       </:col>
     </.table>
@@ -302,7 +302,7 @@ defmodule PrismWeb.SettingsLive.InvitationLinks do
     SystemLayer.ask(
       socket,
       Map.merge(PrismWeb.Ops.asked("invitation.revoke", named), %{
-        label: "Revoke link",
+        label: "Cancel the invitation",
         event: "invitation_revoke",
         params: %{"id" => id},
         made_at: made_at(invitation)
@@ -333,6 +333,11 @@ defmodule PrismWeb.SettingsLive.InvitationLinks do
       {:error, reason} -> {:error, error_message(reason), load(socket)}
     end
   end
+
+  # A state as the page says it: one word, Cancel, for what the row's
+  # press does and what it did.
+  defp state_word("revoked"), do: "cancelled"
+  defp state_word(state), do: state
 
   # Where an invitation seats its newcomer: the thread's title to a viewer
   # seated there, a thread for anyone else, or this CYFR alone.

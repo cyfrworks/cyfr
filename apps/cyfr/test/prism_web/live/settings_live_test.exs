@@ -164,12 +164,12 @@ defmodule PrismWeb.SettingsLiveTest do
   end
 
   describe "invitation links" do
-    # What a link's Revoke asks before it revokes the link offered to `name`.
-    # What a link's Revoke asks before it revokes the link offered to `name`:
+    # What a link's Cancel asks before it cancels the link offered to `name`:
     # the owner's words, naming the row by when it was made (UTC until the
     # page's script runs).
     defp revoke_ask(name) do
-      %{title: title} = asked = owner_ask("invitation.revoke", "for " <> name, "Revoke link")
+      %{title: title} =
+        asked = owner_ask("invitation.revoke", "for " <> name, "Cancel the invitation")
 
       %{
         asked
@@ -308,7 +308,8 @@ defmodule PrismWeb.SettingsLiveTest do
       assert asked?(again, revoke_ask("uj-wren"))
       assert Arca.Repo.get!(Arca.Schemas.Invitation, id).revoked_at == nil
       # The owner's answer is what the page says of it.
-      assert answer_ask(again) =~ "The invitation for uj-wren is revoked: its link admits no one."
+      assert answer_ask(again) =~
+               "The invitation for uj-wren is cancelled: its link admits no one."
 
       refute has_element?(again, ~s(#invited [data-test="invited-row"]), "@uj-wren")
       refute has_element?(again, revoke)
@@ -351,7 +352,7 @@ defmodule PrismWeb.SettingsLiveTest do
       |> render_click()
 
       assert ask_card(view).title ==
-               "Revoke the invitation into this CYFR made #{Calendar.strftime(at, "%Y-%m-%d %H:%M UTC")}?"
+               "Cancel the invitation into this CYFR made #{Calendar.strftime(at, "%Y-%m-%d %H:%M UTC")}?"
 
       assert has_element?(
                view,
@@ -469,7 +470,7 @@ defmodule PrismWeb.SettingsLiveTest do
       answer_ask(view)
 
       # The act runs once the page has the answer; its row then says so.
-      assert has_element?(view, ~s(#invite-cyfr tr), ~r/uj-oren\s*Crew thread\s*\S.*revoked/)
+      assert has_element?(view, ~s(#invite-cyfr tr), ~r/uj-oren\s*Crew thread\s*\S.*cancelled/)
       assert %DateTime{} = Arca.Repo.get!(Arca.Schemas.Invitation, invitation.id).revoked_at
     end
   end
