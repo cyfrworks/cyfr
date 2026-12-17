@@ -45,12 +45,12 @@ defmodule Cyfr.DocsDriftTest do
     refute paragraph =~ "tick OpenCode"
   end
 
-  test "README's invitation paragraph says, as Settings' invitation form does, that a browser opens a link only on this computer until the CYFR has a browser address" do
+  test "README's invitation paragraph says, as the link made says, that a browser opens a link only on this computer until the CYFR has a browser address" do
     doc = SourceTree.read(@readme)
 
-    settings =
+    made =
       SourceTree.read(
-        Path.join(@repo_root, "apps/cyfr/lib/prism_web/live/settings_live/people_live.ex")
+        Path.join(@repo_root, "apps/cyfr/lib/prism_web/live/settings_live/invitation_links.ex")
       )
 
     [paragraph] = Regex.run(~r/\*\*Let someone else in\.\*\*[^\n]*/, doc)
@@ -58,8 +58,8 @@ defmodule Cyfr.DocsDriftTest do
     assert paragraph =~
              "until `cyfr access browser` gives it one, a browser opens an invitation link only on this computer"
 
-    assert settings =~
-             ~r/data-test="invitation-form-local"[^>]*>\s*A browser opens a link made here only on this computer/
+    assert made =~
+             ~r/data-test="invitation-local">\s*This address opens only on this computer/
   end
 
   # README's opening says what the switches bind, as the Aqua page's

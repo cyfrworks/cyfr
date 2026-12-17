@@ -92,6 +92,8 @@ defmodule Cyfr.App.MixProject do
       # Prism deps
       {:phoenix_html, "~> 4.2"},
       {:phoenix_live_view, "~> 1.2.17"},
+      # An invitation's QR code, drawn by the server (`PrismWeb.QR`).
+      {:eqrcode, "~> 0.3.0"},
       {:phoenix_live_reload, "~> 1.6", only: :dev},
       {:tailwind, "~> 0.3", runtime: Mix.env() == :dev},
       {:esbuild, "~> 0.9", runtime: Mix.env() == :dev},

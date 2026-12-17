@@ -48,8 +48,17 @@ type fakeHome struct {
 	// person by, once.
 	invitation     string
 	invitationUsed bool
+	// redeemedBy is the account that spent the invitation, whose
+	// installation that redemption listed.
+	redeemedBy string
 	// invitationPause answers an invitation's hello with a pause.
-	invitationPause bool
+	invitationPause      bool
+	invitationForAnother bool
+	// lostBefore closes the next hello's connection once its answer is
+	// read, before anything is written; lostAfter once its admission is
+	// written, before it is answered: a connection lost either side of
+	// the commit.
+	lostBefore, lostAfter bool
 	// doorTells tells a hello the door refuses its refusal before the
 	// close, as the CYFR's door does (Prima.Refusal's {:door, :denied}).
 	doorTells bool
@@ -479,6 +488,10 @@ func (h *fakeHome) hello(m map[string]any, read func() map[string]any, send func
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if h.lostBefore {
+		h.lostBefore = false
+		return websocket.StatusGoingAway
+	}
 	admission, _ := m["admission"].(map[string]any)
 	switch {
 	case admission["setup"] != nil:
@@ -491,17 +504,28 @@ func (h *fakeHome) hello(m map[string]any, read func() map[string]any, send func
 		}
 		h.setupUsed = true
 	case admission["invitation"] != nil:
+		if h.invitationForAnother {
+			send(map[string]any{"type": "refused", "error": map[string]any{"class": "forbidden",
+				"message": "This invitation is only for @ada, and you signed in with another account."}})
+			return 4403
+		}
 		if h.invitationPause {
 			send(map[string]any{"type": "refused", "error": map[string]any{"class": "unavailable",
 				"message": "CYFR could not answer just now. Try again."}})
 			return 1013
+		}
+		// The spent code brought again by the account that spent it, through
+		// the installation that redemption listed, is the door's to decide,
+		// as the CYFR does: a redemption whose answer was lost.
+		if h.invitationUsed && admission["invitation"] == h.invitation && h.redeemedBy == identifier {
+			break
 		}
 		if admission["invitation"] != h.invitation || h.invitationUsed {
 			send(map[string]any{"type": "refused", "error": map[string]any{"class": "unauthenticated",
 				"message": "This invitation can no longer be used. Ask whoever invited you for a new one."}})
 			return 4401
 		}
-		h.invitationUsed = true
+		h.invitationUsed, h.redeemedBy = true, identifier
 	case !h.members[identifier] && !h.openDoor:
 		if h.doorTells {
 			send(map[string]any{"type": "refused", "error": map[string]any{"class": "forbidden", "message": doorRefusal}})
@@ -520,6 +544,10 @@ func (h *fakeHome) hello(m map[string]any, read func() map[string]any, send func
 		h.clients[c.id] = c
 	}
 	cert := h.certify(c)
+	if h.lostAfter {
+		h.lostAfter = false
+		return websocket.StatusGoingAway
+	}
 	send(map[string]any{"type": "admitted", "client_id": c.id, "certificate": cert,
 		"standing": map[string]any{"client_id": c.id, "athanor": c.athanor, "expires_at": cert["expires_at"]}})
 	return 0

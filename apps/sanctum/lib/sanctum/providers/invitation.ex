@@ -7,27 +7,26 @@ defmodule Sanctum.Providers.Invitation do
   (`Sanctum.Invitations`) — create, revoke, list.
 
   `create` issues one naming a shared thread the caller sits in, or, for
-  the platform administrator, one naming none, optionally
-  offering its newcomer a `name` their invitation page fills in, and
-  answers its
-  code once with the link that opens it, `invitation_url`:
-  `<this CYFR's shared address>/invite#<code>` (`Sanctum.shared_address/1`):
-  its browser address when it has one. With a `request`, the request the
-  newcomer's CYFR app shows, it is a private invitation instead: bound to
-  that installation alone, which reaches this CYFR through its link while
-  the invitation is open, its `invitation_url` this CYFR's link with
-  `/invite#<code>` (`Sanctum.Link.link/1`), never `local_only`, refused
-  `link_unavailable` while the link service has not connected. The code travels in the fragment,
-  so no server log records it; both keys are ones the call log redacts
-  (`Prima.Sanitizer`), and the code is never stored or shown again. A
-  CYFR with no browser address shares its private address, which names
-  this computer alone: the answer carries `local_only: true`, since the
-  link opens nowhere else; otherwise it has no such key. `revoke` closes one still open, as its
-  issuer or the administrator, and answers it with `message`, its sentence of what went; `list` answers every invitation to the
-  administrator and the caller's own to anyone else, a private one with the
-  `app_code` its installation shows. Each is a person's
-  act: an API-key context is refused. An answer carries no null: an
-  invitation that names no thread has no thread keys.
+  the platform administrator, one naming none, optionally for the one
+  person whose @name is `name`, through the one function that makes an
+  invitation (`Sanctum.Invitations.create/3`), and answers its code once
+  with the link to send, `invitation_url`: this CYFR's link with
+  `/invite#<code>`, which the CYFR app opens, while the link service is
+  connected; otherwise its browser address with `/invite#<code>`; with
+  neither, its private address, which names this computer alone, and the
+  answer carries `local_only: true`. Where the registry answers that
+  nobody has the @name yet, the answer carries `unheld: true`. Beside an app's link, a CYFR with a
+  browser address answers that one as `browser_url` too: the same code,
+  spent by whichever opens it first. While the link is on and not
+  connected and there is no browser address it is refused
+  `link_unavailable`. The code travels in the fragment, so no server log
+  records it; every key that carries it is one the call log redacts
+  (`Prima.Sanitizer`), and the code is never stored or shown again.
+  `revoke` closes one still open, as its issuer or the administrator, and
+  answers it with `message`, its sentence of what went; `list` answers
+  every invitation to the administrator and the caller's own to anyone
+  else. Each is a person's act: an API-key context is refused. An answer
+  carries no null: an invitation that names no thread has no thread keys.
   """
 
   alias Prima.{Arg, Operation}
@@ -52,11 +51,7 @@ defmodule Sanctum.Providers.Invitation do
             ),
             Arg.new("name", :string,
               description:
-                "The name offered to the newcomer, filled in on their invitation page; they may choose another (create)"
-            ),
-            Arg.new("request", :string,
-              description:
-                "A private invitation: the request the newcomer's CYFR app shows, cyfr-join/1/<key>. That installation alone reaches this CYFR through its link until the invitation is used, and is on the newcomer's device list after (create)"
+                "The @name of the one person it is for: only that account can use it. Left out, the first person to open it gets in (create)"
             )
           ],
           kind: :write,
@@ -73,7 +68,16 @@ defmodule Sanctum.Providers.Invitation do
                  ),
                  Arg.new("invitation_url", :string,
                    required: true,
-                   description: "The link that opens the invitation, the code in its fragment"
+                   description:
+                     "The link to send, the code in its fragment: this CYFR's link, which the CYFR app opens, or else its browser address"
+                 ),
+                 Arg.new("browser_url", :string,
+                   description:
+                     "Beside the CYFR app's link, the same invitation at this CYFR's browser address"
+                 ),
+                 Arg.new("unheld", :boolean,
+                   description:
+                     "Present, and true, when the registry answers that nobody has the @name yet: they get it first"
                  ),
                  Arg.new("local_only", :boolean,
                    description:
@@ -142,7 +146,7 @@ defmodule Sanctum.Providers.Invitation do
         )
       ],
       description:
-        "Invitations to become a person here. Anyone invites someone into a shared thread they sit in; the platform administrator may invite someone into no thread. The link is given once, expires after seven days and admits one person. The administrator lists and revokes every invitation; anyone else their own.",
+        "Invitations to become a person here. Anyone invites someone into a shared thread they sit in; the platform administrator may invite someone into no thread. With an @name, only that person can use it. The link is given once, works once, for the CYFR app and a browser alike, and expires after seven days. The administrator lists and revokes every invitation; anyone else their own.",
       title: "Invitations"
     )
   end
@@ -161,10 +165,7 @@ defmodule Sanctum.Providers.Invitation do
       text.("expires_at", required: true, description: "ISO 8601"),
       text.("thread_id", description: "The shared thread it seats the newcomer in"),
       text.("thread_title", description: "That thread's title, when the caller sits in it"),
-      text.("name", description: "The name it offers the newcomer"),
-      text.("app_code",
-        description: "The code the installation a private invitation is bound to shows"
-      )
+      text.("name", description: "The @name of the one person it is for")
     ]
   end
 
@@ -175,29 +176,14 @@ defmodule Sanctum.Providers.Invitation do
       "invitation.#{action} is a person's act — sign in; an API key cannot do it"}}
   end
 
-  def handle(%Context{} = ctx, %{"action" => "create", "request" => request} = args)
-      when is_binary(request) do
-    with {:ok, link} <- linked(ctx.instance),
-         {:ok, %{invitation: invitation, code: code}} <-
-           Invitations.create(ctx, Map.get(args, "thread_id"), Map.get(args, "name"), request) do
-      {:ok,
-       %{invitation: render(invitation), code: code, invitation_url: link <> "/invite#" <> code}}
-    end
-  end
-
   def handle(%Context{} = ctx, %{"action" => "create"} = args) do
-    with {:ok, %{invitation: invitation, code: code}} <-
+    with {:ok, issued} <-
            Invitations.create(ctx, Map.get(args, "thread_id"), Map.get(args, "name")) do
-      origin = Sanctum.shared_address(ctx.instance)
-
-      answer = %{
-        invitation: render(invitation),
-        code: code,
-        invitation_url: origin <> "/invite#" <> code
-      }
-
       {:ok,
-       if(local_only?(ctx.instance, origin), do: Map.put(answer, :local_only, true), else: answer)}
+       %{invitation: render(issued.invitation), code: issued.code, invitation_url: issued.link}
+       |> put_some(:browser_url, issued[:browser_link])
+       |> put_some(:local_only, issued[:local_only])
+       |> put_some(:unheld, issued[:unheld])}
     end
   end
 
@@ -223,24 +209,8 @@ defmodule Sanctum.Providers.Invitation do
 
   def handle(_ctx, _args), do: {:error, :action_missing}
 
-  # A private invitation travels as the link: one the link service has not
-  # sent yet makes none.
-  defp linked(instance) do
-    case Sanctum.Link.link(instance) do
-      link when is_binary(link) -> {:ok, link}
-      nil -> {:error, :link_unavailable}
-    end
-  end
-
-  defp local_only?(instance, origin) do
-    case URI.parse(origin) do
-      %URI{host: host} when is_binary(host) ->
-        Sanctum.loopback_host?(host, Sanctum.private_address(instance))
-
-      _unparsed ->
-        false
-    end
-  end
+  defp put_some(answer, _key, nil), do: answer
+  defp put_some(answer, key, value), do: Map.put(answer, key, value)
 
   defp invitation_named(%{name: name}) when is_binary(name), do: "The invitation for #{name}"
   defp invitation_named(_unnamed), do: "The invitation"

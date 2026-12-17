@@ -9,18 +9,29 @@ defmodule Sanctum.LinkRosterChangesTest do
   tunnel lists that installation in their athanor, and it stands on that
   row; setting up on loopback ends a provisional peer's socket at the
   commit, with no control channel open. A declared restore empties the
-  roster: install keys and private invitations' keys refuse, and their
-  sockets end. A browser invitation is answered at the shared address as
-  before; a private one, made from an installation's request, admits that
-  key alone and at once, though it was refused a moment before, is
-  answered as the link with `/invite#<code>`, is refused while no link
-  was received, and its redemption, by a newcomer or by a person already
-  here, lists the installation in the redeemer's athanor; it is redeemed
-  through that installation alone, and anywhere else is no invitation and
-  stays unspent. Every transition that ends an installation's standing or
-  a private invitation's (a denial, an allow, the administrator's mark
-  taken, a thread archived) ends what the key holds open, tells the link
-  service to drop it and refuses it at once.
+  roster: install keys refuse, and so does a key that was joining by an
+  invitation the restore revoked, and their sockets end.
+
+  One invitation is answered as this CYFR's link and, beside it, its
+  browser address, with one code; with no link it is the browser
+  address's; while the link is on and not connected and there is no
+  browser address none is made. While an invitation is open, or the
+  switch (`*`) is on, a key on no install row is joining, and kept as a
+  pending request; with neither it is refused. Its redemption through a
+  joining key, by a newcomer or by a person already here, lists that
+  installation in the redeemer's athanor and spends the code; a browser
+  spends the same code and installs nothing; of two who redeem one code
+  one gets in and the other reads that it can no longer be used. A
+  sign-in through a joining key with no code is a newcomer's only while
+  the switch is on, which lists the installation; otherwise a stranger
+  reads that they are not invited, and a person already here is let in
+  under Devices.
+
+  Every transition that ends a standing (a denial, an allow) ends what
+  the key holds open, tells the link service to drop it and refuses it at
+  once; every one that ends joining (the code spent, revoked or expired,
+  its issuer's standing lost, its thread closed, the switch turned off)
+  does the same to the keys joining by it alone, and to nobody else.
   """
 
   # The setup token, the directory seam, the memo's bound, the link's
@@ -133,9 +144,13 @@ defmodule Sanctum.LinkRosterChangesTest do
   defp create(ctx, args),
     do: Sanctum.Gate.call_external("invitation", ctx, Map.put(args, "action", "create"))
 
-  defp private!(ctx, key, thread_id \\ nil) do
+  # An invitation made by `ctx`, naming the thread `thread_id` or none,
+  # with the link connected so it can be made.
+  defp invite!(ctx, thread_id \\ nil) do
+    link!(@link)
+
     {:ok, %{invitation: invitation, code: code}} =
-      Sanctum.Invitations.create(ctx, thread_id, nil, Link.request(hex(key)))
+      Sanctum.Invitations.create(ctx, thread_id, nil)
 
     {:ok, hash} = Sanctum.Invitations.code_hash(code)
     %{invitation: invitation, hash: hash, code: code}
@@ -182,11 +197,49 @@ defmodule Sanctum.LinkRosterChangesTest do
     assert Link.reach(instance(), peer) == :refused
   end
 
+  # A key joining, with a socket open and the test as the link service's
+  # open channel, and beside it a key that stands, with a socket of its
+  # own: a transition that ends joining ends the first and never the
+  # second.
+  defp joining_beside_standing!(first) do
+    joining = hex(key())
+    socket = connected!(joining, :joining)
+    standing_key = key()
+    row = installed!(first.id, standing_key)
+    standing = connected!(hex(standing_key), {:standing, row.id})
+    %{joining: joining, socket: socket, standing: {hex(standing_key), standing}}
+  end
+
+  defp nobody_else!({peer, {socket, ref}}) do
+    refute_received {:DOWN, ^ref, :process, ^socket, _reason}
+    refute_received {:link_drop, ^peer}
+    assert Process.alive?(socket)
+    assert {:standing, _row} = Link.reach(instance(), peer)
+  end
+
   # A sign-in answered at `entry`, through `peer` when it is the
   # tunnel's, under `admission`, by a new account: what SignIn.answer/4
   # answers.
+  # The tables of the queries the telemetry handler told of, since the
+  # last read.
+  defp queries do
+    receive do
+      {:query, source} -> [source | queries()]
+    after
+      0 -> []
+    end
+  end
+
   defp answered(dir, admission, entry, opts) do
     account = DirectoryServer.add_passkey!(dir.dir, DirectoryServer.account!(dir.dir, dir.url))
+    answered_as(dir, account, admission, entry, opts)
+  end
+
+  # The account that signed, as a named invitation's check reads it.
+  defp signer(account, dir), do: %{identifier: account.identifier, directory_url: dir.url}
+
+  # The same, by `account`, a passkey of which signs.
+  defp answered_as(_dir, account, admission, entry, opts) do
     binding = {:browser, "link-roster-#{System.unique_integer([:positive])}"}
 
     {:ok, %{request: request}} =
@@ -249,7 +302,7 @@ defmodule Sanctum.LinkRosterChangesTest do
   end
 
   describe "a declared restore" do
-    test "empties the roster: an install key and a private invitation's key refuse, " <>
+    test "empties the roster: an install key and a key joining by an invitation refuse, " <>
            "and their sockets end" do
       first = People.first!()
       install_key = key()
@@ -261,10 +314,10 @@ defmodule Sanctum.LinkRosterChangesTest do
           tunnel_key: install_key
         })
 
-      %{invitation: invitation} = private!(admin(first.id), invited_key)
+      %{invitation: invitation} = invite!(admin(first.id))
 
       assert Link.reach(instance(), hex(install_key)) == {:standing, row.id}
-      assert Link.reach(instance(), hex(invited_key)) == {:standing, nil}
+      assert Link.reach(instance(), hex(invited_key)) == :joining
       {installed, installed_ref} = tracked!(hex(install_key))
       {invited, invited_ref} = tracked!(hex(invited_key))
 
@@ -281,7 +334,9 @@ defmodule Sanctum.LinkRosterChangesTest do
       assert Link.reach(instance(), hex(install_key)) == :refused
       assert Link.reach(instance(), hex(invited_key)) == :refused
       assert Arca.Repo.get!(PairedClient, row.id).standing == "suspended"
-      assert %{redeemed_by: nil} = Arca.Repo.get!(Invitation, invitation.id)
+
+      assert %{redeemed_by: nil, revoked_at: %DateTime{}} =
+               Arca.Repo.get!(Invitation, invitation.id)
     end
   end
 
@@ -291,68 +346,144 @@ defmodule Sanctum.LinkRosterChangesTest do
       %{first: first, ctx: admin(first.id)}
     end
 
-    test "a browser invitation is answered at the shared address, bound to no installation, " <>
-           "with a link received",
-         %{ctx: ctx} do
-      link!(@link)
+    test "a valid invitation still opens in the app after newer group invitations lapse",
+         %{first: first, ctx: ctx} do
+      %{code: code} = invite!(ctx)
+      {:ok, thread} = Sanctum.SharedThreads.create(instance(), first.id, "Reading group")
 
-      assert {:ok, %{invitation: invitation, code: code, invitation_url: url}} =
-               create(ctx, %{})
+      for _ <- 1..16 do
+        assert {:ok, _} = Sanctum.Invitations.create(ctx, thread.id)
+      end
 
-      assert url == Sanctum.shared_address(instance()) <> "/invite#" <> code
-      assert %{tunnel_key: nil} = Arca.Repo.get!(Invitation, invitation.id)
+      assert {:ok, %{ended: true}} =
+               Sanctum.SharedThreads.leave(instance(), first.id, thread.id, true)
+
+      assert {:ok, _} = Sanctum.Invitations.lookup(instance(), code)
+      assert Link.reach(instance(), hex(key())) == :joining
     end
 
-    test "a private invitation admits its request's key alone, and is answered as the link",
+    test "whether this CYFR is open to joining is read once for a hundred strangers' " <>
+           "questions, and a change that opens or shuts it is seen at once",
+         %{first: first, ctx: ctx} do
+      {:ok, thread} = Sanctum.SharedThreads.create(instance(), first.id, "Reading group")
+      for _n <- 1..500, do: {:ok, _} = Sanctum.Invitations.create(ctx, thread.id)
+      {:ok, %{ended: true}} = Sanctum.SharedThreads.leave(instance(), first.id, thread.id, true)
+
+      me = self()
+      handler = "open-reads-#{System.unique_integer()}"
+      query = fn _event, _measures, meta, _config -> send(me, {:query, meta[:source]}) end
+      :ok = :telemetry.attach(handler, [:arca, :repo, :query], query, nil)
+      on_exit(fn -> :telemetry.detach(handler) end)
+
+      assert Link.reach(instance(), hex(key())) == :refused
+      assert "invitations" in queries()
+
+      for _n <- 2..100, do: assert(Link.reach(instance(), hex(key())) == :refused)
+      refute "invitations" in queries()
+      :ok = :telemetry.detach(handler)
+
+      %{invitation: invitation} = invite!(ctx)
+      assert Link.reach(instance(), hex(key())) == :joining
+      {:ok, _revoked} = Sanctum.Invitations.revoke(ctx, invitation.id)
+      assert Link.reach(instance(), hex(key())) == :refused
+      {:ok, switch} = Sanctum.Door.Store.allow(instance(), "wildcard", "*", first.id)
+      assert Link.reach(instance(), hex(key())) == :joining
+      {:ok, _off} = Sanctum.Door.Store.remove(instance(), switch.id, "allow")
+      assert Link.reach(instance(), hex(key())) == :refused
+    end
+
+    test "a member learns that another invitee took the chat link first",
+         %{dir: dir, first: first, ctx: ctx} do
+      account = DirectoryServer.add_passkey!(dir.dir, DirectoryServer.account!(dir.dir, dir.url))
+      %{hash: entry} = invite!(ctx)
+      {:ok, %{user: member}} = answered_as(dir, account, {:invitation, entry}, :loopback, [])
+      {:ok, thread} = Sanctum.SharedThreads.create(instance(), first.id, "Reading group")
+      %{hash: hash} = invite!(ctx, thread.id)
+      binding = {:browser, "reading-group"}
+
+      {:ok, %{request: request}} =
+        SignIn.request(instance(), :sign_in, binding,
+          admission: {:invitation, hash},
+          entry: :loopback
+        )
+
+      answer = DirectoryServer.passkey_answer(request, account, hd(account.passkeys))
+      assert {:ok, _} = answered(dir, {:invitation, hash}, :tunnel, peer: hex(key()))
+      result = SignIn.answer(instance(), answer, binding, entry: :loopback)
+      assert {:error, _} = Sanctum.SharedThreads.get(instance(), member.id, thread.id)
+      assert result |> elem(0) == :error
+      assert result == {:error, :invitation_invalid}
+    end
+
+    test "a member learns the chat is full and can still use their invitation later",
+         %{dir: dir, first: first, ctx: ctx} do
+      account = DirectoryServer.add_passkey!(dir.dir, DirectoryServer.account!(dir.dir, dir.url))
+      %{hash: entry} = invite!(ctx)
+      {:ok, _} = answered_as(dir, account, {:invitation, entry}, :loopback, [])
+      {:ok, thread} = Sanctum.SharedThreads.create(instance(), first.id, "Reading group")
+      %{hash: hash, code: code} = invite!(ctx, thread.id)
+      Sanctum.Test.Settings.put("max_people_per_thread", 1)
+      result = answered_as(dir, account, {:invitation, hash}, :loopback, [])
+      assert {:ok, _} = Sanctum.Invitations.lookup(instance(), code)
+      assert result == {:error, {:limit_reached, :max_people_per_thread, 1}}
+    end
+
+    test "one invitation is answered as this CYFR's link and its browser address, one code",
          %{ctx: ctx} do
       link!(@link)
-      key = key()
-      other = hex(key())
+      Cyfr.Test.SanctumValues.browser!({:domain, "https://cyfr.example"})
 
-      assert {:ok, %{invitation: invitation, code: code, invitation_url: url} = answer} =
-               create(ctx, %{"request" => Link.request(hex(key))})
-
-      assert url == @link <> "/invite#" <> code
+      assert {:ok, %{invitation: invitation, code: code} = answer} = create(ctx, %{})
+      assert answer.invitation_url == @link <> "/invite#" <> code
+      assert answer.browser_url == "https://cyfr.example/invite#" <> code
       refute Map.has_key?(answer, :local_only)
-      assert %{tunnel_key: ^key, thread_id: nil} = Arca.Repo.get!(Invitation, invitation.id)
-
-      assert Link.reach(instance(), hex(key)) == {:standing, nil}
-      assert Link.admit(instance(), hex(key))
-      assert Link.reach(instance(), other) == :refused
-      refute Link.admit(instance(), other)
+      assert %{tunnel_key: nil, thread_id: nil} = Arca.Repo.get!(Invitation, invitation.id)
     end
 
-    # Its installation asks before its request is sent back, so it was
-    # refused a moment before the invitation names it.
-    test "a key refused a moment before its private invitation is made stands at once",
+    test "with no link it is the browser address's, and with neither it is not made while " <>
+           "the link is on",
          %{ctx: ctx} do
-      key = key()
-      assert Link.reach(instance(), hex(key)) == :refused
-      refute Link.admit(instance(), hex(key))
-
-      _private = private!(ctx, key)
-
-      assert Link.reach(instance(), hex(key)) == {:standing, nil}
-      assert Link.admit(instance(), hex(key))
-    end
-
-    test "no private invitation is made while no link was received", %{ctx: ctx} do
       # No control channel is open in this test.
       nil = Link.link(instance())
+      Cyfr.Test.SanctumValues.browser!({:domain, "https://cyfr.example"})
 
-      assert {:error, :link_unavailable} =
-               create(ctx, %{"request" => Link.request(hex(key()))})
+      assert {:ok, %{code: code, invitation_url: url} = answer} = create(ctx, %{})
+      assert url == "https://cyfr.example/invite#" <> code
+      refute Map.has_key?(answer, :browser_url)
 
-      assert Arca.Repo.aggregate(Invitation, :count) == 0
+      Cyfr.Test.SanctumValues.browser!(nil)
+      Prima.Test.Env.put_app_env(:sanctum, :link_secret, String.duplicate("5eed", 16))
+      count = Arca.Repo.aggregate(Invitation, :count)
+
+      assert {:error, :link_unavailable} = create(ctx, %{})
+      assert Arca.Repo.aggregate(Invitation, :count) == count
     end
 
-    test "a newcomer's redemption lists the installation in their athanor, " <>
-           "and its key stands on that row",
+    test "while one is open a key on no install row is joining and kept as a request; " <>
+           "with none it is refused",
+         %{ctx: ctx} do
+      peer = hex(key())
+      assert Link.reach(instance(), peer) == :refused
+      refute Link.admit(instance(), peer)
+
+      %{invitation: invitation} = invite!(ctx)
+
+      assert Link.reach(instance(), peer) == :joining
+      assert Link.admit(instance(), peer)
+      :sys.get_state(Link)
+      assert Link.resolve(instance(), Link.code(peer).code) == {:ok, peer}
+
+      {:ok, _revoked} = Sanctum.Invitations.revoke(ctx, invitation.id)
+      assert Link.reach(instance(), peer) == :refused
+    end
+
+    test "a newcomer's redemption through a joining key lists the installation in their " <>
+           "athanor, and its key stands on that row",
          %{dir: dir, ctx: ctx} do
       key = key()
       peer = hex(key)
-      %{invitation: invitation, hash: hash} = private!(ctx, key)
-      assert Link.reach(instance(), peer) == {:standing, nil}
+      %{invitation: invitation, hash: hash} = invite!(ctx)
+      assert Link.reach(instance(), peer) == :joining
 
       assert {:ok, %{person: %{id: user_id, admission: "invitation"}}} =
                Sanctum.Newcomer.admit(instance(), {:invitation, hash}, account!(dir), peer: peer)
@@ -372,25 +503,17 @@ defmodule Sanctum.LinkRosterChangesTest do
       assert %{redeemed_by: ^user_id} = Arca.Repo.get!(Invitation, invitation.id)
     end
 
-    test "a person already here redeems it, though the door admits them: the installation " <>
-           "is listed in their athanor and the invitation spent",
+    test "a person already here redeems it through a new installation, though the door " <>
+           "admits them: the installation is listed and the code spent",
          %{first: first, ctx: ctx} do
       {:ok, _allow} = Sanctum.Door.Store.allow(instance(), "wildcard", "*", first.id)
-
-      {:ok, person} =
-        People.linked(%{
-          id: "github|https://github.com|link-roster-#{System.unique_integer([:positive])}",
-          provider: "github"
-        })
-
+      person = person!()
       assert {:ok, :allowed} = Sanctum.Door.admit_person(instance(), person)
       key = key()
-      peer = hex(key)
-      %{invitation: invitation, hash: hash} = private!(ctx, key)
-      assert Link.reach(instance(), peer) == {:standing, nil}
+      %{invitation: invitation, hash: hash} = invite!(ctx)
 
       assert {:ok, %{redeemed_by: redeemed_by}} =
-               Sanctum.Invitations.redeem_for(instance(), hash, person.id, peer)
+               Sanctum.Invitations.redeem_for(instance(), hash, person.id, hex(key))
 
       assert redeemed_by == person.id
       athanor_id = athanor_of(person.id)
@@ -399,119 +522,329 @@ defmodule Sanctum.LinkRosterChangesTest do
                installs()
 
       assert row.user_id == person.id
-      assert Link.reach(instance(), peer) == {:standing, row.id}
+      assert Link.reach(instance(), hex(key)) == {:standing, row.id}
       assert %{redeemed_at: %DateTime{}} = Arca.Repo.get!(Invitation, invitation.id)
+    end
+
+    test "a browser spends the same code and installs nothing; then the app's key refuses",
+         %{dir: dir, ctx: ctx} do
+      peer = hex(key())
+      %{invitation: invitation, hash: hash} = invite!(ctx)
+      assert Link.reach(instance(), peer) == :joining
+
+      assert {:ok, %{user: %{id: user_id}}} = answered(dir, {:invitation, hash}, :loopback, [])
+
+      assert %{redeemed_by: ^user_id} = Arca.Repo.get!(Invitation, invitation.id)
+      assert installs() == []
+      assert Link.reach(instance(), peer) == :refused
+
+      assert {:error, :invitation_invalid} =
+               answered(dir, {:invitation, hash}, :tunnel, peer: peer)
+    end
+
+    test "of two who redeem one code one gets in, and the other reads it can no longer be used",
+         %{dir: dir, ctx: ctx} do
+      [first, second] = [hex(key()), hex(key())]
+      %{invitation: invitation, hash: hash} = invite!(ctx)
+      [a, b] = [account!(dir), account!(dir)]
+
+      answers =
+        [{a, first}, {b, second}]
+        |> Enum.map(fn {account, peer} ->
+          Task.async(fn ->
+            Sanctum.Newcomer.admit(instance(), {:invitation, hash}, account, peer: peer)
+          end)
+        end)
+        |> Task.await_many(15_000)
+
+      assert [{:ok, %{person: %{id: user_id}}}] = Enum.filter(answers, &match?({:ok, _}, &1))
+      assert [{:error, :invitation_invalid}] = Enum.filter(answers, &match?({:error, _}, &1))
+      assert %{redeemed_by: ^user_id} = Arca.Repo.get!(Invitation, invitation.id)
+      assert [%PairedClient{user_id: ^user_id}] = installs()
+      assert Prima.Refusal.message(:invitation_invalid) =~ "can no longer be used"
+    end
+
+    test "a sign-in through a joining key with no code: a stranger is not invited, a person " <>
+           "already here is let in under Devices, and nothing is made",
+         %{dir: dir, ctx: ctx} do
+      here = DirectoryServer.add_passkey!(dir.dir, DirectoryServer.account!(dir.dir, dir.url))
+      %{hash: hash} = invite!(ctx)
+      assert {:ok, _signed_in} = answered_as(dir, here, {:invitation, hash}, :loopback, [])
+      _open = invite!(ctx)
+      peer = hex(key())
+      assert Link.reach(instance(), peer) == :joining
+      people = Arca.Repo.aggregate(User, :count)
+
+      assert {:error, {:not_invited, nil}} = answered(dir, nil, :tunnel, peer: peer)
+
+      assert Prima.Refusal.message({:not_invited, "ben"}) ==
+               "@ben is not invited to this CYFR. Ask whoever runs it for an invitation."
+
+      assert {:error, :link_refused} = answered_as(dir, here, nil, :tunnel, peer: peer)
+      assert Arca.Repo.aggregate(User, :count) == people
+      assert installs() == []
+    end
+
+    test "while the switch is on a newcomer comes in through a joining key with no code, " <>
+           "and the installation is listed",
+         %{dir: dir, first: first} do
+      peer = hex(key())
+      assert Link.reach(instance(), peer) == :refused
+      {:ok, _allow} = Sanctum.Door.Store.allow(instance(), "wildcard", "*", first.id)
+      assert Link.reach(instance(), peer) == :joining
+
+      assert {:ok, %{user: %{id: user_id}}} = answered(dir, nil, :tunnel, peer: peer)
+
+      assert [%PairedClient{user_id: ^user_id, source_id: ^peer} = row] = installs()
+      assert Link.reach(instance(), peer) == {:standing, row.id}
     end
   end
 
-  describe "a private invitation is redeemed through its installation alone" do
+  describe "a named invitation" do
+    setup %{dir: dir} do
+      first = People.first!()
+      ctx = admin(first.id)
+      link!(@link)
+      account = DirectoryServer.add_passkey!(dir.dir, DirectoryServer.account!(dir.dir, dir.url))
+      {:ok, %{invitation: invitation, code: code}} = Sanctum.Invitations.create(ctx, nil, "@ada")
+      {:ok, hash} = Sanctum.Invitations.code_hash(code)
+      %{first: first, account: account, invitation: invitation, hash: hash}
+    end
+
+    test "admits the account the registry names by it, identifier and directory both",
+         %{dir: dir, account: account, invitation: invitation, hash: hash} do
+      Sanctum.Test.RegistryStub.handles!(%{"ada" => account.identifier}, dir.url)
+      peer = hex(key())
+
+      assert Sanctum.Invitations.named(instance(), hash, signer(account, dir)) == :ok
+
+      assert {:ok, %{user: %{id: user_id}}} =
+               answered_as(dir, account, {:invitation, hash}, :tunnel, peer: peer)
+
+      assert %{redeemed_by: ^user_id, name: "ada"} = Arca.Repo.get!(Invitation, invitation.id)
+      assert [%PairedClient{user_id: ^user_id, source_id: ^peer}] = installs()
+    end
+
+    test "another account is refused in words that say so, the invitation unspent and no " <>
+           "other way in tried, the switch's neither",
+         %{dir: dir, first: first, account: account, invitation: invitation, hash: hash} do
+      stranger = DirectoryServer.account!(dir.dir, dir.url)
+      Sanctum.Test.RegistryStub.handles!(%{"ada" => stranger.identifier}, dir.url)
+      {:ok, _allow} = Sanctum.Door.Store.allow(instance(), "wildcard", "*", first.id)
+      people = Arca.Repo.aggregate(User, :count)
+
+      assert {:error, {:invitation_for, "ada", {:another, nil}} = refused} =
+               answered_as(dir, account, {:invitation, hash}, :tunnel, peer: hex(key()))
+
+      assert Prima.Refusal.message(refused) ==
+               "This invitation is for @ada, and you are signed in with another account."
+
+      assert %{redeemed_by: nil, revoked_at: nil} = Arca.Repo.get!(Invitation, invitation.id)
+      assert Arca.Repo.aggregate(User, :count) == people
+      assert installs() == []
+    end
+
+    # Strangers refused at the door hold no code: their sentence's name is
+    # no reason to keep a named invitee from the check their code needs.
+    test "strangers refused at the door do not spend a named invitee's check",
+         %{dir: dir, account: account, hash: hash} do
+      Sanctum.Test.RegistryStub.handles!(%{"ada" => account.identifier}, dir.url)
+      stranger = DirectoryServer.add_passkey!(dir.dir, DirectoryServer.account!(dir.dir, dir.url))
+
+      for _n <- 1..60 do
+        assert {:error, {:not_invited, _name}} = answered_as(dir, stranger, nil, :loopback, [])
+      end
+
+      assert {:ok, %{user: _user}} =
+               answered_as(dir, account, {:invitation, hash}, :tunnel, peer: hex(key()))
+    end
+
+    test "Create link waits two seconds at most for a registry that does not answer, then " <>
+           "shows the link without the note",
+         %{first: first} do
+      Sanctum.Test.RegistryStub.start!(fn _request -> receive do: (:never -> {200, "{}"}) end)
+      began = System.monotonic_time(:millisecond)
+
+      assert {:ok, %{code: _code} = made} =
+               Sanctum.Invitations.create(admin(first.id), nil, "slowpoke")
+
+      refute Map.has_key?(made, :unheld)
+      assert System.monotonic_time(:millisecond) - began < 5_000
+    end
+
+    test "the identifier under another directory is another account",
+         %{dir: dir, account: account, hash: hash} do
+      Sanctum.Test.RegistryStub.handles!(%{"ada" => account.identifier}, "https://other.example")
+
+      assert Sanctum.Invitations.named(instance(), hash, signer(account, dir)) ==
+               {:error, {:invitation_for, "ada", {:another, nil}}}
+    end
+
+    test "the refusal names the account that signed by its @name",
+         %{dir: dir, account: account, hash: hash} do
+      stranger = DirectoryServer.account!(dir.dir, dir.url)
+
+      Sanctum.Test.RegistryStub.handles!(
+        %{"ada" => stranger.identifier, "ben" => account.identifier},
+        dir.url
+      )
+
+      assert {:error, {:invitation_for, "ada", {:another, "ben"}} = refused} =
+               Sanctum.Invitations.named(instance(), hash, signer(account, dir))
+
+      assert Prima.Refusal.message(refused) ==
+               "This invitation is for @ada, and you are signed in as @ben."
+    end
+
+    test "the inviter is told when nobody has the @name yet, and told nothing when someone " <>
+           "has it or the registry does not answer",
+         %{dir: dir, first: first, account: account} do
+      ctx = admin(first.id)
+      Sanctum.Test.RegistryStub.handles!(%{"ada" => account.identifier}, dir.url)
+      assert {:ok, %{unheld: true}} = Sanctum.Invitations.create(ctx, nil, "nobody-yet")
+      assert {:ok, held} = Sanctum.Invitations.create(ctx, nil, "ada")
+      refute Map.has_key?(held, :unheld)
+
+      Sanctum.Test.RegistryStub.handles!(%{"nobody-yet" => :close}, dir.url)
+      assert {:ok, unanswered} = Sanctum.Invitations.create(ctx, nil, "nobody-yet")
+      refute Map.has_key?(unanswered, :unheld)
+    end
+
+    test "a name nobody holds, no answer, a malformed one, and too many lookups each refuse " <>
+           "in their own words",
+         %{dir: dir, account: account, invitation: invitation, hash: hash} do
+      Sanctum.Test.RegistryStub.handles!(%{}, dir.url)
+
+      assert {:error, {:invitation_for, "ada", :unheld} = unheld} =
+               Sanctum.Invitations.named(instance(), hash, signer(account, dir))
+
+      assert Prima.Refusal.message(unheld) =~ "nobody has that @name yet"
+
+      Sanctum.Test.RegistryStub.handles!(%{"ada" => :close}, dir.url)
+
+      assert {:error, {:invitation_for, "ada", :unchecked} = unchecked} =
+               Sanctum.Invitations.named(instance(), hash, signer(account, dir))
+
+      assert Prima.Refusal.message(unchecked) =~ "did not answer in time"
+
+      Sanctum.Test.RegistryStub.start!(fn _request -> {200, "not an answer"} end)
+
+      assert {:error, {:invitation_for, "ada", :malformed} = malformed} =
+               Sanctum.Invitations.named(instance(), hash, signer(account, dir))
+
+      assert Prima.Refusal.message(malformed) =~ "could not be read"
+
+      for _spent <- 1..60,
+          do: Prima.RateLimiter.check({Sanctum.Invitations, :named, instance().id}, 60, 60_000)
+
+      assert {:error, {:invitation_for, "ada", :busy}} =
+               Sanctum.Invitations.named(instance(), hash, signer(account, dir))
+
+      assert %{redeemed_by: nil} = Arca.Repo.get!(Invitation, invitation.id)
+    end
+  end
+
+  describe "what ends joining ends the keys joining by it alone, and nobody else's" do
     setup do
       first = People.first!()
       %{first: first, ctx: admin(first.id)}
     end
 
-    test "by a newcomer: with no peer or another's it is no invitation and stays unspent, " <>
-           "and through its own installation it admits",
-         %{dir: dir, ctx: ctx} do
-      key = key()
-      peer = hex(key)
-      other = hex(key())
-      %{invitation: invitation, hash: hash, code: code} = private!(ctx, key)
+    test "the code spent", %{dir: dir, first: first, ctx: ctx} do
+      %{hash: hash} = invite!(ctx)
+      %{joining: joining, socket: socket, standing: standing} = joining_beside_standing!(first)
 
-      # The invitation page, as it reads the code.
-      assert {:error, :invitation_invalid} = Sanctum.Invitations.lookup(instance(), code, nil)
-      assert {:error, :invitation_invalid} = Sanctum.Invitations.lookup(instance(), code, other)
-      assert {:ok, _shown} = Sanctum.Invitations.lookup(instance(), code, peer)
+      assert {:ok, _person} =
+               Sanctum.Newcomer.admit(instance(), {:invitation, hash}, account!(dir), [])
 
-      for wrong <- [nil, other] do
-        assert {:error, :invitation_invalid} =
-                 Sanctum.Newcomer.admit(instance(), {:invitation, hash}, account!(dir),
-                   peer: wrong
-                 )
-      end
-
-      assert %{redeemed_by: nil} = Arca.Repo.get!(Invitation, invitation.id)
-      assert installs() == []
-
-      assert {:ok, %{person: %{id: user_id}}} =
-               Sanctum.Newcomer.admit(instance(), {:invitation, hash}, account!(dir), peer: peer)
-
-      assert %{redeemed_by: ^user_id} = Arca.Repo.get!(Invitation, invitation.id)
+      ended!(joining, socket)
+      nobody_else!(standing)
     end
 
-    test "by a sign-in: on this machine's own entry, though it names the peer, and through " <>
-           "another peer it is refused, and through its own installation it signs the " <>
-           "newcomer in",
-         %{dir: dir, ctx: ctx} do
-      key = key()
-      peer = hex(key)
-      %{invitation: invitation, hash: hash} = private!(ctx, key)
+    test "the code revoked", %{first: first, ctx: ctx} do
+      %{invitation: invitation} = invite!(ctx)
+      %{joining: joining, socket: socket, standing: standing} = joining_beside_standing!(first)
 
-      assert {:error, :invitation_invalid} =
-               answered(dir, {:invitation, hash}, :loopback, peer: peer)
+      {:ok, _revoked} = Sanctum.Invitations.revoke(ctx, invitation.id)
 
-      # Another peer, on no install row, is told it is not on the list.
-      assert {:error, :link_refused} =
-               answered(dir, {:invitation, hash}, :tunnel, peer: hex(key()))
-
-      assert %{redeemed_by: nil} = Arca.Repo.get!(Invitation, invitation.id)
-
-      assert {:ok, %{user: %{id: user_id}}} =
-               answered(dir, {:invitation, hash}, :tunnel, peer: peer)
-
-      assert %{redeemed_by: ^user_id} = Arca.Repo.get!(Invitation, invitation.id)
+      ended!(joining, socket)
+      nobody_else!(standing)
     end
 
-    # A session through the tunnel stands only on its peer's install row: a
-    # sign-in through a peer on none, under an invitation whose redemption
-    # lists no installation, is refused before anything is redeemed or
-    # made, and the invitation made for that installation still admits.
-    test "by a sign-in through a peer on no install row: a browser invitation spends " <>
-           "nothing and makes no one; the peer's own signs the newcomer in",
-         %{dir: dir, ctx: ctx} do
-      key = key()
-      peer = hex(key)
-      %{invitation: private, hash: private_hash} = private!(ctx, key)
-      {:ok, %{invitation: browser, code: code}} = Sanctum.Invitations.create(ctx, nil)
-      {:ok, browser_hash} = Sanctum.Invitations.code_hash(code)
-      assert Link.reach(instance(), peer) == {:standing, nil}
-      people = Arca.Repo.aggregate(User, :count)
+    test "the code expired, at the link service's next report", %{first: first, ctx: ctx} do
+      %{invitation: invitation} = invite!(ctx)
 
-      assert {:error, :link_refused} =
-               answered(dir, {:invitation, browser_hash}, :tunnel, peer: peer)
+      %{joining: joining, socket: socket, standing: {standing_peer, _} = standing} =
+        joining_beside_standing!(first)
 
-      assert %{redeemed_by: nil} = Arca.Repo.get!(Invitation, browser.id)
-      assert %{redeemed_by: nil} = Arca.Repo.get!(Invitation, private.id)
-      assert Arca.Repo.aggregate(User, :count) == people
-      assert installs() == []
+      Arca.Repo.update_all(from(i in Invitation, where: i.id == ^invitation.id),
+        set: [expires_at: DateTime.add(DateTime.utc_now(), -1, :second)]
+      )
 
-      assert {:ok, %{user: %{id: user_id}, session_token: _token}} =
-               answered(dir, {:invitation, private_hash}, :tunnel, peer: peer)
+      # Five seconds on, the answer whether this CYFR is open is read again.
+      :ok = Link.opened(instance())
+      :ok = Link.reconcile(instance(), %{joining => "relay", standing_peer => "direct"})
 
-      assert %{redeemed_by: ^user_id} = Arca.Repo.get!(Invitation, private.id)
-      assert [%PairedClient{user_id: ^user_id, tunnel_key: ^key}] = installs()
+      ended!(joining, socket)
+      nobody_else!(standing)
     end
 
-    test "by a person already here: with no peer or another's it is no invitation and " <>
-           "stays unspent, and through its own installation it is spent",
-         %{first: first, ctx: ctx} do
-      {:ok, _allow} = Sanctum.Door.Store.allow(instance(), "wildcard", "*", first.id)
-      person = person!()
-      key = key()
-      %{invitation: invitation, hash: hash} = private!(ctx, key)
+    test "its issuer's standing lost: the administrator's mark taken", %{first: first} do
+      second = person!()
 
-      for wrong <- [nil, hex(key())] do
-        assert {:error, :invitation_invalid} =
-                 Sanctum.Invitations.redeem_for(instance(), hash, person.id, wrong)
-      end
+      assert {:ok, _marked} =
+               Sanctum.Tenancy.Users.mark_platform_admin(instance(), second, first.id)
 
-      assert %{redeemed_by: nil} = Arca.Repo.get!(Invitation, invitation.id)
-      assert installs() == []
+      _open = invite!(admin(first.id))
+      %{joining: joining, socket: socket, standing: standing} = joining_beside_standing!(second)
 
-      assert {:ok, %{redeemed_by: redeemed_by}} =
-               Sanctum.Invitations.redeem_for(instance(), hash, person.id, hex(key))
+      assert {:ok, _cleared} =
+               Sanctum.Tenancy.Users.clear_platform_admin(instance(), first, second.id)
 
-      assert redeemed_by == person.id
+      ended!(joining, socket)
+      nobody_else!(standing)
+    end
+
+    test "its thread closed by the last leave", %{first: first, ctx: ctx} do
+      {:ok, thread} = Sanctum.SharedThreads.create(instance(), first.id, "Link roster")
+      _open = invite!(ctx, thread.id)
+      %{joining: joining, socket: socket, standing: standing} = joining_beside_standing!(first)
+
+      assert {:ok, %{ended: true}} =
+               Sanctum.SharedThreads.leave(instance(), first.id, thread.id, true)
+
+      ended!(joining, socket)
+      nobody_else!(standing)
+    end
+
+    test "the switch turned off", %{first: first} do
+      {:ok, wildcard} = Sanctum.Door.Store.allow(instance(), "wildcard", "*", first.id)
+      %{joining: joining, socket: socket, standing: standing} = joining_beside_standing!(first)
+
+      assert {:ok, _removed} = Sanctum.Door.Store.remove(instance(), wildcard.id, "allow")
+
+      ended!(joining, socket)
+      nobody_else!(standing)
+    end
+  end
+
+  describe "an opening" do
+    test "revokes an open invitation an app's request bound, and leaves the others" do
+      first = People.first!()
+      %{invitation: bound} = invite!(admin(first.id))
+      %{invitation: open} = invite!(admin(first.id))
+
+      Arca.Repo.update_all(from(i in Invitation, where: i.id == ^bound.id),
+        set: [tunnel_key: key()]
+      )
+
+      assert {:ok, [id]} = Sanctum.Invitations.retire_bound(instance())
+      assert id == bound.id
+      assert %{revoked_at: %DateTime{}} = Arca.Repo.get!(Invitation, bound.id)
+      assert %{revoked_at: nil} = Arca.Repo.get!(Invitation, open.id)
+
+      assert {:ok, views} = Sanctum.Invitations.list(admin(first.id))
+      assert %{state: "revoked"} = Enum.find(views, &(&1.id == bound.id))
     end
   end
 
@@ -541,37 +874,6 @@ defmodule Sanctum.LinkRosterChangesTest do
       socket = connected!(hex(key), {:standing, row.id})
 
       assert {:ok, _allowed} = Sanctum.Tenancy.Users.allow(instance(), user!(person.id))
-
-      ended!(hex(key), socket)
-    end
-
-    test "the administrator's mark taken ends the private invitations they issued " <>
-           "naming no thread",
-         %{first: first} do
-      second = person!()
-
-      assert {:ok, _marked} =
-               Sanctum.Tenancy.Users.mark_platform_admin(instance(), second, first.id)
-
-      key = key()
-      _private = private!(admin(first.id), key)
-      socket = connected!(hex(key), {:standing, nil})
-
-      assert {:ok, _cleared} =
-               Sanctum.Tenancy.Users.clear_platform_admin(instance(), first, second.id)
-
-      ended!(hex(key), socket)
-    end
-
-    test "a thread closed by its last leave ends the private invitations its people issued for it",
-         %{first: first, ctx: ctx} do
-      {:ok, thread} = Sanctum.SharedThreads.create(instance(), first.id, "Link roster")
-      key = key()
-      _private = private!(ctx, key, thread.id)
-      socket = connected!(hex(key), {:standing, nil})
-
-      assert {:ok, %{ended: true}} =
-               Sanctum.SharedThreads.leave(instance(), first.id, thread.id, true)
 
       ended!(hex(key), socket)
     end

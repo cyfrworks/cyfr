@@ -184,26 +184,28 @@ func linkedOn(t *testing.T, a *app) *linkedApp {
 	return la
 }
 
-// paste is the chooser's Connect of the link text once the person said yes to
-// joining its CYFR.
-func paste(text string) map[string]string { return map[string]string{"address": text, "join": "true"} }
+// paste is the chooser's Connect of the link text.
+func paste(text string) map[string]string { return map[string]string{"address": text} }
 
-// A link pasted into the app's chooser first asks whether to join its CYFR as
-// the account signed in: until the person's yes nothing of it is kept, no
-// tunnel is opened and that CYFR is asked nothing. One that admitted this
-// computer before is opened without asking, and a box's screen asks nothing.
-func TestALinkAsksBeforeItJoins(t *testing.T) {
+// A link's Connect, the person's own press, joins its CYFR at once, asking
+// nothing more: the chooser is told the account it joins as from its first
+// read, which keeps nothing of a link, opens no tunnel and asks no CYFR
+// anything; a yes to a question is no field the chooser may send. One that
+// admitted this computer before opens the same way, and so does a box's
+// screen, which has no account.
+func TestALinksConnectJoinsAtOnce(t *testing.T) {
 	text, l := linkVector(t, "invite")
 	home := l.Public().Address(l.Port)
 	la := newLinkedApp(t, t.TempDir())
 	la.in.Store(true)
-	for range 2 { // asked again, as after a Cancel of the question
-		if got := la.post(t, "/bootstrap/connect", map[string]string{"address": text}); got != (answer{Home: home, Joining: "@ada"}) {
-			t.Fatalf("a link pasted answered %+v", got)
-		}
+	if got := la.post(t, "/bootstrap/state", map[string]string{}); got.Account != "@ada" {
+		t.Fatalf("the chooser's first read answered %+v", got)
+	}
+	if w := la.request(t.Context(), "/bootstrap/connect", map[string]string{"address": text, "join": "true"}, nil); w.Code != http.StatusBadRequest {
+		t.Fatalf("a request naming a yes answered %d", w.Code)
 	}
 	if list, _ := la.homes().Load(); len(list.Homes) != 0 || len(la.tunnels) != 0 || len(la.hosts) != 0 {
-		t.Fatalf("before the yes the list keeps %+v, with %d tunnels, and the CYFR was asked for %v", list, len(la.tunnels), la.hosts)
+		t.Fatalf("before its Connect the list keeps %+v, with %d tunnels, and the CYFR was asked for %v", list, len(la.tunnels), la.hosts)
 	}
 	la.quiet(t)
 	opens := func(la *linkedApp, body map[string]string) {
@@ -492,20 +494,21 @@ func TestALinksRoleGoesToTheFirstHelloAlone(t *testing.T) {
 // A newcomer who pasted an invitation's link and quit before the device's
 // first hello brought its code finds it kept: in a new run of the app,
 // the CYFR's row pressed hands the code its entry keeps to the device's
-// shell, whose first hello brings it, and never to main; a row whose CYFR has
-// not let this computer in yet asks first, as the invitation's paste did.
+// shell, whose first hello brings it, and never to main; a row whose CYFR
+// does not let this computer in asks first, as the invitation's paste did,
+// and says why that may be.
 func TestAnInvitationsCodeKeptOverAQuitGoesToTheFirstHelloAlone(t *testing.T) {
 	dir := t.TempDir()
 	la := newLinkedApp(t, dir)
 	text, l := linkVector(t, "invite")
 	home := l.Public().Address(l.Port)
-	if first := la.post(t, "/bootstrap/connect", paste(text)); first.Join == nil || la.tunnels[0].asks != 1 {
+	if first := la.post(t, "/bootstrap/connect", paste(text)); first.Error != InvitationRefused || la.tunnels[0].asks != 1 {
 		t.Fatalf("an invitation not let in yet answered %+v, asking %d times", first, la.tunnels[0].asks)
 	}
 
 	// A new run: the CYFR has not let this computer in yet.
 	waiting := newLinkedApp(t, dir)
-	if got := waiting.post(t, "/bootstrap/connect", map[string]string{"address": home, "kept": "true"}); got.Join == nil ||
+	if got := waiting.post(t, "/bootstrap/connect", map[string]string{"address": home, "kept": "true"}); got.Error != InvitationRefused ||
 		waiting.tunnels[0].asks != 1 {
 		t.Fatalf("the row answered %+v, asking %d times", got, waiting.tunnels[0].asks)
 	}
@@ -685,6 +688,22 @@ func TestASetupLinkNotLetInAsksBeforeItShowsItsRequest(t *testing.T) {
 	}
 }
 
+// An invitation's link whose CYFR does not let this computer in says why
+// that may be, never its request: a CYFR lets in any computer while an
+// invitation is open, so this one was used, cancelled or expired, or too
+// many are joining at once. A plain link's refusal still shows the request.
+func TestAnInvitationsLinkNotLetInSaysWhyAndShowsNoRequest(t *testing.T) {
+	la := newLinkedApp(t, t.TempDir())
+	text, _ := linkVector(t, "invite")
+	if got := la.post(t, "/bootstrap/connect", paste(text)); got.Join != nil || got.Error != InvitationRefused || la.tunnels[0].asks != 1 {
+		t.Fatalf("answered %+v after %d asks", got, la.tunnels[0].asks)
+	}
+	text, _ = linkVector(t, "")
+	if got := la.post(t, "/bootstrap/connect", paste(text)); got.Join == nil || got.Error != "" {
+		t.Fatalf("a plain link answered %+v", got)
+	}
+}
+
 // An ask whose relay this computer cannot reach shows the request all the
 // same, saying so; reached again, the screen says nothing of it.
 func TestAnAskWhoseRelayIsOutOfReachShowsTheRequestSayingSo(t *testing.T) {
@@ -780,7 +799,7 @@ func TestAWaitOutlastsTheChoosersOwnDeadline(t *testing.T) {
 		<-ctx.Done()
 		return "", ctx.Err()
 	}
-	poll := la.connect(t, "/bootstrap/connect", map[string]string{"address": text, "again": "true", "join": "true"})
+	poll := la.connect(t, "/bootstrap/connect", map[string]string{"address": text, "again": "true"})
 	if m := la.next(t); m.Type != TypeHome {
 		t.Fatalf("no home proposal: %s", m.Type)
 	}
@@ -814,7 +833,7 @@ func TestAJoinEndedWhileItsTunnelIsMadeLeavesNone(t *testing.T) {
 				<-resume
 				return original(l, key)
 			}
-			poll := la.connect(t, "/bootstrap/connect", map[string]string{"address": text, "again": "true", "join": "true"})
+			poll := la.connect(t, "/bootstrap/connect", map[string]string{"address": text, "again": "true"})
 			select {
 			case <-started:
 			case a := <-poll:

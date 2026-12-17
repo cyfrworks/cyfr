@@ -98,6 +98,191 @@ defmodule Sanctum.LinkTest do
     end
   end
 
+  describe "joining's bounds" do
+    # The test is the link service's open channel, and no key is joining
+    # from another test.
+    setup do
+      {user_id, _athanor_id} = person()
+      {:ok, _allow} = Sanctum.Door.Store.allow(instance(), "wildcard", "*", user_id)
+      :ok = Link.channel_open(instance(), "cyfr://link/1/4000/link-test")
+      id = instance().id
+      :sys.replace_state(Link, fn state -> %{state | joining: Map.delete(state.joining, id)} end)
+      unseated!(id)
+      %{user_id: user_id}
+    end
+
+    # No socket of another test holds a joining seat.
+    defp unseated!(id) do
+      seats = [{{{id, :_}, :"$1", {:_, :joining}}, [], [:"$1"]}]
+      for pid <- Registry.select(Sanctum.Link.Peers, seats), do: Process.exit(pid, :kill)
+      Prima.Test.Wait.wait_until(fn -> Registry.select(Sanctum.Link.Peers, seats) == [] end)
+    end
+
+    # Every key joining, as the server holds it, `ms` earlier.
+    defp aged!(ms) do
+      id = instance().id
+
+      :sys.replace_state(Link, fn state ->
+        update_in(state.joining[id], fn {activation, joining} ->
+          {activation, Map.new(joining, fn {peer, since} -> {peer, since - ms} end)}
+        end)
+      end)
+    end
+
+    defp joining_entry(peer) do
+      {_activation, joining} = :sys.get_state(Link).joining[instance().id]
+      joining[peer]
+    end
+
+    test "sixteen keys are admitted as joining at once, and a seventeenth is not while each " <>
+           "is new, while a key that stands is admitted whatever the count",
+         %{user_id: user_id} do
+      joining = for _n <- 1..16, do: hex(key())
+      for peer <- joining, do: assert(Link.admit(instance(), peer))
+
+      late = hex(key())
+      assert Link.reach(instance(), late) == :joining
+      refute Link.admit(instance(), late)
+
+      # One already joining is asked again and stays admitted.
+      assert Link.admit(instance(), hd(joining))
+
+      {:ok, %{id: athanor_id}} =
+        Arca.Athanors.get_by_owner(Prima.Actor.system(instance()), user_id)
+
+      standing = key()
+
+      {:ok, _row} =
+        Arca.PairedClients.record_install(actor(athanor_id), %{
+          user_id: user_id,
+          tunnel_key: standing
+        })
+
+      assert Link.admit(instance(), hex(standing))
+    end
+
+    # Someone who is in is never counted as joining, nor dropped.
+    test "a key admitted as joining that stands since is not put out for a newcomer",
+         %{user_id: user_id} do
+      [first | rest] = for _n <- 1..16, do: key()
+      for k <- [first | rest], do: assert(Link.admit(instance(), hex(k)))
+
+      {:ok, %{id: athanor_id}} =
+        Arca.Athanors.get_by_owner(Prima.Actor.system(instance()), user_id)
+
+      {:ok, _row} =
+        Arca.PairedClients.record_install(actor(athanor_id), %{
+          user_id: user_id,
+          tunnel_key: first
+        })
+
+      :ok = Link.changed(instance(), [hex(first)])
+      assert {:standing, _install} = Link.reach(instance(), hex(first))
+
+      # Its place is given back: a newcomer takes it, and nobody is put out.
+      assert Link.admit(instance(), hex(key()))
+      stood = hex(first)
+      refute_receive {:link_drop, ^stood}, 200
+    end
+
+    test "a device admitted gives back its socket's seat and its key's place at once" do
+      test = self()
+      [first | rest] = for _n <- 1..16, do: hex(key())
+      for peer <- [first | rest], do: assert(Link.admit(instance(), peer))
+      refute Link.admit(instance(), hex(key()))
+
+      socket =
+        spawn(fn ->
+          :ok = Link.joining_socket(instance(), first, 1, 1)
+          send(test, :seated)
+          receive do: (:admitted -> :ok = Link.admitted(instance(), first))
+          send(test, :admitted)
+          receive do: (:never -> :ok)
+        end)
+
+      assert_receive :seated
+      assert Link.joining_socket(instance(), hex(key()), 1, 1) == {:error, :joining_full}
+
+      send(socket, :admitted)
+      assert_receive :admitted
+      assert Link.admit(instance(), hex(key()))
+      assert Link.joining_socket(instance(), hex(key()), 1, 1) == :ok
+    end
+
+    test "a key stays joining two minutes from its admission, and the next report then " <>
+           "ends it; one the report does not name yet keeps joining; an ended one may ask " <>
+           "again as any other key" do
+      peer = hex(key())
+      assert Link.admit(instance(), peer)
+      test = self()
+
+      socket =
+        spawn(fn ->
+          :ok = Link.track(instance(), peer, self())
+          send(test, :tracked)
+          receive do: (:never -> :ok)
+        end)
+
+      assert_receive :tracked
+      ref = Process.monitor(socket)
+
+      # A report that does not name it yet leaves it joining.
+      :ok = Link.reconcile(instance(), %{})
+      assert joining_entry(peer)
+
+      :ok = Link.reconcile(instance(), %{peer => "relay"})
+      refute_received {:link_drop, ^peer}
+
+      # Its admission two minutes ago, as the server holds it.
+      aged!(2 * 60 * 1000)
+
+      :ok = Link.reconcile(instance(), %{peer => "relay"})
+      assert_receive {:link_drop, ^peer}
+      assert_receive {:DOWN, ^ref, :process, ^socket, :killed}
+      refute joining_entry(peer)
+
+      assert Link.admit(instance(), peer)
+      :ok = Link.reconcile(instance(), %{peer => "relay"})
+      refute_received {:link_drop, ^peer}
+    end
+
+    test "a joining peer's sockets are seated while fewer than the bound are, all of them " <>
+           "and its own; a seat ends with its process or is given back" do
+      test = self()
+
+      seat = fn peer, then ->
+        pid =
+          spawn(fn ->
+            send(test, {:seated, self(), Link.joining_socket(instance(), peer, 3, 2)})
+            then.()
+            receive do: (:never -> :ok)
+          end)
+
+        assert_receive {:seated, ^pid, answer}
+        {pid, answer}
+      end
+
+      idle = fn -> :ok end
+      [a, b, c] = [hex(key()), hex(key()), hex(key())]
+      assert {_a1, :ok} = seat.(a, idle)
+      assert {_a2, :ok} = seat.(a, idle)
+      assert {_a3, {:error, :joining_full}} = seat.(a, idle)
+      assert {b1, :ok} = seat.(b, idle)
+      assert {_b2, {:error, :joining_full}} = seat.(b, idle)
+
+      Process.exit(b1, :kill)
+      held_by = fn peer -> Registry.lookup(Sanctum.Link.Peers, {instance().id, peer}) end
+      Prima.Test.Wait.wait_until(fn -> held_by.(b) == [] end)
+
+      # Given back by its own process.
+      assert {_b3, :ok} = seat.(b, fn -> Link.unseat(instance(), b) end)
+      Prima.Test.Wait.wait_until(fn -> held_by.(b) == [] end)
+
+      assert {_c1, :ok} = seat.(c, idle)
+      assert {_d1, {:error, :joining_full}} = seat.(hex(key()), idle)
+    end
+  end
+
   describe "pending requests" do
     test "a refused key is kept, and its code resolves to it once" do
       _person = person()
@@ -207,6 +392,9 @@ defmodule Sanctum.LinkTest do
     test "keeps no refused key: keys asked and refused leave its size as it was" do
       Prima.Test.Env.put_app_env(:sanctum, :caller_memo_ttl_ms, 60_000)
       _person = person()
+      # The answer whether this CYFR is open to joining is one entry for
+      # every key, kept from the first.
+      refute Link.admit(instance(), hex(key()))
       size = :ets.info(Sanctum.Link.Memo, :size)
 
       for _ <- 1..50, do: refute(Link.admit(instance(), hex(key())))

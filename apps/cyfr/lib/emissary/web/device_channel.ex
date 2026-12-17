@@ -511,14 +511,14 @@ defmodule Emissary.Web.DeviceChannel do
 
   defp receive_message({:connect, body}, %{client: nil, connect: nil, hello: hello} = state)
        when hello in [nil, :admitted],
-       do: challenge(:connect, body, state)
+       do: listed(state, fn -> challenge(:connect, body, state) end)
 
   defp receive_message(
          {:renew, %{certificate: %DeviceCert{}} = body},
          %{client: nil, connect: nil, hello: hello} = state
        )
        when hello in [nil, :admitted],
-       do: challenge(:renew, body, state)
+       do: listed(state, fn -> challenge(:renew, body, state) end)
 
   # A renewal that names no certificate names no athanor or device key to
   # challenge.
@@ -584,6 +584,27 @@ defmodule Emissary.Web.DeviceChannel do
 
   defp receive_message({_type, _body}, state), do: refuse(state, :not_accepted)
 
+  # Through the tunnel a connect or a renewal needs its peer on the device
+  # list: a joining peer, one on no install row, is served a hello and its
+  # answer alone, and its admission lists it, so the connect that follows
+  # an admission on the same connection stands (`CyfrWeb.Ingress`).
+  defp listed(%{ctx: %{entry: :tunnel, peer: peer}} = state, next) do
+    case Sanctum.Link.reach(state.instance, peer) do
+      {:standing, _install} -> next.()
+      _unlisted -> refused(state, :link_refused)
+    end
+  end
+
+  defp listed(_state, next), do: next.()
+
+  # A socket of a tunnel peer whose device was admitted gives back its
+  # seat and its key's place among the joining (`Sanctum.Link.admitted/2`).
+  # A socket of any other entry holds neither.
+  defp admitted(%{ctx: %{entry: :tunnel, peer: peer}} = state) when is_binary(peer),
+    do: Sanctum.Link.admitted(state.instance, peer)
+
+  defp admitted(_state), do: :ok
+
   # A hello: a paired-client id reserved for the device, made as every
   # client id is, and the request `Sanctum.DeviceUnlock.hello/5` holds for
   # it, which the channel waits on until it expires.
@@ -618,6 +639,7 @@ defmodule Emissary.Web.DeviceChannel do
            state.ctx.peer
          ) do
       {:ok, admitted} ->
+        admitted(state)
         state = arm(%{state | hello: :admitted}, Challenge.lifetime_ms())
         {:reply, :ok, {:text, wire({:admitted, admitted})}, state}
 
@@ -1214,11 +1236,17 @@ defmodule Emissary.Web.DeviceChannel do
   end
 
   defp class(reason)
-       when reason in [:revoked, :not_standing, :identity_gone, :removed_here],
+       when reason in [:revoked, :not_standing, :identity_gone, :removed_here, :link_refused],
        do: :forbidden
 
   defp class({:door, :unavailable}), do: :unavailable
   defp class({:door, _reason}), do: :forbidden
+  # The invitation's and the door's refusals are the refusal table's, one
+  # class for one refusal (`Prima.Refusal`).
+  defp class(reason)
+       when is_tuple(reason) and
+              elem(reason, 0) in [:not_invited, :invitation_for, :limit_reached],
+       do: Sanctum.Refusals.classify(reason).class
 
   # An account that could not be read fresh is a pause, as a store that
   # could not answer is: never a sign-out.

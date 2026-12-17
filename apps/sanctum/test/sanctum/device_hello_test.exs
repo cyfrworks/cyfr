@@ -192,11 +192,11 @@ defmodule Sanctum.DeviceHelloTest do
                  :loopback
                )
 
-      # The open admission without the door's * admits nobody: nothing is
-      # written for the answer either.
+      # The open admission without the door's * admits nobody, who reads
+      # that they are not invited: nothing is written for the answer either.
       {client_id, request} = Devices.hello!(account, device(account))
 
-      assert {:error, {:door, :not_allowed}} =
+      assert {:error, {:not_invited, nil}} =
                DeviceUnlock.admit(
                  instance(),
                  client_id,

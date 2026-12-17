@@ -14,7 +14,10 @@ defmodule CyfrWeb.IngressTunnelTest do
   a path that exists and one that does not, and reaches no plug; a
   provisional peer reaches the setup surface alone, which on the product's
   own endpoint is its setup and sign-in pages, its two sockets and its
-  static paths; a standing peer is served as its installation, its socket
+  static paths; a joining peer reaches the joining surface alone, the
+  discovery at `/login` and the device channel's upgrade, every other
+  route and socket of the product's endpoint refused, and its sockets past
+  their bounds refused 429; a standing peer is served as its installation, its socket
   opens from a page at the private address alone, a refusal logged as on
   every listener, and its open socket ends when its install row is
   removed. The header is read
@@ -77,6 +80,9 @@ defmodule CyfrWeb.IngressTunnelTest do
 
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
+    # A joining peer's requests a minute are counted per peer.
+    Prima.Test.RateLimiter.reset!()
+    on_exit(&Prima.Test.RateLimiter.reset!/0)
     # Every route reaches one live CYFR, the suite's, whose file holds the
     # install rows a peer stands on: the link's own checks are this test's,
     # the choice `CyfrWeb.IngressInstanceTest`'s.
@@ -213,6 +219,17 @@ defmodule CyfrWeb.IngressTunnelTest do
   end
 
   defp peer_header(peer), do: {"x-cyfr-link-peer", peer}
+
+  # A route's path with each parameter given a value.
+  defp concrete(path) do
+    path
+    |> String.split("/")
+    |> Enum.map_join("/", fn
+      ":" <> _param -> "x"
+      "*" <> _glob -> "x"
+      segment -> segment
+    end)
+  end
 
   describe "the socket's folder" do
     test "missing, not a folder, or not this server's to write refuses the boot in a " <>
@@ -436,6 +453,131 @@ defmodule CyfrWeb.IngressTunnelTest do
       refused = call.("/api/health/ready", tunnel, [peer_header(peer)])
       assert refused.status == 403
       assert Jason.decode!(refused.resp_body) == refusal(:link_refused)
+    end
+  end
+
+  describe "a joining peer, on the product's own endpoint" do
+    # A person is set up and the switch is on, so a key on no install row
+    # is joining (`Sanctum.Link`).
+    setup do
+      {user_id, _athanor_id} = person()
+      {:ok, _allow} = Sanctum.Door.Store.allow(instance(), "wildcard", "*", user_id)
+      peer = hex(key())
+      assert Link.reach(instance(), peer) == :joining
+
+      tunnel = CyfrWeb.Ingress.init({:tunnel, CyfrWeb.Endpoint, CyfrWeb.Endpoint})
+      loopback = CyfrWeb.Ingress.init({:loopback, CyfrWeb.Endpoint, CyfrWeb.Endpoint})
+
+      call = fn method, target, ingress, headers ->
+        Enum.reduce(headers, Plug.Test.conn(method, target), fn {name, value}, conn ->
+          Plug.Conn.put_req_header(conn, name, value)
+        end)
+        |> CyfrWeb.Ingress.call(ingress)
+      end
+
+      %{peer: peer, tunnel: tunnel, loopback: loopback, call: call}
+    end
+
+    test "is answered the discovery at /login: the directory, and no page, session or " <>
+           "LiveView",
+         %{peer: peer, tunnel: tunnel, call: call} do
+      for method <- [:get, :head] do
+        conn = call.(method, "/login", tunnel, [peer_header(peer)])
+        assert conn.status == 200, inspect(method)
+        assert Plug.Conn.get_resp_header(conn, "set-cookie") == []
+        assert Plug.Conn.get_resp_header(conn, "cache-control") == ["no-store"]
+      end
+
+      body = call.(:get, "/login", tunnel, [peer_header(peer)]).resp_body
+      directory = Sanctum.directory_url()
+
+      assert [[^directory]] =
+               Regex.scan(~r/data-account-directory="([^"]*)"/, body, capture: :all_but_first)
+
+      refute body =~ "phx-"
+      refute body =~ "<script"
+      refute body =~ "csrf"
+      refute_received {:served, _path}
+    end
+
+    test "is served the device channel's upgrade, and refused 403 every other route and " <>
+           "socket the endpoint has",
+         %{peer: peer, tunnel: tunnel, loopback: loopback, call: call} do
+      through = call.(:get, "/device/websocket", tunnel, [peer_header(peer)])
+      here = call.(:get, "/device/websocket", loopback, [])
+      assert through.status == here.status
+      refute through.resp_body == Jason.encode!(refusal(:link_refused))
+
+      sockets =
+        for path <- CyfrWeb.Endpoint.socket_transports(),
+            path != ["device", "websocket"],
+            do: {:get, "/" <> Enum.join(path, "/")}
+
+      routes =
+        for %{verb: verb, path: path} <- CyfrWeb.Router.__routes__(),
+            {verb, path} not in [{:get, "/login"}, {:head, "/login"}],
+            method = if(verb == :*, do: :get, else: verb),
+            uniq: true,
+            do: {method, concrete(path)}
+
+      assert routes != [] and sockets != []
+      statics = Enum.map(CyfrWeb.static_paths(), &{:get, "/" <> &1 <> "/x"})
+
+      for {method, target} <- [{:post, "/login"} | routes ++ sockets ++ statics] do
+        # Past the bound on its requests it would read 429: each is the
+        # first of its minute.
+        Prima.Test.RateLimiter.reset!()
+        refused = call.(method, target, tunnel, [peer_header(peer)])
+        assert refused.status == 403, "#{method} #{target} answered #{refused.status}"
+
+        assert Jason.decode!(refused.resp_body) == refusal(:link_refused),
+               "#{method} #{target}"
+      end
+    end
+
+    # A request that is not upgraded holds no socket: its connection
+    # process lives on for the next request of a kept-alive connection.
+    test "a request to the device channel's path that is not upgraded leaves no seat taken",
+         %{peer: peer, tunnel: tunnel, call: call} do
+      answered = call.(:get, "/device/websocket", tunnel, [peer_header(peer)])
+      refute answered.state == :upgraded
+      assert Sanctum.Link.joining_socket(instance(), hex(key()), 1, 1) == :ok
+    end
+
+    test "its sockets past two for one peer, or eight among every joining peer, are refused " <>
+           "429 before they are upgraded",
+         %{tunnel: tunnel, call: call} do
+      upgrade = fn peer -> call.(:get, "/device/websocket", tunnel, [peer_header(peer)]) end
+      peers = for _n <- 1..5, do: hex(key())
+      test = self()
+
+      # Live joining sockets, each its own process, ended with the test.
+      for peer <- Enum.take(peers, 4), _twice <- 1..2 do
+        spawn_link(fn ->
+          :ok = Link.joining_socket(instance(), peer, 8, 2)
+          send(test, :seated)
+          receive do: (:never -> :ok)
+        end)
+
+        assert_receive :seated
+      end
+
+      full = upgrade.(List.last(peers))
+      assert full.status == 429
+      assert Jason.decode!(full.resp_body) == refusal(:joining_full)
+      assert refusal(:joining_full)["message"] =~ "Too many people are joining this CYFR"
+
+      assert upgrade.(hd(peers)).status == 429
+    end
+
+    test "a joining peer's requests past thirty a minute are refused 429",
+         %{peer: peer, tunnel: tunnel, call: call} do
+      for _n <- 1..30,
+          do: assert(call.(:get, "/login", tunnel, [peer_header(peer)]).status == 200)
+
+      refused = call.(:get, "/login", tunnel, [peer_header(peer)])
+      assert refused.status == 429
+      assert Jason.decode!(refused.resp_body) == refusal(:joining_full)
     end
   end
 

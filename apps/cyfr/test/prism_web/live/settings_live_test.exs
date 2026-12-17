@@ -159,7 +159,7 @@ defmodule PrismWeb.SettingsLiveTest do
     defp text(html), do: html |> LazyHTML.from_fragment() |> LazyHTML.text() |> String.trim()
     defp words(html), do: html |> text() |> String.replace(~r/\s+/, " ")
 
-    test "the administrator makes a link offering a name, shown once, lists every link by name and place, and revokes one",
+    test "the administrator makes a link for a name, shown once, lists every link by whom it is for and place, and revokes one",
          %{conn: conn} do
       ops = test_user()
       {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
@@ -177,15 +177,7 @@ defmodule PrismWeb.SettingsLiveTest do
       {:ok, %{invitation: threaded}} = Sanctum.Invitations.create(ctx, thread.id)
 
       {view, html} = conn |> log_in_user(ops) |> mount_athanor("/settings/people")
-      assert html =~ "Invitation links"
-
-      # Before any link is made, the form says what Settings' setup says:
-      # with no browser address, a browser opens the link on this computer alone.
-      assert has_element?(
-               view,
-               ~s([data-test="invitation-form-local"]),
-               "opens a link made here only on this computer"
-             )
+      assert html =~ "Invite someone"
 
       assert has_element?(view, ~s([data-test="invite-cyfr"] [data-test="invitation-create"]))
       refute has_element?(view, ~s([data-test="invitation-new"]))
@@ -198,13 +190,11 @@ defmodule PrismWeb.SettingsLiveTest do
 
       assert has_element?(view, "#invitation-name-0")
 
-      # The name only fills in the newcomer's account page; it ties the
-      # link to no one (`Sanctum.Invitations`: it reserves nothing).
+      # The name binds the link to that person (`Sanctum.Invitations`).
       assert has_element?(
                view,
                ~s([data-test="invitation-name-words"]),
-               "The @name is filled in for them when they get theirs, and they may change it. " <>
-                 "It does not tie the link to them."
+               "With an @name, only that person can use the link."
              )
 
       view |> form("#invitation-form", %{"name" => "uj-wren"}) |> render_submit()
@@ -221,29 +211,26 @@ defmodule PrismWeb.SettingsLiveTest do
                Sanctum.shared_address(Arca.Test.SuiteBoot.instance()) <> "/invite#"
              )
 
-      # It stands under the button that made it, before this CYFR's own
-      # link and its Copy, and is brought to the top of the view as it is
-      # drawn, clear of the restore checklist at its foot.
+      # It stands under the button that made it, before the list, and is
+      # brought into the view as it is drawn.
       section = view |> element("#invite-cyfr") |> render()
 
-      assert [created, made, own] =
+      assert [created, made, listed] =
                for(
-                 name <- ~w(invitation-create invitation-new invitation-private),
-                 do: section |> :binary.match(~s(data-test="#{name}")) |> elem(0)
+                 mark <- [
+                   ~s(data-test="invitation-create"),
+                   ~s(data-test="invitation-new"),
+                   "<table"
+                 ],
+                 do: section |> :binary.match(mark) |> elem(0)
                )
 
-      assert created < made and made < own
+      assert created < made and made < listed
+      assert has_element?(view, ~s([data-test="invitation-new"][phx-mounted*="phx:reveal"]))
 
-      assert has_element?(
-               view,
-               ~s([data-test="invitation-new"][phx-mounted*="phx:reveal"][class~="scroll-mb-[100dvh]"])
-             )
-
-      # The link names whom it is for; it is bound to no installation.
+      # The link names whom it is for.
       assert view |> element(~s([data-test="invitation-for"])) |> render() |> words() ==
-               "Send this link to uj-wren. It is shown only now."
-
-      refute has_element?(view, ~s([data-test="invitation-app"]))
+               "Send this to @uj-wren"
 
       # Its expiry is the browser's to show, in the person's own zone; UTC
       # is only the element's text until the page's script runs.
@@ -1713,9 +1700,9 @@ defmodule PrismWeb.SettingsLiveTest do
       {view, _html} = mount_athanor(admin.conn, "/settings/setup", admin.own)
 
       assert texts(view, ~s([data-test="setup-reach-how"])) == [
-               "People come in with the CYFR app by this CYFR's link: their app shows a " <>
-                 "request, which you paste into the invitation form, and the link it makes " <>
-                 "admits that app alone. A browser needs a browser address: cyfr access " <>
+               "People come in with the CYFR app by this CYFR's link: send them a link from " <>
+                 "the invitation form, which they paste into their app's Connect. A browser " <>
+                 "needs a browser address: cyfr access " <>
                  "gives it one. On the machine that runs CYFR, the CYFR app's Ways in, or cyfr " <>
                  "access, changes how it is reached."
              ]

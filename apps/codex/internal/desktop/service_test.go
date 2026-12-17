@@ -1093,7 +1093,7 @@ func TestARememberedLocalCYFROpensOnOnePress(t *testing.T) {
 			a.Directory = tc.directory
 			_, before := a.last(t)
 			shown := a.post(t, "/bootstrap/state", map[string]string{})
-			if shown != (answer{Home: localAddress, Resume: localAddress, Name: "cyfr"}) {
+			if shown != (answer{Home: localAddress, Resume: localAddress, Name: "cyfr", Account: "@ada"}) {
 				t.Fatalf("the chooser shows %+v", shown)
 			}
 			done := a.connect(t, "/bootstrap/connect", map[string]string{"address": shown.Home})
@@ -1115,6 +1115,7 @@ func TestARememberedLocalCYFROpensOnOnePress(t *testing.T) {
 			if last, got := a.last(t); last != localAddress || !reflect.DeepEqual(got, before) {
 				t.Fatalf("the list holds %s last, its entry %+v", last, got)
 			}
+			want.Account = "@ada" // the chooser's read names the account signed in
 			if got := a.post(t, "/bootstrap/state", map[string]string{}); got != want {
 				t.Fatalf("the chooser of the open CYFR shows %+v", got)
 			}
@@ -1279,7 +1280,7 @@ func TestAFolderThatCannotBeReadLeavesConnect(t *testing.T) {
 	seed(t, a.homes(), localAddress, shell.ClientRecord{Project: localFolder})
 	read := 0
 	a.Local = func(string) (Local, error) { read++; return Local{}, errors.New("no .env") }
-	if got := a.post(t, "/bootstrap/state", map[string]string{}); got != (answer{Home: localAddress, Resume: localAddress, Name: "cyfr"}) || read != 0 {
+	if got := a.post(t, "/bootstrap/state", map[string]string{}); got != (answer{Home: localAddress, Resume: localAddress, Name: "cyfr", Account: "@ada"}) || read != 0 {
 		t.Fatalf("the chooser shows %+v, the folder read %d times", got, read)
 	}
 	if got := a.post(t, "/bootstrap/connect", map[string]string{"address": localAddress, "kept": "true"}); got.Error != "The app cannot read the CYFR in /home/ada/cyfr (no .env)." {
@@ -1306,7 +1307,7 @@ func TestTheChooserOffersTheCYFROpenNotTheLastBefore(t *testing.T) {
 		a.ready("https://second.example.com")
 		answered(t, done)
 		a.opened(t, "https://second.example.com")
-		want := answer{Home: "https://second.example.com", Next: "/"}
+		want := answer{Home: "https://second.example.com", Next: "/", Account: "@ada"}
 		if got := a.post(t, "/bootstrap/state", map[string]string{}); got != want {
 			t.Errorf("over %+v the chooser shows %+v", held, got)
 		}
@@ -1406,7 +1407,7 @@ func TestAFolderWhoseConnectionWasLostOpensAgainOnceItAnswers(t *testing.T) {
 	}
 	asked.Store(0)
 	shown := a.post(t, "/bootstrap/state", map[string]string{})
-	if shown != (answer{Home: localAddress, Resume: localAddress, Name: "cyfr", Epoch: 1}) || asked.Load() != 0 {
+	if shown != (answer{Home: localAddress, Resume: localAddress, Name: "cyfr", Epoch: 1, Account: "@ada"}) || asked.Load() != 0 {
 		t.Fatalf("the chooser shows %+v, having asked %d times", shown, asked.Load())
 	}
 	gone := answer{Error: "The CYFR in " + localFolder + " is not running.", Retry: true}
@@ -1517,7 +1518,7 @@ func TestTheLastFolderOpensAtLaunch(t *testing.T) {
 	dir := t.TempDir()
 	first := rememberLocal(t, dir, account.DefaultDirectory, &running)
 	shown := first.post(t, "/bootstrap/state", map[string]string{})
-	if shown != (answer{Home: localAddress, Resume: localAddress, Name: "cyfr"}) {
+	if shown != (answer{Home: localAddress, Resume: localAddress, Name: "cyfr", Account: "@ada"}) {
 		t.Fatalf("a launch shows %+v", shown)
 	}
 	done := first.connect(t, "/bootstrap/connect", map[string]string{"address": shown.Resume, "kept": "true"})
@@ -1535,7 +1536,7 @@ func TestTheLastFolderOpensAtLaunch(t *testing.T) {
 	first.End()
 	again := newApp(t, dir, offline())
 	again.Local = first.Local
-	if got := again.post(t, "/bootstrap/state", map[string]string{}); got != (answer{Home: localAddress, Resume: localAddress, Name: "cyfr"}) {
+	if got := again.post(t, "/bootstrap/state", map[string]string{}); got != (answer{Home: localAddress, Resume: localAddress, Name: "cyfr", Account: "@ada"}) {
 		t.Fatalf("the next launch shows %+v", got)
 	}
 	again.quiet(t)
@@ -1555,7 +1556,7 @@ func TestTheLastElsewhereBesideAFolderStaysElsewhere(t *testing.T) {
 	reads := 0
 	a.Local = func(project string) (Local, error) { reads++; return read(project) }
 	shown := a.post(t, "/bootstrap/state", map[string]string{})
-	if shown != (answer{Home: elsewhere, Resume: elsewhere, Name: "CYFR"}) {
+	if shown != (answer{Home: elsewhere, Resume: elsewhere, Name: "CYFR", Account: "@ada"}) {
 		t.Fatalf("a launch shows %+v", shown)
 	}
 	done := a.connect(t, "/bootstrap/connect", map[string]string{"address": shown.Resume, "kept": "true"})

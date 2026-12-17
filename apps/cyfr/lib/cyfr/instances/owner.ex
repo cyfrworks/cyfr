@@ -30,7 +30,9 @@ defmodule Cyfr.Instances.Owner do
        (`Cyfr.Platform.Settings`);
     6. the sessions and device certificates of an address the CYFR no
        longer has, retired against the addresses it has
-       (`Sanctum.Session.retire_elsewhere/1`);
+       (`Sanctum.Session.retire_elsewhere/1`), and the open invitations
+       an app's request bound before invitations were one link, revoked
+       (`Sanctum.Invitations.retire_bound/1`);
     7. a declared restore, run (`declare_restore/1`);
     8. the storage reserve's latch, set for the filesystems of its
        database and of its storage root (`Cyfr.StorageReserve`): a
@@ -615,6 +617,7 @@ defmodule Cyfr.Instances.Owner do
       step(:values, fn -> values(instance, description) end),
       step(:settings, fn -> settings(instance) end),
       if(database_checks?(), do: [step(:addresses, fn -> addresses(instance) end)], else: []),
+      if(database_checks?(), do: [step(:invitations, fn -> invitations(instance) end)], else: []),
       if(boot_work?(),
         do: [step(:declared_restore, fn -> declare_restore(instance) end)],
         else: []
@@ -690,6 +693,18 @@ defmodule Cyfr.Instances.Owner do
         {:error,
          "the sessions of an address this CYFR no longer has could not be retired: " <>
            "the database did not answer"}
+    end
+  end
+
+  defp invitations(instance) do
+    case Sanctum.Invitations.retire_bound(instance) do
+      {:ok, _revoked} ->
+        :ok
+
+      {:error, :unavailable} ->
+        {:error,
+         "the invitations an app's request bound could not be revoked: the database did " <>
+           "not answer"}
     end
   end
 

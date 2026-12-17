@@ -7,7 +7,8 @@ defmodule PrismWeb.InviteLiveTest do
   invited and until when, and "Sign in with your @name" and "Get
   your @name" each send the browser to the account pages with a sign-in
   request holding the code's hash, never the code; the new page is
-  offered the name the invitation carries. A code that admits no one is
+  offered the name the invitation is for, and the page says only that
+  account can use it; another account is refused and makes no one. A code that admits no one is
   one sentence. Each code handed over is read anew, and one that cannot
   be read now leaves no earlier invitation standing. Its expiry is shown
   in the reader's own zone. The page says none of the words the vocabulary rule keeps
@@ -44,6 +45,8 @@ defmodule PrismWeb.InviteLiveTest do
     # Its expiry is a time the page's script shows in the reader's own
     # zone; UTC is only the element's text until the script runs.
     assert has_element?(view, ~s(#invite-expires[phx-hook="LocalTimes"] time[data-local]))
+    # It is for @mira alone, and says so.
+    assert has_element?(view, ~s([data-test="invite-for"]), "and only for @mira")
 
     refute view
            |> element(~s([data-test="invite-expires"]))
@@ -127,7 +130,10 @@ defmodule PrismWeb.InviteLiveTest do
                )
     end
 
-    test "records nothing when the registry names another account by the offered name", %{
+    # The name binds: another account the registry does not name by it is
+    # refused in words that say so, nobody is made and the invitation is
+    # left for @mira.
+    test "refuses another account than the one the registry names by it, and makes no one", %{
       conn: conn,
       code: code
     } do
@@ -136,13 +142,20 @@ defmodule PrismWeb.InviteLiveTest do
       stranger = DirectoryServer.account!(dir.dir, dir.url)
       Sanctum.Test.RegistryStub.handles!(%{"mira" => stranger.identifier}, dir.url)
 
-      signed_in(conn, answer)
+      {:ok, login, _html} = live(conn, ~p"/login")
+      render_hook(login, "account_answer", %{"answer" => answer})
+      html = render_async(login, 15_000)
 
-      assert {:ok, %{namespace: nil}} =
+      assert html =~ Prima.Refusal.message({:invitation_for, "mira", {:another, nil}})
+
+      assert {:error, :not_found} =
                Sanctum.Tenancy.Users.get_by_identifier(
                  Arca.Test.SuiteBoot.instance(),
                  account.identifier
                )
+
+      assert {:ok, %{name: "mira"}} =
+               Sanctum.Invitations.lookup(Arca.Test.SuiteBoot.instance(), code)
     end
   end
 

@@ -6,7 +6,9 @@ package shell
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -18,6 +20,7 @@ import (
 	"github.com/cyfr/codex/internal/disk"
 	"github.com/cyfr/codex/internal/holder"
 	"github.com/cyfr/codex/internal/link"
+	"github.com/cyfr/codex/internal/refusal"
 )
 
 // enrollNow and savedNow reach the shell's enrollment and its saved
@@ -439,5 +442,167 @@ func TestAnInvitationsCodeRefusedForGoodIsDroppedAndAfterAPauseKept(t *testing.T
 		if (sh.cfg.Invitation != "") != pause {
 			t.Fatalf("pause %v: the shell holds %q", pause, sh.cfg.Invitation)
 		}
+	}
+}
+
+// The app keeps its key and the invitation's code before its hello: an
+// answer that did not come, lost before the CYFR wrote the redemption or
+// after, leaves the code with the shell, and the next unlock's hello under
+// the same key brings it again and is admitted, the code spent once, by
+// the redemption it makes or by the door for the account the lost one let
+// in.
+func TestALostAnswerToAnInvitationsHelloIsRecoveredByTheSameHelloAgain(t *testing.T) {
+	for _, after := range []bool{false, true} {
+		home := newFakeHome(t)
+		home.invitation = randomB64(32)
+		sh := invitedDevice(t, home, t.TempDir(), &memoryClients{}, "", home.invitation)
+		p := keyed(t, home, sh)
+		home.mu.Lock()
+		identifier := ""
+		for id := range home.members {
+			identifier = id
+		}
+		delete(home.members, identifier)
+		home.lostBefore, home.lostAfter = !after, after
+		home.mu.Unlock()
+
+		sh.Unlock(t.Context(), []byte(string(p)))
+		home.mu.Lock()
+		spent := home.invitationUsed
+		home.mu.Unlock()
+		if sh.Unlocked() || sh.cfg.Invitation != home.invitation || spent != after {
+			t.Fatalf("after the commit %v: unlocked %v, holds %q, spent %v", after, sh.Unlocked(), sh.cfg.Invitation, spent)
+		}
+
+		sh.Unlock(t.Context(), []byte(string(p)))
+		code := map[string]any{"invitation": home.invitation}
+		hellos := home.hellosSeen()
+		if !sh.Unlocked() || sh.cfg.Invitation != "" || len(hellos) != 2 ||
+			!reflect.DeepEqual(hellos[0]["admission"], code) || !reflect.DeepEqual(hellos[1]["admission"], code) ||
+			home.redeemedBy != identifier {
+			t.Fatalf("after the commit %v: unlocked %v, holds %q, hellos %v: %s", after, sh.Unlocked(), sh.cfg.Invitation, hellos, sh.View().Notice)
+		}
+	}
+}
+
+// A device this CYFR certified already, given an invitation's code there
+// (one to a chat of it), says hello under it before connecting, keeping
+// its client; a code refused for good is dropped and the device connects
+// with the certificate it holds.
+func TestACertifiedDeviceGivenAnInvitationsCodeSaysHelloUnderItAndKeepsItsClient(t *testing.T) {
+	for _, used := range []bool{false, true} {
+		home := newFakeHome(t)
+		home.invitation = randomB64(32)
+		home.invitationUsed = used
+		sh := device(t, home, t.TempDir(), &memoryClients{}, "")
+		p := enrolled(t, home, sh)
+		client := sh.here.ClientID
+		sh.Lock("")
+		sh.cfg.Invitation = home.invitation
+
+		sh.Unlock(t.Context(), []byte(string(p)))
+		hellos := home.hellosSeen()
+		if !sh.Unlocked() || sh.here.ClientID != client || sh.cfg.Invitation != "" || len(hellos) != 2 ||
+			!reflect.DeepEqual(hellos[1]["admission"], map[string]any{"invitation": home.invitation}) {
+			t.Fatalf("used %v: unlocked %v, client %q for %q, holds %q, hellos %v: %s",
+				used, sh.Unlocked(), sh.here.ClientID, client, sh.cfg.Invitation, hellos, sh.View().Notice)
+		}
+	}
+}
+
+// A CYFR that takes no more sockets from joining computers for now answers
+// the device channel's upgrade 429: the hello is told so, a pause, and
+// the invitation's code is kept for the next one.
+func TestAJoiningSocketRefused429IsToldSoAndKeepsTheCode(t *testing.T) {
+	full := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	t.Cleanup(full.Close)
+	d := Dialer{Address: full.URL, Client: full.Client()}
+	_, err := d.Hello(t.Context(), Hello{Admission: map[string]any{"invitation": "x"}}, nil, nil, nil, nil)
+	var refused *refusal.Error
+	if !errors.As(err, &refused) || refused.Message != JoiningFull || !refused.Pause() {
+		t.Fatalf("the hello answered %v", err)
+	}
+}
+
+func TestExistingClientWithoutACertificateBringsTheChatInvitation(t *testing.T) {
+	home := newFakeHome(t)
+	home.invitation = randomB64(32)
+	dir, clients := t.TempDir(), &memoryClients{}
+	sh := device(t, home, dir, clients, "")
+	p := enrolled(t, home, sh)
+	sh.Lock("")
+	if err := clients.Update(func(c *ClientRecord) bool {
+		c.Certificate = nil
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	again := invitedDevice(t, home, dir, clients, "", home.invitation)
+	again.Unlock(t.Context(), []byte(string(p)))
+	hellos := home.hellosSeen()
+	if len(hellos) != 2 || !reflect.DeepEqual(hellos[1]["admission"], map[string]any{"invitation": home.invitation}) {
+		t.Fatal("the invitation was missing when this client said hello again")
+	}
+}
+
+func TestAnInvitationRefusedForThisAccountKeepsItsExplanation(t *testing.T) {
+	home := newFakeHome(t)
+	home.invitation = randomB64(32)
+	home.invitationForAnother = true
+	sh := device(t, home, t.TempDir(), &memoryClients{}, "")
+	p := enrolled(t, home, sh)
+	sh.Lock("")
+	sh.cfg.Invitation = home.invitation
+	sh.Unlock(t.Context(), []byte(string(p)))
+	if !strings.Contains(sh.View().Notice, "only for @ada") {
+		t.Fatal("the invitation's refusal was lost on a computer with a saved certificate")
+	}
+}
+
+// A member's app given a chat's invitation whose hello the CYFR pauses (a
+// full chat answers so for a person already here, a registry that did not
+// answer for a named one) still opens the CYFR it belongs to.
+func TestACertifiedDeviceWhoseInvitationPausesStillOpensItsCYFR(t *testing.T) {
+	home := newFakeHome(t)
+	home.invitation = randomB64(32)
+	home.invitationPause = true
+	sh := device(t, home, t.TempDir(), &memoryClients{}, "")
+	p := enrolled(t, home, sh)
+	sh.Lock("")
+	sh.cfg.Invitation = home.invitation
+	sh.Unlock(t.Context(), []byte(string(p)))
+	if !sh.Unlocked() {
+		t.Fatalf("a member's own CYFR stayed shut while its chat's invitation paused: %s", sh.View().Notice)
+	}
+}
+
+// A client of this CYFR's whose certificate is gone, holding a chat's
+// code whose hello the CYFR pauses (a full chat, a registry that did not
+// answer), still opens the CYFR it belongs to, the code kept for later.
+func TestAClientWithoutACertificateWhoseChatCodePausesStillOpensItsCYFR(t *testing.T) {
+	home := newFakeHome(t)
+	home.invitation = randomB64(32)
+	dir, clients := t.TempDir(), &memoryClients{}
+	sh := device(t, home, dir, clients, "")
+	p := enrolled(t, home, sh)
+	sh.Lock("")
+	if err := clients.Update(func(c *ClientRecord) bool {
+		c.Certificate = nil
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	home.mu.Lock()
+	home.invitationPause = true
+	home.mu.Unlock()
+	again := invitedDevice(t, home, dir, clients, "", home.invitation)
+	again.Unlock(t.Context(), []byte(string(p)))
+	if !again.Unlocked() {
+		t.Fatalf("a member's own CYFR stayed shut while its chat's code paused: %s", again.View().Notice)
+	}
+	if again.cfg.Invitation != home.invitation {
+		t.Fatalf("the paused code was not kept for later: %q", again.cfg.Invitation)
 	}
 }

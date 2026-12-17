@@ -19,16 +19,10 @@ defmodule PrismWeb.SharedThreadLive do
   the owner's sentence, `shared_thread.remove`'s words, as the
   pane beside it asks: `{:prompt, pid, prompt}` to the view that renders
   it), withdraws an invitation, makes an invitation link to
-  this CYFR naming the thread (`invitation.create`), offering an optional
-  name and saying when the link opens only on this computer
-  (`local_only`), or a private one for someone using the CYFR app: the
-  pane shows this CYFR's link to send them first (`Sanctum.Link.link/1`)
-  and takes back the request their app shows, whose code and check the
-  pane shows as it is typed (`PrismWeb.CoreComponents.request_check/1`)
-  for the person inviting to compare with the app's screen, and the
-  invitation link admits that app alone; a request refused stays in its
-  field beside the refusal; on a CYFR with no private address, which can
-  have no link, the form says it has none and offers no app's request.
+  this CYFR naming the thread (`invitation.create`), for the @name typed
+  or for anyone, shown once with its QR code, as Settings shows one
+  (`PrismWeb.SettingsLive.InvitationLinks.made_link/1`); a name refused
+  stays in its field beside the refusal.
   It leaves it, asked on the panel's layer too with what the owner reads
   a leave takes (`Sanctum.SharedThreads.leave_effect/3`: whether it closes
   the thread, which windows close), and says what the leave did; a chat
@@ -79,6 +73,7 @@ defmodule PrismWeb.SharedThreadLive do
 
   alias Prism.Frames
   alias PrismWeb.People
+  alias PrismWeb.SettingsLive.InvitationLinks
   alias PrismWeb.SystemLayer.Share
 
   # One page of messages, as the tool reads them.
@@ -117,17 +112,14 @@ defmodule PrismWeb.SharedThreadLive do
       |> assign(:renaming?, false)
       # Someone being added by name, until the answer comes.
       |> assign(:adding?, false)
-      # The invitation just made: its link, whether that address opens only
-      # on this computer, and the code of the CYFR app it admits, if any.
+      # The invitation just made
+      # (`PrismWeb.SettingsLive.InvitationLinks.made/1`).
       |> assign(:invite_made, nil)
       |> assign(:inviting?, false)
       # What is typed into the invite form, which the form draws back as
-      # its inputs' values, as Settings' invitation form does (its
-      # `:invitation_typed`); the request's code and check show beside it.
-      |> assign(:invite_typed, %{"name" => "", "request" => ""})
-      |> assign(:may_invite?, false)
-      |> assign(:server_link, nil)
-      |> assign(:linkable?, true)
+      # its input's value, as Settings' invitation form does (its
+      # `:invitation_typed`).
+      |> assign(:invite_typed, %{"name" => ""})
       # This CYFR's origins, against which a line's links are told apart.
       |> assign(:addresses, Sanctum.addresses(ctx.instance))
       |> stream_configure(:messages, dom_id: &("shared-m-" <> &1.id))
@@ -256,63 +248,43 @@ defmodule PrismWeb.SharedThreadLive do
     end)
   end
 
-  # This CYFR's link carries its pre-shared key: it is shown only to a
-  # person who may invite to this thread, by the rule the invitation's
-  # issue would refuse them with.
+  # The form opens and closes empty.
   def handle_event("toggle_invite", _params, socket) do
-    may_invite? =
-      Sanctum.Invitations.issuable(socket.assigns.context, socket.assigns.thread_id) == :ok
-
     {:noreply,
      socket
      |> update(:inviting?, &(not &1))
-     # The form opens and closes empty, so no check stands for a request
-     # no longer in it.
-     |> assign(:invite_typed, %{"name" => "", "request" => ""})
-     |> assign(:may_invite?, may_invite?)
-     |> assign(
-       :server_link,
-       if(may_invite?, do: Sanctum.Link.link(socket.assigns.context.instance))
-     )
-     # The link reaches a CYFR at its private address, so one with none, a
-     # hosting machine's, has no link and never will.
-     |> assign(:linkable?, Sanctum.private_address(socket.assigns.context.instance) != nil)}
+     |> assign(:invite_typed, %{"name" => ""})}
   end
 
-  # With the request the newcomer's CYFR app shows, the invitation is a
-  # private one, bound to that installation and sent as this CYFR's link.
+  # An invitation naming this thread, for the @name typed or for anyone.
   def handle_event("invite_link", params, socket) do
     args =
       params
-      |> Map.take(["name", "request"])
+      |> Map.take(["name"])
       |> Map.new(fn {key, value} -> {key, String.trim(to_string(value))} end)
       |> Map.reject(fn {_key, value} -> value == "" end)
       |> Map.put("thread_id", socket.assigns.thread_id)
 
     case call_tool(socket, "invitation.create", args) do
-      {:ok, %{invitation_url: link, invitation: invitation} = answer} ->
+      {:ok, answer} ->
         {:noreply,
          socket
-         |> assign(:invite_made, %{
-           link: link,
-           local: Map.get(answer, :local_only, false),
-           app: invitation[:app_code]
-         })
-         |> assign(:invite_typed, %{"name" => "", "request" => ""})
+         |> assign(:invite_made, InvitationLinks.made(answer))
+         |> assign(:invite_typed, %{"name" => ""})
          |> assign(:inviting?, false)}
 
-      # The refused request stays in its field beside the refusal.
+      # The refused name stays in its field beside the refusal.
       {:error, reason} ->
         {:noreply,
          socket
-         |> assign(:invite_typed, Map.take(params, ["name", "request"]))
+         |> assign(:invite_typed, Map.take(params, ["name"]))
          |> put_flash(:error, "No link was made: #{error_message(reason)}")}
     end
   end
 
   # What is typed into the invite form, read as it is typed.
   def handle_event("invite_form_changed", params, socket),
-    do: {:noreply, assign(socket, :invite_typed, Map.take(params, ["name", "request"]))}
+    do: {:noreply, assign(socket, :invite_typed, Map.take(params, ["name"]))}
 
   # Said as the switch is turned on, for everyone to read: in the header it
   # would take its line from the messages, few on a phone. Changes close
@@ -994,64 +966,24 @@ defmodule PrismWeb.SharedThreadLive do
             name="name"
             value={@invite_typed["name"]}
             maxlength="39"
-            placeholder="Their @name (optional)"
-            aria-label="Their @name (optional)"
-            class="min-w-0 flex-[1_1_10rem] rounded border border-gray-700 bg-gray-950 px-2 py-1 text-xs text-white"
-          />
-          <input
-            :if={@linkable?}
-            type="text"
-            name="request"
-            value={@invite_typed["request"]}
-            placeholder="Their CYFR app's request (optional)"
-            aria-label="Their CYFR app's request (optional)"
+            placeholder="Their @name"
+            aria-label="Their @name"
             class="min-w-0 flex-[1_1_10rem] rounded border border-gray-700 bg-gray-950 px-2 py-1 text-xs text-white"
           />
           <button type="submit" class="rounded bg-blue-600 px-2 py-1 text-xs text-white">
-            Make the link
+            Create link
           </button>
         </form>
-        <.request_check
+        <p
           :if={@inviting? and @thread != nil and is_nil(@gone)}
-          id="shared-invite-check"
-          request={@invite_typed["request"]}
-          class="text-xs text-gray-300"
-        />
-        <p
-          :if={@inviting? and @may_invite? and @thread != nil and is_nil(@gone) and not @linkable?}
-          id="shared-invite-no-link"
+          id="shared-invite-words"
           class="text-xs text-gray-400"
         >
-          {no_link_words()}
-        </p>
-        <p
-          :if={@inviting? and @may_invite? and @thread != nil and is_nil(@gone) and @linkable?}
-          id="shared-invite-private"
-          class="text-xs text-gray-400"
-        >
-          For someone who will use the CYFR app rather than a browser: send them this CYFR's
-          link first<span :if={@server_link}>, <span
-            id="shared-invite-server-link"
-            class="select-all break-all text-gray-200"
-          >{@server_link}</span></span>. Their app shows a request; paste it above, and the
-          link you make admits that app alone.<span :if={!@server_link}> This CYFR's link is not connected yet.</span>
+          With an @name, only that person can use the link. Leave it empty and the first person
+          to open it gets in.
         </p>
 
-        <p :if={@invite_made} id="shared-invite-link" class="text-xs text-gray-400">
-          Give this link to the person you invite; it admits one person, once, for seven days,
-          and Settings lists it until then, where you can revoke it:
-          <span class="select-all break-all text-gray-200">{@invite_made.link}</span><span :if={
-            @invite_made.app
-          }>. They paste it into their app's <strong>Connect</strong>.</span>
-        </p>
-        <p
-          :if={@invite_made && @invite_made.local}
-          id="shared-invite-local"
-          class="text-xs text-yellow-400"
-        >
-          This address opens only on this computer. To invite someone on another computer, make
-          CYFR reachable there first with <code>cyfr access</code>.
-        </p>
+        <InvitationLinks.made_link :if={@invite_made} id="shared-invite-link" made={@invite_made} />
 
         <ul :if={@people != []} id="shared-people" class="flex flex-wrap gap-1" aria-label="People">
           <li

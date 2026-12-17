@@ -10,8 +10,8 @@ defmodule Cyfr.PlatformSettingsTwoCyfrsTest do
   change at A is written, listed and announced at A alone; B's store, its
   listing and its Settings page do not move with it, and each CYFR's own
   change still reaches its own page. B, whose description names no
-  private address, as a hosting machine's CYFRs, can have no link, and its
-  invitation forms say so where A's tell how to send its link.
+  private address, as a hosting machine's CYFRs, can have no link: its
+  invitations are its browser address's links, where A's are its own link.
   """
 
   use ExUnit.Case, async: false
@@ -114,14 +114,18 @@ defmodule Cyfr.PlatformSettingsTwoCyfrsTest do
     assert revision!(view_a) == revision + 1
   end
 
-  test "B, which can have no link, says its invitation links open in a browser and people come in from one; A's read as today",
+  test "B, which can have no link, makes its invitation as its browser address's link and says " <>
+         "people come in from a browser; A makes its own as its link",
        %{a: a, b: b} do
-    no_link = "An invitation link made here opens in a browser, at this CYFR's address."
+    :ok = Sanctum.Link.channel_open(a, "cyfr://link/1/4000/two-cyfrs-a")
 
     view_b = settings_page!(:b, b, "people")
-    assert has_element?(view_b, ~s([data-test="invitation-no-link"]), no_link)
-    refute has_element?(view_b, ~s([data-test="invitation-private"]))
-    refute has_element?(view_b, ~s([data-test="invitation-server-link-none"]))
+    view_b |> form("#invitation-form", %{"name" => ""}) |> render_submit()
+    link_b = view_b |> element(~s([data-test="invitation-link"])) |> render() |> link_text()
+    assert String.starts_with?(link_b, Sanctum.browser_address(b) <> "/invite#")
+
+    assert view_b |> element(~s([data-test="invitation-terms"])) |> render() =~
+             "It opens in a browser."
 
     setup_b = settings_page!(:b, b, "setup")
 
@@ -134,54 +138,27 @@ defmodule Cyfr.PlatformSettingsTwoCyfrsTest do
     refute has_element?(setup_b, ~s([data-test="setup-reach-how"]), "by this CYFR's link")
     refute has_element?(setup_b, ~s([data-test="setup-reach-how"]), "not connected")
 
-    # A thread's invitation form at B says the same.
+    # A thread's invitation at B is its browser address's too.
     {:ok, thread} = Sanctum.SharedThreads.create(b, Arca.Test.Actor.owner_id(), "Plans")
     pane = thread_pane!(:b, b, thread.id)
     render_click(pane, "toggle_invite", %{})
-    assert has_element?(pane, "#shared-invite-no-link", no_link)
-    refute has_element?(pane, "#shared-invite-private")
+    pane |> form("#shared-invite-form", %{"name" => ""}) |> render_submit()
 
-    # The control: A, which has a private address, tells how to send its
-    # link, not yet connected here.
+    assert pane
+           |> element(~s(#shared-invite-link [data-test="invitation-link"]))
+           |> render()
+           |> link_text()
+           |> String.starts_with?(Sanctum.browser_address(b) <> "/invite#")
+
+    # The control: A's is A's own link, never B's.
     view_a = settings_page!(:a, a, "people")
-    assert has_element?(view_a, ~s([data-test="invitation-private"]), "send them this")
-
-    assert has_element?(
-             view_a,
-             ~s([data-test="invitation-server-link-none"]),
-             "This CYFR's link is not connected yet."
-           )
-
-    refute has_element?(view_a, ~s([data-test="invitation-no-link"]))
-    assert has_element?(view_a, "#invite-cyfr")
-    refute has_element?(view_a, "#invite-cyfr", no_link)
+    view_a |> form("#invitation-form", %{"name" => ""}) |> render_submit()
+    link_a = view_a |> element(~s([data-test="invitation-link"])) |> render() |> link_text()
+    assert String.starts_with?(link_a, "cyfr://link/1/4000/two-cyfrs-a/invite#")
     assert :a |> settings_page!(a, "setup") |> has_element?(~s([data-test="setup-reach-how"]))
   end
 
-  test "Settings' invitation form at B, which can have no link, asks for no CYFR app's request; A's does",
-       %{a: a, b: b} do
-    view_b = settings_page!(:b, b, "people")
-    assert has_element?(view_b, ~s(#invitation-form input[name="name"]))
-    refute has_element?(view_b, ~s(#invitation-form input[name="request"]))
-    refute render(view_b) =~ "Their CYFR app&#39;s request"
-
-    view_a = settings_page!(:a, a, "people")
-    assert has_element?(view_a, ~s(#invitation-form input[name="request"]))
-  end
-
-  test "a thread's invitation form at B, which can have no link, asks for no CYFR app's request; A's does",
-       %{a: a, b: b} do
-    {:ok, at_b} = Sanctum.SharedThreads.create(b, Arca.Test.Actor.owner_id(), "Plans")
-    pane_b = thread_pane!(:b, b, at_b.id)
-    render_click(pane_b, "toggle_invite", %{})
-    assert has_element?(pane_b, ~s(#shared-invite-form input[name="name"]))
-    refute has_element?(pane_b, ~s(#shared-invite-form input[name="request"]))
-
-    {:ok, at_a} = Sanctum.SharedThreads.create(a, Arca.Test.Actor.owner_id(), "Plans")
-    pane_a = thread_pane!(:a, a, at_a.id)
-    render_click(pane_a, "toggle_invite", %{})
-    assert has_element?(pane_a, ~s(#shared-invite-form input[name="request"]))
-  end
+  defp link_text(html), do: html |> LazyHTML.from_fragment() |> LazyHTML.text() |> String.trim()
 
   # Both stores at one revision, the higher, by writes to the lower that
   # change no setting: B is seeded beside a suite's file that has

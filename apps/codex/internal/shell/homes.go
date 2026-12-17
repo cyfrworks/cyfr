@@ -232,9 +232,10 @@ func linked(home string, rec ClientRecord) bool {
 // of that CYFR can have let in yet. A link the
 // entry holds is replaced by l, which names the same server and port, so
 // a link given anew (its relay region chosen again) is the one kept: an
-// invitation's whole, a newer invitation's code replacing one kept, while
-// this device is not admitted there; any other alone, keeping a code the
-// entry holds. A folder's entry is refused.
+// invitation's whole, a newer invitation's code replacing one kept, whether
+// or not this device is admitted there, since an invitation to a chat
+// there is redeemed by a hello under its code (Shell.admission); any other
+// alone, keeping a code the entry holds. A folder's entry is refused.
 func (f Homes) Join(l link.Link) (key, code string, fresh bool, err error) {
 	if l.Role != link.Invite {
 		l.Role, l.Secret = link.Reach, ""
@@ -249,10 +250,7 @@ func (f Homes) Join(l link.Link) (key, code string, fresh bool, err error) {
 			return false
 		case held && rec.InstallKey != "":
 			key = rec.InstallKey
-			// An admitted device brings no invitation again (Shell.admission).
-			if was, _ := link.ParseLink(rec.Link); rec.ClientID != "" {
-				l.Role, l.Secret = link.Reach, ""
-			} else if l.Role == link.Reach && was.Role == link.Invite {
+			if was, _ := link.ParseLink(rec.Link); l.Role == link.Reach && was.Role == link.Invite {
 				l.Role, l.Secret = link.Invite, was.Secret
 			}
 			code = l.Secret

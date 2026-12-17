@@ -1740,7 +1740,7 @@ const reachedUnder = (page, root, selector) => page.evaluate(([rootSel, sel]) =>
 }, [root, selector]);
 
 // In the docked panel, on the desk: a chat with its invitation form open,
-// its fields and Make the link reached at 1024 and at the desk's viewport,
+// its fields and Create link reached at 1024 and at the desk's viewport,
 // the form following the panel's width. The dock beside the panel while a
 // canvas has fallen back is crash_fallback's (`fallenBesideDocked`).
 async function besideDocked(page) {
@@ -1766,7 +1766,7 @@ async function besideDocked(page) {
   await openShell(page);
   await page.waitForSelector("#aqua-panel-sheet");
 
-  const held = invite.length === 2 && invite.every((r) => all(r) && r.controls.some((c) => c.control === "Make the link"));
+  const held = invite.length === 2 && invite.every((r) => all(r) && r.controls.some((c) => c.control === "Create link"));
   return {
     held,
     detail: { chat: { invite } },
