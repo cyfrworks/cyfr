@@ -201,9 +201,9 @@ func (s *Service) admitted(home string) (bool, error) {
 // until it lets this computer in, its request. An installation key made for
 // this link is let in nowhere yet, so for a link that only reaches its
 // request is answered at once, unasked; a setup link's CYFR, with no person
-// yet, lets every installation in, and an invitation's lets in the
-// installation it was made for, so either asks first, as a link whose CYFR's
-// entry keeps an invitation's code does. At any other the tunnel is asked:
+// yet, lets every installation in, and one with an invitation open lets
+// any installation in as far as its sign-in, so either asks first, as a
+// link whose CYFR's entry keeps an invitation's code does. At any other the tunnel is asked:
 // that CYFR alone knows whom it lets in. The chooser's next ask (again) asks
 // through the tunnel kept for it and opens none, so once that tunnel has
 // closed nothing is asked. A CYFR that lets this computer in and does not
@@ -267,11 +267,18 @@ func (s *Service) ask(run context.Context, epoch uint64, home string, from shell
 
 // unanswered is the chooser's answer to an ask through t that failed with
 // err: this computer's request while t's CYFR does not let it in or the
-// relay is out of reach, which the answer says, else a sentence.
+// relay is out of reach, which the answer says, else a sentence. Holding an
+// invitation's code, a computer the CYFR does not let in is told why that
+// may be, never its request: a CYFR lets in any computer with an open
+// invitation, so its invitation is used, cancelled or expired, or more
+// people than the CYFR takes at once are joining it (Sanctum.Link's bound).
 func (t *through) unanswered(err error) answer {
 	offline := errors.Is(err, link.ErrRelayUnreached)
 	if !offline && !errors.Is(err, link.ErrNotLetIn) {
 		return answer{Error: "The link to " + t.home + " did not answer. Check this computer's connection, then connect again."}
+	}
+	if !offline && t.invited() {
+		return answer{Error: InvitationRefused}
 	}
 	a := joinAt(t.home, t.key)
 	if a.Join != nil {
@@ -295,6 +302,20 @@ func (s *Service) answeredFor(t *through, a answer) answer {
 		s.drop(t)
 	}
 	return a
+}
+
+// InvitationRefused is what a computer holding an invitation's code is told
+// when the CYFR does not let it in (unanswered).
+const InvitationRefused = "This CYFR did not let this computer in. The invitation may have been used, " +
+	"cancelled or expired, or too many people are joining at once: try again in a minute, or ask " +
+	"whoever invited you for a new invitation."
+
+// invited is whether t brings an invitation's code: the link given for it,
+// or the one its CYFR's entry keeps.
+func (t *through) invited() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.kept != "" || t.role == link.Invite && t.secret != ""
 }
 
 // joinAt is the chooser's answer showing this computer's request, under

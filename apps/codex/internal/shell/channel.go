@@ -164,6 +164,11 @@ func (d Dialer) Open(ctx context.Context, device Device, key Signer, report func
 	return c, err
 }
 
+// JoiningFull is what a computer joining a CYFR is told when the CYFR
+// takes no more connections from joining computers for now, as the CYFR
+// says it (Prima.Refusal's joining_full).
+const JoiningFull = "Too many people are joining this CYFR at once. Try again in a minute."
+
 // Hello is a device's first connection to a CYFR (Prima.Device's hello):
 // the key it holds (its public half), the account whose log lists it, the
 // holder that keeps it, the name the CYFR lists it by and, for a new
@@ -207,7 +212,12 @@ func (d Dialer) Hello(ctx context.Context, h Hello, key Signer, admitted func(Ad
 func (d Dialer) open(ctx context.Context, device Device, key Signer, report func() []string, renewed func(json.RawMessage), first func(*Channel, context.Context) error) (*Channel, error) {
 	dialCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	conn, _, err := websocket.Dial(dialCtx, d.url(), &websocket.DialOptions{HTTPClient: d.Client})
+	conn, resp, err := websocket.Dial(dialCtx, d.url(), &websocket.DialOptions{HTTPClient: d.Client})
+	if err != nil && resp != nil && resp.StatusCode == http.StatusTooManyRequests {
+		// A computer joining a CYFR past the sockets it takes from joining
+		// computers at once (CyfrWeb.Ingress's bound): a pause, told so.
+		return nil, &refusal.Error{Class: "rate_limited", Message: JoiningFull}
+	}
 	if err != nil {
 		return nil, fmt.Errorf("%w (%w)", ErrUnavailable, err)
 	}

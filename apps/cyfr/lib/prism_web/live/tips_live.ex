@@ -116,8 +116,9 @@ defmodule PrismWeb.TipsLive do
       >
         <p :if={@context.platform_admin}>
           An administrator lets people into this CYFR from People, in Settings:
-          <strong>Create an invitation link</strong>
-          makes a link that lets one new person in, once, within seven days, and the
+          <strong>Create link</strong>
+          makes a link, with its QR code, that lets one person in, once, within seven days,
+          the one whose @name it names or the first to open it, and the
           <strong>Server allowlist</strong> decides who may sign in at all.
         </p>
         <p>
@@ -127,8 +128,8 @@ defmodule PrismWeb.TipsLive do
         <p :if={@context.platform_admin}>
           While CYFR has no browser address, an invitation link for a browser opens only on this
           computer: <code>cyfr access</code>
-          gives it one. Someone who uses the CYFR app comes in by this CYFR's link, with the
-          request their app shows.
+          gives it one. Someone who uses the CYFR app pastes the same link into its Connect, or
+          shows it the QR code.
         </p>
       </.tip>
 

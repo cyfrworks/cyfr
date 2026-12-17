@@ -53,7 +53,7 @@ defmodule PrismWeb.AnswersPeopleTest do
       %{invitation_url: link} = least("invitation", "create", "issued")
 
       LeastAnswers.serve(Sanctum.Provider, fn ->
-        render_click(view, "invitation_create", %{"name" => "", "request" => ""})
+        render_click(view, "invitation_create", %{"name" => ""})
       end)
 
       assert text(view, ~s([data-test="invitation-link"])) == link
@@ -226,10 +226,10 @@ defmodule PrismWeb.AnswersPeopleTest do
       %{invitation_url: link} = least("invitation", "create", "issued")
 
       LeastAnswers.serve(Sanctum.Provider, fn ->
-        render_click(pane, "invite_link", %{"name" => "", "request" => ""})
+        render_click(pane, "invite_link", %{"name" => ""})
       end)
 
-      assert text(pane, "#shared-invite-link span.select-all") == link
+      assert text(pane, ~s(#shared-invite-link [data-test="invitation-link"])) == link
     end
   end
 

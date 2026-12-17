@@ -653,7 +653,8 @@ defmodule Sanctum.LinkPairingTest do
       assert certificates(client.id) == Enum.sort([{b.id, "active"} | before])
 
       # A hello of another key of the account, through a peer on no
-      # install row, pairs nothing.
+      # install row, pairs nothing: a person here without a code is let in
+      # under Devices.
       account = DirectoryServer.add_device!(dir.dir, account)
       {pub, _priv} = other = List.last(account.devices)
       {client_id, request} = Devices.hello!(account, other, nil, Devices.holder(), :tunnel)
@@ -661,7 +662,7 @@ defmodule Sanctum.LinkPairingTest do
       answer = Devices.answer(request, other)
 
       assert DeviceUnlock.admit(instance(), client_id, answer, :tunnel, hex(key())) ==
-               {:error, :not_standing}
+               {:error, :link_refused}
 
       assert Arca.Repo.all(from(c in PairedClient, where: c.device_public_key == ^pub)) == []
     end

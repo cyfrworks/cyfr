@@ -117,10 +117,10 @@ func invitationOf(reach link.Link, code string) link.Link {
 }
 
 // An invitation's link pasted is kept whole in its CYFR's entry, its code
-// with it, while this device is not admitted there: a link pasted again
-// without a code keeps it, a newer invitation's replaces it, and spending
-// it leaves the link alone. An admitted device's entry keeps none, and
-// Forget takes it with the entry.
+// with it: a link pasted again without a code keeps it, a newer
+// invitation's replaces it, and spending it leaves the link alone. An
+// admitted device's entry keeps one too, which its hello redeems (an
+// invitation to a chat there), and Forget takes it with the entry.
 func TestJoinKeepsAnInvitationsCodeUntilItIsSpent(t *testing.T) {
 	f := Homes(filepath.Join(t.TempDir(), "homes.json"))
 	reach, setup, other := linkOf(t, ""), linkOf(t, "setup"), linkOf(t, "invite")
@@ -161,14 +161,8 @@ func TestJoinKeepsAnInvitationsCodeUntilItIsSpent(t *testing.T) {
 	if err := sel.Update(func(c *ClientRecord) bool { c.ClientID = "pcl_1"; return true }); err != nil {
 		t.Fatal(err)
 	}
-	if _, code, _, err := f.Join(invite); err != nil || code != "" || file().Link != reach.String() {
+	if _, code, _, err := f.Join(invite); err != nil || code != invite.Secret || file().Link != invite.String() {
 		t.Fatalf("an admitted device's Join of an invitation answered %q, %v and keeps %+v", code, err, file())
-	}
-	if err := sel.Update(func(c *ClientRecord) bool { c.ClientID = ""; return true }); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, _, err := f.Join(invite); err != nil || file().Link != invite.String() {
-		t.Fatalf("the code is not kept again: %+v, %v", file(), err)
 	}
 	if err := f.Forget(home); err != nil {
 		t.Fatal(err)

@@ -9,8 +9,8 @@ defmodule Sanctum.InvitationsTest do
   The platform administrator issues one naming no thread; anyone issues
   one naming a shared thread they sit in while it is active, the
   administrator included, and to anyone else that thread answers as a
-  missing one. A pair and an archived thread take none. One may offer its
-  newcomer a name, which the invitation page reads. The code is given
+  missing one. A pair and an archived thread take none. One may name whom
+  it is for, which the invitation page reads. The code is given
   once and only its hash is stored. The issuer or the administrator
   revokes; the administrator lists every invitation and anyone else their
   own. `lookup/1` names who invited and to which thread, never by an
@@ -247,23 +247,7 @@ defmodule Sanctum.InvitationsTest do
       assert row(invitation.id).thread_id == nil
     end
 
-    test "a private invitation shows the code its installation shows; one without a request shows none" do
-      admin = admin!()
-      peer = Base.encode16(:crypto.strong_rand_bytes(32), case: :lower)
-      %{code: code} = Sanctum.Link.code(peer)
-
-      assert {:ok, %{invitation: %{id: id, app_code: ^code}}} =
-               Invitations.create(ctx(admin), nil, nil, Sanctum.Link.request(peer))
-
-      assert {:ok, %{invitation: open}} = Invitations.create(ctx(admin), nil)
-      refute Map.has_key?(open, :app_code)
-
-      assert {:ok, listed} = Invitations.list(ctx(admin))
-      assert %{app_code: ^code} = Enum.find(listed, &(&1.id == id))
-      refute listed |> Enum.find(&(&1.id == open.id)) |> Map.has_key?(:app_code)
-    end
-
-    test "offers the newcomer a name, typed with its @, the invitation page reads, and refuses one that is no name" do
+    test "names whom it is for, typed with its @, which the invitation page reads, and refuses one that is no name" do
       alice = person!()
       thread = thread!(alice)
 

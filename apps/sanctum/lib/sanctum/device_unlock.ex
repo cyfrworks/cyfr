@@ -24,9 +24,9 @@ defmodule Sanctum.DeviceUnlock do
   that admits it: the setup token, held as its digest, or an invitation's code,
   taken only on the tunnel entry through a peer, held as its hash
   (`Sanctum.Invitations.code_hash/1`) and redeemed at the answer through
-  that peer, as a browser's redemption is: a private invitation through
-  the installation it names alone, every refusal `:invitation_invalid`
-  and the invitation left unspent. Off the tunnel, or with no peer, a
+  that peer, as a browser's redemption is, listing that installation
+  when it stands on no install row, every refusal of the code
+  `:invitation_invalid` and the invitation left unspent. Off the tunnel, or with no peer, a
   hello under an invitation's code is refused `:invitation_invalid`
   before anything is held, whatever the code is.
   `hello/5` answers a `sign_in` request (`Prima.SignIn`) bound to the

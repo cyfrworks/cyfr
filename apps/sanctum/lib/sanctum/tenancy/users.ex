@@ -159,8 +159,9 @@ defmodule Sanctum.Tenancy.Users do
 
   # A person's standing changed once it committed: the link reads every
   # connected peer again (`Sanctum.Link.changed_all/1`), since their
-  # installations stand on it and the private invitations they issued on
-  # their standing and mark. A mark given ends no one's standing.
+  # installations stand on it, and the invitations they issued, which keep
+  # the link open to joining, on their standing and mark. A mark given ends
+  # no one's standing.
   defp relinked(instance, {:ok, _changed} = committed) do
     :ok = Sanctum.Link.changed_all(instance)
     committed

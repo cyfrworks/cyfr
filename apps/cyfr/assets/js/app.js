@@ -17,6 +17,7 @@ import Terminal from "./hooks/terminal"
 import WorkspaceStream from "./hooks/workspace_stream"
 import Sheet from "./hooks/sheet"
 import SettingsWindow from "./hooks/settings_window"
+import InvitationQr from "./hooks/invitation_qr"
 import Canvas from "./canvas/index"
 import SystemLayer, {LocalTimes} from "./system_layer/index"
 import {completeUnlock} from "./device_unlock"
@@ -42,6 +43,7 @@ Hooks.AquaChat = AquaChat
 Hooks.AquaPanel = AquaPanel
 Hooks.Sheet = Sheet
 Hooks.SettingsWindow = SettingsWindow
+Hooks.InvitationQr = InvitationQr
 Hooks.AquaPanelKeys = AquaPanelKeys
 Hooks.AquaStrip = AquaStrip
 Hooks.AquaFloat = AquaFloat

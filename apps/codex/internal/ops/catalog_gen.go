@@ -4430,10 +4430,8 @@ func (args *FileWriteArgs) UnmarshalJSON(data []byte) error {
 type InvitationCreateArgs struct {
 	// The shared thread the newcomer is seated in, which you sit in. Left out, the invitation seats them in no thread: the platform administrator's alone (create)
 	ThreadId Field[string] `json:"thread_id,omitzero"`
-	// The name offered to the newcomer, filled in on their invitation page; they may choose another (create)
+	// The @name of the one person it is for: only that account can use it. Left out, the first person to open it gets in (create)
 	Name Field[string] `json:"name,omitzero"`
-	// A private invitation: the request the newcomer's CYFR app shows, cyfr-join/1/<key>. That installation alone reaches this CYFR through its link until the invitation is used, and is on the newcomer's device list after (create)
-	Request Field[string] `json:"request,omitzero"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.
@@ -13814,8 +13812,12 @@ type InvitationCreateAnswer struct {
 	Invitation InvitationCreateAnswerInvitation `json:"invitation"`
 	// The invitation's code, given once
 	Code string `json:"code"`
-	// The link that opens the invitation, the code in its fragment
+	// The link to send, the code in its fragment: this CYFR's link, which the CYFR app opens, or else its browser address
 	InvitationUrl string `json:"invitation_url"`
+	// Beside the CYFR app's link, the same invitation at this CYFR's browser address
+	BrowserUrl Field[string] `json:"browser_url,omitzero"`
+	// Present, and true, when the registry answers that nobody has the @name yet: they get it first
+	Unheld Field[bool] `json:"unheld,omitzero"`
 	// Present, and true, when the link names this computer alone and opens nowhere else
 	LocalOnly Field[bool] `json:"local_only,omitzero"`
 }
@@ -13842,10 +13844,8 @@ type InvitationCreateAnswerInvitation struct {
 	ThreadId Field[string] `json:"thread_id,omitzero"`
 	// That thread's title, when the caller sits in it
 	ThreadTitle Field[string] `json:"thread_title,omitzero"`
-	// The name it offers the newcomer
+	// The @name of the one person it is for
 	Name Field[string] `json:"name,omitzero"`
-	// The code the installation a private invitation is bound to shows
-	AppCode Field[string] `json:"app_code,omitzero"`
 }
 
 // UnmarshalJSON reads a required field's presence and ignores a field it does not name.
@@ -13895,10 +13895,8 @@ type InvitationListAnswerInvitationsItem struct {
 	ThreadId Field[string] `json:"thread_id,omitzero"`
 	// That thread's title, when the caller sits in it
 	ThreadTitle Field[string] `json:"thread_title,omitzero"`
-	// The name it offers the newcomer
+	// The @name of the one person it is for
 	Name Field[string] `json:"name,omitzero"`
-	// The code the installation a private invitation is bound to shows
-	AppCode Field[string] `json:"app_code,omitzero"`
 }
 
 // UnmarshalJSON reads a required field's presence and ignores a field it does not name.
@@ -13949,10 +13947,8 @@ type InvitationRevokeAnswerInvitation struct {
 	ThreadId Field[string] `json:"thread_id,omitzero"`
 	// That thread's title, when the caller sits in it
 	ThreadTitle Field[string] `json:"thread_title,omitzero"`
-	// The name it offers the newcomer
+	// The @name of the one person it is for
 	Name Field[string] `json:"name,omitzero"`
-	// The code the installation a private invitation is bound to shows
-	AppCode Field[string] `json:"app_code,omitzero"`
 }
 
 // UnmarshalJSON reads a required field's presence and ignores a field it does not name.

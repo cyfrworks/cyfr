@@ -458,10 +458,10 @@ defmodule PrismWeb.LoginLiveTest do
       send(held, :release)
     end
 
-    # The door does not admit this account: the page says so, as it does
-    # for any answer the door refuses.
+    # The door does not admit this account: the page says it is not
+    # invited, as it does for any answer the door refuses.
     html = render_async(view, @answered_ms)
-    assert html =~ Sanctum.Door.refusal_message()
+    assert html =~ Prima.Refusal.message({:not_invited, nil})
     refute html =~ "Checking what you signed."
     refute_receive {:held, _second}, 500
   end
@@ -1404,7 +1404,8 @@ defmodule PrismWeb.LoginLiveTest do
     refute_vocabulary(html)
   end
 
-  test "a person this CYFR has not let in reads who can, in one sentence whatever the reason",
+  test "a person this CYFR has not let in reads that they are not invited, in one sentence " <>
+         "whatever the reason",
        %{conn: conn, dir: dir} do
     first!(dir)
     stranger = dir.dir |> DirectoryServer.account!(dir.url) |> passkey!(dir)
@@ -1417,10 +1418,9 @@ defmodule PrismWeb.LoginLiveTest do
 
     render_hook(view, "account_answer", %{"answer" => answer_of(request, stranger)})
     html = render_async(view, @answered_ms)
-    sentence = "This CYFR has not let you in. Whoever runs it can let you in."
+    sentence = "This account is not invited to this CYFR. Ask whoever runs it for an invitation."
     assert view |> element(~s([data-test="sign-in-error"])) |> render() =~ sentence
-    assert Prima.Refusal.message({:door, :denied}) == sentence
-    assert Prima.Refusal.message({:door, :not_allowed}) == sentence
+    assert Prima.Refusal.message({:not_invited, nil}) == sentence
     refute_vocabulary(html)
   end
 
@@ -1472,7 +1472,10 @@ defmodule PrismWeb.LoginLiveTest do
 
     said_to_denied = refusal_at_login(conn, denied)
     said_to_newcomer = refusal_at_login(build_conn(), newcomer)
-    assert said_to_newcomer == "This CYFR has not let you in. Whoever runs it can let you in."
+
+    assert said_to_newcomer ==
+             "This account is not invited to this CYFR. Ask whoever runs it for an invitation."
+
     assert said_to_denied == said_to_newcomer
   end
 
