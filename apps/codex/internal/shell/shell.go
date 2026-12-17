@@ -2059,7 +2059,11 @@ func (e elsewhereError) Error() string { return string(e) }
 // as a restore leaves it: the certificate is dropped and the same unlock
 // says one hello, and the CYFR's door decides. A client unknown here is
 // dropped with its certificate, so this device is a new one there, which
-// may bring an invitation. A refused proof drops nothing.
+// may bring an invitation. A certified device given an invitation's code
+// there, to a chat of that CYFR's, says hello under it first, which
+// redeems it and answers a new certificate for the same client; a code
+// refused for good is dropped and the device connects with the
+// certificate it holds. A refused proof drops nothing.
 //
 // At no CYFR (SignIn) there is nothing to connect to: the app takes the key.
 func (s *Shell) connect(ctx context.Context, key *holder.Key) error {
@@ -2085,7 +2089,14 @@ func (s *Shell) connect(ctx context.Context, key *holder.Key) error {
 	var ch *Channel
 	var err error
 	certified := s.certified()
-	if certified {
+	if certified && s.cfg.Invitation != "" {
+		ch, err = d.Hello(ctx, s.hello(map[string]any{"invitation": s.cfg.Invitation}), key, s.admitted, s.report, renewed)
+		var refused *refusal.Error
+		if errors.As(err, &refused) && !refused.Pause() {
+			s.dropInvitation()
+			ch, err = d.Open(ctx, Device{Binding: s.binding(), Certificate: s.here.Certificate}, key, s.report, renewed)
+		}
+	} else if certified {
 		ch, err = d.Open(ctx, Device{Binding: s.binding(), Certificate: s.here.Certificate}, key, s.report, renewed)
 		certified = !errors.Is(err, ErrRevoked) && !errors.Is(err, ErrUnknown)
 	}
@@ -2106,9 +2117,7 @@ func (s *Shell) connect(ctx context.Context, key *holder.Key) error {
 			bound.Transport = through
 			d.Client = &bound
 		}
-		h := Hello{Key: s.rec.PublicKey, Identifier: s.rec.Identifier, HolderKind: string(s.rec.Kind),
-			DisplayName: s.cfg.DisplayName, Admission: admission}
-		ch, err = d.Hello(ctx, h, key, s.admitted, s.report, renewed)
+		ch, err = d.Hello(ctx, s.hello(admission), key, s.admitted, s.report, renewed)
 		var refused *refusal.Error
 		switch {
 		case !errors.As(err, &refused):
@@ -2117,9 +2126,7 @@ func (s *Shell) connect(ctx context.Context, key *holder.Key) error {
 			// refusal that does not pass (the invitation no longer good,
 			// among them): the code is dropped now, never sent again. After
 			// a pause it is kept, as the setup token is.
-			code := s.cfg.Invitation
-			s.cfg.Invitation = ""
-			_ = s.cfg.Clients.Update(func(c *ClientRecord) bool { return c.spend(code) })
+			s.dropInvitation()
 		case admission["setup"] != nil && !refused.Pause() && s.here.Link != "":
 			// A setup link's token, pasted at a CYFR that may be set up
 			// already. Its refusal carries no class of its own to drop the
@@ -2154,6 +2161,20 @@ func (s *Shell) connect(ctx context.Context, key *holder.Key) error {
 	s.scheduleRenewal(began)
 	go s.watch(ch, began)
 	return nil
+}
+
+// hello is this device's hello, bringing admission.
+func (s *Shell) hello(admission map[string]any) Hello {
+	return Hello{Key: s.rec.PublicKey, Identifier: s.rec.Identifier, HolderKind: string(s.rec.Kind),
+		DisplayName: s.cfg.DisplayName, Admission: admission}
+}
+
+// dropInvitation drops the invitation's code the shell holds, and from
+// the CYFR's entry, never to be sent again.
+func (s *Shell) dropInvitation() {
+	code := s.cfg.Invitation
+	s.cfg.Invitation = ""
+	_ = s.cfg.Clients.Update(func(c *ClientRecord) bool { return c.spend(code) })
 }
 
 // Uninvited follows the refusal of a device's first hello that brought

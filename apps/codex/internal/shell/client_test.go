@@ -441,3 +441,68 @@ func TestAnInvitationsCodeRefusedForGoodIsDroppedAndAfterAPauseKept(t *testing.T
 		}
 	}
 }
+
+// The app keeps its key and the invitation's code before its hello: an
+// answer that did not come, lost before the CYFR wrote the redemption or
+// after, leaves the code with the shell, and the next unlock's hello under
+// the same key brings it again and is admitted, the code spent once, by
+// the redemption it makes or by the door for the account the lost one let
+// in.
+func TestALostAnswerToAnInvitationsHelloIsRecoveredByTheSameHelloAgain(t *testing.T) {
+	for _, after := range []bool{false, true} {
+		home := newFakeHome(t)
+		home.invitation = randomB64(32)
+		sh := invitedDevice(t, home, t.TempDir(), &memoryClients{}, "", home.invitation)
+		p := keyed(t, home, sh)
+		home.mu.Lock()
+		identifier := ""
+		for id := range home.members {
+			identifier = id
+		}
+		delete(home.members, identifier)
+		home.lostBefore, home.lostAfter = !after, after
+		home.mu.Unlock()
+
+		sh.Unlock(t.Context(), []byte(string(p)))
+		home.mu.Lock()
+		spent := home.invitationUsed
+		home.mu.Unlock()
+		if sh.Unlocked() || sh.cfg.Invitation != home.invitation || spent != after {
+			t.Fatalf("after the commit %v: unlocked %v, holds %q, spent %v", after, sh.Unlocked(), sh.cfg.Invitation, spent)
+		}
+
+		sh.Unlock(t.Context(), []byte(string(p)))
+		code := map[string]any{"invitation": home.invitation}
+		hellos := home.hellosSeen()
+		if !sh.Unlocked() || sh.cfg.Invitation != "" || len(hellos) != 2 ||
+			!reflect.DeepEqual(hellos[0]["admission"], code) || !reflect.DeepEqual(hellos[1]["admission"], code) ||
+			home.redeemedBy != identifier {
+			t.Fatalf("after the commit %v: unlocked %v, holds %q, hellos %v: %s", after, sh.Unlocked(), sh.cfg.Invitation, hellos, sh.View().Notice)
+		}
+	}
+}
+
+// A device this CYFR certified already, given an invitation's code there
+// (one to a chat of it), says hello under it before connecting, keeping
+// its client; a code refused for good is dropped and the device connects
+// with the certificate it holds.
+func TestACertifiedDeviceGivenAnInvitationsCodeSaysHelloUnderItAndKeepsItsClient(t *testing.T) {
+	for _, used := range []bool{false, true} {
+		home := newFakeHome(t)
+		home.invitation = randomB64(32)
+		home.invitationUsed = used
+		sh := device(t, home, t.TempDir(), &memoryClients{}, "")
+		p := enrolled(t, home, sh)
+		client := sh.here.ClientID
+		sh.Lock("")
+		sh.cfg.Invitation = home.invitation
+
+		sh.Unlock(t.Context(), []byte(string(p)))
+		hellos := home.hellosSeen()
+		if !sh.Unlocked() || sh.here.ClientID != client || sh.cfg.Invitation != "" || len(hellos) != 2 ||
+			!reflect.DeepEqual(hellos[1]["admission"], map[string]any{"invitation": home.invitation}) {
+			t.Fatalf("used %v: unlocked %v, client %q for %q, holds %q, hellos %v: %s",
+				used, sh.Unlocked(), sh.here.ClientID, client, sh.cfg.Invitation, hellos, sh.View().Notice)
+		}
+	}
+}

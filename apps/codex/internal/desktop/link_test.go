@@ -494,20 +494,21 @@ func TestALinksRoleGoesToTheFirstHelloAlone(t *testing.T) {
 // A newcomer who pasted an invitation's link and quit before the device's
 // first hello brought its code finds it kept: in a new run of the app,
 // the CYFR's row pressed hands the code its entry keeps to the device's
-// shell, whose first hello brings it, and never to main; a row whose CYFR has
-// not let this computer in yet asks first, as the invitation's paste did.
+// shell, whose first hello brings it, and never to main; a row whose CYFR
+// does not let this computer in asks first, as the invitation's paste did,
+// and says why that may be.
 func TestAnInvitationsCodeKeptOverAQuitGoesToTheFirstHelloAlone(t *testing.T) {
 	dir := t.TempDir()
 	la := newLinkedApp(t, dir)
 	text, l := linkVector(t, "invite")
 	home := l.Public().Address(l.Port)
-	if first := la.post(t, "/bootstrap/connect", paste(text)); first.Join == nil || la.tunnels[0].asks != 1 {
+	if first := la.post(t, "/bootstrap/connect", paste(text)); first.Error != InvitationRefused || la.tunnels[0].asks != 1 {
 		t.Fatalf("an invitation not let in yet answered %+v, asking %d times", first, la.tunnels[0].asks)
 	}
 
 	// A new run: the CYFR has not let this computer in yet.
 	waiting := newLinkedApp(t, dir)
-	if got := waiting.post(t, "/bootstrap/connect", map[string]string{"address": home, "kept": "true"}); got.Join == nil ||
+	if got := waiting.post(t, "/bootstrap/connect", map[string]string{"address": home, "kept": "true"}); got.Error != InvitationRefused ||
 		waiting.tunnels[0].asks != 1 {
 		t.Fatalf("the row answered %+v, asking %d times", got, waiting.tunnels[0].asks)
 	}
@@ -684,6 +685,22 @@ func TestASetupLinkNotLetInAsksBeforeItShowsItsRequest(t *testing.T) {
 	text, _ := linkVector(t, "setup")
 	if got := la.post(t, "/bootstrap/connect", paste(text)); got.Join == nil || la.tunnels[0].asks != 1 {
 		t.Fatalf("answered %+v after %d asks", got, la.tunnels[0].asks)
+	}
+}
+
+// An invitation's link whose CYFR does not let this computer in says why
+// that may be, never its request: a CYFR lets in any computer while an
+// invitation is open, so this one was used, cancelled or expired, or too
+// many are joining at once. A plain link's refusal still shows the request.
+func TestAnInvitationsLinkNotLetInSaysWhyAndShowsNoRequest(t *testing.T) {
+	la := newLinkedApp(t, t.TempDir())
+	text, _ := linkVector(t, "invite")
+	if got := la.post(t, "/bootstrap/connect", paste(text)); got.Join != nil || got.Error != InvitationRefused || la.tunnels[0].asks != 1 {
+		t.Fatalf("answered %+v after %d asks", got, la.tunnels[0].asks)
+	}
+	text, _ = linkVector(t, "")
+	if got := la.post(t, "/bootstrap/connect", paste(text)); got.Join == nil || got.Error != "" {
+		t.Fatalf("a plain link answered %+v", got)
 	}
 }
 
