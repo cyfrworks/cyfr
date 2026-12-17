@@ -490,7 +490,8 @@ defmodule Cyfr.Boundaries do
         Sanctum Sanctum.ApiKey Sanctum.Attach Sanctum.Authority Sanctum.Caller
         Sanctum.Catalog Sanctum.Cipher Sanctum.Consent Sanctum.Context Sanctum.Decisions
         Sanctum.Egress Sanctum.ExecutionStanding Sanctum.Gate Sanctum.IdentityFreshness
-        Sanctum.Link Sanctum.Network Sanctum.Newcomer Sanctum.Policy Sanctum.Provisioning
+        Sanctum.Invitations Sanctum.Link Sanctum.Network Sanctum.Newcomer Sanctum.Policy
+        Sanctum.Provisioning
         Sanctum.Proxy Sanctum.Questions Sanctum.Refusals Sanctum.RunningTasks
         Sanctum.Session Sanctum.Shares Sanctum.SharedThreads Sanctum.Streams Sanctum.Tenancy
         Sanctum.TinctureAccess Sanctum.ToolServerDigest Sanctum.Vault Sanctum.VaultReader
@@ -515,7 +516,9 @@ defmodule Cyfr.Boundaries do
           "`Sanctum.Session` is the boot's sweep of the server's addresses before " <>
           "the endpoint serves (`Cyfr.Application`): the end of every session and " <>
           "certificate made at an address the server no longer has " <>
-          "(`retire_elsewhere/0`). " <>
+          "(`retire_elsewhere/0`); and an opening's step before it admits anyone, the " <>
+          "open invitations an app's request bound revoked " <>
+          "(`Sanctum.Invitations.retire_bound/1`). " <>
           "`Sanctum` bare is the domain's own " <>
           "entry point — `system_context/0` mints the context the server's own work " <>
           "runs under, and `build_tincture_context/2` the one a tincture frame's " <>
@@ -589,7 +592,7 @@ defmodule Cyfr.Boundaries do
         Sanctum Sanctum.Caller Sanctum.Catalog
         Sanctum.Catalog.NotLoadedError Sanctum.ClientIp Sanctum.Consent
         Sanctum.Context Sanctum.Decisions Sanctum.DeviceCerts
-        Sanctum.DeviceUnlock Sanctum.Gate
+        Sanctum.DeviceUnlock Sanctum.Gate Sanctum.Link
         Sanctum.Refusals Sanctum.Resources
         Sanctum.RunningTasks
         Sanctum.TinctureAuth Sanctum.Unauthorized
@@ -606,7 +609,9 @@ defmodule Cyfr.Boundaries do
           "its admission are `Sanctum.DeviceUnlock`'s, and the device channel checks each " <>
           "certificate and proof through `Sanctum.DeviceCerts` and slides, and at its end " <>
           "retires, the sessions its unlocks reserved and holds its device's storage report " <>
-          "through `Sanctum.DeviceUnlock`. " <>
+          "through `Sanctum.DeviceUnlock`; through the tunnel it takes a connect or a " <>
+          "renewal only from a peer that stands on the link's roster " <>
+          "(`Sanctum.Link.reach/2`), a joining one saying hello alone. " <>
           "`Sanctum.Gate` is the gate every MCP and HTTP call the adapters make passes. " <>
           "`Sanctum.Catalog` is the table the adapters serve: `tools/list` and a call's " <>
           "tool definition, the stream declarations the tincture data routes read, and " <>
@@ -2087,7 +2092,7 @@ defmodule Cyfr.Boundaries do
     # The invitation page reads an invitation through the peer it came by;
     # a shared thread's pane shows the link only where its person may
     # invite.
-    "Sanctum.Invitations" => [code_hash: 1, issuable: 2, lookup: 2, retire_bound: 1],
+    "Sanctum.Invitations" => [code_hash: 1, lookup: 2, retire_bound: 1],
     # The device list's roster: the tunnel listener decides each peer's
     # reach, seats a joining peer's sockets and tracks them, its control
     # channel answers the link service, the console shows the link and

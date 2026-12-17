@@ -99,9 +99,13 @@ defmodule Sanctum.LinkTest do
   end
 
   describe "joining's bounds" do
+    # The test is the link service's open channel, and its first report,
+    # of no peer, leaves no key joining from another test.
     setup do
       {user_id, _athanor_id} = person()
       {:ok, _allow} = Sanctum.Door.Store.allow(instance(), "wildcard", "*", user_id)
+      :ok = Link.channel_open(instance(), "cyfr://link/1/4000/link-test")
+      :ok = Link.reconcile(instance(), %{})
       %{user_id: user_id}
     end
 
@@ -132,14 +136,12 @@ defmodule Sanctum.LinkTest do
       assert Link.admit(instance(), hex(standing))
 
       # A report without the sixteen frees their places.
-      :ok = Link.channel_open(instance(), "cyfr://link/1/4000/link-test")
       :ok = Link.reconcile(instance(), %{})
       assert Link.admit(instance(), late)
     end
 
     test "a key stays joining ten minutes from its admission, and the next report then " <>
            "ends it" do
-      :ok = Link.channel_open(instance(), "cyfr://link/1/4000/link-test")
       peer = hex(key())
       assert Link.admit(instance(), peer)
       test = self()

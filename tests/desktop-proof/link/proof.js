@@ -9,12 +9,15 @@
 // does not know: it shows this computer's request and is refused until the
 // person allows that request under Devices in Prism, opened at x.test's
 // browser address, and then opens Prism at the private address, every
-// connection of its through the link.
+// connection of its through the link. Last, People there makes an
+// invitation, shown as this CYFR's link with its QR code, and the app,
+// forgotten here again and given that link, joins with a key the CYFR never
+// saw: Prism opens, nothing asked.
 
 import {net} from "electron"
 
 import {connectTo, makeAccount, prismAt, signInByPhone, toDevices} from "../account.js"
-import {LOOPBACK, NAME, answerWith, appWindows, atBootstrap, atDevice, childOfFrame, chooserWindow, history, inputs, js, literal, pickFromMenus, press,
+import {LOOPBACK, NAME, answerWith, appWindows, atBootstrap, atDevice, childOfFrame, chooserWindow, history, inputs, js, literal, load, pickFromMenus, press,
   questions, reachedSince, row, rows, run, secondClient, seen, select, submit, waitFor} from "../lib.js"
 
 const LINK = inputs.link
@@ -167,6 +170,38 @@ async function linkPhase() {
   row("routed_alone", through === 200 && typeof loopback !== "number" && typeof other !== "number" && direct === 200,
     "Prism's session reaches the private address through the link alone: not the CYFR's loopback listener here, nor another name",
     {through, loopback, other, direct})
+
+  // invitation: People, at the private address, makes an invitation for
+  // anyone, shown once as this CYFR's link with /invite#<code>, with its QR
+  // code, and Copy QR code where the engine can copy a picture.
+  await load(w.webContents, PRIVATE + "/settings/people")
+  await waitFor(() => js(w.webContents, `!!document.querySelector("#invitation-form") && !!document.querySelector(".phx-connected")`), "the invitation form")
+  await js(w.webContents, `document.querySelector("#invitation-form").requestSubmit(); 1`)
+  const made = await waitFor(() => js(w.webContents, `(() => {
+    const link = document.querySelector('[data-test="invitation-link"]')
+    return link && {link: link.textContent.trim(), qr: !!document.querySelector('[data-test="invitation-qr"] svg path'),
+      copyQr: !document.querySelector('[data-test="invitation-copy-qr"]').classList.contains("hidden")}
+  })()`), "the invitation's link")
+  row("invitation", made.link.startsWith(LINK + "/invite#") && made.qr && made.copyQr,
+    "People makes an invitation shown as this CYFR's link with its QR code, and Copy QR code shows", made)
+
+  // invited: forgotten here, with its installation key, and given that
+  // link, the app joins with a key the CYFR never saw and opens Prism at
+  // the private address, nothing asked and no request shown.
+  pickFromMenus("Forget this CYFR on this computer")
+  answerWith("Forget")
+  await press("/rail/menu?cyfr=" + encodeURIComponent(PRIVATE) + "&name=CYFR")
+  await chooserWindow()
+  await waitFor(async () => (await rows()).length === 0, "the rail without it")
+  ;({w} = await given(made.link))
+  from = history.length
+  await answered(w, "yes")
+  // Without the invitation the key is refused until its request is
+  // allowed (refused, above): Prism opening is the invitation's doing.
+  w = await prismAt(PRIVATE)
+  row("invited", askedSince(from).length === 0,
+    "an invitation's link opens Prism at the CYFR's private address in an app whose key it never saw, nothing asked",
+    {asked: askedSince(from), at: w.webContents.getURL().split(/[?#]/)[0]})
 }
 
 run("link", {link: linkPhase})
