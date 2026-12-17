@@ -122,13 +122,16 @@ function rename(address) {
 }
 // main's change of the address's fragment alone: a row to rename, or the read
 // token, which main gives the rail already shown as somebody signs in, and
-// takes away as they sign out: the rail is drawn anew and reads as it says.
+// takes away as they sign out: the rail is drawn anew, takes no answer asked
+// for before (signedIn), and reads as it says.
+let signedIn = 0
 addEventListener("hashchange", () => {
   const asked = new URLSearchParams(location.hash.slice(1))
   history.replaceState(null, "", "/rail/")
   if (asked.has("read")) {
     token = asked.get("read")
     sessionStorage.setItem("read", token)
+    signedIn++
     show({cyfrs: []})
     begin()
     return
@@ -158,18 +161,19 @@ function show(answer) {
   said.textContent = answer.error || ""
 }
 // The list's reads, one at a time, while the rail holds a token: an answer
-// read under a token since taken away or changed is drawn no more.
+// asked for before main last gave or took the token is drawn no more, the
+// token being the same from one sign-in to the next.
 let watching = false
 async function watch() {
-  let seen = 0, under = token
+  let seen = 0, under = -1
   while (token) {
-    if (under !== token) [seen, under] = [0, token]
+    if (under !== signedIn) [seen, under] = [0, signedIn]
     try {
-      const r = await fetch("/rail/list", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({token: under, seen})})
+      const r = await fetch("/rail/list", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({token, seen})})
       if (r.status === 503) break
       if (!r.ok) throw new Error(String(r.status))
       const text = await r.text()
-      if (text && under === token) {
+      if (text && under === signedIn) {
         const answer = JSON.parse(text)
         seen = answer.seq
         show(answer)

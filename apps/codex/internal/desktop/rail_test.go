@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -412,4 +413,43 @@ func TestMainIsToldWhetherTheListHoldsAny(t *testing.T) {
 	a.changed()
 	a.mu.Unlock()
 	none()
+}
+
+// Whose list it is, the list and the number of its change are one reading:
+// a read of one account's list that is held while that account signs out,
+// and another signs in or nobody does, answers the list of whoever is signed
+// in at its answer, under their name, never the first's.
+func TestTheRailNeverShowsOneAccountsListUnderAnothersName(t *testing.T) {
+	accounts := accounttest.New(t)
+	ana, bea := newPerson(t, accounts, "ana"), newPerson(t, accounts, "bea")
+	was := readList
+	t.Cleanup(func() { readList = was })
+	for _, then := range []string{"@bea", ""} {
+		a := signingApp(t, accounts, t.TempDir(), false)
+		a.signInBy(t, accounts, ana)
+		a.open(t, "https://ana.example.com")
+		held, release := make(chan struct{}), make(chan struct{})
+		var once sync.Once
+		readList = func(h shell.Homes) (shell.HomeList, error) {
+			l, err := was(h)
+			once.Do(func() {
+				close(held)
+				<-release
+			})
+			return l, err
+		}
+		got := make(chan railList, 1)
+		go func() { got <- a.railNow() }()
+		<-held
+		a.SignOut()
+		a.next(t)
+		if then != "" {
+			a.signInBy(t, accounts, bea)
+		}
+		close(release)
+		if l := <-got; l.Account != then || len(l.CYFRs) != 0 {
+			t.Errorf("held across a sign-out, then %q: the rail answered %q with %+v", then, l.Account, l.CYFRs)
+		}
+		readList = was
+	}
 }

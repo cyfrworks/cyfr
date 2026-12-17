@@ -40,7 +40,8 @@ function element(tag) {
 // The rail shown with each of `answers` in turn, loaded with the read token
 // `token` (none with nobody signed in). `answer` gives it another once it has
 // drawn those, `rename` is main's change of its address, `went` is where its
-// presses navigate, and `reads` counts its reads of the list.
+// presses navigate, `reads` counts its reads of the list and `asked` is what
+// each asked.
 async function rail(answers, {token = "r"} = {}) {
   const ids = {cyfrs: element("ul"), said: element("p"), update: element("a"), account: element("a")}
   element("li").append(ids.update)
@@ -54,7 +55,9 @@ async function rail(answers, {token = "r"} = {}) {
   const location = {hash: "#read=" + token, assign: (to) => went.push(to)}
   const kept = {}
   const left = [...answers]
-  const fetch = async () => {
+  const asked = []
+  const fetch = async (to, {body}) => {
+    asked.push(JSON.parse(body))
     reads++
     if (!left.length) await new Promise((resolve) => { more = resolve })
     const answer = left.shift()
@@ -68,7 +71,7 @@ async function rail(answers, {token = "r"} = {}) {
   const settled = () => new Promise((resolve) => setImmediate(resolve))
   await settled()
   const labelOf = (a) => a.children[1]
-  return {ids, went, kept, reads: () => reads,
+  return {ids, went, kept, reads: () => reads, asked: () => asked,
     // main's change of the address's fragment alone.
     fragment(hash) {
       location.hash = hash
@@ -148,6 +151,26 @@ test("a read token main gives the rail already shown is kept and read under, and
   assert.deepEqual([out.kept.read, out.rows(), out.ids.who.hidden, out.ids.signout.hidden], ["", [], true, true], "signed out: drawn anew")
   out.fragment("#rename=x")
   assert.equal(out.kept.read, "", "a rename is no token")
+})
+
+// The token is the same from one sign-in to the next: an answer asked for
+// before main took it away is drawn no more, whether somebody signed in again
+// by the time it comes or nobody did, and the rail reads anew from the first.
+test("an answer asked for before a sign-out is drawn no more, whoever signed in since", async () => {
+  const BEA = {cyfr: "https://bea.example.net", name: "Bea's CYFR"}
+  const again = await rail([{cyfrs: [ANA], account: "@ana", seq: 1}], {token: "t"})
+  again.fragment("#read=")
+  again.fragment("#read=t")
+  await again.answer({cyfrs: [ANA, WORK], account: "@ana", seq: 2})
+  assert.deepEqual([again.rows(), again.ids.who.textContent], [[], ""], "signed in again: the answer asked for before is not drawn")
+  assert.equal(again.asked().at(-1).seen, 0, "and the rail reads anew")
+  await again.answer({cyfrs: [BEA], account: "@bea", seq: 4})
+  assert.deepEqual([again.rows().map((r) => r.name), again.ids.who.textContent], [[BEA.name], "@bea"])
+  const nobody = await rail([{cyfrs: [ANA], account: "@ana", seq: 1}], {token: "t"})
+  nobody.fragment("#read=")
+  const reads = nobody.reads()
+  await nobody.answer({cyfrs: [ANA], account: "@ana", seq: 2})
+  assert.deepEqual([nobody.rows(), nobody.ids.who.hidden, nobody.reads()], [[], true, reads], "nobody signed in: not drawn, and nothing read")
 })
 
 // No name breaks over two lines in the list: each keeps one line, cut short

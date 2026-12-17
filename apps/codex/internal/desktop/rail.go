@@ -155,11 +155,42 @@ func (s *Service) rail(w http.ResponseWriter, r *http.Request) {
 // first, whatever the list holds, an unreadable list too: the CYFR its
 // folder names at this reading (boxAt), no address where that cannot be
 // read.
+//
+// Whose list it is, the list and the number of its change are one reading:
+// whose is taken first, with the number, and where somebody signed in or
+// out, or the list changed, while the file was read, it is read again. A
+// change of account is a change of that number (changed), so no answer
+// carries one account's list under another's name or number.
 func (s *Service) railNow() railList {
-	box, _ := s.boxAt()
-	list, err := s.homes().Load()
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	for {
+		s.mu.Lock()
+		seq, who := s.listed, s.who
+		s.mu.Unlock()
+		box, _ := s.boxAt()
+		list, err := shell.HomeList{}, error(nil)
+		switch {
+		case s.Box != "":
+			list, err = readList(s.Homes)
+		case who != nil:
+			list, err = readList(s.Accounts.homes(who.rec.Identifier))
+		}
+		s.mu.Lock()
+		if s.listed != seq || s.who != who {
+			s.mu.Unlock()
+			continue
+		}
+		out := s.railOf(list, err, box)
+		s.mu.Unlock()
+		return out
+	}
+}
+
+// readList reads a list of CYFRs, which a test stands in for to hold a read.
+var readList = shell.Homes.Load
+
+// railOf is list, read for the account signed in now, or err, as the rail
+// shows it, under s.mu.
+func (s *Service) railOf(list shell.HomeList, err error, box string) railList {
 	out := railList{CYFRs: []RailCYFR{}, Seq: s.listed + 1, Locked: s.Box != "" && s.boxLocked()}
 	if s.who != nil {
 		out.Account = s.who.called()
