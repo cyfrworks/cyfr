@@ -396,8 +396,7 @@ defmodule PrismWeb.SharedThreadLiveTest do
 
     # An invited row an older add left, which alice added.
     {:ok, _row} =
-      Arca.SharedThreadMembers.invite(
-        Prima.Actor.system(Arca.Test.SuiteBoot.instance()),
+      Arca.Test.InvitedRow.write(
         thread.id,
         waiting,
         alice.user_id
@@ -579,8 +578,7 @@ defmodule PrismWeb.SharedThreadLiveTest do
       ])
 
     {:ok, _row} =
-      Arca.SharedThreadMembers.invite(
-        Prima.Actor.system(instance),
+      Arca.Test.InvitedRow.write(
         thread.id,
         elsewhere,
         alice.user_id
@@ -890,8 +888,7 @@ defmodule PrismWeb.SharedThreadLiveTest do
     {:ok, _} = SharedThreads.post(Arca.Test.SuiteBoot.instance(), bob.user_id, thread.id, "hello")
 
     {:ok, _row} =
-      Arca.SharedThreadMembers.invite(
-        Prima.Actor.system(Arca.Test.SuiteBoot.instance()),
+      Arca.Test.InvitedRow.write(
         thread.id,
         identifier(),
         alice.user_id

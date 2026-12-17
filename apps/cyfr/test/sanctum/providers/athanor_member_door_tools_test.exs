@@ -382,8 +382,7 @@ defmodule Sanctum.Providers.AthanorMemberDoorToolsTest do
     # The invited rows an older add left.
     for thread <- [plans, trip] do
       assert {:ok, _row} =
-               Arca.SharedThreadMembers.invite(
-                 Prima.Actor.system(instance()),
+               Arca.Test.InvitedRow.write(
                  thread,
                  identifier,
                  alice
@@ -796,8 +795,7 @@ defmodule Sanctum.Providers.AthanorMemberDoorToolsTest do
       {:ok, thread} = Sanctum.SharedThreads.create(instance(), bob, "Review")
 
       assert {:ok, _row} =
-               Arca.SharedThreadMembers.invite(
-                 Prima.Actor.system(instance()),
+               Arca.Test.InvitedRow.write(
                  thread.id,
                  identifier,
                  bob
@@ -909,8 +907,7 @@ defmodule Sanctum.Providers.AthanorMemberDoorToolsTest do
       {:ok, thread} = Sanctum.SharedThreads.create(instance(), bob, "Review")
 
       assert {:ok, _row} =
-               Arca.SharedThreadMembers.invite(
-                 Prima.Actor.system(instance()),
+               Arca.Test.InvitedRow.write(
                  thread.id,
                  identifier,
                  bob

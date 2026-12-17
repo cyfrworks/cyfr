@@ -1431,6 +1431,16 @@ describe("times", () => {
     assert.match(tomorrow.textContent, /^Nov 20, 12:05\s?AM$/u)
   })
 
+  test("a day shows its month and day alone this year, and its year beside them in another", () => {
+    const now = new Date(2026, 11, 17, 9, 0)
+    const make = (at) => ({attrs: {datetime: at.toISOString(), "data-local": "day"}, textContent: "", getAttribute(name) { return this.attrs[name] }})
+    const coming = make(new Date(2026, 11, 24, 6, 46))
+    const lastYear = make(new Date(2025, 11, 12, 23, 30))
+    localTimes({querySelectorAll: () => [coming, lastYear]}, "en-US", now)
+    assert.equal(coming.textContent, "Dec 24")
+    assert.equal(lastYear.textContent, "Dec 12, 2025")
+  })
+
   // Two terminals of one program are told apart by the second each opened.
   test("a time marked for its second shows it, in either form", () => {
     const at = "2026-11-14T09:00:07Z"

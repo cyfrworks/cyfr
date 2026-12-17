@@ -644,7 +644,7 @@ defmodule Arca.SecurityTransitionsTest do
       {:ok, %{archived_at: %DateTime{} = closed_at}} = Arca.SharedThreads.get(server(), ended.id)
 
       invited = shared_thread!(host.id)
-      {:ok, _} = Arca.SharedThreadMembers.invite(server(), invited.id, identifier, host.id)
+      {:ok, _} = Arca.Test.InvitedRow.write(invited.id, identifier, host.id)
 
       assert {:ok, change} =
                SecurityTransitions.deny_user(server(), user.id, slot: :none, verify: admit())
@@ -729,10 +729,10 @@ defmodule Arca.SecurityTransitionsTest do
       {:ok, {:made, pair}} = Arca.SharedThreads.pair(server(), host.id, guest.id)
 
       {:ok, invitation} =
-        Arca.SharedThreadMembers.invite(server(), invited.id, identifier, host.id)
+        Arca.Test.InvitedRow.write(invited.id, identifier, host.id)
 
       other = "per_" <> Prima.Digest.sha256_hex("st-other-#{uniq()}")
-      {:ok, _} = Arca.SharedThreadMembers.invite(server(), invited.id, other, host.id)
+      {:ok, _} = Arca.Test.InvitedRow.write(invited.id, other, host.id)
 
       ids = [invited.id, pair.id]
       threads_before = Enum.map(ids, &thread/1)

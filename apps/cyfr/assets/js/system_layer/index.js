@@ -715,16 +715,24 @@ function holdControls(dialog, on) {
  * on every update, which this rewrites again. A time marked
  * `data-local="clock"` (a question's deadline) shows the hour and minute
  * alone, with the date only when it is not the browser's today; one
- * marked `data-seconds` shows the second too.
+ * marked `data-local="day"` (when a person came, until when a link works)
+ * shows the day and month alone, with the year only when it is not the
+ * browser's this year; one marked `data-seconds` shows the second too.
  */
 export function localTimes(root, locale = undefined, now = new Date()) {
   for (const time of root.querySelectorAll("time[data-local]")) {
     const at = new Date(time.getAttribute("datetime"))
     if (Number.isNaN(at.getTime())) continue
     const seconds = time.getAttribute("data-seconds") != null
+    const form = time.getAttribute("data-local")
     time.textContent =
-      time.getAttribute("data-local") === "clock" ? clock(at, now, locale, seconds) : shownTime(at, locale, seconds)
+      form === "clock" ? clock(at, now, locale, seconds) : form === "day" ? day(at, now, locale) : shownTime(at, locale, seconds)
   }
+}
+
+function day(at, now, locale) {
+  const form = {month: "short", day: "numeric"}
+  return at.toLocaleDateString(locale, at.getFullYear() === now.getFullYear() ? form : {...form, year: "numeric"})
 }
 
 function clock(at, now, locale, seconds) {

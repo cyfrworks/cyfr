@@ -18,10 +18,12 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
       sentence when it opens only on this computer (`local_only`)
       (`PrismWeb.SettingsLive.InvitationLinks.made_link/1`).
     * **Invited** — every invitation not used yet (`invitation.list`), a
-      chat's among them, by whom it is for, whose it is and until when,
-      with **Cancel** (`invitation.revoke`); and every allow whose person
-      never came (`door.list`'s `waiting`), "Allowed, not joined yet",
-      with **Cancel** (`door.remove`).
+      chat's among them, by whom it is for, whose it is and until which
+      day, with **Cancel** (`invitation.revoke`); and every allow whose
+      person never came (`door.list`'s `waiting`), "Allowed, not joined
+      yet", with **Cancel** (`door.remove`). A day is the reader's own,
+      the year said only when it is not this one; the hour is the new
+      link's card's alone.
     * **People here** (`door.list`'s `people`) — each by their name, an
       administrator said so, and the person reading told "you"; each
       other one's menu makes or unmakes an administrator
@@ -32,8 +34,9 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
       blocks them (`door.deny`). The last administrator keeps the mark,
       and an administrator is never removed or blocked.
     * **Blocked**, where there are any (`door.list`'s `blocked`) — each
-      with **Unblock** (`door.remove` of the deny) and, for a person of
-      this CYFR, **Remove disk** (`programs.remove_disk`): their disk,
+      row's menu holds **Unblock** (`door.remove` of the deny) and, for a
+      person of this CYFR, **Remove disk** (`programs.remove_disk`), which
+      says what it removes: their disk,
       their files in /work, every program's folder and those programs'
       sign-ins, while their athanor is archived. It asks a fresh
       confirmation through the system layer, whose sheet says what goes,
@@ -47,8 +50,9 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
       (`door.switch`), off by default: on, the app's link and the browser
       address alike let anyone join; off, only people invited, and
       everyone here stays.
-    * **Installations of the CYFR app** — every installation on this
-      CYFR's device list, whoever's (`pairing.installs`), each by its
+    * **Installations of the CYFR app**, while there is one — every
+      installation on this CYFR's device list, whoever's
+      (`pairing.installs`), each by its
       person, its code and the path its connection takes now, in the words
       the person's own Devices use
       (`PrismWeb.SettingsLive.DevicesLive.path_words/1`).
@@ -220,12 +224,12 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
   def handle_event("ask_unblock", %{"id" => id}, socket) do
     case Enum.find(socket.assigns.blocked, &(&1.id == id)) do
       nil ->
-        {:noreply, socket}
+        {:noreply, assign(socket, :menu, nil)}
 
       entry ->
         {:noreply,
          SystemLayer.ask(
-           socket,
+           assign(socket, :menu, nil),
            Map.merge(PrismWeb.Ops.asked("door.remove", entry_name(entry)), %{
              label: "Unblock",
              event: "door_remove",
@@ -244,7 +248,7 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
     do: {:noreply, socket}
 
   def handle_event("door_remove_disk", %{"person" => person}, socket),
-    do: {:noreply, remove_disk(socket, person)}
+    do: {:noreply, socket |> assign(:menu, nil) |> remove_disk(person)}
 
   def handle_event("admin_mark", %{"id" => user_id}, socket),
     do: marking(assign(socket, :menu, nil), "mark_admin", user_id)
@@ -596,7 +600,7 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
                 </p>
                 <p class="truncate text-xs text-gray-400">
                   {issuer(i, @context.user_id, @people)}{if i[:thread_title],
-                    do: " · into " <> i.thread_title} · until <.local_time at={i.expires_at} />
+                    do: " · into " <> i.thread_title} · until <.local_time at={i.expires_at} day />
                 </p>
               </div>
               <.button
@@ -650,7 +654,7 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
                     <% p.user_id == @context.user_id -> %>
                       You
                     <% true -> %>
-                      Joined <.local_time at={p.since} />
+                      Joined <.local_time at={p.since} day />
                   <% end %>
                 </p>
               </div>
@@ -725,44 +729,73 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
           </ul>
         </section>
 
-        <section :if={@blocked != []} id="blocked" data-test="blocked" class="mt-6">
+        <section
+          :if={@blocked != []}
+          id="blocked"
+          data-test="blocked"
+          class="mt-6"
+          phx-hook="LocalTimes"
+        >
           <h3 class="text-sm font-medium text-gray-200 mb-1">Blocked</h3>
           <ul class="divide-y divide-gray-800">
             <li
               :for={b <- @blocked}
-              class="flex flex-wrap items-center gap-3 py-3"
+              class="flex items-center gap-3 py-3"
               data-test="blocked-row"
+              data-id={b.id}
             >
               <.avatar name={b[:name]} />
-              <%!-- The name keeps room for itself: on a phone the buttons
-                     wrap under it rather than cut it short. --%>
-              <p class="min-w-32 flex-1 truncate text-sm font-medium text-gray-100">
-                {entry_name(b)}
-              </p>
-              <.button
-                :if={b[:person] && is_nil(@removing_disk)}
-                variant="ghost"
-                phx-click="door_remove_disk"
-                phx-value-person={b.person}
-                data-test="door-remove-disk"
-              >
-                Remove disk
-              </.button>
-              <span
-                :if={b[:person] && removing?(@removing_disk, b.person)}
-                class="text-sm text-gray-400"
-                data-test="door-removing-disk"
-              >
-                Removing {entry_name(b)}'s disk…
-              </span>
-              <.button
-                variant="ghost"
-                phx-click="ask_unblock"
-                phx-value-id={b.id}
-                data-test="unblock"
-              >
-                Unblock
-              </.button>
+              <div class="min-w-0 flex-1">
+                <p class="truncate text-sm font-medium text-gray-100">{entry_name(b)}</p>
+                <p class="text-xs text-gray-400">
+                  <%= if b[:person] && removing?(@removing_disk, b.person) do %>
+                    <span data-test="door-removing-disk">Removing {entry_name(b)}'s disk…</span>
+                  <% else %>
+                    Blocked <.local_time at={b.created_at} day />
+                  <% end %>
+                </p>
+              </div>
+              <div class="relative">
+                <button
+                  type="button"
+                  phx-click="menu"
+                  phx-value-id={b.id}
+                  aria-label={"What to do about " <> entry_name(b)}
+                  aria-expanded={to_string(@menu == b.id)}
+                  data-test="blocked-menu"
+                  class="rounded px-2 py-1 text-gray-400 hover:bg-gray-800 hover:text-white"
+                >
+                  ⋯
+                </button>
+                <div
+                  :if={@menu == b.id}
+                  class="absolute right-0 z-10 mt-1 flex w-64 flex-col rounded-lg border border-gray-700 bg-gray-900 py-1 shadow-lg"
+                  data-test="blocked-actions"
+                >
+                  <button
+                    type="button"
+                    phx-click="ask_unblock"
+                    phx-value-id={b.id}
+                    data-test="unblock"
+                    class="px-3 py-2 text-left text-sm text-gray-200 hover:bg-gray-800"
+                  >
+                    Unblock
+                  </button>
+                  <button
+                    :if={b[:person] && is_nil(@removing_disk)}
+                    type="button"
+                    phx-click="door_remove_disk"
+                    phx-value-person={b.person}
+                    data-test="door-remove-disk"
+                    class="px-3 py-2 text-left hover:bg-gray-800"
+                  >
+                    <span class="block text-sm text-red-300">Remove disk</span>
+                    <span class="block text-xs text-gray-400">
+                      Their files and their programs' folders and sign-ins here, for good
+                    </span>
+                  </button>
+                </div>
+              </div>
             </li>
           </ul>
         </section>
@@ -800,18 +833,15 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
         </section>
       </.card>
 
-      <.card>
+      <%!-- Shown while there is one: each person adds and removes their own
+             under Devices. --%>
+      <.card :if={@installs != {:ok, []}}>
         <section id="installs" data-test="installs">
           <h3 class="text-sm font-medium text-white mb-1">Installations of the CYFR app</h3>
           <p class="text-xs text-gray-400 mb-2">
-            Every installation on this CYFR's device list, whoever's, and how it is connected
-            through the link now. Each person allows and removes their own in Settings, under Devices.
+            Each person's CYFR app here, and how it connects now.
           </p>
           <%= case @installs do %>
-            <% {:ok, []} -> %>
-              <p class="text-sm text-gray-300" data-test="installs-none">
-                No installation is on the device list.
-              </p>
             <% {:ok, installs} -> %>
               <.table id="install-rows" rows={installs}>
                 <:col :let={i} label="Person">

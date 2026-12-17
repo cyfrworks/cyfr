@@ -459,7 +459,7 @@ defmodule Arca.SecurityTransitionsRestoreTest do
     {:ok, {:made, pair}} = Arca.SharedThreads.pair(server(), alice.id, bob.id)
 
     {:ok, shared_invite} =
-      Arca.SharedThreadMembers.invite(server(), shared_thread.id, "per_#{uniq()}", alice.id)
+      Arca.Test.InvitedRow.write(shared_thread.id, "per_#{uniq()}", alice.id)
 
     vault = vault!(own.id, "active")
     thread = thread!(own.id, alice.id)

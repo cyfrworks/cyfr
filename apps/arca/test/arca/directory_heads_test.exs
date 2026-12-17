@@ -639,7 +639,7 @@ defmodule Arca.DirectoryHeadsTest do
     person = Arca.Test.Shares.person!()
     thread = Arca.Test.Shares.thread!([person.id])
 
-    {:ok, _} = Arca.SharedThreadMembers.invite(server(), thread.id, identifier, person.id)
+    {:ok, _} = Arca.Test.InvitedRow.write(thread.id, identifier, person.id)
 
     :ok
   end

@@ -81,7 +81,18 @@ defmodule PrismWeb.SettingsDiskRemovalTest do
     view
   end
 
+  # The blocked row's menu of the person `user_id`, opened: Remove disk is
+  # in it.
+  defp menu!(view, user_id) do
+    %{id: id} =
+      Enum.find(:sys.get_state(view.pid).socket.assigns.blocked, &(&1[:person] == user_id))
+
+    render_click(view, "menu", %{"id" => id})
+  end
+
   defp remove_disk(view, %{mira: mira}) do
+    menu!(view, mira.user_id)
+
     view
     |> element(~s([data-test="door-remove-disk"][phx-value-person="#{mira.user_id}"]))
     |> render_click()
@@ -116,18 +127,23 @@ defmodule PrismWeb.SettingsDiskRemovalTest do
 
     view = mount!(setup)
 
-    assert [person] =
-             view
-             |> render()
-             |> LazyHTML.from_fragment()
-             |> LazyHTML.query(~s([data-test="door-remove-disk"]))
-             |> LazyHTML.attribute("phx-value-person")
+    # Each blocked row's menu, opened in turn.
+    offered =
+      for %{id: id} <- :sys.get_state(view.pid).socket.assigns.blocked do
+        render_click(view, "menu", %{"id" => id})
 
-    assert person == mira.user_id
+        view
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.query(~s([data-test="door-remove-disk"]))
+        |> LazyHTML.attribute("phx-value-person")
+      end
+
+    assert List.flatten(offered) == [mira.user_id]
   end
 
   test "asks the administrator's fresh confirmation, whose sheet says what goes and what a snapshot brings back; confirmed, the row says it is under way and the page that the disk is removed",
-       %{fake: fake, athanor: athanor, who: who} = setup do
+       %{fake: fake, athanor: athanor, who: who, mira: mira} = setup do
     view = mount!(setup)
     remove_disk(view, setup)
 
@@ -174,6 +190,7 @@ defmodule PrismWeb.SettingsDiskRemovalTest do
     settled(view)
 
     assert flash(view, "info") == "#{who}'s disk is removed."
+    menu!(view, mira.user_id)
     assert has_element?(view, ~s([data-test="door-remove-disk"]))
     refute has_element?(view, ~s([data-test="door-removing-disk"]))
   end
@@ -231,6 +248,8 @@ defmodule PrismWeb.SettingsDiskRemovalTest do
       end,
       nil
     )
+
+    menu!(view, mira.user_id)
 
     view
     |> element(~s([data-test="door-remove-disk"][phx-value-person="#{mira.user_id}"]))

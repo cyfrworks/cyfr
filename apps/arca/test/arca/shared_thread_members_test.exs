@@ -128,7 +128,7 @@ defmodule Arca.SharedThreadMembersTest do
     end
   end
 
-  describe "seat/5 and invite/4" do
+  describe "seat/5's refusals" do
     test "refuse someone adding who is not seated in the thread, writing nothing",
          %{by: by, thread: thread} do
       left = person()
@@ -139,9 +139,6 @@ defmodule Arca.SharedThreadMembersTest do
       for adder <- [person(), left] do
         assert {:error, :not_member} =
                  SharedThreadMembers.seat(server(), thread.id, person(), adder)
-
-        assert {:error, :not_member} =
-                 SharedThreadMembers.invite(server(), thread.id, identifier(), adder)
       end
 
       assert people(thread) == before
@@ -169,7 +166,6 @@ defmodule Arca.SharedThreadMembersTest do
       own = own_thread!()
 
       assert {:error, :not_found} = SharedThreadMembers.seat(server(), own.id, person(), by)
-      assert {:error, :not_found} = SharedThreadMembers.invite(server(), own.id, identifier(), by)
       assert rows_of(own.id) == 0
     end
   end
@@ -220,39 +216,12 @@ defmodule Arca.SharedThreadMembersTest do
     end
   end
 
-  describe "invite/4" do
-    test "invites an identifier once, as a row naming no person", %{by: by, thread: thread} do
-      id = identifier()
-
-      assert {:ok, invitation} = SharedThreadMembers.invite(server(), thread.id, id, by)
-
-      assert %{person_identifier: ^id, user_id: nil, status: "invited", added_by: ^by} =
-               invitation
-
-      assert {:error, :conflict} = SharedThreadMembers.invite(server(), thread.id, id, by)
-    end
-
-    test "refuses an archived or unknown thread and an empty identifier",
-         %{by: by, thread: thread} do
-      assert {:error, :not_found} =
-               SharedThreadMembers.invite(server(), "sth_nobody", identifier(), by)
-
-      assert {:error, {:invalid, %{person_identifier: [_]}}} =
-               SharedThreadMembers.invite(server(), thread.id, "", by)
-
-      :ok = archived!(thread)
-
-      assert {:error, :archived} =
-               SharedThreadMembers.invite(server(), thread.id, identifier(), by)
-    end
-  end
-
   describe "withdraw/3 and remove/3" do
     test "withdraw an invitation and remove a seat once each, in an archived thread too",
          %{by: by, thread: thread} do
       id = identifier()
       who = person()
-      {:ok, invitation} = SharedThreadMembers.invite(server(), thread.id, id, by)
+      {:ok, invitation} = Arca.Test.InvitedRow.write(thread.id, id, by)
       {:ok, seat} = SharedThreadMembers.seat(server(), thread.id, who, by)
       :ok = archived!(thread)
 
@@ -285,7 +254,7 @@ defmodule Arca.SharedThreadMembersTest do
 
     test "withdraw takes no seat and remove takes no invitation", %{by: by, thread: thread} do
       id = identifier()
-      {:ok, invitation} = SharedThreadMembers.invite(server(), thread.id, id, by)
+      {:ok, invitation} = Arca.Test.InvitedRow.write(thread.id, id, by)
 
       assert {:error, :not_found} =
                SharedThreadMembers.remove(server(), thread.id, id, thread.created_by)
@@ -314,7 +283,7 @@ defmodule Arca.SharedThreadMembersTest do
 
     test "closes the thread its last seat leaves", %{by: by, thread: thread} do
       id = identifier()
-      {:ok, invitation} = SharedThreadMembers.invite(server(), thread.id, id, by)
+      {:ok, invitation} = Arca.Test.InvitedRow.write(thread.id, id, by)
 
       assert {:ok, %{seat: %{user_id: ^by}, ended: true}} =
                SharedThreadMembers.leave(server(), thread.id, by, true)
@@ -377,7 +346,7 @@ defmodule Arca.SharedThreadMembersTest do
     test "answers not_found for someone not seated there, writing nothing",
          %{by: by, thread: thread} do
       id = identifier()
-      {:ok, _} = SharedThreadMembers.invite(server(), thread.id, id, by)
+      {:ok, _} = Arca.Test.InvitedRow.write(thread.id, id, by)
       before = people(thread)
 
       for who <- [person(), id] do
@@ -396,7 +365,7 @@ defmodule Arca.SharedThreadMembersTest do
       stranger = person()
       id = identifier()
       {:ok, _} = SharedThreadMembers.seat(server(), thread.id, who, by)
-      {:ok, _} = SharedThreadMembers.invite(server(), thread.id, id, by)
+      {:ok, _} = Arca.Test.InvitedRow.write(thread.id, id, by)
 
       assert {:ok, true} = SharedThreadMembers.together?(server(), by, who)
       assert {:ok, true} = SharedThreadMembers.together?(server(), who, by)
@@ -427,7 +396,7 @@ defmodule Arca.SharedThreadMembersTest do
           do: {:ok, _} = SharedThreadMembers.seat(server(), one.id, who.id, me.id)
 
       {:ok, _} = SharedThreadMembers.seat(server(), two.id, alice.id, me.id)
-      {:ok, _} = SharedThreadMembers.invite(server(), one.id, identifier(), me.id)
+      {:ok, _} = Arca.Test.InvitedRow.write(one.id, identifier(), me.id)
       {:ok, _} = Arca.Test.SharedThreads.leave(server(), one.id, gone.id)
 
       # An archived thread is no place to share.
@@ -469,7 +438,7 @@ defmodule Arca.SharedThreadMembersTest do
       assert mark!(thread, by) == 4
 
       id = identifier()
-      {:ok, _} = SharedThreadMembers.invite(server(), thread.id, id, by)
+      {:ok, _} = Arca.Test.InvitedRow.write(thread.id, id, by)
 
       for {thread_id, who} <- [{thread.id, person()}, {"sth_nobody", by}] do
         assert {:error, :not_found} =
@@ -514,7 +483,7 @@ defmodule Arca.SharedThreadMembersTest do
 
       # An invitation is no seat and has nothing unread; a thread that is
       # not there has no seat.
-      {:ok, _} = SharedThreadMembers.invite(server(), thread.id, identifier(), by)
+      {:ok, _} = Arca.Test.InvitedRow.write(thread.id, identifier(), by)
       assert length(unread.(thread_id: thread.id)) == 2
       assert unread.(thread_id: "sth_nobody") == []
     end
@@ -525,7 +494,7 @@ defmodule Arca.SharedThreadMembersTest do
       who = person()
       id = identifier()
       {:ok, seat} = SharedThreadMembers.seat(server(), thread.id, who, by)
-      {:ok, invitation} = SharedThreadMembers.invite(server(), thread.id, id, by)
+      {:ok, invitation} = Arca.Test.InvitedRow.write(thread.id, id, by)
 
       assert {:ok, [%{user_id: ^by}, ^seat, ^invitation]} =
                SharedThreadMembers.list(server(), thread.id)
@@ -540,7 +509,6 @@ defmodule Arca.SharedThreadMembersTest do
 
     for call <- [
           fn -> SharedThreadMembers.seat(actor, thread.id, person(), by) end,
-          fn -> SharedThreadMembers.invite(actor, thread.id, id, by) end,
           fn -> SharedThreadMembers.withdraw(actor, thread.id, id, thread.created_by) end,
           fn -> SharedThreadMembers.remove(actor, thread.id, by, thread.created_by) end,
           fn -> SharedThreadMembers.leave(actor, thread.id, by, false) end,
@@ -950,21 +918,18 @@ defmodule Arca.SharedThreadMembersCapsTest do
   defp person, do: Arca.Test.Shares.person!().id
   defp identifier, do: "per_#{System.unique_integer([:positive])}"
 
-  test "counts a thread's seats and invitations, and refuses one more past the cap" do
+  test "counts a thread's seats and an older add's invited rows, and refuses one more past the cap" do
     by = person()
     {:ok, thread} = SharedThreads.create(server(), %{title: "Plans", created_by: by})
     Ceilings.put(:max_people_per_thread, 3)
 
     {:ok, _} = SharedThreadMembers.seat(server(), thread.id, person(), by)
     id = identifier()
-    {:ok, _} = SharedThreadMembers.invite(server(), thread.id, id, by)
+    {:ok, _} = Arca.Test.InvitedRow.write(thread.id, id, by)
     {:ok, before} = SharedThreadMembers.list(server(), thread.id)
 
     assert {:error, {:limit_reached, :max_people_per_thread, 3}} =
              SharedThreadMembers.seat(server(), thread.id, person(), by)
-
-    assert {:error, {:limit_reached, :max_people_per_thread, 3}} =
-             SharedThreadMembers.invite(server(), thread.id, identifier(), by)
 
     assert {:ok, ^before} = SharedThreadMembers.list(server(), thread.id)
 

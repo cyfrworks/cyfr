@@ -8,8 +8,7 @@ defmodule Arca.SharedThreadMembers do
   `user_id`), or an invited row held for a person identifier (`invited`,
   naming `person_identifier`), which an older add wrote and seats nobody:
   its adder is shown it, to make that chat's invitation link in its place
-  or withdraw it (`Sanctum.SharedThreads`). Nothing in the product writes
-  one now; `invite/4` is the row's one writer, which their tests use.
+  or withdraw it (`Sanctum.SharedThreads`). Nothing writes one now.
   Only a shared thread or a pair
   has them: an athanor's own thread is its athanor's, and no seat or
   invitation is written into one. A thread holds one seat per person and
@@ -24,19 +23,19 @@ defmodule Arca.SharedThreadMembers do
 
   ## Writes
 
-  A seat or an invitation widens who reads a thread, so every write runs
+  A seat widens who reads a thread, so every write runs
   under this server's slot (`Arca.Repo.owned/3`; `:not_owner` once a
   successor holds it). A write that seats a person locks that person's row
   first and the thread after it, the order a person's standing
   transitions take (`Arca.SecurityTransitions`), so a seat never lands
-  beside a transition holding the person. A seat or an invitation is
-  written only into an open shared thread, by someone seated there, and while
-  the thread's people, its invitations included, stay under
+  beside a transition holding the person. A seat is written only into an
+  open shared thread, by someone seated there, and while the thread's
+  people, an older add's invited rows included, stay under
   `max_people_per_thread` (`Prima.Caps.check_counted/3`), each read under
   the thread's lock. Every write to a thread's people takes the
   thread's lock before anything else of the thread is read, so a
-  removal that commits first is read by the seat, the invitation or the
-  message waiting on it. Withdrawing and removing are a person's act:
+  removal that commits first is read by the seat or the message waiting
+  on it. Withdrawing and removing are a person's act:
   they take the one acting and read their seat under the lock, and are
   admitted whether the thread is open or closed, each one delete under the
   predicate that names its row, whose row count is its answer: a
@@ -88,7 +87,7 @@ defmodule Arca.SharedThreadMembers do
 
   A row crosses as a plain map (`Arca.Data`). A refusal is `:not_found`,
   `:archived` (the thread is closed), `:conflict` (the person is seated
-  already, or the identifier invited already), `:not_member` (the one
+  already), `:not_member` (the one
   acting sits nowhere in the thread), `:denied` (the person a seat names
   no longer stands here), `:pair`, a cap's
   `{:limit_reached, key, cap}` or `{:cap_unverifiable, key}` (a row the
@@ -109,7 +108,6 @@ defmodule Arca.SharedThreadMembers do
   @type refusal :: {:error, :cross_tenant | :not_owner | :database_error | :instance_closed}
 
   @seated "(thread_id, user_id) WHERE status = 'active'"
-  @invited "(thread_id, person_identifier) WHERE status = 'invited'"
 
   @doc """
   Seat the person `user_id` in the thread, added by `added_by`, who sits
@@ -144,30 +142,6 @@ defmodule Arca.SharedThreadMembers do
   end
 
   def seat(%Prima.Actor{}, _thread_id, _user_id, _added_by, _opts), do: {:error, :cross_tenant}
-
-  @doc """
-  Write an invited row for the person `identifier` names (`per_…`) into
-  the thread, added by `added_by`: the row an older add wrote, which seats
-  nobody (the module doc).
-  """
-  @spec invite(Prima.Actor.t(), String.t(), String.t(), String.t()) ::
-          {:ok, row()}
-          | {:error, :not_found | :archived | :conflict | {:invalid, map()}}
-          | refusal()
-  def invite(%Prima.Actor{scope: :platform} = actor, thread_id, identifier, added_by)
-      when is_binary(thread_id) do
-    with :ok <- valid(person_identifier: present?(identifier), added_by: person?(added_by)) do
-      Arca.Repo.owned(actor.instance, "Arca.SharedThreadMembers.invite", fn ->
-        add(actor, thread_id, @invited, fn -> :ok end, %{
-          person_identifier: identifier,
-          status: "invited",
-          added_by: added_by
-        })
-      end)
-    end
-  end
-
-  def invite(%Prima.Actor{}, _thread_id, _identifier, _added_by), do: {:error, :cross_tenant}
 
   # The row, written into the thread under its lock while the module
   # doc's checks hold, each read under that lock; a row the index already
@@ -206,23 +180,12 @@ defmodule Arca.SharedThreadMembers do
     end
   end
 
-  # A seat or an invitation the thread already holds is answered
+  # A seat the thread already holds is answered
   # `:conflict` before anything is counted, read under its lock: it takes
   # no new place, so the cap does not refuse it.
   # arca:unscoped-ok a shared thread is no athanor's; its row is read by its thread and key.
   defp not_held(thread_id, %{status: "active", user_id: user_id}),
     do: if(Arca.Repo.exists?(seat_of(thread_id, user_id)), do: {:error, :conflict}, else: :ok)
-
-  defp not_held(thread_id, %{status: "invited", person_identifier: identifier}) do
-    held =
-      from(m in SharedThreadMember,
-        where:
-          m.thread_id == ^thread_id and m.person_identifier == ^identifier and
-            m.status == "invited"
-      )
-
-    if Arca.Repo.exists?(held), do: {:error, :conflict}, else: :ok
-  end
 
   # The person a seat names stands here, read under their lock, which a
   # denial takes first: a denial that committed first refuses the seat.
@@ -948,7 +911,6 @@ defmodule Arca.SharedThreadMembers do
   end
 
   defp person?(id), do: Prima.PersonId.person?(id)
-  defp present?(value), do: is_binary(value) and value != ""
 
   defp valid(checks) do
     errors = for {field, false} <- checks, into: %{}, do: {field, ["is required or malformed"]}

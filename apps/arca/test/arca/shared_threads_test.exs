@@ -180,7 +180,7 @@ defmodule Arca.SharedThreadsTest do
       {:ok, _} = SharedMessages.append(server(), busy.id, %{author: by, content: "hi"})
 
       {other, other_by} = thread!("Not theirs")
-      {:ok, _} = SharedThreadMembers.invite(server(), other.id, "per_#{by}", other_by)
+      {:ok, _} = Arca.Test.InvitedRow.write(other.id, "per_#{by}", other_by)
 
       assert {:ok, threads} = SharedThreads.list_for(server(), by)
       assert hd(threads).id == busy.id
@@ -197,7 +197,7 @@ defmodule Arca.SharedThreadsTest do
       who = person()
       id = "per_#{System.unique_integer([:positive])}"
       {:ok, seat} = SharedThreadMembers.seat(server(), thread.id, who, by)
-      {:ok, invitation} = SharedThreadMembers.invite(server(), thread.id, id, by)
+      {:ok, invitation} = Arca.Test.InvitedRow.write(thread.id, id, by)
       {:ok, _} = SharedThreadMembers.seat(server(), quiet.id, who, quiet.created_by)
 
       for {author, content} <- [{by, "a"}, {who, "b"}, {who, "c"}],

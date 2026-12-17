@@ -22,9 +22,9 @@ defmodule Sanctum.Door do
 
   The server allowlist (`Sanctum.Door.Store`) holds allows of an
   identifier or `*`, and denies of a person (their `usr_…` id) or an
-  identifier, each read from its value by `entry/3`, the one reader of an
+  identifier; a deny is read from its value by `entry/2`, the one reader of an
   entry's value. A deny wins over every allow, so a public door still has an
-  eject; allowing that person again is an explicit operator act. A deny
+  eject; unblocking that person is an explicit operator act. A deny
   naming a platform administrator is refused where it is written
   (`Sanctum.Door.Store.deny/5`).
 
@@ -268,26 +268,30 @@ defmodule Sanctum.Door do
   end
 
   @doc """
-  The allowlist entry `value` names for `effect` (`"allow"` or `"deny"`),
-  as `{:ok, kind, value, label}`, read as the `door` tool writes it
-  (`Sanctum.Providers.Door`): `*` is the wildcard, a person identifier's
-  shape (`per_` and 64 hexadecimal digits) an identifier, a person's own
-  id (`usr_…`) a person, and any other value a handle, with its `@` or
-  without: the identifier the registry answers for it
-  (`Sanctum.Handle.identifier/2`), labelled with the handle. An allow
-  names an identifier or `*`; a deny a person or an identifier. A value
-  that is no name, or of a kind the effect does not take, is refused in
-  the door's own words (`{:invalid_argument, sentence}`). It writes
-  nothing, so a page asks it before it asks a person to confirm.
+  The deny entry `value` names, as `{:ok, kind, value, label}`, read as
+  the `door` tool writes it (`Sanctum.Providers.Door`): a person
+  identifier's shape (`per_` and 64 hexadecimal digits) an identifier, a
+  person's own id (`usr_…`) a person, and any other value a handle, with
+  its `@` or without: the identifier the registry answers for it
+  (`Sanctum.Handle.identifier/2`), labelled with the handle. `*`, the
+  switch, is never denied, and a value that is no name is refused in the
+  door's own words (`{:invalid_argument, sentence}`). It writes nothing.
   """
-  @spec entry(Prima.Instance.t(), String.t(), String.t()) ::
+  @spec entry(Prima.Instance.t(), String.t()) ::
           {:ok, String.t(), String.t(), String.t() | nil} | {:error, term()}
-  def entry(instance, value, effect) when is_binary(value) do
+  def entry(instance, value) when is_binary(value) do
     value = String.trim(value)
 
     case kind_for(value) do
-      nil -> named(instance, String.trim_leading(value, "@"))
-      kind -> with :ok <- taken(kind, effect), do: {:ok, kind, value, nil}
+      nil ->
+        named(instance, String.trim_leading(value, "@"))
+
+      "wildcard" ->
+        {:error,
+         {:invalid_argument, "* is the switch: turn it off rather than block anyone with it"}}
+
+      kind ->
+        {:ok, kind, value, nil}
     end
   end
 
@@ -355,19 +359,4 @@ defmodule Sanctum.Door do
       true -> nil
     end
   end
-
-  # Whether `effect` takes an entry of `kind` (`entry/3`).
-  defp taken(kind, effect) do
-    if kind in Arca.Doors.kinds(effect),
-      do: :ok,
-      else: {:error, {:invalid_argument, refused_kind(kind, effect)}}
-  end
-
-  defp refused_kind("person", "allow"),
-    do:
-      "An allow names an account by its identifier (per_…) or name (@name), or *, never a " <>
-        "person's own id (usr_…); removing a deny lets a person back in"
-
-  defp refused_kind("wildcard", "deny"),
-    do: "Remove the * entry instead of denying it"
 end

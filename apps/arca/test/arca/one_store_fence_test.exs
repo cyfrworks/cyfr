@@ -1273,14 +1273,13 @@ defmodule Arca.OneStoreFenceTest do
       newcomer = person()
       identifier = "per_#{System.unique_integer([:positive])}"
       now = DateTime.utc_now()
+      {:ok, _row} = Arca.Test.InvitedRow.write(joined.thread.id, identifier, ann)
 
       i_fenced(
         [
           {"seat/5", &SharedThreadMembers.seat(server(), &1, newcomer, ann), {:error, :not_found},
            &match?({:ok, %{user_id: ^newcomer, status: "active"}}, &1)},
-          {"invite/4", &SharedThreadMembers.invite(server(), &1, identifier, ann),
-           {:error, :not_found}, &match?({:ok, %{person_identifier: ^identifier}}, &1)},
-          # Withdraws the invitation invite/4's control wrote.
+          # Withdraws the invited row an older add wrote, above.
           {"withdraw/4", &SharedThreadMembers.withdraw(server(), &1, identifier, ann),
            {:error, :not_found}, &match?({:ok, %{person_identifier: ^identifier}}, &1)},
           # Removes the seat seat/5's control wrote.

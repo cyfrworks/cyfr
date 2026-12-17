@@ -187,6 +187,9 @@ defmodule PrismWeb.SettingsLiveTest do
                ~r/Anyone with the link\s*By you · into Settings thread/
              )
 
+      # Until which day, the reader's own; the hour is the new link's card's.
+      assert has_element?(view, ~s(#invited time[data-local="day"]))
+
       assert has_element?(
                view,
                ~s([data-test="invitation-revoke"][phx-value-id="#{threaded.id}"])
@@ -715,6 +718,31 @@ defmodule PrismWeb.SettingsLiveTest do
 
     PrismWeb.Vocabulary.refute_vocabulary(view |> element("#invited") |> render())
     PrismWeb.Vocabulary.refute_vocabulary(view |> element("#people-here") |> render())
+
+    # A day, in the reader's own zone once the page's script runs: when
+    # someone came, and until when an allow or a link waits.
+    assert has_element?(
+             view,
+             ~s([data-test="person"][data-id="#{held.user_id}"] time[data-local="day"])
+           )
+
+    assert has_element?(view, ~s([data-test="blocked-row"] time[data-local="day"]))
+
+    # A blocked row's menu holds Unblock and Remove disk, which says what
+    # it removes; the row itself offers no press of its own.
+    row = ~s([data-test="blocked-row"])
+    refute has_element?(view, row <> ~s( [data-test="unblock"]))
+    view |> element(row <> ~s( [data-test="blocked-menu"])) |> render_click()
+    assert has_element?(view, row <> ~s( [data-test="unblock"]), "Unblock")
+
+    assert has_element?(
+             view,
+             row <> ~s( [data-test="door-remove-disk"][phx-value-person="#{blocked.user_id}"]),
+             "Their files and their programs' folders and sign-ins here, for good"
+           )
+
+    # With no installation of the CYFR app, the page says nothing of them.
+    refute has_element?(view, "#installs")
   end
 
   test "a block and an unblock say the door's answer as it gives it, and the unblock's note " <>
@@ -750,7 +778,9 @@ defmodule PrismWeb.SettingsLiveTest do
           value == person.user_id,
           do: entry
 
-    view |> element(~s([data-test="unblock"][phx-value-id="#{deny_id}"])) |> render_click()
+    blocked = ~s([data-test="blocked-row"][data-id="#{deny_id}"])
+    view |> element(blocked <> ~s( [data-test="blocked-menu"])) |> render_click()
+    view |> element(blocked <> ~s( [data-test="unblock"])) |> render_click()
     assert ask_card(view) == owner_ask("door.remove", name, "Unblock")
     unblocked = answer_ask(view)
 

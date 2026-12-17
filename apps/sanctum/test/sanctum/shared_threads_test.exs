@@ -66,7 +66,7 @@ defmodule Sanctum.SharedThreadsTest do
   # The invited row an older add wrote for `identifier`, which seats nobody.
   defp invited!(thread_id, identifier, by) do
     {:ok, _row} =
-      Arca.SharedThreadMembers.invite(Prima.Actor.system(instance()), thread_id, identifier, by)
+      Arca.Test.InvitedRow.write(thread_id, identifier, by)
 
     :ok
   end
@@ -1833,8 +1833,7 @@ defmodule Sanctum.SharedThreadsReadThenWriteTest do
   test "a member removed after the first read renames, removes and withdraws nothing",
        %{alice: alice, bob: bob, carol: carol, thread: thread} do
     {:ok, _row} =
-      Arca.SharedThreadMembers.invite(
-        Prima.Actor.system(instance()),
+      Arca.Test.InvitedRow.write(
         thread.id,
         "per_" <> String.duplicate("a", 64),
         alice

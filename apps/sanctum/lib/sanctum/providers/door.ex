@@ -20,7 +20,7 @@ defmodule Sanctum.Providers.Door do
   names (`programs.remove_disk`); and whether the switch is on.
 
   `deny` (block) writes a sticky exclusion of a person or an identifier,
-  read from its value (`Sanctum.Door.entry/3`): a person's id, an
+  read from its value (`Sanctum.Door.entry/2`): a person's id, an
   identifier, or a handle (`@name`) resolved at the registry before
   anything is written and written as an identifier entry labelled with
   the handle. It ejects the person when they are already known
@@ -414,8 +414,8 @@ defmodule Sanctum.Providers.Door do
 
   def handle(%Context{} = ctx, %{"action" => "deny", "value" => value} = args)
       when is_binary(value) do
-    with {:ok, kind, value, label} <- Door.entry(ctx.instance, value, "deny"),
-         :ok <- as_asked(args, value, label, "deny") do
+    with {:ok, kind, value, label} <- Door.entry(ctx.instance, value),
+         :ok <- as_asked(args, value, label) do
       case Store.deny(ctx.instance, kind, value, ctx.user_id,
              note: Map.get(args, "note"),
              label: label
@@ -574,20 +574,19 @@ defmodule Sanctum.Providers.Door do
   # resolves a handle once, at the question, and sends what it resolved;
   # a handle the registry has given someone else since is refused here,
   # before anything is written.
-  defp as_asked(%{"resolved" => shown}, value, _label, _effect)
+  defp as_asked(%{"resolved" => shown}, value, _label)
        when not is_binary(shown) or shown == value,
        do: :ok
 
-  defp as_asked(%{"resolved" => _shown}, _value, label, effect) do
+  defp as_asked(%{"resolved" => _shown}, _value, label) do
     named = if is_binary(label), do: "@" <> label, else: "That value"
 
     {:error,
      {:conflict,
-      "#{named} names another account now than the one you were asked about: nothing was " <>
-        if(effect == "allow", do: "allowed", else: "denied")}}
+      "#{named} names another account now than the one you were asked about: nothing was denied"}}
   end
 
-  defp as_asked(_args, _value, _label, _effect), do: :ok
+  defp as_asked(_args, _value, _label), do: :ok
 
   # The people an entry names, when they are already known here.
   # Allowing a denied person back reopens their own athanor only; the
