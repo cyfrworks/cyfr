@@ -190,7 +190,8 @@ defmodule Sanctum.NewcomerTest do
       {:ok, _} = Store.allow(instance(), "wildcard", "*", first.id)
       late = account!(dir)
 
-      # At the admission's first read of the door, the switch goes off.
+      # Right after the admission's read of the switch, before its
+      # transaction, the switch goes off.
       handler = "newcomer-switch-#{System.unique_integer([:positive])}"
 
       :ok =
@@ -199,7 +200,7 @@ defmodule Sanctum.NewcomerTest do
           [:arca, :repo, :query],
           fn _event, _measurements, metadata, admitting ->
             if self() == admitting and metadata[:source] == "server_allowlist" and
-                 Process.get(:switched) != true do
+                 "*" in (metadata[:params] || []) and Process.get(:switched) != true do
               Process.put(:switched, true)
 
               {:ok, _kept} =
