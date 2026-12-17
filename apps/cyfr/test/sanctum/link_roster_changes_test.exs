@@ -611,6 +611,38 @@ defmodule Sanctum.LinkRosterChangesTest do
       assert installs() == []
     end
 
+    # A person removed whose app signs in again through the installation
+    # they came in by, while the CYFR is open to joining, reads the door's
+    # own answer: Devices, where a device already in allows an
+    # installation, cannot let them back; an invitation can.
+    test "a sign-in through the link of a person removed here is told they are not invited, " <>
+           "and nothing is made",
+         %{dir: dir, ctx: ctx} do
+      ben = DirectoryServer.add_passkey!(dir.dir, DirectoryServer.account!(dir.dir, dir.url))
+      Sanctum.Test.RegistryStub.handles!(%{"ben" => ben.identifier}, dir.url)
+      peer = hex(key())
+      %{hash: hash} = invite!(ctx)
+      assert {:ok, _signed_in} = answered_as(dir, ben, {:invitation, hash}, :tunnel, peer: peer)
+      assert {:standing, _install} = Link.reach(instance(), peer)
+
+      {:ok, own} = Arca.Doors.find(Prima.Actor.system(instance()), "identifier", ben.identifier)
+      {:ok, _gone} = Sanctum.Door.Store.remove(instance(), own.id, "allow")
+      {:ok, _walked} = Sanctum.Door.reconcile(instance())
+      _open = invite!(ctx)
+      assert Link.reach(instance(), peer) == :joining
+      people = Arca.Repo.aggregate(User, :count)
+      listed = installs()
+
+      assert {:error, {:not_invited, "ben"} = refused} =
+               answered_as(dir, ben, nil, :tunnel, peer: peer)
+
+      assert Prima.Refusal.message(refused) ==
+               "@ben is not invited to this CYFR. Ask whoever runs it for an invitation."
+
+      assert Arca.Repo.aggregate(User, :count) == people
+      assert installs() == listed
+    end
+
     test "while the switch is on a newcomer comes in through a joining key with no code, " <>
            "and the installation is listed",
          %{dir: dir, first: first} do
