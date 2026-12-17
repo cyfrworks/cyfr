@@ -64,7 +64,7 @@ defmodule PrismWeb.TipsLiveTest do
            )
   end
 
-  test "the people tip says a browser's link opens only here while CYFR has no browser address and the CYFR app comes in by the link, and the keys tip says each key needs a confirmation and the terminal waits for Enter",
+  test "the people tip says a browser's link opens only here while CYFR has no browser address and the CYFR app takes the same link or its QR code, and the keys tip says each key needs a confirmation and the terminal waits for Enter",
        %{conn: conn} do
     {view, _html} = conn |> log_in_user(administrator!()) |> mount_athanor("/tips")
 
@@ -79,7 +79,7 @@ defmodule PrismWeb.TipsLiveTest do
     assert has_element?(
              view,
              "#tip-people",
-             "Someone who uses the CYFR app comes in by this CYFR's link, with the request their app shows."
+             "Someone who uses the CYFR app pastes the same link into its Connect, or shows it the QR code."
            )
 
     assert has_element?(view, "#tip-keys", "Each new key needs your fresh confirmation")

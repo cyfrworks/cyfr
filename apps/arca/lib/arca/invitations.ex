@@ -141,10 +141,10 @@ defmodule Arca.Invitations do
   """
   @spec open(Prima.Actor.t(), pos_integer(), {DateTime.t(), String.t()} | nil) ::
           {:ok, [row()]} | {:error, :cross_tenant | :database_error | :instance_closed}
-  # arca:unscoped-ok the pre-authentication read of whether any invitation
-  # is open: a peer's reach is decided before any person or athanor is known.
   def open(actor, limit, cursor \\ nil)
 
+  # arca:unscoped-ok the pre-authentication read of whether any invitation
+  # is open: a peer's reach is decided before any person or athanor is known.
   def open(%Prima.Actor{scope: :platform} = actor, limit, cursor)
       when is_integer(limit) and limit > 0 do
     Arca.Repo.Errors.on_file(actor, "Arca.Invitations.open", fn ->
