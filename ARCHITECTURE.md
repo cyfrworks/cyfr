@@ -196,7 +196,7 @@ The person decides; Sanctum validates, records and checks; and the place that re
 
 ### 5.2 Identity and standing
 
-Identity and standing are established at the authentication boundary (`Sanctum.Caller`), and a long-lived context revalidates them before protected work. A session, a device certificate and a pending confirmation are bound to the key that signed for them, and the first two to their address, so removing the key ends each at every home that reads the removal (§9.1). A standing channel, an API key or a schedule, acts under its creator's standing.
+Identity and standing are established at the authentication boundary (`Sanctum.Caller`), and a long-lived context revalidates them before protected work. A session, a device certificate and a pending confirmation are bound to the key that signed for them, and the first two to their address, so removing the key ends each at every home that reads the removal (§9.1). A standing channel, an API key or a schedule, acts under its creator's standing. After a declared restore, an app installation's suspended row lets its key alone join the link, and only that row's own person, signing in afresh as the door admits them, makes it stand again (`Sanctum.Link`).
 
 ### 5.3 One gate
 
@@ -280,8 +280,6 @@ Prism is one screen: tinctures in frames, over them CYFR's own system layer.
 - Every wire between homes names its version; the link uses Tailscale's relays.
 - *Not built yet:* replicas and their journal, home transfer, the hub as a model provider and as a standby, push delivery to a glass, notices and their read state across homes, and the governance floor over an export of a shared thread.
 
-**Why.** A decision about an athanor is made in one place, so no node acts for a home because a lease looks expired or a clock says it is lost.
-
 ## 9. People
 
 ### 9.1 Identity
@@ -290,7 +288,7 @@ A person has one account: an identifier and a log of public keys that only the a
 
 ### 9.2 Joining a home that is not your own
 
-The account page returns only to the address that asked and tells its server nothing, so the directory never learns where a person signs in.
+The account page returns only to the address that asked and tells its server nothing.
 
 ### 9.3 Devices and fresh confirmation
 

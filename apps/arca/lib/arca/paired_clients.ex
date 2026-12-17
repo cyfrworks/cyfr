@@ -56,7 +56,10 @@ defmodule Arca.PairedClients do
   a suspended client stands for nothing, is listed only when its standing
   is asked for (`:suspended` or `:all`), and stays suspended; its device
   comes back by a fresh hello, as a new client. A suspended row may still
-  be revoked.
+  be revoked. A suspended install row is the one way back of its key alone
+  (`suspended_install/2`): its own person's next hello through it makes
+  that row active again (`return_install/3`), and a removal of the person
+  revokes it (`Arca.SecurityTransitions`).
 
   ## Ownership
 
@@ -423,6 +426,106 @@ defmodule Arca.PairedClients do
   end
 
   def install(%Prima.Actor{}, _key), do: {:error, :not_platform}
+
+  @doc """
+  The newest install row a declared restore suspended for the 32-byte
+  link key `key`, whose person the door admits, while no active or removed
+  install row holds that key: `{:ok, row}`, `{:ok, nil}` for none, or
+  `{:error, :database_error}`. That key alone reaches the joining surface
+  by it (`Sanctum.Link`), and only that row's person comes back by it
+  (`return_install/3`). Read by the platform system actor alone.
+  """
+  @spec suspended_install(Prima.Actor.t(), binary()) ::
+          {:ok, row() | nil} | {:error, :not_platform | :database_error | :instance_closed}
+  # arca:unscoped-ok the device list's roster is server-wide: a tunnel peer's reach is decided before any person or athanor is known.
+  def suspended_install(%Prima.Actor{scope: :platform, system: true} = actor, <<_::256>> = key) do
+    Arca.Repo.Errors.on_file(actor, "Arca.PairedClients.suspended_install", fn ->
+      admitted =
+        from([person: u] in Arca.Doors.admitted_people(),
+          where: u.id == parent_as(:install).user_id,
+          select: 1
+        )
+
+      held =
+        from(h in PairedClient,
+          where:
+            h.source_kind == "install" and h.tunnel_key == ^key and
+              h.standing in ["active", "removed"],
+          select: 1
+        )
+
+      from(p in PairedClient, as: :install)
+      |> where(
+        [p],
+        p.source_kind == "install" and p.tunnel_key == ^key and p.standing == "suspended" and
+          exists(admitted) and not exists(held)
+      )
+      |> order_by([p], desc: p.inserted_at, desc: p.id)
+      |> limit(1)
+      |> Arca.Repo.one()
+      |> then(&{:ok, &1})
+    end)
+    |> Arca.Data.project()
+  end
+
+  def suspended_install(%Prima.Actor{}, _key), do: {:error, :not_platform}
+
+  @doc false
+  @spec return_install(Prima.Actor.t(), String.t(), binary()) ::
+          {:ok, :returned | :standing | :none}
+  # The person `user_id`'s way back after a declared restore, in the
+  # caller's transaction under their lock (`Sanctum.DeviceUnlock.pair/5`
+  # inside `enroll/3`): where an active install row of theirs holds the
+  # 32-byte key `key` already, `:standing` (a second hello, or one an
+  # admission listed); where another's active row or a removed one holds
+  # it, `:none`, nothing changed, the sign-in's own way decided before;
+  # else their newest suspended install row of that key in the actor's
+  # athanor made active again, `:returned`; with none, `:none`.
+  # arca:db-raise-ok a transaction step: `enroll/3` runs it inside `owned/3`, which rescues around its transaction.
+  # arca:unscoped-ok the active and removed rows of one tunnel key are server-wide, as its unique index is.
+  def return_install(%Prima.Actor{athanor_id: athanor_id} = actor, user_id, <<_::256>> = key)
+      when is_binary(athanor_id) and athanor_id != "" and is_binary(user_id) do
+    held =
+      PairedClient
+      |> where(
+        [p],
+        p.source_kind == "install" and p.tunnel_key == ^key and
+          p.standing in ["active", "removed"]
+      )
+      |> select([p], {p.user_id, p.standing})
+      |> Arca.Repo.all()
+
+    cond do
+      {user_id, "active"} in held -> {:ok, :standing}
+      held != [] -> {:ok, :none}
+      true -> returned(actor, user_id, key)
+    end
+  end
+
+  defp returned(actor, user_id, key) do
+    PairedClient
+    |> QueryHelpers.where_tenant(actor)
+    |> where(
+      [p],
+      p.user_id == ^user_id and p.source_kind == "install" and p.tunnel_key == ^key and
+        p.standing == "suspended"
+    )
+    |> order_by([p], desc: p.inserted_at, desc: p.id)
+    |> limit(1)
+    |> Arca.Repo.one()
+    |> case do
+      nil ->
+        {:ok, :none}
+
+      row ->
+        {:ok, _active} =
+          row
+          |> Ecto.Changeset.change(standing: "active", updated_at: Arca.ServerMetaStorage.now!())
+          |> Arca.Repo.update()
+
+        {:ok, :returned}
+    end
+  end
 
   @doc """
   Every active install row on this server, whoever's and in whichever

@@ -98,6 +98,11 @@ defmodule Sanctum.SignIn do
          its admission lists that installation; a person this CYFR holds
          without either is refused `:link_refused`, to be let in under
          Devices, and anyone else reads that they are not invited. A
+         device's hello with neither through a key whose install row a
+         declared restore suspended (`Sanctum.Link.returning/2`) signs in
+         that row's own person alone, as the door admits them, and its
+         pairing makes that row active again in its transaction
+         (`Sanctum.DeviceUnlock.pair/5`). A
          person this CYFR holds is asked about by the door
          (`Sanctum.Door.sign_in/2`); one the setup token came with is
          made its administrator first (`Sanctum.Newcomer.promote/3`), and
@@ -1283,7 +1288,7 @@ defmodule Sanctum.SignIn do
   # one sentence, whose @name they are (`{:not_invited, name}`).
   defp signed_in(instance, identifier, admission, head, also, opts) do
     with :ok <- named(instance, admission, identifier, head),
-         :ok <- entering(instance, identifier, admission, tunnel_peer(opts)) do
+         :ok <- entering(instance, identifier, admission, tunnel_peer(opts), also) do
       case Users.get_by_identifier(instance, identifier) do
         {:ok, user} ->
           instance |> redeemed(user, admission, also, opts) |> not_invited(user[:namespace])
@@ -1316,14 +1321,29 @@ defmodule Sanctum.SignIn do
   # CYFR who comes without either through a new installation is let in
   # under Devices (`:link_refused`), and anyone else, a person removed or
   # blocked here among them, reads that they are not invited, before
-  # anything is redeemed or made.
-  defp entering(instance, identifier, admission, peer) when is_binary(peer) do
-    if Sanctum.Link.via(instance, :tunnel, peer) == :none,
-      do: unlisted(instance, identifier, admission),
-      else: :ok
+  # anything is redeemed or made. A device's hello (`pair`, its pairing)
+  # with neither, through a key whose install row a declared restore
+  # suspended, is that row's own person coming back: let in as the door
+  # admits them, the pairing making the row active again.
+  defp entering(instance, identifier, admission, peer, pair) when is_binary(peer) do
+    cond do
+      Sanctum.Link.via(instance, :tunnel, peer) != :none -> :ok
+      admission == nil and pair != nil -> returning(instance, identifier, peer)
+      true -> unlisted(instance, identifier, admission)
+    end
   end
 
-  defp entering(_instance, _identifier, _admission, _peer), do: :ok
+  defp entering(_instance, _identifier, _admission, _peer, _pair), do: :ok
+
+  defp returning(instance, identifier, peer) do
+    with {:ok, user_id} <- Sanctum.Link.returning(instance, peer),
+         {:ok, %{id: ^user_id}} <- Users.get_by_identifier(instance, identifier) do
+      :ok
+    else
+      {:error, :unavailable} -> {:error, :unavailable}
+      _another_or_none -> unlisted(instance, identifier, nil)
+    end
+  end
 
   defp unlisted(_instance, _identifier, {kind, _held}) when kind in [:setup, :invitation],
     do: :ok

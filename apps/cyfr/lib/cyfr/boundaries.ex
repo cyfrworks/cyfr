@@ -700,7 +700,9 @@ defmodule Cyfr.Boundaries do
           "control and never decides: the operation a confirmation dispatches decides; " <>
           "and its read of the person's checklist after a declared restore " <>
           "(`restore_checklist/1`), what it lists for them to re-enable and rotate; each " <>
-          "re-enable it offers is an operation, decided there. " <>
+          "re-enable it offers is an operation, decided there; and an administrator's " <>
+          "putting away its word that a restore let people in again " <>
+          "(`put_away_people/2`), their own preference, which grants nothing. " <>
           "`Sanctum.DeviceUnlock` is a protected device's unlock page: the ticket its " <>
           "shell's channel was answered, spent once, at its own listener, for the " <>
           "session (`redeem/2`), which " <>
@@ -2120,7 +2122,12 @@ defmodule Cyfr.Boundaries do
     # The setup page's and the not-set-up notice's reads of the setup token,
     # and the opening's and an operator's write of it (`Cyfr.Instances`).
     "Sanctum.Newcomer" => [put_setup_token: 2, setup_open: 2, setup_state: 1],
-    "Sanctum.Pairing" => [actions: 0, can_confirm?: 1, restore_checklist: 1],
+    "Sanctum.Pairing" => [
+      actions: 0,
+      can_confirm?: 1,
+      put_away_people: 2,
+      restore_checklist: 1
+    ],
     "Sanctum.Policy.Ceiling" => [platform_ceiling: 0],
     "Sanctum.Policy.Enforcement" => [record: 1],
     "Sanctum.PolicyLog" => [list: 2],

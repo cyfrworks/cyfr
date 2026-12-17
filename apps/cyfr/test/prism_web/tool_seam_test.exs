@@ -158,6 +158,12 @@ defmodule PrismWeb.ToolSeamTest do
     # row under their own session, rechecked first, and no agent has a
     # reason to write it.
     {"apps/cyfr/lib/prism_web/live/login_live.ex", "Sanctum.Tenancy.Users.put_prefs"},
+    # That an administrator put away the restore checklist's word that a
+    # restore let people in again: a preference of the same kind, written
+    # to the session's own person through the checklist's owner, which
+    # keeps its key; it decides only whether the word is drawn again, and
+    # no agent has a reason to write it.
+    {"apps/cyfr/lib/prism_web/live/system_layer.ex", "Sanctum.Pairing.put_away_people"},
     # Dropping the in-flight marker after a manual tincture refresh. Cache
     # invalidation, not persistence.
     {"apps/cyfr/lib/prism_web/live/shell_live.ex", "Arca.Cache.delete_match"},

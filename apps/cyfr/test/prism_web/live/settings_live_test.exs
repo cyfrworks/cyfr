@@ -648,6 +648,9 @@ defmodule PrismWeb.SettingsLiveTest do
     assert account |> element(~s([data-test="auth-method"])) |> render() |> words() ==
              "your account"
 
+    # I12: no provider's name stands for how the person signed in.
+    refute has_element?(account, "dt", "Provider")
+
     {:ok, %Cyfr.Platform.Settings.Roster.Entry{doc: doc}} =
       Cyfr.Platform.Settings.Roster.fetch("max_athanors")
 

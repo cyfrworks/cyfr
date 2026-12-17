@@ -449,6 +449,7 @@ defmodule Sanctum.Providers.Key do
       when is_binary(key_id) do
     case Sanctum.ApiKey.reenable(ctx, key_id) do
       {:ok, key} ->
+        broadcast_api_keys_changed(ctx)
         {:ok, %{reenabled: key}}
 
       {:error, reason} ->

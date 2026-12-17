@@ -116,6 +116,8 @@ defmodule PrismWeb.WebhooksLiveTest do
 
       assert render(view) =~ "not be shown again"
       refute has_element?(view, ~s([data-test="old-secret"]))
+      # I2: its URL is at the private address, and the card says so.
+      assert has_element?(view, ~s([data-test="webhook-local"]))
       Cyfr.Test.Sandbox.end_views()
     end
 
@@ -216,7 +218,39 @@ defmodule PrismWeb.WebhooksLiveTest do
         "the list"
       )
 
-      {:ok, view: view, name: name, ctx: ctx}
+      {:ok, view: view, name: name, ctx: ctx, conn: conn}
+    end
+
+    # I2: a CYFR with no browser address hands out its private address,
+    # which no outside sender reaches; the page says so and names the way.
+    test "a URL at the private address says nothing elsewhere reaches it, and a browser " <>
+           "address's says nothing",
+         %{view: view, conn: conn} do
+      assert view |> element(~s([data-test="webhook-local"])) |> render() =~ "cyfr access"
+
+      Cyfr.Test.SanctumValues.browser!({:domain, "https://cyfr.example.com"})
+      {view, _html} = mount_athanor(conn, "/webhooks")
+      wait_until(fn -> render(view) =~ "https://cyfr.example.com/hooks/" end, 2_000, "the list")
+      refute has_element?(view, ~s([data-test="webhook-local"]))
+    end
+
+    # Review 3079, note 2: a tailnet browser address is reached by the
+    # tailnet's devices alone, which the page says beside the URL.
+    test "a URL at a tailnet address says only that tailnet's devices reach it",
+         %{conn: conn} do
+      Cyfr.Test.SanctumValues.browser!({:tailnet, "https://box.tail0000.ts.net"})
+      {view, _html} = mount_athanor(conn, "/webhooks")
+
+      wait_until(
+        fn -> render(view) =~ "https://box.tail0000.ts.net/hooks/" end,
+        2_000,
+        "the list"
+      )
+
+      assert view |> element(~s([data-test="webhook-tailnet"])) |> render() =~
+               "Only devices on this CYFR&#39;s tailnet reach this address"
+
+      refute has_element?(view, ~s([data-test="webhook-local"]))
     end
 
     test "names every header a delivery is checked by, beside the signature header",

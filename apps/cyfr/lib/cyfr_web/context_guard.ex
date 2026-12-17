@@ -282,12 +282,13 @@ defmodule CyfrWeb.ContextGuard do
   defp on_params(_params, _uri, socket), do: proceed(socket)
 
   # Announcements about this caller revalidate now. A session minted, or
-  # one of another person's retired, goes on to the view as any message
-  # does: the panel's list of people follows them. The rest about anyone
-  # else is consumed here, as the gate's own traffic.
+  # one retired, goes on to the view as any message does once the page's
+  # own session stands: the panel's list of people and a list of the
+  # person's sessions follow them. The rest about anyone else is consumed
+  # here, as the gate's own traffic.
   defp on_info(%Session{kind: :revoked, user_id: user_id} = notice, socket) do
     case socket.assigns[:context] do
-      %Context{user_id: ^user_id} = ctx -> settle(socket, :halt, why(notice, ctx))
+      %Context{user_id: ^user_id} = ctx -> settle(socket, :cont, why(notice, ctx))
       _ -> proceed(socket)
     end
   end

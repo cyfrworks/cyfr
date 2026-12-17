@@ -1164,7 +1164,8 @@ defmodule PrismWeb.VaultLiveTest do
       })
       |> render_submit()
 
-      assert texts(view, ~s([data-test="oauth-client-needed"] p)) ==
+      # I4: the answer stands under Start authorization, where the press was.
+      assert texts(view, ~s(form[phx-submit=authorize_new] [data-test="oauth-client-needed"] p)) ==
                [@client_needed, return_address]
 
       refute render(view) =~ "unavailable"
@@ -1219,7 +1220,8 @@ defmodule PrismWeb.VaultLiveTest do
       |> element(~s(button[phx-click="reauthorize"][phx-value-id="#{entry.id}"]))
       |> render_click()
 
-      assert texts(view, ~s([data-test="oauth-client-needed"] p)) ==
+      # I4: the answer stands in the entry's row, where the press was.
+      assert texts(view, ~s([data-test="oauth-client-needed"][data-at="#{entry.id}"] p)) ==
                [@client_needed, return_address]
 
       refute render(view) =~ "unavailable"

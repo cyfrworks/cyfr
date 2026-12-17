@@ -51,9 +51,10 @@ defmodule Arca.SecurityTransitions do
   their sessions, the keys they created and the keys of their athanor,
   their frame credentials, their device certificates and their seats in
   shared threads, closing a pair and a thread left empty as a denial
-  does — and leaves the person, their athanor, their paired clients and
-  their shares as they stand: an invitation brings them back, their
-  installations through a fresh hello. A person the door admits again by
+  does, and the installations a declared restore left suspended, each a
+  way back by its key alone — and leaves the person, their athanor, their
+  other paired clients and their shares as they stand: an invitation
+  brings them back, their installations through a fresh hello. A person the door admits again by
   the time it holds their lock is left as they are. A removal never meets
   a platform administrator: their allow is never removed
   (`Sanctum.Door.Store.remove/3` refuses it), the switch going off writes
@@ -69,7 +70,9 @@ defmodule Arca.SecurityTransitions do
   pending confirmation, and settles
   every open run terminal. It suspends this home's own bindings and no
   account key, which no home holds: a device comes back by a fresh hello,
-  a browser by a fresh sign-in, and a key or webhook by its owner's
+  an installation by its own person's hello through it
+  (`Arca.PairedClients.return_install/3`), a browser by a fresh sign-in,
+  and a key or webhook by its owner's
   re-enable (`restore_checklist/2` lists what is left).
 
   Every real change of a standing raises the row's `security_generation`
@@ -206,8 +209,10 @@ defmodule Arca.SecurityTransitions do
   # (the moduledoc's "The deadline").
   @deadline_ms 60_000
   @open_confirmation ~w(pending confirmed)
-  # The declared restore's marker (`mark_restore/2`, `restore/2`).
+  # The declared restore's marker (`mark_restore/2`, `restore/2`), and the
+  # id of the last one consumed (`last_restore/1`).
   @restore_marker "restore_pending"
+  @restore_last "restore_last"
 
   @typedoc "The caller's policy over the locked rows."
   @type verify :: (map() -> :ok | {:error, term()})
@@ -628,6 +633,7 @@ defmodule Arca.SecurityTransitions do
           {hashes, live_sessions} = delete_sessions(user_id)
           key_ids = revoke_keys(user_id, own, now)
           frame_ids = revoke_frames(user_id, own)
+          returning_ids = revoke_returning(user_id)
 
           %{certificate_ids: cert_ids, session_hashes: cert_hashes} =
             revoke_certificates(user_id, own)
@@ -646,6 +652,7 @@ defmodule Arca.SecurityTransitions do
                 live_sessions_ended: live_sessions,
                 revoked_api_key_ids: key_ids,
                 revoked_frame_credential_ids: frame_ids,
+                revoked_paired_client_ids: returning_ids,
                 revoked_device_certificate_ids: Enum.sort(cert_ids),
                 left_shared_thread_ids: left,
                 archived_shared_thread_ids: ended,
@@ -694,9 +701,24 @@ defmodule Arca.SecurityTransitions do
     |> exactly(length(ids))
   end
 
+  # A removal takes the installations a declared restore left suspended
+  # (`Arca.PairedClients.suspended_install/2`): a suspended install row is
+  # a way back in by its key alone, which a person removed no longer has;
+  # an invitation brings them back by a new one.
+  defp revoke_returning(user_id) do
+    PairedClients.revoke_all(
+      from(p in PairedClient,
+        where: p.user_id == ^user_id and p.source_kind == "install" and p.standing == "suspended"
+      )
+    )
+  end
+
   # arca:unscoped-ok the postconditions of one person's removal, read across every athanor.
   defp remove_holds(user_id, athanor_ids) do
     survivors = [
+      from(p in PairedClient,
+        where: p.user_id == ^user_id and p.source_kind == "install" and p.standing == "suspended"
+      ),
       from(s in Session, where: s.user_id == ^user_id),
       from(m in SharedThreadMember, where: m.user_id == ^user_id),
       from(k in ApiKey,
@@ -928,6 +950,24 @@ defmodule Arca.SecurityTransitions do
 
   def restore_checklist(%Prima.Actor{}, _user_id), do: {:error, :cross_tenant}
 
+  @doc """
+  The id of the last declared restore this file consumed, `{:ok, nil}`
+  for none: what an administrator is told of once
+  (`Sanctum.Pairing.restore_checklist/1`). Read by the platform system
+  actor alone.
+  """
+  @spec last_restore(Prima.Actor.t()) ::
+          {:ok, String.t() | nil} | {:error, :cross_tenant | :database_error | :instance_closed}
+  def last_restore(%Prima.Actor{scope: :platform, system: true} = actor) do
+    case Arca.ServerMetaStorage.get(actor.instance, @restore_last) do
+      {:ok, restore_id} -> {:ok, restore_id}
+      {:error, :not_found} -> {:ok, nil}
+      {:error, _unanswered} = refusal -> refusal
+    end
+  end
+
+  def last_restore(%Prima.Actor{}), do: {:error, :cross_tenant}
+
   defp declared_restore(instance, slot) do
     with :ok <- slot_holds(slot) do
       case lock_marker() do
@@ -1031,6 +1071,11 @@ defmodule Arca.SecurityTransitions do
       Arca.Repo.delete_all(
         from(m in ServerMeta, where: m.key == ^@restore_marker and m.value == ^restore_id)
       )
+
+    # The last restore is remembered by its id alone, for what the
+    # administrator is told of it once (`last_restore/1`).
+    _replaced = Arca.Repo.delete_all(from(m in ServerMeta, where: m.key == ^@restore_last))
+    {:ok, :recorded} = Arca.ServerMetaStorage.put_new(@restore_last, restore_id)
 
     Map.merge(runs, %{
       restore_id: restore_id,

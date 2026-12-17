@@ -202,6 +202,7 @@ defmodule Cyfr.BusTest do
                "sanctum:sessions",
                "sanctum:frame_credentials:<user_id>",
                "sanctum:shared_threads:<user_id>",
+               "aqua:reading:<user_id>",
                "shared_thread:<thread>",
                "shared_thread_state:<thread>",
                "shared_thread_told:<thread>",

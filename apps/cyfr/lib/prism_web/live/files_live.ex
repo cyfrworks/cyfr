@@ -766,6 +766,11 @@ defmodule PrismWeb.FilesLive do
 
   defp person(people, user_id), do: Map.get(people, user_id) || "someone"
 
+  # What the upload has chosen, in words.
+  defp chosen([]), do: "No file chosen"
+  defp chosen([_one]), do: "1 file chosen"
+  defp chosen(entries), do: "#{length(entries)} files chosen"
+
   defp sent_status("offered"), do: "waiting"
   defp sent_status(status), do: status
 
@@ -1025,7 +1030,7 @@ defmodule PrismWeb.FilesLive do
                   >
                     Move
                   </button>
-                  <%!-- The store's own answer to a delete, read by the listing: a row it refuses offers none and says why. --%>
+                  <%!-- The store's own answer to a delete, read by the listing: a row it refuses offers none and says why, but a top folder, which is no file to delete, says nothing. --%>
                   <button
                     :if={not Map.get(entry, :held, false) and is_nil(entry.delete_refused)}
                     type="button"
@@ -1036,7 +1041,7 @@ defmodule PrismWeb.FilesLive do
                     Delete
                   </button>
                   <span
-                    :if={Map.get(entry, :delete_refused)}
+                    :if={Map.get(entry, :delete_refused) && @path != ""}
                     data-delete-refused={child(@path, entry.name)}
                     class="text-xs text-gray-500"
                   >
@@ -1067,8 +1072,19 @@ defmodule PrismWeb.FilesLive do
             phx-change="validate"
             class="mt-4 border-t border-gray-800 pt-4 space-y-2"
           >
-            <label class="block break-all text-xs text-gray-500 uppercase">Upload into {@path}/</label>
-            <.live_file_input upload={@uploads.files} class="text-sm text-gray-400" />
+            <p class="break-all text-xs text-gray-500 uppercase">Upload into {@path}/</p>
+            <%!-- The browser's own file box says "No file chosen" once LiveView has read
+                  the choice, so the page says what is chosen; Upload stands before
+                  anything a choice adds, so it never moves under the pointer. --%>
+            <div class="flex flex-wrap items-center gap-2">
+              <label class="inline-flex cursor-pointer items-center rounded-lg bg-gray-700 px-2 py-0.5 text-xs font-medium text-gray-200 hover:bg-gray-600 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-gray-500">
+                Choose files <.live_file_input upload={@uploads.files} class="sr-only" />
+              </label>
+              <.button type="submit" variant="ghost" class="text-xs px-2 py-0.5">Upload</.button>
+            </div>
+            <p class="text-xs text-gray-400" data-test="upload-chosen">
+              {chosen(@uploads.files.entries)}
+            </p>
             <div :for={entry <- @uploads.files.entries} class="text-xs text-gray-400 flex gap-2">
               <span class="font-mono">{entry.client_name}</span>
               <.upload_refusal upload={@uploads.files} entry={entry} />
@@ -1082,7 +1098,6 @@ defmodule PrismWeb.FilesLive do
               </button>
             </div>
             <.upload_refusal upload={@uploads.files} />
-            <.button type="submit" variant="ghost" class="text-xs px-2 py-0.5">Upload</.button>
           </form>
         </.card>
 

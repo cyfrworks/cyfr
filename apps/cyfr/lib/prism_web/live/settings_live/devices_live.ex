@@ -40,9 +40,10 @@ defmodule PrismWeb.SettingsLive.DevicesLive do
   devices, in the CYFR app or on the box's screen, as the sign-in page
   tells them.
 
-  The lists are read again as a session of the person's begins
+  The lists are read again as a session of the person's begins or ends
   (`Cyfr.Bus.Session`, which the guard subscribes every view to), as a
-  device's unlock and a passkey's first sign-in do, what is typed kept.
+  device's unlock and a passkey's first sign-in do and a device's lock
+  does, what is typed kept.
   """
 
   use PrismWeb, :live_view

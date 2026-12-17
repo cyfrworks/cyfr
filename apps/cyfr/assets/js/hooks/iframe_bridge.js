@@ -75,7 +75,9 @@ const ANSWERED = Object.freeze({
  * and its send of acts on cards (`prefs`, `card`) are posted once as they
  * come, never held for a later handshake. An app's frame is posted the
  * answers to its request (`requested`, `decided`) once its port is open,
- * and nothing else of a canvas's messages. A value the wire refuses is
+ * and nothing else of a canvas's messages. A canvas that has its open is
+ * posted it again, with the person's appearance, as that appearance moves
+ * (`cyfr:to-canvas` with `appearance`). A value the wire refuses is
  * never posted. An app's frame opened on a subject is posted it
  * (`subject`) before its credential, and a new one as the app is opened
  * again on it (`cyfr:to-canvas` with `subject`).
@@ -163,6 +165,9 @@ const IframeBridge = {
     // The preferences the frame holds as the shell last told it, for a
     // write the bridge answers itself.
     this._prefs = null
+    // A canvas's open as it was last posted, posted again with a moved
+    // appearance (`_reappear`).
+    this._open = null
   },
 
   _replace(credential) {
@@ -186,6 +191,7 @@ const IframeBridge = {
   // to an app once its port is open. One the wire refuses is neither.
   _tell(verb, args) {
     if (!this._canvas && verb === "subject") return this._retell(args)
+    if (verb === "appearance") return this._canvas ? this._reappear(args) : undefined
     const takes = this._canvas ? TOLD.includes(verb) || ANSWER_VERBS.includes(verb) : APP_ANSWERS.includes(verb)
     if (!takes) return
     let message
@@ -197,6 +203,23 @@ const IframeBridge = {
     if (verb === "prefs") this._prefs = {document: args.document, revision: args.revision}
     if (TOLD.includes(verb)) this._told.set(verb, message)
     if (this._port && (this._mode !== null || !this._canvas)) this._port.postMessage(message)
+  },
+
+  // The person's appearance moved (their time zone): a canvas that has its
+  // open is posted it again with that appearance, which its page takes as
+  // its appearance alone; one not open yet is handed it by its handshake.
+  // One the wire refuses is not posted.
+  _reappear(appearance) {
+    if (!this._open || !this._port) return
+    const open = {...this._open, appearance}
+    let message
+    try {
+      message = toFrameMessage("canvas", this._frameId, open)
+    } catch (_error) {
+      return
+    }
+    this._open = open
+    this._port.postMessage(message)
   },
 
   // An app opened again on another subject is posted it, once its port is
@@ -265,6 +288,7 @@ const IframeBridge = {
 
     this._openPort(frame)
     this._mode = decoded.canvas.mode
+    this._open = decoded.canvas
     this._prefs = decoded.canvas.prefs
     this._port.postMessage(toFrameMessage("canvas", this._frameId, decoded.canvas))
     this._sendCredential(decoded.credential)

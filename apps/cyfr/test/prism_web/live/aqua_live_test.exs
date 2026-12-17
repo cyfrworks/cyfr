@@ -1221,12 +1221,12 @@ defmodule PrismWeb.AquaLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
-    # A load asks each program whose row stands, and the member's row and
-    # the program's row say what that ask was answered and nothing else,
-    # whatever the account cache holds: Not checked, with Try again, when
-    # it was refused; Checking… while it runs; signed out or signed in as
-    # the program said, the program's row saying a signed-out program's
-    # own sentence under it.
+    # A load asks each program whose row stands, and once that ask
+    # answered the member's row and the program's row say what it was
+    # answered, whatever the account cache holds: Not checked, with Try
+    # again, when it was refused; Checking… while a press's ask runs;
+    # signed out or signed in as the program said, the program's row
+    # saying a signed-out program's own sentence under it.
     test "a load asks each installed program and says signed in or out as it answered",
          %{conn: conn, ctx: ctx} do
       fake = backends!()
@@ -1266,6 +1266,48 @@ defmodule PrismWeb.AquaLiveTest do
       {view, _html} = mount_athanor(conn, "/aqua")
       lists!(fake, row, fn -> has_element?(view, state, "Ready") end)
       assert has_element?(view, brain <> ~s([data-state="signed_in"]), "Ready")
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # I6: a visit shows at once what was known of a program, the account
+    # its driver last said, or neither where it listed before, and the
+    # load's ask checks behind it; its answer then stands.
+    test "a load shows what was known of a program at once while its ask checks behind it",
+         %{conn: conn, ctx: ctx} do
+      fake = backends!()
+      row = brain_row!(ctx, "claude-code")
+      :ok = member!(ctx, "claude-code")
+      state = ~s(#aqua-card-claude-code [data-test="member-state"])
+      brain = "#aqua-program-claude-code"
+      kept = Prima.Instance.Wire.encode_home(ctx.instance, row.id)
+      actor = Sanctum.Context.actor(ctx)
+      account = Arca.Cache.Keys.brain_known(actor, row.id, row.epoch, :account)
+      :ok = Arca.Cache.put(account, :signed_in, 600_000)
+
+      {view, _html} = mount_athanor(conn, "/aqua")
+      assert_receive {:session, "open", %{"mode" => "run", "home_id" => ^kept}, _fields}, 5_000
+      settled(fn -> has_element?(view, state, "Ready") end, "what was known")
+      assert has_element?(view, brain <> ~s([data-state="signed_in"]))
+      refute has_element?(view, state, "Checking…")
+
+      lists!(
+        fake,
+        row,
+        fn -> has_element?(view, state, "Needs sign-in") end,
+        {:signed_out, @signed_out}
+      )
+
+      Cyfr.Test.Sandbox.end_views()
+
+      # Listed before without a word of its account: neither, at once.
+      :ok = Opus.Brain.forget_known(ctx.instance, ctx.athanor_id, row.id)
+      listing = Arca.Cache.Keys.brain_known(actor, row.id, row.epoch, :listing)
+      :ok = Arca.Cache.put(listing, %{models: [], access: [], default: nil, plan: nil}, 600_000)
+      {view, _html} = mount_athanor(conn, "/aqua")
+      assert_receive {:session, "open", %{"mode" => "run", "home_id" => ^kept}, _fields}, 5_000
+      settled(fn -> has_element?(view, brain <> ~s([data-state="installed"])) end, "neither")
+      refute has_element?(view, state, "Checking…")
+      loaded!(view, fake, [{row, {:refused, "Not now."}}])
       Cyfr.Test.Sandbox.end_views()
     end
 

@@ -204,7 +204,9 @@ defmodule PrismWeb.ConnCase do
         instance: instance,
         user_id: user.user_id,
         email: user.email,
-        provider: "github",
+        # `provider: "unlock"` is the CYFR app's own screen
+        # (`PrismWeb.DeviceUnlockController.shell?/1`).
+        provider: Keyword.get(opts, :provider, "github"),
         namespace: user.namespace,
         athanor_id: athanor_id,
         permissions: [:*],

@@ -1987,6 +1987,26 @@ defmodule PrismWeb.ShellDesktopTest do
       assert zone.() == "Asia/Singapore"
     end
 
+    # L6: one person has one day everywhere: another screen of theirs that
+    # moves the zone has this screen's canvases told it, and a canvas opened
+    # after is handed it, so the heading says the day the panel does.
+    test "another screen's zone is this one's: told to its canvases and handed to the next open",
+         %{conn: conn} do
+      laptop = shell!(put_connect_params(conn, %{"time_zone" => "Europe/Berlin"}))
+      phone = shell!(put_connect_params(conn, %{"time_zone" => "Pacific/Auckland"}))
+
+      assert_push_event(
+        laptop,
+        "canvas_appearance",
+        %{appearance: %{"time_zone" => "Pacific/Auckland"}},
+        2_000
+      )
+
+      refute_push_event(phone, "canvas_appearance", _, 100)
+      reply = handshake!(laptop, canvas(laptop).id)
+      assert reply["canvas"]["appearance"]["time_zone"] == "Pacific/Auckland"
+    end
+
     test "the desktop keeps the language the browser reports as the person's, and one that is no tag leaves it",
          %{conn: conn, user: user} do
       locale = fn ->

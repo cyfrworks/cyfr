@@ -12,6 +12,9 @@ defmodule PrismWeb.SystemLayer.RestoreChecklist do
       confirmation.
     * Vault entries to rotate at their destination and enter again: those
       of the person's athanor.
+    * For a platform administrator, once above them, that people blocked
+      or removed after the backup are in again, with the way to People,
+      until they put it away (`restore_people_put_away`).
 
   Each re-enable is the operation `key.reenable` or `webhook.reenable`
   (`request/4`). The layer dispatches it as its own sensitive change,
@@ -63,6 +66,14 @@ defmodule PrismWeb.SystemLayer.RestoreChecklist do
   @spec reenabled(String.t()) :: String.t()
   def reenabled("key.reenable"), do: "The API key is re-enabled."
   def reenabled("webhook.reenable"), do: "The webhook is re-enabled."
+
+  @doc """
+  What the layer says once `operation` found its item running already: it
+  was re-enabled on another screen meanwhile, and its row goes.
+  """
+  @spec done_already(String.t()) :: String.t()
+  def done_already("key.reenable"), do: "That API key was re-enabled already."
+  def done_already("webhook.reenable"), do: "That webhook was re-enabled already."
 
   @doc """
   The athanors the checklist's items sit in, each once, which the layer
@@ -137,6 +148,33 @@ defmodule PrismWeb.SystemLayer.RestoreChecklist do
           >
             <span class="font-semibold">Not done:</span> {@error}
           </p>
+
+          <section
+            :if={@checklist[:people]}
+            class="space-y-1 rounded border border-amber-500/60 p-2"
+            data-test="restore-checklist-people"
+          >
+            <p>People blocked or removed after this backup are in again. Look through People.</p>
+            <div class="flex flex-wrap items-center gap-3">
+              <.link
+                :if={@places[@athanor_id]}
+                navigate={PrismWeb.Focus.path(@places[@athanor_id].route, "/settings/people")}
+                class="text-blue-300 underline"
+              >
+                Open People
+              </.link>
+              <button
+                type="button"
+                phx-click="restore_people_put_away"
+                phx-target={@myself}
+                phx-value-id={@checklist[:people]}
+                data-test="restore-people-put-away"
+                class={@button_class}
+              >
+                Put away
+              </button>
+            </div>
+          </section>
 
           <section :if={@credentials != []} aria-labelledby={"#{@id}-credentials"} class="space-y-1">
             <h3 id={"#{@id}-credentials"} class="font-medium">API keys and webhooks to re-enable</h3>

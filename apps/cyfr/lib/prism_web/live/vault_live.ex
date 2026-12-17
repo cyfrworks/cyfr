@@ -14,7 +14,9 @@ defmodule PrismWeb.VaultLive do
   this view when the entry lands. A grant for a provider with no OAuth
   client set is refused for it before anything is confirmed, and the page
   says a client is needed, offers Set client for that provider and shows
-  the return address to register with it. The return address and the
+  the return address to register with it. A grant's answer stands where
+  it was asked: under Start authorization, or in the row of the entry
+  re-authorized. The return address and the
   providers whose endpoints are preset are what `oauth.list` answers
   beside the stored clients; an entry for any other provider names its
   endpoints.
@@ -166,6 +168,7 @@ defmodule PrismWeb.VaultLive do
       |> assign(:renaming, nil)
       |> assign(:show_add, nil)
       |> assign(:pending_grant, nil)
+      |> assign(:grant_at, nil)
       |> assign(:rotating, nil)
       |> assign(:need_hint, nil)
       |> assign(:from_aqua, false)
@@ -380,11 +383,11 @@ defmodule PrismWeb.VaultLive do
       }
       |> maybe_endpoints(params)
 
-    start_grant(socket, args)
+    start_grant(socket, args, :new)
   end
 
   def handle_event("reauthorize", %{"id" => id}, socket) do
-    start_grant(socket, %{"id" => id})
+    start_grant(socket, %{"id" => id}, id)
   end
 
   def handle_event("dismiss_grant", _params, socket) do
@@ -630,7 +633,9 @@ defmodule PrismWeb.VaultLive do
   # A change this page asked for was confirmed: a grant is started again
   # here, once; a typed form is submitted again by the browser.
   @impl PrismWeb.SystemLayer.Hook
-  def system_layer_repeat(:authorize, _tool, args, socket), do: start_grant(socket, args)
+  def system_layer_repeat({:authorize, at}, _tool, args, socket),
+    do: start_grant(socket, args, at)
+
   def system_layer_repeat({:rebind, _id}, _tool, args, socket), do: rebind(socket, args)
 
   def system_layer_repeat({kind, _id} = tag, tool, args, socket)
@@ -694,21 +699,27 @@ defmodule PrismWeb.VaultLive do
   # Internal
   # ---------------------------------------------------------------------------
 
-  defp start_grant(socket, args) do
-    case SystemLayer.call(socket, :authorize, "vault.authorize", args) do
+  # `at` is where the grant was asked, `:new` for the OAuth form or the
+  # entry's id, where its answer stands.
+  defp start_grant(socket, args, at) do
+    case SystemLayer.call(socket, {:authorize, at}, "vault.authorize", args) do
       {:ok, result, socket} ->
         url = result[:url]
 
         {:noreply,
          socket
-         |> assign(pending_grant: url, show_add: nil, client_needed: nil)}
+         |> assign(pending_grant: url, grant_at: at, show_add: nil, client_needed: nil)}
 
       {:asked, socket} ->
         {:noreply, socket}
 
       {:error, {:oauth_client_required, provider}, socket} ->
-        new? = not Map.has_key?(args, "id")
-        {:noreply, assign(socket, :client_needed, %{provider: provider, new: new?})}
+        {:noreply,
+         assign(socket,
+           client_needed: %{provider: provider, new: at == :new},
+           grant_at: at,
+           pending_grant: nil
+         )}
 
       {:error, reason, socket} ->
         {:noreply, put_flash(socket, :error, "Authorization failed: #{fmt(reason)}")}
@@ -1386,49 +1397,6 @@ defmodule PrismWeb.VaultLive do
         </:actions>
       </.page_header>
 
-      <.card :if={@pending_grant}>
-        <div class="space-y-2">
-          <p class="text-sm">
-            Continue in your browser to finish authorizing. This page updates when the
-            provider redirects back.
-          </p>
-          <div class="flex items-center gap-3">
-            <a
-              href={@pending_grant}
-              target="_blank"
-              rel="noopener noreferrer"
-              class="inline-flex items-center rounded-md bg-indigo-600 px-3 py-2 text-sm font-semibold text-white hover:bg-indigo-500"
-            >
-              Open provider consent
-            </a>
-            <.button variant="ghost" phx-click="dismiss_grant">Dismiss</.button>
-          </div>
-        </div>
-      </.card>
-
-      <!-- A grant refused for want of an OAuth client, new or re-authorized -->
-      <.card :if={@client_needed}>
-        <div role="alert" class="space-y-2 text-sm" data-test="oauth-client-needed">
-          <p>
-            No OAuth client is set for {@client_needed.provider}. Create one in {@client_needed.provider}'s developer console, register this return address with it,
-            then set its client id and secret here.
-          </p>
-          <p :if={@redirect_uri} class="font-mono text-xs" data-test="oauth-redirect-uri">
-            {@redirect_uri}
-          </p>
-          <.button
-            type="button"
-            variant="ghost"
-            phx-click="show_add"
-            phx-value-mode="client"
-            phx-value-provider={@client_needed.provider}
-            data-test="oauth-set-client"
-          >
-            Set client
-          </.button>
-        </div>
-      </.card>
-
       <!-- Add: sealed fields -->
       <.card :if={@show_add == "fields"}>
         <%!-- Aqua's Add key and Change key open the form with a need; the
@@ -1506,9 +1474,15 @@ defmodule PrismWeb.VaultLive do
         </form>
       </.card>
 
-      <!-- Add: OAuth grant -->
-      <.card :if={@show_add == "oauth"}>
-        <form phx-submit="authorize_new" class="space-y-4">
+      <!-- Add: OAuth grant, and its answer under Start authorization -->
+      <.card :if={@show_add == "oauth" or (@grant_at == :new and @pending_grant != nil)}>
+        <.grant_answer
+          :if={@show_add != "oauth"}
+          at="new"
+          pending_grant={@pending_grant}
+          redirect_uri={@redirect_uri}
+        />
+        <form :if={@show_add == "oauth"} phx-submit="authorize_new" class="space-y-4">
           <div class="grid grid-cols-2 gap-4">
             <div>
               <label class="block text-xs text-gray-500 uppercase mb-1">Name</label>
@@ -1549,6 +1523,12 @@ defmodule PrismWeb.VaultLive do
             client credentials below.
           </p>
           <.button type="submit">Start authorization</.button>
+          <.grant_answer
+            :if={@grant_at == :new}
+            at="new"
+            client_needed={@client_needed}
+            redirect_uri={@redirect_uri}
+          />
         </form>
       </.card>
 
@@ -1722,6 +1702,13 @@ defmodule PrismWeb.VaultLive do
             </span>
           </:col>
           <:col :let={entry} label="Actions">
+            <.grant_answer
+              :if={@grant_at == entry.id}
+              at={entry.id}
+              pending_grant={@pending_grant}
+              client_needed={@client_needed}
+              redirect_uri={@redirect_uri}
+            />
             <div class="flex flex-wrap gap-1">
               <.button
                 :if={@own and Share.shareable?(entry)}
@@ -2087,6 +2074,60 @@ defmodule PrismWeb.VaultLive do
       </.card>
 
       <.live_component module={SystemLayer} id={SystemLayer.layer_id()} context={@context} />
+    </div>
+    """
+  end
+
+  # A grant's answer, where it was asked: the provider's consent to open,
+  # or a refusal for want of an OAuth client with the way to set one.
+  attr :at, :string, required: true
+  attr :pending_grant, :string, default: nil
+  attr :client_needed, :map, default: nil
+  attr :redirect_uri, :string, default: nil
+
+  defp grant_answer(assigns) do
+    ~H"""
+    <div :if={@pending_grant} class="mt-3 space-y-2" data-test="oauth-pending" data-at={@at}>
+      <p class="text-sm">
+        Continue in your browser to finish authorizing. This page updates when the
+        provider redirects back.
+      </p>
+      <div class="flex items-center gap-3">
+        <a
+          href={@pending_grant}
+          target="_blank"
+          rel="noopener noreferrer"
+          class="inline-flex items-center rounded-md bg-indigo-600 px-3 py-2 text-sm font-semibold text-white hover:bg-indigo-500"
+        >
+          Open provider consent
+        </a>
+        <.button type="button" variant="ghost" phx-click="dismiss_grant">Dismiss</.button>
+      </div>
+    </div>
+    <div
+      :if={@client_needed}
+      role="alert"
+      class="mt-3 space-y-2 text-sm"
+      data-test="oauth-client-needed"
+      data-at={@at}
+    >
+      <p>
+        No OAuth client is set for {@client_needed.provider}. Create one in {@client_needed.provider}'s developer console, register this return address with it,
+        then set its client id and secret here.
+      </p>
+      <p :if={@redirect_uri} class="font-mono text-xs break-all" data-test="oauth-redirect-uri">
+        {@redirect_uri}
+      </p>
+      <.button
+        type="button"
+        variant="ghost"
+        phx-click="show_add"
+        phx-value-mode="client"
+        phx-value-provider={@client_needed.provider}
+        data-test="oauth-set-client"
+      >
+        Set client
+      </.button>
     </div>
     """
   end
