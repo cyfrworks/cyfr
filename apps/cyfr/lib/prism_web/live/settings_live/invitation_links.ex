@@ -235,7 +235,8 @@ defmodule PrismWeb.SettingsLive.InvitationLinks do
       how: "It opens in a browser: scan this code with a phone's camera, or send the link."
     }
 
-  # The choice of `key`: its panel shown and its radio checked, the other's
+  # The choice of `key`: its panel shown, laid out as it is drawn (a shown
+  # element is a block unless told), and its radio checked, the other's
   # hidden and unchecked, on the page alone.
   defp choose(id, ways, key) do
     Enum.reduce(ways, %JS{}, fn way, js ->
@@ -244,7 +245,7 @@ defmodule PrismWeb.SettingsLive.InvitationLinks do
       js
       |> then(
         &if(chosen?,
-          do: JS.show(&1, to: "##{id}-#{way.key}"),
+          do: JS.show(&1, to: "##{id}-#{way.key}", display: "flex"),
           else: JS.hide(&1, to: "##{id}-#{way.key}")
         )
       )

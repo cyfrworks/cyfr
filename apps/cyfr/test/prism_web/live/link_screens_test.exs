@@ -167,7 +167,10 @@ defmodule PrismWeb.LinkScreensTest do
         |> LazyHTML.from_fragment()
         |> LazyHTML.attribute("phx-click")
 
-      assert choose =~ ~r/\["show",\{"to":"#invitation-new-[^"]+-browser"/
+      [show] = Regex.run(~r/\["show",\{[^}]*\}/, choose)
+      assert show =~ ~r/"to":"#invitation-new-[^"]+-browser"/
+      # Its panel keeps its layout, the code beside its text: a flex row.
+      assert show =~ ~s("display":"flex")
       assert choose =~ ~r/\["hide",\{"to":"#invitation-new-[^"]+-app"/
     end
 
