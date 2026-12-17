@@ -95,9 +95,9 @@ export async function signInWays() {
   const w = await waitFor(async () => {
     const c = content()
     return c && !c.webContents.isLoading() && atDevice(c.webContents.getURL()) &&
-      await js(c.webContents, `!!document.querySelector('a[href="/?way=signin"], form[action="/passphrase"]')`) ? c : null
+      await js(c.webContents, `!!document.querySelector('form[action="/ways"], form[action="/passphrase"]')`) ? c : null
   }, "the sign-in")
-  await js(w.webContents, `document.querySelector('a[href="/?way=signin"]')?.click(); 1`)
+  await js(w.webContents, `document.querySelector('form[action="/ways"]')?.requestSubmit(); 1`)
   await waitFor(() => js(w.webContents, `!!document.querySelector('form[action="/passphrase"]')`), "the sign-in's new passphrase")
   await submit(w.webContents, "/passphrase")
   const passphrase = await waitFor(() => js(w.webContents, `document.querySelector("p.code")?.textContent.trim() || null`), "the passphrase")
@@ -118,7 +118,7 @@ export async function signedIn() {
  */
 export async function signInByPhone(second, name = NAME) {
   const {w, passphrase} = await signInWays()
-  await js(w.webContents, `document.querySelector('a[href="/?way=phone"]').click(); 1`)
+  await submit(w.webContents, "/phone")
   const add = await waitFor(() => js(w.webContents, `[...document.querySelectorAll("h1")].some((h) => h.textContent === "Approve on your phone") &&
     document.querySelector("p.code")?.textContent.trim()`), "the code to approve")
   await load(second, add)
@@ -132,14 +132,23 @@ export async function signInByPhone(second, name = NAME) {
 }
 
 /**
- * The app signed in with the recovery code `recovery`, typed on its own
- * sign-in page: answers the passphrase this computer's key is under.
+ * The app signed in with the recovery code `recovery`, typed in its own
+ * sign-in page's field and sent by that page's own button: answers the
+ * passphrase this computer's key is under, and what the page showed in the
+ * turn it sent the code: "Signing you in…" in its place, and the field
+ * emptied.
  */
 export async function signInByCode(recovery) {
   const {w, passphrase} = await signInWays()
-  await submit(w.webContents, "/code", {code: recovery})
+  const sent = await js(w.webContents, `(() => {
+    const f = document.querySelector('form[action="/code"]'), field = f.querySelector('[name="code"]')
+    field.value = ${literal(recovery)}
+    f.requestSubmit(f.querySelector("button"))
+    return {emptied: field.value === "", signing: [...document.querySelectorAll("main h1")].some((h) => !h.closest("[hidden]") &&
+      h.textContent.trim() === "Signing you in\u2026")}
+  })()`)
   await signedIn()
-  return passphrase
+  return {passphrase, sent}
 }
 
 /** The locked app opened with its passphrase. */

@@ -1825,6 +1825,23 @@ describe("the CYFR app's sign-in, app_sign_in.json", () => {
     }
   })
 
+  test("an account service whose configuration does not read as the page opens is said, with Back, which ends at none", async () => {
+    const answers = {
+      "not reached": () => Promise.reject(new TypeError("Failed to fetch")),
+      "not a configuration": async () => new Response("{}", {status: 200, headers: {"content-type": "application/json"}})
+    }
+    for (const [name, answer] of Object.entries(answers)) {
+      const page = await opened(fresh)
+      const fetch = page.env.fetch
+      page.env.fetch = (url, init) => (String(url).endsWith("/account/config.json") ? answer() : fetch(url, init))
+      await page.run()
+      assert.deepEqual([page.ended, page.shown(), page.doc.title, page.asked()], [[], ["app"], "Sign in to CYFR", []], name)
+      assert.notEqual(page.error().textContent, "", name)
+      await page.back()
+      assert.deepEqual([page.ended, page.added()], [[none], []], name)
+    }
+  })
+
   test("a key that landed with its answer lost is said, with Back, and nothing more is added", async () => {
     const {env, run, back, ended, added, error} = await opened(fresh)
     env.garble()
@@ -2011,11 +2028,13 @@ describe("ways on", () => {
         await settled()
         t.mock.timers.tick(ANSWER_MS - 1)
         await settled()
-        assert.equal(doc.getElementById("refused").hidden, true, `${page}, ${how}: waits`)
+        // The app's sign-in says it on its own section, whose Back ends it.
+        const [section, text] = page === "add" ? ["app", "app-error"] : ["refused", "refused-text"]
+        assert.equal(doc.getElementById(section).hidden, true, `${page}, ${how}: waits`)
         t.mock.timers.tick(1)
         await ended
-        assert.equal(doc.getElementById("refused").hidden, false, `${page}, ${how}`)
-        assert.match(doc.getElementById("refused-text").textContent, /^CYFR could not be reached\./, `${page}, ${how}`)
+        assert.equal(doc.getElementById(section).hidden, false, `${page}, ${how}`)
+        assert.match(doc.getElementById(text).textContent, /^CYFR could not be reached\./, `${page}, ${how}`)
         assert.equal(signal.aborted, true, `${page}, ${how}: the request ends too`)
         t.mock.timers.reset()
       }

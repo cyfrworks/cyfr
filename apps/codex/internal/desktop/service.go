@@ -26,6 +26,7 @@ import (
 
 	"github.com/cyfr/codex/internal/account"
 	"github.com/cyfr/codex/internal/disk"
+	"github.com/cyfr/codex/internal/holder"
 	"github.com/cyfr/codex/internal/link"
 	"github.com/cyfr/codex/internal/shell"
 )
@@ -188,15 +189,17 @@ type Service struct {
 	// with it.
 	passphrase *shell.Passphrase
 	// who is the app's account signed in, its key open, and signing the
-	// sign-in's pages while there is none; opening is the passkey page's one
-	// opening not answered yet, the last given openings, and arriving the
-	// one whose answer is being read.
-	who      *signedIn
-	signing  http.Handler
-	signer   *shell.Shell // signing's
-	opening  *opening
-	arriving *opening
-	openings uint64
+	// sign-in's pages while there is none, for the account signed in and
+	// locked or nil for anyone (signingFor); opening is the passkey page's
+	// one opening not answered yet, the last given openings, and arriving
+	// the one whose answer is being read.
+	who        *signedIn
+	signing    http.Handler
+	signer     *shell.Shell // signing's
+	signingFor *holder.Record
+	opening    *opening
+	arriving   *opening
+	openings   uint64
 	// retiring counts the accounts signed out or locked whose key waits to
 	// be erased (shut).
 	retiring sync.WaitGroup
@@ -1610,11 +1613,14 @@ func (s *Service) HomeReady(home string, attempt uint64) {
 // begun in it, in discovery or awaiting main's
 // home-ready, publishes nothing more.
 func (s *Service) Lock(why string) {
-	if who := s.account(); who != nil {
+	switch who := s.account(); {
+	case who != nil:
 		s.shut(who.rec, "")
-		return
+	case s.Box == "":
+		s.signInAnew()
+	default:
+		s.lock(why, false)
 	}
-	s.lock(why, false)
 }
 
 // End locks as cyfr ends, whatever ends it, and says nothing to main,

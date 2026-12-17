@@ -72,12 +72,13 @@ export async function signInWithPasskey(env, place, {known}, device, going) {
 const NOT_TAKEN = new Set(["no_account", "unknown_passkey", "not_proven"])
 
 /**
- * The app's sign-in, asked for at once. It ends at none for a refused
- * passkey, one the account does not take, or Back; any other failure is
- * said, and Back ends it. The app takes the first ending alone, so nothing
- * after it, a Back or a ceremony that settles late, changes anything.
+ * The app's sign-in, asked for at once (`ask`). It ends at none for a refused
+ * passkey, one the account does not take, or Back; any other failure, the
+ * account service's own before anything is asked among them, is said, and
+ * Back ends it. The app takes the first ending alone, so nothing after it, a
+ * Back or a ceremony that settles late, changes anything.
  */
-async function runApp(doc, env, place, app, device) {
+async function runApp(doc, env, app, ask) {
   doc.title = APP_TITLE
   only(doc, "app")
   let ended = false
@@ -92,7 +93,7 @@ async function runApp(doc, env, place, app, device) {
     none()
   })
   try {
-    const answer = await signInWithPasskey(env, place, app, device, () => !ended)
+    const answer = await ask(() => !ended)
     end(() => endAppSignIn(doc, env, app, answer))
   } catch (error) {
     if (refusedPasskey(error) || NOT_TAKEN.has(error?.reason)) none()
@@ -110,11 +111,12 @@ export async function run(doc, env) {
     app = readAppSignIn(params, env.userAgent)
     place = await here(env)
   } catch (error) {
+    if (app) return runApp(doc, env, app, () => Promise.reject(error))
     say(doc, "refused-text", words(error))
     only(doc, "refused")
     return
   }
-  if (app) return runApp(doc, env, place, app, device)
+  if (app) return runApp(doc, env, app, (going) => signInWithPasskey(env, place, app, device, going))
   $(doc, "device-code").textContent = shortCode(device.kid)
   only(doc, "ask")
 

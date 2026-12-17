@@ -318,11 +318,22 @@ func handlerCases() []handlerCase {
 			b.post("/make", url.Values{"way": {WaySignIn}, "secret": {p}, "again": {p}})
 			return scene{b: b, home: home, fields: url.Values{"way": {WaySignIn}, "proof": {b.proof}}}
 		}},
+		{"POST /phone", "", anAction, func(t *testing.T, e func(*Config)) scene {
+			home, b, _ := signingIn(t, e)
+			p := b.shown()
+			b.post("/make", url.Values{"way": {WaySignIn}, "secret": {p}, "again": {p}})
+			return scene{b: b, home: home, fields: url.Values{"proof": {b.proof}}}
+		}},
+		{"POST /ways", "", anAction, func(t *testing.T, e func(*Config)) scene {
+			home, b, _ := signingIn(t, func(c *Config) { e(c); aMac(c) })
+			return scene{b: b, home: home}
+		}},
 		{"POST /code", "", anAction, func(t *testing.T, e func(*Config)) scene {
 			home, b, _ := signingIn(t, e)
 			p := b.shown()
 			b.post("/make", url.Values{"way": {WaySignIn}, "secret": {p}, "again": {p}})
-			return scene{b: b, home: home, fields: url.Values{"way": {WaySignIn}, "code": {"CYFR-0000"}, "proof": {b.proof}}}
+			code, _ := aCode(t)
+			return scene{b: b, home: home, fields: url.Values{"way": {WaySignIn}, "code": {code}, "proof": {b.proof}}}
 		}},
 		{"POST /return", "", anAction, func(t *testing.T, e func(*Config)) scene {
 			home, b, _ := signingIn(t, e)
@@ -901,6 +912,8 @@ func entries() map[string]func(b *box, ctx context.Context, p string) {
 		"returning":      func(b *box, ctx context.Context, p string) { b.shell.returning(ctx, "bob", secret(p)) },
 		"startOver":      func(b *box, ctx context.Context, _ string) { b.shell.startOver(ctx) },
 		"window":         func(b *box, ctx context.Context, _ string) { b.shell.window(ctx, []byte(b.proof)) },
+		"phone":          func(b *box, ctx context.Context, _ string) { b.shell.phone(ctx, []byte(b.proof)) },
+		"waysProof":      func(b *box, ctx context.Context, _ string) { b.shell.waysProof(ctx) },
 		"code":           func(b *box, ctx context.Context, _ string) { b.shell.code(ctx, secret("CYFR-0000"), []byte(b.proof)) },
 		"shownAgain": func(b *box, ctx context.Context, _ string) {
 			b.shell.shownAgain(ctx, ErrNoPasskey, func() bool { return true })

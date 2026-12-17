@@ -177,12 +177,26 @@ func (a *app) press(path string, fields url.Values) *httptest.ResponseRecorder {
 	return w
 }
 
-// window presses Use your passkey and answers what the passkey's page was
-// opened with.
+// ways presses Yes, sign in, as a person does before any way in: under the
+// system's key store it answers the proof the ways in carry, and "" where the
+// key is under a passphrase, whose making issues it.
+func (a *app) ways(t *testing.T) string {
+	t.Helper()
+	if p := proofShape.FindStringSubmatch(a.press("/ways", nil).Body.String()); p != nil {
+		return p[1]
+	}
+	return ""
+}
+
+// window presses Use your passkey, on the ways in pressed a moment ago unless
+// fields carry a proof, and answers what the passkey's page was opened with.
 func (a *app) window(t *testing.T, fields url.Values) (Message, url.Values) {
 	t.Helper()
 	if fields == nil {
 		fields = url.Values{}
+	}
+	if !fields.Has("proof") {
+		fields.Set("proof", a.ways(t))
 	}
 	fields.Set("way", shell.WaySignIn)
 	a.press("/window", fields)
@@ -348,7 +362,7 @@ func TestTheRecoveryCodeSignsInOnTheAppsOwnPage(t *testing.T) {
 	a := signingApp(t, accounts, t.TempDir(), false)
 	last := ada.code[len(ada.code)-1:]
 	typo := ada.code[:len(ada.code)-1] + map[bool]string{true: "Y", false: "X"}[last == "X"]
-	if at := a.press("/code", url.Values{"way": {shell.WaySignIn}, "code": {typo}}).Header().Get("Location"); at != "/?way=signin" {
+	if at := a.press("/code", url.Values{"way": {shell.WaySignIn}, "code": {typo}, "proof": {a.ways(t)}}).Header().Get("Location"); at != "/?way=signin" {
 		t.Fatalf("a code with a typo went to %q", at)
 	}
 	a.quiet(t)
@@ -357,6 +371,11 @@ func TestTheRecoveryCodeSignsInOnTheAppsOwnPage(t *testing.T) {
 	}
 	keys := len(accounts.State(t, ada.identifier).Keys)
 	a.press("/code", url.Values{"way": {shell.WaySignIn}, "code": {ada.code}})
+	a.quiet(t)
+	if a.account() != nil || len(accounts.State(t, ada.identifier).Keys) != keys {
+		t.Fatal("a code sent without the page's proof signed in")
+	}
+	a.press("/code", url.Values{"way": {shell.WaySignIn}, "code": {ada.code}, "proof": {a.ways(t)}})
 	if m := a.next(t); m.Type != TypeSignedIn || a.account().rec.Handle != "ada" || currentOf(t, a) != ada.identifier {
 		t.Fatalf("main heard %+v", m)
 	}
@@ -367,7 +386,7 @@ func TestTheRecoveryCodeSignsInOnTheAppsOwnPage(t *testing.T) {
 	}
 	a.SignOut()
 	a.next(t)
-	a.press("/code", url.Values{"way": {shell.WaySignIn}, "code": {ada.code}})
+	a.press("/code", url.Values{"way": {shell.WaySignIn}, "code": {ada.code}, "proof": {a.ways(t)}})
 	if m := a.next(t); m.Type != TypeSignedIn || !bytes.Equal(a.account().rec.PublicKey, kept) ||
 		len(accounts.State(t, ada.identifier).Keys) != keys+1 {
 		t.Fatalf("signed in again, main heard %+v, under the key kept %v", m, bytes.Equal(a.account().rec.PublicKey, kept))
@@ -586,7 +605,7 @@ func TestAnAccountServiceOutOfReachOpensNoWindow(t *testing.T) {
 	accounts := accounttest.New(t)
 	a := signingApp(t, accounts, t.TempDir(), false)
 	accounts.Down = true
-	a.press("/window", url.Values{"way": {shell.WaySignIn}})
+	a.press("/window", url.Values{"way": {shell.WaySignIn}, "proof": {a.ways(t)}})
 	a.quiet(t)
 	if page := a.page(); !strings.Contains(page, "could not be reached at "+accounts.URL()) {
 		t.Fatalf("the page says nothing of it:\n%s", page)
@@ -1106,10 +1125,11 @@ func TestNothingBegunBeforeASignOutSignsAnybodyIn(t *testing.T) {
 			return http.DefaultTransport.RoundTrip(r)
 		})}
 		a.signInPages(nil, "")
+		proof := a.ways(t)
 		pressed := make(chan struct{})
 		go func() {
 			defer close(pressed)
-			a.press("/window", url.Values{"way": {shell.WaySignIn}})
+			a.press("/window", url.Values{"way": {shell.WaySignIn}, "proof": {proof}})
 		}()
 		<-asking
 		a.SignOut()
@@ -1117,6 +1137,96 @@ func TestNothingBegunBeforeASignOutSignsAnybodyIn(t *testing.T) {
 		close(release)
 		<-pressed
 		nobody(t, a)
+	})
+}
+
+// A lock with nobody signed in ends what was begun to sign in as a sign-out
+// does, in one hold: the passkey's page's answer, valid as it is and however
+// late, an answer being read, and a recovery code being sent sign nobody in;
+// main is told to show the sign-in anew, which under a passphrase begins
+// again, the key it made given up.
+func TestALockEndsWhatWasBegunToSignIn(t *testing.T) {
+	nobody := func(t *testing.T, a *app) {
+		t.Helper()
+		// An answer being read has been read.
+		for deadline := time.Now().Add(5 * time.Second); ; {
+			a.mu.Lock()
+			reading := a.arriving != nil
+			a.mu.Unlock()
+			if !reading {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("the answer is still being read")
+			}
+			time.Sleep(time.Millisecond) // a bounded wait for the reading's end, which signals nothing
+		}
+		a.quiet(t)
+		if a.account() != nil || currentOf(t, a) != "" {
+			t.Fatalf("%v is signed in, current %q:\n%s", a.account(), currentOf(t, a), a.page())
+		}
+	}
+	locked := func(t *testing.T, a *app) {
+		t.Helper()
+		a.Lock("Locked.")
+		if m := a.next(t); m.Type != TypeSignedOut {
+			t.Fatalf("the lock said %+v", m)
+		}
+	}
+	t.Run("an opening", func(t *testing.T) {
+		accounts := accounttest.New(t)
+		ada := newPerson(t, accounts, "ada")
+		a := signingApp(t, accounts, t.TempDir(), false)
+		m, asked := a.window(t, nil)
+		answer := ada.answerAs(t, accounts, asked)
+		locked(t, a)
+		a.AccountDone(m.ID, answer)
+		nobody(t, a)
+	})
+	t.Run("an answer", func(t *testing.T) {
+		accounts := accounttest.New(t)
+		ada := newPerson(t, accounts, "ada")
+		a := signingApp(t, accounts, t.TempDir(), false)
+		hold := a.slowly(ada.identifier)
+		m, asked := a.window(t, nil)
+		answer := ada.answerAs(t, accounts, asked)
+		release := hold()
+		a.AccountDone(m.ID, answer)
+		locked(t, a)
+		release()
+		nobody(t, a)
+	})
+	t.Run("a code", func(t *testing.T) {
+		accounts := accounttest.New(t)
+		ada := newPerson(t, accounts, "ada")
+		a := signingApp(t, accounts, t.TempDir(), true)
+		asking, release := make(chan struct{}), make(chan struct{})
+		var once sync.Once
+		a.Client = &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+			if strings.Contains(r.URL.Path, ada.identifier) {
+				once.Do(func() { close(asking) })
+				<-release
+			}
+			return http.DefaultTransport.RoundTrip(r)
+		})}
+		a.signInPages(nil, "")
+		_, proof := a.typedFirst(t)
+		sent := make(chan struct{})
+		go func() {
+			defer close(sent)
+			a.press("/code", url.Values{"way": {shell.WaySignIn}, "code": {ada.code}, "proof": {proof}})
+		}()
+		<-asking
+		locked(t, a)
+		close(release)
+		<-sent
+		nobody(t, a)
+		if page := a.page(); !strings.Contains(page, "Your sign-in was not finished, so it begins again.") {
+			t.Fatalf("after the lock:\n%s", page)
+		}
+		if _, err := os.Stat(filepath.Join(string(a.Accounts), "new", "holder.json")); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("the key the passphrase made is kept (%v)", err)
+		}
 	})
 }
 
@@ -1235,7 +1345,8 @@ func TestAnOpeningThatFailedEndsNoneBegunSince(t *testing.T) {
 		<-resume
 		return http.DefaultTransport.RoundTrip(r)
 	})}
-	go a.press("/window", url.Values{"way": {shell.WaySignIn}})
+	proof := a.ways(t)
+	go a.press("/window", url.Values{"way": {shell.WaySignIn}, "proof": {proof}})
 	select {
 	case <-waiting:
 	case <-time.After(5 * time.Second):

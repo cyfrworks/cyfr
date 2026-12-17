@@ -127,7 +127,7 @@ async function connectPhase() {
   // tests' to show.
   const {w: page, passphrase} = await signInWays()
   const offered = await js(page.webContents, `[...document.querySelectorAll("main button, main a.button")].filter((b) => !b.closest("template")).map((b) => b.textContent.trim())`)
-  await js(page.webContents, `document.querySelector('a[href="/?way=phone"]').click(); 1`)
+  await submit(page.webContents, "/phone")
   const enroll = await waitFor(() => js(page.webContents, `(() => {
     const h = [...document.querySelectorAll("h1")].map((x) => x.textContent)
     if (!h.includes("Approve on your phone")) return null
