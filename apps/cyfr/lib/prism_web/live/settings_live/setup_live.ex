@@ -286,11 +286,11 @@ defmodule PrismWeb.SettingsLive.SetupLive do
                   People come in from a browser at its browser address, where an invitation
                   link opens. This CYFR's link, the CYFR app's way in, is not connected.
                 <% @server_link -> %>
-                  People come in with the CYFR app by this CYFR's link: their app shows a
-                  request, which you paste into the <.link
+                  People come in with the CYFR app by this CYFR's link: send them a link from
+                  the <.link
                     navigate={PrismWeb.Focus.path(@athanor_route, "/settings/people#invite-cyfr")}
                     class="text-blue-400 hover:underline"
-                  >invitation form</.link>, and the link it makes admits that app alone.
+                  >invitation form</.link>, which they paste into their app's Connect.
                   A browser needs a browser address: <code>cyfr access</code> gives it one.
                 <% true -> %>
                   No one on another computer can come in yet: this CYFR has no browser address,

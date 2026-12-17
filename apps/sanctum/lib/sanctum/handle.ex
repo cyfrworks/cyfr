@@ -22,7 +22,9 @@ defmodule Sanctum.Handle do
   `GET /v1/identities/{identifier}/handle`, for the one name an identifier
   holds, so a sign-in learns the account's name without the person typing
   it; it reads no log, since its caller has just verified the account's
-  keys. The request goes through
+  keys. `holder/1` asks the first, for a named invitation's redemption
+  (`Sanctum.Invitations.named/3`), and reads no log either: its caller
+  compares the answer with the account it has just verified. The request goes through
   `Sanctum.Egress.pinned_request/5` under `private_policy: :operator`, is
   bounded to 10 seconds and 16 KiB, follows no redirect, sends no
   credential, and the answer is not cached.
@@ -57,6 +59,19 @@ defmodule Sanctum.Handle do
   end
 
   def resolve(_instance, _handle), do: {:error, :invalid_handle}
+
+  @doc """
+  The account `handle` names at this deployment's registry, as its answer
+  says it, asked afresh and read nowhere else (the module doc): the caller
+  compares it with an account whose keys it verified itself. Refusals are
+  `resolve/2`'s.
+  """
+  @spec holder(String.t()) :: {:ok, HandleAnswer.t()} | {:error, reason()}
+  def holder(handle) when is_binary(handle) do
+    with :ok <- spelled(handle), do: asked(Sanctum.registry_host(), handle)
+  end
+
+  def holder(_handle), do: {:error, :invalid_handle}
 
   @doc """
   The name `identifier` holds at this deployment's registry (the module

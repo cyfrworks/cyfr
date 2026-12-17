@@ -1496,8 +1496,13 @@ defmodule Prima.Refusal do
   defp row(:link_unavailable),
     do:
       {:unavailable,
-       "This CYFR's link is not connected yet, so a private invitation cannot be made now. " <>
+       "This CYFR's link is not connected yet, so an invitation cannot be made now. " <>
          "Try again in a minute."}
+
+  # The joining surface's sockets at their bound (`CyfrWeb.Ingress`): the
+  # newcomer waits, and nobody who is in is refused.
+  defp row(:joining_full),
+    do: {:rate_limited, "Too many people are joining this CYFR at once. Try again in a minute."}
 
   defp row(:install_listed),
     do: {:conflict, "That installation of the CYFR app is already on this CYFR's device list."}
@@ -1555,6 +1560,50 @@ defmodule Prima.Refusal do
 
   defp row({:door, reason}) when reason in [:denied, :not_allowed],
     do: {:forbidden, "This CYFR has not let you in. Whoever runs it can let you in."}
+
+  # The door's refusal at a sign-in, by the @name of the account that
+  # signed (`Sanctum.SignIn`): one sentence whichever entry refused.
+  defp row({:not_invited, name}) when is_binary(name),
+    do:
+      {:forbidden, "@#{name} is not invited to this CYFR. Ask whoever runs it for an invitation."}
+
+  defp row({:not_invited, nil}),
+    do:
+      {:forbidden,
+       "This account is not invited to this CYFR. Ask whoever runs it for an invitation."}
+
+  # An invitation for one person, opened by another account or checked
+  # without an answer (`Sanctum.Invitations.named/3`): the invitation is
+  # left unspent.
+  defp row({:invitation_for, name, :another}) when is_binary(name),
+    do:
+      {:forbidden,
+       "This invitation is only for @#{name}, and you signed in with another account. " <>
+         "Sign in as @#{name}, or ask whoever invited you for an invitation of your own."}
+
+  defp row({:invitation_for, name, :unheld}) when is_binary(name),
+    do:
+      {:forbidden,
+       "This invitation is only for @#{name}, and nobody has that @name yet. " <>
+         "Get @#{name} first, then open the invitation again."}
+
+  defp row({:invitation_for, name, :unchecked}) when is_binary(name),
+    do:
+      {:unavailable,
+       "This CYFR could not check that you are @#{name}: the registry did not answer in " <>
+         "time. Try again in a moment."}
+
+  defp row({:invitation_for, name, :malformed}) when is_binary(name),
+    do:
+      {:unavailable,
+       "This CYFR could not check that you are @#{name}: the registry's answer could not be " <>
+         "read. Try again later."}
+
+  defp row({:invitation_for, name, :busy}) when is_binary(name),
+    do:
+      {:rate_limited,
+       "This CYFR could not check that you are @#{name}: too many people are joining at " <>
+         "once. Try again in a minute."}
 
   # An answer to a sign-in request this CYFR refused: spent, expired, for
   # another browser or channel, or not signed by a key the account lists.

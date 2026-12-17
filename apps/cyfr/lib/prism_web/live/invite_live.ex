@@ -12,14 +12,15 @@ defmodule PrismWeb.InviteLive do
   (`system_layer/index.js`, the `SystemLayer` hook with
   `data-account="invite"`), again whenever the fragment changes, and the
   page reads the invitation (`Sanctum.Invitations.lookup/2`) before it
-  offers anything, anew for each code it is handed. A code that
+  offers anything, anew for each code it is handed, and says whom it is
+  for when it names someone: only that account can use it. A code that
   admits no one, expired, used, revoked or issued by someone who has since
   lost the standing to invite, is one answer, `Prima.Refusal`'s
   `invitation_invalid` sentence. Its expiry shows in the one form a person
   reads a time, in their own zone (`PrismWeb.CoreComponents.local_time/1`).
 
   Otherwise the newcomer signs in with their @name, or gets one, the
-  new page offered the name the invitation carries: this CYFR mints a
+  new page offered the name the invitation is for: this CYFR mints a
   sign-in request bound to this browser and holding the code's hash, never
   the code (`Sanctum.SignIn.request/3`), and the page sends the browser to
   the account pages with it. The answer comes back to the sign-in page
@@ -55,9 +56,6 @@ defmodule PrismWeb.InviteLive do
      # The listener this page came in by: its sign-in request is minted
      # at that entry's address alone.
      |> assign(:entry, CyfrWeb.ContextGuard.entry(socket))
-     # The tunnel peer it came through, which a private invitation admits
-     # alone (`Sanctum.Invitations`).
-     |> assign(:peer, CyfrWeb.ContextGuard.peer(socket))
      |> assign(:step, :reading)
      |> assign(:hash, nil)
      |> assign(:invitation, nil)
@@ -72,7 +70,7 @@ defmodule PrismWeb.InviteLive do
   @impl true
   def handle_event("account_token", %{"token" => code}, socket) when is_binary(code) do
     with {:ok, invitation} <-
-           Sanctum.Invitations.lookup(socket.assigns.instance, code, socket.assigns.peer),
+           Sanctum.Invitations.lookup(socket.assigns.instance, code),
          {:ok, hash} <- Sanctum.Invitations.code_hash(code) do
       {:noreply, assign(socket, step: :invited, hash: hash, invitation: invitation, error: nil)}
     else
@@ -180,7 +178,10 @@ defmodule PrismWeb.InviteLive do
               class="text-xs text-gray-500"
             >
               This link works once, until
-              <.local_time at={DateTime.to_iso8601(@invitation.expires_at)} />.
+              <.local_time at={DateTime.to_iso8601(@invitation.expires_at)} /><span
+                :if={@invitation[:name]}
+                data-test="invite-for"
+              >, and only for @{@invitation.name}</span>.
             </p>
             <p data-test="account-host" class="text-sm text-gray-400 leading-relaxed">
               These buttons take you to {@directory_host} and back.

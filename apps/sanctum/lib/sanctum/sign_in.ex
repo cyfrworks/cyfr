@@ -88,16 +88,30 @@ defmodule Sanctum.SignIn do
        log read now, so a passkey or device just added to the account
        answers at once;
     5. what the purpose does:
-       * `:sign_in` asks about the identifier's person here. A person this
-         CYFR holds is asked about by the door (`Sanctum.Door.sign_in/2`);
-         one the setup token came with is made its administrator first
-         (`Sanctum.Newcomer.promote/3`), and is refused `:setup_closed`
-         when the token no longer admits; one an invitation came with redeems it first
+       * `:sign_in` asks about the identifier's person here. An
+         invitation that names a person is asked first whether it names
+         this account (`Sanctum.Invitations.named/3`), and refuses in its
+         own words otherwise, with nothing redeemed and no other way in
+         tried. Through a tunnel peer on no install row, a joining one
+         (`Sanctum.Link`), the sign-in comes in under the setup token or
+         an invitation, or as a newcomer while the switch (`*`) is on, and
+         its admission lists that installation; a person this CYFR holds
+         without either is refused `:link_refused`, to be let in under
+         Devices, and anyone else reads that they are not invited. A
+         person this CYFR holds is asked about by the door
+         (`Sanctum.Door.sign_in/2`); one the setup token came with is
+         made its administrator first (`Sanctum.Newcomer.promote/3`), and
+         is refused `:setup_closed` when the token no longer admits; one
+         an invitation came with redeems it first
          (`Sanctum.Invitations.redeem_for/5`), and an invitation that can
-         no longer be used grants nothing: a person the door admits anyway
-         is signed in, anyone else is refused `:invitation_invalid`. A new
-         person is admitted under the request's admission or the door
-         (`Sanctum.Newcomer.admit/4`). A browser's answer then records
+         no longer be used grants nothing: a person the door admits
+         anyway, through a browser or an installation already listed, is
+         signed in, so an app whose answer to a redemption was lost signs
+         in again under its key, and anyone else is refused
+         `:invitation_invalid`. A new person is admitted under the
+         request's admission or the door (`Sanctum.Newcomer.admit/4`). A
+         door that admits no one reads `{:not_invited, name}`: one
+         sentence, by the account's @name, whichever entry refused. A browser's answer then records
          the passkey that signed as a paired client of the person's, in
          their own athanor, by its key and the head it was verified under
          (`Arca.PairedClients.record_passkey/2`, the one that stands when
@@ -614,7 +628,8 @@ defmodule Sanctum.SignIn do
   Refusals: `:answer_refused`, `:passkey_waiting` (a sign-in signed by a
   passkey still waiting to be added), `:too_many_waiting` (a new passkey past
   `max_waiting/0`), `:identity_stale`, `:identity_gone`,
-  `:stale_head`, `{:door, reason}`, `:invitation_invalid`,
+  `:stale_head`, `{:not_invited, name}`, `{:door, :unavailable}`,
+  `{:invitation_for, name, why}`, `:link_refused`, `:invitation_invalid`,
   `:setup_closed`, `:not_set_up`, `:not_standing`, the newcomer's own
   refusals (`Sanctum.Newcomer.admit/3`), a `:confirm`'s `:not_pending`
   (its record no longer waits: ended, expired or gone) and `:revoked`,
@@ -1221,17 +1236,24 @@ defmodule Sanctum.SignIn do
 
   # The person the identifier names here, or a new one, and what `also`
   # writes for them: in a new person's admission, or once the door
-  # admitted a person this CYFR holds.
-  # A sign-in at the tunnel entry carries its peer to a first person's
-  # setup, which lists that installation (`Sanctum.Newcomer.admit/4`).
+  # admitted a person this CYFR holds. A named invitation is asked first,
+  # outside any transaction, whether it is for this account
+  # (`Sanctum.Invitations.named/3`). A sign-in at the tunnel entry carries
+  # its peer to the admission, which lists that installation when it
+  # stands on no install row (`Sanctum.Newcomer.admit/4`,
+  # `Sanctum.Invitations`). A door that does not admit the person reads as
+  # one sentence, whose @name they are (`{:not_invited, name}`).
   defp signed_in(instance, identifier, admission, head, also, opts) do
-    with :ok <- listed(instance, admission, tunnel_peer(opts)) do
+    with :ok <- named(instance, admission, identifier, head),
+         :ok <- entering(instance, identifier, admission, tunnel_peer(opts)) do
       case Users.get_by_identifier(instance, identifier) do
         {:ok, user} ->
-          redeemed(instance, user, admission, also, opts)
+          instance |> redeemed(user, admission, also, opts) |> not_invited(user[:namespace])
 
         {:error, :not_found} ->
-          newcomer(instance, identifier, admission, head, also, tunnel_peer(opts))
+          instance
+          |> newcomer(identifier, admission, head, also, tunnel_peer(opts))
+          |> not_invited(fn -> name_of(identifier) end)
 
         {:error, _unanswered} ->
           {:error, :unavailable}
@@ -1239,17 +1261,66 @@ defmodule Sanctum.SignIn do
     end
   end
 
+  defp named(instance, {:invitation, hash}, identifier, head),
+    do:
+      Sanctum.Invitations.named(instance, hash, %{
+        identifier: identifier,
+        directory_url: head.directory_url
+      })
+
+  defp named(_instance, _admission, _identifier, _head), do: :ok
+
   # Through the tunnel a session or a device stands only on its peer's
-  # install row (`Sanctum.Link.via/3`). A peer on none, under an invitation
-  # other than the one made for that installation, whose redemption alone
-  # lists it, is refused before anything is redeemed or made.
-  defp listed(instance, {:invitation, hash}, peer) when is_binary(peer) do
+  # install row (`Sanctum.Link.via/3`). A peer on none is joining
+  # (`Sanctum.Link`): it comes in under the setup token or an invitation,
+  # whose admission lists it, or, without either, as a newcomer while the
+  # switch is on (`*`), whose admission lists it too. A person this CYFR
+  # holds who comes without either through a new installation is let in
+  # under Devices (`:link_refused`), and anyone else reads that they are
+  # not invited, before anything is redeemed or made.
+  defp entering(instance, identifier, admission, peer) when is_binary(peer) do
     if Sanctum.Link.via(instance, :tunnel, peer) == :none,
-      do: Sanctum.Invitations.made_for(instance, hash, peer),
+      do: unlisted(instance, identifier, admission),
       else: :ok
   end
 
-  defp listed(_instance, _admission, _peer), do: :ok
+  defp entering(_instance, _identifier, _admission, _peer), do: :ok
+
+  defp unlisted(_instance, _identifier, {kind, _held}) when kind in [:setup, :invitation],
+    do: :ok
+
+  defp unlisted(instance, identifier, nil) do
+    case Users.get_by_identifier(instance, identifier) do
+      {:ok, _person} ->
+        {:error, :link_refused}
+
+      {:error, :not_found} ->
+        case Sanctum.Door.Store.wildcard(instance) do
+          {:ok, true} -> :ok
+          {:ok, false} -> {:error, {:not_invited, name_of(identifier)}}
+          {:error, _unanswered} -> {:error, :unavailable}
+        end
+
+      {:error, _unanswered} ->
+        {:error, :unavailable}
+    end
+  end
+
+  # The door's refusal at a sign-in, as the person reads it: by their
+  # @name, or none, whichever entry refused (`Sanctum.Door`).
+  defp not_invited({:error, {:door, reason}}, name) when reason in [:denied, :not_allowed],
+    do: {:error, {:not_invited, if(is_function(name, 0), do: name.(), else: name)}}
+
+  defp not_invited(result, _name), do: result
+
+  # The name an account holds at the registry, for a refusal's sentence:
+  # none when the registry does not say.
+  defp name_of(identifier) do
+    case Sanctum.Handle.name_of(identifier) do
+      {:ok, %Prima.HandleAnswer{handle: name}} -> name
+      {:error, _unnamed} -> nil
+    end
+  end
 
   defp also(nil, user), do: {:ok, user}
 
@@ -1274,11 +1345,19 @@ defmodule Sanctum.SignIn do
       {:ok, _redeemed} ->
         admitted(instance, user, nil)
 
+      # A person this CYFR holds whose installation is listed already, a
+      # redemption whose answer was lost among them, is let in by the door;
+      # through an installation not listed the invitation was its one way
+      # in, and the code that no longer works says so.
       {:error, :invitation_invalid} ->
-        case admitted(instance, user, nil) do
-          {:ok, user} -> also(also, user)
-          {:error, {:door, _reason}} -> {:error, :invitation_invalid}
-          {:error, reason} -> {:error, reason}
+        if unlisted?(instance, opts) do
+          {:error, :invitation_invalid}
+        else
+          case admitted(instance, user, nil) do
+            {:ok, user} -> also(also, user)
+            {:error, {:door, _reason}} -> {:error, :invitation_invalid}
+            {:error, reason} -> {:error, reason}
+          end
         end
 
       {:error, {:door, _reason} = refused} ->
@@ -1330,6 +1409,13 @@ defmodule Sanctum.SignIn do
   # admits their identifier. One another answer made meanwhile is the
   # person this answer signs in.
   defp tunnel_peer(opts), do: if(opts[:entry] == :tunnel, do: opts[:peer])
+
+  defp unlisted?(instance, opts) do
+    case tunnel_peer(opts) do
+      peer when is_binary(peer) -> Sanctum.Link.via(instance, :tunnel, peer) == :none
+      nil -> false
+    end
+  end
 
   defp newcomer(instance, identifier, admission, head, also, peer) do
     account = %{

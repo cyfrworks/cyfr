@@ -511,14 +511,14 @@ defmodule Emissary.Web.DeviceChannel do
 
   defp receive_message({:connect, body}, %{client: nil, connect: nil, hello: hello} = state)
        when hello in [nil, :admitted],
-       do: challenge(:connect, body, state)
+       do: listed(state, fn -> challenge(:connect, body, state) end)
 
   defp receive_message(
          {:renew, %{certificate: %DeviceCert{}} = body},
          %{client: nil, connect: nil, hello: hello} = state
        )
        when hello in [nil, :admitted],
-       do: challenge(:renew, body, state)
+       do: listed(state, fn -> challenge(:renew, body, state) end)
 
   # A renewal that names no certificate names no athanor or device key to
   # challenge.
@@ -583,6 +583,19 @@ defmodule Emissary.Web.DeviceChannel do
   end
 
   defp receive_message({_type, _body}, state), do: refuse(state, :not_accepted)
+
+  # Through the tunnel a connect or a renewal needs its peer on the device
+  # list: a joining peer, one on no install row, is served a hello and its
+  # answer alone, and its admission lists it, so the connect that follows
+  # an admission on the same connection stands (`CyfrWeb.Ingress`).
+  defp listed(%{ctx: %{entry: :tunnel, peer: peer}} = state, next) do
+    case Sanctum.Link.reach(state.instance, peer) do
+      {:standing, _install} -> next.()
+      _unlisted -> refused(state, :link_refused)
+    end
+  end
+
+  defp listed(_state, next), do: next.()
 
   # A hello: a paired-client id reserved for the device, made as every
   # client id is, and the request `Sanctum.DeviceUnlock.hello/5` holds for
@@ -1214,11 +1227,17 @@ defmodule Emissary.Web.DeviceChannel do
   end
 
   defp class(reason)
-       when reason in [:revoked, :not_standing, :identity_gone, :removed_here],
+       when reason in [:revoked, :not_standing, :identity_gone, :removed_here, :link_refused],
        do: :forbidden
 
   defp class({:door, :unavailable}), do: :unavailable
   defp class({:door, _reason}), do: :forbidden
+  defp class({:not_invited, _name}), do: :forbidden
+
+  # A named invitation's check that did not get its answer is a pause; any
+  # other refusal of it is final for that account.
+  defp class({:invitation_for, _name, why}) when why in [:unchecked, :busy], do: :unavailable
+  defp class({:invitation_for, _name, _why}), do: :forbidden
 
   # An account that could not be read fresh is a pause, as a store that
   # could not answer is: never a sign-out.

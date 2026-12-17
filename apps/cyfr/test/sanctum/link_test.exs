@@ -98,6 +98,111 @@ defmodule Sanctum.LinkTest do
     end
   end
 
+  describe "joining's bounds" do
+    setup do
+      {user_id, _athanor_id} = person()
+      {:ok, _allow} = Sanctum.Door.Store.allow(instance(), "wildcard", "*", user_id)
+      %{user_id: user_id}
+    end
+
+    test "sixteen keys are admitted as joining at once and a seventeenth is not, while a " <>
+           "key that stands is admitted whatever the count",
+         %{user_id: user_id} do
+      joining = for _n <- 1..16, do: hex(key())
+      for peer <- joining, do: assert(Link.admit(instance(), peer))
+
+      late = hex(key())
+      assert Link.reach(instance(), late) == :joining
+      refute Link.admit(instance(), late)
+
+      # One already joining is asked again and stays admitted.
+      assert Link.admit(instance(), hd(joining))
+
+      {:ok, %{id: athanor_id}} =
+        Arca.Athanors.get_by_owner(Prima.Actor.system(instance()), user_id)
+
+      standing = key()
+
+      {:ok, _row} =
+        Arca.PairedClients.record_install(actor(athanor_id), %{
+          user_id: user_id,
+          tunnel_key: standing
+        })
+
+      assert Link.admit(instance(), hex(standing))
+
+      # A report without the sixteen frees their places.
+      :ok = Link.channel_open(instance(), "cyfr://link/1/4000/link-test")
+      :ok = Link.reconcile(instance(), %{})
+      assert Link.admit(instance(), late)
+    end
+
+    test "a key stays joining ten minutes from its admission, and the next report then " <>
+           "ends it" do
+      :ok = Link.channel_open(instance(), "cyfr://link/1/4000/link-test")
+      peer = hex(key())
+      assert Link.admit(instance(), peer)
+      test = self()
+
+      socket =
+        spawn(fn ->
+          :ok = Link.track(instance(), peer, self())
+          send(test, :tracked)
+          receive do: (:never -> :ok)
+        end)
+
+      assert_receive :tracked
+      ref = Process.monitor(socket)
+
+      :ok = Link.reconcile(instance(), %{peer => "relay"})
+      refute_received {:link_drop, ^peer}
+
+      # Its admission ten minutes ago, as the server holds it.
+      id = instance().id
+
+      :sys.replace_state(Link, fn state ->
+        update_in(state.joining[id], fn {activation, joining} ->
+          {activation, Map.update!(joining, peer, &(&1 - 10 * 60 * 1000))}
+        end)
+      end)
+
+      :ok = Link.reconcile(instance(), %{peer => "relay"})
+      assert_receive {:link_drop, ^peer}
+      assert_receive {:DOWN, ^ref, :process, ^socket, :killed}
+    end
+
+    test "a joining peer's sockets are seated while fewer than the bound are, all of them " <>
+           "and its own, and a seat ends with its process" do
+      seat = fn peer ->
+        test = self()
+
+        pid =
+          spawn(fn ->
+            send(test, {:seated, self(), Link.joining_socket(instance(), peer, 3, 2)})
+            receive do: (:never -> :ok)
+          end)
+
+        assert_receive {:seated, ^pid, answer}
+        {pid, answer}
+      end
+
+      [a, b] = [hex(key()), hex(key())]
+      assert {_a1, :ok} = seat.(a)
+      assert {_a2, :ok} = seat.(a)
+      assert {_a3, {:error, :joining_full}} = seat.(a)
+      assert {b1, :ok} = seat.(b)
+      assert {_b2, {:error, :joining_full}} = seat.(b)
+
+      Process.exit(b1, :kill)
+
+      Prima.Test.Wait.wait_until(fn ->
+        Registry.lookup(Sanctum.Link.Peers, {instance().id, b}) |> Enum.all?(&(elem(&1, 0) != b1))
+      end)
+
+      assert {_b3, :ok} = seat.(b)
+    end
+  end
+
   describe "pending requests" do
     test "a refused key is kept, and its code resolves to it once" do
       _person = person()

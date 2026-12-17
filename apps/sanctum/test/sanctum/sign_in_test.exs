@@ -291,6 +291,8 @@ defmodule Sanctum.SignInTest do
       assert {session.browser, session.system} == {"Safari", "iOS"}
     end
 
+    # Refused, the account reads that it is not invited, by its @name when
+    # the registry says it.
     test "a new account is admitted by the door's * alone, and refused without it", %{
       dir: dir,
       account: account
@@ -300,7 +302,7 @@ defmodule Sanctum.SignInTest do
 
       {request, _url} = minted(:sign_in, @browser)
 
-      assert {:error, {:door, :not_allowed}} =
+      assert {:error, {:not_invited, nil}} =
                answered(answer(request, stranger), @browser)
 
       {:ok, _entry} = Sanctum.Door.Store.allow(instance(), "wildcard", "*", first.id)

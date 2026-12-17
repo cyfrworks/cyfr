@@ -88,7 +88,7 @@ Nobody watches a key's run, so this first one stops before `r:local.http` reache
 
 Answer the card **Always** and run it again. The **Compendium** page is one of the developer views, which the administrator starts with; anyone else sets **Mode** to `dev` under **Settings → Preferences**.
 
-**Let someone else in.** It takes a round trip: send them this CYFR's link, paste the request their app shows into **Invitation links** under **Settings → People**, and send back the invitation it makes, which their app alone can use ([devices guide](devices-guide.md#the-link), **Inviting someone who uses the app**; [identity guide](identity-guide.md#joining-by-an-invitation-link)). Someone using a browser needs this CYFR's browser address first: until `cyfr access browser` gives it one, a browser opens an invitation link only on this computer, as **Invitation links** says.
+**Let someone else in.** Under **Settings → People**, **Invite someone** makes one link, with its QR code: with their @name only they can use it, and left empty the first person to open it gets in. It works once, for seven days, in the CYFR app (**Connect**, then paste the link or show the code) and in a browser at this CYFR's browser address ([devices guide](devices-guide.md#the-link), **Inviting someone**; [identity guide](identity-guide.md#joining-by-an-invitation-link)). With no browser address and no link, until `cyfr access browser` gives it one, a browser opens an invitation link only on this computer, as the link made says.
 
 ## Prism
 

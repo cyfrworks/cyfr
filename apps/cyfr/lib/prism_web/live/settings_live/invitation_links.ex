@@ -5,16 +5,30 @@ defmodule PrismWeb.SettingsLive.InvitationLinks do
   @moduledoc """
   The invitations `invitation.list` answers the person, every one to the
   platform administrator (the People page) and a person's own to anyone
-  else (the Account page), a thread's among them: each by the name it
-  offers, the installation it is bound to, the place it names, its state
-  and expiry, and, while pending, revoked (`invitation.revoke`).
+  else (the Account page), a thread's among them: each by whom it is for,
+  the place it names, its state and expiry, and, while pending, revoked
+  (`invitation.revoke`).
 
-  Its controls carry `invitation-name`, `invitation-bound` and
-  `invitation-revoke`, and the page's sentence for a list that could not
-  be read `invitations-unread`.
+  `made/1` is the invitation just made, where it was made (the People
+  page and a chat's invite): to whom to send it, until when it works and
+  for whom, its link, shown this once, with its QR code, drawn here from
+  the link (`PrismWeb.QR`), no service asked and no picture stored, and
+  **Copy link**, **Copy QR code** and **Save QR code**. The page's script
+  (the `InvitationQr` hook) draws the picture the last two copy and save,
+  and shows **Copy QR code** only where the browser can put a picture on
+  the clipboard.
+
+  Its controls carry `invitation-name`, `invitation-revoke`,
+  `invitation-new`, `invitation-for`, `invitation-terms`,
+  `invitation-qr`, `invitation-link`, `invitation-browser-link`,
+  `invitation-local`, `invitation-copy`, `invitation-copy-qr` and
+  `invitation-save-qr`, and the page's sentence for a list that could
+  not be read `invitations-unread`.
   """
 
   use PrismWeb, :html
+
+  alias Phoenix.LiveView.JS
 
   import PrismWeb.Ops, only: [call_tool: 3, error_message: 1]
   import PrismWeb.SettingsLive.Page, only: [read: 2, unread: 4]
@@ -31,15 +45,10 @@ defmodule PrismWeb.SettingsLive.InvitationLinks do
       {@unread}
     </p>
     <.table :if={@invitations != []} id="invitation-rows" rows={@invitations}>
-      <:col :let={i} label="Their name">
-        <span data-test="invitation-name">{i[:name] || "-"}</span>
-        <span
-          :if={i[:app_code]}
-          class="block text-xs text-gray-400"
-          data-test="invitation-bound"
-        >
-          For CYFR app {i[:app_code]} alone
-        </span>
+      <:col :let={i} label="For">
+        <span data-test="invitation-name">{if i[:name],
+          do: "@" <> i.name,
+          else: "Anyone with the link"}</span>
       </:col>
       <:col :let={i} label="Into">{invitation_place(i)}</:col>
       <:col :let={i} label="State">
@@ -60,6 +69,100 @@ defmodule PrismWeb.SettingsLive.InvitationLinks do
         </.button>
       </:col>
     </.table>
+    """
+  end
+
+  @doc """
+  What `made/1` shows of the invitation `invitation.create` answered,
+  `answer`, with the `name` it is for, or none.
+  """
+  @spec made(map()) :: map()
+  def made(%{invitation: invitation, invitation_url: link} = answer) do
+    %{
+      id: invitation.id,
+      link: link,
+      browser: answer[:browser_url],
+      local: Map.get(answer, :local_only, false),
+      name: invitation[:name],
+      expires_at: invitation.expires_at
+    }
+  end
+
+  attr :made, :map, required: true, doc: "what `made/1` answers"
+  attr :id, :string, required: true
+  attr :class, :string, default: nil
+
+  @doc "The invitation just made (the module doc), shown this once."
+  def made_link(assigns) do
+    assigns = assign(assigns, :app?, String.starts_with?(assigns.made.link, "cyfr://"))
+
+    ~H"""
+    <div
+      id={@id}
+      data-test="invitation-new"
+      role="status"
+      phx-hook="InvitationQr"
+      phx-mounted={JS.dispatch("phx:reveal")}
+      class={["flex flex-wrap gap-4 rounded-lg border border-blue-800 bg-blue-950/30 p-3", @class]}
+    >
+      <div
+        data-test="invitation-qr"
+        data-qr
+        class="shrink-0 self-start rounded-lg bg-white [&>svg]:block"
+        role="img"
+        aria-label="QR code of the link"
+      >
+        {Phoenix.HTML.raw(PrismWeb.QR.svg(@made.link))}
+      </div>
+      <div class="min-w-0 flex-[1_1_14rem] space-y-2">
+        <p class="text-sm font-medium text-gray-100" data-test="invitation-for">
+          {if @made.name,
+            do: "Send this to @" <> @made.name,
+            else: "Send this to the person you invite"}
+        </p>
+        <p
+          id={@id <> "-terms"}
+          phx-hook="LocalTimes"
+          class="text-xs text-gray-400"
+          data-test="invitation-terms"
+        >
+          It works once, until
+          <.local_time at={@made.expires_at} />{if @made.name,
+            do: ", and only for @" <> @made.name <> ".",
+            else: ", for the first person to open it."}
+          {if @app?,
+            do: "In the CYFR app: Connect, then paste the link or show the code.",
+            else: "It opens in a browser."}
+        </p>
+        <code
+          data-test="invitation-link"
+          class="block truncate rounded bg-gray-800 px-2 py-2 text-xs text-gray-200"
+          title={@made.link}
+        >{@made.link}</code>
+        <p :if={@made.browser} class="text-xs text-gray-400">
+          In a browser, the same link:
+          <span data-test="invitation-browser-link" class="select-all break-all text-gray-200">{@made.browser}</span>
+        </p>
+        <p :if={@made.local} class="text-xs text-yellow-400" data-test="invitation-local">
+          This address opens only on this computer. To invite someone on another computer, make
+          CYFR reachable there first with <code>cyfr access</code>.
+        </p>
+        <div class="flex flex-wrap gap-2">
+          <.button
+            data-test="invitation-copy"
+            phx-click={JS.dispatch("phx:clipboard", detail: %{text: @made.link})}
+          >
+            Copy link
+          </.button>
+          <.button variant="secondary" class="hidden" data-test="invitation-copy-qr" data-qr-copy>
+            Copy QR code
+          </.button>
+          <.button variant="secondary" data-test="invitation-save-qr" data-qr-save>
+            Save QR code
+          </.button>
+        </div>
+      </div>
+    </div>
     """
   end
 

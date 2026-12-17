@@ -117,9 +117,32 @@ defmodule CyfrWeb.Ingress do
       the device list is served; while no person is set up here any peer
       is provisional and is served the setup surface alone (`/setup`,
       `/login`, the live socket, the device channel and the static
-      assets, each of which admits nothing without the setup token);
-      every other request is refused 403, the one answer for a path that
+      assets, each of which admits nothing without the setup token); a
+      joining peer is served the joining surface alone (below); every
+      other request is refused 403, the one answer for a path that
       exists and for one that does not, so it shows no route.
+
+  ## The joining surface
+
+  A joining peer, one on no install row while this CYFR is open to
+  joining, is served an allow list of exact requests, and every other is
+  refused 403 as above:
+
+    * `GET` or `HEAD` of `/login`, the account service's discovery: a
+      document that names the directory (`data-account-directory`,
+      `Sanctum.directory_url/0`) and nothing else, no page, no session
+      and no LiveView, from which the CYFR app learns where its account
+      lives;
+    * the device channel's upgrade (`/device/websocket`), whose connection
+      takes a hello and its answer and refuses a connect or a renewal
+      while its peer stands on no install row
+      (`Emissary.Web.DeviceChannel`).
+
+  Its sockets are bounded for each CYFR: at most 8 at once among all
+  joining peers, and 2 for any one of them, a socket past either
+  refused 429 before it is upgraded (`Sanctum.Link.joining_socket/4`,
+  `:joining_full`); a socket that stays unproven past its challenge's
+  lifetime, or its hello's request, is closed by the channel.
 
   A served peer's socket upgrade then meets the origin check above, as on
   every listener: its `Origin` is the private address or none, and a
@@ -156,6 +179,11 @@ defmodule CyfrWeb.Ingress do
   @setup_pages [["setup"], ["login"]]
   @setup_sockets [["live", "websocket"], ["device", "websocket"]]
   @static_paths CyfrWeb.static_paths()
+
+  # The joining surface's bounds (the module doc): its sockets at once
+  # among every joining peer of a CYFR, and for any one of them.
+  @joining_sockets 8
+  @joining_sockets_per_peer 2
 
   # How many lines a minute a refusal's warning writes per key: a client's
   # flood of refused requests cannot fill the log.
@@ -607,33 +635,76 @@ defmodule CyfrWeb.Ingress do
   end
 
   # A tunnel peer's request, decided before it is routed: a peer on the
-  # device list is served, a provisional one the setup surface alone, and
-  # every other request is refused alike. A served upgrade is tracked by
+  # device list is served, a provisional one the setup surface alone, a
+  # joining one the joining surface alone, and every other request is
+  # refused alike. A served upgrade is tracked by
   # its peer, so a standing change closes it.
   defp tunnel(conn, path, module, opts, sockets) do
     peer = Sanctum.ClientIp.peer(conn)
     instance = instance!(conn)
 
-    served? =
+    served =
       case Sanctum.Link.reach(instance, peer) do
         {:standing, _install} -> true
         :provisional -> setup_surface?(path)
+        :joining -> joining_surface(conn, path)
         :refused -> false
       end
 
-    if served? do
-      case socket_origin(conn, :tunnel, sockets) do
-        :ok ->
-          conn = module.call(conn, opts)
-          if conn.state == :upgraded, do: Sanctum.Link.track(instance, peer, self())
-          conn
-
-        {:refused, origin} ->
-          refuse_origin(conn, :tunnel, origin)
-      end
-    else
-      CyfrWeb.ApiError.halt(conn, 403, :link_refused, nil)
+    case served do
+      :discovery -> discovery(conn)
+      {:refused, :joining_full} -> CyfrWeb.ApiError.halt(conn, 429, :joining_full, nil)
+      true -> serve_tunnel(conn, instance, peer, module, opts, sockets)
+      false -> CyfrWeb.ApiError.halt(conn, 403, :link_refused, nil)
     end
+  end
+
+  defp serve_tunnel(conn, instance, peer, module, opts, sockets) do
+    case socket_origin(conn, :tunnel, sockets) do
+      :ok ->
+        conn = module.call(conn, opts)
+        if conn.state == :upgraded, do: Sanctum.Link.track(instance, peer, self())
+        conn
+
+      {:refused, origin} ->
+        refuse_origin(conn, :tunnel, origin)
+    end
+  end
+
+  # The joining surface (the module doc): the discovery, and the device
+  # channel's upgrade while its sockets are within their bounds.
+  defp joining_surface(%Plug.Conn{method: method}, ["login"]) when method in ["GET", "HEAD"],
+    do: :discovery
+
+  defp joining_surface(conn, ["device", "websocket"]) do
+    case Sanctum.Link.joining_socket(
+           instance!(conn),
+           Sanctum.ClientIp.peer(conn),
+           @joining_sockets,
+           @joining_sockets_per_peer
+         ) do
+      :ok -> true
+      {:error, :joining_full} -> {:refused, :joining_full}
+    end
+  end
+
+  defp joining_surface(_conn, _path), do: false
+
+  # The account service's discovery for a joining peer: the directory
+  # its account lives at, in the one attribute the CYFR app reads, and
+  # nothing else.
+  defp discovery(conn) do
+    directory = Phoenix.HTML.attributes_escape("data-account-directory": Sanctum.directory_url())
+
+    page =
+      ~s(<!doctype html><html lang="en"><head><meta charset="utf-8"><title>CYFR</title></head>) <>
+        ~s(<body ) <> Phoenix.HTML.safe_to_string(directory) <> ~s(></body></html>)
+
+    conn
+    |> put_resp_header("content-type", "text/html; charset=utf-8")
+    |> put_resp_header("cache-control", "no-store")
+    |> send_resp(200, page)
+    |> halt()
   end
 
   defp setup_surface?(path) do

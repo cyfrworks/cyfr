@@ -4,12 +4,12 @@
 defmodule PrismWeb.LinkScreensTest do
   @moduledoc """
   The screens of the link's device list. Settings' invitation form and a
-  shared thread's invite form show this server's link, and with an
-  installation's request make a private invitation, showing the link it
-  was answered as; both forms show the request's code and check as it is
-  typed, Settings' the installation the link admits beside it and in its
-  list of invitations, and a thread where no invitation is made shows no
-  link. The Devices panel allows an installation: a pasted
+  shared thread's invite form make an invitation for the @name typed or
+  for anyone, and show it once as this server's link with its QR code,
+  Copy link, Save QR code and a Copy QR code the page's script shows, and
+  until when and for whom it works; Settings lists it by whom it is for.
+  Each form draws back what is typed, a refused name too, and a thread
+  where no invitation is made shows no link. The Devices panel allows an installation: a pasted
   request goes through its confirmation and is listed as **CYFR app**
   with its code; a typed code shows the check of the request it names and
   **Allow this installation**, which allows that request. Each of a
@@ -57,62 +57,58 @@ defmodule PrismWeb.LinkScreensTest do
     Arca.Repo.get_by!(Invitation, code_hash: hash)
   end
 
-  describe "a private invitation" do
-    test "Settings shows the link, and the administrator's form with a request shows its check " <>
-           "and makes one for that installation, shown as the link and marked in the list",
+  describe "an invitation" do
+    test "Settings' form makes one for the @name typed, shown once as this CYFR's link with " <>
+           "its QR code and its controls, and lists it by whom it is for",
          %{conn: conn} do
       link!(@link)
       ops = test_user()
       {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
-      key = key()
-      %{code: code, check: check} = Link.code(hex(key))
 
       {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings/people")
-      assert has_element?(view, ~s([data-test="invitation-server-link"]), @link)
-      refute has_element?(view, ~s([data-test="invitation-server-link-none"]))
+      refute has_element?(view, ~s(#invitation-form input[name="request"]))
 
-      # Text that is no request shows no check.
-      view |> form("#invitation-form", %{"request" => "cyfr-join/1/nope"}) |> render_change()
-      refute has_element?(view, ~s([data-test="invitation-check"]))
+      assert view |> element(~s([data-test="invitation-name-words"])) |> render() |> words() ==
+               "With an @name, only that person can use the link. Leave it empty and the first " <>
+                 "person to open it gets in."
 
-      # The request pasted shows the check its CYFR app shows beside it,
-      # before any invitation is made.
-      view |> form("#invitation-form", %{"request" => Link.request(hex(key))}) |> render_change()
+      view |> form("#invitation-form", %{"name" => "@ada"}) |> render_submit()
 
-      assert view |> element(~s([data-test="invitation-check"])) |> render() |> words() ==
-               "That request is CYFR app #{code}. Its check is #{check}. Make the link only if " <>
-                 "their CYFR app shows this same check."
+      assert view |> element(~s([data-test="invitation-for"])) |> render() |> words() ==
+               "Send this to @ada"
 
-      assert Arca.Repo.all(from(i in Invitation, where: i.tunnel_key == ^key)) == []
-
-      view
-      |> form("#invitation-form", %{"request" => Link.request(hex(key))})
-      |> render_submit()
-
-      refute has_element?(view, ~s([data-test="invitation-check"]))
-
-      assert view |> element(~s([data-test="invitation-app"])) |> render() |> words() ==
-               "It admits their CYFR app #{code} alone, whose check is #{check}: " <>
-                 "they paste it into their app's Connect."
+      terms = view |> element(~s([data-test="invitation-terms"])) |> render() |> words()
+      assert terms =~ ~r/^It works once, until .+, and only for @ada\. /
+      assert terms =~ "In the CYFR app: Connect, then paste the link or show the code."
 
       link = view |> element(~s([data-test="invitation-link"])) |> render() |> text()
       assert String.starts_with?(link, @link <> "/invite#")
+      assert has_element?(view, ~s([data-test="invitation-qr"] svg))
+      assert has_element?(view, ~s([data-test="invitation-copy"]), "Copy link")
+      assert has_element?(view, ~s([data-test="invitation-save-qr"]), "Save QR code")
+
+      # Copy QR code is the page's script's to show, where the browser can.
+      assert has_element?(view, ~s([data-test="invitation-copy-qr"].hidden), "Copy QR code")
       refute has_element?(view, ~s([data-test="invitation-local"]))
 
-      # Its row in the list says the one installation it admits.
-      assert view
-             |> element(~s(td [data-test="invitation-bound"]))
-             |> render()
-             |> words() ==
-               "For CYFR app #{code} alone"
+      [copy] =
+        view
+        |> element(~s([data-test="invitation-copy"]))
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.attribute("phx-click")
+
+      assert copy =~ "phx:clipboard" and copy =~ link
+
+      assert view |> element(~s(td [data-test="invitation-name"])) |> render() |> words() ==
+               "@ada"
 
       code = link |> String.split("#") |> List.last()
-      assert %{tunnel_key: ^key, thread_id: nil} = invitation_of(code)
-      assert Link.reach(Arca.Test.SuiteBoot.instance(), hex(key)) == {:standing, nil}
+      assert %{tunnel_key: nil, thread_id: nil, name: "ada"} = invitation_of(code)
     end
 
-    test "a shared thread's invite form shows the link, and with a request shows its check " <>
-           "and makes one for that installation, shown as the link",
+    test "a shared thread's invite form makes one naming the thread, shown as the link with " <>
+           "its QR code",
          %{conn: conn} do
       link!(@link)
       alice = test_user()
@@ -124,9 +120,6 @@ defmodule PrismWeb.LinkScreensTest do
           "Link #{alice.namespace}"
         )
 
-      key = key()
-      %{code: code, check: check} = Link.code(hex(key))
-
       {:ok, pane, _html} =
         conn
         |> log_in_user(alice)
@@ -135,89 +128,56 @@ defmodule PrismWeb.LinkScreensTest do
         )
 
       pane |> element("#shared-invite") |> render_click()
-      assert has_element?(pane, "#shared-invite-server-link", @link)
+      refute has_element?(pane, ~s(#shared-invite-form input[name="request"]))
+      pane |> form("#shared-invite-form", %{"name" => ""}) |> render_submit()
 
-      # The request pasted shows the check its CYFR app shows beside it,
-      # in Settings' own words, before any invitation is made; text that is
-      # no request shows none.
-      pane |> form("#shared-invite-form", %{"request" => "cyfr-join/1/nope"}) |> render_change()
-      refute has_element?(pane, "#shared-invite-check")
+      assert has_element?(
+               pane,
+               ~s(#shared-invite-link [data-test="invitation-link"]),
+               @link <> "/invite#"
+             )
 
-      pane
-      |> form("#shared-invite-form", %{"request" => Link.request(hex(key))})
-      |> render_change()
+      assert has_element?(pane, ~s(#shared-invite-link [data-test="invitation-qr"] svg))
 
-      assert pane |> element("#shared-invite-check") |> render() |> words() ==
-               "That request is CYFR app #{code}. Its check is #{check}. Make the link only if " <>
-                 "their CYFR app shows this same check."
+      assert pane
+             |> element(~s(#shared-invite-link [data-test="invitation-for"]))
+             |> render()
+             |> words() ==
+               "Send this to the person you invite"
 
-      assert Arca.Repo.all(from(i in Invitation, where: i.thread_id == ^thread.id)) == []
+      assert pane
+             |> element(~s(#shared-invite-link [data-test="invitation-terms"]))
+             |> render()
+             |> words() =~
+               ", for the first person to open it."
 
-      # Closed and opened again, the form is empty, and so is its check.
-      pane |> element("#shared-invite") |> render_click()
-      pane |> element("#shared-invite") |> render_click()
-      refute has_element?(pane, "#shared-invite-check")
-
-      pane
-      |> form("#shared-invite-form", %{"request" => Link.request(hex(key))})
-      |> render_submit()
-
-      refute has_element?(pane, "#shared-invite-check")
-
-      assert has_element?(pane, "#shared-invite-link", @link <> "/invite#")
-      refute has_element?(pane, "#shared-invite-local")
-
-      # It says where the link goes, in Settings' own words.
-      assert pane |> element("#shared-invite-link") |> render() |> words() =~
-               ~r/\/invite#\S+\. They paste it into their app's Connect\.$/
-
-      assert [%{tunnel_key: ^key}] =
+      assert [%{tunnel_key: nil, name: nil}] =
                Arca.Repo.all(from(i in Invitation, where: i.thread_id == ^thread.id))
 
-      assert Link.reach(Arca.Test.SuiteBoot.instance(), hex(key)) == {:standing, nil}
       Cyfr.Test.Sandbox.end_views()
     end
 
     # LiveView puts an input it locked for a change back as the page drew
     # it once the input has lost focus, so each form draws back what is
     # typed into it: text typed just before focus leaves stays whole, and
-    # a refused request stays in its field beside the refusal.
-    test "the invitation forms draw back what is typed, and a refused request stays in its field",
+    # a refused name stays in its field beside the refusal.
+    test "the invitation forms draw back what is typed, and a refused name stays in its field",
          %{conn: conn} do
       link!(@link)
       ops = test_user()
       {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
-      request = Link.request(hex(key()))
 
       {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings/people")
 
-      for typed <- ["cyfr-jo", "cyfr-joi", "cyfr-join", request] do
-        view
-        |> form("#invitation-form", %{"name" => "nora", "request" => typed})
-        |> render_change()
-
-        assert field(view, "#invitation-form", "request") == typed
-        assert field(view, "#invitation-form", "name") == "nora"
+      for typed <- ["n", "no", "nor", "nora"] do
+        view |> form("#invitation-form", %{"name" => typed}) |> render_change()
+        assert field(view, "#invitation-form", "name") == typed
       end
 
-      view
-      |> form("#invitation-form", %{"name" => "nora", "request" => "cyfr-join/1/nope"})
-      |> render_submit()
+      view |> form("#invitation-form", %{"name" => "Not A Name"}) |> render_submit()
 
       assert render(view) =~ "Could not create the link"
-      assert field(view, "#invitation-form", "request") == "cyfr-join/1/nope"
-      assert field(view, "#invitation-form", "name") == "nora"
-
-      # This CYFR's link has the same Copy as the invitation link.
-      [copy] =
-        view
-        |> element(~s([data-test="invitation-server-link-copy"]))
-        |> render()
-        |> LazyHTML.from_fragment()
-        |> LazyHTML.attribute("phx-click")
-
-      assert copy =~ "phx:clipboard"
-      assert copy =~ @link
+      assert field(view, "#invitation-form", "name") == "Not A Name"
 
       alice = test_user()
 
@@ -237,27 +197,20 @@ defmodule PrismWeb.LinkScreensTest do
 
       pane |> element("#shared-invite") |> render_click()
 
-      for typed <- ["cyfr-jo", "cyfr-joi", request] do
-        pane
-        |> form("#shared-invite-form", %{"name" => "nora", "request" => typed})
-        |> render_change()
-
-        assert field(pane, "#shared-invite-form", "request") == typed
-        assert field(pane, "#shared-invite-form", "name") == "nora"
+      for typed <- ["n", "no", "nora"] do
+        pane |> form("#shared-invite-form", %{"name" => typed}) |> render_change()
+        assert field(pane, "#shared-invite-form", "name") == typed
       end
 
-      pane
-      |> form("#shared-invite-form", %{"name" => "nora", "request" => "cyfr-join/1/nope"})
-      |> render_submit()
+      pane |> form("#shared-invite-form", %{"name" => "Not A Name"}) |> render_submit()
 
       assert has_element?(pane, "#shared-flash-error", "No link was made")
-      assert field(pane, "#shared-invite-form", "request") == "cyfr-join/1/nope"
-      assert field(pane, "#shared-invite-form", "name") == "nora"
+      assert field(pane, "#shared-invite-form", "name") == "Not A Name"
       Cyfr.Test.Sandbox.end_views()
     end
 
-    # The link carries its pre-shared key: a pair, where no invitation is
-    # made and the page offers no invite, shows none, even to the event.
+    # A pair, where no invitation is made, offers no invite, even to the
+    # event.
     test "a pair, where no invitation is made, shows no link", %{conn: conn} do
       link!(@link)
       alice = test_user()
@@ -292,8 +245,6 @@ defmodule PrismWeb.LinkScreensTest do
 
       render_click(pane, "toggle_invite", %{})
 
-      refute has_element?(pane, "#shared-invite-server-link")
-      refute has_element?(pane, "#shared-invite-private")
       refute render(pane) =~ @link
       Cyfr.Test.Sandbox.end_views()
     end

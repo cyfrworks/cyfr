@@ -39,24 +39,18 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
       (`door.mark_admin`) and a mark taken away (`door.clear_admin`), never
       the last one, each asking a fresh confirmation through the system
       layer in the door's words, and the page asks nothing of its own.
-    * **Invitation links** — every invitation `invitation.list` answers
+    * **Invite someone** — every invitation `invitation.list` answers
       the person (every one to the platform administrator, a person's own
-      to anyone else), a thread's among them, each by the name it offers,
-      the CYFR app a private one admits (`app_code`), the thread it
-      names, its state and expiry, and, while pending,
-      revoked (`invitation.revoke`). The administrator also makes one
-      naming no thread (`invitation.create` with no `thread_id`),
-      offering an optional name and, for someone who uses the CYFR app,
-      this CYFR's link to send them first, with a copy control
-      (`Sanctum.Link.link/1`), and the request their app shows, whose
-      code and check the form shows as it is typed
-      (`PrismWeb.CoreComponents.request_check/1`, as a shared thread's
-      invite form does) for the administrator to compare with the app's
-      screen: the link is shown once with a copy control, naming whom it
-      is for and the installation it admits, and with a sentence when it
-      opens only on this computer (`local_only`), until that invitation is
-      revoked. A CYFR with no private address, a hosting machine's, can
-      have no link: its form says so and offers no app's request.
+      to anyone else), a thread's among them, each by whom it is for, the
+      thread it names, its state and expiry, and, while pending, revoked
+      (`invitation.revoke`). The administrator also makes one naming no
+      thread (`invitation.create` with no `thread_id`), for the person
+      whose @name is typed, or for anyone with an empty name: the link is
+      shown once, with its QR code and Copy link, Copy QR code and Save
+      QR code, naming whom it is for and until when it works, and with a
+      sentence when it opens only on this computer (`local_only`), until
+      that invitation is revoked
+      (`PrismWeb.SettingsLive.InvitationLinks.made_link/1`).
   """
 
   use PrismWeb, :live_view
@@ -66,7 +60,6 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
 
   import PrismWeb.SettingsLive.Page, only: [page: 1, read: 2, unread: 4]
 
-  alias Phoenix.LiveView.JS
   alias PrismWeb.SettingsLive.InvitationLinks
   alias PrismWeb.SystemLayer
 
@@ -93,20 +86,14 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
      # keeps nothing typed into the last ones.
      |> assign(:invitation_form, 0)
      |> assign(:installs, {:ok, []})
-     # The invitation just made, shown once: its id, link, whether it
-     # opens only on this computer, the name it offers and the
-     # installation it is bound to.
+     # The invitation just made, shown once
+     # (`PrismWeb.SettingsLive.InvitationLinks.made/1`).
      |> assign(:new_invitation, nil)
      # What is typed into the invitation form, which the form draws back
-     # as its inputs' values: LiveView puts a changed input it had locked
+     # as its input's value: LiveView puts a changed input it had locked
      # back as the page drew it once the input has lost focus, so an
-     # input drawn empty would take back text typed just before. The
-     # request's code and check show beside it (`request_check/1`).
-     |> assign(:invitation_typed, %{"name" => "", "request" => ""})
-     |> assign(:server_link, Sanctum.Link.link(socket.assigns.context.instance))
-     # The link reaches a CYFR at its private address, so one with none, a
-     # hosting machine's, has no link and never will.
-     |> assign(:linkable?, Sanctum.private_address(socket.assigns.context.instance) != nil)
+     # input drawn empty would take back text typed just before.
+     |> assign(:invitation_typed, %{"name" => ""})
      # Each list that could not be read, by its name, with the sentence
      # the page says in its place: never shown as none.
      |> assign(:unread, %{})}
@@ -210,43 +197,35 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
     door_call(socket, "door.resolve", %{"id" => id, "decision" => decision})
   end
 
-  # An invitation to this CYFR, naming no thread: the administrator's. With
-  # the request the newcomer's CYFR app shows, it is a private invitation,
-  # bound to that installation and sent as this CYFR's link.
+  # An invitation to this CYFR, naming no thread: the administrator's, for
+  # the @name typed, or for anyone.
   def handle_event("invitation_create", params, socket) do
     args =
       params
-      |> Map.take(["name", "request"])
+      |> Map.take(["name"])
       |> Map.new(fn {key, value} -> {key, String.trim(to_string(value))} end)
       |> Map.reject(fn {_key, value} -> value == "" end)
 
     case call_tool(socket, "invitation.create", args) do
-      {:ok, %{invitation_url: link, invitation: invitation} = answer} ->
+      {:ok, answer} ->
         {:noreply,
          socket
-         |> assign(:new_invitation, %{
-           id: invitation.id,
-           link: link,
-           local: Map.get(answer, :local_only, false),
-           name: invitation[:name],
-           app: request_code(args["request"])
-         })
-         |> assign(:invitation_typed, %{"name" => "", "request" => ""})
+         |> assign(:new_invitation, InvitationLinks.made(answer))
+         |> assign(:invitation_typed, %{"name" => ""})
          |> update(:invitation_form, &(&1 + 1))
-         |> assign(:server_link, Sanctum.Link.link(socket.assigns.context.instance))
          |> InvitationLinks.load()}
 
       {:error, reason} ->
         {:noreply,
          socket
-         |> assign(:invitation_typed, Map.take(params, ["name", "request"]))
+         |> assign(:invitation_typed, Map.take(params, ["name"]))
          |> put_flash(:error, "Could not create the link: #{error_message(reason)}")}
     end
   end
 
   # What is typed into the invitation form, read as it is typed.
   def handle_event("invitation_form_changed", params, socket),
-    do: {:noreply, assign(socket, :invitation_typed, Map.take(params, ["name", "request"]))}
+    do: {:noreply, assign(socket, :invitation_typed, Map.take(params, ["name"]))}
 
   def handle_event("ask_invitation_revoke", %{"id" => id}, socket),
     do: {:noreply, InvitationLinks.ask_revoke(socket, id)}
@@ -521,144 +500,47 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
     >
       <.card>
         <section id="invite-cyfr" data-test="invite-cyfr">
-          <h3 class="text-sm font-medium text-gray-400 mb-1">Invitation links</h3>
+          <h3 class="text-sm font-medium text-gray-400 mb-1">Invite someone</h3>
           <p class="text-xs text-gray-500 mb-4">
-            A link makes someone new a person here, with their own athanor. Someone who
-            already has an @name signs in with it from the same link. It works once and
+            A link makes someone a person here, with their own athanor. It works once and
             expires after seven days. To bring someone into a thread, invite them from the
             thread; every link, a thread's too, is listed here.
           </p>
-          <p
-            :if={is_nil(Sanctum.browser_address(@context.instance))}
-            class="text-xs text-yellow-400 mb-4"
-            data-test="invitation-form-local"
-          >
-            A browser opens a link made here only on this computer while this CYFR has no
-            browser address: <code>cyfr access</code> gives it one.
-          </p>
-          <InvitationLinks.links invitations={@invitations} unread={@unread[:invitations]} />
-
           <form
             id="invitation-form"
             phx-change="invitation_form_changed"
             phx-submit="invitation_create"
-            class="mt-4 flex flex-wrap gap-2 items-end"
+            class="flex flex-wrap gap-2 items-end"
           >
             <label class="min-w-48 flex-1 text-xs text-gray-500">
-              Their @name (optional)
+              Their @name
               <.input
                 name="name"
                 value={@invitation_typed["name"]}
                 id={"invitation-name-#{@invitation_form}"}
-                placeholder="filled in when they get theirs"
-              />
-            </label>
-            <label :if={@linkable?} class="min-w-48 flex-1 text-xs text-gray-500">
-              Their CYFR app's request (optional)
-              <.input
-                name="request"
-                value={@invitation_typed["request"]}
-                id={"invitation-request-#{@invitation_form}"}
-                placeholder="cyfr-join/1/…"
+                placeholder="ada"
               />
             </label>
             <.button type="submit" data-test="invitation-create">
-              Create an invitation link
+              Create link
             </.button>
           </form>
+          <p class="mt-2 text-xs text-gray-500" data-test="invitation-name-words">
+            With an @name, only that person can use the link. Leave it empty and the first
+            person to open it gets in.
+          </p>
 
-          <%!-- The link just made, shown once: under the button that made it,
-                  and brought to the top of the page's view, since this
-                  CYFR's own link, with a Copy of its own, is below: its
-                  margin is the window's height, so it never rests at the foot,
-                  under the restore checklist. --%>
-          <div
+          <%!-- The link just made, shown once, under the button that made it,
+                  and brought into the page's view. --%>
+          <InvitationLinks.made_link
             :if={@new_invitation}
             id={"invitation-new-#{@new_invitation.id}"}
-            data-test="invitation-new"
-            role="status"
-            phx-mounted={JS.dispatch("phx:reveal")}
-            class="mt-4 space-y-2 scroll-mt-2 scroll-mb-[100dvh] rounded-lg border border-blue-800 p-3"
-          >
-            <p class="text-xs text-gray-400" data-test="invitation-for">
-              Send this link to {if @new_invitation.name,
-                do: @new_invitation.name,
-                else: "the person you invite"}. It is shown only now.
-            </p>
-            <p :if={@new_invitation.app} class="text-xs text-gray-400" data-test="invitation-app">
-              It admits their CYFR app {@new_invitation.app.code} alone, whose check is {@new_invitation.app.check}:
-              they paste it into their app's <strong>Connect</strong>.
-            </p>
-            <p
-              :if={@new_invitation.local}
-              class="text-xs text-yellow-400"
-              data-test="invitation-local"
-            >
-              This address opens only on this computer. To invite someone on another computer,
-              make CYFR reachable there first with <code>cyfr access</code>.
-            </p>
-            <div class="flex gap-2 items-center">
-              <code
-                data-test="invitation-link"
-                class="flex-1 text-xs text-gray-200 bg-gray-800 rounded px-2 py-2 break-all"
-              >
-                {@new_invitation.link}
-              </code>
-              <.button
-                variant="ghost"
-                data-test="invitation-copy"
-                phx-click={JS.dispatch("phx:clipboard", detail: %{text: @new_invitation.link})}
-              >
-                Copy
-              </.button>
-            </div>
-          </div>
-
-          <p
-            class="mt-2 text-xs text-gray-500"
-            data-test="invitation-name-words"
-          >
-            The @name is filled in for them when they get theirs, and they may change it. It does not tie the link to them.
-          </p>
-          <.request_check
-            request={@invitation_typed["request"]}
-            class="mt-2 text-xs text-gray-300"
+            made={@new_invitation}
+            class="mt-4"
           />
-          <p
-            :if={not @linkable?}
-            class="mt-2 text-xs text-gray-500"
-            data-test="invitation-no-link"
-          >
-            {no_link_words()}
-          </p>
-          <div
-            :if={@linkable?}
-            class="mt-2 space-y-1 text-xs text-gray-500"
-            data-test="invitation-private"
-          >
-            <p>
-              For someone who will use the CYFR app rather than a browser: send them this
-              CYFR's link first. Their app shows a request; paste it above, and the invitation
-              link you get admits that app alone.
-            </p>
-            <div :if={@server_link} class="flex gap-2 items-center">
-              <code
-                data-test="invitation-server-link"
-                class="flex-1 text-gray-200 bg-gray-800 rounded px-2 py-2 break-all"
-              >
-                {@server_link}
-              </code>
-              <.button
-                variant="ghost"
-                data-test="invitation-server-link-copy"
-                phx-click={JS.dispatch("phx:clipboard", detail: %{text: @server_link})}
-              >
-                Copy
-              </.button>
-            </div>
-            <p :if={!@server_link} data-test="invitation-server-link-none">
-              This CYFR's link is not connected yet.
-            </p>
+
+          <div class="mt-6">
+            <InvitationLinks.links invitations={@invitations} unread={@unread[:invitations]} />
           </div>
         </section>
       </.card>

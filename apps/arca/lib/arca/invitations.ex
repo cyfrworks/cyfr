@@ -54,10 +54,8 @@ defmodule Arca.Invitations do
   Write an invitation: `attrs` names its `:code_hash`, the person it is
   `:issued_by`, its `:lifetime_ms`, from which its expiry is set on the
   database's clock, and optionally the shared thread (`:thread_id`) it
-  seats its newcomer in, the `:name` it offers them, and the
-  `:tunnel_key` (32 bytes) of the one installation of the CYFR app a
-  private invitation is bound to from birth. The issuer's generation is
-  read from their row (the module doc).
+  seats its newcomer in and the `:name` of the one person it is for. The
+  issuer's generation is read from their row (the module doc).
 
   An invitation widens who reaches this CYFR, so it is written only by
   the server holding the control plane's slot (`Arca.Repo.owned/3`).
@@ -85,7 +83,6 @@ defmodule Arca.Invitations do
             issuer_generation: generation,
             thread_id: Map.get(fields, :thread_id),
             name: Map.get(fields, :name),
-            tunnel_key: Map.get(fields, :tunnel_key),
             expires_at: DateTime.add(now, fields.lifetime_ms, :millisecond),
             inserted_at: now,
             updated_at: now
@@ -136,23 +133,63 @@ defmodule Arca.Invitations do
   def by_code_hash(%Prima.Actor{}, _code_hash), do: {:error, :cross_tenant}
 
   @doc """
-  The invitations bound to the tunnel key `key` (32 bytes), whatever
-  their state: what the device list's roster reads for a private
-  invitation's installation.
+  The open invitations, at most `limit`, those that expire last first:
+  unredeemed, unrevoked and unexpired on the database's clock. What a
+  tunnel peer's reach reads for whether this CYFR is open to joining
+  (`Sanctum.Link`).
   """
-  @spec by_tunnel_key(Prima.Actor.t(), binary()) ::
+  @spec open(Prima.Actor.t(), pos_integer()) ::
           {:ok, [row()]} | {:error, :cross_tenant | :database_error | :instance_closed}
-  # arca:unscoped-ok the pre-authentication read of a private invitation by
-  # the tunnel key it is bound to: a peer's reach is decided before any
-  # person or athanor is known, and the key is the only one.
-  def by_tunnel_key(%Prima.Actor{scope: :platform} = actor, <<_::256>> = key) do
-    Arca.Repo.Errors.on_file(actor, "Arca.Invitations.by_tunnel_key", fn ->
-      {:ok, Arca.Repo.all(from(i in Invitation, where: i.tunnel_key == ^key))}
+  # arca:unscoped-ok the pre-authentication read of whether any invitation
+  # is open: a peer's reach is decided before any person or athanor is known.
+  def open(%Prima.Actor{scope: :platform} = actor, limit)
+      when is_integer(limit) and limit > 0 do
+    Arca.Repo.Errors.on_file(actor, "Arca.Invitations.open", fn ->
+      now = Arca.ServerMetaStorage.now!()
+
+      {:ok,
+       Arca.Repo.all(
+         from(i in Invitation,
+           where: is_nil(i.redeemed_at) and is_nil(i.revoked_at) and i.expires_at > ^now,
+           order_by: [desc: i.expires_at, desc: i.id],
+           limit: ^limit
+         )
+       )}
     end)
     |> Arca.Data.project()
   end
 
-  def by_tunnel_key(%Prima.Actor{}, _key), do: {:error, :cross_tenant}
+  def open(%Prima.Actor{}, _limit), do: {:error, :cross_tenant}
+
+  @doc """
+  Revoke every open invitation that still holds a `tunnel_key`, one bound
+  to an app's request before invitations were one link: an opening's step,
+  before it admits anyone, so none of them admits through its link again.
+  Answers the ids revoked, sorted. It only narrows who gets in, so it
+  needs no slot of the control plane.
+  """
+  @spec revoke_bound(Prima.Actor.t()) ::
+          {:ok, [String.t()]} | {:error, :cross_tenant | :database_error | :instance_closed}
+  # arca:unscoped-ok an opening revokes every open invitation of the server
+  # that an app's request bound.
+  def revoke_bound(%Prima.Actor{scope: :platform} = actor) do
+    Arca.Repo.Errors.on_file(actor, "Arca.Invitations.revoke_bound", fn ->
+      now = Arca.ServerMetaStorage.now!()
+
+      {_count, ids} =
+        Arca.Repo.update_all(
+          from(i in Invitation,
+            where: not is_nil(i.tunnel_key) and is_nil(i.redeemed_at) and is_nil(i.revoked_at),
+            select: i.id
+          ),
+          set: [revoked_at: now, updated_at: now]
+        )
+
+      {:ok, Enum.sort(ids || [])}
+    end)
+  end
+
+  def revoke_bound(%Prima.Actor{}), do: {:error, :cross_tenant}
 
   @doc """
   Every invitation, newest first, or with `issued_by:` the ones that
@@ -320,16 +357,13 @@ defmodule Arca.Invitations do
         {:issued_by, Prima.PersonId.person?(attrs[:issued_by])},
         {:lifetime_ms, is_integer(lifetime) and lifetime > 0},
         {:thread_id, thread?(attrs[:thread_id])},
-        {:name, is_nil(attrs[:name]) or (is_binary(attrs[:name]) and attrs[:name] != "")},
-        {:tunnel_key, is_nil(attrs[:tunnel_key]) or match?(<<_::256>>, attrs[:tunnel_key])}
+        {:name, is_nil(attrs[:name]) or (is_binary(attrs[:name]) and attrs[:name] != "")}
       ]
       |> Enum.reject(&elem(&1, 1))
       |> Map.new(fn {field, _ok} -> {field, ["is required or malformed"]} end)
 
     if errors == %{},
-      do:
-        {:ok,
-         Map.take(attrs, [:code_hash, :issued_by, :lifetime_ms, :thread_id, :name, :tunnel_key])},
+      do: {:ok, Map.take(attrs, [:code_hash, :issued_by, :lifetime_ms, :thread_id, :name])},
       else: {:error, {:invalid, errors}}
   end
 

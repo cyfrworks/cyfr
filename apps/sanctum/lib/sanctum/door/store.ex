@@ -76,7 +76,8 @@ defmodule Sanctum.Door.Store do
   A write states the entry's note and label anew, so a label always names
   the handle the entry's latest write was made from: a later allow or
   deny of the same identifier by another handle relabels it, and one by
-  the identifier itself clears the label.
+  the identifier itself clears the label. The `*` entry is the switch
+  that opens this CYFR to joining through its link (`Sanctum.Link`).
   """
   @spec allow(Prima.Instance.t(), String.t(), String.t(), String.t() | nil, write_opts()) ::
           {:ok, entry()} | {:error, term()}
@@ -92,6 +93,15 @@ defmodule Sanctum.Door.Store do
       label: opts[:label]
     })
   end
+
+  # The switch's entry removed, once it committed: the peers joining by it
+  # alone are ended (`Sanctum.Link`).
+  defp switched({:ok, %{kind: "wildcard"}} = written, instance) do
+    :ok = Sanctum.Link.changed_all(instance)
+    written
+  end
+
+  defp switched(result, _instance), do: result
 
   @doc """
   Write an identifier allow, or turn a request or an allow of it into
@@ -168,13 +178,14 @@ defmodule Sanctum.Door.Store do
   exception for the administrator, so removing it would shut them out of
   their own CYFR. The entry and the mark are read inside the transaction
   that removes it. When the store cannot answer it removes nothing
-  (`:unavailable`).
+  (`:unavailable`). The switch's `*` removed, the link reads its peers
+  again, ending those joining by it alone (`Sanctum.Link.changed_all/1`).
   """
   @spec remove(Prima.Instance.t(), String.t(), String.t()) ::
           {:ok, entry()}
           | {:error, :not_found | :changed | :platform_admin | :unavailable | :not_owner}
   def remove(instance, id, effect) when is_binary(id) and effect in ["allow", "deny"],
-    do: deleted(instance, id, {:effect, effect})
+    do: instance |> deleted(id, {:effect, effect}) |> switched(instance)
 
   # Reads the entry `id` and whether the person it names carries the mark,
   # decides, and deletes it, all in one transaction, whose write lock keeps

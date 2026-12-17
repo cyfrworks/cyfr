@@ -1918,7 +1918,8 @@ defmodule Cyfr.Boundaries do
       # end takes them back (`Cyfr.Instances.Owner`); a maintenance command
       # does the same around its own file (`Cyfr.Release`).
       close: 1,
-      # The sign-in page names the directory (`PrismWeb.LoginLive`).
+      # The sign-in page names the directory (`PrismWeb.LoginLive`), and so
+      # does a joining peer's discovery (`CyfrWeb.Ingress`).
       directory_url: 0,
       open: 2,
       # The modules the composition root names as holding work for a CYFR
@@ -2086,17 +2087,17 @@ defmodule Cyfr.Boundaries do
     # The invitation page reads an invitation through the peer it came by;
     # a shared thread's pane shows the link only where its person may
     # invite.
-    "Sanctum.Invitations" => [code_hash: 1, issuable: 2, lookup: 3],
+    "Sanctum.Invitations" => [code_hash: 1, issuable: 2, lookup: 2, retire_bound: 1],
     # The device list's roster: the tunnel listener decides each peer's
-    # reach and tracks its sockets, its control channel answers the link
-    # service, the console shows the link and reads a pasted request with
-    # the code and check its CYFR app shows beside it, and a declared
-    # restore's commit ends what the link held open.
+    # reach, seats a joining peer's sockets and tracks them, its control
+    # channel answers the link service, the console shows the link and
+    # reads a pasted request, and a declared restore's commit ends what the
+    # link held open.
     "Sanctum.Link" => [
       admit: 2,
       changed_all: 1,
       channel_open: 2,
-      code: 1,
+      joining_socket: 4,
       link: 1,
       reach: 2,
       reconcile: 2,

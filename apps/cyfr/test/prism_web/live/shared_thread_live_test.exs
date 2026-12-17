@@ -485,7 +485,11 @@ defmodule PrismWeb.SharedThreadLiveTest do
     refute has_element?(pane, "#shared-invite-link", "Connect")
 
     # A test CYFR's address is this computer's loopback: the link says so.
-    assert has_element?(pane, "#shared-invite-local", "opens only on this computer")
+    assert has_element?(
+             pane,
+             ~s(#shared-invite-link [data-test="invitation-local"]),
+             "opens only on this computer"
+           )
 
     {:ok, %{invitations: invitations}} =
       PrismWeb.Ops.call_tool(alice_ctx(alice), "invitation.list", %{})
