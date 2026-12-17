@@ -351,6 +351,11 @@ test("a departure past its deadline ends cyfr and starts a fresh one, which open
   const fresh = run([...open, selects(BOB), {type: "late", id: 1}, ready])
   assert.deepEqual(fresh.effects.slice(-2), [{rail: {url: RAIL}}, {chooser: ["unleft"]}], "the chooser says why, and resumes none")
   assert.ok(!fresh.effects.some((e) => e.connect), "the CYFR pressed is not opened")
+  // With the list shown before it, the fresh cyfr, which asks for the key
+  // again, has no list: the foot is under the sign-in, and no + beside it.
+  const locked = run([ready, {type: "listed", message: {type: "listed"}}, ...open.slice(1), selects(BOB), {type: "late", id: 1}, signInReady])
+  assert.deepEqual(locked.effects.slice(-4), [{say: "ready"}, {listed: false}, {rail: {url: SIGNED_OUT_RAIL}}, {signin: true}])
+  assert.equal(locked.s.listed, false)
   for (const [what, events] of Object.entries({
     "a deadline of another id": [selects(BOB), {type: "late", id: 2}],
     "a deadline after the departure ended": [selects(BOB), parted(1), leftOf(1), {type: "late", id: 1}],

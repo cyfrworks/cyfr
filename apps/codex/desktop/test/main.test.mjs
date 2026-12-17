@@ -1652,7 +1652,10 @@ test("a departure cyfr does not answer in time ends that cyfr and starts a fresh
     child.say({type: "ready", url: READY, rail: RAIL_2, update: UPDATE})
     await turns()
     assert.equal(content().webContents.url, CHOOSER_AT + "on=app&notice=unleft", "no connect: it resumes none")
-    assert.equal(rail().webContents.url, RAIL_2 + AS_LIST, "the rail of the fresh one")
+    assert.equal(rail().webContents.url, RAIL_2 + AS_FOOT, "the rail of the fresh one, which holds no list until it says so")
+    child.say({type: "listed"})
+    await turns()
+    assert.equal(rail().webContents.url, "http://127.0.0.1:7340/rail/#as=list", "and then the list")
     assert.equal(world.frames.length, 1, "in the same window")
     assert.deepEqual(world.cleared, [])
   } finally {

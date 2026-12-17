@@ -421,8 +421,10 @@ function advance(s, e) {
       }
       // The app the update opened again opens Update CYFR on its record,
       // once: a cyfr started again later opens nothing by itself.
-      const next = {...s, name: "chooser", readyURL: e.url, railURL: rail, updateURL: update, signedIn: rail !== "", updated: false}
-      return {state: next, do: [{say: "ready"}, {rail: {url: rail || SIGNED_OUT_RAIL}}, front(next, {chooser: s.notices}),
+      // A fresh cyfr's list holds none until it says so (listed), as after
+      // a sign-out: one started again asks for the key before it has a list.
+      const next = {...s, name: "chooser", readyURL: e.url, railURL: rail, updateURL: update, signedIn: rail !== "", listed: false, updated: false}
+      return {state: next, do: [{say: "ready"}, ...(s.listed ? [{listed: false}] : []), {rail: {url: rail || SIGNED_OUT_RAIL}}, front(next, {chooser: s.notices}),
         ...(s.updated ? [{update: {url: update + "&updated=1"}}] : [])]}
     }
     // The account's key open: the app shows its CYFRs.
@@ -494,7 +496,7 @@ function advance(s, e) {
     // itself: the chooser it shows says why (unleft), so it resumes none.
     case "late":
       if (s.name !== "locking" || !s.departing || e.id !== s.departing) return same(s)
-      // What the rail shows stays until the fresh cyfr says otherwise.
+      // What the rail shows stays until the fresh cyfr is ready.
       return {state: {...initial(s.screen), listed: s.listed, notices: adding(s.notices, "unleft")},
         do: [{say: "cyfr did not let go of the CYFR left in time: starting it again"}, {restart: true}]}
     case "ending":
