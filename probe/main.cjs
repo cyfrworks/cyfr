@@ -15,8 +15,11 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms))
 
 const ASK = `(async () => {
   const t = performance.now(), focused = document.hasFocus()
+  // The request is given up from the page after 6 s, which closes the
+  // system's dialog without another program taking the foreground.
+  const stop = new AbortController(); setTimeout(() => stop.abort(), 6000)
   try {
-    await navigator.credentials.get({publicKey: {challenge: crypto.getRandomValues(new Uint8Array(32)), rpId: "cyfr.run",
+    await navigator.credentials.get({signal: stop.signal, publicKey: {challenge: crypto.getRandomValues(new Uint8Array(32)), rpId: "cyfr.run",
       userVerification: "preferred", timeout: 12000}})
     return {focused, ok: true, ms: Math.round(performance.now() - t)}
   } catch (e) {
@@ -39,9 +42,6 @@ async function twice(contents, name) {
   for (const n of [1, 2]) {
     const asked = contents.executeJavaScript(ASK, false)
     setTimeout(() => shot(`${name}-${n}`), 3000)
-    // On Windows the person closes the system's dialog: Escape to it.
-    if (process.platform === "win32") setTimeout(() => execFile("powershell", ["-NoProfile", "-Command",
-      "Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait('{ESC}')"], () => {}), 6000)
     log({case: name, call: n, ...(await asked)})
     await wait(4000)
   }
