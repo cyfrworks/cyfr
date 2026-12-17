@@ -936,7 +936,7 @@ func (s *Shell) onThisMachine(v View) View {
 
 // known is the page the shell's state gives. The caller holds the shell.
 func (s *Shell) known() View {
-	v := View{Notice: s.notice, Again: s.again, Unused: s.unused, Phone: s.key != nil && s.bound == anyAccount}
+	v := View{Notice: s.notice, Again: s.again, Unused: s.unused, Phone: s.key != nil && s.bound == toPhone}
 	if s.terms != nil {
 		v.Terms = s.terms.URL
 		if s.text != nil && s.text.policy == *s.terms {

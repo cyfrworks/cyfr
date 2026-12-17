@@ -123,7 +123,7 @@ func (s *Service) homes() shell.Homes {
 func (s *Service) signedOutElsewhere() {
 	if who := s.account(); who != nil {
 		if rec, err := s.Accounts.current(); err == nil && (rec == nil || rec.Identifier != who.rec.Identifier) {
-			s.shut(nil, "")
+			s.shut(true, "")
 		}
 	}
 }
@@ -234,7 +234,9 @@ func (s *Service) makePages(locked *holder.Record, why string) (serve func()) {
 		// Sign in another way gives it up.
 		sh, err = open()
 	}
-	var pages http.Handler = &shell.Server{Shell: sh}
+	// The pages' own Lock is the app's (Lock), as every Lock is: it ends a
+	// sign-in under way too.
+	var pages http.Handler = &shell.Server{Shell: sh, Lock: s.Lock}
 	if err != nil {
 		pages = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			http.Error(w, "This app cannot sign anyone in on this computer ("+err.Error()+").", http.StatusInternalServerError)
@@ -457,21 +459,24 @@ func (s *Service) arrive(o *opening, fragment string) {
 }
 
 // nothing ends the opening o, which came to nothing as err says: on the pages
-// it was begun on, which main shows again, where the app still shows them and
-// no other opening was begun on them since.
+// it was begun on, where the app still shows them and no other opening was
+// begun on them since. Once they say it, main is told to show them again
+// where they stand (TypeNotSignedIn): they are the same pages, and what the
+// page main shows holds serves them still.
 func (s *Service) nothing(o *opening, err error) {
 	o.end()
 	// Those pages are held here, so no action of theirs begins an opening or
 	// signs in meanwhile.
+	said := false
 	o.from.Ended(err, func() bool {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		if s.signer != o.from || s.ended || s.openings != o.id {
-			return false
-		}
-		s.Tell(Message{Type: TypeSignedOut})
-		return true
+		said = s.signer == o.from && !s.ended && s.openings == o.id
+		return said
 	})
+	if said {
+		s.Tell(Message{Type: TypeNotSignedIn})
+	}
 }
 
 // arrived signs in the account o's page ended at.
@@ -592,69 +597,78 @@ func (s *Service) nameAccount(rec *holder.Record) {
 
 // SignOut signs the app's account out. Nothing of it shows from then on, and
 // its folder stays for its return.
-func (s *Service) SignOut() { s.shut(nil, "") }
+func (s *Service) SignOut() { s.shut(true, "") }
 
-// shut closes the app's account: to locked, that account, which stays signed
-// in and whose key is opened again on the sign-in's pages, or with nil signed
-// out, its name forgotten first; why is said there. One hold clears the
-// account and ends all that was begun under it or to sign in: a Connect, a
-// CYFR opening, a passkey's page and the answer of one, a key being opened.
-// main is told at once. The CYFR open is told, and the key erased, behind it,
-// once nothing signs with it. An account closed already is not locked.
-func (s *Service) shut(locked *holder.Record, why string) {
-	serve := s.makePages(locked, why)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.ended || locked != nil && (s.who == nil || s.who.rec.Identifier != locked.Identifier) {
-		return // End erases what is open
-	}
-	before := s.signer
-	serve()
-	if locked == nil {
-		if err := s.Accounts.signOut(); err != nil && s.signer != nil {
-			s.signer.Tell("This computer could not forget who was signed in (" + err.Error() + "): the app opens signed in at its next start.")
+// shut closes the app, nobody's key open once it returns, saying why on the
+// sign-in's pages. Signing out, the
+// account signed in is signed out, its name forgotten first, and the
+// sign-in's pages are for anyone; a lock leaves the account signed in, its
+// pages asking for its key again, and with nobody's key open makes the
+// sign-in's pages anew for whom they were for. Which it is is decided in the
+// one hold that serves the new pages, made outside it: where somebody signed
+// in or out meanwhile, they are made again for what is there then. That hold
+// clears the account and ends all that was begun under it or to sign in: a
+// Connect, a CYFR opening, the pages before and what is in flight on them, a
+// passkey's page and the answer of one, a key being opened (endSigning). main
+// is told at once. The CYFR open is told, and the key erased, behind it, once
+// nothing signs with it.
+func (s *Service) shut(signOut bool, why string) {
+	for {
+		s.mu.Lock()
+		forWhom := s.pagesFor(signOut)
+		s.mu.Unlock()
+		serve := s.makePages(forWhom, why)
+		s.mu.Lock()
+		if s.ended {
+			s.mu.Unlock()
+			return // End erases what is open
 		}
-	}
-	who, sh, here, linked, connecting := s.who, s.sh, s.here, s.linked, s.connecting
-	s.who = nil
-	s.letGo()
-	s.past()
-	s.endSigning(before)
-	s.Tell(Message{Type: TypeSignedOut})
-	s.retiring.Go(func() {
-		if sh != nil {
-			sh.Lock("")
+		if s.pagesFor(signOut) != forWhom {
+			s.mu.Unlock()
+			continue
 		}
-		here.end()
-		linked.close()
-		if connecting != nil {
-			<-connecting
+		before := s.signer
+		serve()
+		if signOut {
+			if err := s.Accounts.signOut(); err != nil && s.signer != nil {
+				s.signer.Tell("This computer could not forget who was signed in (" + err.Error() + "): the app opens signed in at its next start.")
+			}
 		}
-		if who != nil {
-			who.key.Erase()
-		}
-	})
-}
-
-// signInAnew shows the sign-in's pages anew where nobody's key is open, for
-// whom they were for: a lock's. As at a sign-out, one hold ends all begun on
-// the pages before, which then sign nobody in, and main is told, which shows
-// the new ones.
-func (s *Service) signInAnew() {
-	s.mu.Lock()
-	locked := s.signingFor
-	s.mu.Unlock()
-	serve := s.makePages(locked, "")
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.ended || s.who != nil || s.signing == nil || s.signingFor != locked {
+		who, sh, here, linked, connecting := s.who, s.sh, s.here, s.linked, s.connecting
+		s.who = nil
+		s.letGo()
+		s.past()
+		s.endSigning(before)
+		s.Tell(Message{Type: TypeSignedOut})
+		s.retiring.Go(func() {
+			if sh != nil {
+				sh.Lock("")
+			}
+			here.end()
+			linked.close()
+			if connecting != nil {
+				<-connecting
+			}
+			if who != nil {
+				who.key.Erase()
+			}
+		})
+		s.mu.Unlock()
 		return
 	}
-	before := s.signer
-	serve()
-	s.past()
-	s.endSigning(before)
-	s.Tell(Message{Type: TypeSignedOut})
+}
+
+// pagesFor is whom the sign-in's pages are made for as the app is shut,
+// under s.mu: anyone at a sign-out; at a lock, the account signed in, locked,
+// or, with nobody's key open, whom the pages shown are for.
+func (s *Service) pagesFor(signOut bool) *holder.Record {
+	switch {
+	case signOut:
+		return nil
+	case s.who != nil:
+		return s.who.rec
+	}
+	return s.signingFor
 }
 
 // endSigning ends, under s.mu, all begun to sign in: the passkey page's

@@ -780,9 +780,15 @@ func (k *keeping) Read(p []byte) (int, error) {
 	return k.r.Read(p)
 }
 
+// cutOff is a body the connection cut off.
+type cutOff struct{}
+
+func (cutOff) Read([]byte) (int, error) { return 0, io.ErrUnexpectedEOF }
+
 // A form's body is read into one buffer, erased before the form is answered,
 // its fields kept or the form refused: no buffer it was read into holds a
-// secret it carried, a long form's among them.
+// secret it carried, a long form's among them. A body that ends otherwise
+// than at its end, cut off, is refused as any read that failed is.
 func TestReadForm_ErasesWhatItRead(t *testing.T) {
 	pad := strings.Repeat("a", 2000)
 	for name, c := range map[string]struct {
@@ -793,8 +799,13 @@ func TestReadForm_ErasesWhatItRead(t *testing.T) {
 		"a bad escape after":  {"code=CYFR-SECRET&pad=" + pad + "%zz", false},
 		"a field given twice": {"code=CYFR-SECRET&pad=" + pad + "&code=x", false},
 		"too long":            {"code=CYFR-SECRET&pad=" + strings.Repeat("a", formLimit), false},
+		"cut off":             {"code=CYFR-SECRET&pad=" + pad, false},
 	} {
-		k := &keeping{r: strings.NewReader(c.body)}
+		var r io.Reader = strings.NewReader(c.body)
+		if name == "cut off" {
+			r = io.MultiReader(r, cutOff{})
+		}
+		k := &keeping{r: r}
 		f, err := readForm(k)
 		if (err == nil) != c.ok || c.ok && string(f.get("code")) != "CYFR-SECRET" {
 			t.Errorf("%s: read %q, %v", name, f.get("code"), err)

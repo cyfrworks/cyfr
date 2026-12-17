@@ -949,12 +949,21 @@ const formLimit = 16 << 10
 func readForm(r io.Reader) (form, error) {
 	body := make([]byte, formLimit+1)
 	defer clear(body)
-	n, err := io.ReadFull(r, body)
-	switch {
-	case err == nil:
-		return nil, errors.New("a form too long")
-	case !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF):
-		return nil, err
+	// The body ends at the reader's EOF alone: any other error, one that
+	// cut it off among them (io.ErrUnexpectedEOF), refuses the form.
+	n := 0
+	for {
+		m, err := r.Read(body[n:])
+		n += m
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		if n == len(body) {
+			return nil, errors.New("a form too long")
+		}
 	}
 	f := form{}
 	for pair := range bytes.SplitSeq(body[:n], []byte("&")) {

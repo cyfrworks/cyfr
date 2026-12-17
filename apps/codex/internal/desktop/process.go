@@ -48,6 +48,11 @@ const (
 	// signed in locked: main closes all it shows, the rail and the account
 	// window too, and shows the sign-in.
 	TypeSignedOut = "signed-out"
+	// NotSignedIn says an opening of the passkey's page came to nothing,
+	// which the sign-in's page now says: main shows that page again where it
+	// stands, keeping what its page holds, the proof its forms carry among
+	// it. It is no sign-out: the sign-in's pages are the same.
+	TypeNotSignedIn = "not-signed-in"
 	// Account asks main to show the account service's passkey page at url in
 	// the app's window, numbered id: one opening, which main answers once, by
 	// account-done or account-failed of that id.
@@ -118,6 +123,7 @@ var fields = map[string]struct{ required, optional []string }{
 	TypeReady:         {required: []string{"url"}, optional: []string{"rail", "update"}},
 	TypeSignedIn:      {required: []string{"rail"}},
 	TypeSignedOut:     {},
+	TypeNotSignedIn:   {},
 	TypeAccount:       {required: []string{"id", "url"}},
 	TypeHome:          {required: []string{"home", "attempt"}, optional: []string{"proxy"}},
 	TypeOpened:        {required: []string{"home", "attempt"}, optional: []string{"url"}},

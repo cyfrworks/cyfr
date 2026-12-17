@@ -1089,7 +1089,7 @@ func (s *Service) selectHome(run context.Context, epoch uint64, sel *shell.Selec
 func (s *Service) notOpened(run context.Context, epoch uint64, home string, who *signedIn, err error) answer {
 	silent := errors.Is(err, shell.ErrUnavailable) || errors.Is(err, account.ErrUnreachable)
 	if !silent && s.live(epoch) && errors.Is(s.standing(run, who.rec), errTakenOff) {
-		s.shut(nil, errTakenOff.Error())
+		s.shut(true, errTakenOff.Error())
 		_ = s.Accounts.drop(who.rec.Identifier) // its return reads the log again
 	}
 	if !s.live(epoch) {
@@ -1609,22 +1609,19 @@ func (s *Service) HomeReady(home string, attempt uint64) {
 	}
 }
 
-// Lock locks the device in whatever state it is and says so to main:
-// the app's account, whose key only its PIN, its passphrase or the system's
-// prompt opens again (shut), or on a box's screen its shell, which erases
-// its key and every proof a page holds, open channel or
-// not. The time since the last lock ends, so every chooser request
-// begun in it, in discovery or awaiting main's
-// home-ready, publishes nothing more.
+// Lock locks the device in whatever state it is and says so to main: in the
+// app its account, whose key only its PIN, its passphrase or the system's
+// prompt opens again, or with nobody's key open the sign-in under way (shut);
+// on a box's screen its shell, which erases its key and every proof a page
+// holds, open channel or not. The time since the last lock ends, so every
+// chooser request begun in it, in discovery or awaiting main's home-ready,
+// publishes nothing more.
 func (s *Service) Lock(why string) {
-	switch who := s.account(); {
-	case who != nil:
-		s.shut(who.rec, "")
-	case s.Box == "":
-		s.signInAnew()
-	default:
-		s.lock(why, false)
+	if s.Box == "" {
+		s.shut(false, "")
+		return
 	}
+	s.lock(why, false)
 }
 
 // End locks as cyfr ends, whatever ends it, and says nothing to main,
