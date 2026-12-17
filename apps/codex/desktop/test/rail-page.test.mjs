@@ -143,6 +143,8 @@ test("the person signed in is the list's last, one letter whose menu main draws,
   assert.match(page, /<a class="person" id="account" hidden><span class="initial" aria-hidden="true"><\/span><\/a>\n<\/nav>/, "last, and none before the first read")
   assert.match(page, /<footer id="foot"><span id="who" hidden><\/span><a href="\/rail\/signout" id="signout" hidden>Sign out<\/a><a href="\/rail\/update" id="updates">Update CYFR<\/a><\/footer>/)
   assert.doesNotMatch(page, /<h\d|class="mark"/, "no heading")
+  assert.match(style, /#who\{min-width:0;overflow:hidden;text-overflow:ellipsis\}/, "a long @name ends in an ellipsis on the foot")
+  assert.match(style, /#foot a\{[^}]*flex:none/, "and Sign out and Update CYFR keep their whole width")
 })
 
 // main gives the rail it shows a read token of its own by a change of its

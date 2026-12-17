@@ -76,10 +76,13 @@ function opens(name){if(main.box)return;$("choose").hidden=true;$("wait").hidden
 function reopen(at,again){$("address").value=at;$("reopen").hidden=true;opens(called||at);if(!again)say(main.box?"Connecting\u2026":"");joinAt={address:at,kept:true};held(post("/bootstrap/connect",joinAt)).then(a=>{if(a.error&&a.retry&&!main.box){say(a.error+" The app keeps trying.",true);setTimeout(()=>reopen(at,true),3000);return}if(a.error){$("reopen").hidden=false;$("reopen").onclick=()=>reopen(at)}connected(a)})}
 function box(){$("reopen").hidden=true;say("Opening This box\u2026");held(post("/bootstrap/box",{})).then(a=>{if(a.error){$("reopen").hidden=false;$("reopen").onclick=box}connected(a)})}
 // A link's CYFR is joined at its Connect, the person's own press, as the
-// account signed in (me), which the page says while it works. Where a link
-// was not whole, and only there, the page says where to find it again
-// (again).
-function connect(address){const link=/^\s*cyfr:/i.test(address);$("reopen").hidden=true;say(me&&link?"Connecting as "+me+"\u2026":"Connecting\u2026");joinAt={address};held(post("/bootstrap/connect",joinAt)).then(a=>connected(a.unread?{...a,again:again(address)}:a))}
+// account signed in (me), which the page says while it works, on one line
+// however long the name: until the answer, also where the press came before
+// cyfr's first read named the account (pressed). Where a link was not whole,
+// and only there, the page says where to find it again (again).
+let pressed=null;
+function saying(){say(me&&/^\s*cyfr:/i.test(pressed)?"Connecting as "+me+"\u2026":"Connecting\u2026");$("notice").className="one"}
+function connect(address){$("reopen").hidden=true;pressed=address;saying();joinAt={address};held(post("/bootstrap/connect",joinAt)).then(a=>{pressed=null;connected(a.unread?{...a,again:again(address)}:a)})}
 // Where to find a link again, by what its text says it is: a CYFR's own
 // link, which a command prints again on the computer that runs it; an
 // invitation, which only whoever sent it can send again; or, where the text
@@ -90,7 +93,9 @@ return role==="invite"?[" To get a new one, ask whoever invited you."]:role==="s
 // whether its CYFR still runs is not known here, so the page shows the ways
 // on, Set up and start (which sets up again) and Connect among them.
 if(main.connect)opens("");
-state(125).then(a=>{epoch=a.epoch||0;called=a.name||"";me=a.account||"";const of=main.told.map(n=>n.split(" ")[1]).find(Boolean);if(of||a.cyfr)$("address").value=of||a.cyfr;folder(a);const told=main.told.map(n=>n.split(" ")).filter(([n])=>notices[n]).map(([n,of])=>notices[n].replace("{CYFR}",of||"")).join(" ");show(a,told);if(a.setup)run=a.setup.run;if(a.setup&&!a.setup.done)progress(a.setup);else if(main.connect)reopen(main.connect);else if(main.way==="box"&&main.box)box();else if(a.resume&&!told)reopen(a.resume);else if(a.resume_box&&main.box&&!told)box()});
+// A Connect pressed before this first read is answered: the read names the
+// account it joins as, and neither shows nor opens anything else (pressed).
+state(125).then(a=>{epoch=a.epoch||0;called=a.name||"";me=a.account||"";folder(a);if(a.setup)run=a.setup.run;if(pressed!==null){saying();return}const of=main.told.map(n=>n.split(" ")[1]).find(Boolean);if(of||a.cyfr)$("address").value=of||a.cyfr;const told=main.told.map(n=>n.split(" ")).filter(([n])=>notices[n]).map(([n,of])=>notices[n].replace("{CYFR}",of||"")).join(" ");show(a,told);if(a.setup&&!a.setup.done)progress(a.setup);else if(main.connect)reopen(main.connect);else if(main.way==="box"&&main.box)box();else if(a.resume&&!told)reopen(a.resume);else if(a.resume_box&&main.box&&!told)box()});
 $("connect").addEventListener("submit",e=>{e.preventDefault();connect($("address").value)});
 // The address field holds one address, and the app fills in the CYFR shown:
 // a paste into it selects the whole field first, so the browser's own paste

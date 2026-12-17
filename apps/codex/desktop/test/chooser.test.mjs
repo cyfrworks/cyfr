@@ -1237,6 +1237,33 @@ test("a link's Connect joins at once, saying whom it joins as while it works", a
   assert.equal(typed.$("notice").textContent, "Connecting\u2026")
 })
 
+// A Connect pressed before cyfr's first read has answered: once it answers,
+// the page says whom it joins as, and nothing of that read replaces what it
+// says, fills the field, or opens another CYFR, until the Connect's own
+// answer. However long the name, the sentence keeps one line, ending in an
+// ellipsis.
+test("a Connect pressed before the first read says whom it joins as once the read names the account, until its answer", async () => {
+  const LINK = "cyfr://link/1/4000/tcabc"
+  const PRIVATE = "http://h-xeypbemm44chehc5.localhost:4000"
+  const join = {cyfr: PRIVATE, join: {request: "cyfr-join/1/" + "ab".repeat(32), code: "0123456789abcdef", check: "fedcba98", size: 29, path: "M4 4h1v1h-1z"}}
+  let read, answer
+  const {$, went} = await chooser("", new Promise((resolve) => { read = resolve }), OPEN, APP,
+    {setup: {"/bootstrap/connect": [new Promise((resolve) => { answer = resolve })]}})
+  $("address").value = LINK
+  $("connect").fire("submit")
+  await settled()
+  assert.equal($("notice").textContent, "Connecting\u2026", "before the read")
+  read({account: "@ana", cyfr: "https://kept.example.com", resume: "https://kept.example.com"})
+  await settled()
+  assert.deepEqual([$("notice").textContent, $("notice").className, $("address").value, $("connecting").disabled],
+    ["Connecting as @ana\u2026", "one", LINK, true], "the read names the account, and the press is still answered")
+  assert.deepEqual(went.asked, [["/bootstrap/connect", {address: LINK}]], "nothing else asked: the CYFR it would resume is not")
+  answer(join)
+  await settled()
+  assert.deepEqual([$("join").hidden, $("choose").hidden], [false, true], "the Connect's answer shows")
+  assert.match(asset("chooser.css"), /#notice\.one\{white-space:nowrap;overflow:hidden;text-overflow:ellipsis\}/, "one line, however long the name")
+})
+
 test("a request the clipboard refuses says so, to copy it by hand", async () => {
   const join = {cyfr: "http://h-xeypbemm44chehc5.localhost:4000", join: {request: "cyfr-join/1/" + "ab".repeat(32), code: "0123456789abcdef",
     check: "fedcba98", size: 29, path: "M4 4h1v1h-1z"}}
@@ -1328,7 +1355,7 @@ test("a refused link's sentence draws in the warning colour, and one that says n
   const {$} = await chooser("", {}, refused)
   $("address").value = "cyfr://not-one"
   $("connect").fire("submit")
-  assert.deepEqual([$("notice").textContent, $("notice").className], ["Connecting…", ""])
+  assert.deepEqual([$("notice").textContent, $("notice").className], ["Connecting…", "one"], "one line, no warning")
   await settled()
   assert.deepEqual([$("notice").textContent, $("notice").className, $("notice").children], [refused.error, "bad", []],
     "a refusal of no link's text says nothing of where to find it")
