@@ -1,4 +1,6 @@
-main{display:grid;min-height:100vh}.or:has(#here[hidden]){display:none}
+/* One column as wide as the window: nothing on it, a long @name not
+   either, widens the page. */
+main{display:grid;grid-template-columns:minmax(0,1fr);min-height:100vh}.or:has(#here[hidden]){display:none}
 .stage{align-self:center;justify-self:center;box-sizing:border-box;width:100%;max-width:34rem;padding:48px 24px;display:flex;flex-direction:column}
 /* What Connect answers is said right under its field, above what follows the
    form; every other screen says its sentence under it. */

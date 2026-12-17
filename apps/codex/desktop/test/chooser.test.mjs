@@ -1262,6 +1262,7 @@ test("a Connect pressed before the first read says whom it joins as once the rea
   await settled()
   assert.deepEqual([$("join").hidden, $("choose").hidden], [false, true], "the Connect's answer shows")
   assert.match(asset("chooser.css"), /#notice\.one\{white-space:nowrap;overflow:hidden;text-overflow:ellipsis\}/, "one line, however long the name")
+  assert.match(asset("chooser.css"), /main\{display:grid;grid-template-columns:minmax\(0,1fr\);/, "and the page no wider than the window for it")
 })
 
 test("a request the clipboard refuses says so, to copy it by hand", async () => {
