@@ -978,7 +978,7 @@ test("Ways in shows how the folder's CYFR is reached, shows the change pressed, 
 // the change read it, and a refused change keeps what the last look read.
 test("Ways in shows the link with its QR code, and its switch turns it off as a change shown first", async () => {
   const kinds = [{kind: "none", who: "only this computer"}]
-  const line = "In the CYFR app, press Connect, then scan this code or paste the link:"
+  const line = "In the CYFR app, under Connect to CYFR Server, scan this code or paste the link:"
   const on = {state: "on", line, text: "cyfr://link/1/4000/abc", size: 25, path: "M4 4h1v1h-1z"}
   const now = {kind: "none", private: "http://h-xeypbemm44chehc5.localhost:4000", kinds, link: on}
   const preview = ["CYFR will be reached from this computer.", "  Link for the CYFR app: on → off"]
@@ -1025,7 +1025,7 @@ test("Ways in shows the link with its QR code, and its switch turns it off as a 
 // QR code gone, and the switch turns it on.
 test("Ways in says the link as a refused change finds it, when the link moved since the preview", async () => {
   const kinds = [{kind: "none", who: "only this computer"}]
-  const on = {state: "on", line: "In the CYFR app, press Connect, then scan this code or paste the link:", text: "cyfr://link/1/4000/abc", size: 25, path: "M4 4h1v1h-1z"}
+  const on = {state: "on", line: "In the CYFR app, under Connect to CYFR Server, scan this code or paste the link:", text: "cyfr://link/1/4000/abc", size: 25, path: "M4 4h1v1h-1z"}
   const now = {kind: "none", private: "http://h-xeypbemm44chehc5.localhost:4000", kinds, link: on}
   const refused = "The link for the CYFR app is off already. Nothing was changed."
   const {$} = await chooser("", {folder: "/home/ada/cyfr", found: true}, {}, APP, {docker: [{docker: {ready: true}}],
@@ -1331,16 +1331,15 @@ test("a link's request whose relay this computer cannot reach says so beside it"
 // The Connect page is one column, the same with no CYFR and with some (the
 // sketch's): its title, the user's own, is the one the rail's + is named by;
 // where the link comes from, the field and Connect, a QR code read instead,
-// and, under a line, a setup on this computer. Connect is the button the
-// terminal names (cmd/link.go linkShown: "In the CYFR app, press Connect,
-// then …"). That cyfr access link show prints the link again is said where a
-// link did not work, and only there.
+// and, under a line, a setup on this computer. The terminal names the page
+// by that title (cmd/link.go linkShown: "In the CYFR app, under Connect to
+// CYFR Server, …"). That cyfr access link show prints the link again is said
+// where a link did not work, and only there.
 test("the Connect page is one column: its title, where the link comes from, the field, a QR code, and a setup on this computer", () => {
-  const pressed = [...readFileSync(new URL("../../cmd/link.go", import.meta.url), "utf8")
-    .matchAll(/"In the CYFR app, press (\w+), then /g)].map(([, button]) => button)
-  assert.ok(pressed.length > 0, "the terminal's sentence names a button")
-  const form = page.match(/<form id="connect">[\s\S]*?<\/form>/)?.[0] ?? ""
-  for (const button of new Set(pressed)) assert.match(form, new RegExp(`<button>${button}</button>`), "the form's button is the one the terminal names")
+  const named = [...readFileSync(new URL("../../cmd/link.go", import.meta.url), "utf8")
+    .matchAll(/"In the CYFR app, under ([^,"]+), /g)].map(([, title]) => title)
+  assert.equal(named.length, 2, "the terminal's sentence names the page, with a code and without")
+  for (const title of new Set(named)) assert.match(page, new RegExp(`<h1>${title}</h1>`), "by the page's title")
   const choose = page.match(/<section id="choose">[\s\S]*?<\/section>/)?.[0] ?? ""
   assert.equal(words(choose), "Connect to CYFR Server Paste the link cyfr up gave you, or an invitation. Connect " +
     "Have a QR code instead? Use the camera or choose a picture . Try again Don't have one? Set one up on this computer")
