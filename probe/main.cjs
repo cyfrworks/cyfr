@@ -5,7 +5,8 @@
 // user gesture, as a page that asks at once as it opens does.
 const {app, BaseWindow, BrowserWindow, WebContentsView, session} = require("electron")
 const {execFile} = require("child_process")
-const fs = require("fs")
+const http = require("http")
+let OWN = ""
 
 const PAGE = "https://cyfr.run/account/add"
 const SECURE = {sandbox: true, contextIsolation: true, nodeIntegration: false}
@@ -59,7 +60,7 @@ async function views(ses, name, focus) {
   const own = new WebContentsView({webPreferences: SECURE})
   f.contentView.addChildView(own)
   own.setBounds({x: 0, y: 0, width: 900, height: 700})
-  await own.webContents.loadURL("data:text/html;charset=utf-8," + encodeURIComponent("<button style='width:300px;height:200px'>Use your passkey</button>"))
+  await own.webContents.loadURL(OWN)
   f.show()
   f.focus()
   own.webContents.focus()
@@ -80,6 +81,10 @@ async function views(ses, name, focus) {
 }
 
 app.whenReady().then(async () => {
+  setTimeout(() => { log({error: "the probe ran out of time"}); app.exit(1) }, 150000)
+  const server = http.createServer((_, res) => { res.setHeader("content-type", "text/html"); res.end("<button style='width:300px;height:200px'>Use your passkey</button>") })
+  await new Promise((r) => server.listen(0, "127.0.0.1", r))
+  OWN = `http://127.0.0.1:${server.address().port}/`
   if (process.platform === "darwin") app.configureWebAuthn({platformPasskeys: true})
   const ses = session.fromPartition("probe")
   ses.setUserAgent(ses.getUserAgent() + " CYFR-App/1")
