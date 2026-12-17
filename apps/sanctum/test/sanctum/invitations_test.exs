@@ -92,7 +92,9 @@ defmodule Sanctum.InvitationsTest do
     hash
   end
 
-  # A person whose keys another CYFR holds, known here by their identifier.
+  # A person whose keys another CYFR holds, known here by their identifier
+  # and no longer admitted: removed, their allow gone, as the known person
+  # an invitation brings back is.
   defp remote!(name \\ nil) do
     n = System.unique_integer([:positive])
     identifier = "per_" <> Prima.Digest.sha256_hex("invitations-remote-#{n}")
@@ -114,6 +116,8 @@ defmodule Sanctum.InvitationsTest do
       {:ok, _} = Arca.Users.update(Prima.Actor.system(instance()), user.id, %{namespace: name})
     end
 
+    [%{id: allow}] = door(identifier)
+    {:ok, _gone} = Sanctum.Door.Store.remove(instance(), allow, "allow")
     Map.put(user, :identifier, identifier)
   end
 
@@ -850,6 +854,10 @@ defmodule Sanctum.InvitationsRaceTest do
           head_hash: Prima.Digest.sha256("head-" <> identifier)
         })
 
+      # Known here and no longer admitted: removed, as the known person an
+      # invitation brings back is.
+      Arca.Repo.delete_all(from(e in Entry, where: e.value == ^identifier))
+
       {:ok,
        thread: thread, invitation: invitation, hash: hash, carol: carol, identifier: identifier}
     end)
@@ -936,7 +944,11 @@ defmodule Sanctum.InvitationsRaceTest do
         )
       )
 
-    Arca.Repo.delete_all(from(e in Entry, where: e.value in ^[identifier | people]))
+    # Each person's own allow too, which their admission wrote.
+    held =
+      Arca.Repo.all(from(p in PersonIdentity, where: p.user_id in ^people, select: p.identifier))
+
+    Arca.Repo.delete_all(from(e in Entry, where: e.value in ^([identifier | people] ++ held)))
     Arca.Repo.delete_all(from(i in Invitation, where: i.issued_by in ^people))
 
     threads =

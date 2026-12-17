@@ -4369,6 +4369,9 @@ defmodule Aqua.CrewTest do
           })
         end)
 
+      # In this CYFR as an admission leaves them: their account's allow.
+      Sanctum.TestContext.account!(ctx.user_id, instance: instance)
+
       Arca.Test.Actor.ensure_athanor_row(ctx.athanor_id,
         instance: instance,
         owner_user_id: ctx.user_id

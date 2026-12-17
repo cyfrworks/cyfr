@@ -96,6 +96,8 @@ defmodule Arca.WorkspaceSettleRosterTest do
       "a frame's state rows, found by their thread: no turn, row or thread",
     {"Arca.SecurityTransitions", "deny_user/3"} =>
       "a person's seats in shared threads: " <> @shared,
+    {"Arca.SecurityTransitions", "remove_user/3"} =>
+      "a person's seats in shared threads: " <> @shared,
     {"Arca.SharedMessages", "append/3"} => @shared,
     {"Arca.SharedMessages", "insert!/3"} => @shared,
     {"Arca.SharedThreadMembers", "leave/4"} =>

@@ -1960,7 +1960,12 @@ defmodule Arca.CardsTest do
         Arca.SharedThreads.create(Arca.Test.Actor.platform(), %{title: "Plans", created_by: mine})
 
       {:ok, _} =
-        Arca.SharedThreadMembers.seat(Arca.Test.Actor.platform(), thread.id, theirs, mine)
+        Arca.SharedThreadMembers.seat(
+          Arca.Test.Actor.platform(),
+          thread.id,
+          Arca.Test.People.admit!(theirs),
+          mine
+        )
 
       {:ok, actor: actor, other: other, thread: thread, mine: mine, theirs: theirs}
     end
@@ -2118,7 +2123,9 @@ defmodule Arca.CardsTest do
       credential = credential!(other, thread)
       {:ok, _} = Arca.Test.SharedThreads.leave(platform, thread.id, theirs)
       {:ok, _} = Arca.FrameCredentials.revoke(other, credential.id)
-      {:ok, _} = Arca.SharedThreadMembers.seat(platform, thread.id, theirs, mine)
+
+      {:ok, _} =
+        Arca.SharedThreadMembers.seat(platform, thread.id, Arca.Test.People.admit!(theirs), mine)
 
       assert {:error, :revoked} =
                shared_act(other, thread, [change(id, %{"text" => "x"}, 1)], credential)

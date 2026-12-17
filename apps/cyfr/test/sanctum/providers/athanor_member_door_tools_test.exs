@@ -91,8 +91,8 @@ defmodule Sanctum.Providers.AthanorMemberDoorToolsTest do
              "door.#{action} answered"
     end
 
-    # A person stands on an entry naming their account, or on `*`: carol's
-    # names none yet.
+    # A person stands on an entry naming their account, or on `*`: carol's,
+    # removed, names none.
     {:ok, carol} =
       Sanctum.Test.People.linked(%{
         id: "github|https://github.com|carol-#{n}",
@@ -101,6 +101,12 @@ defmodule Sanctum.Providers.AthanorMemberDoorToolsTest do
         verified: true
       })
 
+    {:ok, carol_identifier} = Users.identifier(instance(), carol.id)
+
+    {:ok, %{id: own}} =
+      Arca.Doors.find(Prima.Actor.system(instance()), "identifier", carol_identifier)
+
+    {:ok, _gone} = Sanctum.Door.Store.remove(instance(), own, "allow")
     assert {:error, :not_allowed} = Sanctum.Door.admit_person(instance(), carol)
 
     # The switch lets anyone with the link in.
@@ -560,11 +566,11 @@ defmodule Sanctum.Providers.AthanorMemberDoorToolsTest do
     assert {:ok, %{removed: true, restored: 1, message: removed}} =
              call(operator, "door", %{"action" => "remove", "id" => deny_id, "effect" => "deny"})
 
-    # Letting her back says what does not come back, and, read from the door
-    # after it, that no allow admits her yet.
+    # Letting her back says what does not come back; the allow of her
+    # account, which her admission wrote, admits her again.
     assert removed ==
-             "The entry is removed; they still may not sign in here. Their own athanor is " <>
-               "reopened; thread seats removed by the deny are not restored."
+             "The entry is removed. Their own athanor is reopened; thread seats removed by " <>
+               "the deny are not restored."
 
     assert {:ok, %{status: "active"}} = Users.get(instance(), alice)
     assert {:ok, %{status: "active"}} = Athanors.get(instance(), personal.id)
@@ -710,7 +716,8 @@ defmodule Sanctum.Providers.AthanorMemberDoorToolsTest do
       end
     end
 
-    test "a removal whose sign-out ended the sessions but not the keys says both halves",
+    test "a removal whose ending fails at the keys ends nothing of theirs, and says who was " <>
+           "not signed out",
          %{admin: admin, alice: alice, identifier: identifier} do
       {:ok, athanor} = Athanors.get_by_owner(instance(), alice)
       own = %{Sanctum.TestContext.local() | user_id: alice, athanor_id: athanor.id}
@@ -728,11 +735,12 @@ defmodule Sanctum.Providers.AthanorMemberDoorToolsTest do
         end)
         |> elem(0)
 
-      assert live_sessions(alice) == 0
+      # One ending, one transaction: the sessions stand with the keys.
+      assert live_sessions(alice) == 1
       assert {:ok, _kept} = Sanctum.ApiKey.get(own, "kept")
       assert {:error, %Prima.Refusal{message: message}} = result
-      assert message =~ "#{alice}: signed out, but their API keys could not be retired"
-      assert message =~ "(1 person signed out)"
+      assert message =~ "#{alice} could not be signed out"
+      assert message =~ "(0 people signed out)"
     end
 
     test "a reconcile counts the people it could not check, by id, and leaves them signed in",

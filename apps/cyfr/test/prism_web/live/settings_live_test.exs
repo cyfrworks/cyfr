@@ -808,6 +808,10 @@ defmodule PrismWeb.SettingsLiveTest do
   end
 
   test "the people the page could not read are said, never nobody", %{conn: conn} do
+    # The page's session read the door within its bound and is trusted for
+    # it, so the outage below fails the list's own read, not the session's,
+    # which asks the same door.
+    Prima.Test.Env.put_app_env(:sanctum, :caller_memo_ttl_ms, 600_000)
     ops = test_user()
     {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
     Sanctum.Test.People.admit!(ops.user_id)
@@ -889,18 +893,26 @@ defmodule PrismWeb.SettingsLiveTest do
 
   test "a list that could not be read says so with the refusal's sentence, never that there is none",
        %{conn: conn} do
+    # The page's session read the door at its mount and is trusted within
+    # its bound, so the outage fails the lists' own reads, not the
+    # session's, which asks the same door.
+    Prima.Test.Env.put_app_env(:sanctum, :caller_memo_ttl_ms, 600_000)
     ops = test_user()
     {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
+    {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings/people")
 
     Arca.Repo.query!("ALTER TABLE invitations RENAME TO invitations_unavailable")
     Arca.Repo.query!("ALTER TABLE server_allowlist RENAME TO server_allowlist_unavailable")
 
-    ExUnit.CaptureLog.capture_log(fn ->
-      {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings/people")
-      send(self(), {:view, view})
-    end)
-
-    assert_received {:view, view}
+    try do
+      ExUnit.CaptureLog.capture_log(fn ->
+        send(view.pid, :load)
+        render(view)
+      end)
+    after
+      Arca.Repo.query!("ALTER TABLE invitations_unavailable RENAME TO invitations")
+      Arca.Repo.query!("ALTER TABLE server_allowlist_unavailable RENAME TO server_allowlist")
+    end
 
     assert has_element?(
              view,

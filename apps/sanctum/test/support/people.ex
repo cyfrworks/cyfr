@@ -11,7 +11,8 @@ defmodule Sanctum.Test.People do
   without the installation guard, so a fixture's first person is no
   administrator and needs no setup person before it. Every person here is
   admitted as an admission leaves them, by the allow of their own account
-  (`Arca.Doors.admitted_people/0`), which a test removes to put them out. `remote/2` is a person admitted by an
+  (`Arca.Doors.admitted_people/0`), written with that account, which a
+  test removes to put them out. `remote/2` is a person admitted by an
   account the test names, and `athanor!/1` reads a person's own athanor.
   `first!/1` is the installation's administrator, made by the setup
   admission's own mint (`Arca.Users.mint/3`), so the platform
@@ -32,8 +33,7 @@ defmodule Sanctum.Test.People do
   with admission `open`, their account (`Sanctum.TestContext.account!/1`)
   and their own athanor (`Sanctum.Provisioning.mint_personal/2`, past the
   caps), in one transaction, with the email, its verification (`true`,
-  `false`, or nil for none), the name `info` carries and the allow of
-  their account. Answers `{:ok, user}`, the row as
+  `false`, or nil for none) and the name `info` carries. Answers `{:ok, user}`, the row as
   `Sanctum.Tenancy.Users.get/2` reads it.
   """
   @spec linked(map()) :: {:ok, Sanctum.Tenancy.Users.user()}
@@ -144,11 +144,11 @@ defmodule Sanctum.Test.People do
         admission: "setup",
         setup: Prima.Digest.sha256_hex(token),
         also: fn person ->
-          account = Sanctum.TestContext.account!(person.id)
+          _account = Sanctum.TestContext.account!(person.id)
 
           with {:ok, _athanor} <-
                  Sanctum.Provisioning.mint_personal(Sanctum.TestContext.bound_instance(), person),
-               do: allowed!(account.identifier, person.id, "setup")
+               do: :ok
         end
       )
 
@@ -158,12 +158,12 @@ defmodule Sanctum.Test.People do
 
   defp mint(info) do
     insert(info, "open", fn person ->
-      account = Sanctum.TestContext.account!(person.id)
+      _account = Sanctum.TestContext.account!(person.id)
 
       {:ok, _athanor} =
         Sanctum.Provisioning.mint_personal(Sanctum.TestContext.bound_instance(), person)
 
-      allowed!(account.identifier, person.id, "came in while anyone could join")
+      :ok
     end)
   end
 

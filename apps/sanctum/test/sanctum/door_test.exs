@@ -574,7 +574,11 @@ defmodule Sanctum.DoorTest do
       assert {:error, :denied} = Door.admit_person(instance(), carol)
 
       assert {:error, {:invalid_argument, _}} = door("deny", "@ops")
-      refute Enum.any?(elem({:ok, _} = Store.list(instance()), 1), &(&1.value == o))
+
+      refute Enum.any?(
+               elem({:ok, _} = Store.list(instance()), 1),
+               &(&1.value == o and &1.effect == "deny")
+             )
     end
 
     test "each write states the label anew: another handle relabels, the identifier clears it",

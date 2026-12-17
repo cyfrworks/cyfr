@@ -75,7 +75,9 @@ defmodule Arca.Test.Shares do
 
   @doc """
   A shared thread its first member (a person id) made, with the others
-  seated in it by them.
+  seated in it by them, each admitted at the door first
+  (`Arca.Test.People.admit!/1`), as a seat takes only a person in this
+  CYFR.
   """
   @spec thread!([String.t(), ...]) :: map()
   def thread!([first | others]) do
@@ -83,7 +85,13 @@ defmodule Arca.Test.Shares do
       Arca.SharedThreads.create(server(), %{title: "T#{uniq()}", created_by: first})
 
     for user_id <- others do
-      {:ok, _seat} = Arca.SharedThreadMembers.seat(server(), thread.id, user_id, first)
+      {:ok, _seat} =
+        Arca.SharedThreadMembers.seat(
+          server(),
+          thread.id,
+          Arca.Test.People.admit!(user_id),
+          first
+        )
     end
 
     thread

@@ -623,6 +623,7 @@ defmodule Sanctum.Test.DirectoryServer do
     import Ecto.Query, only: [from: 2]
 
     instance = Arca.Test.SuiteBoot.instance()
+    Sanctum.TestContext.held_out!(user_id)
     Arca.Repo.delete_all(from(p in Arca.Schemas.PersonIdentity, where: p.user_id == ^user_id))
 
     {:ok, _row} =

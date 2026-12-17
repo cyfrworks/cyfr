@@ -2105,6 +2105,7 @@ defmodule Cyfr.Boundaries do
       link: 1,
       reach: 2,
       reconcile: 2,
+      refusal: 2,
       request_key: 1,
       secret?: 1,
       track: 3,

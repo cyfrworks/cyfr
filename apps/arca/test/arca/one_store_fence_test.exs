@@ -52,7 +52,10 @@ defmodule Arca.OneStoreFenceTest do
     b = person_actor("ath_b", bob)
 
     {:ok, joined} = SharedThreads.create(server(), %{title: "Family", created_by: bob})
-    {:ok, _seat} = SharedThreadMembers.seat(server(), joined.id, ann, bob)
+
+    {:ok, _seat} =
+      SharedThreadMembers.seat(server(), joined.id, Arca.Test.People.admit!(ann), bob)
+
     {:ok, never} = SharedThreads.create(server(), %{title: "Bob's own", created_by: bob})
 
     {:ok,
@@ -1236,9 +1239,8 @@ defmodule Arca.OneStoreFenceTest do
   # Ann as a share's creator: a person who stands, and her athanor her own,
   # as a share is made from a person's own athanor alone. The sandbox's
   # rollback restores the seeded row.
+  # Ann's row is her admission's, made in the setup.
   defp i_owner!(%{ann: ann, a: a}) do
-    Arca.Test.Shares.person!(%{id: ann})
-
     Arca.Repo.get!(Athanor, a.athanor_id)
     |> Ecto.Changeset.change(owner_user_id: ann)
     |> Arca.Repo.update!()
@@ -1275,8 +1277,9 @@ defmodule Arca.OneStoreFenceTest do
 
       i_fenced(
         [
-          {"seat/5", &SharedThreadMembers.seat(server(), &1, newcomer, ann), {:error, :not_found},
-           &match?({:ok, %{user_id: ^newcomer, status: "active"}}, &1)},
+          {"seat/5",
+           &SharedThreadMembers.seat(server(), &1, Arca.Test.People.admit!(newcomer), ann),
+           {:error, :not_found}, &match?({:ok, %{user_id: ^newcomer, status: "active"}}, &1)},
           # Removes the seat seat/5's control wrote.
           {"remove/4", &SharedThreadMembers.remove(server(), &1, newcomer, ann),
            {:error, :not_found}, &match?({:ok, %{seat: %{user_id: ^newcomer}}}, &1)},

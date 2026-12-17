@@ -305,15 +305,14 @@ defmodule PrismWeb.ToolSeamTest do
       ~w(thread.today shared_thread.create shared_thread.add shared_thread.pair),
     "apps/cyfr/lib/prism_web/live/shared_thread_live.ex" =>
       ~w(shared_thread.post shared_thread.attach shared_thread.add shared_thread.remove
-         shared_thread.withdraw shared_thread.rename shared_thread.archive shared_thread.leave
-         invitation.create)
+         shared_thread.rename shared_thread.archive shared_thread.leave invitation.create)
   }
 
   # A write that goes around the tool: the shared threads' authority's own
   # writes, or a thread store's.
   @bypass [
-    ~r/SharedThreads\.(create|pair|add|post|rename|archive|unarchive|leave|remove|withdraw)\(/,
-    ~r/(Threads|ThreadStorage|SharedThreadMembers|SharedMessages)\.(create|daily|append|delete|seat|invite|leave|remove|withdraw)\(/
+    ~r/SharedThreads\.(create|pair|add|post|rename|archive|unarchive|leave|remove)\(/,
+    ~r/(Threads|ThreadStorage|SharedThreadMembers|SharedMessages)\.(create|daily|append|delete|seat|leave|remove)\(/
   ]
 
   test "the chat's turn writes go through the thread tool" do
