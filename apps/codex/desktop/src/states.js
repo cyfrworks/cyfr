@@ -255,7 +255,7 @@ export const ACTS = {
     to: (s, e) => railFree(s) && railWays(s).includes(railPress(e.url)?.act),
     then: (s, e) => {
       const act = railPress(e.url).act
-      return {...away(s, act === "connect" ? {} : {way: act}), allow: false}
+      return {...away(s, {way: act === "connect" ? "add" : act}), allow: false}
     }},
   // Update CYFR, on the rail's foot, signed in or not, or its row on the
   // box's screen: its window over the content, the CYFR open left as it is.

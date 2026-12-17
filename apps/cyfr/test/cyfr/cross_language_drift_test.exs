@@ -556,8 +556,11 @@ defmodule Cyfr.CrossLanguageDriftTest do
        ~w(assignments decode_home_refused decode_refused encode encode_home home_over_bound instances over_bound)}
     ],
     "invitation_qr.json" => [
+      {"apps/codex/desktop/test/chooser.test.mjs", ~w(codes)},
+      {"apps/codex/internal/desktop/invitation_test.go", ~w(codes)},
       {"apps/cyfr/assets/test/invitation_qr/invitation_qr.test.mjs", ~w(codes)},
-      {"apps/cyfr/test/prism_web/qr_test.exs", ~w(codes)}
+      {"apps/cyfr/test/prism_web/qr_test.exs", ~w(codes)},
+      {"tests/desktop-proof/connect/proof.js", ~w(codes)}
     ],
     "json_form.json" => [
       {"apps/codex/cmd/run_test.go", ~w(types)},

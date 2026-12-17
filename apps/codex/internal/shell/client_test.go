@@ -640,3 +640,25 @@ func TestAClientTakenOffWhoseCodePausesReadsTheCodesAnswer(t *testing.T) {
 		t.Fatalf("the paused code was not kept for later: %q", again.cfg.Invitation)
 	}
 }
+
+// A certified device whose invitation the CYFR refuses for good, and whose
+// certificate it no longer takes (its standing ended there meanwhile), says
+// hello afresh without the code, the door deciding: let in again, it opens
+// with a new certificate, and the person reads what came of the code.
+func TestACertificateEndedBehindARefusedCodeSaysHelloAfresh(t *testing.T) {
+	home := newFakeHome(t)
+	home.invitation = randomB64(32)
+	home.invitationForAnother = true
+	clients := &memoryClients{}
+	sh := device(t, home, t.TempDir(), clients, "")
+	p := enrolled(t, home, sh)
+	sh.Lock("")
+	home.endStanding()
+	sh.cfg.Invitation = home.invitation
+	sh.Unlock(t.Context(), []byte(string(p)))
+	hellos := home.hellosSeen()
+	if !sh.Unlocked() || !strings.Contains(sh.View().Notice, "only for @ada") || len(hellos) != 3 ||
+		hellos[2]["admission"] != nil {
+		t.Fatalf("unlocked %v, said %q, hellos %v", sh.Unlocked(), sh.View().Notice, hellos)
+	}
+}

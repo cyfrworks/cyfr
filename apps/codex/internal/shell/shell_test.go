@@ -166,8 +166,15 @@ func (b *box) post(path string, fields url.Values) *httptest.ResponseRecorder {
 }
 
 func (b *box) page() string {
-	return html.UnescapeString(b.do(http.MethodGet, "/", "", nil).Body.String())
+	return read(b.do(http.MethodGet, "/", "", nil).Body.String())
 }
+
+// handleSpan is an @name the pages keep on one line (handles).
+var handleSpan = regexp.MustCompile(`<span class="handle">([^<]*)</span>`)
+
+// read is a page's text as its sentences read: entities unescaped and each
+// @name's span around it gone.
+func read(page string) string { return html.UnescapeString(handleSpan.ReplaceAllString(page, "$1")) }
 
 var refreshShape = regexp.MustCompile(`http-equiv="refresh" content="[0-9]+;url=([^"]+)"`)
 
@@ -197,7 +204,7 @@ func (b *box) hides(what string) {
 	}
 }
 
-func body(w *httptest.ResponseRecorder) string { return html.UnescapeString(w.Body.String()) }
+func body(w *httptest.ResponseRecorder) string { return read(w.Body.String()) }
 
 // otherPassphrase is a well-formed passphrase that is not p.
 func otherPassphrase(t *testing.T, p string) string {
@@ -1168,7 +1175,7 @@ func TestChannel_AnEndedStandingLocksTheBox(t *testing.T) {
 	p := setUpAndOpen(t, home, b)
 	home.revoke()
 	b.hides("an ended standing")
-	if b.shell.Unlocked() || b.restarts.Load() != 1 || !strings.Contains(b.page(), "it was removed, CYFR does not admit your account") {
+	if b.shell.Unlocked() || b.restarts.Load() != 1 || !strings.Contains(b.page(), "you are no longer in it, this device was taken off it") {
 		t.Fatal("an ended standing did not lock the box")
 	}
 	// The record is written once the screen is hidden, as the lock ends.
@@ -1180,7 +1187,7 @@ func TestChannel_AnEndedStandingLocksTheBox(t *testing.T) {
 	home.members = map[string]bool{}
 	home.mu.Unlock()
 	b.post("/unlock", url.Values{"secret": {p}})
-	if !strings.Contains(b.page(), "it was removed, CYFR does not admit your account") || b.shell.Unlocked() {
+	if !strings.Contains(b.page(), "you are no longer in it, this device was taken off it") || b.shell.Unlocked() {
 		t.Fatal("a box the door refuses unlocked")
 	}
 	home.mu.Lock()
@@ -1372,7 +1379,7 @@ func TestUnlock_ARefusedProofKeepsTheCertificateAndSaysNoHello(t *testing.T) {
 // Whatever answers in CYFR's place and takes no certificate gets one hello
 // an unlock, carrying no capability: the refusal after it ends the unlock.
 func TestUnlock_ACYFRThatTakesNoCertificateGetsOneHello(t *testing.T) {
-	for code, said := range map[websocket.StatusCode]string{4401: "CYFR did not accept this device's proof.", 4403: "CYFR does not take this device now"} {
+	for code, said := range map[websocket.StatusCode]string{4401: "CYFR did not accept this device's proof.", 4403: "CYFR does not open for you now"} {
 		t.Run(fmt.Sprint(int(code)), func(t *testing.T) {
 			home := newFakeHome(t)
 			b := newBox(t, home, t.TempDir())
@@ -1404,7 +1411,7 @@ func TestChannel_AStandingEndedUnannouncedEndsAtTheNextReport(t *testing.T) {
 	setUpAndOpen(t, home, b)
 	home.endStanding()
 	b.hides("a standing ended unannounced")
-	if b.shell.Unlocked() || !strings.Contains(b.page(), "it was removed, CYFR does not admit your account") {
+	if b.shell.Unlocked() || !strings.Contains(b.page(), "you are no longer in it, this device was taken off it") {
 		t.Fatal("a standing ended unannounced did not lock the box at its next report")
 	}
 	// The record is written once the screen is hidden, as the lock ends.
@@ -2331,5 +2338,23 @@ func TestPasskey_AnIncompleteWaitingRequestIsNotOffered(t *testing.T) {
 				t.Error("offered an incomplete request")
 			}
 		})
+	}
+}
+
+// No @name breaks over two lines at its hyphen: the pages keep each whole,
+// in a heading and in a sentence, and their styles say so.
+func TestPages_AnAtNameIsKeptWhole(t *testing.T) {
+	if got := handles("Someone has @w22838c-iris already, not <b>."); got !=
+		`Someone has <span class="handle">@w22838c-iris</span> already, not &lt;b&gt;.` {
+		t.Fatalf("handles answered %s", got)
+	}
+	home := newFakeHome(t)
+	b := newBox(t, home, t.TempDir())
+	b.setUp("ada-b")
+	home.accounts.Hold("ada-b", "per_"+strings.Repeat("0", 64))
+	b.post("/saved", nil)
+	raw := b.do(http.MethodGet, "/", "", nil).Body.String()
+	if !strings.Contains(raw, `<span class="handle">@ada-b</span>`) || !strings.Contains(style, ".handle{white-space:nowrap}") {
+		t.Fatalf("the page keeps no @name whole:\n%s", raw)
 	}
 }

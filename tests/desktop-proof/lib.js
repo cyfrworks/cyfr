@@ -24,7 +24,7 @@
 
 import {spawn} from "node:child_process"
 import {createHash} from "node:crypto"
-import {appendFileSync, readFileSync, readdirSync, writeFileSync} from "node:fs"
+import {appendFileSync, chmodSync, mkdirSync, readFileSync, readdirSync, writeFileSync} from "node:fs"
 import path from "node:path"
 
 import {BaseWindow, BrowserWindow, Menu, app, dialog, net, powerMonitor, session} from "electron"
@@ -375,6 +375,29 @@ export const accountShown = () => js(rail().webContents, `document.querySelector
 export async function submitConnect(wc) {
   await js(wc, `document.querySelector("#address").value = ${literal(HOME)};
     document.querySelector("#connect").requestSubmit()`)
+}
+
+// Pictures of what a person sees, for a run on one's own machine alone
+// (home.sh's PROOF_SHOTS): the page in the content view at a desk's width
+// and at a phone's, written to OUT/shots as NAME-desk.png and
+// NAME-phone.png, the app's window put back as it was. Unset, nothing.
+export async function shot(name, w) {
+  if (!process.env.PROOF_SHOTS) return
+  const f = frame()
+  const was = f.getContentSize()
+  // The folder is the client user's, in OUT, which the host removes as
+  // the run ends (home.sh): open to all, as OUT is, so that it can.
+  const shots = path.join(OUT, "shots")
+  mkdirSync(shots, {recursive: true})
+  chmodSync(shots, 0o777)
+  for (const [size, [width, height]] of [["desk", [1280, 800]], ["phone", [420, 860]]]) {
+    f.setContentSize(width, height)
+    await sleep(600) // sleep-ok: the page is laid out again at its new size before its picture
+    const image = await w.webContents.capturePage()
+    writeFileSync(path.join(shots, `${name}-${size}.png`), image.toPNG())
+  }
+  f.setContentSize(...was)
+  await sleep(300) // sleep-ok: the page is laid out again at its own size before the proof goes on
 }
 
 export async function chooserWindow() {

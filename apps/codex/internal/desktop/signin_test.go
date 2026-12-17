@@ -250,7 +250,13 @@ func none(asked url.Values) string { return "none&attempt=" + asked.Get("attempt
 
 // page is what the app's content shows with no CYFR open, as a person reads
 // its words.
-func (a *app) page() string { return html.UnescapeString(a.get("/").Body.String()) }
+func (a *app) page() string {
+	return html.UnescapeString(handleSpan.ReplaceAllString(a.get("/").Body.String(), "$1"))
+}
+
+// handleSpan is an @name the pages keep on one line (shell's handles):
+// page reads the sentence around it as it reads.
+var handleSpan = regexp.MustCompile(`<span class="handle">([^<]*)</span>`)
 
 // refusedOn waits for a sign-in that came to nothing, which main is told as
 // that and no sign-out, and answers its page.

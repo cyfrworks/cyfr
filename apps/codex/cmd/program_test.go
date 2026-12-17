@@ -289,7 +289,7 @@ func TestUpdateRefusesBeforeAnyRequest(t *testing.T) {
 	s = newProgramScenario(t, "0.6.0-alpha.1", "")
 	s.latestErr = release.ErrNoRelease
 	out, err := s.run(updateOptions{})
-	if err != nil || !strings.Contains(out, "No release of CYFR is published yet, so this cyfr (0.6.0-alpha.1) stays.\n") || !strings.Contains(out, programOnlyHere(t)) {
+	if err != nil || !strings.Contains(out, "No newer release of CYFR is published, so this cyfr (0.6.0-alpha.1) stays.\n") || !strings.Contains(out, programOnlyHere(t)) {
 		t.Errorf("no published release answered %v:\n%s", err, out)
 	}
 	s.unchanged()

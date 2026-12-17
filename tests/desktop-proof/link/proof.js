@@ -12,13 +12,16 @@
 // connection of its through the link. Last, People there makes an
 // invitation, shown as this CYFR's link with its QR code, and the app,
 // forgotten here again and given that link, joins with a key the CYFR never
-// saw: Prism opens, nothing asked.
+// saw: Prism opens, nothing asked. That installation removed under Devices,
+// the CYFR pressed on the rail is said in one sentence, its request under it;
+// and an invitation's link for a browser or a phone, x.test's address with
+// /invite#<code>, given on Connect, opens Prism at that address.
 
 import {net} from "electron"
 
 import {connectTo, makeAccount, prismAt, signInByPhone, toDevices} from "../account.js"
-import {LOOPBACK, NAME, answerWith, appWindows, atBootstrap, atDevice, childOfFrame, chooserWindow, history, inputs, js, literal, pickFromMenus, press,
-  questions, reachedSince, row, rows, run, secondClient, seen, select, submit, waitFor} from "../lib.js"
+import {HOME, LOOPBACK, NAME, answerWith, appWindows, atBootstrap, atDevice, childOfFrame, chooserWindow, contentAt, history, inputs, js, literal,
+  pickFromMenus, press, questions, reachedSince, row, rows, run, secondClient, seen, select, shot, submit, waitFor} from "../lib.js"
 
 const LINK = inputs.link
 const SETUP_LINK = `${LINK}/setup#${inputs.setup_token}`
@@ -192,6 +195,85 @@ async function linkPhase() {
   row("invited", askedSince(from).length === 0,
     "an invitation's link opens Prism at the CYFR's private address in an app whose key it never saw, nothing asked",
     {asked: askedSince(from), at: w.webContents.getURL().split(/[?#]/)[0]})
+
+  // not_open_now: the installation that invitation listed, removed under
+  // Devices at x.test's browser address and confirmed on this device, is
+  // let in no more. Pressed on the rail, the CYFR at the private address is
+  // said in one sentence, that it does not open for you now, off or out of
+  // reach or you no longer in it, whoever runs it able to say which and to
+  // invite you again, the request under it; Cancel says the same.
+  await select(HOME)
+  w = await prismAt(HOME)
+  await toDevices(w)
+  await waitFor(() => js(w.webContents, `!!document.querySelector('[data-test="pairing-install-entry"]')`), "Devices")
+  // The invitation's installation is the one listed since the approval.
+  let names = []
+  const invitedInstall = await waitFor(async () => {
+    names = await installs()
+    const fresh = names.filter((n) => !allowed.includes(n))
+    return fresh.length === 1 ? fresh[0] : null
+  }, "the invited installation on Devices").catch((e) => { throw new Error(`${e.message}: ${JSON.stringify(names)}`) })
+  await js(w.webContents, `(() => {
+    let e = [...document.querySelectorAll('[data-test="device-name"]')].find((x) => x.textContent.trim() === ${literal(invitedInstall)})
+    while (e && !e.querySelector?.('[data-test="pairing-remove"]')) e = e.parentElement
+    e.querySelector('[data-test="pairing-remove"]').click(); return 1 })()`)
+  await waitFor(() => js(w.webContents, `!!document.querySelector('[data-test="confirm-device"]:not([aria-disabled="true"])')`), "Confirm on this device")
+  await js(w.webContents, `document.querySelector('[data-test="confirm-device"]').click(); 1`)
+  const confirmRemove = await waitFor(() => appWindows().find((x) => childOfFrame(x) && x.webContents.getURL().startsWith(LOOPBACK + "/confirm")),
+    "the device's confirmation window")
+  await waitFor(() => js(confirmRemove.webContents, `!!document.querySelector('form[action="/confirm/decide"]')`), "the confirmation page")
+  await submit(confirmRemove.webContents, "/confirm/decide", {secret: passphrase}, 'button[value="confirm"]')
+  await waitFor(() => js(w.webContents, `[...document.querySelectorAll('[data-test="pairing-allow-again"]')].length > 0`), "the installation removed")
+  await select(PRIVATE)
+  const chooser = await contentAt(atBootstrap, "the chooser")
+  const notOpen = await waitFor(() => js(chooser.webContents, `document.querySelector("#join").hidden || document.querySelector("#silent").hidden ? null : ({
+    title: document.querySelector("#join h1").textContent.replace(/\\s+/g, " ").trim(),
+    sentence: document.querySelector("#silent").textContent, request: document.querySelector("#request").textContent,
+    qr: !!document.querySelector("#qr svg path")?.getAttribute("d"), invited: !document.querySelector("#invited").hidden,
+    error: document.querySelector("#notice").textContent})`), "the CYFR that does not open now", 60_000)
+  await shot("not-open-now", chooser)
+  await js(chooser.webContents, `document.querySelector("#unjoin").click(); 1`)
+  const cancelled = await waitFor(() => js(chooser.webContents, `document.querySelector("#notice").textContent || null`), "Cancel's words")
+  const one = "It is off or out of reach, or you are no longer in it. Whoever runs it can tell you which, and invite you again."
+  row("not_open_now", !!invitedInstall && notOpen.title === `The CYFR at ${PRIVATE} does not open for you now` && notOpen.sentence === one &&
+    /^cyfr-join\/1\/[0-9a-f]{64}$/.test(notOpen.request) && notOpen.qr && !notOpen.invited && notOpen.error === "" &&
+    cancelled === `The CYFR at ${PRIVATE} does not open for you now. ${one}`,
+  "an installation removed under Devices, pressed on the rail, is said in one sentence, its request under it, and Cancel says the same",
+  {removed: invitedInstall, ...notOpen, cancelled})
+
+  // browser_invitation: People at x.test's browser address makes another
+  // invitation, whose link for a browser or a phone is that address with
+  // /invite#<code>. Given on Connect, with x.test's browser address
+  // forgotten here, it opens Prism at that address, nothing asked: the code
+  // went with the app's first hello there, and in no request x.test's front
+  // saw.
+  await select(HOME)
+  w = await prismAt(HOME)
+  await js(w.webContents, `document.querySelector("#open-settings").click(); 1`)
+  await waitFor(() => js(w.webContents, `!!document.querySelector("#settings-icon-people")`), "Settings' icons")
+  await js(w.webContents, `document.querySelector("#settings-icon-people").click(); 1`)
+  await waitFor(() => js(w.webContents, `!!document.querySelector("#invitation-form") && !!document.querySelector(".phx-connected")`), "the invitation form")
+  await js(w.webContents, `document.querySelector("#invitation-form").requestSubmit(); 1`)
+  const browserLink = await waitFor(() => js(w.webContents,
+    `document.querySelector('[data-test="invitation-browser-link"]')?.textContent.trim() || null`), "the invitation's link for a browser")
+  const homeRow = (await rows()).find((r) => r.cyfr === HOME)
+  pickFromMenus("Forget this CYFR on this computer")
+  answerWith("Forget")
+  await press("/rail/menu?cyfr=" + encodeURIComponent(HOME) + "&name=" + encodeURIComponent(homeRow.name))
+  await chooserWindow()
+  await waitFor(async () => !(await rows()).some((r) => r.cyfr === HOME), "the rail without x.test's browser address")
+  const code = browserLink.split("#")[1] ?? ""
+  const fromFront = (await seen("x.test")).length
+  from = history.length
+  const field = await chooserWindow()
+  await js(field.webContents, `document.querySelector("#address").value = ${literal(browserLink)}; 1`)
+  await shot("browser-invitation", field)
+  await js(field.webContents, `document.querySelector("#connect").requestSubmit(); 1`)
+  w = await prismAt(HOME)
+  const carried = (await reachedSince("x.test", fromFront)).filter((r) => JSON.stringify(r).includes(code))
+  row("browser_invitation", browserLink.startsWith(HOME + "/invite#") && code.length === 43 && askedSince(from).length === 0 && carried.length === 0,
+    "an invitation's link for a browser or a phone opens Prism at that browser address in the app, nothing asked, its code in no request any front saw",
+    {link: browserLink.replace(code, "<code>"), asked: askedSince(from), carried: carried.length, at: w.webContents.getURL().split(/[?#]/)[0]})
 }
 
 run("link", {link: linkPhase})

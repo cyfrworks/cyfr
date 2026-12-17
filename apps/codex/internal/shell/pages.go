@@ -3,7 +3,11 @@
 
 package shell
 
-import "html/template"
+import (
+	"html/template"
+	"regexp"
+	"strings"
+)
 
 // style is the pages' style on a box's screen (Config.Style), allowed by its
 // hash: large touch targets for a seven-inch screen and its on-screen
@@ -16,8 +20,25 @@ button,a.button{font-size:1.3rem;padding:.7rem 1.4rem;margin:.3rem .3rem .3rem 0
 a.button{display:inline-block;text-decoration:none}button.quiet,a.quiet{background:#33444a}.at{display:flex;align-items:baseline;gap:.4rem;font-size:1.5rem}.notice{background:#3b2a12;padding:.6rem;border-radius:.4rem}
 .warn{color:#ffb4a2}.code{font:1.1rem monospace;word-break:break-all;background:#162229;padding:.6rem}
 .qr svg{width:16rem;height:16rem}dl{display:grid;grid-template-columns:minmax(5rem,auto) minmax(0,1fr);gap:.3rem 1rem;font-size:1.05rem}dt{color:#9fb3b8}dd{margin:0;overflow-wrap:anywhere}
-a{color:#7fd6d0}.decide{position:sticky;bottom:0;background:#0b1418;padding:.3rem 0}
+a{color:#7fd6d0}.decide{position:sticky;bottom:0;background:#0b1418;padding:.3rem 0}.handle{white-space:nowrap}
 @media print{body{background:#fff;color:#000}button,form,.notice,.warn{display:none}}`
+
+// handleText is an @name as a sentence holds one.
+var handleText = regexp.MustCompile(`@[a-z0-9]+(?:-[a-z0-9]+)*`)
+
+// handles is text with each @name in it kept on one line (.handle), the
+// rest as text: no @name breaks at its hyphen.
+func handles(text string) template.HTML {
+	var b strings.Builder
+	last := 0
+	for _, m := range handleText.FindAllStringIndex(text, -1) {
+		b.WriteString(template.HTMLEscapeString(text[last:m[0]]))
+		b.WriteString(`<span class="handle">` + template.HTMLEscapeString(text[m[0]:m[1]]) + `</span>`)
+		last = m[1]
+	}
+	b.WriteString(template.HTMLEscapeString(text[last:]))
+	return template.HTML(b.String()) //nolint:gosec // every part is escaped above
+}
 
 // The field for a passphrase takes the keyboard by itself but on a box's
 // screen that shows one to write down, which its on-screen keyboard would
@@ -30,13 +51,13 @@ a{color:#7fd6d0}.decide{position:sticky;bottom:0;background:#0b1418;padding:.3re
 //
 // Every refresh names the page it goes to: a page may be the answer to a
 // POST, whose own address answers no GET.
-var pages = template.Must(template.New("page").Parse(`<!doctype html>
+var pages = template.Must(template.New("page").Funcs(template.FuncMap{"handles": handles}).Parse(`<!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 {{if or .Waiting .Unwatched .Unreached .Signing}}<meta http-equiv="refresh" content="{{if .Silent}}15{{else}}2{{end}};url=/">{{end}}
 {{if .Reread}}<meta http-equiv="refresh" content="{{.Reread}}">{{end}}
 <title>CYFR</title><style>{{.Style}}</style>
 <main{{if .Proof}} data-proof="{{.Proof}}"{{end}}{{if .To}} data-to="{{.To}}"{{end}}>
-{{if and .Notice (not .Marked)}}<p class="notice" role="status">{{.Notice}}</p>{{end}}
+{{if and .Notice (not .Marked)}}<p class="notice" role="status">{{handles .Notice}}</p>{{end}}
 {{if .Unwatched}}
 <h1>CYFR cannot be unlocked now</h1>
 <p id="unwatched" role="alert">{{.Unwatched}}</p>
@@ -78,7 +99,7 @@ var pages = template.Must(template.New("page").Parse(`<!doctype html>
 <p><a class="button quiet" href="/?way=phone">Add this device to my account</a></p>
 {{else if eq .Page "recovery"}}
 <h1>Your recovery code</h1>
-<p>If you lose your devices, this is the only way back to @{{.Name}}. Keep it off this {{if .SignIn}}computer{{else}}device{{end}}: scan it, or print it.</p>
+<p>If you lose your devices, this is the only way back to <span class="handle">@{{.Name}}</span>. Keep it off this {{if .SignIn}}computer{{else}}device{{end}}: scan it, or print it.</p>
 {{if .RecoveryCode}}<div class="qr">{{.QR}}</div>
 <p class="code">{{.RecoveryCode}}</p>
 <button id="print" type="button" class="quiet">Print</button><script>{{.Print}}</script>
@@ -90,10 +111,10 @@ var pages = template.Must(template.New("page").Parse(`<!doctype html>
 <form method="post" action="/saved"{{if .SignIn}} data-signing{{end}}>{{template "proof"}}{{if .Accept}}{{template "terms" .}}{{end}}<button autofocus>Try again</button></form>
 {{else if eq .Page "resume"}}
 <h1>Finish getting your @name</h1>
-<p>Type the recovery code you saved to finish getting @{{.Name}}.</p>
+<p>Type the recovery code you saved to finish getting <span class="handle">@{{.Name}}</span>.</p>
 <form method="post" action="/resume"{{if .SignIn}} data-signing{{end}}>{{template "proof"}}<label>Recovery code<input name="code" type="password" autocomplete="off" autofocus required title=""></label><button>Finish</button></form>
 {{else if eq .Page "locked"}}
-<h1>{{if .SignIn}}Unlock CYFR{{if .Name}} as @{{.Name}}{{end}}{{else}}CYFR is locked{{end}}</h1>
+<h1>{{if .SignIn}}Unlock CYFR{{if .Name}} as <span class="handle">@{{.Name}}</span>{{end}}{{else}}CYFR is locked{{end}}</h1>
 <form id="unlock" method="post" action="/unlock">{{template "proof"}}
 {{if not .Store}}{{template "typed" .}}{{end}}
 <button{{if .Store}} autofocus{{end}}>Unlock</button></form>
@@ -155,7 +176,7 @@ var pages = template.Must(template.New("page").Parse(`<!doctype html>
 {{template "terms" .}}
 <button>That's me</button></form>
 {{else if eq .Way "new"}}
-{{if eq .Page "enroll"}}<h1>Get @{{.Name}}</h1>{{template "said" .}}
+{{if eq .Page "enroll"}}<h1>Get <span class="handle">@{{.Name}}</span></h1>{{template "said" .}}
 <form method="post" action="/create"{{if .SignIn}} data-signing{{end}}>{{template "proof"}}{{template "way" .}}
 {{template "typed" .}}
 <button>Go on</button></form>
@@ -166,7 +187,7 @@ var pages = template.Must(template.New("page").Parse(`<!doctype html>
 {{template "secret" .}}
 <button>Go on</button></form>{{end}}{{end}}
 {{else if eq .Way "return"}}
-<h1>Sign in as @{{.Name}}</h1>{{template "said" .}}
+<h1>Sign in as <span class="handle">@{{.Name}}</span></h1>{{template "said" .}}
 <form method="post" action="/return" data-signing>{{template "proof"}}<input type="hidden" name="name" value="{{.Name}}">
 {{if not .Store}}{{template "typed" .}}{{end}}
 <button{{if .Store}} autofocus{{end}}>Sign in</button></form>
@@ -214,7 +235,7 @@ var pages = template.Must(template.New("page").Parse(`<!doctype html>
 <p><a class="button quiet" href="/?way=new">Get your @name</a></p>{{end}}
 {{end}}
 {{define "mark"}}{{if .Marked}}<img class="mark" src="{{.SignIn.Mark}}" alt="" width="56" height="56">{{end}}{{end}}
-{{define "said"}}{{if and .Notice .Marked}}<p class="notice" role="status">{{.Notice}}</p>{{end}}{{end}}
+{{define "said"}}{{if and .Notice .Marked}}<p class="notice" role="status">{{handles .Notice}}</p>{{end}}{{end}}
 {{define "asked when"}}{{if .SignIn}}CYFR asks for it each time it starts.{{else}}It unlocks this device.{{end}}{{end}}
 {{define "secret"}}{{if .Digits}}
 <label>Six digits<input name="secret" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="off" autofocus required title=""></label>

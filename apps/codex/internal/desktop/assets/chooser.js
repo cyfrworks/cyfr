@@ -8,7 +8,10 @@ let me="",started=false,epoch=0,run=0,found=false,busy=false,checks=0;
 const steps={terminal:"Linking cyfr as /usr/local/bin/cyfr, so cyfr up, cyfr down and the rest work in Terminal: macOS asks for your password",noterminal:"cyfr is not in Terminal. To link it, run there: sudo mkdir -p /usr/local/bin && sudo ln -s /Applications/CYFR.app/Contents/Resources/cyfr /usr/local/bin/cyfr",files:"Getting CYFR's files",settings:"Writing its settings",images:"Downloading CYFR",start:"Starting CYFR"};
 // bad: the sentence says something failed or was refused; more, what
 // follows it, each piece text or {code}, a command set as code.
-function say(t,bad,more){const n=$("notice");n.textContent=t||"";for(const m of more||[]){if(typeof m==="string")n.append(m);else{const c=document.createElement("code");c.textContent=m.code;n.append(c)}}n.className=bad?"bad":""}
+// An @name in what the page says is kept on one line (.handle): none breaks
+// at its hyphen.
+function said(n,t){for(const [i,part] of (t||"").split(/(@[a-z0-9]+(?:-[a-z0-9]+)*)/).entries()){if(i%2){const h=document.createElement("span");h.className="handle";h.textContent=part;n.append(h)}else if(part)n.append(part)}}
+function say(t,bad,more){const n=$("notice");n.textContent="";said(n,t);for(const m of more||[]){if(typeof m==="string")n.append(m);else{const c=document.createElement("code");c.textContent=m.code;n.append(c)}}n.className=bad?"bad":""}
 function folder(a){if(a.folder){$("folder").textContent=a.folder;found=!!a.found;offer()}}
 function offer(){$("go").hidden=$("wayin").hidden=busy||started||!found}
 // What this computer lacks: Docker's answer, the AppArmor profile where it
@@ -55,7 +58,13 @@ function qr(size,path,label){const n="http://www.w3.org/2000/svg",svg=document.c
 svg.setAttribute("viewBox","0 0 "+size+" "+size);svg.setAttribute("shape-rendering","crispEdges");svg.setAttribute("role","img");svg.setAttribute("aria-label",label);
 bg.setAttribute("width",size);bg.setAttribute("height",size);bg.setAttribute("fill","#fff");dark.setAttribute("d",path);dark.setAttribute("fill","#000");svg.append(bg,dark);return svg}
 function draw(j){$("qr").replaceChildren(qr(j.size,j.path,"This computer's request as a QR code"))}
-function joined(a){joinHome=a.cyfr;const b=!!a.join.before;$("letin").textContent=b?"Waiting for the CYFR at":"Let this computer into the CYFR at";$("silent").hidden=!b;$("invited").hidden=$("waiting").hidden=b;$("joining").textContent=a.cyfr;$("request").textContent=a.join.request;$("code").textContent=a.join.code.replace(/(.{4})(?=.)/g,"$1 ");$("check").textContent=a.join.check;$("relay").hidden=!a.join.offline;draw(a.join);
+// A CYFR that let this computer in before and does not now is said one
+// way, wherever it is pressed: it does not open for you now, off or out of
+// reach or you no longer in it (the link's silence cannot tell which), and
+// whoever runs it can say which and invite you again. Its request stays
+// under it, for a device of your own already in there.
+const NOOPEN=" does not open for you now",SILENT="It is off or out of reach, or you are no longer in it. Whoever runs it can tell you which, and invite you again.";
+function joined(a){joinHome=a.cyfr;const b=!!a.join.before;$("letin").textContent=b?"The CYFR at":"Let this computer into the CYFR at";$("noopen").textContent=NOOPEN;$("silent").textContent=SILENT;$("noopen").hidden=$("silent").hidden=!b;$("invited").hidden=b;$("joining").textContent=a.cyfr;$("request").textContent=a.join.request;$("code").textContent=a.join.code.replace(/(.{4})(?=.)/g,"$1 ");$("check").textContent=a.join.check;$("relay").hidden=!a.join.offline;draw(a.join);
 const at=joinAt,no=++joinNo;setTimeout(()=>{if(at===joinAt&&no===joinNo)post("/bootstrap/connect",Object.assign({again:true},at)).then(a=>{if(at===joinAt&&no===joinNo)connected(a)})},3000)}
 function unjoin(){joinAt=null;joinNo++;$("copied").textContent=""}
 // A CYFR open is main's to show, in the app; on a box's screen the page goes
@@ -95,9 +104,10 @@ return role==="invite"?[" To get a new one, ask whoever invited you."]:role==="s
 if(main.connect)opens("");
 // A Connect pressed before this first read is answered: the read names the
 // account it joins as, and neither shows nor opens anything else (pressed).
-state(125).then(a=>{epoch=a.epoch||0;called=a.name||"";me=a.account||"";folder(a);if(a.setup)run=a.setup.run;if(pressed!==null){saying();return}const of=main.told.map(n=>n.split(" ")[1]).find(Boolean);if(of||a.cyfr)$("address").value=of||a.cyfr;const told=main.told.map(n=>n.split(" ")).filter(([n])=>notices[n]).map(([n,of])=>notices[n].replace("{CYFR}",of||"")).join(" ");show(a,told);if(a.setup&&!a.setup.done)progress(a.setup);else if(main.connect)reopen(main.connect);else if(main.way==="box"&&main.box)box();else if(a.resume&&!told)reopen(a.resume);else if(a.resume_box&&main.box&&!told)box()});
+state(125).then(a=>{epoch=a.epoch||0;called=a.name||"";me=a.account||"";folder(a);if(a.setup)run=a.setup.run;if(pressed!==null){saying();return}const of=main.told.map(n=>n.split(" ")[1]).find(Boolean);if(main.way!=="add"&&(of||a.cyfr))$("address").value=of||a.cyfr;const told=main.told.map(n=>n.split(" ")).filter(([n])=>notices[n]).map(([n,of])=>notices[n].replace("{CYFR}",of||"")).join(" ");show(a,told);if(a.setup&&!a.setup.done)progress(a.setup);else if(main.connect)reopen(main.connect);else if(main.way==="box"&&main.box)box();else if(a.resume&&!told)reopen(a.resume);else if(a.resume_box&&main.box&&!told)box()});
 $("connect").addEventListener("submit",e=>{e.preventDefault();connect($("address").value)});
-// The address field holds one address, and the app fills in the CYFR shown:
+// The address field holds one address, the CYFR shown filled in, and none
+// where the list's + is pressed (way=add), to add another:
 // a paste into it selects the whole field first, so the browser's own paste
 // replaces what it holds wherever the caret was, and a field held while a
 // Connect is in flight takes none. A filled field shown selected would not
@@ -106,10 +116,12 @@ $("address").addEventListener("paste",()=>$("address").select());
 // The code reader: a picture of a CYFR's code dropped on the page, pasted
 // or chosen, or the camera's frames, read here by jsQR, which this script
 // carries (jsqr.js), so nothing is fetched to read one. What a code holds
-// is as untrusted as a paste: text that is not a CYFR link, cyfr: as cyfr
-// tells one (desktop/link.go linkOf), is said to be none and goes nowhere;
-// a link is put in the field as a paste puts it, for Connect to take by
-// the one road, and is followed by nothing else. Only text is written.
+// is as untrusted as a paste: text that is neither a CYFR link, cyfr: as
+// cyfr tells one (desktop/link.go linkOf), nor an invitation at a CYFR's
+// address (link.InvitationAt, which cyfr reads whole at Connect), is said
+// to be no CYFR link and goes nowhere; either is put in the field as a
+// paste puts it, for Connect to take by the one road, and is followed by
+// nothing else. Only text is written.
 // Bounds: a file over 20 MB is not opened; the engine decodes a picture
 // off the page's thread and refuses one it cannot; a picture or a frame is
 // read at 1600 pixels on its longer side at most, four frames a second;
@@ -120,11 +132,12 @@ $("address").addEventListener("paste",()=>$("address").select());
 // read, the camera is closed, the page leaves Connect or is hidden, the
 // camera goes, or the document goes; a picture's read that ends after the
 // page moved on says nothing.
+const NOLINK="That code is no CYFR link. A CYFR you are in opens by its address too: type it above.";
 const LARGEST=20e6,SIDE=1600;let stream=null,watch=0;
 function told(t,bad){$("read").textContent=t||"";$("read").className=bad?"bad":""}
 function decoded(source,w,h){try{const s=Math.min(1,SIDE/Math.max(w,h)),c=document.createElement("canvas");c.width=Math.max(1,Math.round(w*s));c.height=Math.max(1,Math.round(h*s));
 const g=c.getContext("2d",{willReadFrequently:true});g.drawImage(source,0,0,c.width,c.height);const r=jsQR(g.getImageData(0,0,c.width,c.height).data,c.width,c.height);return r?r.data:null}catch{return null}}
-function took(text){if($("connecting").disabled)return false;if(!/^\s*cyfr:/i.test(text)){told("That code holds no CYFR link.",true);return false}
+function took(text){if($("connecting").disabled)return false;if(!/^\s*(cyfr:|https?:\/\/[^\s\/?#]+\/invite#)/i.test(text)){told(NOLINK,true);return false}
 shut();$("address").value=text.trim();told("The link from the code is in the field above. Press Connect.");return true}
 function picture(file){if(!file||$("connecting").disabled)return;if(file.size>LARGEST){told("That picture is over 20 MB. Use a smaller one.",true);return}told("Reading the picture\u2026");
 createImageBitmap(file).then(b=>{const t=decoded(b,b.width,b.height);b.close();return t},()=>undefined).then(t=>{if($("connecting").disabled||!connectShown())told("");
@@ -166,7 +179,10 @@ $("back").addEventListener("click",()=>{checks++;say("");$("setup").hidden=true;
 function copy(from,to,failed){navigator.clipboard.writeText($(from).textContent).then(()=>{$(to).textContent="Copied."},()=>{$(to).textContent=failed})}
 $("copy").addEventListener("click",()=>copy("request","copied","The request could not be copied: select it and copy it."));
 $("copyrun").addEventListener("click",()=>copy("commands","copiedrun","The commands could not be copied: select them and copy them."));
-$("unjoin").addEventListener("click",()=>{const at=joinAt&&joinHome;unjoin();show({});if(at)post("/bootstrap/cancel",{cyfr:at});say("This computer is not let in. Its request stays the same: connect again to show it.")});
+// Cancel says what the page said: a CYFR that let this computer in before
+// in the page's own one sentence, any other that this computer is not let in.
+$("unjoin").addEventListener("click",()=>{const at=joinAt&&joinHome,before=!$("silent").hidden;unjoin();show({});if(at)post("/bootstrap/cancel",{cyfr:at});
+say(before?"The CYFR at "+at+NOOPEN+". "+SILENT:"This computer is not let in. Its request stays the same: connect again to show it.")});
 // Ways in: how the CYFR set up in the folder shown is reached, and a change
 // of its browser address. The kinds, who reaches CYFR by each, the options
 // each takes and every sentence are the engine's, as cyfr access says them.

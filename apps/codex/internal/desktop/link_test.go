@@ -496,7 +496,8 @@ func TestALinksRoleGoesToTheFirstHelloAlone(t *testing.T) {
 // the CYFR's row pressed hands the code its entry keeps to the device's
 // shell, whose first hello brings it, and never to main; a row whose CYFR
 // does not let this computer in asks first, as the invitation's paste did,
-// and says why that may be.
+// and shows the request, as every press that brought no invitation does:
+// the code kept decides nothing of the page.
 func TestAnInvitationsCodeKeptOverAQuitGoesToTheFirstHelloAlone(t *testing.T) {
 	dir := t.TempDir()
 	la := newLinkedApp(t, dir)
@@ -508,7 +509,7 @@ func TestAnInvitationsCodeKeptOverAQuitGoesToTheFirstHelloAlone(t *testing.T) {
 
 	// A new run: the CYFR has not let this computer in yet.
 	waiting := newLinkedApp(t, dir)
-	if got := waiting.post(t, "/bootstrap/connect", map[string]string{"address": home, "kept": "true"}); got.Error != InvitationRefused ||
+	if got := waiting.post(t, "/bootstrap/connect", map[string]string{"address": home, "kept": "true"}); got.Error != "" || got.Join == nil ||
 		waiting.tunnels[0].asks != 1 {
 		t.Fatalf("the row answered %+v, asking %d times", got, waiting.tunnels[0].asks)
 	}

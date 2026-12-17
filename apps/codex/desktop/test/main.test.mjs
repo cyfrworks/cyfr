@@ -1536,7 +1536,7 @@ test("a press on the rail at the chooser shows the chooser at once: connecting t
     assert.doesNotMatch(content().webContents.session.partition, /^persist:/, url)
   }
   at("http://127.0.0.1:7340/rail/select?cyfr=" + encodeURIComponent(PORT_B), "&connect=" + encodeURIComponent(PORT_B))
-  at("http://127.0.0.1:7340/rail/connect", "")
+  at("http://127.0.0.1:7340/rail/connect", "&way=add")
   const before = content()
   assert.ok(press("http://127.0.0.1:7340/rail/setup").prevented, "Set up is the Connect page's own: no press of the rail's")
   assert.equal(content(), before)

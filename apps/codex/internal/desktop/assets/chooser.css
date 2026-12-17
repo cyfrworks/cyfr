@@ -22,3 +22,5 @@ fieldset{margin:16px 0;padding:8px 16px 16px;border:1px solid var(--color-border
 #qr svg,#linkqr svg{display:block;width:14rem;height:14rem;margin:16px 0;border-radius:8px}
 #notice{margin:0}#notice code{background:var(--color-surface-overlay)}#notice:not(:empty){margin-top:20px;padding:10px 14px;border-radius:8px;background:var(--color-surface-raised);border:1px solid var(--color-border-default)}#notice.bad{color:var(--color-status-warning);border-color:var(--color-status-warning)}#notice.one{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 @media (max-width:30rem){dl{grid-template-columns:1fr;gap:0}dd{margin-bottom:8px}}
+/* An @name is read whole: it never breaks over two lines at its hyphen. */
+.handle{white-space:nowrap}

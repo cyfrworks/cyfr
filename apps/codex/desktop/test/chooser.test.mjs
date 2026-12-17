@@ -25,6 +25,9 @@ const reader = asset("jsqr.js")
 assert.ok(script && page && reader, "the chooser's script and page, and its code reader")
 // cyfr's drawing of a setup link as long as a real one (link_code.json).
 const vector = JSON.parse(readFileSync(new URL("../../../../tests/fixtures/link_code.json", import.meta.url), "utf8"))
+// An invitation at a CYFR's browser address, as its page draws it.
+const invitationAt = JSON.parse(readFileSync(new URL("../../../../tests/fixtures/invitation_qr.json", import.meta.url), "utf8"))
+  .codes.map((c) => c.link).find((l) => l.startsWith("https://"))
 
 // The page's elements marked for the code reader (data-reader), each as
 // its extent in the page, its opening tag to its own closing tag.
@@ -414,6 +417,13 @@ test("an address or link pasted into Connect, which holds the CYFR shown, takes 
     await settled()
     assert.deepEqual(went.asked, [["/bootstrap/connect", {address: pasted}]], pasted)
   }
+})
+
+// The list's + (way=add) is to add a CYFR: its field is empty, whatever CYFR
+// this computer last opened.
+test("Connect at the list's + is empty, the CYFR last opened filled in nowhere", async () => {
+  const {$, went} = await chooser("", {cyfr: HOME}, OPEN, APP + "&way=add")
+  assert.deepEqual([$("choose").hidden, $("address").value, went.asked], [false, "", []])
 })
 
 test("a paste into Connect while a Connect is in flight leaves the address it is connecting to", async () => {
@@ -1301,21 +1311,32 @@ test("while a Connect is in flight the Connect form takes no press", async () =>
   assert.equal(went.asked.length, 3)
 })
 
-// A CYFR that let this computer in once and is silent may be off or gone, as
-// one whose server was uninstalled is: the page says so first, beside the
-// request for one that lets it in no more.
-test("a silent CYFR that let this computer in before is said not to be reached, and one that never did to be asked", async () => {
+// A CYFR that let this computer in once and is silent may be off, out of
+// reach or no longer take its person: the page says that one thing, and
+// that whoever runs it can say which and invite them again, the request
+// under it for a device of their own; Cancel says the same sentence. One
+// that never let it in asks to be let in, and Cancel says it is not.
+const ONE = "It is off or out of reach, or you are no longer in it. Whoever runs it can tell you which, and invite you again."
+test("a silent CYFR that let this computer in before is said in one sentence, the request under it, and one that never did is asked", async () => {
   const PRIVATE = "http://h-xeypbemm44chehc5.localhost:4000"
   const join = {request: "cyfr-join/1/" + "ab".repeat(32), code: "0123456789abcdef", check: "fedcba98", size: 29, path: "M4 4h1v1h-1z"}
-  for (const [before, said] of [[true, "Waiting for the CYFR at"], [false, "Let this computer into the CYFR at"]]) {
+  for (const [before, title, cancelled] of [
+    [true, "The CYFR at " + PRIVATE + " does not open for you now", "The CYFR at " + PRIVATE + " does not open for you now. " + ONE],
+    [false, "Let this computer into the CYFR at " + PRIVATE, "This computer is not let in. Its request stays the same: connect again to show it."],
+  ]) {
     const {$} = await chooser("", {}, {cyfr: PRIVATE, join: {...join, before}})
     $("address").value = "cyfr://link/1/4000/tcabc"
     $("connect").fire("submit")
     await settled()
-    assert.deepEqual([$("letin").textContent, $("joining").textContent, $("request").textContent], [said, PRIVATE, join.request])
-    assert.deepEqual([$("silent").hidden, $("invited").hidden, $("waiting").hidden], [!before, before, before])
+    const shown = $("letin").textContent + " " + $("joining").textContent + ($("noopen").hidden ? "" : $("noopen").textContent)
+    assert.deepEqual([shown, $("request").textContent], [title, join.request])
+    assert.deepEqual([$("silent").hidden, $("invited").hidden, $("waiting").hidden, $("join").hidden], [!before, before, false, false])
+    if (before) assert.equal($("silent").textContent, ONE)
+    $("unjoin").fire("click")
+    await settled()
+    assert.equal($("notice").textContent, cancelled)
   }
-  assert.match(words(page), /It could not be reached\. Check that it is running: the app keeps asking\. If it no longer lets this computer in, allow it again:/)
+  assert.match(words(page), /From a device of yours already in that CYFR, open Settings ?, then Devices ?, and scan this code, paste the request or type the code\./)
   // Someone not let in, a person removed among them, is sent for an
   // invitation, in the door's own words.
   assert.match(words(page), /Not in that CYFR, or no longer\? Ask whoever runs it for an invitation, and paste it here\./)
@@ -1345,7 +1366,7 @@ test("the Connect page is one column: its title, where the link comes from, the 
   assert.equal(named.length, 2, "the terminal's sentence names the page, with a code and without")
   for (const title of new Set(named)) assert.match(page, new RegExp(`<h1>${title}</h1>`), "by the page's title")
   const choose = page.match(/<section id="choose">[\s\S]*?<\/section>/)?.[0] ?? ""
-  assert.equal(words(choose), "Connect to CYFR Server Paste the link cyfr up gave you, or an invitation. Connect " +
+  assert.equal(words(choose), "Connect to CYFR Server Paste the link cyfr up gave you or an invitation, or type a CYFR's address. Connect " +
     "Have a QR code instead? Use the camera or choose a picture . Try again Don't have one? Set one up on this computer")
   assert.match(asset("rail.html"), /<a class="way" id="connect" href="\/rail\/connect" aria-label="Connect to CYFR Server" title="Connect to CYFR Server">/,
     "the rail's + is named by the page's title")
@@ -1463,16 +1484,18 @@ test("a picture of a CYFR's code puts its link in the field, for Connect to take
 })
 
 // What a code holds is untrusted: anything but a CYFR link (cyfr:, as cyfr
-// tells one) is said to be none and goes nowhere, written as text; a text
-// that names cyfr: but is no whole link goes to the field and is refused
-// by cyfr at Connect, in the warning colour, as a pasted one is.
-test("a code that holds no CYFR link connects nothing and says so; a broken one is refused at Connect as a paste is", async () => {
-  for (const text of ["https://cyfr.example.com", "<b>cyfr</b>://link", "WIFI:S:home;T:WPA;P:x;;", " javascript:alert(1)", ""]) {
+// tells one) or an invitation at a CYFR's address is said to be no CYFR
+// link and goes nowhere, written as text; a text that names cyfr: but is no
+// whole link goes to the field and is refused by cyfr at Connect, in the
+// warning colour, as a pasted one is.
+test("a code that is no CYFR link connects nothing and says so; a broken one is refused at Connect as a paste is", async () => {
+  for (const text of ["https://cyfr.example.com", "https://cyfr.example.com/invite", "<b>cyfr</b>://link", "WIFI:S:home;T:WPA;P:x;;",
+    " javascript:alert(1)", "ftp://cyfr.example.com/invite#" + "A".repeat(43), ""]) {
     const {$, went} = await chooser("", {}, OPEN, APP, {decoder: () => ({data: text})})
     $("address").value = "typed"
     given.dropped($, went, file(codePicture(vector.codes[0].rows)))
     await settled()
-    assert.deepEqual(said($), ["That code holds no CYFR link.", "bad"], JSON.stringify(text))
+    assert.deepEqual(said($), ["That code is no CYFR link. A CYFR you are in opens by its address too: type it above.", "bad"], JSON.stringify(text))
     assert.equal($("address").value, "typed", "the field keeps what it held")
     assert.deepEqual(went.asked, [])
   }
@@ -1486,6 +1509,24 @@ test("a code that holds no CYFR link connects nothing and says so; a broken one 
   await settled()
   assert.deepEqual(went.asked, [["/bootstrap/connect", {address: broken}]])
   assert.deepEqual([$("notice").textContent, $("notice").className], [refusal.error, "bad"])
+})
+
+// An invitation at a CYFR's address, as a CYFR's page draws it for a
+// browser or a phone, reads as one: it goes to the field as a link does,
+// whichever way the picture comes, and to cyfr only by Connect.
+test("a code that holds an invitation at a CYFR's address puts it in the field, for Connect to take", async () => {
+  assert.ok(invitationAt)
+  for (const [how, give] of Object.entries(given)) {
+    const {$, went} = await chooser("", {}, OPEN, APP, {decoder: () => ({data: invitationAt})})
+    give($, went, file(codePicture(vector.codes[0].rows)))
+    await settled()
+    assert.equal($("address").value, invitationAt, how)
+    assert.deepEqual(said($), [READ, ""], how)
+    assert.deepEqual(went.asked, [], how)
+    $("connect").fire("submit")
+    await settled()
+    assert.deepEqual(went.asked, [["/bootstrap/connect", {address: invitationAt}]], how)
+  }
 })
 
 // Bounds: a file over 20 MB is not opened; one the engine cannot decode,
@@ -1579,15 +1620,15 @@ test("the camera reads a code it is shown, then stops", async () => {
   assert.deepEqual(went.asked, [], "nothing asked of cyfr before Connect")
 })
 
-// A code the camera sees that holds no CYFR link is said beside it, and
+// A code the camera sees that is no CYFR link is said beside it, and
 // the camera keeps looking.
-test("the camera shown a code that holds no CYFR link keeps looking", async () => {
+test("the camera shown a code that is no CYFR link keeps looking", async () => {
   const {$, went} = await chooser("", {}, OPEN, APP, {camera: {}, decoder: () => ({data: "https://example.com"})})
   $("camera").fire("click")
   await settled()
   Object.assign($("seen"), {videoWidth: 640, videoHeight: 480, pixels: new Uint8ClampedArray(640 * 480 * 4)})
   assert.equal(await wait(went), 250)
-  assert.deepEqual(said($), ["That code holds no CYFR link.", "bad"])
+  assert.deepEqual(said($), ["That code is no CYFR link. A CYFR you are in opens by its address too: type it above.", "bad"])
   assert.deepEqual([went.tracks[0].stopped, went.timers.length, $("address").value], [false, 1, ""])
 })
 
@@ -1665,7 +1706,7 @@ test("a box's screen offers no reader: no file chooser, nothing read, and Connec
   const shown = went.removed.toSorted((a, b) => b[0] - a[0]).reduce((html, [from, to]) => html.slice(0, from) + html.slice(to), page)
   assert.doesNotMatch(shown, /data-reader|type="file"|<video/, "every element of the reader is gone")
   assert.equal(words(shown.match(/<section id="choose">[\s\S]*?<\/section>/)[0]),
-    "Connect to CYFR Server Paste the link cyfr up gave you, or an invitation. Connect Try again Don't have one? Set one up on this computer",
+    "Connect to CYFR Server Paste the link cyfr up gave you or an invitation, or type a CYFR's address. Connect Try again Don't have one? Set one up on this computer",
     "no word of a code")
   $("address").value = vector.link
   $("connect").fire("submit")

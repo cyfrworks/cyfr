@@ -22,13 +22,16 @@ defmodule Sanctum.DeviceUnlock do
   the key (`holder_kind`) and the name it shows (`display_name`), each in
   `Prima.Device`'s grammar, and, when it comes with one, the capability
   that admits it: the setup token, held as its digest, or an invitation's code,
-  taken only on the tunnel entry through a peer, held as its hash
-  (`Sanctum.Invitations.code_hash/1`) and redeemed at the answer through
-  that peer, as a browser's redemption is, listing that installation
-  when it stands on no install row, every refusal of the code
-  `:invitation_invalid` and the invitation left unspent. Off the tunnel, or with no peer, a
-  hello under an invitation's code is refused `:invitation_invalid`
-  before anything is held, whatever the code is.
+  held as its hash (`Sanctum.Invitations.code_hash/1`) and redeemed at the
+  answer as a browser's redemption is, every refusal of the code
+  `:invitation_invalid` and the invitation left unspent. A code is taken
+  on the tunnel entry through a peer, whose installation the redemption
+  lists when it stands on no install row, and at the browser address (the
+  `:proxy` entry), where the same code admits the same person through a
+  browser and the redemption lists no installation. On the loopback
+  entry, or on the tunnel with no peer, a hello under an invitation's
+  code is refused `:invitation_invalid` before anything is held, whatever
+  the code is.
   `hello/5` answers a `sign_in` request (`Prima.SignIn`) bound to the
   channel that asked, by the client id it reserved for the device, and
   held for the key, holder and name the hello named, at the channel's
@@ -149,8 +152,9 @@ defmodule Sanctum.DeviceUnlock do
   at the channel's `entry`, through its tunnel `peer` there or none, with
   a `sign_in` request held for that channel and the hello's key (the
   module doc). Refusals: `:setup_closed` (a setup token that does not open
-  setup now), `:invitation_invalid` (an invitation's code off the tunnel or
-  with no peer), `{:invalid_argument, sentence}`, `:unavailable`.
+  setup now), `:invitation_invalid` (an invitation's code on the loopback
+  entry, or on the tunnel with no peer), `{:invalid_argument, sentence}`,
+  `:unavailable`.
   """
   @spec hello(
           Prima.Instance.t(),
@@ -204,11 +208,13 @@ defmodule Sanctum.DeviceUnlock do
     with :ok <- Sanctum.Newcomer.setup_open(instance, token), do: {:ok, admission}
   end
 
-  # An invitation comes to a device only through its installation, so its
-  # code is taken on the tunnel through a peer alone. The code is held as
-  # its hash alone, as a browser's sign-in request holds it; whether it
+  # An invitation comes to a device through its installation, on the
+  # tunnel through a peer, or at this CYFR's browser address, where the
+  # same code admits the same person through a browser. The code is held
+  # as its hash alone, as a browser's sign-in request holds it; whether it
   # admits anyone is the answer's to decide.
-  defp admission(_instance, {:invitation, code}, :tunnel, peer) when is_binary(peer) do
+  defp admission(_instance, {:invitation, code}, entry, peer)
+       when entry == :proxy or (entry == :tunnel and is_binary(peer)) do
     with {:ok, hash} <- Sanctum.Invitations.code_hash(code), do: {:ok, {:invitation, hash}}
   end
 

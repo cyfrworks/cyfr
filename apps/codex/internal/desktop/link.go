@@ -262,16 +262,19 @@ func (s *Service) ask(run context.Context, epoch uint64, home string, from shell
 		}
 		return t.unanswered(err)
 	}
-	return s.elsewhere(run, epoch, home, from, t)
+	return s.elsewhere(run, epoch, home, from, t, "")
 }
 
 // unanswered is the chooser's answer to an ask through t that failed with
 // err: this computer's request while t's CYFR does not let it in or the
-// relay is out of reach, which the answer says, else a sentence. Holding an
-// invitation's code, a computer the CYFR does not let in is told why that
-// may be, never its request: a CYFR lets in any computer with an open
+// relay is out of reach, which the answer says, else a sentence. A press
+// that brought an invitation's link is told why that CYFR may not let this
+// computer in, never its request: a CYFR lets in any computer with an open
 // invitation, so its invitation is used, cancelled or expired, or more
 // people than the CYFR takes at once are joining it (Sanctum.Link's bound).
+// Any other press, a row's among them, whatever code its entry keeps, is
+// shown the request: the link's silence is a CYFR's that is off or out of
+// reach as much as one's that lets this computer in no more.
 func (t *through) unanswered(err error) answer {
 	offline := errors.Is(err, link.ErrRelayUnreached)
 	if !offline && !errors.Is(err, link.ErrNotLetIn) {
@@ -310,12 +313,14 @@ const InvitationRefused = "This CYFR did not let this computer in. The invitatio
 	"cancelled or expired, or too many people are joining at once: try again in a minute, or ask " +
 	"whoever invited you for a new invitation."
 
-// invited is whether t brings an invitation's code: the link given for it,
-// or the one its CYFR's entry keeps.
+// invited is whether the press t answers brought an invitation: the link
+// given for it is one. A code its CYFR's entry keeps from an earlier paste
+// goes with the first hello all the same (routed), but is no invitation
+// this press brought.
 func (t *through) invited() bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return t.kept != "" || t.role == link.Invite && t.secret != ""
+	return t.role == link.Invite && t.secret != ""
 }
 
 // joinAt is the chooser's answer showing this computer's request, under

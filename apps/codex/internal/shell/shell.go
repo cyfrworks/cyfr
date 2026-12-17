@@ -1120,7 +1120,9 @@ func sentence(err error) string {
 	case errors.Is(err, holder.ErrLockedOut):
 		return "Too many wrong PINs: this device's chip takes one more try every ten minutes."
 	case errors.Is(err, ErrRevoked):
-		return "CYFR does not take this device now: it was removed, CYFR does not admit your account, or CYFR was restored from a backup, which suspends every device. Trying again asks CYFR again."
+		// The CYFR ended this device's standing while it was connected; a
+		// hello under a certificate it ended says hello afresh (connect).
+		return RevokedSentence
 	case errors.Is(err, ErrUnavailable):
 		return "CYFR could not be reached. Check that it is running, then try again."
 	case errors.Is(err, errTicketUnread):
@@ -2119,6 +2121,9 @@ func (s *Shell) connect(ctx context.Context, key *holder.Key) error {
 				s.dropInvitation()
 			}
 			ch, err = d.Open(ctx, Device{Binding: s.binding(), Certificate: s.here.Certificate}, key, s.report, renewed)
+			// A certificate this CYFR no longer takes says hello afresh, the
+			// door deciding, as one brought without a code does.
+			certified = !errors.Is(err, ErrRevoked) && !errors.Is(err, ErrUnknown)
 		}
 	} else if certified {
 		ch, err = d.Open(ctx, Device{Binding: s.binding(), Certificate: s.here.Certificate}, key, s.report, renewed)
@@ -2222,6 +2227,13 @@ func (s *Shell) dropInvitation() {
 	s.cfg.Invitation = ""
 	_ = s.cfg.Clients.Update(func(c *ClientRecord) bool { return c.spend(code) })
 }
+
+// RevokedSentence is what a device is told when the CYFR ends its standing
+// while it is connected (ErrRevoked): one of the app's sentences for a CYFR
+// that does not open for you now, here one that answered.
+const RevokedSentence = "CYFR does not open for you now: you are no longer in it, this device was " +
+	"taken off it, or it was restored from a backup. Whoever runs it can tell you which, and " +
+	"invite you again."
 
 // Uninvited follows the refusal of a device's first hello that brought
 // no setup token and no invitation, at a CYFR reached by its link: what a
