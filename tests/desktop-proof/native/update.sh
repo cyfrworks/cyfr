@@ -276,12 +276,15 @@ public static class W {
 # that is not the app's is minimised, each said: whatever window a runner
 # shows (its consoles, wsl.exe's among them, whose input no other process
 # may join) then neither covers the app nor holds the keys. Two windows of
-# Windows itself are ended first instead, on this disposable machine, each
-# said. The first-run privacy page of the Arm runner image, "Microsoft
-# account", over the whole screen above any topmost window, stays the
-# foreground window after a minimise. Search's ending stays because no run
-# that forced Search without it finished, so that a minimise alone puts
-# Search aside is not shown.
+# Windows itself, and the runner's own WSL updater, are ended first instead,
+# on this disposable machine, each said. The first-run privacy page of the
+# Arm runner image, "Microsoft account", over the whole screen above any
+# topmost window, stays the foreground window after a minimise. Search's
+# ending stays because no run that forced Search without it finished, so
+# that a minimise alone puts Search aside is not shown. The Arm runner
+# starts `wsl.exe --update --confirm --prompt-before-exit` by itself, at any
+# time, and its console takes the keys as it opens: one that is not below
+# the app is ended; one below the app is left, for the smoke to fail on.
 aside() {
   pwsh -NoProfile -NonInteractive -Command '
     Add-Type @"
@@ -318,6 +321,17 @@ public static class A {
       Stop-Process -Id $owner -Force -ErrorAction SilentlyContinue
       [Console]::Error.WriteLine("update: the first-run page of Windows ($name, $owner) ended: " + $?)
       [void][A]::ShowWindow($o, 0); Start-Sleep -Milliseconds 300
+    }
+    $procs = @{}; foreach ($p in Get-CimInstance Win32_Process) { $procs[[int]$p.ProcessId] = $p }
+    foreach ($w in @($procs.Values | Where-Object { $_.Name -eq "wsl.exe" -and $_.CommandLine -match "--update" })) {
+      $up = $procs[[int]$w.ParentProcessId]; $mine = $false
+      for ($n = 0; $n -lt 32 -and $up; $n++) {
+        if ($up.Name -eq "CYFR.exe") { $mine = $true; break }
+        $up = $procs[[int]$up.ParentProcessId]
+      }
+      if ($mine) { continue }
+      Stop-Process -Id $w.ProcessId -Force -ErrorAction SilentlyContinue
+      [Console]::Error.WriteLine("update: the WSL updater of the runner ($($w.CommandLine), $($w.ProcessId)) ended: " + $?)
     }
     $holder = Get-Process -Id ([A]::Pid([A]::GetForegroundWindow())) -ErrorAction SilentlyContinue
     if ($holder.ProcessName -eq "SearchHost") {
@@ -428,14 +442,30 @@ key() {
     windows)
       # The key goes to the foreground window: every other window is
       # minimised (aside), Update CYFR is made the foreground window and the
-      # key sent only once it is, within 10 s, or nothing is sent and the
-      # press fails naming the window that holds the keys. A background
-      # process may not hand the foreground on by itself: it joins the
-      # input of the foreground window's thread to do it.
-      local vk=13
+      # key sent only once it is, within 10 s, every window set aside again
+      # each time another holds the keys for two, or nothing is sent and the
+      # press fails naming the window that holds them. A background process
+      # may not hand the foreground on by itself: it joins the input of the
+      # foreground window's thread to do it.
+      local vk=13 until=$((SECONDS + 10)) holder status
       [ "$1" = Escape ] && vk=27
-      aside
-      VK=$vk pwsh -NoProfile -NonInteractive -Command '
+      while :; do
+        aside
+        holder=$(VK=$vk front_key); status=$?
+        [ "$status" = 2 ] || return "$status"
+        if [ "$SECONDS" -ge "$until" ]; then
+          echo "update: Update CYFR did not take the keys in 10 s; the window that holds them is $holder" >&2
+          return 1
+        fi
+      done ;;
+  esac
+}
+
+# Update CYFR made the foreground window within two seconds, and the key
+# VK pressed there: 2, saying the window that holds the keys, where
+# another kept them, and 1 where no Update CYFR shows.
+front_key() {
+  pwsh -NoProfile -NonInteractive -Command '
         Add-Type @"
 using System; using System.Text; using System.Runtime.InteropServices;
 public static class K {
@@ -478,16 +508,12 @@ public static class K {
 "@
         $t = [K]::Find("Update CYFR")
         if ($t -eq [IntPtr]::Zero) { [Console]::Error.WriteLine("update: no Update CYFR window to press a key in"); exit 1 }
-        $until = (Get-Date).AddSeconds(10)
+        $until = (Get-Date).AddSeconds(2)
         while (-not [K]::Front($t)) {
-          if ((Get-Date) -gt $until) {
-            [Console]::Error.WriteLine("update: Update CYFR did not take the keys in 10 s; the window that holds them is " + [K]::Said([K]::GetForegroundWindow()))
-            exit 1
-          }
+          if ((Get-Date) -gt $until) { [Console]::Out.Write([K]::Said([K]::GetForegroundWindow())); exit 2 }
           Start-Sleep -Milliseconds 200
         }
-        [K]::keybd_event([byte]$env:VK, 0, 0, [UIntPtr]::Zero); [K]::keybd_event([byte]$env:VK, 0, 2, [UIntPtr]::Zero)' ;;
-  esac
+        [K]::keybd_event([byte]$env:VK, 0, 0, [UIntPtr]::Zero); [K]::keybd_event([byte]$env:VK, 0, 2, [UIntPtr]::Zero)'
 }
 
 # msi_run FLAG MSI LOG: Windows Installer's FLAG (/i or /x) of MSI, as a
