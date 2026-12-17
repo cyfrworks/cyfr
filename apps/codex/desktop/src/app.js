@@ -650,9 +650,9 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
         keyboardHeld = "content"
         keyboardToContent()
       })
-      // A lost rail is shown again; one that failed to load is tried again
-      // at the next ready.
-      ends(rail.webContents, {failed: () => {}, lost: () => rail?.webContents.reload()})
+      // A lost rail is shown again at its address, told what it is drawn
+      // as; one that failed to load is tried again at the next ready.
+      ends(rail.webContents, {failed: () => {}, lost: () => { if (rail === r) openRail(railURL) }})
       frame.contentView.addChildView(rail)
       layout()
     }

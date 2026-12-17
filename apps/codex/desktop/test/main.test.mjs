@@ -1479,6 +1479,20 @@ test("Update CYFR closes as the cyfr that served it ends: a press of the rail's 
   }
 })
 
+// The rail's page lost is loaded again in its view at its address, told what
+// it is drawn as, as main tells it with every load.
+test("a rail whose page is lost is loaded again at its address, as the list or as the foot", async () => {
+  for (const [launch, as] of [[{listed: false}, AS_FOOT], [{}, AS_LIST]]) {
+    await started(launch)
+    const r = rail()
+    const loads = () => world.agents.filter((a) => a.url.startsWith("http://127.0.0.1:7340/rail/")).length
+    const before = loads()
+    r.webContents.emit("render-process-gone", {}, {reason: "killed"})
+    await turns()
+    assert.deepEqual([rail(), r.webContents.url, loads()], [r, RAIL + as, before + 1], as)
+  }
+})
+
 test("a navigation of the rail that is no press, a redirect or a frame's among them, is refused and does nothing", async () => {
   await signedIn()
   const page = content()
