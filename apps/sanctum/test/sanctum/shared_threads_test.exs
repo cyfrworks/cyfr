@@ -899,7 +899,7 @@ defmodule Sanctum.SharedThreadsTest do
          %{alice: alice, bob: bob, carol: carol, dave: dave} do
       # Made last, named first: the order is the name's, not the row's.
       aaron = person!("aaron-#{System.unique_integer([:positive])}")
-      one = thread!(alice) |> seated!(alice, [dave, aaron])
+      thread!(alice) |> seated!(alice, [dave, aaron])
       thread!(alice, "Again") |> seated!(alice, [dave])
       # A closed thread is no place to share.
       closed = thread!(alice, "Closed") |> seated!(alice, [carol])
