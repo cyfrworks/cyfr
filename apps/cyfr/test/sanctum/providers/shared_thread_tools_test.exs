@@ -13,7 +13,7 @@ defmodule Sanctum.Providers.SharedThreadToolsTest do
   alias Sanctum.Context
   alias Sanctum.Refusals
 
-  @actions ~w(create pair get list rename archive unarchive leave people people_here tell_aqua add remove withdraw post messages attach)
+  @actions ~w(create pair get list rename archive unarchive leave people people_here tell_aqua add remove post messages attach)
 
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
@@ -52,8 +52,6 @@ defmodule Sanctum.Providers.SharedThreadToolsTest do
   end
 
   defp call(ctx, args), do: Sanctum.Gate.call_external("shared_thread", ctx, args)
-
-  defp identifier, do: "per_" <> Prima.Digest.sha256_hex("stt-#{System.unique_integer()}")
 
   defp thread!(by, title \\ "Plans") do
     {:ok, thread} = call(by, %{"action" => "create", "title" => title})
@@ -186,7 +184,6 @@ defmodule Sanctum.Providers.SharedThreadToolsTest do
       "tell_aqua" => Map.put(t, "on", true),
       "add" => Map.put(t, "user_id", bob),
       "remove" => Map.put(t, "user_id", alice),
-      "withdraw" => Map.put(t, "identifier", identifier()),
       "post" => Map.put(t, "content", "hi"),
       "messages" => t,
       "attach" => Map.put(t, "files", [file])
@@ -215,7 +212,7 @@ defmodule Sanctum.Providers.SharedThreadToolsTest do
     assert {:ok, %{count: 1}} = call(a, %{"action" => "list"})
   end
 
-  test "create, get, list, rename, archive, unarchive, people, add, remove, withdraw and leave round-trip; an archive is its archiver's alone",
+  test "create, get, list, rename, archive, unarchive, people, add, remove and leave round-trip; an archive is its archiver's alone",
        %{alice: alice, bob: bob, carol: carol} do
     a = ctx(alice)
     b = ctx(bob)
@@ -231,28 +228,31 @@ defmodule Sanctum.Providers.SharedThreadToolsTest do
     assert {:ok, %{thread: ^id, state: "added"}} =
              call(a, %{"action" => "add", "thread" => id, "user_id" => carol})
 
-    invited = identifier()
+    # An @name nobody here holds answers this chat's invitation for it,
+    # seating no one.
+    Sanctum.Test.RegistryStub.handles!(%{})
 
-    assert {:ok, %{thread: ^id, person: %{identifier: ^invited}, state: "added"}} =
-             call(b, %{"action" => "add", "thread" => id, "identifier" => invited})
+    assert {:ok,
+            %{
+              thread: ^id,
+              person: %{handle: "ada"},
+              state: "invited",
+              issued: %{invitation: %{name: "ada", thread_id: ^id}, invitation_url: _}
+            }} = call(b, %{"action" => "add", "thread" => id, "handle" => "ada"})
 
-    assert {:ok, %{thread: ^id, people: people, count: 4}} =
+    assert {:ok, %{thread: ^id, people: people, count: 3}} =
              call(b, %{"action" => "people", "thread" => id})
 
     assert [
              %{user_id: ^alice, status: "active"},
              %{user_id: ^bob, status: "active"},
-             %{user_id: ^carol, status: "active"},
-             %{identifier: ^invited, status: "invited"}
+             %{user_id: ^carol, status: "active"}
            ] = people
 
     assert {:ok, %{threads: [%{id: ^id}], count: 1}} = call(b, %{"action" => "list"})
 
     assert {:ok, %{id: ^id, title: "Trip"}} =
              call(b, %{"action" => "rename", "thread" => id, "title" => "Trip"})
-
-    assert {:ok, %{thread: ^id, identifier: ^invited, state: "withdrawn"}} =
-             call(a, %{"action" => "withdraw", "thread" => id, "identifier" => invited})
 
     # A removal answers whom it removed by their one name, and a person
     # does not remove themselves: they leave.
@@ -450,14 +450,14 @@ defmodule Sanctum.Providers.SharedThreadToolsTest do
       thread = %{"thread" => id}
       held.(a, "get", "named", thread)
       held.(a, "add", "added", Map.put(thread, "user_id", bob))
-      invited = identifier()
-      held.(a, "add", "added", Map.put(thread, "identifier", invited))
+      Sanctum.Test.RegistryStub.handles!(%{})
+      assert %{state: "invited"} = held.(a, "add", "added", Map.put(thread, "handle", "ada"))
       held.(a, "list", "threads", %{})
       held.(a, "rename", "thread", Map.put(thread, "title", "Answered"))
       held.(a, "tell_aqua", "switch", Map.put(thread, "on", true))
 
-      # A seat, the reader's own with its switch, and an invitation.
-      assert %{people: [_, _, _]} = held.(a, "people", "seats", thread)
+      # Two seats, the reader's own with its switch.
+      assert %{people: [_, _]} = held.(a, "people", "seats", thread)
       held.(a, "people_here", "names", %{})
 
       held.(a, "post", "message", Map.put(thread, "content", "hello"))
@@ -468,7 +468,6 @@ defmodule Sanctum.Providers.SharedThreadToolsTest do
 
       assert %{attachments: [_]} = held.(b, "attach", "message", Map.put(thread, "files", files))
       held.(a, "messages", "lines", thread)
-      held.(a, "withdraw", "withdrawn", Map.put(thread, "identifier", invited))
       {:ok, _} = call(a, %{"action" => "add", "thread" => id, "user_id" => carol})
       held.(a, "remove", "removed", Map.put(thread, "user_id", carol))
       held.(a, "archive", "thread", thread)

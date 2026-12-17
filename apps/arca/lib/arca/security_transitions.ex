@@ -9,8 +9,7 @@ defmodule Arca.SecurityTransitions do
 
   A transition changes a standing and retires what that standing issued:
   a denial marks the person denied, archives their own athanor, removes their seats in
-  shared threads
-  and the invitations their identifier holds there, closes every pair
+  shared threads, closes every pair
   they sit in and every shared thread they leave empty, revoking every frame
   bound to a thread it closes and every visit through a share to it, the
   surviving members' among them, whose owners it answers
@@ -84,9 +83,9 @@ defmodule Arca.SecurityTransitions do
 
   A denial's cleanup of shared threads reads no caller's seat, within its
   bound: it locks the person's threads by their own seats, deletes those
-  seats and every invitation their identifier holds, reads the threads it
-  locked alone for any seat left, closes those left empty and every pair
-  among them, and checks the person holds no seat or invitation after.
+  seats, reads the threads it locked alone for any seat left, closes those
+  left empty and every pair among them, and checks the person holds no
+  seat after.
   Every statement of it over `threads` holds `athanor_id IS NULL`.
 
   A denial touches one athanor, the person's own: the one whose
@@ -162,7 +161,6 @@ defmodule Arca.SecurityTransitions do
     Invitation,
     PairedClient,
     PendingConfirmation,
-    PersonIdentity,
     Question,
     QuestionAnswer,
     ServerMeta,
@@ -255,8 +253,8 @@ defmodule Arca.SecurityTransitions do
   @doc """
   Restore the person `user_id`: their standing and their own athanor when
   it is archived, under `opts[:slot]` (the moduledoc's "The slot") and
-  `opts[:verify]`. Their sessions, keys, shared-thread seats and
-  invitations the denial took stay taken.
+  `opts[:verify]`. Their sessions, keys and shared-thread seats
+  the denial took stay taken.
   """
   @spec allow_user(Prima.Actor.t(), String.t(), keyword()) :: {:ok, change()} | {:error, term()}
   def allow_user(%Prima.Actor{scope: :platform, system: true} = actor, user_id, opts)
@@ -305,7 +303,6 @@ defmodule Arca.SecurityTransitions do
       with {:ok, user} <- lock_user(user_id),
            :ok <- unmarked(user),
            athanors = lock_owned(user_id),
-           identifier = identifier_of(user_id),
            threads = lock_shared_threads(user_id),
            retire = Map.keys(athanors),
            :ok <-
@@ -334,7 +331,7 @@ defmodule Arca.SecurityTransitions do
           dependents = PairedClients.retire_dependents!(paired_ids)
           own = void_confirmations(from(c in PendingConfirmation, where: c.user_id == ^user_id))
           ended_offers = Arca.FileOffers.end_for_person!(user_id, retire)
-          {left, ended} = leave_shared_threads(user_id, identifier, threads, now)
+          {left, ended} = leave_shared_threads(user_id, threads, now)
           thread_frames = Enum.flat_map(ended, &Arca.SharedThreads.closed!/1)
 
           with {:ok, share_ids, visits} <- revoke_shares(actor.instance, retire),
@@ -394,23 +391,15 @@ defmodule Arca.SecurityTransitions do
     |> Arca.Repo.all()
   end
 
-  # The person's seats in the shared threads `threads` holds, and the
-  # invitations their identifier holds in any, removed; then every open
+  # The person's seats in the shared threads `threads` holds removed; then
+  # every open
   # pair among them and every thread with no one left seated closed.
   # Answers the threads they left and the ones it closed, each sorted.
   # arca:unscoped-ok a denial's cleanup: bounded by the threads it locked and the identifier.
-  defp leave_shared_threads(user_id, identifier, threads, now) do
+  defp leave_shared_threads(user_id, threads, now) do
     Arca.Repo.delete_all(
       from(m in SharedThreadMember, where: m.user_id == ^user_id and m.status == "active")
     )
-
-    if is_binary(identifier) and identifier != "" do
-      Arca.Repo.delete_all(
-        from(m in SharedThreadMember,
-          where: m.person_identifier == ^identifier and m.status == "invited"
-        )
-      )
-    end
 
     ids = Enum.map(threads, & &1.id)
 
@@ -480,10 +469,6 @@ defmodule Arca.SecurityTransitions do
       {1, [generation]} -> {:ok, generation, true}
       _ -> {:error, :conflict}
     end
-  end
-
-  defp identifier_of(user_id) do
-    Arca.Repo.one(from(p in PersonIdentity, where: p.user_id == ^user_id, select: p.identifier))
   end
 
   # arca:unscoped-ok a denial ends every session of one person, wherever it was established.

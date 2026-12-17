@@ -78,7 +78,7 @@ defmodule Arca.DirectoryHeads do
   import Ecto.Query
 
   alias Arca.{DeviceCertificates, PairedClients, PendingConfirmations, SessionStorage}
-  alias Arca.Schemas.{DirectoryHead, PersonIdentity, SharedThreadMember, User}
+  alias Arca.Schemas.{DirectoryHead, PersonIdentity, User}
 
   # Publishing a head decides which keys this home accepts, so each write
   # first proves this server still owns its slot on the database's clock
@@ -267,9 +267,7 @@ defmodule Arca.DirectoryHeads do
   @doc """
   Remove at most `limit` cached heads no one here holds, least recently
   verified first: a head whose identifier no person's identity row names
-  (`Arca.PersonIdentities`, whatever its provenance) and no pending
-  invitation names (an invited shared-thread seat's `person_identifier`),
-  last verified more than `older_than_ms` before the database's clock now.
+  (`Arca.PersonIdentities`, whatever its provenance), last verified more than `older_than_ms` before the database's clock now.
   Answers how many went.
 
   A head verified again while the sweep runs is judged on the row the
@@ -330,27 +328,15 @@ defmodule Arca.DirectoryHeads do
   # ---- internals -------------------------------------------------------------
 
   # The heads to go are chosen by a subquery, and the delete names the age
-  # again on the row it reaches. The pending invitations are read for
-  # their identifiers alone, in every thread, with no caller's seat: the
-  # platform's own sweep keeps a head any of them names, and answers no
-  # one what a thread holds.
-  # arca:unscoped-ok the platform's housekeeping keeps a head any shared thread's pending invitation names, whichever thread it is.
+  # again on the row it reaches.
   defp unheld_swept(older_than_ms, limit) do
     before = DateTime.add(Arca.ServerMetaStorage.now!(), -older_than_ms, :millisecond)
 
     people = from(p in PersonIdentity, where: not is_nil(p.identifier), select: p.identifier)
 
-    invited =
-      from(m in SharedThreadMember,
-        where: m.status == "invited" and not is_nil(m.person_identifier),
-        select: m.person_identifier
-      )
-
     unheld =
       from(h in DirectoryHead,
-        where:
-          h.verified_at < ^before and h.identifier not in subquery(people) and
-            h.identifier not in subquery(invited),
+        where: h.verified_at < ^before and h.identifier not in subquery(people),
         order_by: [asc: h.verified_at],
         limit: ^limit,
         select: h.identifier

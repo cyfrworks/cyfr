@@ -98,8 +98,6 @@ defmodule PrismWeb.SharedThreadLiveTest do
           Cyfr.Bus.shared_threads(user.user_id)
         )
 
-  defp identifier, do: "per_" <> Prima.Digest.sha256_hex("stl-#{System.unique_integer()}")
-
   test "a copy of Aqua's line pasted into the thread is drawn as shared from Aqua by its poster, as Aqua's pane draws it; a post of their own is theirs alone",
        %{conn: conn, alice: alice, bob: bob, thread: thread} do
     instance = Arca.Test.SuiteBoot.instance()
@@ -383,7 +381,7 @@ defmodule PrismWeb.SharedThreadLiveTest do
     assert has_element?(pane, ~s(#shared-input[aria-label="Write to #{name}"]))
   end
 
-  test "the header lists the people and invitations, and any of them adds by name, removes, withdraws, renames and makes an invitation link",
+  test "the header lists the people, and any of them adds by name, removes, renames and makes an invitation link",
        %{conn: conn, alice: alice, bob: bob, thread: thread} do
     carol = test_user()
 
@@ -392,22 +390,11 @@ defmodule PrismWeb.SharedThreadLiveTest do
 
     record_namespace!(carol)
     RegistryStub.handles!(%{carol.namespace => carol_identifier}, dir.url)
-    waiting = identifier()
-
-    # An invited row an older add left, which alice added.
-    {:ok, _row} =
-      Arca.Test.InvitedRow.write(
-        thread.id,
-        waiting,
-        alice.user_id
-      )
 
     {panel, pane} = panel!(conn, alice, thread.id)
     bob_name = Sanctum.Tenancy.Users.public_name(Arca.Test.SuiteBoot.instance(), bob.user_id)
 
     assert has_element?(pane, "#shared-people", bob_name)
-
-    assert has_element?(pane, "#shared-people", waiting)
 
     # An add asks first, saying what it gives: the tinctures shared with
     # this chat are the added person's to open, and they may remove anyone.
@@ -452,14 +439,6 @@ defmodule PrismWeb.SharedThreadLiveTest do
 
     assert seated(alice, thread) == Enum.sort([alice.user_id, carol.user_id])
     assert has_element?(pane, "#shared-flash-info", "#{bob_name} was removed.")
-
-    pane
-    |> element(~s(#shared-people button[phx-click=withdraw][phx-value-identifier="#{waiting}"]))
-    |> render_click()
-
-    refute has_element?(pane, "#shared-people", waiting)
-    {:ok, people} = SharedThreads.people(Arca.Test.SuiteBoot.instance(), alice.user_id, thread.id)
-    refute Enum.any?(people, &(&1[:identifier] == waiting))
 
     pane |> element("#shared-leave") |> render_click()
     render(panel)
@@ -549,57 +528,6 @@ defmodule PrismWeb.SharedThreadLiveTest do
     assert [%{state: "pending"}] =
              Enum.filter(invitations, &(&1[:thread_id] == thread.id and &1[:name] == name))
 
-    Cyfr.Test.Sandbox.end_views()
-  end
-
-  # An invited row an older add left seats nobody: its adder alone is shown
-  # it, and makes the link for its name in its place.
-  test "an invited row an older add left is shown to its adder alone, who makes its link in " <>
-         "its place",
-       %{conn: conn, alice: alice, bob: bob, thread: thread} do
-    instance = Arca.Test.SuiteBoot.instance()
-    elsewhere = "per_" <> Prima.Digest.sha256_hex("old-row-#{System.unique_integer()}")
-    name = "fen-#{System.unique_integer([:positive])}"
-    now = DateTime.utc_now()
-
-    {1, _} =
-      Arca.Repo.insert_all(Arca.Schemas.ServerAllowlistEntry, [
-        %{
-          id: Prima.UUID7.generate_id("door"),
-          kind: "identifier",
-          value: elsewhere,
-          effect: "allow",
-          status: "requested",
-          requested_by: alice.user_id,
-          label: name,
-          created_at: now,
-          updated_at: now
-        }
-      ])
-
-    {:ok, _row} =
-      Arca.Test.InvitedRow.write(
-        thread.id,
-        elsewhere,
-        alice.user_id
-      )
-
-    bobs = open!(build_conn(), bob, thread.id)
-    refute has_element?(bobs, "#shared-people", name)
-
-    pane = open!(conn, alice, thread.id)
-    assert has_element?(pane, "#shared-people li", "invited before, never came")
-    pane |> element(~s([data-test="shared-make-link"])) |> render_click()
-
-    assert has_element?(
-             pane,
-             ~s(#shared-invite-link [data-test="invitation-for"]),
-             "Send this to @#{name}"
-           )
-
-    refute has_element?(pane, "#shared-people", name)
-    {:ok, people} = SharedThreads.people(instance, alice.user_id, thread.id)
-    refute Enum.any?(people, &(&1.status == "invited"))
     Cyfr.Test.Sandbox.end_views()
   end
 
@@ -887,13 +815,6 @@ defmodule PrismWeb.SharedThreadLiveTest do
        %{conn: conn, alice: alice, bob: bob, thread: thread} do
     {:ok, _} = SharedThreads.post(Arca.Test.SuiteBoot.instance(), bob.user_id, thread.id, "hello")
 
-    {:ok, _row} =
-      Arca.Test.InvitedRow.write(
-        thread.id,
-        identifier(),
-        alice.user_id
-      )
-
     pane = open!(conn, alice, thread.id)
     pane |> element("#shared-rename") |> render_click()
     html = render(pane)
@@ -906,7 +827,7 @@ defmodule PrismWeb.SharedThreadLiveTest do
 
     allowed =
       MapSet.new(~w(toggle_rename toggle_invite invite_link ask_archive unarchive ask_leave
-                    withdraw make_link ask_remove cancel_upload post validate update_input add
+                    ask_remove cancel_upload post validate update_input add
                     rename tell_aqua toggle_insert))
 
     assert MapSet.subset?(events, allowed),

@@ -43,22 +43,12 @@ defmodule Sanctum.ProviderDispatchContractTest do
       "tell_aqua",
       "add",
       "remove",
-      "withdraw",
       "post",
       "messages",
       "attach"
     ],
     "invitation" => ["create", "revoke", "list"],
-    "door" => [
-      "list",
-      "requests",
-      "allow",
-      "deny",
-      "remove",
-      "resolve",
-      "mark_admin",
-      "clear_admin"
-    ],
+    "door" => ["list", "switch", "deny", "remove", "mark_admin", "clear_admin"],
     "oauth" => ["set_client", "list", "delete_client"],
     "key" => ["create", "get", "list", "revoke", "rotate", "reenable"],
     "webhook" => ["create", "list", "get", "update", "revoke", "rotate", "reenable"],

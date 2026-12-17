@@ -19,9 +19,7 @@ defmodule PrismWeb.SharedThreadLive do
   the owner's sentence, `shared_thread.remove`'s words, as the
   pane beside it asks: `{:prompt, pid, prompt}` to the view that renders
   it). Adding an @name not on this CYFR shows that chat's invitation link
-  for the name, to send them (`shared_thread.add`'s `issued`); an invited
-  row an older add left, which seats nobody, is shown to its adder alone,
-  to make the link for its name in its place or withdraw it. A person
+  for the name, to send them (`shared_thread.add`'s `issued`). A person
   makes an invitation link to
   this CYFR naming the thread (`invitation.create`), for the @name typed
   or for anyone, shown once with its QR code, as Settings shows one
@@ -239,45 +237,6 @@ defmodule PrismWeb.SharedThreadLive do
     tool(socket, "shared_thread.remove", %{"user_id" => user_id}, fn socket, removed ->
       socket |> load_people() |> put_flash(:info, "#{answered(removed, :person)} was removed.")
     end)
-  end
-
-  def handle_event("withdraw", %{"identifier" => identifier}, socket) do
-    tool(socket, "shared_thread.withdraw", %{"identifier" => identifier}, fn socket, _gone ->
-      socket |> load_people() |> put_flash(:info, "Invitation withdrawn.")
-    end)
-  end
-
-  # An invited row an older add left seats nobody: its adder makes the
-  # link for its name in its place, and the row goes. One with no name
-  # opens the invite form, for the adder to type it.
-  def handle_event("make_link", %{"identifier" => identifier}, socket) do
-    case Enum.find(socket.assigns.people, &(&1[:identifier] == identifier)) do
-      %{name: "@" <> name} ->
-        args = %{"thread_id" => socket.assigns.thread_id, "name" => name}
-
-        case call_tool(socket, "invitation.create", args) do
-          {:ok, answer} ->
-            _gone =
-              call_tool(socket, "shared_thread.withdraw", %{
-                "thread" => socket.assigns.thread_id,
-                "identifier" => identifier
-              })
-
-            {:noreply,
-             socket
-             |> assign(:invite_made, InvitationLinks.made(answer))
-             |> load_people()}
-
-          {:error, reason} ->
-            {:noreply, put_flash(socket, :error, "No link was made: #{error_message(reason)}")}
-        end
-
-      _unnamed ->
-        {:noreply,
-         socket
-         |> assign(:inviting?, true)
-         |> assign(:invite_typed, %{"name" => ""})}
-    end
   end
 
   # The form opens and closes empty.
@@ -500,9 +459,8 @@ defmodule PrismWeb.SharedThreadLive do
     case call(socket, "shared_thread.people", %{}) do
       {:ok, %{people: people}} ->
         names =
-          Enum.reduce(people, socket.assigns.names, fn
-            %{user_id: id, name: name}, names -> Map.put(names, id, name)
-            _invited, names -> names
+          Enum.reduce(people, socket.assigns.names, fn %{user_id: id, name: name}, names ->
+            Map.put(names, id, name)
           end)
 
         socket |> assign(:people, people) |> assign(:names, names)
@@ -643,11 +601,6 @@ defmodule PrismWeb.SharedThreadLive do
 
   defp added(socket, {_name, {:error, reason}}),
     do: put_flash(socket, :error, error_message(reason))
-
-  # The chat's people, and the invited rows an older add left to the one
-  # who added each alone.
-  defp shown_people(people, me),
-    do: Enum.filter(people, &(&1.status != "invited" or &1[:added_by] == me))
 
   # A control's call, and what the pane does when it answers.
   defp leave_sentence(true, windows),
@@ -1027,43 +980,21 @@ defmodule PrismWeb.SharedThreadLive do
 
         <ul :if={@people != []} id="shared-people" class="flex flex-wrap gap-1" aria-label="People">
           <li
-            :for={person <- shown_people(@people, @context.user_id)}
+            :for={person <- @people}
             class="flex items-center gap-1 rounded bg-gray-800/70 px-2 py-0.5 text-xs text-gray-300"
           >
-            <%= if person.status == "invited" do %>
-              <span class="truncate max-w-[14rem]">{person[:name] || person.identifier}</span>
-              <span class="text-gray-500">invited before, never came</span>
-              <button
-                type="button"
-                phx-click="make_link"
-                phx-value-identifier={person.identifier}
-                class="text-blue-300 hover:text-blue-200"
-                data-test="shared-make-link"
-              >
-                Make the link
-              </button>
-              <button
-                type="button"
-                phx-click="withdraw"
-                phx-value-identifier={person.identifier}
-                class="text-gray-500 hover:text-red-300"
-              >
-                Withdraw
-              </button>
-            <% else %>
-              <span class="truncate max-w-[14rem]">
-                {if person.user_id == @context.user_id, do: "You", else: person.name}
-              </span>
-              <button
-                :if={not pair?(@thread) and person.user_id != @context.user_id}
-                type="button"
-                phx-click="ask_remove"
-                phx-value-user-id={person.user_id}
-                class="text-gray-500 hover:text-red-300"
-              >
-                Remove
-              </button>
-            <% end %>
+            <span class="truncate max-w-[14rem]">
+              {if person.user_id == @context.user_id, do: "You", else: person.name}
+            </span>
+            <button
+              :if={not pair?(@thread) and person.user_id != @context.user_id}
+              type="button"
+              phx-click="ask_remove"
+              phx-value-user-id={person.user_id}
+              class="text-gray-500 hover:text-red-300"
+            >
+              Remove
+            </button>
           </li>
         </ul>
 

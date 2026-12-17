@@ -63,14 +63,6 @@ defmodule Sanctum.SharedThreadsTest do
 
   defp identifier, do: "per_" <> Prima.Digest.sha256_hex("st-#{System.unique_integer()}")
 
-  # The invited row an older add wrote for `identifier`, which seats nobody.
-  defp invited!(thread_id, identifier, by) do
-    {:ok, _row} =
-      Arca.Test.InvitedRow.write(thread_id, identifier, by)
-
-    :ok
-  end
-
   defp thread!(by, title \\ "Plans") do
     {:ok, thread} = SharedThreads.create(instance(), by, title)
     thread
@@ -462,7 +454,6 @@ defmodule Sanctum.SharedThreadsTest do
         assert SharedThreads.add(instance(), alice, id, identifier: invited) == missing
         assert SharedThreads.remove(instance(), alice, id, user_id: bob) == missing
         assert SharedThreads.remove(instance(), alice, id, user_id: alice) == missing
-        assert SharedThreads.withdraw(instance(), alice, id, invited) == missing
         assert SharedThreads.post(instance(), alice, id, "words", file) == missing
         assert SharedThreads.mark_read(instance(), alice, id) == missing
 
@@ -910,8 +901,7 @@ defmodule Sanctum.SharedThreadsTest do
       aaron = person!("aaron-#{System.unique_integer([:positive])}")
       one = thread!(alice) |> seated!(alice, [dave, aaron])
       thread!(alice, "Again") |> seated!(alice, [dave])
-      # An invitation is no seat, and a closed thread no place to share.
-      :ok = invited!(one.id, identifier(), alice)
+      # A closed thread is no place to share.
       closed = thread!(alice, "Closed") |> seated!(alice, [carol])
       close!(closed.id)
       thread!(bob, "Theirs") |> seated!(bob, [carol])
@@ -956,7 +946,6 @@ defmodule Sanctum.SharedThreadsTest do
 
       assert {:ok, :added} = SharedThreads.add(instance(), alice, thread.id, identifier: held)
       assert seated_ids(alice, thread) == [alice, user.id]
-      refute Enum.any?(people!(alice, thread), &(&1.status == "invited"))
     end
 
     test "by an identifier no one here holds is refused, and by an @name nobody here holds " <>
@@ -977,7 +966,6 @@ defmodule Sanctum.SharedThreadsTest do
                SharedThreads.add(instance(), alice, thread.id, handle: "ada")
 
       assert seated_ids(alice, thread) == [alice]
-      refute Enum.any?(people!(alice, thread), &(&1.status == "invited"))
       assert elem({:ok, _} = Sanctum.Door.Store.list(instance()), 1) == door
     end
 
@@ -992,20 +980,18 @@ defmodule Sanctum.SharedThreadsTest do
       assert people!(alice, thread) |> length() == 1
     end
 
-    test "max_people_per_thread counts an old invited row and refuses past its cap",
-         %{alice: alice, bob: bob, carol: carol} do
+    test "max_people_per_thread counts the seats and refuses past its cap",
+         %{alice: alice, bob: bob, carol: carol, dave: dave} do
       Settings.put("max_people_per_thread", 3)
-      thread = thread!(alice) |> seated!(alice, [bob])
-      invited = identifier()
-      :ok = invited!(thread.id, invited, alice)
+      thread = thread!(alice) |> seated!(alice, [bob, dave])
 
       assert {:error, {:limit_reached, :max_people_per_thread, 3}} =
                SharedThreads.add(instance(), alice, thread.id, user_id: carol)
 
       assert length(people!(alice, thread)) == 3
 
-      # A withdrawn invitation frees its place.
-      :ok = SharedThreads.withdraw(instance(), alice, thread.id, invited)
+      # A removed seat frees its place.
+      :ok = SharedThreads.remove(instance(), alice, thread.id, user_id: dave)
       assert {:ok, :added} = SharedThreads.add(instance(), alice, thread.id, user_id: carol)
     end
 
@@ -1013,10 +999,9 @@ defmodule Sanctum.SharedThreadsTest do
     # the insert's conflict, so at the cap a seat already held is refused
     # instead of answered `:added`, as `add/4` promises.
     test "at max_people_per_thread, a seat already held is answered added",
-         %{alice: alice, bob: bob} do
+         %{alice: alice, bob: bob, dave: dave} do
       Settings.put("max_people_per_thread", 3)
-      thread = thread!(alice) |> seated!(alice, [bob])
-      :ok = invited!(thread.id, identifier(), alice)
+      thread = thread!(alice) |> seated!(alice, [bob, dave])
 
       assert {:ok, :added} = SharedThreads.add(instance(), alice, thread.id, user_id: bob)
       assert length(people!(alice, thread)) == 3
@@ -1031,7 +1016,7 @@ defmodule Sanctum.SharedThreadsTest do
     end
   end
 
-  describe "remove, withdraw, leave and unarchive" do
+  describe "remove, leave and unarchive" do
     test "a member removes another member", %{alice: alice, bob: bob, carol: carol} do
       thread = thread!(alice) |> seated!(alice, [bob, carol])
       id = thread.id
@@ -1042,26 +1027,6 @@ defmodule Sanctum.SharedThreadsTest do
 
       assert {:error, {:not_found, "Member", ^carol}} =
                SharedThreads.remove(instance(), bob, id, user_id: carol)
-    end
-
-    test "withdraw removes an old invited row once, and its person's sign-in seats nobody",
-         %{alice: alice} do
-      thread = thread!(alice)
-      pending = identifier()
-      :ok = invited!(thread.id, pending, alice)
-
-      assert [%{identifier: ^pending, status: "invited", added_by: ^alice}] =
-               Enum.filter(people!(alice, thread), &(&1.status == "invited"))
-
-      # Their sign-in here seats them nowhere: the row is no way in.
-      user = remote!(pending)
-      refute user.id in seated_ids(alice, thread)
-
-      assert :ok = SharedThreads.withdraw(instance(), alice, thread.id, pending)
-      assert people!(alice, thread) |> Enum.all?(&(&1.status == "active"))
-
-      assert {:error, {:not_found, "Invitation", ^pending}} =
-               SharedThreads.withdraw(instance(), alice, thread.id, pending)
     end
 
     test "a person leaves rather than removes themselves; the last leave's read says it " <>
@@ -1830,21 +1795,11 @@ defmodule Sanctum.SharedThreadsReadThenWriteTest do
 
   defp instance, do: Arca.Test.SuiteBoot.instance()
 
-  test "a member removed after the first read renames, removes and withdraws nothing",
+  test "a member removed after the first read renames and removes nothing",
        %{alice: alice, bob: bob, carol: carol, thread: thread} do
-    {:ok, _row} =
-      Arca.Test.InvitedRow.write(
-        thread.id,
-        "per_" <> String.duplicate("a", 64),
-        alice
-      )
-
     acts = [
       fn -> SharedThreads.rename(instance(), bob, thread.id, "Theirs") end,
-      fn -> SharedThreads.remove(instance(), bob, thread.id, user_id: carol) end,
-      fn ->
-        SharedThreads.withdraw(instance(), bob, thread.id, "per_" <> String.duplicate("a", 64))
-      end
+      fn -> SharedThreads.remove(instance(), bob, thread.id, user_id: carol) end
     ]
 
     for act <- acts do
@@ -1854,7 +1809,6 @@ defmodule Sanctum.SharedThreadsReadThenWriteTest do
 
     {:ok, people} = SharedThreads.people(instance(), alice, thread.id)
     assert Enum.sort(for %{user_id: id} <- people, do: id) == Enum.sort([alice, carol])
-    assert Enum.any?(people, &(&1.status == "invited"))
 
     assert {:ok, %{title: "Review", status: "active"}} =
              SharedThreads.get(instance(), alice, thread.id)

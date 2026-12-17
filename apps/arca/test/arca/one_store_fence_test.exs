@@ -1271,17 +1271,12 @@ defmodule Arca.OneStoreFenceTest do
     test "SharedThreadMembers' writers answer not found and its reads no one, writing nothing",
          %{ann: ann, joined: joined} = ctx do
       newcomer = person()
-      identifier = "per_#{System.unique_integer([:positive])}"
       now = DateTime.utc_now()
-      {:ok, _row} = Arca.Test.InvitedRow.write(joined.thread.id, identifier, ann)
 
       i_fenced(
         [
           {"seat/5", &SharedThreadMembers.seat(server(), &1, newcomer, ann), {:error, :not_found},
            &match?({:ok, %{user_id: ^newcomer, status: "active"}}, &1)},
-          # Withdraws the invited row an older add wrote, above.
-          {"withdraw/4", &SharedThreadMembers.withdraw(server(), &1, identifier, ann),
-           {:error, :not_found}, &match?({:ok, %{person_identifier: ^identifier}}, &1)},
           # Removes the seat seat/5's control wrote.
           {"remove/4", &SharedThreadMembers.remove(server(), &1, newcomer, ann),
            {:error, :not_found}, &match?({:ok, %{seat: %{user_id: ^newcomer}}}, &1)},

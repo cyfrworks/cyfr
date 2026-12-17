@@ -5,10 +5,9 @@ defmodule Arca.SharedThreadMembers do
   @moduledoc """
   The people of a shared thread or a pair, rows of `thread_members`
   (`Arca.Schemas.SharedThreadMember`): a person's seat (`active`, naming
-  `user_id`), or an invited row held for a person identifier (`invited`,
-  naming `person_identifier`), which an older add wrote and seats nobody:
-  its adder is shown it, to make that chat's invitation link in its place
-  or withdraw it (`Sanctum.SharedThreads`). Nothing writes one now.
+  `user_id`). The invited rows an older add wrote for a person identifier
+  (`invited`, naming `person_identifier`) seat nobody: an opening removes
+  them (`retire_invited/1`), and nothing writes one.
   Only a shared thread or a pair
   has them: an athanor's own thread is its athanor's, and no seat or
   invitation is written into one. A thread holds one seat per person and
@@ -30,7 +29,7 @@ defmodule Arca.SharedThreadMembers do
   transitions take (`Arca.SecurityTransitions`), so a seat never lands
   beside a transition holding the person. A seat is written only into an
   open shared thread, by someone seated there, and while the thread's
-  people, an older add's invited rows included, stay under
+  people stay under
   `max_people_per_thread` (`Prima.Caps.check_counted/3`), each read under
   the thread's lock. Every write to a thread's people takes the
   thread's lock before anything else of the thread is read, so a
@@ -78,8 +77,6 @@ defmodule Arca.SharedThreadMembers do
     * The announcements' reads, after a change already committed under
       its caller's seat: `list/2` (who is seated, to tell them) and
       `unread/2` by `thread_id:`. Nothing they read reaches a caller.
-    * A person's invited rows, by their identifier, withdrawn from every
-      thread as they are denied (`withdraw_identifier/2`).
     * The crew's read of marked seats (`marked_athanors/1`): the
       athanors whose owner holds a marked active seat, bound to those
       seats; and an athanor's own owner's seats (`marked/1`,
@@ -214,9 +211,8 @@ defmodule Arca.SharedThreadMembers do
 
   def seated?(_thread_id, _user_id), do: false
 
-  # Every row the thread has handed out, its invitations included, since
-  # an invitation is a seat someone will take: counted under the thread's
-  # lock, so two writes cannot both take its last place.
+  # The thread's seats, counted under the thread's lock, so two writes
+  # cannot both take its last place.
   # arca:unscoped-ok a shared thread is no athanor's; its rows are counted by its id.
   defp people_cap(actor, thread_id) do
     Prima.Caps.check_counted(actor, :max_people_per_thread, fn ->
@@ -228,61 +224,24 @@ defmodule Arca.SharedThreadMembers do
   end
 
   @doc """
-  Withdraw the invitation `identifier` holds in the thread, as `by`, who
-  sits there, and answer it.
+  Remove every invited row an older add left, in every thread, as an
+  opening of this CYFR does beside the invitations it retires
+  (`Sanctum.Invitations.retire_bound/1`): they seat nobody and nothing
+  writes one now. Answers how many went.
   """
-  @spec withdraw(Prima.Actor.t(), String.t(), String.t(), String.t()) ::
-          {:ok, row()} | {:error, :not_found | :not_member | :pair} | refusal()
-  def withdraw(%Prima.Actor{scope: :platform} = actor, thread_id, identifier, by)
-      when is_binary(thread_id) and is_binary(identifier) and is_binary(by) do
-    Arca.Repo.owned(actor.instance, "Arca.SharedThreadMembers.withdraw", fn ->
-      with :ok <- held_by(thread_id, by) do
-        drop(
-          from(m in SharedThreadMember,
-            where:
-              m.thread_id == ^thread_id and m.person_identifier == ^identifier and
-                m.status == "invited"
-          )
-        )
-      end
+  @spec retire_invited(Prima.Actor.t()) :: {:ok, non_neg_integer()} | refusal()
+  # arca:unscoped-ok an opening's cleanup: every thread's invited rows, which no thread may keep.
+  def retire_invited(%Prima.Actor{scope: :platform} = actor) do
+    Arca.Repo.Errors.on_file(actor, "Arca.SharedThreadMembers.retire_invited", fn ->
+      {count, _} =
+        Arca.Repo.delete_all(from(m in SharedThreadMember, where: m.status == "invited"))
+
+      {:ok, count}
     end)
+    |> Arca.Data.project()
   end
 
-  def withdraw(%Prima.Actor{}, _thread_id, _identifier, _by), do: {:error, :cross_tenant}
-
-  @doc """
-  Withdraw every invitation `identifier` holds, in every thread, and
-  answer the threads that held one, sorted: what the door's deny of that
-  identifier owes them, since a seat must not outlive the eject. The
-  threads are locked in id order first, as every write to a thread's
-  people takes its thread's lock, so an activation racing it is read or
-  waits. Narrowing who reads a thread, it needs no slot.
-  """
-  @spec withdraw_identifier(Prima.Actor.t(), String.t()) :: {:ok, [String.t()]} | refusal()
-  # arca:unscoped-ok invitations are keyed by identifier, withdrawn from every thread that holds one.
-  def withdraw_identifier(%Prima.Actor{scope: :platform} = actor, identifier)
-      when is_binary(identifier) and identifier != "" do
-    invited =
-      from(m in SharedThreadMember,
-        where: m.person_identifier == ^identifier and m.status == "invited"
-      )
-
-    Arca.Repo.Errors.on_file(actor, "Arca.SharedThreadMembers.withdraw_identifier", fn ->
-      Arca.Repo.locking_transaction(fn ->
-        from(t in Thread,
-          where: t.id in subquery(select(invited, [m], m.thread_id)) and is_nil(t.athanor_id),
-          order_by: [asc: t.id],
-          select: t.id
-        )
-        |> Arca.Repo.all()
-
-        {_count, ids} = Arca.Repo.delete_all(select(invited, [m], m.thread_id))
-        ids |> Enum.uniq() |> Enum.sort()
-      end)
-    end)
-  end
-
-  def withdraw_identifier(%Prima.Actor{}, _identifier), do: {:error, :cross_tenant}
+  def retire_invited(%Prima.Actor{}), do: {:error, :cross_tenant}
 
   # The thread locked, then `by`'s seat in it read under that lock: the
   # first step of every write that removes someone from a thread, so it
@@ -648,7 +607,7 @@ defmodule Arca.SharedThreadMembers do
     do: %{seat | archived_at: nil, tell_aqua: false, told_seq: nil, told_revision: nil}
 
   @doc """
-  The thread's seats and invitations, oldest first, by its id alone: an
+  The thread's seats, oldest first, by its id alone: an
   announcement's read of who is seated, after a change already committed
   under its caller's seat (the moduledoc). A caller's read is `people/3`.
   """

@@ -293,13 +293,18 @@ defmodule Sanctum.Invitations do
   @doc """
   An opening's step before it admits anyone: every open invitation bound
   to an app's request before invitations were one link is revoked
-  (`Arca.Invitations.revoke_bound/1`), and listed so. Answers the ids
+  (`Arca.Invitations.revoke_bound/1`), and listed so, and every invited
+  row an older add left in a shared thread, which seats nobody, is
+  removed (`Arca.SharedThreadMembers.retire_invited/1`): whoever added
+  somebody adds them again, which makes the link. Answers the ids
   revoked, or `{:error, :unavailable}` when the store cannot answer.
   """
   @spec retire_bound(Prima.Instance.t()) :: {:ok, [String.t()]} | {:error, :unavailable}
   def retire_bound(%Prima.Instance{} = instance) do
-    case Arca.Invitations.revoke_bound(server(instance)) do
-      {:ok, ids} -> {:ok, ids}
+    with {:ok, ids} <- Arca.Invitations.revoke_bound(server(instance)),
+         {:ok, _removed} <- Arca.SharedThreadMembers.retire_invited(server(instance)) do
+      {:ok, ids}
+    else
       {:error, _unanswered} -> {:error, :unavailable}
     end
   end

@@ -179,8 +179,7 @@ defmodule Arca.SharedThreadsTest do
       Close.close!(ended.id)
       {:ok, _} = SharedMessages.append(server(), busy.id, %{author: by, content: "hi"})
 
-      {other, other_by} = thread!("Not theirs")
-      {:ok, _} = Arca.Test.InvitedRow.write(other.id, "per_#{by}", other_by)
+      {_other, _other_by} = thread!("Not theirs")
 
       assert {:ok, threads} = SharedThreads.list_for(server(), by)
       assert hd(threads).id == busy.id
@@ -195,9 +194,7 @@ defmodule Arca.SharedThreadsTest do
       {thread, by} = thread!()
       {quiet, _} = thread!("Quiet")
       who = person()
-      id = "per_#{System.unique_integer([:positive])}"
       {:ok, seat} = SharedThreadMembers.seat(server(), thread.id, who, by)
-      {:ok, invitation} = Arca.Test.InvitedRow.write(thread.id, id, by)
       {:ok, _} = SharedThreadMembers.seat(server(), quiet.id, who, quiet.created_by)
 
       for {author, content} <- [{by, "a"}, {who, "b"}, {who, "c"}],
@@ -206,7 +203,7 @@ defmodule Arca.SharedThreadsTest do
               SharedMessages.append(server(), thread.id, %{author: author, content: content})
 
       assert {:ok, [listed]} = SharedThreads.list_for(server(), by)
-      assert %{id: thread_id, unread: 2, people: [%{user_id: ^by}, ^seat, ^invitation]} = listed
+      assert %{id: thread_id, unread: 2, people: [%{user_id: ^by}, ^seat]} = listed
       assert thread_id == thread.id
 
       {:ok, threads} = SharedThreads.list_for(server(), who)

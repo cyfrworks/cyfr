@@ -371,41 +371,17 @@ defmodule Sanctum.Providers.AthanorMemberDoorToolsTest do
     assert {:ok, :allowed} = Sanctum.Door.admit_person(instance(), user)
   end
 
-  test "door.deny of an identifier no person here holds withdraws its invitations from every shared thread",
-       %{alice: alice, ops: ops, ctx: ctx, n: n} do
+  test "door.deny of an identifier no person here holds names no person and ejects nobody",
+       %{ops: ops, ctx: ctx, n: n} do
     admin = ctx.(ops, Sanctum.TestContext.athanor_id(), platform_admin: true)
     identifier = "per_" <> Prima.Digest.sha256_hex("door-invited-#{n}")
 
-    {:ok, %{id: plans}} = Sanctum.SharedThreads.create(instance(), alice, "Plans #{n}")
-    {:ok, %{id: trip}} = Sanctum.SharedThreads.create(instance(), alice, "Trip #{n}")
-
-    # The invited rows an older add left.
-    for thread <- [plans, trip] do
-      assert {:ok, _row} =
-               Arca.Test.InvitedRow.write(
-                 thread,
-                 identifier,
-                 alice
-               )
-
-      assert {:ok, people} = Sanctum.SharedThreads.people(instance(), alice, thread)
-      assert %{status: "invited"} = Enum.find(people, &(&1[:identifier] == identifier))
-    end
-
-    assert {:ok, %{effect: "deny", kind: "identifier", ejected: 0, invites_withdrawn: 2}} =
+    assert {:ok, %{effect: "deny", kind: "identifier", ejected: 0}} =
              call(admin, "door", %{"action" => "deny", "value" => identifier})
 
     # A deny of someone who never joined names no person: no disk is theirs.
     assert {:ok, %{blocked: blocked}} = call(admin, "door", %{"action" => "list"})
     refute Map.has_key?(Enum.find(blocked, &(&1.value == identifier)), :person)
-
-    # The seat does not outlive the eject: each thread's people no longer
-    # name the identifier, and alice still sits in both.
-    for thread <- [plans, trip] do
-      assert {:ok, people} = Sanctum.SharedThreads.people(instance(), alice, thread)
-      refute Enum.any?(people, &(&1[:identifier] == identifier))
-      assert Enum.any?(people, &(&1[:user_id] == alice))
-    end
   end
 
   test "door.deny takes a handle, with its @ or without: the entry keeps the identifier it names, labelled with the handle",
@@ -566,7 +542,7 @@ defmodule Sanctum.Providers.AthanorMemberDoorToolsTest do
              call(operator, "door", %{"action" => "deny", "value" => alice})
 
     # The owner says what the deny took, which every caller shows as it is.
-    assert denied == "Sign-in is denied: 0 people signed out and 0 invitations withdrawn."
+    assert denied == "Sign-in is denied: 0 people signed out."
 
     assert {:ok, %{status: "denied"}} = Users.get(instance(), alice)
     assert {:ok, %{status: "archived"}} = Athanors.get(instance(), personal.id)
@@ -787,23 +763,8 @@ defmodule Sanctum.Providers.AthanorMemberDoorToolsTest do
       assert message =~ "they stay denied: the deny of #{alice} still holds"
     end
 
-    test "a deny that could not sign a person out still counts the invitations it withdrew",
-         %{admin: admin, alice: alice, bob: bob, identifier: identifier} do
-      # An invited row of alice's account, an older add's, made while she
-      # was denied, which she still holds once she may sign in again.
-      {:ok, _} = call(admin, "door", %{"action" => "deny", "value" => alice})
-      {:ok, thread} = Sanctum.SharedThreads.create(instance(), bob, "Review")
-
-      assert {:ok, _row} =
-               Arca.Test.InvitedRow.write(
-                 thread.id,
-                 identifier,
-                 bob
-               )
-
-      {:ok, _} = call(admin, "door", removal(entry_id(alice), "deny"))
-      {:ok, rows} = Sanctum.SharedThreads.people(instance(), bob, thread.id)
-      assert Enum.any?(rows, &(&1[:identifier] == identifier and &1.status == "invited"))
+    test "a deny that could not sign a person out says the entry is written and who was not ejected",
+         %{admin: admin, alice: alice} do
       session_for(alice)
 
       Arca.Repo.query!(
@@ -818,10 +779,9 @@ defmodule Sanctum.Providers.AthanorMemberDoorToolsTest do
         |> elem(0)
 
       assert live_sessions(alice) == 1
-      {:ok, rows} = Sanctum.SharedThreads.people(instance(), bob, thread.id)
-      refute Enum.any?(rows, &(&1[:identifier] == identifier and &1.status == "invited"))
       assert {:error, %Prima.Refusal{message: message}} = result
-      assert message =~ "1 invitation withdrawn"
+      assert message =~ "Sign-in is denied"
+      assert message =~ "1 of 1 known people were not ejected — #{alice}"
     end
 
     test "door.list refuses when the people cannot be read, never an empty list",
@@ -899,25 +859,6 @@ defmodule Sanctum.Providers.AthanorMemberDoorToolsTest do
       assert message =~ "could not be signed out"
       assert message =~ alice
       refute message =~ "1 person"
-    end
-
-    test "a deny of the person counts the invitations it withdrew",
-         %{admin: admin, alice: alice, bob: bob, identifier: identifier} do
-      {:ok, _} = call(admin, "door", %{"action" => "deny", "value" => alice})
-      {:ok, thread} = Sanctum.SharedThreads.create(instance(), bob, "Review")
-
-      assert {:ok, _row} =
-               Arca.Test.InvitedRow.write(
-                 thread.id,
-                 identifier,
-                 bob
-               )
-
-      {:ok, %{message: message}} = call(admin, "door", %{"action" => "deny", "value" => alice})
-      assert message =~ "1 invitation withdrawn"
-
-      {:ok, rows} = Sanctum.SharedThreads.people(instance(), bob, thread.id)
-      refute Enum.any?(rows, &(&1[:identifier] == identifier and &1.status == "invited"))
     end
   end
 

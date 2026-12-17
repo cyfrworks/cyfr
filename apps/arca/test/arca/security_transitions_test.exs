@@ -70,28 +70,6 @@ defmodule Arca.SecurityTransitions.Fixtures do
     athanor
   end
 
-  # The person's identity row, naming their account's identifier.
-  def enrolled!(user_id) do
-    now = DateTime.utc_now()
-    identifier = "per_" <> Prima.Digest.sha256_hex("st-account-#{uniq()}")
-
-    {1, _} =
-      Arca.Repo.insert_all(Arca.Schemas.PersonIdentity, [
-        %{
-          id: Prima.UUID7.generate_id("pid"),
-          user_id: user_id,
-          identifier: identifier,
-          head_hash: Prima.Digest.sha256("head-" <> identifier),
-          directory_url: "https://dir.example",
-          revision: 1,
-          inserted_at: now,
-          updated_at: now
-        }
-      ])
-
-    identifier
-  end
-
   # A session of the person, bound to `athanor_id` when one is named.
   def session!(user_id, athanor_id \\ nil) do
     hash = :crypto.strong_rand_bytes(32)
@@ -363,7 +341,7 @@ end
 defmodule Arca.SecurityTransitionsTest do
   @moduledoc """
   The standing transitions, each one transaction: what a denial retires,
-  its seats and invitations in shared threads and its person's own
+  its seats in shared threads and its person's own
   athanor included, what an allow restores and what it never does, the
   generation every real change raises, and a failed statement rolling
   back everything — the injected session DELETE, key UPDATE and
@@ -557,17 +535,12 @@ defmodule Arca.SecurityTransitionsTest do
     :ok
   end
 
-  # The person's seats and their identifier's invitations, in any shared
-  # thread.
-  defp shared_rows(user_id, identifier) do
-    Arca.Repo.all(
-      from(m in Arca.Schemas.SharedThreadMember,
-        where: m.user_id == ^user_id or m.person_identifier == ^identifier
-      )
-    )
+  # The person's seats, in any shared thread.
+  defp shared_rows(user_id) do
+    Arca.Repo.all(from(m in Arca.Schemas.SharedThreadMember, where: m.user_id == ^user_id))
   end
 
-  # Every seat and invitation in the threads `ids`, in id order.
+  # Every seat in the threads `ids`, in id order.
   defp members(ids) do
     Arca.Repo.all(
       from(m in Arca.Schemas.SharedThreadMember, where: m.thread_id in ^ids, order_by: m.id)
@@ -628,11 +601,9 @@ defmodule Arca.SecurityTransitionsTest do
       assert session?(session)
     end
 
-    test "takes their seats and invitations in shared threads, and ends a pair or a thread left empty" do
+    test "takes their seats in shared threads, and ends a pair or a thread left empty" do
       user = person!()
       peer = person!()
-      host = person!()
-      identifier = enrolled!(user.id)
 
       alone = shared_thread!(user.id)
       kept = shared_thread!(peer.id, [user.id])
@@ -642,9 +613,6 @@ defmodule Arca.SecurityTransitionsTest do
 
       Arca.Test.SharedThreads.close!(ended.id)
       {:ok, %{archived_at: %DateTime{} = closed_at}} = Arca.SharedThreads.get(server(), ended.id)
-
-      invited = shared_thread!(host.id)
-      {:ok, _} = Arca.Test.InvitedRow.write(invited.id, identifier, host.id)
 
       assert {:ok, change} =
                SecurityTransitions.deny_user(server(), user.id, slot: :none, verify: admit())
@@ -661,14 +629,11 @@ defmodule Arca.SecurityTransitionsTest do
 
       assert %{archived_at: nil} = thread(kept.id)
       assert %{archived_at: ^closed_at} = thread(ended.id)
-      assert %{archived_at: nil} = thread(invited.id)
 
-      assert shared_rows(user.id, identifier) == []
+      assert shared_rows(user.id) == []
 
       assert {:ok, %{id: kept_id}} = Arca.SharedThreads.get(server(), kept.id, peer.id)
       assert kept_id == kept.id
-      assert {:ok, [%{user_id: host_id}]} = Arca.SharedThreadMembers.list(server(), invited.id)
-      assert host_id == host.id
 
       # A repeated denial finds no seat left to take.
       assert {:ok, again} =
@@ -717,35 +682,6 @@ defmodule Arca.SecurityTransitionsTest do
       assert %{pair_after | archived_at: nil} == pair_before
       assert thread(shared.id) == shared_before
       assert Enum.map(owns, &thread/1) == owns_before
-    end
-
-    test "an identifier holding only an invitation loses it, and no thread or other row moves" do
-      user = person!()
-      identifier = enrolled!(user.id)
-      host = person!()
-      guest = person!()
-      invited = shared_thread!(host.id, [guest.id])
-      for person <- [host.id, guest.id], do: Arca.Test.People.admit!(person)
-      {:ok, {:made, pair}} = Arca.SharedThreads.pair(server(), host.id, guest.id)
-
-      {:ok, invitation} =
-        Arca.Test.InvitedRow.write(invited.id, identifier, host.id)
-
-      other = "per_" <> Prima.Digest.sha256_hex("st-other-#{uniq()}")
-      {:ok, _} = Arca.Test.InvitedRow.write(invited.id, other, host.id)
-
-      ids = [invited.id, pair.id]
-      threads_before = Enum.map(ids, &thread/1)
-      assert [%{kind: "shared"}, %{kind: "pair"}] = threads_before
-      members_before = members(ids)
-      assert length(members_before) == 6
-
-      assert {:ok, change} =
-               SecurityTransitions.deny_user(server(), user.id, slot: :none, verify: admit())
-
-      assert change.left_shared_thread_ids == [] and change.archived_shared_thread_ids == []
-      assert Enum.map(ids, &thread/1) == threads_before
-      assert members(ids) == Enum.reject(members_before, &(&1.id == invitation.id))
     end
 
     test "ends their offers both ways" do

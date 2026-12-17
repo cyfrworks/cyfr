@@ -201,7 +201,7 @@ defmodule Sanctum.Providers.Invitation do
       ),
       Arg.new("unheld", :boolean,
         description:
-          "Present, and true, when the registry answers that nobody has the @name yet: they get it first"
+          "Present, and true, when the registry answers that nobody has the @name yet: they make it first"
       ),
       Arg.new("local_only", :boolean,
         description:

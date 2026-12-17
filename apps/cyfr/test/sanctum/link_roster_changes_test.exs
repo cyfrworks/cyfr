@@ -830,10 +830,14 @@ defmodule Sanctum.LinkRosterChangesTest do
   end
 
   describe "an opening" do
-    test "revokes an open invitation an app's request bound, and leaves the others" do
+    test "revokes an open invitation an app's request bound, and leaves the others; " <>
+           "removes the invited rows an older add left in a chat, and no seat" do
       first = People.first!()
       %{invitation: bound} = invite!(admin(first.id))
       %{invitation: open} = invite!(admin(first.id))
+      {:ok, thread} = Sanctum.SharedThreads.create(instance(), first.id, "Old adds")
+      old = "per_" <> Prima.Digest.sha256_hex("old-add-#{System.unique_integer()}")
+      {:ok, _row} = Arca.Test.InvitedRow.write(thread.id, old, first.id)
 
       Arca.Repo.update_all(from(i in Invitation, where: i.id == ^bound.id),
         set: [tunnel_key: key()]
@@ -846,6 +850,11 @@ defmodule Sanctum.LinkRosterChangesTest do
 
       assert {:ok, views} = Sanctum.Invitations.list(admin(first.id))
       assert %{state: "revoked"} = Enum.find(views, &(&1.id == bound.id))
+
+      assert {:ok, [%{user_id: seated, status: "active"}]} =
+               Arca.SharedThreadMembers.list(Arca.Test.Actor.platform(), thread.id)
+
+      assert seated == first.id
     end
   end
 
@@ -867,8 +876,25 @@ defmodule Sanctum.LinkRosterChangesTest do
       ended!(hex(key), socket)
     end
 
-    test "an installation stands only while the door admits its person: a denied person's " <>
-           "does not, nor does it once they are allowed again" do
+    test "an installation stands only while the door admits its person, its row as it was" do
+      person = person!()
+      key = key()
+
+      # The row written while the door admits nobody of its account.
+      {:ok, row} =
+        Arca.PairedClients.record_install(Arca.Test.Actor.in_athanor(athanor_of(person.id)), %{
+          user_id: person.id,
+          tunnel_key: key
+        })
+
+      assert Link.reach(instance(), hex(key)) == :refused
+
+      Sanctum.Test.People.admit!(person.id)
+      :ok = Link.changed(instance(), [hex(key)])
+      assert Link.reach(instance(), hex(key)) == {:standing, row.id}
+    end
+
+    test "a denied person's installation does not stand, nor once they are allowed again" do
       person = person!()
       key = key()
       _row = installed!(person.id, key)

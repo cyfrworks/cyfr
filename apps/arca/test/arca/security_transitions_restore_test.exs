@@ -458,9 +458,6 @@ defmodule Arca.SecurityTransitionsRestoreTest do
     for person <- [alice.id, bob.id], do: Arca.Test.People.admit!(person)
     {:ok, {:made, pair}} = Arca.SharedThreads.pair(server(), alice.id, bob.id)
 
-    {:ok, shared_invite} =
-      Arca.Test.InvitedRow.write(shared_thread.id, "per_#{uniq()}", alice.id)
-
     vault = vault!(own.id, "active")
     thread = thread!(own.id, alice.id)
     open_turn = turn!(own.id, thread, "running")
@@ -478,7 +475,6 @@ defmodule Arca.SecurityTransitionsRestoreTest do
       bob_own: bob_own,
       shared_thread: shared_thread,
       pair: pair,
-      shared_invite: shared_invite,
       sessions: [session!(alice.id), session!(bob.id), session!(carol.id)],
       key: key!(own.id, alice.id),
       revoked_key: key!(own.id, alice.id, %{revoked: true}),
@@ -590,7 +586,6 @@ defmodule Arca.SecurityTransitionsRestoreTest do
       revoked_at = get(Schemas.Invitation, fixture.revoked_invitation).revoked_at
       threads = [fixture.shared_thread.id, fixture.pair.id]
       threads_before = Enum.map(threads, &get(Schemas.Thread, &1))
-      invite_before = get(Schemas.SharedThreadMember, fixture.shared_invite.id)
       assert %DateTime{} = admin_at = get(Schemas.User, fixture.alice.id).platform_admin_at
       restore_id = marked!()
 
@@ -688,17 +683,11 @@ defmodule Arca.SecurityTransitionsRestoreTest do
       assert get(Schemas.TurnStep, fixture.open_step).dispatch_state == "uncertain"
       assert get(Schemas.TurnStep, fixture.closed_step).dispatch_state == "closed"
 
-      # The shared thread, the pair and the invitation into the thread stay
-      # the rows they were: no shared thread's standing moves with a
+      # The shared thread and the pair stay the rows they were: no shared thread's standing moves with a
       # restore, and none holds anyone out.
       assert Enum.map(threads, &get(Schemas.Thread, &1)) == threads_before
       assert [%{kind: "shared"}, %{kind: "pair"}] = threads_before
       assert Enum.all?(threads_before, &is_nil(&1.archived_at))
-
-      assert %{status: "invited", user_id: nil} =
-               get(Schemas.SharedThreadMember, fixture.shared_invite.id)
-
-      assert get(Schemas.SharedThreadMember, fixture.shared_invite.id) == invite_before
 
       assert {:ok, %{status: "active"}} =
                Arca.SharedThreadMembers.seat(

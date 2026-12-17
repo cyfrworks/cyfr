@@ -274,7 +274,6 @@ const (
 	SharedThreadRename      = "rename"
 	SharedThreadTellAqua    = "tell_aqua"
 	SharedThreadUnarchive   = "unarchive"
-	SharedThreadWithdraw    = "withdraw"
 	StatePut                = "put"
 	SystemNotify            = "notify"
 	SystemStatus            = "status"
@@ -349,7 +348,7 @@ var Actions = map[string][]string{
 	"session":       {"end", "list", "lock", "logout", "name", "read_resource", "unlock", "whoami"},
 	"settings":      {"list", "reset", "set"},
 	"share":         {"create", "list", "offered", "revoke", "set_audience", "set_caps", "usage"},
-	"shared_thread": {"add", "archive", "attach", "create", "get", "leave", "list", "messages", "pair", "people", "people_here", "post", "remove", "rename", "tell_aqua", "unarchive", "withdraw"},
+	"shared_thread": {"add", "archive", "attach", "create", "get", "leave", "list", "messages", "pair", "people", "people_here", "post", "remove", "rename", "tell_aqua", "unarchive"},
 	"state":         {"put"},
 	"system":        {"notify", "status"},
 	"thread":        {"aloud", "archive", "attach", "delete", "deletion", "discard", "events", "get", "list", "search", "send", "stop", "tags", "today"},
@@ -868,8 +867,6 @@ func ArgsFor(tool, action string) any {
 		return &SharedThreadTellAquaArgs{}
 	case "shared_thread.unarchive":
 		return &SharedThreadUnarchiveArgs{}
-	case "shared_thread.withdraw":
-		return &SharedThreadWithdrawArgs{}
 	case "state.put":
 		return &StatePutArgs{}
 	case "system.notify":
@@ -1388,8 +1385,6 @@ func AnswerFor(tool, action string) any {
 		return &SharedThreadTellAquaAnswer{}
 	case "shared_thread.unarchive":
 		return &SharedThreadUnarchiveAnswer{}
-	case "shared_thread.withdraw":
-		return &SharedThreadWithdrawAnswer{}
 	case "state.put":
 		return &StatePutAnswer{}
 	case "system.notify":
@@ -7784,7 +7779,7 @@ func (args *SharedThreadPostArgs) UnmarshalJSON(data []byte) error {
 type SharedThreadRemoveArgs struct {
 	// The shared thread's id (sth_…)
 	Thread string `json:"thread"`
-	// remove: the user id of the person to take out, someone else seated in it; an invitation goes by withdraw, and you go by leave
+	// remove: the user id of the person to take out, someone else seated in it; you go by leave
 	UserId string `json:"user_id"`
 }
 
@@ -7887,34 +7882,6 @@ func (args *SharedThreadUnarchiveArgs) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	*args = SharedThreadUnarchiveArgs(value)
-	return nil
-}
-
-// SharedThreadWithdrawArgs carries arguments for shared_thread.withdraw.
-type SharedThreadWithdrawArgs struct {
-	// The shared thread's id (sth_…)
-	Thread string `json:"thread"`
-	// withdraw: the identifier (per_…) whose invitation goes
-	Identifier string `json:"identifier"`
-}
-
-// MarshalJSON supplies the operation's fixed action discriminator.
-func (args SharedThreadWithdrawArgs) MarshalJSON() ([]byte, error) {
-	type fields SharedThreadWithdrawArgs
-	return json.Marshal(struct {
-		Action string `json:"action"`
-		fields
-	}{Action: SharedThreadWithdraw, fields: fields(args)})
-}
-
-// UnmarshalJSON refuses unknown fields and preserves required presence.
-func (args *SharedThreadWithdrawArgs) UnmarshalJSON(data []byte) error {
-	type fields SharedThreadWithdrawArgs
-	var value fields
-	if err := decodeRecord(data, &value); err != nil {
-		return err
-	}
-	*args = SharedThreadWithdrawArgs(value)
 	return nil
 }
 
@@ -11730,8 +11697,6 @@ type DoorDenyAnswer struct {
 	Person Field[string] `json:"person,omitzero"`
 	// How many people were signed out
 	Ejected Int `json:"ejected"`
-	// How many invitations they held went
-	InvitesWithdrawn Int `json:"invites_withdrawn"`
 	// The sentence of what it did
 	Message string `json:"message"`
 }
@@ -13620,7 +13585,7 @@ type InvitationCreateAnswer struct {
 	InvitationUrl string `json:"invitation_url"`
 	// Beside the CYFR app's link, the same invitation at this CYFR's browser address
 	BrowserUrl Field[string] `json:"browser_url,omitzero"`
-	// Present, and true, when the registry answers that nobody has the @name yet: they get it first
+	// Present, and true, when the registry answers that nobody has the @name yet: they make it first
 	Unheld Field[bool] `json:"unheld,omitzero"`
 	// Present, and true, when the link names this computer alone and opens nowhere else
 	LocalOnly Field[bool] `json:"local_only,omitzero"`
@@ -17536,7 +17501,7 @@ type SharedThreadAddAnswerIssued struct {
 	InvitationUrl string `json:"invitation_url"`
 	// Beside the CYFR app's link, the same invitation at this CYFR's browser address
 	BrowserUrl Field[string] `json:"browser_url,omitzero"`
-	// Present, and true, when the registry answers that nobody has the @name yet: they get it first
+	// Present, and true, when the registry answers that nobody has the @name yet: they make it first
 	Unheld Field[bool] `json:"unheld,omitzero"`
 	// Present, and true, when the link names this computer alone and opens nowhere else
 	LocalOnly Field[bool] `json:"local_only,omitzero"`
@@ -18070,15 +18035,12 @@ func (answer *SharedThreadPeopleAnswer) UnmarshalJSON(data []byte) error {
 
 type SharedThreadPeopleAnswerPeopleItem struct {
 	// A seat's person
-	UserId Field[string] `json:"user_id,omitzero"`
-	// A seat's person's name, or the name an invitation was made by, when known
-	Name Field[string] `json:"name,omitzero"`
+	UserId string `json:"user_id"`
+	// A seat's person's name
+	Name string `json:"name"`
 	// A seat's person's handle, null when none is read
-	Handle Field[*string] `json:"handle,omitzero"`
-	// An invitation's identifier (per_…)
-	Identifier Field[string] `json:"identifier,omitzero"`
-	// active or invited
-	Status string `json:"status"`
+	Handle Field[*string]                           `json:"handle,omitzero"`
+	Status SharedThreadPeopleAnswerPeopleItemStatus `json:"status"`
 	// ISO 8601
 	Since string `json:"since"`
 	// On your own seat alone
@@ -18094,6 +18056,14 @@ func (answer *SharedThreadPeopleAnswerPeopleItem) UnmarshalJSON(data []byte) err
 	}
 	*answer = SharedThreadPeopleAnswerPeopleItem(value)
 	return nil
+}
+
+// SharedThreadPeopleAnswerPeopleItemStatus is one of "active".
+type SharedThreadPeopleAnswerPeopleItemStatus string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *SharedThreadPeopleAnswerPeopleItemStatus) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "active")
 }
 
 // SharedThreadPeopleHereAnswer is what shared_thread.people_here answers.
@@ -18311,33 +18281,6 @@ func (answer *SharedThreadUnarchiveAnswerWith) UnmarshalJSON(data []byte) error 
 	}
 	*answer = SharedThreadUnarchiveAnswerWith(value)
 	return nil
-}
-
-// SharedThreadWithdrawAnswer is what shared_thread.withdraw answers.
-type SharedThreadWithdrawAnswer struct {
-	Thread string `json:"thread"`
-	// As it was given
-	Identifier string                          `json:"identifier"`
-	State      SharedThreadWithdrawAnswerState `json:"state"`
-}
-
-// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
-func (answer *SharedThreadWithdrawAnswer) UnmarshalJSON(data []byte) error {
-	type fields SharedThreadWithdrawAnswer
-	var value fields
-	if err := decodeAnswer(data, &value); err != nil {
-		return err
-	}
-	*answer = SharedThreadWithdrawAnswer(value)
-	return nil
-}
-
-// SharedThreadWithdrawAnswerState is one of "withdrawn".
-type SharedThreadWithdrawAnswerState string
-
-// UnmarshalJSON reads only the values the declaration lists.
-func (value *SharedThreadWithdrawAnswerState) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "withdrawn")
 }
 
 // StatePutAnswer is what state.put answers.

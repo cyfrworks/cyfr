@@ -212,19 +212,23 @@ defmodule Sanctum.DoorTest do
       carol = remote!(17)
       now = DateTime.utc_now()
 
-      {1, _} =
-        Arca.Repo.insert_all(Arca.Schemas.ServerAllowlistEntry, [
-          %{
-            id: Prima.UUID7.generate_id("door"),
-            kind: "identifier",
-            value: identifier(17),
-            effect: "allow",
-            status: "requested",
-            requested_by: identifier(17),
-            created_at: now,
-            updated_at: now
-          }
-        ])
+      # One for Carol, who is here, and one for an account nobody here holds.
+      {2, _} =
+        Arca.Repo.insert_all(
+          Arca.Schemas.ServerAllowlistEntry,
+          for n <- [17, 18] do
+            %{
+              id: Prima.UUID7.generate_id("door"),
+              kind: "identifier",
+              value: identifier(n),
+              effect: "allow",
+              status: "requested",
+              requested_by: identifier(n),
+              created_at: now,
+              updated_at: now
+            }
+          end
+        )
 
       assert {:error, :not_allowed} = Door.admit_person(instance(), carol)
       assert {:ok, []} = Store.waiting(instance())

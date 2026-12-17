@@ -768,7 +768,7 @@ defmodule PrismWeb.SettingsLiveTest do
              "One-to-one talks with them, yours too, leave everyone's lists"
 
     denied = answer_ask(view)
-    assert denied =~ "Sign-in is denied: 0 people signed out and 0 invitations withdrawn."
+    assert denied =~ "Sign-in is denied: 0 people signed out."
     assert {:error, :denied} = Sanctum.Door.admit_person(instance, %{id: person.user_id})
     refute has_element?(view, row)
 

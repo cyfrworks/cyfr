@@ -31,7 +31,8 @@ defmodule Cyfr.Instances.Owner do
     6. the sessions and device certificates of an address the CYFR no
        longer has, retired against the addresses it has
        (`Sanctum.Session.retire_elsewhere/1`), and the open invitations
-       an app's request bound before invitations were one link, revoked
+       an app's request bound before invitations were one link, revoked,
+       with the invited rows an older chat add left
        (`Sanctum.Invitations.retire_bound/1`);
     7. a declared restore, run (`declare_restore/1`);
     8. the storage reserve's latch, set for the filesystems of its
@@ -702,9 +703,7 @@ defmodule Cyfr.Instances.Owner do
         :ok
 
       {:error, :unavailable} ->
-        {:error,
-         "the invitations an app's request bound could not be revoked: the database did " <>
-           "not answer"}
+        {:error, "the old invitations could not be retired: the database did not answer"}
     end
   end
 

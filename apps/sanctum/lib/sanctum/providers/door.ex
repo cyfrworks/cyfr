@@ -24,9 +24,7 @@ defmodule Sanctum.Providers.Door do
   identifier, or a handle (`@name`) resolved at the registry before
   anything is written and written as an identifier entry labelled with
   the handle. It ejects the person when they are already known
-  (`Sanctum.Tenancy.Users.deny/2`) and withdraws the invitations the
-  identifier holds in shared threads either way
-  (`Sanctum.SharedThreads.withdraw_identifier/2`). `remove` deletes an
+  (`Sanctum.Tenancy.Users.deny/2`). `remove` deletes an
   entry: a person's own allow (Remove), an allow waiting (Cancel) or a
   deny (Unblock); removing an allow ejects everyone the door now refuses
   (`Sanctum.Door.reconcile/1`) and ends their apps' reach, since an
@@ -176,11 +174,6 @@ defmodule Sanctum.Providers.Door do
                      min: 0,
                      max: 1,
                      description: "How many people were signed out"
-                   ),
-                   Arg.new("invites_withdrawn", :integer,
-                     required: true,
-                     min: 0,
-                     description: "How many invitations they held went"
                    ),
                    said()
                  ]},
@@ -423,13 +416,7 @@ defmodule Sanctum.Providers.Door do
         {:ok, entry} ->
           Sanctum.Notify.allowlist_changed(ctx.instance)
 
-          # An identifier nobody here holds can still hold invitations in
-          # shared threads. `Users.deny/2` withdraws them for a person it
-          # knows; for an identifier it does not, this is the whole eject.
-          # The invitations are withdrawn first, so the count is of what this
-          # call withdrew, whoever the deny names.
-          with {:ok, denied} <- known_users(ctx.instance, kind, value),
-               {:ok, withdrawn} <- withdraw_pending(ctx.instance, kind, value) do
+          with {:ok, denied} <- known_users(ctx.instance, kind, value) do
             results = Enum.map(denied, &{&1, Users.deny(ctx.instance, &1)})
 
             failed =
@@ -440,14 +427,11 @@ defmodule Sanctum.Providers.Door do
             # never one an earlier deny already took them from.
             signed_out = Enum.count(results, &match?({_user, {:ok, %{ended: n}}} when n > 0, &1))
 
-            done =
-              "Sign-in is denied: #{counted(signed_out)} signed out and " <>
-                "#{invitations(withdrawn)} withdrawn"
+            done = "Sign-in is denied: #{counted(signed_out)} signed out"
 
             rendered =
               render(ctx.instance, entry)
               |> Map.put(:ejected, signed_out)
-              |> Map.put(:invites_withdrawn, withdrawn)
               |> Map.put(:message, done <> ".")
 
             # The entry is written (the door is shut) but a person's sessions,
@@ -458,7 +442,7 @@ defmodule Sanctum.Providers.Door do
             {:error, :unavailable} ->
               unread(
                 "Sign-in is denied",
-                "nobody was ejected and no invitation withdrawn; deny again once it answers"
+                "nobody was ejected; deny again once it answers"
               )
           end
 
@@ -635,9 +619,6 @@ defmodule Sanctum.Providers.Door do
   defp counted(1), do: "1 person"
   defp counted(count), do: "#{count} people"
 
-  defp invitations(1), do: "1 invitation"
-  defp invitations(count), do: "#{count} invitations"
-
   # `transition` (`Users.deny/2` or `Users.allow/2`) run for each person,
   # answering the ones it refused, each with its refusal.
   defp refused(people, transition) do
@@ -672,25 +653,6 @@ defmodule Sanctum.Providers.Door do
     {:error,
      %{refusal | message: "#{done}, but the people it names could not be read, so #{left}"}}
   end
-
-  # Every invitation the identifier still holds, withdrawn once; the count
-  # is what a pending seat cost.
-  defp withdraw_pending(instance, "identifier", value) do
-    case Sanctum.SharedThreads.withdraw_identifier(instance, value) do
-      {:ok, count} -> {:ok, count}
-      {:error, _unanswered} -> {:error, :unavailable}
-    end
-  end
-
-  defp withdraw_pending(instance, "person", user_id) do
-    case Users.identifier(instance, user_id) do
-      {:ok, identifier} -> withdraw_pending(instance, "identifier", identifier)
-      {:error, :not_found} -> {:ok, 0}
-      {:error, _unanswered} -> {:error, :unavailable}
-    end
-  end
-
-  defp withdraw_pending(_instance, _kind, _value), do: {:ok, 0}
 
   # What a change says of the people its entry names, read from the door
   # after the write by the one admission rule (`Sanctum.Door`): `allowed`
