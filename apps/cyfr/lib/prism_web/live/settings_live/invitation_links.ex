@@ -13,14 +13,21 @@ defmodule PrismWeb.SettingsLive.InvitationLinks do
   page and a chat's invite): to whom to send it, until when it works and
   for whom, and where nobody has its @name yet that they get it first, its link, shown this once, with its QR code, drawn here from
   the link (`PrismWeb.QR`), no service asked and no picture stored, and
-  **Copy link**, **Copy QR code** and **Save QR code**. The page's script
+  **Copy link**, **Copy QR code** and **Save QR code**. Where this CYFR has
+  both the CYFR app's link and a browser address, the box offers one of
+  two, "For the CYFR app" first and "For a browser or phone", and the
+  link, its code, its buttons and the sentence saying what to do with it
+  are the chosen one's: the same invitation and code, used once either
+  way. The page's script
   (the `InvitationQr` hook) draws the picture the last two copy and save,
   and shows **Copy QR code** only where the browser can put a picture on
   the clipboard.
 
   Its controls carry `invitation-name`, `invitation-revoke`,
   `invitation-new`, `invitation-for`, `invitation-terms`,
-  `invitation-qr`, `invitation-link`, `invitation-browser-link`, `invitation-unheld`,
+  `invitation-qr`, `invitation-link`, `invitation-how`, the choice's
+  `invitation-way` and the browser's `invitation-browser-` ones beside
+  the app's, `invitation-unheld`,
   `invitation-local`, `invitation-copy`, `invitation-copy-qr` and
   `invitation-save-qr`, and the page's sentence for a list that could
   not be read `invitations-unread`.
@@ -95,7 +102,7 @@ defmodule PrismWeb.SettingsLive.InvitationLinks do
 
   @doc "The invitation just made (the module doc), shown this once."
   def made_link(assigns) do
-    assigns = assign(assigns, :app?, String.starts_with?(assigns.made.link, "cyfr://"))
+    assigns = assign(assigns, :ways, ways(assigns.made))
 
     ~H"""
     <div
@@ -104,18 +111,9 @@ defmodule PrismWeb.SettingsLive.InvitationLinks do
       role="status"
       phx-hook="InvitationQr"
       phx-mounted={JS.dispatch("phx:reveal")}
-      class={["flex flex-wrap gap-4 rounded-lg border border-blue-800 bg-blue-950/30 p-3", @class]}
+      class={["space-y-3 rounded-lg border border-blue-800 bg-blue-950/30 p-3", @class]}
     >
-      <div
-        data-test="invitation-qr"
-        data-qr
-        class="shrink-0 self-start rounded-lg bg-white [&>svg]:block"
-        role="img"
-        aria-label="QR code of the link"
-      >
-        {Phoenix.HTML.raw(PrismWeb.QR.svg(@made.link))}
-      </div>
-      <div class="min-w-0 flex-[1_1_14rem] space-y-2">
+      <div class="space-y-1">
         <p class="text-sm font-medium text-gray-100" data-test="invitation-for">
           {if @made.name,
             do: "Send this to @" <> @made.name,
@@ -131,43 +129,127 @@ defmodule PrismWeb.SettingsLive.InvitationLinks do
           <.local_time at={@made.expires_at} />{if @made.name,
             do: ", and only for @" <> @made.name <> ".",
             else: ", for the first person to open it."}
-          {if @app?,
-            do: "In the CYFR app, under Connect to CYFR Server, scan this code or paste the link.",
-            else: "It opens in a browser."}
         </p>
-        <code
-          data-test="invitation-link"
-          class="block truncate rounded bg-gray-800 px-2 py-2 text-xs text-gray-200"
-          title={@made.link}
-        >{@made.link}</code>
-        <p :if={@made.browser} class="text-xs text-gray-400">
-          In a browser, the same link:
-          <span data-test="invitation-browser-link" class="select-all break-all text-gray-200">{@made.browser}</span>
-        </p>
-        <p :if={@made.unheld} class="text-xs text-yellow-400" data-test="invitation-unheld">
-          Nobody has @{@made.name} yet. Ask them to get that @name first, then use the link.
-        </p>
-        <p :if={@made.local} class="text-xs text-yellow-400" data-test="invitation-local">
-          This address opens only on this computer. To invite someone on another computer, make
-          CYFR reachable there first with <code>cyfr access</code>.
-        </p>
-        <div class="flex flex-wrap gap-2">
-          <.button
-            data-test="invitation-copy"
-            phx-click={JS.dispatch("phx:clipboard", detail: %{text: @made.link})}
-          >
-            Copy link
-          </.button>
-          <.button variant="secondary" class="hidden" data-test="invitation-copy-qr" data-qr-copy>
-            Copy QR code
-          </.button>
-          <.button variant="secondary" data-test="invitation-save-qr" data-qr-save>
-            Save QR code
-          </.button>
+      </div>
+      <div
+        :if={length(@ways) == 2}
+        role="radiogroup"
+        aria-label="Where it is opened"
+        class="flex flex-wrap gap-2"
+        data-test="invitation-ways"
+      >
+        <button
+          :for={{way, first?} <- Enum.zip(@ways, [true, false])}
+          id={"#{@id}-#{way.key}-way"}
+          type="button"
+          role="radio"
+          aria-checked={to_string(first?)}
+          aria-controls={"#{@id}-#{way.key}"}
+          phx-click={choose(@id, @ways, way.key)}
+          data-test="invitation-way"
+          data-way={way.key}
+          class="min-h-11 rounded-md border border-gray-600 px-3 py-2 text-sm text-gray-200 hover:border-gray-400 aria-checked:border-blue-400 aria-checked:bg-blue-600/30 aria-checked:text-white"
+        >
+          {way.label}
+        </button>
+      </div>
+      <div
+        :for={{way, first?} <- Enum.zip(@ways, [true, false])}
+        id={"#{@id}-#{way.key}"}
+        data-qr-panel
+        data-way={way.key}
+        class={["flex flex-wrap gap-4", not first? && "hidden"]}
+      >
+        <div
+          data-test={way.test <> "qr"}
+          data-qr
+          class="shrink-0 self-start rounded-lg bg-white [&>svg]:block"
+          role="img"
+          aria-label="QR code of the link"
+        >
+          {Phoenix.HTML.raw(PrismWeb.QR.svg(way.link))}
+        </div>
+        <div class="min-w-0 flex-[1_1_14rem] space-y-2">
+          <p class="text-xs text-gray-400" data-test={way.test <> "how"}>{way.how}</p>
+          <code
+            data-test={way.test <> "link"}
+            class="block truncate rounded bg-gray-800 px-2 py-2 text-xs text-gray-200"
+            title={way.link}
+          >{way.link}</code>
+          <div class="flex flex-wrap gap-2">
+            <.button
+              data-test={way.test <> "copy"}
+              phx-click={JS.dispatch("phx:clipboard", detail: %{text: way.link})}
+            >
+              Copy link
+            </.button>
+            <.button
+              variant="secondary"
+              class="hidden"
+              data-test={way.test <> "copy-qr"}
+              data-qr-copy
+            >
+              Copy QR code
+            </.button>
+            <.button variant="secondary" data-test={way.test <> "save-qr"} data-qr-save>
+              Save QR code
+            </.button>
+          </div>
         </div>
       </div>
+      <p :if={@made.unheld} class="text-xs text-yellow-400" data-test="invitation-unheld">
+        Nobody has @{@made.name} yet. Ask them to get that @name first, then use the link.
+      </p>
+      <p :if={@made.local} class="text-xs text-yellow-400" data-test="invitation-local">
+        This address opens only on this computer. To invite someone on another computer, make
+        CYFR reachable there first with <code>cyfr access</code>.
+      </p>
     </div>
     """
+  end
+
+  # The ways an invitation is opened: the CYFR app's link first and a
+  # browser's beside it, a choice of two, where this CYFR has both; else
+  # the one link it has. One invitation and one code either way.
+  defp ways(%{link: "cyfr://" <> _ = link, browser: browser}) when is_binary(browser),
+    do: [app_way(link), browser_way(browser, "invitation-browser-")]
+
+  defp ways(%{link: "cyfr://" <> _ = link}), do: [app_way(link)]
+  defp ways(%{link: link}), do: [browser_way(link, "invitation-")]
+
+  defp app_way(link),
+    do: %{
+      key: "app",
+      label: "For the CYFR app",
+      link: link,
+      test: "invitation-",
+      how: "In the CYFR app, under Connect to CYFR Server, scan this code or paste the link."
+    }
+
+  defp browser_way(link, test),
+    do: %{
+      key: "browser",
+      label: "For a browser or phone",
+      link: link,
+      test: test,
+      how: "It opens in a browser: scan this code with a phone's camera, or send the link."
+    }
+
+  # The choice of `key`: its panel shown and its radio checked, the other's
+  # hidden and unchecked, on the page alone.
+  defp choose(id, ways, key) do
+    Enum.reduce(ways, %JS{}, fn way, js ->
+      chosen? = way.key == key
+
+      js
+      |> then(
+        &if(chosen?,
+          do: JS.show(&1, to: "##{id}-#{way.key}"),
+          else: JS.hide(&1, to: "##{id}-#{way.key}")
+        )
+      )
+      |> JS.set_attribute({"aria-checked", to_string(chosen?)}, to: "##{id}-#{way.key}-way")
+    end)
   end
 
   @doc "The invitations read into the socket, newest first."

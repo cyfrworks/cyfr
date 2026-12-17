@@ -124,8 +124,8 @@ defmodule Cyfr.PlatformSettingsTwoCyfrsTest do
     link_b = view_b |> element(~s([data-test="invitation-link"])) |> render() |> link_text()
     assert String.starts_with?(link_b, Sanctum.browser_address(b) <> "/invite#")
 
-    assert view_b |> element(~s([data-test="invitation-terms"])) |> render() =~
-             "It opens in a browser."
+    assert view_b |> element(~s([data-test="invitation-how"])) |> render() =~
+             "It opens in a browser"
 
     setup_b = settings_page!(:b, b, "setup")
 
