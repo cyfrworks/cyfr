@@ -50,9 +50,9 @@ async function rail(answers, {token = "r"} = {}) {
   for (const id of ["who", "signout", "updates"]) ids[id] = element(id === "who" ? "span" : "a")
   const went = []
   const onWindow = {}
+  let more = null, reads = 0
   const location = {hash: "#read=" + token, assign: (to) => went.push(to)}
   const kept = {}
-  let more = null, reads = 0
   const left = [...answers]
   const fetch = async () => {
     reads++
@@ -68,7 +68,12 @@ async function rail(answers, {token = "r"} = {}) {
   const settled = () => new Promise((resolve) => setImmediate(resolve))
   await settled()
   const labelOf = (a) => a.children[1]
-  return {ids, went, reads: () => reads,
+  return {ids, went, kept, reads: () => reads,
+    // main's change of the address's fragment alone.
+    fragment(hash) {
+      location.hash = hash
+      onWindow.hashchange()
+    },
     // Each row as it reads: its tile, the name under it, its title and what
     // it says to a screen reader.
     rows: () => ids.cyfrs.children.map((li) => li.children[0]).map((a) => ({tile: a.children[0].textContent,
@@ -127,6 +132,22 @@ test("the person signed in is the list's last, one letter whose menu main draws,
   assert.match(page, /<a class="person" id="account" hidden><span class="initial" aria-hidden="true"><\/span><\/a>\n<\/nav>/, "last, and none before the first read")
   assert.match(page, /<footer id="foot"><span id="who" hidden><\/span><a href="\/rail\/signout" id="signout" hidden>Sign out<\/a><a href="\/rail\/update" id="updates">Update CYFR<\/a><\/footer>/)
   assert.doesNotMatch(page, /<h\d|class="mark"/, "no heading")
+})
+
+// main gives the rail it shows a read token of its own by a change of its
+// fragment alone, as somebody signs in or out: the rail keeps it and is shown
+// again from it, so it reads as that token says.
+test("a read token main gives the rail already shown is kept and read under, and one taken away draws the rail anew and reads nothing", async () => {
+  const out = await rail([{cyfrs: [ANA], account: "@ana", seq: 1}], {token: ""})
+  assert.equal(out.reads(), 0, "signed out: nothing read")
+  out.fragment("#read=t2")
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.deepEqual([out.kept.read, out.reads(), out.rows().map((r) => r.name), out.ids.who.textContent], ["t2", 2, [ANA.name], "@ana"],
+    "signed in: read under it, and the list drawn")
+  out.fragment("#read=")
+  assert.deepEqual([out.kept.read, out.rows(), out.ids.who.hidden, out.ids.signout.hidden], ["", [], true, true], "signed out: drawn anew")
+  out.fragment("#rename=x")
+  assert.equal(out.kept.read, "", "a rename is no token")
 })
 
 // No name breaks over two lines in the list: each keeps one line, cut short

@@ -149,7 +149,7 @@
 //                            still is
 //   chooser {notices}        open the content at the chooser; with
 //                            connect, connecting to that CYFR; with way
-//                            "setup", at setting up on this computer
+//                            "box", at This box, on the box's screen
 //   back {notices}           show the chooser, a document of main's load,
 //                            in the content window as it stands
 //   page {url}               load url, the CYFR's, in the content window

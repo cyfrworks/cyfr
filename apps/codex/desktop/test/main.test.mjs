@@ -1728,6 +1728,8 @@ test("F6 moves the keyboard from the page to the rail, as the list or as the foo
       w.webContents.emit("before-input-event", event, {type: "keyDown", key: "F6", ...over})
       return event.prevented
     }
+    // What the launch gave the keyboard has settled first.
+    await turns()
     world.keyboard = []
     assert.ok(!f6(page, {control: true}) && !f6(page, {type: "keyUp"}), `${why}: another key's`)
     assert.ok(f6(page), why)
@@ -1735,6 +1737,7 @@ test("F6 moves the keyboard from the page to the rail, as the list or as the foo
     assert.deepEqual(world.keyboard, [r.id], `${why}: the rail, which keeps it`)
     assert.ok(f6(r), why)
     assert.deepEqual(world.keyboard, [r.id, page.id], `${why}: the page again`)
+    await turned()
   }
 })
 

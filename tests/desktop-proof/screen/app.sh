@@ -177,13 +177,14 @@ if [ "${1:-}" = --session ]; then
   # the chooser (#0f0f1a, with chooser), so the window covers
   # the output's whole width with the rail beside the page, and more than
   # one colour above the keyboard, so the page is painted. The chooser's
-  # ground is the window's and the rail's too, so it is told apart by the
-  # line only it draws: the border (#2d2d4a) down the left of Where the link
-  # comes from, the same column of the page in three rows; and down the
-  # rail's left, two tiles of its ways' colour (#1a1a2e): This box and
-  # Connect, with no Set up, which a box does not offer. Whether the
-  # window has a frame the screen's labwc does not show (no decorations):
-  # the app's tests hold it. What it last saw is in saw, for a FAIL line.
+  # ground is the window's and the rail's too, so it is told apart by what
+  # it draws there: its title, its field and its button, four colours or
+  # more right of the rail above the keyboard. Down the rail's left, one
+  # tile of its ways' colour (#1a1a2e), This box: + under it draws its edge
+  # alone, and there is no Set up, which a box does not offer. Whether the
+  # window has a frame the screen's labwc does not show (no decorations),
+  # and + itself, are the app's tests'. What it last saw is in saw, for a
+  # FAIL line.
   painted() {
     echo "no picture of the output" >"$OUT/saw"
     grim -t ppm "$OUT/screen.ppm" 2>/dev/null && python3 -I - "$OUT/screen.ppm" "${1:-device}" >"$OUT/saw" <<'PY'
@@ -211,18 +212,13 @@ for y in range(1, h + 1):
             tiles.append(f"{top}-{y - 1} {px(20, top)}")
         top = y
 colours = {px(x, y) for y in range(0, h // 2, 7) for x in range(0, w, 7)}
-# The page's columns, right of the rail (72 px), holding the border's
-# colour in row y.
-border = bytes((45, 45, 74))
-def columns(y):
-    row = rest[y * w * 3:(y + 1) * w * 3]
-    return {x for x in range(72, w) if row[x * 3:x * 3 + 3] == border}
-line = columns(h // 8) & columns(h // 4) & columns(3 * h // 8)
-mark = page != rail or bool(line)
+# The colours of the page right of the rail (72 px), above the keyboard.
+drawn = len({px(x, y) for y in range(0, h // 2, 3) for x in range(80, w, 3)})
+mark = page != rail or drawn >= 4
 print(f"the rail's corner {px(4, 4)}, the top right {px(w - 5, 4)} for {sys.argv[2]}'s {page}, "
       f"{runs} tiles of the ways' colour, {len(colours)} colours, down the rail {', '.join(tiles) or 'no tile'}" +
-      (f", the chooser's border down {len(line)} columns" if page == rail else ""))
-sys.exit(0 if corners and mark and runs == 2 and len(colours) > 2 else 1)
+      (f", {drawn} colours on the chooser's page" if page == rail else ""))
+sys.exit(0 if corners and mark and runs == 1 and len(colours) > 2 else 1)
 PY
   }
   # The keyboard as the output shows it: the bottom of the output is not
@@ -270,9 +266,9 @@ PY
   fi
   if within 10 keyboard; then verdict PASS "the keyboard is shown below the window as it appears"; else verdict FAIL "no keyboard shown as the window appeared"; fi
   if within 30 painted; then
-    verdict PASS "the page is painted, the rail at its left offering This box and Connect and no Set up, and the window covers the output"
+    verdict PASS "the page is painted, the rail at its left offering This box and no Set up, and the window covers the output"
   else
-    verdict FAIL "the page is not painted, the rail is not at its left or shows other than This box and Connect at its foot, or the window does not cover the output: the paint check last saw $(cat "$OUT/saw" 2>/dev/null)"
+    verdict FAIL "the page is not painted, the rail is not at its left or shows a tile other than This box, or the window does not cover the output: the paint check last saw $(cat "$OUT/saw" 2>/dev/null)"
   fi
 
   # A press on the rail at X Y of the output (1600x900), which tap.py

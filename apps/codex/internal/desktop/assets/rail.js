@@ -10,7 +10,7 @@
 const fragment = new URLSearchParams(location.hash.slice(1))
 if (fragment.has("read")) sessionStorage.setItem("read", fragment.get("read"))
 history.replaceState(null, "", "/rail/")
-const token = sessionStorage.getItem("read") || ""
+let token = sessionStorage.getItem("read") || ""
 const list = document.getElementById("cyfrs")
 const said = document.getElementById("said")
 // A press is a navigation to an address main alone answers: the rail
@@ -120,10 +120,20 @@ function rename(address) {
   field.focus()
   field.select()
 }
+// main's change of the address's fragment alone: a row to rename, or the read
+// token, which main gives the rail already shown as somebody signs in, and
+// takes away as they sign out: the rail is drawn anew and reads as it says.
 addEventListener("hashchange", () => {
-  const asked = new URLSearchParams(location.hash.slice(1)).get("rename")
+  const asked = new URLSearchParams(location.hash.slice(1))
   history.replaceState(null, "", "/rail/")
-  if (asked) rename(asked)
+  if (asked.has("read")) {
+    token = asked.get("read")
+    sessionStorage.setItem("read", token)
+    show({cyfrs: []})
+    begin()
+    return
+  }
+  if (asked.get("rename")) rename(asked.get("rename"))
 })
 function show(answer) {
   latest = answer
@@ -147,15 +157,19 @@ function show(answer) {
   document.getElementById("update").parentElement.hidden = box.length === 0 || !!answer.locked
   said.textContent = answer.error || ""
 }
+// The list's reads, one at a time, while the rail holds a token: an answer
+// read under a token since taken away or changed is drawn no more.
+let watching = false
 async function watch() {
-  let seen = 0
-  for (;;) {
+  let seen = 0, under = token
+  while (token) {
+    if (under !== token) [seen, under] = [0, token]
     try {
-      const r = await fetch("/rail/list", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({token, seen})})
-      if (r.status === 503) return
+      const r = await fetch("/rail/list", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({token: under, seen})})
+      if (r.status === 503) break
       if (!r.ok) throw new Error(String(r.status))
       const text = await r.text()
-      if (text) {
+      if (text && under === token) {
         const answer = JSON.parse(text)
         seen = answer.seq
         show(answer)
@@ -165,6 +179,13 @@ async function watch() {
       await new Promise((r) => setTimeout(r, 2000))
     }
   }
+  watching = false
+}
+function begin() {
+  if (token && !watching) {
+    watching = true
+    watch()
+  }
 }
 show({cyfrs: []})
-if (token) watch()
+begin()

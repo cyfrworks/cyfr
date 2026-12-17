@@ -18,7 +18,7 @@ a[aria-current]::before{content:"";position:absolute;left:0;top:8px;width:4px;he
 a[aria-current] .tile{box-shadow:0 0 0 2px var(--color-surface-base),0 0 0 4px var(--color-text-primary)}
 a[aria-current]:focus-visible .tile{box-shadow:0 0 0 2px var(--color-surface-base),0 0 0 4px var(--color-border-focus)}
 .person{margin:auto auto 0;padding:6px 0 2px}
-.initial{display:grid;place-items:center;width:40px;height:40px;border-radius:50%;background:hsl(262 35% 40%);color:var(--color-white);font-size:15px;font-weight:700;transition:filter .12s}
+.initial{display:grid;place-items:center;width:40px;height:40px;border-radius:50%;background:var(--color-accent-muted);color:var(--color-white);font-size:15px;font-weight:700;transition:filter .12s}
 @media (hover:hover){.person:hover .initial{filter:brightness(1.15)}}
 .cyfr input:not([type=radio]){width:62px;padding:2px 3px;border-radius:4px;font-size:10.5px;line-height:1.25;text-align:center}
 #said{flex:none;margin:6px 0 0;padding:0 4px;font-size:10.5px;color:var(--color-text-secondary);text-align:center}

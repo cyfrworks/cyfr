@@ -182,6 +182,9 @@ export function rail() {
   return views().find((w) => w.webContents.getURL().startsWith(LOOPBACK + "/rail/"))
 }
 
+/** What the app's foot holds, each shown part's words, in order. */
+export const footShown = () => js(rail().webContents, `[...document.querySelectorAll("#foot > :not([hidden])")].map((e) => e.textContent.trim())`)
+
 /** Whether nobody is signed in: the rail, where it shows, offers no Sign out. */
 export const signedOut = async () => !rail() || await js(rail().webContents, `document.querySelector("#signout").hidden`)
 
@@ -396,7 +399,7 @@ export const frontLength = async () => (await seen(new URL(HOME).hostname)).leng
 
 // The app's account closed by `act`, seen whole: the session's cookie opening
 // a page of the CYFR before it; whether main closed the content at once; what
-// the app then shows, its page's heading with no rail; every sign-out posted
+// the app then shows, its page's heading with nobody on the rail; every sign-out posted
 // from the app's windows, as the CYFR's front saw it answered; and the cookie
 // after.
 export async function closedOut(w, why, act) {
@@ -408,7 +411,7 @@ export async function closedOut(w, why, act) {
   const shows = await waitFor(async () => {
     const c = content()
     if (!c || c === w || c.webContents.isLoading() || !atDevice(c.webContents.getURL())) return null
-    return {heading: await js(c.webContents, `document.querySelector("h1").textContent.trim()`), rail: !!rail()}
+    return {heading: await js(c.webContents, `document.querySelector("h1").textContent.trim()`), rail: !(await signedOut())}
   }, `the app's sign-in after ${why}`)
   const atOnce = closedAtLock.slice(closedBefore)
   const after = await waitFor(async () => {
@@ -418,7 +421,7 @@ export async function closedOut(w, why, act) {
   return {before, after, closedAtOnce: atOnce.length > 0 && atOnce.every(Boolean), shows, signOuts: await signOutsSince(from), cookie}
 }
 // The session that opened a page opens nothing now, the content closed at
-// once, the app posted no sign-out, and it shows `heading` with no rail.
+// once, the app posted no sign-out, and it shows `heading` with nobody on the rail.
 export const closedAs = (out, heading) => out.before.opens && refused(out.after) && out.closedAtOnce && out.signOuts.length === 0 &&
   out.shows.heading === heading && !out.shows.rail
 
