@@ -2080,8 +2080,9 @@ func (e elsewhereError) Error() string { return string(e) }
 // refused for good is dropped and the device connects with the
 // certificate it holds. A client of that CYFR's without a certificate
 // whose code is refused says hello once more without it, so a code that
-// cannot be used now never keeps a CYFR shut for someone who is in. A
-// refused proof drops nothing.
+// cannot be used now never keeps a CYFR shut for someone who is in; where
+// that is refused too, what came of the code is the answer. A refused
+// proof drops nothing.
 //
 // At no CYFR (SignIn) there is nothing to connect to: the app takes the key.
 func (s *Shell) connect(ctx context.Context, key *holder.Key) error {
@@ -2158,6 +2159,11 @@ func (s *Shell) connect(ctx context.Context, key *holder.Key) error {
 			s.cfg.Invitation = ""
 			ch, err = d.Hello(ctx, s.hello(nil), key, s.admitted, s.report, renewed)
 			s.cfg.Invitation = kept
+			if err != nil {
+				// Nothing opened: what came of the code is the answer. The
+				// door's own stands only for a hello that brought none.
+				err = refused
+			}
 		case admission["invitation"] != nil && !refused.Pause():
 			// The CYFR answered the hello its invitation came in with a
 			// refusal that does not pass (the invitation no longer good,

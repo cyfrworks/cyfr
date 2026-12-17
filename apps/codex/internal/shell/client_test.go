@@ -606,3 +606,37 @@ func TestAClientWithoutACertificateWhoseChatCodePausesStillOpensItsCYFR(t *testi
 		t.Fatalf("the paused code was not kept for later: %q", again.cfg.Invitation)
 	}
 }
+
+// A client of this CYFR's without a certificate, taken off it and invited
+// again, whose code pauses: the hello without it is refused too, and the
+// person reads what came of their code, not that they are not invited.
+func TestAClientTakenOffWhoseCodePausesReadsTheCodesAnswer(t *testing.T) {
+	home := newFakeHome(t)
+	home.invitation = randomB64(32)
+	dir, clients := t.TempDir(), &memoryClients{}
+	sh := device(t, home, dir, clients, "")
+	p := enrolled(t, home, sh)
+	sh.Lock("")
+	if err := clients.Update(func(c *ClientRecord) bool {
+		c.Certificate = nil
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	home.mu.Lock()
+	home.invitationPause, home.doorTells = true, true
+	home.members = map[string]bool{}
+	home.mu.Unlock()
+	again := invitedDevice(t, home, dir, clients, "", home.invitation)
+	again.Unlock(t.Context(), []byte(string(p)))
+	if again.Unlocked() {
+		t.Fatal("a CYFR that does not admit this person opened")
+	}
+	if notice := again.View().Notice; !strings.Contains(notice, "CYFR could not answer just now") ||
+		strings.Contains(notice, doorRefusal) {
+		t.Fatalf("the person read the door's refusal, not what came of their code: %s", notice)
+	}
+	if again.cfg.Invitation != home.invitation {
+		t.Fatalf("the paused code was not kept for later: %q", again.cfg.Invitation)
+	}
+}
