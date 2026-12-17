@@ -17,7 +17,7 @@
 import {net} from "electron"
 
 import {connectTo, makeAccount, prismAt, signInByPhone, toDevices} from "../account.js"
-import {LOOPBACK, NAME, answerWith, appWindows, atBootstrap, atDevice, childOfFrame, chooserWindow, history, inputs, js, literal, load, pickFromMenus, press,
+import {LOOPBACK, NAME, answerWith, appWindows, atBootstrap, atDevice, childOfFrame, chooserWindow, history, inputs, js, literal, pickFromMenus, press,
   questions, reachedSince, row, rows, run, secondClient, seen, select, submit, waitFor} from "../lib.js"
 
 const LINK = inputs.link
@@ -162,7 +162,9 @@ async function linkPhase() {
   // invitation: People, at the private address, makes an invitation for
   // anyone, shown once as this CYFR's link with /invite#<code>, with its QR
   // code, and Copy QR code where the engine can copy a picture.
-  await load(w.webContents, PRIVATE + "/settings/people")
+  await js(w.webContents, `document.querySelector("#open-settings").click(); 1`)
+  await waitFor(() => js(w.webContents, `!!document.querySelector("#settings-icon-people")`), "Settings' icons")
+  await js(w.webContents, `document.querySelector("#settings-icon-people").click(); 1`)
   await waitFor(() => js(w.webContents, `!!document.querySelector("#invitation-form") && !!document.querySelector(".phx-connected")`), "the invitation form")
   await js(w.webContents, `document.querySelector("#invitation-form").requestSubmit(); 1`)
   const made = await waitFor(() => js(w.webContents, `(() => {

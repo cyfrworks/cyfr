@@ -423,8 +423,8 @@ fn args ->
              Sanctum.DeviceUnlock.admit(instance, client_id, answer, :loopback, nil) do
         paired
       else
-        {:error, {:door, reason}} ->
-          raise "the door admitted no #{account.identifier} (#{inspect(reason)}): allow * before a second person"
+        {:error, {:not_invited, _name}} ->
+          raise "the door admitted no #{account.identifier}: allow * before a second person"
 
         {:error, reason} ->
           raise "the hello of #{account.identifier}'s device was refused: #{inspect(reason)}"
