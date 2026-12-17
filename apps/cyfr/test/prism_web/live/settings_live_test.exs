@@ -973,13 +973,13 @@ defmodule PrismWeb.SettingsLiveTest do
     refute has_element?(view, ~s(#invited [data-test="invited-row"]), "@" <> lou)
     refute has_element?(view, "#block-name-form")
 
-    # An @name nobody holds is said as such, and the field stays open.
+    # An @name nobody holds is said as such, before any question, since
+    # the question is about the account it stands for, and the field stays
+    # open.
     view |> element(~s([data-test="block-name-open"])) |> render_click()
-    view |> form("#block-name-form", %{"name" => nobody}) |> render_submit()
-    assert ask_card(view).title == "Block @#{nobody}?"
-
-    assert answer_ask(view) =~
-             "No one has that @name yet: check the spelling, or ask them to get one."
+    html = view |> form("#block-name-form", %{"name" => nobody}) |> render_submit()
+    assert ask_card(view) == nil
+    assert html =~ "No one has that @name yet: check the spelling, or ask them to get one."
 
     assert [%{label: ^lou}] = denies.()
     assert has_element?(view, "#block-name-form")
@@ -1069,6 +1069,210 @@ defmodule PrismWeb.SettingsLiveTest do
     assert {:error, :not_allowed} = Sanctum.Door.admit_identifier(instance, id)
     refute has_element?(view, ~s([data-test="waiting-row"]))
     assert has_element?(view, ~s([data-test="invited-none"]), "Nobody is invited now.")
+  end
+
+  # A question is about what it showed: where that is another thing at
+  # the yes, nothing is done, and the page says so and shows it as it is.
+  describe "a question answered after what it showed changed" do
+    defp newcomer_account! do
+      tls = Sanctum.Test.DirectoryServer.tls()
+      Sanctum.Test.DirectoryServer.listen!()
+      Sanctum.Test.DirectoryServer.seam!(tls)
+      directory = Sanctum.Test.DirectoryServer.start!(tls)
+      account = Sanctum.Test.DirectoryServer.account!(directory.dir, directory.url)
+      head = Sanctum.Test.DirectoryServer.cached!(account)
+
+      {directory,
+       %{
+         identifier: account.identifier,
+         directory_url: directory.url,
+         head_hash: head.head_hash
+       }}
+    end
+
+    defp administrator!(conn) do
+      ops = test_user()
+      {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
+      Sanctum.Test.People.admit!(ops.user_id)
+      {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings/people")
+      {ops, view}
+    end
+
+    test "Block by @name blocks the account it was asked about, and none the name stands " <>
+           "for by the yes",
+         %{conn: conn} do
+      instance = Arca.Test.SuiteBoot.instance()
+      {directory, first} = newcomer_account!()
+      second = Sanctum.Test.DirectoryServer.account!(directory.dir, directory.url)
+      name = "lou-#{System.unique_integer([:positive])}"
+      RegistryStub.handles!(%{name => first.identifier}, directory.url)
+      {_ops, view} = administrator!(conn)
+
+      view |> element(~s([data-test="block-name-open"])) |> render_click()
+      view |> form("#block-name-form", %{"name" => name}) |> render_submit()
+      assert ask_card(view).title == "Block @#{name}?"
+
+      # The registry gives the name to another account before the yes.
+      RegistryStub.handles!(%{name => second.identifier}, directory.url)
+      answer_ask(view)
+
+      assert view |> element("#flash-error") |> render() =~
+               "names another account now than the one you were asked about"
+
+      for identifier <- [first.identifier, second.identifier] do
+        assert {:ok, false} = Sanctum.Door.Store.denied(instance, nil, identifier)
+      end
+
+      refute has_element?(view, ~s([data-test="blocked-row"]))
+    end
+
+    test "Cancel of a waiting place puts out nobody who came in meanwhile", %{conn: conn} do
+      instance = Arca.Test.SuiteBoot.instance()
+      {_directory, account} = newcomer_account!()
+      {ops, view} = administrator!(conn)
+
+      {:ok, allow} =
+        Sanctum.Door.Store.allow(instance, "identifier", account.identifier, ops.user_id,
+          label: "gil"
+        )
+
+      send(view.pid, :load)
+      render(view)
+
+      view
+      |> element(~s([data-test="waiting-cancel"][phx-value-id="#{allow.id}"]))
+      |> render_click()
+
+      assert ask_card(view).title == "Cancel @gil's place here?"
+
+      # They come in before the yes.
+      {:ok, %{person: gil}} = Sanctum.Newcomer.admit(instance, :open, account)
+      answer_ask(view)
+
+      assert view |> element("#flash-error") |> render() =~ "nothing was removed"
+      assert {:ok, :allowed} = Sanctum.Door.admit_person(instance, gil)
+      assert {:ok, %{effect: "allow"}} = Sanctum.Door.Store.get(instance, allow.id)
+      assert has_element?(view, ~s([data-test="person"][data-id="#{gil.id}"]))
+    end
+
+    test "Remove says a sign-out only where one happened: once anyone may join, it removes " <>
+           "nothing, and Cancel of a place promises no invitation-only",
+         %{conn: conn} do
+      instance = Arca.Test.SuiteBoot.instance()
+      person = test_user()
+      record_namespace!(person)
+      Sanctum.Test.People.admit!(person.user_id)
+      {ops, view} = administrator!(conn)
+      row = ~s([data-test="person"][data-id="#{person.user_id}"])
+      view |> element(row <> ~s( [data-test="person-menu"])) |> render_click()
+      view |> element(row <> ~s( [data-test="person-remove"])) |> render_click()
+
+      # Another administrator lets anyone join before the yes.
+      {:ok, _} = Sanctum.Door.Store.allow(instance, "wildcard", "*", ops.user_id)
+      answer_ask(view)
+
+      flash = view |> element("#flash-error") |> render()
+      assert flash =~ "Whether anyone with this CYFR"
+      refute has_element?(view, "#flash-info")
+      assert {:ok, :allowed} = Sanctum.Door.admit_person(instance, %{id: person.user_id})
+      {:ok, own} = Sanctum.Tenancy.Users.identifier(instance, person.user_id)
+      assert {:ok, true} = Sanctum.Door.Store.allowed(instance, "identifier", own)
+
+      # A waiting place while anyone may join: the question says they can
+      # still come in by the link.
+      id = "per_" <> Prima.Digest.sha256_hex("open-#{System.unique_integer([:positive])}")
+
+      {:ok, allow} =
+        Sanctum.Door.Store.allow(instance, "identifier", id, ops.user_id, label: "kit")
+
+      send(view.pid, :load)
+      render(view)
+
+      view
+      |> element(~s([data-test="waiting-cancel"][phx-value-id="#{allow.id}"]))
+      |> render_click()
+
+      refute ask_card(view).sentence =~ "only with an invitation"
+      assert ask_card(view).sentence =~ "they can still come in by it"
+    end
+
+    test "the switch asked about as it stood changes nothing once another turned it",
+         %{conn: conn} do
+      instance = Arca.Test.SuiteBoot.instance()
+      {ops, view} = administrator!(conn)
+      view |> element(~s([data-test="door-switch-toggle"])) |> render_click()
+      {:ok, _} = Sanctum.Door.Store.allow(instance, "wildcard", "*", ops.user_id)
+      answer_ask(view)
+
+      assert view |> element("#flash-error") |> render() =~ "someone turned it on meanwhile"
+
+      assert view |> element(~s([data-test="door-switch-toggle"])) |> render() =~
+               ~s(aria-checked="true")
+    end
+  end
+
+  test "the link just made goes from People once it is cancelled elsewhere, and a made time " <>
+         "is never what a long title cuts",
+       %{conn: conn} do
+    instance = Arca.Test.SuiteBoot.instance()
+    ops = test_user()
+    {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
+    {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings/people")
+    view |> form("#invitation-form", %{"name" => ""}) |> render_submit()
+    assert has_element?(view, ~s([data-test="invitation-new"]))
+
+    [%{id: id}] =
+      Arca.Repo.all(from(i in Arca.Schemas.Invitation, where: i.issued_by == ^ops.user_id))
+
+    admin = Sanctum.TestContext.session!(ops.user_id) |> Map.put(:platform_admin, true)
+    {:ok, _} = Sanctum.Invitations.revoke(admin, id)
+
+    wait_until(
+      fn -> not has_element?(view, ~s([data-test="invitation-new"])) end,
+      2_000,
+      "the link cancelled elsewhere"
+    )
+
+    {:ok, thread} =
+      Sanctum.SharedThreads.create(instance, ops.user_id, String.duplicate("Orders ", 12))
+
+    {:ok, _} = Sanctum.Invitations.create(admin, thread.id)
+    send(view.pid, :load)
+    line = view |> element(~s([data-test="invited-line"])) |> render()
+    refute line =~ "truncate"
+    assert line =~ ~s(data-test="invitation-made")
+  end
+
+  # Several changes in a moment are one reading of the page's lists.
+  test "six changes at once read the invitations once", %{conn: conn} do
+    ops = test_user()
+    {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
+    {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings/people")
+    render(view)
+    test = self()
+    handler = "people-reads-#{System.unique_integer([:positive])}"
+
+    :telemetry.attach(
+      handler,
+      [:arca, :repo, :query],
+      fn _e, _m, meta, _ ->
+        if meta[:source] == "invitations", do: send(test, :invitations_read)
+      end,
+      nil
+    )
+
+    on_exit(fn -> :telemetry.detach(handler) end)
+    :sys.suspend(view.pid)
+
+    for _ <- 1..6,
+        do: send(view.pid, %Cyfr.Bus.Notify{athanor_id: :platform, kind: :people_changed})
+
+    :sys.resume(view.pid)
+    render(view)
+    :telemetry.detach(handler)
+
+    assert_received :invitations_read
+    refute_received :invitations_read
   end
 
   test "a Remove asked about someone removes their allow alone: a block another administrator " <>

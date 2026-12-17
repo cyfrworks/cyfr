@@ -140,7 +140,7 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
          |> assign(:new_invitation, InvitationLinks.made(answer))
          |> assign(:invitation_typed, %{"name" => ""})
          |> update(:invitation_form, &(&1 + 1))
-         |> InvitationLinks.load()}
+         |> load_invitations()}
 
       {:error, reason} ->
         {:noreply,
@@ -182,15 +182,23 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
         {:noreply,
          SystemLayer.ask(socket, %{
            title: "Cancel #{entry_name(entry)}'s place here?",
-           sentence: "They have not joined yet. Without it they come in only with an invitation.",
+           sentence:
+             if(socket.assigns.open,
+               do:
+                 "They have not joined yet. While anyone with this CYFR's link may join, they " <>
+                   "can still come in by it.",
+               else: "They have not joined yet. Without it they come in only with an invitation."
+             ),
            label: "Cancel their place",
            event: "door_remove",
-           params: %{
-             "id" => id,
-             "effect" => "allow",
-             "act" => "cancel",
-             "name" => entry_name(entry)
-           }
+           params:
+             with_shown(socket, %{
+               "id" => id,
+               "effect" => "allow",
+               "act" => "cancel",
+               "name" => entry_name(entry),
+               "resolved" => "waiting"
+             })
          })}
     end
   end
@@ -220,12 +228,14 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
                "open again then.",
            label: "Remove",
            event: "door_remove",
-           params: %{
-             "id" => allow,
-             "effect" => "allow",
-             "act" => "remove",
-             "name" => shown(person)
-           }
+           params:
+             with_shown(socket, %{
+               "id" => allow,
+               "effect" => "allow",
+               "act" => "remove",
+               "name" => shown(person),
+               "resolved" => "here"
+             })
          })}
 
       _none ->
@@ -268,26 +278,36 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
         {:noreply, socket}
 
       name ->
-        {:noreply,
-         socket
-         |> assign(:block_typed, %{"name" => typed})
-         |> SystemLayer.ask(
-           Map.merge(PrismWeb.Ops.asked("door.deny", "@" <> name), %{
-             label: "Block",
-             event: "door_block_name",
-             params: %{"name" => name}
-           })
-         )}
+        socket = assign(socket, :block_typed, %{"name" => typed})
+
+        # The account the @name stands for now is what is asked about, and
+        # what the yes blocks (`door.deny`'s `resolved`): one it names
+        # another account by then is refused.
+        case Sanctum.Handle.identifier(socket.assigns.context.instance, name) do
+          {:ok, identifier} ->
+            {:noreply,
+             SystemLayer.ask(
+               socket,
+               Map.merge(PrismWeb.Ops.asked("door.deny", "@" <> name), %{
+                 label: "Block",
+                 event: "door_block_name",
+                 params: %{"name" => name, "resolved" => identifier}
+               })
+             )}
+
+          {:error, reason} ->
+            {:noreply, put_flash(socket, :error, error_message(reason))}
+        end
     end
   end
 
   # An @name nobody holds is said as the door says it, and blocks nothing;
   # a block written closes the field.
-  def handle_event("door_block_name", %{"name" => name}, socket) do
+  def handle_event("door_block_name", %{"name" => name, "resolved" => identifier}, socket) do
     door_call(
       socket,
       "door.deny",
-      %{"value" => "@" <> name},
+      %{"value" => "@" <> name, "resolved" => identifier},
       &blocked("@" <> name, &1),
       fn socket ->
         socket
@@ -339,7 +359,7 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
       door_call(
         socket,
         "door.remove",
-        %{"id" => id, "effect" => effect},
+        Map.merge(%{"id" => id, "effect" => effect}, Map.take(params, ["resolved", "open"])),
         &removed(params["act"], params["name"], &1)
       )
 
@@ -377,13 +397,22 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
        socket,
        Map.merge(ask, %{
          event: "switch",
-         params: %{"open" => to_string(not socket.assigns.open)}
+         params: %{
+           "open" => to_string(not socket.assigns.open),
+           "resolved" => if(socket.assigns.open, do: "on", else: "off")
+         }
        })
      )}
   end
 
-  def handle_event("switch", %{"open" => open}, socket),
-    do: door_call(socket, "door.switch", %{"open" => open == "true"}, & &1.message)
+  def handle_event("switch", %{"open" => open, "resolved" => shown}, socket),
+    do:
+      door_call(
+        socket,
+        "door.switch",
+        %{"open" => open == "true", "resolved" => shown},
+        & &1.message
+      )
 
   @impl PrismWeb.SystemLayer.Hook
   def system_layer_repeat({:marking, action, person}, _tool, _args, socket),
@@ -427,19 +456,45 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
       {:noreply,
        socket
        |> load_door()
-       |> InvitationLinks.load()
+       |> load_invitations()
        |> load_installs()
        |> assign(:loading, false)}
 
   # Someone came in, an invitation was made, used or taken back, or the
   # door changed: every administrator's open page reads the people, the
   # invitations and the installations again.
-  def handle_info(%Cyfr.Bus.Notify{athanor_id: :platform, kind: :people_changed}, socket),
-    do: {:noreply, socket |> load_door() |> InvitationLinks.load() |> load_installs()}
+  def handle_info(%Cyfr.Bus.Notify{athanor_id: :platform, kind: :people_changed}, socket) do
+    # Several changes in a moment make one reading: those already waiting
+    # are taken with this one.
+    :ok = taken_with(:people_changed)
+    {:noreply, socket |> load_door() |> load_invitations() |> link_standing() |> load_installs()}
+  end
 
   def handle_info(msg, socket) do
     Prima.LoggerContext.unexpected(__MODULE__, msg, :debug)
     {:noreply, socket}
+  end
+
+  # The page lists the invitations still to be used, and reads no others.
+  defp load_invitations(socket), do: InvitationLinks.load(socket, %{"pending" => true})
+
+  # The link just made goes once its invitation is no longer one still to
+  # be used, used or cancelled anywhere, as a change of who is here or
+  # invited says; a list that could not be read keeps it.
+  defp link_standing(%{assigns: %{new_invitation: %{id: id}} = assigns} = socket) do
+    if assigns.unread[:invitations] || Enum.any?(assigns.invitations, &(&1.id == id)),
+      do: socket,
+      else: assign(socket, :new_invitation, nil)
+  end
+
+  defp link_standing(socket), do: socket
+
+  defp taken_with(kind) do
+    receive do
+      %Cyfr.Bus.Notify{athanor_id: :platform, kind: ^kind} -> taken_with(kind)
+    after
+      0 -> :ok
+    end
   end
 
   # A change of the door: what it did said as `said` says it to a person
@@ -453,13 +508,21 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
         {:noreply,
          socket
          |> load_door()
-         |> InvitationLinks.load()
+         |> load_invitations()
+         |> link_standing()
          |> load_installs()
          |> done.()
          |> put_flash(:info, said.(result))}
 
+      # What changed since the question is said, and the page shows it as
+      # it is now.
       {:error, reason} ->
-        {:noreply, socket |> load_door() |> put_flash(:error, error_message(reason))}
+        {:noreply,
+         socket
+         |> load_door()
+         |> load_invitations()
+         |> load_installs()
+         |> put_flash(:error, error_message(reason))}
     end
   end
 
@@ -580,6 +643,11 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
 
   defp person(socket, user_id), do: Enum.find(socket.assigns.people, &(&1.user_id == user_id))
 
+  # A removal's question carries what it showed beside the entry: whether
+  # anyone could join (`door.remove`'s `open`), which the yes is refused
+  # under when it changed.
+  defp with_shown(socket, params), do: Map.put(params, "open", socket.assigns.open)
+
   defp named(socket, user_id) do
     case person(socket, user_id) do
       nil -> user_id
@@ -607,7 +675,9 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
   # What the page says after a removal of an entry, by the act it was
   # asked as: a deny's says whether its person may come in now, and an
   # answer it cannot say plainly is said in the owner's words.
-  defp removed("remove", name, _result), do: "#{name} is removed and signed out everywhere."
+  defp removed("remove", name, %{standing: standing}) when standing in ["denied", "not_allowed"],
+    do: "#{name} is removed and signed out everywhere."
+
   defp removed("cancel", name, _result), do: "#{name}'s place here is cancelled."
 
   defp removed("unblock", name, %{standing: "admitted"} = result),
@@ -768,7 +838,9 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
                 <p class="truncate text-sm font-medium text-gray-100" data-test="invitation-name">
                   {if i[:name], do: "@" <> i.name, else: "Anyone with the link"}
                 </p>
-                <p class="truncate text-xs text-gray-400">
+                <%!-- The line wraps rather than cut: when a link was made is what
+                      tells two alike apart, so no title hides it. --%>
+                <p class="text-xs text-gray-400 [overflow-wrap:anywhere]" data-test="invited-line">
                   {issuer(i, @context.user_id, @people)}{if i[:thread_title],
                     do: " · into " <> i.thread_title} · made
                   <.local_time at={i.made_at} clock data-test="invitation-made" /> · until

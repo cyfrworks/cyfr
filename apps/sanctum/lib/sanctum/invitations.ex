@@ -223,10 +223,7 @@ defmodule Sanctum.Invitations do
           {:ok,
            links
            |> Map.new(fn {key, origin} -> {key, origin <> "/invite#" <> code} end)
-           |> Map.merge(%{
-             invitation: view(ctx.instance, row, seats(ctx.instance, user_id)),
-             code: code
-           })
+           |> Map.merge(%{invitation: view(row, seats(ctx.instance, user_id), %{}), code: code})
            |> local(links)
            |> unheld(ctx.instance, name)}
 
@@ -284,7 +281,7 @@ defmodule Sanctum.Invitations do
           :ok = Sanctum.Link.changed_all(ctx.instance)
           :ok = Sanctum.Notify.people_changed(ctx.instance)
           thread_told(ctx.instance, row)
-          {:ok, view(ctx.instance, row, seats(ctx.instance, user_id))}
+          {:ok, view(row, seats(ctx.instance, user_id), %{})}
 
         {:error, :redeemed} ->
           {:error,
@@ -348,13 +345,19 @@ defmodule Sanctum.Invitations do
   platform administrator, the ones they issued for anyone else.
   """
   @spec list(Context.t()) :: {:ok, [view()]} | {:error, term()}
-  def list(%Context{user_id: user_id} = ctx) when is_binary(user_id) do
-    opts = if admin?(ctx), do: [], else: [issued_by: user_id]
+  def list(%Context{user_id: user_id} = ctx, opts \\ []) when is_binary(user_id) do
+    opts =
+      if(admin?(ctx), do: [], else: [issued_by: user_id]) ++
+        Keyword.take(opts, [:pending])
 
     case Arca.Invitations.list(server(ctx.instance), opts) do
       {:ok, rows} ->
         seats = seats(ctx.instance, user_id)
-        {:ok, Enum.map(rows, &view(ctx.instance, &1, seats))}
+        # Who used each is read once for all of them.
+        names =
+          Users.public_names(ctx.instance, for(%{redeemed_by: by} <- rows, is_binary(by), do: by))
+
+        {:ok, Enum.map(rows, &view(&1, seats, names))}
 
       {:error, reason} ->
         {:error, unavailable(reason)}
@@ -848,7 +851,7 @@ defmodule Sanctum.Invitations do
 
   # When it was made tells two links of one kind apart; one used says by
   # whom and when, by the name its person is shown by.
-  defp view(instance, row, seats) do
+  defp view(row, seats, names) do
     %{
       id: row.id,
       state: state(row, DateTime.utc_now()),
@@ -858,14 +861,14 @@ defmodule Sanctum.Invitations do
     }
     |> offered(row.name)
     |> titled(row.thread_id, seats)
-    |> used(instance, row)
+    |> used(row, names)
   end
 
-  defp used(view, instance, %{redeemed_at: %DateTime{} = at, redeemed_by: by}) do
-    Map.merge(view, %{used_at: at, used_by: Users.public_name(instance, by)})
+  defp used(view, %{redeemed_at: %DateTime{} = at, redeemed_by: by}, names) do
+    Map.merge(view, %{used_at: at, used_by: Map.get(names, by, "someone")})
   end
 
-  defp used(view, _instance, _row), do: view
+  defp used(view, _row, _names), do: view
 
   defp offered(view, name) when is_binary(name), do: Map.put(view, :name, name)
   defp offered(view, _none), do: view

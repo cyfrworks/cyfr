@@ -1367,7 +1367,8 @@ defmodule Sanctum.SharedThreads do
       for(%{people: people} <- threads, %{user_id: id} <- people, is_binary(id), do: id)
       |> Enum.uniq()
 
-    {:names, Map.new(ids, &{&1, Users.public_name(instance, &1)}), instance}
+    # Read once for every thread's people (`Users.public_names/2`).
+    {:names, Users.public_names(instance, ids), instance}
   end
 
   defp called({:names, names, instance}, id),

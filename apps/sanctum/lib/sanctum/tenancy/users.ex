@@ -209,6 +209,26 @@ defmodule Sanctum.Tenancy.Users do
   end
 
   @doc """
+  The names the people `user_ids` are shown by (`public_name/2`), read in
+  one query, as `%{user_id => name}`; an id no row holds, or a read that
+  fails, is "someone".
+  """
+  @spec public_names(Prima.Instance.t(), [String.t()]) :: %{String.t() => String.t()}
+  def public_names(_instance, []), do: %{}
+
+  def public_names(%Prima.Instance{} = instance, user_ids) when is_list(user_ids) do
+    user_ids = Enum.uniq(user_ids)
+
+    found =
+      case Arca.Users.list(server(instance), order: :ids, ids: user_ids) do
+        {:ok, rows} -> Map.new(rows, &{&1.id, Arca.Users.shown_name(&1)})
+        {:error, _unread} -> %{}
+      end
+
+    Map.new(user_ids, &{&1, Map.get(found, &1, "someone")})
+  end
+
+  @doc """
   Everyone the server knows, a page at a time in id order: `limit:`
   (default and ceiling `Arca.Users.max_page/0`) people with ids greater
   than `after:`, the last id of the previous page. Walking the pages reads

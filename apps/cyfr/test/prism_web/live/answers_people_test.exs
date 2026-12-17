@@ -71,7 +71,7 @@ defmodule PrismWeb.AnswersPeopleTest do
 
     test "a change of the door answered its least says what it did", %{view: view} do
       for {event, params, entry, action} <- [
-            {"switch", %{"open" => "true"}, "switch", "switch"},
+            {"switch", %{"open" => "true", "resolved" => "off"}, "switch", "switch"},
             {"door_block", %{"person" => "usr_least"}, "entry", "deny"},
             {"door_remove", %{"id" => "door_least", "effect" => "allow"}, "gone", "remove"}
           ] do

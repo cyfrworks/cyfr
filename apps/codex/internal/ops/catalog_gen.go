@@ -3157,6 +3157,10 @@ type DoorRemoveArgs struct {
 	Id string `json:"id"`
 	// The entry's effect as door.list shows it: only an entry still of that effect is removed (remove)
 	Effect string `json:"effect"`
+	// What an allow stood for when its removal was asked about: someone who has not come in (waiting) or a person here (here). One that is the other now is refused and nothing is removed (remove)
+	Resolved Field[string] `json:"resolved,omitzero"`
+	// Whether anyone with this CYFR's link could join when the removal was asked about. Refused, removing nothing, when that changed since (remove)
+	Open Field[bool] `json:"open,omitzero"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.
@@ -3183,6 +3187,8 @@ func (args *DoorRemoveArgs) UnmarshalJSON(data []byte) error {
 type DoorSwitchArgs struct {
 	// true: anyone with this CYFR's link can join; false: only people with an invitation (switch)
 	Open bool `json:"open"`
+	// The switch as it stood when the change was asked about. Where another change made it what was asked meanwhile, it is refused and nothing is written (switch)
+	Resolved Field[string] `json:"resolved,omitzero"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.
@@ -4385,6 +4391,8 @@ func (args *InvitationCreateArgs) UnmarshalJSON(data []byte) error {
 
 // InvitationListArgs carries arguments for invitation.list.
 type InvitationListArgs struct {
+	// true: only those still to be used (list)
+	Pending Field[bool] `json:"pending,omitzero"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.
@@ -11895,7 +11903,7 @@ type DoorRemoveAnswer struct {
 	Restored Field[Int] `json:"restored,omitzero"`
 	// Present beside restored
 	Note Field[string] `json:"note,omitzero"`
-	// After a block's removal, whether the person it named may come in now: admitted, still kept out by another entry, or let in by nothing; absent when that could not be read
+	// After the removal, whether whom the entry named may come in now: admitted, still kept out by another entry, or let in by nothing; absent when that could not be read
 	Standing Field[DoorRemoveAnswerStanding] `json:"standing,omitzero"`
 }
 

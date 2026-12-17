@@ -95,7 +95,13 @@ defmodule Sanctum.Providers.Invitation do
             )
           ]
         ),
-        Operation.new("invitation", "list", "List invitations", [],
+        Operation.new(
+          "invitation",
+          "list",
+          "List invitations",
+          [
+            Arg.new("pending", :boolean, description: "true: only those still to be used (list)")
+          ],
           kind: :read,
           planes: [:external],
           answers: [
@@ -172,8 +178,8 @@ defmodule Sanctum.Providers.Invitation do
     end
   end
 
-  def handle(%Context{} = ctx, %{"action" => "list"}) do
-    with {:ok, invitations} <- Invitations.list(ctx) do
+  def handle(%Context{} = ctx, %{"action" => "list"} = args) do
+    with {:ok, invitations} <- Invitations.list(ctx, pending: args["pending"] == true) do
       {:ok, %{invitations: Enum.map(invitations, &render/1), count: length(invitations)}}
     end
   end

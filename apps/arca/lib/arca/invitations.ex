@@ -235,7 +235,8 @@ defmodule Arca.Invitations do
 
   @doc """
   Every invitation, newest first, or with `issued_by:` the ones that
-  person issued.
+  person issued, and with `pending: true` only those still to be used:
+  neither used nor revoked, and unexpired on the database's clock.
   """
   @spec list(Prima.Actor.t(), keyword()) ::
           {:ok, [row()]} | {:error, :cross_tenant | :database_error | :instance_closed}
@@ -249,6 +250,19 @@ defmodule Arca.Invitations do
         case Keyword.get(opts, :issued_by) do
           nil -> query
           issued_by when is_binary(issued_by) -> where(query, [i], i.issued_by == ^issued_by)
+        end
+
+      query =
+        if Keyword.get(opts, :pending) == true do
+          now = Arca.ServerMetaStorage.now!()
+
+          where(
+            query,
+            [i],
+            is_nil(i.redeemed_at) and is_nil(i.revoked_at) and i.expires_at > ^now
+          )
+        else
+          query
         end
 
       {:ok, Arca.Repo.all(query)}

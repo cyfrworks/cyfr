@@ -56,21 +56,13 @@ defmodule PrismWeb.InviteLive do
     instance = CyfrWeb.Ingress.instance!(socket)
     entry = CyfrWeb.ContextGuard.entry(socket)
 
-    # Somebody already here, by the session this browser holds.
-    member =
-      case PrismWeb.AuthHelpers.session_caller(
-             instance,
-             PrismWeb.AuthHelpers.bindings(session, instance),
-             entry,
-             CyfrWeb.ContextGuard.peer(socket)
-           ) do
-        {:ok, ctx} -> ctx
-        {:error, _none} -> nil
-      end
-
     {:ok,
      socket
-     |> assign(:member, member)
+     # Who this browser is signed in as is read anew at each code it is
+     # handed (`guest/2`), never kept from the mount: a session that ended
+     # since knows nothing of a chat.
+     |> assign(:bindings, PrismWeb.AuthHelpers.bindings(session, instance))
+     |> assign(:peer, CyfrWeb.ContextGuard.peer(socket))
      |> assign(:place, nil)
      # The CYFR the route admitted, read where `connect_info` is readable.
      |> assign(:instance, instance)
@@ -138,9 +130,19 @@ defmodule PrismWeb.InviteLive do
 
   # Somebody already here goes where the link leads them: the chat it
   # names, where they sit in it, else CYFR.
-  defp guest(%{assigns: %{member: nil}}, _hash), do: :guest
+  defp guest(%{assigns: assigns}, hash) do
+    case PrismWeb.AuthHelpers.session_caller(
+           assigns.instance,
+           assigns.bindings,
+           assigns.entry,
+           assigns.peer
+         ) do
+      {:ok, ctx} -> member(assigns.instance, ctx, hash)
+      {:error, _none} -> :guest
+    end
+  end
 
-  defp guest(%{assigns: %{member: ctx, instance: instance}}, hash) do
+  defp member(instance, ctx, hash) do
     with {:ok, thread_id} when is_binary(thread_id) <-
            Sanctum.Invitations.thread_of(instance, hash),
          {:ok, %{name: name}} <- Sanctum.SharedThreads.get(instance, ctx.user_id, thread_id),

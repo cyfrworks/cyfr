@@ -293,6 +293,36 @@ defmodule PrismWeb.InviteLiveTest do
     refute render(view) =~ "Ask whoever invited you"
   end
 
+  # Who is signed in is read at each code the page answers: a tab whose
+  # session ended since its mount knows nothing of a chat.
+  test "a tab whose session ended since it opened shows no chat a link names",
+       %{admin: admin} do
+    instance = Arca.Test.SuiteBoot.instance()
+    person = test_user()
+    Sanctum.Test.People.admit!(person.user_id)
+    {:ok, view, _html} = live(log_in_user(build_conn(), person), ~p"/invite")
+
+    {:ok, thread} = Sanctum.SharedThreads.create(instance, admin.user_id, "Private Orders")
+
+    {:ok, _} =
+      Arca.SharedThreadMembers.seat(
+        Prima.Actor.system(instance),
+        thread.id,
+        person.user_id,
+        admin.user_id
+      )
+
+    {:ok, %{code: code, invitation: %{id: id}}} = Sanctum.Invitations.create(admin, thread.id)
+    {:ok, _} = Sanctum.Invitations.revoke(admin, id)
+    {:ok, revoked} = Sanctum.Session.revoke_all_for_user(instance, person.user_id)
+    assert revoked > 0
+
+    render_hook(view, "account_token", %{"token" => code})
+    refute render(view) =~ "Private Orders"
+    refute has_element?(view, ~s([data-test="invite-member"]))
+    assert has_element?(view, ~s([data-test="invite-refused"]))
+  end
+
   test "a code that admits no one is one sentence", %{conn: conn} do
     {:ok, view, _html} = live(conn, ~p"/invite")
     render_hook(view, "account_token", %{"token" => unknown()})

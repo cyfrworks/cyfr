@@ -107,6 +107,11 @@ defmodule Sanctum.Providers.Door do
               required: true,
               description:
                 "true: anyone with this CYFR's link can join; false: only people with an invitation (switch)"
+            ),
+            Arg.new("resolved", :string,
+              enum: ["on", "off"],
+              description:
+                "The switch as it stood when the change was asked about. Where another change made it what was asked meanwhile, it is refused and nothing is written (switch)"
             )
           ],
           scope: :platform,
@@ -205,6 +210,15 @@ defmodule Sanctum.Providers.Door do
               description:
                 "The entry's effect as door.list shows it: only an entry still of that effect is removed (remove)",
               enum: ["allow", "deny"]
+            ),
+            Arg.new("resolved", :string,
+              enum: ["waiting", "here"],
+              description:
+                "What an allow stood for when its removal was asked about: someone who has not come in (waiting) or a person here (here). One that is the other now is refused and nothing is removed (remove)"
+            ),
+            Arg.new("open", :boolean,
+              description:
+                "Whether anyone with this CYFR's link could join when the removal was asked about. Refused, removing nothing, when that changed since (remove)"
             )
           ],
           scope: :platform,
@@ -244,9 +258,9 @@ defmodule Sanctum.Providers.Door do
                  Arg.new("standing", :string,
                    enum: ["admitted", "denied", "not_allowed"],
                    description:
-                     "After a block's removal, whether the person it named may come in " <>
-                       "now: admitted, still kept out by another entry, or let in by " <>
-                       "nothing; absent when that could not be read"
+                     "After the removal, whether whom the entry named may come in now: " <>
+                       "admitted, still kept out by another entry, or let in by nothing; " <>
+                       "absent when that could not be read"
                  )
                ]},
               description: "The entry taken away, and what it did"
@@ -389,6 +403,30 @@ defmodule Sanctum.Providers.Door do
     end
   end
 
+  # A switch asked about as it stood (`resolved`) is refused where it is
+  # already what was asked: another administrator turned it meanwhile.
+  def handle(%Context{} = ctx, %{"action" => "switch", "open" => open, "resolved" => resolved})
+      when is_boolean(open) and resolved in ["on", "off"] and open != (resolved == "on") do
+    shown = resolved == "on"
+
+    case Store.wildcard(ctx.instance) do
+      {:ok, ^shown} ->
+        handle(ctx, %{"action" => "switch", "open" => open})
+
+      {:ok, _turned} ->
+        {:error,
+         {:conflict,
+          if(open,
+            do: "Anyone with this CYFR's link could already join: someone turned it on meanwhile",
+            else:
+              "Only people with an invitation could already join: someone turned it off meanwhile"
+          )}}
+
+      {:error, reason} ->
+        refusal("switch", nil, reason)
+    end
+  end
+
   def handle(%Context{} = ctx, %{"action" => "switch", "open" => true}) do
     case Store.allow(ctx.instance, "wildcard", "*", ctx.user_id) do
       {:ok, _entry} ->
@@ -473,12 +511,16 @@ defmodule Sanctum.Providers.Door do
     end
   end
 
-  def handle(%Context{instance: instance}, %{"action" => "remove", "id" => id, "effect" => effect})
+  def handle(
+        %Context{instance: instance},
+        %{"action" => "remove", "id" => id, "effect" => effect} = args
+      )
       when is_binary(id) and effect in ["allow", "deny"] do
     # What follows the removal is decided by the entry as it stood when it
     # was removed, read in the removal's own transaction, which removes it
-    # only while it is the effect its remover was shown.
-    with {:ok, entry} <- Store.remove(instance, id, effect) do
+    # only while it is what its remover was shown: its effect, whether its
+    # person had come in, and the switch.
+    with {:ok, entry} <- Store.remove(instance, id, effect, asked(args)) do
       # Removing a deny is letting the person back through: undo what the
       # deny did to their account, exactly as `allow` does — otherwise they
       # stay `denied` with no entry left to explain why.
@@ -594,6 +636,18 @@ defmodule Sanctum.Providers.Door do
 
   defp as_asked(_args, _value, _label), do: :ok
 
+  # What a removal's asker was shown beside the entry (`Store.remove/4`).
+  defp asked(args) do
+    %{}
+    |> then(
+      &if(args["resolved"] in ["waiting", "here"],
+        do: Map.put(&1, :here, args["resolved"] == "here"),
+        else: &1
+      )
+    )
+    |> then(&if(is_boolean(args["open"]), do: Map.put(&1, :open, args["open"]), else: &1))
+  end
+
   # The people an entry names, when they are already known here.
   # Allowing a denied person back reopens their own athanor only; the
   # result says what did not come back so the operator re-adds them where
@@ -620,10 +674,14 @@ defmodule Sanctum.Providers.Door do
   # What a removal says it did: an allow's, who it signed out; a deny's,
   # whether the person it named may sign in now, read from the door after
   # the removal and its restore, naming the deny that still holds.
-  defp removal_said(_instance, %{effect: "allow"}, ejected),
-    do:
-      {:ok, "The entry is removed: #{counted(ejected)} the door no longer admits signed out.",
-       nil}
+  defp removal_said(instance, %{effect: "allow"} = entry, ejected) do
+    done = "The entry is removed: #{counted(ejected)} the door no longer admits signed out."
+
+    case admitted(instance, entry.kind, entry.value, done, done) do
+      {:ok, _said, standing} -> {:ok, done, standing}
+      _unread -> {:ok, done, nil}
+    end
+  end
 
   defp removal_said(instance, entry, _ejected) do
     with {:ok, done, standing} <-
@@ -875,6 +933,20 @@ defmodule Sanctum.Providers.Door do
 
   defp refusal("remove", _id, :switch),
     do: invalid("That is the switch: turn it off with door.switch, which keeps everyone here")
+
+  defp refusal("remove", _id, {:changed, :here}),
+    do:
+      {:error,
+       {:conflict,
+        "Whom this entry lets in has come in, or left, since you were shown it: nothing " <>
+          "was removed"}}
+
+  defp refusal("remove", _id, {:changed, :open}),
+    do:
+      {:error,
+       {:conflict,
+        "Whether anyone with this CYFR's link can join has changed since you were shown it: " <>
+          "nothing was removed"}}
 
   defp refusal("remove", _id, :changed),
     do:

@@ -274,8 +274,8 @@ defmodule PrismWeb.SettingsLive.InvitationLinks do
 
   @doc "The invitations read into the socket, newest first."
   @spec load(Socket.t()) :: Socket.t()
-  def load(socket) do
-    case call_tool(socket, "invitation.list", %{}) do
+  def load(socket, args \\ %{}) do
+    case call_tool(socket, "invitation.list", args) do
       {:ok, %{invitations: invitations}} ->
         socket |> read(:invitations) |> assign(:invitations, invitations)
 
