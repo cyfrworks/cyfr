@@ -177,10 +177,13 @@ export function views() {
   return f ? f.contentView.children.filter((v) => v.webContents && !v.webContents.isDestroyed()).map(asWindow) : []
 }
 
-/** The rail's view: the list of CYFRs beside the content. */
+/** The rail's view: the list of CYFRs beside the content, or the foot under it. */
 export function rail() {
   return views().find((w) => w.webContents.getURL().startsWith(LOOPBACK + "/rail/"))
 }
+
+/** Whether nobody is signed in: the rail, where it shows, offers no Sign out. */
+export const signedOut = async () => !rail() || await js(rail().webContents, `document.querySelector("#signout").hidden`)
 
 // The content: the view of the app's window showing a page of the device
 // or the CYFR.
@@ -363,7 +366,7 @@ export const select = (home) => press("/rail/select?cyfr=" + encodeURIComponent(
 // The rail's rows, as it shows them, and the account at its foot.
 export const rows = () => js(rail().webContents, `[...document.querySelectorAll("#cyfrs a")].map((a) => ({cyfr: a.title,
   name: a.querySelector(".name").textContent.replace(/\u200b/g, ""), open: a.getAttribute("aria-current") === "page"}))`)
-export const accountShown = () => js(rail().webContents, `document.querySelector("#account .name").textContent`)
+export const accountShown = () => js(rail().webContents, `document.querySelector("#who").textContent`)
 
 // The chooser's Connect for the CYFR, submitted.
 export async function submitConnect(wc) {

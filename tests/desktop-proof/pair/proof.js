@@ -25,8 +25,8 @@ import {BrowserWindow, app} from "electron"
 
 import {connectTo, makeAccount, prismAt, returnAs, setUp, signInByCode, signInByPhone, signInPage, signOut, unlock} from "../account.js"
 import {HOME, NAME, PROBE, accountShown, answerWith, atBootstrap, atDevice, childOfThis, chooserWindow, closedOut, content, fault, fromApp,
-  history, inputs, js, judged, literal, opens, pickFromMenus, press, questions, rail, refused, row, rows, run, said, secondClient, seen, select,
-  sessionCookie, waitFor} from "../lib.js"
+  history, inputs, js, judged, literal, opens, pickFromMenus, press, questions, rail, refused, row, rows, run, said, secondClient, seen,
+  select, sessionCookie, signedOut, waitFor} from "../lib.js"
 
 // B, reading accounts at the account service A reads them at.
 const SECOND = inputs.second
@@ -231,8 +231,8 @@ async function returnedPhase() {
   const w = await signInPage()
   const shows = await js(w.webContents, `document.body.innerText`)
   const reached = [A_HOST, B_HOST].map((h) => seen(h))
-  row("stays_out", !rail() && ![HOME, SECOND, NAME, CALLED].some((t) => shows.includes(t)),
-    "launched again after a sign-out, the app shows the sign-in alone: no CYFR, no name and no list", {rail: !!rail()})
+  row("stays_out", await signedOut() && ![HOME, SECOND, NAME, CALLED].some((t) => shows.includes(t)),
+    "launched again after a sign-out, the app shows the sign-in alone: no CYFR, no name and no list", {signedOut: await signedOut()})
   const before = (await Promise.all(reached)).map((r) => r.length)
 
   // another_account: @desk-b, signed in with its recovery code, finds an

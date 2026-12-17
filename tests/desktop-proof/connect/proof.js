@@ -17,10 +17,11 @@ import {atChooser} from "../../../apps/codex/desktop/src/states.js"
 import vector from "../../fixtures/link_code.json"
 import {connectTo, makeAccount, passkeyPage, prismAt, setUp, signInPage, signInWays, unlock} from "../account.js"
 import {fromCause, processLoss} from "../bound.mjs"
-import {DIRECTORY, HOME, LOOPBACK, NAME, PHASE, accountShown, appWindows, arm, rail, childOfFrame, atBootstrap, atHome, bare, childOfThis, chooserWindow,
-  closedAs, closedOut, content, decided, decisions, fault, frontLength, history, inputs, js, judged, literal, load, log, machine, opens,
-  pageKilled, processState, reachedSince, record, refused, reloaded, row, rows, run, secondClient, section, seen, sessionCookie, shownAgain,
-  signOutsSince, sleep, submit, submitConnect, text, throughComputerLock, unansweredLoad, undisturbed, waitFor} from "../lib.js"
+import {DIRECTORY, HOME, LOOPBACK, NAME, PHASE, accountShown, appWindows, arm, rail, childOfFrame, atBootstrap, atHome, bare, childOfThis,
+  chooserWindow, closedAs, closedOut, content, decided, decisions, fault, frontLength, history, inputs, js, judged, literal, load, log,
+  machine, opens, pageKilled, processState, reachedSince, record, refused, reloaded, row, rows, run, secondClient, section, seen,
+  sessionCookie, shownAgain, signedOut, signOutsSince, sleep, submit, submitConnect, text, throughComputerLock, unansweredLoad,
+  undisturbed, waitFor} from "../lib.js"
 
 // The chooser's first request (assets/chooser.js) and main's word that the
 // chooser's document committed (did-navigate) reach main on different
@@ -118,7 +119,7 @@ async function connectPhase() {
   const first = await signInPage()
   const ways = await js(first.webContents, `[...document.querySelectorAll("main button, main a.button")].map((b) => b.textContent.trim())`)
   const bounds = first.getBounds()
-  row("signed_out", !rail() && ways.join() === "Yes, sign in,No, get your @name" && bounds.x === 0 && bounds.width >= 1000,
+  row("signed_out", await signedOut() && ways.join() === "Yes, sign in,No, get your @name" && bounds.x === 0 && bounds.width >= 1000,
     "the app opens at its sign-in, which fills the window, with no rail, and asks whether the person has an @name", {ways, bounds})
 
   // enrolment_page: the passphrase drawn and given, the ways in, and the
@@ -142,7 +143,7 @@ async function connectPhase() {
   // admission_refused: "I approved it" before any approval is refused.
   await submit(page.webContents, "/enroll", {name: NAME})
   const refusal = await waitFor(() => js(page.webContents, `document.querySelector(".notice")?.textContent.trim() || null`), "a refusal")
-  row("admission_refused", /not on @?desk-a|not .*account/i.test(refusal) && !rail(), "a computer not yet approved is refused, and says so", {refusal})
+  row("admission_refused", /not on @?desk-a|not .*account/i.test(refusal) && await signedOut(), "a computer not yet approved is refused, and says so", {refusal})
 
   // approved: the second client approves the key with the account's passkey.
   await load(second, enroll.add)
@@ -407,7 +408,7 @@ async function connectPhase() {
           () => refusalOf(cookie), ONE_MINUTE)
         heading = await waitFor(async () => {
           const c = content()
-          return c && c !== w && !c.webContents.isLoading() && !rail() && js(c.webContents, `document.querySelector("h1").textContent.trim()`)
+          return c && c !== w && !c.webContents.isLoading() && await signedOut() && js(c.webContents, `document.querySelector("h1").textContent.trim()`)
         }, "the locked app's page")
       } finally {
         await fault("x.test", "none")
@@ -485,7 +486,7 @@ async function rememberedPhase() {
     return c && !c.webContents.isLoading() && js(c.webContents, `!!document.querySelector('form[action="/unlock"]')`).then((yes) => yes ? c : null)
   }, "the locked app's page")
   const heading = await js(w.webContents, `document.querySelector("h1").textContent.trim()`)
-  row("asks_again", heading === `Unlock CYFR as @${NAME}` && !rail() && !(await sessionCookie(w)),
+  row("asks_again", heading === `Unlock CYFR as @${NAME}` && await signedOut() && !(await sessionCookie(w)),
     "launched again, the app keeps no session, shows no CYFR and asks for its six words", {heading})
   const passphrase = readFileSync(WORDS, "utf8")
   await judged("remembered", "its six words given, the app opens the CYFR selected last by itself, with nothing more asked", async () => {

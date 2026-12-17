@@ -39,14 +39,15 @@
 #                again: a new process, whose sign-in answers
 #
 # Then A again, and the same update by the app's own window, as a person
-# makes it with nobody signed in: a click on the sign-in's foot, Update
-# CYFR, opens its window, and
+# makes it with nobody signed in: a click on the app's foot, Update CYFR,
+# under the sign-in, opens its window, and
 # Return presses its focused button (xdotool on Linux, System Events and
 # CoreGraphics on macOS, user32 on Windows). The newest
 # release is the folder's file latest. A docker that records each call is
 # first on the app's PATH:
 #
-#   window_opened      the sign-in's foot opens Update CYFR, offering the
+#   window_opened      the app's foot under the sign-in opens Update CYFR,
+#                      offering the
 #                      newest release, U
 #   window_unverified  its yes runs the update, which refuses before
 #                      anything closes: Update CYFR says U did not verify,
@@ -341,9 +342,9 @@ windows_said() {
   esac
 }
 
-# A click on the sign-in's foot, Update CYFR, once the app's window is
-# placed at the screen's corner at 1000 by 700, which a runner's screen
-# holds whole: in the middle of its content, 30 points from its bottom.
+# A click on the app's foot, Update CYFR, under the sign-in, once the app's
+# window is placed at the screen's corner at 1000 by 700, which a runner's
+# screen holds whole: in the middle of the foot, 24 points from its bottom.
 press_update() {
   case "$OS" in
     linux)
@@ -354,7 +355,7 @@ press_update() {
       [ -n "$W" ] || return 1
       xdotool windowmove --sync "$W" 0 0 && xdotool windowsize --sync "$W" 1000 700 || return 1
       eval "$(xdotool getwindowgeometry --shell "$W")"
-      xdotool mousemove --sync $((X + WIDTH / 2)) $((Y + HEIGHT - 30)) click 1 ;;
+      xdotool mousemove --sync $((X + WIDTH / 2)) $((Y + HEIGHT - 24)) click 1 ;;
     darwin)
       local at
       at=$(osascript -e 'tell application "System Events" to tell process "CYFR"
@@ -364,7 +365,7 @@ press_update() {
         delay 1
         set {x, y} to position of window "CYFR"
         set {w, h} to size of window "CYFR"
-        return ((x + w / 2) as text) & " " & ((y + h - 30) as text)
+        return ((x + w / 2) as text) & " " & ((y + h - 24) as text)
       end tell') || return 1
       osascript -l JavaScript -e "ObjC.import('CoreGraphics'); const p = \$.CGPointMake(${at% *}, ${at#* });
         for (const t of [\$.kCGEventLeftMouseDown, \$.kCGEventLeftMouseUp]) {
@@ -391,13 +392,13 @@ public static class U {
         # a background process may not bring forward (SetForegroundWindow).
         [void][U]::SetWindowPos($h, [IntPtr](-1), 0, 0, 1000, 700, 0x40); Start-Sleep -Milliseconds 500
         [void][U]::SetForegroundWindow($h); $r = New-Object U+R; [void][U]::GetClientRect($h, [ref]$r)
-        $p = New-Object U+P; $p.X = [int]($r.Rt / 2); $p.Y = $r.B - 30; [void][U]::ClientToScreen($h, [ref]$p)
+        $p = New-Object U+P; $p.X = [int]($r.Rt / 2); $p.Y = $r.B - 24; [void][U]::ClientToScreen($h, [ref]$p)
         [void][U]::SetCursorPos($p.X, $p.Y); Start-Sleep -Milliseconds 100
         [U]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 50; [U]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)' ;;
   esac
 }
 
-# Update CYFR opened from the sign-in's foot, its title holding TEXT: pressed
+# Update CYFR opened from the app's foot, its title holding TEXT: pressed
 # again until it shows, as a person presses again a press the app missed
 # while its page was still loading.
 opens_update() {
@@ -807,7 +808,7 @@ window() {
     before=$(first_pid)
   fi
   if [ -n "$before" ] && opens_update "release $U"; then
-    pass window_opened "the sign-in's foot opened Update CYFR offering $U"
+    pass window_opened "the app's foot under the sign-in opened Update CYFR offering $U"
   else
     fail window_opened "no Update CYFR offering $U opened; the app's windows: $(windows_said | tr '\n' ';')"
     return

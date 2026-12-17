@@ -130,9 +130,14 @@ async function prism(ms) {
   return (await lib.text(w.webContents)).includes(`@${NAME}`) ? `@${NAME}` : "someone else"
 }
 
-// Set up on the rail, as a person goes there: the chooser at CYFR's folder.
+// Set one up on this computer, on the Connect page, as a person goes there:
+// the chooser at CYFR's folder.
 async function setUpHere() {
-  await railTo("/rail/setup")
+  const connect = await waitFor(async () => {
+    const c = lib.content()
+    return c && !c.webContents.isLoading() && atBootstrap(c.webContents.getURL()) && await js(c.webContents, `!document.querySelector("#choose").hidden`) ? c : null
+  }, "Connect to CYFR Server")
+  await js(connect.webContents, `document.querySelector("#here").click(); 1`)
   const w = await waitFor(async () => {
     const c = lib.content()
     return c && !c.webContents.isLoading() && atBootstrap(c.webContents.getURL()) && await js(c.webContents, `!document.querySelector("#setup").hidden`) ? c : null
