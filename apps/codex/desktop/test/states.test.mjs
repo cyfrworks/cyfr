@@ -296,7 +296,7 @@ const accountNavigate = (url, target = "top") => ({type: "account-navigate", url
 const accountStarted = (url) => ({type: "account-started", url})
 const accountLanded = (url) => ({type: "account-landed", url})
 const accountFailed = {type: "account-failed"}
-const failedOf = (id) => [{unaccount: true}, {send: {type: "account-failed", fields: {id}}}, {signin: true}]
+const failedOf = (id) => [{unaccount: true}, {send: {type: "account-failed", fields: {id}}}, {signin: "again"}]
 
 test("a press on the rail for another CYFR leaves the one open, and the chooser connects to it once both left and parted", () => {
   for (const [where, screen, opened] of PLACES) {
@@ -704,7 +704,7 @@ test("the passkey's page ends at done or none, which cyfr is told whole and once
     const answer = `${ACCOUNT}/account/add#${fragment}`
     assert.deepEqual(step(s, accountStarted(answer)), {state: s, do: []}, `${name}: its start says nothing`)
     const r = step(s, accountLanded(answer))
-    assert.deepEqual(r, {state: {...s, opening: null}, do: [{unaccount: true}, {send: {type: "account-done", fields: {id: 5, fragment}}}, {signin: true}]}, name)
+    assert.deepEqual(r, {state: {...s, opening: null}, do: [{unaccount: true}, {send: {type: "account-done", fields: {id: 5, fragment}}}, {signin: "again"}]}, name)
     for (const after of [accountLanded(answer), accountStarted(answer), accountFailed]) {
       assert.deepEqual(step(r.state, after).do, [], `${name}: nothing more at ${after.type}`)
     }
@@ -715,6 +715,20 @@ test("the passkey's page ends at done or none, which cyfr is told whole and once
     "one with a query": `${ACCOUNT}/account/add?x#${fragment}`, "no answer": `${ACCOUNT}/account/add#undone=1`, "none alone": `${ACCOUNT}/account/add#none`})) {
     assert.deepEqual(step(s, accountLanded(url)), {state: s, do: []}, why)
   }
+})
+
+// Each opening of the vectors, left by Escape or main's bound, whatever its
+// page did or did not draw, ends at the none of its own attempt (nones).
+test("a passkey's page the person left ends at the none main draws for its attempt, told once, and the sign-in shows again", () => {
+  for (const {name, attempt} of SIGN_IN.nones) {
+    const opened = `${ACCOUNT}/account/add#${SIGN_IN.opens[0].fragment.replace(SIGN_IN.opens[0].attempt, attempt)}`
+    const s = run([signInReady, opening(opened, 6)]).s
+    const fragment = SIGN_IN.nones.find((n) => n.attempt === attempt).fragment
+    const r = step(s, {type: "account-left"})
+    assert.deepEqual(r, {state: {...s, opening: null}, do: [{unaccount: true}, {send: {type: "account-done", fields: {id: 6, fragment}}}, {signin: "again"}]}, name)
+    assert.deepEqual(step(r.state, {type: "account-left"}).do, [], `${name}: once`)
+  }
+  assert.deepEqual(step(run([signInReady]).s, {type: "account-left"}).do, [], "with no opening, nothing")
 })
 
 test("a passkey's page that lost its page or did not load it is told once, as failed, the sign-in shown in its place, and main's own close tells nothing", () => {

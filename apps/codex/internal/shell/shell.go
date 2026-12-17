@@ -295,8 +295,10 @@ type Shell struct {
 	rec  *holder.Record
 	here ClientRecord
 	// key is the open key: unlocked while ch stands, or held from a setup
-	// until its first connection.
+	// until its first connection; bound is the account a key held for the
+	// app's sign-in may be on, since a way in offered it there (offer).
 	key     *holder.Key
+	bound   string
 	ch      *Channel
 	locks   []map[string]any
 	renewal *time.Timer
@@ -563,6 +565,16 @@ func New(cfg Config) (*Shell, error) {
 	if s.unfinished, err = s.readAttempt(); err != nil {
 		return nil, fmt.Errorf("the account this device was making cannot be read (%v)", err)
 	}
+	if in := cfg.SignIn; in != nil && in.Leave == nil && s.rec != nil && s.rec.Identifier == "" && s.unfinished == nil {
+		// A key made for a sign-in that pages before these began, a run
+		// before this one or pages a lock ended, and that no account was
+		// begun for: what held it open is gone, so the sign-in begins
+		// again with a new one.
+		if err := os.Remove(cfg.Record); err != nil {
+			return nil, fmt.Errorf("this device's key record %s cannot be given up (%v)", cfg.Record, err)
+		}
+		s.rec, s.notice = nil, "Your sign-in was not finished, so it begins again."
+	}
 	s.publish()
 	return s, nil
 }
@@ -604,7 +616,7 @@ func (s *Shell) refresh() {
 	if rec == nil || s.rec == nil || !bytes.Equal(rec.PublicKey, s.rec.PublicKey) {
 		if s.key != nil {
 			s.key.Erase()
-			s.key = nil
+			s.key, s.bound = nil, ""
 		}
 		if s.making != nil {
 			clear(s.making.key)
@@ -780,9 +792,11 @@ type View struct {
 	// are the pages that remove a key whose PIN or passphrase is lost.
 	Service string
 	// Again is the app's sign-in page shown in place of the first, as the
-	// passkey's page ended without signing in, and Unused that it ended
-	// with no passkey used (Shell.Ended).
-	Again, Unused bool
+	// passkey's page ended without signing in or a way in gave its key up,
+	// and Unused that the passkey's page ended with no passkey used
+	// (Shell.Ended). Phone is the key held for it shown to the approval's
+	// page (Shell.phone).
+	Again, Unused, Phone bool
 }
 
 // View is the page the device shows now, and the notice of the last
@@ -922,7 +936,7 @@ func (s *Shell) onThisMachine(v View) View {
 
 // known is the page the shell's state gives. The caller holds the shell.
 func (s *Shell) known() View {
-	v := View{Notice: s.notice, Again: s.again, Unused: s.unused}
+	v := View{Notice: s.notice, Again: s.again, Unused: s.unused, Phone: s.key != nil && s.bound == anyAccount}
 	if s.terms != nil {
 		v.Terms = s.terms.URL
 		if s.text != nil && s.text.policy == *s.terms {
@@ -1193,7 +1207,7 @@ func (s *Shell) makeKey(ctx context.Context, secret, again []byte) (proof, drawn
 		key.Erase()
 		return
 	}
-	s.key, proof = key, s.issueProof()
+	s.key, s.bound, proof = key, "", s.issueProof()
 	return
 }
 
@@ -2536,7 +2550,7 @@ func (s *Shell) lock(why string, unreached bool) {
 		clear(making.key)
 	}
 	clear(s.proof)
-	s.key, s.locks, s.confirm, s.passkey, s.proof = nil, nil, nil, nil, nil
+	s.key, s.bound, s.locks, s.confirm, s.passkey, s.proof = nil, "", nil, nil, nil, nil
 }
 
 // Unlocked is whether the channel stands: false from the moment a lock

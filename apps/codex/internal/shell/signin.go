@@ -37,11 +37,10 @@ type SignIn struct {
 	// put it on an account. Opened, it took key; otherwise key stays the
 	// caller's.
 	Window func(ctx context.Context, rec *holder.Record, key *holder.Key) error
-	// Code puts rec's key on the account the recovery code names and signs
-	// that account in. Signed in, it took key; otherwise key stays the
-	// caller's, and an error of account.ErrUnanswered says the key may be on
-	// the account all the same.
-	Code func(ctx context.Context, code []byte, rec *holder.Record, key *holder.Key) error
+	// Code puts rec's key on the account the recovery code read as r names,
+	// signed by r, and signs that account in. Signed in, it took key;
+	// otherwise key stays the caller's. Either way r's key is erased.
+	Code func(ctx context.Context, r *account.Recovery, rec *holder.Record, key *holder.Key) error
 	// Underway is whether a sign-in begun on these pages is under way: the
 	// passkey's page shows, or what it answered is being read. The pages
 	// then say "Signing you in".
@@ -74,13 +73,26 @@ const wayReturn = "return"
 // the account service, or the account takes none of those it had.
 var ErrNoPasskey = errors.New("No passkey was used. If this computer has none saved for CYFR, sign in with your recovery code.")
 
-// offered is the key a way in offers an account: drawn now under the
-// system's key store, or, where this computer keeps keys under a PIN or a
-// passphrase, the one made a moment ago under what the person typed, which
-// the shell holds, for the page that holds its proof (held). The caller
-// holds the shell.
-func (s *Shell) offered(proof []byte) (rec *holder.Record, key *holder.Key, held bool) {
+// anyAccount is where a key a way in offers lands when that way cannot say
+// which account: the approval on a phone's, and the passkey's page's.
+const anyAccount = "*"
+
+// offer is the key a way in offers the account to, anyAccount where it cannot
+// say which, to the page that holds its proof alone, and the one owner of C1
+// (tests/fixtures/app_sign_in.json): one attempt, one key, one account. Where
+// the system's key store keeps keys it is drawn now, for this offer alone,
+// and is the caller's. Anywhere else it is the one made a moment ago under
+// the PIN or the passphrase typed, which the shell holds (held): offered, it
+// is bound to that account, which it may be on from then on. That account may
+// finish with it, a retry after a lost answer among it; offered to any other,
+// it is given up, nothing is offered, and the pages ask for a new PIN or
+// passphrase, which makes another. The caller holds the shell.
+func (s *Shell) offer(proof []byte, to string) (rec *holder.Record, key *holder.Key, held bool) {
 	s.refresh()
+	if !s.holds(proof) {
+		s.say("This page is from before, so it signs nobody in. Press Back, then try again.")
+		return nil, nil, false
+	}
 	if s.cfg.ByStore {
 		if s.rec != nil {
 			return nil, nil, false
@@ -96,17 +108,26 @@ func (s *Shell) offered(proof []byte) (rec *holder.Record, key *holder.Key, held
 		}
 		return rec, key, false
 	}
-	if s.rec == nil || s.rec.Identifier != "" || s.key == nil || s.making != nil || !s.holds(proof) {
+	if s.rec == nil || s.rec.Identifier != "" || s.key == nil || s.making != nil {
 		return nil, nil, false
 	}
+	if s.bound != "" && s.bound != to {
+		s.letGo()
+		s.again = true
+		s.say("The key this computer offered before may be on another account, so it makes a new one.")
+		return nil, nil, false
+	}
+	s.bound = to
 	return s.rec, s.key, true
 }
 
-// letGo gives up the key the shell held for a way in, and the record of it,
-// which the way's attempt holds from here or which may be on an account
-// nobody signed in to. The caller holds the shell.
+// letGo gives up the key the shell held for a way in, erased, and the record
+// of it. The caller holds the shell.
 func (s *Shell) letGo() {
-	s.key = nil
+	if s.key != nil {
+		s.key.Erase()
+	}
+	s.key, s.bound = nil, ""
 	s.rec = nil
 	if err := os.Remove(s.cfg.Record); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		s.say("This computer could not give up its key (%v).", err)
@@ -114,7 +135,7 @@ func (s *Shell) letGo() {
 }
 
 // window opens the account service's page that takes a passkey, offering
-// the key of this attempt alone (offered), which the attempt takes once the
+// the key of this attempt alone (offer), which the attempt takes once the
 // page is opened. A key the shell held and the page did not take stays held.
 func (s *Shell) window(ctx context.Context, proof []byte) {
 	ctx, give, ok := s.take(ctx)
@@ -122,7 +143,7 @@ func (s *Shell) window(ctx context.Context, proof []byte) {
 		return
 	}
 	defer give()
-	rec, key, held := s.offered(proof)
+	rec, key, held := s.offer(proof, anyAccount)
 	if key == nil {
 		return
 	}
@@ -142,21 +163,58 @@ func (s *Shell) window(ctx context.Context, proof []byte) {
 		return
 	}
 	if held {
+		s.key = nil // the attempt's now
 		s.letGo()
 	}
 }
 
-// code signs in with the recovery code the person typed, offering the key
-// a way in offers (offered). A key the shell held stays held for another
-// try, but where the account's answer was lost and the key may be on it.
+// phone shows the key held for the app's sign-in to the approval's page
+// (offer), whose QR code a phone may put on any account. Only where the
+// system's key store keeps no keys is there one to show.
+func (s *Shell) phone(ctx context.Context, proof []byte) {
+	_, give, ok := s.take(ctx)
+	if !ok {
+		return
+	}
+	defer give()
+	if _, key, held := s.offer(proof, anyAccount); key != nil && !held {
+		key.Erase()
+	}
+}
+
+// waysProof is the proof the ways in are answered with where the system's
+// key store keeps keys, for their forms to carry (offer); "" anywhere else,
+// where the PIN or the passphrase that makes the key issues it.
+func (s *Shell) waysProof(ctx context.Context) string {
+	_, give, ok := s.take(ctx)
+	if !ok {
+		return ""
+	}
+	defer give()
+	s.refresh()
+	if !s.cfg.ByStore || s.rec != nil || !s.current() {
+		return ""
+	}
+	return s.issueProof()
+}
+
+// code signs in with the recovery code the person typed, read, and erased,
+// before anything waits on the network: what stays of it is the key it
+// derives, which signs once (account.AddByRecovery). It offers the key a way
+// in offers the account the code names (offer).
 func (s *Shell) code(ctx context.Context, code, proof []byte) {
-	defer erase(code)
+	r, err := account.ReadRecovery(code)
+	defer r.Erase()
 	ctx, give, ok := s.take(ctx)
 	if !ok {
 		return
 	}
 	defer give()
-	rec, key, held := s.offered(proof)
+	if err != nil {
+		s.say("%s", s.sentence(recoveryRefused(err)))
+		return
+	}
+	rec, key, held := s.offer(proof, r.Identifier)
 	if key == nil {
 		return
 	}
@@ -166,18 +224,26 @@ func (s *Shell) code(ctx context.Context, code, proof []byte) {
 		}
 		return
 	}
-	err := s.cfg.SignIn.Code(ctx, code, rec, key)
+	err = s.cfg.SignIn.Code(ctx, r, rec, key)
 	switch {
 	case err == nil:
-		s.key = nil
+		s.key, s.bound = nil, ""
 		return
 	case !held:
 		key.Erase()
-	case errors.Is(err, account.ErrUnanswered):
-		key.Erase()
-		s.letGo()
 	}
 	s.say("%s", s.sentence(err))
+}
+
+// recoveryRefused is what the person reads for what is not a recovery code.
+func recoveryRefused(err error) error {
+	switch {
+	case errors.Is(err, account.ErrNotACode):
+		return errors.New("That is not a recovery code. Yours begins with CYFR-.")
+	case errors.Is(err, account.ErrTypo):
+		return errors.New("That recovery code has a typo. Check it, then try again.")
+	}
+	return err
 }
 
 // Ended shows the sign-in page again where still answers true, as the
@@ -244,7 +310,7 @@ func (s *Shell) startOver(ctx context.Context) {
 	}
 	if s.key != nil {
 		s.key.Erase()
-		s.key = nil
+		s.key, s.bound = nil, ""
 	}
 	if s.making != nil {
 		clear(s.making.key)

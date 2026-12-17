@@ -26,10 +26,11 @@ const AGENT = "CYFR-App/1"
 const UNUSED = "No passkey was used. If this computer has none saved for CYFR, sign in with your recovery code."
 const NOT_OPENED = "The account service's page did not open. Check this computer's connection, then try again."
 
-// The passkey page's store (src/policy.js ACCOUNT_STORE). Each page made in
-// it is given a fresh virtual authenticator holding `arming`'s credentials,
-// and its document is requested only once that is done.
-const store = session.fromPartition("cyfr-account")
+// The passkey page's store (src/policy.js ACCOUNT_STORE), which exists once
+// the app is ready (armStore). Each page made in it is given a fresh virtual
+// authenticator holding `arming`'s credentials, and its document is
+// requested only once that is done.
+let store = null
 let arming = []
 let armed = Promise.resolve()
 async function armPage(wc, credentials) {
@@ -41,12 +42,15 @@ async function armPage(wc, credentials) {
   for (const credential of credentials) await cdp.sendCommand("WebAuthn.addCredential", {authenticatorId: id, credential})
 }
 app.on("web-contents-created", (_event, wc) => {
-  if (wc.session === store) armed = armPage(wc, arming)
+  if (store && wc.session === store) armed = armPage(wc, arming)
 })
-store.webRequest.onBeforeRequest((details, callback) => {
-  if (details.resourceType !== "mainFrame") return callback({})
-  armed.then(() => callback({}), () => callback({}))
-})
+function armStore() {
+  store = session.fromPartition("cyfr-account")
+  store.webRequest.onBeforeRequest((details, callback) => {
+    if (details.resourceType !== "mainFrame") return callback({})
+    armed.then(() => callback({}), () => callback({}))
+  })
+}
 
 // The passkey picker main asks with: each question asked is noted as it is
 // asked, and its answer, the proofs' (../lib.js answerWith), waits while
@@ -134,6 +138,7 @@ async function frameRefused(a, url) {
 }
 
 async function accountPhase() {
+  armStore()
   // @desk-a made, with the CYFR set up, and @desk-b, on the second client,
   // whose passkeys the passkey's page is given as a person's own computer
   // keeps them.
@@ -241,6 +246,16 @@ async function accountPhase() {
   row("back", backSaid === UNUSED && !passkeyPage() && !rail(), "Back on the passkey's page ends it, and the sign-in shows in its place saying no passkey was used",
     {said: backSaid})
 
+  // escape: Escape pressed on the passkey's page, which waits on its
+  // question, ends it as main's own, with no passkey used, and the sign-in
+  // shows in its place.
+  a = await shown()
+  a.webContents.sendInputEvent({type: "keyDown", keyCode: "Escape"})
+  const escapeSaid = await said()
+  release()
+  row("escape", escapeSaid === UNUSED && !passkeyPage() && !rail(), "Escape on the passkey's page ends it whatever it shows, and the sign-in shows in its place saying no passkey was used",
+    {said: escapeSaid})
+
   // no_passkey: with none on this computer the page ends with no passkey
   // used, and the sign-in shows in its place saying so; nothing is added to
   // the account.
@@ -306,21 +321,24 @@ async function accountPhase() {
     {waiting, listed, shownThere, before: listedBefore.includes(waiting), added})
 
   // recovery: signed out, the recovery code typed on the app's own page
-  // signs in the same account with a key made fresh under new words, and no
-  // page of the account service's is opened for it. Its CYFR is listed as
+  // signs in the same account with a key made fresh under new words, the
+  // page saying "Signing you in…" and its field emptied as it is sent, and no
+  // page of the account service's is opened for it: none of the requests
+  // that name the app, which its pages alone make. Its CYFR is listed as
   // before and opens by itself, nothing more asked.
   await signOut()
   const keysBefore = await addedKeys()
   const dirBefore = (await seen(DIR_HOST)).length
-  await judged("recovery", "the recovery code typed on the app's own page signs the app in with a key made fresh, no page of the account service's opened, and the account's CYFR is there and opens by itself with nothing more asked", async () => {
-    await signInByCode(recovery)
-    const pages = (await seen(DIR_HOST)).slice(dirBefore).filter((r) => fromApp(r) && r.path.startsWith("/account/")).map((r) => r.path)
+  await judged("recovery", "the recovery code typed on the app's own page signs the app in with a key made fresh, the page saying Signing you in and its field emptied as it is sent, no page of the account service's opened, and the account's CYFR is there and opens by itself with nothing more asked", async () => {
+    const {sent} = await signInByCode(recovery)
+    const pages = (await seen(DIR_HOST)).slice(dirBefore).filter((r) => r.agent?.includes(AGENT)).map((r) => r.path)
     const start = history.length
     prism = await prismAt()
     const kept = await rows()
     const now = await addedKeys()
-    return [now.length === keysBefore.length + 1 && pages.length === 0 && kept.length === 1 && kept[0].cyfr === HOME && kept[0].open &&
-      !history.slice(start).some((url) => atDevice(url) && !url.startsWith(LOOPBACK + "/rail/")), {kept, pages, added: now.length - keysBefore.length}]
+    return [now.length === keysBefore.length + 1 && sent.signing && sent.emptied && pages.length === 0 && kept.length === 1 && kept[0].cyfr === HOME &&
+      kept[0].open && !history.slice(start).some((url) => atDevice(url) && !url.startsWith(LOOPBACK + "/rail/")),
+    {kept, sent, pages, added: now.length - keysBefore.length}]
   })
 
   // named_alone: in the whole launch the app's name in a user agent reached

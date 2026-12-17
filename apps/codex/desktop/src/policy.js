@@ -226,6 +226,15 @@ export function accountDone(address, opened) {
 }
 
 /**
+ * The fragment the passkey's page, opened at `opened`, ends at with no
+ * passkey used (tests/fixtures/app_sign_in.json, nones), which main draws for
+ * the person who left it: by Escape, or as main's bound ran out.
+ */
+export function accountNone(opened) {
+  return `none&attempt=${new URLSearchParams(parse(opened)?.hash.slice(1) ?? "").get("attempt") ?? ""}`
+}
+
+/**
  * Whether a page may be granted `permission`: never a device, a capture or
  * a credential, but the camera to the chooser's code reader. `asker` is
  * what main knows of the document that asks: `chooser`, whether it is the

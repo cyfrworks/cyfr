@@ -33,6 +33,9 @@ import {ABORTED, DEPARTURE_MS, atChooser, initial, routeOf, step} from "./states
 const READY_WITHIN_MS = 20_000
 /** How long the passkey's page has to load before the person is told it did not. */
 export const ACCOUNT_WITHIN_MS = 20_000
+// How long the passkey's page may stay open, whatever it does: past it the
+// opening ends as the person's leaving does, which Escape ends it at too.
+export const ACCOUNT_BOUND_MS = 300_000
 /** How long a killed cyfr has to exit before a fresh one starts all the same. */
 export const RESTART_WAIT_MS = 5_000
 // How long the app's end waits for a clear or a flush under way.
@@ -162,6 +165,7 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
   let routed = Promise.resolve(true) // whether contentSession took the last route it was given
   const children = new Set() // the content's confirmation windows
   let accountView = null // the passkey's page, shown in the content's place
+  let signinUnder = null // the sign-in's view it was opened from, kept under it
   let updateWindow = null // Update CYFR's window, over the content
   let generation = 0
   // Every page closed and not yet gone, and the sessions it used, which a
@@ -217,7 +221,10 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
         return false
       })
     }
-    if (effect.signin) openContent(`${LOOPBACK}/`, freshSession())
+    if (effect.signin) {
+      if (effect.signin === "again" && signinUnder && !signinUnder.webContents.isDestroyed()) signinAgain()
+      else openContent(`${LOOPBACK}/`, freshSession())
+    }
     if (effect.page && content) {
       // A linked CYFR's page loads only once its session has its route:
       // with none the engine takes its private name to this computer's own
@@ -750,10 +757,21 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
   // for the passkey as it opens and the engine asks only for a page that holds
   // it. A page of it that failed, was lost or did not load in
   // ACCOUNT_WITHIN_MS ends the opening; main's own close tells nothing.
+  //
+  // The sign-in it was opened from stays under it, out of the window, with
+  // what its page keeps, the proof its forms carry among it: the sign-in
+  // shown again as the opening ends is that one (signinAgain). The person can
+  // always leave the page, by Escape or as ACCOUNT_BOUND_MS runs out, each
+  // main's own, whatever the page does or does not draw.
   function openAccount(address) {
     ensureFrame()
     closeAccount()
-    if (content) dropContent()
+    if (content) {
+      dropUnder()
+      signinUnder = content
+      content = null
+      frame.contentView.removeChildView(signinUnder)
+    }
     const v = new WebContentsView({webPreferences: {...SECURE, session: accountSession()}})
     accountView = v
     const contents = v.webContents
@@ -776,7 +794,17 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
       waits(false)
       if (accountView === v) contents.focus()
     })
-    contents.once("destroyed", () => waits(false))
+    const bound = setTimeout(() => heard({type: "account-left"}), ACCOUNT_BOUND_MS)
+    bound.unref?.()
+    contents.once("destroyed", () => {
+      waits(false)
+      clearTimeout(bound)
+    })
+    contents.on("before-input-event", (event, input) => {
+      if (input.type !== "keyDown" || input.key !== "Escape") return
+      event.preventDefault()
+      heard({type: "account-left"})
+    })
     ends(contents, {failed: closingLoad(failed), lost: failed})
     // What that event cannot do: cancel a navigation before its request is
     // sent. The engine raises these for the page's own navigations, a
@@ -839,8 +867,32 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
     closing.pages.push(new Promise((resolve) => contents.once("destroyed", resolve)))
   }
 
-  // The content's view taken from the window and destroyed.
+  // The sign-in kept under the passkey's page shown again in its place, at
+  // its first page, which reads what cyfr made of the opening.
+  function signinAgain() {
+    const v = signinUnder
+    signinUnder = null
+    ensureFrame()
+    content = v
+    frame.contentView.addChildView(v)
+    layout()
+    v.webContents.focus()
+    v.webContents.loadURL(`${LOOPBACK}/`).catch(() => {})
+  }
+
+  // The sign-in kept under the passkey's page destroyed.
+  function dropUnder() {
+    const v = signinUnder
+    signinUnder = null
+    if (!v) return
+    closed(v.webContents)
+    if (!v.webContents.isDestroyed()) v.webContents.close()
+  }
+
+  // The content's view taken from the window and destroyed, with the
+  // sign-in kept under the passkey's page.
   function dropContent() {
+    dropUnder()
     const v = content
     content = null
     if (!v) return

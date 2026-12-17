@@ -207,8 +207,8 @@ func (s *Service) makePages(locked *holder.Record, why string) (serve func()) {
 			Window: func(ctx context.Context, rec *holder.Record, key *holder.Key) error {
 				return s.window(ctx, sh, rec, key)
 			},
-			Code: func(ctx context.Context, code []byte, rec *holder.Record, key *holder.Key) error {
-				return s.byCode(ctx, sh, code, rec, key)
+			Code: func(ctx context.Context, r *account.Recovery, rec *holder.Record, key *holder.Key) error {
+				return s.byCode(ctx, sh, r, rec, key)
 			},
 			Underway: func() bool { return s.underway(sh) },
 			Opened:   func(rec *holder.Record, key *holder.Key) error { return s.signIn(sh, rec, key) }}}
@@ -242,7 +242,7 @@ func (s *Service) makePages(locked *holder.Record, why string) (serve func()) {
 	} else if why != "" {
 		sh.Tell(why)
 	}
-	return func() { s.signing, s.signer, s.passphrase = pages, sh, passphrase }
+	return func() { s.signing, s.signer, s.signingFor, s.passphrase = pages, sh, locked, passphrase }
 }
 
 // signIn signs rec's account in, key open, from the sign-in's pages from: by a
@@ -264,7 +264,7 @@ func (s *Service) signIn(from *shell.Shell, rec *holder.Record, key *holder.Key)
 	if last != nil && last.key != key {
 		last.end()
 	}
-	s.signing, s.signer, s.began = nil, nil, false
+	s.signing, s.signer, s.signingFor, s.began = nil, nil, nil, false
 	s.passphrase = &shell.Passphrase{}
 	s.setWho(rec, key)
 	s.changed()
@@ -489,51 +489,37 @@ func (s *Service) arrived(ctx context.Context, o *opening, fragment string) erro
 	return nil
 }
 
-// byCode puts rec's key on the account the recovery code names, unless that
-// account lists a key kept here, and signs the account in, from the sign-in's
-// pages from (shell.SignIn.Code).
-func (s *Service) byCode(ctx context.Context, from *shell.Shell, code []byte, rec *holder.Record, key *holder.Key) error {
+// byCode puts rec's key on the account the recovery code read as r names,
+// unless that account lists a key kept here, and signs the account in, from
+// the sign-in's pages from (shell.SignIn.Code).
+func (s *Service) byCode(ctx context.Context, from *shell.Shell, r *account.Recovery, rec *holder.Record, key *holder.Key) error {
 	directory := account.Directory{URL: cmp.Or(s.Directory, account.DefaultDirectory), Client: s.Client}
 	known := s.known(rec)
-	identifier, kid, err := account.AddByCode(ctx, directory, code, account.DeviceKey(rec.PublicKey), slices.Sorted(maps.Keys(known)),
+	identifier, kid, err := account.AddByRecovery(ctx, directory, r, account.DeviceKey(rec.PublicKey), slices.Sorted(maps.Keys(known)),
 		time.Now().UnixMilli())
 	if err != nil {
 		return codeRefused(err)
 	}
-	offered := kid == account.Kid(rec.PublicKey)
 	if err := s.landed(ctx, from, identifier, kid, rec, key, known); err != nil {
-		if offered {
-			return mayHold{err}
-		}
 		return err
 	}
-	if !offered {
+	if kid != account.Kid(rec.PublicKey) {
 		key.Erase()
 	}
 	return nil
 }
 
-// mayHold is a failure after which the account may list the key offered, so
-// that key serves no other account (shell.SignIn.Code).
-type mayHold struct{ error }
-
-func (m mayHold) Unwrap() []error { return []error{m.error, account.ErrUnanswered} }
-
 // codeRefused is what the person reads for a recovery code that signed nobody
-// in; one whose key may be on the account is account.ErrUnanswered still.
+// in.
 func codeRefused(err error) error {
 	var dir *account.DirectoryRefusal
 	switch {
-	case errors.Is(err, account.ErrNotACode):
-		return errors.New("That is not a recovery code. Yours begins with CYFR-.")
-	case errors.Is(err, account.ErrTypo):
-		return errors.New("That recovery code has a typo. Check it, then try again.")
 	case errors.Is(err, account.ErrCodeReplaced):
 		return errors.New("That recovery code was replaced. Use your newest one.")
 	case errors.Is(err, account.ErrMoved):
 		return errors.New("Your account changed meanwhile, so nothing was added. Try again.")
 	case errors.Is(err, account.ErrUnanswered):
-		return mayHold{errors.New("Your account did not answer in time. Try again.")}
+		return errors.New("Your account did not answer in time. Try again.")
 	case errors.As(err, &dir) && dir.Code == "not_found":
 		return errors.New("No account has that recovery code.")
 	}
@@ -622,6 +608,7 @@ func (s *Service) shut(locked *holder.Record, why string) {
 	if s.ended || locked != nil && (s.who == nil || s.who.rec.Identifier != locked.Identifier) {
 		return // End erases what is open
 	}
+	before := s.signer
 	serve()
 	if locked == nil {
 		if err := s.Accounts.signOut(); err != nil && s.signer != nil {
@@ -632,8 +619,7 @@ func (s *Service) shut(locked *holder.Record, why string) {
 	s.who = nil
 	s.letGo()
 	s.past()
-	s.opening.end()
-	s.opening, s.arriving = nil, nil
+	s.endSigning(before)
 	s.Tell(Message{Type: TypeSignedOut})
 	s.retiring.Go(func() {
 		if sh != nil {
@@ -648,6 +634,38 @@ func (s *Service) shut(locked *holder.Record, why string) {
 			who.key.Erase()
 		}
 	})
+}
+
+// signInAnew shows the sign-in's pages anew where nobody's key is open, for
+// whom they were for: a lock's. As at a sign-out, one hold ends all begun on
+// the pages before, which then sign nobody in, and main is told, which shows
+// the new ones.
+func (s *Service) signInAnew() {
+	s.mu.Lock()
+	locked := s.signingFor
+	s.mu.Unlock()
+	serve := s.makePages(locked, "")
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.ended || s.who != nil || s.signing == nil || s.signingFor != locked {
+		return
+	}
+	before := s.signer
+	serve()
+	s.past()
+	s.endSigning(before)
+	s.Tell(Message{Type: TypeSignedOut})
+}
+
+// endSigning ends, under s.mu, all begun to sign in: the passkey page's
+// opening and the answer of one, and, behind the hold, the actions in flight
+// on the sign-in's pages before, which are locked, the key they held erased.
+func (s *Service) endSigning(before *shell.Shell) {
+	s.opening.end()
+	s.opening, s.arriving = nil, nil
+	if before != nil {
+		s.retiring.Go(func() { before.Lock("") })
+	}
 }
 
 // standing is why rec's key opens its account no more, as the account service

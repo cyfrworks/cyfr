@@ -423,7 +423,7 @@ mock.module("node:child_process", {exports: {spawn: (_program, args, options) =>
   world.spawnedIn.push(options.cwd ?? null)
   return (child = cyfr())
 }}})
-const {ACCOUNT_WITHIN_MS, RESTART_WAIT_MS, startApp} = await import("../src/app.js")
+const {ACCOUNT_BOUND_MS, ACCOUNT_WITHIN_MS, RESTART_WAIT_MS, startApp} = await import("../src/app.js")
 
 // A turn of the event loop: what main does on a line or an event is done.
 const settled = () => new Promise((resolve) => setImmediate(resolve))
@@ -768,7 +768,7 @@ test("the passkey's page opens at the address cyfr names in the app's window, in
   await settled()
   const first = passkeyPage()
   assert.equal(first?.webContents.url, OPENED)
-  assert.ok(signIn.destroyed, "the sign-in closed")
+  assert.ok(!signIn.destroyed && !frame().contentView.children.includes(signIn), "the sign-in kept under it, out of the window")
   assert.deepEqual(frame().contentView.children, [first], "in its place, alone")
   assert.deepEqual(first.bounds.at(-1), {x: 0, y: 0, width: 1280, height: 860}, "over the whole content, with no rail")
   assert.equal(world.frames.length, 1, "in the one window")
@@ -908,8 +908,8 @@ test("a frame of the passkey's page loads nothing and ends nothing, and its page
 test("the passkey page's ending, done or none, reaches cyfr whole and once, from its change of its own address alone, and the sign-in shows in its place", async () => {
   for (const {name, fragment} of [...SIGN_IN.dones, ...SIGN_IN.nones]) {
     const v = await signingIn(3)
-    // The sign-in's view it took the place of.
-    const signIn = world.windows.find((w) => w.destroyed && w.webContents.url === SIGN_IN_PAGE)
+    // The sign-in's view it took the place of, kept under it.
+    const signIn = world.windows.find((w) => !w.destroyed && w.webContents.url === SIGN_IN_PAGE)
     const ending = `${ACCOUNT}/account/add#${fragment}`
     v.webContents.emit("did-start-navigation", {url: ending, isMainFrame: true, isSameDocument: true})
     v.webContents.emit("did-navigate", {}, ending)
@@ -925,6 +925,7 @@ test("the passkey page's ending, done or none, reaches cyfr whole and once, from
     assert.deepEqual(told(), [{version: VERSION, type: "account-done", id: 3, fragment}], name)
     assert.ok(v.destroyed, name)
     signInShown(`${name}: for cyfr to say what follows`)
+    assert.equal(content(), signIn, `${name}: the one it was opened from, with what its page keeps`)
   }
 })
 
@@ -985,6 +986,52 @@ test("the passkey's page lost or not loaded tells cyfr account-failed once and s
     await turns()
     assert.ok(v.destroyed, why)
     assert.deepEqual(told(), [], why)
+  }
+})
+
+// The person can always leave the passkey's page, whatever it draws: Escape,
+// pressed on it, and main's bound each end it at the none of its attempt.
+test("the passkey's page the person leaves by Escape, or left open past its bound, ends at none for its attempt, and the sign-in it was opened from shows again", async () => {
+  const none = SIGN_IN.nones.find((n) => n.attempt === SIGN_IN.opens[0].attempt).fragment
+  const escape = (key, type = "keyDown") => {
+    const event = {prevented: false, preventDefault() { this.prevented = true }}
+    passkeyPage().webContents.emit("before-input-event", event, {type, key})
+    return event
+  }
+  for (const stalled of [false, true]) {
+    await started({account: false})
+    world.stalled = stalled
+    const signIn = content()
+    child.say({type: "account", id: 4, url: OPENED})
+    await settled()
+    const v = passkeyPage()
+    assert.ok(!escape("Enter").prevented && !escape("Escape", "keyUp").prevented, "another key, or Escape let go, is the page's")
+    await settled()
+    assert.deepEqual(told(), [], "nothing ends")
+    assert.ok(escape("Escape").prevented, "Escape is main's")
+    await settled()
+    assert.ok(v.destroyed)
+    assert.deepEqual(told(), [{version: VERSION, type: "account-done", id: 4, fragment: none}], `stalled ${stalled}`)
+    signInShown(`Escape, stalled ${stalled}`)
+    assert.equal(content(), signIn, "the sign-in it was opened from")
+  }
+  await started({account: false})
+  mock.timers.enable({apis: ["setTimeout"]})
+  try {
+    world.stalled = false
+    child.say({type: "account", id: 5, url: OPENED})
+    await settled()
+    const v = passkeyPage()
+    v.webContents.emit("did-finish-load")
+    mock.timers.tick(ACCOUNT_BOUND_MS - 1)
+    await settled()
+    assert.deepEqual([v.destroyed, told()], [false, []], "within its bound")
+    mock.timers.tick(1)
+    await settled()
+    assert.deepEqual([v.destroyed, told()], [true, [{version: VERSION, type: "account-done", id: 5, fragment: none}]], "past its bound")
+    signInShown("past its bound")
+  } finally {
+    mock.timers.reset()
   }
 })
 

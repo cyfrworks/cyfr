@@ -1135,7 +1135,7 @@
     return { identifier: identifier2, kid: device.kid };
   }
   var NOT_TAKEN = /* @__PURE__ */ new Set(["no_account", "unknown_passkey", "not_proven"]);
-  async function runApp(doc, env2, place, app, device) {
+  async function runApp(doc, env2, app, ask) {
     doc.title = APP_TITLE;
     only(doc, "app");
     let ended = false;
@@ -1150,7 +1150,7 @@
       none();
     });
     try {
-      const answer2 = await signInWithPasskey(env2, place, app, device, () => !ended);
+      const answer2 = await ask(() => !ended);
       end(() => endAppSignIn(doc, env2, app, answer2));
     } catch (error) {
       if (refusedPasskey(error) || NOT_TAKEN.has(error?.reason)) none();
@@ -1167,11 +1167,12 @@
       app = readAppSignIn(params, env2.userAgent);
       place = await here(env2);
     } catch (error) {
+      if (app) return runApp(doc, env2, app, () => Promise.reject(error));
       say(doc, "refused-text", words(error));
       only(doc, "refused");
       return;
     }
-    if (app) return runApp(doc, env2, place, app, device);
+    if (app) return runApp(doc, env2, app, (going) => signInWithPasskey(env2, place, app, device, going));
     $(doc, "device-code").textContent = shortCode(device.kid);
     only(doc, "ask");
     const flow = adding(env2, place, device);
