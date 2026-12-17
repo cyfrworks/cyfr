@@ -577,3 +577,32 @@ func TestACertifiedDeviceWhoseInvitationPausesStillOpensItsCYFR(t *testing.T) {
 		t.Fatalf("a member's own CYFR stayed shut while its chat's invitation paused: %s", sh.View().Notice)
 	}
 }
+
+// A client of this CYFR's whose certificate is gone, holding a chat's
+// code whose hello the CYFR pauses (a full chat, a registry that did not
+// answer), still opens the CYFR it belongs to, the code kept for later.
+func TestAClientWithoutACertificateWhoseChatCodePausesStillOpensItsCYFR(t *testing.T) {
+	home := newFakeHome(t)
+	home.invitation = randomB64(32)
+	dir, clients := t.TempDir(), &memoryClients{}
+	sh := device(t, home, dir, clients, "")
+	p := enrolled(t, home, sh)
+	sh.Lock("")
+	if err := clients.Update(func(c *ClientRecord) bool {
+		c.Certificate = nil
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	home.mu.Lock()
+	home.invitationPause = true
+	home.mu.Unlock()
+	again := invitedDevice(t, home, dir, clients, "", home.invitation)
+	again.Unlock(t.Context(), []byte(string(p)))
+	if !again.Unlocked() {
+		t.Fatalf("a member's own CYFR stayed shut while its chat's code paused: %s", again.View().Notice)
+	}
+	if again.cfg.Invitation != home.invitation {
+		t.Fatalf("the paused code was not kept for later: %q", again.cfg.Invitation)
+	}
+}

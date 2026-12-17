@@ -53,7 +53,7 @@ defmodule Sanctum.Handle do
   @spec resolve(Prima.Instance.t(), String.t()) :: {:ok, HandleAnswer.t()} | {:error, reason()}
   def resolve(instance, handle) when is_binary(handle) do
     with :ok <- spelled(handle),
-         {:ok, answer} <- asked(Sanctum.registry_host(), handle) do
+         {:ok, answer} <- asked(Sanctum.registry_host(), handle, @request_ms) do
       keys(instance, answer)
     end
   end
@@ -63,15 +63,18 @@ defmodule Sanctum.Handle do
   @doc """
   The account `handle` names at this deployment's registry, as its answer
   says it, asked afresh and read nowhere else (the module doc): the caller
-  compares it with an account whose keys it verified itself. Refusals are
-  `resolve/2`'s.
+  compares it with an account whose keys it verified itself, waiting at
+  most `ms` for the answer, ten seconds unless the caller says less.
+  Refusals are `resolve/2`'s.
   """
-  @spec holder(String.t()) :: {:ok, HandleAnswer.t()} | {:error, reason()}
-  def holder(handle) when is_binary(handle) do
-    with :ok <- spelled(handle), do: asked(Sanctum.registry_host(), handle)
+  @spec holder(String.t(), pos_integer()) :: {:ok, HandleAnswer.t()} | {:error, reason()}
+  def holder(handle, ms \\ @request_ms)
+
+  def holder(handle, ms) when is_binary(handle) do
+    with :ok <- spelled(handle), do: asked(Sanctum.registry_host(), handle, ms)
   end
 
-  def holder(_handle), do: {:error, :invalid_handle}
+  def holder(_handle, _ms), do: {:error, :invalid_handle}
 
   @doc """
   The name `identifier` holds at this deployment's registry (the module
@@ -90,7 +93,7 @@ defmodule Sanctum.Handle do
         Sanctum.registry_base_url(Sanctum.registry_url()) <>
           "/v1/identities/" <> identifier <> "/handle"
 
-      url |> fetch() |> name_answer(identifier, registry)
+      url |> fetch(@request_ms) |> name_answer(identifier, registry)
     end
   end
 
@@ -136,12 +139,12 @@ defmodule Sanctum.Handle do
   end
 
   # The handle's answer, over the wire.
-  defp asked(registry, handle) do
+  defp asked(registry, handle, ms) do
     url =
       Sanctum.registry_base_url(Sanctum.registry_url()) <>
         "/v1/handles/" <> URI.encode(handle, &URI.char_unreserved?/1)
 
-    url |> fetch() |> answer(handle, registry)
+    url |> fetch(ms) |> answer(handle, registry)
   end
 
   # The account the answer names, read at its directory: one gone there
@@ -177,7 +180,7 @@ defmodule Sanctum.Handle do
   # The request runs in a task linked to the caller, so it stops with the
   # caller, and the yield bounds it even against a registry that answers a
   # byte at a time.
-  defp fetch(url) do
+  defp fetch(url, ms) do
     task =
       Task.Supervisor.async(Sanctum.TaskSupervisor, fn ->
         try do
@@ -187,7 +190,7 @@ defmodule Sanctum.Handle do
             [{"accept", "application/json"}, {"user-agent", "CYFR/" <> Prima.Version.current()}],
             nil,
             private_policy: :operator,
-            receive_timeout: @request_ms,
+            receive_timeout: ms,
             max_response_bytes: @response_bytes
           )
         rescue
@@ -195,7 +198,7 @@ defmodule Sanctum.Handle do
         end
       end)
 
-    case Task.yield(task, @request_ms) || Task.shutdown(task, :brutal_kill) do
+    case Task.yield(task, ms) || Task.shutdown(task, :brutal_kill) do
       {:ok, result} -> result
       _timed_out -> {:error, :timeout}
     end

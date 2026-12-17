@@ -72,8 +72,9 @@ defmodule Sanctum.Invitations do
   An invitation that names a person binds them (`named/3`): before
   anything is redeemed, outside any transaction, and only for one that
   can still be spent, this CYFR asks its own registry for that name
-  afresh (`Sanctum.Handle.holder/1`), within one bound of 60 lookups a
-  minute for the CYFR (`lookup?/1`), and takes the answer only where it
+  afresh (`Sanctum.Handle.holder/2`), within a bound of 60 lookups a
+  minute for the CYFR that only a bearer of an unspent named code spends,
+  and takes the answer only where it
   names exactly the account that signed, its identifier and its directory
   both. Another account, no one holding the name, an answer that did not
   come in time or one that does not read refuse in words that say which
@@ -123,8 +124,15 @@ defmodule Sanctum.Invitations do
   @open_page 64
 
   # Registry lookups a named redemption makes, per CYFR, in a minute
-  # (`named/3`): each asks the registry once, outside any transaction.
+  # (`named/3`): each asks the registry once, outside any transaction. The
+  # names looked up only to be said have a bound of their own (`names?/1`),
+  # so that strangers refused at the door never spend a named invitee's.
   @lookups 60
+  @names 60
+
+  # How long Create link waits on the registry to say nobody holds the
+  # name it binds before it shows the link without that note.
+  @unheld_ms 2_000
 
   @typedoc """
   An invitation as its issuer or the administrator sees it: `name` is
@@ -205,6 +213,7 @@ defmodule Sanctum.Invitations do
 
       case Arca.Invitations.insert(server(ctx.instance), attrs) do
         {:ok, row} ->
+          :ok = Sanctum.Link.opened(ctx.instance)
           code = encode(bytes)
 
           {:ok,
@@ -245,12 +254,12 @@ defmodule Sanctum.Invitations do
   defp local(issued, _links), do: issued
 
   # The inviter is told where the registry answers that nobody holds the
-  # name yet: the person gets it first. A registry that does not answer,
-  # or the bound spent, says nothing and stops nothing.
+  # name yet: the person gets it first. A registry that does not answer
+  # within two seconds, or the bound spent, says nothing and stops nothing.
   defp unheld(issued, _instance, nil), do: issued
 
   defp unheld(issued, instance, name) do
-    if lookup?(instance) and Sanctum.Handle.holder(name) == {:error, :not_found},
+    if names?(instance) and Sanctum.Handle.holder(name, @unheld_ms) == {:error, :not_found},
       do: Map.put(issued, :unheld, true),
       else: issued
   end
@@ -417,7 +426,7 @@ defmodule Sanctum.Invitations do
   end
 
   defp holds(instance, name, identifier, directory) do
-    if lookup?(instance) do
+    if Prima.RateLimiter.check({__MODULE__, :named, instance.id}, @lookups, 60_000) == :ok do
       case Sanctum.Handle.holder(name) do
         {:ok, %Prima.HandleAnswer{identifier: ^identifier, directory: ^directory}} ->
           :ok
@@ -440,10 +449,11 @@ defmodule Sanctum.Invitations do
   end
 
   # The @name the account that signed holds, for the refusal it reads,
-  # asked within the same bound; none when the registry does not say, or
-  # says the invitation's own, which another directory's account holds.
+  # asked within the bound of names said; none when the registry does not
+  # say, or says the invitation's own, which another directory's account
+  # holds.
   defp signed_as(instance, identifier, invited) do
-    with true <- lookup?(instance),
+    with true <- names?(instance),
          {:ok, %Prima.HandleAnswer{handle: name}} when name != invited <-
            Sanctum.Handle.name_of(identifier) do
       name
@@ -453,14 +463,16 @@ defmodule Sanctum.Invitations do
   end
 
   @doc """
-  Whether this CYFR may ask its registry for one more name this minute:
-  the named invitation's checks, the @name a refusal says, the door's
-  "not invited" and the inviter's check that someone holds a name count
-  in one bound of 60 a minute (the module doc).
+  Whether this CYFR may ask its registry for one more name to say this
+  minute: the @name a refusal says, at the door and to an invitation's
+  wrong account, and the inviter's note that nobody holds a name count in
+  a bound of #{@names} a minute of their own, apart from the named
+  invitation's checks (the module doc); past it the sentence names
+  nobody.
   """
-  @spec lookup?(Prima.Instance.t()) :: boolean()
-  def lookup?(%Prima.Instance{id: id}),
-    do: Prima.RateLimiter.check({__MODULE__, :named, id}, @lookups, 60_000) == :ok
+  @spec names?(Prima.Instance.t()) :: boolean()
+  def names?(%Prima.Instance{id: id}),
+    do: Prima.RateLimiter.check({__MODULE__, :names, id}, @names, 60_000) == :ok
 
   @doc """
   The hash an invitation is stored under, of the code `code` as it was

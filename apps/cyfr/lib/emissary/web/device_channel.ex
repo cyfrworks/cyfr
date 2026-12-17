@@ -597,20 +597,19 @@ defmodule Emissary.Web.DeviceChannel do
 
   defp listed(_state, next), do: next.()
 
-  # What a socket of a tunnel peer tells the link of its joining
-  # (`Sanctum.Link`): its hello, and its admission, which gives its seat
-  # back. A socket of any other entry holds no seat.
-  defp joining(%{ctx: %{entry: :tunnel, peer: peer}} = state, tell) when is_binary(peer),
-    do: tell.(state.instance, peer)
+  # A socket of a tunnel peer whose device was admitted gives back its
+  # seat and its key's place among the joining (`Sanctum.Link.admitted/2`).
+  # A socket of any other entry holds neither.
+  defp admitted(%{ctx: %{entry: :tunnel, peer: peer}} = state) when is_binary(peer),
+    do: Sanctum.Link.admitted(state.instance, peer)
 
-  defp joining(_state, _tell), do: :ok
+  defp admitted(_state), do: :ok
 
   # A hello: a paired-client id reserved for the device, made as every
   # client id is, and the request `Sanctum.DeviceUnlock.hello/5` holds for
   # it, which the channel waits on until it expires.
   defp hello(hello, state) do
     client_id = Prima.UUID7.generate_id("pcl")
-    joining(state, &Sanctum.Link.said_hello/2)
 
     case Sanctum.DeviceUnlock.hello(
            state.instance,
@@ -640,7 +639,7 @@ defmodule Emissary.Web.DeviceChannel do
            state.ctx.peer
          ) do
       {:ok, admitted} ->
-        joining(state, &Sanctum.Link.unseat/2)
+        admitted(state)
         state = arm(%{state | hello: :admitted}, Challenge.lifetime_ms())
         {:reply, :ok, {:text, wire({:admitted, admitted})}, state}
 

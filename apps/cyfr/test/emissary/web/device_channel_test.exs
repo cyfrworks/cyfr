@@ -2093,10 +2093,19 @@ defmodule Emissary.Web.DeviceChannelTest do
     @describetag :account
     setup [:account, :invited]
 
-    test "a device staying connected after admission frees the next invitation's socket",
+    test "a device staying connected after admission frees the next invitation's socket " <>
+           "and its key's place",
          %{account: account, key: key, code: code, tunnel_key: tunnel_key, ctx: ctx} do
       instance = Arca.Test.SuiteBoot.instance()
       peer = hex(tunnel_key)
+      id = instance.id
+      :sys.replace_state(Sanctum.Link, &%{&1 | joining: Map.delete(&1.joining, id)})
+      assert Sanctum.Link.admit(instance, peer)
+
+      for _n <- 1..15,
+          do: assert(Sanctum.Link.admit(instance, hex(:crypto.strong_rand_bytes(32))))
+
+      refute Sanctum.Link.admit(instance, hex(:crypto.strong_rand_bytes(32)))
       assert :ok = Sanctum.Link.joining_socket(instance, peer, 1, 1)
       assert :ok = Sanctum.Link.track(instance, peer, self())
       {state, request} = asked(hello_message(account, key, {:invitation, code}), tunneled(peer))
@@ -2107,6 +2116,7 @@ defmodule Emissary.Web.DeviceChannelTest do
       next = hex(:crypto.strong_rand_bytes(32))
       assert :joining = Sanctum.Link.reach(instance, next)
       assert :ok = Sanctum.Link.joining_socket(instance, next, 1, 1)
+      assert Sanctum.Link.admit(instance, next)
     end
 
     test "the same device recovers a named admission when the registry is down after commit",

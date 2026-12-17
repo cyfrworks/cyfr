@@ -41,27 +41,30 @@ defmodule Sanctum.Link do
   What joining costs is bounded for each CYFR, each by a constant beside
   the code it bounds, and a bound reached refuses a newcomer and never a
   peer that stands: at most 16 keys are admitted as joining at once
-  (`admit/2`), and one stays joining at most ten minutes from its
-  admission, after which the next report of the link service ends it
-  (`reconcile/2`). The sockets of joining peers are seated alike
-  (`joining_socket/4`, `CyfrWeb.Ingress`): a seat is a live joining
-  socket's alone, given back as its device is admitted
-  (`unseat/2`), and with the socket's end, a request never upgraded
-  included. At either bound a newcomer takes the place of the oldest key
-  or socket that has not said hello within five seconds (`said_hello/2`,
-  from `Emissary.Web.DeviceChannel`), which is put out; a key put out and
-  admitted again keeps the stay it began, so it does not come straight
-  back with ten minutes more. With no such place the newcomer is refused:
-  at the link its app reads that this CYFR did not let it in, at the
-  sockets that too many people are joining at once. A stranger holding
-  a link can still keep a code holder waiting by saying hello in every
-  place, each its own account's hello; that race is a known limit
-  (`devices-guide.md`). The named invitation's registry lookups are
+  (`admit/2`), and one stays joining two minutes from its admission,
+  after which the next report of the link service ends it
+  (`reconcile/2`) and it may ask again as any other key. The sockets of
+  joining peers are seated alike (`joining_socket/4`, `CyfrWeb.Ingress`):
+  a seat is a live joining socket's alone, given back with the socket's
+  end, a request never upgraded included. A device admitted gives back
+  its socket's seat and its key's place at that moment (`admitted/2`),
+  and a key that stands is never counted as joining (`changed/2`). Past
+  either bound a newcomer is refused: at the link its app reads that
+  this CYFR did not let it in, perhaps as many people are joining at
+  once, and at the sockets that too many people are joining at once.
+  Someone who holds a link can keep the joining places full for as long
+  as they go on, and nobody already in notices: a known limit
+  (`devices-guide.md`). Whether this CYFR is open to joining is one
+  answer for every stranger, kept five seconds, so strangers' questions
+  read the invitations once in that time however many ask; a change that
+  can open it drops it (`opened/1`, `changed_all/1`), and a redemption
+  reads its invitation afresh. The registry lookups of names are
   bounded beside them (`Sanctum.Invitations`). Every standing change drops the
   memo (`changed/2`, `changed_all/1`) before it closes anything, so a
   removed peer misses on its very next request. A cold read that began
   before a removal committed can still write the standing it read after
-  the drop, for the memo's bound; meanwhile the store's own checks of the
+  the drop, for the memo's bound, and the open answer alike for its five
+  seconds; meanwhile the store's own checks of the
   install row keep sessions and certificates from it
   (`Arca.PairedClients.install_stands/1`).
 
@@ -79,8 +82,10 @@ defmodule Sanctum.Link do
   declared restore read every connected peer again (`changed_all/1`), so
   the peers still joining when no invitation is open and the switch is
   off are ended, by name, and nobody else. A change that can only let a
-  key in, an invitation made, a mark given or a thread reopened, needs
-  nothing of the link, which memoizes no refusal, and an allow-again
+  key in, a mark given or a thread reopened, needs nothing of the link,
+  which memoizes no refusal but the open answer, read again within five
+  seconds; an invitation made and the switch turned on drop that at once
+  (`opened/1`), and an allow-again
   leaves an installation refused until its request is approved anew.
   This server deletes no person and no athanor. An invitation's expiry
   is read afresh by the next question and the link service's next
@@ -149,13 +154,13 @@ defmodule Sanctum.Link do
 
   # Joining's bounds at the link (the module doc): the keys admitted as
   # joining at once, how long one stays joining from its admission, how
-  # long a key or a socket has to say hello before a newcomer may take its
-  # place, and how long a key admitted keeps joining though the link
-  # service's report does not name it yet (two of its reports).
+  # long a key admitted keeps joining though the link service's report
+  # does not name it yet (two of its reports), and how long the answer
+  # whether this CYFR is open to joining is kept.
   @joining_peers 16
-  @stay_ms 10 * 60 * 1000
-  @hello_ms 5_000
+  @stay_ms 2 * 60 * 1000
   @report_ms 60_000
+  @open_ms 5_000
 
   @typedoc "A peer's reach (the module doc)."
   @type reach :: {:standing, String.t()} | :provisional | :joining | :refused
@@ -294,6 +299,22 @@ defmodule Sanctum.Link do
   end
 
   defp joining(instance) do
+    now = System.monotonic_time(:millisecond)
+    activation = instance.activation
+
+    case lookup({instance.id, :open}) do
+      {^activation, reach, until} when until > now ->
+        {:ok, reach}
+
+      _miss ->
+        with {:ok, reach} <- open(instance) do
+          :ets.insert(@memo, {{instance.id, :open}, {activation, reach, now + @open_ms}})
+          {:ok, reach}
+        end
+    end
+  end
+
+  defp open(instance) do
     with {:ok, false} <- Sanctum.Door.Store.wildcard(instance),
          {:ok, false} <- Sanctum.Invitations.open?(instance) do
       {:ok, :refused}
@@ -301,6 +322,17 @@ defmodule Sanctum.Link do
       {:ok, true} -> {:ok, :joining}
       _unanswered -> :error
     end
+  end
+
+  @doc """
+  A change that can open this CYFR to joining committed, an invitation
+  made or the switch on: the answer kept for strangers is dropped, so the
+  next one's question reads it afresh (the module doc's Joining's bounds).
+  """
+  @spec opened(Prima.Instance.t()) :: :ok
+  def opened(instance) do
+    :ets.delete(@memo, {instance.id, :open})
+    :ok
   end
 
   @doc """
@@ -343,87 +375,53 @@ defmodule Sanctum.Link do
   Seat the calling process, a request of the joining peer `peer` about to
   be upgraded to a socket, among the joining surface's sockets
   (`CyfrWeb.Ingress`): `:ok` while this CYFR's joining peers hold at most
-  `sockets` seats and this peer at most `per_peer`. Past the first, the
-  oldest seat of another process that has not said hello within five
-  seconds is taken: its socket is ended. With none, or past the second,
+  `sockets` seats and this peer at most `per_peer`, or
   `{:error, :joining_full}`, which seats nothing. A seat is the process's
-  until it is given back (`unseat/2`) or the process ends, and a drop of
-  the peer ends it (`track/3`'s registry).
+  until it is given back (`unseat/2`, `admitted/2`) or the process ends,
+  and a drop of the peer ends it (`track/3`'s registry).
   """
   @spec joining_socket(Prima.Instance.t(), ClientIp.peer(), pos_integer(), pos_integer()) ::
           :ok | {:error, :joining_full}
   def joining_socket(instance, peer, sockets, per_peer) do
-    now = System.monotonic_time(:millisecond)
-    held = {instance.activation, :joining, now, false}
+    held = {instance.activation, :joining}
     {:ok, _owner} = Registry.register(@peers, {instance.id, peer}, held)
     id = instance.id
 
-    seats =
-      Registry.select(@peers, [
-        {{{id, :"$1"}, :"$2", {:_, :joining, :"$3", :"$4"}}, [], [{{:"$1", :"$2", :"$3", :"$4"}}]}
+    all =
+      Registry.count_select(@peers, [
+        {{{id, :_}, :_, {:_, :joining}}, [], [true]}
       ])
 
-    own = Enum.count(seats, fn {seated, _pid, _since, _said} -> seated == peer end)
+    own = Registry.count_match(@peers, {id, peer}, {:_, :joining})
 
-    cond do
-      own > per_peer -> unseated(instance, peer, held)
-      length(seats) <= sockets -> :ok
-      true -> take_seat(instance, peer, held, seats, now)
+    if all <= sockets and own <= per_peer do
+      :ok
+    else
+      Registry.unregister_match(@peers, {id, peer}, held)
+      {:error, :joining_full}
     end
-  end
-
-  # The oldest seat of another socket that has not said hello in time is
-  # taken: that socket ends, and its seat with it.
-  defp take_seat(instance, peer, held, seats, now) do
-    taken =
-      seats
-      |> Enum.filter(fn {_peer, pid, since, said} ->
-        pid != self() and not said and now - since >= @hello_ms
-      end)
-      |> Enum.min_by(fn {_peer, _pid, since, _said} -> since end, fn -> nil end)
-
-    case taken do
-      {_peer, pid, _since, _said} ->
-        Process.exit(pid, :kill)
-        :ok
-
-      nil ->
-        unseated(instance, peer, held)
-    end
-  end
-
-  defp unseated(instance, peer, held) do
-    Registry.unregister_match(@peers, {instance.id, peer}, held)
-    {:error, :joining_full}
   end
 
   @doc """
   Give back the calling process's seat among the joining sockets
-  (`joining_socket/4`), if it holds one: a request that was not upgraded,
-  and a socket whose device was admitted, which joins no longer.
+  (`joining_socket/4`), if it holds one: a request that was not upgraded.
   """
   @spec unseat(Prima.Instance.t(), ClientIp.peer()) :: :ok
   def unseat(instance, peer) do
-    Registry.unregister_match(@peers, {instance.id, peer}, {:_, :joining, :_, :_})
+    Registry.unregister_match(@peers, {instance.id, peer}, {:_, :joining})
     :ok
   end
 
   @doc """
-  The calling process, a socket of the joining peer `peer`, carries its
-  device's hello: its seat and its key are no longer a newcomer's to take
-  (the module doc's Joining's bounds).
+  The calling process, a socket of the joining peer `peer`, had its
+  device admitted: it gives back its seat (`unseat/2`) and its key's
+  place among the keys joining, at once (the module doc's Joining's
+  bounds).
   """
-  @spec said_hello(Prima.Instance.t(), ClientIp.peer()) :: :ok
-  def said_hello(instance, peer) do
-    key = {instance.id, peer}
-
-    for {pid, {activation, :joining, since, false}} <- Registry.lookup(@peers, key),
-        pid == self() do
-      Registry.unregister_match(@peers, key, {activation, :joining, since, false})
-      {:ok, _owner} = Registry.register(@peers, key, {activation, :joining, since, true})
-    end
-
-    GenServer.cast(__MODULE__, {:said, instance, peer})
+  @spec admitted(Prima.Instance.t(), ClientIp.peer()) :: :ok
+  def admitted(instance, peer) do
+    :ok = unseat(instance, peer)
+    GenServer.cast(__MODULE__, {:stood, instance, [peer]})
   end
 
   @doc """
@@ -495,29 +493,34 @@ defmodule Sanctum.Link do
 
   @doc """
   A standing change of the peers `peers` committed: the memo is dropped,
-  and each that is refused now is ended (`drop/2`).
+  each that is refused now is ended (`drop/2`), and each that stands now
+  gives back its place among the keys joining.
   """
   @spec changed(Prima.Instance.t(), [ClientIp.peer()]) :: :ok
   def changed(instance, peers) when is_list(peers) do
     :ets.match_delete(@memo, {{instance.id, :reach, :_}, :_})
 
-    for peer <- Enum.uniq(peers),
-        ClientIp.peer?(peer),
-        refused?(instance, peer),
-        do: drop(instance, peer)
+    reaches =
+      for peer <- Enum.uniq(peers), ClientIp.peer?(peer), do: {peer, reach(instance, peer)}
 
-    :ok
+    for {peer, :refused} <- reaches, do: drop(instance, peer)
+
+    case for({peer, {:standing, _install}} <- reaches, do: peer) do
+      [] -> :ok
+      stood -> GenServer.cast(__MODULE__, {:stood, instance, stood})
+    end
   end
 
   @doc """
   A change of standing committed whose peers the caller does not name
-  (the module doc): the memo is dropped, and every peer with a tracked
-  socket or in the link service's last report that is refused now is
-  ended.
+  (the module doc): the memo and the answer whether this CYFR is open to
+  joining are dropped, and every peer with a tracked socket or in the
+  link service's last report is read again (`changed/2`).
   """
   @spec changed_all(Prima.Instance.t()) :: :ok
   def changed_all(instance) do
     id = instance.id
+    :ok = opened(instance)
     tracked = Registry.select(@peers, [{{{id, :"$1"}, :_, :_}, [], [:"$1"]}])
 
     reported =
@@ -603,8 +606,6 @@ defmodule Sanctum.Link do
         do: Process.exit(pid, :kill)
   end
 
-  defp refused?(instance, peer), do: reach(instance, peer) == :refused
-
   @doc """
   Register the calling process as an open control channel of
   `instance`'s CYFR, the one its connection was admitted to, holding the
@@ -689,16 +690,9 @@ defmodule Sanctum.Link do
   end
 
   @impl GenServer
-  def handle_cast({:said, instance, peer}, state) do
-    {joining, out} = joiners(state, instance)
-
-    joining =
-      case joining do
-        %{^peer => entry} -> Map.put(joining, peer, %{entry | said: true})
-        _not_joining -> joining
-      end
-
-    {:noreply, keep_joiners(state, instance, {joining, out})}
+  def handle_cast({:stood, instance, peers}, state) do
+    joining = state |> joiners(instance) |> Map.drop(peers)
+    {:noreply, keep_joiners(state, instance, joining)}
   end
 
   def handle_cast({:pending, instance, peer}, state) do
@@ -717,60 +711,34 @@ defmodule Sanctum.Link do
     {:noreply, keep(state, instance, pending)}
   end
 
-  # A joining key's admission (the module doc's Joining's bounds): one
-  # already joining keeps the stay it began, as one put out and admitted
-  # again does; another is admitted while fewer than the bound are
-  # joining, or in the place of the oldest that has not said hello in
-  # time, which is put out.
+  # A joining key's admission: one already joining keeps the stay it
+  # began; another is admitted while fewer than the bound are joining.
   @impl GenServer
   def handle_call({:join, instance, peer}, _from, state) do
     now = System.monotonic_time(:millisecond)
-    {joining, out} = joiners(state, instance)
-    joining = staying(joining, now)
-    out = staying(out, now)
-    entry = %{since: began(out, peer, now), said: false}
+    joining = state |> joiners(instance) |> staying(now)
 
-    {yes, joining, out} =
+    {yes, joining} =
       cond do
-        Map.has_key?(joining, peer) ->
-          {true, joining, out}
-
-        map_size(joining) < @joining_peers ->
-          {true, Map.put(joining, peer, entry), out}
-
-        taken = silent(joining, now) ->
-          drop(instance, taken)
-
-          {true, joining |> Map.delete(taken) |> Map.put(peer, entry),
-           Map.put(out, taken, joining[taken])}
-
-        true ->
-          {false, joining, out}
+        Map.has_key?(joining, peer) -> {true, joining}
+        map_size(joining) < @joining_peers -> {true, Map.put(joining, peer, now)}
+        true -> {false, joining}
       end
 
-    {:reply, yes, keep_joiners(state, instance, {joining, out})}
+    {:reply, yes, keep_joiners(state, instance, joining)}
   end
 
   # A report's joining peers are the ones joining now, each keeping the
   # stay it began, beside the ones admitted since its last report or the
   # one before, which it may not name yet; the ones whose stay has ended
-  # are answered, to be dropped, and kept as put out.
+  # are answered, to be dropped, and forgotten.
   def handle_call({:stayed, instance, peers}, _from, state) do
     now = System.monotonic_time(:millisecond)
-    {held, out} = joiners(state, instance)
-    recent = Map.filter(held, fn {_peer, %{since: since}} -> now - since < @report_ms end)
-
-    joining =
-      Map.merge(
-        recent,
-        Map.new(peers, &{&1, Map.get(held, &1, %{since: began(out, &1, now), said: false})})
-      )
-
-    {ended, staying} =
-      Map.split_with(joining, fn {_peer, %{since: since}} -> now - since >= @stay_ms end)
-
-    out = staying(Map.merge(out, ended), now)
-    {:reply, Map.keys(ended), keep_joiners(state, instance, {staying, out})}
+    held = joiners(state, instance)
+    recent = Map.filter(held, fn {_peer, since} -> now - since < @report_ms end)
+    joining = Map.merge(recent, Map.new(peers, &{&1, Map.get(held, &1, now)}))
+    {ended, staying} = Map.split_with(joining, fn {_peer, since} -> now - since >= @stay_ms end)
+    {:reply, Map.keys(ended), keep_joiners(state, instance, staying)}
   end
 
   def handle_call({:resolve, instance, typed}, _from, state) do
@@ -804,41 +772,19 @@ defmodule Sanctum.Link do
     end
   end
 
-  # The keys joining, each with when its stay began and whether it said
-  # hello, and the ones put out, each with its entry, for their stay.
+  # The keys joining, each with when its stay began.
   defp joiners(state, %Prima.Instance{id: id, activation: activation}) do
     case state.joining do
       %{^id => {^activation, joining}} -> joining
-      _none_or_ended -> {%{}, %{}}
+      _none_or_ended -> %{}
     end
   end
 
   defp keep_joiners(state, %Prima.Instance{id: id, activation: activation}, joining),
     do: %{state | joining: Map.put(state.joining, id, {activation, joining})}
 
-  defp staying(entries, now),
-    do: Map.reject(entries, fn {_peer, %{since: since}} -> now - since >= @stay_ms end)
-
-  # When a key's stay began: when it was put out it keeps that one.
-  defp began(out, peer, now) do
-    case out do
-      %{^peer => %{since: since}} -> since
-      _never -> now
-    end
-  end
-
-  # The oldest key joining that has not said hello in time, or nil.
-  defp silent(joining, now) do
-    joining
-    |> Enum.filter(fn {_peer, %{since: since, said: said}} ->
-      not said and now - since >= @hello_ms
-    end)
-    |> Enum.min_by(fn {_peer, %{since: since}} -> since end, fn -> nil end)
-    |> case do
-      {peer, _entry} -> peer
-      nil -> nil
-    end
-  end
+  defp staying(joining, now),
+    do: Map.reject(joining, fn {_peer, since} -> now - since >= @stay_ms end)
 
   defp live(pending, now),
     do: Map.reject(pending, fn {_peer, {at, _order, _code}} -> now - at > @pending_ms end)

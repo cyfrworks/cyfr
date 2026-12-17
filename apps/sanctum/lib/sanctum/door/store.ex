@@ -85,14 +85,25 @@ defmodule Sanctum.Door.Store do
       when kind in @allow_kinds do
     opts = Keyword.validate!(opts, [:note, :label])
 
-    upsert(instance, kind, value, %{
+    instance
+    |> upsert(kind, value, %{
       effect: "allow",
       status: "allowed",
       added_by: added_by,
       note: opts[:note],
       label: opts[:label]
     })
+    |> switched_on(instance)
   end
+
+  # The switch's entry written, once it committed: the link's answer
+  # whether this CYFR is open to joining is read afresh (`Sanctum.Link`).
+  defp switched_on({:ok, %{kind: "wildcard"}} = written, instance) do
+    :ok = Sanctum.Link.opened(instance)
+    written
+  end
+
+  defp switched_on(result, _instance), do: result
 
   # The switch's entry removed, once it committed: the peers joining by it
   # alone are ended (`Sanctum.Link`).

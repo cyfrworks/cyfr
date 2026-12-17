@@ -544,18 +544,17 @@ defmodule CyfrWeb.IngressTunnelTest do
       assert Sanctum.Link.joining_socket(instance(), hex(key()), 1, 1) == :ok
     end
 
-    test "its sockets past two for one peer, or eight among every joining peer that said " <>
-           "hello, are refused 429 before they are upgraded",
+    test "its sockets past two for one peer, or eight among every joining peer, are refused " <>
+           "429 before they are upgraded",
          %{tunnel: tunnel, call: call} do
       upgrade = fn peer -> call.(:get, "/device/websocket", tunnel, [peer_header(peer)]) end
       peers = for _n <- 1..5, do: hex(key())
       test = self()
 
-      # Live joining sockets, each its own process, each having said hello.
+      # Live joining sockets, each its own process, ended with the test.
       for peer <- Enum.take(peers, 4), _twice <- 1..2 do
-        spawn(fn ->
+        spawn_link(fn ->
           :ok = Link.joining_socket(instance(), peer, 8, 2)
-          :ok = Link.said_hello(instance(), peer)
           send(test, :seated)
           receive do: (:never -> :ok)
         end)

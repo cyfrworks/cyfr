@@ -1314,10 +1314,10 @@ defmodule Sanctum.SignIn do
   defp not_invited(result, _name), do: result
 
   # The name an account holds at the registry, for a refusal's sentence,
-  # asked within the registry lookups' one bound
-  # (`Sanctum.Invitations.lookup?/1`): none when the registry does not say.
+  # asked within the bound of names said (`Sanctum.Invitations.names?/1`):
+  # none when the registry does not say or the bound is spent.
   defp name_of(instance, identifier) do
-    with true <- Sanctum.Invitations.lookup?(instance),
+    with true <- Sanctum.Invitations.names?(instance),
          {:ok, %Prima.HandleAnswer{handle: name}} <- Sanctum.Handle.name_of(identifier) do
       name
     else

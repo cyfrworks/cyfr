@@ -307,7 +307,7 @@ func (s *Service) answeredFor(t *through, a answer) answer {
 // InvitationRefused is what a computer holding an invitation's code is told
 // when the CYFR does not let it in (unanswered).
 const InvitationRefused = "This CYFR did not let this computer in. The invitation may have been used, " +
-	"cancelled or expired, or many people are joining at once: try again in a few minutes, or ask " +
+	"cancelled or expired, or too many people are joining at once: try again in a minute, or ask " +
 	"whoever invited you for a new invitation."
 
 // invited is whether t brings an invitation's code: the link given for it,

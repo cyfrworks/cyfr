@@ -220,6 +220,16 @@ defmodule Sanctum.LinkRosterChangesTest do
   # A sign-in answered at `entry`, through `peer` when it is the
   # tunnel's, under `admission`, by a new account: what SignIn.answer/4
   # answers.
+  # The tables of the queries the telemetry handler told of, since the
+  # last read.
+  defp queries do
+    receive do
+      {:query, source} -> [source | queries()]
+    after
+      0 -> []
+    end
+  end
+
   defp answered(dir, admission, entry, opts) do
     account = DirectoryServer.add_passkey!(dir.dir, DirectoryServer.account!(dir.dir, dir.url))
     answered_as(dir, account, admission, entry, opts)
@@ -350,6 +360,36 @@ defmodule Sanctum.LinkRosterChangesTest do
 
       assert {:ok, _} = Sanctum.Invitations.lookup(instance(), code)
       assert Link.reach(instance(), hex(key())) == :joining
+    end
+
+    test "whether this CYFR is open to joining is read once for a hundred strangers' " <>
+           "questions, and a change that opens or shuts it is seen at once",
+         %{first: first, ctx: ctx} do
+      {:ok, thread} = Sanctum.SharedThreads.create(instance(), first.id, "Reading group")
+      for _n <- 1..500, do: {:ok, _} = Sanctum.Invitations.create(ctx, thread.id)
+      {:ok, %{ended: true}} = Sanctum.SharedThreads.leave(instance(), first.id, thread.id, true)
+
+      me = self()
+      handler = "open-reads-#{System.unique_integer()}"
+      query = fn _event, _measures, meta, _config -> send(me, {:query, meta[:source]}) end
+      :ok = :telemetry.attach(handler, [:arca, :repo, :query], query, nil)
+      on_exit(fn -> :telemetry.detach(handler) end)
+
+      assert Link.reach(instance(), hex(key())) == :refused
+      assert "invitations" in queries()
+
+      for _n <- 2..100, do: assert(Link.reach(instance(), hex(key())) == :refused)
+      refute "invitations" in queries()
+      :ok = :telemetry.detach(handler)
+
+      %{invitation: invitation} = invite!(ctx)
+      assert Link.reach(instance(), hex(key())) == :joining
+      {:ok, _revoked} = Sanctum.Invitations.revoke(ctx, invitation.id)
+      assert Link.reach(instance(), hex(key())) == :refused
+      {:ok, switch} = Sanctum.Door.Store.allow(instance(), "wildcard", "*", first.id)
+      assert Link.reach(instance(), hex(key())) == :joining
+      {:ok, _off} = Sanctum.Door.Store.remove(instance(), switch.id, "allow")
+      assert Link.reach(instance(), hex(key())) == :refused
     end
 
     test "a member learns that another invitee took the chat link first",
@@ -604,6 +644,34 @@ defmodule Sanctum.LinkRosterChangesTest do
       assert installs() == []
     end
 
+    # Strangers refused at the door hold no code: their sentence's name is
+    # no reason to keep a named invitee from the check their code needs.
+    test "strangers refused at the door do not spend a named invitee's check",
+         %{dir: dir, account: account, hash: hash} do
+      Sanctum.Test.RegistryStub.handles!(%{"ada" => account.identifier}, dir.url)
+      stranger = DirectoryServer.add_passkey!(dir.dir, DirectoryServer.account!(dir.dir, dir.url))
+
+      for _n <- 1..60 do
+        assert {:error, {:not_invited, _name}} = answered_as(dir, stranger, nil, :loopback, [])
+      end
+
+      assert {:ok, %{user: _user}} =
+               answered_as(dir, account, {:invitation, hash}, :tunnel, peer: hex(key()))
+    end
+
+    test "Create link waits two seconds at most for a registry that does not answer, then " <>
+           "shows the link without the note",
+         %{first: first} do
+      Sanctum.Test.RegistryStub.start!(fn _request -> receive do: (:never -> {200, "{}"}) end)
+      began = System.monotonic_time(:millisecond)
+
+      assert {:ok, %{code: _code} = made} =
+               Sanctum.Invitations.create(admin(first.id), nil, "slowpoke")
+
+      refute Map.has_key?(made, :unheld)
+      assert System.monotonic_time(:millisecond) - began < 5_000
+    end
+
     test "the identifier under another directory is another account",
          %{dir: dir, account: account, hash: hash} do
       Sanctum.Test.RegistryStub.handles!(%{"ada" => account.identifier}, "https://other.example")
@@ -713,6 +781,8 @@ defmodule Sanctum.LinkRosterChangesTest do
         set: [expires_at: DateTime.add(DateTime.utc_now(), -1, :second)]
       )
 
+      # Five seconds on, the answer whether this CYFR is open is read again.
+      :ok = Link.opened(instance())
       :ok = Link.reconcile(instance(), %{joining => "relay", standing_peer => "direct"})
 
       ended!(joining, socket)

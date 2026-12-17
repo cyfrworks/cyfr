@@ -142,10 +142,8 @@ defmodule CyfrWeb.Ingress do
   joining peers, and 2 for any one of them (`Sanctum.Link.joining_socket/4`),
   a seat a live joining socket's alone: a request not upgraded gives its
   seat back as it is answered, and a socket its seat as its device is
-  admitted or it ends. Past the first bound a newcomer takes the seat of
-  the oldest socket that has not said hello within five seconds; with
-  none, or past the second, it is refused 429 before it is upgraded
-  (`:joining_full`). A socket that stays unproven past its challenge's
+  admitted or it ends. Past either bound a newcomer is refused 429
+  before it is upgraded (`:joining_full`). A socket that stays unproven past its challenge's
   lifetime, or its hello's request, is closed by the channel. And a
   joining peer's requests are bounded, 30 a minute, the rest refused
   429 alike.
