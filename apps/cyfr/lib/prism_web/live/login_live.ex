@@ -161,7 +161,7 @@ defmodule PrismWeb.LoginLive do
      |> assign(:set_up, set_up?(instance))
      # Whether only an invitation lets a newcomer in, said before anyone
      # gets an @name for a CYFR that would refuse them.
-     |> assign(:invitation_only, Sanctum.Door.Store.wildcard(instance) == {:ok, false})
+     |> assign(:invitation_only, Sanctum.Door.invitation_only?(instance))
      # True while an answer handed here is checked, and a registry
      # signature it carries sent.
      |> assign(:checking, false)

@@ -285,6 +285,14 @@ defmodule Sanctum.Door do
     end
   end
 
+  @doc """
+  Whether only an invitation lets a newcomer in: the switch is off (no
+  `*` in force). A store that cannot answer says nothing either way
+  (`false`), so the sign-in page claims nothing it did not read.
+  """
+  @spec invitation_only?(Prima.Instance.t()) :: boolean()
+  def invitation_only?(instance), do: Store.wildcard(instance) == {:ok, false}
+
   @doc "The one refusal a stranger sees, whichever branch refused (`Prima.Refusal`'s)."
   @spec refusal_message() :: String.t()
   def refusal_message, do: Prima.Refusal.message({:door, :denied})
