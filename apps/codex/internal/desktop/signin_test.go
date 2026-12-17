@@ -45,7 +45,7 @@ type person struct {
 func signingApp(t *testing.T, accounts *accounttest.Service, dir string, typed bool) *app {
 	t.Helper()
 	standInForOpening(t)
-	a := &app{sent: make(chan Message, 64)}
+	a := &app{sent: make(chan Message, 64), toldList: make(chan Message, 64)}
 	a.directory.Store(accounts.URL())
 	a.Service = &Service{
 		Token: "the-run-token", ReadToken: "the-read-token", Accounts: Accounts(filepath.Join(dir, "app")), Directory: accounts.URL(),
@@ -53,6 +53,10 @@ func signingApp(t *testing.T, accounts *accounttest.Service, dir string, typed b
 		Tell: func(m Message) {
 			if m.Type == TypeHome {
 				a.proposed.Store(m.Attempt)
+			}
+			if m.Type == TypeListed || m.Type == TypeUnlisted {
+				a.toldList <- m
+				return
 			}
 			a.sent <- m
 		},

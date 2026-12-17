@@ -132,7 +132,7 @@ defmodule PrismWeb.SettingsLive.InvitationLinks do
             do: ", and only for @" <> @made.name <> ".",
             else: ", for the first person to open it."}
           {if @app?,
-            do: "In the CYFR app: Connect, then paste the link or show the code.",
+            do: "In the CYFR app, under Connect to CYFR Server, scan this code or paste the link.",
             else: "It opens in a browser."}
         </p>
         <code

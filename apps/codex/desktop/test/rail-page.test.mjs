@@ -12,6 +12,7 @@ import vm from "node:vm"
 const asset = (name) => readFileSync(new URL(`../../internal/desktop/assets/${name}`, import.meta.url), "utf8")
 const script = asset("rail.js")
 const page = asset("rail.html")
+const style = asset("rail.css")
 
 // An element, found within another by its class alone, as the script does.
 function element(tag) {
@@ -37,41 +38,57 @@ function element(tag) {
   return e
 }
 
-// The rail shown with each of `answers` in turn. `answer` gives it another
-// once it has drawn those, `rename` is main's change of its address, and
-// `went` is where its presses navigate.
-async function rail(answers) {
-  const ids = {cyfrs: element("ul"), said: element("p")}
-  for (const id of ["setup", "update", "account"]) {
-    ids[id] = element("a")
-    element("li").append(ids[id])
-  }
-  const label = element("span")
-  label.className = "name"
-  ids.account.append(label)
+// The rail shown with each of `answers` in turn, loaded with the read token
+// `token` (none with nobody signed in) and drawn `as` main says. `answer` gives it another once it has
+// drawn those, `rename` is main's change of its address, `went` is where its
+// presses navigate, `reads` counts its reads of the list and `asked` is what
+// each asked.
+async function rail(answers, {token = "r", as = "list"} = {}) {
+  const ids = {cyfrs: element("ul"), said: element("p"), update: element("a"), account: element("a")}
+  element("li").append(ids.update)
+  const initial = element("span")
+  initial.className = "initial"
+  ids.account.append(initial)
+  for (const id of ["who", "signout", "updates"]) ids[id] = element(id === "who" ? "span" : "a")
   const went = []
   const onWindow = {}
-  const location = {hash: "#read=r", assign: (to) => went.push(to)}
-  let more = null
+  let more = null, reads = 0
+  const location = {hash: "#read=" + token + "&as=" + as, assign: (to) => went.push(to)}
+  const root = {dataset: {}}
+  const kept = {}
   const left = [...answers]
-  const fetch = async () => {
+  const asked = []
+  const fetch = async (to, {body}) => {
+    asked.push(JSON.parse(body))
+    reads++
     if (!left.length) await new Promise((resolve) => { more = resolve })
     const answer = left.shift()
     return answer ? {status: 200, ok: true, text: async () => JSON.stringify(answer)} : {status: 503, ok: false}
   }
   vm.runInNewContext(script, {
     location, history: {replaceState() { location.hash = "" }}, addEventListener: (type, f) => { onWindow[type] = f },
-    sessionStorage: {setItem() {}, getItem: () => "r"}, URL, URLSearchParams, JSON, String, Promise, setTimeout, clearTimeout, fetch,
-    document: {getElementById: (id) => ids[id], createElement: element}
+    sessionStorage: {setItem(k, v) { kept[k] = v }, getItem: (k) => kept[k] ?? null}, URL, URLSearchParams, JSON, String, Promise, setTimeout, clearTimeout, fetch,
+    document: {getElementById: (id) => ids[id], createElement: element, documentElement: root}
   })
   const settled = () => new Promise((resolve) => setImmediate(resolve))
   await settled()
   const labelOf = (a) => a.children[1]
-  return {ids, went,
-    // Each row as it reads: its tile, the name under it (without the breaks
-    // it may take), its title and what it says to a screen reader.
+  const changed = (hash) => onWindow.hashchange({newURL: "http://127.0.0.1:7340/rail/" + hash})
+  return {ids, went, kept, reads: () => reads, asked: () => asked, as: () => root.dataset.as,
+    // main's change of the address's fragment alone.
+    fragment(hash) {
+      location.hash = hash
+      changed(hash)
+    },
+    // main's changes of the fragment, each heard once the last has landed.
+    fragments(...hashes) {
+      location.hash = hashes.at(-1)
+      for (const hash of hashes) changed(hash)
+    },
+    // Each row as it reads: its tile, the name under it, its title and what
+    // it says to a screen reader.
     rows: () => ids.cyfrs.children.map((li) => li.children[0]).map((a) => ({tile: a.children[0].textContent,
-      name: labelOf(a).textContent.replaceAll("​", ""), title: a.title, label: a.attributes["aria-label"]})),
+      name: labelOf(a).textContent, title: a.title, label: a.attributes["aria-label"]})),
     row: (address) => ids.cyfrs.querySelectorAll(".cyfr").find((a) => a.dataset.cyfr === address),
     async answer(one) {
       left.push(one)
@@ -80,7 +97,7 @@ async function rail(answers) {
     },
     rename(address) {
       location.hash = "#rename=" + encodeURIComponent(address)
-      onWindow.hashchange()
+      changed(location.hash)
     }}
 }
 
@@ -88,35 +105,106 @@ const BOX = {cyfr: "http://127.0.0.1:7340", box: true, name: "cyfr"}
 const ANA = {cyfr: "https://cyfr.example.com", name: "Ana's CYFR"}
 const WORK = {cyfr: "https://work.example.org", name: "Work"}
 
-// On a box's screen the rail offers no Set up, and Update only while the
-// box is unlocked: nothing of Update CYFR shows on a locked box. On a
-// desktop both show.
-test("the rail's foot offers Update on a box only while it is unlocked, and Set up never", async () => {
-  const foot = async (answers) => {
-    const {ids} = await rail(answers)
-    return {setup: ids.setup.parentElement.hidden, update: ids.update.parentElement.hidden}
-  }
-  assert.deepEqual(await foot([{cyfrs: [BOX], locked: true, seq: 1}]), {setup: true, update: true}, "a locked box")
-  assert.deepEqual(await foot([{cyfrs: [BOX], locked: true, seq: 1}, {cyfrs: [BOX], seq: 2}]), {setup: true, update: false},
-    "the box unlocked")
-  assert.deepEqual(await foot([{cyfrs: [BOX], seq: 1}, {cyfrs: [BOX], locked: true, seq: 2}]), {setup: true, update: true},
-    "the box locked again")
-  assert.deepEqual(await foot([{cyfrs: [], seq: 1}]), {setup: false, update: false}, "a desktop")
+// Update is a row of the list on a box's screen alone, while the box is
+// unlocked: nothing of Update CYFR shows on a locked box. In the app it is
+// the person's menu's and the foot's, and the list offers no Set up.
+test("the list offers Update on a box alone, only while it is unlocked, and Set up never", async () => {
+  const row = async (answers) => (await rail(answers)).ids.update.parentElement.hidden
+  assert.equal(await row([{cyfrs: [BOX], locked: true, seq: 1}]), true, "a locked box")
+  assert.equal(await row([{cyfrs: [BOX], locked: true, seq: 1}, {cyfrs: [BOX], seq: 2}]), false, "the box unlocked")
+  assert.equal(await row([{cyfrs: [BOX], seq: 1}, {cyfrs: [BOX], locked: true, seq: 2}]), true, "the box locked again")
+  assert.equal(await row([{cyfrs: [ANA], account: "@ana", seq: 1}]), true, "the app")
+  assert.doesNotMatch(page, /id="setup"|rail\/setup/, "no Set up")
+  assert.match(page, /<a class="way" id="connect" href="\/rail\/connect" aria-label="Connect to CYFR Server" title="Connect to CYFR Server">/,
+    "+ under the CYFRs, named as the Connect page is")
 })
 
-// The account signed in, at the rail's foot, is the one thing that says whose
-// CYFRs these are: the page has no heading of its own.
-test("the account signed in shows at the rail's foot, last, and none where cyfr names none, as on a box", async () => {
+// The person signed in is the one thing that says whose CYFRs these are, the
+// page having no heading of its own: at the list's foot, last, a round icon
+// of one letter whose menu main draws (states.js account), and on the foot
+// beside Sign out. With nobody named, as on a box, neither shows; with
+// nobody signed in the rail is loaded with no token, reads nothing, and its
+// foot offers Update CYFR alone.
+test("the person signed in is the list's last, one letter whose menu main draws, and the foot's, with Sign out; signed out, the foot holds Update alone", async () => {
   const signed = await rail([{cyfrs: [ANA], account: "@ana", seq: 1}])
-  const {account} = signed.ids
-  assert.deepEqual([account.parentElement.hidden, account.children[0].textContent, account.title, account.attributes["aria-label"]],
-    [false, "@ana", "Signed in as @ana", "Signed in as @ana, menu"])
-  await signed.answer({cyfrs: [ANA], account: "@ana-maria", seq: 2})
-  assert.equal(account.children[0].textContent, "@ana-maria")
-  for (const cyfrs of [[ANA], [BOX]]) assert.equal((await rail([{cyfrs, seq: 1}])).ids.account.parentElement.hidden, true)
-  assert.match(page, /<li hidden><a class="account" id="account" href="\/rail\/account">/, "and none before the first read")
-  assert.ok(page.indexOf('id="account"') > Math.max(...["cyfrs", "connect", "setup", "update"].map((id) => page.indexOf(`id="${id}"`))), "last")
+  const {account, who, signout} = signed.ids
+  const shown = () => [account.hidden, account.children[0].textContent, account.href, account.title, account.attributes["aria-label"], who.hidden,
+    who.textContent, signout.hidden]
+  assert.deepEqual(shown(), [false, "A", "/rail/account?name=%40ana", "Signed in as @ana", "@ana, menu", false, "@ana", false])
+  await signed.answer({cyfrs: [ANA], account: "@ëmile-zola", seq: 2})
+  assert.deepEqual(shown().slice(1, 3), ["Ë", "/rail/account?name=" + encodeURIComponent("@ëmile-zola")])
+  for (const cyfrs of [[ANA], [BOX]]) {
+    const {ids} = await rail([{cyfrs, seq: 1}])
+    assert.deepEqual([ids.account.hidden, ids.who.hidden, ids.signout.hidden], [true, true, true], JSON.stringify(cyfrs))
+  }
+  const out = await rail([], {token: ""})
+  assert.deepEqual([out.reads(), out.ids.account.hidden, out.ids.who.hidden, out.ids.signout.hidden, out.ids.updates.hidden], [0, true, true, true, false],
+    "signed out: no read, Update CYFR alone")
+  assert.match(page, /<a class="person" id="account" hidden><span class="initial" aria-hidden="true"><\/span><\/a>\n<\/nav>/, "last, and none before the first read")
+  assert.match(page, /<footer id="foot"><span id="who" hidden><\/span><a href="\/rail\/signout" id="signout" hidden>Sign out<\/a><a href="\/rail\/update" id="updates">Update CYFR<\/a><\/footer>/)
   assert.doesNotMatch(page, /<h\d|class="mark"/, "no heading")
+  assert.match(style, /#who\{min-width:0;overflow:hidden;text-overflow:ellipsis\}/, "a long @name ends in an ellipsis on the foot")
+  assert.match(style, /#foot a\{[^}]*flex:none/, "and Sign out and Update CYFR keep their whole width")
+})
+
+// main gives the rail it shows a read token of its own by a change of its
+// fragment alone, as somebody signs in or out: the rail keeps it and is shown
+// again from it, so it reads as that token says.
+test("a read token main gives the rail already shown is kept and read under, and one taken away draws the rail anew and reads nothing", async () => {
+  const out = await rail([{cyfrs: [ANA], account: "@ana", seq: 1}], {token: ""})
+  assert.equal(out.reads(), 0, "signed out: nothing read")
+  out.fragment("#read=t2")
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.deepEqual([out.kept.read, out.reads(), out.rows().map((r) => r.name), out.ids.who.textContent], ["t2", 2, [ANA.name], "@ana"],
+    "signed in: read under it, and the list drawn")
+  out.fragment("#read=")
+  assert.deepEqual([out.kept.read, out.rows(), out.ids.who.hidden, out.ids.signout.hidden], ["", [], true, true], "signed out: drawn anew")
+  out.fragment("#rename=x")
+  assert.equal(out.kept.read, "", "a rename is no token")
+})
+
+// The token is the same from one sign-in to the next: an answer asked for
+// before main took it away is drawn no more, whether somebody signed in again
+// by the time it comes or nobody did, and the rail reads anew from the first.
+test("an answer asked for before a sign-out is drawn no more, whoever signed in since", async () => {
+  const BEA = {cyfr: "https://bea.example.net", name: "Bea's CYFR"}
+  const again = await rail([{cyfrs: [ANA], account: "@ana", seq: 1}], {token: "t"})
+  again.fragment("#read=")
+  again.fragment("#read=t")
+  await again.answer({cyfrs: [ANA, WORK], account: "@ana", seq: 2})
+  assert.deepEqual([again.rows(), again.ids.who.textContent], [[], ""], "signed in again: the answer asked for before is not drawn")
+  assert.equal(again.asked().at(-1).seen, 0, "and the rail reads anew")
+  await again.answer({cyfrs: [BEA], account: "@bea", seq: 4})
+  assert.deepEqual([again.rows().map((r) => r.name), again.ids.who.textContent], [[BEA.name], "@bea"])
+  const nobody = await rail([{cyfrs: [ANA], account: "@ana", seq: 1}], {token: "t"})
+  nobody.fragment("#read=")
+  const reads = nobody.reads()
+  await nobody.answer({cyfrs: [ANA], account: "@ana", seq: 2})
+  assert.deepEqual([nobody.rows(), nobody.ids.who.hidden, nobody.reads()], [[], true, reads], "nobody signed in: not drawn, and nothing read")
+})
+
+// main says whether it draws the rail as the list or as the foot, with each
+// address it loads and as that changes: the page never guesses it from its
+// shape. Each change of the fragment is read from its own navigation, so a
+// token main gave is kept when another change lands before the page hears it.
+test("the rail is drawn as main says, the list or the foot, never as its shape suggests", async () => {
+  const out = await rail([{cyfrs: [ANA], account: "@ana", seq: 1}], {token: "", as: "foot"})
+  assert.equal(out.as(), "foot", "as its first address says")
+  out.fragments("#read=t&as=foot", "#as=list")
+  assert.deepEqual([out.kept.read, out.as()], ["t", "list"], "the token of the first change, kept, and drawn as the second says")
+  out.fragment("#as=foot")
+  assert.deepEqual([out.as(), out.kept.read], ["foot", "t"], "a change of what it is drawn as alone keeps the token")
+  assert.doesNotMatch(style, /@media[^{]*(aspect-ratio|width|height)/, "no rule from its shape")
+  assert.match(style, /\[data-as=foot\] nav\{display:none\}/)
+})
+
+// No name breaks over two lines in the list: each keeps one line, cut short
+// with an ellipsis, its whole name in its row's title and label.
+test("a name in the list keeps one line", async () => {
+  const long = {cyfr: "https://a-very-long-address.example.com", name: "a-very-long-address.example.com"}
+  const {rows} = await rail([{cyfrs: [long], seq: 1}])
+  assert.deepEqual(rows()[0], {tile: "AV", name: long.name, title: long.cyfr, label: long.name + ", " + long.cyfr})
+  assert.match(asset("rail.css"), /\.name\{[^}]*white-space:nowrap[^}]*text-overflow:ellipsis/)
 })
 
 // What each CYFR is called is cyfr's to say (internal/desktop rail.go

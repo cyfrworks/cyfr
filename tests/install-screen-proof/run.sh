@@ -394,7 +394,7 @@ setup_in_the_app_before_the_group() {
   check "cyfr setup says it is opening the CYFR app" pane_wait '^Opening the CYFR app\.$' 10
   check "the app's process lacks the docker group the account has" guest_root "$STALE_GROUP"
   app_gets_a_name mira
-  screen_shows "Connect to a CYFR" 60 || { guest_screenshot setup-app-stuck.png || true; fail "the account made did not sign the app in (setup-app-stuck.png)"; }
+  screen_shows "Connect to CYFR Server" 60 || { guest_screenshot setup-app-stuck.png || true; fail "the account made did not sign the app in (setup-app-stuck.png)"; }
   screen_press "Set one up on this computer" || fail "Set one up on this computer was not on the display ($GUEST_DIR/screen-press.txt)"
   check "the setup screen names the folder CYFR_FOLDER names" screen_shows "/home/proof/setup-here" 30
   screen_shows "Set up and start" 120 || { guest_screenshot setup-app-stuck.png || true; fail "Set up and start was not offered within 120 s: Docker did not answer the app's setup (setup-app-stuck.png)"; }

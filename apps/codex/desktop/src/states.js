@@ -57,18 +57,23 @@
 // account's key. So does a page of the CYFR that did not load, and one the
 // CYFR sent to its sign-in page, each a departure that comes back to it.
 //
-// The rail, the list of CYFRs beside the content, is main's: cyfr serves
-// its page and its read alone, and every press there is a navigation main
-// answers (ACTS, window "rail") and never loads. Selecting another CYFR
-// leaves the one open (a departure) and then shows the chooser connecting
-// to it; Connect and Set up leave it the same way; Rename and Forget are the
-// row's menu, which main draws, and whose Forget it confirms with the
-// person, then leaves that CYFR if it is open, and only then tells cyfr to
-// forget it. Sign out is the menu of the account at the rail's foot.
+// The rail is main's: cyfr serves its page and its read alone, and every
+// press there is a navigation main answers (ACTS, window "rail") and never
+// loads. In the app it is the list of CYFRs at the window's left while the
+// list holds one (`listed`, as cyfr tells it), and a foot under the page
+// while it holds none, with the account's name, Sign out and Update CYFR;
+// the content keeps its page either way. Selecting another CYFR leaves the
+// one open (a departure) and then shows the chooser connecting to it;
+// Connect (+) leaves it the same way; Rename and Forget are the row's menu,
+// which main draws, and whose Forget it confirms with the person, then
+// leaves that CYFR if it is open, and only then tells cyfr to forget it.
+// The person at the list's foot has a menu main draws too: their name,
+// Update CYFR and Sign out.
 //
 // Update CYFR is main's too: cyfr serves its page and its read alone, and
 // main shows it in a window of its own over the content, in the app's own
-// store, from the rail's foot, or the sign-in's where nobody is signed in, or by itself as cyfr is ready when the
+// store, from the person's menu or the rail's foot, or the sign-in's where
+// nobody is signed in, or by itself as cyfr is ready when the
 // update the page started opened the app again (--updated, `updated`),
 // on that update's record. Its yes is a navigation main answers (ACTS,
 // window "update"), naming the offer shown by its number, which main
@@ -117,8 +122,8 @@
 //   restart                  end cyfr and start a fresh one
 //   forget                   clear the content session's storage; answers
 //                            a forgot event
-//   rail {url}, unrail       show the rail's page beside the content, or
-//                            nothing there
+//   rail {url}               show the rail's page at url, beside the content
+//                            or under it (listed)
 //   account {url}, unaccount  the passkey's page at url in the app's window,
 //                            in place of what the content shows, or closed
 //   update {url}             show Update CYFR in its window over the
@@ -127,7 +132,10 @@
 //   menu {home}              the row's menu of the CYFR at home, which
 //                            answers rename-chosen, or forget-confirmed once
 //                            the person chose Forget and confirmed it
-//   account-menu             the account's, which answers sign-out-chosen
+//   account-menu {name}      the person's, named name, which answers
+//                            update-chosen or sign-out-chosen
+//   listed                   the rail as the list (true), or as the foot
+//                            under the page (false), in the app
 //   rename {home}            the rail's row of that CYFR takes a name
 //   route {proxy}            give the content's session the route to the CYFR
 //                            proposed or kept to (policy.js linkRoute),
@@ -141,7 +149,7 @@
 //                            still is
 //   chooser {notices}        open the content at the chooser; with
 //                            connect, connecting to that CYFR; with way
-//                            "setup", at setting up on this computer
+//                            "box", at This box, on the box's screen
 //   back {notices}           show the chooser, a document of main's load,
 //                            in the content window as it stands
 //   page {url}               load url, the CYFR's, in the content window
@@ -165,7 +173,7 @@ export const DEPARTURE_MS = 20_000
  * opened the app (--updated), which opens Update CYFR on its record once.
  */
 export function initial(screen = "", updated = false) {
-  return {name: "starting", screen, readyURL: "", signedIn: false, opening: null, home: "", proxy: "",
+  return {name: "starting", screen, readyURL: "", signedIn: false, listed: false, opening: null, home: "", proxy: "",
     notices: [], leaves: 0, seen: 0, updated: updated && !screen}
 }
 
@@ -212,9 +220,9 @@ const atUpdate = (url) => {
 // What a press on the rail may do now: nothing while cyfr starts, a lock
 // or a departure runs, or a proposal waits for its commit.
 const railFree = (s) => ["chooser", "open"].includes(s.name)
-// The rail's ways at the foot, by place: Set up CYFR on this computer on a
-// desktop, This box on the box's screen.
-const railWays = (s) => s.screen ? ["connect", "box"] : ["connect", "setup"]
+// The rail's ways beside its CYFRs, by place: Connect (+), and This box on
+// the box's screen.
+const railWays = (s) => s.screen ? ["connect", "box"] : ["connect"]
 
 /**
  * The pages the chooser may link to, Docker's own on installing it, each
@@ -241,22 +249,19 @@ export const ACTS = {
       if (s.name === "open" && s.home === home) return {state: s, allow: false, do: [{show: true}]}
       return {...away(s, {connect: home}), allow: false}
     }},
-  // Connect, Set up CYFR on this computer and This box, on the rail: the
-  // chooser at that way, once the CYFR open is left.
+  // Connect (+) and This box, on the rail: the chooser at that way, once the
+  // CYFR open is left.
   connect: {window: "rail", by: (_, url) => atRail(url),
     to: (s, e) => railFree(s) && railWays(s).includes(railPress(e.url)?.act),
     then: (s, e) => {
       const act = railPress(e.url).act
       return {...away(s, act === "connect" ? {} : {way: act}), allow: false}
     }},
-  // Update CYFR, at the rail's foot: its window over the content, the
-  // CYFR open left as it is.
+  // Update CYFR, on the rail's foot, signed in or not, or its row on the
+  // box's screen: its window over the content, the CYFR open left as it is.
   update: {window: "rail", by: (_, url) => atRail(url),
     to: (s, e) => railFree(s) && (!s.screen || s.name === "open") && railPress(e.url)?.act === "update" && !!s.updateURL,
     then: (s) => ({state: s, allow: false, do: [{update: {url: s.updateURL}}]})},
-  // Update CYFR, at the foot of the sign-in, which has no rail beside it.
-  updateSignedOut: {window: "content", by: (s, url) => !s.screen && !s.signedIn && parse(url)?.origin === LOOPBACK,
-    to: (s, e) => ACTS.update.to(s, e), then: (s) => ACTS.update.then(s)},
   // Update CYFR's yes, from its own page alone: cyfr is told the offer's
   // number, and starts only the offer it holds under it.
   start: {window: "update", by: (_, url) => atUpdate(url),
@@ -278,10 +283,14 @@ export const ACTS = {
       const {home, name} = railPress(e.url)
       return {state: s, allow: false, do: [{send: {type: "name", fields: {home, name}}}]}
     }},
-  // The account at the rail's foot: its menu, which signs out.
+  // The person at the list's foot: their menu, named as the rail names them.
   account: {window: "rail", by: (_, url) => atRail(url),
     to: (s, e) => !s.screen && s.signedIn && railPress(e.url)?.act === "account",
-    then: (s) => ({state: s, allow: false, do: [{"account-menu": true}]})},
+    then: (s, e) => ({state: s, allow: false, do: [{"account-menu": {name: railPress(e.url).name}}]})},
+  // Sign out, on the foot under the page.
+  signout: {window: "rail", by: (_, url) => atRail(url),
+    to: (s, e) => !s.screen && s.signedIn && railPress(e.url)?.act === "signout",
+    then: (s) => ({state: s, allow: false, do: [{send: {type: "sign-out"}}]})},
   // Docker's page on installing it, linked from the chooser. The box's
   // screen sets nothing up, and has none.
   external: {window: "content", by: (_, url) => atChooser(url),
@@ -367,7 +376,8 @@ function settle(s) {
 
 // The chooser's state, main keeping to none.
 const chooserOf = (s) => ({name: "chooser", screen: s.screen, readyURL: s.readyURL, railURL: s.railURL,
-  updateURL: s.updateURL, signedIn: s.signedIn, opening: s.opening, home: "", proxy: "", notices: s.notices, leaves: s.leaves, seen: s.seen})
+  updateURL: s.updateURL, signedIn: s.signedIn, listed: s.listed, opening: s.opening, home: "", proxy: "", notices: s.notices, leaves: s.leaves,
+  seen: s.seen})
 
 // The passkey page's opening ended without its page's answer: cyfr is told,
 // and the sign-in shows again, which says why once cyfr has.
@@ -411,8 +421,10 @@ function advance(s, e) {
       }
       // The app the update opened again opens Update CYFR on its record,
       // once: a cyfr started again later opens nothing by itself.
-      const next = {...s, name: "chooser", readyURL: e.url, railURL: rail, updateURL: update, signedIn: rail !== "", updated: false}
-      return {state: next, do: [{say: "ready"}, rail ? {rail: {url: rail}} : {unrail: true}, front(next, {chooser: s.notices}),
+      // A fresh cyfr's list holds none until it says so (listed), as after
+      // a sign-out: one started again asks for the key before it has a list.
+      const next = {...s, name: "chooser", readyURL: e.url, railURL: rail, updateURL: update, signedIn: rail !== "", listed: false, updated: false}
+      return {state: next, do: [{say: "ready"}, ...(s.listed ? [{listed: false}] : []), {rail: {url: rail || SIGNED_OUT_RAIL}}, front(next, {chooser: s.notices}),
         ...(s.updated ? [{update: {url: update + "&updated=1"}}] : [])]}
     }
     // The account's key open: the app shows its CYFRs.
@@ -426,8 +438,9 @@ function advance(s, e) {
     // nothing: the sign-in alone shows, loaded anew for what it has to say.
     case "signed-out": {
       if (s.name === "starting" || s.screen) return stopped(s, "it signed out where nobody could")
-      const next = {...chooserOf(s), signedIn: false, opening: null, railURL: "", notices: []}
-      return {state: next, do: [{say: "signed out"}, {unaccount: true}, {unupdate: true}, {close: true}, {unrail: true}, {signin: true}]}
+      const next = {...chooserOf(s), signedIn: false, listed: false, opening: null, railURL: "", notices: []}
+      return {state: next, do: [{say: "signed out"}, {unaccount: true}, {unupdate: true}, {close: true}, ...(s.listed ? [{listed: false}] : []),
+        {rail: {url: SIGNED_OUT_RAIL}}, {signin: true}]}
     }
     // An opening came to nothing, which the sign-in's page now says: shown
     // again where it stands, its pages the same. One while another opening
@@ -483,7 +496,8 @@ function advance(s, e) {
     // itself: the chooser it shows says why (unleft), so it resumes none.
     case "late":
       if (s.name !== "locking" || !s.departing || e.id !== s.departing) return same(s)
-      return {state: {...initial(s.screen), notices: adding(s.notices, "unleft")},
+      // What the rail shows stays until the fresh cyfr is ready.
+      return {state: {...initial(s.screen), listed: s.listed, notices: adding(s.notices, "unleft")},
         do: [{say: "cyfr did not let go of the CYFR left in time: starting it again"}, {restart: true}]}
     case "ending":
       return step(s, {type: "gone", why: "the screen shell is ending"})
@@ -505,6 +519,18 @@ function advance(s, e) {
       return same(s, s.signedIn && e.home ? [{rename: {home: e.home}}] : [])
     case "sign-out-chosen":
       return same(s, s.signedIn && !s.screen ? [{send: {type: "sign-out"}}] : [])
+    // Update CYFR in the person's menu, as Update CYFR's press is.
+    case "update-chosen":
+      return same(s, railFree(s) && !s.screen && s.updateURL ? [{update: {url: s.updateURL}}] : [])
+    // Whether the account's list of CYFRs holds any, as cyfr reads it: the
+    // rail as the list, or as the foot under the page. The box's screen
+    // always shows the list.
+    case "listed":
+    case "unlisted": {
+      const listed = e.type === "listed"
+      if (s.screen || s.listed === listed) return same(s)
+      return same({...s, listed}, [{listed}])
+    }
     case "lost":
       if (!s.screen) return same(s, e.window === "child" ? [] : [{reload: true}])
       return ["starting", "locking"].includes(s.name) ? same(s)
@@ -592,4 +618,7 @@ function advance(s, e) {
   return same(s)
 }
 
-const railURL = (url) => url.startsWith(LOOPBACK + "/rail/#read=")
+const railURL = (url) => url.startsWith(LOOPBACK + "/rail/#read=") && url.length > (LOOPBACK + "/rail/#read=").length
+// The rail with nobody signed in: its foot under the sign-in, with no token,
+// so it reads nothing, and Update CYFR alone.
+const SIGNED_OUT_RAIL = LOOPBACK + "/rail/#read="

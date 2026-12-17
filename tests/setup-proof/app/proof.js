@@ -130,9 +130,18 @@ async function prism(ms) {
   return (await lib.text(w.webContents)).includes(`@${NAME}`) ? `@${NAME}` : "someone else"
 }
 
-// Set up on the rail, as a person goes there: the chooser at CYFR's folder.
+// Set one up on this computer, on the Connect page, as a person goes there:
+// the chooser at CYFR's folder. With a CYFR in the list the app opens the
+// one selected last as it starts, and + under the list is the way to the
+// Connect page.
 async function setUpHere() {
-  await railTo("/rail/setup")
+  await waitFor(async () => lib.rail() && await js(lib.rail().webContents, `!document.querySelector("#signout").hidden`) || null, "the rail, signed in")
+  if ((await rows()).length) await railTo("/rail/connect")
+  const connect = await waitFor(async () => {
+    const c = lib.content()
+    return c && !c.webContents.isLoading() && atBootstrap(c.webContents.getURL()) && await js(c.webContents, `!document.querySelector("#choose").hidden`) ? c : null
+  }, "Connect to CYFR Server")
+  await js(connect.webContents, `document.querySelector("#here").click(); 1`)
   const w = await waitFor(async () => {
     const c = lib.content()
     return c && !c.webContents.isLoading() && atBootstrap(c.webContents.getURL()) && await js(c.webContents, `!document.querySelector("#setup").hidden`) ? c : null

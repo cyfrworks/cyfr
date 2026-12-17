@@ -17,10 +17,11 @@ import {atChooser} from "../../../apps/codex/desktop/src/states.js"
 import vector from "../../fixtures/link_code.json"
 import {connectTo, makeAccount, passkeyPage, prismAt, setUp, signInPage, signInWays, unlock} from "../account.js"
 import {fromCause, processLoss} from "../bound.mjs"
-import {DIRECTORY, HOME, LOOPBACK, NAME, PHASE, accountShown, appWindows, arm, rail, childOfFrame, atBootstrap, atHome, bare, childOfThis, chooserWindow,
-  closedAs, closedOut, content, decided, decisions, fault, frontLength, history, inputs, js, judged, literal, load, log, machine, opens,
-  pageKilled, processState, reachedSince, record, refused, reloaded, row, rows, run, secondClient, section, seen, sessionCookie, shownAgain,
-  signOutsSince, sleep, submit, submitConnect, text, throughComputerLock, unansweredLoad, undisturbed, waitFor} from "../lib.js"
+import {DIRECTORY, HOME, LOOPBACK, NAME, PHASE, accountShown, appWindows, arm, rail, childOfFrame, atBootstrap, atHome, bare, childOfThis,
+  chooserWindow, closedAs, closedOut, content, decided, decisions, fault, footShown, frontLength, history, inputs, js, judged, literal, load, log,
+  machine, opens, pageKilled, processState, reachedSince, record, refused, reloaded, row, rows, run, secondClient, section, seen,
+  sessionCookie, shownAgain, signedOut, signOutsSince, sleep, submit, submitConnect, text, throughComputerLock, unansweredLoad,
+  undisturbed, waitFor} from "../lib.js"
 
 // The chooser's first request (assets/chooser.js) and main's word that the
 // chooser's document committed (did-navigate) reach main on different
@@ -113,13 +114,17 @@ async function connectPhase() {
   row("media_control", control.every((m) => m === "granted"),
     "the run's camera and microphone are granted to a page by a browser that allows them", {control})
 
-  // signed_out: with nobody signed in the app is its sign-in alone, in the
-  // whole window, asking whether the person has an @name.
+  // signed_out: with nobody signed in the app is its sign-in, the whole
+  // width of the window, asking whether the person has an @name, over the
+  // app's foot, which offers Update CYFR alone.
   const first = await signInPage()
   const ways = await js(first.webContents, `[...document.querySelectorAll("main button, main a.button")].map((b) => b.textContent.trim())`)
   const bounds = first.getBounds()
-  row("signed_out", !rail() && ways.join() === "Yes, sign in,No, get your @name" && bounds.x === 0 && bounds.width >= 1000,
-    "the app opens at its sign-in, which fills the window, with no rail, and asks whether the person has an @name", {ways, bounds})
+  const outFoot = await footShown()
+  row("signed_out", await signedOut() && ways.join() === "Yes, sign in,No, get your @name" && bounds.x === 0 && bounds.width >= 1000 &&
+    outFoot.join() === "Update CYFR",
+  "the app opens at its sign-in, the whole width of the window, which asks whether the person has an @name, over the foot, which offers Update CYFR alone",
+  {ways, bounds, foot: outFoot})
 
   // enrolment_page: the passphrase drawn and given, the ways in, and the
   // approval's page with the key's code beside the account service's
@@ -142,7 +147,7 @@ async function connectPhase() {
   // admission_refused: "I approved it" before any approval is refused.
   await submit(page.webContents, "/enroll", {name: NAME})
   const refusal = await waitFor(() => js(page.webContents, `document.querySelector(".notice")?.textContent.trim() || null`), "a refusal")
-  row("admission_refused", /not on @?desk-a|not .*account/i.test(refusal) && !rail(), "a computer not yet approved is refused, and says so", {refusal})
+  row("admission_refused", /not on @?desk-a|not .*account/i.test(refusal) && await signedOut(), "a computer not yet approved is refused, and says so", {refusal})
 
   // approved: the second client approves the key with the account's passkey.
   await load(second, enroll.add)
@@ -169,6 +174,17 @@ async function connectPhase() {
   row("signed_in", chooser.notice === "" && stateReads[0] === 403 && await accountShown() === `@${NAME}` && (await rows()).length === 0 && reachedX === 0 && !passkeyPage(),
     "approved, the app is signed in at once: it shows the account and no CYFR, at Connect, with nothing to tell, though the page's first request went before main heard of it, and nothing has reached the CYFR",
     {...chooser, reads: [...stateReads], account: await accountShown(), reachedX})
+
+  // foot: with no CYFR in its list the app is Connect to CYFR Server, one
+  // column, the whole width of the window, over its foot, which holds the
+  // account's @name, Sign out and Update CYFR: no list at its left.
+  const [footAt, pageAt] = [rail().getBounds(), w.getBounds()]
+  const footWords = await footShown()
+  const title = await js(w.webContents, `document.querySelector("#choose h1").textContent.trim()`)
+  row("foot", title === "Connect to CYFR Server" && footWords.join() === `@${NAME},Sign out,Update CYFR` && pageAt.x === 0 && footAt.x === 0 &&
+    footAt.width === pageAt.width && footAt.y >= pageAt.y + pageAt.height && footAt.height < 100,
+  "with no CYFR the app is Connect to CYFR Server over its foot, which holds the account's @name, Sign out and Update CYFR, and no list",
+  {title, foot: footWords, footAt, pageAt})
 
   // code_reader: a picture of a CYFR's code, a setup link as long as a
   // real one, dropped on Connect puts the link in the field and connects
@@ -221,6 +237,18 @@ async function connectPhase() {
     listed.length === 1 && listed[0].cyfr === HOME && listed[0].name === "CYFR" && listed[0].open,
   "Connect opens Prism signed in, with no page between that asks anything, and the rail lists the CYFR",
   {url: bare(w.webContents.getURL()), listed})
+
+  // list: the first CYFR joined, the rail is the list at the window's left,
+  // the page beside it, and at its foot the person, a round icon of one
+  // letter whose menu main draws.
+  const listAt = await waitFor(() => { const b = rail().getBounds(); return b.width < 100 ? b : null }, "the list at the window's left")
+  const beside = w.getBounds()
+  const person = await js(rail().webContents, `(() => { const a = document.querySelector("#account")
+    return {shown: !a.hidden, initial: a.querySelector(".initial").textContent, label: a.getAttribute("aria-label")} })()`)
+  row("list", listAt.x === 0 && listAt.y === 0 && beside.x === listAt.width && person.shown && person.initial === NAME[0].toUpperCase() &&
+    person.label === `@${NAME}, menu`,
+  "the first CYFR joined, the rail is the list at the window's left, the page beside it, the person's round icon of one letter at its foot",
+  {listAt, beside, person})
 
   // A frame of Prism's page, of its own origin, which the page allows the
   // camera and the microphone. Prism's own permissions policy leaves both
@@ -407,7 +435,7 @@ async function connectPhase() {
           () => refusalOf(cookie), ONE_MINUTE)
         heading = await waitFor(async () => {
           const c = content()
-          return c && c !== w && !c.webContents.isLoading() && !rail() && js(c.webContents, `document.querySelector("h1").textContent.trim()`)
+          return c && c !== w && !c.webContents.isLoading() && await signedOut() && js(c.webContents, `document.querySelector("h1").textContent.trim()`)
         }, "the locked app's page")
       } finally {
         await fault("x.test", "none")
@@ -485,7 +513,7 @@ async function rememberedPhase() {
     return c && !c.webContents.isLoading() && js(c.webContents, `!!document.querySelector('form[action="/unlock"]')`).then((yes) => yes ? c : null)
   }, "the locked app's page")
   const heading = await js(w.webContents, `document.querySelector("h1").textContent.trim()`)
-  row("asks_again", heading === `Unlock CYFR as @${NAME}` && !rail() && !(await sessionCookie(w)),
+  row("asks_again", heading === `Unlock CYFR as @${NAME}` && await signedOut() && !(await sessionCookie(w)),
     "launched again, the app keeps no session, shows no CYFR and asks for its six words", {heading})
   const passphrase = readFileSync(WORDS, "utf8")
   await judged("remembered", "its six words given, the app opens the CYFR selected last by itself, with nothing more asked", async () => {

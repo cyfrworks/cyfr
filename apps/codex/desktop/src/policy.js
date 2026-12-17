@@ -34,21 +34,23 @@ export const APP_AGENT = "CYFR-App/1"
  * What a press on the rail asks of main, from the address the rail's page
  * navigates to, which main answers and never loads: select or menu (the
  * row's menu, with what the row calls it) of a CYFR, named by its origin,
- * name, the name a person gave it, or connect, setup, box
- * (This box, the box's own CYFR, whatever its folder names now), update
- * (Update CYFR) or account (the one signed in). Any other address is none
- * (null).
+ * name, the name a person gave it, or connect (+), box (This box, the box's
+ * own CYFR, whatever its folder names now), update (Update CYFR), account
+ * (the person signed in, with the name the rail calls them, whose menu main
+ * draws) or signout (Sign out, on the foot under the page). Any other address
+ * is none (null).
  */
 export function railPress(address) {
   const u = parse(address)
   if (!u || u.origin !== LOOPBACK || u.hash || u.username || u.password) return null
-  const act = {"/rail/select": "select", "/rail/menu": "menu", "/rail/name": "name", "/rail/connect": "connect", "/rail/setup": "setup",
-    "/rail/box": "box", "/rail/update": "update", "/rail/account": "account"}[u.pathname]
+  const act = {"/rail/select": "select", "/rail/menu": "menu", "/rail/name": "name", "/rail/connect": "connect",
+    "/rail/box": "box", "/rail/update": "update", "/rail/account": "account", "/rail/signout": "signout"}[u.pathname]
   if (!act) return null
   const keys = [...u.searchParams.keys()]
-  if (["connect", "setup", "box", "update", "account"].includes(act)) return u.search === "" ? {act} : null
-  const home = u.searchParams.get("cyfr")
+  if (["connect", "box", "update", "signout"].includes(act)) return u.search === "" ? {act} : null
   const name = u.searchParams.get("name")
+  if (act === "account") return keys.join() === "name" && isName(name) ? {act, name} : null
+  const home = u.searchParams.get("cyfr")
   if (act === "menu") return keys.join() === "cyfr,name" && isHome(home) && name !== "" ? {act, home, name} : null
   if (act === "name") {
     return keys.join() === "cyfr,name" && isHome(home) && isName(name) ? {act, home, name} : null

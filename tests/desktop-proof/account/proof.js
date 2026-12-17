@@ -16,8 +16,8 @@ import {app, dialog, net, session} from "electron"
 
 import {accountAndSetup, connectTo, makeAccount, passkeyAt, passkeyPage, prismAt, signInByCode, signInWays, signOut, signedIn, toDevices} from "../account.js"
 import {DIRECTORY, HOME, LOOPBACK, NAME, accountShown, answerWith, appWindows, arm, atDevice, authenticator, childOfFrame, client, content,
-  decisions, fault, frame, fromApp, history, inputs, js, judged, literal, load, passkeys, questions, rail, row, rows, run, section, seen, submit,
-  waitFor} from "../lib.js"
+  decisions, fault, frame, fromApp, history, inputs, js, judged, literal, load, passkeys, questions, rail, row, rows, run, section, seen,
+  signedOut, submit, waitFor} from "../lib.js"
 
 const OTHER = "desk-b"
 const X_HOST = new URL(HOME).hostname
@@ -123,7 +123,7 @@ const said = () => waitFor(async () => {
 // signed in and the sign-in, shown in its place, saying so.
 async function ends(a, url) {
   await js(a.webContents, url === a.webContents.getURL() ? "location.reload(); 1" : `location.href = ${literal(url)}; 1`)
-  return await said() === NOT_OPENED && !rail()
+  return await said() === NOT_OPENED && await signedOut()
 }
 
 // A frame of `url` made in the passkey's page `a`: whether the engine
@@ -179,9 +179,10 @@ async function accountPhase() {
   const bounds = a.getBounds()
   const asks = await waitFor(() => pickerAsked.includes("Sign in as") || null, "the passkey asked for", 20_000).catch(() => false)
   const children = frame().contentView.children
-  const window = {view: children.includes(a.view), top: children.at(-1) === a.view, others: children.length, child: childOfFrame(a),
+  const window = {view: children.includes(a.view), top: children.at(-1) === a.view,
+    others: children.filter((v) => !v.webContents.getURL().startsWith(LOOPBACK + "/rail/")).length, child: childOfFrame(a),
     windows: appWindows().length}
-  const agents = {page: a.webContents.getUserAgent().includes(AGENT), rail: !!rail()}
+  const agents = {page: a.webContents.getUserAgent().includes(AGENT), rail: !(await signedOut())}
   row("in_window", at.origin + at.pathname === DIRECTORY + "/account/add" && at.hash.startsWith("#app=1&attempt=") && window.view && window.top && window.others === 2 &&
     !window.child && window.windows === 0 && bounds.x === 0 && bounds.width >= 1000 && agents.page && !agents.rail && asks === true,
   "the passkey's page shows in the app's window over the sign-in, whole, names the app, and asks for the passkey as it opens",
@@ -193,7 +194,7 @@ async function accountPhase() {
   release()
   const cancelled = await said()
   const asked = questions.findLast((q) => q.message === "Sign in as")
-  row("choose_account", asked?.buttons.slice().sort().join() === `@${NAME},@${OTHER},Cancel` && cancelled === UNUSED && !rail(),
+  row("choose_account", asked?.buttons.slice().sort().join() === `@${NAME},@${OTHER},Cancel` && cancelled === UNUSED && await signedOut(),
     "with two accounts' passkeys the app asks which, and Cancel signs no one in: the sign-in says no passkey was used", {asked: asked?.buttons, cancelled})
 
   // held: the passkey's page shows this opening's page alone. A frame there
@@ -245,7 +246,7 @@ async function accountPhase() {
   await js(a.webContents, `document.querySelector("#app-back").click(); 1`)
   const backSaid = await said()
   release()
-  row("back", backSaid === UNUSED && !passkeyPage() && !rail(), "Back on the passkey's page ends it, and the sign-in shows in its place saying no passkey was used",
+  row("back", backSaid === UNUSED && !passkeyPage() && await signedOut(), "Back on the passkey's page ends it, and the sign-in shows in its place saying no passkey was used",
     {said: backSaid})
 
   // escape: Escape pressed on the passkey's page, which waits on its
@@ -260,7 +261,7 @@ async function accountPhase() {
   await js(a.webContents, `document.querySelector("#app-back").click(); 1`)
   await said()
   release()
-  row("escape", escapeSaid === UNUSED && pressedOn && !passkeyPage() && !rail(),
+  row("escape", escapeSaid === UNUSED && pressedOn && !passkeyPage() && await signedOut(),
     "Escape on the passkey's page ends it whatever it shows, the sign-in shows in its place saying no passkey was used, and its next press opens the page again",
     {said: escapeSaid, pressedOn})
 
@@ -272,7 +273,7 @@ async function accountPhase() {
   await open([])
   const noneSaid = await said()
   row("no_passkey", noneSaid === UNUSED && history.slice(pagesFrom).some((url) => url.startsWith(DIRECTORY + "/account/add#")) &&
-    (await addedKeys()).length === keys.length && !rail(),
+    (await addedKeys()).length === keys.length && await signedOut(),
   "with no passkey on this computer the page ends, the sign-in says no passkey was used, and nothing is added to the account", {said: noneSaid})
 
   // passkey: @desk-a chosen, its passkey adds this computer's key to the
