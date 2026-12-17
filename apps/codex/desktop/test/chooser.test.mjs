@@ -85,7 +85,14 @@ async function chooser(notice, state, connected = OPEN, hash = APP + (notice ? `
         let prevented = false
         this.selected = false
         listeners.paste?.({clipboardData: {getData: (kind) => kind === "text/plain" ? text : ""}, preventDefault() { prevented = true }})
-        if (!prevented && !disabled) this.value = this.selected ? text : this.value + text
+        if (prevented || disabled) return
+        this.value = this.selected ? text : this.value + text
+        listeners.input?.({})
+      },
+      // A key typed into it, as the engine puts it there.
+      type(text) {
+        this.value += text
+        listeners.input?.({})
       },
       children: [], replaceChildren(...c) { this.children = c },
       // Text and elements put after what it holds, as the engine appends them.
@@ -1457,6 +1464,27 @@ const given = {
 }
 const READ = "The link from the code is in the field above. Press Connect."
 const said = ($) => [$("read").textContent, $("read").className ?? ""]
+
+// What the page said of the field's text goes as the field changes: the
+// line under it from a code read, and the notice of a Connect refused.
+test("the line under Connect's field and the notice go once the field is changed, typed into or pasted over", async () => {
+  for (const [how, change] of Object.entries({typed: ($) => $("address").type("x"), pasted: ($) => $("address").paste("cyfr.example.com")})) {
+    const {$, went} = await chooser("", {})
+    given.dropped($, went, file(codePicture(vector.codes[0].rows)))
+    await settled()
+    assert.deepEqual(said($), [READ, ""], how)
+    change($)
+    assert.deepEqual(said($), ["", ""], how)
+  }
+  const REFUSED = "This invitation can no longer be used. Ask whoever invited you for a new one."
+  const {$} = await chooser("", {}, {error: REFUSED})
+  $("address").value = "cyfr://link/1/4000/tcabc"
+  $("connect").fire("submit")
+  await settled()
+  assert.equal($("notice").textContent, REFUSED)
+  $("address").type("d")
+  assert.equal($("notice").textContent, "", "the refusal said of the text before")
+})
 
 // The link the terminal and Ways in show as a code reaches the field as a
 // paste puts it, whichever way the picture comes and however the code is

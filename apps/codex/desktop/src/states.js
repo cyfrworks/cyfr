@@ -217,9 +217,10 @@ const atUpdate = (url) => {
   const u = parse(url)
   return !!u && u.origin === LOOPBACK && u.pathname === "/update/"
 }
-// What a press on the rail may do now: nothing while cyfr starts, a lock
-// or a departure runs, or a proposal waits for its commit.
-const railFree = (s) => ["chooser", "open"].includes(s.name)
+// What a press on the rail may do now: nothing while cyfr starts, or a lock
+// or a departure runs. A proposal, which cyfr may never commit (a Connect
+// refused), is left by the press as a CYFR open is (away).
+const railFree = (s) => ["chooser", "proposed", "open"].includes(s.name)
 // The rail's ways beside its CYFRs, by place: Connect (+), and This box on
 // the box's screen.
 const railWays = (s) => s.screen ? ["connect", "box"] : ["connect"]
@@ -508,12 +509,12 @@ function advance(s, e) {
     case "forgot":
       return s.name !== "locking" || s.departing ? same(s) : settle({...s, forgotten: true})
     // The person chose Forget in a row's menu and confirmed it: the CYFR
-    // is left first if it is open. On the box's screen the CYFR open is
-    // not forgotten from its own row (cyfr refuses it): from This box.
+    // is left first if it is open or proposed. On the box's screen the CYFR
+    // open is not forgotten from its own row (cyfr refuses it): from This box.
     case "forget-confirmed":
       if (!railFree(s) || !e.home) return same(s)
       if (s.screen && s.name === "open" && s.home === e.home) return same(s)
-      return s.name === "open" && s.home === e.home ? away(s, {forget: e.home})
+      return ["open", "proposed"].includes(s.name) && s.home === e.home ? away(s, {forget: e.home})
         : same(s, [{send: {type: "forget", fields: {home: e.home}}}])
     case "rename-chosen":
       return same(s, s.signedIn && e.home ? [{rename: {home: e.home}}] : [])

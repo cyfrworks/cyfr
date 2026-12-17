@@ -282,6 +282,7 @@ func (s *Shell) returning(ctx context.Context, handle string, secret []byte) (wa
 	defer give()
 	rec, err := s.cfg.SignIn.Return(ctx, handle)
 	if err != nil {
+		s.typed = handle
 		s.say("%s", s.sentence(err))
 		return nil
 	}

@@ -226,6 +226,16 @@ test("each CYFR reads the name cyfr answers for it, with its address beside it",
   ])
 })
 
+// An apostrophe ends no word: a name's letters are its words'.
+test("a tile's letters skip an apostrophe within a word", async () => {
+  const {rows} = await rail([{seq: 1, cyfrs: [
+    {cyfr: "http://h-aaaaaaaaaaaaaaaa.localhost:4000", name: "Hana's bakery"},
+    {cyfr: "http://h-bbbbbbbbbbbbbbbb.localhost:4000", name: "Iris\u2019s place"},
+    {cyfr: "http://h-cccccccccccccccc.localhost:4000", name: "O'Brien"}
+  ]}])
+  assert.deepEqual(rows().map((r) => r.tile), ["HB", "IP", "O"])
+})
+
 // A tile's letters are whole characters: a name that begins outside the
 // basic plane shows that letter, never half of its pair.
 test("a tile's letters are whole characters, also outside the basic plane", async () => {

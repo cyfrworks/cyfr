@@ -304,8 +304,9 @@ type Shell struct {
 	locks   []map[string]any
 	renewal *time.Timer
 	notice  string
-	// typed is the name given last to get one, drawn into its field again
-	// where that page is shown after a refusal.
+	// typed is the name given last to get one, to sign in by or to approve
+	// this device on, drawn into its field again where that page is shown
+	// after a refusal.
 	typed string
 	// unreached marks a lock CYFR's going away made, or an unlock that met
 	// its silence over the link, while its sentence is the notice: a
@@ -1882,6 +1883,7 @@ func (s *Shell) enroll(ctx context.Context, name string, wait time.Duration, use
 		return
 	}
 	name = typedName(name)
+	s.typed = name
 	if !account.IsHandle(name) {
 		s.say(nameShape)
 		return

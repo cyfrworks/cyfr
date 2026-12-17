@@ -219,7 +219,8 @@ func (s *Service) connectLink(run context.Context, epoch uint64, home string, l 
 		if before = s.joiningFor(home, l); before == nil {
 			return answer{Error: stoppedAsking(home)}
 		}
-		a := s.ask(run, epoch, home, from, before)
+		invited := before.invited()
+		a := s.unlisted(home, invited, s.ask(run, epoch, home, from, before))
 		// The chooser's own deadline, which ends run, is no answer of the CYFR's.
 		if a.Error == "" || !a.Retry && !errors.Is(run.Err(), context.DeadlineExceeded) {
 			return a
@@ -247,7 +248,36 @@ func (s *Service) connectLink(run context.Context, epoch uint64, home string, l 
 	if again || fresh && l.Role == link.Reach && code == "" {
 		return joinAt(home, key)
 	}
-	return s.ask(run, epoch, home, from, t)
+	invited := t.invited()
+	return s.unlisted(home, invited, s.ask(run, epoch, home, from, t))
+}
+
+// unlisted is a, the answer to an ask at the CYFR at home, which invited
+// says brought an invitation (read before the ask hands its code on). Where
+// that CYFR refused the invitation for good, its hello answered so and the
+// code dropped (shell's admission), and it never let this computer in, its
+// entry goes from the list the press put it on, with the request it never
+// showed. One that let this computer in once stays, as does a code kept for
+// a later press: after a pause, or the link's silence (InvitationRefused),
+// which a CYFR that is off gives too.
+func (s *Service) unlisted(home string, invited bool, a answer) answer {
+	if !invited || a.Error == "" || a.Retry || a.Next != "" || a.Join != nil {
+		return a
+	}
+	homes := s.homes()
+	list, err := homes.Load()
+	rec, held := list.Homes[home]
+	if err != nil || !held || rec.ClientID != "" || rec.Project != "" {
+		return a
+	}
+	if kept, _ := link.ParseLink(rec.Link); kept.Role == link.Invite {
+		return a
+	}
+	_ = homes.Forget(home)
+	s.mu.Lock()
+	s.changed()
+	s.mu.Unlock()
+	return a
 }
 
 // ask asks the CYFR at home through t to let this computer in: its

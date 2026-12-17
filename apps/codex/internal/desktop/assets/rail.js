@@ -27,9 +27,9 @@ function hue(address) {
 }
 // A tile's initials: the first letters of its name's first two
 // words, or of its one word, each a whole character, never half of a
-// surrogate pair.
+// surrogate pair. An apostrophe ends no word: "Hana's bakery" is HB.
 function initials(name) {
-  const words = name.split(/[^\p{L}\p{N}]+/u).filter(Boolean)
+  const words = name.replace(/['\u2019\u02BC]/g, "").split(/[^\p{L}\p{N}]+/u).filter(Boolean)
   const first = (word) => [...word][0]
   return (words.length > 1 ? first(words[0]) + first(words[1]) : first(words[0] ?? "?")).toUpperCase()
 }

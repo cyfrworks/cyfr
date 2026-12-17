@@ -113,6 +113,9 @@ $("connect").addEventListener("submit",e=>{e.preventDefault();connect($("address
 // Connect is in flight takes none. A filled field shown selected would not
 // hold, since a click in it drops the selection.
 $("address").addEventListener("paste",()=>$("address").select());
+// What the page said of what the field held, the line under it and the
+// notice, goes as the field changes: it would speak of another text.
+$("address").addEventListener("input",()=>{told("");say("")});
 // The code reader: a picture of a CYFR's code dropped on the page, pasted
 // or chosen, or the camera's frames, read here by jsQR, which this script
 // carries (jsqr.js), so nothing is fetched to read one. What a code holds

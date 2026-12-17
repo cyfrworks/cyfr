@@ -158,7 +158,7 @@ var pages = template.Must(template.New("page").Funcs(template.FuncMap{"handles":
 <form method="post" action="/lock">{{template "proof"}}<button class="quiet">Lock</button></form>
 {{end}}
 {{if .SignIn}}{{if .SignIn.Leave}}<form method="post" action="/signout">{{template "proof"}}<button class="quiet">Sign out</button></form>
-{{else if .Back}}<form method="post" action="/back">{{template "proof"}}{{if ne .Back "post"}}<input type="hidden" name="way" value="{{.Back}}">{{end}}<button class="link">Back</button></form>{{end}}
+{{else}}{{template "back" .}}{{end}}
 <template id="signing">{{template "signing" .}}</template>{{else if .Way}}<p><a href="/">Go back</a></p>{{end}}
 </main><script>{{.Keep}}</script>{{if .SignIn}}<script>{{.SigningScript}}</script>{{end}}</html>
 {{define "passphrase"}}{{if .Store}}
@@ -203,7 +203,7 @@ var pages = template.Must(template.New("page").Funcs(template.FuncMap{"handles":
 {{define "signin"}}{{template "mark" .}}
 <h1>Welcome to CYFR</h1>{{template "said" .}}
 {{if call .SignIn.Kept}}<div class="way"><form method="post" action="/return" data-signing>{{template "proof"}}
-<label>Your @name<span class="at">@{{template "name" ""}}</span></label>
+<label>Your @name<span class="at">@{{template "name" .Name}}</span></label>
 <button>Sign in</button></form></div>
 <div class="choices"><form method="post" action="/ways"><button class="quiet">Sign in another way</button></form>
 <a class="button quiet" href="/?way=new">Get your @name</a></div>
@@ -224,13 +224,14 @@ var pages = template.Must(template.New("page").Funcs(template.FuncMap{"handles":
 <input name="code" type="password" placeholder="CYFR-…" aria-label="Recovery code" autocomplete="off" spellcheck="false" required title=""{{if .Unused}} autofocus{{end}}>
 <button{{if not .Unused}} class="quiet"{{end}}>Sign in with the code</button></form></div>{{end}}
 {{define "signing"}}<img class="mark" src="{{.SignIn.Mark}}" alt="" width="56" height="56">
-<h1>Signing you in…</h1><div class="spinner" role="progressbar" aria-label="Signing you in"></div>{{end}}
+<h1>Signing you in…</h1><div class="spinner" role="progressbar" aria-label="Signing you in"></div>{{template "back" .}}{{end}}
+{{define "back"}}{{if .Back}}<form method="post" action="/back">{{template "proof"}}{{if ne .Back "post"}}<input type="hidden" name="way" value="{{.Back}}">{{end}}<button class="link">Back</button></form>{{end}}{{end}}
 {{define "enroll"}}{{template "mark" .}}
 <h1>{{if .SignIn}}Approve on your phone{{else}}Add this device to your account{{end}}</h1>{{template "said" .}}
 <p>On another device of yours, scan this code or open the address below. Approve only if that device shows <b>{{.Code}}</b> at the account service <b>{{.Service}}</b>.</p>
 <div class="qr">{{.QR}}</div>
 <p class="code">{{.AddURL}}</p>
-<form method="post" action="/enroll"{{if .SignIn}} data-signing{{end}}>{{template "proof"}}{{if .SignIn}}<input type="hidden" name="way" value="phone">{{end}}<label>Your @name<span class="at">@<input name="name" autocomplete="off" autocapitalize="none" spellcheck="false" required title=""></span></label><button>I approved it</button></form>
+<form method="post" action="/enroll"{{if .SignIn}} data-signing{{end}}>{{template "proof"}}{{if .SignIn}}<input type="hidden" name="way" value="phone">{{end}}<label>Your @name<span class="at">@<input name="name" value="{{.Name}}" autocomplete="off" autocapitalize="none" spellcheck="false" required title=""></span></label><button>I approved it</button></form>
 {{if not .SignIn}}<h1>No @name yet?</h1>
 <p><a class="button quiet" href="/?way=new">Get your @name</a></p>{{end}}
 {{end}}

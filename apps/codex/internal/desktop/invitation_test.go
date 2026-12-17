@@ -17,6 +17,7 @@ import (
 
 	"github.com/cyfr/codex/internal/account"
 	"github.com/cyfr/codex/internal/link"
+	"github.com/cyfr/codex/internal/refusal"
 	"github.com/cyfr/codex/internal/shell"
 )
 
@@ -232,5 +233,68 @@ func TestACodeKeptPastAnInvitationsLifeGoes(t *testing.T) {
 	plain.Role, plain.Secret = link.Reach, ""
 	if rec := list.Homes[home]; rec.Link != plain.String() || !rec.Invited.IsZero() {
 		t.Fatalf("the list keeps %+v", rec)
+	}
+}
+
+// A CYFR whose hello refuses the invitation a press brought, for good, the
+// code dropped, is taken off the list that press put it on where it never
+// let this computer in: its row would refuse every press. One that let this
+// computer in once stays, with its menu, and so does one whose code waits
+// for a later press.
+func TestARefusedInvitationListsNoCYFRItNeverLetIn(t *testing.T) {
+	refused := &refusal.Error{Class: "forbidden", Message: "This invitation can no longer be used. Ask whoever invited you for a new one."}
+	for name, c := range map[string]struct{ before, drops, listed bool }{
+		"never let in, refused for good": {before: false, drops: true, listed: false},
+		"let in once, refused for good":  {before: true, drops: true, listed: true},
+		"never let in, kept for later":   {before: false, drops: false, listed: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			la := newLinkedApp(t, t.TempDir())
+			text, l := linkVector(t, "invite")
+			home := l.Public().Address(l.Port)
+			if c.before {
+				reach := l
+				reach.Role, reach.Secret = link.Reach, ""
+				if _, _, _, err := la.homes().Join(reach); err != nil {
+					t.Fatal(err)
+				}
+				if err := la.homes().Update(func(hl *shell.HomeList) bool {
+					rec := hl.Homes[home]
+					rec.ClientID = "pcl_1"
+					hl.Homes[home] = rec
+					return true
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			la.in.Store(true)
+			// The shell's hello refused: a refusal for good drops the code
+			// from the entry, as the shell's admission does.
+			openAt = func(*shell.Shell, context.Context) (string, error) {
+				if c.drops {
+					_ = la.homes().Update(func(hl *shell.HomeList) bool {
+						rec := hl.Homes[home]
+						kept, _ := link.ParseLink(rec.Link)
+						kept.Role, kept.Secret = link.Reach, ""
+						rec.Link = kept.String()
+						hl.Homes[home] = rec
+						return true
+					})
+				}
+				return "", refused
+			}
+			done := la.connect(t, "/bootstrap/connect", paste(text))
+			if m := la.next(t); m.Type != TypeHome {
+				t.Fatalf("main heard %+v", m)
+			}
+			la.ready(home)
+			if got := answered(t, done); got.Error != refused.Message || got.Join != nil || got.Next != "" {
+				t.Fatalf("the invitation answered %+v", got)
+			}
+			list, err := la.homes().Load()
+			if _, held := list.Homes[home]; err != nil || held != c.listed {
+				t.Fatalf("listed %v, want %v (%v)", held, c.listed, err)
+			}
+		})
 	}
 }
