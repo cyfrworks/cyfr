@@ -80,8 +80,9 @@ defmodule Arca.Test.People do
 
   @doc """
   Take away what `admit!/1` wrote of the people `user_ids`: the allows of
-  their accounts and their identity rows. For a case that wrote outside
-  its sandbox and removes what it wrote.
+  their accounts, their identity rows and the heads cached of those
+  accounts. For a case that wrote outside its sandbox and removes what it
+  wrote.
   """
   @spec forget!([String.t()]) :: :ok
   def forget!(user_ids) when is_list(user_ids) do
@@ -99,6 +100,10 @@ defmodule Arca.Test.People do
 
     Arca.Repo.delete_all(
       Ecto.Query.from(p in Arca.Schemas.PersonIdentity, where: p.user_id in ^user_ids)
+    )
+
+    Arca.Repo.delete_all(
+      Ecto.Query.from(h in Arca.Schemas.DirectoryHead, where: h.identifier in ^held)
     )
 
     :ok

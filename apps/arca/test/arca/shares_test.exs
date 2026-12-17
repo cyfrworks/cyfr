@@ -608,7 +608,8 @@ defmodule Arca.SharesConcurrencyTest do
     for %{athanor: athanor, user: user} <- made do
       {:ok, _} = Arca.Test.TenantTables.delete_all_for(Arca.Test.Actor.in_athanor(athanor.id))
       Arca.Repo.delete_all(from(a in Arca.Schemas.Athanor, where: a.id == ^athanor.id))
-
+      # What a seat's admission wrote of the person (`Arca.Test.Shares.thread!/1`).
+      :ok = Arca.Test.People.forget!([user.id])
       Arca.Repo.delete_all(from(u in Arca.Schemas.User, where: u.id == ^user.id))
     end
   end

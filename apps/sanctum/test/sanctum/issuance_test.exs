@@ -995,6 +995,7 @@ defmodule Sanctum.IssuanceRaceTest do
         Arca.Repo.delete_all(where(DeviceCertificate, athanor_id: ^athanor_id))
         Arca.Repo.delete_all(where(PairedClient, athanor_id: ^athanor_id))
         Arca.Repo.delete_all(where(ApiKey, athanor_id: ^athanor_id))
+        :ok = Arca.Test.People.forget!([user_id])
         Arca.Repo.delete_all(where(User, id: ^user_id))
         Arca.Repo.delete_all(where(Athanor, id: ^athanor_id))
       end)
@@ -1005,6 +1006,10 @@ defmodule Sanctum.IssuanceRaceTest do
     ctx =
       unboxed(fn ->
         person!(user_id, athanor_id, n, now)
+        # In this CYFR as an admission leaves them: the account the
+        # certificate names, and its allow.
+        _account = Arca.Test.People.account!(user_id, identifier: identifier)
+        Arca.Test.People.admit!(user_id)
         paired!(user_id, athanor_id, client_id, device_key, certificate, now)
 
         # What `Sanctum.DeviceCerts` hands establish once a request under

@@ -42,9 +42,16 @@ defmodule Sanctum.SharesRaceTest do
     Arca.Instance.bind(instance, fn -> Sandbox.unboxed_run(pool, fun) end)
   end
 
-  # A person and their own athanor, recorded for the purge.
+  # A person and their own athanor, in this CYFR as an admission leaves
+  # them (their account's allow), recorded for the purge.
   defp owned!(made) do
-    owner = unboxed(&Fixture.owner!/0)
+    owner =
+      unboxed(fn ->
+        owner = Fixture.owner!()
+        Arca.Test.People.admit!(owner.user.id)
+        owner
+      end)
+
     :ok = Agent.update(made, &[owner | &1])
     owner
   end
@@ -79,6 +86,7 @@ defmodule Sanctum.SharesRaceTest do
       Arca.Repo.delete_all(from(a in Arca.Schemas.Athanor, where: a.id == ^athanor.id))
 
       if user do
+        :ok = Arca.Test.People.forget!([user.id])
         Arca.Repo.delete_all(from(u in Arca.Schemas.User, where: u.id == ^user.id))
       end
     end
