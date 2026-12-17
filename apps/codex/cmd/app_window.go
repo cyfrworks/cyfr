@@ -89,7 +89,7 @@ func windowOffer(ctx context.Context, device, project string) desktop.UpdatePlan
 		say(fmt.Sprintf("This CYFR app is a development build (%s), which is not updated.", current))
 		return p
 	case none == noReleaseYet:
-		say("No release of CYFR is published yet, so this app stays as it is.")
+		say(fmt.Sprintf("No newer release of CYFR is published, so this app, release %s, stays as it is.", current))
 	case none == pastNewest:
 		say(fmt.Sprintf("This CYFR app is release %s, newer than the newest release, %s, so it stays.", current, latest))
 	case none == onNewest:

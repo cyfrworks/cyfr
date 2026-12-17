@@ -376,8 +376,8 @@ test("Forget is a row's menu, which main draws; confirmed, the CYFR open is left
   assert.ok(!own.effects.some((e) => e.send?.type === "forget"), "nothing forgotten before it is left")
   const done = run([...open, {type: "forget-confirmed", home: HOME}, parted(1), leftOf(1)])
   assert.deepEqual(done.effects.slice(-2), [{send: {type: "forget", fields: {home: HOME}}}, {chooser: []}])
-  for (const before of [[ready, home()], [...open, selects(BOB)]]) {
-    assert.deepEqual(step(run(before).s, {type: "forget-confirmed", home: BOB}).do, [], "not while a proposal or a departure waits")
+  for (const before of [[...open, selects(BOB)]]) {
+    assert.deepEqual(step(run(before).s, {type: "forget-confirmed", home: BOB}).do, [], "not while a departure waits")
   }
   // On the box's screen the CYFR open is forgotten from This box, never
   // from its own row: nothing is left and nothing sent; another is as on a
@@ -385,6 +385,42 @@ test("Forget is a row's menu, which main draws; confirmed, the CYFR open is left
   const onBox = run(boxOpen, BOX).s
   assert.deepEqual(step(onBox, {type: "forget-confirmed", home: HOME}), {state: onBox, do: []}, "the CYFR open, on the box")
   assert.deepEqual(step(onBox, {type: "forget-confirmed", home: BOB}).do, [{send: {type: "forget", fields: {home: BOB}}}], "another, on the box")
+})
+
+// A press on the rail that goes somewhere, while a departure runs, is
+// where that departure goes once it ends, and sends no second leave: the
+// last press wins. A lock that is no departure takes none.
+test("presses on the rail while a departure runs: the last is where it goes, with one leave", () => {
+  const CAROL = "https://carol.example"
+  const leaving = run([...open, selects(BOB)]).s
+  const plus = step(leaving, railed("/rail/connect"))
+  assert.deepEqual([plus.state.name, plus.allow, plus.do, plus.state.then], ["locking", false, [], {way: "add"}])
+  const done = run([...open, selects(BOB), railed("/rail/connect"), selects(CAROL), parted(1), leftOf(1)])
+  assert.equal(done.effects.filter((e) => e.send?.type === "leave").length, 1, "one leave")
+  assert.deepEqual([done.s.name, done.effects.at(-1)], ["chooser", {chooser: [], connect: CAROL}])
+  const locking = run([...open, locked()]).s
+  assert.deepEqual([step(locking, selects(BOB)).do, step(locking, selects(BOB)).state], [[], locking], "a lock takes none")
+  assert.deepEqual(step(leaving, railed("/rail/update")).do, [], "Update CYFR waits for the departure's end")
+})
+
+// A Connect cyfr never commits, refused, leaves main at its proposal: the
+// rail takes every press there, each leaving the proposal as one leaves a
+// CYFR open, so a CYFR that refuses can be pressed, added to or forgotten.
+test("at a proposal cyfr never committed, a Connect refused, the rail takes every press, which leaves it as a CYFR open is left", () => {
+  const at = run(proposed).s
+  const plus = step(at, railed("/rail/connect"))
+  assert.deepEqual([plus.state.name, plus.allow, plus.do.find((e) => e.send)], ["locking", false, {send: {type: "leave", fields: {id: 1}}}])
+  const added = run([...proposed, railed("/rail/connect"), parted(1), leftOf(1)])
+  assert.deepEqual([added.s.name, added.effects.at(-1)], ["chooser", {chooser: [], way: "add"}])
+  const selected = run([...proposed, selects(BOB), parted(1), leftOf(1)])
+  assert.deepEqual([selected.s.name, selected.effects.at(-1)], ["chooser", {chooser: [], connect: BOB}])
+  const menu = railed("/rail/menu?cyfr=" + encodeURIComponent(HOME) + "&name=CYFR")
+  assert.deepEqual(step(at, menu).do, [{menu: {home: HOME, name: "CYFR"}}], "its row's menu")
+  const forgot = run([...proposed, {type: "forget-confirmed", home: HOME}, parted(1), leftOf(1)])
+  assert.ok(!run([...proposed, {type: "forget-confirmed", home: HOME}]).effects.some((e) => e.send?.type === "forget"), "left before forgotten")
+  assert.deepEqual(forgot.effects.slice(-2), [{send: {type: "forget", fields: {home: HOME}}}, {chooser: []}])
+  assert.deepEqual(step(at, {type: "forget-confirmed", home: BOB}).do, [{send: {type: "forget", fields: {home: BOB}}}], "another, at once")
+  assert.deepEqual(step(at, railed("/rail/update")).do, [{update: {url: UPDATE}}], "Update CYFR over it")
 })
 
 test("Rename has the rail's row take a name, and the name given goes to cyfr; nothing of it with nobody signed in", () => {
@@ -461,8 +497,8 @@ test("the rail's page loads nothing, and only its own top frame's presses act", 
     assert.equal(r.allow, false, what)
     assert.ok(!r.do.some((x) => x.send || x.close || x.menu || x.chooser), `${what}: ${JSON.stringify(r.do)}`)
   }
-  for (const before of [[], [ready, home()], [...open, selects(BOB)]]) {
-    assert.deepEqual(step(run(before).s, selects(BOB)).do, [], "not while cyfr starts, a proposal or a departure waits")
+  for (const before of [[], [...open, selects(BOB)]]) {
+    assert.deepEqual(step(run(before).s, selects(BOB)).do, [], "nothing done while cyfr starts, or a departure waits")
   }
 })
 
@@ -476,8 +512,8 @@ test("Update CYFR opens from the rail's foot over the CYFR open, which stays; by
   assert.deepEqual(updated.do.slice(-2), [{chooser: []}, {update: {url: UPDATE + "&updated=1"}}], "the update's reopen opens it, over the chooser")
   assert.equal(updated.state.updated, false, "once")
   assert.ok(!run([ready]).effects.some((e) => e.update), "opened plainly, nothing opens")
-  for (const before of [[], [ready, home()], [...open, selects(BOB)]]) {
-    assert.deepEqual(step(run(before).s, railed("/rail/update")).do, [], "not while cyfr starts, a proposal or a departure waits")
+  for (const before of [[], [...open, selects(BOB)]]) {
+    assert.deepEqual(step(run(before).s, railed("/rail/update")).do, [], "not while cyfr starts or a departure waits")
   }
   const SCREEN_PAGE = "http://127.0.0.1:7340/"
   const screen = initial(BOX, true)

@@ -42,14 +42,7 @@ defmodule PrismWeb.InviteLive do
 
   use PrismWeb, :live_view
 
-  # Requests minted per address, as the setup and sign-in pages bound their
-  # own: the page is reached over the LiveView socket, which passes no
-  # rate-limit plug.
-  @starts 30
-  @window_ms 60_000
-
   @not_owner "This server is not accepting sign-ins right now. Try again in a moment."
-  @rate_limited "Too many sign-ins from here. Try again in a minute."
 
   @impl true
   def mount(_params, session, socket) do
@@ -160,9 +153,6 @@ defmodule PrismWeb.InviteLive do
       not Arca.ControlPlane.held?(socket.assigns.instance) ->
         assign(socket, :error, @not_owner)
 
-      Prima.RateLimiter.check({:sign_in, socket.assigns.client_ip}, @starts, @window_ms) != :ok ->
-        assign(socket, :error, @rate_limited)
-
       true ->
         case Sanctum.SignIn.request(
                socket.assigns.instance,
@@ -170,7 +160,8 @@ defmodule PrismWeb.InviteLive do
                {:browser, socket.assigns.browser_binding},
                admission: {:invitation, hash},
                page: page,
-               entry: socket.assigns.entry
+               entry: socket.assigns.entry,
+               source: socket.assigns.client_ip
              ) do
           {:ok, %{url: url}} -> push_event(socket, "account:hop", %{url: url})
           {:error, reason} -> assign(socket, :error, PrismWeb.Ops.error_message(reason))

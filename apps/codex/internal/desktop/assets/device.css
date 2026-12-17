@@ -22,3 +22,5 @@ button.link{padding:0;background:none;color:var(--color-text-secondary);font-siz
 dl{display:grid;grid-template-columns:minmax(5rem,auto) minmax(0,1fr);gap:8px 16px;margin:16px 0}dt{color:var(--color-text-secondary)}dd{margin:0;overflow-wrap:anywhere}
 .decide{position:sticky;bottom:0;margin:0;padding:12px 0;background:var(--color-surface-base)}
 @media print{body{background:#fff;color:#000}button,form,.notice,.warn{display:none}.code{background:none;color:#000}}
+/* An @name is read whole: it never breaks over two lines at its hyphen. */
+.handle{white-space:nowrap}

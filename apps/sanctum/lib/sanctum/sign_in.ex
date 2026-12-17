@@ -293,21 +293,40 @@ defmodule Sanctum.SignIn do
     * `:kid` — the device key a channel's `:sign_in` (a hello) is
       answered by;
     * `:holder_kind`, `:display_name` — what holds that key and the name
-      the device shows, as its hello reported them.
+      the device shows, as its hello reported them;
+    * `:source` — the address a sign-in is begun from, counted in its one
+      bound on starts (`@starts` in `@starts_window_ms`): a page's at any
+      entry, a device's hello at the browser address
+      (`Sanctum.DeviceUnlock.hello/6`).
 
   Refusals: `{:not_found, "confirmation", ref}`, `:not_pending`,
-  `:unauthenticated`, `{:invalid_argument, sentence}`, `:unavailable`.
+  `:unauthenticated`, `{:invalid_argument, sentence}`, `:unavailable`,
+  `:sign_ins_from_here`.
   """
   @spec request(Prima.Instance.t(), Prima.SignIn.purpose(), binding(), keyword()) ::
           {:ok, minted()} | {:error, term()}
   def request(%Prima.Instance{} = instance, purpose, binding, opts \\ []) when is_list(opts) do
     with :ok <- binding(binding, opts),
+         :ok <- started(Keyword.get(opts, :source)),
          {:ok, home} <- home(instance, Keyword.get(opts, :entry)),
          {:ok, held} <- held(instance, purpose, opts),
          {:ok, request} <- minted(purpose, home, held),
          url = url(binding, request, Keyword.get(opts, :page, :sign)),
          :ok <- hold(instance, request, binding, held) do
       {:ok, %{request: request, url: url}}
+    end
+  end
+
+  # The one bound on sign-ins begun from one address, whatever begins them.
+  @starts 30
+  @starts_window_ms 60_000
+
+  defp started(nil), do: :ok
+
+  defp started(source) do
+    case Prima.RateLimiter.check({:sign_in, source}, @starts, @starts_window_ms) do
+      :ok -> :ok
+      _spent -> {:error, :sign_ins_from_here}
     end
   end
 

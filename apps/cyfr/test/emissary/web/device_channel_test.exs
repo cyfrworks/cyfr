@@ -2233,16 +2233,17 @@ defmodule Emissary.Web.DeviceChannelTest do
       end
     end
 
-    # The device road takes an invitation through an installation alone:
-    # off the tunnel, or on it with no peer, the hello is refused before
-    # anything is held, whatever kind of invitation the code is.
-    test "off the tunnel or with no peer, an invitation's code is told as an unknown code " <>
-           "is, closes 4401 and is held and redeemed nowhere",
+    # The device road takes an invitation through an installation, or at
+    # this CYFR's browser address: on the loopback entry, or on the tunnel
+    # with no peer, the hello is refused before anything is held, whatever
+    # kind of invitation the code is.
+    test "on the loopback entry or on the tunnel with no peer, an invitation's code is told " <>
+           "as an unknown code is, closes 4401 and is held and redeemed nowhere",
          %{account: account, key: key, code: code, ctx: ctx} do
       {:ok, %{code: named_code}} = Sanctum.Invitations.create(ctx, nil, "ada")
       before = invitations()
 
-      for info <- [transport_info(), transport_info(%{}, :proxy), tunneled(nil)],
+      for info <- [transport_info(), tunneled(nil)],
           code <- [code, named_code] do
         state =
           assert_told(
@@ -2263,6 +2264,174 @@ defmodule Emissary.Web.DeviceChannelTest do
                  Arca.Test.SuiteBoot.instance(),
                  account.identifier
                )
+    end
+
+    # At this CYFR's browser address the same code admits the same person
+    # through a browser; the app there redeems it as a browser does, and
+    # its device is paired in that redemption. There is no peer, so no
+    # installation is listed.
+    test "at the browser address an invitation's code admits the device, spends it once, " <>
+           "lists no installation, and its connect then stands",
+         %{account: account, key: key, invitation: invitation, code: code} do
+      Cyfr.Test.SanctumValues.browser!({:domain, "https://cyfr.example"})
+
+      # Read at debug: the code is never a log value.
+      {admitted, log} =
+        Prima.Test.Env.with_logger([level: :debug], fn ->
+          with_log([level: :debug], fn ->
+            {state, request} =
+              asked(
+                hello_message(account, key, {:invitation, code}),
+                transport_info(%{}, :proxy)
+              )
+
+            admitted(state, request, key)
+          end)
+        end)
+
+      {state, device} = admitted
+      assert state.hello == :admitted
+      {:reply, :ok, {:text, json}, _state} = send_frame(state, connect_message(device))
+      assert {:challenge, %{challenge: _challenge}} = decoded(json)
+
+      {:ok, %{id: user_id}} =
+        Sanctum.Tenancy.Users.get_by_identifier(
+          Arca.Test.SuiteBoot.instance(),
+          account.identifier
+        )
+
+      assert %{redeemed_by: ^user_id} = Arca.Repo.get!(Arca.Schemas.Invitation, invitation.id)
+      assert [%{user_id: ^user_id}] = device_clients()
+      assert installs() == []
+      refute log =~ code
+    end
+
+    # One spend: of two accounts whose apps bring the same code at the
+    # browser address, the first answer gets in and the second is told the
+    # invitation can no longer be used, nothing of theirs written.
+    test "at the browser address two apps under one code: one gets in, the other is told it " <>
+           "was used",
+         %{account: account, key: key, dir: dir, invitation: invitation, code: code} do
+      Cyfr.Test.SanctumValues.browser!({:domain, "https://cyfr.example"})
+      other = DirectoryServer.account!(dir.dir, dir.url)
+      other_key = List.last(other.devices)
+      info = transport_info(%{}, :proxy)
+
+      {first, first_request} = asked(hello_message(account, key, {:invitation, code}), info)
+
+      {second, second_request} =
+        asked(hello_message(other, other_key, {:invitation, code}), info)
+
+      {_state, _device} = admitted(first, first_request, key)
+
+      assert_told(
+        send_frame(second, answer_message(second_request, other_key)),
+        4401,
+        "unauthenticated",
+        Prima.Refusal.message(:invitation_invalid)
+      )
+
+      {:ok, %{id: user_id}} =
+        Sanctum.Tenancy.Users.get_by_identifier(
+          Arca.Test.SuiteBoot.instance(),
+          account.identifier
+        )
+
+      assert %{redeemed_by: ^user_id} = Arca.Repo.get!(Arca.Schemas.Invitation, invitation.id)
+
+      assert {:error, :not_found} =
+               Sanctum.Tenancy.Users.get_by_identifier(
+                 Arca.Test.SuiteBoot.instance(),
+                 other.identifier
+               )
+    end
+
+    # The name binds at the browser address as at the link, and a deny
+    # wins there too: each refusal leaves the invitation unspent.
+    test "at the browser address a named invitation refuses another account and a deny " <>
+           "refuses its own, the invitation unspent",
+         %{account: account, key: key, ctx: ctx, dir: dir, first: first} do
+      instance = Arca.Test.SuiteBoot.instance()
+      Cyfr.Test.SanctumValues.browser!({:domain, "https://cyfr.example"})
+      stranger = DirectoryServer.account!(dir.dir, dir.url)
+      Sanctum.Test.RegistryStub.handles!(%{"ada" => stranger.identifier}, dir.url)
+      {:ok, %{code: named}} = Sanctum.Invitations.create(ctx, nil, "ada")
+      info = transport_info(%{}, :proxy)
+      before = invitations()
+
+      {state, request} = asked(hello_message(account, key, {:invitation, named}), info)
+      result = send_frame(state, answer_message(request, key))
+      assert {:stop, :normal, {4403, "forbidden"}, [{:text, json}], _state} = result
+      assert {:refused, %{error: %{"message" => sentence}}} = decoded(json)
+      assert sentence =~ "This invitation is for @ada"
+      assert invitations() == before
+
+      {:ok, %{code: open}} = Sanctum.Invitations.create(ctx, nil)
+      before = invitations()
+
+      {:ok, _deny} =
+        Sanctum.Door.Store.deny(instance, "identifier", account.identifier, first.id)
+
+      {state, request} = asked(hello_message(account, key, {:invitation, open}), info)
+      result = send_frame(state, answer_message(request, key))
+      assert {:stop, :normal, {4403, "forbidden"}, [{:text, _json}], _state} = result
+      assert invitations() == before
+      assert device_clients() == [] and installs() == []
+    end
+
+    # A person in this CYFR through a phone's browser who opens the app on
+    # another computer and pastes an invitation's browser link is let in
+    # there: the one they spent themselves as one they never did, which
+    # stays unspent for whom it was meant.
+    test "at the browser address a person held here is admitted on another device by the " <>
+           "invitation they spent and by one never spent, nothing spent again",
+         %{account: account, dir: dir, key: key, ctx: ctx, invitation: invitation, code: code} do
+      Cyfr.Test.SanctumValues.browser!({:domain, "https://cyfr.example"})
+      account = DirectoryServer.add_passkey!(dir.dir, account)
+      {:ok, hash} = Sanctum.Invitations.code_hash(code)
+      info = transport_info(%{}, :proxy)
+
+      assert {:ok, %{user: %{id: user_id}}} =
+               page_sign_in(account, {:invitation, hash}, nil, :proxy)
+
+      assert %{redeemed_by: ^user_id} = Arca.Repo.get!(Arca.Schemas.Invitation, invitation.id)
+      {:ok, %{code: unspent}} = Sanctum.Invitations.create(ctx, nil)
+      before = invitations()
+      account = DirectoryServer.add_device!(dir.dir, account)
+      other = List.last(account.devices)
+
+      for {code, key} <- [{code, key}, {unspent, other}] do
+        {state, request} = asked(hello_message(account, key, {:invitation, code}), info)
+        {state, _device} = admitted(state, request, key)
+        assert state.hello == :admitted
+      end
+
+      assert invitations() == before
+      assert Enum.map(device_clients(), & &1.user_id) == [user_id, user_id]
+      assert installs() == []
+    end
+
+    # The browser address has one bound on sign-ins begun from an address
+    # (`Sanctum.SignIn.request/4`): a device's hello there counts in it as
+    # a page's start does, and once it is spent is refused as the page is.
+    test "at the browser address a device's hello is refused once that address's sign-in " <>
+           "starts are spent, as the page's start is",
+         %{account: account, key: key} do
+      Cyfr.Test.SanctumValues.browser!({:domain, "https://cyfr.example"})
+      Prima.Test.RateLimiter.reset!()
+      on_exit(fn -> Prima.Test.RateLimiter.reset!() end)
+      info = transport_info(%{}, :proxy)
+      source = Sanctum.ClientIp.from_connect_info(info.connect_info)
+      for _ <- 1..30, do: Prima.RateLimiter.check({:sign_in, source}, 30, 60_000)
+
+      assert {:stop, :normal, {_code, _close}, [{:text, json}], _state} =
+               send_frame(channel(info), hello_message(account, key, nil))
+
+      assert {:refused, %{error: %{"class" => "rate_limited", "message" => sentence}}} =
+               decoded(json)
+
+      assert sentence == "Too many sign-ins from here. Try again in a minute."
+      assert device_clients() == []
     end
 
     # Decided (#4406): the device road admits no one the page's road at the
@@ -3315,19 +3484,19 @@ defmodule Emissary.Web.DeviceChannelTest do
   # A sign-in at the CYFR's page through the tunnel peer `peer`, under
   # `admission`, answered by the account's passkey: what
   # `Sanctum.SignIn.answer/3` answers.
-  defp page_sign_in(account, admission, peer) do
+  defp page_sign_in(account, admission, peer, entry \\ :tunnel) do
     binding = {:browser, "channel-#{System.unique_integer([:positive])}"}
 
     {:ok, %{request: request}} =
       Sanctum.SignIn.request(Arca.Test.SuiteBoot.instance(), :sign_in, binding,
         admission: admission,
-        entry: :tunnel
+        entry: entry
       )
 
     answer = DirectoryServer.passkey_answer(request, account, hd(account.passkeys))
 
     Sanctum.SignIn.answer(Arca.Test.SuiteBoot.instance(), answer, binding,
-      entry: :tunnel,
+      entry: entry,
       peer: peer
     )
   end

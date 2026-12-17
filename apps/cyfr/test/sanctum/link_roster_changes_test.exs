@@ -67,6 +67,13 @@ defmodule Sanctum.LinkRosterChangesTest do
     on_exit(fn -> Link.changed_all(instance()) end)
     Link.changed_all(instance())
 
+    # No key is joining from another test: the places one fills stay two
+    # minutes, and a test here admits a joining key of its own.
+    id = instance().id
+    unjoined = fn -> :sys.replace_state(Link, &%{&1 | joining: Map.delete(&1.joining, id)}) end
+    on_exit(unjoined)
+    unjoined.()
+
     # The installation holds no person inside this test's transaction.
     Arca.Repo.delete_all(User)
     %{dir: dir}

@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/cyfr/codex/internal/account"
 	"github.com/cyfr/codex/internal/link"
@@ -67,13 +68,17 @@ func ownFolder(name string) (string, error) {
 // on, before that CYFR lets this computer in, so the request this computer
 // shows stays the same until the entry is forgotten. Link is the link alone
 // (link.Reach), or an invitation's link whole (link.Invite), its code
-// kept from its paste, while this device is not admitted there, so that a
-// quit before the device's first hello brought it loses nothing (Join);
-// the code goes once that hello is admitted or refused for good (spend),
-// or with the entry. It is never shown or logged: the list's file is this
-// user's alone (Homes). Name is what this computer calls that CYFR, the
-// person's own name for it or the one it was given as it was added
-// (HomeList.name), "" for a folder's, which its folder names.
+// kept from its paste, so that a quit before the device's hello brought
+// it loses nothing (Join), and Invited when it was pasted; the code goes
+// once that hello is admitted or refused for good (spend), with the entry,
+// for a newer invitation's, or once it is older than any invitation lives
+// (InvitationLife), when the CYFR never answered for it. It is never shown
+// or logged: the list's file is this user's alone (Homes). Admitted is that
+// the CYFR let this device in under the entry once, kept when its client
+// goes (forget, Homes.Readmit): an entry never let in goes with the
+// invitation it came with (Selection.Unlist). Name is what this computer
+// calls that CYFR, the person's own name for it or the one it was given as
+// it was added (HomeList.name), "" for a folder's, which its folder names.
 type ClientRecord struct {
 	Project     string          `json:"project,omitempty"`
 	Link        string          `json:"link,omitempty"`
@@ -82,14 +87,24 @@ type ClientRecord struct {
 	Certificate json.RawMessage `json:"certificate,omitempty"`
 	Generation  uint64          `json:"generation"`
 	Name        string          `json:"name,omitempty"`
+	Invited     time.Time       `json:"invited,omitzero"`
+	Admitted    bool            `json:"admitted,omitempty"`
 }
+
+// InvitationLife is how long an invitation lives from the moment it is
+// made, as a CYFR makes one (Sanctum.Invitations): a code kept longer than
+// this since its paste can admit nobody, so the entry keeps it no longer.
+const InvitationLife = 7 * 24 * time.Hour
 
 // ClientStore keeps this device's ClientRecord at one CYFR. Update reads
 // the record, lets change edit it and writes it in one step, when change
 // answers true, so no writer saves a copy read before another's write.
+// Unlist takes the entry off the list where that CYFR never let this device
+// in under it, while still answers true in the write's hold.
 type ClientStore interface {
 	Load() (ClientRecord, error)
 	Update(change func(*ClientRecord) bool) error
+	Unlist(still func() bool) error
 }
 
 // HomesVersion is the one version of the list's file; a file of another
@@ -235,7 +250,9 @@ func linked(home string, rec ClientRecord) bool {
 // invitation's whole, a newer invitation's code replacing one kept, whether
 // or not this device is admitted there, since an invitation to a chat
 // there is redeemed by a hello under its code (Shell.admission); any other
-// alone, keeping a code the entry holds. A folder's entry is refused.
+// alone, keeping a code the entry holds while it is younger than any
+// invitation lives (InvitationLife), and dropping it after. A folder's
+// entry is refused.
 func (f Homes) Join(l link.Link) (key, code string, fresh bool, err error) {
 	if l.Role != link.Invite {
 		l.Role, l.Secret = link.Reach, ""
@@ -250,8 +267,16 @@ func (f Homes) Join(l link.Link) (key, code string, fresh bool, err error) {
 			return false
 		case held && rec.InstallKey != "":
 			key = rec.InstallKey
-			if was, _ := link.ParseLink(rec.Link); l.Role == link.Reach && was.Role == link.Invite {
+			was, _ := link.ParseLink(rec.Link)
+			switch {
+			case l.Role == link.Invite && (was.Role != link.Invite || was.Secret != l.Secret):
+				rec.Invited = time.Now()
+			case l.Role == link.Reach && was.Role == link.Invite && time.Since(rec.Invited) < InvitationLife:
 				l.Role, l.Secret = link.Invite, was.Secret
+			case l.Role == link.Reach:
+				// Kept past any invitation's life, the CYFR never answered for
+				// it: it admits nobody now, and goes.
+				rec.Invited = time.Time{}
 			}
 			code = l.Secret
 			if rec.Link == l.String() {
@@ -265,7 +290,11 @@ func (f Homes) Join(l link.Link) (key, code string, fresh bool, err error) {
 			return false
 		}
 		key, code, fresh = link.NewInstallKey(), l.Secret, true
-		list.add(home, ClientRecord{Link: l.String(), InstallKey: key})
+		rec = ClientRecord{Link: l.String(), InstallKey: key}
+		if code != "" {
+			rec.Invited = time.Now()
+		}
+		list.add(home, rec)
 		return true
 	})
 	if err := errors.Join(err, refused); err != nil {
@@ -286,7 +315,7 @@ func (rec *ClientRecord) spend(code string) bool {
 		return false
 	}
 	l.Role, l.Secret = link.Reach, ""
-	rec.Link = l.String()
+	rec.Link, rec.Invited = l.String(), time.Time{}
 	return true
 }
 
@@ -317,7 +346,7 @@ func (f Homes) Update(change func(*HomeList) bool) error {
 // add puts rec in the list at home as a new entry, moving the count.
 func (l *HomeList) add(home string, rec ClientRecord) ClientRecord {
 	l.Generations++
-	rec.Generation = l.Generations
+	rec.Generation, rec.Admitted = l.Generations, rec.Admitted || rec.ClientID != ""
 	l.Homes[home] = rec
 	delete(l.Gone, home)
 	return rec
@@ -468,7 +497,7 @@ func (s *Selection) Update(change func(*ClientRecord) bool) error {
 			if !change(&cur) {
 				return false
 			}
-			cur.Generation = before.Generation
+			cur.Generation, cur.Admitted = before.Generation, before.Admitted || cur.ClientID != ""
 			if admitted(before, cur) {
 				l.Generations++
 				cur.Generation = l.Generations
@@ -487,6 +516,23 @@ func (s *Selection) Update(change func(*ClientRecord) bool) error {
 		s.bind(*written)
 	}
 	return err
+}
+
+// Unlist takes the selected CYFR's entry off the list, decided in the
+// write's hold: only while still answers true there, the list holds the
+// entry the selection is bound to, and that CYFR never let this device in
+// under it (Admitted). A folder's entry stays.
+func (s *Selection) Unlist(still func() bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.file.Update(func(l *HomeList) bool {
+		cur, held := l.Homes[s.home]
+		if !held || l.at(s.home) != s.bound || cur.Admitted || cur.ClientID != "" || cur.Project != "" || !still() {
+			return false
+		}
+		l.remove(s.home)
+		return true
+	})
 }
 
 // bind binds the selection to its entry as its own write left it on disk.

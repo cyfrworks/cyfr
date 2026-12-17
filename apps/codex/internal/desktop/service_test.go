@@ -140,6 +140,30 @@ func (a *app) signedInAs(t *testing.T, name string) {
 	a.Start()
 }
 
+// signsInAs signs name's account in on the sign-in's pages a sign-out left,
+// its key under the system's key store: main hears signed-in.
+func (a *app) signsInAs(t *testing.T, name string) {
+	t.Helper()
+	rec, err := holder.NewWrapped(testStore)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.Identifier, rec.Directory, rec.Handle = identifierOf(name), account.DefaultDirectory, name
+	key, err := rec.Open(testStore)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.mu.Lock()
+	signer := a.signer
+	a.mu.Unlock()
+	if err := a.signIn(context.Background(), signer, rec, key); err != nil {
+		t.Fatal(err)
+	}
+	if m := a.next(t); m.Type != TypeSignedIn {
+		t.Fatalf("main heard %+v, not %s signed in", m, name)
+	}
+}
+
 // locks locks the app, which closes its account: main hears signed-out, and
 // the account stays signed in.
 func (a *app) locks(t *testing.T) {
@@ -170,7 +194,7 @@ func (a *app) signedInAgain(t *testing.T) {
 	}
 	key, err := rec.Open(testStore)
 	if err == nil {
-		err = a.signIn(a.signer, rec, key)
+		err = a.signIn(context.Background(), a.signer, rec, key)
 	}
 	if err != nil {
 		t.Fatal(err)

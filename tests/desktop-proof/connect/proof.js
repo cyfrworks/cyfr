@@ -14,13 +14,14 @@ import path from "node:path"
 import {app, nativeImage} from "electron"
 
 import {atChooser} from "../../../apps/codex/desktop/src/states.js"
+import invitationQr from "../../fixtures/invitation_qr.json"
 import vector from "../../fixtures/link_code.json"
 import {connectTo, makeAccount, passkeyPage, prismAt, setUp, signInPage, signInWays, unlock} from "../account.js"
 import {fromCause, processLoss} from "../bound.mjs"
 import {DIRECTORY, HOME, LOOPBACK, NAME, PHASE, accountShown, appWindows, arm, rail, childOfFrame, atBootstrap, atHome, bare, childOfThis,
   chooserWindow, closedAs, closedOut, content, decided, decisions, fault, footShown, frontLength, history, inputs, js, judged, literal, load, log,
   machine, opens, pageKilled, processState, reachedSince, record, refused, reloaded, row, rows, run, secondClient, section, seen,
-  sessionCookie, shownAgain, signedOut, signOutsSince, sleep, submit, submitConnect, text, throughComputerLock, unansweredLoad,
+  sessionCookie, shot, shownAgain, signedOut, signOutsSince, sleep, submit, submitConnect, text, throughComputerLock, unansweredLoad,
   undisturbed, waitFor} from "../lib.js"
 
 // The chooser's first request (assets/chooser.js) and main's word that the
@@ -74,6 +75,19 @@ function codePicture(rows, scale = 4) {
     }
   }
   return nativeImage.createFromBitmap(bgra, {width: side, height: side}).toPNG().toString("base64")
+}
+
+// The invitation at a CYFR's browser address that invitation_qr.json holds,
+// as the CYFR's page draws its code: its link, and the code's modules as
+// rows, "1" for a dark one, read off the SVG's runs.
+function invitationCode() {
+  const code = invitationQr.codes.find((c) => c.link.startsWith("https://"))
+  const side = Number(/viewBox="0 0 (\d+) /.exec(code.svg)[1])
+  const rows = Array.from({length: side}, () => Array(side).fill("0"))
+  for (const [, x, y, n] of code.svg.matchAll(/M(\d+) (\d+)h(\d+)/g)) {
+    for (let i = 0; i < Number(n); i++) rows[Number(y)][Number(x) + i] = "1"
+  }
+  return {link: code.link, rows: rows.map((r) => r.join(""))}
 }
 
 // The picture `png` (base64) dropped on the chooser as a file is dropped:
@@ -188,13 +202,22 @@ async function connectPhase() {
 
   // code_reader: a picture of a CYFR's code, a setup link as long as a
   // real one, dropped on Connect puts the link in the field and connects
-  // nothing; one with no code is refused beside the reader.
+  // nothing, and so does one of an invitation at a CYFR's browser address,
+  // as a CYFR's page draws it for a browser or a phone; one with no code is
+  // refused beside the reader.
   const read = await dropped(w.webContents, codePicture(vector["codes"][0].rows))
+  const invitation = invitationCode()
+  const invited = await dropped(w.webContents, codePicture(invitation.rows))
+  await shot("code-reader-invitation", w)
   const blank = await dropped(w.webContents, codePicture([]))
-  row("code_reader", read.field === vector["link"] && read.said === "The link from the code is in the field above. Press Connect." &&
-    !read.bad && read.connects === 0 && blank.field === "" && blank.bad && /^No code could be read/.test(blank.said),
-  "a picture of a CYFR's code dropped on Connect puts its link in the field and connects nothing; one with no code is refused beside the reader",
-  {read: {...read, field: read.field === vector["link"] ? "the link" : read.field.length}, blank})
+  const READ = "The link from the code is in the field above. Press Connect."
+  row("code_reader", read.field === vector["link"] && read.said === READ && !read.bad && read.connects === 0 &&
+    invited.field === invitation.link && invited.said === READ && !invited.bad && invited.connects === 0 &&
+    blank.field === "" && blank.bad && /^No code could be read/.test(blank.said),
+  "a picture of a CYFR's code, or of an invitation at its browser address, dropped on Connect puts its link in the field and connects nothing; " +
+    "one with no code is refused beside the reader",
+  {read: {...read, field: read.field === vector["link"] ? "the link" : read.field.length},
+    invited: {...invited, field: invited.field === invitation.link ? "the invitation" : invited.field.length}, blank})
 
   // camera: Use the camera gets this run's camera, video alone, at
   // Connect, whose microphone is refused; the page going as the CYFR opens
@@ -515,6 +538,12 @@ async function rememberedPhase() {
   const heading = await js(w.webContents, `document.querySelector("h1").textContent.trim()`)
   row("asks_again", heading === `Unlock CYFR as @${NAME}` && await signedOut() && !(await sessionCookie(w)),
     "launched again, the app keeps no session, shows no CYFR and asks for its six words", {heading})
+  // name_whole: the @name, hyphen and all, is kept on one line.
+  const handle = await js(w.webContents, `(() => { const h = document.querySelector("h1 .handle")
+    return h && {text: h.textContent, wraps: getComputedStyle(h).whiteSpace} })()`)
+  await shot("unlock", w)
+  row("name_whole", handle?.text === `@${NAME}` && NAME.includes("-") && handle.wraps === "nowrap",
+    "the unlock page keeps the @name, hyphen and all, on one line", {handle})
   const passphrase = readFileSync(WORDS, "utf8")
   await judged("remembered", "its six words given, the app opens the CYFR selected last by itself, with nothing more asked", async () => {
     await unlock(passphrase)

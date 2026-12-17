@@ -304,8 +304,9 @@ type Shell struct {
 	locks   []map[string]any
 	renewal *time.Timer
 	notice  string
-	// typed is the name given last to get one, drawn into its field again
-	// where that page is shown after a refusal.
+	// typed is the name given last to get one, to sign in by or to approve
+	// this device on, drawn into its field again where that page is shown
+	// after a refusal.
 	typed string
 	// unreached marks a lock CYFR's going away made, or an unlock that met
 	// its silence over the link, while its sentence is the notice: a
@@ -1120,7 +1121,9 @@ func sentence(err error) string {
 	case errors.Is(err, holder.ErrLockedOut):
 		return "Too many wrong PINs: this device's chip takes one more try every ten minutes."
 	case errors.Is(err, ErrRevoked):
-		return "CYFR does not take this device now: it was removed, CYFR does not admit your account, or CYFR was restored from a backup, which suspends every device. Trying again asks CYFR again."
+		// The CYFR ended this device's standing while it was connected; a
+		// hello under a certificate it ended says hello afresh (connect).
+		return RevokedSentence
 	case errors.Is(err, ErrUnavailable):
 		return "CYFR could not be reached. Check that it is running, then try again."
 	case errors.Is(err, errTicketUnread):
@@ -1880,6 +1883,7 @@ func (s *Shell) enroll(ctx context.Context, name string, wait time.Duration, use
 		return
 	}
 	name = typedName(name)
+	s.typed = name
 	if !account.IsHandle(name) {
 		s.say(nameShape)
 		return
@@ -2090,7 +2094,7 @@ func (s *Shell) connect(ctx context.Context, key *holder.Key) error {
 		return err
 	}
 	if s.cfg.SignIn != nil {
-		if err := s.cfg.SignIn.Opened(s.rec, key); err != nil {
+		if err := s.cfg.SignIn.Opened(ctx, s.rec, key); err != nil {
 			return err
 		}
 		s.key = nil
@@ -2119,6 +2123,9 @@ func (s *Shell) connect(ctx context.Context, key *holder.Key) error {
 				s.dropInvitation()
 			}
 			ch, err = d.Open(ctx, Device{Binding: s.binding(), Certificate: s.here.Certificate}, key, s.report, renewed)
+			// A certificate this CYFR no longer takes says hello afresh, the
+			// door deciding, as one brought without a code does.
+			certified = !errors.Is(err, ErrRevoked) && !errors.Is(err, ErrUnknown)
 		}
 	} else if certified {
 		ch, err = d.Open(ctx, Device{Binding: s.binding(), Certificate: s.here.Certificate}, key, s.report, renewed)
@@ -2145,12 +2152,13 @@ func (s *Shell) connect(ctx context.Context, key *holder.Key) error {
 		var refused *refusal.Error
 		switch {
 		case !errors.As(err, &refused):
-		case admission["invitation"] != nil && s.here.ClientID != "":
-			// A client of this CYFR's whose certificate is gone: whatever
-			// comes of the code, it says hello once more without it, the
-			// door deciding, and the person is told what came of the code.
-			// One refused for good is dropped, one paused kept for later:
-			// set aside, so the admission spends nothing.
+		case admission["invitation"] != nil:
+			// A code that cannot be used keeps nobody outside who is in:
+			// whatever comes of it, the hello is said once more without it,
+			// the door deciding, and the person is told what came of the
+			// code. One refused for good is dropped, never sent again; one
+			// paused is kept for later, as the setup token is: set aside,
+			// so the admission spends nothing.
 			told = refused
 			if !refused.Pause() {
 				s.dropInvitation()
@@ -2161,15 +2169,14 @@ func (s *Shell) connect(ctx context.Context, key *holder.Key) error {
 			s.cfg.Invitation = kept
 			if err != nil {
 				// Nothing opened: what came of the code is the answer. The
-				// door's own stands only for a hello that brought none.
+				// door's own stands only for a hello that brought none. A
+				// CYFR that refused the code for good and never let this
+				// device in is taken off the list the code put it on.
 				err = refused
+				if !refused.Pause() {
+					_ = s.cfg.Clients.Unlist(s.current)
+				}
 			}
-		case admission["invitation"] != nil && !refused.Pause():
-			// The CYFR answered the hello its invitation came in with a
-			// refusal that does not pass (the invitation no longer good,
-			// among them): the code is dropped now, never sent again. After
-			// a pause it is kept, as the setup token is.
-			s.dropInvitation()
 		case admission["setup"] != nil && !refused.Pause() && s.here.Link != "":
 			// A setup link's token, pasted at a CYFR that may be set up
 			// already. Its refusal carries no class of its own to drop the
@@ -2220,8 +2227,22 @@ func (s *Shell) hello(admission map[string]any) Hello {
 func (s *Shell) dropInvitation() {
 	code := s.cfg.Invitation
 	s.cfg.Invitation = ""
-	_ = s.cfg.Clients.Update(func(c *ClientRecord) bool { return c.spend(code) })
+	_ = s.keep(func(c *ClientRecord) bool { return c.spend(code) })
 }
+
+// keep writes change to this CYFR's entry while this shell's generation
+// runs, decided in the write's hold: what a lock or a sign-out ended
+// writes nothing.
+func (s *Shell) keep(change func(*ClientRecord) bool) error {
+	return s.cfg.Clients.Update(func(c *ClientRecord) bool { return s.current() && change(c) })
+}
+
+// RevokedSentence is what a device is told when the CYFR ends its standing
+// while it is connected (ErrRevoked): one of the app's sentences for a CYFR
+// that does not open for you now, here one that answered.
+const RevokedSentence = "CYFR does not open for you now: you are no longer in it, this device was " +
+	"taken off it, or it was restored from a backup. Whoever runs it can tell you which, and " +
+	"invite you again."
 
 // Uninvited follows the refusal of a device's first hello that brought
 // no setup token and no invitation, at a CYFR reached by its link: what a
@@ -2272,7 +2293,7 @@ func (s *Shell) admitted(a Admitted) error {
 	s.cfg.SetupToken = func(context.Context) (string, http.RoundTripper) { return "", nil }
 	code := s.cfg.Invitation
 	s.cfg.Invitation = ""
-	return s.cfg.Clients.Update(func(c *ClientRecord) bool {
+	return s.keep(func(c *ClientRecord) bool {
 		c.ClientID, c.Certificate = a.ClientID, a.Certificate
 		c.spend(code)
 		return true

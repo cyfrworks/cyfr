@@ -3,7 +3,7 @@
 <section id="choose">
 <img class="mark" src="{logo}" alt="" width="56" height="56">
 <h1>Connect to CYFR Server</h1>
-<p class="lead">Paste the link <code>cyfr up</code> gave you, or an invitation.</p>
+<p class="lead">Paste the link <code>cyfr up</code> gave you or an invitation, or type a CYFR's address.</p>
 <form id="connect"><fieldset id="connecting" class="bare">
 <div class="line"><input id="address" aria-label="The link" autocomplete="url" placeholder="cyfr://…" autofocus required><button>Connect</button></div></fieldset></form>
 <div id="reader" data-reader><p class="qr">Have a QR code instead? <span id="withcamera"><button id="camera" class="link">Use the camera</button> or </span><button id="browse" class="link">choose a picture</button>.</p><input id="picture" type="file" accept="image/*" hidden>
@@ -60,9 +60,9 @@
 <button id="words">Use this device's key</button>
 </section>
 <section id="join" hidden>
-<h1><span id="letin">Let this computer into the CYFR at</span> <span class="code" id="joining"></span></h1>
-<p id="silent" hidden>It could not be reached. Check that it is running: the app keeps asking. If it no longer lets this computer in, allow it again:</p>
-<p>On a device already in that CYFR, open <b>Settings</b>, then <b>Devices</b>, and scan this code, paste the request or type the code.</p>
+<h1><span id="letin">Let this computer into the CYFR at</span> <span class="code" id="joining"></span><span id="noopen" hidden></span></h1>
+<p id="silent" hidden></p>
+<p>From a device of yours already in that CYFR, open <b>Settings</b>, then <b>Devices</b>, and scan this code, paste the request or type the code.</p>
 <p id="invited">Not in that CYFR, or no longer? Ask whoever runs it for an invitation, and paste it here.</p>
 <div id="qr"></div>
 <p class="code" id="request"></p>

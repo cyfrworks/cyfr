@@ -252,9 +252,9 @@ func (srv *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
 	defer cancel()
-	// An action begins here, before its form is read. Prism's Lock is none:
-	// beginning would wait for the action it is to cut short.
-	if !action.prism {
+	// An action begins here, before its form is read. An end of what runs
+	// is none: beginning would wait for the action it is to cut short.
+	if !action.cuts {
 		var done func()
 		ctx, done = srv.Shell.act(ctx)
 		defer done()
@@ -265,7 +265,7 @@ func (srv *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer form.erase()
-	if !action.prism && !srv.Shell.Begin(ctx) {
+	if !action.cuts && !srv.Shell.Begin(ctx) {
 		srv.gaveUp(ctx, w, r)
 		return
 	}
@@ -361,10 +361,13 @@ func (srv *Server) lock(why string) {
 
 // An action is one POST: whether Prism's own pages may send it, as they
 // may its Lock alone, whether it is of the app's sign-in alone (SignIn),
-// and what it does.
+// whether it ends what runs, as Prism's Lock and the sign-in's Back do, and
+// so begins no action, which would wait for the one it is to cut short, and
+// what it does.
 type action struct {
 	prism  bool
 	signIn bool
+	cuts   bool
 	run    func(ctx context.Context, srv *Server, w http.ResponseWriter, r *http.Request, f form)
 }
 
@@ -434,11 +437,13 @@ var actions = map[string]action{
 		v.Name, v.Kind, v.Store = name, waits.Kind, waits.ByStore()
 		srv.page(w, pageData{View: v, Way: wayReturn})
 	}},
-	// Back gives up what the pages were making, and goes to the first page,
-	// or to the sign-in's where the page named it: from the approval's page,
-	// whose key a phone may have put on an account, a new key is made there.
-	"/back": {signIn: true, run: func(ctx context.Context, srv *Server, w http.ResponseWriter, r *http.Request, f form) {
-		srv.Shell.startOver(ctx)
+	// Back ends all the pages began, as a lock does, so none of it signs
+	// anybody in, gives up what they were making, and goes to the first
+	// page, or to the sign-in's where the page named it: from the approval's
+	// page, whose key a phone may have put on an account, a new key is made
+	// there.
+	"/back": {signIn: true, cuts: true, run: func(ctx context.Context, srv *Server, w http.ResponseWriter, r *http.Request, f form) {
+		srv.Shell.back()
 		if string(f.get("way")) == WaySignIn {
 			http.Redirect(w, r, "/?way="+WaySignIn, http.StatusSeeOther)
 			return
@@ -519,7 +524,7 @@ var actions = map[string]action{
 		}
 		srv.page(w, pageData{View: v})
 	}},
-	"/lock": {prism: true, run: func(ctx context.Context, srv *Server, w http.ResponseWriter, r *http.Request, f form) {
+	"/lock": {prism: true, cuts: true, run: func(ctx context.Context, srv *Server, w http.ResponseWriter, r *http.Request, f form) {
 		srv.lock("Locked.")
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 	}},

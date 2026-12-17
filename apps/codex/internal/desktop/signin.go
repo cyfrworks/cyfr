@@ -108,14 +108,25 @@ func (s *Service) account() *signedIn {
 
 // homes is the list of CYFRs here: a box's, or that of the account signed in
 // to the app, an empty one with nobody signed in.
-func (s *Service) homes() shell.Homes {
-	if s.Box != "" {
+func (s *Service) homes() shell.Homes { return s.homesOf(s.account()) }
+
+// homesOf is the list of CYFRs here for who, the account signed in: a
+// box's, or who's, an empty one for nobody.
+func (s *Service) homesOf(who *signedIn) shell.Homes {
+	switch {
+	case s.Box != "":
 		return s.Homes
-	}
-	if who := s.account(); who != nil {
+	case who != nil:
 		return s.Accounts.homes(who.rec.Identifier)
 	}
 	return ""
+}
+
+// pressed is the list of the Connect in flight (Service.list).
+func (s *Service) pressed() shell.Homes {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.list
 }
 
 // signedOutElsewhere shuts an account the app's folder no longer names: every
@@ -211,7 +222,9 @@ func (s *Service) makePages(locked *holder.Record, why string) (serve func()) {
 				return s.byCode(ctx, sh, r, rec, key)
 			},
 			Underway: func() bool { return s.underway(sh) },
-			Opened:   func(rec *holder.Record, key *holder.Key) error { return s.signIn(sh, rec, key) }}}
+			Opened: func(ctx context.Context, rec *holder.Record, key *holder.Key) error {
+				return s.signIn(ctx, sh, rec, key)
+			}}}
 	if locked != nil {
 		cfg.Record, cfg.SignIn.Leave = s.Accounts.record(locked.Identifier), s.SignOut
 	}
@@ -252,10 +265,10 @@ func (s *Service) makePages(locked *holder.Record, why string) (serve func()) {
 // Pages the app shows no more sign nobody in, so nothing begun before a
 // sign-out, a lock or another's sign-in does. The folder names the account in
 // the hold that gives the app its key, so neither ever holds another's.
-func (s *Service) signIn(from *shell.Shell, rec *holder.Record, key *holder.Key) error {
+func (s *Service) signIn(ctx context.Context, from *shell.Shell, rec *holder.Record, key *holder.Key) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.ended || s.signer != from {
+	if s.ended || s.signer != from || shell.Ended(ctx) {
 		return errPagesGone
 	}
 	if err := s.Accounts.signIn(rec); err != nil {
@@ -557,7 +570,7 @@ func (s *Service) landed(ctx context.Context, from *shell.Shell, identifier, kid
 		rec = kept
 	}
 	rec.Handle = cmp.Or(s.handleOf(ctx, identifier), rec.Handle)
-	if err := s.signIn(from, rec, key); err != nil {
+	if err := s.signIn(ctx, from, rec, key); err != nil {
 		if !offered {
 			key.Erase()
 		}

@@ -364,6 +364,7 @@ defmodule Prima.RefusalTest do
     {:no_person, :not_found},
     {:invitation_invalid, :not_found},
     {:handle_not_found, :not_found},
+    {:sign_ins_from_here, :rate_limited},
     {:execution_failed, :internal},
     {:invalid_session, :unauthenticated},
     {:missing_generation, :unauthenticated},

@@ -198,8 +198,8 @@ func (p *points) watch(t *testing.T, b *box) {
 }
 
 // What kind each request is. A page shows only what the shell knows and
-// never waits; an action is bounded and cut by a lock; the Lock waits for
-// the shell alone.
+// never waits; an action is bounded and cut by a lock; an end of what runs,
+// the Lock and the sign-in's Back, waits for the shell alone.
 type kind int
 
 const (
@@ -339,7 +339,7 @@ func handlerCases() []handlerCase {
 			home, b, _ := signingIn(t, e)
 			return scene{b: b, home: home, fields: url.Values{"name": {"alice"}, "secret": {"a secret"}}}
 		}},
-		{"POST /back", "", anAction, func(t *testing.T, e func(*Config)) scene {
+		{"POST /back", "", theLock, func(t *testing.T, e func(*Config)) scene {
 			home, b, _ := signingIn(t, e)
 			p := b.shown()
 			b.post("/make", url.Values{"secret": {p}, "again": {p}})
@@ -910,7 +910,6 @@ func entries() map[string]func(b *box, ctx context.Context, p string) {
 		"readTerms":      func(b *box, ctx context.Context, _ string) { b.shell.readTerms(ctx) },
 		"resumeByPage":   func(b *box, ctx context.Context, _ string) { b.shell.resumeByPage(ctx, "CYFR-0000") },
 		"returning":      func(b *box, ctx context.Context, p string) { b.shell.returning(ctx, "bob", secret(p)) },
-		"startOver":      func(b *box, ctx context.Context, _ string) { b.shell.startOver(ctx) },
 		"window":         func(b *box, ctx context.Context, _ string) { b.shell.window(ctx, []byte(b.proof)) },
 		"phone":          func(b *box, ctx context.Context, _ string) { b.shell.phone(ctx, []byte(b.proof)) },
 		"waysProof":      func(b *box, ctx context.Context, _ string) { b.shell.waysProof(ctx) },
@@ -984,7 +983,7 @@ func TestGate_EveryTakingIsOnTheRoster(t *testing.T) {
 	slices.Sort(actions)
 	for how, want := range map[string][]string{
 		"take":    actions,
-		"Lock":    {"Lock", "ended"},
+		"Lock":    {"Lock", "back", "ended"},
 		"lockFor": {"renewed", "scheduleRenewal", "take"},
 		"held":    {"New"},
 	} {

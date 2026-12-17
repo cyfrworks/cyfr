@@ -186,7 +186,9 @@ test("an answer asked for before a sign-out is drawn no more, whoever signed in 
 // main says whether it draws the rail as the list or as the foot, with each
 // address it loads and as that changes: the page never guesses it from its
 // shape. Each change of the fragment is read from its own navigation, so a
-// token main gave is kept when another change lands before the page hears it.
+// token main gave is kept when another change lands before the page hears it;
+// main gives the token again with each such change, which changes nothing
+// where the page holds it already.
 test("the rail is drawn as main says, the list or the foot, never as its shape suggests", async () => {
   const out = await rail([{cyfrs: [ANA], account: "@ana", seq: 1}], {token: "", as: "foot"})
   assert.equal(out.as(), "foot", "as its first address says")
@@ -194,6 +196,12 @@ test("the rail is drawn as main says, the list or the foot, never as its shape s
   assert.deepEqual([out.kept.read, out.as()], ["t", "list"], "the token of the first change, kept, and drawn as the second says")
   out.fragment("#as=foot")
   assert.deepEqual([out.as(), out.kept.read], ["foot", "t"], "a change of what it is drawn as alone keeps the token")
+  await new Promise((resolve) => setImmediate(resolve))
+  const [reads, rows] = [out.reads(), out.rows()]
+  out.fragment("#read=t&as=list")
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.deepEqual([out.as(), out.kept.read, out.reads(), out.rows()], ["list", "t", reads, rows],
+    "the token it holds, given again with what it is drawn as, draws nothing anew and reads nothing more")
   assert.doesNotMatch(style, /@media[^{]*(aspect-ratio|width|height)/, "no rule from its shape")
   assert.match(style, /\[data-as=foot\] nav\{display:none\}/)
 })
@@ -224,6 +232,16 @@ test("each CYFR reads the name cyfr answers for it, with its address beside it",
     {tile: "MH", name: "moonmoon · home", title: "https://home.example.com", label: "moonmoon · home, https://home.example.com"},
     {tile: "AL", name: "ada-lovelace", title: "https://ada.example.net", label: "ada-lovelace, https://ada.example.net"}
   ])
+})
+
+// An apostrophe ends no word: a name's letters are its words'.
+test("a tile's letters skip an apostrophe within a word", async () => {
+  const {rows} = await rail([{seq: 1, cyfrs: [
+    {cyfr: "http://h-aaaaaaaaaaaaaaaa.localhost:4000", name: "Hana's bakery"},
+    {cyfr: "http://h-bbbbbbbbbbbbbbbb.localhost:4000", name: "Iris\u2019s place"},
+    {cyfr: "http://h-cccccccccccccccc.localhost:4000", name: "O'Brien"}
+  ]}])
+  assert.deepEqual(rows().map((r) => r.tile), ["HB", "IP", "O"])
 })
 
 // A tile's letters are whole characters: a name that begins outside the

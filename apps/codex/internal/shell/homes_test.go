@@ -62,7 +62,7 @@ func TestTheListKeepsEachCYFRsStandingApart(t *testing.T) {
 		t.Fatal(err)
 	}
 	admit(t, sel, "pcl_a", `{"a":1}`)
-	atA := ClientRecord{Name: "CYFR", ClientID: "pcl_a", Certificate: json.RawMessage(`{"a": 1}`), Generation: 2}
+	atA := ClientRecord{Name: "CYFR", ClientID: "pcl_a", Certificate: json.RawMessage(`{"a": 1}`), Generation: 2, Admitted: true}
 	if l := listOf(t, f); !sameRecord(l.Homes[a], atA) || l.Last != a {
 		t.Fatalf("the CYFR opened and admitted is %+v, last %q", l.Homes[a], l.Last)
 	}

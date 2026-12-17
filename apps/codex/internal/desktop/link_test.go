@@ -496,7 +496,8 @@ func TestALinksRoleGoesToTheFirstHelloAlone(t *testing.T) {
 // the CYFR's row pressed hands the code its entry keeps to the device's
 // shell, whose first hello brings it, and never to main; a row whose CYFR
 // does not let this computer in asks first, as the invitation's paste did,
-// and says why that may be.
+// and shows the request, as every press that brought no invitation does:
+// the code kept decides nothing of the page.
 func TestAnInvitationsCodeKeptOverAQuitGoesToTheFirstHelloAlone(t *testing.T) {
 	dir := t.TempDir()
 	la := newLinkedApp(t, dir)
@@ -508,7 +509,7 @@ func TestAnInvitationsCodeKeptOverAQuitGoesToTheFirstHelloAlone(t *testing.T) {
 
 	// A new run: the CYFR has not let this computer in yet.
 	waiting := newLinkedApp(t, dir)
-	if got := waiting.post(t, "/bootstrap/connect", map[string]string{"address": home, "kept": "true"}); got.Error != InvitationRefused ||
+	if got := waiting.post(t, "/bootstrap/connect", map[string]string{"address": home, "kept": "true"}); got.Error != "" || got.Join == nil ||
 		waiting.tunnels[0].asks != 1 {
 		t.Fatalf("the row answered %+v, asking %d times", got, waiting.tunnels[0].asks)
 	}
@@ -1168,5 +1169,66 @@ func TestTheFoldersOwnLinkOrAddressOpensTheFoldersCYFR(t *testing.T) {
 		if at, c := a.last(t); at != home || c.Project != localFolder || c.Link != "" {
 			t.Fatalf("%s: the list keeps %s as %+v, not as the folder's", typed, at, c)
 		}
+	}
+}
+
+// A press on the rail while a CYFR connects is carried out: the Connect its
+// page's end cut short is waited for to its end, and the next one, the
+// press's, goes on then, never told the app is connecting already. A
+// Connect still wanted keeps the next one out.
+func TestAConnectCutShortIsWaitedForAndThePressAfterItGoesOn(t *testing.T) {
+	const alpha, beta = "https://alpha.example", "https://beta.example"
+	a := newApp(t, t.TempDir(), offline())
+	discovering, unwind := make(chan string, 4), make(chan struct{})
+	discover := a.Discover
+	a.Discover = func(ctx context.Context, c *http.Client, home string) (account.Discovered, error) {
+		discovering <- home
+		if home == alpha {
+			select {
+			case <-ctx.Done():
+				<-unwind
+				return account.Discovered{}, ctx.Err()
+			case <-unwind:
+				return account.Discovered{}, account.ErrUnreachable
+			}
+		}
+		return discover(ctx, c, home)
+	}
+	still := a.connect(t, "/bootstrap/connect", map[string]string{"address": alpha})
+	if home := <-discovering; home != alpha {
+		t.Fatalf("discovered %s", home)
+	}
+	if got := a.post(t, "/bootstrap/connect", map[string]string{"address": beta}); got.Error != busySentence {
+		t.Fatalf("a Connect while one still wanted runs answered %+v", got)
+	}
+	close(unwind)
+	answered(t, still)
+	unwind = make(chan struct{})
+
+	cut, cancel := context.WithCancel(context.Background())
+	first := make(chan *httptest.ResponseRecorder, 1)
+	go func() { first <- a.request(cut, "/bootstrap/connect", map[string]string{"address": alpha}, nil) }()
+	if home := <-discovering; home != alpha {
+		t.Fatalf("discovered %s", home)
+	}
+	// The rail's press: the chooser that asked is gone, and the next asks.
+	cancel()
+	next := a.connect(t, "/bootstrap/connect", map[string]string{"address": beta})
+	select {
+	case got := <-next:
+		t.Fatalf("the press's Connect answered %+v before the one it cut short ended", got)
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(unwind)
+	<-first
+	if home := <-discovering; home != beta {
+		t.Fatalf("the press's Connect discovered %s", home)
+	}
+	if m := a.next(t); m.Type != TypeHome || m.Home != beta {
+		t.Fatalf("main heard %+v", m)
+	}
+	a.ready(beta)
+	if got := answered(t, next); got.Error == busySentence || got.Next != "/" {
+		t.Fatalf("the press's Connect answered %+v", got)
 	}
 }
