@@ -767,7 +767,8 @@ func TestSetup_TheNameIsAskedFirstThenThePassphrase(t *testing.T) {
 			b = newBox(t, home, t.TempDir())
 		}
 		home.accounts.Hold("bob", "per_"+strings.Repeat("0", 64))
-		if page := b.page(); !strings.Contains(page, `href="/?way=new"`) || !strings.Contains(page, ">Get your @name</a>") || strings.Contains(page, `name="name"`) {
+		get := map[bool]string{false: ">Get your @name</a>", true: ">No, get your @name</a>"}[app]
+		if page := b.page(); !strings.Contains(page, `href="/?way=new"`) || !strings.Contains(page, get) || strings.Contains(page, `name="name"`) {
 			t.Fatalf("app %v: the first page:\n%s", app, page)
 		}
 		for said, name := range map[string]string{"Someone has @bob already.": "bob", "Use lowercase letters, digits and single hyphens, 39 at most.": "Not One"} {

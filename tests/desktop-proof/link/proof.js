@@ -28,17 +28,14 @@ const PORT = new URL(PRIVATE).port
 // something. A CYFR opened by the app's key shows none.
 const askedSince = (from) => history.slice(from).filter((url) => atDevice(url) && !/^\/(rail|update)\//.test(new URL(url).pathname))
 
-// A link given on Connect, and the question it is answered with.
+// A link given on Connect and pressed: answers the chooser and what its
+// notice said as the press was made.
 async function given(link) {
   const w = await chooserWindow()
-  await js(w.webContents, `document.querySelector("#address").value = ${literal(link)}; document.querySelector("#connect").requestSubmit(); 1`)
-  const asked = await waitFor(() => js(w.webContents, `document.querySelector("#ask").hidden ? null : ({
-    words: document.querySelector("#ask h1").textContent, buttons: [...document.querySelectorAll("#ask button")].map((b) => b.textContent),
-    notice: document.querySelector("#notice").textContent,
-    others: [...document.querySelectorAll("section")].filter((s) => !s.hidden && s.id !== "ask").map((s) => s.id)})`), "Join this CYFR")
-  return {w, asked}
+  const said = await js(w.webContents, `document.querySelector("#address").value = ${literal(link)}; document.querySelector("#connect").requestSubmit();
+    document.querySelector("#notice").textContent`)
+  return {w, said}
 }
-const answered = (w, id) => js(w.webContents, `document.querySelector("#${id}").click(); 1`)
 
 // The request the chooser shows for the link's CYFR, once shown.
 const joinShown = (wc) => waitFor(() => js(wc, `document.querySelector("#join").hidden ? null : ({
@@ -64,25 +61,17 @@ async function linkPhase() {
   await makeAccount(second)
   const passphrase = await signInByPhone(second)
 
-  // asked: a link asks one thing, whether to join its CYFR as the account
-  // signed in; Not now lists nothing.
-  let {w, asked: question} = await given(SETUP_LINK)
-  await answered(w, "no")
-  const declined = await waitFor(() => js(w.webContents, `document.querySelector("#choose").hidden ? null : {said: document.querySelector("#notice").textContent}`), "Connect again")
-  const none = await rows()
-  row("asked", question.words === `Join this CYFR as @${NAME}?` && question.buttons.join() === "Join,Not now" && question.notice === "" && question.others.length === 0 &&
-    declined.said === "" && none.length === 0,
-  "a link asks one thing, whether to join its CYFR as the account signed in, and Not now joins and lists nothing", {question, declined, none})
-
-  // setup_link: Join, and Prism opens at that CYFR's private address, set
-  // up by the person whose app brought its setup token, nothing else asked.
-  ;({w} = await given(SETUP_LINK))
+  // setup_link: Connect at a setup link joins at once, saying whom as, and
+  // Prism opens at that CYFR's private address, set up by the person whose
+  // app brought its setup token, nothing else asked.
   let from = history.length
-  await answered(w, "yes")
+  let {w, said} = await given(SETUP_LINK)
   w = await prismAt(PRIVATE)
   let listed = await rows()
-  row("setup_link", askedSince(from).length === 0 && listed.length === 1 && listed[0].cyfr === PRIVATE && listed[0].name === "CYFR" && listed[0].open,
-    "Join at a setup link opens Prism at a CYFR nobody had set up, with nothing more asked, and the rail lists it", {asked: askedSince(from), listed})
+  row("setup_link", said === `Connecting as @${NAME}\u2026` && askedSince(from).length === 0 && listed.length === 1 && listed[0].cyfr === PRIVATE &&
+    listed[0].name === "CYFR" && listed[0].open,
+  "Connect at a setup link joins as the account signed in, saying so, and opens Prism at a CYFR nobody had set up, with nothing more asked, and the rail lists it",
+  {said, asked: askedSince(from), listed})
 
   // forgotten: Forget, confirmed for the name its row shows and its address,
   // takes it off the rail, with this computer's installation key there.
@@ -95,11 +84,10 @@ async function linkPhase() {
     questions.at(-1).detail.startsWith(`The CYFR at ${PRIVATE} leaves`),
     "Forget names the CYFR, leaves it and takes it off the rail", {question: questions.at(-1)})
 
-  // request: given the link that only reaches it, Join shows this
+  // request: given the link that only reaches it, Connect shows this
   // computer's request to the CYFR's private address, its code and check
   // and its QR code; the rail lists that address.
   ;({w} = await given(LINK))
-  await answered(w, "yes")
   const first = await joinShown(w.webContents)
   listed = await waitFor(async () => (await rows()).some((r) => r.cyfr === PRIVATE) && rows(), "the rail to list the private address")
   row("request", first.cyfr === PRIVATE && /^cyfr-join\/1\/[0-9a-f]{64}$/.test(first.request) &&

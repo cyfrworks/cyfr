@@ -168,19 +168,22 @@ func (srv *Server) read(page Page) (answered, silent bool, lasting string) {
 // termsWithin bounds one reading of the account service's terms.
 const termsWithin = 3 * time.Second
 
-// The five scripts the pages run, each allowed by its hash alone:
+// The six scripts the pages run, each allowed by its hash alone:
 // printing the recovery code, copying this computer's request, closing a
 // confirmation's window once answered, keeping the proof: kept from the
 // answer that hands it over, put in every form, then on to the ticket that
 // answer carries, or the recovery page's code fetched by a POST with it;
-// and showing an unlock under way, its press taking no other and the last
-// refusal gone.
+// showing an unlock under way, its press taking no other and the last
+// refusal gone; and, on the app's sign-in, "Signing you in" in place of
+// the page as a form that signs in is sent, the form kept in the page,
+// hidden, since a form taken out of its page sends nothing.
 const (
-	printScript  = `document.getElementById("print").addEventListener("click",()=>print())`
-	copyScript   = `const c=document.getElementById("copy");c.addEventListener("click",()=>navigator.clipboard.writeText(document.getElementById("request").textContent).then(()=>{c.textContent="Copied"},()=>{c.textContent="Select the request and copy it"}))`
-	closeScript  = `setTimeout(()=>window.close(),4000)`
-	unlockScript = `const u=document.getElementById("unlock");u.addEventListener("submit",()=>{for(const n of document.querySelectorAll(".notice"))n.remove();const b=u.querySelector("button");b.disabled=true;b.textContent="Unlocking\u2026"})`
-	keepScript   = `const m=document.querySelector("main").dataset,s=sessionStorage;if(m.proof)s.setItem("proof",m.proof);const p=s.getItem("proof")||"";for(const e of document.getElementsByName("proof"))e.value=p;const r=document.getElementById("reveal");if(m.to)location.replace(m.to);else if(p&&r)r.submit()`
+	printScript   = `document.getElementById("print").addEventListener("click",()=>print())`
+	copyScript    = `const c=document.getElementById("copy");c.addEventListener("click",()=>navigator.clipboard.writeText(document.getElementById("request").textContent).then(()=>{c.textContent="Copied"},()=>{c.textContent="Select the request and copy it"}))`
+	closeScript   = `setTimeout(()=>window.close(),4000)`
+	unlockScript  = `const u=document.getElementById("unlock");u.addEventListener("submit",()=>{for(const n of document.querySelectorAll(".notice"))n.remove();const b=u.querySelector("button");b.disabled=true;b.textContent="Unlocking\u2026"})`
+	signingScript = `const t=document.getElementById("signing");if(t)for(const f of document.querySelectorAll("form[data-signing]"))f.addEventListener("submit",()=>{const m=document.querySelector("main");for(const e of m.children)e.hidden=true;m.append(t.content.cloneNode(true))})`
+	keepScript    = `const m=document.querySelector("main").dataset,s=sessionStorage;if(m.proof)s.setItem("proof",m.proof);const p=s.getItem("proof")||"";for(const e of document.getElementsByName("proof"))e.value=p;const r=document.getElementById("reveal");if(m.to)location.replace(m.to);else if(p&&r)r.submit()`
 )
 
 func hash(s string) string {
@@ -189,7 +192,7 @@ func hash(s string) string {
 }
 
 func (srv *Server) policy() string {
-	return "default-src 'none'; script-src " + hash(printScript) + " " + hash(copyScript) + " " + hash(closeScript) + " " + hash(keepScript) + " " + hash(unlockScript) +
+	return "default-src 'none'; script-src " + hash(printScript) + " " + hash(copyScript) + " " + hash(closeScript) + " " + hash(keepScript) + " " + hash(unlockScript) + " " + hash(signingScript) +
 		"; style-src " + hash(srv.Shell.cfg.Style) + "; img-src data:; form-action 'self' " + srv.homeOrigin() +
 		"; frame-ancestors 'none'; base-uri 'none'"
 }
@@ -273,7 +276,16 @@ func (srv *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 var reads = map[string]func(srv *Server, w http.ResponseWriter, r *http.Request){
 	"/": func(srv *Server, w http.ResponseWriter, r *http.Request) {
 		v := srv.Shell.shownView()
+		if in := srv.Shell.cfg.SignIn; in != nil && in.Underway != nil && in.Underway() && (v.Page == PageSetup || v.Page == PageEnroll) {
+			srv.page(w, pageData{View: v, Signing: true})
+			return
+		}
 		way := srv.wayOn(v, r.URL.Query().Get("way"))
+		if way == "" && v.Again && v.Page == PageSetup {
+			// The passkey's page ended without signing in: the page it was
+			// begun on shows again.
+			way = srv.wayOn(v, WaySignIn)
+		}
 		if srv.Reachable == nil && way == WayNew {
 			// Reading the account service's configuration changes nothing:
 			// it names the terms the page asks to be accepted. A screen's
@@ -360,9 +372,14 @@ var actions = map[string]action{
 		srv.drawn(ctx, w, r, f, srv.Shell.drawPassphrase(ctx))
 	}},
 	"/window": {signIn: true, run: func(ctx context.Context, srv *Server, w http.ResponseWriter, r *http.Request, f form) {
-		if way := string(f.get("way")); way == WayPasskey || way == WayRecovery {
-			srv.Shell.window(ctx, way, f.get("secret"), f.get("again"))
-		}
+		srv.Shell.window(ctx, f.get("proof"))
+		srv.onward(ctx, w, r, f, "")
+	}},
+	// The recovery code typed on the sign-in page, which this request alone
+	// carries: no page shows it again, no address holds it, and it is erased
+	// as the request ends.
+	"/code": {signIn: true, run: func(ctx context.Context, srv *Server, w http.ResponseWriter, r *http.Request, f form) {
+		srv.Shell.code(ctx, f.get("code"), f.get("proof"))
 		srv.onward(ctx, w, r, f, "")
 	}},
 	"/return": {signIn: true, run: func(ctx context.Context, srv *Server, w http.ResponseWriter, r *http.Request, f form) {
@@ -552,22 +569,25 @@ func (srv *Server) asking(w http.ResponseWriter, v View, way string, f form) {
 }
 
 // wayOn is way where the page v has a page of its own for it, "" where it has
-// none: the app's sign-in for each of its ways, but those nothing is typed
-// on; a device's setup for getting a name and for adding it to an account;
-// and a device waiting to be added, for getting a name in its place.
+// none: the app's sign-in for getting a name and for signing in, whose page
+// asks the new PIN or passphrase first where nothing is kept under the
+// system's key store, and, once that made the key, shows the ways in at the
+// first page, the approval of another device at a page of its own; a
+// device's setup for getting a name and for adding it to an account; and a
+// device waiting to be added, for getting a name in its place.
 func (srv *Server) wayOn(v View, way string) string {
 	app := srv.Shell.cfg.SignIn != nil
 	var has bool
 	switch {
 	case v.Page == PageEnroll:
-		has = way == WayNew
+		has = way == WayNew && !app || way == WayPhone && app
 	case v.Page != PageSetup || srv.Shell.cfg.KeyElsewhere != "":
 	case way == WayNew:
 		has = true
 	case way == WayPhone:
-		has = !v.Store
-	case way == WayPasskey || way == WayRecovery:
-		has = app && !v.Store
+		has = !app && !v.Store
+	case way == WaySignIn:
+		has = app
 	}
 	if !has {
 		return ""
@@ -703,12 +723,39 @@ type pageData struct {
 	Proof  string
 	To     string
 	Reveal bool
+	// Signing is the app's sign-in saying it signs the person in, as the
+	// passkey's page answered (SignIn.Underway).
+	Signing       bool
+	SigningScript template.JS
+}
+
+// Marked is whether the page is one of the ways into the app (SignIn): it
+// shows the app's mark, says its notice under its heading, and can show
+// "Signing you in".
+func (d pageData) Marked() bool {
+	return d.SignIn != nil && d.SignIn.Leave == nil && (d.Page == PageSetup || d.Page == PageEnroll)
+}
+
+// Back is where the app's sign-in page goes back to: "/" for the ways in
+// from the approval's page, "post" for the first page, giving up whatever
+// the pages were making, and "" from the first page and while signing in.
+func (d pageData) Back() string {
+	switch {
+	case d.SignIn == nil || d.SignIn.Leave != nil || d.Signing:
+		return ""
+	case d.Page == PageSetup && d.Way == "":
+		return ""
+	case d.Page == PageEnroll && d.Way == WayPhone:
+		return "/"
+	}
+	return "post"
 }
 
 func (srv *Server) page(w http.ResponseWriter, d pageData) {
 	v := d.View
 	d.Style, d.SignIn = template.CSS(srv.Shell.cfg.Style), srv.Shell.cfg.SignIn
 	d.Print, d.Copy, d.Close, d.Keep, d.Unlocking = template.JS(printScript), template.JS(copyScript), template.JS(closeScript), template.JS(keepScript), template.JS(unlockScript)
+	d.SigningScript = template.JS(signingScript)
 	d.Digits = v.Kind == holder.KindChip || (v.Kind == "" && v.Chip && !v.Drawn)
 	d.Unwatched, d.Links = srv.Shell.cfg.Unwatched(), srv.Reachable == nil
 	if v.Page == PageSetup {

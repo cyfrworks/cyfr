@@ -327,6 +327,10 @@ type Shell struct {
 	// next one or a lock. The ticket and the recovery code go only to a
 	// request that carries it (holds).
 	proof []byte
+	// again is the app's sign-in page shown again, as the passkey's page
+	// ended without signing anyone in (Ended), until another try or Back;
+	// unused is that page's ending with no passkey used.
+	again, unused bool
 }
 
 // shownState is what a page read draws without mu: the view as a plain
@@ -775,6 +779,10 @@ type View struct {
 	// which the device that approves must show beside the code, and so
 	// are the pages that remove a key whose PIN or passphrase is lost.
 	Service string
+	// Again is the app's sign-in page shown in place of the first, as the
+	// passkey's page ended without signing in, and Unused that it ended
+	// with no passkey used (Shell.Ended).
+	Again, Unused bool
 }
 
 // View is the page the device shows now, and the notice of the last
@@ -914,7 +922,7 @@ func (s *Shell) onThisMachine(v View) View {
 
 // known is the page the shell's state gives. The caller holds the shell.
 func (s *Shell) known() View {
-	v := View{Notice: s.notice}
+	v := View{Notice: s.notice, Again: s.again, Unused: s.unused}
 	if s.terms != nil {
 		v.Terms = s.terms.URL
 		if s.text != nil && s.text.policy == *s.terms {

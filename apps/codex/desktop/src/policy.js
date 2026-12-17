@@ -8,23 +8,23 @@
 // rail and Update CYFR. A content session, in memory and new for each content
 // opened, holds the sign-in or the chooser, and once cyfr opened it the CYFR
 // selected, so no account's pages ever meet what another's left. The account
-// session, in memory, holds the account service's pages that sign the app in,
-// in the account window alone, and is the one session whose user agent names
-// the app.
+// session, in memory, holds the account service's page that takes a passkey,
+// in a view of its own in the app's window, and is the one session whose user
+// agent names the app.
 
 import {isHome} from "../../../cyfr/assets/account/encoding.js"
 
 export const LOOPBACK = "http://127.0.0.1:7340"
 
-// The account service's pages the account window may show: the one that
-// takes a passkey and the one that takes a recovery code.
-const ACCOUNT_PAGES = ["/account/add", "/account/recover"]
+// The account service's one page the app shows: the one that takes a
+// passkey.
+const ACCOUNT_PAGE = "/account/add"
 
-/** The account window's store. */
+/** The passkey page's store. */
 export const ACCOUNT_STORE = "cyfr-account"
 
 /**
- * What the account window's user agent holds beside the engine's, by which
+ * What the passkey page's user agent holds beside the engine's, by which
  * the account service's page knows the app (tests/fixtures/app_sign_in.json,
  * user_agents): no other session holds it.
  */
@@ -149,7 +149,7 @@ function cyfrsOwn(u, prefix) {
  * does Settings, to the account service's pages. The
  * device's own pages (devicePage) link out too, to the terms a new account
  * accepts. No other page, the chooser's above all, opens anything outside
- * the app, and none opens the account window.
+ * the app, and none opens the passkey's page.
  */
 export function contentOpen(address, state, by = "") {
   const u = parse(address)
@@ -189,26 +189,26 @@ const loopbackHost = (host) => {
 }
 
 /**
- * Whether `address` is one cyfr may have the account window opened at: one of
- * the account service's two pages at an https origin, with the app's fragment
- * for one attempt and no query. cyfr composes it (internal/desktop/signin.go
- * openFragment), and main is told it by cyfr alone.
+ * Whether `address` is one cyfr may have the passkey's page opened at: the
+ * account service's page that takes a passkey at an https origin, with the
+ * app's fragment for one attempt and no query. cyfr composes it
+ * (internal/desktop/signin.go openFragment), and main is told it by cyfr
+ * alone.
  */
 export function accountOpens(address) {
   const u = parse(address)
-  return !!u && u.protocol === "https:" && !u.username && !u.password && u.search === "" && ACCOUNT_PAGES.includes(u.pathname) &&
+  return !!u && u.protocol === "https:" && !u.username && !u.password && u.search === "" && u.pathname === ACCOUNT_PAGE &&
     u.hash.startsWith("#app=1&attempt=")
 }
 
-// Whether `u` is one of the account pages at the origin the account window
-// was opened at.
+// Whether `u` is that page at the origin the passkey's page was opened at.
 const accountPage = (u, opened) => !!u && u.origin === parse(opened)?.origin && !u.username && !u.password && u.search === "" &&
-  ACCOUNT_PAGES.includes(u.pathname)
+  u.pathname === ACCOUNT_PAGE
 
 /**
- * Whether the account window, opened at `opened`, may load `address` in its
- * top frame: one of the two pages at that origin with that very fragment, so
- * the attempt's own, and no other address, whoever asks.
+ * Whether the passkey's page, opened at `opened`, may load `address` in its
+ * top frame: that page at that origin with that very fragment, so the
+ * attempt's own, and no other address, whoever asks.
  */
 export function accountLoad(address, opened) {
   const u = parse(address)
@@ -216,13 +216,13 @@ export function accountLoad(address, opened) {
 }
 
 /**
- * The fragment the account window's page, opened at `opened`, ended at, as
- * its address `address` says it (tests/fixtures/app_sign_in.json, dones), or
- * null where it did not end.
+ * The fragment the passkey's page, opened at `opened`, ended at, as its
+ * address `address` says it (tests/fixtures/app_sign_in.json, dones and
+ * nones), or null where it did not end.
  */
 export function accountDone(address, opened) {
   const u = parse(address)
-  return accountPage(u, opened) && u.hash.startsWith("#done=") ? u.hash.slice(1) : null
+  return accountPage(u, opened) && (u.hash.startsWith("#done=") || u.hash.startsWith("#none&")) ? u.hash.slice(1) : null
 }
 
 /**
@@ -266,7 +266,7 @@ const PASSKEYS_DENIED = "publickey-credentials-get=(), publickey-credentials-cre
  * keeps them, for the documents made of them. Content documents, frames
  * among them, deny both passkey calls, with any feature they named first
  * kept, and run no worker, so only a document's own response makes one.
- * The account window's documents frame nothing, and each response of that
+ * The passkey page's documents frame nothing, and each response of that
  * session says so: the account pages' service worker makes a document of
  * what it fetched or kept, which the engine calls no document. Each adds
  * to the document's own policies, which keep restricting it.

@@ -13,10 +13,10 @@
 // CYFRs, in a view of its own at the window's left, once someone is signed
 // in, and the content beside it,
 // in a view that is replaced whenever what it shows changes owner, with a
-// memory-only session new each time. The account is the app's: the account
-// service's page signs it in, once, in the account window, and from then on
-// cyfr opens each CYFR under this computer's key and answers the address main
-// loads.
+// memory-only session new each time. The account is the app's: the sign-in
+// signs it in once, the account service's passkey page shown in place of the
+// content where a passkey does, and from then on cyfr opens each CYFR under
+// this computer's key and answers the address main loads.
 
 import {spawn} from "node:child_process"
 import {randomBytes} from "node:crypto"
@@ -31,7 +31,7 @@ import {ACCOUNT_STORE, APP_AGENT, LOCALHOST_IS_IPV4, LOOPBACK, accountLoad, docu
 import {ABORTED, DEPARTURE_MS, atChooser, initial, routeOf, step} from "./states.js"
 
 const READY_WITHIN_MS = 20_000
-/** How long the account window's page has to load before the person is told it did not. */
+/** How long the passkey's page has to load before the person is told it did not. */
 export const ACCOUNT_WITHIN_MS = 20_000
 /** How long a killed cyfr has to exit before a fresh one starts all the same. */
 export const RESTART_WAIT_MS = 5_000
@@ -161,7 +161,7 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
   let contentSession = null
   let routed = Promise.resolve(true) // whether contentSession took the last route it was given
   const children = new Set() // the content's confirmation windows
-  let accountWindow = null
+  let accountView = null // the passkey's page, shown in the content's place
   let updateWindow = null // Update CYFR's window, over the content
   let generation = 0
   // Every page closed and not yet gone, and the sessions it used, which a
@@ -357,7 +357,7 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
     ses.setDisplayMediaRequestHandler((_request, callback) => callback({}))
   }
 
-  // The account window's store, given its rules before anything loads in it,
+  // The passkey page's store, given its rules before anything loads in it,
   // once. Its user agent names the app, and no other's does.
   let accountStore = null
   function accountSession() {
@@ -462,7 +462,7 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
   // rail is the part that last held the keyboard only when they pressed or
   // typed in it (openRail).
   function keyboardBack() {
-    const part = keyboardHeld === "rail" && rail ? rail : content
+    const part = keyboardHeld === "rail" && rail ? rail : accountView ?? content
     if (part && !part.webContents.isDestroyed()) part.webContents.focus()
   }
   function keyboardToContent() {
@@ -480,6 +480,7 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
     const {height} = frame.getContentBounds()
     if (rail) rail.setBounds({x: 0, y: 0, width: RAIL, height})
     if (content) content.setBounds(contentRect())
+    if (accountView) accountView.setBounds(contentRect())
   }
   // A window over the content: centred in its rectangle, on the screen.
   function overContent(width, height) {
@@ -742,39 +743,41 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
     }))
   }
 
-  // The account window at `address`, in place of one open: the account
-  // service's page that signs the app in (states.js opening). Closed by the
-  // person, or a page of its failed, lost or not loaded in ACCOUNT_WITHIN_MS,
-  // the opening ends; main's own close tells nothing.
+  // The passkey's page at `address`, in the app's window in place of what the
+  // content shows: the account service's page that signs the app in
+  // (states.js opening), in a view and a store of its own, from which no page
+  // of the app's is reachable. It is given the keyboard, since the page asks
+  // for the passkey as it opens and the engine asks only for a page that holds
+  // it. A page of it that failed, was lost or did not load in
+  // ACCOUNT_WITHIN_MS ends the opening; main's own close tells nothing.
   function openAccount(address) {
     ensureFrame()
     closeAccount()
-    const w = window(accountSession(), {...overContent(520, 560), parent: frame, title: "Sign in to CYFR"}, (w) => {
-      const failed = () => {
-        if (accountWindow === w) on({type: "account-failed"})
-      }
-      // From the window's making, and from each load in it.
-      let late = setTimeout(failed, ACCOUNT_WITHIN_MS)
-      const waits = (again) => {
-        clearTimeout(late)
-        if (again) late = setTimeout(failed, ACCOUNT_WITHIN_MS)
-      }
-      w.webContents.on("did-start-navigation", (details) => {
-        if (details.isMainFrame && !details.isSameDocument) waits(true)
-      })
-      w.webContents.on("did-finish-load", () => waits(false))
-      w.on("closed", () => waits(false))
-      return {failed: closingLoad(failed), lost: failed}
-    })
-    accountWindow = w
-    const contents = w.webContents
-    const heard = (event) => accountWindow === w ? on(event) : {allow: false}
+    if (content) dropContent()
+    const v = new WebContentsView({webPreferences: {...SECURE, session: accountSession()}})
+    accountView = v
+    const contents = v.webContents
+    const heard = (event) => accountView === v ? on(event) : {allow: false}
+    const failed = () => heard({type: "account-failed"})
+    // From the view's making, and from each load in it.
+    let late = setTimeout(failed, ACCOUNT_WITHIN_MS)
+    const waits = (again) => {
+      clearTimeout(late)
+      if (again) late = setTimeout(failed, ACCOUNT_WITHIN_MS)
+    }
     // Every navigation of the top frame, however it began (the page's own,
     // main's load or reload, a history move, a change of fragment), starts
     // here: the one reader decides it, and a refused one ends the opening.
     contents.on("did-start-navigation", (details) => {
+      if (details.isMainFrame && !details.isSameDocument) waits(true)
       if (details.isMainFrame) heard({type: "account-started", url: details.url})
     })
+    contents.on("did-finish-load", () => {
+      waits(false)
+      if (accountView === v) contents.focus()
+    })
+    contents.once("destroyed", () => waits(false))
+    ends(contents, {failed: closingLoad(failed), lost: failed})
     // What that event cannot do: cancel a navigation before its request is
     // sent. The engine raises these for the page's own navigations, a
     // redirect and a frame's alone.
@@ -790,15 +793,20 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
     contents.on("did-navigate-in-page", (_event, url, isMainFrame) => {
       if (isMainFrame) heard({type: "account-landed", url})
     })
+    contents.on("will-attach-webview", (event) => event.preventDefault())
     contents.setWindowOpenHandler(() => ({action: "deny"}))
-    w.on("closed", () => heard({type: "account-gone"}))
-    w.loadURL(address).catch(() => {})
+    frame.contentView.addChildView(v)
+    layout()
+    contents.focus()
+    contents.loadURL(address).catch(() => {})
   }
 
   function closeAccount() {
-    const w = accountWindow
-    accountWindow = null
-    if (w && !w.isDestroyed()) w.destroy()
+    const v = accountView
+    accountView = null
+    if (!v) return
+    if (frame && !frame.isDestroyed()) frame.contentView.removeChildView(v)
+    if (!v.webContents.isDestroyed()) v.webContents.close()
   }
 
   function message(text) {
@@ -873,9 +881,8 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
       .then(release(() => on({type: "parted", id})), () => {})
   }
 
-  // The passkey picker of the account window's page: a request that
-  // offers one account is answered with it, and among several the person
-  // picks.
+  // The passkey picker of the passkey's page: a request that offers one
+  // account is answered with it, and among several the person picks.
   function chooseAccount(event, details, callback) {
     event.preventDefault()
     let answered = false
@@ -884,16 +891,16 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
       answered = true
       callback(id ?? null)
     }
-    const w = accountWindow
+    const v = accountView
     const current = () => {
-      const [top, f] = [w && !w.isDestroyed() && w === accountWindow ? w.webContents.mainFrame : null, details.frame]
+      const [top, f] = [v && !v.webContents.isDestroyed() && v === accountView ? v.webContents.mainFrame : null, details.frame]
       return !!state.opening && !!top && !!f && f.processId === top.processId && f.routingId === top.routingId &&
         accountLoad(f.url, state.opening.url)
     }
     if (!current() || details.relyingPartyId !== parse(state.opening.url).hostname || details.accounts.length === 0) return answer(null)
     if (details.accounts.length === 1) return answer(details.accounts[0].credentialId)
     const names = details.accounts.map((a) => a.displayName || a.name || "A passkey")
-    dialog.showMessageBox(w, {
+    dialog.showMessageBox(frame, {
       type: "question", title: "CYFR", message: "Sign in as",
       buttons: [...names, "Cancel"], cancelId: names.length, defaultId: 0, noLink: true
     }).then(({response}) => answer(current() && response < names.length ? details.accounts[response].credentialId : null), () => answer(null))

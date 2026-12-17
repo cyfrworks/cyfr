@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 #
-# The app's account window against a real CYFR whose account service is
+# The app's passkey page and recovery code against a real CYFR whose account service is
 # another origin (../README.md): this folder's proof.js, launched once by
 # ../launch.sh.
 #

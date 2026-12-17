@@ -311,7 +311,7 @@ test("a CYFR selected last that does not open says why, and Try again presses it
 // beside what it said; on a box's screen the person presses Try again.
 const SILENT = {cyfr: HOME, error: `The CYFR at ${HOME} did not answer.`, retry: true}
 const KEPT = ["/bootstrap/connect", {address: HOME, kept: true}]
-const shownOf = ($) => ["choose", "wait", "road", "ask", "join", "setup", "reach", "reopen"].filter((id) => !$(id).hidden)
+const shownOf = ($) => ["choose", "wait", "road", "join", "setup", "reach", "reopen"].filter((id) => !$(id).hidden)
 
 test("in the app a CYFR kept is opened with its name alone on the page, and one that does not answer is tried again every three seconds until it opens, whichever way its press came", async () => {
   for (const [state, hash, next] of [[{cyfr: HOME, resume: HOME, name: "The studio"}, APP, undefined], [{name: "The studio"}, `${APP}&connect=${encodeURIComponent(HOME)}`, HOME]]) {
@@ -499,7 +499,7 @@ const PAGES_WAYS = {
   "a confirmation window's navigation": (url) => at(url, LOOPBACK + "/confirm?ref=c", {window: "child"}),
   "a confirmation window's redirect": (url) => at(url, LOOPBACK + "/confirm?ref=c", {window: "child", redirect: true}),
   "a confirmation window's frame": (url) => at(url, LOOPBACK + "/confirm?ref=c", {window: "child", target: "frame"}),
-  "the account window's navigation": (url) => ({type: "account-navigate", url, target: "top"})
+  "the passkey page's navigation": (url) => ({type: "account-navigate", url, target: "top"})
 }
 
 // The chooser's address as a page could write it, in each spelling cyfr
@@ -1167,7 +1167,7 @@ test("a link's CYFR not letting this computer in shows its request and asks agai
   $("connect").fire("submit")
   await settled()
   assert.deepEqual(went.asked, [["/bootstrap/connect", {address: LINK}]])
-  assert.deepEqual([$("join").hidden, $("choose").hidden, $("ask").hidden], [false, true, true])
+  assert.deepEqual([$("join").hidden, $("choose").hidden], [false, true])
   assert.equal($("joining").textContent, PRIVATE)
   assert.equal($("request").textContent, join.join.request)
   assert.equal($("code").textContent, "0123 4567 89ab cdef")
@@ -1192,41 +1192,31 @@ test("a link's CYFR not letting this computer in shows its request and asks agai
   assert.deepEqual([$("join").hidden, $("choose").hidden], [true, false])
 })
 
-// A link's CYFR that never admitted this computer is joined on the person's
-// yes alone: cyfr answers whom it would be joined as (joining), and the page
-// asks, the link sent to no CYFR before the yes.
-test("a link's CYFR is joined only on the person's yes, asked with whom they join it as: Not now sends nothing more", async () => {
+// A link's CYFR is joined at its Connect, the person's own press, with
+// nothing asked after it: while it works the page says, as text, the account
+// it joins as, which cyfr's first read names; an address typed says only that
+// it connects.
+test("a link's Connect joins at once, saying whom it joins as while it works", async () => {
   const LINK = "cyfr://link/1/4000/tcabc"
   const PRIVATE = "http://h-xeypbemm44chehc5.localhost:4000"
-  const question = {cyfr: PRIVATE, joining: "@ada <b>"}
   const join = {cyfr: PRIVATE, join: {request: "cyfr-join/1/" + "ab".repeat(32), code: "0123456789abcdef", check: "fedcba98", size: 29, path: "M4 4h1v1h-1z"}}
-  const asks = async (...answers) => {
-    const shown = await chooser("", {}, OPEN, APP, {setup: {"/bootstrap/connect": [question, ...answers]}})
-    shown.$("address").value = LINK
-    shown.$("connect").fire("submit")
-    await settled()
-    assert.deepEqual(shown.went.asked, [["/bootstrap/connect", {address: LINK}]])
-    assert.deepEqual([shown.$("ask").hidden, shown.$("choose").hidden, shown.$("join").hidden], [false, true, true])
-    assert.equal(shown.$("me").textContent, "@ada <b>", "as text")
-    assert.deepEqual([shown.$("notice").textContent, shown.went.timers], ["", []], "it waits for the person")
-    return shown
-  }
-  const yes = await asks(join, OPEN)
-  yes.$("yes").fire("click")
+  let answer
+  const {$, went} = await chooser("", {account: "@ada <b>"}, OPEN, APP, {setup: {"/bootstrap/connect": [new Promise((resolve) => { answer = resolve })]}})
+  $("address").value = LINK
+  $("connect").fire("submit")
   await settled()
-  assert.deepEqual(yes.went.asked.at(-1), ["/bootstrap/connect", {address: LINK, join: true}])
-  assert.deepEqual([yes.$("ask").hidden, yes.$("join").hidden], [true, false], "its request, until it lets this computer in")
-  assert.equal(await wait(yes.went), 3000)
-  assert.deepEqual(yes.went.asked.at(-1), ["/bootstrap/connect", {again: true, address: LINK, join: true}])
-  assert.deepEqual([yes.went.timers, yes.went.byItself], [[], []], "and then it is main's to show")
+  assert.deepEqual(went.asked, [["/bootstrap/connect", {address: LINK}]], "the press is the yes: nothing else is sent")
+  assert.equal($("notice").textContent, "Connecting as @ada <b>\u2026", "as text")
+  assert.ok(!page.includes("Not now") && !page.includes("Join this CYFR"), "the page asks no question")
+  answer(join)
+  await settled()
+  assert.deepEqual([$("join").hidden, $("choose").hidden], [false, true], "its request, until it lets this computer in")
 
-  const no = await asks()
-  no.$("no").fire("click")
+  const typed = await chooser("", {account: "@ada"}, OPEN, APP, {setup: {"/bootstrap/connect": [new Promise(() => {})]}})
+  typed.$("address").value = "cyfr.example.com"
+  typed.$("connect").fire("submit")
   await settled()
-  assert.equal(no.went.asked.length, 1, "nothing more is sent")
-  assert.deepEqual([no.$("ask").hidden, no.$("choose").hidden], [true, false])
-  assert.equal(no.$("notice").textContent, "")
-  assert.equal(no.$("address").value, LINK, "the link stays in the field, to connect again")
+  assert.equal(typed.$("notice").textContent, "Connecting\u2026")
 })
 
 test("a request the clipboard refuses says so, to copy it by hand", async () => {

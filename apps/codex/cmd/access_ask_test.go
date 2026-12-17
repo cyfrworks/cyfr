@@ -157,7 +157,7 @@ func TestTheQuestionOfAnotherWayInEndsOnAnInterrupt(t *testing.T) {
 	s := newAccessProject(t)
 	in, asked := blockAfter(t)
 	askInput = in
-	err := interruptAt(t, asked, func(ctx context.Context) error { return askWayIn(ctx, &bytes.Buffer{}, "No", true) })
+	err := interruptAt(t, asked, func(ctx context.Context) error { return askWayIn(ctx, &bytes.Buffer{}, "No", "", true) })
 	wantInterrupted(t, err, "Interrupted; how CYFR is reached was not changed.")
 	if len(s.switches) != 0 {
 		t.Errorf("the interrupted question switched %+v", s.switches)
