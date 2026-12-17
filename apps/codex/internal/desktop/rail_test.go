@@ -11,12 +11,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
-	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/cyfr/codex/internal/account"
+	"github.com/cyfr/codex/internal/account/accounttest"
 	"github.com/cyfr/codex/internal/shell"
 )
 
@@ -79,20 +80,17 @@ func TestTheRailsReadTokenChangesNothing(t *testing.T) {
 	}
 }
 
-// The rail's page as it is served, before any script of it runs, offers
-// Set up and Update on a desktop, and on a box's screen offers neither:
-// its first paint, before the list answers, shows nothing the box never
-// offers.
-func TestABoxsRailOffersNoSetUpBeforeItsListAnswers(t *testing.T) {
-	desktop := newApp(t, t.TempDir(), offline()).get("/rail/").Body.String()
-	box := newOnBox(t).get("/rail/").Body.String()
-	for _, way := range []string{"setup", "update"} {
-		shown := regexp.MustCompile(`<li( hidden)?><a class="way" id="` + way + `"`)
-		if got := shown.FindStringSubmatch(desktop); got == nil || got[1] != "" {
-			t.Errorf("a desktop's rail offers no %s: %q", way, got)
-		}
-		if got := shown.FindStringSubmatch(box); got == nil || got[1] != " hidden" {
-			t.Errorf("a box's rail offers %s before its list answers: %q", way, got)
+// The rail's page as it is served, before any script of it runs, one for
+// the app and for a box's screen, offers no Set up, and Update as a row of
+// the list only once a box's list says it is unlocked (rail.js): in the app
+// Update is the foot's and the person's menu's, the foot holding it from the
+// first paint, with nobody signed in too.
+func TestTheRailsPageOffersNoSetUpAndUpdateAtItsFoot(t *testing.T) {
+	for name, page := range map[string]string{"the app": newApp(t, t.TempDir(), offline()).get("/rail/").Body.String(),
+		"a box": newOnBox(t).get("/rail/").Body.String()} {
+		if strings.Contains(page, `id="setup"`) || !strings.Contains(page, `<li hidden><a class="way" id="update"`) ||
+			!strings.Contains(page, `<a href="/rail/update" id="updates">Update CYFR</a>`) {
+			t.Errorf("%s's rail as served:\n%s", name, page)
 		}
 	}
 }
@@ -359,4 +357,99 @@ func TestAForgottenFolderPressAsksNoServer(t *testing.T) {
 	}
 	a.quiet(t)
 	b.quiet(t)
+}
+
+// Main is told whether the list of CYFRs of the account signed in holds any,
+// in the hold that changed it: never before its ready (Readied), at that
+// ready where it holds one, then as the first CYFR comes and the last goes,
+// a sign-out and the next sign-in among them, nothing in between, and
+// nothing once cyfr ends. With nobody signed in it holds none, main's own
+// first state.
+func TestMainIsToldWhetherTheListHoldsAny(t *testing.T) {
+	accounts := accounttest.New(t)
+	a := signingApp(t, accounts, t.TempDir(), false)
+	ada := newPerson(t, accounts, "ada")
+	heard := func(want string) {
+		t.Helper()
+		select {
+		case m := <-a.toldList:
+			if m.Type != want {
+				t.Fatalf("main heard %s, want %s", m.Type, want)
+			}
+		default:
+			t.Fatalf("main heard nothing, want %s", want)
+		}
+	}
+	none := func() {
+		t.Helper()
+		select {
+		case m := <-a.toldList:
+			t.Fatalf("main heard %s", m.Type)
+		default:
+		}
+	}
+	const one, two = "https://one.example.com", "https://two.example.com"
+	a.signInBy(t, accounts, ada)
+	a.open(t, one)
+	none() // before its ready
+	a.Readied()
+	heard(TypeListed)
+	a.Leave(1)
+	a.next(t)
+	a.next(t)
+	a.open(t, two)
+	none()
+	a.SignOut()
+	a.next(t)
+	heard(TypeUnlisted)
+	a.signInBy(t, accounts, ada)
+	heard(TypeListed)
+	for _, home := range []string{one, two} {
+		a.Forget(home)
+	}
+	heard(TypeUnlisted)
+	a.End()
+	a.mu.Lock()
+	a.changed()
+	a.mu.Unlock()
+	none()
+}
+
+// Whose list it is, the list and the number of its change are one reading:
+// a read of one account's list that is held while that account signs out,
+// and another signs in or nobody does, answers the list of whoever is signed
+// in at its answer, under their name, never the first's.
+func TestTheRailNeverShowsOneAccountsListUnderAnothersName(t *testing.T) {
+	accounts := accounttest.New(t)
+	ana, bea := newPerson(t, accounts, "ana"), newPerson(t, accounts, "bea")
+	was := readList
+	t.Cleanup(func() { readList = was })
+	for _, then := range []string{"@bea", ""} {
+		a := signingApp(t, accounts, t.TempDir(), false)
+		a.signInBy(t, accounts, ana)
+		a.open(t, "https://ana.example.com")
+		held, release := make(chan struct{}), make(chan struct{})
+		var once sync.Once
+		readList = func(h shell.Homes) (shell.HomeList, error) {
+			l, err := was(h)
+			once.Do(func() {
+				close(held)
+				<-release
+			})
+			return l, err
+		}
+		got := make(chan railList, 1)
+		go func() { got <- a.railNow() }()
+		<-held
+		a.SignOut()
+		a.next(t)
+		if then != "" {
+			a.signInBy(t, accounts, bea)
+		}
+		close(release)
+		if l := <-got; l.Account != then || len(l.CYFRs) != 0 {
+			t.Errorf("held across a sign-out, then %q: the rail answered %q with %+v", then, l.Account, l.CYFRs)
+		}
+		readList = was
+	}
 }

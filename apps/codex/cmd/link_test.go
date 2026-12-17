@@ -63,7 +63,7 @@ func linkSaid(t *testing.T, line, text string) string {
 }
 
 const (
-	linkLine       = "In the CYFR app, press Connect, then scan this code or paste the link:"
+	linkLine       = "In the CYFR app, under Connect to CYFR Server, scan this code or paste the link:"
 	linkSetupToken = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 	linkSecret     = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
 	notSetUp       = "[Cyfr] Not set up: no one is set up on this CYFR yet. Its first person, who administers it, opens the setup link.\n"
@@ -582,7 +582,7 @@ func addressBreaks() string {
 		breaks += "  " + strconv.Itoa(i+1) + ". " + change + "\n"
 	}
 	return breaks + access.AccountsUnchanged + "\n" +
-		"On this computer, the CYFR app and the box's screen send nothing more to the old address: press Connect, then choose this CYFR again, on a box's screen This box, to open it at the new one.\n"
+		"On this computer, the CYFR app and the box's screen send nothing more to the old address: press this CYFR in the list, on a box's screen This box, to open it at the new one.\n"
 }
 
 // `cyfr access status` says whether the link is on, and with it on no

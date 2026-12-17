@@ -128,8 +128,8 @@ defmodule PrismWeb.TipsLive do
         <p :if={@context.platform_admin}>
           While CYFR has no browser address, an invitation link for a browser opens only on this
           computer: <code>cyfr access</code>
-          gives it one. Someone who uses the CYFR app pastes the same link into its Connect, or
-          shows it the QR code.
+          gives it one. Someone who uses the CYFR app pastes the same link under Connect to CYFR
+          Server, or shows it the QR code.
         </p>
       </.tip>
 

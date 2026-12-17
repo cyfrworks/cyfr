@@ -2220,12 +2220,12 @@ func (s *Shell) dropInvitation() {
 // Uninvited follows the refusal of a device's first hello that brought
 // no setup token and no invitation, at a CYFR reached by its link: what a
 // newcomer does next.
-const Uninvited = "If you were sent an invitation link, paste it in Connect."
+const Uninvited = "If you were sent an invitation link, paste it under Connect to CYFR Server."
 
 // SetUpAlready follows the refusal of a first hello that brought a setup
 // link's token, at a CYFR reached by that link: its entry in the app's
 // list opens with the link alone (desktop's connect).
-const SetUpAlready = "If this CYFR is set up already, press Connect on the left, then press this CYFR in the list: it opens without the setup link."
+const SetUpAlready = "If this CYFR is set up already, press it in the list: it opens without the setup link."
 
 // admission is the capability a first hello brings and the transport it
 // goes by: once this CYFR admitted this device, the invitation's code it

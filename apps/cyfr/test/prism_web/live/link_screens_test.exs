@@ -79,7 +79,9 @@ defmodule PrismWeb.LinkScreensTest do
 
       terms = view |> element(~s([data-test="invitation-terms"])) |> render() |> words()
       assert terms =~ ~r/^It works once, until .+, and only for @ada\. /
-      assert terms =~ "In the CYFR app: Connect, then paste the link or show the code."
+
+      assert terms =~
+               "In the CYFR app, under Connect to CYFR Server, scan this code or paste the link."
 
       link = view |> element(~s([data-test="invitation-link"])) |> render() |> text()
       assert String.starts_with?(link, @link <> "/invite#")

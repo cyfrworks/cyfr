@@ -108,7 +108,7 @@ export async function signInWays() {
 
 /** The app signed in: its rail, with the account at its foot, and the chooser. Answers the chooser's content. */
 export async function signedIn() {
-  await waitFor(async () => rail() && js(rail().webContents, `!document.querySelector("#account").parentElement.hidden`), "the rail, signed in")
+  await waitFor(async () => rail() && js(rail().webContents, `!document.querySelector("#signout").hidden`), "the rail, signed in")
   return contentAt((u) => atBootstrap(u) || atHome(u), "the app signed in")
 }
 
@@ -171,9 +171,9 @@ export async function returnAs(name, passphrase) {
   return signedIn()
 }
 
-/** Sign out, at the rail's foot: its menu's one item, picked by the proof's stand-in for the person. */
+/** Sign out, on the rail's foot, the list's or the page's. */
 export async function signOut() {
-  await js(rail().webContents, `document.querySelector("#account").click(); 1`)
+  await js(rail().webContents, `document.querySelector("#signout").click(); 1`)
   return signInPage()
 }
 

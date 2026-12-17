@@ -19,11 +19,14 @@ import (
 
 // The rail's one page, style and script, each allowed by its hash alone,
 // files of their own (assets/) that the vocabulary check reads. The page
-// is the app's list of CYFRs beside the open one: main loads it, with the
-// read token in its fragment, in a view of its own beside the content.
+// is the app's list of CYFRs beside the open one, or the foot under the
+// page where the list holds none: main loads it, with the read token in its
+// fragment, in a view of its own, and lays it out as either (states.js).
 // What it does is read the list (/rail/list) and show it; every press is
 // a navigation to an address main alone answers (states.js ACTS), never
-// loaded, so the rail holds no credential that changes anything.
+// loaded, so the rail holds no credential that changes anything. With
+// nobody signed in main loads it with no token: it reads nothing, and its
+// foot offers Update CYFR alone.
 var (
 	//go:embed assets/rail.css
 	railStyle string
@@ -43,13 +46,6 @@ var railPage = `<!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 <title>CYFR</title><style>` + railStyleText + `</style>
 ` + strings.TrimSuffix(railMarkup, "\n") + `<script>` + railScriptText + `</script></html>`
-
-// boxRailPage is the rail on a box's screen (Service.Box), whose first
-// paint, before its list answers, offers no Set up and no Update: a box
-// sets nothing up, and offers Update only once its list says the box is
-// unlocked (rail.js).
-var boxRailPage = strings.NewReplacer(`<li><a class="way" id="setup"`, `<li hidden><a class="way" id="setup"`,
-	`<li><a class="way" id="update"`, `<li hidden><a class="way" id="update"`).Replace(railPage)
 
 // RailURL is the rail's address main loads, the read token in its
 // fragment, which no request carries but the rail's own reads.
@@ -101,11 +97,7 @@ func (s *Service) rail(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method == http.MethodGet && r.URL.Path == "/rail/" {
 		h.Set("Content-Type", "text/html; charset=utf-8")
-		page := railPage
-		if s.Box != "" {
-			page = boxRailPage
-		}
-		_, _ = io.WriteString(w, page)
+		_, _ = io.WriteString(w, railPage)
 		return
 	}
 	if r.URL.Path != "/rail/list" || r.Method != http.MethodPost {
@@ -163,11 +155,42 @@ func (s *Service) rail(w http.ResponseWriter, r *http.Request) {
 // first, whatever the list holds, an unreadable list too: the CYFR its
 // folder names at this reading (boxAt), no address where that cannot be
 // read.
+//
+// Whose list it is, the list and the number of its change are one reading:
+// whose is taken first, with the number, and where somebody signed in or
+// out, or the list changed, while the file was read, it is read again. A
+// change of account is a change of that number (changed), so no answer
+// carries one account's list under another's name or number.
 func (s *Service) railNow() railList {
-	box, _ := s.boxAt()
-	list, err := s.homes().Load()
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	for {
+		s.mu.Lock()
+		seq, who := s.listed, s.who
+		s.mu.Unlock()
+		box, _ := s.boxAt()
+		list, err := shell.HomeList{}, error(nil)
+		switch {
+		case s.Box != "":
+			list, err = readList(s.Homes)
+		case who != nil:
+			list, err = readList(s.Accounts.homes(who.rec.Identifier))
+		}
+		s.mu.Lock()
+		if s.listed != seq || s.who != who {
+			s.mu.Unlock()
+			continue
+		}
+		out := s.railOf(list, err, box)
+		s.mu.Unlock()
+		return out
+	}
+}
+
+// readList reads a list of CYFRs, which a test stands in for to hold a read.
+var readList = shell.Homes.Load
+
+// railOf is list, read for the account signed in now, or err, as the rail
+// shows it, under s.mu.
+func (s *Service) railOf(list shell.HomeList, err error, box string) railList {
 	out := railList{CYFRs: []RailCYFR{}, Seq: s.listed + 1, Locked: s.Box != "" && s.boxLocked()}
 	if s.who != nil {
 		out.Account = s.who.called()
@@ -197,6 +220,42 @@ func (s *Service) railNow() railList {
 	return out
 }
 
+// Readied is main's ready queued, in the app: from now on main is told, in
+// the hold that changes it, whether the list of CYFRs of the account signed
+// in holds any (tellList), and now where it does, main's own first state
+// being that it holds none.
+func (s *Service) Readied() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.Box != "" {
+		return
+	}
+	s.listing = TypeUnlisted
+	s.tellList()
+}
+
+// tellList tells main, under s.mu, whether the list of CYFRs of the account
+// signed in holds any, where that changed since it was told last
+// (TypeListed, TypeUnlisted): in the hold that changed it, so in its place
+// among the other messages, after ready (Readied) and never once cyfr ends.
+// With nobody signed in it holds none, and a list that cannot be read is
+// told as one that does: the rail then says why.
+func (s *Service) tellList() {
+	if s.listing == "" || s.ended {
+		return
+	}
+	typ := TypeUnlisted
+	if s.who != nil {
+		if list, err := s.Accounts.homes(s.who.rec.Identifier).Load(); err != nil || len(list.Homes) > 0 {
+			typ = TypeListed
+		}
+	}
+	if typ != s.listing {
+		s.listing = typ
+		s.Tell(Message{Type: typ})
+	}
+}
+
 // boxLocked is whether no CYFR's device is unlocked on a box's screen,
 // under s.mu.
 func (s *Service) boxLocked() bool { return s.sh == nil || !unlocked(s.sh) }
@@ -205,10 +264,12 @@ func (s *Service) boxLocked() bool { return s.sh == nil || !unlocked(s.sh) }
 // a test stands in for: none of them reaches a CYFR that opens a channel.
 var unlocked = (*shell.Shell).Unlocked
 
-// changed says the list changed to every rail reading it, under s.mu.
+// changed says the list changed to every rail reading it, and to main
+// where whether it holds any did (tellList), under s.mu.
 func (s *Service) changed() {
 	s.listed++
 	s.wake()
+	s.tellList()
 }
 
 // Forget forgets the CYFR at home on this computer, main's forget, which

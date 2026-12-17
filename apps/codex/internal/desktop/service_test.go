@@ -40,7 +40,9 @@ import (
 // proposed last, how many sign-in pages it read and the directory each names.
 type app struct {
 	*Service
+	// sent is every message but listed and unlisted, which go to toldList.
 	sent       chan Message
+	toldList   chan Message
 	proposed   atomic.Uint64
 	discovered atomic.Int32
 	directory  atomic.Value
@@ -64,7 +66,7 @@ func newApp(t *testing.T, dir string, client *http.Client) *app {
 // (newOnBox), whose list, key and shells are its own.
 func newService(t *testing.T, client *http.Client) *app {
 	t.Helper()
-	a := &app{sent: make(chan Message, 16)}
+	a := &app{sent: make(chan Message, 16), toldList: make(chan Message, 64)}
 	a.directory.Store(account.DefaultDirectory)
 	a.Service = &Service{
 		Token:       "the-run-token",
@@ -74,6 +76,10 @@ func newService(t *testing.T, client *http.Client) *app {
 		Tell: func(m Message) {
 			if m.Type == TypeHome {
 				a.proposed.Store(m.Attempt)
+			}
+			if m.Type == TypeListed || m.Type == TypeUnlisted {
+				a.toldList <- m
+				return
 			}
 			a.sent <- m
 		},
@@ -2664,5 +2670,20 @@ func TestACancelledSelectionCommitsNothing(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Where Connect refused a link's own text as not a whole link, the answer
+// says so (Unread), for the chooser to say where to find the link again; a
+// newer app's link is whole, and says to update the app alone.
+func TestALinkNotWholeIsAnsweredUnread(t *testing.T) {
+	la := newLinkedApp(t, t.TempDir())
+	text, _ := linkVector(t, "setup")
+	if got := la.post(t, "/bootstrap/connect", map[string]string{"address": text[:len(text)-3]}); got.Error == "" || !got.Unread {
+		t.Fatalf("a cut link answered %+v", got)
+	}
+	newer := strings.Replace(text, "cyfr://link/1/", "cyfr://link/2/", 1)
+	if got := la.post(t, "/bootstrap/connect", map[string]string{"address": newer}); got.Error == "" || got.Unread {
+		t.Fatalf("a newer link answered %+v", got)
 	}
 }

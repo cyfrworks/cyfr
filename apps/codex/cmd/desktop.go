@@ -106,6 +106,7 @@ func runDesktopServe(ctx context.Context, listen func() (net.Listener, error), i
 	if err := to.Queue(svc.Ready()); err != nil {
 		return err
 	}
+	svc.Readied()
 	ran := make(chan error, 1)
 	go func() { ran <- svc.Run(from) }()
 	select {

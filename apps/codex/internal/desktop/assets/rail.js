@@ -1,10 +1,18 @@
 "use strict"
+// The rail is the list of CYFRs at the window's left, or the foot under the
+// page, as main lays its view out and says in the address's fragment (as):
+// the page never guesses it from its shape. The foot is the person's name,
+// Sign out and Update CYFR, or, with nobody signed in, Update CYFR alone.
+//
 // The rail's one read token, from the address main loaded, kept for this
-// view alone: the address keeps no copy of it.
+// view alone: the address keeps no copy of it. With nobody signed in main
+// loads it with none, and it reads nothing.
+const drawnAs = (asked) => { if (asked.has("as")) document.documentElement.dataset.as = asked.get("as") }
 const fragment = new URLSearchParams(location.hash.slice(1))
-if (fragment.get("read")) sessionStorage.setItem("read", fragment.get("read"))
+drawnAs(fragment)
+if (fragment.has("read")) sessionStorage.setItem("read", fragment.get("read"))
 history.replaceState(null, "", "/rail/")
-const token = sessionStorage.getItem("read") || ""
+let token = sessionStorage.getItem("read") || ""
 const list = document.getElementById("cyfrs")
 const said = document.getElementById("said")
 // A press is a navigation to an address main alone answers: the rail
@@ -17,8 +25,6 @@ function hue(address) {
   for (const c of address) h = (h * 31 + c.codePointAt(0)) >>> 0
   return h % 360
 }
-// A label may break after a dot, a slash or a colon, never inside a word.
-const breakable = (name) => name.replace(/([./:])/g, "$1\u200b")
 // A tile's initials: the first letters of its name's first two
 // words, or of its one word, each a whole character, never half of a
 // surrogate pair.
@@ -66,7 +72,7 @@ function row(c, quiet) {
   tile.textContent = initials(c.name)
   const label = document.createElement("span")
   label.className = "name"
-  label.textContent = breakable(c.name)
+  label.textContent = c.name
   a.append(tile, label)
   // Its menu, which main draws: the context key, Shift+F10 or Delete,
   // a press held on a touch screen, or the pointer's other button.
@@ -116,10 +122,26 @@ function rename(address) {
   field.focus()
   field.select()
 }
-addEventListener("hashchange", () => {
-  const asked = new URLSearchParams(location.hash.slice(1)).get("rename")
+// main's change of the address's fragment alone, each read from its own
+// navigation's address, which a later one does not change: what the rail is
+// drawn as, a row to rename, or the read token, which main gives the rail
+// already shown as somebody signs in, and takes away as they sign out: the
+// rail is drawn anew, takes no answer asked for before (signedIn), and reads
+// as it says.
+let signedIn = 0
+addEventListener("hashchange", (e) => {
+  const asked = new URLSearchParams(new URL(e.newURL).hash.slice(1))
   history.replaceState(null, "", "/rail/")
-  if (asked) rename(asked)
+  drawnAs(asked)
+  if (asked.has("read")) {
+    token = asked.get("read")
+    sessionStorage.setItem("read", token)
+    signedIn++
+    show({cyfrs: []})
+    begin()
+    return
+  }
+  if (asked.get("rename")) rename(asked.get("rename"))
 })
 function show(answer) {
   latest = answer
@@ -127,26 +149,36 @@ function show(answer) {
   const box = answer.cyfrs.filter((c) => c.box)
   const cyfrs = answer.cyfrs.filter((c) => !c.box)
   list.replaceChildren(...box.map(boxRow), ...cyfrs.map((c) => row(c, box.length > 0 && (!!answer.locked || !!c.open))))
+  // The person signed in, at the list's foot, whose menu main draws, and on
+  // the foot: a box's screen has none.
+  const who = answer.account || ""
   const account = document.getElementById("account")
-  account.parentElement.hidden = !answer.account
-  account.querySelector(".name").textContent = answer.account || ""
-  account.title = answer.account ? "Signed in as " + answer.account : ""
-  account.setAttribute("aria-label", account.title + ", menu")
-  // A box sets nothing up, its screen showing its own CYFR, and offers
-  // Update only while it is unlocked: nothing of it shows on a locked box.
-  document.getElementById("setup").parentElement.hidden = box.length > 0
-  document.getElementById("update").parentElement.hidden = box.length > 0 && !!answer.locked
+  account.hidden = !who
+  account.href = who ? "/rail/account?name=" + encodeURIComponent(who) : ""
+  account.title = who ? "Signed in as " + who : ""
+  account.setAttribute("aria-label", who ? who + ", menu" : "")
+  account.querySelector(".initial").textContent = who ? [...who.replace(/^@/, "")][0].toUpperCase() : ""
+  document.getElementById("who").textContent = who
+  document.getElementById("who").hidden = document.getElementById("signout").hidden = !who
+  // Update is a row of the list on a box's screen alone, while it is
+  // unlocked: in the app it is the person's menu's, and the foot's.
+  document.getElementById("update").parentElement.hidden = box.length === 0 || !!answer.locked
   said.textContent = answer.error || ""
 }
+// The list's reads, one at a time, while the rail holds a token: an answer
+// asked for before main last gave or took the token is drawn no more, the
+// token being the same from one sign-in to the next.
+let watching = false
 async function watch() {
-  let seen = 0
-  for (;;) {
+  let seen = 0, under = -1
+  while (token) {
+    if (under !== signedIn) [seen, under] = [0, signedIn]
     try {
       const r = await fetch("/rail/list", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({token, seen})})
-      if (r.status === 503) return
+      if (r.status === 503) break
       if (!r.ok) throw new Error(String(r.status))
       const text = await r.text()
-      if (text) {
+      if (text && under === signedIn) {
         const answer = JSON.parse(text)
         seen = answer.seq
         show(answer)
@@ -156,5 +188,13 @@ async function watch() {
       await new Promise((r) => setTimeout(r, 2000))
     }
   }
+  watching = false
 }
-watch()
+function begin() {
+  if (token && !watching) {
+    watching = true
+    watch()
+  }
+}
+show({cyfrs: []})
+begin()

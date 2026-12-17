@@ -39,14 +39,15 @@
 #                again: a new process, whose sign-in answers
 #
 # Then A again, and the same update by the app's own window, as a person
-# makes it with nobody signed in: a click on the sign-in's foot, Update
-# CYFR, opens its window, and
+# makes it with nobody signed in: a click on the app's foot, Update CYFR,
+# under the sign-in, opens its window, and
 # Return presses its focused button (xdotool on Linux, System Events and
 # CoreGraphics on macOS, user32 on Windows). The newest
 # release is the folder's file latest. A docker that records each call is
 # first on the app's PATH:
 #
-#   window_opened      the sign-in's foot opens Update CYFR, offering the
+#   window_opened      the app's foot under the sign-in opens Update CYFR,
+#                      offering the
 #                      newest release, U
 #   window_unverified  its yes runs the update, which refuses before
 #                      anything closes: Update CYFR says U did not verify,
@@ -275,12 +276,15 @@ public static class W {
 # that is not the app's is minimised, each said: whatever window a runner
 # shows (its consoles, wsl.exe's among them, whose input no other process
 # may join) then neither covers the app nor holds the keys. Two windows of
-# Windows itself are ended first instead, on this disposable machine, each
-# said. The first-run privacy page of the Arm runner image, "Microsoft
-# account", over the whole screen above any topmost window, stays the
-# foreground window after a minimise. Search's ending stays because no run
-# that forced Search without it finished, so that a minimise alone puts
-# Search aside is not shown.
+# Windows itself, and the runner's own WSL updater, are ended first instead,
+# on this disposable machine, each said. The first-run privacy page of the
+# Arm runner image, "Microsoft account", over the whole screen above any
+# topmost window, stays the foreground window after a minimise. Search's
+# ending stays because no run that forced Search without it finished, so
+# that a minimise alone puts Search aside is not shown. The Arm runner
+# starts `wsl.exe --update --confirm --prompt-before-exit` by itself, at any
+# time, and its console takes the keys as it opens: one that is not below
+# the app is ended; one below the app is left, for the smoke to fail on.
 aside() {
   pwsh -NoProfile -NonInteractive -Command '
     Add-Type @"
@@ -318,6 +322,17 @@ public static class A {
       [Console]::Error.WriteLine("update: the first-run page of Windows ($name, $owner) ended: " + $?)
       [void][A]::ShowWindow($o, 0); Start-Sleep -Milliseconds 300
     }
+    $procs = @{}; foreach ($p in Get-CimInstance Win32_Process) { $procs[[int]$p.ProcessId] = $p }
+    foreach ($w in @($procs.Values | Where-Object { $_.Name -eq "wsl.exe" -and $_.CommandLine -match "--update" })) {
+      $up = $procs[[int]$w.ParentProcessId]; $mine = $false
+      for ($n = 0; $n -lt 32 -and $up; $n++) {
+        if ($up.Name -eq "CYFR.exe") { $mine = $true; break }
+        $up = $procs[[int]$up.ParentProcessId]
+      }
+      if ($mine) { continue }
+      Stop-Process -Id $w.ProcessId -Force -ErrorAction SilentlyContinue
+      [Console]::Error.WriteLine("update: the WSL updater of the runner ($($w.CommandLine), $($w.ProcessId)) ended: " + $?)
+    }
     $holder = Get-Process -Id ([A]::Pid([A]::GetForegroundWindow())) -ErrorAction SilentlyContinue
     if ($holder.ProcessName -eq "SearchHost") {
       Stop-Process -Id $holder.Id -Force -ErrorAction SilentlyContinue
@@ -341,9 +356,9 @@ windows_said() {
   esac
 }
 
-# A click on the sign-in's foot, Update CYFR, once the app's window is
-# placed at the screen's corner at 1000 by 700, which a runner's screen
-# holds whole: in the middle of its content, 30 points from its bottom.
+# A click on the app's foot, Update CYFR, under the sign-in, once the app's
+# window is placed at the screen's corner at 1000 by 700, which a runner's
+# screen holds whole: in the middle of the foot, 24 points from its bottom.
 press_update() {
   case "$OS" in
     linux)
@@ -354,7 +369,7 @@ press_update() {
       [ -n "$W" ] || return 1
       xdotool windowmove --sync "$W" 0 0 && xdotool windowsize --sync "$W" 1000 700 || return 1
       eval "$(xdotool getwindowgeometry --shell "$W")"
-      xdotool mousemove --sync $((X + WIDTH / 2)) $((Y + HEIGHT - 30)) click 1 ;;
+      xdotool mousemove --sync $((X + WIDTH / 2)) $((Y + HEIGHT - 24)) click 1 ;;
     darwin)
       local at
       at=$(osascript -e 'tell application "System Events" to tell process "CYFR"
@@ -364,7 +379,7 @@ press_update() {
         delay 1
         set {x, y} to position of window "CYFR"
         set {w, h} to size of window "CYFR"
-        return ((x + w / 2) as text) & " " & ((y + h - 30) as text)
+        return ((x + w / 2) as text) & " " & ((y + h - 24) as text)
       end tell') || return 1
       osascript -l JavaScript -e "ObjC.import('CoreGraphics'); const p = \$.CGPointMake(${at% *}, ${at#* });
         for (const t of [\$.kCGEventLeftMouseDown, \$.kCGEventLeftMouseUp]) {
@@ -391,13 +406,13 @@ public static class U {
         # a background process may not bring forward (SetForegroundWindow).
         [void][U]::SetWindowPos($h, [IntPtr](-1), 0, 0, 1000, 700, 0x40); Start-Sleep -Milliseconds 500
         [void][U]::SetForegroundWindow($h); $r = New-Object U+R; [void][U]::GetClientRect($h, [ref]$r)
-        $p = New-Object U+P; $p.X = [int]($r.Rt / 2); $p.Y = $r.B - 30; [void][U]::ClientToScreen($h, [ref]$p)
+        $p = New-Object U+P; $p.X = [int]($r.Rt / 2); $p.Y = $r.B - 24; [void][U]::ClientToScreen($h, [ref]$p)
         [void][U]::SetCursorPos($p.X, $p.Y); Start-Sleep -Milliseconds 100
         [U]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 50; [U]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)' ;;
   esac
 }
 
-# Update CYFR opened from the sign-in's foot, its title holding TEXT: pressed
+# Update CYFR opened from the app's foot, its title holding TEXT: pressed
 # again until it shows, as a person presses again a press the app missed
 # while its page was still loading.
 opens_update() {
@@ -427,14 +442,30 @@ key() {
     windows)
       # The key goes to the foreground window: every other window is
       # minimised (aside), Update CYFR is made the foreground window and the
-      # key sent only once it is, within 10 s, or nothing is sent and the
-      # press fails naming the window that holds the keys. A background
-      # process may not hand the foreground on by itself: it joins the
-      # input of the foreground window's thread to do it.
-      local vk=13
+      # key sent only once it is, within 10 s, every window set aside again
+      # each time another holds the keys for two, or nothing is sent and the
+      # press fails naming the window that holds them. A background process
+      # may not hand the foreground on by itself: it joins the input of the
+      # foreground window's thread to do it.
+      local vk=13 until=$((SECONDS + 10)) holder status
       [ "$1" = Escape ] && vk=27
-      aside
-      VK=$vk pwsh -NoProfile -NonInteractive -Command '
+      while :; do
+        aside
+        holder=$(VK=$vk front_key); status=$?
+        [ "$status" = 2 ] || return "$status"
+        if [ "$SECONDS" -ge "$until" ]; then
+          echo "update: Update CYFR did not take the keys in 10 s; the window that holds them is $holder" >&2
+          return 1
+        fi
+      done ;;
+  esac
+}
+
+# Update CYFR made the foreground window within two seconds, and the key
+# VK pressed there: 2, saying the window that holds the keys, where
+# another kept them, and 1 where no Update CYFR shows.
+front_key() {
+  pwsh -NoProfile -NonInteractive -Command '
         Add-Type @"
 using System; using System.Text; using System.Runtime.InteropServices;
 public static class K {
@@ -477,16 +508,12 @@ public static class K {
 "@
         $t = [K]::Find("Update CYFR")
         if ($t -eq [IntPtr]::Zero) { [Console]::Error.WriteLine("update: no Update CYFR window to press a key in"); exit 1 }
-        $until = (Get-Date).AddSeconds(10)
+        $until = (Get-Date).AddSeconds(2)
         while (-not [K]::Front($t)) {
-          if ((Get-Date) -gt $until) {
-            [Console]::Error.WriteLine("update: Update CYFR did not take the keys in 10 s; the window that holds them is " + [K]::Said([K]::GetForegroundWindow()))
-            exit 1
-          }
+          if ((Get-Date) -gt $until) { [Console]::Out.Write([K]::Said([K]::GetForegroundWindow())); exit 2 }
           Start-Sleep -Milliseconds 200
         }
-        [K]::keybd_event([byte]$env:VK, 0, 0, [UIntPtr]::Zero); [K]::keybd_event([byte]$env:VK, 0, 2, [UIntPtr]::Zero)' ;;
-  esac
+        [K]::keybd_event([byte]$env:VK, 0, 0, [UIntPtr]::Zero); [K]::keybd_event([byte]$env:VK, 0, 2, [UIntPtr]::Zero)'
 }
 
 # msi_run FLAG MSI LOG: Windows Installer's FLAG (/i or /x) of MSI, as a
@@ -807,7 +834,7 @@ window() {
     before=$(first_pid)
   fi
   if [ -n "$before" ] && opens_update "release $U"; then
-    pass window_opened "the sign-in's foot opened Update CYFR offering $U"
+    pass window_opened "the app's foot under the sign-in opened Update CYFR offering $U"
   else
     fail window_opened "no Update CYFR offering $U opened; the app's windows: $(windows_said | tr '\n' ';')"
     return

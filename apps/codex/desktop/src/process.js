@@ -23,6 +23,8 @@ const FIELDS = {
   ready: {required: ["url"], optional: ["rail", "update"]},
   "signed-in": {required: ["rail"]},
   "signed-out": {required: []},
+  listed: {required: []},
+  unlisted: {required: []},
   "not-signed-in": {required: []},
   account: {required: ["id", "url"]},
   home: {required: ["home", "attempt"], optional: ["proxy"]},
@@ -44,7 +46,7 @@ const FIELDS = {
   "update-closed": {required: []}
 }
 
-const FROM_CYFR = ["ready", "signed-in", "signed-out", "not-signed-in", "account", "home", "opened", "locked", "ending", "left"]
+const FROM_CYFR = ["ready", "signed-in", "signed-out", "not-signed-in", "listed", "unlisted", "account", "home", "opened", "locked", "ending", "left"]
 const FROM_MAIN = ["store", "home-ready", "lock", "leave", "shutdown", "forget", "name", "sign-out", "account-done",
   "account-failed", "update", "update-closed"]
 

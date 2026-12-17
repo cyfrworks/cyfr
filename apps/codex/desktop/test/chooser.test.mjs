@@ -61,7 +61,7 @@ const BOX = "#on=box"
 // for a file that is no picture.
 async function chooser(notice, state, connected = OPEN, hash = APP + (notice ? `&notice=${notice}` : ""),
   {type = "navigate", saved = null, docker = [], setup = {}, refused = {}, copy = true, camera = null, decoder = null} = {}) {
-  const elements = new Map()
+  const elements = new Map(), text = new Map()
   for (const [tag, id] of page.matchAll(/<[a-z0-9]+\b[^>]*\bid="([a-z]+)"[^>]*>/g)) {
     // getElementById answers the first element with an id, as here.
     if (elements.has(id)) continue
@@ -84,7 +84,18 @@ async function chooser(notice, state, connected = OPEN, hash = APP + (notice ? `
         listeners.paste?.({clipboardData: {getData: (kind) => kind === "text/plain" ? text : ""}, preventDefault() { prevented = true }})
         if (!prevented && !disabled) this.value = this.selected ? text : this.value + text
       },
-      children: [], replaceChildren(...c) { this.children = c }})
+      children: [], replaceChildren(...c) { this.children = c },
+      // Text and elements put after what it holds, as the engine appends them.
+      append(...c) {
+        for (const x of c) {
+          if (typeof x !== "string") this.children.push(x)
+          text.set(this, text.get(this) + (typeof x === "string" ? x : x.textContent))
+        }
+      }})
+    // Its words: setting them, as the engine does, takes its children away.
+    const e = elements.get(id)
+    text.set(e, "")
+    Object.defineProperty(e, "textContent", {get: () => text.get(e), set: (v) => { text.set(e, String(v)); e.children = [] }})
   }
   // What the page makes of an answer (Ways in's kinds): an element with its
   // children, made by no list of the page's own.
@@ -415,8 +426,13 @@ test("a paste into Connect while a Connect is in flight leaves the address it is
   assert.deepEqual(went.asked, [["/bootstrap/connect", {address: HOME}]])
 })
 
-test("set up, as main's address names it, opens at setting up on this computer", async () => {
-  const {$, went} = await chooser("", {}, OPEN, APP + "&way=setup", {docker: [{docker: {ready: true}}]})
+// Set up is the Connect page's own: no address of main's opens it.
+test("set up opens from the Connect page's own button, and no address of main's opens it", async () => {
+  const named = await chooser("", {}, OPEN, APP + "&way=setup", {docker: [{docker: {ready: true}}]})
+  assert.deepEqual([named.$("choose").hidden, named.$("setup").hidden, named.went.asked], [false, true, []], "way=setup is none of main's")
+  const {$, went} = await chooser("", {}, OPEN, APP, {docker: [{docker: {ready: true}}]})
+  $("here").fire("click")
+  await settled()
   assert.deepEqual([$("choose").hidden, $("setup").hidden], [true, false])
   assert.deepEqual(went.asked, [["/bootstrap/docker", {}]])
 })
@@ -847,8 +863,10 @@ test("a folder set up already offers Open CYFR on the setup screen, and none is 
 test("a chooser loaded after a setup done shows the ways on, Set up and start among them, and claims nothing started", async () => {
   const done = {setup: {run: 1, folder: "/home/ada/cyfr", steps: ["files", "settings", "images", "start"], done: true, seq: 6}}
   const state = {folder: "/home/ada/cyfr", found: true, ...done}
-  const {$, went} = await chooser("", state, {}, APP + "&way=setup", {docker: [{docker: {ready: true}}],
+  const {$, went} = await chooser("", state, {}, APP, {docker: [{docker: {ready: true}}],
     setup: {"/bootstrap/start": [running([], 7)], "/bootstrap/setup": [new Promise(() => {})]}})
+  $("here").fire("click")
+  await settled()
   assert.equal($("notice").textContent, "", "nothing said of the setup done")
   assert.deepEqual([$("setup").hidden, $("progress").hidden, $("start").hidden, $("go").hidden, $("back").hidden],
     [false, true, false, false, false], "the setup screen with Set up and start, Open CYFR and Connect instead")
@@ -960,7 +978,7 @@ test("Ways in shows how the folder's CYFR is reached, shows the change pressed, 
 // the change read it, and a refused change keeps what the last look read.
 test("Ways in shows the link with its QR code, and its switch turns it off as a change shown first", async () => {
   const kinds = [{kind: "none", who: "only this computer"}]
-  const line = "In the CYFR app, press Connect, then scan this code or paste the link:"
+  const line = "In the CYFR app, under Connect to CYFR Server, scan this code or paste the link:"
   const on = {state: "on", line, text: "cyfr://link/1/4000/abc", size: 25, path: "M4 4h1v1h-1z"}
   const now = {kind: "none", private: "http://h-xeypbemm44chehc5.localhost:4000", kinds, link: on}
   const preview = ["CYFR will be reached from this computer.", "  Link for the CYFR app: on → off"]
@@ -1007,7 +1025,7 @@ test("Ways in shows the link with its QR code, and its switch turns it off as a 
 // QR code gone, and the switch turns it on.
 test("Ways in says the link as a refused change finds it, when the link moved since the preview", async () => {
   const kinds = [{kind: "none", who: "only this computer"}]
-  const on = {state: "on", line: "In the CYFR app, press Connect, then scan this code or paste the link:", text: "cyfr://link/1/4000/abc", size: 25, path: "M4 4h1v1h-1z"}
+  const on = {state: "on", line: "In the CYFR app, under Connect to CYFR Server, scan this code or paste the link:", text: "cyfr://link/1/4000/abc", size: 25, path: "M4 4h1v1h-1z"}
   const now = {kind: "none", private: "http://h-xeypbemm44chehc5.localhost:4000", kinds, link: on}
   const refused = "The link for the CYFR app is off already. Nothing was changed."
   const {$} = await chooser("", {folder: "/home/ada/cyfr", found: true}, {}, APP, {docker: [{docker: {ready: true}}],
@@ -1219,6 +1237,34 @@ test("a link's Connect joins at once, saying whom it joins as while it works", a
   assert.equal(typed.$("notice").textContent, "Connecting\u2026")
 })
 
+// A Connect pressed before cyfr's first read has answered: once it answers,
+// the page says whom it joins as, and nothing of that read replaces what it
+// says, fills the field, or opens another CYFR, until the Connect's own
+// answer. However long the name, the sentence keeps one line, ending in an
+// ellipsis.
+test("a Connect pressed before the first read says whom it joins as once the read names the account, until its answer", async () => {
+  const LINK = "cyfr://link/1/4000/tcabc"
+  const PRIVATE = "http://h-xeypbemm44chehc5.localhost:4000"
+  const join = {cyfr: PRIVATE, join: {request: "cyfr-join/1/" + "ab".repeat(32), code: "0123456789abcdef", check: "fedcba98", size: 29, path: "M4 4h1v1h-1z"}}
+  let read, answer
+  const {$, went} = await chooser("", new Promise((resolve) => { read = resolve }), OPEN, APP,
+    {setup: {"/bootstrap/connect": [new Promise((resolve) => { answer = resolve })]}})
+  $("address").value = LINK
+  $("connect").fire("submit")
+  await settled()
+  assert.equal($("notice").textContent, "Connecting\u2026", "before the read")
+  read({account: "@ana", cyfr: "https://kept.example.com", resume: "https://kept.example.com"})
+  await settled()
+  assert.deepEqual([$("notice").textContent, $("notice").className, $("address").value, $("connecting").disabled],
+    ["Connecting as @ana\u2026", "one", LINK, true], "the read names the account, and the press is still answered")
+  assert.deepEqual(went.asked, [["/bootstrap/connect", {address: LINK}]], "nothing else asked: the CYFR it would resume is not")
+  answer(join)
+  await settled()
+  assert.deepEqual([$("join").hidden, $("choose").hidden], [false, true], "the Connect's answer shows")
+  assert.match(asset("chooser.css"), /#notice\.one\{white-space:nowrap;overflow:hidden;text-overflow:ellipsis\}/, "one line, however long the name")
+  assert.match(asset("chooser.css"), /main\{display:grid;grid-template-columns:minmax\(0,1fr\);/, "and the page no wider than the window for it")
+})
+
 test("a request the clipboard refuses says so, to copy it by hand", async () => {
   const join = {cyfr: "http://h-xeypbemm44chehc5.localhost:4000", join: {request: "cyfr-join/1/" + "ab".repeat(32), code: "0123456789abcdef",
     check: "fedcba98", size: 29, path: "M4 4h1v1h-1z"}}
@@ -1283,26 +1329,25 @@ test("a link's request whose relay this computer cannot reach says so beside it"
   assert.deepEqual([$("join").hidden, $("relay").hidden], [false, false])
 })
 
-// The Connect screen says where the link comes from, in the words the
-// terminal told the person (cmd/link.go linkShown: "In the CYFR app, press
-// Connect, then …"): the button it names is the form's and the rail's, and
-// the link is cyfr up's, which cyfr access link show prints again.
-test("the Connect screen says where the link comes from, as the terminal does", () => {
-  const pressed = [...readFileSync(new URL("../../cmd/link.go", import.meta.url), "utf8")
-    .matchAll(/"In the CYFR app, press (\w+), then /g)].map(([, button]) => button)
-  assert.ok(pressed.length > 0, "the terminal's sentence names a button")
-  const form = page.match(/<form id="connect">[\s\S]*?<\/form>/)?.[0] ?? ""
-  const rail = asset("rail.html").match(/<a class="way" id="connect"[\s\S]*?<\/a>/)?.[0] ?? ""
-  for (const button of new Set(pressed)) {
-    assert.match(form, new RegExp(`<button>${button}</button>`), "the form's button is the one the terminal names")
-    assert.match(rail, new RegExp(`<span class="name">${button}</span>`), "the rail's way is the one the terminal names")
-  }
-  const from = words(page.match(/<aside id="from"[\s\S]*?<\/aside>/)?.[0] ?? "")
-  assert.equal(from, "Where the link comes from " +
-    "A CYFR you started cyfr up ends with a code and the link. Copy the link and paste it here, or drop a photograph of the code. " +
-    "cyfr access link show prints both again. " +
-    "Someone else's CYFR They send you an invitation link or its code. Paste or drop it here. " +
-    "On this computer Choose Set up on the left: the app sets CYFR up and starts it, or shows what this computer still needs.")
+// The Connect page is one column, the same with no CYFR and with some (the
+// sketch's): its title, the user's own, is the one the rail's + is named by;
+// where the link comes from, the field and Connect, a QR code read instead,
+// and, under a line, a setup on this computer. The terminal names the page
+// by that title (cmd/link.go linkShown: "In the CYFR app, under Connect to
+// CYFR Server, …"). That cyfr access link show prints the link again is said
+// where a link did not work, and only there.
+test("the Connect page is one column: its title, where the link comes from, the field, a QR code, and a setup on this computer", () => {
+  const named = [...readFileSync(new URL("../../cmd/link.go", import.meta.url), "utf8")
+    .matchAll(/"In the CYFR app, under ([^,"]+), /g)].map(([, title]) => title)
+  assert.equal(named.length, 2, "the terminal's sentence names the page, with a code and without")
+  for (const title of new Set(named)) assert.match(page, new RegExp(`<h1>${title}</h1>`), "by the page's title")
+  const choose = page.match(/<section id="choose">[\s\S]*?<\/section>/)?.[0] ?? ""
+  assert.equal(words(choose), "Connect to CYFR Server Paste the link cyfr up gave you, or an invitation. Connect " +
+    "Have a QR code instead? Use the camera or choose a picture . Try again Don't have one? Set one up on this computer")
+  assert.match(asset("rail.html"), /<a class="way" id="connect" href="\/rail\/connect" aria-label="Connect to CYFR Server" title="Connect to CYFR Server">/,
+    "the rail's + is named by the page's title")
+  assert.doesNotMatch(page, /<aside|access link show/, "no column beside it, and no word of the link shown again until a link did not work")
+  assert.doesNotMatch(asset("chooser.css"), /aside|grid-template-columns:minmax\(0,1fr\) minmax\(0,1fr\)/, "nothing left of the column beside it")
 })
 
 test("a refused link's sentence draws in the warning colour, and one that says nothing failed does not", async () => {
@@ -1310,9 +1355,50 @@ test("a refused link's sentence draws in the warning colour, and one that says n
   const {$} = await chooser("", {}, refused)
   $("address").value = "cyfr://not-one"
   $("connect").fire("submit")
-  assert.deepEqual([$("notice").textContent, $("notice").className], ["Connecting…", ""])
+  assert.deepEqual([$("notice").textContent, $("notice").className], ["Connecting…", "one"], "one line, no warning")
   await settled()
-  assert.deepEqual([$("notice").textContent, $("notice").className], [refused.error, "bad"])
+  assert.deepEqual([$("notice").textContent, $("notice").className, $("notice").children], [refused.error, "bad", []],
+    "a refusal of no link's text says nothing of where to find it")
+  const address = await chooser("", {}, refused)
+  address.$("address").value = "https://cyfr.example.com"
+  address.$("connect").fire("submit")
+  await settled()
+  assert.equal(address.$("notice").textContent, refused.error, "an address typed is no link: nothing of a link said")
+})
+
+// Where a link was not whole (unread), the page says where to find it again,
+// by what its text says it is: a CYFR's own link, from the command on the
+// computer that runs it, the command set as code; an invitation, from
+// whoever invited the person, and no command on someone else's computer;
+// and where its text says neither, both, in one sentence.
+test("a link that was not whole says where to find it again: the command for a CYFR's own, whoever invited you for an invitation, both where it cannot tell", async () => {
+  const cut = {error: "That is not a whole CYFR link. Copy it again, whole.", unread: true}
+  const own = vector.link.slice(0, -5)
+  const invitation = vector.link.replace("/setup#", "/invite#").slice(0, -5)
+  for (const [kind, typed, words, codes] of [
+    ["a CYFR's own", own, " To see it again, run cyfr access link show on the computer that runs that CYFR.", ["cyfr access link show"]],
+    ["an invitation", invitation, " To get a new one, ask whoever invited you.", []],
+    ["neither", "cyfr://link/1/4000/tc-cut-short", " To see it again, run cyfr access link show on the computer that runs that CYFR; for an invitation, ask whoever invited you.",
+      ["cyfr access link show"]]
+  ]) {
+    const {$} = await chooser("", {}, cut)
+    $("address").value = typed
+    $("connect").fire("submit")
+    await settled()
+    assert.deepEqual([$("notice").textContent, $("notice").children.map((c) => [c.tag, c.textContent]), $("notice").className],
+      [cut.error + words, codes.map((c) => ["code", c]), "bad"], kind)
+  }
+})
+
+// What Connect answers is said in one place, right under its field and above
+// what follows the form; every other screen says its sentence under it.
+test("what Connect answers is said right under its field, the one place for it, and every other screen's sentence under that screen", () => {
+  const css = asset("chooser.css")
+  assert.equal(page.match(/id="notice"/g).length, 1, "one place")
+  assert.match(css, /#choose\{display:contents\}/)
+  assert.match(css, /#connect~\*\{order:3\}/)
+  assert.match(css, /#notice\{order:2\}/)
+  assert.ok(page.indexOf('id="notice"') > page.lastIndexOf("</section>"), "after every screen, the one Connect is among them")
 })
 
 // ---- the code reader ----
@@ -1559,8 +1645,9 @@ test("a refused camera, or none, is said beside its button, and an engine with n
     assert.deepEqual(said($), [sentence, "bad"], name)
     assert.deepEqual([$("seen").hidden, $("camera").disabled, went.tracks], [true, false, []], name)
   }
-  assert.equal((await chooser("", {})).$("camera").hidden, true, "no way to a camera")
-  assert.equal((await chooser("", {})).$("browse").hidden, false, "a picture is read there all the same")
+  const none = (await chooser("", {})).$
+  assert.equal(none("withcamera").hidden, true, "no way to a camera")
+  assert.deepEqual([none("browse").hidden, none("browse").textContent], [false, "Choose a picture"], "a picture is read there all the same")
 })
 
 // A box's screen shows Connect before anyone has given a PIN: it offers no
@@ -1574,11 +1661,9 @@ test("a box's screen offers no reader: no file chooser, nothing read, and Connec
     "nothing given the page is read")
   const shown = went.removed.toSorted((a, b) => b[0] - a[0]).reduce((html, [from, to]) => html.slice(0, from) + html.slice(to), page)
   assert.doesNotMatch(shown, /data-reader|type="file"|<video/, "every element of the reader is gone")
-  assert.equal(words(shown.match(/<p class="lead">[\s\S]*?<\/p>/)[0]), "Paste its link or address.")
-  assert.equal(words(shown.match(/<aside id="from"[\s\S]*?<\/aside>/)[0]), "Where the link comes from " +
-    "A CYFR you started cyfr up ends with a code and the link. Copy the link and paste it here. cyfr access link show prints both again. " +
-    "Someone else's CYFR They send you an invitation link. Paste it here. " +
-    "On this computer Choose Set up on the left: the app sets CYFR up and starts it, or shows what this computer still needs.")
+  assert.equal(words(shown.match(/<section id="choose">[\s\S]*?<\/section>/)[0]),
+    "Connect to CYFR Server Paste the link cyfr up gave you, or an invitation. Connect Try again Don't have one? Set one up on this computer",
+    "no word of a code")
   $("address").value = vector.link
   $("connect").fire("submit")
   await settled()

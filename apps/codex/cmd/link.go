@@ -247,7 +247,7 @@ func runLinkRotate(ctx context.Context, yes bool, again string, out io.Writer) e
 		}
 		if c.consequences() {
 			printAddressChanges(out, access.AddressChanges(), true)
-			fmt.Fprintln(out, "On this computer, the CYFR app and the box's screen send nothing more to the old address: press Connect, then choose this CYFR again, on a box's screen This box, to open it at the new one.")
+			fmt.Fprintln(out, "On this computer, the CYFR app and the box's screen send nothing more to the old address: press this CYFR in the list, on a box's screen This box, to open it at the new one.")
 		}
 		return head, next, nil
 	}
@@ -493,9 +493,9 @@ func sayLink(out io.Writer, l link.Link, err error, token string) {
 // setup token of a CYFR no one is set up on, its setup link; otherwise
 // the link. Connect takes either.
 func linkShown(l link.Link, token string, code bool) (line, text string) {
-	line = "In the CYFR app, press Connect, then paste the link:"
+	line = "In the CYFR app, under Connect to CYFR Server, paste the link:"
 	if code {
-		line = "In the CYFR app, press Connect, then scan this code or paste the link:"
+		line = "In the CYFR app, under Connect to CYFR Server, scan this code or paste the link:"
 	}
 	if token != "" {
 		l.Role, l.Secret = link.Setup, token
