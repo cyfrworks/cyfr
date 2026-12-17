@@ -51,7 +51,9 @@ const (
 	// Listed and Unlisted say the list of CYFRs of the account signed in
 	// holds one or more, or none, as it comes and goes: main shows the rail
 	// as the list at the window's left beside one, and as a foot under the
-	// page beside none.
+	// page beside none. Each is told after ready, in the hold that changes
+	// the list (Service.tellList), so in its place among the other
+	// messages, and never once cyfr ends.
 	TypeListed   = "listed"
 	TypeUnlisted = "unlisted"
 	// NotSignedIn says an opening of the passkey's page came to nothing,
