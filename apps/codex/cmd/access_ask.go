@@ -35,11 +35,12 @@ var errWayInterrupted = errors.New("Interrupted; how CYFR is reached was not cha
 // askWayIn asks at the terminal whether the person wants another way into
 // the CYFR in the working directory and runs the command of the one they
 // choose, which shows its change and asks before it makes it. Enter, the
-// first answer, whose words stay is, changes nothing. This computer's own
+// first answer, whose words stay is, changes nothing and says stayed, where
+// there is one. This computer's own
 // screen is offered only where a monitor is connected and `cyfr access
 // screen on` would show CYFR on it (screenOffered). pull is whether a
 // change pulls the images it starts that this machine lacks.
-func askWayIn(ctx context.Context, out io.Writer, stay string, pull bool) error {
+func askWayIn(ctx context.Context, out io.Writer, stay, stayed string, pull bool) error {
 	in := bufio.NewReader(askInput)
 	browser := func(kind string, o accessOptions) error {
 		o.pull, o.again = pull, "cyfr access"
@@ -50,7 +51,12 @@ func askWayIn(ctx context.Context, out io.Writer, stay string, pull bool) error 
 		run  func() error
 	}
 	ways := []way{
-		{stay, func() error { return nil }},
+		{stay, func() error {
+			if stayed != "" {
+				fmt.Fprintln(out, stayed)
+			}
+			return nil
+		}},
 		{"Tailscale, for your own devices", func() error { return browser(access.BrowserTailnet, accessOptions{}) }},
 		{"A domain, for anyone who signs in, on this machine's ports 80 and 443", func() error {
 			domain, err := askDomain(ctx, in, out, "Your domain, such as cyfr.example.com", access.PublicDomain)

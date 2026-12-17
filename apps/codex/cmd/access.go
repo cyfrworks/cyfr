@@ -1277,7 +1277,7 @@ func runAccessAsk(ctx context.Context, out io.Writer) error {
 	words, err := e.Words()
 	printReached(out, words, err)
 	fmt.Fprintln(out)
-	return askWayIn(ctx, out, "No, leave it as it is", true)
+	return askWayIn(ctx, out, "No, leave it as it is", "", true)
 }
 
 // accessInFolder is cyfr access browser's steps for the CYFR app, in

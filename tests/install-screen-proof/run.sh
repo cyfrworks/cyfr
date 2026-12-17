@@ -612,9 +612,7 @@ box_install() {
   check "it starts CYFR at its private address" transcript_has up '^  Prism on this computer: http://h-[a-z2-7]{16}\.localhost:4000/$'
   check "it gives the setup link on this computer" transcript_has up '^Open http://h-[a-z2-7]{16}\.localhost:4000/setup#[0-9a-f]{64} to set up its first person\.$'
   check "it offers this computer's own screen, whose monitor is connected" grep -qxF -- "  5. This computer's own screen" "$GUEST_DIR/transcript-up.txt"
-  # This terminal's login lacks the docker group, so cyfr up reached Docker
-  # through it and says so, apart, before the question.
-  check "it says docker's new login, then asks" sh -c 'grep -A2 "^Before you run docker" "$1" | tr "\n" "|" | grep -qxF "Before you run docker yourself, log in again: the docker group applies from your next login.||Do you want another way in?|"' sh "$GUEST_DIR/transcript-up.txt"
+  check "its first answer ends on the CYFR app" transcript_has up '^Your journey awaits in the CYFR app\.$'
   check "it names no optional next steps" sh -c '! grep -q "Optional next steps" "$1"' sh "$GUEST_DIR/transcript-up.txt"
   pane_step_end up
   running=$(guest_root_out "docker inspect -f '{{.Image}}' cyfr")
