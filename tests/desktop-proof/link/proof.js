@@ -181,9 +181,8 @@ async function linkPhase() {
   await press("/rail/menu?cyfr=" + encodeURIComponent(PRIVATE) + "&name=CYFR")
   await chooserWindow()
   await waitFor(async () => (await rows()).length === 0, "the rail without it")
-  ;({w} = await given(made.link))
   from = history.length
-  await answered(w, "yes")
+  ;({w} = await given(made.link))
   // Without the invitation the key is refused until its request is
   // allowed (refused, above): Prism opening is the invitation's doing.
   w = await prismAt(PRIVATE)
