@@ -310,11 +310,11 @@ defmodule Sanctum.DoorTest do
     test "is admitted by * or an allow of their identifier, and a refusal leaves nothing behind" do
       assert {:error, {:door, :not_allowed}} = Door.sign_in_identifier(instance(), identifier(20))
       assert elem({:ok, _} = Store.list(instance()), 1) == []
-      refute Door.identifier_admitted?(instance(), identifier(20))
+      assert {:error, :not_allowed} = Door.admit_identifier(instance(), identifier(20))
 
       {:ok, _} = Store.allow(instance(), "identifier", identifier(21), "ops")
       assert {:ok, :allowed} = Door.sign_in_identifier(instance(), identifier(21))
-      assert Door.identifier_admitted?(instance(), identifier(21))
+      assert {:ok, :allowed} = Door.admit_identifier(instance(), identifier(21))
 
       {:ok, _} = Store.deny(instance(), "identifier", identifier(22), "ops")
       {:ok, _} = Store.allow(instance(), "wildcard", "*", "ops")
@@ -849,10 +849,10 @@ defmodule Sanctum.DoorTest do
       assert_receive {:refused, %{reason: :unavailable}}
     end
 
-    test "an invite is not admitted through an unreadable door" do
+    test "an identifier is not admitted through an unreadable door" do
       drop_door()
 
-      refute Door.identifier_admitted?(instance(), identifier(62))
+      assert {:error, :unavailable} = Door.admit_identifier(instance(), identifier(62))
     end
 
     test "reconcile ejects nobody it could not ask about" do

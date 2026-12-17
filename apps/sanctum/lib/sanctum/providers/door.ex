@@ -485,9 +485,8 @@ defmodule Sanctum.Providers.Door do
       # Removing an allow is closing the door on whoever it admitted, and the
       # credentials it issued would otherwise outlive it by their whole TTL.
       # `Door.reconcile/1` re-asks the door about everyone rather than guess
-      # which entry admitted whom — the only way `*` is covered, since it
-      # names nobody. Standing is untouched: this closes a door, it does not
-      # deny a person.
+      # which entry admitted whom. Standing is untouched: this closes a
+      # door, it does not deny a person.
       {:ok, walked} =
         if entry.effect == "allow",
           do: Door.reconcile(instance),

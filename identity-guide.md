@@ -97,7 +97,7 @@ Each CYFR decides who it admits:
 
 - **Its setup** admits its first person, who administers it, through the setup link or the box's own screen, and the link then opens nothing. The host of a hosted CYFR can issue a new one at any time: it admits whoever signs in through it, once, as one more administrator.
 - **An invitation** admits whoever redeems it, once (below).
-- **Its switch**, **Anyone with this CYFR's link can join** under **Settings → People**, admits anyone with its link while it is on. Nobody asks at the door, and a block always wins.
+- **Its switch**, **Anyone with this CYFR's link can join** under **Settings → People**, admits anyone with its link while it is on. Nobody asks to be let in, and a block always wins.
 
 Your first sign-in at a CYFR makes you a person there, with an athanor of your own. Your passkeys and devices sign you in at every CYFR that admits you, and you register nothing at each one.
 

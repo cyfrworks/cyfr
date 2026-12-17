@@ -100,7 +100,7 @@ defmodule PrismWeb.LinkScreensTest do
 
       assert copy =~ "phx:clipboard" and copy =~ link
 
-      assert view |> element(~s(td [data-test="invitation-name"])) |> render() |> words() ==
+      assert view |> element(~s(#invited [data-test="invitation-name"])) |> render() |> words() ==
                "@ada"
 
       code = link |> String.split("#") |> List.last()
@@ -372,6 +372,9 @@ defmodule PrismWeb.LinkScreensTest do
     setup %{conn: conn} do
       Sanctum.Test.Newcomers.directory!()
       user = test_user()
+      # Admitted by the door, as every person an admission makes is: an
+      # installation stands only while the door admits its person.
+      Sanctum.Test.People.admit!(user.user_id)
       conn = log_in_user(conn, user)
       athanor = seated_athanor()
       authenticator = Sanctum.TestContext.passkey!(user.user_id)

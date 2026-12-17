@@ -128,22 +128,11 @@ defmodule Sanctum.Door do
   end
 
   @doc """
-  Would an invite of the person identifier `identifier` (`per_…`) admit
-  that person on their first CYFR sign-in? `admit_identifier/2`'s answer,
-  with an identifier the store could not be asked about not admitted, so
-  the invite queues a request the operator can resolve rather than going
-  out as if the door were open.
-  """
-  @spec identifier_admitted?(Prima.Instance.t(), String.t()) :: boolean()
-  def identifier_admitted?(instance, identifier) when is_binary(identifier),
-    do: match?({:ok, :allowed}, admit_identifier(instance, identifier))
-
-  @doc """
   Ask the door about everyone it has already let in, and eject whoever it
   would refuse now.
 
-  Removing an allow entry — `*` most of all — closes the door, but the
-  sessions and keys it issued outlive it by up to their whole TTL. Rather
+  Removing a person's allow closes the door on them, but the sessions and
+  keys it issued outlive it by up to their whole TTL. Rather
   than work out which entry admitted whom, this re-asks `admit_person/2`
   for every person the server knows: it is the same decision, made by the
   same function, so the door cannot mean one thing at sign-in and another

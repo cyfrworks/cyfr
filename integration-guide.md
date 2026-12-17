@@ -1240,8 +1240,8 @@ to run the operator verbs (`door.*`).
 The capability is over the instance: an operator works inside their
 own athanor like everyone else and enters no other — opening another person's is
 refused like anyone's — and there is no cross-athanor reach. They hold no seat in
-a shared thread by the capability, and read one only where they sit. The door
-(**Settings → People**, the `door` tool) judges accounts: someone comes in by an
+a shared thread by the capability, and read one only where they sit. **Settings →
+People** (the `door` tool) decides who gets in: someone comes in by an
 invitation, or by the switch **Anyone with this CYFR's link can join** (`door.switch`,
 the allowlist's `*`), which also admits, as a new person here, any account of the
 account service this CYFR names. Every admission, setup's too, writes an allow of the
@@ -1249,12 +1249,12 @@ account's identifier (`per_…`), by which it signs in later, so the switch turn
 keeps everyone here; a person removed (`door.remove` of that allow) comes back only by
 an invitation, or while the switch is on. A deny (block) always wins, and a deny given a
 name keeps the identifier the registry answers for it, with the name beside it. Nobody
-asks at the door. Adding an @name that is not here to a shared thread makes that
+asks to be let in. Adding an @name that is not here to a shared thread makes that
 thread's invitation for the name, whose link the add answers.
 
 | Action | Key args | What it does |
 |--------|----------|--------------|
-| `list` | — | The people the door admits (each with their name, the administrator's mark and their own allow's id), the allows waiting for someone who has not come, the denies, and whether the switch is on |
+| `list` | — | The people let in (each with their name, the administrator's mark and their own allow's id), the allows waiting for someone who has not come, the denies, and whether the switch is on |
 | `switch` | `open` | `true`: anyone with this CYFR's link can join; `false`: only people invited, everyone `*` alone let in given an allow of their own first, in the same transaction |
 | `deny` | `value` | Block a person (`usr_…`), an identifier or an @name: ends their sessions, keys and apps here and archives their athanor |
 | `remove` | `id`, `effect` | Remove a person's own allow, an allow waiting, or a deny (unblock); never the switch |
