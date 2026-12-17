@@ -437,8 +437,8 @@ function advance(s, e) {
     case "signed-out": {
       if (s.name === "starting" || s.screen) return stopped(s, "it signed out where nobody could")
       const next = {...chooserOf(s), signedIn: false, listed: false, opening: null, railURL: "", notices: []}
-      return {state: next, do: [{say: "signed out"}, {unaccount: true}, {unupdate: true}, {close: true}, {rail: {url: SIGNED_OUT_RAIL}},
-        ...(s.listed ? [{listed: false}] : []), {signin: true}]}
+      return {state: next, do: [{say: "signed out"}, {unaccount: true}, {unupdate: true}, {close: true}, ...(s.listed ? [{listed: false}] : []),
+        {rail: {url: SIGNED_OUT_RAIL}}, {signin: true}]}
     }
     // An opening came to nothing, which the sign-in's page now says: shown
     // again where it stands, its pages the same. One while another opening

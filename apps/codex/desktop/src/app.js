@@ -443,8 +443,8 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
   // (closeContent), and the next comes up with the rail loaded again.
   function ensureFrame() {
     if (frame && !frame.isDestroyed()) return frame
-    const f = new BaseWindow({width: 1280, height: 860, show: false, title: "CYFR", autoHideMenuBar: true, backgroundColor: GROUND,
-      ...(screen ? {frame: false} : {})})
+    const f = new BaseWindow({width: 1280, height: 860, minWidth: 360, minHeight: 480, show: false, title: "CYFR", autoHideMenuBar: true,
+      backgroundColor: GROUND, ...(screen ? {frame: false} : {})})
     frame = f
     keyboardHeld = null
     f.on("focus", keyboardBack)
@@ -496,7 +496,12 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
 
   // Where the rail is: the list at the window's left, on the box's screen
   // and in the app while it holds a CYFR, or else the foot under the page.
+  // Its page is told which in its address's fragment (rail.js), never
+  // guessing it from its shape: with each load main gives it (openRail), and
+  // as it changes (layout).
   const asList = () => !!screen || listed
+  const drawnAs = () => (asList() ? "list" : "foot")
+  let railAs = null // what the rail's page was told it is
   // Where the content is: the window's content area beside the list, or
   // above the foot.
   function contentRect() {
@@ -509,6 +514,10 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
     if (!frame || frame.isDestroyed()) return
     const {width, height} = frame.getContentBounds()
     if (rail) rail.setBounds(asList() ? {x: 0, y: 0, width: RAIL, height} : {x: 0, y: Math.max(0, height - FOOT), width, height: FOOT})
+    if (rail && railAs !== drawnAs()) {
+      railAs = drawnAs()
+      rail.webContents.loadURL(`${LOOPBACK}/rail/#as=${railAs}`).catch(() => {})
+    }
     if (content) content.setBounds(contentRect())
     if (accountView) accountView.setBounds(contentRect())
   }
@@ -622,6 +631,7 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
     railURL = url
     // A window made now loads it itself (ensureFrame).
     if (!frame || frame.isDestroyed()) return void ensureFrame()
+    railAs = drawnAs()
     if (!rail) {
       rail = new WebContentsView({webPreferences: {...SECURE, session: appSession()}})
       confine(rail.webContents, "rail")
@@ -646,7 +656,7 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
       frame.contentView.addChildView(rail)
       layout()
     }
-    rail.webContents.loadURL(url).catch(() => {})
+    rail.webContents.loadURL(`${url}&as=${railAs}`).catch(() => {})
   }
 
   // Update CYFR's window over the content, in the app's own session,

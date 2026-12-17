@@ -1,13 +1,15 @@
 "use strict"
 // The rail is the list of CYFRs at the window's left, or the foot under the
-// page, as main lays its view out: a view wider than it is tall twice over
-// shows the foot (rail.css). The foot is the person's name, Sign out and
-// Update CYFR, or, with nobody signed in, Update CYFR alone.
+// page, as main lays its view out and says in the address's fragment (as):
+// the page never guesses it from its shape. The foot is the person's name,
+// Sign out and Update CYFR, or, with nobody signed in, Update CYFR alone.
 //
 // The rail's one read token, from the address main loaded, kept for this
 // view alone: the address keeps no copy of it. With nobody signed in main
 // loads it with none, and it reads nothing.
+const drawnAs = (asked) => { if (asked.has("as")) document.documentElement.dataset.as = asked.get("as") }
 const fragment = new URLSearchParams(location.hash.slice(1))
+drawnAs(fragment)
 if (fragment.has("read")) sessionStorage.setItem("read", fragment.get("read"))
 history.replaceState(null, "", "/rail/")
 let token = sessionStorage.getItem("read") || ""
@@ -120,14 +122,17 @@ function rename(address) {
   field.focus()
   field.select()
 }
-// main's change of the address's fragment alone: a row to rename, or the read
-// token, which main gives the rail already shown as somebody signs in, and
-// takes away as they sign out: the rail is drawn anew, takes no answer asked
-// for before (signedIn), and reads as it says.
+// main's change of the address's fragment alone, each read from its own
+// navigation's address, which a later one does not change: what the rail is
+// drawn as, a row to rename, or the read token, which main gives the rail
+// already shown as somebody signs in, and takes away as they sign out: the
+// rail is drawn anew, takes no answer asked for before (signedIn), and reads
+// as it says.
 let signedIn = 0
-addEventListener("hashchange", () => {
-  const asked = new URLSearchParams(location.hash.slice(1))
+addEventListener("hashchange", (e) => {
+  const asked = new URLSearchParams(new URL(e.newURL).hash.slice(1))
   history.replaceState(null, "", "/rail/")
+  drawnAs(asked)
   if (asked.has("read")) {
     token = asked.get("read")
     sessionStorage.setItem("read", token)

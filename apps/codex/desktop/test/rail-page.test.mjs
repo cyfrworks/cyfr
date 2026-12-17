@@ -12,6 +12,7 @@ import vm from "node:vm"
 const asset = (name) => readFileSync(new URL(`../../internal/desktop/assets/${name}`, import.meta.url), "utf8")
 const script = asset("rail.js")
 const page = asset("rail.html")
+const style = asset("rail.css")
 
 // An element, found within another by its class alone, as the script does.
 function element(tag) {
@@ -38,11 +39,11 @@ function element(tag) {
 }
 
 // The rail shown with each of `answers` in turn, loaded with the read token
-// `token` (none with nobody signed in). `answer` gives it another once it has
+// `token` (none with nobody signed in) and drawn `as` main says. `answer` gives it another once it has
 // drawn those, `rename` is main's change of its address, `went` is where its
 // presses navigate, `reads` counts its reads of the list and `asked` is what
 // each asked.
-async function rail(answers, {token = "r"} = {}) {
+async function rail(answers, {token = "r", as = "list"} = {}) {
   const ids = {cyfrs: element("ul"), said: element("p"), update: element("a"), account: element("a")}
   element("li").append(ids.update)
   const initial = element("span")
@@ -52,7 +53,8 @@ async function rail(answers, {token = "r"} = {}) {
   const went = []
   const onWindow = {}
   let more = null, reads = 0
-  const location = {hash: "#read=" + token, assign: (to) => went.push(to)}
+  const location = {hash: "#read=" + token + "&as=" + as, assign: (to) => went.push(to)}
+  const root = {dataset: {}}
   const kept = {}
   const left = [...answers]
   const asked = []
@@ -66,16 +68,22 @@ async function rail(answers, {token = "r"} = {}) {
   vm.runInNewContext(script, {
     location, history: {replaceState() { location.hash = "" }}, addEventListener: (type, f) => { onWindow[type] = f },
     sessionStorage: {setItem(k, v) { kept[k] = v }, getItem: (k) => kept[k] ?? null}, URL, URLSearchParams, JSON, String, Promise, setTimeout, clearTimeout, fetch,
-    document: {getElementById: (id) => ids[id], createElement: element}
+    document: {getElementById: (id) => ids[id], createElement: element, documentElement: root}
   })
   const settled = () => new Promise((resolve) => setImmediate(resolve))
   await settled()
   const labelOf = (a) => a.children[1]
-  return {ids, went, kept, reads: () => reads, asked: () => asked,
+  const changed = (hash) => onWindow.hashchange({newURL: "http://127.0.0.1:7340/rail/" + hash})
+  return {ids, went, kept, reads: () => reads, asked: () => asked, as: () => root.dataset.as,
     // main's change of the address's fragment alone.
     fragment(hash) {
       location.hash = hash
-      onWindow.hashchange()
+      changed(hash)
+    },
+    // main's changes of the fragment, each heard once the last has landed.
+    fragments(...hashes) {
+      location.hash = hashes.at(-1)
+      for (const hash of hashes) changed(hash)
     },
     // Each row as it reads: its tile, the name under it, its title and what
     // it says to a screen reader.
@@ -89,7 +97,7 @@ async function rail(answers, {token = "r"} = {}) {
     },
     rename(address) {
       location.hash = "#rename=" + encodeURIComponent(address)
-      onWindow.hashchange()
+      changed(location.hash)
     }}
 }
 
@@ -171,6 +179,21 @@ test("an answer asked for before a sign-out is drawn no more, whoever signed in 
   const reads = nobody.reads()
   await nobody.answer({cyfrs: [ANA], account: "@ana", seq: 2})
   assert.deepEqual([nobody.rows(), nobody.ids.who.hidden, nobody.reads()], [[], true, reads], "nobody signed in: not drawn, and nothing read")
+})
+
+// main says whether it draws the rail as the list or as the foot, with each
+// address it loads and as that changes: the page never guesses it from its
+// shape. Each change of the fragment is read from its own navigation, so a
+// token main gave is kept when another change lands before the page hears it.
+test("the rail is drawn as main says, the list or the foot, never as its shape suggests", async () => {
+  const out = await rail([{cyfrs: [ANA], account: "@ana", seq: 1}], {token: "", as: "foot"})
+  assert.equal(out.as(), "foot", "as its first address says")
+  out.fragments("#read=t&as=foot", "#as=list")
+  assert.deepEqual([out.kept.read, out.as()], ["t", "list"], "the token of the first change, kept, and drawn as the second says")
+  out.fragment("#as=foot")
+  assert.deepEqual([out.as(), out.kept.read], ["foot", "t"], "a change of what it is drawn as alone keeps the token")
+  assert.doesNotMatch(style, /@media[^{]*(aspect-ratio|width|height)/, "no rule from its shape")
+  assert.match(style, /\[data-as=foot\] nav\{display:none\}/)
 })
 
 // No name breaks over two lines in the list: each keeps one line, cut short

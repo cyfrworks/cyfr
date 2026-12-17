@@ -41,6 +41,8 @@ const RAIL_WIDTH = 72
 // nobody signed in: no token, so it reads nothing.
 const FOOT_HEIGHT = 48
 const SIGNED_OUT_RAIL = "http://127.0.0.1:7340/rail/#read="
+// What the rail's page is told it is drawn as, with each load main gives it.
+const AS_LIST = "&as=list", AS_FOOT = "&as=foot"
 
 // The passkey page's store, and the app's own pages'.
 const ACCOUNT_STORE = "cyfr-account"
@@ -748,14 +750,14 @@ test("with nobody signed in the sign-in shows over the rail's foot; signed in, t
   await started({account: false})
   const signIn = content(), foot = rail()
   assert.equal(signIn.webContents.url, SIGN_IN_PAGE)
-  assert.equal(foot?.webContents.url, SIGNED_OUT_RAIL, "the foot, which reads nothing")
+  assert.equal(foot?.webContents.url, SIGNED_OUT_RAIL + AS_FOOT, "the foot, which reads nothing")
   assert.deepEqual(new Set(frame().contentView.children), new Set([signIn, foot]))
   assert.deepEqual([signIn.bounds.at(-1), foot.bounds.at(-1)], [{x: 0, y: 0, width: 1280, height: 860 - FOOT_HEIGHT}, footBounds])
   child.say({type: "signed-in", rail: RAIL})
   await settled()
   assert.ok(signIn.destroyed)
   assert.equal(rail(), foot, "the same view")
-  assert.equal(foot.webContents.url, RAIL)
+  assert.equal(foot.webContents.url, RAIL + AS_FOOT)
   const chooser = content()
   assert.equal(chooser.webContents.url, CHOOSER_AT + "on=app")
   assert.deepEqual([chooser.bounds.at(-1), foot.bounds.at(-1)], [{x: 0, y: 0, width: 1280, height: 860 - FOOT_HEIGHT}, footBounds],
@@ -764,11 +766,13 @@ test("with nobody signed in the sign-in shows over the rail's foot; signed in, t
   await settled()
   assert.deepEqual([chooser.bounds.at(-1), foot.bounds.at(-1)], [{x: RAIL_WIDTH, y: 0, width: 1280 - RAIL_WIDTH, height: 860},
     {x: 0, y: 0, width: RAIL_WIDTH, height: 860}], "beside the list, the page kept")
+  assert.equal(foot.webContents.url, "http://127.0.0.1:7340/rail/#as=list", "and its page told it is the list")
   assert.equal(content(), chooser)
   child.say({type: "unlisted"})
   await settled()
   assert.deepEqual([chooser.bounds.at(-1), foot.bounds.at(-1)], [{x: 0, y: 0, width: 1280, height: 860 - FOOT_HEIGHT}, footBounds],
     "the last CYFR forgotten, over the foot again, the page kept")
+  assert.equal(foot.webContents.url, "http://127.0.0.1:7340/rail/#as=foot", "and its page told it is the foot")
   child.say({type: "listed"})
   await settled()
   assert.ok(await opens())
@@ -781,7 +785,7 @@ test("with nobody signed in the sign-in shows over the rail's foot; signed in, t
   await settled()
   assert.ok([page, update, confirmation].every((w) => w.destroyed), "the CYFR, its confirmation and Update CYFR closed")
   assert.equal(rail(), foot, "the rail's view stays, as the foot")
-  assert.deepEqual([foot.webContents.url, foot.bounds.at(-1)], [SIGNED_OUT_RAIL, footBounds])
+  assert.deepEqual([foot.webContents.url, foot.bounds.at(-1)], [SIGNED_OUT_RAIL + AS_FOOT, footBounds])
   assert.equal(world.frames.length, 1, "in the one window")
   assert.equal(content().webContents.url, SIGN_IN_PAGE)
   assert.notEqual(content().webContents.session, page.webContents.session)
@@ -1333,11 +1337,13 @@ test("on macOS the app takes the system's own passkeys alone", () =>
 test("the rail shows ready's rail address in a memory session of its own, at the window's left, the content beside it as it is resized", async () => {
   await started()
   const r = rail()
-  assert.equal(r.webContents.url, RAIL)
+  assert.deepEqual(world.agents.filter((a) => a.url.startsWith("http://127.0.0.1:7340/rail/")).map((a) => a.url),
+    [RAIL + AS_FOOT, "http://127.0.0.1:7340/rail/#as=list"], "ready's, then the list as cyfr says it holds a CYFR")
   assert.equal(r.webContents.session.partition, RAIL_SESSION)
   assert.equal(typeof r.webContents.session.received, "function", "its session has the rules every page's has")
   assert.equal(world.frames.length, 1, "one window")
   const f = frame()
+  assert.deepEqual([f.options.minWidth, f.options.minHeight], [360, 480], "never so small that the list or the foot cannot fit")
   const chooser = content()
   assert.deepEqual(f.contentView.children, [r, chooser])
   assert.deepEqual(r.bounds.at(-1), {x: 0, y: 0, width: RAIL_WIDTH, height: 860})
@@ -1477,6 +1483,7 @@ test("a navigation of the rail that is no press, a redirect or a frame's among t
   await signedIn()
   const page = content()
   const r = rail()
+  const at = r.webContents.url
   const views = world.windows.length
   for (const url of ["https://evil.example/", HOME + "/", "http://127.0.0.1:7340/rail/", "http://127.0.0.1:7340/bootstrap/",
     "http://127.0.0.1:7340/rail/select?cyfr=nonsense", "http://127.0.0.1:7340/rail/connect?x=1", "http://127.0.0.1:7340/rail/account?x=1",
@@ -1501,7 +1508,7 @@ test("a navigation of the rail that is no press, a redirect or a frame's among t
   assert.deepEqual(leaves(), [])
   assert.ok(!child.heard.some((m) => m.type === "name"))
   assert.deepEqual(world.popups, [])
-  assert.equal(r.webContents.url, RAIL)
+  assert.equal(r.webContents.url, at)
   assert.deepEqual(world.loads, [], "nothing loaded")
 })
 
@@ -1631,7 +1638,7 @@ test("a departure cyfr does not answer in time ends that cyfr and starts a fresh
     child.say({type: "ready", url: READY, rail: RAIL_2, update: UPDATE})
     await turns()
     assert.equal(content().webContents.url, CHOOSER_AT + "on=app&notice=unleft", "no connect: it resumes none")
-    assert.equal(rail().webContents.url, RAIL_2, "the rail of the fresh one")
+    assert.equal(rail().webContents.url, RAIL_2 + AS_LIST, "the rail of the fresh one")
     assert.equal(world.frames.length, 1, "in the same window")
     assert.deepEqual(world.cleared, [])
   } finally {
@@ -2633,7 +2640,7 @@ test("as the box's screen the app runs the screen shell in that project, in one 
   assert.deepEqual(stores(), [], "nothing kept on disk")
   assert.deepEqual(child.heard, [], "and its shell is given no key: each CYFR's own page unlocks the device there")
   assert.ok(!existsSync(keyFile()))
-  assert.equal(rail()?.webContents.url, RAIL, "the rail, always visible")
+  assert.equal(rail()?.webContents.url, RAIL + AS_LIST, "the rail, always visible, the list")
   assert.deepEqual(w.bounds.at(-1), {x: RAIL_WIDTH, y: 0, width: 1280 - RAIL_WIDTH, height: 860}, "the content beside it")
 })
 
@@ -2939,7 +2946,7 @@ test("on the screen a lock closes the app's window, ending nothing, and the lock
   assert.notEqual(frame(), before, "a fresh window")
   assert.ok(!frame().isDestroyed())
   assert.equal(content().webContents.url, SCREEN_CHOOSER, "showing the chooser, on to the locked screen's page")
-  assert.equal(rail()?.webContents.url, RAIL, "the rail in the fresh window too")
+  assert.equal(rail()?.webContents.url, RAIL + AS_LIST, "the rail in the fresh window too")
   assert.ok(frame().contentView.children.includes(rail()), "inside it")
   frame().emit("closed")
   await turns()
@@ -3071,7 +3078,7 @@ test("on the screen a departure closes the app's window before cyfr is told to l
     await turns()
     assert.notEqual(frame(), before, name)
     assert.equal(content().webContents.url, SCREEN_CHOOSER + then, name)
-    assert.equal(rail()?.webContents.url, RAIL, `${name}: the rail in the fresh window`)
+    assert.equal(rail()?.webContents.url, RAIL + AS_LIST, `${name}: the rail in the fresh window`)
   }
 })
 

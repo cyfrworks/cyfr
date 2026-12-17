@@ -104,7 +104,7 @@ test("signed-out closes everything of the account's, from any state, and the sig
   for (const [name, events] of Object.entries(from)) {
     const {s, effects, kinds} = run([...events, signedOut])
     assert.deepEqual(effects.slice(kinds.lastIndexOf("say")), [{say: "signed out"}, {unaccount: true}, {unupdate: true}, {close: true},
-      {rail: {url: SIGNED_OUT_RAIL}}, ...(name === "the list shown" ? [{listed: false}] : []), {signin: true}], name)
+      ...(name === "the list shown" ? [{listed: false}] : []), {rail: {url: SIGNED_OUT_RAIL}}, {signin: true}], name)
     assert.deepEqual([s.name, s.signedIn, s.listed, s.home, s.opening, s.railURL], ["chooser", false, false, "", null, ""], name)
     for (const late of [leftOf(1), parted(1), {type: "late", id: 1}, forgot, home(BOB, 9), openedAt(HOME), accountFailed,
       {type: "rename-chosen", home: BOB}, {type: "sign-out-chosen"}]) {
