@@ -184,26 +184,28 @@ func linkedOn(t *testing.T, a *app) *linkedApp {
 	return la
 }
 
-// paste is the chooser's Connect of the link text once the person said yes to
-// joining its CYFR.
-func paste(text string) map[string]string { return map[string]string{"address": text, "join": "true"} }
+// paste is the chooser's Connect of the link text.
+func paste(text string) map[string]string { return map[string]string{"address": text} }
 
-// A link pasted into the app's chooser first asks whether to join its CYFR as
-// the account signed in: until the person's yes nothing of it is kept, no
-// tunnel is opened and that CYFR is asked nothing. One that admitted this
-// computer before is opened without asking, and a box's screen asks nothing.
-func TestALinkAsksBeforeItJoins(t *testing.T) {
+// A link's Connect, the person's own press, joins its CYFR at once, asking
+// nothing more: the chooser is told the account it joins as from its first
+// read, which keeps nothing of a link, opens no tunnel and asks no CYFR
+// anything; a yes to a question is no field the chooser may send. One that
+// admitted this computer before opens the same way, and so does a box's
+// screen, which has no account.
+func TestALinksConnectJoinsAtOnce(t *testing.T) {
 	text, l := linkVector(t, "invite")
 	home := l.Public().Address(l.Port)
 	la := newLinkedApp(t, t.TempDir())
 	la.in.Store(true)
-	for range 2 { // asked again, as after a Cancel of the question
-		if got := la.post(t, "/bootstrap/connect", map[string]string{"address": text}); got != (answer{Home: home, Joining: "@ada"}) {
-			t.Fatalf("a link pasted answered %+v", got)
-		}
+	if got := la.post(t, "/bootstrap/state", map[string]string{}); got.Account != "@ada" {
+		t.Fatalf("the chooser's first read answered %+v", got)
+	}
+	if w := la.request(t.Context(), "/bootstrap/connect", map[string]string{"address": text, "join": "true"}, nil); w.Code != http.StatusBadRequest {
+		t.Fatalf("a request naming a yes answered %d", w.Code)
 	}
 	if list, _ := la.homes().Load(); len(list.Homes) != 0 || len(la.tunnels) != 0 || len(la.hosts) != 0 {
-		t.Fatalf("before the yes the list keeps %+v, with %d tunnels, and the CYFR was asked for %v", list, len(la.tunnels), la.hosts)
+		t.Fatalf("before its Connect the list keeps %+v, with %d tunnels, and the CYFR was asked for %v", list, len(la.tunnels), la.hosts)
 	}
 	la.quiet(t)
 	opens := func(la *linkedApp, body map[string]string) {
@@ -780,7 +782,7 @@ func TestAWaitOutlastsTheChoosersOwnDeadline(t *testing.T) {
 		<-ctx.Done()
 		return "", ctx.Err()
 	}
-	poll := la.connect(t, "/bootstrap/connect", map[string]string{"address": text, "again": "true", "join": "true"})
+	poll := la.connect(t, "/bootstrap/connect", map[string]string{"address": text, "again": "true"})
 	if m := la.next(t); m.Type != TypeHome {
 		t.Fatalf("no home proposal: %s", m.Type)
 	}
@@ -814,7 +816,7 @@ func TestAJoinEndedWhileItsTunnelIsMadeLeavesNone(t *testing.T) {
 				<-resume
 				return original(l, key)
 			}
-			poll := la.connect(t, "/bootstrap/connect", map[string]string{"address": text, "again": "true", "join": "true"})
+			poll := la.connect(t, "/bootstrap/connect", map[string]string{"address": text, "again": "true"})
 			select {
 			case <-started:
 			case a := <-poll:

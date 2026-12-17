@@ -535,11 +535,9 @@ type request struct {
 	// Again is the chooser asking again while it shows this computer's
 	// request to a CYFR reached by its link: through the tunnel kept for
 	// that request alone, opening none (link.go).
-	Again bool `json:"again,omitempty"`
-	// Join is the person's yes to Join this CYFR, asked of a link in the app.
-	Join bool   `json:"join,omitempty"`
-	Home string `json:"cyfr,omitempty"`
-	Seen uint64 `json:"seen,omitempty"`
+	Again bool   `json:"again,omitempty"`
+	Home  string `json:"cyfr,omitempty"`
+	Seen  uint64 `json:"seen,omitempty"`
 	// Way is the browser address a Ways in page previews, and Shown the
 	// number of the preview whose change it makes (answer.Shown).
 	Way   *Way   `json:"way,omitempty"`
@@ -551,12 +549,12 @@ type request struct {
 	carries generation
 }
 
-// answer is what the chooser does next: show a sentence, ask whether to join
-// a link's CYFR, or go to the device's pages.
+// answer is what the chooser does next: show a sentence, show this
+// computer's request to a link's CYFR, or go to the device's pages.
 //
 // Once a CYFR is open, Next is the device's pages, on a box's screen; in the
-// app main has loaded it. Joining is the person a link's CYFR would be joined
-// as, asked first (request.Join). Retry says the Error is a CYFR's that does
+// app main has loaded it. Account is the account signed in to the app, as it
+// is called, which a Connect at a link joins as. Retry says the Error is a CYFR's that does
 // not answer now, as while it restarts. Resume, before any
 // Connect of this run, is the CYFR selected last, elsewhere or a folder's,
 // which the chooser presses by itself once, and Name what this computer calls
@@ -570,7 +568,7 @@ type answer struct {
 	Folder  string        `json:"folder,omitempty"`
 	Found   bool          `json:"found,omitempty"`
 	Home    string        `json:"cyfr,omitempty"`
-	Joining string        `json:"joining,omitempty"`
+	Account string        `json:"account,omitempty"`
 	Next    string        `json:"next,omitempty"`
 	Retry   bool          `json:"retry,omitempty"`
 	Resume  string        `json:"resume,omitempty"`
@@ -635,6 +633,9 @@ func (s *Service) state(_ context.Context, epoch uint64, req request) answer {
 	}
 	a := s.shown(req.Address)
 	a.Epoch = epoch
+	if who := s.account(); who != nil {
+		a.Account = who.called()
+	}
 	return a
 }
 
@@ -697,11 +698,6 @@ func (s *Service) connect(ctx context.Context, epoch uint64, req request) (a ans
 	home, ok := homeOf(req.Address)
 	if isLink {
 		home, ok = l.Public().Address(l.Port), false
-	}
-	if isLink && !req.Join && !req.Again {
-		if a, asks := s.joinFirst(home); asks {
-			return a
-		}
 	}
 	run, refused := s.begin(ctx, req, home)
 	if refused != nil {

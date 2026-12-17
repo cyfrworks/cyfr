@@ -18,8 +18,9 @@ import (
 )
 
 // A CYFR reached by its link (link.Link): the chooser's address field
-// takes a link beside an address. In the app it is first asked whether to
-// join that CYFR (joinFirst). The link names the CYFR's private
+// takes a link beside an address, and its Connect, the person's own press,
+// joins that CYFR as the account signed in: nothing of a link is kept or
+// sent before it. The link names the CYFR's private
 // address, which is its entry's in the list (shell.Homes.Join), with this
 // computer's installation key there, kept from the paste on. The service
 // opens the tunnel to it under that key and asks to be let in: until the
@@ -186,21 +187,6 @@ func joinOf(key string) (*joinAnswer, error) {
 		return nil, err
 	}
 	return j, nil
-}
-
-// joinFirst is the question a link's CYFR is joined by in the app, Join this
-// CYFR as the account signed in, and whether it is to be asked: not at one
-// that admitted this computer before, whose link only opens it, and never on
-// a box's screen. Nothing of the link is kept or sent until the yes.
-func (s *Service) joinFirst(home string) (answer, bool) {
-	who := s.account()
-	if who == nil {
-		return answer{}, false
-	}
-	if before, err := s.admitted(home); err != nil || before {
-		return answer{}, false // a list that cannot be read is said by connect
-	}
-	return answer{Home: home, Joining: who.called()}, true
 }
 
 // admitted is whether the CYFR at home let this computer in once, as its entry

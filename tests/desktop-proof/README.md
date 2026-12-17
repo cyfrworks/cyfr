@@ -262,10 +262,9 @@ about the running app; the proof stops at the first that fails.
 
 | Row | What holds | What the row observes |
 |---|---|---|
-| `asked` | a link asks one thing, whether to join its CYFR as the account signed in, with Join and Not now; Not now joins and lists nothing | the chooser's question, and nothing beside it; the rail |
-| `setup_link` | Join at a setup link opens Prism at the CYFR's private address, with nothing more asked | Prism; every address the app's pages went to; the rail's row |
+| `setup_link` | Connect at a setup link joins as the account signed in, saying so while it works, and opens Prism at the CYFR's private address, with nothing more asked | the chooser's words at the press; Prism; every address the app's pages went to; the rail's row |
 | `forgotten` | Forget names the CYFR's address, leaves it and takes it off the rail | the dialog's words; the rail |
-| `request` | given the link that only reaches it, Join shows this computer's request to the CYFR's private address, with its code in groups of four, its check and its QR code, and the rail lists that address | the chooser's request section; the rail's rows |
+| `request` | given the link that only reaches it, Connect shows this computer's request to the CYFR's private address, with its code in groups of four, its check and its QR code, and the rail lists that address | the chooser's request section; the rail's rows |
 | `refused` | until its request is allowed the CYFR does not let this computer in: asked again, twice and more, the app shows the same request | the chooser's own Connect requests and the section after them |
 | `approved` | **Devices** in Prism at `x.test`'s browser address, which the same key opens, takes the pasted request, the allowing confirmed in the device's own window with the passphrase, and lists the installation by the code the chooser showed | the Devices list's **CYFR app** row, named by that code |
 | `prism` | once allowed, the private address pressed on the rail opens Prism with nothing asked; its session sends that address to the app's proxy and keeps the app's own pages direct; nothing of the app's reaches `x.test`'s front meanwhile | every address the app's pages went to; the session's proxy for the private address and for the app's loopback; `x.test`'s front |
