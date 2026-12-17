@@ -59,7 +59,7 @@ async function views(ses, name, focus) {
   const own = new WebContentsView({webPreferences: SECURE})
   f.contentView.addChildView(own)
   own.setBounds({x: 0, y: 0, width: 900, height: 700})
-  await own.webContents.loadURL("data:text/html,<button style='width:300px;height:200px'>Use your passkey</button>")
+  await own.webContents.loadURL("data:text/html;charset=utf-8," + encodeURIComponent("<button style='width:300px;height:200px'>Use your passkey</button>"))
   f.show()
   f.focus()
   own.webContents.focus()
