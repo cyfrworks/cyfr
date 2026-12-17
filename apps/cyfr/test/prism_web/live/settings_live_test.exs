@@ -1701,8 +1701,8 @@ defmodule PrismWeb.SettingsLiveTest do
 
       assert texts(view, ~s([data-test="setup-reach-how"])) == [
                "People come in with the CYFR app by this CYFR's link: send them a link from " <>
-                 "the invitation form, which they paste into their app's Connect. A browser " <>
-                 "needs a browser address: cyfr access " <>
+                 "the invitation form, which they paste in their CYFR app, under Connect to " <>
+                 "CYFR Server. A browser needs a browser address: cyfr access " <>
                  "gives it one. On the machine that runs CYFR, the CYFR app's Ways in, or cyfr " <>
                  "access, changes how it is reached."
              ]

@@ -290,7 +290,7 @@ defmodule PrismWeb.SettingsLive.SetupLive do
                   the <.link
                     navigate={PrismWeb.Focus.path(@athanor_route, "/settings/people#invite-cyfr")}
                     class="text-blue-400 hover:underline"
-                  >invitation form</.link>, which they paste into their app's Connect.
+                  >invitation form</.link>, which they paste in their CYFR app, under Connect to CYFR Server.
                   A browser needs a browser address: <code>cyfr access</code> gives it one.
                 <% true -> %>
                   No one on another computer can come in yet: this CYFR has no browser address,

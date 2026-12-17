@@ -79,7 +79,7 @@ defmodule PrismWeb.TipsLiveTest do
     assert has_element?(
              view,
              "#tip-people",
-             "Someone who uses the CYFR app pastes the same link into its Connect, or shows it the QR code."
+             "Someone who uses the CYFR app pastes the same link under Connect to CYFR Server, or shows it the QR code."
            )
 
     assert has_element?(view, "#tip-keys", "Each new key needs your fresh confirmation")
