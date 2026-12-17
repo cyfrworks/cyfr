@@ -171,19 +171,20 @@ async function accountPhase() {
     "with the account service unreachable the passkey's page does not open and the sign-in says so; once it answers, the same press opens it", {told, none})
 
   // in_window: the passkey's page is the account service's own, opened with
-  // the app's fragment, shown in the app's window in place of the sign-in,
-  // the whole window, in a view that alone names the app; it asks for the
-  // passkey as it opens, nothing pressed: with two accounts' passkeys the
-  // app asks which.
+  // the app's fragment, shown in the app's window over the sign-in, which
+  // stays as it stands under it, the whole window, in a view that alone names
+  // the app; it asks for the passkey as it opens, nothing pressed: with two
+  // accounts' passkeys the app asks which.
   const at = new URL(a.webContents.getURL())
   const bounds = a.getBounds()
   const asks = await waitFor(() => pickerAsked.includes("Sign in as") || null, "the passkey asked for", 20_000).catch(() => false)
-  const window = {view: frame().contentView.children.includes(a.view), others: frame().contentView.children.length, child: childOfFrame(a),
+  const children = frame().contentView.children
+  const window = {view: children.includes(a.view), top: children.at(-1) === a.view, others: children.length, child: childOfFrame(a),
     windows: appWindows().length}
   const agents = {page: a.webContents.getUserAgent().includes(AGENT), rail: !!rail()}
-  row("in_window", at.origin + at.pathname === DIRECTORY + "/account/add" && at.hash.startsWith("#app=1&attempt=") && window.view && window.others === 1 &&
+  row("in_window", at.origin + at.pathname === DIRECTORY + "/account/add" && at.hash.startsWith("#app=1&attempt=") && window.view && window.top && window.others === 2 &&
     !window.child && window.windows === 0 && bounds.x === 0 && bounds.width >= 1000 && agents.page && !agents.rail && asks === true,
-  "the passkey's page shows in the app's window in place of the sign-in, alone and whole, names the app, and asks for the passkey as it opens",
+  "the passkey's page shows in the app's window over the sign-in, whole, names the app, and asks for the passkey as it opens",
   {at: at.origin + at.pathname, window, bounds, agents, asks})
 
   // choose_account: of the two accounts' passkeys the app asks which; Cancel
@@ -249,13 +250,19 @@ async function accountPhase() {
 
   // escape: Escape pressed on the passkey's page, which waits on its
   // question, ends it as main's own, with no passkey used, and the sign-in
-  // shows in its place.
+  // shows in its place; its next press opens the page again.
   a = await shown()
   a.webContents.sendInputEvent({type: "keyDown", keyCode: "Escape"})
   const escapeSaid = await said()
   release()
-  row("escape", escapeSaid === UNUSED && !passkeyPage() && !rail(), "Escape on the passkey's page ends it whatever it shows, and the sign-in shows in its place saying no passkey was used",
-    {said: escapeSaid})
+  a = await shown()
+  const pressedOn = !!a
+  await js(a.webContents, `document.querySelector("#app-back").click(); 1`)
+  await said()
+  release()
+  row("escape", escapeSaid === UNUSED && pressedOn && !passkeyPage() && !rail(),
+    "Escape on the passkey's page ends it whatever it shows, the sign-in shows in its place saying no passkey was used, and its next press opens the page again",
+    {said: escapeSaid, pressedOn})
 
   // no_passkey: with none on this computer the page ends with no passkey
   // used, and the sign-in shows in its place saying so; nothing is added to

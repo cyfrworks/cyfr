@@ -296,7 +296,7 @@ const accountNavigate = (url, target = "top") => ({type: "account-navigate", url
 const accountStarted = (url) => ({type: "account-started", url})
 const accountLanded = (url) => ({type: "account-landed", url})
 const accountFailed = {type: "account-failed"}
-const failedOf = (id) => [{unaccount: true}, {send: {type: "account-failed", fields: {id}}}, {signin: "again"}]
+const failedOf = (id) => [{unaccount: true}, {send: {type: "account-failed", fields: {id}}}]
 
 test("a press on the rail for another CYFR leaves the one open, and the chooser connects to it once both left and parted", () => {
   for (const [where, screen, opened] of PLACES) {
@@ -704,7 +704,7 @@ test("the passkey's page ends at done or none, which cyfr is told whole and once
     const answer = `${ACCOUNT}/account/add#${fragment}`
     assert.deepEqual(step(s, accountStarted(answer)), {state: s, do: []}, `${name}: its start says nothing`)
     const r = step(s, accountLanded(answer))
-    assert.deepEqual(r, {state: {...s, opening: null}, do: [{unaccount: true}, {send: {type: "account-done", fields: {id: 5, fragment}}}, {signin: "again"}]}, name)
+    assert.deepEqual(r, {state: {...s, opening: null}, do: [{unaccount: true}, {send: {type: "account-done", fields: {id: 5, fragment}}}]}, name)
     for (const after of [accountLanded(answer), accountStarted(answer), accountFailed]) {
       assert.deepEqual(step(r.state, after).do, [], `${name}: nothing more at ${after.type}`)
     }
@@ -725,17 +725,34 @@ test("a passkey's page the person left ends at the none main draws for its attem
     const s = run([signInReady, opening(opened, 6)]).s
     const fragment = SIGN_IN.nones.find((n) => n.attempt === attempt).fragment
     const r = step(s, {type: "account-left"})
-    assert.deepEqual(r, {state: {...s, opening: null}, do: [{unaccount: true}, {send: {type: "account-done", fields: {id: 6, fragment}}}, {signin: "again"}]}, name)
+    assert.deepEqual(r, {state: {...s, opening: null}, do: [{unaccount: true}, {send: {type: "account-done", fields: {id: 6, fragment}}}]}, name)
     assert.deepEqual(step(r.state, {type: "account-left"}).do, [], `${name}: once`)
   }
   assert.deepEqual(step(run([signInReady]).s, {type: "account-left"}).do, [], "with no opening, nothing")
+})
+
+// An opening that came to nothing is no sign-out: cyfr says the sign-in
+// has something to say of it, and main shows that page again where it
+// stands; nothing else of the sign-in changes. Signed in, on the box's
+// screen, or with another opening under way, it changes nothing.
+test("an opening that came to nothing shows the sign-in again where it stands, and is no sign-out", () => {
+  const notSignedIn = {type: "not-signed-in", message: {type: "not-signed-in"}}
+  for (const end of [accountFailed, {type: "account-left"}, accountLanded(`${ACCOUNT}/account/add#${SIGN_IN.nones[0].fragment}`)]) {
+    const {s} = run([signInReady, opening(OPENED, 7), end])
+    assert.deepEqual(step(s, notSignedIn), {state: s, do: [{signin: "again"}]}, end.type)
+  }
+  for (const [why, events, screen] of [["signed in", [ready]], ["another opening under way", [signInReady, opening(OPENED, 8)]],
+    ["the box's screen", [ready], BOX]]) {
+    const {s} = run(events, screen)
+    assert.deepEqual(step(s, notSignedIn).do, [], why)
+  }
 })
 
 test("a passkey's page that lost its page or did not load it is told once, as failed, the sign-in shown in its place, and main's own close tells nothing", () => {
   const told = (effects) => effects.filter((e) => e.send?.type.startsWith("account-"))
   const shown = [signInReady, opening(OPENED, 3)]
   const failed = run([...shown, accountFailed, accountFailed])
-  assert.deepEqual(failed.effects.slice(-3), failedOf(3))
+  assert.deepEqual(failed.effects.slice(-2), failedOf(3))
   assert.equal(told(failed.effects).length, 1)
   assert.equal(failed.s.name, "chooser", "the sign-in stays")
   for (const [why, event] of Object.entries({"signed in": signedIn, "signed out": signedOut, "another opening": opening(OPENED, 4), "cyfr gone": {type: "gone", why: "x"},

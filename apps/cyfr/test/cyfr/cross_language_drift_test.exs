@@ -437,6 +437,7 @@ defmodule Cyfr.CrossLanguageDriftTest do
     ],
     "desktop-process.json" => [
       {"apps/codex/cmd/setup_project_test.go", ~w(external_pages)},
+      {"apps/codex/desktop/test/main.test.mjs", ~w(go_to_main)},
       {"apps/codex/desktop/test/process.test.mjs",
        ~w(version run_header go_to_main main_to_go refused)},
       {"apps/codex/desktop/test/states.test.mjs", ~w(endings external_pages)},

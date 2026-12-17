@@ -248,10 +248,11 @@ func none(asked url.Values) string { return "none&attempt=" + asked.Get("attempt
 // its words.
 func (a *app) page() string { return html.UnescapeString(a.get("/").Body.String()) }
 
-// refusedOn waits for a sign-in that came to nothing, and answers its page.
+// refusedOn waits for a sign-in that came to nothing, which main is told as
+// that and no sign-out, and answers its page.
 func (a *app) refusedOn(t *testing.T) string {
 	t.Helper()
-	if m := a.next(t); m.Type != TypeSignedOut {
+	if m := a.next(t); m.Type != TypeNotSignedIn {
 		t.Fatalf("main heard %+v", m)
 	}
 	if a.account() != nil {
@@ -766,7 +767,10 @@ func TestAKeyTakenOffItsAccountSignsTheAppOut(t *testing.T) {
 	}
 	ada.remove(t, accounts, a.account().rec.PublicKey)
 	try()
-	if page := a.refusedOn(t); !strings.Contains(page, "no longer lists this computer") || strings.Contains(page, `action="/return"`) ||
+	if m := a.next(t); m.Type != TypeSignedOut || a.account() != nil {
+		t.Fatalf("main heard %+v", m)
+	}
+	if page := a.page(); !strings.Contains(page, "no longer lists this computer") || strings.Contains(page, `action="/return"`) ||
 		!strings.Contains(page, "Yes, sign in") || currentOf(t, a) != "" {
 		t.Fatalf("a key its account lists no more:\n%s", page)
 	}
@@ -1140,6 +1144,49 @@ func TestNothingBegunBeforeASignOutSignsAnybodyIn(t *testing.T) {
 	})
 }
 
+// An opening that came to nothing is no sign-out: cyfr tells main the sign-in
+// says why (TypeNotSignedIn), the pages are the same, and the proof the page
+// holds serves both ways in at the next press, whatever ended it: no passkey
+// used (the page's Back, Escape and main's bound among it, which main
+// answers as none), a page that failed, an answer refused.
+func TestAnOpeningThatCameToNothingKeepsTheSignIn(t *testing.T) {
+	accounts := accounttest.New(t)
+	ada := newPerson(t, accounts, "ada")
+	a := signingApp(t, accounts, t.TempDir(), false)
+	proof := a.ways(t)
+	a.mu.Lock()
+	pages := a.signer
+	a.mu.Unlock()
+	endings := []struct {
+		name string
+		end  func(m Message, asked url.Values)
+	}{
+		{"no passkey used", func(m Message, asked url.Values) { a.AccountDone(m.ID, none(asked)) }},
+		{"a page that failed", func(m Message, _ url.Values) { a.AccountFailed(m.ID) }},
+		{"an answer refused", func(m Message, asked url.Values) {
+			pub, _ := account.UnB64(asked.Get("key"), 32, 32)
+			a.AccountDone(m.ID, "done="+ada.identifier+"&kid="+account.Kid(pub)+"&attempt="+asked.Get("attempt"))
+		}},
+	}
+	for _, e := range endings {
+		m, asked := a.window(t, url.Values{"proof": {proof}})
+		e.end(m, asked)
+		if m := a.next(t); m.Type != TypeNotSignedIn {
+			t.Fatalf("%s: main heard %+v", e.name, m)
+		}
+		a.mu.Lock()
+		same := a.signer == pages
+		a.mu.Unlock()
+		if !same || strings.Contains(a.page(), "This page is from before") {
+			t.Fatalf("%s: the pages were made anew:\n%s", e.name, a.page())
+		}
+	}
+	a.press("/code", url.Values{"way": {shell.WaySignIn}, "code": {ada.code}, "proof": {proof}})
+	if m := a.next(t); m.Type != TypeSignedIn {
+		t.Fatalf("the recovery code at the next press: main heard %+v:\n%s", m, a.page())
+	}
+}
+
 // A lock with nobody signed in ends what was begun to sign in as a sign-out
 // does, in one hold: the passkey's page's answer, valid as it is and however
 // late, an answer being read, and a recovery code being sent sign nobody in;
@@ -1195,6 +1242,57 @@ func TestALockEndsWhatWasBegunToSignIn(t *testing.T) {
 		locked(t, a)
 		release()
 		nobody(t, a)
+	})
+	// The sign-in's own pages lock as the app does.
+	t.Run("an opening, locked from its pages", func(t *testing.T) {
+		accounts := accounttest.New(t)
+		ada := newPerson(t, accounts, "ada")
+		a := signingApp(t, accounts, t.TempDir(), false)
+		m, asked := a.window(t, nil)
+		answer := ada.answerAs(t, accounts, asked)
+		a.get("/lock")
+		if m := a.next(t); m.Type != TypeSignedOut {
+			t.Fatalf("the pages' lock said %+v", m)
+		}
+		a.AccountDone(m.ID, answer)
+		nobody(t, a)
+	})
+	// What is locked is decided in the hold that ends it: a recovery that
+	// finishes while the lock makes its pages is locked too.
+	t.Run("a recovery that finishes as the lock makes its pages", func(t *testing.T) {
+		accounts := accounttest.New(t)
+		ada := newPerson(t, accounts, "ada")
+		a := signingApp(t, accounts, t.TempDir(), false)
+		entered, release := make(chan struct{}), make(chan struct{})
+		var hold atomic.Bool
+		was := a.Shell
+		a.Shell = func(c *shell.Config) {
+			was(c)
+			if hold.CompareAndSwap(true, false) {
+				close(entered)
+				<-release
+			}
+		}
+		proof := a.ways(t)
+		hold.Store(true)
+		locking := make(chan struct{})
+		go func() {
+			defer close(locking)
+			a.Lock("Locked.")
+		}()
+		<-entered
+		a.press("/code", url.Values{"way": {shell.WaySignIn}, "code": {ada.code}, "proof": {proof}})
+		if m := a.next(t); m.Type != TypeSignedIn {
+			t.Fatalf("the recovery said %+v", m)
+		}
+		close(release)
+		<-locking
+		if m := a.next(t); m.Type != TypeSignedOut || a.account() != nil || currentOf(t, a) != ada.identifier {
+			t.Fatalf("the lock said %+v, the account open %v, current %q", m, a.account() != nil, currentOf(t, a))
+		}
+		if page := a.page(); !strings.Contains(page, "Unlock CYFR as @ada") {
+			t.Fatalf("after the lock:\n%s", page)
+		}
 	})
 	t.Run("a code", func(t *testing.T) {
 		accounts := accounttest.New(t)
