@@ -117,11 +117,12 @@ const said = () => waitFor(async () => {
   return js(w.webContents, `document.querySelector(".notice")?.textContent.trim() || null`)
 }, "what the sign-in says", 20_000).catch(() => null)
 
-// The passkey's page `a` sent to `url` by its own page: whether main ended
-// the opening, closing the page, with nobody signed in and the sign-in,
-// shown in its place, saying so.
+// The passkey's page `a` sent to `url` by its own page, or loaded again where
+// `url` is its own address, which a change of its address to it alone would
+// not load: whether main ended the opening, closing the page, with nobody
+// signed in and the sign-in, shown in its place, saying so.
 async function ends(a, url) {
-  await js(a.webContents, `location.href = ${literal(url)}; 1`)
+  await js(a.webContents, url === a.webContents.getURL() ? "location.reload(); 1" : `location.href = ${literal(url)}; 1`)
   return await said() === NOT_OPENED && !rail()
 }
 

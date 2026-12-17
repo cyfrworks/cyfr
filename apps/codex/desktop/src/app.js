@@ -36,6 +36,10 @@ export const ACCOUNT_WITHIN_MS = 20_000
 // How long the passkey's page may stay open, whatever it does: past it the
 // opening ends as the person's leaving does, which Escape ends it at too.
 export const ACCOUNT_BOUND_MS = 300_000
+
+// Whether view `v` still holds its page: once destroyed, a view has no
+// webContents.
+const alive = (v) => !!v?.webContents && !v.webContents.isDestroyed()
 /** How long a killed cyfr has to exit before a fresh one starts all the same. */
 export const RESTART_WAIT_MS = 5_000
 // How long the app's end waits for a clear or a flush under way.
@@ -222,7 +226,7 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
       })
     }
     if (effect.signin) {
-      if (effect.signin === "again" && signinUnder && !signinUnder.webContents.isDestroyed()) signinAgain()
+      if (effect.signin === "again" && alive(signinUnder)) signinAgain()
       else openContent(`${LOOPBACK}/`, freshSession())
     }
     if (effect.page && content) {
@@ -885,8 +889,9 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
     const v = signinUnder
     signinUnder = null
     if (!v) return
+    if (!alive(v)) return
     closed(v.webContents)
-    if (!v.webContents.isDestroyed()) v.webContents.close()
+    v.webContents.close()
   }
 
   // The content's view taken from the window and destroyed, with the
@@ -945,7 +950,7 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
     }
     const v = accountView
     const current = () => {
-      const [top, f] = [v && !v.webContents.isDestroyed() && v === accountView ? v.webContents.mainFrame : null, details.frame]
+      const [top, f] = [v && v === accountView && alive(v) ? v.webContents.mainFrame : null, details.frame]
       return !!state.opening && !!top && !!f && f.processId === top.processId && f.routingId === top.routingId &&
         accountLoad(f.url, state.opening.url)
     }
