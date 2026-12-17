@@ -761,7 +761,7 @@ defmodule PrismWeb.SettingsLiveTest do
   end
 
   test "a block and an unblock say the door's answer as it gives it, and the unblock's note " <>
-         "that the chat seats a block removed are not restored",
+         "that their private chats open again and a group gives back its seat",
        %{conn: conn} do
     instance = Arca.Test.SuiteBoot.instance()
     ops = test_user()
@@ -780,7 +780,7 @@ defmodule PrismWeb.SettingsLiveTest do
     assert ask_card(view) == owner_ask("door.deny", name, "Block")
 
     assert ask_card(view).sentence =~
-             "One-to-one talks with them, yours too, leave everyone's lists"
+             "their private chats close, to open again if they come back"
 
     denied = answer_ask(view)
     assert denied =~ "Sign-in is denied: 0 people signed out."
@@ -800,8 +800,8 @@ defmodule PrismWeb.SettingsLiveTest do
     unblocked = answer_ask(view)
 
     assert unblocked =~
-             "The entry is removed. Their own athanor is reopened; thread seats removed by " <>
-               "the deny are not restored."
+             "The entry is removed. Their own athanor is reopened and their private chats open " <>
+               "again; somebody in a group gives them back its seat."
 
     assert {:ok, :allowed} = Sanctum.Door.admit_person(instance, %{id: person.user_id})
     assert has_element?(view, row)

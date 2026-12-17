@@ -115,6 +115,25 @@ defmodule Arca.SeatSeamTest do
        "the open pair found by pair_of, after both people's seats were read under their " <>
          "locks; bound: the one pair the two people name",
        [threads: [:kind, :pair_of, :archived_at, :athanor_id]]},
+    "Arca.SharedThreads.last_closed_pair/1" =>
+      {:making,
+       "the two's closed pair spoken in last, found by pair_of when no open pair holds it, " <>
+         "after both people's admission was read under their locks; bound: the pairs the " <>
+         "two people name", [threads: [:kind, :pair_of, :archived_at, :athanor_id]]},
+    "Arca.SharedThreads.reopened/3" =>
+      {:making,
+       "the closed pair last_closed_pair/1 found, locked after the people, opened by its id " <>
+         "and read back; bound: that one pair",
+       [threads: [:id, :athanor_id, :archived_at], threads: [:id, :athanor_id]]},
+    "Arca.SharedThreadMembers.reseat!/4" =>
+      {:making,
+       "the pair reopened/3 opened: which of its two hold an active seat, its last line, " <>
+         "and a seat for each who holds none, in one insert; bound: that one pair",
+       [
+         thread_members: [:thread_id, :user_id, :status],
+         messages: [:thread_id],
+         thread_members: []
+       ]},
     "Arca.SharedThreadMembers.seat!/4" =>
       {:making,
        "whether the thread the making inserted holds any row yet, read under its lock; " <>

@@ -12,8 +12,9 @@ defmodule Sanctum.Tenancy.Users do
   that identity row, never on the `users` row (`identifier/2`).
   `deny/2` and `allow/2` are the operator's eject and re-admit: a denied
   person loses their sessions and API keys, their own athanor is archived
-  (nothing deleted), their seats in shared threads are removed and the
-  invitations their identifier was still holding there are withdrawn;
+  (nothing deleted), their seats in shared threads are removed, their
+  pairs closed, and the invitations their identifier was still holding
+  there are withdrawn;
   allowing them again reopens the
   door and the athanor, and leaves the revoked credentials revoked.
 
@@ -363,7 +364,8 @@ defmodule Sanctum.Tenancy.Users do
   and keys stay revoked, their platform administrator's mark stays
   cleared, and the shared-thread
   seats the deny removed are not restored — a thread's
-  people add them again. A context read before the deny
+  people add them again; a pair of theirs opens again, seated, when either
+  of its two asks for it (`Arca.SharedThreads.pair/3`). A context read before the deny
   cannot issue a credential after this: the person's generation moved
   twice.
   """

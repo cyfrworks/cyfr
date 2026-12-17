@@ -566,11 +566,11 @@ defmodule Sanctum.Providers.AthanorMemberDoorToolsTest do
     assert {:ok, %{removed: true, restored: 1, message: removed}} =
              call(operator, "door", %{"action" => "remove", "id" => deny_id, "effect" => "deny"})
 
-    # Letting her back says what does not come back; the allow of her
-    # account, which her admission wrote, admits her again.
+    # Letting her back says what comes back and who gives back the rest;
+    # the allow of her account, which her admission wrote, admits her again.
     assert removed ==
-             "The entry is removed. Their own athanor is reopened; thread seats removed by " <>
-               "the deny are not restored."
+             "The entry is removed. Their own athanor is reopened and their private chats open " <>
+               "again; somebody in a group gives them back its seat."
 
     assert {:ok, %{status: "active"}} = Users.get(instance(), alice)
     assert {:ok, %{status: "active"}} = Athanors.get(instance(), personal.id)

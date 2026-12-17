@@ -11,7 +11,9 @@ defmodule Arca.SecurityTransitions do
   A transition changes a standing and retires what that standing issued:
   a denial marks the person denied, archives their own athanor, removes their seats in
   shared threads, closes every pair
-  they sit in and every shared thread they leave empty, revoking every frame
+  they sit in, which opens again with its lines when either of its two
+  asks for it once both are admitted (`Arca.SharedThreads.pair/3`), and
+  every shared thread they leave empty, revoking every frame
   bound to a thread it closes and every visit through a share to it, the
   surviving members' among them, whose owners it answers
   (`revoked_thread_frames`) with the owners of the visits its share

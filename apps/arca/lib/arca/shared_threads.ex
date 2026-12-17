@@ -9,10 +9,11 @@ defmodule Arca.SharedThreads do
   (`Arca.SharedThreadMembers`); a `pair` is two people, made once for them
   and named by `pair_of`, the two user ids sorted and joined with `:`,
   which no other open pair holds. A thread is closed while its
-  `archived_at` is set: it takes no line and no seat, and a pair's close
-  frees its `pair_of`. Only the last leave and a denial close one
-  (`closed!/1`); a person's archive is their seat's alone
-  (`archive/3`). Who may make, rename or archive one is
+  `archived_at` is set: it takes no line and no seat. Only the last leave,
+  a denial and a removal close one (`closed!/1`,
+  `Arca.SecurityTransitions`); a person's archive is their seat's alone
+  (`archive/3`). Two people have one pair for good: `pair/3` opens their
+  closed one again rather than make a second. Who may make, rename or archive one is
   `Sanctum.SharedThreads`'.
 
   ## The first argument
@@ -33,7 +34,8 @@ defmodule Arca.SharedThreads do
   its bound (the seat rule's listed exceptions):
 
     * The making: `create/2` and `pair/3` insert the thread's row and read
-      it back, and `pair/3` finds the open pair by `pair_of` after both
+      it back, and `pair/3` finds the open pair, or else the closed one it
+      opens again, by `pair_of` after both
       people's admission was read under their locks (the door's own rule), in the one transaction
       that makes or finds the thread, whose first seats it writes
       (`Arca.SharedThreadMembers.seat!/4`). Bound: the one thread that
@@ -160,9 +162,15 @@ defmodule Arca.SharedThreads do
   `Arca.Doors.admitted_people/0`) read in that transaction, so a denial
   of either waits for the pair or is read by it. Of two callers
   asking at once, one writes the pair and the other answers it, because
-  the baseline lets one open pair hold its `pair_of`. Answers `{:made,
-  row}` for the call that wrote the pair and `{:found, row}` for one that
-  found it, each the thread as `get/3` reads it for `by`.
+  the baseline lets one open pair hold its `pair_of`. Two people have one
+  pair for good: with no open pair, their closed one, the one spoken in
+  last where there are several, is opened again with its lines as they
+  were, whichever of the two holds no seat seated again
+  (`Arca.SharedThreadMembers.reseat!/4`), under the same locks, the door's
+  rule of both and the cap a new pair takes; a second pair is written
+  only for two who never had one. Answers `{:made, row}` for the call
+  that wrote the pair and `{:found, row}` for one that found it or opened
+  it again, each the thread as `get/3` reads it for `by`.
   """
   @spec pair(Prima.Actor.t(), String.t(), String.t()) ::
           {:ok, {:made | :found, row()}} | {:error, :not_admitted | {:invalid, map()}} | refusal()
@@ -191,9 +199,42 @@ defmodule Arca.SharedThreads do
 
       nil ->
         with :ok <- pairs_cap(actor, by),
-             :ok <- pairs_cap(actor, other),
-             do: make_pair(pair_of, by, other)
+             :ok <- pairs_cap(actor, other) do
+          case last_closed_pair(pair_of) do
+            %Thread{} = closed -> reopened(closed, by, other)
+            nil -> make_pair(pair_of, by, other)
+          end
+        end
     end
+  end
+
+  # Two people have one pair for good: a closed one of theirs is opened
+  # again, the one spoken in last where several closed before this rule
+  # was kept, its lines as they were.
+  # arca:unscoped-ok the making: a pair is no athanor's; the closed one is found by its two people.
+  defp last_closed_pair(pair_of) do
+    from(t in by_kind("pair"),
+      where: t.pair_of == ^pair_of and not is_nil(t.archived_at),
+      order_by: [desc_nulls_last: t.last_message_at, desc: t.archived_at, desc: t.id],
+      limit: 1
+    )
+    |> Arca.Repo.one()
+  end
+
+  # The closed pair opened under its lock, after the people's: whichever of
+  # the two holds no seat in it is seated again (`Arca.SharedThreadMembers.reseat!/4`).
+  # arca:unscoped-ok the making: the one pair the caller locked, opened by its id.
+  defp reopened(%Thread{id: id}, by, other) do
+    %Thread{} = lock!(id)
+    now = Arca.ServerMetaStorage.now!()
+
+    {1, _} =
+      Arca.Repo.update_all(where(by_id(id), [t], not is_nil(t.archived_at)),
+        set: [archived_at: nil, updated_at: now]
+      )
+
+    :ok = SharedThreadMembers.reseat!(id, [by, other], by, now)
+    found_pair(Arca.Repo.one!(by_id(id)), by)
   end
 
   # The open threads `by` made, counted under their lock: a quota count,

@@ -160,11 +160,11 @@ defmodule Sanctum.Providers.Door do
           words: %{
             title: "Block",
             sentence:
-              "Their sessions and API keys here end and their athanor is archived; their seats " <>
-                "in shared threads are removed for good and the invitations they hold, or open for their " <>
-                "@name, are withdrawn. " <>
-                "One-to-one talks with them, yours too, leave everyone's lists for good, and the " <>
-                "files they offered that nobody has accepted yet are taken back."
+              "Their sessions and API keys here end and their athanor is archived. They leave " <>
+                "their group chats, where somebody in the group can seat them again, and their " <>
+                "private chats close, to open again if they come back. The invitations they " <>
+                "hold, or open for their @name, are withdrawn, and the files they offered that " <>
+                "nobody has accepted yet are taken back."
           },
           answers: [
             Arg.new(
@@ -207,10 +207,12 @@ defmodule Sanctum.Providers.Door do
           words: %{
             title: "Remove",
             sentence:
-              "Removing someone's allow signs them out, ending their sessions, API keys, " <>
-                "apps and chat seats here; they come back only with an invitation, or while anyone may join. " <>
-                "Unblocking someone lets them in again where an allow or the switch admits " <>
-                "them; the chat seats the block removed are not restored."
+              "Removing someone's allow signs them out, ending their sessions, API keys and " <>
+                "apps here; they leave their group chats and their private chats close. They " <>
+                "come back only with an invitation, or while anyone may join, and their " <>
+                "private chats open again then. Unblocking someone lets them in again where an " <>
+                "allow or the switch admits them; their private chats open again, and somebody " <>
+                "in a group gives them back its seat."
           },
           answers: [
             Arg.new(
@@ -586,7 +588,9 @@ defmodule Sanctum.Providers.Door do
   defp with_restore_note(result, restored) do
     Map.merge(result, %{
       restored: length(restored),
-      note: "Their own athanor is reopened; thread seats removed by the deny are not restored"
+      note:
+        "Their own athanor is reopened and their private chats open again; somebody in a " <>
+          "group gives them back its seat"
     })
   end
 
