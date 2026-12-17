@@ -246,7 +246,7 @@ defmodule Cyfr.BusTest do
 
       # A global topic carries its own struct and no other.
       assert_raise ArgumentError, fn ->
-        Bus.broadcast_global(instance, Bus.sessions(), Notify.platform(:allowlist_changed))
+        Bus.broadcast_global(instance, Bus.sessions(), Notify.platform(:people_changed))
       end
     end
 

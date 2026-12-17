@@ -3181,7 +3181,7 @@ func (args *DoorRemoveArgs) UnmarshalJSON(data []byte) error {
 
 // DoorSwitchArgs carries arguments for door.switch.
 type DoorSwitchArgs struct {
-	// true: anyone with this CYFR's link can join; false: only people you invite (switch)
+	// true: anyone with this CYFR's link can join; false: only people with an invitation (switch)
 	Open bool `json:"open"`
 }
 

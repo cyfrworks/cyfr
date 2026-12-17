@@ -608,6 +608,36 @@ defmodule Sanctum.DoorTest do
       refute Map.has_key?(shown, :label)
     end
 
+    test "a deny by handle of someone never here takes back the invitations open for that " <>
+           "@name, and says so; another name's stays",
+         %{directory: directory} do
+      {operator, _o} = held_at!(directory, 46)
+      {:ok, _} = Sanctum.TestContext.ensure_platform(operator.id)
+      admin = Sanctum.TestContext.session!(operator.id) |> Map.put(:platform_admin, true)
+      x = account_at!(directory)
+      RegistryStub.handles!(%{"alice" => x}, directory.url)
+
+      invite = fn name ->
+        {:ok, %{invitation: invitation}} = Sanctum.Invitations.create(admin, nil, name)
+        invitation.id
+      end
+
+      [first, second, other] = [invite.("alice"), invite.("alice"), invite.("bob")]
+      revoked = fn id -> Arca.Repo.get!(Arca.Schemas.Invitation, id).revoked_at end
+
+      assert {:ok, %{message: message}} = door("deny", "@alice")
+
+      assert message ==
+               "Sign-in is denied: 0 people signed out, and the 2 invitations for @alice taken back."
+
+      assert %DateTime{} = revoked.(first)
+      assert %DateTime{} = revoked.(second)
+      assert revoked.(other) == nil
+
+      # A deny with none open says nothing more.
+      assert {:ok, %{message: "Sign-in is denied: 0 people signed out."}} = door("deny", "@alice")
+    end
+
     test "with the registry down, or a handle no one holds, nothing is written" do
       RegistryStub.handles!(%{"alice" => :close})
 

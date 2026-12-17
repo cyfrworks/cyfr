@@ -24,7 +24,9 @@ defmodule Sanctum.Providers.Door do
   identifier, or a handle (`@name`) resolved at the registry before
   anything is written and written as an identifier entry labelled with
   the handle. It ejects the person when they are already known
-  (`Sanctum.Tenancy.Users.deny/2`). `remove` deletes an
+  (`Sanctum.Tenancy.Users.deny/2`), whether or not they were ever here, and
+  takes back every invitation open for the @name its entry is labelled
+  with (`Sanctum.Invitations.revoke_named/2`). `remove` deletes an
   entry: a person's own allow (Remove), an allow waiting (Cancel) or a
   deny (Unblock); removing an allow ejects everyone the door now refuses
   (`Sanctum.Door.reconcile/1`) and ends their apps' reach, since an
@@ -104,7 +106,7 @@ defmodule Sanctum.Providers.Door do
             Arg.new("open", :boolean,
               required: true,
               description:
-                "true: anyone with this CYFR's link can join; false: only people you invite (switch)"
+                "true: anyone with this CYFR's link can join; false: only people with an invitation (switch)"
             )
           ],
           scope: :platform,
@@ -114,7 +116,7 @@ defmodule Sanctum.Providers.Door do
             title: "Anyone with this CYFR's link can join",
             sentence:
               "On, anyone with this CYFR's link, in the app or at its browser address, can join, " <>
-                "and someone removed can come back. Off, only people you invite can join; " <>
+                "and someone removed can come back. Off, only people with an invitation can join; " <>
                 "everyone here stays."
           },
           answers: [
@@ -159,7 +161,8 @@ defmodule Sanctum.Providers.Door do
             title: "Block",
             sentence:
               "Their sessions and API keys here end and their athanor is archived; their seats " <>
-                "in shared threads are removed for good and the invitations they hold are withdrawn. " <>
+                "in shared threads are removed for good and the invitations they hold, or open for their " <>
+                "@name, are withdrawn. " <>
                 "One-to-one talks with them, yours too, leave everyone's lists for good, and the " <>
                 "files they offered that nobody has accepted yet are taken back."
           },
@@ -205,7 +208,7 @@ defmodule Sanctum.Providers.Door do
             title: "Remove",
             sentence:
               "Removing someone's allow signs them out, ending their sessions, API keys, " <>
-                "apps and chat seats here; they come back only if you invite them, or while anyone may join. " <>
+                "apps and chat seats here; they come back only with an invitation, or while anyone may join. " <>
                 "Unblocking someone lets them in again where an allow or the switch admits " <>
                 "them; the chat seats the block removed are not restored."
           },
@@ -283,7 +286,7 @@ defmodule Sanctum.Providers.Door do
         )
       ],
       description:
-        "Who is let in to this CYFR — platform admins only. Someone comes in because they were invited or because the switch is on (anyone with this CYFR's link can join); every admission writes the allow of the account it admits, so turning the switch off keeps everyone here. A deny (block) names a person or an identifier, stays until it is removed and ejects the person; a deny by handle (@name) writes the identifier the handle names.",
+        "Who is let in to this CYFR — platform admins only. Someone comes in because they were invited or because the switch is on (anyone with this CYFR's link can join); every admission writes the allow of the account it admits, so turning the switch off keeps everyone here. A deny (block) names a person or an identifier, stays until it is removed and ejects the person; a deny by handle (@name) writes the identifier the handle names, even of someone never here, and takes back the invitations open for that @name.",
       title: "People and the door"
     )
   end
@@ -374,7 +377,7 @@ defmodule Sanctum.Providers.Door do
   def handle(%Context{} = ctx, %{"action" => "switch", "open" => true}) do
     case Store.allow(ctx.instance, "wildcard", "*", ctx.user_id) do
       {:ok, _entry} ->
-        Sanctum.Notify.allowlist_changed(ctx.instance)
+        Sanctum.Notify.people_changed(ctx.instance)
 
         {:ok, %{open: true, allowed: 0, message: "Anyone with this CYFR's link can join now."}}
 
@@ -388,17 +391,17 @@ defmodule Sanctum.Providers.Door do
   def handle(%Context{} = ctx, %{"action" => "switch", "open" => false}) do
     case Store.switch_off(ctx.instance, ctx.user_id) do
       {:ok, allowed} ->
-        Sanctum.Notify.allowlist_changed(ctx.instance)
+        Sanctum.Notify.people_changed(ctx.instance)
 
         {:ok,
          %{
            open: false,
            allowed: allowed,
-           message: "Only people you invite can join now; everyone here stays."
+           message: "Only people with an invitation can join now; everyone here stays."
          }}
 
       {:error, :not_found} ->
-        {:ok, %{open: false, allowed: 0, message: "Only people you invite can join."}}
+        {:ok, %{open: false, allowed: 0, message: "Only people with an invitation can join."}}
 
       {:error, reason} ->
         refusal("switch", nil, reason)
@@ -414,7 +417,9 @@ defmodule Sanctum.Providers.Door do
              label: label
            ) do
         {:ok, entry} ->
-          Sanctum.Notify.allowlist_changed(ctx.instance)
+          # A block of an @name takes the invitations open for it.
+          withdrawn = withdrawn(ctx.instance, label)
+          Sanctum.Notify.people_changed(ctx.instance)
 
           with {:ok, denied} <- known_users(ctx.instance, kind, value) do
             results = Enum.map(denied, &{&1, Users.deny(ctx.instance, &1)})
@@ -427,7 +432,7 @@ defmodule Sanctum.Providers.Door do
             # never one an earlier deny already took them from.
             signed_out = Enum.count(results, &match?({_user, {:ok, %{ended: n}}} when n > 0, &1))
 
-            done = "Sign-in is denied: #{counted(signed_out)} signed out"
+            done = "Sign-in is denied: #{counted(signed_out)} signed out" <> withdrawn
 
             rendered =
               render(ctx.instance, entry)
@@ -476,7 +481,7 @@ defmodule Sanctum.Providers.Door do
           do: Door.reconcile(instance),
           else: {:ok, %{signed_out: 0, failed: [], unchecked: 0, unread: false}}
 
-      Sanctum.Notify.allowlist_changed(instance)
+      Sanctum.Notify.people_changed(instance)
 
       case restored do
         {:ok, restored} ->
@@ -524,7 +529,7 @@ defmodule Sanctum.Providers.Door do
 
       case result do
         {:ok, row} ->
-          Sanctum.Notify.allowlist_changed(ctx.instance)
+          Sanctum.Notify.people_changed(ctx.instance)
 
           {:ok,
            %{
@@ -615,6 +620,27 @@ defmodule Sanctum.Providers.Door do
 
   defp marked("clear_admin", shown),
     do: "#{shown} is no longer an administrator here and keeps their account."
+
+  # The invitations open for the @name a deny is labelled with, taken
+  # back, said beside the deny's answer: none says nothing more, and a
+  # store that did not answer is said, since the block stands without it.
+  defp withdrawn(instance, name) when is_binary(name) do
+    case Sanctum.Invitations.revoke_named(instance, name) do
+      {:ok, 0} ->
+        ""
+
+      {:ok, 1} ->
+        ", and the invitation for @#{name} taken back"
+
+      {:ok, n} ->
+        ", and the #{n} invitations for @#{name} taken back"
+
+      {:error, :unavailable} ->
+        ", but the invitations for @#{name} could not be read to take back"
+    end
+  end
+
+  defp withdrawn(_instance, _name), do: ""
 
   defp counted(1), do: "1 person"
   defp counted(count), do: "#{count} people"

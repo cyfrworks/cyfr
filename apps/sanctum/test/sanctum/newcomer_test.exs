@@ -127,7 +127,8 @@ defmodule Sanctum.NewcomerTest do
       assert Arca.Repo.get!(User, first.id).platform_admin_at
     end
 
-    test "a token re-issued makes a person the CYFR holds its administrator, once, and allows them",
+    test "a token re-issued makes a person the CYFR holds its administrator, once, allows " <>
+           "them and says so to the open People pages",
          %{dir: dir} do
       {first, _account} = first!(dir)
       account = account!(dir)
@@ -137,9 +138,24 @@ defmodule Sanctum.NewcomerTest do
       :ok = Newcomer.put_setup_token(instance(), @reissued)
       {:ok, reissued} = Newcomer.setup_digest(@reissued)
 
+      # Every open People page hears of the administrator made.
+      test = self()
+      handler = "newcomer-promote-#{System.unique_integer([:positive])}"
+
+      :ok =
+        :telemetry.attach(
+          handler,
+          [:cyfr, :sanctum, :notify],
+          fn _event, _measurements, %{kind: kind}, _ -> send(test, {:notified, kind}) end,
+          nil
+        )
+
+      on_exit(fn -> :telemetry.detach(handler) end)
+
       assert {:ok, %{id: id, platform_admin_at: %DateTime{}}} =
                Newcomer.promote(instance(), held, reissued)
 
+      assert_received {:notified, :people_changed}
       assert id == held.id
       assert Arca.Repo.get!(User, held.id).platform_admin_at
       assert {:error, :setup_closed} = Newcomer.promote(instance(), held, reissued)

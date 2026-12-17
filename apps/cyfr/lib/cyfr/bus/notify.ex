@@ -20,7 +20,7 @@ defmodule Cyfr.Bus.Notify do
 
   @kinds [
     :athanor_changed,
-    :allowlist_changed,
+    :people_changed,
     :execution_finished,
     :execution_failed,
     :schedule_failed,
@@ -43,7 +43,7 @@ defmodule Cyfr.Bus.Notify do
 
   @type kind ::
           :athanor_changed
-          | :allowlist_changed
+          | :people_changed
           | :execution_finished
           | :execution_failed
           | :schedule_failed

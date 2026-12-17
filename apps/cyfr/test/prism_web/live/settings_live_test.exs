@@ -120,7 +120,7 @@ defmodule PrismWeb.SettingsLiveTest do
     PrismWeb.Vocabulary.refute_vocabulary(admin_view |> element("#door-switch") |> render())
 
     assert admin_view |> element(~s([data-test="door-switch-words"])) |> render() =~
-             "Off: only people you invite."
+             "Off: only people with an invitation."
 
     instance = Arca.Test.SuiteBoot.instance()
     stranger = "per_" <> Prima.Digest.sha256_hex("letin-#{System.unique_integer([:positive])}")
@@ -138,7 +138,7 @@ defmodule PrismWeb.SettingsLiveTest do
     # Off asks too, and everyone here stays.
     here = Sanctum.Door.Store.here(instance)
     admin_view |> element(~s([data-test="door-switch-toggle"])) |> render_click()
-    assert render(admin_view) =~ "Only people you invite?"
+    assert render(admin_view) =~ "Only people with an invitation?"
     assert answer_ask(admin_view) =~ "everyone here stays"
     assert {:error, :not_allowed} = Sanctum.Door.admit_identifier(instance, stranger)
     assert Sanctum.Door.Store.here(instance) |> elem(1) |> length() == here |> elem(1) |> length()
@@ -807,6 +807,109 @@ defmodule PrismWeb.SettingsLiveTest do
     assert has_element?(view, row)
   end
 
+  test "an @name of someone never here is blocked from the Blocked part, which always offers " <>
+         "it, taking the invitation open for it; an @name nobody holds blocks nothing",
+       %{conn: conn} do
+    instance = Arca.Test.SuiteBoot.instance()
+    ops = test_user()
+    {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
+    Sanctum.Test.People.admit!(ops.user_id)
+
+    tls = Sanctum.Test.DirectoryServer.tls()
+    Sanctum.Test.DirectoryServer.listen!()
+    Sanctum.Test.DirectoryServer.seam!(tls)
+    directory = Sanctum.Test.DirectoryServer.start!(tls)
+    account = Sanctum.Test.DirectoryServer.account!(directory.dir, directory.url)
+    n = System.unique_integer([:positive])
+    [lou, nobody] = ["lou-#{n}", "nobody-#{n}"]
+    RegistryStub.handles!(%{lou => account.identifier}, directory.url)
+
+    admin = Sanctum.TestContext.session!(ops.user_id) |> Map.put(:platform_admin, true)
+    {:ok, %{invitation: invitation, code: code}} = Sanctum.Invitations.create(admin, nil, lou)
+
+    denies = fn ->
+      for %{effect: "deny"} = entry <- elem({:ok, _} = Sanctum.Door.Store.list(instance), 1),
+          do: entry
+    end
+
+    {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings/people")
+
+    # Nobody is blocked, and the part is there, its one press and the line
+    # saying whom it is for.
+    refute has_element?(view, ~s([data-test="blocked-row"]))
+    assert has_element?(view, ~s(#blocked [data-test="block-name-open"]), "Block an @name")
+
+    assert has_element?(
+             view,
+             ~s(#blocked [data-test="block-name-words"]),
+             "For someone who is not here: they can never come in, by any link."
+           )
+
+    refute has_element?(view, "#block-name-form")
+    view |> element(~s([data-test="block-name-open"])) |> render_click()
+
+    # The block is asked as every block is, and nothing is written before
+    # the yes.
+    view |> form("#block-name-form", %{"name" => "@" <> lou}) |> render_submit()
+    assert ask_card(view) == owner_ask("door.deny", "@" <> lou, "Block")
+    assert denies.() == []
+
+    assert answer_ask(view) =~
+             "Sign-in is denied: 0 people signed out, and the invitation for @#{lou} taken back."
+
+    assert {:error, :denied} = Sanctum.Door.admit_identifier(instance, account.identifier)
+    assert %DateTime{} = Arca.Repo.get!(Arca.Schemas.Invitation, invitation.id).revoked_at
+    assert {:error, :invitation_invalid} = Sanctum.Invitations.lookup(instance, code)
+    assert has_element?(view, ~s([data-test="blocked-row"]), "@" <> lou)
+    refute has_element?(view, ~s(#invited [data-test="invited-row"]), "@" <> lou)
+    refute has_element?(view, "#block-name-form")
+
+    # An @name nobody holds is said as such, and the field stays open.
+    view |> element(~s([data-test="block-name-open"])) |> render_click()
+    view |> form("#block-name-form", %{"name" => nobody}) |> render_submit()
+    assert ask_card(view).title == "Block @#{nobody}?"
+
+    assert answer_ask(view) =~
+             "No one has that @name yet: check the spelling, or ask them to get one."
+
+    assert [%{label: ^lou}] = denies.()
+    assert has_element?(view, "#block-name-form")
+  end
+
+  test "an @name field is one field: its ring is drawn around the whole of it, never inside " <>
+         "beside the @",
+       %{conn: conn} do
+    ops = test_user()
+    {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
+    {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings/people")
+    view |> element(~s([data-test="block-name-open"])) |> render_click()
+
+    for field <- ["#invitation-name-0", "#block-name-0"] do
+      [label] =
+        view
+        |> render()
+        |> LazyHTML.from_document()
+        |> LazyHTML.query("label:has(#{field})")
+        |> Enum.to_list()
+
+      label_classes = label |> LazyHTML.attribute("class") |> hd() |> String.split()
+
+      input_classes =
+        view
+        |> element(field)
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.attribute("class")
+        |> hd()
+        |> String.split()
+
+      assert "focus-within:ring-2" in label_classes, field
+      assert "outline-none" in input_classes, field
+      assert "focus:ring-0" in input_classes, field
+      refute Enum.any?(input_classes, &String.starts_with?(&1, "focus:ring-2")), field
+    end
+  end
+
   test "the people the page could not read are said, never nobody", %{conn: conn} do
     # The page's session read the door within its bound and is trusted for
     # it, so the outage below fails the list's own read, not the session's,
@@ -1039,6 +1142,133 @@ defmodule PrismWeb.SettingsLiveTest do
     for {person, name} <- [{first, mira}, {second, oren}] do
       assert {:ok, %{slug: ^name}} = Sanctum.Tenancy.Athanors.get_by_owner(instance, person.id)
     end
+  end
+
+  test "every administrator's open page shows who came in, each invitation made, used or " <>
+         "taken back, an administrator made and a block, without a reload",
+       %{conn: conn} do
+    instance = Arca.Test.SuiteBoot.instance()
+    ops = test_user()
+    {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
+    Sanctum.Test.People.admit!(ops.user_id)
+    other = test_user()
+    record_namespace!(other)
+    Sanctum.Test.People.admit!(other.user_id)
+    {:ok, row} = Sanctum.Tenancy.Users.get(instance, other.user_id)
+    {:ok, _} = Sanctum.Tenancy.Users.mark_platform_admin(instance, row, ops.user_id)
+    member = test_user()
+    record_namespace!(member)
+    Sanctum.Test.People.admit!(member.user_id)
+
+    tls = Sanctum.Test.DirectoryServer.tls()
+    Sanctum.Test.DirectoryServer.listen!()
+    Sanctum.Test.DirectoryServer.seam!(tls)
+    directory = Sanctum.Test.DirectoryServer.start!(tls)
+
+    [invited, joined, never] =
+      for _ <- 1..3 do
+        account = Sanctum.Test.DirectoryServer.account!(directory.dir, directory.url)
+        head = Sanctum.Test.DirectoryServer.cached!(account)
+
+        %{
+          identifier: account.identifier,
+          directory_url: directory.url,
+          head_hash: head.head_hash
+        }
+      end
+
+    n = System.unique_integer([:positive])
+    [ivy, joe, kit] = for name <- ["ivy", "joe", "kit"], do: "#{name}-#{n}"
+
+    RegistryStub.handles!(
+      %{ivy => invited.identifier, joe => joined.identifier, kit => never.identifier},
+      directory.url
+    )
+
+    # Both administrators have the page open.
+    [view, _other_view] =
+      views =
+      for {person, conn} <- [{ops, conn}, {other, build_conn()}] do
+        {view, _html} = conn |> log_in_user(person) |> mount_athanor("/settings/people")
+        view
+      end
+
+    shown = fn selector, text, what, views ->
+      for view <- views,
+          do: wait_until(fn -> has_element?(view, selector, text) end, 2_000, what)
+    end
+
+    gone = fn selector, text, what, views ->
+      for view <- views,
+          do: wait_until(fn -> not has_element?(view, selector, text) end, 2_000, what)
+    end
+
+    invited_row = ~s(#invited [data-test="invited-row"])
+    admin = Sanctum.TestContext.session!(ops.user_id) |> Map.put(:platform_admin, true)
+
+    # An invitation made, and one taken back, by an administrator elsewhere.
+    {:ok, %{invitation: made}} = Sanctum.Invitations.create(admin, nil, "uj-made-#{n}")
+    shown.(invited_row, "@uj-made-#{n}", "the invitation made", views)
+    {:ok, _} = Sanctum.Invitations.revoke(admin, made.id)
+    gone.(invited_row, "@uj-made-#{n}", "the invitation taken back", views)
+
+    # An invitation used by the newcomer it was for.
+    {:ok, %{code: code}} = Sanctum.Invitations.create(admin, nil, ivy)
+    shown.(invited_row, "@" <> ivy, "the invitation for the newcomer", views)
+    {:ok, hash} = Sanctum.Invitations.code_hash(code)
+    {:ok, %{person: first}} = Sanctum.Newcomer.admit(instance, {:invitation, hash}, invited)
+
+    shown.(
+      ~s([data-test="person"][data-id="#{first.id}"]),
+      "@" <> ivy,
+      "the invited one here",
+      views
+    )
+
+    gone.(invited_row, "@" <> ivy, "the invitation used", views)
+
+    # Someone in while anyone may join, the switch written below the page.
+    {:ok, _} = Sanctum.Door.Store.allow(instance, "wildcard", "*", ops.user_id)
+    {:ok, %{person: second}} = Sanctum.Newcomer.admit(instance, :open, joined)
+
+    shown.(
+      ~s([data-test="person"][data-id="#{second.id}"]),
+      "@" <> joe,
+      "the one who joined",
+      views
+    )
+
+    # A thread's invitation used by someone already here, on the page of
+    # the administrator who sits in the thread.
+    {:ok, thread} = Sanctum.SharedThreads.create(instance, ops.user_id, "Live thread #{n}")
+    {:ok, %{code: code}} = Sanctum.Invitations.create(admin, thread.id)
+    shown.(invited_row, "Live thread #{n}", "the thread's invitation", [view])
+    {:ok, hash} = Sanctum.Invitations.code_hash(code)
+    {:ok, _} = Sanctum.Invitations.redeem_for(instance, hash, member.user_id)
+    gone.(invited_row, "Live thread #{n}", "the thread's invitation used", [view])
+
+    # The other administrator marks someone, and blocks an @name never here
+    # that an invitation was open for.
+    second_admin = Sanctum.TestContext.session!(other.user_id) |> Map.put(:platform_admin, true)
+    member_row = ~s([data-test="person"][data-id="#{member.user_id}"])
+    refute has_element?(view, member_row, "Administrator")
+
+    {:ok, _} =
+      Sanctum.TestContext.confirming(
+        second_admin,
+        &Sanctum.Providers.Door.handle(&1, %{"action" => "mark_admin", "person" => member.user_id})
+      )
+
+    shown.(member_row, "Administrator", "the administrator made", views)
+
+    {:ok, _} = Sanctum.Invitations.create(admin, nil, kit)
+    shown.(invited_row, "@" <> kit, "the invitation for the name blocked", views)
+
+    {:ok, _} =
+      Sanctum.Providers.Door.handle(second_admin, %{"action" => "deny", "value" => "@" <> kit})
+
+    shown.(~s([data-test="blocked-row"]), "@" <> kit, "the block", views)
+    gone.(invited_row, "@" <> kit, "the invitation the block took back", views)
   end
 
   test "the platform settings card is the operator's, saves against its revision, and shows a pin read-only",

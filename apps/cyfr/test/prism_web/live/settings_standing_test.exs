@@ -28,7 +28,7 @@ defmodule PrismWeb.SettingsStandingTest do
       invite: invitation,
       demote: fn ->
         {:ok, _} = Sanctum.Tenancy.Users.clear_platform_admin(instance, row, admin.user_id)
-        Sanctum.Notify.allowlist_changed(instance)
+        Sanctum.Notify.people_changed(instance)
       end
     }
   end

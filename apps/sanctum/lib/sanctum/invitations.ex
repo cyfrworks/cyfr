@@ -214,6 +214,7 @@ defmodule Sanctum.Invitations do
       case Arca.Invitations.insert(server(ctx.instance), attrs) do
         {:ok, row} ->
           :ok = Sanctum.Link.opened(ctx.instance)
+          :ok = Sanctum.Notify.people_changed(ctx.instance)
           code = encode(bytes)
 
           {:ok,
@@ -275,6 +276,7 @@ defmodule Sanctum.Invitations do
       case Arca.Invitations.revoke(server(ctx.instance), id) do
         {:ok, row} ->
           :ok = Sanctum.Link.changed_all(ctx.instance)
+          :ok = Sanctum.Notify.people_changed(ctx.instance)
           {:ok, view(row, seats(ctx.instance, user_id))}
 
         {:error, :redeemed} ->
@@ -287,6 +289,27 @@ defmodule Sanctum.Invitations do
         {:error, reason} ->
           {:error, unavailable(reason)}
       end
+    end
+  end
+
+  @doc """
+  Revoke every open invitation for the @name `name`, whoever issued it:
+  what a block of that name takes with it (`Sanctum.Providers.Door`).
+  Answers how many went, or `{:error, :unavailable}`.
+  """
+  @spec revoke_named(Prima.Instance.t(), String.t()) ::
+          {:ok, non_neg_integer()} | {:error, :unavailable}
+  def revoke_named(%Prima.Instance{} = instance, name) when is_binary(name) do
+    case Arca.Invitations.revoke_named(server(instance), name) do
+      {:ok, []} ->
+        {:ok, 0}
+
+      {:ok, ids} ->
+        :ok = Sanctum.Link.changed_all(instance)
+        {:ok, length(ids)}
+
+      {:error, _unanswered} ->
+        {:error, :unavailable}
     end
   end
 
@@ -538,6 +561,7 @@ defmodule Sanctum.Invitations do
         {:ok, row} ->
           :ok = Sanctum.Link.changed_all(instance)
           joined(instance, row, user_id)
+          :ok = Sanctum.Notify.people_changed(instance)
           {:ok, row}
 
         {:error, :not_found} ->
