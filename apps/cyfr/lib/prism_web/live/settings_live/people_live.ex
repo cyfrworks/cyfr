@@ -734,7 +734,9 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
               data-test="blocked-row"
             >
               <.avatar name={b[:name]} />
-              <p class="min-w-0 flex-1 truncate text-sm font-medium text-gray-100">
+              <%!-- The name keeps room for itself: on a phone the buttons
+                     wrap under it rather than cut it short. --%>
+              <p class="min-w-32 flex-1 truncate text-sm font-medium text-gray-100">
                 {entry_name(b)}
               </p>
               <.button
