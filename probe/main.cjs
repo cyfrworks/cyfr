@@ -39,6 +39,9 @@ async function twice(contents, name) {
   for (const n of [1, 2]) {
     const asked = contents.executeJavaScript(ASK, false)
     setTimeout(() => shot(`${name}-${n}`), 3000)
+    // On Windows the person closes the system's dialog: Escape to it.
+    if (process.platform === "win32") setTimeout(() => execFile("powershell", ["-NoProfile", "-Command",
+      "Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait('{ESC}')"], () => {}), 6000)
     log({case: name, call: n, ...(await asked)})
     await wait(4000)
   }
@@ -80,8 +83,10 @@ async function views(ses, name, focus) {
   f.destroy()
 }
 
+// A window destroyed between the cases is no reason to quit.
+app.on("window-all-closed", () => {})
 app.whenReady().then(async () => {
-  setTimeout(() => { log({error: "the probe ran out of time"}); app.exit(1) }, 150000)
+  setTimeout(() => { log({error: "the probe ran out of time"}); app.exit(1) }, 240000)
   const server = http.createServer((_, res) => { res.setHeader("content-type", "text/html"); res.end("<button style='width:300px;height:200px'>Use your passkey</button>") })
   await new Promise((r) => server.listen(0, "127.0.0.1", r))
   OWN = `http://127.0.0.1:${server.address().port}/`
