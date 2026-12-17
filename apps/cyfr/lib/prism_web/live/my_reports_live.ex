@@ -14,7 +14,7 @@ defmodule PrismWeb.MyReportsLive do
 
   With no push token held it links to the Registry page's Get a push
   token; in the CYFR app, where that cannot finish, it says where a push
-  token is got instead (`PrismWeb.RegistryLive.push_token_in_a_browser/1`).
+  token is got instead (`PrismWeb.RegistryLive.signed_in_a_browser/1`).
   """
 
   use PrismWeb, :live_view
@@ -164,7 +164,7 @@ defmodule PrismWeb.MyReportsLive do
           Get a push token
         </.link>
       </div>
-      <PrismWeb.RegistryLive.push_token_in_a_browser
+      <PrismWeb.RegistryLive.signed_in_a_browser
         :if={@no_push_token && PrismWeb.DeviceUnlockController.shell?(@context)}
         instance={@context.instance}
       />

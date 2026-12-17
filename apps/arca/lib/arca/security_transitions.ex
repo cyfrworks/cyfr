@@ -49,9 +49,10 @@ defmodule Arca.SecurityTransitions do
   their sessions, the keys they created and the keys of their athanor,
   their frame credentials, their device certificates and their seats in
   shared threads, closing a pair and a thread left empty as a denial
-  does — and leaves the person, their athanor, their paired clients and
-  their shares as they stand: an invitation brings them back, their
-  installations through a fresh hello. A person the door admits again by
+  does, and the installations a declared restore left suspended, each a
+  way back by its key alone — and leaves the person, their athanor, their
+  other paired clients and their shares as they stand: an invitation
+  brings them back, their installations through a fresh hello. A person the door admits again by
   the time it holds their lock is left as they are. A removal never meets
   a platform administrator: their allow is never removed
   (`Sanctum.Door.Store.remove/3` refuses it), the switch going off writes
@@ -67,7 +68,9 @@ defmodule Arca.SecurityTransitions do
   pending confirmation, and settles
   every open run terminal. It suspends this home's own bindings and no
   account key, which no home holds: a device comes back by a fresh hello,
-  a browser by a fresh sign-in, and a key or webhook by its owner's
+  an installation by its own person's hello through it
+  (`Arca.PairedClients.return_install/3`), a browser by a fresh sign-in,
+  and a key or webhook by its owner's
   re-enable (`restore_checklist/2` lists what is left).
 
   Every real change of a standing raises the row's `security_generation`
@@ -626,6 +629,7 @@ defmodule Arca.SecurityTransitions do
           {hashes, live_sessions} = delete_sessions(user_id)
           key_ids = revoke_keys(user_id, own, now)
           frame_ids = revoke_frames(user_id, own)
+          returning_ids = revoke_returning(user_id)
 
           %{certificate_ids: cert_ids, session_hashes: cert_hashes} =
             revoke_certificates(user_id, own)
@@ -644,6 +648,7 @@ defmodule Arca.SecurityTransitions do
                 live_sessions_ended: live_sessions,
                 revoked_api_key_ids: key_ids,
                 revoked_frame_credential_ids: frame_ids,
+                revoked_paired_client_ids: returning_ids,
                 revoked_device_certificate_ids: Enum.sort(cert_ids),
                 left_shared_thread_ids: left,
                 archived_shared_thread_ids: ended,
@@ -692,9 +697,24 @@ defmodule Arca.SecurityTransitions do
     |> exactly(length(ids))
   end
 
+  # A removal takes the installations a declared restore left suspended
+  # (`Arca.PairedClients.suspended_install/2`): a suspended install row is
+  # a way back in by its key alone, which a person removed no longer has;
+  # an invitation brings them back by a new one.
+  defp revoke_returning(user_id) do
+    PairedClients.revoke_all(
+      from(p in PairedClient,
+        where: p.user_id == ^user_id and p.source_kind == "install" and p.standing == "suspended"
+      )
+    )
+  end
+
   # arca:unscoped-ok the postconditions of one person's removal, read across every athanor.
   defp remove_holds(user_id, athanor_ids) do
     survivors = [
+      from(p in PairedClient,
+        where: p.user_id == ^user_id and p.source_kind == "install" and p.standing == "suspended"
+      ),
       from(s in Session, where: s.user_id == ^user_id),
       from(m in SharedThreadMember, where: m.user_id == ^user_id),
       from(k in ApiKey,

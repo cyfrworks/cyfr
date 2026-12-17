@@ -40,7 +40,10 @@ defmodule Sanctum.DeviceUnlock do
   and verifies the answer against the account's log, by the key the hello
   named, then admits the person: a new one under the capability or the
   door (`Sanctum.Newcomer.admit/4`), one this CYFR holds by the door's
-  verdict. The device is paired in the same transaction as a new person's
+  verdict. Through a key whose install row a declared restore suspended,
+  the person that row is of comes back with no code, and that row is made
+  active again in the pairing's transaction (`Sanctum.Link`'s reach). The
+  device is paired in the same transaction as a new person's
   admission, right after the door's verdict for a person this CYFR holds
   (`pair/5`): the paired client, a key of the account at the head the
   answer was verified under, with the holder and name its hello reported,
@@ -306,18 +309,36 @@ defmodule Sanctum.DeviceUnlock do
           kid: kid,
           head: head
         },
-        also:
-          &Sanctum.DeviceCerts.issue(
-            instance,
-            &1,
-            head,
-            entry,
-            Sanctum.Link.installed(instance, entry, peer)
-          )
+        also: fn client ->
+          with :ok <- returned(actor, user_id, entry, peer) do
+            Sanctum.DeviceCerts.issue(
+              instance,
+              client,
+              head,
+              entry,
+              Sanctum.Link.installed(instance, entry, peer)
+            )
+          end
+        end
       )
       |> issued()
     end
   end
+
+  # Through the tunnel, the install row a declared restore suspended for
+  # the peer's key, the person's own, is made active again in the
+  # pairing's transaction, before its certificate records the install
+  # (`Arca.PairedClients.return_install/3`): the person came back by it
+  # (`Sanctum.SignIn`). Any other key's pairing changes nothing here: its
+  # way in was decided before.
+  defp returned(actor, user_id, :tunnel, peer) when is_binary(peer) do
+    {:ok, _returned} =
+      Arca.PairedClients.return_install(actor, user_id, Base.decode16!(peer, case: :lower))
+
+    :ok
+  end
+
+  defp returned(_actor, _user_id, _entry, _peer), do: :ok
 
   # The enrollment's own refusals in the hello's vocabulary. A member that
   # lost its slot is a pause, as `Sanctum.DeviceCerts.issue/5` says it, for

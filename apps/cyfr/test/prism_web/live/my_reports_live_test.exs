@@ -44,7 +44,7 @@ defmodule PrismWeb.MyReportsLiveTest do
   test "in the CYFR app, with no push token, the page says where one is got" do
     conn = log_in_user(Phoenix.ConnTest.build_conn(), test_user(), provider: "unlock")
     {view, _html} = mount_athanor(conn, "/reports")
-    said = ~s([data-test="push-token-browser"])
+    said = ~s([data-test="registry-browser"])
     Prima.Test.Wait.wait_until(fn -> has_element?(view, said) end, 5_000, "the sentence")
     refute has_element?(view, "a", "Get a push token")
     assert render(view) =~ "Your reports are read with a push token, and you hold none yet."

@@ -27,6 +27,18 @@ defmodule Sanctum.Link do
       discovery and the device channel's hello, whose sign-in admits a
       newcomer only under a live code or the switch and lists the
       installation in the admission's transaction;
+    * `:joining` too, whatever else is open, for a key on an install row a
+      declared restore suspended, whose person the door admits
+      (`Arca.PairedClients.suspended_install/2`, `returning/2`): that key
+      alone, a way back after a restore for the person its row is of. Its
+      device's hello with no code signs in that person alone, as the door
+      admits them, their account's key read afresh, and makes that same
+      row active again in the pairing's transaction (`Sanctum.SignIn`,
+      `Sanctum.DeviceUnlock`); anyone else at that key is answered as at
+      any joining key. No time bounds it: the row stands suspended until
+      its person comes back, or is removed or blocked, which revokes it,
+      and costs nothing else meanwhile. An installation made after the
+      backup holds no row in it and is let in under Devices as before;
     * `:refused` for every other key.
 
   The roster is read server-wide by the platform actor, since reach is
@@ -309,8 +321,40 @@ defmodule Sanctum.Link do
 
     case Arca.PairedClients.standing_install(Prima.Actor.system(instance), key) do
       {:ok, %{id: install}} -> {:ok, {:standing, install}}
+      {:ok, nil} -> suspended(instance, key)
+      _unanswered -> :error
+    end
+  end
+
+  # A key on an install row a declared restore suspended is joining by
+  # that row alone (the module doc); any other is unlisted.
+  defp suspended(instance, key) do
+    case Arca.PairedClients.suspended_install(Prima.Actor.system(instance), key) do
+      {:ok, %{}} -> {:ok, :joining}
       {:ok, nil} -> unlisted(instance)
       _unanswered -> :error
+    end
+  end
+
+  @doc """
+  The person whose install row a declared restore suspended for the peer
+  `peer`, and who the door admits (the module doc's reach): `{:ok,
+  user_id}`, `:none` for a peer on no such row, or `{:error,
+  :unavailable}`. Read afresh from the store each time, never the memo.
+  """
+  @spec returning(Prima.Instance.t(), ClientIp.peer() | nil) ::
+          {:ok, String.t()} | :none | {:error, :unavailable}
+  def returning(instance, peer) do
+    with true <- ClientIp.peer?(peer),
+         {:ok, %{user_id: user_id}} <-
+           Arca.PairedClients.suspended_install(
+             Prima.Actor.system(instance),
+             Base.decode16!(peer, case: :lower)
+           ) do
+      {:ok, user_id}
+    else
+      {:error, _unanswered} -> {:error, :unavailable}
+      _none -> :none
     end
   end
 
@@ -519,8 +563,11 @@ defmodule Sanctum.Link do
 
   @doc """
   A standing change of the peers `peers` committed: the memo is dropped,
-  each that the store answers is refused now is ended (`drop/2`), and each
-  that stands now gives back its place among the keys joining. A peer the
+  each that the store answers is refused now is ended (`drop/2`), each
+  that reads joining now has every socket it holds that was not seated as
+  a joining one ended, so a key that stood before a declared restore comes
+  back through the joining surface alone, and each that stands now gives
+  back its place among the keys joining. A peer the
   store did not answer for stays as it is until the next report reads it:
   a slow store throws nobody out.
   """
@@ -532,6 +579,7 @@ defmodule Sanctum.Link do
       for peer <- Enum.uniq(peers), ClientIp.peer?(peer), do: {peer, answered(instance, peer)}
 
     for {peer, :refused} <- reaches, do: drop(instance, peer)
+    for {peer, :joining} <- reaches, do: narrowed(instance, peer)
 
     case for({peer, {:standing, _install}} <- reaches, do: peer) do
       [] -> :ok
@@ -630,6 +678,20 @@ defmodule Sanctum.Link do
       {:ok, reach} -> reach
       :error -> :unread
     end
+  end
+
+  # The sockets of a peer that reads joining now and were not seated as
+  # joining ones (`joining_socket/4`), served the surface of a standing
+  # or a provisional key, end; its joining ones stay.
+  defp narrowed(instance, peer) do
+    held = Registry.lookup(@peers, {instance.id, peer})
+    seated = for {pid, {_activation, :joining}} <- held, do: pid
+
+    for pid <- Enum.uniq(for {pid, _value} <- held, do: pid),
+        pid not in seated,
+        do: Process.exit(pid, :kill)
+
+    :ok
   end
 
   # A peer is ended: the link service told to drop it on every open

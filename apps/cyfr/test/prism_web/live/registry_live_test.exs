@@ -363,12 +363,14 @@ defmodule PrismWeb.RegistryLiveTest do
   # I1: in the CYFR app the passkey's tab cannot finish, so the page offers
   # no Get a push token and says, before any press, where one is got; a
   # browser keeps its button and hears no such sentence.
-  test "in the CYFR app the page says where a push token is got, and offers no press that " <>
+  test "in the CYFR app the page says where its acts are signed, and offers no press that " <>
          "cannot finish",
        %{conn: conn, user: user} do
-    said = ~s([data-test="push-token-browser"])
+    said = ~s([data-test="registry-browser"])
     {view, _html} = mount_athanor(conn, "/registry")
     assert has_element?(view, ~s(button[phx-click="sync"]), "Get a push token")
+    assert has_element?(view, "#claim-publisher")
+    assert has_element?(view, "#verify-publisher")
     refute has_element?(view, said)
 
     app = log_in_user(Phoenix.ConnTest.build_conn(), user, provider: "unlock")
@@ -376,16 +378,20 @@ defmodule PrismWeb.RegistryLiveTest do
     refute has_element?(view, ~s(button[phx-click="sync"]))
 
     assert view |> element(said) |> render() |> words() ==
-             "A push token is signed with a passkey, in a browser at this CYFR's browser " <>
-               "address, and this CYFR has none yet: cyfr access on the machine that runs it " <>
-               "gives it one."
+             "A push token, a publisher name and an appeal are each signed with a passkey, in " <>
+               "a browser at this CYFR's browser address, and this CYFR has none yet: cyfr " <>
+               "access on the machine that runs it gives it one."
+
+    # Claim and Verify, which open the same tab, stand there no more.
+    refute has_element?(view, "#claim-publisher")
+    refute has_element?(view, "#verify-publisher")
 
     Cyfr.Test.SanctumValues.browser!({:domain, "https://cyfr.example.com"})
     {view, _html} = mount_athanor(app, "/registry")
 
     assert view |> element(said) |> render() |> words() ==
-             "A push token is signed with a passkey, in a browser at https://cyfr.example.com: " <>
-               "open this CYFR there to get one."
+             "A push token, a publisher name and an appeal are each signed with a passkey, in " <>
+               "a browser at https://cyfr.example.com: open this CYFR there for them."
   end
 
   defp words(html),
