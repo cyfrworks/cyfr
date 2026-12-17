@@ -204,8 +204,8 @@ defmodule Sanctum.Providers.Door do
           words: %{
             title: "Remove",
             sentence:
-              "Removing someone's allow signs them out, ending their sessions, API keys and " <>
-                "apps here; they come back only if you invite them, or while anyone may join. " <>
+              "Removing someone's allow signs them out, ending their sessions, API keys, " <>
+                "apps and chat seats here; they come back only if you invite them, or while anyone may join. " <>
                 "Unblocking someone lets them in again where an allow or the switch admits " <>
                 "them; the chat seats the block removed are not restored."
           },
@@ -713,8 +713,7 @@ defmodule Sanctum.Providers.Door do
   end
 
   # A removal whose walk did not all happen says the entry is removed and
-  # each part that did not: who could not be signed out, whose keys could
-  # not be retired after their sessions ended, and how many people could
+  # each part that did not: who could not be signed out, and how many people could
   # not be checked (or that it is not known how many), who stay signed in
   # until the door is asked about them again. None of it is counted as done.
   defp signed_out(%{failed: [], unchecked: 0, unread: false}), do: :ok
@@ -748,15 +747,6 @@ defmodule Sanctum.Providers.Door do
              Enum.join(parts, "; ") <> stay <> " (#{counted(walked.signed_out)} signed out)"
      }}
   end
-
-  defp not_signed_out({user_id, {:keys_kept, sessions, reason}}) when sessions > 0,
-    do:
-      "#{user_id}: signed out, but their API keys could not be retired: " <>
-        Sanctum.Refusals.classify(reason).message
-
-  defp not_signed_out({user_id, {:keys_kept, _sessions, reason}}),
-    do:
-      "#{user_id}: their API keys could not be retired: #{Sanctum.Refusals.classify(reason).message}"
 
   defp not_signed_out({user_id, reason}),
     do: "#{user_id} could not be signed out: #{Sanctum.Refusals.classify(reason).message}"

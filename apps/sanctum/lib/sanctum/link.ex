@@ -246,6 +246,32 @@ defmodule Sanctum.Link do
 
   def installed(_instance, _entry, _peer), do: nil
 
+  @doc """
+  Why the peer `peer`, which does not stand, is refused a connect or a
+  sign-in, as its person reads it: the door's own answer,
+  `{:not_invited, name}`, when its key names an installation whose person
+  the door no longer admits (`Sanctum.Door.admit_person/2`), removed or
+  blocked, by their name here or none; else `:link_refused`, an
+  installation not on the device list.
+  """
+  @spec refusal(Prima.Instance.t(), ClientIp.peer() | nil) ::
+          {:not_invited, String.t() | nil} | :link_refused
+  def refusal(instance, peer) do
+    with true <- ClientIp.peer?(peer),
+         {:ok, %{user_id: user_id}} <-
+           Arca.PairedClients.install(
+             Prima.Actor.system(instance),
+             Base.decode16!(peer, case: :lower)
+           ),
+         {:ok, user} <- Sanctum.Tenancy.Users.get(instance, user_id),
+         {:error, refused} when refused in [:denied, :not_allowed] <-
+           Sanctum.Door.admit_person(instance, user) do
+      {:not_invited, user[:namespace]}
+    else
+      _listed_or_unread -> :link_refused
+    end
+  end
+
   # A reach read from the store, a standing one memoized for what the
   # session memo is bound to (the module doc). A store that does not
   # answer refuses.

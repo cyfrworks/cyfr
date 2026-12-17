@@ -431,8 +431,9 @@ async function main(chromium) {
   record.sign_in = signedIn;
   row("sign_in", signedIn.landed && signedIn.what === `Sign in to ${B}`,
     "at B's sign-in page the person signs in with their passkey, typing no address: the sign page names B, and B admits the account while anyone may join", signedIn);
-  await claim("sign_in:b.server_allowlist", "B's allowlist: the two before, and the person's own allow, labelled @proof by the admission", cyfrRows("b", "server_allowlist"), cyfrIo("b", "server_allowlist"));
+  // The identities first: the allow's model names the person they read.
   await claim("sign_in:b.person_identities", "B's identities: its administrator's, and A's identifier, admitted", cyfrRows("b", "person_identities"), cyfrIo("b", "person_identities"));
+  await claim("sign_in:b.server_allowlist", "B's allowlist: the two before, and the person's own allow, labelled @proof by the admission", cyfrRows("b", "server_allowlist"), cyfrIo("b", "server_allowlist"));
   await claim("sign_in:b.athanors", "B's athanors: its administrator's, and the person's own, made in the admission", athanorRows("b"), cyfrIo("b", "athanors"));
   await claim("sign_in:b.users", "B's people: its administrator, and the person admitted under the allow", cyfrRows("b", "users"), cyfrIo("b", "users"));
   await claim("sign_in:b.directory_heads", "B's cached heads: the administrator's account's and the person's", cyfrRows("b", "directory_heads"), cyfrIo("b", "directory_heads", "identifier"));
@@ -453,8 +454,9 @@ async function main(chromium) {
   record.nameless.sign_in = namelessIn;
   row("collision", namelessIn.landed && namelessIn.what === `Sign in to ${B}`,
     "the nameless account signs in at B with its passkey: the sign page names B, and B admits it while anyone may join", namelessIn);
-  await claim("collision:b.server_allowlist", "B's allowlist: the three before, and the nameless person's own allow, unlabelled", cyfrRows("b", "server_allowlist"), cyfrIo("b", "server_allowlist"));
+  // The identities first: the allow's model names the person they read.
   await claim("collision:b.person_identities", "B's identities: the two before, and the nameless account's", cyfrRows("b", "person_identities"), cyfrIo("b", "person_identities"));
+  await claim("collision:b.server_allowlist", "B's allowlist: the three before, and the nameless person's own allow, unlabelled", cyfrRows("b", "server_allowlist"), cyfrIo("b", "server_allowlist"));
   await claim("collision:b.users", "B's people: the two before, and the nameless person, with no namespace", cyfrRows("b", "users"), cyfrIo("b", "users"));
   await claim("collision:b.athanors", "B's athanors: the two before, and the nameless person's Me, slugged me-2 since the administrator's holds me", athanorRows("b"), cyfrIo("b", "athanors"));
   await claim("collision:b.directory_heads", "B's cached heads: the two before, and the nameless account's", cyfrRows("b", "directory_heads"), cyfrIo("b", "directory_heads", "identifier"));

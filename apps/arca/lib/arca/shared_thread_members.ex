@@ -85,8 +85,9 @@ defmodule Arca.SharedThreadMembers do
   A row crosses as a plain map (`Arca.Data`). A refusal is `:not_found`,
   `:archived` (the thread is closed), `:conflict` (the person is seated
   already), `:not_member` (the one
-  acting sits nowhere in the thread), `:denied` (the person a seat names
-  no longer stands here), `:pair`, a cap's
+  acting sits nowhere in the thread), `:not_admitted` (the person a seat
+  names is not in this CYFR: they do not stand, or the door does not admit
+  them), `:pair`, a cap's
   `{:limit_reached, key, cap}` or `{:cap_unverifiable, key}` (a row the
   thread already holds is `:conflict` first, since it takes no place), the
   `verify:` option's own refusal,
@@ -127,7 +128,7 @@ defmodule Arca.SharedThreadMembers do
       Arca.Repo.owned(actor.instance, "Arca.SharedThreadMembers.seat", fn ->
         hold_people!([user_id])
 
-        with :ok <- not_denied(user_id) do
+        with :ok <- admitted(user_id) do
           add(actor, thread_id, @seated, verify, %{
             user_id: user_id,
             status: "active",
@@ -184,12 +185,14 @@ defmodule Arca.SharedThreadMembers do
   defp not_held(thread_id, %{status: "active", user_id: user_id}),
     do: if(Arca.Repo.exists?(seat_of(thread_id, user_id)), do: {:error, :conflict}, else: :ok)
 
-  # The person a seat names stands here, read under their lock, which a
-  # denial takes first: a denial that committed first refuses the seat.
-  # arca:unscoped-ok a person is no athanor's; their standing is read by their id.
-  defp not_denied(user_id) do
-    denied = from(u in User, where: u.id == ^user_id and u.status != "active")
-    if Arca.Repo.exists?(denied), do: {:error, :denied}, else: :ok
+  # The person a seat names is in this CYFR: they stand and the door
+  # admits them (`Arca.Doors.admitted_people/0`, the one rule), read under
+  # their lock, which a denial and a removal take first, so one that
+  # committed first refuses the seat.
+  # arca:unscoped-ok a person is no athanor's; whether the door admits them is read by their id.
+  defp admitted(user_id) do
+    here = from([person: u] in Arca.Doors.admitted_people(), where: u.id == ^user_id)
+    if Arca.Repo.exists?(here), do: :ok, else: {:error, :not_admitted}
   end
 
   # The one adding or removing sits in the thread, read under its lock.

@@ -131,27 +131,27 @@ defmodule Sanctum.Door do
   Ask the door about everyone it has already let in, and eject whoever it
   would refuse now.
 
-  Removing a person's allow closes the door on them, but the sessions and
-  keys it issued outlive it by up to their whole TTL. Rather
-  than work out which entry admitted whom, this re-asks `admit_person/2`
-  for every person the server knows: it is the same decision, made by the
-  same function, so the door cannot mean one thing at sign-in and another
-  here.
+  Removing a person's allow, or turning off the switch that alone let
+  them in, closes the door on them. Rather than work out which entry
+  admitted whom, this re-asks `admit_person/2` for every person the server
+  knows: it is the same decision, made by the same function, so the door
+  cannot mean one thing at sign-in and another here.
 
-  What it takes is what the door issued: sessions and API keys. What it
-  leaves is standing — nothing is archived and no membership is touched.
-  That is the difference between closing a door and denying a person
-  (`Sanctum.Tenancy.Users.deny/2`, which does both).
+  A person it refuses is removed (`Sanctum.Tenancy.Users.remove/2`), one
+  ending, at once: their sessions, keys, device certificates and seats in
+  shared threads, the pages, sockets and app connections those held open
+  among them. What it leaves is the person, their athanor and their
+  installations: an invitation brings them back. That is the difference
+  between closing a door and denying a person
+  (`Sanctum.Tenancy.Users.deny/2`, which also marks them and archives
+  their athanor).
 
   Answers what the walk did, each part of it:
 
     * `signed_out`, how many people this walk ended a live session or a
       key of, a person it had nothing left to take from not among them;
-    * `failed`, each person whose sign-out did not all happen, by id: with
-      the store's refusal when their sessions could not be ended, or
-      `{:keys_kept, sessions, refusal}` when their keys could not be
-      retired after `sessions` live sessions of theirs were (a person
-      whose sessions ended is among `signed_out` too);
+    * `failed`, each person whose removal did not happen, by id, with the
+      store's refusal: nothing of theirs was ended;
     * `unchecked`, how many people the door could not be asked about,
       who stay signed in until it is asked again;
     * `unread`, whether a page of the people could not be read, so the
@@ -204,23 +204,14 @@ defmodule Sanctum.Door do
   defp tally(walked, :signed_out), do: %{walked | signed_out: walked.signed_out + 1}
   defp tally(walked, :unchecked), do: %{walked | unchecked: walked.unchecked + 1}
 
-  defp tally(walked, {:failed, user_id, {:keys_kept, sessions, _refused} = reason})
-       when sessions > 0,
-       do: %{
-         walked
-         | signed_out: walked.signed_out + 1,
-           failed: walked.failed ++ [{user_id, reason}]
-       }
-
   defp tally(walked, {:failed, user_id, reason}),
     do: %{walked | failed: walked.failed ++ [{user_id, reason}]}
 
   defp tally(walked, :untouched), do: walked
 
-  # A person the door would refuse now loses what it issued them; they are
-  # signed out when this ended a live session or a key of theirs. A
-  # revocation the store refused is said, never counted, and so is the
-  # half of one that did happen.
+  # A person the door would refuse now is removed; they are signed out
+  # when this ended a live session or a key of theirs. A removal the store
+  # refused is said, never counted.
   defp eject_if_refused(instance, user) do
     case admit_person(instance, user) do
       {:ok, :allowed} ->
@@ -244,27 +235,18 @@ defmodule Sanctum.Door do
     end
   end
 
-  # Sessions first, then keys: two writes, each said for what it did.
   defp eject(instance, user) do
-    with {:ok, sessions} <-
-           refused_as(Sanctum.Session.revoke_all_for_user(instance, user.id), user),
-         {:ok, keys} <-
-           refused_as(Sanctum.ApiKey.revoke_all_created_by(instance, user.id), user, sessions) do
-      if sessions + keys > 0, do: :signed_out, else: :untouched
+    case Sanctum.Tenancy.Users.remove(instance, user) do
+      {:ok, ended} when ended > 0 ->
+        :signed_out
+
+      {:ok, 0} ->
+        :untouched
+
+      {:error, refused} ->
+        Logger.error("[Sanctum.Door] #{user.id} could not be signed out: #{inspect(refused)}")
+        {:failed, user.id, refused}
     end
-  end
-
-  defp refused_as(revoked, user, sessions \\ nil)
-  defp refused_as({:ok, count}, _user, _sessions), do: {:ok, count}
-
-  defp refused_as({:error, refused}, user, nil) do
-    Logger.error("[Sanctum.Door] #{user.id} could not be signed out: #{inspect(refused)}")
-    {:failed, user.id, refused}
-  end
-
-  defp refused_as({:error, refused}, user, sessions) do
-    Logger.error("[Sanctum.Door] #{user.id}'s API keys could not be retired: #{inspect(refused)}")
-    {:failed, user.id, {:keys_kept, sessions, refused}}
   end
 
   @doc """

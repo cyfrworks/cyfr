@@ -35,8 +35,8 @@ defmodule Arca.SharedThreadMembersTest do
   end
 
   defp server, do: Arca.Test.Actor.platform()
-  # A person admitted here: a pair is made only of two (`Arca.Users.admitted!/1`).
-  defp person, do: Arca.Test.Shares.person!().id
+  # A person admitted here, as a seat takes only a person in this CYFR.
+  defp person, do: Arca.Test.People.admit!(Arca.Test.Shares.person!().id)
   defp identifier, do: "per_#{System.unique_integer([:positive])}"
 
   defp archived!(thread) do
@@ -77,17 +77,26 @@ defmodule Arca.SharedThreadMembersTest do
       )
 
   describe "seat/5" do
-    test "seats no one a denial took from this CYFR, read under their lock",
+    test "seats no one who is not in this CYFR, denied or not admitted by the door, read " <>
+           "under their lock",
          %{by: by, thread: thread} do
-      user = Arca.Test.Shares.person!()
+      user = %{id: person()}
 
       {1, _} =
         Arca.Repo.update_all(from(u in Arca.Schemas.User, where: u.id == ^user.id),
           set: [status: "denied"]
         )
 
-      assert {:error, :denied} = SharedThreadMembers.seat(server(), thread.id, user.id, by)
+      assert {:error, :not_admitted} = SharedThreadMembers.seat(server(), thread.id, user.id, by)
       assert {:error, :not_found} = SharedThreads.get(server(), thread.id, user.id)
+
+      # A person who stands and holds no allow: removed, or never let in.
+      outside = Arca.Test.Shares.person!()
+
+      assert {:error, :not_admitted} =
+               SharedThreadMembers.seat(server(), thread.id, outside.id, by)
+
+      assert {:error, :not_found} = SharedThreads.get(server(), thread.id, outside.id)
     end
 
     test "seats a person once", %{by: by, thread: thread} do
@@ -370,6 +379,9 @@ defmodule Arca.SharedThreadMembersTest do
 
       [alice, bob, gone, archived, elsewhere, left_behind] =
         for _ <- 1..6, do: Arca.Test.Shares.person!()
+
+      for who <- [me, alice, bob, gone, archived, elsewhere, left_behind],
+          do: Arca.Test.People.admit!(who.id)
 
       {:ok, one} = SharedThreads.create(server(), %{title: "One", created_by: me.id})
       {:ok, two} = SharedThreads.create(server(), %{title: "Two", created_by: me.id})
@@ -883,8 +895,8 @@ defmodule Arca.SharedThreadMembersCapsTest do
   end
 
   defp server, do: Arca.Test.Actor.platform()
-  # A person admitted here: a pair is made only of two (`Arca.Users.admitted!/1`).
-  defp person, do: Arca.Test.Shares.person!().id
+  # A person admitted here, as a seat takes only a person in this CYFR.
+  defp person, do: Arca.Test.People.admit!(Arca.Test.Shares.person!().id)
   defp identifier, do: "per_#{System.unique_integer([:positive])}"
 
   test "counts a thread's seats and refuses one more past the cap" do

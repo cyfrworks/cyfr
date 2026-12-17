@@ -241,7 +241,8 @@ defmodule Sanctum.Tenancy do
 
   Sessions persist their athanor so the per-request hot path doesn't
   re-resolve, but a change after the session was created MUST take effect
-  immediately: a denied user, or an id with no `users` row that is none of
+  immediately: a person the door no longer admits (`Sanctum.Door.admit_person/2`),
+  removed or blocked, or an id with no `users` row that is none of
   the server's own principals (`synthetic_principal?/1`), is dropped to
   unauthenticated, a cleared
   platform administrator's mark loses the capability, and a session pointing at an
@@ -256,8 +257,8 @@ defmodule Sanctum.Tenancy do
   does. Its creator's denial drops it like any other; an athanor since
   archived or removed leaves it athanor-less.
 
-  Cost: one `users` read and one `athanors` read by owner per restored
-  request (both indexed). It trades those for immediate revocation instead
+  Cost: one `users` read, the door's one query and one `athanors` read by
+  owner per restored request (each indexed). It trades those for immediate revocation instead
   of waiting out the session TTL.
 
   A store that cannot answer is `{:error, :unavailable}`, never the
@@ -267,15 +268,12 @@ defmodule Sanctum.Tenancy do
   """
   @spec revalidate(Context.t()) :: {:ok, Context.t()} | {:error, :unavailable}
   def revalidate(%Context{user_id: user_id} = ctx) when is_binary(user_id) do
-    case user_row(ctx.instance, user_id) do
-      {:ok, %{status: "denied"}} ->
-        {:ok, %{ctx | authenticated: false, athanor_id: nil, platform_admin: false}}
-
+    with {:ok, user} <- user_row(ctx.instance, user_id),
+         :ok <- here(ctx.instance, user) do
+      if Context.key_bound?(ctx), do: revalidate_key(ctx), else: revalidate_person(ctx, user)
+    else
       {:error, :not_standing} ->
         {:ok, %{ctx | authenticated: false, athanor_id: nil, platform_admin: false}}
-
-      {:ok, user} ->
-        if Context.key_bound?(ctx), do: revalidate_key(ctx), else: revalidate_person(ctx, user)
 
       {:error, reason} ->
         unavailable("user", user_id, reason)
@@ -283,6 +281,21 @@ defmodule Sanctum.Tenancy do
   end
 
   def revalidate(%Context{} = ctx), do: {:ok, ctx}
+
+  # A person is in this CYFR while they stand and the door admits them
+  # (`Sanctum.Door.admit_person/2`), the one question a sign-in asks: one
+  # it no longer admits, removed or blocked, is dropped as an id with no
+  # row is. One of the server's own principals has no row and is asked
+  # nothing.
+  defp here(_instance, nil), do: :ok
+
+  defp here(instance, user) do
+    case Sanctum.Door.admit_person(instance, user) do
+      {:ok, :allowed} -> :ok
+      {:error, :unavailable} -> {:error, :unavailable}
+      {:error, _refused} -> {:error, :not_standing}
+    end
+  end
 
   defp revalidate_person(%Context{} = ctx, user),
     do: {:ok, ctx |> apply_person(user) |> elem(0)}

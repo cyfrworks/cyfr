@@ -152,6 +152,10 @@ defmodule Arca.SeatSeamTest do
          thread_members: [:thread_id, :status],
          threads: [:id, :athanor_id, :archived_at]
        ]},
+    "Arca.SecurityTransitions.remove_holds/2" =>
+      {:cleanup,
+       "whether the removed person holds any seat after the removal; bound: the one person",
+       [thread_members: [:user_id]]},
     "Arca.SecurityTransitions.deny_holds/2" =>
       {:cleanup,
        "whether the denied person holds any row after the denial; bound: the one person",

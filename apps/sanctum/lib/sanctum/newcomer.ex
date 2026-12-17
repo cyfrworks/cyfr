@@ -431,8 +431,23 @@ defmodule Sanctum.Newcomer do
   defp admitted(instance, {:setup, _token}, account, name, {user_id, _peer}),
     do: allowed(instance, account, name, user_id, "setup")
 
-  defp admitted(instance, :open, account, name, {user_id, _peer}),
-    do: allowed(instance, account, name, user_id, "came in while anyone could join")
+  # The door is asked again inside the admission's transaction, the
+  # switch with the rest, as the allow reads a deny: a switch turned off
+  # before this commits refuses the newcomer its earlier read let in, and
+  # one turned off after it finds them here and keeps them
+  # (`Arca.Doors.switch_off/2`).
+  defp admitted(instance, :open, %{identifier: identifier} = account, name, {user_id, _peer}) do
+    case Sanctum.Door.admit_identifier(instance, identifier) do
+      {:ok, :allowed} ->
+        allowed(instance, account, name, user_id, "came in while anyone could join")
+
+      {:error, :unavailable} ->
+        {:error, :unavailable}
+
+      {:error, reason} ->
+        {:error, {:door, reason}}
+    end
+  end
 
   defp admitted(instance, {:invitation, hash}, %{identifier: identifier}, name, {user_id, peer}),
     do:

@@ -183,6 +183,41 @@ defmodule Sanctum.NewcomerTest do
       assert {:error, {:door, :denied}} = Newcomer.admit(instance(), :open, denied)
     end
 
+    test "a switch turned off after the door's first read and before the admission commits " <>
+           "refuses the newcomer, who is made nowhere",
+         %{dir: dir} do
+      {first, _account} = first!(dir)
+      {:ok, _} = Store.allow(instance(), "wildcard", "*", first.id)
+      late = account!(dir)
+
+      # At the admission's first read of the door, the switch goes off.
+      handler = "newcomer-switch-#{System.unique_integer([:positive])}"
+
+      :ok =
+        :telemetry.attach(
+          handler,
+          [:arca, :repo, :query],
+          fn _event, _measurements, metadata, admitting ->
+            if self() == admitting and metadata[:source] == "server_allowlist" and
+                 Process.get(:switched) != true do
+              Process.put(:switched, true)
+
+              {:ok, _kept} =
+                Task.async(fn -> Store.switch_off(instance(), first.id) end)
+                |> Task.await(30_000)
+            end
+          end,
+          self()
+        )
+
+      on_exit(fn -> :telemetry.detach(handler) end)
+
+      assert {:error, {:door, :not_allowed}} = Newcomer.admit(instance(), :open, late)
+      :telemetry.detach(handler)
+      assert {:ok, false} = Store.wildcard(instance())
+      assert people() == 1
+    end
+
     test "an identifier already a person here is a conflict", %{dir: dir} do
       {first, account} = first!(dir)
       {:ok, _} = Store.allow(instance(), "wildcard", "*", first.id)

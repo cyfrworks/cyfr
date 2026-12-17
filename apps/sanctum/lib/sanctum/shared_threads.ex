@@ -636,7 +636,9 @@ defmodule Sanctum.SharedThreads do
   `{:invite, handle}`: the caller makes this chat's invitation for that
   name (`Sanctum.Invitations.create/3`). An identifier no person here
   holds is refused, since an invitation names its person by their @name.
-  A person seated already is answered `:added` too.
+  A person seated already is answered `:added` too. A person here is one
+  in this CYFR (`Sanctum.Door.admit_person/2`): the @name or identifier
+  of someone removed or blocked is one no person here holds.
   """
   @spec add(Prima.Instance.t(), String.t(), String.t(), target()) ::
           {:ok, :added | {:invite, String.t()}} | {:error, term()}
@@ -658,7 +660,7 @@ defmodule Sanctum.SharedThreads do
         {:error, :conflict} ->
           {:ok, :added}
 
-        {:error, :denied} ->
+        {:error, :not_admitted} ->
           {:error, {:not_found, "Person", user_id}}
 
         {:error, reason} ->
@@ -693,11 +695,16 @@ defmodule Sanctum.SharedThreads do
   defp added(_instance, _by, _thread, _target),
     do: {:error, {:invalid_argument, "Name one of user_id, identifier or handle"}}
 
+  # The person who holds the identifier is added only while they are in
+  # this CYFR (`Sanctum.Door.admit_person/2`): someone removed or blocked
+  # here is not, and their @name makes this chat's invitation as a
+  # stranger's does.
   defp identified(instance, by, thread, identifier, handle) do
-    case Users.get_by_identifier(instance, identifier) do
-      {:ok, %{status: "active", id: user_id}} -> added(instance, by, thread, user_id: user_id)
-      {:ok, %{}} -> not_here(handle)
-      {:error, :not_found} -> not_here(handle)
+    with {:ok, %{id: user_id} = person} <- Users.get_by_identifier(instance, identifier),
+         {:ok, :allowed} <- Sanctum.Door.admit_person(instance, person) do
+      added(instance, by, thread, user_id: user_id)
+    else
+      {:error, reason} when reason in [:not_found, :denied, :not_allowed] -> not_here(handle)
       {:error, reason} -> unavailable(reason)
     end
   end

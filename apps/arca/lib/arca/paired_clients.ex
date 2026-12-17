@@ -394,6 +394,32 @@ defmodule Arca.PairedClients do
   def standing_install(%Prima.Actor{}, _key), do: {:error, :not_platform}
 
   @doc """
+  The active install row the 32-byte link key `key` names, whoever's,
+  whether or not the door admits its person: `{:ok, row}`, `{:ok, nil}`
+  for none, or `{:error, :database_error}`. Read only to say why a peer
+  that does not stand (`standing_install/2`) is refused (`Sanctum.Link`),
+  by the platform system actor alone.
+  """
+  @spec install(Prima.Actor.t(), binary()) ::
+          {:ok, row() | nil} | {:error, :not_platform | :database_error | :instance_closed}
+  # arca:unscoped-ok the device list's roster is server-wide: a tunnel peer's refusal is said before any person or athanor is known.
+  def install(%Prima.Actor{scope: :platform, system: true} = actor, <<_::256>> = key) do
+    Arca.Repo.Errors.on_file(actor, "Arca.PairedClients.install", fn ->
+      PairedClient
+      |> where(
+        [p],
+        p.source_kind == "install" and p.tunnel_key == ^key and p.standing == "active"
+      )
+      |> limit(1)
+      |> Arca.Repo.one()
+      |> then(&{:ok, &1})
+    end)
+    |> Arca.Data.project()
+  end
+
+  def install(%Prima.Actor{}, _key), do: {:error, :not_platform}
+
+  @doc """
   Every active install row on this server, whoever's and in whichever
   athanor, oldest first: the device list's installations as the platform
   administrator reads them (`Sanctum.Pairing.installs/1`). Only the

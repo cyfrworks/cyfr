@@ -171,8 +171,6 @@ defmodule Sanctum.LinkRosterChangesTest do
   # person an admission makes is: an installation stands only while the
   # door admits its person.
   defp installed!(user_id, key) do
-    Sanctum.Test.People.admit!(user_id)
-
     {:ok, row} =
       Arca.PairedClients.record_install(Arca.Test.Actor.in_athanor(athanor_of(user_id)), %{
         user_id: user_id,
@@ -390,6 +388,33 @@ defmodule Sanctum.LinkRosterChangesTest do
       assert Link.reach(instance(), hex(key())) == :joining
       {:ok, _allowed} = Sanctum.Door.Store.switch_off(instance(), first.id)
       assert Link.reach(instance(), hex(key())) == :refused
+    end
+
+    # Someone removed is on no list here, and an invitation is their one
+    # way back: adding their @name to a chat makes that chat's invitation.
+    test "an @name of someone removed here asks for this chat's invitation, seating nobody",
+         %{dir: dir, first: first, ctx: ctx} do
+      account = DirectoryServer.add_passkey!(dir.dir, DirectoryServer.account!(dir.dir, dir.url))
+      %{hash: entry} = invite!(ctx)
+      {:ok, %{user: ben}} = answered_as(dir, account, {:invitation, entry}, :loopback, [])
+
+      {:ok, own} =
+        Arca.Doors.find(Prima.Actor.system(instance()), "identifier", account.identifier)
+
+      {:ok, _gone} = Sanctum.Door.Store.remove(instance(), own.id, "allow")
+      {:ok, _walked} = Sanctum.Door.reconcile(instance())
+      assert {:error, :not_allowed} = Sanctum.Door.admit_person(instance(), ben)
+
+      {:ok, thread} = Sanctum.SharedThreads.create(instance(), first.id, "Reading group")
+      Sanctum.Test.RegistryStub.handles!(%{"ben" => account.identifier}, dir.url)
+
+      assert {:ok, {:invite, "ben"}} =
+               Sanctum.SharedThreads.add(instance(), first.id, thread.id, handle: "ben")
+
+      assert {:ok, [%{user_id: seated}]} =
+               Sanctum.SharedThreads.people(instance(), first.id, thread.id)
+
+      assert seated == first.id
     end
 
     test "a member learns that another invitee took the chat link first",
@@ -879,6 +904,7 @@ defmodule Sanctum.LinkRosterChangesTest do
     test "an installation stands only while the door admits its person, its row as it was" do
       person = person!()
       key = key()
+      {:ok, _gone} = Sanctum.Door.Store.remove(instance(), own_allow(person.id), "allow")
 
       # The row written while the door admits nobody of its account.
       {:ok, row} =
@@ -906,21 +932,111 @@ defmodule Sanctum.LinkRosterChangesTest do
     end
 
     test "removing a person's allow ends what their installation holds open, and refuses it " <>
-           "at once, though the row stays",
-         %{first: first} do
+           "at once, though the row stays" do
       person = person!()
       key = key()
       row = installed!(person.id, key)
       socket = connected!(hex(key), {:standing, row.id})
-      {:ok, identifier} = Sanctum.Tenancy.Users.identifier(instance(), person.id)
 
-      {:ok, %{id: allow}} =
-        Sanctum.Door.Store.allow(instance(), "identifier", identifier, first.id)
-
-      assert {:ok, _removed} = Sanctum.Door.Store.remove(instance(), allow, "allow")
+      assert {:ok, _removed} =
+               Sanctum.Door.Store.remove(instance(), own_allow(person.id), "allow")
 
       ended!(hex(key), socket)
       assert %{standing: "active"} = Arca.Repo.get!(PairedClient, row.id)
     end
+
+    # The one question every standing asks: a session and a device of a
+    # person the door no longer admits stand no more, before anything of
+    # theirs is ended.
+    test "a session and a device's standing ask the door: once the allow goes, neither stands" do
+      person = person!()
+      athanor = athanor_of(person.id)
+      token = session_token!(person.id)
+      assert {:ok, true} = Sanctum.Caller.stands?(instance(), person.id)
+      assert {:ok, _standing} = Sanctum.DeviceCerts.standing(instance(), person.id, athanor)
+
+      {:ok, _removed} = Sanctum.Door.Store.remove(instance(), own_allow(person.id), "allow")
+
+      assert {:error, {:denied, _ctx}} = established(token)
+
+      assert {:error, :not_standing} =
+               Sanctum.DeviceCerts.standing(instance(), person.id, athanor)
+
+      assert {:ok, false} = Sanctum.Caller.stands?(instance(), person.id)
+    end
+
+    test "removing a person's allow ends at once their sessions, keys and chat seats, a chat " <>
+           "left empty closing; the person, their athanor and their " <>
+           "installation stay, and the door admits them again by an allow",
+         %{first: first} do
+      person = person!()
+      athanor = athanor_of(person.id)
+      _session = Sanctum.TestContext.session!(person.id, "local", athanor)
+
+      {:ok, _key} =
+        Sanctum.TestContext.create_key(
+          Sanctum.TestContext.session!(person.id, "local", athanor),
+          %{name: "Theirs", scope: []}
+        )
+
+      row = installed!(person.id, key())
+      {:ok, shared} = Sanctum.SharedThreads.create(instance(), first.id, "Plans")
+
+      {:ok, :added} =
+        Sanctum.SharedThreads.add(instance(), first.id, shared.id, user_id: person.id)
+
+      {:ok, alone} = Sanctum.SharedThreads.create(instance(), person.id, "Mine")
+
+      {:ok, _removed} = Sanctum.Door.Store.remove(instance(), own_allow(person.id), "allow")
+      assert {:ok, %{signed_out: 1, failed: []}} = Sanctum.Door.reconcile(instance())
+
+      refute Arca.Repo.exists?(from(s in Session, where: s.user_id == ^person.id))
+
+      refute Arca.Repo.exists?(
+               from(k in Arca.Schemas.ApiKey,
+                 where: k.created_by == ^person.id and k.revoked == false
+               )
+             )
+
+      assert {:ok, [%{user_id: seated}]} =
+               Sanctum.SharedThreads.people(instance(), first.id, shared.id)
+
+      assert seated == first.id
+      assert %{archived_at: %DateTime{}} = Arca.Repo.get!(Arca.Schemas.Thread, alone.id)
+
+      assert %{status: "active"} = Arca.Repo.get!(User, person.id)
+      assert {:ok, %{status: "active"}} = Sanctum.Tenancy.Athanors.get(instance(), athanor)
+      assert %{standing: "active"} = Arca.Repo.get!(PairedClient, row.id)
+
+      Sanctum.Test.People.admit!(person.id)
+      assert {:ok, :allowed} = Sanctum.Door.admit_person(instance(), user!(person.id))
+    end
   end
+
+  # The allow of the person's own account, the one their admission wrote.
+  defp own_allow(user_id) do
+    {:ok, identifier} = Sanctum.Tenancy.Users.identifier(instance(), user_id)
+    {:ok, %{id: id}} = Arca.Doors.find(Prima.Actor.system(instance()), "identifier", identifier)
+    id
+  end
+
+  # A session of the person at this computer's address: what a browser's
+  # cookie carries.
+  defp session_token!(user_id) do
+    base =
+      Sanctum.Context.build(
+        instance: instance(),
+        user_id: user_id,
+        provider: "local",
+        permissions: Sanctum.Context.person_permissions(),
+        auth_method: :session,
+        via: :screen
+      )
+
+    {:ok, %{token: token}} = Sanctum.TestContext.create_session(base)
+    token
+  end
+
+  defp established(token),
+    do: Sanctum.Caller.establish(instance(), token, entry: :loopback, via: :screen)
 end

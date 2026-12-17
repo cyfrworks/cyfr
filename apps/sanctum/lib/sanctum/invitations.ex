@@ -635,18 +635,19 @@ defmodule Sanctum.Invitations do
   defp joined(_instance, _invitation, _user_id), do: :ok
 
   # What a redemption writes in its transaction, after the invitation's
-  # conditional write (the module doc): the seat the invitation names,
-  # when it names one, the installation it came through, then the
-  # identifier's allow, then the door's deny read once more.
+  # conditional write (the module doc): the identifier's allow, which puts
+  # the person in this CYFR, then the seat the invitation names, when it
+  # names one, which takes only a person in it, the installation it came
+  # through, then the door's deny read once more.
   defp seat_and_allow(
          instance,
          invitation,
          %{user_id: user_id, identifier: identifier} = person,
          peer
        ) do
-    with :ok <- invited_seat(instance, invitation, user_id),
-         :ok <- installed(instance, peer, user_id),
-         :ok <- allowed(instance, invitation, person) do
+    with :ok <- allowed(instance, invitation, person),
+         :ok <- invited_seat(instance, invitation, user_id),
+         :ok <- installed(instance, peer, user_id) do
       case Sanctum.Door.Store.denied(instance, user_id, identifier) do
         {:ok, false} -> :ok
         {:ok, true} -> {:error, {:door, :denied}}

@@ -587,11 +587,13 @@ defmodule Emissary.Web.DeviceChannel do
   # Through the tunnel a connect or a renewal needs its peer on the device
   # list: a joining peer, one on no install row, is served a hello and its
   # answer alone, and its admission lists it, so the connect that follows
-  # an admission on the same connection stands (`CyfrWeb.Ingress`).
+  # an admission on the same connection stands (`CyfrWeb.Ingress`). A
+  # listed installation of a person the door no longer admits reads the
+  # door's own answer (`Sanctum.Link.refusal/2`).
   defp listed(%{ctx: %{entry: :tunnel, peer: peer}} = state, next) do
     case Sanctum.Link.reach(state.instance, peer) do
       {:standing, _install} -> next.()
-      _unlisted -> refused(state, :link_refused)
+      _unlisted -> refused(state, Sanctum.Link.refusal(state.instance, peer))
     end
   end
 

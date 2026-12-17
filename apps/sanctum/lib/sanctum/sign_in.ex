@@ -1274,10 +1274,11 @@ defmodule Sanctum.SignIn do
   # install row (`Sanctum.Link.via/3`). A peer on none is joining
   # (`Sanctum.Link`): it comes in under the setup token or an invitation,
   # whose admission lists it, or, without either, as a newcomer while the
-  # switch is on (`*`), whose admission lists it too. A person this CYFR
-  # holds who comes without either through a new installation is let in
-  # under Devices (`:link_refused`), and anyone else reads that they are
-  # not invited, before anything is redeemed or made.
+  # switch is on (`*`), whose admission lists it too. A person in this
+  # CYFR who comes without either through a new installation is let in
+  # under Devices (`:link_refused`), and anyone else, a person removed or
+  # blocked here among them, reads that they are not invited, before
+  # anything is redeemed or made.
   defp entering(instance, identifier, admission, peer) when is_binary(peer) do
     if Sanctum.Link.via(instance, :tunnel, peer) == :none,
       do: unlisted(instance, identifier, admission),
@@ -1291,8 +1292,12 @@ defmodule Sanctum.SignIn do
 
   defp unlisted(instance, identifier, nil) do
     case Users.get_by_identifier(instance, identifier) do
-      {:ok, _person} ->
-        {:error, :link_refused}
+      {:ok, person} ->
+        case Sanctum.Door.admit_person(instance, person) do
+          {:ok, :allowed} -> {:error, :link_refused}
+          {:error, :unavailable} -> {:error, :unavailable}
+          {:error, _refused} -> {:error, {:not_invited, name_of(instance, identifier)}}
+        end
 
       {:error, :not_found} ->
         case Sanctum.Door.Store.wildcard(instance) do

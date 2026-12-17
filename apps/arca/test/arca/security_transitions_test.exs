@@ -483,18 +483,26 @@ defmodule Arca.SecurityTransitionsTest do
     :ok
   end
 
-  # A shared thread `by` made, with `others` seated in it by them.
+  # A shared thread `by` made, with `others` seated in it by them: each
+  # admitted at the door first, as a seat takes only a person in this CYFR.
   defp shared_thread!(by, others \\ []) do
     {:ok, thread} =
       Arca.SharedThreads.create(server(), %{title: "T#{uniq()}", created_by: by})
 
     for other <- others,
-        do: {:ok, _} = Arca.SharedThreadMembers.seat(server(), thread.id, other, by)
+        do:
+          {:ok, _} =
+            Arca.SharedThreadMembers.seat(server(), thread.id, Arca.Test.People.admit!(other), by)
 
     thread
   end
 
   defp thread(id), do: Arca.Repo.get(Arca.Schemas.Thread, id)
+
+  defp identifier_of(user_id) do
+    {:ok, %{identifier: identifier}} = Arca.PersonIdentities.get(server(), user_id)
+    identifier
+  end
 
   # An athanor's own daily or workspace thread, as its store writes one.
   defp own_thread!(athanor_id, "daily") do
@@ -545,6 +553,67 @@ defmodule Arca.SecurityTransitionsTest do
     Arca.Repo.all(
       from(m in Arca.Schemas.SharedThreadMember, where: m.thread_id in ^ids, order_by: m.id)
     )
+  end
+
+  describe "remove_user/3" do
+    test "ends what lets a person the door no longer admits reach this CYFR, and nothing else" do
+      {user, own} = owner!()
+      {peer, theirs} = owner!()
+
+      own_session = session!(user.id, own.id)
+      other_session = session!(user.id)
+      own_key = key!(own.id, user.id)
+      made_elsewhere = key!(theirs.id, user.id)
+      peer_key = key!(theirs.id, peer.id)
+      peer_session = session!(peer.id)
+      frame = frame!(own.id, user.id)
+      paired = paired!(own.id, user.id)
+      certificate = certificate!(own.id, user.id, paired)
+      kept = shared_thread!(peer.id, [user.id])
+      alone = shared_thread!(user.id)
+
+      # Seated, then removed: the door no longer admits them.
+      {:ok, own_allow} =
+        Arca.Doors.find(server(), "identifier", identifier_of(user.id))
+
+      :ok = Arca.Doors.delete(server(), own_allow.id)
+
+      assert {:ok, change} = SecurityTransitions.remove_user(server(), user.id, slot: :none)
+
+      assert change.transitioned
+      assert change.user_generation == user(user.id).security_generation
+      assert %{status: "active"} = user(user.id)
+      assert %{status: "active"} = athanor(own.id)
+
+      assert Enum.sort(change.revoked_session_hashes) == Enum.sort([own_session, other_session])
+      refute session?(own_session) or session?(other_session)
+      assert session?(peer_session)
+      assert change.revoked_api_key_ids == Enum.sort([own_key, made_elsewhere])
+      refute revoked?(peer_key)
+      assert frame_state(frame) == "revoked"
+      assert certificate_state(certificate) == "revoked"
+      assert change.revoked_device_certificate_ids == [certificate]
+      assert paired_standing(paired) == "active"
+
+      assert change.left_shared_thread_ids == Enum.sort([kept.id, alone.id])
+      assert change.archived_shared_thread_ids == [alone.id]
+      assert %{archived_at: nil} = thread(kept.id)
+      assert {:ok, [%{user_id: seated}]} = Arca.SharedThreadMembers.list(server(), kept.id)
+      assert seated == peer.id
+    end
+
+    test "leaves a person the door admits as they are, writing nothing" do
+      {user, own} = owner!()
+      Arca.Test.People.admit!(user.id)
+      session = session!(user.id, own.id)
+      generation = user(user.id).security_generation
+
+      assert {:ok, %{transitioned: false}} =
+               SecurityTransitions.remove_user(server(), user.id, slot: :none)
+
+      assert session?(session)
+      assert user(user.id).security_generation == generation
+    end
   end
 
   describe "deny_user/3" do
