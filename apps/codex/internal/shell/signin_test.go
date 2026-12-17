@@ -6,6 +6,7 @@ package shell
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -40,8 +41,17 @@ type taken struct {
 // use, keeping its key under a passphrase unless edit says otherwise.
 func signingIn(t *testing.T, edit func(*Config)) (*fakeHome, *box, *taken) {
 	t.Helper()
-	home, got := newFakeHome(t), &taken{}
-	b := newBoxAt(t, home, t.TempDir(), home.accounts.URL(), func(c *Config) {
+	home := newFakeHome(t)
+	b, got := signingInAt(t, home, t.TempDir(), edit)
+	return home, b, got
+}
+
+// signingInAt is signingIn's pages over what dir keeps, as the app's next
+// pages, of another run or after a lock, find it.
+func signingInAt(t *testing.T, home *fakeHome, dir string, edit func(*Config)) (*box, *taken) {
+	t.Helper()
+	got := &taken{}
+	b := newBoxAt(t, home, dir, home.accounts.URL(), func(c *Config) {
 		c.Address, c.SetupToken, c.DataDir = "", nil, ""
 		c.SignIn = &SignIn{
 			// A page that cannot be opened (got.refuse) leaves the key the
@@ -54,9 +64,10 @@ func signingIn(t *testing.T, edit func(*Config)) (*fakeHome, *box, *taken) {
 				key.Erase()
 				return nil
 			},
-			// A code signs in as got.answer says, which a test sets.
-			Code: func(_ context.Context, code []byte, rec *holder.Record, key *holder.Key) error {
-				got.codes, got.offered = append(got.codes, string(code)), rec
+			// A code signs in as got.answer says, which a test sets, and
+			// got.codes keeps the account each named.
+			Code: func(_ context.Context, r *account.Recovery, rec *holder.Record, key *holder.Key) error {
+				got.codes, got.offered = append(got.codes, r.Identifier), rec
 				if got.answer != nil {
 					return got.answer
 				}
@@ -80,7 +91,7 @@ func signingIn(t *testing.T, edit func(*Config)) (*fakeHome, *box, *taken) {
 			edit(c)
 		}
 	})
-	return home, b, got
+	return b, got
 }
 
 var theStore = bytes.Repeat([]byte{7}, holder.WrapSize)
@@ -96,6 +107,26 @@ func byStore(prompt func(reason string) error) func(*Config) {
 
 func at(b *box, path string) string { return body(b.do(http.MethodGet, path, "", nil)) }
 
+// aCode is a recovery code, and the account it names, which no account
+// service holds.
+func aCode(t *testing.T) (code, identifier string) {
+	t.Helper()
+	secret := account.NewRecoverySecret()
+	rk := account.RecoveryKey(secret)
+	pub := rk.Public().(ed25519.PublicKey)
+	genesis, err := account.Sign(account.Genesis("https://accounts.test", [][]byte{pub}, 1_700_000_000_000, account.RecoverySigner(pub)), rk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if identifier, err = account.Identifier(genesis); err != nil {
+		t.Fatal(err)
+	}
+	if code, err = account.EncodeRecoveryCode(identifier, secret); err != nil {
+		t.Fatal(err)
+	}
+	return code, identifier
+}
+
 // The app's first page asks one question, whether the person has an @name,
 // or, where an account kept here can be opened, asks for that @name first and
 // never says whose; its sign-in page offers a passkey where the app uses them
@@ -104,7 +135,6 @@ func at(b *box, path string) string { return body(b.do(http.MethodGet, path, "",
 // asks the new one first. Update CYFR is at the foot of every page, since an
 // app too old to sign in has no other.
 func TestSignIn_OffersWhatThisComputerCanDo(t *testing.T) {
-	aMac := func(c *Config) { c.SignIn.Passkeys = true; byStore(func(string) error { return nil })(c) }
 	kept := func(c *Config) { c.SignIn.Kept = func() bool { return true } }
 	for _, c := range []struct {
 		name          string
@@ -113,16 +143,16 @@ func TestSignIn_OffersWhatThisComputerCanDo(t *testing.T) {
 		not           []string
 	}{
 		{"a computer under a passphrase, with nothing kept", nil,
-			[]string{"Welcome to CYFR", "Do you have an @name?", `href="/?way=signin"`, "Yes, sign in", "No, get your @name"},
+			[]string{"Welcome to CYFR", "Do you have an @name?", `action="/ways"`, "Yes, sign in", "No, get your @name"},
 			[]string{"Sign in to CYFR", "First, a new passphrase for this computer.", `action="/passphrase"`},
 			[]string{"passkey", `action="/return"`, "Approve on your phone", "recovery code"}},
 		{"a computer under a passphrase, with an account kept", kept,
-			[]string{`action="/return"`, "Your @name", "Sign in another way", "Get your @name"},
+			[]string{`action="/return" data-signing`, "Your @name", `action="/ways"`, "Sign in another way", "Get your @name"},
 			[]string{"First, a new passphrase for this computer."},
 			[]string{"passkey", `type="password"`, "Do you have an @name?", "@ada"}},
 		{"a computer under the system's key store", aMac,
 			[]string{"Do you have an @name?", "Yes, sign in", "No, get your @name"},
-			[]string{"Sign in to CYFR", "With a passkey saved on this computer or in your password manager:", `action="/window"`, "Use your passkey",
+			[]string{"Sign in to CYFR", "With a passkey saved on this computer or in your password manager:", `action="/window" data-signing`, "Use your passkey",
 				"No passkey saved? Use your recovery code:", `action="/code" data-signing`, `name="code" type="password"`, "Sign in with the code",
 				`action="/back"`},
 			[]string{"Approve on your phone", "Try the passkey again", `name="secret"`}},
@@ -172,7 +202,7 @@ func TestSignIn_OffersWhatThisComputerCanDo(t *testing.T) {
 		if passkeys {
 			offer, not = not, offer
 		}
-		for _, w := range []string{"Sign in to CYFR", offer, `action="/code"`, `action="/back"`} {
+		for _, w := range []string{"Sign in to CYFR", offer, `action="/code" data-signing`, `action="/back"`} {
 			if !strings.Contains(page, w) {
 				t.Errorf("passkeys %v: the page after the passphrase does not show %q:\n%s", passkeys, w, page)
 			}
@@ -181,9 +211,17 @@ func TestSignIn_OffersWhatThisComputerCanDo(t *testing.T) {
 			t.Errorf("passkeys %v: the page after the passphrase:\n%s", passkeys, page)
 		}
 		if !passkeys {
+			// The approval's page shows the key's QR code once its press
+			// showed it to the phone, and not by its address alone.
+			if before := at(b, "/?way=phone"); !strings.Contains(before, `action="/phone"`) || strings.Contains(before, `class="qr"`) {
+				t.Errorf("the approval's address before its press:\n%s", before)
+			}
+			if to := b.post("/phone", nil).Header().Get("Location"); to != "/?way=phone" {
+				t.Errorf("Approve on your phone went to %q", to)
+			}
 			qr := at(b, "/?way=phone")
-			if !strings.Contains(qr, "Approve on your phone") || !strings.Contains(qr, `action="/enroll" data-signing`) ||
-				!strings.Contains(qr, `name="way" value="phone"`) || !strings.Contains(qr, `<a class="link" href="/">Back</a>`) {
+			if !strings.Contains(qr, "Approve on your phone") || !strings.Contains(qr, `class="qr"`) || !strings.Contains(qr, `action="/enroll" data-signing`) ||
+				!strings.Contains(qr, `name="way" value="phone"`) || !strings.Contains(qr, `<form method="post" action="/back"><input type="hidden" name="proof"><input type="hidden" name="way" value="signin"><button class="link">Back</button></form>`) {
 				t.Errorf("the approval's page:\n%s", qr)
 			}
 		}
@@ -203,6 +241,12 @@ func TestSignIn_AnAccountMadeUnderTheKeyStoreAsksForNoPIN(t *testing.T) {
 	b.post("/setup", url.Values{"way": {"new"}, "name": {"ada"}})
 	if code := b.recovery(); code == "" || home.accounts.Holder("ada") != "" || len(got.opened) != 0 {
 		t.Fatalf("before the code was said saved: code %q, the name held by %q", code, home.accounts.Holder("ada"))
+	}
+	// I saved it waits on the account service: it says "Signing you in" in
+	// the page's place as it is sent, and is pressed once.
+	if page := b.page(); !strings.Contains(page, `action="/saved" data-signing`) || !strings.Contains(page, `<template id="signing">`) ||
+		!strings.Contains(page, "<script>"+signingScript+"</script>") {
+		t.Fatalf("the recovery code's page:\n%s", page)
 	}
 	b.post("/saved", nil)
 	if len(got.opened) != 1 || got.opened[0].Handle != "ada" || got.opened[0].Identifier != home.accounts.Holder("ada") ||
@@ -224,7 +268,16 @@ func TestSignIn_AnAccountMadeUnderTheKeyStoreAsksForNoPIN(t *testing.T) {
 // holding its proof, which the page's attempt takes and this computer keeps
 // no more.
 func TestSignIn_ThePasskeysPageIsOfferedAKeyOfItsOwnEachTime(t *testing.T) {
-	_, b, got := signingIn(t, func(c *Config) { c.SignIn.Passkeys = true; byStore(func(string) error { return nil })(c) })
+	_, b, got := signingIn(t, aMac)
+	// Under the system's key store too, only the page that holds the proof
+	// the ways in were answered with opens the passkey's page.
+	b.post("/window", url.Values{"way": {WaySignIn}})
+	if page := b.page(); got.windows != 0 || !strings.Contains(page, "This page is from before, so it signs nobody in.") {
+		t.Fatalf("a request without the page's proof opened %d pages:\n%s", got.windows, page)
+	}
+	if ways := b.post("/ways", nil); proofIn(ways) == "" || !strings.Contains(body(ways), `action="/window" data-signing`) {
+		t.Fatalf("the ways in answered %d:\n%s", ways.Code, body(ways))
+	}
 	b.post("/window", url.Values{"way": {WaySignIn}})
 	first := got.offered
 	b.post("/window", url.Values{"way": {WaySignIn}})
@@ -236,6 +289,11 @@ func TestSignIn_ThePasskeysPageIsOfferedAKeyOfItsOwnEachTime(t *testing.T) {
 	}
 
 	_, b, got = signingIn(t, func(c *Config) { c.SignIn.Passkeys = true })
+	// Under a passphrase the ways in follow the new one, which issues the
+	// proof as it makes the key.
+	if ways := b.post("/ways", nil); ways.Header().Get("Location") != "/?way="+WaySignIn || proofIn(ways) != "" {
+		t.Fatalf("the ways in answered %d at %q", ways.Code, ways.Header().Get("Location"))
+	}
 	p := b.shown()
 	b.post("/make", url.Values{"way": {WaySignIn}, "secret": {p}, "again": {p}})
 	made, err := holder.Load(b.record)
@@ -271,32 +329,74 @@ func TestSignIn_ThePasskeysPageIsOfferedAKeyOfItsOwnEachTime(t *testing.T) {
 	}
 }
 
+// aMac keeps the app's keys under the system's key store, and uses passkeys.
+func aMac(c *Config) { c.SignIn.Passkeys = true; byStore(func(string) error { return nil })(c) }
+
 // The recovery code is typed on the app's own page and sent to its own cyfr
-// alone, which takes it with the key offered; the person is shown "Signing you
-// in" as it is sent. One that signs nobody in is said on the page it was
-// typed on, which keeps the key the passphrase made for another try, unless
-// the account's answer was lost and the key may be on it: then this computer
-// gives that key up.
+// alone, from the page that holds the proof, which takes it with the key
+// offered; the person is shown "Signing you in" as it is sent. One that is no
+// code, or signs nobody in, is said on the page it was typed on.
 func TestSignIn_TheRecoveryCodeIsTypedOnTheAppsOwnPage(t *testing.T) {
-	_, b, got := signingIn(t, func(c *Config) { c.SignIn.Passkeys = true; byStore(func(string) error { return nil })(c) })
-	got.answer = errors.New("That recovery code has a typo. Check it, then try again.")
-	w := b.post("/code", url.Values{"way": {WaySignIn}, "code": {"CYFR-TYPO"}})
-	if at := w.Header().Get("Location"); at != "/?way=signin" || !strings.Contains(body(b.do(http.MethodGet, at, "", nil)), "That recovery code has a typo.") {
-		t.Fatalf("a refused code went to %q", at)
+	code, ada := aCode(t)
+	_, b, got := signingIn(t, aMac)
+	b.post("/code", url.Values{"way": {WaySignIn}, "code": {code}})
+	if len(got.codes) != 0 {
+		t.Fatal("a request without the page's proof sent a code")
 	}
-	if len(got.codes) != 1 || got.codes[0] != "CYFR-TYPO" || len(got.opened) != 0 {
-		t.Fatalf("given %v, opened %v", got.codes, got.opened)
+	b.post("/ways", nil)
+	typo := []byte(code)
+	typo[10] = map[bool]byte{true: '2', false: '3'}[typo[10] == '3']
+	for typed, says := range map[string]string{string(typo): "That recovery code has a typo.", "CYFR-NOPE": "That is not a recovery code."} {
+		w := b.post("/code", url.Values{"way": {WaySignIn}, "code": {typed}})
+		if at := w.Header().Get("Location"); at != "/?way=signin" || !strings.Contains(body(b.do(http.MethodGet, at, "", nil)), says) {
+			t.Fatalf("%q went to %q", typed, at)
+		}
+	}
+	got.answer = errors.New("That recovery code was replaced. Use your newest one.")
+	b.post("/code", url.Values{"way": {WaySignIn}, "code": {code}})
+	if page := at(b, "/?way=signin"); !strings.Contains(page, "That recovery code was replaced.") || len(got.codes) != 1 || got.codes[0] != ada {
+		t.Fatalf("sent %v:\n%s", got.codes, page)
 	}
 	got.answer = nil
-	b.post("/code", url.Values{"way": {WaySignIn}, "code": {"CYFR-GOOD"}})
+	b.post("/code", url.Values{"way": {WaySignIn}, "code": {code}})
 	if len(got.opened) != 1 || !got.opened[0].ByStore() || !bytes.Equal(got.key.Public(), got.opened[0].PublicKey) {
 		t.Fatalf("the app was given %+v", got.opened)
 	}
-	if page := b.page() + at(b, "/?way=signin"); strings.Contains(page, "CYFR-GOOD") || strings.Contains(page, "CYFR-TYPO") {
+	if page := b.page() + at(b, "/?way=signin"); strings.Contains(page, code) || strings.Contains(page, string(typo)) {
 		t.Fatal("a page shows the code typed")
 	}
+}
 
-	for _, lost := range []bool{false, true} {
+// The code typed is erased, the request's bytes of it among them, before the
+// account service is asked anything: what reaches the way in is the key it
+// derives alone.
+func TestSignIn_TheCodeTypedIsErasedBeforeAnythingIsAsked(t *testing.T) {
+	code, _ := aCode(t)
+	_, b, _ := signingIn(t, aMac)
+	b.post("/ways", nil)
+	typed := []byte(code)
+	var held []byte
+	b.shell.cfg.SignIn.Code = func(_ context.Context, _ *account.Recovery, _ *holder.Record, key *holder.Key) error {
+		held = bytes.Clone(typed)
+		key.Erase()
+		return errors.New("Your account did not answer in time. Try again.")
+	}
+	b.shell.code(t.Context(), typed, []byte(b.proof))
+	if held == nil || !bytes.Equal(held, make([]byte, len(typed))) {
+		t.Fatalf("the account service was asked with the code typed held as %q", held)
+	}
+}
+
+// One attempt, one key, one account (C1). Under a passphrase the key it made
+// is bound, once a way in offers it, to the account it may be on from then on:
+// that one may finish with it, a retry after a lost answer among it. Offered
+// to another, by another code or after the approval's page showed it to a
+// phone, it is given up, and the pages ask for a new passphrase, which makes
+// another; Back from the approval's page makes another too.
+func TestSignIn_AKeyOfferedToAnAccountIsOfferedToNoOther(t *testing.T) {
+	codeA, ada := aCode(t)
+	codeB, _ := aCode(t)
+	for _, first := range []string{"a code refused", "a code unanswered", "the approval's page"} {
 		_, b, got := signingIn(t, nil)
 		p := b.shown()
 		b.post("/make", url.Values{"way": {WaySignIn}, "secret": {p}, "again": {p}})
@@ -304,26 +404,67 @@ func TestSignIn_TheRecoveryCodeIsTypedOnTheAppsOwnPage(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		got.answer = errors.New("That recovery code has a typo. Check it, then try again.")
-		if lost {
-			got.answer = fmt.Errorf("Your account did not answer in time. Try again. (%w)", account.ErrUnanswered)
-		}
-		b.post("/code", url.Values{"way": {WaySignIn}, "code": {"CYFR-ONE"}})
-		page := b.page()
-		_, kept := os.Stat(b.record)
-		switch {
-		case !lost && (kept != nil || !strings.Contains(page, "That recovery code has a typo.") || !strings.Contains(page, `action="/code"`)):
-			t.Fatalf("a refused code: the key kept %v:\n%s", kept, page)
-		case lost && (kept == nil || !strings.Contains(page, "did not answer in time")):
-			t.Fatalf("an unanswered code: the key kept %v:\n%s", kept, page)
-		}
-		if !lost {
-			got.answer = nil
-			b.post("/code", url.Values{"way": {WaySignIn}, "code": {"CYFR-TWO"}})
-			if len(got.opened) != 1 || !bytes.Equal(got.opened[0].PublicKey, made.PublicKey) {
-				t.Fatalf("the next try was given %+v", got.opened)
+		switch first {
+		case "the approval's page":
+			b.post("/phone", nil)
+		default:
+			got.answer = errors.New("That recovery code was replaced. Use your newest one.")
+			if first == "a code unanswered" {
+				got.answer = fmt.Errorf("Your account did not answer in time. Try again. (%w)", account.ErrUnanswered)
+			}
+			b.post("/code", url.Values{"way": {WaySignIn}, "code": {codeA}})
+			b.post("/code", url.Values{"way": {WaySignIn}, "code": {codeA}})
+			if len(got.codes) != 2 || got.codes[1] != ada || !bytes.Equal(got.offered.PublicKey, made.PublicKey) {
+				t.Fatalf("%s: the same account's next try was given %v, the key made %v", first, got.codes, bytes.Equal(got.offered.PublicKey, made.PublicKey))
 			}
 		}
+		got.answer = nil
+		sent := len(got.codes)
+		b.post("/code", url.Values{"way": {WaySignIn}, "code": {codeB}})
+		_, kept := os.Stat(b.record)
+		page := b.page()
+		if len(got.codes) != sent || len(got.opened) != 0 || !errors.Is(kept, fs.ErrNotExist) ||
+			!strings.Contains(page, "The key this computer offered before may be on another account, so it makes a new one.") ||
+			!strings.Contains(page, "First, a new passphrase for this computer.") {
+			t.Fatalf("%s, then another account's code: sent %v, opened %v, the key kept %v:\n%s", first, got.codes[sent:], got.opened, kept, page)
+		}
+		p = b.shown()
+		b.post("/make", url.Values{"way": {WaySignIn}, "secret": {p}, "again": {p}})
+		b.post("/code", url.Values{"way": {WaySignIn}, "code": {codeB}})
+		if len(got.opened) != 1 || bytes.Equal(got.opened[0].PublicKey, made.PublicKey) {
+			t.Fatalf("%s: the new key's try opened %+v", first, got.opened)
+		}
+	}
+
+	_, b, _ := signingIn(t, nil)
+	p := b.shown()
+	b.post("/make", url.Values{"way": {WaySignIn}, "secret": {p}, "again": {p}})
+	b.post("/phone", nil)
+	if to := b.post("/back", url.Values{"way": {WaySignIn}}).Header().Get("Location"); to != "/?way="+WaySignIn {
+		t.Fatalf("Back from the approval's page went to %q", to)
+	}
+	if _, err := os.Stat(b.record); !errors.Is(err, fs.ErrNotExist) || !strings.Contains(at(b, "/?way="+WaySignIn), "First, a new passphrase for this computer.") {
+		t.Fatalf("Back from the approval's page kept the key (%v)", err)
+	}
+}
+
+// A key made for a sign-in that pages before these began, of a run before
+// this one or before a lock, is given up, and the sign-in begins again with
+// a word: no field shows that the key it would offer cannot answer.
+func TestSignIn_ASignInBegunBeforeBeginsAgain(t *testing.T) {
+	home, b, _ := signingIn(t, nil)
+	p := b.shown()
+	b.post("/make", url.Values{"way": {WaySignIn}, "secret": {p}, "again": {p}})
+	again, _ := signingInAt(t, home, b.dir, nil)
+	if _, err := os.Stat(b.record); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("the key made before is kept (%v)", err)
+	}
+	if page := again.page(); !strings.Contains(page, "Your sign-in was not finished, so it begins again.") || !strings.Contains(page, "Do you have an @name?") ||
+		strings.Contains(page, `action="/code"`) {
+		t.Fatalf("the next pages:\n%s", page)
+	}
+	if page := at(again, "/?way="+WaySignIn); !strings.Contains(page, "First, a new passphrase for this computer.") {
+		t.Fatalf("Yes, sign in, then:\n%s", page)
 	}
 }
 
@@ -332,7 +473,7 @@ func TestSignIn_TheRecoveryCodeIsTypedOnTheAppsOwnPage(t *testing.T) {
 // shows the sign-in page again with the recovery code first, and Back
 // leaves it.
 func TestSignIn_ThePasskeysPageEndsOnTheAppsOwnPage(t *testing.T) {
-	_, b, got := signingIn(t, func(c *Config) { c.SignIn.Passkeys = true; byStore(func(string) error { return nil })(c) })
+	_, b, got := signingIn(t, aMac)
 	got.underway = true
 	page := b.page()
 	if !strings.Contains(page, "Signing you in…") || !strings.Contains(page, `class="spinner"`) || !strings.Contains(page, `http-equiv="refresh"`) ||

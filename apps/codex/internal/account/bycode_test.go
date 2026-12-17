@@ -4,6 +4,7 @@
 package account_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
@@ -81,7 +82,33 @@ func recovered(t *testing.T, svc *accounttest.Service, listed ...account.Key) (s
 	return identifier, code
 }
 
-func TestAddByCode_AnswersAsTheFixtureSays(t *testing.T) {
+// addBy adds key to the account the recovery code names, read from code.
+func addBy(t *testing.T, d account.Directory, code []byte, key account.Key, known []string, now int64) (string, string, error) {
+	t.Helper()
+	r, err := account.ReadRecovery(code)
+	if err != nil {
+		return "", "", err
+	}
+	return account.AddByRecovery(context.Background(), d, r, key, known, now)
+}
+
+// The code typed is erased as it is read, whatever it is: a code, one with
+// a typo, or none.
+func TestReadRecovery_ErasesTheCodeTyped(t *testing.T) {
+	svc := accounttest.New(t)
+	_, code := recovered(t, svc)
+	typo := []byte(code)
+	typo[10] = map[bool]byte{true: '2', false: '3'}[typo[10] == '3']
+	for name, typed := range map[string][]byte{"a code": []byte(code), "a typo": typo, "none": []byte("CYFR-ZZ")} {
+		r, _ := account.ReadRecovery(typed)
+		if !bytes.Equal(typed, make([]byte, len(typed))) {
+			t.Errorf("%s: the bytes typed are %q after the reading", name, typed)
+		}
+		r.Erase()
+	}
+}
+
+func TestAddByRecovery_AnswersAsTheFixtureSays(t *testing.T) {
 	var v signInAnswers
 	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "tests", "fixtures", "app_sign_in.json"))
 	if err != nil || json.Unmarshal(raw, &v) != nil || len(v.Answers) == 0 {
@@ -97,7 +124,7 @@ func TestAddByCode_AnswersAsTheFixtureSays(t *testing.T) {
 		identifier, code := recovered(t, svc, listed...)
 		before := len(svc.Log(identifier))
 		typed := []byte(code)
-		got, kid, err := account.AddByCode(context.Background(), account.Directory{URL: svc.URL(), Client: svc.Client()},
+		got, kid, err := addBy(t, account.Directory{URL: svc.URL(), Client: svc.Client()},
 			typed, keys[a.Offered], a.Known, 1_800_000_000_000)
 		if err != nil || got != identifier || kid != a.Kid {
 			t.Fatalf("%s: answered %q %q %v, want %q %q", a.Name, got, kid, err, identifier, a.Kid)
@@ -113,7 +140,7 @@ func TestAddByCode_AnswersAsTheFixtureSays(t *testing.T) {
 	}
 }
 
-func TestAddByCode_RefusesWithNothingAdded(t *testing.T) {
+func TestAddByRecovery_RefusesWithNothingAdded(t *testing.T) {
 	keys := deviceKeys(t)
 	offered := keys["sha256:96aad24ea69f89ca7c75682731165eae5043b7395109b6246f21c3a4a72d1fb4"]
 	svc := accounttest.New(t)
@@ -130,7 +157,7 @@ func TestAddByCode_RefusesWithNothingAdded(t *testing.T) {
 		"a typo":                       {string(typo), account.ErrTypo},
 		"a code the account lists not": {other, account.ErrCodeReplaced},
 	} {
-		if _, _, err := account.AddByCode(context.Background(), d, []byte(c.code), offered, nil, 1_800_000_000_000); !errors.Is(err, c.want) {
+		if _, _, err := addBy(t, d, []byte(c.code), offered, nil, 1_800_000_000_000); !errors.Is(err, c.want) {
 			t.Fatalf("%s: %v, want %v", name, err, c.want)
 		}
 	}
@@ -138,19 +165,19 @@ func TestAddByCode_RefusesWithNothingAdded(t *testing.T) {
 		t.Fatalf("the log holds %d entries, want its genesis alone", n)
 	}
 	svc.Down = true
-	if _, _, err := account.AddByCode(context.Background(), d, []byte(code), offered, nil, 1_800_000_000_000); !errors.Is(err, account.ErrUnreachable) || errors.Is(err, account.ErrUnanswered) {
+	if _, _, err := addBy(t, d, []byte(code), offered, nil, 1_800_000_000_000); !errors.Is(err, account.ErrUnreachable) || errors.Is(err, account.ErrUnanswered) {
 		t.Fatalf("an account service down before anything was sent: %v", err)
 	}
 }
 
-func TestAddByCode_ALostAnswerIsSentAgainAndAnUnsettledOneSaysSo(t *testing.T) {
+func TestAddByRecovery_ALostAnswerIsSentAgainAndAnUnsettledOneSaysSo(t *testing.T) {
 	keys := deviceKeys(t)
 	offered := keys["sha256:96aad24ea69f89ca7c75682731165eae5043b7395109b6246f21c3a4a72d1fb4"]
 	svc := accounttest.New(t)
 	identifier, code := recovered(t, svc)
 	d := account.Directory{URL: svc.URL(), Client: svc.Client()}
 	svc.Lose = 1
-	if _, kid, err := account.AddByCode(context.Background(), d, []byte(code), offered, nil, 1_800_000_000_000); err != nil || kid != offered.Kid {
+	if _, kid, err := addBy(t, d, []byte(code), offered, nil, 1_800_000_000_000); err != nil || kid != offered.Kid {
 		t.Fatalf("one answer lost: %q %v", kid, err)
 	}
 	// Every answer of an append lost on its way back: each send is kept, and
@@ -165,7 +192,7 @@ func TestAddByCode_ALostAnswerIsSentAgainAndAnUnsettledOneSaysSo(t *testing.T) {
 	})}
 	other := keys["sha256:8e6ac8dc3d02066adc11da0e127a3d279c0b08bf0502607c1b7527ef575b96e4"]
 	d = account.Directory{URL: svc.URL(), Client: lost}
-	if _, _, err := account.AddByCode(context.Background(), d, []byte(code), other, nil, 1_800_000_000_001); !errors.Is(err, account.ErrUnanswered) {
+	if _, _, err := addBy(t, d, []byte(code), other, nil, 1_800_000_000_001); !errors.Is(err, account.ErrUnanswered) {
 		t.Fatalf("every answer lost: %v, want ErrUnanswered", err)
 	}
 	if _, ok := svc.State(t, identifier).Key(other.Kid); !ok {
@@ -173,7 +200,7 @@ func TestAddByCode_ALostAnswerIsSentAgainAndAnUnsettledOneSaysSo(t *testing.T) {
 	}
 }
 
-func TestAddByCode_ALogThatMovedAfterItsReadAddsNothing(t *testing.T) {
+func TestAddByRecovery_ALogThatMovedAfterItsReadAddsNothing(t *testing.T) {
 	keys := deviceKeys(t)
 	svc := accounttest.New(t)
 	identifier, code := recovered(t, svc)
@@ -201,7 +228,7 @@ func TestAddByCode_ALogThatMovedAfterItsReadAddsNothing(t *testing.T) {
 	})}
 	d := account.Directory{URL: svc.URL(), Client: client}
 	offered := keys["sha256:96aad24ea69f89ca7c75682731165eae5043b7395109b6246f21c3a4a72d1fb4"]
-	if _, _, err := account.AddByCode(context.Background(), d, []byte(code), offered, nil, 1_800_000_000_000); !errors.Is(err, account.ErrMoved) {
+	if _, _, err := addBy(t, d, []byte(code), offered, nil, 1_800_000_000_000); !errors.Is(err, account.ErrMoved) {
 		t.Fatalf("%v, want ErrMoved", err)
 	}
 	if _, ok := svc.State(t, identifier).Key(offered.Kid); ok {

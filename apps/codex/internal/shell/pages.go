@@ -84,14 +84,14 @@ var pages = template.Must(template.New("page").Parse(`<!doctype html>
 <button id="print" type="button" class="quiet">Print</button><script>{{.Print}}</script>
 {{else}}<p>The code shows only on the page the {{if .Digits}}PIN{{else}}passphrase{{end}} was typed on.</p>
 {{if .Reveal}}<form id="reveal" method="post" action="/recovery">{{template "proof"}}</form>{{end}}{{end}}
-<form method="post" action="/saved">{{template "proof"}}<button autofocus>I saved it</button></form>
+<form method="post" action="/saved"{{if .SignIn}} data-signing{{end}}>{{template "proof"}}<button autofocus>I saved it</button></form>
 {{else if eq .Page "account"}}
 <h1>Finish getting your @name</h1>
-<form method="post" action="/saved">{{template "proof"}}{{if .Accept}}{{template "terms" .}}{{end}}<button autofocus>Try again</button></form>
+<form method="post" action="/saved"{{if .SignIn}} data-signing{{end}}>{{template "proof"}}{{if .Accept}}{{template "terms" .}}{{end}}<button autofocus>Try again</button></form>
 {{else if eq .Page "resume"}}
 <h1>Finish getting your @name</h1>
 <p>Type the recovery code you saved to finish getting @{{.Name}}.</p>
-<form method="post" action="/resume">{{template "proof"}}<label>Recovery code<input name="code" type="password" autocomplete="off" autofocus required title=""></label><button>Finish</button></form>
+<form method="post" action="/resume"{{if .SignIn}} data-signing{{end}}>{{template "proof"}}<label>Recovery code<input name="code" type="password" autocomplete="off" autofocus required title=""></label><button>Finish</button></form>
 {{else if eq .Page "locked"}}
 <h1>{{if .SignIn}}Unlock CYFR{{if .Name}} as @{{.Name}}{{end}}{{else}}CYFR is locked{{end}}</h1>
 <form id="unlock" method="post" action="/unlock">{{template "proof"}}
@@ -102,7 +102,7 @@ var pages = template.Must(template.New("page").Parse(`<!doctype html>
 {{range .Warn}}<p class="warn">{{.}}</p>{{end}}{{end}}<script>{{.Unlocking}}</script>
 {{else if eq .Page "name"}}
 <h1>What should we call you?</h1>
-<form method="post" action="/name">{{template "proof"}}{{template "call me" .}}
+<form method="post" action="/name"{{if .SignIn}} data-signing{{end}}>{{template "proof"}}{{template "call me" .}}
 <button>That's me</button></form>
 {{else if and (eq .Page "confirm") (not .Confirm)}}
 <h1>A confirmation is open</h1>
@@ -137,10 +137,9 @@ var pages = template.Must(template.New("page").Parse(`<!doctype html>
 <form method="post" action="/lock">{{template "proof"}}<button class="quiet">Lock</button></form>
 {{end}}
 {{if .SignIn}}{{if .SignIn.Leave}}<form method="post" action="/signout">{{template "proof"}}<button class="quiet">Sign out</button></form>
-{{else if eq .Back "/"}}<p><a class="link" href="/">Back</a></p>
-{{else if .Back}}<form method="post" action="/back">{{template "proof"}}<button class="link">Back</button></form>{{end}}
-{{if .Marked}}<template id="signing">{{template "signing" .}}</template>{{end}}{{else if .Way}}<p><a href="/">Go back</a></p>{{end}}
-</main>{{if .SignIn}}<p class="foot"><a href="/rail/update">Update CYFR</a></p>{{end}}<script>{{.Keep}}</script>{{if .Marked}}<script>{{.SigningScript}}</script>{{end}}</html>
+{{else if .Back}}<form method="post" action="/back">{{template "proof"}}{{if ne .Back "post"}}<input type="hidden" name="way" value="{{.Back}}">{{end}}<button class="link">Back</button></form>{{end}}
+<template id="signing">{{template "signing" .}}</template>{{else if .Way}}<p><a href="/">Go back</a></p>{{end}}
+</main>{{if .SignIn}}<p class="foot"><a href="/rail/update">Update CYFR</a></p>{{end}}<script>{{.Keep}}</script>{{if .SignIn}}<script>{{.SigningScript}}</script>{{end}}</html>
 {{define "passphrase"}}{{if .Store}}
 {{else if .Passphrase}}<p>Write it down now. It is not shown again.</p>
 <p class="code">{{.Passphrase}}</p>
@@ -151,19 +150,19 @@ var pages = template.Must(template.New("page").Parse(`<!doctype html>
 {{define "way"}}{{if .Way}}<input type="hidden" name="way" value="{{.Way}}">{{end}}{{if .Named}}<input type="hidden" name="name" value="{{.Name}}">{{if .Accepted}}<input type="hidden" name="accept" value="yes">{{end}}{{end}}{{end}}
 {{define "way in"}}{{template "mark" .}}{{if and (eq .Way "new") (not .Named)}}
 <h1>What should we call you?</h1>{{template "said" .}}
-<form method="post" action="{{if eq .Page "enroll"}}/create{{else}}/setup{{end}}">{{template "proof"}}{{template "way" .}}
+<form method="post" action="{{if eq .Page "enroll"}}/create{{else}}/setup{{end}}"{{if .SignIn}} data-signing{{end}}>{{template "proof"}}{{template "way" .}}
 {{template "call me" .}}
 {{template "terms" .}}
 <button>That's me</button></form>
 {{else if eq .Way "new"}}
 {{if eq .Page "enroll"}}<h1>Get @{{.Name}}</h1>{{template "said" .}}
-<form method="post" action="/create">{{template "proof"}}{{template "way" .}}
+<form method="post" action="/create"{{if .SignIn}} data-signing{{end}}>{{template "proof"}}{{template "way" .}}
 {{template "typed" .}}
 <button>Go on</button></form>
 {{else}}<h1>{{if .Digits}}Choose a PIN{{else}}Your passphrase{{end}}</h1>{{template "said" .}}
 <p>{{template "asked when" .}}</p>
 {{template "passphrase" .}}
-{{if or .Digits .Drawn}}<form method="post" action="/setup">{{template "proof"}}{{template "way" .}}
+{{if or .Digits .Drawn}}<form method="post" action="/setup"{{if .SignIn}} data-signing{{end}}>{{template "proof"}}{{template "way" .}}
 {{template "secret" .}}
 <button>Go on</button></form>{{end}}{{end}}
 {{else if eq .Way "return"}}
@@ -175,20 +174,20 @@ var pages = template.Must(template.New("page").Parse(`<!doctype html>
 <h1>{{if .SignIn}}Sign in to CYFR{{else}}Add this device to your account{{end}}</h1>{{template "said" .}}
 <p>First, a new {{if .Digits}}PIN{{else}}passphrase{{end}} for this {{if .SignIn}}computer{{else}}device{{end}}. {{template "asked when" .}}</p>
 {{template "passphrase" .}}
-{{if or .Digits .Drawn}}<form method="post" action="/make">{{template "proof"}}{{template "way" .}}
+{{if or .Digits .Drawn}}<form method="post" action="/make"{{if .SignIn}} data-signing{{end}}>{{template "proof"}}{{template "way" .}}
 {{template "secret" .}}
 <button>Go on</button>
 </form>{{end}}
 {{end}}{{end}}
 {{define "signin"}}{{template "mark" .}}
 <h1>Welcome to CYFR</h1>{{template "said" .}}
-{{if call .SignIn.Kept}}<div class="way"><form method="post" action="/return"{{if .Store}} data-signing{{end}}>{{template "proof"}}
+{{if call .SignIn.Kept}}<div class="way"><form method="post" action="/return" data-signing>{{template "proof"}}
 <label>Your @name<span class="at">@{{template "name" ""}}</span></label>
 <button>Sign in</button></form></div>
-<div class="choices"><a class="button quiet" href="/?way=signin">Sign in another way</a>
+<div class="choices"><form method="post" action="/ways"><button class="quiet">Sign in another way</button></form>
 <a class="button quiet" href="/?way=new">Get your @name</a></div>
 {{else}}<p>Do you have an @name?</p>
-<div class="choices"><a class="button" href="/?way=signin" autofocus>Yes, sign in</a>
+<div class="choices"><form method="post" action="/ways"><button autofocus>Yes, sign in</button></form>
 <a class="button quiet" href="/?way=new">No, get your @name</a></div>{{end}}
 {{end}}
 {{define "ways"}}{{template "mark" .}}
@@ -196,9 +195,9 @@ var pages = template.Must(template.New("page").Parse(`<!doctype html>
 {{if .Unused}}{{template "by code" .}}{{template "first way" .}}{{else}}{{template "first way" .}}{{template "by code" .}}{{end}}
 {{end}}
 {{define "first way"}}<div class="way">{{if .SignIn.Passkeys}}{{if not .Unused}}<p>With a passkey saved on this computer or in your password manager:</p>{{end}}
-<form method="post" action="/window">{{template "proof"}}<input type="hidden" name="way" value="signin"><button{{if .Unused}} class="quiet"{{else}} autofocus{{end}}>{{if .Unused}}Try the passkey again{{else}}Use your passkey{{end}}</button></form>
+<form method="post" action="/window" data-signing>{{template "proof"}}<input type="hidden" name="way" value="signin"><button{{if .Unused}} class="quiet"{{else}} autofocus{{end}}>{{if .Unused}}Try the passkey again{{else}}Use your passkey{{end}}</button></form>
 {{else}}<p>With your phone, or another device you signed in on:</p>
-<a class="button" href="/?way=phone" autofocus>Approve on your phone</a>{{end}}</div>{{end}}
+<form method="post" action="/phone">{{template "proof"}}<button autofocus>Approve on your phone</button></form>{{end}}</div>{{end}}
 {{define "by code"}}<div class="way">{{if not .Unused}}<p>{{if .SignIn.Passkeys}}No passkey saved?{{else}}No device at hand?{{end}} Use your recovery code:</p>{{end}}
 <form method="post" action="/code" data-signing>{{template "proof"}}<input type="hidden" name="way" value="signin">
 <input name="code" type="password" placeholder="CYFR-…" aria-label="Recovery code" autocomplete="off" spellcheck="false" required title=""{{if .Unused}} autofocus{{end}}>

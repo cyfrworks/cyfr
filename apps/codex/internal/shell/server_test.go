@@ -4,9 +4,11 @@
 package shell
 
 import (
+	"bytes"
 	"encoding/base64"
 	"fmt"
 	"html"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -763,6 +765,44 @@ func TestTheDevicesPagesServeNoneOfTheChoosersRoutes(t *testing.T) {
 	for path := range actions {
 		if strings.HasPrefix(path, "/bootstrap") {
 			t.Errorf("the device's pages act on %s", path)
+		}
+	}
+}
+
+// keeping is a body that keeps every buffer it was read into.
+type keeping struct {
+	r    io.Reader
+	bufs [][]byte
+}
+
+func (k *keeping) Read(p []byte) (int, error) {
+	k.bufs = append(k.bufs, p)
+	return k.r.Read(p)
+}
+
+// A form's body is read into one buffer, erased before the form is answered,
+// its fields kept or the form refused: no buffer it was read into holds a
+// secret it carried, a long form's among them.
+func TestReadForm_ErasesWhatItRead(t *testing.T) {
+	pad := strings.Repeat("a", 2000)
+	for name, c := range map[string]struct {
+		body string
+		ok   bool
+	}{
+		"kept":                {"code=CYFR-SECRET&pad=" + pad, true},
+		"a bad escape after":  {"code=CYFR-SECRET&pad=" + pad + "%zz", false},
+		"a field given twice": {"code=CYFR-SECRET&pad=" + pad + "&code=x", false},
+		"too long":            {"code=CYFR-SECRET&pad=" + strings.Repeat("a", formLimit), false},
+	} {
+		k := &keeping{r: strings.NewReader(c.body)}
+		f, err := readForm(k)
+		if (err == nil) != c.ok || c.ok && string(f.get("code")) != "CYFR-SECRET" {
+			t.Errorf("%s: read %q, %v", name, f.get("code"), err)
+		}
+		for _, buf := range k.bufs {
+			if bytes.Contains(buf[:cap(buf)], []byte("SECRET")) {
+				t.Errorf("%s: a buffer the body was read into holds the code", name)
+			}
 		}
 	}
 }
