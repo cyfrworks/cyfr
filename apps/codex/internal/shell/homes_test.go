@@ -325,7 +325,8 @@ func TestAListItCannotReadIsRefusedAndKept(t *testing.T) {
 }
 
 // A box's list written before its entries lost a field is read as what it
-// still is, every CYFR with its client, and its next write drops the rest.
+// still is, every CYFR with its client, one that holds a client as let in,
+// and its next write drops the rest.
 func TestAListOfEntriesWithRetiredFieldsIsRead(t *testing.T) {
 	const a, b = "https://a.example.com", "https://b.example.com"
 	f := Homes(filepath.Join(t.TempDir(), "homes.json"))
@@ -334,7 +335,8 @@ func TestAListOfEntriesWithRetiredFieldsIsRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	l := listOf(t, f)
-	if l.Last != a || !sameRecord(l.Homes[a], ClientRecord{ClientID: "pcl_a", Generation: 1, Name: "CYFR"}) || l.Homes[b].Name != "CYFR 2" {
+	if l.Last != a || !sameRecord(l.Homes[a], ClientRecord{ClientID: "pcl_a", Generation: 1, Name: "CYFR", Admitted: true}) || l.Homes[b].Admitted ||
+		l.Homes[b].Name != "CYFR 2" {
 		t.Fatalf("read as %+v", l)
 	}
 	if err := f.Name(b, "Work"); err != nil {
@@ -458,5 +460,70 @@ func TestAFailedWriteIsWrittenByItsRetry(t *testing.T) {
 	}
 	if got.ClientID != "admitted" || json.Unmarshal(got.Certificate, &cert) != nil || cert.ExpiresAt != 100 {
 		t.Fatalf("the retry saved %+v", got)
+	}
+}
+
+// A list written before entries carried the mark of having been let in
+// holds none: an entry of it that holds a client was let in, and keeps
+// saying so once its client goes, by a forget after the CYFR no longer
+// knew it or by the account's key changing, so that a refused invitation
+// never takes it off the list.
+func TestAnOlderListsEntryThatWasLetInStaysOnceItsClientGoes(t *testing.T) {
+	const a = "https://a.example.com"
+	for _, way := range []string{"forget", "readmit"} {
+		f := Homes(filepath.Join(t.TempDir(), "homes.json"))
+		sel, err := f.Select(a, Typed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := sel.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		admit(t, sel, "pcl_a", `{"a":1}`)
+		raw, err := os.ReadFile(string(f))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc map[string]any
+		if err := json.Unmarshal(raw, &doc); err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range doc["homes"].(map[string]any) {
+			delete(e.(map[string]any), "admitted")
+		}
+		older, err := json.Marshal(doc)
+		if err != nil || strings.Contains(string(older), "admitted") {
+			t.Fatalf("%s: the older file still carries the mark (%v)", way, err)
+		}
+		if err := os.WriteFile(string(f), older, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		switch way {
+		case "forget":
+			again, err := f.Select(a, Typed)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := again.Update(func(c *ClientRecord) bool { c.ClientID, c.Certificate = "", nil; return true }); err != nil {
+				t.Fatal(err)
+			}
+		case "readmit":
+			if err := f.Readmit(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if rec := listOf(t, f).Homes[a]; rec.ClientID != "" || !rec.Admitted {
+			t.Fatalf("%s: the entry reads %+v", way, rec)
+		}
+		row, err := f.Select(a, Typed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := row.Unlist(func() bool { return true }); err != nil {
+			t.Fatal(err)
+		}
+		if _, held := listOf(t, f).Homes[a]; !held {
+			t.Fatalf("%s: a CYFR that let this device in went from the list", way)
+		}
 	}
 }

@@ -591,7 +591,8 @@ func TestAnotherDirectoryIsRefusedBeforeAnythingContactsIt(t *testing.T) {
 // whatever the app selects.
 func TestASelectionThatDidNotSucceedLeavesTheList(t *testing.T) {
 	const home = "https://cyfr.example.com"
-	working := shell.ClientRecord{Project: "/home/ada/cyfr", ClientID: "pcl_box", Certificate: json.RawMessage(`{"box":1}`)}
+	// An entry that holds a client reads as let in (shell.Homes.Load).
+	working := shell.ClientRecord{Project: "/home/ada/cyfr", ClientID: "pcl_box", Certificate: json.RawMessage(`{"box":1}`), Admitted: true}
 	a := newApp(t, t.TempDir(), offline())
 	seed(t, a.homes(), localAddress, working)
 	before := a.record(t)

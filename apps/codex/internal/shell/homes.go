@@ -75,7 +75,8 @@ func ownFolder(name string) (string, error) {
 // (InvitationLife), when the CYFR never answered for it. It is never shown
 // or logged: the list's file is this user's alone (Homes). Admitted is that
 // the CYFR let this device in under the entry once, kept when its client
-// goes (forget, Homes.Readmit): an entry never let in goes with the
+// goes (forget, Homes.Readmit), and read of an older list's entry that
+// holds a client (Load): an entry never let in goes with the
 // invitation it came with (Selection.Unlist). Name is what this computer
 // calls that CYFR, the person's own name for it or the one it was given as
 // it was added (HomeList.name), "" for a folder's, which its folder names.
@@ -211,6 +212,13 @@ func (f Homes) Load() (HomeList, error) {
 		if canonical, ok := account.CanonicalHome(home); !ok || canonical != home || rec.Generation == 0 ||
 			rec.Generation > read.Generations || rec.Project != "" && !filepath.IsAbs(rec.Project) || !linked(home, rec) {
 			return l, fmt.Errorf("%s holds an entry it cannot read, %q", f, home)
+		}
+		// A list written before entries carried the mark: an entry that
+		// holds a client was let in, and says so from this reading on,
+		// whatever clears its client next.
+		if rec.ClientID != "" && !rec.Admitted {
+			rec.Admitted = true
+			read.Homes[home] = rec
 		}
 	}
 	for home, gone := range read.Gone {
