@@ -2827,10 +2827,14 @@ defmodule PrismWeb.SystemLayer do
                   else: "min-w-0 text-lg font-semibold [overflow-wrap:anywhere] focus:outline-none"
               }
             >
-              <%= if @shown.kind == :question do %>
-                <Question.headline subject={@shown.subject} />
-              <% else %>
-                {title(@shown)}
+              <%= cond do %>
+                <% @shown.kind == :question -> %>
+                  <Question.headline subject={@shown.subject} />
+                <% @shown.kind == :ask and @shown.subject[:made_at] != nil -> %>
+                  {String.trim_trailing(title(@shown), "?")} made
+                  <.local_time at={@shown.subject.made_at} clock />?
+                <% true -> %>
+                  {title(@shown)}
               <% end %>
             </h2>
             <%!-- Every card's ×, for a finger as for Escape: what still

@@ -28,9 +28,16 @@ defmodule PrismWeb.InviteLive do
   its identifier (`Sanctum.Invitations`), admitting a new person under it
   (`Sanctum.Newcomer`), and signs them in.
 
+  A browser signed in as somebody already here, whatever the link's state,
+  is told so and offered no sign-in: **Open CYFR**, or the chat the
+  invitation names when they sit in it. A link that holds no code that
+  reads, cut short or with none, says it is not whole; only a code that
+  reads is called used or cancelled, and that page's way on is for those
+  already in.
+
   Its controls carry `data-test` names: `invite-from`, `invite-thread`,
-  `invite-expires`, `invite-sign-in`, `invite-create`, `invite-error` and
-  `invite-refused`.
+  `invite-expires`, `invite-sign-in`, `invite-create`, `invite-error`,
+  `invite-refused`, `invite-member`, `invite-open` and `invite-not-whole`.
   """
 
   use PrismWeb, :live_view
@@ -46,16 +53,33 @@ defmodule PrismWeb.InviteLive do
 
   @impl true
   def mount(_params, session, socket) do
+    instance = CyfrWeb.Ingress.instance!(socket)
+    entry = CyfrWeb.ContextGuard.entry(socket)
+
+    # Somebody already here, by the session this browser holds.
+    member =
+      case PrismWeb.AuthHelpers.session_caller(
+             instance,
+             PrismWeb.AuthHelpers.bindings(session, instance),
+             entry,
+             CyfrWeb.ContextGuard.peer(socket)
+           ) do
+        {:ok, ctx} -> ctx
+        {:error, _none} -> nil
+      end
+
     {:ok,
      socket
+     |> assign(:member, member)
+     |> assign(:place, nil)
      # The CYFR the route admitted, read where `connect_info` is readable.
-     |> assign(:instance, CyfrWeb.Ingress.instance!(socket))
+     |> assign(:instance, instance)
      |> assign(:page_title, "An invitation to CYFR")
      |> assign(:browser_binding, session["_csrf_token"])
      |> assign(:client_ip, PrismWeb.AuthHelpers.socket_client_ip(socket))
      # The listener this page came in by: its sign-in request is minted
      # at that entry's address alone.
-     |> assign(:entry, CyfrWeb.ContextGuard.entry(socket))
+     |> assign(:entry, entry)
      |> assign(:step, :reading)
      |> assign(:hash, nil)
      |> assign(:invitation, nil)
@@ -69,11 +93,18 @@ defmodule PrismWeb.InviteLive do
   # into a tab showing another is read anew.
   @impl true
   def handle_event("account_token", %{"token" => code}, socket) when is_binary(code) do
-    with {:ok, invitation} <-
-           Sanctum.Invitations.lookup(socket.assigns.instance, code),
-         {:ok, hash} <- Sanctum.Invitations.code_hash(code) do
+    with {:ok, hash} <- whole(code),
+         :guest <- guest(socket, hash),
+         {:ok, invitation} <- Sanctum.Invitations.lookup(socket.assigns.instance, code) do
       {:noreply, assign(socket, step: :invited, hash: hash, invitation: invitation, error: nil)}
     else
+      :not_whole ->
+        {:noreply, assign(socket, step: :not_whole, hash: nil, invitation: nil, error: nil)}
+
+      {:member, place} ->
+        {:noreply,
+         assign(socket, step: :member, hash: nil, invitation: nil, place: place, error: nil)}
+
       {:error, :invitation_invalid} ->
         {:noreply, assign(socket, step: :refused, hash: nil, invitation: nil, error: nil)}
 
@@ -96,6 +127,29 @@ defmodule PrismWeb.InviteLive do
 
   def handle_event("create", _params, socket),
     do: {:noreply, hop(socket, {:new, socket.assigns.invitation[:name]})}
+
+  # A code that reads, or a link that is not whole: cut short, or none.
+  defp whole(code) do
+    case Sanctum.Invitations.code_hash(code) do
+      {:ok, hash} -> {:ok, hash}
+      {:error, :invitation_invalid} -> :not_whole
+    end
+  end
+
+  # Somebody already here goes where the link leads them: the chat it
+  # names, where they sit in it, else CYFR.
+  defp guest(%{assigns: %{member: nil}}, _hash), do: :guest
+
+  defp guest(%{assigns: %{member: ctx, instance: instance}}, hash) do
+    with {:ok, thread_id} when is_binary(thread_id) <-
+           Sanctum.Invitations.thread_of(instance, hash),
+         {:ok, %{name: name}} <- Sanctum.SharedThreads.get(instance, ctx.user_id, thread_id),
+         route when is_binary(route) <- PrismWeb.Focus.route_of(ctx) do
+      {:member, %{name: name, to: PrismWeb.DesktopLive.chat_path(route, thread_id)}}
+    else
+      _elsewhere -> {:member, %{name: nil, to: ~p"/"}}
+    end
+  end
 
   # The sign-in request holding the invitation's hash, and the browser
   # sent to the account pages with it.
@@ -210,7 +264,22 @@ defmodule PrismWeb.InviteLive do
               navigate={~p"/login"}
               class="block w-full text-center px-4 py-3 text-sm text-gray-300 hover:text-white border border-gray-700 rounded-lg"
             >
-              Sign in
+              Already in this CYFR? Sign in
+            </.link>
+          </div>
+
+          <p :if={@step == :not_whole} data-test="invite-not-whole" class="text-sm text-gray-300">
+            This link is not whole. Copy it again, all of it, from where it was sent to you.
+          </p>
+
+          <div :if={@step == :member} data-test="invite-member" class="space-y-4">
+            <p class="text-sm text-gray-200">You are already in this CYFR.</p>
+            <.link
+              href={@place.to}
+              data-test="invite-open"
+              class="block w-full text-center px-4 py-3 bg-indigo-700 hover:bg-indigo-600 text-white rounded-lg"
+            >
+              {if @place.name, do: "Open " <> @place.name, else: "Open CYFR"}
             </.link>
           </div>
         </div>

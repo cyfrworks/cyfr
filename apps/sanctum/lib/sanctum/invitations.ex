@@ -143,6 +143,9 @@ defmodule Sanctum.Invitations do
           required(:state) => String.t(),
           required(:issued_by) => String.t(),
           required(:expires_at) => DateTime.t(),
+          required(:made_at) => DateTime.t(),
+          optional(:used_by) => String.t(),
+          optional(:used_at) => DateTime.t(),
           optional(:thread_id) => String.t(),
           optional(:thread_title) => String.t(),
           optional(:name) => String.t()
@@ -220,7 +223,10 @@ defmodule Sanctum.Invitations do
           {:ok,
            links
            |> Map.new(fn {key, origin} -> {key, origin <> "/invite#" <> code} end)
-           |> Map.merge(%{invitation: view(row, seats(ctx.instance, user_id)), code: code})
+           |> Map.merge(%{
+             invitation: view(ctx.instance, row, seats(ctx.instance, user_id)),
+             code: code
+           })
            |> local(links)
            |> unheld(ctx.instance, name)}
 
@@ -277,7 +283,8 @@ defmodule Sanctum.Invitations do
         {:ok, row} ->
           :ok = Sanctum.Link.changed_all(ctx.instance)
           :ok = Sanctum.Notify.people_changed(ctx.instance)
-          {:ok, view(row, seats(ctx.instance, user_id))}
+          thread_told(ctx.instance, row)
+          {:ok, view(ctx.instance, row, seats(ctx.instance, user_id))}
 
         {:error, :redeemed} ->
           {:error,
@@ -304,9 +311,13 @@ defmodule Sanctum.Invitations do
       {:ok, []} ->
         {:ok, 0}
 
-      {:ok, ids} ->
+      {:ok, revoked} ->
         :ok = Sanctum.Link.changed_all(instance)
-        {:ok, length(ids)}
+
+        for thread_id <- revoked |> Enum.map(&elem(&1, 1)) |> Enum.uniq(),
+            do: thread_told(instance, %{thread_id: thread_id})
+
+        {:ok, length(revoked)}
 
       {:error, _unanswered} ->
         {:error, :unavailable}
@@ -343,7 +354,7 @@ defmodule Sanctum.Invitations do
     case Arca.Invitations.list(server(ctx.instance), opts) do
       {:ok, rows} ->
         seats = seats(ctx.instance, user_id)
-        {:ok, Enum.map(rows, &view(&1, seats))}
+        {:ok, Enum.map(rows, &view(ctx.instance, &1, seats))}
 
       {:error, reason} ->
         {:error, unavailable(reason)}
@@ -560,7 +571,7 @@ defmodule Sanctum.Invitations do
            ) do
         {:ok, row} ->
           :ok = Sanctum.Link.changed_all(instance)
-          joined(instance, row, user_id)
+          thread_told(instance, row)
           :ok = Sanctum.Notify.people_changed(instance)
           {:ok, row}
 
@@ -641,6 +652,21 @@ defmodule Sanctum.Invitations do
   end
 
   @doc """
+  The shared thread the invitation `code_hash` names, whatever its state,
+  or `nil` for one naming none or no invitation: where a person already
+  here who opens its link is sent (`PrismWeb.InviteLive`). Reads only.
+  """
+  @spec thread_of(Prima.Instance.t(), String.t()) ::
+          {:ok, String.t() | nil} | {:error, :unavailable}
+  def thread_of(instance, code_hash) when is_binary(code_hash) do
+    case Arca.Invitations.by_code_hash(server(instance), code_hash) do
+      {:ok, row} -> {:ok, row.thread_id}
+      {:error, :not_found} -> {:ok, nil}
+      {:error, _unanswered} -> {:error, :unavailable}
+    end
+  end
+
+  @doc """
   Tell the thread the invitation `code_hash` names of the person `user_id`
   it seated there, once the redemption committed. One naming no thread,
   or one that cannot be read, tells no one.
@@ -648,15 +674,17 @@ defmodule Sanctum.Invitations do
   @spec announce(Prima.Instance.t(), String.t(), String.t()) :: :ok
   def announce(instance, code_hash, user_id) when is_binary(code_hash) and is_binary(user_id) do
     case Arca.Invitations.by_code_hash(server(instance), code_hash) do
-      {:ok, row} -> joined(instance, row, user_id)
+      {:ok, row} -> thread_told(instance, row)
       {:error, _unread} -> :ok
     end
   end
 
-  defp joined(instance, %{thread_id: thread_id}, _user_id) when is_binary(thread_id),
-    do: SharedThreads.joined(instance, thread_id)
+  # The people of the thread an invitation names hear it was used or taken
+  # back.
+  defp thread_told(instance, %{thread_id: thread_id}) when is_binary(thread_id),
+    do: SharedThreads.invitation_changed(instance, thread_id)
 
-  defp joined(_instance, _invitation, _user_id), do: :ok
+  defp thread_told(_instance, _invitation), do: :ok
 
   # What a redemption writes in its transaction, after the invitation's
   # conditional write (the module doc): the identifier's allow, which puts
@@ -818,16 +846,26 @@ defmodule Sanctum.Invitations do
     end
   end
 
-  defp view(row, seats) do
+  # When it was made tells two links of one kind apart; one used says by
+  # whom and when, by the name its person is shown by.
+  defp view(instance, row, seats) do
     %{
       id: row.id,
       state: state(row, DateTime.utc_now()),
       issued_by: row.issued_by,
-      expires_at: row.expires_at
+      expires_at: row.expires_at,
+      made_at: row.inserted_at
     }
     |> offered(row.name)
     |> titled(row.thread_id, seats)
+    |> used(instance, row)
   end
+
+  defp used(view, instance, %{redeemed_at: %DateTime{} = at, redeemed_by: by}) do
+    Map.merge(view, %{used_at: at, used_by: Users.public_name(instance, by)})
+  end
+
+  defp used(view, _instance, _row), do: view
 
   defp offered(view, name) when is_binary(name), do: Map.put(view, :name, name)
   defp offered(view, _none), do: view

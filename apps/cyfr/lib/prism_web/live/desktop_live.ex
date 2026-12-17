@@ -100,4 +100,13 @@ defmodule PrismWeb.DesktopLive do
 
   def thread_path(route, id) when is_binary(id),
     do: PrismWeb.Focus.path(route, "/workspace/" <> URI.encode(id, &URI.char_unreserved?/1))
+
+  @doc """
+  The desktop of the athanor `route` names with the shared thread `id`'s
+  chat open before the person: the shell's key `threads` with its `ref`
+  (`PrismWeb.ShellLive`), as the palette opens one.
+  """
+  @spec chat_path(String.t(), String.t()) :: String.t()
+  def chat_path(route, id) when is_binary(route) and is_binary(id),
+    do: PrismWeb.Focus.path(route, "?" <> URI.encode_query(shell: "threads", ref: id))
 end

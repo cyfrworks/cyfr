@@ -1396,6 +1396,25 @@ defmodule PrismWeb.LoginLiveTest do
     assert String.ends_with?(return, "/login")
   end
 
+  # Before anyone makes an @name for a CYFR that would refuse it.
+  test "where only an invitation lets people in, the page says so beside Get your @name, " <>
+         "and not while anyone may join",
+       %{conn: conn, dir: dir} do
+    %{user: user} = first!(dir)
+    {:ok, view, html} = live(conn, ~p"/login")
+
+    assert view |> element(~s([data-test="invitation-only"])) |> render() =~
+             "Only people with an invitation can join this CYFR."
+
+    assert has_element?(view, ~s([data-test="create-account"]))
+    refute_vocabulary(html)
+
+    instance = Arca.Test.SuiteBoot.instance()
+    {:ok, _} = Sanctum.Door.Store.allow(instance, "wildcard", "*", user.id)
+    {:ok, view, _html} = live(build_conn(), ~p"/login")
+    refute has_element?(view, ~s([data-test="invitation-only"]))
+  end
+
   test "signing out lands on the sign-in page saying so", %{conn: conn, dir: dir} do
     first!(dir)
     {:ok, view, html} = live(conn, ~p"/login?error=signed_out")

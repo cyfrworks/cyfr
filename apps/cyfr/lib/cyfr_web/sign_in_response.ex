@@ -26,13 +26,19 @@ defmodule CyfrWeb.SignInResponse do
   """
   def session_key, do: @session_key
 
-  @doc "Cookie the session `token` names on a clean Plug session and land (the module doc)."
-  @spec respond(Plug.Conn.t(), :proceed, session: {:token, String.t()}) :: Plug.Conn.t()
-  def respond(conn, :proceed, session: {:token, token}) when is_binary(token) do
-    conn
-    |> renew_session()
-    |> CyfrWeb.SessionCookie.put(CyfrWeb.Ingress.instance!(conn), token)
-    |> CyfrWeb.SafeRedirect.post_login()
+  @doc """
+  Cookie the session `token` names on a clean Plug session and land (the
+  module doc): on `to:`, an athanor's page the sign-in named, where given.
+  """
+  @spec respond(Plug.Conn.t(), :proceed, keyword()) :: Plug.Conn.t()
+  def respond(conn, :proceed, opts) do
+    case Keyword.fetch!(opts, :session) do
+      {:token, token} when is_binary(token) ->
+        conn
+        |> renew_session()
+        |> CyfrWeb.SessionCookie.put(CyfrWeb.Ingress.instance!(conn), token)
+        |> CyfrWeb.SafeRedirect.post_login(Keyword.get(opts, :to))
+    end
   end
 
   # Start the authenticated session on a clean one. Whatever the browser

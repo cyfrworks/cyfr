@@ -79,7 +79,10 @@ defmodule PrismWeb.AnswersPeopleTest do
 
         LeastAnswers.serve(Sanctum.Provider, fn -> render_click(view, event, params) end)
 
-        assert flash(view, "#flash-info") == message, action
+        # A block is said for a person: who is blocked, of what the least
+        # answer holds; the others in the owner's words.
+        said = if action == "deny", do: "usr_least is blocked.", else: message
+        assert flash(view, "#flash-info") == said, action
       end
     end
 

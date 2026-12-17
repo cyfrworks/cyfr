@@ -62,6 +62,47 @@ defmodule PrismWeb.AuthHelpers do
     end
   end
 
+  @doc """
+  Every binding this browser's session cookie holds: its forgery token,
+  and its session by its row key (`Sanctum.Session.token_hash/1`), never
+  its token, since a socket's assigns print in its crash reports; a
+  cookie another CYFR issued holds none here (`CyfrWeb.SessionCookie.token/2`).
+  """
+  def bindings(session, instance) do
+    token = CyfrWeb.SessionCookie.token(session, instance)
+
+    [{:browser, session["_csrf_token"]}] ++
+      if(is_binary(token) and token != "",
+        do: [{:session, Sanctum.Session.token_hash(token)}],
+        else: []
+      )
+  end
+
+  @doc """
+  The person whose session `bindings` holds, on the public pages that
+  read a browser's sign-in (`PrismWeb.LoginLive`, `PrismWeb.InviteLive`):
+  the session read from the store as a holder of its row key reads it
+  (`Sanctum.Session.load_by_hash/3`), then established at the page's
+  entry, through the console's door (`Prima.Via`), and held to the
+  person's standing as a session is.
+  """
+  def session_caller(instance, bindings, entry, peer) do
+    with {:session, hash} <- List.keyfind(bindings, :session, 0, {:error, :unauthenticated}),
+         {:ok, stored} <- stored_session(instance, hash),
+         {:ok, ctx} <-
+           Sanctum.Caller.establish_context(stored, entry: entry, peer: peer, via: :screen) do
+      Sanctum.Caller.revalidate_session(ctx)
+    end
+  end
+
+  defp stored_session(instance, hash) do
+    case Sanctum.Session.load_by_hash(instance, hash, :screen) do
+      {:ok, ctx} -> {:ok, ctx}
+      {:error, :invalid_session} -> {:error, :unauthenticated}
+      {:error, _unanswered} -> {:error, :unavailable}
+    end
+  end
+
   @doc "The one spelling of the sign-in path."
   def sign_in_path, do: "/login"
 end

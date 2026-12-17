@@ -205,27 +205,29 @@ defmodule Arca.Invitations do
 
   @doc """
   Revoke every open invitation for the @name `name`: a block of that name
-  takes the way in it offered. Answers the ids revoked, sorted. It only
+  takes the way in it offered. Answers each revoked one's id and the
+  thread it names (`nil` for none), sorted. It only
   narrows who gets in, so it needs no slot of the control plane.
   """
   @spec revoke_named(Prima.Actor.t(), String.t()) ::
-          {:ok, [String.t()]} | {:error, :cross_tenant | :database_error | :instance_closed}
+          {:ok, [{String.t(), String.t() | nil}]}
+          | {:error, :cross_tenant | :database_error | :instance_closed}
   # arca:unscoped-ok a block revokes every open invitation of the server
   # for the one @name it names, whoever issued it.
   def revoke_named(%Prima.Actor{scope: :platform} = actor, name) when is_binary(name) do
     Arca.Repo.Errors.on_file(actor, "Arca.Invitations.revoke_named", fn ->
       now = Arca.ServerMetaStorage.now!()
 
-      {_count, ids} =
+      {_count, revoked} =
         Arca.Repo.update_all(
           from(i in Invitation,
             where: i.name == ^name and is_nil(i.redeemed_at) and is_nil(i.revoked_at),
-            select: i.id
+            select: {i.id, i.thread_id}
           ),
           set: [revoked_at: now, updated_at: now]
         )
 
-      {:ok, Enum.sort(ids || [])}
+      {:ok, Enum.sort(revoked || [])}
     end)
   end
 

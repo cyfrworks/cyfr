@@ -234,7 +234,8 @@ defmodule PrismWeb.SystemLayer.Prompt do
   @doc """
   The `:ask` prompt for a page's yes or no: `ask`'s `title`, `sentence`,
   `label` and `event`, and its `params` (none when absent), sent back to
-  `to` on the card's act. `{:error, :invalid_prompt}` for anything else.
+  `to` on the card's act. A `made_at` instant names, in the title, when
+  the thing asked about was made, for one that is otherwise like another. `{:error, :invalid_prompt}` for anything else.
   """
   @spec ask(map(), pid() | {pid(), struct()}) ::
           {:ok, t()} | {:error, :invalid_prompt}
@@ -246,6 +247,7 @@ defmodule PrismWeb.SystemLayer.Prompt do
       subject:
         ask
         |> Map.take([:title, :sentence, :label, :event])
+        |> Prima.MapUtil.put_present(:made_at, Map.get(ask, :made_at))
         |> Map.put(:params, Map.get(ask, :params, %{}))
         |> Map.put(:to, to)
     })
@@ -378,6 +380,13 @@ defmodule PrismWeb.SystemLayer.Prompt do
          Enum.all?(entries, &offered_entry?/1),
        do: {:ok, subject},
        else: {:error, :invalid_prompt}
+  end
+
+  defp subject(:ask, %{made_at: made_at} = subject) do
+    with %DateTime{} <- made_at,
+         {:ok, rest} <- subject(:ask, Map.delete(subject, :made_at)),
+         do: {:ok, Map.put(rest, :made_at, made_at)},
+         else: (_invalid -> {:error, :invalid_prompt})
   end
 
   defp subject(

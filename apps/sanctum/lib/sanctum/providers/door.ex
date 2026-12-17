@@ -178,6 +178,12 @@ defmodule Sanctum.Providers.Door do
                      max: 1,
                      description: "How many people were signed out"
                    ),
+                   Arg.new("invitations_cancelled", :integer,
+                     min: 0,
+                     description:
+                       "How many invitations open for the @name the entry is labelled with " <>
+                         "were cancelled; absent when they could not be read"
+                   ),
                    said()
                  ]},
               description: "The entry written, and what it did"
@@ -234,7 +240,14 @@ defmodule Sanctum.Providers.Door do
                      "Present when a person kept out before got their own athanor back; " <>
                        "note then says so"
                  ),
-                 Arg.new("note", :string, description: "Present beside restored")
+                 Arg.new("note", :string, description: "Present beside restored"),
+                 Arg.new("standing", :string,
+                   enum: ["admitted", "denied", "not_allowed"],
+                   description:
+                     "After a block's removal, whether the person it named may come in " <>
+                       "now: admitted, still kept out by another entry, or let in by " <>
+                       "nothing; absent when that could not be read"
+                 )
                ]},
               description: "The entry taken away, and what it did"
             )
@@ -420,7 +433,7 @@ defmodule Sanctum.Providers.Door do
            ) do
         {:ok, entry} ->
           # A block of an @name takes the invitations open for it.
-          withdrawn = withdrawn(ctx.instance, label)
+          {cancelled, withdrawn} = withdrawn(ctx.instance, label)
           Sanctum.Notify.people_changed(ctx.instance)
 
           with {:ok, denied} <- known_users(ctx.instance, kind, value) do
@@ -439,6 +452,7 @@ defmodule Sanctum.Providers.Door do
             rendered =
               render(ctx.instance, entry)
               |> Map.put(:ejected, signed_out)
+              |> Prima.MapUtil.put_present(:invitations_cancelled, cancelled)
               |> Map.put(:message, done <> ".")
 
             # The entry is written (the door is shut) but a person's sessions,
@@ -490,13 +504,14 @@ defmodule Sanctum.Providers.Door do
           failed = refused(restored, &Users.allow(instance, &1))
 
           with :ok <- signed_out(walked),
-               {:ok, done} <- removal_said(instance, entry, walked.signed_out) do
+               {:ok, done, standing} <- removal_said(instance, entry, walked.signed_out) do
             partial(
               failed,
               restored,
               String.trim_trailing(done, "."),
               @not_restored,
               %{id: id, removed: true, ejected: walked.signed_out}
+              |> Prima.MapUtil.put_present(:standing, standing)
               |> with_restore_note(restored)
               |> said(done)
             )
@@ -606,10 +621,12 @@ defmodule Sanctum.Providers.Door do
   # whether the person it named may sign in now, read from the door after
   # the removal and its restore, naming the deny that still holds.
   defp removal_said(_instance, %{effect: "allow"}, ejected),
-    do: {:ok, "The entry is removed: #{counted(ejected)} the door no longer admits signed out."}
+    do:
+      {:ok, "The entry is removed: #{counted(ejected)} the door no longer admits signed out.",
+       nil}
 
   defp removal_said(instance, entry, _ejected) do
-    with {:ok, done} <-
+    with {:ok, done, standing} <-
            admitted(
              instance,
              entry.kind,
@@ -617,7 +634,7 @@ defmodule Sanctum.Providers.Door do
              "The entry is removed",
              "The entry is removed"
            ),
-         do: {:ok, done <> "."}
+         do: {:ok, done <> ".", standing}
   end
 
   defp marked("mark_admin", shown), do: "#{shown} is an administrator here."
@@ -626,25 +643,27 @@ defmodule Sanctum.Providers.Door do
     do: "#{shown} is no longer an administrator here and keeps their account."
 
   # The invitations open for the @name a deny is labelled with, taken
-  # back, said beside the deny's answer: none says nothing more, and a
-  # store that did not answer is said, since the block stands without it.
+  # back: how many, and what the deny's answer says of them. None says
+  # nothing more, and a store that did not answer is said, and counts
+  # none (`nil`), since the block stands without it.
   defp withdrawn(instance, name) when is_binary(name) do
     case Sanctum.Invitations.revoke_named(instance, name) do
       {:ok, 0} ->
-        ""
+        {0, ""}
 
       {:ok, 1} ->
-        ", and the invitation for @#{name} taken back"
+        {1, ", and the invitation for @#{name} taken back"}
 
       {:ok, n} ->
-        ", and the #{n} invitations for @#{name} taken back"
+        {n, ", and the #{n} invitations for @#{name} taken back"}
 
       {:error, :unavailable} ->
-        ", but the invitations for @#{name} could not be read to take back"
+        {nil, ", but the invitations for @#{name} could not be read to take back"}
     end
   end
 
-  defp withdrawn(_instance, _name), do: ""
+  # A deny of no @name cancels nothing for one.
+  defp withdrawn(_instance, _name), do: {0, ""}
 
   defp counted(1), do: "1 person"
   defp counted(count), do: "#{count} people"
@@ -708,14 +727,14 @@ defmodule Sanctum.Providers.Door do
 
     case admission do
       {{:ok, :allowed}, _user_id, _identifier} ->
-        {:ok, allowed}
+        {:ok, allowed, "admitted"}
 
       {{:error, :denied}, user_id, identifier} ->
         with {:ok, deny} <- deny_naming(instance, user_id, identifier),
-             do: {:ok, stay_denied(lead, deny)}
+             do: {:ok, stay_denied(lead, deny), "denied"}
 
       {{:error, :not_allowed}, _user_id, _identifier} ->
-        {:ok, "#{lead}; they still may not sign in here"}
+        {:ok, "#{lead}; they still may not sign in here", "not_allowed"}
 
       {{:error, :unavailable}, _user_id, _identifier} ->
         unread(lead, "whether they may sign in now is not known")

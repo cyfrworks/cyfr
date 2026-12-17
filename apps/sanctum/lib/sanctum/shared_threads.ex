@@ -1021,9 +1021,13 @@ defmodule Sanctum.SharedThreads do
     end
   end
 
-  @doc "Tell a thread's people, once an invitation's seat in it committed."
-  @spec joined(Prima.Instance.t(), String.t()) :: :ok
-  def joined(instance, thread_id) when is_binary(thread_id),
+  @doc """
+  Tell a thread's people, once an invitation into it was used, its seat
+  committed, or taken back: a chat showing the link it made reads it
+  again (`PrismWeb.SharedThreadLive`).
+  """
+  @spec invitation_changed(Prima.Instance.t(), String.t()) :: :ok
+  def invitation_changed(instance, thread_id) when is_binary(thread_id),
     do: announce(instance, :changed, thread_id)
 
   @doc """

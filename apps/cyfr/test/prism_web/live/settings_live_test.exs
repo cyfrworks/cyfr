@@ -144,6 +144,18 @@ defmodule PrismWeb.SettingsLiveTest do
     assert Sanctum.Door.Store.here(instance) |> elem(1) |> length() == here |> elem(1) |> length()
   end
 
+  # The page's one sentence of what it did, as a person reads it.
+  defp flash_text(view) do
+    view
+    |> element("#flash-info")
+    |> render()
+    |> LazyHTML.from_fragment()
+    |> LazyHTML.text()
+    |> String.replace("×", "")
+    |> String.replace(~r/\s+/, " ")
+    |> String.trim()
+  end
+
   # What the page asks before `operation` acts on `named`: the owner's
   # words, and the page's act.
   defp owner_ask(operation, named, label) do
@@ -153,7 +165,23 @@ defmodule PrismWeb.SettingsLiveTest do
 
   describe "invitation links" do
     # What a link's Revoke asks before it revokes the link offered to `name`.
-    defp revoke_ask(name), do: owner_ask("invitation.revoke", "for " <> name, "Revoke link")
+    # What a link's Revoke asks before it revokes the link offered to `name`:
+    # the owner's words, naming the row by when it was made (UTC until the
+    # page's script runs).
+    defp revoke_ask(name) do
+      %{title: title} = asked = owner_ask("invitation.revoke", "for " <> name, "Revoke link")
+
+      %{
+        asked
+        | title:
+            ~r/\A#{Regex.escape(String.trim_trailing(title, "?"))} made \d{4}-\d\d-\d\d \d\d:\d\d UTC\?\z/
+      }
+    end
+
+    defp asked?(view, %{title: title} = asked) do
+      card = ask_card(view)
+      card.title =~ title and Map.delete(card, :title) == Map.delete(asked, :title)
+    end
 
     defp text(html), do: html |> LazyHTML.from_fragment() |> LazyHTML.text() |> String.trim()
     defp words(html), do: html |> text() |> String.replace(~r/\s+/, " ")
@@ -277,7 +305,7 @@ defmodule PrismWeb.SettingsLiveTest do
       refute html =~ code
 
       again |> element(revoke) |> render_click()
-      assert ask_card(again) == revoke_ask("uj-wren")
+      assert asked?(again, revoke_ask("uj-wren"))
       assert Arca.Repo.get!(Arca.Schemas.Invitation, id).revoked_at == nil
       # The owner's answer is what the page says of it.
       assert answer_ask(again) =~ "The invitation for uj-wren is revoked: its link admits no one."
@@ -290,6 +318,64 @@ defmodule PrismWeb.SettingsLiveTest do
                Sanctum.Invitations.lookup(Arca.Test.SuiteBoot.instance(), code)
 
       assert Arca.Repo.get!(Arca.Schemas.Invitation, threaded.id).revoked_at == nil
+    end
+
+    test "two links of one kind are told apart by when each was made, and the question that " <>
+           "cancels one names the same row",
+         %{conn: conn} do
+      ops = test_user()
+      {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
+      ctx = Sanctum.TestContext.session!(ops.user_id)
+      {:ok, %{invitation: first}} = Sanctum.Invitations.create(ctx, nil)
+      {:ok, %{invitation: second}} = Sanctum.Invitations.create(ctx, nil)
+
+      {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings/people")
+
+      made =
+        for %{id: id} <- [first, second],
+            do: {id, Arca.Repo.get!(Arca.Schemas.Invitation, id).inserted_at}
+
+      # Each row says when it was made, to the minute on the reader's own
+      # day, by the page's script.
+      for {_id, at} <- made do
+        assert has_element?(
+                 view,
+                 ~s(#invited time[data-test="invitation-made"][data-local="clock"][datetime="#{DateTime.to_iso8601(at)}"])
+               )
+      end
+
+      [_, {id, at}] = made
+
+      view
+      |> element(~s(#invited [data-test="invitation-revoke"][phx-value-id="#{id}"]))
+      |> render_click()
+
+      assert ask_card(view).title ==
+               "Revoke the invitation into this CYFR made #{Calendar.strftime(at, "%Y-%m-%d %H:%M UTC")}?"
+
+      assert has_element?(
+               view,
+               ~s(#system-layer-title time[data-local="clock"][datetime="#{DateTime.to_iso8601(at)}"])
+             )
+    end
+
+    test "Account says who came in by each link the person made, and when", %{conn: conn} do
+      instance = Arca.Test.SuiteBoot.instance()
+      maker = test_user()
+      Sanctum.Test.People.admit!(maker.user_id)
+      {:ok, thread} = Sanctum.SharedThreads.create(instance, maker.user_id, "Crew thread")
+      ctx = Sanctum.TestContext.session!(maker.user_id)
+      {:ok, %{code: code}} = Sanctum.Invitations.create(ctx, thread.id)
+      leni = test_user()
+      record_namespace!(leni)
+      Sanctum.Test.People.admit!(leni.user_id)
+      {:ok, hash} = Sanctum.Invitations.code_hash(code)
+      {:ok, _} = Sanctum.Invitations.redeem_for(instance, hash, leni.user_id)
+
+      {view, _html} = conn |> log_in_user(maker) |> mount_athanor("/settings/account")
+      used = ~s(#invite-cyfr [data-test="invitation-used"])
+      assert has_element?(view, used, "Used by @#{leni.namespace},")
+      assert has_element?(view, used <> ~s( time[data-local="day"]))
     end
 
     test "revoking the link just shown takes it off the page; revoking another leaves it",
@@ -314,7 +400,7 @@ defmodule PrismWeb.SettingsLiveTest do
       |> element(~s([data-test="invitation-revoke"][phx-value-id="#{other.id}"]))
       |> render_click()
 
-      assert ask_card(view) == revoke_ask("uj-other")
+      assert asked?(view, revoke_ask("uj-other"))
       answer_ask(view)
       assert has_element?(view, ~s([data-test="invitation-link"]))
 
@@ -322,7 +408,7 @@ defmodule PrismWeb.SettingsLiveTest do
       |> element(~s([data-test="invitation-revoke"][phx-value-id="#{id}"]))
       |> render_click()
 
-      assert ask_card(view) == revoke_ask("uj-rook")
+      assert asked?(view, revoke_ask("uj-rook"))
       answer_ask(view)
 
       refute has_element?(view, ~s(#invited [data-test="invited-row"]), "@uj-rook")
@@ -340,7 +426,7 @@ defmodule PrismWeb.SettingsLiveTest do
       {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings/people")
       revoke = ~s([data-test="invitation-revoke"][phx-value-id="#{link.id}"])
       view |> element(revoke) |> render_click()
-      assert ask_card(view) == revoke_ask("uj-used")
+      assert asked?(view, revoke_ask("uj-used"))
 
       Arca.Repo.query!(
         "UPDATE invitations SET redeemed_by = ?, redeemed_at = '2026-10-01 00:00:00.000000' " <>
@@ -372,18 +458,18 @@ defmodule PrismWeb.SettingsLiveTest do
       {:ok, %{invitation: invitation}} = Sanctum.Invitations.create(ctx, thread.id, "uj-oren")
 
       {view, _html} = build_conn() |> log_in_user(person) |> mount_athanor("/settings/account")
-      assert has_element?(view, ~s(#invite-cyfr tr), ~r/uj-oren\s*Crew thread\s*pending/)
+      assert has_element?(view, ~s(#invite-cyfr tr), ~r/uj-oren\s*Crew thread\s*\S.*pending/)
       refute has_element?(view, ~s([data-test="invitation-create"]))
 
       view
       |> element(~s([data-test="invitation-revoke"][phx-value-id="#{invitation.id}"]))
       |> render_click()
 
-      assert ask_card(view) == revoke_ask("uj-oren")
+      assert asked?(view, revoke_ask("uj-oren"))
       answer_ask(view)
 
       # The act runs once the page has the answer; its row then says so.
-      assert has_element?(view, ~s(#invite-cyfr tr), ~r/uj-oren\s*Crew thread\s*revoked/)
+      assert has_element?(view, ~s(#invite-cyfr tr), ~r/uj-oren\s*Crew thread\s*\S.*revoked/)
       assert %DateTime{} = Arca.Repo.get!(Arca.Schemas.Invitation, invitation.id).revoked_at
     end
   end
@@ -551,9 +637,16 @@ defmodule PrismWeb.SettingsLiveTest do
     view |> element(row <> ~s( [data-test="person-menu"])) |> render_click()
     view |> element(row <> ~s( [data-test="person-remove"])) |> render_click()
 
-    assert ask_card(view) == owner_ask("door.remove", "@" <> mira.namespace, "Remove")
+    assert %{title: title, label: "Remove", sentence: sentence} = ask_card(view)
+    assert title == "Remove @#{mira.namespace}?"
+    assert sentence =~ "They are signed out everywhere"
+    refute sentence =~ "nblock"
     assert {:ok, %{id: still}} = Sanctum.Door.Store.get(instance, own.id)
     assert still == own.id
+
+    # Done, it says what happened to whom, and no count.
+    answer_ask(view)
+    assert flash_text(view) == "@#{mira.namespace} is removed and signed out everywhere."
 
     for html <- [
           preferences |> element("#mode-words") |> render(),
@@ -760,8 +853,8 @@ defmodule PrismWeb.SettingsLiveTest do
     refute has_element?(view, "#installs")
   end
 
-  test "a block and an unblock say the door's answer as it gives it, and the unblock's note " <>
-         "that their private chats open again and a group gives back its seat",
+  test "a block and an unblock each ask their own question and say what they did to whom, " <>
+         "with a count only where there is one; the unblock that the private chats open again",
        %{conn: conn} do
     instance = Arca.Test.SuiteBoot.instance()
     ops = test_user()
@@ -783,7 +876,8 @@ defmodule PrismWeb.SettingsLiveTest do
              "their private chats close, to open again if they come back"
 
     denied = answer_ask(view)
-    assert denied =~ "Sign-in is denied: 0 people signed out."
+    assert flash_text(view) == "#{name} is blocked."
+    refute denied =~ "people signed out"
     assert {:error, :denied} = Sanctum.Door.admit_person(instance, %{id: person.user_id})
     refute has_element?(view, row)
 
@@ -796,12 +890,15 @@ defmodule PrismWeb.SettingsLiveTest do
     blocked = ~s([data-test="blocked-row"][data-id="#{deny_id}"])
     view |> element(blocked <> ~s( [data-test="blocked-menu"])) |> render_click()
     view |> element(blocked <> ~s( [data-test="unblock"])) |> render_click()
-    assert ask_card(view) == owner_ask("door.remove", name, "Unblock")
-    unblocked = answer_ask(view)
+    assert %{title: title, label: "Unblock", sentence: sentence} = ask_card(view)
+    assert title == "Unblock #{name}?"
+    assert sentence =~ "Their private chats open again"
+    refute sentence =~ "emov"
+    answer_ask(view)
 
-    assert unblocked =~
-             "The entry is removed. Their own athanor is reopened and their private chats open " <>
-               "again; somebody in a group gives them back its seat."
+    assert flash_text(view) ==
+             "#{name} is unblocked. Their private chats open again; somebody in a group gives " <>
+               "them back its seat."
 
     assert {:ok, :allowed} = Sanctum.Door.admit_person(instance, %{id: person.user_id})
     assert has_element?(view, row)
@@ -854,8 +951,8 @@ defmodule PrismWeb.SettingsLiveTest do
     assert ask_card(view) == owner_ask("door.deny", "@" <> lou, "Block")
     assert denies.() == []
 
-    assert answer_ask(view) =~
-             "Sign-in is denied: 0 people signed out, and the invitation for @#{lou} taken back."
+    answer_ask(view)
+    assert flash_text(view) == "@#{lou} is blocked. Their invitation is cancelled."
 
     assert {:error, :denied} = Sanctum.Door.admit_identifier(instance, account.identifier)
     assert %DateTime{} = Arca.Repo.get!(Arca.Schemas.Invitation, invitation.id).revoked_at
@@ -955,6 +1052,7 @@ defmodule PrismWeb.SettingsLiveTest do
     assert {:ok, :allowed} = Sanctum.Door.admit_identifier(instance, id)
 
     answer_ask(view)
+    assert flash_text(view) == "The allow for @gil is cancelled."
     assert {:error, :not_found} = Sanctum.Door.Store.get(instance, allow.id)
     assert {:error, :not_allowed} = Sanctum.Door.admit_identifier(instance, id)
     refute has_element?(view, ~s([data-test="waiting-row"]))
@@ -1868,6 +1966,9 @@ defmodule PrismWeb.SettingsLiveTest do
       assert reach =~ "A browser needs a browser address"
       assert administrators =~ "second administrator"
       assert administrators =~ "cyfr backup"
+      # Inviting is not theirs alone: anyone here invites into a chat.
+      refute administrators =~ "invite people"
+      assert administrators =~ "Anyone here can invite someone into a chat they are in."
 
       assert administrators =~
                "A running CYFR stops for the snapshot and starts again afterwards."
